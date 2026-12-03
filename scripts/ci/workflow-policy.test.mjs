@@ -1,0 +1,74 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { test } from 'node:test';
+import { verifyBranch } from './branch-policy.mjs';
+
+const read = (file) =>
+  readFileSync(
+    new URL(`../../.github/workflows/${file}.yml`, import.meta.url),
+    'utf8',
+  );
+
+test('only independent working branches are accepted into main', () => {
+  verifyBranch({
+    target: 'main',
+    source: 'fix/records',
+    mergedDevelopHistory: false,
+  });
+  for (const [source, mergedDevelopHistory] of [
+    ['develop', false],
+    ['integration/experiment', false],
+    ['feature/plan', true],
+  ])
+    assert.throws(
+      () => verifyBranch({ target: 'main', source, mergedDevelopHistory }),
+      /main/i,
+    );
+  for (const source of ['main', 'fix/records', 'integration/experiment'])
+    verifyBranch({ target: 'develop', source, mergedDevelopHistory: true });
+});
+
+test('PR CI checks the proposed merge and cannot publish or deploy', () => {
+  const workflow = read('pull-request');
+  assert.match(workflow, /pull_request:\s*\n\s*branches: \[main, develop\]/);
+  assert.match(
+    workflow,
+    /BASE_SHA: \$\{\{ github\.event\.pull_request\.base\.sha \}\}/,
+  );
+  assert.match(
+    workflow,
+    /REF_HEAD: \$\{\{ github\.event\.pull_request\.head\.sha \}\}/,
+  );
+  assert.doesNotMatch(
+    workflow,
+    /pull_request_target|packages: write|contents: write|\bref:|publish-release|git push/,
+  );
+  assert.match(workflow, /node scripts\/ci\/branch-policy\.mjs/);
+  assert.match(workflow, /name: Required pull request checks/);
+});
+
+test('release validation produces evidence only after exact candidate lifecycle and recovery', () => {
+  const workflow = read('ci');
+  assert.match(workflow, /workflow_dispatch:/);
+  assert.match(workflow, /github\.ref == 'refs\/heads\/main'/);
+  assert.match(workflow, /node scripts\/ci\/release-artifact\.mjs verify/);
+  assert.match(workflow, /node scripts\/ci\/lifecycle\.mjs runtime/);
+  assert.match(workflow, /node scripts\/ci\/restore-drill\.mjs/);
+  assert.match(workflow, /node scripts\/ci\/upgrade-drill\.mjs/);
+  assert.match(workflow, /needs: \[candidate, runtime\]/);
+  assert.doesNotMatch(
+    workflow,
+    /git push|node scripts\/ci\/publish-release\.mjs|--skip-ci/,
+  );
+});
+
+test('publication is manual, main-only and leaves branch history alone', () => {
+  const workflow = read('publish-release');
+  assert.match(workflow, /workflow_dispatch:/);
+  assert.match(workflow, /github\.ref == 'refs\/heads\/main'/);
+  assert.match(workflow, /node scripts\/ci\/publish-release\.mjs/);
+  assert.doesNotMatch(
+    workflow,
+    /\bdevelop\b|git push|git commit|--skip-ci|docker build/,
+  );
+});

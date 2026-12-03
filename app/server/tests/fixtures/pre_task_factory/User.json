@@ -1,0 +1,27 @@
+{
+  "formatVersion": 2,
+  "key": "User",
+  "titleField": "displayName",
+  "persistence": "system",
+  "fields": {
+    "accountType": {"type": "short_text", "defaultValue": "human", "editability": "read_only", "hidden": true, "presentation": {"layoutEditor": false, "copyable": false}},
+    "generatedAvatar": {"type": "short_text", "editability": "read_only", "hidden": true, "presentation": {"layoutEditor": false, "copyable": false}},
+    "username": {"type": "short_text", "editability": "read_only"},
+    "email": {"type": "short_text", "required": true, "editability": "read_only"},
+    "displayName": {"type": "short_text"},
+    "recordImage": {"type": "image", "config": {"mode": "avatar"}, "presentation": {"layoutEditor": false, "copyable": false}},
+    "isSystemAdministrator": {
+      "type": "boolean", "required": true,
+      "defaultValue": false, "editability": "read_only"
+    },
+    "blockedAt": {"type": "datetime", "editability": "read_only"},
+    "credentialVersion": {
+      "type": "integer", "required": true,
+      "defaultValue": 1, "editability": "read_only"
+    }
+  },
+  "indexes": [
+    {"key": "emailUnique", "fields": ["email"], "unique": true},
+    {"key": "usernameUnique", "fields": ["username"], "unique": true}
+  ]
+}

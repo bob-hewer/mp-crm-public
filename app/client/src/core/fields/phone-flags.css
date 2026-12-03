@@ -1,0 +1,10 @@
+@font-face {
+  font-family: 'MP CRM Country Flags';
+  src: url('@resources/fonts/mp-crm-country-flags.woff') format('woff');
+  font-display: swap;
+  unicode-range: U+1F1E6-1F1FF;
+}
+
+.phone-country-label {
+  font-family: 'MP CRM Country Flags', var(--font-sans);
+}

@@ -1,0 +1,170 @@
+{
+  "short_text": [
+    {
+      "key": "minLength",
+      "kind": "integer"
+    },
+    {
+      "key": "maxLength",
+      "kind": "integer"
+    }
+  ],
+  "long_text": [
+    {
+      "key": "minLength",
+      "kind": "integer"
+    },
+    {
+      "key": "maxLength",
+      "kind": "integer"
+    }
+  ],
+  "url": [
+    {
+      "key": "minLength",
+      "kind": "integer"
+    },
+    {
+      "key": "maxLength",
+      "kind": "integer"
+    }
+  ],
+  "integer": [
+    {
+      "key": "min",
+      "kind": "integer"
+    },
+    {
+      "key": "max",
+      "kind": "integer"
+    },
+    {
+      "key": "precision",
+      "kind": "integer"
+    },
+    {
+      "key": "format",
+      "kind": "text"
+    }
+  ],
+  "duration": [
+    {
+      "key": "min",
+      "kind": "integer"
+    },
+    {
+      "key": "max",
+      "kind": "integer"
+    }
+  ],
+  "decimal": [
+    {
+      "key": "min",
+      "kind": "decimal"
+    },
+    {
+      "key": "max",
+      "kind": "decimal"
+    },
+    {
+      "key": "precision",
+      "kind": "integer"
+    },
+    {
+      "key": "format",
+      "kind": "text"
+    }
+  ],
+  "currency": [
+    {
+      "key": "min",
+      "kind": "decimal"
+    },
+    {
+      "key": "max",
+      "kind": "decimal"
+    },
+    {
+      "key": "precision",
+      "kind": "integer"
+    },
+    {
+      "key": "format",
+      "kind": "text"
+    },
+    {
+      "key": "currency",
+      "kind": "text"
+    }
+  ],
+  "multi_enum": [
+    {
+      "key": "minItems",
+      "kind": "integer"
+    },
+    {
+      "key": "maxItems",
+      "kind": "integer"
+    }
+  ],
+  "string_array": [
+    {
+      "key": "minItems",
+      "kind": "integer"
+    },
+    {
+      "key": "maxItems",
+      "kind": "integer"
+    }
+  ],
+  "multi_url": [
+    {
+      "key": "minItems",
+      "kind": "integer"
+    },
+    {
+      "key": "maxItems",
+      "kind": "integer"
+    }
+  ],
+  "email": [
+    {
+      "key": "minLength",
+      "kind": "integer"
+    },
+    {
+      "key": "maxLength",
+      "kind": "integer"
+    }
+  ],
+  "phone": [
+    {
+      "key": "minLength",
+      "kind": "integer"
+    },
+    {
+      "key": "maxLength",
+      "kind": "integer"
+    }
+  ],
+  "multi_email": [
+    {
+      "key": "minItems",
+      "kind": "integer"
+    },
+    {
+      "key": "maxItems",
+      "kind": "integer"
+    }
+  ],
+  "multi_phone": [
+    {
+      "key": "minItems",
+      "kind": "integer"
+    },
+    {
+      "key": "maxItems",
+      "kind": "integer"
+    }
+  ]
+}

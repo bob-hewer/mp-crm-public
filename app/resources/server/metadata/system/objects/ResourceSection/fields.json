@@ -1,0 +1,27 @@
+{
+  "name": {
+    "type": "short_text",
+    "required": true
+  },
+  "kind": {
+    "type": "enum",
+    "required": true,
+    "editability": "read_only_after_create",
+    "config": {
+      "options": [
+        {
+          "key": "place",
+          "labelKey": "resourcesKindPlace"
+        },
+        {
+          "key": "person",
+          "labelKey": "resourcesKindPerson"
+        },
+        {
+          "key": "equipment",
+          "labelKey": "tasksEquipment"
+        }
+      ]
+    }
+  }
+}

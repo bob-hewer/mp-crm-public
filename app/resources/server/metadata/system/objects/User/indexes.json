@@ -1,0 +1,16 @@
+[
+  {
+    "key": "emailUnique",
+    "fields": [
+      "email"
+    ],
+    "unique": true
+  },
+  {
+    "key": "usernameUnique",
+    "fields": [
+      "username"
+    ],
+    "unique": true
+  }
+]

@@ -1,0 +1,13 @@
+{
+  "owner": {
+    "kind": "many_to_one",
+    "sourceField": "owner",
+    "target": "User"
+  },
+  "folder": {
+    "kind": "many_to_one",
+    "sourceField": "folder",
+    "target": "TaskListFolder",
+    "targetField": "lists"
+  }
+}

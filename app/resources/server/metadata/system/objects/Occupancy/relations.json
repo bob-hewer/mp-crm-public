@@ -1,0 +1,22 @@
+{
+  "booking": {
+    "kind": "many_to_one",
+    "sourceField": "booking",
+    "target": "Booking"
+  },
+  "task": {
+    "kind": "many_to_one",
+    "sourceField": "task",
+    "target": "Task"
+  },
+  "resource": {
+    "kind": "many_to_one",
+    "sourceField": "resource",
+    "target": "PlanningResource"
+  },
+  "performer": {
+    "kind": "many_to_one",
+    "sourceField": "performer",
+    "target": "Performer"
+  }
+}

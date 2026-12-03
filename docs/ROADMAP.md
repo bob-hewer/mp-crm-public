@@ -1,0 +1,40 @@
+# MP CRM Roadmap
+
+## Preparing for Public Beta
+
+- Stabilize existing capabilities and resolve critical defects.
+- Improve the architecture, documentation, test coverage, and release automation.
+- Make installation, upgrade, backup, and recovery reproducible.
+
+## Platform Development
+
+- Extend metadata configuration, automation, expressions, and calculations.
+- Improve task management, resource planning, and business processes.
+- Add management of additional system administrators, including their identity
+  and conflict handling during archive restore.
+- Improve the interface, mobile interaction, performance, and reliability.
+
+## Communications
+
+- Shared and personal inboxes, with communications linked to records and business processes.
+- Messaging integrations, message templates, and communication automation.
+
+## Application Capabilities
+
+- Document and template design, with document generation from records.
+- Public forms that collect data and start business processes.
+- Expanded import, update, and duplicate handling.
+- Ready-to-use configurations for different workflows.
+
+## Integrations and Extensibility
+
+- Expand public API and external integration capabilities.
+- Extend no-code and low-code tools.
+- Document programming interfaces for extensions and application modules.
+- Enable specialized capabilities through extensions to the platform.
+
+## Stable Release
+
+Version `1.0.0` marks the end of public beta and the intended maturity milestone for the product, architecture, documentation, and operations.
+
+GitHub Issues tracks specific defects, tasks, and proposals. GitHub Discussions is the place to discuss ideas before turning them into work. Priorities may change as the project gathers feedback and identifies new requirements.

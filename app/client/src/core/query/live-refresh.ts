@@ -1,0 +1,53 @@
+import type { Query, QueryClient, QueryFilters } from '@tanstack/vue-query';
+
+interface Refresh {
+  again: boolean;
+  before: Set<() => void>;
+  done: Promise<void>;
+}
+const refreshing = new WeakMap<Query, Refresh>();
+
+/** Each Query owns its trailing read; an unrelated slow response is no barrier. */
+export async function refreshLiveQueries(
+  cache: QueryClient,
+  filters: QueryFilters,
+  before?: () => void,
+): Promise<void> {
+  const queries = cache.getQueryCache().findAll(filters);
+  if (!queries.length) {
+    await cache.invalidateQueries(filters);
+    return;
+  }
+  await Promise.all(
+    queries.map((query) => {
+      const existing = refreshing.get(query);
+      if (existing) {
+        existing.again = true;
+        if (before) existing.before.add(before);
+        return existing.done;
+      }
+      const job: Refresh = {
+        again: false,
+        before: new Set(before ? [before] : []),
+        done: Promise.resolve(),
+      };
+      job.done = Promise.resolve()
+        .then(async () => {
+          do {
+            job.again = false;
+            // A removed Query belongs to an obsolete cache/actor generation.
+            if (cache.getQueryCache().get(query.queryHash) !== query) return;
+            const exact = { queryKey: query.queryKey, exact: true };
+            await cache.cancelQueries(exact);
+            if (cache.getQueryCache().get(query.queryHash) !== query) return;
+            for (const prepare of job.before) prepare();
+            job.before.clear();
+            await cache.invalidateQueries(exact, { cancelRefetch: false });
+          } while (job.again);
+        })
+        .finally(() => refreshing.delete(query));
+      refreshing.set(query, job);
+      return job.done;
+    }),
+  );
+}

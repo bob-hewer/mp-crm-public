@@ -1,0 +1,19 @@
+{
+  "name": {
+    "type": "short_text",
+    "required": true
+  },
+  "position": {
+    "type": "integer",
+    "required": true,
+    "defaultValue": 0
+  },
+  "owner": {
+    "type": "relation",
+    "required": true,
+    "editability": "read_only_after_create"
+  },
+  "lists": {
+    "type": "relation_many"
+  }
+}

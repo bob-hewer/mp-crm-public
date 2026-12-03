@@ -1,0 +1,12 @@
+{
+  "formatVersion": 2,
+  "persistence": "physical",
+  "key": "RelationDetail",
+  "titleField": "name",
+  "fields": {
+    "name": {
+      "type": "short_text",
+      "required": true
+    }
+  }
+}

@@ -1,0 +1,9 @@
+[
+  { "hint": "main-fixed", "used": ["main-fixed", "main-fixed-1"], "expected": "main-fixed-2" },
+  { "hint": "main-field-0", "used": ["main-field-0"], "expected": "main-field-0-1" },
+  {
+    "hint": "required-abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ01234567890",
+    "used": ["required-abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ01"],
+    "expected": "required-abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ-1"
+  }
+]

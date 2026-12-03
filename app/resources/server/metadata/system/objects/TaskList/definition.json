@@ -1,0 +1,10 @@
+{
+  "formatVersion": 2,
+  "key": "TaskList",
+  "titleField": "name",
+  "serviceManaged": true,
+  "persistence": "physical",
+  "access": {
+    "ownerField": "owner"
+  }
+}

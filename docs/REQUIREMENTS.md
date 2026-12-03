@@ -1,0 +1,47 @@
+# MP CRM Requirements
+
+## Product Purpose
+
+MP CRM is a configurable platform for managing business data, tasks, resources, and business processes.
+
+The platform is designed to accommodate the needs of different organizations without being limited to a particular industry or predefined business model.
+
+Users must be able to organize their own workflows within a unified system, while administrators must be able to configure data structures, user interfaces, and business logic without modifying the source code for standard use cases.
+
+## Core Product Principles
+
+### Universality
+
+The platform must not impose a particular business model on its users. Application functionality should be built on shared platform mechanisms while allowing for specialized use cases.
+
+### Configurability
+
+Data structures, relations, views, layouts, behavior rules, access permissions, actions, and workflows must be configurable through the application itself.
+
+### Extensibility
+
+The platform aims to evolve into a general-purpose environment for building business applications, combining no-code and low-code capabilities, external integrations, and programmatic extensibility.
+
+Standard application scenarios should be implemented through platform configuration. For specialized use cases, the long-term direction includes documented programming interfaces and extension points that allow functionality to be added without modifying the platform's core source code.
+
+### Consistency
+
+Equivalent operations, mechanisms, and user interface elements must behave consistently across all areas of the application.
+
+### Self-Hosting
+
+The product must support deployment on the user's own infrastructure without mandatory dependencies on cloud services operated by the project developers.
+
+### Data Ownership
+
+Users must retain control over their data and system configuration, including the ability to back up, restore, and migrate their installations.
+
+### Security and Reliability
+
+Configuration flexibility must not compromise data integrity, access restrictions, or system reliability.
+
+## Initial Product Scope
+
+The initial implementation provides configurable objects and typed records, relations, access-controlled views and layouts, and tools for tasks and resource planning. Administrators can configure policies, calculations, actions, and workflows. Record exchange and configuration transfer serve different use cases and preserve the applicable access rules. [Architecture](ARCHITECTURE.md) describes the implemented contracts for each mechanism.
+
+Documentation for each published version must identify its storage requirements and supported upgrade, backup, and recovery procedures. [Operations](OPERATIONS.md) describes those procedures. Planned capabilities are documented in the [roadmap](ROADMAP.md).

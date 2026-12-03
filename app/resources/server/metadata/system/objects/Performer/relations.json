@@ -1,0 +1,22 @@
+{
+  "section": {
+    "kind": "many_to_one",
+    "sourceField": "section",
+    "target": "ResourceSection"
+  },
+  "bookingUsers": {
+    "kind": "many_to_many",
+    "sourceField": "bookingUsers",
+    "target": "User"
+  },
+  "managers": {
+    "kind": "many_to_many",
+    "sourceField": "managers",
+    "target": "User"
+  },
+  "contact": {
+    "kind": "many_to_one",
+    "sourceField": "contact",
+    "target": "Contact"
+  }
+}

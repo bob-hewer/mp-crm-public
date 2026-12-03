@@ -1,0 +1,6 @@
+{
+  "formatVersion": 2,
+  "key": "User",
+  "titleField": "displayName",
+  "persistence": "system"
+}

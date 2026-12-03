@@ -1,0 +1,67 @@
+<script setup lang="ts">
+import { useUiText } from '@core/i18n/ui-text';
+import { ref } from 'vue';
+import { useQueryClient } from '@tanstack/vue-query';
+import UButton from '@nuxt/ui/components/Button.vue';
+import UModal from '@nuxt/ui/components/Modal.vue';
+import { requireInjection } from '@core/runtime/injection';
+import { useNotifications } from '@core/ui/use-notifications';
+import { fieldRebuildPort } from '@core/fields/rebuild-port';
+import { JobSubmission } from '@core/http/job-submission';
+const uiText = useUiText();
+const props = defineProps<{
+  objectKey: string;
+  fieldKey: string;
+  label: string;
+  disabled?: boolean;
+}>();
+const api = requireInjection(fieldRebuildPort);
+const notices = useNotifications();
+const cache = useQueryClient();
+let submission = new JobSubmission();
+const open = ref(false);
+const busy = ref(false);
+async function start(runAutomations: boolean) {
+  if (busy.value) return;
+  busy.value = true;
+  try {
+    await api.rebuild(
+      submission.prepare({ objectKey: props.objectKey, fieldKey: props.fieldKey, runAutomations }),
+    );
+    submission = new JobSubmission();
+    open.value = false;
+    await cache.invalidateQueries({ queryKey: ['operations'] });
+    notices.success('jobQueued');
+  } catch (error) {
+    notices.error(error);
+  } finally {
+    busy.value = false;
+  }
+}
+</script>
+<template>
+  <UButton
+    color="neutral"
+    variant="outline"
+    icon="i-tabler-refresh"
+    :disabled="disabled || busy"
+    :aria-label="uiText('settingsRecalculateValue1', label)"
+    :title="uiText('settingsRecalculateValue1ForAllRecords', label)"
+    @click="open = true"
+    >{{ uiText('settingsRecalculateField') }}</UButton
+  >
+  <UModal v-model:open="open" :title="uiText('settingsRunAutomations')" :dismissible="!busy">
+    <template #body>
+      <p>
+        {{ uiText('settingsField') }}{{ label
+        }}{{ uiText('settingsWillBeRecalculatedForAllActiveRecords') }}
+      </p>
+    </template>
+    <template #footer>
+      <UButton :loading="busy" :disabled="busy" @click="start(true)">{{ uiText('yes') }}</UButton>
+      <UButton color="neutral" variant="outline" :disabled="busy" @click="start(false)">{{
+        uiText('no')
+      }}</UButton>
+    </template>
+  </UModal>
+</template>

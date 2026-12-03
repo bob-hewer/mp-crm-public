@@ -1,0 +1,268 @@
+{
+  "fields": {
+    "name": { "type": "short_text", "required": true },
+    "text": { "type": "short_text" },
+    "flag": { "type": "boolean" },
+    "count": { "type": "integer" },
+    "amount": { "type": "decimal" },
+    "price": { "type": "currency", "config": { "currency": "RUB", "precision": 2 } },
+    "memo": { "type": "long_text", "config": { "preserveEmpty": true } },
+    "website": { "type": "url" },
+    "day": { "type": "date" },
+    "time": { "type": "datetime" },
+    "probe": { "type": "short_text" }
+  },
+  "cases": [
+    {
+      "name": "scaled currency zero is not positive",
+      "filters": [{ "field": "price", "op": "gt", "value": "0" }],
+      "values": { "price": "0.00" },
+      "match": false
+    },
+    {
+      "name": "a hundredth of a currency unit is positive",
+      "filters": [{ "field": "price", "op": "gt", "value": "0" }],
+      "values": { "price": "0.01" },
+      "match": true
+    },
+    {
+      "name": "preserved empty long text is present",
+      "filters": [{ "field": "memo", "op": "is_not_null" }],
+      "values": { "memo": "" },
+      "match": true
+    },
+    {
+      "name": "URL identity uses its normalized wire value",
+      "filters": [{ "field": "website", "op": "eq", "value": "https://EXAMPLE.org" }],
+      "values": { "website": "https://example.org/" },
+      "match": true
+    },
+    {
+      "name": "absent is null",
+      "filters": [{ "field": "text", "op": "is_null" }],
+      "values": {},
+      "match": true
+    },
+    {
+      "name": "null is null",
+      "filters": [{ "field": "text", "op": "is_null" }],
+      "values": { "text": null },
+      "match": true
+    },
+    {
+      "name": "empty text normalizes to null",
+      "filters": [{ "field": "text", "op": "is_null" }],
+      "values": { "text": "" },
+      "match": true
+    },
+    {
+      "name": "false is present",
+      "filters": [{ "field": "flag", "op": "is_not_null" }],
+      "values": { "flag": false },
+      "match": true
+    },
+    {
+      "name": "false equals false",
+      "filters": [{ "field": "flag", "op": "eq", "value": false }],
+      "values": { "flag": false },
+      "match": true
+    },
+    {
+      "name": "zero is present",
+      "filters": [{ "field": "count", "op": "is_not_null" }],
+      "values": { "count": 0 },
+      "match": true
+    },
+    {
+      "name": "null does not equal an operand",
+      "filters": [{ "field": "count", "op": "ne", "value": 0 }],
+      "values": { "count": null },
+      "match": false
+    },
+    {
+      "name": "empty in",
+      "filters": [{ "field": "count", "op": "in", "value": [] }],
+      "values": {},
+      "match": false
+    },
+    {
+      "name": "empty not in",
+      "filters": [{ "field": "count", "op": "not_in", "value": [] }],
+      "values": {},
+      "match": true
+    },
+    {
+      "name": "membership uses typed values",
+      "filters": [{ "field": "amount", "op": "in", "value": ["1.000", "2"] }],
+      "values": { "amount": "1" },
+      "match": true
+    },
+    {
+      "name": "exact decimal equality",
+      "filters": [{ "field": "amount", "op": "eq", "value": "9007199254740993.0001" }],
+      "values": { "amount": "9007199254740993.00010" },
+      "match": true
+    },
+    {
+      "name": "exact decimal ordering",
+      "filters": [{ "field": "amount", "op": "gt", "value": "9007199254740993.0001" }],
+      "values": { "amount": "9007199254740993.0002" },
+      "match": true
+    },
+    {
+      "name": "negative decimal ordering",
+      "filters": [{ "field": "amount", "op": "lt", "value": "-0.001" }],
+      "values": { "amount": "-0.01" },
+      "match": true
+    },
+    {
+      "name": "Russian literal substring",
+      "filters": [{ "field": "text", "op": "contains", "value": "ПРИВЕТ_%" }],
+      "values": { "text": "Ну привет_%!" },
+      "match": true
+    },
+    {
+      "name": "full Unicode case folding",
+      "filters": [{ "field": "text", "op": "contains", "value": "STRASSE Σ" }],
+      "values": { "text": "Straße ς" },
+      "match": true
+    },
+    {
+      "name": "negative text predicate",
+      "filters": [{ "field": "text", "op": "not_starts_with", "value": "ПРИВЕТ" }],
+      "values": { "text": "До свидания" },
+      "match": true
+    },
+    {
+      "name": "date ordering",
+      "filters": [{ "field": "day", "op": "gte", "value": "2026-10-01" }],
+      "values": { "day": "2026-10-02" },
+      "match": true
+    },
+    {
+      "name": "datetime offsets compare as instants",
+      "filters": [{ "field": "time", "op": "eq", "value": "2026-10-01T10:00:00Z" }],
+      "values": { "time": "2026-10-01T13:00:00+03:00" },
+      "match": true
+    },
+    {
+      "name": "and and or groups",
+      "filters": [
+        {
+          "logic": "or",
+          "filters": [
+            { "field": "flag", "op": "eq", "value": true },
+            {
+              "logic": "and",
+              "filters": [
+                { "field": "count", "op": "eq", "value": 0 },
+                { "field": "text", "op": "is_null" }
+              ]
+            }
+          ]
+        }
+      ],
+      "values": { "count": 0 },
+      "match": true
+    },
+    {
+      "name": "membership rejects an operand that decodes to null",
+      "filters": [{ "field": "text", "op": "not_in", "value": [""] }],
+      "values": {},
+      "valid": false
+    },
+    {
+      "name": "unknown field is rejected",
+      "filters": [{ "field": "secret", "op": "eq", "value": 0 }],
+      "values": {},
+      "valid": false
+    },
+    {
+      "name": "unknown operator is rejected",
+      "filters": [{ "field": "text", "op": "eval", "value": "anything" }],
+      "values": {},
+      "valid": false
+    },
+    {
+      "name": "dynamic operand reads another local field",
+      "filters": [{ "field": "text", "op": "eq", "value": { "$field": "name" } }],
+      "values": { "name": "Same", "text": "Same" },
+      "match": true
+    },
+    {
+      "name": "expression transforms a local value",
+      "filters": [
+        { "field": "text", "op": "eq", "value": { "$expr": "upper(currentRecord.values.name)" } }
+      ],
+      "values": { "name": "low", "text": "LOW" },
+      "match": true
+    },
+    { "name": "empty condition is rejected", "filters": [], "values": {}, "valid": false },
+    {
+      "name": "empty group is rejected",
+      "filters": [{ "logic": "and", "filters": [] }],
+      "values": {},
+      "valid": false
+    },
+    {
+      "name": "null eq operand is rejected",
+      "filters": [{ "field": "text", "op": "eq", "value": null }],
+      "values": {},
+      "valid": false
+    },
+    {
+      "name": "null membership operand is rejected",
+      "filters": [{ "field": "count", "op": "in", "value": [null] }],
+      "values": {},
+      "valid": false
+    },
+    {
+      "name": "foreign shape is rejected",
+      "filters": [{ "field": "flag", "op": "is_null", "value": true }],
+      "values": {},
+      "valid": false
+    },
+    {
+      "name": "datetime microseconds",
+      "filters": [{ "field": "time", "op": "gt", "value": "2026-10-01T10:00:00.000001Z" }],
+      "values": { "time": "2026-10-01T13:00:00.000002+03:00" },
+      "match": true
+    },
+    {
+      "name": "currency rule precision follows field configuration",
+      "filters": [{ "field": "price", "op": "gt", "value": "0.000" }],
+      "values": {},
+      "valid": false
+    },
+    {
+      "name": "currency rules reject noncanonical leading zeroes",
+      "filters": [{ "field": "price", "op": "gt", "value": "00" }],
+      "values": {},
+      "valid": false
+    },
+    {
+      "name": "decimal exponent is outside the portable rule subset",
+      "filters": [{ "field": "amount", "op": "eq", "value": "1e3" }],
+      "values": {},
+      "valid": false
+    },
+    {
+      "name": "basic date is outside the portable rule subset",
+      "filters": [{ "field": "day", "op": "eq", "value": "20261001" }],
+      "values": {},
+      "valid": false
+    },
+    {
+      "name": "datetime requires canonical separator",
+      "filters": [{ "field": "time", "op": "eq", "value": "2026-10-01 10:00:00Z" }],
+      "values": {},
+      "valid": false
+    },
+    {
+      "name": "datetime rejects midnight hour 24",
+      "filters": [{ "field": "time", "op": "eq", "value": "2026-10-01T24:00:00Z" }],
+      "values": {},
+      "valid": false
+    }
+  ]
+}

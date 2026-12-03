@@ -1,0 +1,6 @@
+# The explicit external mode excludes the bundled PostgreSQL container.
+services:
+  db:
+    profiles: [disabled-bundled-db]
+  install:
+    depends_on: !reset {}

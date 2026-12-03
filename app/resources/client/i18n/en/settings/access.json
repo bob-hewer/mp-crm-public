@@ -1,0 +1,21 @@
+{
+  "commonRoleName": "Common",
+  "access": "Assignment",
+  "block": "Block",
+  "blocked": "Blocked",
+  "denied": "Denied",
+  "objectAccess": "Object access",
+  "objectAccessHelp": "Role permissions for this object. Role policies remain the single source of truth.",
+  "ownershipHelp": "Select to-one relations to User and Group. Changing installed assignment mappings requires a supported migration.",
+  "passwordHelp": "At least 14 characters. Passwords never enter configuration drafts.",
+  "permissionArchive": "Archiving",
+  "permissionCreate": "Create",
+  "permissionDelete": "Delete",
+  "permissionRestore": "Restoration",
+  "permissionUpdate": "Edit",
+  "permissions": "Permissions",
+  "policyRevision": "Policyrevision",
+  "resetPassword": "Resetpassword",
+  "roles": "Roles",
+  "unblock": "Unblock"
+}

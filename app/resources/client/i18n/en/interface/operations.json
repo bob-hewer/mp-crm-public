@@ -1,0 +1,7 @@
+{
+  "operationsAttempt": "Attempt",
+  "operationsContinue": "Continue",
+  "operationsProcessed": "Processed",
+  "operationsProcessedHelp": "Processed:",
+  "operationsTheJobFailedNoDetailedReasonWas": "The job failed. No detailed reason was saved for this attempt."
+}

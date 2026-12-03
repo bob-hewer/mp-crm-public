@@ -1,0 +1,7 @@
+# Cache
+
+PostgreSQL and the applied resource model remain authoritative. [SharedCache](../../app/server/src/mp_crm/core/cache/shared.py) bounds cache I/O and treats backend errors and timeouts as misses for reads. The Redis implementation is a replaceable adapter. Business record access still goes through authorized database queries.
+
+A [cache key](../../app/server/src/mp_crm/core/cache/key.py) carries deployment namespace, consumer namespace, identity and authoritative revision. Consumer revisions prevent stale values from being mistaken for current data. Old entries expire by TTL. Prepared metadata, policy inputs, access plans and session state use explicit snapshot codecs and revision proofs.
+
+Changes to a cached model should update the authoritative revision and prove that consumers reject incompatible snapshots. See [cache publication tests](../../app/server/tests/test_cache_publication.py) and [runtime proof tests](../../app/server/tests/test_runtime_cache_proof_postgres.py).

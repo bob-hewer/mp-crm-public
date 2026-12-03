@@ -1,0 +1,29 @@
+import type { FieldDescriptor } from '@core/metadata/contracts';
+import type { ControlDraft } from '@core/forms/record-draft';
+export interface ControlProps {
+  input: string | boolean;
+  field: FieldDescriptor;
+  disabled?: boolean;
+  readOnly?: boolean;
+  invalid?: boolean;
+  describedBy?: string;
+  quiet?: boolean;
+  /** Display the same quiet control without its interactive machinery until focus. */
+  dormant?: boolean;
+  heading?: boolean;
+  placeholder?: string;
+  pills?: boolean;
+  optionIcon?: string;
+  allDay?: boolean;
+  variant?: 'ghost' | 'outline';
+  resetKey?: number;
+  substitutionLabel?: string;
+  id?: string;
+  label?: string;
+  objectKey?: string;
+  recordId?: string;
+  modelRevision?: string;
+  recordVersion?: number;
+  optionsPurpose?: 'select' | 'filter' | 'authoring' | 'default';
+  controlDraft?: ControlDraft;
+}

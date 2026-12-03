@@ -1,0 +1,7 @@
+{
+  "default": ["general", "formula", "storage", "typeConfig", "defaultValue"],
+  "lookup": ["general", "calculation", "storage"],
+  "rollup": ["general", "calculation", "storage"],
+  "relation": ["general"],
+  "relation_many": ["general"]
+}

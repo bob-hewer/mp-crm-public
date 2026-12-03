@@ -1,0 +1,209 @@
+"""Unsaved calculations share canonical arithmetic, dependency ACL and revisions."""
+
+from __future__ import annotations
+
+from decimal import Decimal
+from http import HTTPStatus
+from typing import TYPE_CHECKING, cast
+from unittest.mock import AsyncMock, patch
+
+import pytest
+from sqlalchemy import func, select
+
+from mp_crm.core.access.models import Permission
+from mp_crm.orm.calculations.runtime import CalculationRuntime
+from mp_crm.orm.execution.tables import audit, events, jobs
+from mp_crm.records.writer import RecordWriter
+from tests.test_access_postgres import (
+    assign_test_role,
+    permission_rules,
+    setup_access_scenario,
+)
+from tests.test_auth_postgres import run_http_scenario
+from tests.test_calculations_metadata import relation_documents, scalar_document
+from tests.test_calculations_postgres import apply_test_definitions, set_test_project
+
+if TYPE_CHECKING:
+    import httpx
+
+    from tests.test_identity_postgres import IdentityHarness
+
+pytestmark = pytest.mark.integration
+
+
+async def execution_counts(harness: IdentityHarness) -> tuple[int, ...]:
+    async with harness.database.engine.connect() as connection:
+        return tuple(
+            [
+                int(
+                    (
+                        await connection.execute(
+                            select(func.count()).select_from(table)
+                        )
+                    ).scalar_one()
+                )
+                for table in (audit, events, jobs)
+            ]
+        )
+
+
+@pytest.mark.parametrize("storage", ["column", "virtual"])
+def test_scalar_preview_exact_create_update_and_revision_fences(storage: str) -> None:
+    async def scenario(client: httpx.AsyncClient, harness: IdentityHarness) -> None:
+        case = await setup_access_scenario(client, harness)
+        source = scalar_document({"enabled": True, "expression": "quantity * price"})
+        fields = cast("dict[str, dict[str, object]]", source["fields"])
+        fields["total"]["storage"] = storage
+        await apply_test_definitions(harness, [source])
+        writer = await harness.container.get(RecordWriter)
+        row = await writer.create(
+            "CalcScalar", {"name": "A", "quantity": 3, "price": "0.10"}
+        )
+        url = f"/api/records/CalcScalar/{row.id}"
+        saved = (await client.get(url)).json()
+        metadata = await client.get(
+            "/api/metadata/objects/CalcScalar", headers=case.admin_headers
+        )
+        assert metadata.status_code == HTTPStatus.OK, metadata.text
+        total = next(
+            item for item in metadata.json()["fields"] if item["key"] == "total"
+        )
+        assert total["previewInputs"] == ["price", "quantity"]
+        payload = {
+            "recordId": str(row.id),
+            "expectedVersion": saved["version"],
+            "modelRevision": saved["modelRevision"],
+            "values": {"quantity": 7},
+        }
+        before = await execution_counts(harness)
+        with patch.object(
+            CalculationRuntime,
+            "read",
+            AsyncMock(side_effect=AssertionError("obsolete evaluation")),
+        ):
+            response = await client.post(
+                "/api/records/CalcScalar/preview",
+                headers=case.admin_headers,
+                json=payload,
+            )
+        assert response.status_code == HTTPStatus.OK, response.text
+        assert Decimal(response.json()["values"]["total"]) == Decimal("0.70")
+        created = await client.post(
+            "/api/records/CalcScalar/preview",
+            headers=case.admin_headers,
+            json={
+                "modelRevision": saved["modelRevision"],
+                "values": {"quantity": 3, "price": "0.10"},
+            },
+        )
+        assert created.status_code == HTTPStatus.OK, created.text
+        assert Decimal(created.json()["values"]["total"]) == Decimal("0.30")
+        for override, status in (
+            ({"expectedVersion": saved["version"] + 1}, HTTPStatus.CONFLICT),
+            ({"modelRevision": "0" * 64}, HTTPStatus.CONFLICT),
+            ({"values": {"total": "99"}}, HTTPStatus.FORBIDDEN),
+        ):
+            rejected = await client.post(
+                "/api/records/CalcScalar/preview",
+                headers=case.admin_headers,
+                json={**payload, **override},
+            )
+            assert rejected.status_code == status, rejected.text
+        no_csrf = await client.post("/api/records/CalcScalar/preview", json=payload)
+        assert no_csrf.status_code == HTTPStatus.FORBIDDEN
+        assert await execution_counts(harness) == before
+        # The ordinary GET is observed and itself adds record.read to the journal.
+        assert (await client.get(url)).json() == saved
+
+    run_http_scenario(scenario)
+
+
+def test_relation_preview_is_readonly_and_authorizes_results_independently() -> None:
+    async def scenario(client: httpx.AsyncClient, harness: IdentityHarness) -> None:
+        case = await setup_access_scenario(client, harness)
+        await apply_test_definitions(harness, relation_documents())
+        writer = await harness.container.get(RecordWriter)
+        project = await writer.create("CalcProject", {"name": "P"})
+        a = await writer.create(
+            "CalcItem", {"name": "A", "amount": "0.10", "status": "paid"}
+        )
+        b = await writer.create(
+            "CalcItem", {"name": "B", "amount": "0.20", "status": "open"}
+        )
+        await set_test_project(harness, case.admin_id, a, project)
+        await set_test_project(harness, case.admin_id, b, project)
+        url = f"/api/records/CalcProject/{project.id}"
+        saved = (await client.get(url)).json()
+        before = await execution_counts(harness)
+        payload = {
+            "recordId": str(project.id),
+            "expectedVersion": saved["version"],
+            "modelRevision": saved["modelRevision"],
+        }
+        response = await client.post(
+            "/api/records/CalcProject/preview",
+            headers=case.admin_headers,
+            json={**payload, "values": {"items": [str(a.id)]}},
+        )
+        assert response.status_code == HTTPStatus.OK, response.text
+        values = response.json()["values"]
+        assert Decimal(values["total"]) == Decimal("0.10")
+        assert values["count"] == 1
+        assert values["names"] == ["A"]
+        empty = await client.post(
+            "/api/records/CalcProject/preview",
+            headers=case.admin_headers,
+            json={**payload, "values": {"items": []}},
+        )
+        assert empty.status_code == HTTPStatus.OK, empty.text
+        assert empty.json()["values"]["count"] == 0
+        assert empty.json()["values"]["names"] == []
+        assert await execution_counts(harness) == before
+        # The ordinary GET is observed and itself adds record.read to the journal.
+        assert (await client.get(url)).json() == saved
+        await permission_rules(
+            harness,
+            case,
+            Permission("CalcProject", "read", "all"),
+            Permission("CalcProject", "update", "all"),
+            Permission("CalcProject", "relate", "all"),
+            Permission("CalcItem", "read", "all"),
+            Permission("CalcItem", "read", "denied", "amount"),
+        )
+        await assign_test_role(harness, case)
+        member = await client.post(
+            "/api/records/CalcProject/preview",
+            headers=case.member_headers,
+            json={**payload, "values": {"items": [str(a.id)]}},
+        )
+        assert member.status_code == HTTPStatus.OK, member.text
+        assert member.json()["values"]["total"] == "0.10"
+        assert member.json()["values"]["paidTotal"] == "0.10"
+        assert member.json()["values"]["count"] == 1
+        await permission_rules(
+            harness,
+            case,
+            Permission("CalcProject", "read", "all"),
+            Permission("CalcProject", "update", "all"),
+            Permission("CalcProject", "relate", "all"),
+        )
+        denied = await client.post(
+            "/api/records/CalcProject/preview",
+            headers=case.member_headers,
+            json={**payload, "values": {"items": [str(a.id)]}},
+        )
+        assert denied.status_code == HTTPStatus.FORBIDDEN, denied.text
+        hidden = await client.post(
+            "/api/records/CalcProject/preview",
+            headers=case.member_headers,
+            json={**payload, "values": {"name": "Draft"}},
+        )
+        assert hidden.status_code == HTTPStatus.OK, hidden.text
+        assert hidden.json()["values"] == {
+            "total": "0.30",
+            "paidTotal": "0.10",
+            "count": 2,
+            "names": saved["values"]["names"],
+        }
+
+    run_http_scenario(scenario)

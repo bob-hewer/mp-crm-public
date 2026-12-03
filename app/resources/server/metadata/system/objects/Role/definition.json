@@ -1,0 +1,6 @@
+{
+  "formatVersion": 2,
+  "key": "Role",
+  "titleField": "name",
+  "persistence": "system"
+}

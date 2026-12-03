@@ -1,0 +1,299 @@
+@layer components {
+  .crm-calendar {
+    --fc-classic-background: var(--surface);
+    --fc-classic-foreground: var(--ink);
+    --fc-classic-faint: var(--surface);
+    --fc-classic-muted: var(--surface-muted);
+    --fc-classic-strong: var(--line-strong);
+    --fc-classic-faint-foreground: var(--muted);
+    --fc-classic-muted-foreground: var(--muted-strong);
+    --fc-classic-border: color-mix(in srgb, var(--line) 45%, transparent);
+    --fc-classic-strong-border: var(--line);
+    --fc-classic-primary: var(--brand);
+    --fc-classic-event: var(--brand);
+    --fc-classic-event-contrast: var(--ink);
+    --fc-classic-highlight: color-mix(in srgb, var(--brand) 8%, transparent);
+    --fc-classic-today: color-mix(in srgb, var(--brand) 1%, transparent);
+    font-family: var(--font-sans);
+    color: var(--ink);
+  }
+
+  .crm-calendar .calendar-event {
+    border: 0 !important;
+    border-left: 2px solid var(--fc-event-color, var(--brand)) !important;
+    border-radius: 3px;
+    color: var(--ink) !important;
+    background: color-mix(
+      in srgb,
+      var(--fc-event-color, var(--brand)) 22%,
+      var(--surface)
+    ) !important;
+    box-shadow: none;
+    overflow: hidden;
+  }
+
+  .crm-calendar .calendar-event:focus-visible,
+  .crm-calendar .calendar-all-day-divider:focus-visible {
+    outline: 2px solid var(--brand);
+    outline-offset: -2px;
+  }
+
+  .crm-calendar .calendar-event-inner {
+    color: var(--ink) !important;
+    padding: 0;
+  }
+
+  .calendar-event-content {
+    padding: 3px 6px;
+    overflow: hidden;
+    min-width: 0;
+  }
+  .calendar-event-title {
+    font-size: 12px;
+    line-height: 16px;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .calendar-event-time {
+    font-size: 10px;
+    line-height: 14px;
+    color: var(--muted);
+  }
+  .crm-calendar:is([data-view='week'], [data-view='day']) .calendar-event--timed {
+    container: timed-event / size;
+  }
+  @container timed-event (height < 36px) {
+    .calendar-event-content > :not(.calendar-event-title) {
+      display: none;
+    }
+  }
+  @container timed-event (height < 16px) {
+    .calendar-event-content {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      padding-block: 0;
+    }
+    .calendar-event-title {
+      min-width: 0;
+    }
+  }
+  .calendar-event--all-day .calendar-event-content {
+    padding: 1px 5px;
+  }
+  .calendar-event--list .calendar-event-content {
+    display: flex;
+    gap: 12px;
+    align-items: center;
+  }
+  .crm-calendar .calendar-hour-lane {
+    border-color: color-mix(in srgb, var(--line) 30%, transparent);
+  }
+  .crm-calendar .calendar-hour-label {
+    color: var(--muted);
+    font-size: 10px;
+    border-color: transparent !important;
+  }
+  .crm-calendar .calendar-hour-text {
+    display: inline-block;
+    transform: translateY(calc(-50% - 3px));
+    font-variant-numeric: tabular-nums;
+    line-height: 12px;
+    padding: 0 8px;
+  }
+  .crm-calendar .calendar-day-header {
+    font-size: 12px;
+    font-weight: 400;
+  }
+  .crm-calendar .calendar-day-header.calendar-day--today {
+    color: var(--brand);
+  }
+  .crm-calendar .calendar-day-lane.calendar-day--today,
+  .crm-calendar .calendar-day-cell.calendar-day--today {
+    background: var(--fc-classic-today);
+  }
+  .crm-calendar .calendar-all-day-divider {
+    cursor: row-resize;
+    touch-action: none;
+    height: 5px;
+    background: var(--surface-muted);
+    border-color: var(--line);
+  }
+  .crm-calendar .calendar-all-day-row {
+    min-height: 24px;
+  }
+  .crm-calendar[data-manual-all-day='true'] .calendar-all-day-row {
+    height: var(--calendar-all-day-height);
+    min-height: 24px;
+    max-height: var(--calendar-all-day-height);
+    flex: 0 0 var(--calendar-all-day-height);
+    overflow: hidden;
+  }
+  .crm-calendar[data-manual-all-day='true'] .calendar-all-day-row .calendar-day-cell {
+    height: var(--calendar-all-day-height);
+    max-height: var(--calendar-all-day-height);
+    overflow: hidden;
+  }
+
+  .kanban-card {
+    flex-shrink: 0;
+    transition:
+      border-color 120ms,
+      box-shadow 120ms,
+      opacity 120ms,
+      margin 160ms ease-out;
+  }
+
+  .kanban-cards {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .kanban-card[data-movable='true'] {
+    user-select: none;
+    cursor: grab;
+    touch-action: none;
+  }
+
+  .kanban-card:hover {
+    border-color: var(--line-strong);
+    box-shadow: var(--shadow-sm);
+  }
+
+  .kanban-card__field {
+    display: grid;
+    min-height: 20px;
+    grid-template-columns: minmax(76px, 0.42fr) minmax(0, 1fr);
+    gap: 8px;
+    align-items: center;
+  }
+
+  .kanban-card__field-label {
+    overflow: hidden;
+    color: var(--muted);
+    font-size: 10px;
+    font-weight: 600;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .kanban-drop-space {
+    flex-shrink: 0;
+    height: var(--kanban-drop-height, 108px);
+    border: 1px dashed var(--line-strong);
+    border-radius: var(--radius-md);
+  }
+}
+
+.kanban-board {
+  height: var(--kanban-height, calc(100dvh - 15rem));
+  min-height: 0;
+  border-radius: var(--radius-md);
+  overflow: hidden;
+}
+.kanban-scroll {
+  height: 100%;
+  min-height: 0;
+  box-sizing: border-box;
+  overflow-y: hidden;
+}
+.kanban-board > .kanban-scroll {
+  scrollbar-width: none;
+}
+.kanban-board > .kanban-scroll::-webkit-scrollbar {
+  display: none;
+}
+.kanban-horizontal-scroll {
+  position: absolute;
+  inset-inline: 0;
+  bottom: 0;
+  z-index: 1;
+  height: 8px;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+.kanban-horizontal-scroll > div {
+  height: 1px;
+}
+.kanban-column {
+  height: 100%;
+  min-height: 0;
+  border-radius: var(--radius-md);
+  overflow: hidden;
+}
+.kanban-column--expanded {
+  width: var(--kanban-column-width, 300px);
+}
+.kanban-cards {
+  padding: 8px max(0px, calc(8px - var(--kanban-scrollbar-width, 0px))) 0 8px;
+  scrollbar-gutter: auto;
+}
+.crm-calendar-surface {
+  border-radius: var(--radius-md);
+}
+
+.calendar-toolbar button {
+  height: 28px;
+  box-sizing: border-box;
+}
+
+.condition-value .date-control,
+.condition-value .duration-control {
+  width: auto !important;
+  max-width: 100%;
+}
+.condition-substitution {
+  flex-shrink: 0;
+  height: 32px;
+  min-width: 32px;
+  justify-content: center;
+  font-style: italic;
+  font-weight: 600;
+}
+
+.kanban-card__field .boolean-control {
+  height: 20px;
+  padding-inline: 0;
+}
+
+/* Actual mobile device mode (not a narrow desktop window): one kanban column/page. */
+:root[data-interface='mobile'] .kanban-board[data-mobile-kanban='true'] .kanban-scroll {
+  scroll-snap-type: x mandatory;
+  scroll-padding-inline: 0;
+  overscroll-behavior-x: contain;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+  touch-action: pan-y;
+}
+:root[data-interface='mobile']
+  .kanban-board[data-mobile-kanban='true']
+  .kanban-scroll::-webkit-scrollbar {
+  display: none;
+}
+:root[data-interface='mobile']
+  .kanban-board[data-mobile-kanban='true'][data-swiping='true']
+  .kanban-scroll {
+  scroll-snap-type: none;
+}
+:root[data-interface='mobile'] .kanban-board[data-mobile-kanban='true'] .kanban-column {
+  flex: 0 0 calc(100vw - 28px);
+  width: calc(100vw - 28px) !important;
+  max-width: calc(100vw - 28px);
+  min-width: 0;
+  scroll-snap-align: start;
+  scroll-snap-stop: always;
+}
+:root[data-interface='mobile'] .kanban-board[data-mobile-kanban='true'] .kanban-card,
+:root[data-interface='mobile']
+  .kanban-board[data-mobile-kanban='true']
+  .kanban-card[data-movable='true'] {
+  touch-action: pan-y;
+  user-select: none;
+  -webkit-user-select: none;
+}
+:root[data-interface='mobile'] .kanban-board[data-mobile-kanban='true'] .kanban-horizontal-scroll {
+  display: none;
+}

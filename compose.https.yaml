@@ -1,0 +1,7 @@
+services:
+  web:
+    environment:
+      MP_CRM_WEB_ADDRESS: ${MP_CRM_WEB_ADDRESS:?Set MP_CRM_WEB_ADDRESS to the public DNS hostname}
+    ports: !override
+      - '${WEB_HOST:-127.0.0.1}:${WEB_HTTP_PORT:-80}:3080'
+      - '${WEB_HOST:-127.0.0.1}:${WEB_PORT:-443}:3443'

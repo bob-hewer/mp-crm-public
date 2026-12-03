@@ -1,0 +1,7 @@
+{
+  "formatVersion": 2,
+  "key": "ResourceSection",
+  "titleField": "name",
+  "serviceManaged": true,
+  "persistence": "physical"
+}

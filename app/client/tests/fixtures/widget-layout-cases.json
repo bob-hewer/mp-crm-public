@@ -1,0 +1,290 @@
+[
+  {
+    "name": "valid groups and arbitrary spans",
+    "valid": true,
+    "layout": {
+      "formatVersion": 4,
+      "entity": "WorkItem",
+      "kind": "detail",
+      "left": ["$createdAt"],
+      "startTab": "main",
+      "tabs": [
+        {
+          "id": "main",
+          "widgets": [
+            {
+              "id": "nameWidget",
+              "kind": "field",
+              "field": "name",
+              "x": 0,
+              "y": 0,
+              "width": 5,
+              "height": 1
+            },
+            {
+              "id": "groupWidget",
+              "kind": "group",
+              "x": 5,
+              "y": 0,
+              "width": 7,
+              "height": 3,
+              "title": "Group",
+              "children": [
+                {
+                  "id": "statusWidget",
+                  "kind": "field",
+                  "field": "status",
+                  "x": 0,
+                  "y": 0,
+                  "width": 12,
+                  "height": 1
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "name": "overlap",
+    "valid": false,
+    "layout": {
+      "formatVersion": 4,
+      "entity": "WorkItem",
+      "kind": "detail",
+      "left": [],
+      "startTab": "main",
+      "tabs": [
+        {
+          "id": "main",
+          "widgets": [
+            {
+              "id": "one",
+              "kind": "field",
+              "field": "name",
+              "x": 0,
+              "y": 0,
+              "width": 8,
+              "height": 1
+            },
+            {
+              "id": "two",
+              "kind": "field",
+              "field": "status",
+              "x": 7,
+              "y": 0,
+              "width": 5,
+              "height": 1
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "name": "out of grid",
+    "valid": false,
+    "layout": {
+      "formatVersion": 4,
+      "entity": "WorkItem",
+      "kind": "detail",
+      "left": [],
+      "startTab": "main",
+      "tabs": [
+        {
+          "id": "main",
+          "widgets": [
+            {
+              "id": "one",
+              "kind": "field",
+              "field": "name",
+              "x": 10,
+              "y": 0,
+              "width": 3,
+              "height": 1
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "name": "duplicate field",
+    "valid": false,
+    "layout": {
+      "formatVersion": 4,
+      "entity": "WorkItem",
+      "kind": "detail",
+      "left": ["name"],
+      "startTab": "main",
+      "tabs": [
+        {
+          "id": "main",
+          "widgets": [
+            {
+              "id": "one",
+              "kind": "field",
+              "field": "name",
+              "x": 0,
+              "y": 0,
+              "width": 12,
+              "height": 1
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "name": "unknown start tab",
+    "valid": false,
+    "layout": {
+      "formatVersion": 4,
+      "entity": "WorkItem",
+      "kind": "detail",
+      "left": [],
+      "startTab": "missing",
+      "tabs": [
+        {
+          "id": "main",
+          "widgets": []
+        }
+      ]
+    }
+  },
+  {
+    "name": "duplicate stable ID",
+    "valid": false,
+    "layout": {
+      "formatVersion": 4,
+      "entity": "WorkItem",
+      "kind": "detail",
+      "left": [],
+      "startTab": "main",
+      "tabs": [
+        {
+          "id": "main",
+          "widgets": [
+            {
+              "id": "main",
+              "kind": "actions",
+              "x": 0,
+              "y": 0,
+              "width": 12,
+              "height": 1
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "name": "half units stack without overlap",
+    "valid": true,
+    "layout": {
+      "formatVersion": 4,
+      "entity": "WorkItem",
+      "kind": "detail",
+      "left": [],
+      "startTab": "half",
+      "tabs": [
+        {
+          "id": "half",
+          "widgets": [
+            {
+              "id": "half-a",
+              "kind": "field",
+              "field": "name",
+              "x": 0,
+              "y": 0,
+              "width": 12,
+              "height": 0.5
+            },
+            {
+              "id": "half-b",
+              "kind": "field",
+              "field": "secret",
+              "x": 0,
+              "y": 0.5,
+              "width": 12,
+              "height": 0.5
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "name": "fractional whole widget size",
+    "valid": false,
+    "layout": {
+      "formatVersion": 4,
+      "entity": "WorkItem",
+      "kind": "detail",
+      "left": [],
+      "startTab": "half",
+      "tabs": [
+        {
+          "id": "half",
+          "widgets": [
+            {
+              "id": "half-a",
+              "kind": "field",
+              "field": "name",
+              "x": 0,
+              "y": 0,
+              "width": 12,
+              "height": 1.5
+            },
+            {
+              "id": "half-b",
+              "kind": "field",
+              "field": "secret",
+              "x": 0,
+              "y": 0.5,
+              "width": 12,
+              "height": 0.5
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "name": "fractional placement off half-grid",
+    "valid": false,
+    "layout": {
+      "formatVersion": 4,
+      "entity": "WorkItem",
+      "kind": "detail",
+      "left": [],
+      "startTab": "half",
+      "tabs": [
+        {
+          "id": "half",
+          "widgets": [
+            {
+              "id": "half-a",
+              "kind": "field",
+              "field": "name",
+              "x": 0,
+              "y": 0.25,
+              "width": 12,
+              "height": 0.5
+            },
+            {
+              "id": "half-b",
+              "kind": "field",
+              "field": "secret",
+              "x": 0,
+              "y": 0.5,
+              "width": 12,
+              "height": 0.5
+            }
+          ]
+        }
+      ]
+    }
+  }
+]

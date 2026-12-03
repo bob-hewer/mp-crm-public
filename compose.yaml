@@ -1,0 +1,256 @@
+name: ${COMPOSE_PROJECT_NAME:-mp-crm}
+
+x-server: &server
+  image: ${MP_CRM_IMAGE:-mp-crm:local}
+  environment: &runtime-environment
+    MP_CRM_ENV: ${MP_CRM_ENV:-production}
+    MP_CRM_LOG_LEVEL: ${MP_CRM_LOG_LEVEL:-INFO}
+    MP_CRM_TIME_ZONE: ${MP_CRM_TIME_ZONE:-UTC}
+    MP_CRM_REQUEST_PROFILING_ENABLED: ${MP_CRM_REQUEST_PROFILING_ENABLED:-false}
+    MP_CRM_BIND_HOST: 0.0.0.0
+    MP_CRM_PORT: '3201'
+    MP_CRM_TRUSTED_PROXIES: ${MP_CRM_TRUSTED_PROXIES:-[]}
+    PGSSLMODE: ${MP_CRM_DATABASE_SSLMODE:-prefer}
+    PGSSLROOTCERT: ${MP_CRM_DATABASE_SSLROOTCERT:-}
+    MP_CRM_DATABASE_HOST: ${MP_CRM_DATABASE_HOST:-db}
+    MP_CRM_DATABASE_PORT: ${MP_CRM_DATABASE_PORT:-5432}
+    MP_CRM_DATABASE_NAME: ${POSTGRES_DB:-mp_crm}
+    MP_CRM_DATABASE_USER: ${MP_CRM_RUNTIME_DATABASE_USER:-mp_crm_runtime}
+    MP_CRM_DATABASE_PASSWORD: ${MP_CRM_RUNTIME_DATABASE_PASSWORD:?MP_CRM_RUNTIME_DATABASE_PASSWORD is required}
+    MP_CRM_DATABASE_POOL_SIZE: ${MP_CRM_DATABASE_POOL_SIZE:-5}
+    MP_CRM_DATABASE_MAX_OVERFLOW: ${MP_CRM_DATABASE_MAX_OVERFLOW:-2}
+    MP_CRM_DATABASE_POOL_TIMEOUT_SECONDS: ${MP_CRM_DATABASE_POOL_TIMEOUT_SECONDS:-5}
+    MP_CRM_DATABASE_PROBE_TIMEOUT_SECONDS: ${MP_CRM_DATABASE_PROBE_TIMEOUT_SECONDS:-2}
+    MP_CRM_PUBLISHER_URL: http://publisher:3201
+    MP_CRM_RESTORE_URL: http://restore:3201
+    MP_CRM_AUTH_WEB_ORIGIN: ${MP_CRM_AUTH_WEB_ORIGIN:?MP_CRM_AUTH_WEB_ORIGIN is required}
+    MP_CRM_AUTH_COOKIE_NAME: ${MP_CRM_AUTH_COOKIE_NAME:-mp_crm_session}
+    MP_CRM_SESSION_IDLE_MINUTES: ${MP_CRM_SESSION_IDLE_MINUTES:-60}
+    MP_CRM_SESSION_ABSOLUTE_HOURS: ${MP_CRM_SESSION_ABSOLUTE_HOURS:-24}
+    MP_CRM_CACHE_REDIS_URL: ${MP_CRM_CACHE_REDIS_URL:-}
+    MP_CRM_CACHE_NAMESPACE: ${MP_CRM_CACHE_NAMESPACE:-default}
+    MP_CRM_CACHE_TIMEOUT_SECONDS: ${MP_CRM_CACHE_TIMEOUT_SECONDS:-0.1}
+    MP_CRM_CACHE_MAX_CONNECTIONS: ${MP_CRM_CACHE_MAX_CONNECTIONS:-10}
+    MP_CRM_CACHE_POLICY_INPUTS_ENABLED: ${MP_CRM_CACHE_POLICY_INPUTS_ENABLED:-false}
+    MP_CRM_CACHE_POLICY_INPUTS_TTL_SECONDS: ${MP_CRM_CACHE_POLICY_INPUTS_TTL_SECONDS:-60}
+    MP_CRM_CONFIGURATION_SOURCE_ROOT: /data/configuration
+    MP_CRM_FILE_STORAGE_ROOT: /data/files
+    MP_CRM_FILE_MAX_BYTES: ${MP_CRM_FILE_MAX_BYTES:-10485760}
+    MP_CRM_S3_ENDPOINT: ${MP_CRM_S3_ENDPOINT:-}
+    MP_CRM_S3_BUCKET: ${MP_CRM_S3_BUCKET:-}
+    MP_CRM_S3_REGION: ${MP_CRM_S3_REGION:-us-east-1}
+    MP_CRM_S3_ACCESS_KEY: ${MP_CRM_S3_ACCESS_KEY:-}
+    MP_CRM_S3_SECRET_KEY: ${MP_CRM_S3_SECRET_KEY:-}
+    MP_CRM_S3_SESSION_TOKEN: ${MP_CRM_S3_SESSION_TOKEN:-}
+    MP_CRM_WORKFLOW_HTTP_ORIGINS: ${MP_CRM_WORKFLOW_HTTP_ORIGINS:-[]}
+    MP_CRM_WORKFLOW_HTTP_BEARER_TOKENS: ${MP_CRM_WORKFLOW_HTTP_BEARER_TOKENS:-{}}
+  volumes:
+    - attachment-data:/data/files
+    - configuration-data:/data/configuration
+  init: true
+  stop_grace_period: 30s
+
+services:
+  # Optional and reconstructible. The profile does not activate a cache consumer.
+  redis:
+    image: redis:8.8.3-alpine
+    profiles: [cache]
+    restart: unless-stopped
+    healthcheck:
+      test: [CMD, redis-cli, ping]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+    tmpfs:
+      - /data
+    command:
+      - redis-server
+      - --save
+      - ''
+      - --appendonly
+      - 'no'
+      - --maxmemory
+      - 128mb
+      - --maxmemory-policy
+      - allkeys-lru
+
+  db:
+    image: postgres:18.6-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-mp_crm}
+      POSTGRES_USER: ${POSTGRES_USER:?POSTGRES_USER is required}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+    volumes:
+      - postgres-data:/var/lib/postgresql
+    healthcheck:
+      test:
+        [CMD-SHELL, 'pg_isready -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"']
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+  db-tools:
+    image: postgres:18.6-alpine
+    profiles: [tools]
+    command: ['true']
+    environment:
+      PGHOST: ${MP_CRM_DATABASE_HOST:-db}
+      PGSSLMODE: ${MP_CRM_DATABASE_SSLMODE:-prefer}
+      PGSSLROOTCERT: ${MP_CRM_DATABASE_SSLROOTCERT:-}
+      PGPORT: ${MP_CRM_DATABASE_PORT:-5432}
+      PGDATABASE: ${POSTGRES_DB:-mp_crm}
+      PGUSER: ${POSTGRES_USER:?POSTGRES_USER is required}
+      PGPASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+
+  install:
+    <<: *server
+    command:
+      - sh
+      - -ec
+      - mp-crm-database-roles --prepare && mp-crm-install --plan && mp-crm-install && mp-crm-database-roles --apply
+    restart: 'no'
+    volumes:
+      - attachment-data:/data/files
+      - configuration-data:/data/configuration
+      - restore-key:/data/restore-key
+    environment:
+      MP_CRM_ENV: ${MP_CRM_ENV:-production}
+      PGSSLMODE: ${MP_CRM_DATABASE_SSLMODE:-prefer}
+      PGSSLROOTCERT: ${MP_CRM_DATABASE_SSLROOTCERT:-}
+      MP_CRM_DATABASE_HOST: ${MP_CRM_DATABASE_HOST:-db}
+      MP_CRM_DATABASE_PORT: ${MP_CRM_DATABASE_PORT:-5432}
+      MP_CRM_DATABASE_NAME: ${POSTGRES_DB:-mp_crm}
+      MP_CRM_DATABASE_USER: ${POSTGRES_USER:?POSTGRES_USER is required}
+      MP_CRM_DATABASE_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+      MP_CRM_RUNTIME_DATABASE_USER: ${MP_CRM_RUNTIME_DATABASE_USER:-mp_crm_runtime}
+      MP_CRM_RUNTIME_DATABASE_PASSWORD: ${MP_CRM_RUNTIME_DATABASE_PASSWORD:?MP_CRM_RUNTIME_DATABASE_PASSWORD is required}
+      MP_CRM_RESTORE_KEY_FILE: /data/restore-key/password
+      MP_CRM_PUBLISHER_DATABASE_USER: ${MP_CRM_PUBLISHER_DATABASE_USER:-mp_crm_publisher}
+      MP_CRM_PUBLISHER_DATABASE_PASSWORD: ${MP_CRM_PUBLISHER_DATABASE_PASSWORD:?MP_CRM_PUBLISHER_DATABASE_PASSWORD is required}
+      MP_CRM_AUTH_WEB_ORIGIN: ${MP_CRM_AUTH_WEB_ORIGIN:?MP_CRM_AUTH_WEB_ORIGIN is required}
+      MP_CRM_CONFIGURATION_SOURCE_ROOT: /data/configuration
+      BOOTSTRAP_ADMIN_EMAIL: ${BOOTSTRAP_ADMIN_EMAIL:-}
+      BOOTSTRAP_ADMIN_DISPLAY_NAME: ${BOOTSTRAP_ADMIN_DISPLAY_NAME:-Administrator}
+      BOOTSTRAP_ADMIN_PASSWORD: ${BOOTSTRAP_ADMIN_PASSWORD:-}
+    depends_on:
+      db:
+        condition: service_healthy
+
+  publisher:
+    <<: *server
+    command: [mp-crm-publisher]
+    restart: unless-stopped
+    environment:
+      <<: *runtime-environment
+      MP_CRM_DATABASE_USER: ${MP_CRM_PUBLISHER_DATABASE_USER:-mp_crm_publisher}
+      MP_CRM_DATABASE_PASSWORD: ${MP_CRM_PUBLISHER_DATABASE_PASSWORD:?MP_CRM_PUBLISHER_DATABASE_PASSWORD is required}
+      MP_CRM_PUBLISHER_URL: ''
+    depends_on:
+      install:
+        condition: service_completed_successfully
+    healthcheck:
+      test:
+        [
+          CMD,
+          python,
+          -c,
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:3201/api/health/ready', timeout=4).close()",
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  restore:
+    <<: *server
+    command: [python, -m, mp_crm.bootstrap.restore_cli]
+    restart: unless-stopped
+    environment:
+      <<: *runtime-environment
+      MP_CRM_PUBLISHER_DATABASE_USER: ${MP_CRM_PUBLISHER_DATABASE_USER:-mp_crm_publisher}
+      MP_CRM_DATABASE_PASSWORD: ''
+      MP_CRM_PUBLISHER_URL: ''
+      MP_CRM_RESTORE_URL: ''
+      MP_CRM_RESTORE_KEY_FILE: /data/restore-key/password
+    volumes:
+      - attachment-data:/data/files
+      - configuration-data:/data/configuration
+      - restore-key:/data/restore-key:ro
+    depends_on:
+      install:
+        condition: service_completed_successfully
+    healthcheck:
+      test:
+        [
+          CMD,
+          python,
+          -c,
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:3201/api/health/ready', timeout=4).close()",
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  app:
+    <<: *server
+    restart: unless-stopped
+    depends_on:
+      install:
+        condition: service_completed_successfully
+      publisher:
+        condition: service_healthy
+      restore:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          CMD,
+          python,
+          -c,
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:3201/api/health/ready', timeout=4).close()",
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  worker:
+    <<: *server
+    command: [mp-crm-worker, --poll-seconds, '1']
+    restart: unless-stopped
+    stop_signal: SIGINT
+    depends_on:
+      app:
+        condition: service_healthy
+
+  web:
+    image: ${MP_CRM_IMAGE:-mp-crm:local}
+    command: [caddy, run, --config, /etc/caddy/Caddyfile, --adapter, caddyfile]
+    environment:
+      MP_CRM_WEB_ADDRESS: ${MP_CRM_WEB_ADDRESS:-http://:3200}
+      XDG_DATA_HOME: /data
+    volumes:
+      - caddy-data:/data/caddy
+    restart: unless-stopped
+    init: true
+    depends_on:
+      app:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          CMD,
+          python,
+          -c,
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:3210/ready', timeout=4).close()",
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    ports: ['${WEB_HOST:-127.0.0.1}:${WEB_PORT:-3200}:3200']
+
+volumes:
+  caddy-data:
+  restore-key:
+  attachment-data:
+  postgres-data:
+  configuration-data:

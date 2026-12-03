@@ -1,0 +1,14 @@
+{
+  "fields": {
+    "blockedAt": "Blocked at",
+    "contact": "Contact",
+    "credentialVersion": "Credential version",
+    "displayName": "Display name",
+    "email": "Email",
+    "isSystemAdministrator": "System administrator",
+    "password": "Password",
+    "username": "Username"
+  },
+  "plural": "Users",
+  "singular": "User"
+}

@@ -1,0 +1,31 @@
+{
+  "formatVersion": 2,
+  "entity": "PresentationTask",
+  "kind": "list",
+  "blocks": [
+    {
+      "key": "main",
+      "title": "Task",
+      "rows": [
+        {
+          "key": "mainRow",
+          "columns": [
+            {
+              "key": "mainColumn",
+              "fields": [
+                "name",
+                "status",
+                "amount",
+                "start",
+                "end",
+                "duration",
+                "allDay",
+                "secret"
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

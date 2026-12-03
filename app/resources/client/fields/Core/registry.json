@@ -1,0 +1,100 @@
+{
+  "image": { "handler": "core.image", "edit": "core.image.edit", "read": "core.image.read" },
+  "rich_text": {
+    "handler": "core.rich-text",
+    "edit": "core.rich-text.edit",
+    "read": "core.rich-text.read"
+  },
+  "attachments": {
+    "handler": "core.array",
+    "edit": "core.attachments.edit",
+    "read": "core.attachments.read"
+  },
+  "short_text": {
+    "handler": "core.text",
+    "edit": "core.text.edit",
+    "read": "core.text.read"
+  },
+  "long_text": {
+    "handler": "core.text",
+    "edit": "core.long-text.edit",
+    "read": "core.text.read"
+  },
+  "integer": {
+    "handler": "core.integer",
+    "edit": "core.number.edit",
+    "read": "core.text.read"
+  },
+  "decimal": {
+    "handler": "core.decimal",
+    "edit": "core.number.edit",
+    "read": "core.text.read"
+  },
+  "currency": {
+    "handler": "core.decimal",
+    "edit": "core.number.edit",
+    "read": "core.currency.read"
+  },
+  "boolean": {
+    "handler": "core.boolean",
+    "edit": "core.boolean.edit",
+    "read": "core.text.read"
+  },
+  "date": {
+    "handler": "core.date",
+    "edit": "core.date.edit",
+    "read": "core.text.read"
+  },
+  "datetime": {
+    "handler": "core.datetime",
+    "edit": "core.date.edit",
+    "read": "core.text.read"
+  },
+  "duration": {
+    "handler": "core.duration",
+    "edit": "core.duration.edit",
+    "read": "core.text.read"
+  },
+  "enum": {
+    "handler": "core.enum",
+    "edit": "core.enum.edit",
+    "read": "core.enum.read"
+  },
+  "multi_enum": {
+    "handler": "core.array",
+    "edit": "core.multi-enum.edit",
+    "read": "core.multi-enum.read"
+  },
+  "string_array": {
+    "handler": "core.array",
+    "edit": "core.array.edit",
+    "read": "core.array.read"
+  },
+  "multi_url": {
+    "handler": "core.array",
+    "edit": "core.array.edit",
+    "read": "core.array.read"
+  },
+  "url": {
+    "handler": "core.url",
+    "edit": "core.text.edit",
+    "read": "core.url.read"
+  },
+  "email": { "handler": "core.email", "edit": "core.text.edit", "read": "core.email.read" },
+  "multi_email": {
+    "handler": "core.multi-email",
+    "edit": "core.array.edit",
+    "read": "core.array.read"
+  },
+  "phone": { "handler": "core.phone", "edit": "core.phone.edit", "read": "core.text.read" },
+  "multi_phone": {
+    "handler": "core.multi-phone",
+    "edit": "core.array.edit",
+    "read": "core.array.read"
+  },
+  "unsupported": {
+    "handler": "core.unsupported",
+    "edit": "core.unsupported.edit",
+    "read": "core.text.read"
+  }
+}

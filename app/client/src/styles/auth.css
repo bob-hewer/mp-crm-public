@@ -1,0 +1,61 @@
+@layer components {
+  .login-page {
+    position: relative;
+    min-height: 100vh;
+    min-height: 100svh;
+    display: grid;
+    place-items: center;
+    padding: 88px 24px;
+    background-color: var(--background);
+    background-image: radial-gradient(
+      color-mix(in srgb, var(--foreground) 6%, transparent) 1px,
+      transparent 1px
+    );
+    background-size: 24px 24px;
+  }
+
+  .login-brand {
+    position: absolute;
+    top: 28px;
+    left: 32px;
+    color: var(--foreground);
+    font-size: 18px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+  }
+
+  .login-panel {
+    width: min(380px, 100%);
+  }
+
+  .login-card {
+    display: grid;
+    gap: 20px;
+    padding: 28px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    background: var(--card);
+  }
+
+  .login-heading h1 {
+    margin: 0;
+    font-size: 26px;
+    line-height: 1.2;
+    letter-spacing: -0.03em;
+  }
+}
+
+@media (max-width: 580px) {
+  .login-page {
+    padding: 76px 20px;
+  }
+
+  .login-brand {
+    top: 24px;
+    left: 24px;
+  }
+
+  .login-card {
+    padding: 24px;
+  }
+}

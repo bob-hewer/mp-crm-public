@@ -1,0 +1,9 @@
+{
+  "fields": {
+    "description": "Description",
+    "disabled": "Disabled",
+    "name": "Name"
+  },
+  "plural": "Groups",
+  "singular": "Group"
+}

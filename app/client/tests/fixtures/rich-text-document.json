@@ -1,0 +1,122 @@
+{
+  "type": "doc",
+  "content": [
+    {
+      "type": "heading",
+      "attrs": { "level": 1 },
+      "content": [{ "type": "text", "text": "Heading" }]
+    },
+    {
+      "type": "heading",
+      "attrs": { "level": 2 },
+      "content": [{ "type": "text", "text": "Heading 2" }]
+    },
+    {
+      "type": "heading",
+      "attrs": { "level": 3 },
+      "content": [{ "type": "text", "text": "Heading 3" }]
+    },
+    {
+      "type": "heading",
+      "attrs": { "level": 4 },
+      "content": [{ "type": "text", "text": "Heading 4" }]
+    },
+    {
+      "type": "heading",
+      "attrs": { "level": 5 },
+      "content": [{ "type": "text", "text": "Heading 5" }]
+    },
+    {
+      "type": "heading",
+      "attrs": { "level": 6 },
+      "content": [{ "type": "text", "text": "Heading 6" }]
+    },
+    {
+      "type": "paragraph",
+      "content": [
+        { "type": "text", "marks": [{ "type": "bold" }], "text": "Bold" },
+        { "type": "text", "text": " " },
+        { "type": "text", "marks": [{ "type": "italic" }], "text": "Italic" },
+        { "type": "text", "text": " " },
+        { "type": "text", "marks": [{ "type": "underline" }], "text": "Underline" },
+        { "type": "text", "text": " " },
+        { "type": "text", "marks": [{ "type": "strike" }], "text": "Strike" },
+        { "type": "text", "text": " " },
+        { "type": "text", "marks": [{ "type": "code" }], "text": "Code" },
+        { "type": "text", "text": " " },
+        {
+          "type": "text",
+          "marks": [
+            {
+              "type": "link",
+              "attrs": {
+                "href": "/records/Test/12345678-1234-4234-8234-123456789abc",
+                "target": "_self",
+                "rel": "noopener noreferrer",
+                "class": null,
+                "title": null
+              }
+            }
+          ],
+          "text": "Record"
+        },
+        { "type": "hardBreak" },
+        { "type": "text", "text": "Break" }
+      ]
+    },
+    {
+      "type": "bulletList",
+      "content": [
+        {
+          "type": "listItem",
+          "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "Bullet" }] }]
+        }
+      ]
+    },
+    {
+      "type": "orderedList",
+      "attrs": { "start": 2, "type": null },
+      "content": [
+        {
+          "type": "listItem",
+          "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "Number" }] }]
+        }
+      ]
+    },
+    {
+      "type": "taskList",
+      "content": [
+        {
+          "type": "taskItem",
+          "attrs": { "checked": true },
+          "content": [
+            { "type": "paragraph", "content": [{ "type": "text", "text": "Task" }] },
+            {
+              "type": "taskList",
+              "content": [
+                {
+                  "type": "taskItem",
+                  "attrs": { "checked": false },
+                  "content": [
+                    { "type": "paragraph", "content": [{ "type": "text", "text": "Nested task" }] }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "blockquote",
+      "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "Quote" }] }]
+    },
+    {
+      "type": "codeBlock",
+      "attrs": { "language": "javascript" },
+      "content": [{ "type": "text", "text": "const answer = 42;" }]
+    },
+    { "type": "horizontalRule" },
+    { "type": "paragraph" }
+  ]
+}

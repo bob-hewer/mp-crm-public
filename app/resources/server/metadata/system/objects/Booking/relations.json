@@ -1,0 +1,12 @@
+{
+  "task": {
+    "kind": "many_to_one",
+    "sourceField": "task",
+    "target": "Task"
+  },
+  "responsible": {
+    "kind": "many_to_one",
+    "sourceField": "responsible",
+    "target": "User"
+  }
+}

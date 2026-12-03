@@ -1,0 +1,15 @@
+export const keys = {
+  metadata: ['metadata'] as const,
+  object: (key: string) => ['metadata', 'object', key] as const,
+  catalogue: ['metadata', 'catalogue'] as const,
+  records: ['records'] as const,
+  record: (key: string, id: string) => ['records', 'one', key, id] as const,
+  page: (key: string, query: object) => ['records', 'page', key, query] as const,
+  layout: (key: string, kind: string) => ['metadata', 'layout', key, kind] as const,
+  navigation: ['navigation'] as const,
+  preferences: ['preferences'] as const,
+  translations: (locale: string) => ['translations', locale] as const,
+  identity: ['identity'] as const,
+  configuration: ['configuration'] as const,
+  operations: ['operations'] as const,
+};

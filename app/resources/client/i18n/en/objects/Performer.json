@@ -1,0 +1,17 @@
+{
+  "fields": {
+    "allBookingUsers": "Everyone can book and change their own bookings",
+    "allManagers": "Everyone can manage resource bookings",
+    "bookingUsers": "Book and change own reservations",
+    "contact": "Contact",
+    "managers": "Manage all resource bookings",
+    "name": "Name",
+    "section": "Section",
+    "showInCalendar": "Show in calendar",
+    "timeZone": "Time zone",
+    "wipLimit": "Work in progress limit",
+    "workingHours": "Working hours"
+  },
+  "plural": "Performers",
+  "singular": "Performer"
+}

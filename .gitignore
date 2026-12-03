@@ -1,0 +1,48 @@
+# Local configuration and runtime data
+.env
+.env.*
+*.env
+!.env.example
+!.env.*.example
+.runtime/
+.deploy/
+var/
+*.log
+
+# Node.js and client tooling
+node_modules/
+dist/
+coverage/
+.reports/
+.test-output/
+*.tsbuildinfo
+.npm-cache/
+.pnpm-store/
+playwright-report/
+test-results/
+
+# Python tooling and build outputs
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.pytest-tmp/
+.ruff_cache/
+.pyright/
+app/server/build/
+
+# Local tooling, backup files and credentials
+.cache/
+.coverage
+.coverage.*
+*.bak
+*.orig
+*~
+*.swp
+*.tmp
+*.dump
+*.tar.gz
+snapshot.meta
+*.key
+*.pem

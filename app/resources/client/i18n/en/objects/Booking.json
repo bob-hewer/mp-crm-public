@@ -1,0 +1,11 @@
+{
+  "fields": {
+    "name": "Name",
+    "responsible": "Responsible user",
+    "scheduledEndAt": "End",
+    "startAt": "Start",
+    "task": "Task"
+  },
+  "plural": "Bookings",
+  "singular": "Booking"
+}

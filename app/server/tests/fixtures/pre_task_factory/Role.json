@@ -1,0 +1,40 @@
+{
+  "formatVersion": 2,
+  "key": "Role",
+  "titleField": "name",
+  "persistence": "system",
+  "fields": {
+    "systemKey": {
+      "type": "short_text",
+      "editability": "read_only"
+    },
+    "name": {
+      "type": "short_text",
+      "required": true
+    },
+    "description": {
+      "type": "long_text",
+      "defaultValue": ""
+    },
+    "disabled": {
+      "type": "boolean",
+      "required": true,
+      "defaultValue": false,
+      "editability": "read_only"
+    }
+  },
+  "indexes": [
+    {
+      "key": "systemKeyUnique",
+      "fields": ["systemKey"],
+      "unique": true
+    },
+    {
+      "key": "nameUnique",
+      "fields": [
+        "name"
+      ],
+      "unique": true
+    }
+  ]
+}

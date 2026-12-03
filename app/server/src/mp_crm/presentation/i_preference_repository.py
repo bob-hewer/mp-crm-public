@@ -1,0 +1,13 @@
+"""Persistence port for one user's private UI state."""
+
+from typing import Protocol
+from uuid import UUID
+
+from mp_crm.presentation.preferences import PreferenceState
+
+
+class IPreferenceRepository(Protocol):
+    async def defaults(self) -> dict[str, object]: ...
+    async def get(self, user_id: UUID) -> PreferenceState: ...
+    async def lock(self, user_id: UUID) -> None: ...
+    async def save(self, user_id: UUID, state: PreferenceState) -> None: ...

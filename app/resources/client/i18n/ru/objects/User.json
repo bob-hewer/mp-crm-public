@@ -1,0 +1,14 @@
+{
+  "fields": {
+    "blockedAt": "Дата блокировки",
+    "contact": "Контакт",
+    "credentialVersion": "Версия учётных данных",
+    "displayName": "Имя",
+    "email": "Электронная почта",
+    "isSystemAdministrator": "Администратор системы",
+    "password": "Пароль",
+    "username": "Логин"
+  },
+  "plural": "Пользователи",
+  "singular": "Пользователь"
+}

@@ -1,0 +1,8 @@
+node_modules/
+client/dist/
+client/.reports/
+client/.test-output/
+client/.cache/
+client/.env
+client/.env.*
+!client/.env.example

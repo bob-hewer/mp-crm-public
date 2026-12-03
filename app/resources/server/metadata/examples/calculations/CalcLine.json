@@ -1,0 +1,79 @@
+{
+  "formatVersion": 2,
+  "key": "CalcLine",
+  "persistence": "physical",
+  "titleField": "name",
+  "fields": {
+    "name": {
+      "type": "short_text",
+      "required": true
+    },
+    "quantity": {
+      "type": "integer",
+      "defaultValue": 0,
+      "config": {
+        "min": 0
+      }
+    },
+    "unitPrice": {
+      "type": "currency",
+      "defaultValue": "0",
+      "config": {
+        "currency": "RUB",
+        "precision": 2,
+        "min": "0"
+      }
+    },
+    "discount": {
+      "type": "decimal",
+      "defaultValue": "0",
+      "config": {
+        "precision": 2,
+        "min": "0"
+      }
+    },
+    "status": {
+      "type": "enum",
+      "defaultValue": "open",
+      "config": {
+        "options": [
+          "open",
+          "paid"
+        ]
+      }
+    },
+    "subtotal": {
+      "type": "currency",
+      "editability": "api_only",
+      "storage": "column",
+      "formula": {
+        "enabled": true,
+        "expression": "const base = quantity * unitPrice; let result = base - discount; if (result < 0) { return 0; } return round(result, 2);"
+      },
+      "config": {
+        "currency": "RUB",
+        "precision": 2
+      }
+    },
+    "invoice": {
+      "type": "relation"
+    },
+    "invoiceName": {
+      "type": "lookup",
+      "storage": "virtual",
+      "config": {
+        "calculation": {
+          "path": "invoice.name"
+        }
+      }
+    }
+  },
+  "relations": {
+    "invoice": {
+      "kind": "many_to_one",
+      "sourceField": "invoice",
+      "target": "CalcInvoice",
+      "targetField": "lines"
+    }
+  }
+}

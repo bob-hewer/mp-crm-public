@@ -1,0 +1,50 @@
+services:
+  app:
+    environment:
+      MP_CRM_ENV: development
+  worker:
+    environment:
+      MP_CRM_ENV: development
+  publisher:
+    environment:
+      MP_CRM_ENV: development
+  restore:
+    environment:
+      MP_CRM_ENV: development
+  install:
+    environment:
+      MP_CRM_ENV: development
+    command:
+      - sh
+      - -ec
+      - mp-crm-database-roles --prepare && mp-crm-install --plan && mp-crm-install --refresh-local-factory && mp-crm-identity system-roles-apply && mp-crm-database-roles --apply
+  web:
+    environment:
+      MP_CRM_WEB_MODE: development
+    depends_on:
+      vite:
+        condition: service_healthy
+  vite:
+    image: ${MP_CRM_IMAGE:-mp-crm:local}
+    init: true
+    restart: unless-stopped
+    working_dir: /workspace/app
+    command: [pnpm, dev]
+    environment:
+      NODE_ENV: development
+      MP_CRM_VITE_HMR: ${MP_CRM_VITE_HMR:-1}
+      MP_CRM_WATCH_POLLING: ${MP_CRM_WATCH_POLLING:-0}
+    volumes:
+      - ./app/client:/workspace/app/client:ro
+      - ./app/resources/client:/workspace/app/resources/client:ro
+    healthcheck:
+      test:
+        [
+          CMD,
+          node,
+          -e,
+          "fetch('http://127.0.0.1:3200/__client_health').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))",
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 30

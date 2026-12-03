@@ -1,0 +1,246 @@
+<script setup lang="ts">
+import { translateUi, useUiText } from '@core/i18n/ui-text';
+import { computed, nextTick, ref } from 'vue';
+import UButton from '@nuxt/ui/components/Button.vue';
+import UModal from '@nuxt/ui/components/Modal.vue';
+import USelect from '@nuxt/ui/components/Select.vue';
+import UInput from '@nuxt/ui/components/Input.vue';
+import { identicalDays, readWeek, writeWeek, type WorkingRange } from './working-hours';
+import { publicErrorDescription } from '@core/ui/notification-diagnostics';
+import FieldErrorTooltip from '@core/ui/FieldErrorTooltip.vue';
+import { useLabels } from '@core/i18n/use-labels';
+const uiText = useUiText();
+
+const props = defineProps<{
+  value: unknown;
+  disabled?: boolean;
+  error?: string;
+  save: (values: string[]) => boolean | Promise<boolean>;
+}>();
+const { t } = useLabels();
+const days = computed(() => [
+  translateUi('resourcesMonday'),
+  translateUi('resourcesTuesday'),
+  translateUi('resourcesWednesday'),
+  translateUi('resourcesThursday'),
+  translateUi('resourcesFriday'),
+  translateUi('resourcesSaturday'),
+  translateUi('resourcesSunday'),
+]);
+const modes = [
+  {
+    value: 'unlimited',
+    get label() {
+      return translateUi('resourcesAroundTheClock');
+    },
+  },
+  {
+    value: 'daily',
+    get label() {
+      return translateUi('resourcesEveryDay');
+    },
+  },
+  {
+    value: 'weekly',
+    get label() {
+      return translateUi('resourcesByDayOfWeek');
+    },
+  },
+] as const;
+type Mode = (typeof modes)[number]['value'];
+const open = ref(false);
+const busy = ref(false);
+const saveError = ref('');
+const modalBody = ref<HTMLElement>();
+const mode = ref<Mode>('unlimited');
+const week = ref<WorkingRange[][]>([]);
+const daily = ref<WorkingRange[]>([]);
+const stored = computed(() => readWeek(props.value));
+const format = (ranges: WorkingRange[]) =>
+  ranges.map((r) => r.start + '–' + (r.end === '00:00' ? '24:00' : r.end)).join(', ');
+const summary = computed(() => {
+  const data = stored.value;
+  if (!data.some((r) => r.length)) return translateUi('resourcesAroundTheClock');
+  if (identicalDays(data)) return translateUi('resourcesDaily') + format(data[0]!);
+  return (
+    translateUi('resourcesByDayOfWeekLabel') +
+    data.filter((r) => r.length).length +
+    translateUi('resourcesOf7')
+  );
+});
+function start() {
+  saveError.value = '';
+  week.value = readWeek(props.value);
+  daily.value = (week.value.find((r) => r.length) ?? [{ start: '09:00', end: '18:00' }]).map(
+    (r) => ({ ...r }),
+  );
+  mode.value = !week.value.some((r) => r.length)
+    ? 'unlimited'
+    : identicalDays(week.value)
+      ? 'daily'
+      : 'weekly';
+  open.value = true;
+}
+function changeMode(next: Mode) {
+  if (next === 'weekly' && (mode.value === 'daily' || !week.value.some((r) => r.length)))
+    week.value = days.value.map(() => daily.value.map((r) => ({ ...r })));
+  mode.value = next;
+}
+const rows = computed(() => (mode.value === 'daily' ? [daily.value] : week.value));
+const intervalMessage = translateUi('resourcesEnterTheStartAndEndOfAt');
+function rangeError(range: WorkingRange) {
+  return !range.start || !range.end || (range.start === range.end && range.start !== '00:00')
+    ? intervalMessage
+    : undefined;
+}
+const invalid = computed(
+  () =>
+    mode.value !== 'unlimited' &&
+    (!rows.value.some((r) => r.length) ||
+      rows.value.some((ranges) => ranges.some((range) => rangeError(range)))),
+);
+async function apply() {
+  if (invalid.value || busy.value) return;
+  busy.value = true;
+  try {
+    const values =
+      mode.value === 'unlimited'
+        ? []
+        : writeWeek(mode.value === 'daily' ? days.value.map(() => daily.value) : week.value);
+    if (await props.save(values)) {
+      saveError.value = '';
+      open.value = false;
+    } else saveError.value = t('inlineSaveFailed');
+  } catch (reason) {
+    saveError.value = publicErrorDescription(reason);
+  } finally {
+    busy.value = false;
+    if (saveError.value) {
+      await nextTick();
+      modalBody.value?.querySelector<HTMLElement>('[role="combobox"]')?.focus();
+    }
+  }
+}
+</script>
+<template>
+  <FieldErrorTooltip v-slot="{ invalid: triggerInvalid, describedBy }" :error="props.error">
+    <UButton
+      type="button"
+      color="neutral"
+      variant="ghost"
+      size="sm"
+      class="max-w-full justify-start text-left"
+      :aria-label="uiText('resourcesWorkingHoursLabel') + summary"
+      :aria-invalid="triggerInvalid || undefined"
+      :aria-describedby="describedBy"
+      @click="start"
+      >{{ summary }}</UButton
+    >
+  </FieldErrorTooltip>
+  <UModal
+    v-model:open="open"
+    :title="uiText('resourcesWorkingHours')"
+    :dismissible="!busy"
+    :ui="{ content: 'sm:max-w-xl' }"
+  >
+    <template #body>
+      <div ref="modalBody">
+        <FieldErrorTooltip
+          v-slot="{ invalid: modeInvalid, describedBy }"
+          :error="
+            saveError ||
+            (mode !== 'unlimited' && !rows.some((ranges) => ranges.length)
+              ? intervalMessage
+              : undefined)
+          "
+        >
+          <USelect
+            :aria-label="uiText('resourcesWorkingHoursMode')"
+            :items="[...modes]"
+            :model-value="mode"
+            :disabled="disabled || busy"
+            :aria-invalid="modeInvalid || undefined"
+            :aria-describedby="describedBy"
+            @update:model-value="changeMode"
+          />
+        </FieldErrorTooltip>
+        <div v-if="mode !== 'unlimited'" class="mt-3 divide-y divide-default">
+          <div
+            v-for="(ranges, day) in rows"
+            :key="day"
+            class="grid items-start gap-2 py-2 sm:grid-cols-[8rem_1fr]"
+          >
+            <span class="pt-1 text-sm font-medium">{{
+              mode === 'daily' ? uiText('resourcesEveryDay') : days[day]
+            }}</span>
+            <div class="grid gap-1">
+              <span v-if="!ranges.length" class="text-sm text-muted">{{
+                uiText('resourcesDayOff')
+              }}</span>
+              <div v-for="(range, index) in ranges" :key="index" class="flex items-center gap-1">
+                <FieldErrorTooltip
+                  v-slot="{ invalid: rangeInvalid, describedBy }"
+                  :error="disabled ? undefined : rangeError(range)"
+                >
+                  <UInput
+                    v-model="range.start"
+                    :aria-label="uiText('resourcesIntervalStart')"
+                    type="time"
+                    :disabled="disabled || busy"
+                    :aria-invalid="rangeInvalid || undefined"
+                    :aria-describedby="describedBy"
+                  /><span>–</span
+                  ><UInput
+                    v-model="range.end"
+                    :aria-label="uiText('resourcesIntervalEnd')"
+                    type="time"
+                    :disabled="disabled || busy"
+                    :aria-invalid="rangeInvalid || undefined"
+                    :aria-describedby="describedBy"
+                  />
+                </FieldErrorTooltip>
+                <span v-if="range.end && range.end <= range.start" class="text-xs text-muted">{{
+                  uiText('resources1Day')
+                }}</span>
+                <UButton
+                  v-if="!disabled"
+                  size="xs"
+                  color="neutral"
+                  variant="ghost"
+                  icon="i-tabler-x"
+                  :aria-label="uiText('resourcesRemoveInterval')"
+                  :disabled="busy"
+                  @click="ranges.splice(index, 1)"
+                />
+              </div>
+              <UButton
+                v-if="!disabled"
+                size="xs"
+                class="justify-self-start"
+                variant="ghost"
+                color="neutral"
+                icon="i-tabler-plus"
+                :disabled="busy"
+                @click="
+                  ranges.push({
+                    start: ranges.length ? '' : '09:00',
+                    end: ranges.length ? '' : '18:00',
+                  })
+                "
+                >{{ uiText('resourcesInterval') }}</UButton
+              >
+            </div>
+          </div>
+        </div>
+      </div>
+    </template>
+    <template #footer
+      ><UButton variant="ghost" color="neutral" :disabled="busy" @click="open = false">{{
+        disabled ? uiText('close') : uiText('cancel')
+      }}</UButton
+      ><UButton v-if="!disabled" :disabled="invalid || busy" :loading="busy" @click="apply">{{
+        uiText('apply')
+      }}</UButton></template
+    >
+  </UModal>
+</template>

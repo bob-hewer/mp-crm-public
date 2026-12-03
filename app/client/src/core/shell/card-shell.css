@@ -1,0 +1,176 @@
+/* Card width is a user preference; selecting the full layout is not fullscreen. */
+.records-split--full > .records-split__list {
+  flex: 1 1 0%;
+  transform: none;
+  pointer-events: auto;
+}
+.records-split > .docked-record-pane--full {
+  position: relative;
+  inset: auto;
+}
+.app-content .records-split > .docked-record-pane {
+  padding-inline: 5px;
+  border: 0;
+  box-shadow: inset 1px 0 var(--line);
+}
+.app-content .object-list-page:has(> .records-split > .docked-record-pane--snapped) {
+  padding-inline-start: 0;
+}
+.docked-record-pane--record > .docked-record-pane__separator {
+  left: 0;
+  width: 8px;
+}
+.records-split > .docked-record-pane.record-stack-inactive {
+  position: absolute;
+  inset-block: 0;
+  left: auto;
+  right: 0;
+}
+.records-split > .record-stack-external-columns {
+  max-width: max(0px, calc(100% - var(--pane-width, 0px)));
+}
+.records-split:has(> .shell-chat-overlay) > .record-stack-external-columns {
+  margin-inline-end: var(--pane-width, 0px);
+}
+.records-split:has(> .record-stack-suspended:not(.record-stack-external-columns))
+  > .docked-record-pane--external {
+  position: absolute;
+  inset-block: 0;
+  right: 0;
+}
+/* Keep desktop navigation above the isolated main container. Modal portals
+   retain their higher layers; opened mobile navigation uses its own layer. */
+.app-sidebar {
+  z-index: 1;
+}
+.app-shell--mobile .app-sidebar,
+.app-shell--collapsed .app-sidebar {
+  transform: translateX(-100%);
+}
+.app-shell--mobile .app-sidebar.translate-x-0,
+.app-shell--collapsed .app-sidebar.translate-x-0 {
+  transform: translateX(0);
+  z-index: 80;
+}
+.app-navigation-overlay {
+  z-index: 70;
+}
+.app-shell--mobile .app-main,
+.app-shell--collapsed .app-main {
+  padding-inline-start: 0;
+}
+.app-shell--mobile .app-sidebar > [role='separator'],
+.app-shell--collapsed .app-sidebar > [role='separator'] {
+  display: none;
+}
+.app-mobile-modes {
+  position: fixed;
+  z-index: 60;
+  inset-inline: 0;
+  bottom: 0;
+  padding-bottom: env(safe-area-inset-bottom);
+  background: var(--background);
+}
+.app-shell--mobile .app-body {
+  padding-bottom: calc(41px + env(safe-area-inset-bottom));
+}
+.docked-record-pane--mobile,
+.record-opening-host--mobile {
+  position: fixed !important;
+  inset: 40px 0 calc(41px + env(safe-area-inset-bottom)) !important;
+  width: 100% !important;
+  height: auto !important;
+  max-width: none !important;
+  border: 0;
+  border-radius: 0;
+  background: var(--background);
+  z-index: 45 !important;
+}
+/* Native portals stack in opening order; child controls keep the same order. */
+.record-opening-host--mobile {
+  z-index: auto !important;
+}
+
+/* Mobile detail is a route-like layer between the app header and bottom navigation.
+   The card itself owns one vertical scroll area, including its comments. */
+:root[data-interface='mobile'] .record-opening-host--mobile {
+  min-height: 0;
+  overflow: hidden;
+  padding: 0;
+}
+:root[data-interface='mobile'] .record-opening-host--mobile .record-card-host {
+  height: 100%;
+  min-height: 0;
+}
+:root[data-interface='mobile'] .record-opening-host--mobile .record-workspace {
+  height: 100%;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  padding-inline: 8px;
+  padding-bottom: 16px;
+  -webkit-overflow-scrolling: touch;
+}
+:root[data-interface='mobile'] .record-opening-host--mobile .record-workspace-header {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  background: var(--background);
+  padding-block: 4px;
+}
+:root[data-interface='mobile'] .record-opening-host--mobile .record-workspace-body,
+:root[data-interface='mobile'] .record-opening-host--mobile .record-workspace-data,
+:root[data-interface='mobile'] .record-opening-host--mobile .record-card-center,
+:root[data-interface='mobile'] .record-opening-host--mobile .record-card-left {
+  height: auto !important;
+  min-height: 0;
+  max-height: none !important;
+  overflow: visible !important;
+}
+:root[data-interface='mobile'] .record-opening-host--mobile .record-workspace-body {
+  display: block !important;
+  flex: none !important;
+  margin-inline-end: 0 !important;
+}
+:root[data-interface='mobile'] .record-opening-host--mobile .record-workspace-data,
+:root[data-interface='mobile'] .record-opening-host--mobile .task-comments-footer {
+  flex: none !important;
+}
+:root[data-interface='mobile'] .record-opening-host--mobile .record-collaboration,
+:root[data-interface='mobile'] .record-opening-host--mobile .record-comments-chat {
+  height: auto;
+  max-height: none;
+}
+:root[data-interface='mobile'] .record-opening-host--mobile .task-comments-footer {
+  min-height: 0;
+  max-height: none;
+  padding-bottom: 8px;
+}
+:root[data-interface='mobile']
+  .widget-layout[data-presentation='mobile']
+  .widget-canvas--natural
+  > .record-widget {
+  grid-column: 1 / -1 !important;
+  height: auto !important;
+}
+:root[data-interface='mobile']
+  .widget-layout[data-presentation='mobile']
+  :is(.record-widget-field, .record-flow-field),
+:root[data-interface='mobile']
+  .card-layout-v5[data-presentation='mobile']
+  :is(.record-widget-field, .record-flow-field) {
+  height: auto;
+  min-width: 0;
+}
+:root[data-interface='mobile']
+  .widget-layout[data-presentation='mobile']
+  .record-field-shell[data-label-position='top'] {
+  grid-template-columns: minmax(0, 1fr);
+}
+:root[data-interface='mobile']
+  .widget-layout[data-presentation='mobile']
+  .task-card-body
+  > div:has(> .text-muted) {
+  display: block;
+}

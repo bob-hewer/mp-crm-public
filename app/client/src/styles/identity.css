@@ -1,0 +1,151 @@
+@layer components {
+  .panel {
+    margin-bottom: 14px;
+    padding: 20px;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-md);
+  }
+
+  .card-list {
+    display: grid;
+    gap: 12px;
+  }
+
+  .link-card {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 20px;
+    padding: 20px 22px;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-md);
+  }
+
+  .link-card:hover {
+    border-color: var(--line-strong);
+  }
+
+  .link-card h2 {
+    margin: 0 0 5px;
+    font-size: 14px;
+    font-weight: 600;
+  }
+
+  .link-card p {
+    margin: 0;
+    color: var(--muted);
+    font-size: 12px;
+  }
+
+  .link-card > svg {
+    color: var(--muted);
+  }
+
+  .choice-group {
+    padding: 0;
+    border: 0;
+  }
+
+  .choice-group legend {
+    margin-bottom: 15px;
+    font-size: 14px;
+    font-weight: 600;
+  }
+
+  .choice-card {
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+    padding: 15px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-md);
+    cursor: pointer;
+  }
+
+  .choice-card + .choice-card {
+    margin-top: 9px;
+  }
+
+  .choice-card--selected {
+    border-color: var(--ui-accent);
+    background: var(--accent);
+  }
+
+  .choice-card span {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .choice-card small {
+    margin-top: 3px;
+    color: var(--muted);
+  }
+
+  .profile-panel {
+    display: flex;
+    align-items: center;
+    gap: 20px;
+  }
+
+  .profile-avatar {
+    display: grid;
+    width: 58px;
+    height: 58px;
+    flex: none;
+    place-items: center;
+    color: var(--brand-hover);
+    background: var(--brand-soft);
+    border-radius: var(--radius-lg);
+    font-weight: 700;
+  }
+
+  .profile-panel h2 {
+    margin: 0 0 4px;
+    font-size: 18px;
+  }
+
+  .profile-panel p {
+    margin: 0 0 8px;
+    color: var(--muted);
+  }
+
+  .badge {
+    display: inline-flex;
+    padding: 4px 7px;
+    color: var(--brand);
+    background: var(--brand-soft);
+    border-radius: var(--radius-sm);
+    font-size: 11px;
+    font-weight: 600;
+  }
+
+  .definition-list {
+    margin: 14px 0 0;
+  }
+
+  .definition-list div {
+    display: grid;
+    grid-template-columns: 150px minmax(0, 1fr);
+    gap: 20px;
+    padding: 11px 0;
+    border-top: 1px solid var(--line);
+  }
+
+  .definition-list dt {
+    color: var(--muted);
+  }
+
+  .definition-list dd {
+    margin: 0;
+    overflow-wrap: anywhere;
+  }
+}
+
+@media (max-width: 580px) {
+  .definition-list div {
+    grid-template-columns: 1fr;
+    gap: 4px;
+  }
+}

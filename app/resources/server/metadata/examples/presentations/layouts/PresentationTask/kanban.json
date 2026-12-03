@@ -1,0 +1,10 @@
+{
+  "formatVersion": 2,
+  "entity": "PresentationTask",
+  "kind": "kanban",
+  "fields": [
+    "name",
+    "status",
+    "amount"
+  ]
+}

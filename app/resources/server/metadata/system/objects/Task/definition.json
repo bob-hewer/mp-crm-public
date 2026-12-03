@@ -1,0 +1,23 @@
+{
+  "formatVersion": 2,
+  "key": "Task",
+  "titleField": "name",
+  "serviceManaged": true,
+  "persistence": "physical",
+  "access": {
+    "ownerField": "assignee"
+  },
+  "ui": {
+    "recordViews": {
+      "calendar": {
+        "enabled": true,
+        "startField": "startAt",
+        "endField": "scheduledEndAt",
+        "durationField": "duration",
+        "allDayField": "allDay",
+        "colorField": "priority",
+        "defaultView": "week"
+      }
+    }
+  }
+}

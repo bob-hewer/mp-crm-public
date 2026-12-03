@@ -1,0 +1,279 @@
+import { test, expect } from '@playwright/test';
+
+const fixture = process.env['MP_CRM_RECORD_FIXTURE_URL'];
+test.skip(!fixture, 'Requires an explicitly started isolated Vite fixture server');
+
+test('personal dashboard edits survive route changes and obey the global Save and Cancel buttons', async ({
+  page,
+}) => {
+  await page.goto(`${fixture}/tests/fixtures/workspace-continuity.html`);
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  const newTab = page.getByRole('tab', { name: 'Новая вкладка' });
+  await button('Открыть главную').click();
+  for (const action of ['Отмена', 'Сохранить']) {
+    await button('Режим редактора').click();
+    await expect(button('Сохранить')).toHaveCount(1);
+    await button('Меню вкладки Основное').click();
+    await page.getByRole('menuitem', { name: 'Добавить вкладку' }).click();
+    await button('Открыть таблицу').click();
+    await button('Открыть главную').click();
+    await expect(newTab).toBeVisible();
+    await button(action).click();
+    await expect(button('Меню вкладки Основное')).toHaveCount(0);
+    if (action === 'Отмена') await expect(newTab).toHaveCount(0);
+    else await expect(newTab).toBeVisible();
+  }
+});
+
+test('client update requires reload even with a dirty open card', async ({ page }) => {
+  let revision = 'fixture';
+  await page.route('**/client-revision.json', (route) => route.fulfill({ json: { revision } }));
+  await page.goto(`${fixture}/tests/fixtures/workspace-continuity.html?client-update`);
+  await page
+    .locator('.records-workspace-toolbar')
+    .getByRole('button', { name: /^(create|создать)$/i })
+    .click();
+  const title = page.locator('.docked-record-pane .record-title-field').getByRole('textbox');
+  await title.fill('Unpublished draft');
+  revision = 'second';
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  const modal = page.getByRole('dialog', { name: 'Приложение обновлено' });
+  await expect(modal.getByRole('button')).toHaveCount(1);
+  await page.keyboard.press('Escape');
+  await page.mouse.click(1, 1);
+  await expect(modal).toBeVisible();
+  const prompts: string[] = [];
+  page.on('dialog', async (dialog) => {
+    prompts.push(dialog.type());
+    await dialog.accept();
+  });
+  revision = 'fixture';
+  await Promise.all([
+    page.waitForEvent('framenavigated', (frame) => frame === page.mainFrame()),
+    modal.getByRole('button', { name: 'Перезагрузить' }).click(),
+  ]);
+  await expect(modal).toHaveCount(0);
+  expect(prompts).toEqual([]);
+});
+
+test('table, board and calendar use header actions to discard or submit the creation form', async ({
+  page,
+}) => {
+  await page.goto(`${fixture}/tests/fixtures/workspace-continuity.html`);
+  const toolbar = page.locator('.records-workspace-toolbar');
+  const create = toolbar.getByRole('button', { name: /^(create|создать)$/i });
+  for (const view of ['table', 'kanban', 'calendar']) {
+    if (view !== 'table')
+      await toolbar
+        .getByRole('button', {
+          name: view === 'kanban' ? /^(kanban|канбан|доска)$/i : /^(calendar|календарь)$/i,
+        })
+        .click();
+    await create.click();
+    const card = page
+      .locator(
+        view === 'calendar'
+          ? '[role="dialog"] .record-workspace'
+          : '.docked-record-pane .record-workspace',
+      )
+      .last();
+    const header = card.locator('.record-workspace-header');
+    const title = card.locator('.record-title-field').getByRole('textbox');
+    await title.fill('Discarded draft');
+    await expect(card.locator('form button[type="submit"]')).toHaveCount(0);
+    await header.getByRole('button', { name: 'Отменить создание' }).click();
+    await expect(title).toHaveCount(0);
+    expect(await page.evaluate(() => sessionStorage.getItem('fixture-created-record'))).toBeNull();
+    await create.click();
+    await expect(title).not.toHaveValue('Discarded draft');
+    if (view === 'calendar') {
+      await title.fill('Calendar creation');
+      await header.getByRole('button', { name: /^(save|сохранить)$/i }).click();
+      await expect(page.getByRole('dialog')).toHaveCount(0);
+      expect(
+        await page.evaluate(() => JSON.parse(sessionStorage.getItem('fixture-created-record')!)),
+      ).toMatchObject({
+        values: { name: 'Calendar creation' },
+      });
+    } else await header.getByRole('button', { name: 'Отменить создание' }).click();
+  }
+});
+
+test('kanban and calendar share rounded corners and equal side and bottom insets while the overlay scrollbar stays synchronized', async ({
+  page,
+}, testInfo) => {
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  await page.route('**/api/**', async (route) => {
+    errors.push(`Unexpected fixture request: ${new URL(route.request().url()).pathname}`);
+    await route.abort();
+  });
+  await page.setViewportSize({ width: 640, height: 700 });
+  await page.goto(`${fixture}/tests/fixtures/workspace-continuity.html`);
+  await page.getByRole('button', { name: 'Тест перехода с открытой формой' }).click();
+  const board = page.locator('.kanban-board');
+  await expect(board.locator('.kanban-column')).toHaveCount(3);
+  await expect(board.locator('.kanban-card')).toHaveCount(3);
+  const headers = board.locator('.kanban-draggable-header');
+  const labels = () =>
+    board
+      .locator('[data-kanban-option]')
+      .evaluateAll((nodes) => nodes.map((node) => node.getAttribute('data-kanban-option')));
+  const original = await labels();
+  const first = await headers.nth(0).boundingBox();
+  const second = await headers.nth(1).boundingBox();
+  expect(first).toBeTruthy();
+  expect(second).toBeTruthy();
+  await page.mouse.move(first!.x + 16, first!.y + 13);
+  await page.mouse.down();
+  await page.mouse.move(second!.x + 30, second!.y + 13, { steps: 7 });
+  await expect.poll(labels).toEqual([original[1], original[0], ...original.slice(2)]);
+  await page.keyboard.press('Escape');
+  await page.mouse.up();
+  await expect.poll(labels).toEqual(original);
+  // Reuse the real record-list fixture inside the application's viewport shell.
+  await page.evaluate(() => {
+    const list = document.querySelector('.object-list-page')!;
+    const shell = document.createElement('section');
+    shell.className = 'app-main';
+    shell.innerHTML =
+      '<header class="app-header">Kanban viewport</header><div class="app-body"><main class="app-content"><div></div></main></div>';
+    shell.querySelector('.app-content > div')!.append(list);
+    document.body.replaceChildren(shell);
+  });
+  const scroll = board.locator('.kanban-scroll');
+  const overlay = board.getByRole('region', { name: 'Прокрутка канбана по горизонтали' });
+  await expect(overlay).toBeVisible();
+  await expect
+    .poll(() =>
+      board.evaluate((element) => {
+        const parent = element.parentElement!;
+        const bottom = parent.getBoundingClientRect().top + parent.clientTop + parent.clientHeight;
+        return [...element.querySelectorAll('.kanban-column')].map(
+          (column) => column.getBoundingClientRect().bottom - bottom,
+        );
+      }),
+    )
+    .toEqual([-10, -10, -10]);
+  expect(
+    await board.evaluate(
+      (element) =>
+        element.getBoundingClientRect().left -
+        element.closest('.app-content')!.getBoundingClientRect().left,
+    ),
+  ).toBe(10);
+  await expect(board).toHaveCSS('border-radius', '7px');
+  for (const column of await board.locator('.kanban-column').all())
+    await expect(column).toHaveCSS('border-radius', '7px');
+  expect(
+    await scroll.evaluate((element) =>
+      element instanceof HTMLElement ? element.offsetHeight - element.clientHeight : NaN,
+    ),
+  ).toBe(0);
+  expect(
+    await overlay.evaluate(
+      (element) =>
+        element.getBoundingClientRect().bottom -
+        element.parentElement!.getBoundingClientRect().bottom,
+    ),
+  ).toBe(0);
+
+  await overlay.evaluate((element) => {
+    element.scrollLeft = 80;
+  });
+  await expect.poll(() => scroll.evaluate((element) => element.scrollLeft)).toBe(80);
+  const synchronizedScrollEnd = overlay.evaluate(
+    (element) =>
+      new Promise<void>((resolve) =>
+        element.addEventListener('scrollend', () => resolve(), { once: true }),
+      ),
+  );
+  await scroll.evaluate((element) => {
+    element.scrollLeft = 40;
+  });
+  await synchronizedScrollEnd;
+  await expect.poll(() => overlay.evaluate((element) => element.scrollLeft)).toBe(40);
+  await overlay.focus();
+  const keyboardScrollEnd = overlay.evaluate(
+    (element) =>
+      new Promise<void>((resolve) =>
+        element.addEventListener('scrollend', () => resolve(), { once: true }),
+      ),
+  );
+  await overlay.press('ArrowRight');
+  await keyboardScrollEnd;
+  await expect.poll(() => scroll.evaluate((element) => element.scrollLeft)).toBeGreaterThan(40);
+  await overlay.evaluate((element) => {
+    element.scrollLeft = 0;
+    element.blur();
+  });
+  await expect.poll(() => scroll.evaluate((element) => element.scrollLeft)).toBe(0);
+  await page.screenshot({ path: testInfo.outputPath('kanban-viewport-overflow.png') });
+
+  const cards = board.locator('.kanban-cards').first();
+  await cards.locator('.kanban-card').evaluateAll((elements) => {
+    for (const element of elements) (element as HTMLElement).style.minHeight = '500px';
+  });
+  await cards.evaluate((element) => {
+    element.scrollTop = element.scrollHeight;
+  });
+  await expect
+    .poll(() =>
+      cards.evaluate((element) =>
+        Math.abs(
+          element.querySelector('.kanban-card:last-child')!.getBoundingClientRect().bottom -
+            element.getBoundingClientRect().bottom,
+        ),
+      ),
+    )
+    .toBeLessThan(1);
+  await page.setViewportSize({ width: 1920, height: 700 });
+  await expect(overlay).toBeHidden();
+  await expect
+    .poll(() =>
+      board
+        .locator('.kanban-column')
+        .first()
+        .evaluate((element) => element.getBoundingClientRect().bottom),
+    )
+    .toBe(690);
+  await page.getByRole('button', { name: 'Календарь', exact: true }).click();
+  const calendar = page.locator('.crm-calendar-surface');
+  await expect(calendar).toBeVisible();
+  await expect(calendar).toHaveCSS('border-radius', '7px');
+  const calendarInsets = () =>
+    calendar.evaluate((element) => {
+      const parent = element.closest('.records-split__list')!;
+      const viewport = element.closest('.app-content')!;
+      const rect = element.getBoundingClientRect();
+      return {
+        left: rect.left - viewport.getBoundingClientRect().left,
+        bottom:
+          parent.getBoundingClientRect().top + parent.clientTop + parent.clientHeight - rect.bottom,
+      };
+    });
+  await expect.poll(calendarInsets).toEqual({ left: 10, bottom: 10 });
+  await page.screenshot({ path: testInfo.outputPath('calendar-viewport-insets.png') });
+  await page.locator('.object-list-page').evaluate((element) => {
+    if (element instanceof HTMLElement) element.style.setProperty('--records-view-gap', '14px');
+  });
+  await expect.poll(calendarInsets).toEqual({ left: 14, bottom: 14 });
+  await page.getByRole('button', { name: 'Канбан', exact: true }).click();
+  await expect
+    .poll(() =>
+      board.evaluate((element) => {
+        const parent = element.parentElement!;
+        const rect = element.getBoundingClientRect();
+        return {
+          left: rect.left - element.closest('.app-content')!.getBoundingClientRect().left,
+          bottom:
+            parent.getBoundingClientRect().top +
+            parent.clientTop +
+            parent.clientHeight -
+            rect.bottom,
+        };
+      }),
+    )
+    .toEqual({ left: 14, bottom: 14 });
+  expect(errors).toEqual([]);
+});

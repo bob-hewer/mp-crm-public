@@ -1,0 +1,16 @@
+{
+  "fields": {
+    "allBookingUsers": "Everyone can book and change their own bookings",
+    "allManagers": "Everyone can manage resource bookings",
+    "bookingUsers": "Book and change own reservations",
+    "capacity": "Capacity",
+    "managers": "Manage all resource bookings",
+    "name": "Name",
+    "section": "Section",
+    "showInCalendar": "Show in calendar",
+    "timeZone": "Time zone",
+    "workingHours": "Working hours"
+  },
+  "plural": "Resources",
+  "singular": "Resource"
+}

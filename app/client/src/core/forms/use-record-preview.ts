@@ -1,0 +1,107 @@
+import { computed, onScopeDispose, shallowRef, watch, type InjectionKey, type Ref } from 'vue';
+import type { ObjectDescriptor } from '@core/metadata/contracts';
+import type { RecordEnvelope, RecordValues } from '@core/records/contracts';
+import { recordsPort } from '@core/runtime/ports';
+import { requireInjection } from '@core/runtime/injection';
+import { useViewActivity } from '@core/runtime/view-activity';
+import { DraftPreviewController, type PreviewState } from './draft-preview-controller';
+import { useLabels } from '@core/i18n/use-labels';
+import { effectiveZone } from '@core/fields/handlers/temporal-handler';
+
+export const recordPreviewContext = Symbol('Record preview') as InjectionKey<
+  Readonly<Ref<PreviewState>>
+>;
+
+export interface DraftPreviewInput {
+  key: string;
+  revision: unknown;
+  valid: boolean;
+}
+
+export function useRecordPreview(
+  metadata: () => ObjectDescriptor,
+  record: () => RecordEnvelope | undefined,
+  draft: () => RecordValues | null,
+  inputs: () => readonly DraftPreviewInput[],
+) {
+  const api = requireInjection(recordsPort);
+  const labels = useLabels();
+  const active = useViewActivity();
+  const state = shallowRef<PreviewState>({ status: 'idle', values: {} });
+  const controller = new DraftPreviewController((value) => {
+    state.value = value;
+  });
+  const outputs = computed(() => metadata().fields.filter((field) => field.computed));
+  const dependencies = computed(() => {
+    if (outputs.value.some((field) => field.previewInputs === null)) return null;
+    return new Set(outputs.value.flatMap((field) => field.previewInputs ?? []));
+  });
+  let previous: readonly unknown[] = [];
+  let identity: string | undefined;
+  watch(
+    () => {
+      const entries = inputs();
+      const relevant = entries.filter(
+        (input) => !record() || dependencies.value === null || dependencies.value.has(input.key),
+      );
+      return [
+        active(),
+        metadata(),
+        record()?.id,
+        record()?.version,
+        // Virtual dependencies can change the projection without a version bump.
+        record()?.values,
+        effectiveZone(labels.timeZone.value),
+        entries.every((input) => input.valid),
+        ...relevant.flatMap((input) => [input.key, input.revision]),
+      ];
+    },
+    (signature) => {
+      if (
+        signature.length === previous.length &&
+        signature.every((item, index) => Object.is(item, previous[index]))
+      )
+        return;
+      previous = signature;
+      const nextIdentity = `${metadata().key}:${record()?.id}:${metadata().modelRevision}:${metadata().policyRevision}`;
+      if (identity !== nextIdentity) {
+        controller.reset();
+        identity = nextIdentity;
+      }
+      const entries = inputs();
+      if (!active() || !outputs.value.length || !entries.length) {
+        controller.reset();
+        return;
+      }
+      if (entries.some((input) => !input.valid)) return controller.update(null);
+      if (
+        record() &&
+        dependencies.value !== null &&
+        !entries.some((input) => dependencies.value!.has(input.key))
+      ) {
+        controller.reset();
+        return;
+      }
+      const key = metadata().key;
+      const body = {
+        modelRevision: metadata().modelRevision,
+        recordId: record()?.id,
+        expectedVersion: record()?.version,
+        timeZone: effectiveZone(labels.timeZone.value),
+      };
+      controller.update(async (signal) => {
+        // Compilation/copies happen only for the last draft after the quiet window.
+        const values = draft();
+        if (values === null) return null;
+        if (!Object.keys(values).length) {
+          controller.reset();
+          return null;
+        }
+        return api.preview(key, { ...body, values }, signal);
+      });
+    },
+    { immediate: true, flush: 'sync' },
+  );
+  onScopeDispose(() => controller.reset());
+  return state;
+}

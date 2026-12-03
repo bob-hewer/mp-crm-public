@@ -1,0 +1,127 @@
+<script setup lang="ts">
+import { computed, shallowRef } from 'vue';
+import UButton from '@nuxt/ui/components/Button.vue';
+import UPopover from '@nuxt/ui/components/Popover.vue';
+import UTooltip from '@nuxt/ui/components/Tooltip.vue';
+import { fieldRuleState } from '@core/filters/field-rules';
+import { isEditableField } from '@core/forms/editable-fields';
+import { useLabels } from '@core/i18n/use-labels';
+import type { ObjectDescriptor, FieldDescriptor } from '@core/metadata/contracts';
+import CalendarScheduleFields from '@core/presentation/calendar/CalendarScheduleFields.vue';
+import { pointerAnchor } from '@core/ui/pointer-anchor';
+import type { RecordEnvelope, RecordValues } from '../contracts';
+import { useRecordActions } from '../use-record-actions';
+import TaskDeadlineEditor from './TaskDeadlineEditor.vue';
+
+const props = defineProps<{
+  metadata: ObjectDescriptor;
+  record?: RecordEnvelope;
+  values: RecordValues;
+  disabled: boolean;
+  deadline?: FieldDescriptor;
+  canSchedule: boolean;
+  summary?: { text: string; tone: string } | null;
+  label?: string;
+  compact?: boolean;
+  mode?: 'create' | 'patch';
+}>();
+const emit = defineEmits<{ change: [values: RecordValues]; invalid: [value: boolean] }>();
+const labels = useLabels();
+const actions = useRecordActions();
+const calendar = computed(
+  () => props.metadata.ui.schedule ?? props.metadata.ui.recordViews.calendar,
+);
+const reference = shallowRef<ReturnType<typeof pointerAnchor>>();
+const deadlineRules = computed(
+  () => props.deadline && fieldRuleState(props.deadline, props.values, props.metadata.fields),
+);
+function setDeadline(value: string | null) {
+  const field = props.deadline;
+  if (!field) return;
+  const values = { [field.key]: value };
+  const record = props.record;
+  if (!record) emit('change', values);
+  else {
+    const before = record.values[field.key];
+    void actions.updateQueued(
+      () => props.record ?? record,
+      values,
+      props.metadata.modelRevision,
+      (latest) => latest.values[field.key] === before,
+    );
+  }
+}
+</script>
+
+<template>
+  <UPopover
+    :reference="reference"
+    :content="{
+      align: 'start',
+      collisionPadding: 8,
+      onOpenAutoFocus: (event: Event) => event.preventDefault(),
+    }"
+    :ui="{
+      content:
+        'w-88 max-w-[var(--reka-popper-available-width)] max-h-[var(--reka-popper-available-height)] overflow-auto p-3',
+    }"
+  >
+    <UTooltip :text="label ?? labels.t('taskDatesAndReminders')">
+      <UButton
+        size="sm"
+        variant="ghost"
+        icon="i-tabler-calendar-event"
+        :aria-label="label ?? labels.t('taskDatesAndReminders')"
+        :color="summary?.tone === 'overdue' ? 'error' : 'neutral'"
+        class="task-schedule-trigger inline-flex min-w-0 items-center leading-none"
+        :class="{ 'text-blue-600 dark:text-blue-400': summary?.tone === 'today' }"
+        :disabled="disabled"
+        @click="reference = pointerAnchor($event)"
+      >
+        <span v-if="summary || !compact" class="block truncate leading-none">{{
+          summary?.text ?? label ?? labels.t('taskDatesAndReminders')
+        }}</span>
+      </UButton>
+    </UTooltip>
+    <template #content>
+      <CalendarScheduleFields
+        v-if="canSchedule && calendar.enabled"
+        :key="record?.id"
+        :record="record"
+        :initial-values="values"
+        :metadata="metadata"
+        :spec="calendar"
+        :disabled="disabled"
+        :mode="mode"
+        @change="emit('change', $event)"
+        @invalid="emit('invalid', $event)"
+      />
+      <slot name="controls" />
+      <div
+        v-if="deadline || $slots.details"
+        class="mt-2 grid gap-3 border-t border-default pt-2"
+        role="group"
+        :aria-label="labels.t('taskDatesAndReminders')"
+      >
+        <TaskDeadlineEditor
+          v-if="deadline && deadlineRules?.visible"
+          :label="labels.field('Task', 'dueAt')"
+          :field="deadline"
+          :value="values[deadline.key]"
+          :disabled="
+            disabled ||
+            !deadlineRules?.editable ||
+            (!!mode && !isEditableField(metadata, deadline, mode)) ||
+            (!!record &&
+              (!metadata.actions.update ||
+                !deadline.uiEditable ||
+                !deadline.inlineEditable ||
+                !isEditableField(metadata, deadline, 'patch')))
+          "
+          @change="setDeadline"
+        />
+        <slot name="details" />
+      </div>
+    </template>
+  </UPopover>
+</template>

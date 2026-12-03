@@ -1,0 +1,12 @@
+{
+  "contact": {
+    "kind": "one_to_one",
+    "sourceField": "contact",
+    "target": "Contact",
+    "metadataProtection": {
+      "visible": true,
+      "editor": false,
+      "override": false
+    }
+  }
+}

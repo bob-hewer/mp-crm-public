@@ -1,0 +1,555 @@
+import { expect, test, type Locator } from '@playwright/test';
+
+const fixture = process.env['MP_CRM_RECORD_FIXTURE_URL'];
+test.skip(!fixture, 'Requires an explicitly started isolated Vite fixture server');
+test.use({ viewport: { width: 1920, height: 1000 } });
+
+async function cellGeometry(row: Locator) {
+  return row.locator('td[data-column-key]').evaluateAll((cells) =>
+    cells.map((cell) => {
+      const key = cell.getAttribute('data-column-key');
+      const surface = cell.querySelector(
+        key === 'name'
+          ? '.record-table-link'
+          : key === 'phone'
+            ? '.phone-control'
+            : key === 'items'
+              ? '.table-collection-preview'
+              : key === 'members'
+                ? '.relation-table-field'
+                : '.field-suggestion-control, .field-input-control, .field-temporal-control, .boolean-control, .pill-menu-trigger, input, textarea, [role="combobox"]',
+      );
+      if (!surface) throw new Error(`No control surface for ${key}`);
+      const box = cell.getBoundingClientRect();
+      const control = surface.getBoundingClientRect();
+      return {
+        key,
+        cell: { x: box.x, y: box.y, width: box.width, height: box.height },
+        control: { x: control.x, y: control.y, width: control.width, height: control.height },
+      };
+    }),
+  );
+}
+
+async function expectCellBounds(row: Locator, height: number, fields = 7) {
+  const geometry = await cellGeometry(row);
+  await test.info().attach(`cell-bounds-${height}`, {
+    body: JSON.stringify(geometry, null, 2),
+    contentType: 'application/json',
+  });
+  expect(geometry).toHaveLength(fields);
+  for (const field of geometry) {
+    expect(field.cell.height, `${field.key} row height`).toBeCloseTo(height, 0);
+    for (const axis of ['x', 'y', 'width', 'height'] as const)
+      expect(
+        Math.abs(field.control[axis] - field.cell[axis]),
+        `${field.key}: ${axis}`,
+      ).toBeLessThanOrEqual(0.1);
+  }
+  return geometry;
+}
+
+async function expectInsetFocus(surface: Locator) {
+  const frame = await surface.evaluate((element) => {
+    const style = getComputedStyle(element);
+    const ring = getComputedStyle(element, '::after');
+    const box = element.getBoundingClientRect();
+    return {
+      radius: style.borderRadius,
+      ring: {
+        top: ring.top,
+        right: ring.right,
+        bottom: ring.bottom,
+        left: ring.left,
+        border: ring.borderTopWidth,
+        color: ring.borderTopColor,
+      },
+      segmentsInside: [...element.querySelectorAll('input, button')].every((child) => {
+        const rect = child.getBoundingClientRect();
+        return (
+          rect.left >= box.left - 0.1 &&
+          rect.top >= box.top - 0.1 &&
+          rect.right <= box.right + 0.1 &&
+          rect.bottom <= box.bottom + 0.1
+        );
+      }),
+    };
+  });
+  expect(frame.radius).toBe('0px');
+  expect(frame.ring).toMatchObject({
+    top: '0px',
+    right: '0px',
+    bottom: '0px',
+    left: '0px',
+    border: '2px',
+  });
+  expect(frame.ring.color).not.toBe('rgba(0, 0, 0, 0)');
+  expect(frame.segmentsInside).toBe(true);
+}
+
+async function expectNativeInsetFocus(surface: Locator) {
+  const frame = await surface.evaluate((element) => {
+    const style = getComputedStyle(element);
+    return { radius: style.borderRadius, outline: style.outlineStyle, shadow: style.boxShadow };
+  });
+  expect(frame.radius).toBe('0px');
+  expect(frame.outline).toBe('none');
+  expect(frame.shadow).toContain('0px 0px 0px 2px inset');
+}
+
+async function expectPreviewSurface(cell: Locator) {
+  const preview = cell.locator('.table-value-preview, .relation-table-field__preview');
+  const expand = cell.locator('.table-record-field__expand, .relation-table-field__expand');
+  const bounds = await cell.boundingBox();
+  expect(await preview.boundingBox()).toEqual(bounds);
+  await cell.hover();
+  await expect(preview).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  await expand.focus();
+  await expect(expand).toBeFocused();
+  await expect(preview).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  await expectNativeInsetFocus(preview);
+  // The browser may scroll the table to reveal a focused control.
+  // Its geometry must still match its own cell, not a stale screen position.
+  const focusedBounds = await cell.boundingBox();
+  expect(focusedBounds).not.toBeNull();
+  expect(await preview.boundingBox()).toEqual(focusedBounds);
+  expect(focusedBounds!.width).toBe(bounds!.width);
+  expect(focusedBounds!.height).toBe(bounds!.height);
+}
+
+for (const mode of ['ordinary', 'popup']) {
+  test(`${mode} controls fill the cell before hover, while editing and after validation at all densities`, async ({
+    page,
+  }, info) => {
+    const errors: string[] = [];
+    page.on('pageerror', (error) => errors.push(error.message));
+    await page.goto(`${fixture}/tests/fixtures/table-cell-geometry.html?mode=${mode}&suggestions`);
+    const row = page.locator('tr[data-virtual-item]').first();
+    await expect(page.locator('tr[data-virtual-item]')).toHaveCount(2);
+    await expect(row.locator('[data-column-key="owner"] input')).toBeVisible();
+    if (mode === 'popup')
+      await page.getByRole('dialog').evaluate(async (dialog) => {
+        await Promise.all(dialog.getAnimations().map((animation) => animation.finished));
+      });
+    await expect(page.locator('.record-table')).toHaveAttribute('data-row-height', 'small');
+    for (const [density, height, lines] of [
+      ['small', 36, 1],
+      ['medium', 52, 2],
+      ['large', 100, 4],
+    ] as const) {
+      await page.getByRole('combobox', { name: 'Высота строки' }).selectOption(density);
+      const before = await expectCellBounds(row, height);
+      const array = row.locator('[data-column-key="items"] .array-editor__row');
+      await expect(array).toHaveCount(lines);
+      const email = row.locator('[data-column-key="email"]');
+      await email.hover();
+      await expectCellBounds(row, height);
+      await email.locator('input').focus();
+      await expectCellBounds(row, height);
+      await expectInsetFocus(email.locator('.field-input-control'));
+      await email.locator('input').fill('taken@example.com');
+      await email.locator('input').press('Enter');
+      await expect(email.locator('input')).toHaveAttribute('aria-invalid', 'true');
+      await expectCellBounds(row, height);
+      await page.getByRole('heading', { name: 'Геометрия ячеек' }).click();
+      await expect(email.locator('input')).toHaveValue('taken@example.com');
+      await expectCellBounds(row, height);
+      await email.locator('input').fill(`valid-${density}@example.com`);
+      await email.locator('input').press('Enter');
+      await expect(page.locator('[data-saved-email]')).toHaveText(`valid-${density}@example.com`);
+      const after = await expectCellBounds(row, height);
+      expect(after.map((field) => field.cell)).toEqual(before.map((field) => field.cell));
+      await row.locator('[data-column-key="owner"] input').focus();
+      await expectCellBounds(row, height);
+      await page.keyboard.press('Escape');
+      const phone = row.locator('[data-column-key="phone"] input[type="tel"]');
+      const country = row.locator('[data-column-key="phone"] .phone-control__country');
+      await expect(phone).toHaveValue(/^\+7/);
+      await expect(country).toHaveCount(0);
+      expect(await phone.getAttribute('placeholder')).toBeNull();
+      await phone.focus();
+      await expect(country).toBeVisible();
+      await expectCellBounds(row, height);
+      await expectInsetFocus(row.locator('[data-column-key="phone"] .phone-control'));
+      await page.getByRole('heading', { name: 'Геометрия ячеек' }).click();
+      await page.screenshot({ path: info.outputPath(`${mode}-${density}.png`), fullPage: true });
+    }
+    const resize = page.locator('th[data-column-key="code"] .table-column-resize');
+    await resize.focus();
+    await resize.press('ArrowRight');
+    await expectCellBounds(row, 100);
+    const alignment = await row.locator('[data-column-key]').evaluateAll((cells) =>
+      cells.map((cell) => {
+        const key = cell.getAttribute('data-column-key');
+        const header = cell.closest('table')!.querySelector(`th[data-column-key="${key}"]`)!;
+        return Math.abs(cell.getBoundingClientRect().width - header.getBoundingClientRect().width);
+      }),
+    );
+    expect(alignment.every((delta) => delta < 1)).toBe(true);
+    expect(errors).toEqual([]);
+  });
+}
+
+test('the real mini table and its expanded popup use the same minimum row geometry', async ({
+  page,
+}, info) => {
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  await page.route('**/api/**', async (route) => {
+    errors.push(`Unexpected fixture request: ${route.request().url()}`);
+    await route.abort();
+  });
+  await page.goto(`${fixture}/tests/fixtures/table-cell-geometry.html?mode=mini&suggestions`);
+  const mini = page.locator('.related-view-widget--mini');
+  const row = mini.locator('tr[data-virtual-item]').first();
+  await expect(mini.locator('tr[data-virtual-item]')).toHaveCount(2);
+  await expect(row.locator('[data-column-key="owner"] input')).toBeVisible();
+  await expectCellBounds(row, 36);
+  await row.locator('[data-column-key="email"] input').focus();
+  await expectCellBounds(row, 36);
+  await page.setViewportSize({ width: 1500, height: 1000 });
+  await expectCellBounds(row, 36);
+  await page.setViewportSize({ width: 1920, height: 1000 });
+  await expectCellBounds(row, 36);
+  await page.screenshot({ path: info.outputPath('mini-small.png'), fullPage: true });
+  await mini.getByRole('button', { name: /^Развернуть:/ }).click();
+  const popup = page.getByRole('dialog');
+  try {
+    await expect(popup.locator('tr[data-virtual-item]')).toHaveCount(2);
+  } catch (error) {
+    console.error('Mini-table diagnostic:', errors, await popup.allTextContents());
+    throw error;
+  }
+  await popup.evaluate(async (dialog) => {
+    await Promise.all(dialog.getAnimations().map((animation) => animation.finished));
+  });
+  await expectCellBounds(popup.locator('tr[data-virtual-item]').first(), 36);
+  await page.screenshot({ path: info.outputPath('mini-expanded-small.png'), fullPage: true });
+  expect(errors).toEqual([]);
+});
+
+test('numeric, temporal, boolean and choice controls keep the same cell frame across densities', async ({
+  page,
+}, info) => {
+  await page.goto(`${fixture}/tests/fixtures/table-cell-geometry.html?controls`);
+  const row = page.locator('tr[data-virtual-item]').first();
+  await expect(page.locator('tr[data-virtual-item]')).toHaveCount(2);
+  await expect(row.locator('[data-column-key="start"] .field-temporal-control')).toBeVisible();
+  for (const [density, height] of [
+    ['small', 36],
+    ['medium', 52],
+    ['large', 100],
+  ] as const) {
+    await page.getByRole('combobox', { name: 'Высота строки' }).selectOption(density);
+    await expectCellBounds(row, height, 8);
+    await row.locator('[data-column-key="amount"] input').focus();
+    await expectCellBounds(row, height, 8);
+    await page.getByRole('heading', { name: 'Геометрия ячеек' }).click();
+    const status = row.locator('[data-column-key="status"] .pill-menu-trigger');
+    await status.focus();
+    await expectCellBounds(row, height, 8);
+    await expectNativeInsetFocus(status);
+    const enabled = row.locator('[data-column-key="enabled"] [role="combobox"]');
+    await enabled.focus();
+    await expectCellBounds(row, height, 8);
+    await expectNativeInsetFocus(enabled);
+    await page.getByRole('heading', { name: 'Геометрия ячеек' }).click();
+    await page.screenshot({ path: info.outputPath(`controls-${density}.png`), fullPage: true });
+  }
+});
+
+test('relation collections show one, two and four complete centered lines without shrinking their cell frame', async ({
+  page,
+}, info) => {
+  await page.goto(`${fixture}/tests/fixtures/table-cell-geometry.html?relations`);
+  const row = page.locator('tr[data-virtual-item]').first();
+  const cell = row.locator('[data-column-key="members"]');
+  await expect(page.locator('tr[data-virtual-item]')).toHaveCount(2);
+  await expect(cell.locator('[data-relation-link]')).toHaveCount(5);
+  for (const [density, height, lines] of [
+    ['small', 36, 1],
+    ['medium', 52, 2],
+    ['large', 100, 4],
+  ] as const) {
+    await page.getByRole('combobox', { name: 'Высота строки' }).selectOption(density);
+    await expectCellBounds(row, height);
+    await expectPreviewSurface(cell);
+    const visible = cell.locator('[data-relation-link]:not([aria-hidden="true"])');
+    await expect(visible).toHaveCount(lines);
+    const center = await cell.evaluate((element) => {
+      const cell = element.getBoundingClientRect();
+      const items = [
+        ...element.querySelectorAll('[data-relation-link]:not([aria-hidden="true"])'),
+      ].map((item) => item.getBoundingClientRect());
+      return {
+        visible: (items[0]!.top + items.at(-1)!.bottom) / 2,
+        cell: (cell.top + cell.bottom) / 2,
+      };
+    });
+    expect(Math.abs(center.visible - center.cell)).toBeLessThanOrEqual(1);
+    await page.screenshot({
+      path: info.outputPath(`relation-collection-${density}.png`),
+      fullPage: true,
+    });
+  }
+});
+
+test('the schedule trigger and record title fill their table cells at every density', async ({
+  page,
+}) => {
+  await page.goto(`${fixture}/tests/fixtures/table-cell-geometry.html?extended`);
+  const row = page.locator('tr[data-virtual-item]').first();
+  await expect(row.getByRole('button', { name: 'Сроки' })).toBeVisible();
+  for (const density of ['small', 'medium', 'large']) {
+    await page.getByRole('combobox', { name: 'Высота строки' }).selectOption(density);
+    for (const key of ['start', 'name']) {
+      const cell = row.locator(`[data-column-key="${key}"]`);
+      const trigger = cell.getByRole('button');
+      await trigger.hover();
+      await expect(trigger).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+      expect(await trigger.boundingBox()).toEqual(await cell.boundingBox());
+      await trigger.focus();
+      expect(await trigger.boundingBox()).toEqual(await cell.boundingBox());
+      await expectNativeInsetFocus(trigger);
+    }
+  }
+});
+
+test('multi-enum and attachments keep one, two and four complete centered table lines', async ({
+  page,
+}, info) => {
+  await page.goto(`${fixture}/tests/fixtures/table-cell-geometry.html?extended`);
+  const row = page.locator('tr[data-virtual-item]').first();
+  await expect(row.locator('[data-column-key="files"] button').first()).toContainText('Документ 1');
+  for (const [density, lines] of [
+    ['small', 1],
+    ['medium', 2],
+    ['large', 4],
+  ] as const) {
+    await page.getByRole('combobox', { name: 'Высота строки' }).selectOption(density);
+    for (const [key, selector] of [
+      ['choices', '.option-pill'],
+      ['files', '.table-collection-preview button'],
+    ] as const) {
+      const cell = row.locator(`[data-column-key="${key}"]`);
+      await expectPreviewSurface(cell);
+      await expect(cell.locator(selector!)).toHaveCount(lines);
+      const geometry = await cell.evaluate((element, selector) => {
+        const cell = element.getBoundingClientRect();
+        const items = [...element.querySelectorAll(selector)].map((item) => {
+          const box = item.getBoundingClientRect();
+          return { top: box.top, bottom: box.bottom, left: box.left, right: box.right };
+        });
+        return {
+          cell: { top: cell.top, bottom: cell.bottom, left: cell.left, right: cell.right },
+          items,
+        };
+      }, selector!);
+      const { items, cell: bounds } = geometry;
+      for (const [index, item] of items.entries()) {
+        expect(item.top).toBeGreaterThanOrEqual(bounds.top);
+        expect(item.bottom).toBeLessThanOrEqual(bounds.bottom);
+        expect(item.left).toBeGreaterThanOrEqual(bounds.left);
+        expect(item.right).toBeLessThanOrEqual(bounds.right - 28);
+        if (index) expect(item.top).toBeGreaterThanOrEqual(items[index - 1]!.bottom);
+      }
+      expect(
+        Math.abs((items[0]!.top + items.at(-1)!.bottom - bounds.top - bounds.bottom) / 2),
+      ).toBeLessThanOrEqual(1);
+    }
+    await page.screenshot({ path: info.outputPath(`extended-collections-${density}.png`) });
+  }
+});
+
+test('custom table cells center text and retain the natural status badge height', async ({
+  page,
+}) => {
+  await page.goto(`${fixture}/tests/fixtures/table-cell-geometry.html?slots`);
+  const row = page.locator('tr[data-virtual-item]').first();
+  await expect(row.locator('[data-slot-text]')).toHaveText('Активен');
+  for (const density of ['small', 'medium', 'large']) {
+    await page.getByRole('combobox', { name: 'Высота строки' }).selectOption(density);
+    const text = await row.locator('[data-column-key="code"]').evaluate((cell) => {
+      const bounds = cell.getBoundingClientRect();
+      const range = document.createRange();
+      range.selectNodeContents(cell.querySelector('[data-slot-text]')!);
+      const text = range.getBoundingClientRect();
+      return { cell: bounds.top + bounds.height / 2, text: text.top + text.height / 2 };
+    });
+    expect(Math.abs(text.text - text.cell)).toBeLessThanOrEqual(1);
+    for (const key of ['email', 'phone']) {
+      const cell = row.locator(`[data-column-key="${key}"]`);
+      const badge = (await cell.locator('.option-pill').boundingBox())!;
+      const bounds = (await cell.boundingBox())!;
+      expect(badge.height).toBe(22);
+      expect(badge.width).toBeLessThan(bounds.width);
+      expect(badge.y + badge.height / 2).toBeCloseTo(bounds.y + bounds.height / 2, 0);
+    }
+  }
+});
+
+test('rich-text previews and read-only images fit the cell while full text remains editable in its dialog', async ({
+  page,
+}, info) => {
+  await page.goto(`${fixture}/tests/fixtures/table-cell-geometry.html?extended`);
+  const row = page.locator('tr[data-virtual-item]').first();
+  const rich = row.locator('[data-column-key="rich"]');
+  const picture = row.locator('[data-column-key="picture"]');
+  await expect(rich.locator('.rich-text-document')).toBeVisible();
+  await expect(rich.getByRole('button', { name: 'Bold', exact: true })).toHaveCount(0);
+  for (const [density, lines] of [
+    ['small', 1],
+    ['medium', 2],
+    ['large', 4],
+  ] as const) {
+    await page.getByRole('combobox', { name: 'Высота строки' }).selectOption(density);
+    await expectPreviewSurface(rich);
+    await expectPreviewSurface(picture);
+    const text = rich.locator('.tiptap');
+    await expect(text).toContainText('Первая строка');
+    const textBox = (await text.boundingBox())!;
+    const cellBox = (await rich.boundingBox())!;
+    expect(textBox.height).toBeCloseTo(lines * 20, 0);
+    expect(textBox.y + textBox.height / 2).toBeCloseTo(cellBox.y + cellBox.height / 2, 0);
+    const imageBox = (await picture.locator('.record-image').boundingBox())!;
+    const imageCell = (await picture.boundingBox())!;
+    expect(imageBox.height).toBeLessThanOrEqual(imageCell.height);
+    expect(imageBox.y + imageBox.height / 2).toBeCloseTo(imageCell.y + imageCell.height / 2, 0);
+    await page.screenshot({ path: info.outputPath(`extended-content-${density}.png`) });
+  }
+  const expand = rich.getByRole('button', { name: 'Раскрыть rich', exact: true });
+  await expand.focus();
+  await expand.press('Enter');
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByRole('button', { name: 'Bold', exact: true })).toBeVisible();
+  await expect(dialog.locator('.tiptap')).toHaveAttribute('contenteditable', 'true');
+  await expect(dialog.locator('.tiptap')).toContainText('Четвёртая строка');
+});
+
+test('table phone copy matches the displayed value and row hover preserves the divider', async ({
+  page,
+  context,
+}) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await page.goto(`${fixture}/tests/fixtures/table-cell-geometry.html?suggestions`);
+  const row = page.locator('tr[data-virtual-item]').first();
+  const cell = row.locator('[data-column-key="phone"]');
+  const input = cell.locator('input[type="tel"]');
+  await expect(input).toHaveValue(/^\+7/);
+  const displayed = await input.inputValue();
+  const surface = cell.locator('.phone-control');
+  await cell.hover();
+  await expect(surface).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  expect(await cell.evaluate((element) => getComputedStyle(element, '::after').height)).toBe('1px');
+  await cell.locator('[data-copy-value]').click();
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(displayed);
+  await expect(cell.locator('.phone-control__country')).toHaveCount(0);
+});
+
+test('modal table uses 320px automatic columns, accepts smaller manual widths and hides idle scrollbars', async ({
+  page,
+}) => {
+  await page.goto(`${fixture}/tests/fixtures/table-cell-geometry.html?mode=popup&autoWidths`);
+  const table = page.getByRole('dialog').locator('.record-table');
+  const headers = table.locator('th[data-column-key]');
+  await expect(headers).toHaveCount(7);
+  await expect
+    .poll(() =>
+      headers.evaluateAll((items) =>
+        items.map((item) => Math.round(item.getBoundingClientRect().width)),
+      ),
+    )
+    .toEqual([320, 320, 320, 320, 320, 320, 320]);
+
+  const track = table.locator('.record-table-horizontal-scroll');
+  const content = table.locator('.record-table-content');
+  await page.mouse.move(10, 10);
+  await expect(track).toBeVisible();
+  await expect(track).toHaveCSS('opacity', '0');
+  await content.evaluate((element) => {
+    element.scrollLeft = 100;
+  });
+  await expect(track).toHaveCSS('opacity', '1');
+  await expect(track).toHaveCSS('opacity', '0');
+
+  await content.evaluate((element) => {
+    element.scrollLeft = 0;
+  });
+  const first = headers.first();
+  const resize = first.locator('.table-column-resize');
+  await resize.focus();
+  await resize.press('ArrowLeft');
+  await expect.poll(async () => Math.round((await first.boundingBox())!.width)).toBe(310);
+});
+
+for (const mode of ['ordinary', 'popup']) {
+  test(`last column fills the ${mode} table and resizes only down to its viewport boundary`, async ({
+    page,
+  }) => {
+    await page.goto(`${fixture}/tests/fixtures/table-cell-geometry.html?mode=${mode}`);
+    const table = page.locator('.record-table:visible');
+    const content = table.locator('.record-table-content');
+    const last = table.locator('th[data-column-key]').last();
+    const handle = last.locator('.table-column-resize');
+    const overflow = () => content.evaluate((el) => el.scrollWidth - el.clientWidth);
+    const gap = () =>
+      last.evaluate((el) => {
+        const viewport = el.closest('.record-table-content')!;
+        return Math.round(
+          viewport.getBoundingClientRect().right - el.getBoundingClientRect().right,
+        );
+      });
+    await expect.poll(gap).toBe(0);
+    await handle.focus();
+    await handle.press('ArrowLeft');
+    await expect.poll(gap).toBe(0);
+    await handle.press('ArrowRight');
+    await expect.poll(overflow).toBe(10);
+    await content.evaluate((el) => {
+      el.scrollLeft = el.scrollWidth;
+    });
+    const bounds = (await handle.boundingBox())!;
+    const x = bounds.x + bounds.width / 2;
+    const y = bounds.y + bounds.height / 2;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x - 100, y, { steps: 4 });
+    await page.mouse.up();
+    await expect.poll(gap).toBe(0);
+    await expect.poll(overflow).toBe(0);
+  });
+}
+
+test('holding the rightmost resize handle at the viewport edge grows and scrolls until release', async ({
+  page,
+}) => {
+  await page.goto(`${fixture}/tests/fixtures/table-cell-geometry.html?mode=popup`);
+  const table = page.getByRole('dialog').locator('.record-table');
+  const content = table.locator('.record-table-content');
+  const header = table.locator('th[data-column-key]').last();
+  const handle = header.locator('.table-column-resize');
+  await handle.scrollIntoViewIfNeeded();
+  const start = (await handle.boundingBox())!;
+  const viewport = (await content.boundingBox())!;
+  const width = () => header.evaluate((el) => el.getBoundingClientRect().width);
+  const position = () => content.evaluate((el) => el.scrollLeft);
+  const initialWidth = await width();
+  const initialScroll = await position();
+  const y = start.y + start.height / 2;
+  await page.mouse.move(start.x + start.width / 2, y);
+  await page.mouse.down();
+  await page.mouse.move(viewport.x + viewport.width + 3, y);
+  await expect.poll(position).toBeGreaterThan(initialScroll + 36);
+  await page.mouse.up();
+  const finalWidth = await width();
+  const finalScroll = await position();
+  expect(finalWidth).toBeGreaterThan(initialWidth + 36);
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+      ),
+  );
+  expect(await width()).toBe(finalWidth);
+  expect(await position()).toBe(finalScroll);
+});

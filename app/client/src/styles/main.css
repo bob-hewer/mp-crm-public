@@ -1,0 +1,187 @@
+@import 'tailwindcss';
+@import '@nuxt/ui';
+@import './foundation.css';
+@import './records.css';
+@import './configuration.css';
+@import './presentations.css';
+@import './auth.css';
+@import './identity.css';
+@import './field-controls.css';
+
+@source "../";
+@source "../platform/";
+@source "../../../node_modules/.nuxt-ui/";
+
+@custom-variant dark (&:is([data-theme="dark"] *));
+
+@theme inline {
+  --font-sans: 'Inter', 'Segoe UI', ui-sans-serif, system-ui, sans-serif;
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted-background);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --radius-sm: 5px;
+  --radius-md: 7px;
+  --radius-lg: 9px;
+}
+
+:root {
+  --background: #f1f2f5;
+  --foreground: #09090b;
+  --card: #ffffff;
+  --card-foreground: #09090b;
+  --popover: #ffffff;
+  --popover-foreground: #09090b;
+  --primary: var(--ui-accent);
+  --primary-foreground: var(--ui-accent-foreground);
+  --secondary: #f4f4f5;
+  --secondary-foreground: #18181b;
+  --muted-background: #f4f4f5;
+  --muted-foreground: #71717a;
+  --accent: #f4f4f5;
+  --accent-foreground: #18181b;
+  --destructive: #dc2626;
+  --border: #e4e4e7;
+  --input: #e4e4e7;
+  --ring: #a1a1aa;
+  --ui-accent: #2563eb;
+  --ui-accent-foreground: #ffffff;
+  --ui-radius: 0.3125rem;
+  --surface: var(--card);
+  --surface-muted: var(--muted-background);
+  --surface-hover: color-mix(in srgb, var(--muted-background) 78%, var(--card));
+  --surface-soft: color-mix(in srgb, var(--muted-background) 62%, var(--card));
+  --ink: var(--foreground);
+  --muted: var(--muted-foreground);
+  --muted-strong: color-mix(in srgb, var(--foreground) 72%, var(--muted-foreground));
+  --line: var(--border);
+  --line-strong: color-mix(in srgb, var(--foreground) 18%, var(--border));
+  --brand: var(--ui-accent);
+  --brand-hover: var(--ui-accent);
+  --brand-foreground: var(--ui-accent-foreground);
+  --brand-soft: color-mix(in srgb, var(--ui-accent) 10%, var(--card));
+  --brand-soft-foreground: var(--foreground);
+  --danger: var(--destructive);
+  --success: #166534;
+  --shadow-xs: 0 1px 2px rgb(15 23 42 / 5%);
+  --shadow-sm: 0 2px 7px rgb(15 23 42 / 8%);
+}
+
+.bg-primary {
+  --ui-text-inverted: var(--ui-accent-foreground);
+  color: var(--primary-foreground);
+}
+
+:root[data-theme='dark'] {
+  --background: #09090b;
+  --foreground: #fafafa;
+  --card: #18181b;
+  --card-foreground: #fafafa;
+  --popover: #18181b;
+  --popover-foreground: #fafafa;
+  --primary: var(--ui-accent);
+  --primary-foreground: var(--ui-accent-foreground);
+  --secondary: #27272a;
+  --secondary-foreground: #fafafa;
+  --muted-background: #27272a;
+  --muted-foreground: #a1a1aa;
+  --accent: #27272a;
+  --accent-foreground: #fafafa;
+  --destructive: #ef4444;
+  --border: #27272a;
+  --input: #3f3f46;
+  --ring: #71717a;
+  --success: #4ade80;
+  --accent: color-mix(in srgb, var(--ui-accent) 22%, var(--surface));
+  --shadow-xs: 0 1px 2px rgb(0 0 0 / 24%);
+  --shadow-sm: 0 2px 7px rgb(0 0 0 / 28%);
+}
+
+html {
+  min-width: 320px;
+  min-height: 100%;
+  background: var(--background);
+}
+
+body {
+  margin: 0;
+  min-width: 320px;
+  min-height: 100vh;
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 1.45;
+  color: var(--foreground);
+  background: var(--background);
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+button:not([data-slot='base']),
+input:not([data-slot='base']),
+textarea:not([data-slot='base']),
+select:not([data-slot='base']) {
+  font: inherit;
+}
+
+a {
+  color: inherit;
+  text-decoration: none;
+}
+
+button:not(:disabled),
+[role='button']:not([aria-disabled='true']) {
+  cursor: pointer;
+}
+
+input[type='checkbox'],
+input[type='radio'] {
+  accent-color: var(--ui-accent);
+}
+
+:where(
+  input:not([data-slot='base']),
+  textarea:not([data-slot='base']),
+  select:not([data-slot='base']),
+  [contenteditable='true']
+):focus,
+:where(
+  input:not([data-slot='base']),
+  textarea:not([data-slot='base']),
+  select:not([data-slot='base']),
+  [contenteditable='true']
+):focus-visible {
+  font-weight: inherit;
+  outline: none;
+}
+
+::selection {
+  background: color-mix(in srgb, var(--primary) 22%, transparent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

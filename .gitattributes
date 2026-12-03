@@ -1,0 +1,2 @@
+# Keep source and configuration usable from Linux and WSL checkouts.
+* text=auto eol=lf

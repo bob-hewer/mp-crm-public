@@ -1,0 +1,52 @@
+{
+  "name": {
+    "type": "short_text",
+    "required": true
+  },
+  "icon": {
+    "type": "short_text",
+    "config": {
+      "maxLength": 80
+    }
+  },
+  "color": {
+    "type": "short_text",
+    "config": {
+      "maxLength": 7
+    }
+  },
+  "position": {
+    "type": "integer",
+    "required": true,
+    "defaultValue": 0
+  },
+  "subtaskDepth": {
+    "type": "integer",
+    "defaultValue": 4,
+    "config": {
+      "min": 1,
+      "max": 32
+    }
+  },
+  "bookingEnabled": {
+    "type": "boolean",
+    "required": true,
+    "defaultValue": false
+  },
+  "isPrivate": {
+    "type": "boolean",
+    "required": true,
+    "defaultValue": false
+  },
+  "owner": {
+    "type": "relation",
+    "required": true,
+    "editability": "read_only_after_create"
+  },
+  "folder": {
+    "type": "relation"
+  },
+  "tasks": {
+    "type": "relation_many"
+  }
+}

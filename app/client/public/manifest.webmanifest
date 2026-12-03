@@ -1,0 +1,15 @@
+{
+  "id": "/",
+  "name": "MP CRM",
+  "short_name": "MP CRM",
+  "lang": "ru",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "theme_color": "#1c1e25",
+  "background_color": "#1c1e25",
+  "icons": [
+    { "src": "/mp-crm-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/mp-crm-512.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}

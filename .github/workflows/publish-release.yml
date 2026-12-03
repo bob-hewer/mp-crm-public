@@ -1,0 +1,49 @@
+name: Publish GitHub Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      validation_run:
+        description: Original validation RUN_ID:ATTEMPT when resuming publication
+        required: false
+        type: string
+
+permissions:
+  contents: write
+  actions: read
+  packages: write
+
+concurrency:
+  group: mp-crm-github-release
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Refuse publication if main advanced after dispatch
+        run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22.17.1
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Publish the verified version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VALIDATION_RUN: ${{ inputs.validation_run }}
+        run: |
+          if test -n "$VALIDATION_RUN"; then
+            node scripts/ci/publish-release.mjs --validation-run "$VALIDATION_RUN"
+          else
+            node scripts/ci/publish-release.mjs
+          fi
