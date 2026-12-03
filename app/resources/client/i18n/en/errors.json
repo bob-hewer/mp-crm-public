@@ -128,5 +128,7 @@
   "notFound": "Notfound",
   "renderError": "Unable to display the page",
   "renderErrorHelp": "A rendering error or an incompatible server response occurred. Saved data is unchanged. Reload; if the issue persists, capture Console and Network errors.",
-  "unsupportedType": "Unsupportedtype"
+  "unsupportedType": "Unsupportedtype",
+  "error.W210.title": "Archive dependency unresolved",
+  "error.W210.description": "Review the affected archive references and the selected sections."
 }

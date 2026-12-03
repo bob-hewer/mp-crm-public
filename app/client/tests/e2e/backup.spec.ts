@@ -27,6 +27,9 @@ for (const mobile of [false, true])
           {
             key: sections[1],
             count: 2,
+            created: 1,
+            updated: 1,
+            kept: 0,
             fields: ['name', 'email'],
             required: ['name'],
             dependencies: ['records:User'],
@@ -53,7 +56,7 @@ for (const mobile of [false, true])
         const body = JSON.parse(route.request().postData() ?? '{}');
         if (op === 'export') {
           exported.push(body.selection);
-          return route.fulfill({ body: zip, contentType: 'application/zip' });
+          return route.fulfill({ body: zip, contentType: 'application/octet-stream' });
         }
         expect(body.archive).toBe(zip.toString('base64'));
         if (op === 'restore') restores.push(body);
@@ -93,13 +96,23 @@ for (const mobile of [false, true])
       await conflict.check();
       await page.locator('[data-slot=fileTrailingButton]').click();
       await expect(conflict).toHaveCount(0);
-      await expect(page.getByRole('button', { name: 'Восстановить выбранное' })).toBeDisabled();
+      await expect(page.getByRole('button', { name: 'Проверить выбранное' })).toBeDisabled();
       expect(restores).toHaveLength(0);
       await upload.setInputFiles(file);
       await expect(conflict).not.toBeChecked();
       await page.getByText('Поля объекта', { exact: true }).click();
       await fields.getByRole('checkbox').last().uncheck();
       await conflict.check();
+      await page.getByRole('button', { name: 'Проверить выбранное' }).click();
+      const plan = page.getByRole('region', { name: 'План восстановления' });
+      await expect(plan).toBeVisible();
+      const recordRow = plan.getByRole('row').filter({ hasText: 'Записи' });
+      await expect(recordRow.getByRole('cell')).toHaveText(['1', '1', '0']);
+      expect(restores).toHaveLength(0);
+      await conflict.uncheck();
+      await expect(plan).toHaveCount(0);
+      await conflict.check();
+      await page.getByRole('button', { name: 'Проверить выбранное' }).click();
       await page.getByRole('button', { name: 'Восстановить выбранное' }).click();
       await expect(page.getByRole('status')).toContainText('Восстановлено');
       expect(restores).toMatchObject([
@@ -134,14 +147,14 @@ for (const mobile of [false, true])
                 item: passwordItem,
                 token: 'credentials/' + passwordItem,
                 revision: 'r1',
-                title: 'Ирина (irina)',
+                title: 'admin@destination.test',
               },
               {
                 section: 'preferences',
                 item: preferenceItem,
                 token: 'preferences/' + preferenceItem,
                 revision: 'r2',
-                title: 'Ирина (irina)',
+                title: 'admin@destination.test',
                 fields: ['theme', 'accentColor'],
               },
             ],
@@ -160,9 +173,11 @@ for (const mobile of [false, true])
       });
 
       const credentials = page.getByRole('checkbox', { name: 'Хеши паролей пользователей' });
-      const password = page.getByRole('checkbox', { name: 'Пароль для входа · Ирина (irina)' });
+      const password = page.getByRole('checkbox', {
+        name: 'Пароль для входа · admin@destination.test',
+      });
       const appearance = page.getByRole('checkbox', {
-        name: 'Настройки интерфейса · Ирина (irina)',
+        name: 'Настройки интерфейса · admin@destination.test',
       });
       const replacements = page.getByRole('group', { name: 'Замена существующих данных' });
       await expect(replacements).toContainText('Без отметки сохранятся данные этой установки');
@@ -180,14 +195,91 @@ for (const mobile of [false, true])
       await expect(password).toHaveAccessibleDescription(
         /при следующем входе действует пароль из архива.*действует текущий пароль/i,
       );
+      await password.check();
+      await credentials.uncheck();
+      await credentials.check();
+      await expect(password).not.toBeChecked();
       await expect(replacements).not.toContainText(ownerId);
       await appearance.check();
+      await page.getByRole('button', { name: 'Проверить выбранное' }).click();
+      await expect(page.getByRole('region', { name: 'План восстановления' })).toBeVisible();
       await page.getByRole('button', { name: 'Восстановить выбранное' }).click();
       await expect(page.getByRole('status')).toContainText('Восстановлено');
       expect(restores[0]).toMatchObject({
         selection: sections,
         replacements: { ['preferences/' + preferenceItem]: 'r2' },
       });
+    });
+
+    test('shows failed archive references and request ID without applying a partial restore', async ({
+      page,
+    }) => {
+      const board = '00000000-0000-4000-8000-000000000033';
+      const owner = '00000000-0000-4000-8000-000000000044';
+      const requestId = '00000000-0000-4000-8000-000000000055';
+      let restores = 0;
+      await page.route('**/__backup_fixture__/*', async (route) => {
+        const operation = route.request().url().split('/').pop();
+        if (operation === 'catalogue') return route.fulfill({ json: ['settings'] });
+        if (operation === 'restore') restores++;
+        if (!route.request().postDataJSON().selection)
+          return route.fulfill({
+            json: {
+              sections: [{ key: 'settings', count: 1 }],
+              conflicts: [],
+              changedRecords: 0,
+              skippedConflicts: 0,
+            },
+          });
+        return route.fulfill({
+          status: 422,
+          json: {
+            error: {
+              code: 'BACKUP_DEPENDENCY_INVALID',
+              humanCode: 'W210',
+              severity: 'warning',
+              title: 'Archive dependency unresolved',
+              description: 'Review the selected archive references.',
+              message: 'Archive dependencies cannot be resolved',
+              correlationId: requestId,
+              details: {
+                issues: [
+                  {
+                    stage: 'resolveDependencies',
+                    section: 'settings',
+                    code: 'dependency',
+                    entity: 'mp_task_board',
+                    identity: board,
+                    field: 'list_id',
+                    reference: owner,
+                    expected: 'objectKey',
+                    reason: 'missingOwnerEvidence',
+                  },
+                ],
+              },
+            },
+          },
+        });
+      });
+      await page.goto(`${fixture}/tests/fixtures/backup.html`);
+      await page.getByRole('button', { name: 'Восстановить из архива' }).click();
+      await page.locator('input[type=file]').setInputFiles({
+        name: 'legacy.zip',
+        mimeType: 'application/zip',
+        buffer: Buffer.from('zip'),
+      });
+      await page.getByRole('button', { name: 'Проверить выбранное' }).click();
+      const diagnosis = page.getByRole('alert').filter({ hasText: board });
+      for (const text of [
+        'Настройки приложения',
+        'ключ объекта',
+        'list_id',
+        owner,
+        'Повторите экспорт',
+      ])
+        await expect(diagnosis).toContainText(text);
+      await expect(page.getByText('Идентификатор запроса: ' + requestId)).toBeVisible();
+      expect(restores).toBe(0);
     });
 
     test('offers exact CRM duplicates and service replacements directly after preview', async ({
@@ -265,7 +357,7 @@ for (const mobile of [false, true])
         mimeType: 'application/zip',
         buffer: Buffer.from(archive, 'base64'),
       });
-      const restore = page.getByRole('button', { name: 'Восстановить выбранное' });
+      const restore = page.getByRole('button', { name: 'Проверить выбранное' });
       await expect(
         page.getByRole('checkbox', { name: 'Настройки приложения (1)', exact: true }),
       ).toBeChecked();
@@ -294,6 +386,8 @@ for (const mobile of [false, true])
       await board.check();
       await service.check();
       await restore.click();
+      await expect(page.getByRole('region', { name: 'План восстановления' })).toBeVisible();
+      await page.getByRole('button', { name: 'Восстановить выбранное' }).click();
       await expect(page.getByRole('status')).toContainText('Восстановлено');
       const body = {
         archive,

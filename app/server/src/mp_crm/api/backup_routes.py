@@ -92,7 +92,12 @@ async def preview(
             read=True,
         )
 
-    return await service.records.uow.execute(inspect_archive, read=True, snapshot=True)
+    report = await service.records.uow.execute(
+        inspect_archive, read=True, snapshot=True
+    )
+    if report.get("issues"):
+        report["correlationId"] = request.state.correlation_id
+    return report
 
 
 @router.post("/restore")

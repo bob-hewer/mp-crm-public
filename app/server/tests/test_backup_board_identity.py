@@ -2,13 +2,15 @@ from uuid import uuid4
 
 import pytest
 
-from mp_crm.core.configuration.backup_archive import InvalidBackupError
 from mp_crm.core.configuration.backup_board_identity import (
+    board_assignment_issues,
     plan_board_identities,
     project_board_positions,
     project_board_references,
     project_board_rows,
+    project_task_board_refs,
 )
+from mp_crm.core.configuration.backup_document_refs import DocumentReferences
 from mp_crm.core.configuration.backup_projection import Row
 from mp_crm.records.task_boards import BoardDraft, TaskBoard
 
@@ -71,7 +73,7 @@ def test_new_board_allocates_graph_ids_even_with_a_duplicate_in_another_list() -
 
 
 @pytest.mark.parametrize("change", ["name", "stage", "edge", "entry"])
-def test_same_list_key_with_different_fields_is_incompatible(change: str) -> None:
+def test_same_list_key_with_different_fields_remains_a_replacement(change: str) -> None:
     incoming, existing = _board(), _board()
     if change == "name":
         incoming = incoming.model_copy(update={"name": "Different"})
@@ -101,8 +103,9 @@ def test_same_list_key_with_different_fields_is_incompatible(change: str) -> Non
                 "entry_stage_ids": (incoming.default_stage_id, incoming.stages[1].id)
             }
         )
-    with pytest.raises(InvalidBackupError, match="same key"):
-        plan_board_identities(_rows(incoming), _rows(existing), _fresh)
+    aliases = plan_board_identities(_rows(incoming), _rows(existing), _fresh)
+    assert aliases[str(incoming.id)] == str(existing.id)
+    assert project_board_rows(_rows(incoming), aliases) != _rows(existing)
 
 
 def test_different_board_can_be_added_to_a_list_with_the_same_source_position() -> None:
@@ -183,19 +186,6 @@ def test_project_board_references_remaps_only_external_reference_fields() -> Non
     expected = board.model_copy(
         update={
             "auto_resource_ids": (target_resource,),
-            "stages": (
-                stage.model_copy(
-                    update={
-                        "workflow_ids": (target_workflow,),
-                        "exit_workflow_ids": (target_workflow,),
-                    }
-                ),
-                *stages,
-            ),
-            "transitions": (
-                edge.model_copy(update={"workflow_ids": (target_workflow,)}),
-                *edges,
-            ),
         }
     )
     before = _rows(board, str(owner))
@@ -210,3 +200,87 @@ def test_project_board_references_remaps_only_external_reference_fields() -> Non
         },
     ) == _rows(expected, str(target_owner))
     assert before == _rows(board, str(owner))
+
+
+def test_task_predecessor_constraints_follow_board_and_stage_identities() -> None:
+    incoming, existing = _board(), _board()
+    first, second = incoming.stages[:2]
+    rules = {
+        "blockCompletion": True,
+        "stageRules": [
+            {
+                "predecessorStageId": str(first.id),
+                "successorBoardId": str(incoming.id),
+                "allowedStageIds": [str(second.id)],
+            }
+        ],
+    }
+    identity = str(uuid4())
+    task: Row = {
+        "values": {"boardId": str(incoming.id), "stageId": str(first.id)},
+        "relations": {"predecessors": [{"transition_rules": rules}]},
+    }
+    aliases = plan_board_identities(_rows(incoming), _rows(existing), _fresh)
+    mapped = project_task_board_refs({identity: task}, aliases)
+    assert mapped[identity] == {
+        "values": {"boardId": str(existing.id), "stageId": str(existing.stages[0].id)},
+        "relations": {
+            "predecessors": [
+                {
+                    "transition_rules": {
+                        "blockCompletion": True,
+                        "stageRules": [
+                            {
+                                "predecessorStageId": str(existing.stages[0].id),
+                                "successorBoardId": str(existing.id),
+                                "allowedStageIds": [str(existing.stages[1].id)],
+                            }
+                        ],
+                    }
+                }
+            ]
+        },
+    }
+    assert board_assignment_issues(mapped, _rows(existing)) == []
+    issues = board_assignment_issues(mapped, _rows(incoming))
+    assert {issue["field"] for issue in issues} == {
+        "boardId",
+        "predecessorStageId",
+        "successorBoardId",
+    }
+
+
+def test_board_documents_remap_relation_effects_and_filter_values_only() -> None:
+    old, new = str(uuid4()), str(uuid4())
+    source: Row = {
+        "definition": {
+            "stages": [
+                {
+                    "label": old,
+                    "effects": [
+                        {"field": "assignee", "kind": "set", "value": old},
+                        {"field": "name", "kind": "set", "value": old},
+                    ],
+                    "conditions": [{"field": "assignee", "op": "eq", "value": old}],
+                }
+            ]
+        }
+    }
+    projected = DocumentReferences({old: new}, {}, {("Task", "assignee"): "User"})
+    result = projected.supplemental("mp_task_board/[]", source)
+    assert result == {
+        "definition": {
+            "stages": [
+                {
+                    "label": old,
+                    "effects": [
+                        {"field": "assignee", "kind": "set", "value": new},
+                        {"field": "name", "kind": "set", "value": old},
+                    ],
+                    "conditions": [{"field": "assignee", "op": "eq", "value": new}],
+                }
+            ]
+        }
+    }
+    assert projected.required == [("assignee", old, new, "User")] * 2
+    assert source != result

@@ -21,10 +21,13 @@ from mp_crm.core.access.record_requests import RecordCreate
 from mp_crm.core.access.role_policies import RolePolicies
 from mp_crm.core.access.task_board_settings import TaskBoardSettings
 from mp_crm.core.collaboration.attachments import RecordAttachments
+from mp_crm.core.collaboration.conversations import RecordConversations
+from mp_crm.core.collaboration.models import FeedFilter
 from mp_crm.core.configuration.administration import ConfigurationAdministration
 from mp_crm.core.configuration.backup_archive import (
     InvalidBackupError,
     decode_archive,
+    decode_archive_with_identities,
     encode_archive,
 )
 from mp_crm.core.configuration.backup_resources import pack_json
@@ -37,6 +40,7 @@ from mp_crm.core.workflows.actions import Action
 from mp_crm.core.workflows.administration import WorkflowAdministration
 from mp_crm.core.workflows.definition import Definition
 from mp_crm.core.workflows.executions import WorkflowExecutions
+from mp_crm.core.workflows.human import WorkflowHumanTasks
 from mp_crm.core.workflows.i_execution_repository import IWorkflowExecutionRepository
 from mp_crm.files.i_storage import IBlobStorage
 from mp_crm.orm.configuration.backup_administration import BackupAdministration
@@ -45,6 +49,7 @@ from mp_crm.records.errors import ValueValidationError
 from mp_crm.records.reader import RecordReader
 from mp_crm.records.task_boards import BoardChange, BoardDraft, TaskBoard
 from mp_crm.records.writer import RecordWriter
+from mp_crm.workers.host import WorkerHost
 from tests.test_access_postgres import current_policy_revision
 from tests.test_calculations_metadata import relation_documents
 from tests.test_calculations_postgres import set_test_project
@@ -57,6 +62,8 @@ from tests.test_option_catalogs import CATALOG_ID, catalog_document
 from tests.test_pipelines_postgres import OBJECT, setup
 from tests.test_task_context_postgres import context_entity
 from tests.test_workflow_calls_postgres import graph
+from tests.test_workflow_human_postgres import human_definition
+from tests.test_workflow_runtime_postgres import finish
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
@@ -91,6 +98,39 @@ async def _assert_restored_file(
     attachment = await attachments.get(actor, "AlbumBackup", UUID(file["id"]))
     storage = await h.container.get(IBlobStorage)
     assert await storage.get(attachment.backend, attachment.blob_key) == content
+    conversations = await h.container.get(RecordConversations)
+    history = await conversations.feed(actor, "AlbumBackup", record_id, FeedFilter())
+    assert any(
+        "name" in item["changes"]
+        for item in cast("list[dict[str, dict[str, object]]]", history["items"])
+    )
+
+
+async def _check_aborted_restore(  # noqa: PLR0913 - explicit restore request.
+    backup: BackupAdministration,
+    uow: IUnitOfWork,
+    actor: UUID,
+    archive: bytes,
+    keys: list[str],
+    replace: dict[str, str],
+) -> None:
+    class AbortedRestoreError(RuntimeError):
+        pass
+
+    # Fail after DDL, records, attachments and metadata staging, immediately
+    # before the outer commit. The next export must see the original model.
+    before_keys = await uow.execute(lambda: backup.catalogue(actor))
+    before = await uow.execute(lambda: backup.export(actor, before_keys))
+
+    async def abort_restore() -> None:
+        await backup.process(actor, archive, keys, replace, apply=True)
+        raise AbortedRestoreError
+
+    with pytest.raises(AbortedRestoreError):
+        await uow.execute(abort_restore)
+    assert await uow.execute(lambda: backup.catalogue(actor)) == before_keys
+    rolled_back = await uow.execute(lambda: backup.export(actor, before_keys))
+    assert decode_archive(rolled_back) == decode_archive(before)
 
 
 def test_fresh_installation_and_idempotent_restore() -> None:  # noqa: PLR0915
@@ -116,9 +156,10 @@ def test_fresh_installation_and_idempotent_restore() -> None:  # noqa: PLR0915
             {
                 "formatVersion": 2,
                 "key": "AlbumBackup",
+                "feedEnabled": True,
                 "titleField": "name",
                 "fields": {
-                    "name": {"type": "short_text"},
+                    "name": {"type": "short_text", "showInFeed": True},
                     "notes": {"type": "long_text"},
                     "producer": {"type": "relation"},
                 },
@@ -177,9 +218,12 @@ def test_fresh_installation_and_idempotent_restore() -> None:  # noqa: PLR0915
                 admin.id, archives[0], ["records:AlbumBackup"], {}, apply=False
             )
         )
-        assert incomplete["issues"] == [
-            {"section": "records:AlbumBackup", "code": "missingObject"}
-        ]
+        (missing,) = cast("list[dict[str, object]]", incomplete["issues"])
+        assert missing["expected"] == "objectKey"
+        assert (missing["reference"], missing["reason"]) == (
+            "AlbumBackup",
+            "missingTarget",
+        )
         preview = await uow.execute(
             lambda: backup.process(admin.id, archives[0], keys, {}, apply=False)
         )
@@ -188,6 +232,7 @@ def test_fresh_installation_and_idempotent_restore() -> None:  # noqa: PLR0915
         conflicts = cast("list[dict[str, str]]", preview["conflicts"])
         assert any(row["section"] == "instancePreferences" for row in conflicts)
         replace = {row["token"]: row["revision"] for row in conflicts}
+        await _check_aborted_restore(backup, uow, admin.id, archives[0], keys, replace)
         await uow.execute(
             lambda: backup.process(admin.id, archives[0], keys, replace, apply=True)
         )
@@ -279,9 +324,9 @@ async def _check_incompatible_record_selection(
 
     before = await uow.execute(lambda: backup.export(actor, selection))
     for target, issue in (
-        (record_id, "incompatibleRecords"),
-        (uuid4(), "missingTargets"),
-        (None, "incompatibleRecords"),
+        (record_id, "invalidReference"),
+        (uuid4(), "missingTarget"),
+        (None, "invalidRow"),
     ):
         modified = sections.copy()
         rows = json.loads(sections[selection[0]])
@@ -296,13 +341,39 @@ async def _check_incompatible_record_selection(
 
         preview = await process(incompatible)
         assert preview["conflicts"] == []
-        assert preview["issues"] == [
-            {"section": selection[0], "code": issue, "count": 1}
-        ]
-        with pytest.raises(InvalidBackupError, match=issue):
+        (problem,) = cast("list[dict[str, object]]", preview["issues"])
+        assert problem["section"] == selection[0]
+        assert problem["identity"] == str(record_id)
+        assert problem["reason"] == issue
+        assert problem["field"] == ("producer" if target else "values")
+        assert problem["reference"] == (str(target) if target else None)
+        with pytest.raises(InvalidBackupError, match="Archive dependencies"):
             await process(incompatible, apply=True)
     current = await uow.execute(lambda: backup.export(actor, selection))
     assert decode_archive(current) == decode_archive(before)
+
+
+def _assert_workflow_publisher_transfer(
+    source: bytes, restored: bytes, target: UUID
+) -> None:
+    original = json.loads(source)
+    transferred = json.loads(restored)
+    assert original.keys() == transferred.keys()
+    for key, row in original.items():
+        if key.startswith("mp_workflow_version/"):
+            archived = Definition.model_validate_json(row["definition_json"])
+            assert archived.checksum() == row["checksum"]
+            assert UUID(str(archived.trigger.config["publisherId"])) != target
+            expected = json.loads(row["definition_json"])
+            expected["trigger"]["config"]["publisherId"] = str(target)
+            actual = transferred[key]
+            assert json.loads(actual["definition_json"]) == expected
+            assert actual == row | {
+                "definition_json": actual["definition_json"],
+                "checksum": Definition.model_validate(expected).checksum(),
+            }
+        else:
+            assert row == transferred[key]
 
 
 def test_immutable_workflow_versions_roundtrip_without_executions() -> None:  # noqa: PLR0915
@@ -350,13 +421,28 @@ def test_immutable_workflow_versions_roundtrip_without_executions() -> None:  # 
 
         assert (await uow.execute(restore))["conflicts"] == []
         readback = await uow.execute(lambda: backup.export(admin.id, ["workflows"]))
-        assert decode_archive(archive) == decode_archive(readback)
+        _assert_workflow_publisher_transfer(
+            decode_archive(archive)["workflows"],
+            decode_archive(readback)["workflows"],
+            admin.id,
+        )
+        executions = await h.container.get(IWorkflowExecutionRepository)
+        current_version = await uow.execute(
+            lambda: executions.published(workflow_id), read=True
+        )
+        assert (
+            await uow.execute(
+                lambda: executions.publication_actor(workflow_id, current_version.id),
+                read=True,
+            )
+            is None
+        )
         assert (await uow.execute(restore))["conflicts"] == []
         async with h.database.engine.connect() as conn:
             assert await conn.scalar(select(func.count()).select_from(versions)) == 2  # noqa: PLR2004
             assert await conn.scalar(select(func.count()).select_from(runs)) == 0
         # A forced replacement must preserve the already published graph.
-        sections = decode_archive(archive)
+        sections = decode_archive(readback)
         workflows = json.loads(sections["workflows"])
         key = next(key for key in workflows if key.startswith("mp_workflow_version/"))
         workflows[key]["checksum"] = "0" * 64
@@ -374,7 +460,7 @@ def test_immutable_workflow_versions_roundtrip_without_executions() -> None:  # 
                 )
             )
         intact = await uow.execute(lambda: backup.export(admin.id, ["workflows"]))
-        assert decode_archive(intact) == decode_archive(archive)
+        assert decode_archive(intact) == decode_archive(readback)
 
         author = await h.container.get(WorkflowAdministration)
         await author.set_active(admin.id, workflow_id, 4, active=False)
@@ -597,7 +683,7 @@ async def _assert_restore_is_atomic(
 
 
 def _archive_with_wrong_transition_owner(archive: bytes, workflow_id: UUID) -> bytes:
-    sections = decode_archive(archive)
+    sections, hints = decode_archive_with_identities(archive)
     rows = cast("dict[str, dict[str, object]]", json.loads(sections["workflows"]))
     version = next(
         row
@@ -614,7 +700,7 @@ def _archive_with_wrong_transition_owner(archive: bytes, workflow_id: UUID) -> b
     version["definition_json"] = wrong_owner.model_dump_json()
     version["checksum"] = wrong_owner.checksum()
     sections["workflows"] = pack_json(rows)
-    return encode_archive(sections)
+    return encode_archive(sections, identity_hints=hints)
 
 
 def test_complex_archive_restores_with_selected_published_workflow() -> None:
@@ -707,7 +793,9 @@ def test_complex_archive_restores_with_selected_published_workflow() -> None:
         assert {key: readback[key] for key in metadata} == {
             key: exported[key] for key in metadata
         }
-        assert readback["workflows"] == exported["workflows"]
+        _assert_workflow_publisher_transfer(
+            exported["workflows"], readback["workflows"], admin.id
+        )
         assert principals is not None
         await _assert_restored_permissions(h, admin.id, principals, rule, readback)
         restored = await uow.execute(repository.export, read=True)
@@ -770,7 +858,7 @@ def test_backup_rejects_an_omitted_called_workflow() -> None:
         admin = await h.bootstrap()
         backup = await h.container.get(BackupAdministration)
         uow = await h.container.get(IUnitOfWork)
-        sections = decode_archive(complete_archive)
+        sections, hints = decode_archive_with_identities(complete_archive)
         rows = cast("dict[str, dict[str, object]]", json.loads(sections["workflows"]))
         sections["workflows"] = pack_json(
             {
@@ -779,7 +867,7 @@ def test_backup_rejects_an_omitted_called_workflow() -> None:
                 if str(callee_id) not in {row["id"], row.get("workflow_id")}
             }
         )
-        missing_callee = encode_archive(sections)
+        missing_callee = encode_archive(sections, identity_hints=hints)
         with pytest.raises(
             ValueValidationError, match="Called workflow must be published"
         ):
@@ -797,7 +885,11 @@ def test_backup_rejects_an_omitted_called_workflow() -> None:
         actual = await uow.execute(
             lambda: backup.export(admin.id, ["workflows"]), read=True
         )
-        assert decode_archive(actual) == decode_archive(complete_archive)
+        _assert_workflow_publisher_transfer(
+            decode_archive(complete_archive)["workflows"],
+            decode_archive(actual)["workflows"],
+            admin.id,
+        )
 
     run_identity_scenario(source)
     run_identity_scenario(target)
@@ -1020,7 +1112,7 @@ def test_full_backup_restores_task_board_with_its_owner(  # noqa: PLR0915 - inde
         )
         for apply in (False, True):
             with pytest.raises(
-                InvalidBackupError, match="Task board requires its list settings"
+                InvalidBackupError, match="Archive dependencies cannot be resolved"
             ):
                 await uow.execute(
                     partial(
@@ -1100,3 +1192,95 @@ def test_full_backup_restores_task_board_with_its_owner(  # noqa: PLR0915 - inde
 
     run_identity_scenario(source)
     run_identity_scenario(target)
+
+
+def test_workflows_only_archive_runs_with_destination_administrator_reference() -> None:
+    workflow_id = uuid4()
+    archive = b""
+    source_actor = ""
+
+    async def source(h: IdentityHarness) -> None:
+        nonlocal archive, source_actor
+        await h.install_runtime()
+        actor = await h.bootstrap()
+        source_actor = str(actor.id)
+        workflow = await h.container.get(WorkflowAdministration)
+        await workflow.save(
+            actor.id, workflow_id, 0, "Owner approval", human_definition(actor.id)
+        )
+        await workflow.publish(actor.id, workflow_id, 1)
+        backup = await h.container.get(BackupAdministration)
+        uow = await h.container.get(IUnitOfWork)
+        archive = await uow.execute(lambda: backup.export(actor.id, ["workflows"]))
+
+    async def destination(h: IdentityHarness) -> None:
+        await h.install_runtime()
+        actor = await h.bootstrap()
+        assert str(actor.id) != source_actor
+        backup = await h.container.get(BackupAdministration)
+        uow = await h.container.get(IUnitOfWork)
+        for apply in (False, True, True):
+            report = await uow.execute(
+                partial(
+                    backup.process, actor.id, archive, ["workflows"], {}, apply=apply
+                )
+            )
+            assert report["conflicts"] == []
+            assert report["issues"] == []
+        executions = await h.container.get(WorkflowExecutions)
+        run = await executions.invoke(actor.id, workflow_id, "restored-owner", {})
+        worker = await h.container.get(WorkerHost)
+        await finish(worker)
+        tasks = await h.container.get(WorkflowHumanTasks)
+        (approval,) = await tasks.pending(actor.id)
+        assert approval.run_id == run.id
+        assert approval.assignee_id == actor.id
+        await tasks.resolve(actor.id, approval.id, {"approved": True})
+        await finish(worker)
+        result = await executions.get(actor.id, run.id)
+        assert result["status"] == "succeeded"
+        assert result["result"] == {"approved": True, "comment": ""}
+
+    run_identity_scenario(source)
+    run_identity_scenario(destination)
+
+
+def test_changed_user_with_an_existing_login_reports_unique_field_before_restore() -> (
+    None
+):
+    async def scenario(h: IdentityHarness) -> None:
+        await h.install_runtime()
+        actor = await h.bootstrap()
+        backup = await h.container.get(BackupAdministration)
+        uow = await h.container.get(IUnitOfWork)
+        key = "records:User"
+        existing = await uow.execute(lambda: backup.export(actor.id, [key]))
+        profile = json.loads(decode_archive(existing)[key])[str(actor.id)]
+        incoming = str(uuid4())
+        duplicate: dict[str, object] = {
+            "identity": profile["identity"] | {"id": incoming},
+            "values": profile["values"]
+            | {
+                "record_id": incoming,
+                "displayName": "Different user",
+                "isSystemAdministrator": False,
+            },
+            "relations": {},
+        }
+        archive = encode_archive({key: pack_json({incoming: duplicate})})
+        plan = await uow.execute(
+            lambda: backup.process(actor.id, archive, [key], {}, apply=False)
+        )
+        issues = cast("list[dict[str,object]]", plan["issues"])
+        (email,) = (issue for issue in issues if issue["field"] == "email")
+        assert email["reason"] == "uniqueConflict"
+        assert email["reference"] == str(actor.id)
+        assert profile["values"]["email"] not in json.dumps(issues)
+        with pytest.raises(InvalidBackupError):
+            await uow.execute(
+                lambda: backup.process(actor.id, archive, [key], {}, apply=True)
+            )
+        after = await uow.execute(lambda: backup.export(actor.id, [key]))
+        assert decode_archive(after) == decode_archive(existing)
+
+    run_identity_scenario(scenario)

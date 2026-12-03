@@ -343,8 +343,11 @@ def test_initial_preview_offers_catalog_replacement_before_validation() -> None:
 
         selection = payload | {"selection": keys}
         unresolved = await client.post(path, headers=headers, json=selection)
-        assert unresolved.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
-        assert unresolved.json()["error"]["code"] == "CONFIGURATION_INVALID"
+        assert unresolved.status_code == HTTPStatus.OK
+        issues = unresolved.json()["issues"]
+        assert issues
+        assert all(issue["expected"] == "catalog" for issue in issues)
+        assert all(issue["section"] == keys[1] for issue in issues)
 
         confirmed = await client.post(
             path,
@@ -354,5 +357,41 @@ def test_initial_preview_offers_catalog_replacement_before_validation() -> None:
         )
         assert confirmed.status_code == HTTPStatus.OK, confirmed.text
         assert confirmed.json()["issues"] == []
+
+    run_http_scenario(scenario)
+
+
+def test_selected_preview_reports_each_missing_favorite_dependency() -> None:
+    async def scenario(client: httpx.AsyncClient, _harness: IdentityHarness) -> None:
+        csrf, _user = await login_client(client)
+        headers = {"X-CSRF-Token": csrf}
+        user_id, preset_id = str(uuid4()), str(uuid4())
+        token = "mp_filter_favorite/" + pack_json([preset_id, user_id]).decode()
+        archive = encode_archive(
+            {
+                "preferences": pack_json(
+                    {token: {"preset_id": preset_id, "user_id": user_id}}
+                )
+            }
+        )
+        data = {
+            "archive": base64.b64encode(archive).decode(),
+            "selection": ["preferences"],
+        }
+        path = "/api/admin/backup"
+        preview = await client.post(path + "/preview", headers=headers, json=data)
+        assert preview.status_code == HTTPStatus.OK, preview.text
+        issues = preview.json()["issues"]
+        assert {(issue["field"], issue["reference"]) for issue in issues} == {
+            ("user_id", user_id),
+            ("preset_id", preset_id),
+        }
+        restore = await client.post(path + "/restore", headers=headers, json=data)
+        assert restore.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
+        after = await client.post(
+            path + "/export", headers=headers, json={"selection": ["preferences"]}
+        )
+        assert after.status_code == HTTPStatus.OK
+        assert token not in json.loads(decode_archive(after.content)["preferences"])
 
     run_http_scenario(scenario)

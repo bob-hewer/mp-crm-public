@@ -8,17 +8,18 @@ from mp_crm.core.access.errors import AccessDeniedError
 from mp_crm.core.access.record_queries import AuthorizedRecordQueries
 from mp_crm.core.access.record_scope import RecordScope
 from mp_crm.core.collaboration.i_repository import ICollaborationRepository
-from mp_crm.core.collaboration.models import Comment, FeedFilter
+from mp_crm.core.collaboration.models import (
+    Comment,
+    FeedFilter,
+    validate_comment_content,
+)
 from mp_crm.core.contracts import IUnitOfWork
 from mp_crm.core.contracts.value_shapes import is_string_object
 from mp_crm.core.execution.i_change_recorder import IChangeRecorder
-from mp_crm.fields.rich_text import document, has_text
 from mp_crm.records.errors import fail_conflict, fail_value
 from mp_crm.records.field_catalogue import AUTHOR_KEYS, readable_fields
 
 PAGE_SIZE = 50
-MAX_COMMENT_CHARS = 20_000
-MAX_COMMENT_FILES = 20
 
 
 class RecordConversations:
@@ -223,15 +224,7 @@ class RecordConversations:
         reply_to: UUID | None,
         attachments: tuple[UUID, ...],
     ) -> dict[str, object]:
-        document(body)
-        if (
-            len(str(body)) > MAX_COMMENT_CHARS
-            or len(attachments) > MAX_COMMENT_FILES
-            or len(set(attachments)) != len(attachments)
-        ):
-            fail_value("Comment exceeds its size limit")
-        if not attachments and not has_text(body):
-            fail_value("Comment cannot be empty")
+        validate_comment_content(body, attachments)
 
         async def operation() -> dict[str, object]:
             decision = await self._authorization.resolve(actor, key)

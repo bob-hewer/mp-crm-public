@@ -4,13 +4,13 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
-from uuid import uuid5
 
 from mp_crm.fields.catalogue import RELATION_TYPES
 from mp_crm.fields.configuration import option_keys
 from mp_crm.fields.contact_migration import is_contact_conversion, is_contact_projection
 from mp_crm.records.errors import fail_definition
 from mp_crm.records.removals import NO_REMOVALS, SchemaRemovals
+from mp_crm.relations.models import relation_identity
 
 if TYPE_CHECKING:
     from uuid import UUID
@@ -116,7 +116,7 @@ def _validate_identity_and_relations(
         next_relation = new_relations.get(key)
         if (
             next_relation is None
-            and uuid5(applied.id, "relation:" + key) in removals.relations
+            and relation_identity(applied.id, key) in removals.relations
         ):
             continue
         before = _relation_shape(relation)

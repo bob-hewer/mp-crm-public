@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal
+from uuid import uuid5
 
 from mp_crm.records.errors import value_error
 
@@ -11,6 +12,10 @@ if TYPE_CHECKING:
     from uuid import UUID
 
     from mp_crm.records.models import ObjectDefinition, RecordResult
+
+
+def relation_identity(object_id: UUID, key: str) -> UUID:
+    return uuid5(object_id, "relation:" + key)
 
 
 type RelationKind = Literal[

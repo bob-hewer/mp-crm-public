@@ -33,6 +33,7 @@ from mp_crm.core.auth.errors import (
     CsrfTokenRejectedError,
     LoginRateLimitedError,
 )
+from mp_crm.core.configuration.backup_archive import BackupDependencyError
 from mp_crm.core.configuration.errors import (
     ConfigurationConflictError,
     ConfigurationError,
@@ -117,6 +118,7 @@ _ERROR_POLICIES: tuple[
 ] = (
     (RuntimeNotReadyError, 503, "SERVICE_UNAVAILABLE", None),
     (StorageError, 503, "STORAGE_UNAVAILABLE", "File storage is unavailable"),
+    (BackupDependencyError, 422, "BACKUP_DEPENDENCY_INVALID", None),
     (ConfigurationInvalidError, 422, "CONFIGURATION_INVALID", None),
     (ConfigurationConflictError, 409, "CONFIGURATION_CONFLICT", None),
     (ConfigurationUnavailableError, 503, "CONFIGURATION_UNAVAILABLE", None),
@@ -229,7 +231,14 @@ async def expected_error(
                 if message is None
                 else message
             )
-            return error_response(request, status_code, code, safe_message)
+            details: dict[str, object] | None = (
+                {"issues": error.issues[:_MAX_VALIDATION_REASONS]}
+                if isinstance(error, BackupDependencyError)
+                else None
+            )
+            return error_response(
+                request, status_code, code, safe_message, details=details
+            )
     return _infrastructure_error(request, error)
 
 

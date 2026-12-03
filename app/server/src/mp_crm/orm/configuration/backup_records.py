@@ -7,7 +7,11 @@ from uuid import UUID
 
 from sqlalchemy import Table, select, text
 
-from mp_crm.core.configuration.backup_archive import InvalidBackupError
+from mp_crm.core.configuration.backup_archive import (
+    InvalidBackupError,
+    dependency_issue,
+)
+from mp_crm.core.configuration.backup_plan import RestorePlan
 from mp_crm.core.configuration.backup_resources import pack_json
 from mp_crm.core.contracts.value_shapes import is_string_object
 from mp_crm.orm.relations.tables import relation_query_table
@@ -28,8 +32,8 @@ class BackupRecordTable:
     relations: dict[str, Table]
     relation_specs: dict[str, RelationSpec]
 
-    def targets(self, row: Row) -> set[tuple[str, str]] | None:
-        targets: set[tuple[str, str]] = set()
+    def targets(self, row: Row) -> set[tuple[str, str, str]] | None:
+        targets: set[tuple[str, str, str]] = set()
         for key, edges in cast("dict[str, list[Row]]", row["relations"]).items():
             spec = self.relation_specs.get(key)
             if spec is None or (not spec.source_many and len(edges) > 1):
@@ -45,7 +49,7 @@ class BackupRecordTable:
                     or (spec.polymorphic and target not in spec.allowed_targets)
                 ):
                     return None
-                targets.add((str(edge["target_id"]), target))
+                targets.add((key, str(edge["target_id"]), target))
         return targets
 
 
@@ -241,3 +245,90 @@ class BackupRecordStore:
                 text(sql), {"ids": pack_json(list(records)).decode()}
             )
             await self.put_rows(table, edges)
+
+
+async def validate_record_selection(
+    store: BackupRecordStore,
+    plan: RestorePlan,
+    tables: dict[str, BackupRecordTable],
+    installed: dict[str, BackupRecordTable],
+    sections: dict[str, bytes],
+) -> dict[str, set[str]]:
+    """Check all record edges against the projected identities before publication."""
+    selected: dict[str, set[str]] = {}
+    pending: list[tuple[str, str, str, str, str]] = []
+    retained = {
+        row["object_key"]
+        for token, row in plan.extras.get("settings", {}).items()
+        if token.startswith("mp_field_retirement/")
+        and isinstance(row.get("object_key"), str)
+    }
+    for owner, rows in plan.records.items():
+        descriptor = tables.get(owner)
+        section = f"records:{owner}"
+        if descriptor is None:
+            plan.issues.append(
+                dependency_issue(
+                    section=section,
+                    entity="record",
+                    identity=None,
+                    field="object",
+                    reference=owner,
+                    expected="objectKey",
+                    reason="missingTarget",
+                )
+            )
+            continue
+        physical = (
+            installed.get(owner, descriptor)
+            if f"entity:{owner}" not in sections
+            else descriptor
+        )
+        columns = set(physical.records.c.keys())
+        for identity, row in rows.items():
+            selected.setdefault(identity, set()).add(owner)
+            targets = descriptor.targets(row)
+            values = cast("Row", row["values"])
+            if targets is None or (owner not in retained and values.keys() != columns):
+                plan.issues.append(
+                    dependency_issue(
+                        section=section,
+                        entity="record",
+                        identity=plan.archive_ids.get(identity, identity),
+                        field="relations" if targets is None else "values",
+                        reference=None,
+                        expected="row",
+                        reason="invalidRow",
+                    )
+                )
+                continue
+            envelope = cast("Row", row["identity"])
+            targets.update(
+                (field, value, "User")
+                for field in ("created_by_user_id", "updated_by_user_id")
+                if isinstance(value := envelope.get(field), str)
+            )
+            pending.append((owner, identity, "id", identity, owner))
+            pending.extend(
+                (owner, identity, field, target, expected)
+                for field, target, expected in sorted(targets)
+            )
+
+    existing = await store.existing_record_objects(
+        {target for _, _, _, target, _ in pending}
+    )
+    for owner, identity, field, target, expected in pending:
+        actual = {existing[target]} if target in existing else selected.get(target)
+        if actual != {expected}:
+            plan.issues.append(
+                dependency_issue(
+                    section=f"records:{owner}",
+                    entity="record",
+                    identity=plan.archive_ids.get(identity, identity),
+                    field=field,
+                    reference=plan.archive_ids.get(target, target),
+                    expected="record",
+                    reason="invalidReference" if actual else "missingTarget",
+                )
+            )
+    return selected

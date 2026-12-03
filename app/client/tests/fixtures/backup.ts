@@ -8,24 +8,18 @@ import { createRuntime } from '../../src/bootstrap/runtime';
 import BackupPage from '@platform/identity/views/BackupPage.vue';
 import { BackupApi } from '@platform/identity/application/backup-api';
 import { backupPort } from '@platform/identity/ports';
-import type { IHttpClient } from '@core/http/i-http-client';
+import { HttpClient } from '@core/http/http-client';
+import { RequestEpoch } from '@core/http/request-epoch';
 const runtime = createRuntime();
 const app = createApp({ render: () => h(UApp, null, { default: () => h(BackupPage) }) });
 app.use(createPinia());
 app.use(VueQueryPlugin, { queryClient: runtime.cache });
 app.use(ui);
 runtime.install(app);
-const http: IHttpClient = {
-  async request(path, decoder, options) {
-    const operation = path.split('/').pop();
-    const response = await fetch('/__backup_fixture__/' + operation, {
-      method: options?.method ?? 'GET',
-      body: options?.body ? JSON.stringify(options.body) : undefined,
-    });
-    return decoder.parse(
-      options?.responseType === 'blob' ? await response.blob() : await response.json(),
-    );
-  },
-};
+const http = new HttpClient(
+  (path, init) => fetch('/__backup_fixture__/' + String(path).split('/').pop(), init),
+  new RequestEpoch(),
+  { csrfToken: () => 'fixture', expired() {} },
+);
 app.provide(backupPort, new BackupApi(http));
 app.mount('#backup');

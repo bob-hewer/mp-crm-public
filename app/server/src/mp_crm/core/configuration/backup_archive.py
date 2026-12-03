@@ -3,6 +3,8 @@
 import hashlib
 import io
 import json
+import re
+from uuid import UUID
 from zipfile import ZIP_DEFLATED, BadZipFile, ZipFile
 
 from mp_crm.core.configuration.errors import ConfigurationInvalidError
@@ -18,7 +20,63 @@ class InvalidBackupError(ConfigurationInvalidError):
     """The supplied archive is damaged or uses an unsupported format."""
 
 
-def encode_archive(sections: dict[str, bytes]) -> bytes:
+def _public_identity(value: object, *, logical_key: bool) -> str | None:
+    # Only callers handling declared identity columns may use this helper.
+    # Archive payloads, malformed references and composite row documents
+    # must never be copied into an error response.
+    if isinstance(value, UUID):
+        return str(value)
+    if not isinstance(value, str):
+        return None
+    if logical_key and re.fullmatch(r"[a-zA-Z][a-zA-Z0-9_]{0,99}", value):
+        return value
+    try:
+        return str(UUID(value))
+    except ValueError:
+        return None
+
+
+def dependency_issue(  # noqa: PLR0913 - explicit diagnostic boundary.
+    *,
+    section: str,
+    entity: str,
+    identity: object,
+    field: str,
+    reference: object,
+    expected: str,
+    reason: str,
+) -> dict[str, object]:
+    """Describe a failed typed edge using metadata and safe identifiers only."""
+    return {
+        "code": "dependency",
+        "stage": "resolveDependencies",
+        "section": section
+        if re.fullmatch(r"[A-Za-z][A-Za-z0-9_:-]{0,160}", section)
+        else "archive",
+        "entity": entity,
+        "identity": _public_identity(
+            identity, logical_key=entity in {"mp_task_board_list", "field", "counter"}
+        ),
+        "field": field
+        if re.fullmatch(r"[A-Za-z][A-Za-z0-9_.]{0,160}", field)
+        else "field",
+        "reference": _public_identity(
+            reference, logical_key=expected in {"objectKey", "field", "taskBoardList"}
+        ),
+        "expected": expected,
+        "reason": reason,
+    }
+
+
+class BackupDependencyError(InvalidBackupError):
+    def __init__(self, issues: list[dict[str, object]]) -> None:
+        super().__init__("Archive dependencies cannot be resolved")
+        self.issues = issues
+
+
+def encode_archive(
+    sections: dict[str, bytes], *, identity_hints: dict[str, str] | None = None
+) -> bytes:
     """Assign storage names independently of user-defined object keys."""
     if len(sections) >= MAX_MEMBERS or sum(map(len, sections.values())) > MAX_EXPANDED:
         msg = "Backup exceeds archive limits"
@@ -37,7 +95,12 @@ def encode_archive(sections: dict[str, bytes]) -> bytes:
                 }
             )
         manifest = json.dumps(
-            {"format": "MP_CRM", "version": FORMAT_VERSION, "entries": entries}
+            {
+                "format": "MP_CRM",
+                "version": FORMAT_VERSION,
+                "entries": entries,
+                **({"identityHints": identity_hints} if identity_hints else {}),
+            }
         ).encode()
         if sum(map(len, sections.values())) + len(manifest) > MAX_EXPANDED:
             msg = "Backup exceeds archive limits"
@@ -51,6 +114,12 @@ def encode_archive(sections: dict[str, bytes]) -> bytes:
 
 
 def decode_archive(content: bytes) -> dict[str, bytes]:
+    return decode_archive_with_identities(content)[0]
+
+
+def decode_archive_with_identities(
+    content: bytes,
+) -> tuple[dict[str, bytes], dict[str, str]]:
     if len(content) > MAX_COMPRESSED:
         msg = "Backup exceeds compressed size limit"
         raise InvalidBackupError(msg)
@@ -71,7 +140,7 @@ def decode_archive(content: bytes) -> dict[str, bytes]:
         raise InvalidBackupError(msg) from exc
 
 
-def _read_sections(archive: ZipFile) -> dict[str, bytes]:
+def _read_sections(archive: ZipFile) -> tuple[dict[str, bytes], dict[str, str]]:
     members = archive.infolist()
     if (
         len(members) > MAX_MEMBERS
@@ -106,4 +175,33 @@ def _read_sections(archive: ZipFile) -> dict[str, bytes]:
             msg = "Backup checksum mismatch"
             raise InvalidBackupError(msg)
         sections[key] = payload
-    return sections
+    return sections, _identity_hints(manifest.get("identityHints", {}))
+
+
+def archive_uuid(value: object) -> str | None:
+    if isinstance(value, str):
+        try:
+            if value == str(UUID(value)):
+                return value
+        except ValueError:
+            pass
+    return None
+
+
+def _identity_hints(hints: object) -> dict[str, str]:
+    msg = "Invalid archive identity hints"
+    if not is_string_object(hints):
+        raise InvalidBackupError(msg)
+    identities: dict[str, str] = {}
+    for key, value in hints.items():
+        if (
+            archive_uuid(key) is None
+            or not isinstance(value, str)
+            or not (
+                value in {"user:administrator", "user:system"}
+                or re.fullmatch(r"role:[a-zA-Z0-9_-]{1,63}", value)
+            )
+        ):
+            raise InvalidBackupError(msg)
+        identities[key] = value
+    return identities

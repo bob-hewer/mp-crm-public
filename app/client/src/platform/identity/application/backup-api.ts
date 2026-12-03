@@ -1,11 +1,28 @@
 import { z } from 'zod';
 import type { IHttpClient } from '@core/http/i-http-client';
 
+const dependencyIssue = z.object({
+  code: z.literal('dependency'),
+  stage: z.literal('resolveDependencies'),
+  section: z.string(),
+  entity: z.string(),
+  identity: z.string().nullable(),
+  field: z.string(),
+  reference: z.string().nullable(),
+  expected: z.string(),
+  reason: z.string(),
+});
+export const dependencyIssues = z.array(dependencyIssue);
 const preview = z.object({
+  correlationId: z.string().optional(),
+  excludedSections: z.array(z.string()).optional(),
   sections: z.array(
     z.object({
       key: z.string(),
       count: z.number(),
+      created: z.number().optional(),
+      updated: z.number().optional(),
+      kept: z.number().optional(),
       fields: z.array(z.string()).optional(),
       required: z.array(z.string()).optional(),
       dependencies: z.array(z.string()).optional(),
@@ -26,11 +43,14 @@ const preview = z.object({
   skippedConflicts: z.number(),
   issues: z
     .array(
-      z.object({
-        section: z.string(),
-        code: z.enum(['missingObject', 'missingTargets', 'incompatibleRecords']),
-        count: z.number().optional(),
-      }),
+      z.discriminatedUnion('code', [
+        dependencyIssue,
+        z.object({
+          section: z.string(),
+          code: z.enum(['missingObject', 'missingTargets', 'incompatibleRecords']),
+          count: z.number().optional(),
+        }),
+      ]),
     )
     .default([]),
 });

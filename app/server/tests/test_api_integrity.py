@@ -27,6 +27,10 @@ from mp_crm.core.auth.errors import (
     CsrfTokenRejectedError,
     LoginRateLimitedError,
 )
+from mp_crm.core.configuration.backup_archive import (
+    BackupDependencyError,
+    dependency_issue,
+)
 from mp_crm.core.execution.errors import ExecutionHistoryExpiredError
 from mp_crm.core.execution.replay_keys import (
     MAX_KEY_CLOCK_SKEW,
@@ -97,6 +101,28 @@ def test_typed_errors_share_safe_status_envelope(
     assert "hidden business value" not in body.decode()
     if status == HTTPStatus.TOO_MANY_REQUESTS:
         assert response.headers["retry-after"] == "5"
+
+
+def test_archive_error_only_exposes_typed_references() -> None:
+    issue = dependency_issue(
+        section="settings",
+        entity="mp_task_board_list",
+        identity="Project",
+        field="crm_owner",
+        reference={"unexpected": "private row contents"},
+        expected="objectKey",
+        reason="invalidReference",
+    )
+    request = Request({"type": "http", "state": {"correlation_id": "archive-request"}})
+    response = asyncio.run(expected_error(request, BackupDependencyError([issue])))
+    error = json.loads(bytes(response.body))["error"]
+    assert response.status_code == HTTPStatus.UNPROCESSABLE_CONTENT
+    assert error["code"] == "BACKUP_DEPENDENCY_INVALID"
+    assert error["correlationId"] == "archive-request"
+    assert error["details"]["issues"] == [issue]
+    assert issue["identity"] == "Project"
+    assert issue["reference"] is None
+    assert b"private row contents" not in bytes(response.body)
 
 
 @pytest.mark.parametrize(
