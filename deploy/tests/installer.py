@@ -141,6 +141,14 @@ esac
                         else []
                     ),
                     ("feature/example", "\x1b[B"),
+                    *(
+                        [
+                            ("Source branch or tag", "3"),
+                            ("Enter a branch name or tag", "unavailable-branch"),
+                        ]
+                        if empty_release_catalogue
+                        else []
+                    ),
                     ("Source branch or tag", ""),
                     ("Public domain", ""),
                     ("Web port", ""),
@@ -196,7 +204,15 @@ esac
             self.assertIsNone(prompt)
             self.assertEqual(result, 0)
             self.assertIn(b"Cancelled.", transcript)
-            self.assertEqual(transcript.count(b"Source branch or tag"), 2)
+            self.assertEqual(
+                transcript.count(b"Source branch or tag"),
+                3 if empty_release_catalogue else 2,
+            )
+            if empty_release_catalogue:
+                self.assertLess(
+                    transcript.index(b"unavailable-branch is unavailable"),
+                    transcript.index(b"Public domain"),
+                )
             self.assertLess(
                 transcript.index(b"predates interactive installation"),
                 transcript.index(b"Public domain"),
