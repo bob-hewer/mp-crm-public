@@ -31,10 +31,19 @@ REQUIRED = {
 }
 
 
+def message(english: str, russian: str) -> str:
+    return russian if os.environ.get("INSTALL_LANGUAGE") == "ru" else english
+
+
 def version_key(version):
     match = VERSION.fullmatch(version)
     if not match:
-        raise ValueError(f"Invalid MP CRM version: {version}")
+        raise ValueError(
+            message(
+                f"Invalid MP CRM version: {version}",
+                f"Недопустимая версия MP CRM: {version}",
+            )
+        )
     major, minor, patch, stage, iteration = match.groups()
     return (
         int(major),
@@ -95,7 +104,12 @@ def published():
     while True:
         batch = json.loads(download(f"{API}/releases?per_page=100&page={page}"))
         if not isinstance(batch, list):
-            raise TypeError("Invalid response from GitHub Releases")
+            raise TypeError(
+                message(
+                    "Invalid response from GitHub Releases",
+                    "Некорректный ответ GitHub Releases",
+                )
+            )
         for release in batch:
             version = release["tag_name"].removeprefix("v")
             if not VERSION.fullmatch(version):
@@ -121,17 +135,29 @@ def fetch_assets(version, directory):
     tag = f"v{version}"
     release = json.loads(download(f"{API}/releases/tags/{tag}"))
     if release["tag_name"] != tag or version not in dict(versions([release])):
-        raise ValueError(f"Release {tag} is unavailable")
+        raise ValueError(
+            message(f"Release {tag} is unavailable", f"Релиз {tag} недоступен")
+        )
     assets = {asset["name"]: asset for asset in release["assets"]}
     name = archive_name(version)
     for filename in (name, f"{name}.sha256", "release-artifact.json"):
         asset = assets.get(filename)
         if not asset or not re.fullmatch(DIGEST, asset.get("digest") or ""):
-            raise ValueError(f"Release {tag} has no verified {filename} asset")
+            raise ValueError(
+                message(
+                    f"Release {tag} has no verified {filename} asset",
+                    f"В релизе {tag} отсутствует проверенный файл {filename}",
+                )
+            )
         url = f"https://github.com/{REPOSITORY}/releases/download/{tag}/{filename}"
         data = download(url)
         if checksum(data) != asset["digest"]:
-            raise ValueError(f"GitHub asset digest mismatch: {filename}")
+            raise ValueError(
+                message(
+                    f"GitHub asset digest mismatch: {filename}",
+                    f"Контрольная сумма файла {filename} отличается от опубликованной в GitHub",
+                )
+            )
         (directory / filename).write_bytes(data)
 
 
@@ -156,7 +182,10 @@ def unpack(version, assets, destination, allow_local):
         or (repository != f"ghcr.io/{REPOSITORY}" and not local_repository)
     ):
         raise ValueError(
-            "Release evidence does not match the requested version and image"
+            message(
+                "Release evidence does not match the requested version and image",
+                "Сведения о релизе не соответствуют выбранной версии и образу",
+            )
         )
     archive = (assets / name).read_bytes()
     actual = checksum(archive)
@@ -165,13 +194,23 @@ def unpack(version, assets, destination, allow_local):
         or (assets / f"{name}.sha256").read_bytes()
         != f"{actual[7:]}  {name}\n".encode()
     ):
-        raise ValueError("Deployment archive checksum mismatch")
+        raise ValueError(
+            message(
+                "Deployment archive checksum mismatch",
+                "Контрольная сумма архива установки не совпадает",
+            )
+        )
 
     # Stage regular operational files in a private directory. Neither operator
     # settings nor existing installation paths may be overwritten by an archive.
     destination.mkdir(mode=0o700, exist_ok=True)
     if destination.is_symlink() or any(destination.iterdir()):
-        raise ValueError("Release staging requires an empty directory")
+        raise ValueError(
+            message(
+                "Release staging requires an empty directory",
+                "Для подготовки релиза нужен пустой каталог",
+            )
+        )
     with tempfile.TemporaryDirectory(dir=destination.parent) as temp:
         stage = Path(temp)
         members = set()
@@ -187,23 +226,39 @@ def unpack(version, assets, destination, allow_local):
                         path,
                     )
                 ):
-                    raise ValueError("Unexpected deployment archive entry")
+                    raise ValueError(
+                        message(
+                            "Unexpected deployment archive entry",
+                            "В архиве установки обнаружен недопустимый файл",
+                        )
+                    )
                 members.add(path)
                 size += member.size
                 if size > 16 << 20:
                     raise ValueError(
-                        "Deployment archive exceeds the operational file size limit"
+                        message(
+                            "Deployment archive exceeds the operational file size limit",
+                            "Архив установки превышает допустимый размер",
+                        )
                     )
                 target = stage / path
                 target.parent.mkdir(exist_ok=True)
                 target.write_bytes(package.extractfile(member).read())
                 target.chmod(0o700 if path.endswith(".sh") else 0o600)
         if not REQUIRED.issubset(members):
-            raise ValueError("This release lacks the required management files")
+            raise ValueError(
+                message(
+                    "This release lacks the required management files",
+                    "В релизе отсутствуют необходимые файлы управления",
+                )
+            )
         manifest = {"version": version, "commit": metadata["commit"], "image": image}
         if json.loads((stage / "deploy/release.json").read_bytes()) != manifest:
             raise ValueError(
-                "Packaged deployment identity differs from release evidence"
+                message(
+                    "Packaged deployment identity differs from release evidence",
+                    "Манифест установки отличается от опубликованных сведений о релизе",
+                )
             )
         # A same-filesystem replacement also leaves the destination empty on interruption.
         os.replace(stage, destination)
@@ -247,4 +302,9 @@ if __name__ == "__main__":
         tarfile.TarError,
         subprocess.SubprocessError,
     ) as error:
-        sys.exit(f"Release installation failed: {error}")
+        sys.exit(
+            message(
+                f"Release installation failed: {error}",
+                f"Ошибка установки релиза: {error}",
+            )
+        )

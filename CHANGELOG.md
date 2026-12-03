@@ -4,7 +4,7 @@
 
 ### Added
 
-- Interactive development and production installation on Linux and WSL 2, with one-time administrator setup and verified, source-free release upgrades.
+- Interactive development and production installation on Linux and WSL 2, with English and Russian setup, bundled PostgreSQL and Redis, one-time administrator credentials, optional S3 attachments and verified, source-free release upgrades.
 
 ## 0.1.0-alpha.1
 

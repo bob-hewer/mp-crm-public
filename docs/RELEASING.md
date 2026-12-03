@@ -369,7 +369,7 @@ Docker images must be identified by their immutable digests in addition to versi
 
 The deployment archive contains the canonical production Compose file, its HTTPS and external PostgreSQL overlays, the release's management and verification tools, and the license. Caddy reads its configuration from the matching image. The generated `deploy/release.json` binds those files to the product version, Git commit and immutable image reference. No checkout or development tools are required on the production host.
 
-The installer obtains the list of published versions from GitHub Releases. It offers the newest stable release by default, falling back to the newest ordinary public beta. A version with an `alpha.N`, `beta.N` or `rc.N` suffix requires explicit selection. An empty catalogue means that installation from published images is unavailable.
+The installer obtains the list of published versions from GitHub Releases. The default `latest` resolves to the newest published stable version and pins its verified digest. When only public betas or previews are available, the operator selects an exact version. A version with an `alpha.N`, `beta.N` or `rc.N` suffix requires explicit selection. An empty catalogue means that installation from published images is unavailable.
 
 For a selected version, the installer verifies the GitHub asset digests of `release-artifact.json`, `mp-crm-<version>-deployment.tar.gz` and its `.sha256` file. It checks the archive against the CI evidence and compares the embedded manifest to the evidence before activating the operational files. The publication workflow retains the extracted-and-verified archive from validation.
 

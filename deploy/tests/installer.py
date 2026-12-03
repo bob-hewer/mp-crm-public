@@ -1,6 +1,6 @@
 """Public pipe/terminal contract and private configuration encoding."""
 
-import importlib.util
+import sys
 import os
 from pathlib import Path
 import pty
@@ -12,9 +12,8 @@ import time
 import unittest
 
 DEPLOY = Path(__file__).resolve().parents[1]
-spec = importlib.util.spec_from_file_location("installer", DEPLOY / "install.py")
-installer = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(installer)
+sys.path.insert(0, str(DEPLOY))
+import install as installer
 
 
 class InstallTests(unittest.TestCase):
@@ -79,23 +78,21 @@ esac
                 )
             prompts = iter(
                 [
-                    ("Instance name", ""),
+                    ("English", ""),
                     ("Installation directory", str(target)),
-                    ("Compose project name", ""),
                     ("Git branch", ""),
-                    ("Deployment location", ""),
-                    ("Public transport", ""),
-                    ("Listen IP", ""),
-                    ("Published web port", ""),
-                    ("Browser hostname", ""),
-                    ("Public browser origin", ""),
+                    ("Public domain", ""),
+                    ("Web port", ""),
                     ("PostgreSQL (", ""),
                     ("Redis (", ""),
-                    ("Attachment storage", ""),
+                    ("Customize database", ""),
                     ("Administrator email", "tester@example.org"),
+                    ("Login (", "tester.name"),
+                    ("Display name", "Example Person"),
                     ("Administrator password", "short"),
                     ("Administrator password", "private-test-value"),
                     ("Confirm password", "private-test-value"),
+                    ("Connect external S3", ""),
                     ("Install and start?", "no"),
                 ]
             )
@@ -131,6 +128,9 @@ esac
             self.assertIsNone(prompt)
             self.assertEqual(result, 0)
             self.assertIn(b"Cancelled.", transcript)
+            self.assertIn(b"Redis: bundled", transcript)
+            self.assertIn(b"Example Person", transcript)
+            self.assertNotIn(b"Compose project name", transcript)
             self.assertNotIn(b"private-test-value", transcript)
             self.assertFalse(target.exists())
 
@@ -172,6 +172,45 @@ esac
             self.assertEqual(
                 (target / "deploy/install-main.sh").stat().st_mode & 0o444, 0o444
             )
+
+    def test_service_defaults_and_external_cache_isolation(self):
+        from unittest.mock import patch
+
+        def configure(**answers):
+            def ask(label, default="", choices=(), **kwargs):
+                return answers.get(label, default)
+
+            env, options = {}, []
+            with patch.object(installer, "ask", ask):
+                installer.dependencies(env, options)
+                self.assertEqual(installer.storage(env), "local")
+            return env, options
+
+        env, options = configure()
+        self.assertIn("--cache", options)
+        self.assertEqual(env["MP_CRM_CACHE_REDIS_URL"], "redis://redis:6379/0")
+        self.assertEqual(env["MP_CRM_CACHE_NAMESPACE"], "")
+        self.assertFalse(any(key.startswith("MP_CRM_S3_") for key in env))
+        passwords = [v for k, v in env.items() if k.endswith("PASSWORD")]
+        self.assertEqual(len(set(passwords)), 3)
+        self.assertTrue(all(passwords))
+
+        custom, _ = configure(**{
+            "Customize database and cache settings?": "yes", "PostgreSQL port": "5543",
+            "Database name": "crm_trial", "Database owner password (Enter to generate)": "test-owner",
+            "Redis port": "6381", "Redis namespace (optional)": "trial",
+        })
+        self.assertEqual(custom["MP_CRM_DATABASE_PORT"], "5543")
+        self.assertEqual(custom["POSTGRES_DB"], "crm_trial")
+        self.assertEqual(custom["POSTGRES_PASSWORD"], "test-owner")
+        self.assertEqual(custom["MP_CRM_CACHE_REDIS_URL"], "redis://redis:6381/0")
+        self.assertEqual(custom["MP_CRM_CACHE_NAMESPACE"], "trial")
+
+        external = {"Redis": "external", "Redis URL (hidden)": "rediss://cache.example.org/1"}
+        first, options = configure(**external)
+        second, _ = configure(**external)
+        self.assertNotIn("--cache", options)
+        self.assertNotEqual(first["MP_CRM_CACHE_NAMESPACE"], second["MP_CRM_CACHE_NAMESPACE"])
 
     def test_external_service_url_contract(self):
         self.assertTrue(installer.valid_redis_url("rediss://user:p%40ss@cache.local/1"))

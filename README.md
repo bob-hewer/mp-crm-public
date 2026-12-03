@@ -59,7 +59,7 @@ curl -fsSL https://raw.githubusercontent.com/bob-hewer/mp-crm-public/main/deploy
 curl -fsSL https://raw.githubusercontent.com/bob-hewer/mp-crm-public/main/deploy/install-dev.sh | bash
 ```
 
-Stable releases and unsuffixed public betas are eligible by default. During the alpha stage you may find only previews. Select an exact preview explicitly or build from source.
+The wizard opens in English and also supports Russian. A default installation includes PostgreSQL, Redis and local file storage. Enter a domain for HTTPS or accept localhost for local use. Production defaults to the latest stable release when available. Choose an exact version for a public beta. During the alpha stage you may find only previews. Select an exact preview explicitly or build from source.
 
 To inspect the entry point first, download it and open it before running it. Substitute `install-dev.sh` for the development installer.
 

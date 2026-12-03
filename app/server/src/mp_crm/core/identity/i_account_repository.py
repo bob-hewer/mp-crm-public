@@ -1,11 +1,17 @@
 """Persistence port for the system-account aggregate inside the caller's UoW."""
 
-from typing import Protocol
+from typing import NotRequired, Protocol, TypedDict, Unpack
 from uuid import UUID
 
 from mp_crm.core.identity.i_account_lookup import IAccountLookup
 from mp_crm.core.identity.models import AccountCredentials
 from mp_crm.records.models import RecordResult
+
+
+class AccountCreationOptions(TypedDict):
+    administrator: bool
+    username: NotRequired[str | None]
+    actor_id: NotRequired[UUID | None]
 
 
 class IAccountRepository(IAccountLookup, Protocol):
@@ -18,9 +24,7 @@ class IAccountRepository(IAccountLookup, Protocol):
         email: str,
         display_name: str,
         password_hash: str,
-        *,
-        administrator: bool,
-        actor_id: UUID | None = None,
+        **options: Unpack[AccountCreationOptions],
     ) -> RecordResult: ...
 
     async def set_blocked(

@@ -1,6 +1,7 @@
 """Interactive instance setup. Compose and crm.sh own the service lifecycle."""
 
 from contextlib import contextmanager
+from dataclasses import dataclass
 import fcntl
 import getpass
 import ipaddress
@@ -17,6 +18,8 @@ import time
 from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 
+from install_i18n import tr
+
 TOOLS = Path(__file__).resolve().parent
 REPO = "https://github.com/bob-hewer/mp-crm-public.git"
 PROJECT = re.compile(r"[a-z0-9][a-z0-9_-]{0,47}")
@@ -25,16 +28,16 @@ ANSWERS = None
 
 
 def say(message):
-    print(message, file=TTY, flush=True)
+    print(tr(message), file=TTY, flush=True)
 
 
 def ask(label, default="", choices=(), secret=False, valid=None):
     while True:
-        prompt = label
+        prompt = tr(label)
         if choices:
-            prompt += " (" + "/".join(choices) + ")"
+            prompt += " (" + "/".join(tr(c) for c in choices) + ")"
         if default:
-            prompt += f" [{default}]"
+            prompt += f" [{tr(default) if default in choices else default}]"
         if secret:
             answer = getpass.getpass(prompt + ": ", stream=TTY)
         else:
@@ -45,6 +48,8 @@ def ask(label, default="", choices=(), secret=False, valid=None):
                 raise EOFError
             answer = line.rstrip("\r\n")
         value = answer or default
+        if choices:
+            value = next((c for c in choices if value.casefold() in (c.casefold(), tr(c).casefold())), value)
         if choices and value not in choices:
             say("Select one of the listed choices.")
         elif any(ord(c) < 32 or ord(c) == 127 for c in value):
@@ -69,20 +74,16 @@ def run(args, *, cwd=None, capture=False, data=None, umask=-1):
         return result.stdout.strip()
 
 
-def host_check(name, *args):
-    subprocess.run(
-        [
-            "bash",
-            "-c",
-            'source "$1"; shift; "$@"',
-            "host",
-            str(TOOLS / "install-host.sh"),
-            name,
-            *args,
-        ],
-        check=True,
-        pass_fds=(3,),
+def host_available(name, *args):
+    result = subprocess.run(
+        ["bash", "-c", 'source "$1"; shift; "$@"', "host", str(TOOLS / "install-host.sh"), name, *args],
+        pass_fds=(3,), stderr=subprocess.PIPE, text=True,
     )
+    if result.returncode == 2:
+        return False
+    if result.returncode:
+        raise ValueError(result.stderr.strip() or tr("Docker preflight failed."))
+    return True
 
 
 def release(command, *args):
@@ -171,138 +172,149 @@ def valid_origin(value, scheme):
     )
 
 
+def published_port(label, bind, default, exclude=None):
+    candidate = default
+    while candidate <= 65535:
+        if str(candidate) != exclude and host_available("host_check_port", bind, str(candidate)):
+            break
+        candidate += 100
+    else:
+        raise ValueError(tr("No free port found."))
+    while True:
+        value = str(int(port(label, str(candidate))))
+        if value != exclude and host_available("host_check_port", bind, value):
+            return value
+        say("This port is occupied. Choose another port.")
+
+
 def network(env, options, mode):
-    place = ask("Deployment location", "local", ("local", "server"))
-    transports = ("http", "proxy", "caddy") if mode == "dev" else ("caddy", "proxy")
-    if mode != "dev":
-        say(
-            "Production authentication requires HTTPS. Choose Caddy or an existing HTTPS proxy."
-        )
-    transport = ask("Public transport", transports[0], transports)
-    bind = ask(
-        "Listen IP address",
-        "127.0.0.1" if place == "local" or transport == "proxy" else "0.0.0.0",
-        valid=valid_ip,
-    )
-    https_port = "3443" if place == "local" else "443"
-    listen = port("Published web port", https_port if transport == "caddy" else "3200")
-    host_check("host_check_port", bind, listen)
-    env.update(WEB_HOST=f"[{bind}]" if ":" in bind else bind, WEB_PORT=listen)
-    scheme = "http" if transport == "http" else "https"
-    domain = ask(
-        "Browser hostname or domain",
-        "localhost" if place == "local" else "",
-        valid=valid_host,
-    )
-    default_port = "80" if scheme == "http" else "443"
-    public_port = default_port if transport == "proxy" else listen
-    address = f"[{domain}]" if ":" in domain else domain
-    origin = ask(
-        "Public browser origin",
-        f"{scheme}://{address}"
-        + (f":{public_port}" if public_port != default_port else ""),
-        valid=lambda x: valid_origin(x, scheme),
-    )
-    env["MP_CRM_AUTH_WEB_ORIGIN"] = origin
-    if transport == "caddy":
+    domain = ask("Public domain or localhost for local use", "localhost",
+                 valid=lambda x: valid_host(x) and (x == "localhost" or "." in x) and not x.endswith(".localhost")).lower()
+    local = domain == "localhost"
+    bind = "127.0.0.1" if local else "0.0.0.0"
+    tls = mode != "dev" or not local
+    if not local:
+        say("Point your domain at this server and allow incoming HTTP and HTTPS connections.")
+    listen = published_port("Web port", bind, (3443 if local else 443) if tls else 3200)
+    env.update(WEB_HOST=bind, WEB_PORT=listen)
+    scheme = "https" if tls else "http"
+    suffix = "" if listen == ("443" if tls else "80") else ":" + listen
+    env["MP_CRM_AUTH_WEB_ORIGIN"] = f"{scheme}://{domain}{suffix}"
+    if tls:
         options.append("--https")
-        tls_host = urlsplit(origin).hostname
-        env["MP_CRM_WEB_ADDRESS"] = f"[{tls_host}]" if ":" in tls_host else tls_host
-        redirect = port(
-            "Published HTTP challenge/redirect port",
-            "3080" if place == "local" else "80",
-        )
-        if redirect == listen:
-            raise ValueError("Caddy requires two distinct published ports.")
-        host_check("host_check_port", bind, redirect)
-        env["WEB_HTTP_PORT"] = redirect
-    return transport
+        env["MP_CRM_WEB_ADDRESS"] = domain
+        env["WEB_HTTP_PORT"] = published_port("HTTP redirect port", bind, 3080 if local else 80, listen)
+    return scheme
 
 
 def dependencies(env, options):
     db = ask("PostgreSQL", "bundled", ("bundled", "external"))
-    suffix = secrets.token_hex(6)
+    cache = ask("Redis", "bundled", ("bundled", "external", "disabled"))
+    customize = ask("Customize database and cache settings?", "no", ("yes", "no")) == "yes"
+    env.update(POSTGRES_DB="mp_crm", POSTGRES_USER="mp_crm_owner")
     if db == "external":
-        say(
-            "Use a dedicated empty PostgreSQL 18 database and an owner with role provisioning privileges."
-        )
+        say("Use a dedicated empty PostgreSQL 18 database whose owner can create roles.")
         options.append("--external-postgres")
         env["MP_CRM_DATABASE_HOST"] = ask(
             "PostgreSQL hostname", valid=lambda x: valid_host(x) and x != "db"
         )
-        env["MP_CRM_DATABASE_PORT"] = port("PostgreSQL port", "5432")
-        tls = ask(
-            "Database TLS mode",
-            "verify-full",
-            ("verify-full", "require", "prefer", "disable"),
+        env["MP_CRM_DATABASE_SSLMODE"] = (
+            ask("Database TLS mode", "verify-full", ("verify-full", "require", "prefer", "disable"))
+            if customize else "verify-full"
         )
-        env["MP_CRM_DATABASE_SSLMODE"] = tls
-        if tls == "verify-full":
+        if env["MP_CRM_DATABASE_SSLMODE"] == "verify-full":
             env["MP_CRM_DATABASE_SSLROOTCERT"] = "system"
-        env["POSTGRES_DB"] = ask("Database name", "mp_crm")
-        env["POSTGRES_USER"] = ask("Database owner", "mp_crm_owner")
-        env["POSTGRES_PASSWORD"] = ask(
-            "Database owner password", secret=True, valid=bool
+    if customize or db == "external":
+        env["MP_CRM_DATABASE_PORT"] = port("PostgreSQL port", "5432")
+        env["POSTGRES_DB"] = ask(
+            "Database name", "mp_crm", valid=lambda x: 0 < len(x.encode()) <= 63
+            and x not in ("template0", "template1"),
         )
+        reserved_roles = {"mp_crm_runtime", "mp_crm_publisher", "mp_crm_publisher_restore"} if db == "bundled" else set()
+        env["POSTGRES_USER"] = ask(
+            "Database owner", "mp_crm_owner", valid=lambda x: 0 < len(x.encode()) <= 63
+            and not x.startswith("pg_") and x not in reserved_roles,
+        )
+    if db == "external":
+        env["POSTGRES_PASSWORD"] = ask("Database owner password", secret=True, valid=bool)
+    elif customize:
+        env["POSTGRES_PASSWORD"] = ask("Database owner password (Enter to generate)", secret=True) or token()
     else:
-        env.update(
-            POSTGRES_DB="mp_crm",
-            POSTGRES_USER="mp_crm_owner",
-            POSTGRES_PASSWORD=token(),
-        )
-    for role in ("runtime", "publisher"):
+        env["POSTGRES_PASSWORD"] = token()
+
+    suffix = "_" + secrets.token_hex(6) if db == "external" else ""
+    passwords = {env["POSTGRES_PASSWORD"]}
+    for role, prompt in (
+        ("runtime", "Runtime database password (Enter to generate)"),
+        ("publisher", "Publisher database password (Enter to generate)"),
+    ):
         prefix = f"MP_CRM_{role.upper()}_DATABASE_"
-        env[prefix + "USER"] = f"mp_crm_{role}" + (
-            "_" + suffix if db == "external" else ""
-        )
-        env[prefix + "PASSWORD"] = token()
-    cache = ask("Redis", "disabled", ("disabled", "bundled", "external"))
-    if cache == "external":
-        env["MP_CRM_CACHE_REDIS_URL"] = ask(
-            "Redis URL (hidden)",
-            secret=True,
-            valid=valid_redis_url,
-        )
+        env[prefix + "USER"] = "mp_crm_" + role + suffix
+        password = ask(prompt, secret=True, valid=lambda x: x not in passwords) if customize else ""
+        env[prefix + "PASSWORD"] = password or token()
+        passwords.add(env[prefix + "PASSWORD"])
+
+    if cache == "disabled":
+        return db, cache
     if cache == "bundled":
         options.append("--cache")
-        env["MP_CRM_CACHE_REDIS_URL"] = "redis://redis:6379/0"
-    storage = ask("Attachment storage", "local", ("local", "s3"))
-    if storage == "s3":
-        env["MP_CRM_S3_ENDPOINT"] = ask("S3 endpoint", valid=valid_s3_endpoint)
-        env["MP_CRM_S3_BUCKET"] = ask(
-            "Private bucket dedicated to this instance",
-            valid=lambda x: bool(x) and "/" not in x,
+        cache_port = port("Redis port", "6379") if customize else "6379"
+        env["MP_CRM_REDIS_PORT"] = cache_port
+        env["MP_CRM_CACHE_REDIS_URL"] = f"redis://redis:{cache_port}/0"
+    else:
+        env["MP_CRM_CACHE_REDIS_URL"] = ask(
+            "Redis URL (hidden)", secret=True, valid=valid_redis_url
         )
-        env["MP_CRM_S3_REGION"] = ask("Region", "us-east-1")
-        for key in ("ACCESS_KEY", "SECRET_KEY", "SESSION_TOKEN"):
-            env["MP_CRM_S3_" + key] = ask(
-                "S3 "
-                + key.lower().replace("_", " ")
-                + (" (optional)" if key == "SESSION_TOKEN" else ""),
-                secret=True,
-                valid=None if key == "SESSION_TOKEN" else bool,
-            )
-    return db, cache, storage
+    namespace = ""
+    if customize:
+        namespace = ask(
+            "Redis namespace (optional)",
+            valid=lambda x: not x or bool(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", x)),
+        )
+    # A dedicated Redis has its own network and storage. Shared Redis needs an
+    # installation-specific key prefix even when the operator omits one.
+    env["MP_CRM_CACHE_NAMESPACE"] = (
+        "mp-crm-" + secrets.token_hex(12) if cache == "external" and not namespace else namespace
+    )
+    return db, cache
+
+
+def storage(env):
+    if ask("Connect external S3-compatible file storage?", "no", ("yes", "no")) == "no":
+        return "local"
+    env["MP_CRM_S3_ENDPOINT"] = ask("S3 endpoint", valid=valid_s3_endpoint)
+    env["MP_CRM_S3_BUCKET"] = ask(
+        "Private bucket dedicated to this instance", valid=lambda x: bool(x) and "/" not in x
+    )
+    env["MP_CRM_S3_REGION"] = ask("Region", "us-east-1")
+    env["MP_CRM_S3_ACCESS_KEY"] = ask("S3 access key", secret=True, valid=bool)
+    env["MP_CRM_S3_SECRET_KEY"] = ask("S3 secret key", secret=True, valid=bool)
+    env["MP_CRM_S3_SESSION_TOKEN"] = ask("S3 session token (optional)", secret=True)
+    return "s3"
+
+
+@dataclass
+class Administrator:
+    email: str
+    username: str
+    display_name: str
+    password: str
+    generated: bool
 
 
 def account():
-    email = ask(
-        "Administrator email",
-        valid=lambda x: len(x) <= 254
-        and re.fullmatch(r"[^\s@]+@[^\s@]+\.[a-zA-Z]{2,63}", x),
-    )
-    password = ask(
-        "Administrator password (14–1024 characters, Enter to generate)",
-        secret=True,
-        valid=lambda x: not x or 14 <= len(x) <= 1024,
-    )
-    if password:
-        if ask("Confirm password", secret=True) != password:
-            raise ValueError("Passwords differ.")
-    else:
-        password = secrets.token_urlsafe(24)
-        say("Save the generated initial password now: " + password)
-    return email, password
+    email = ask("Administrator email", valid=lambda x: len(x) <= 254 and
+                re.fullmatch(r"[^\s@]+@[^\s@]+\.[a-zA-Z]{2,63}", x))
+    username = ask("Login (at least 8 letters, digits, dots or underscores)", "administrator",
+                   valid=lambda x: re.fullmatch(r"[a-z][a-z0-9._]{7,253}", x.lower())).lower()
+    display_name = ask("Display name", tr("Administrator"), valid=lambda x: 1 <= len(x.strip()) <= 200).strip()
+    while True:
+        password = ask("Administrator password (14–1024 characters, Enter to generate)", secret=True,
+                       valid=lambda x: not x or 14 <= len(x) <= 1024)
+        if not password or password == ask("Confirm password", secret=True):
+            break
+        say("Passwords differ. Try again.")
+    return Administrator(email, username, display_name, password or secrets.token_urlsafe(24), not password)
 
 
 def caddy_trust(root, origin):
@@ -332,7 +344,7 @@ def caddy_trust(root, origin):
             public_ca = root / ".runtime" / "caddy-root.crt"
             public_ca.write_text(certificate + "\n")
             say(
-                f"To trust this local HTTPS site in your browser, import its public CA certificate: {public_ca}"
+                tr("To trust this local HTTPS site in your browser, import its public CA certificate: {path}", path=public_ca)
             )
             return ssl.create_default_context(cadata=certificate)
     return None
@@ -382,7 +394,7 @@ def ready(origin, context=None, cookie_name=None):
             except (OSError, ValueError):
                 if attempt == 9:
                     raise ValueError(
-                        f"Cannot verify {origin}{path}. Check DNS, TLS, routing and crm.sh status."
+                        tr("Cannot verify {url}. Check DNS, TLS, routing and crm.sh status.", url=origin + path)
                     )
                 time.sleep(2)
 
@@ -412,6 +424,10 @@ def conflicting_environment():
     return sorted(k for k in os.environ if k.startswith(prefixes) and k not in controls)
 
 
+class ProjectBusy(ValueError):
+    pass
+
+
 @contextmanager
 def project_lock(project):
     # Separate checkout directories can still target the same engine project.
@@ -427,8 +443,8 @@ def project_lock(project):
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            raise ValueError(
-                "Another installation is using this Compose project."
+            raise ProjectBusy(
+                tr("Another installation is using this Compose project.")
             ) from None
         yield
 
@@ -452,25 +468,28 @@ def installed_settings(root):
     )
 
 
+def pending_password(root):
+    # A private handoff survives interruption between bootstrap and public readiness.
+    # This file is outside both Compose settings and operational backups.
+    return state_file(root).with_name("initial-password")
+
+
 def start(root, state, credentials=None):
     crm = ["bash", root / "deploy/crm.sh"]
+    pending = pending_password(root)
     if state["phase"] == "initialize":
+        arguments = [state.get("email") or ask("Administrator email", valid=bool)]
+        if "username" in state:
+            arguments.extend([state["username"], state["display_name"]])
         if credentials:
-            email, password = credentials
-        elif "email" in state:
-            email = state["email"]
-            say(
-                f"Resuming bootstrap for {email}. An already created administrator keeps the original password."
-            )
-            password = ask(
-                "Original initial password",
-                secret=True,
-                valid=lambda x: 14 <= len(x) <= 1024,
-            )
+            password = credentials.password
+        elif pending.is_file():
+            password = pending.read_text()
         else:
-            email, password = account()
-        run(crm + ["initialize", email], cwd=root, data=password + "\n")
-        state.pop("email", None)
+            password = ask("Original initial password", secret=True, valid=lambda x: 14 <= len(x) <= 1024)
+        run(crm + ["initialize", *arguments], cwd=root, data=password + "\n")
+        for key in ("email", "username", "display_name"):
+            state.pop(key, None)
         state["phase"] = "verify"
         store_state(root, state)
     else:
@@ -480,13 +499,17 @@ def start(root, state, credentials=None):
     ready(origin, caddy_trust(root, origin), cookie_name)
     state["phase"] = "ready"
     store_state(root, state)
-    say(
-        f"Ready at {origin}\nInstance directory: {root}\nRun bash deploy/crm.sh status from that directory. Use stop or start to control the instance."
-    )
+    say(tr("Ready at {origin}\nInstance directory: {root}", origin=origin, root=root))
+    say("Run bash deploy/crm.sh status from that directory. Use stop or start to control the instance.")
     if state["mode"] == "dev":
-        say(
-            "Edit app/client for live reload. Rebuild with bash deploy/crm.sh reload /new/backup/path."
-        )
+        say("Edit app/client for live reload. Rebuild with bash deploy/crm.sh reload /new/backup/path.")
+    if pending.is_file():
+        warning = tr("SAVE YOUR ADMINISTRATOR PASSWORD NOW. IT WILL NOT BE SHOWN AGAIN.")
+        bold = TTY.isatty() and "NO_COLOR" not in os.environ
+        print(("\033[1;93m" if bold else "") + "\n" + "=" * 68 + "\n" + warning +
+              "\n" + "=" * 68 + ("\033[0m" if bold else ""), file=TTY)
+        print(pending.read_text(), file=TTY, flush=True)
+        pending.unlink()
 
 
 def choose_version(mode):
@@ -498,12 +521,12 @@ def choose_version(mode):
         from release import version_key
 
         version_key(evidence["version"])
-        say("Trusted local release kit: " + evidence["version"])
+        say(tr("Trusted local release kit: {version}", version=evidence["version"]))
         version = ask(
             "Type exact release version", valid=lambda x: x == evidence["version"]
         )
     elif mode == "source":
-        version = ask("Release tag or explicit source branch", valid=bool)
+        version = ask("Release tag or explicit source branch", "main", valid=bool)
     else:
         listing = release("list")
         if not listing:
@@ -511,16 +534,11 @@ def choose_version(mode):
                 "No installable releases. Rerun and choose source, or use install-dev.sh."
             )
         rows = [line.split() for line in listing.splitlines()]
-        say("Available versions:\n" + listing)
-        default = next(
-            (r[0] for channel in ("stable", "beta") for r in rows if r[1] == channel),
-            "",
-        )
-        version = ask(
-            "Exact published version (enter previews explicitly)",
-            default,
-            valid=lambda x: any(r[0] == x for r in rows),
-        )
+        say(tr("Available versions:\n{listing}", listing=listing))
+        stable = next((v for v, channel in rows if channel == "stable"), None)
+        chosen = ask("Release version (latest selects the newest stable release)", "latest" if stable else "",
+                     valid=lambda x: (x == "latest" and stable is not None) or any(r[0] == x for r in rows))
+        version = stable if chosen == "latest" else chosen
     return version, local
 
 
@@ -529,25 +547,29 @@ def install(mode):
     # configuration out of this installer and all of its child processes.
     for key in conflicting_environment():
         os.environ.pop(key)
-    name = ask("Instance name", f"mp-crm-{mode}", valid=PROJECT.fullmatch)
-    root = (
-        Path(ask("Installation directory", str(Path.home() / name)))
-        .expanduser()
-        .absolute()
-    )
+    base = "mp-crm-dev" if mode == "dev" else "mp-crm-prod"
+    directory = Path.home() / base
+    number = 1
+    while directory.exists():
+        marker = state_file(directory)
+        if marker.is_file() and json.loads(marker.read_text()).get("phase") != "ready":
+            break
+        number += 1
+        directory = Path.home() / f"{base}-{number}"
+    root = Path(ask("Installation directory", str(directory))).expanduser().absolute()
     if root.is_symlink() or root.is_file():
         raise ValueError("Choose a directory, without a symlink at the destination.")
     parent = root.parent
     while not parent.exists():
         parent = parent.parent
     if not parent.is_dir() or not os.access(parent, os.W_OK | os.X_OK):
-        raise ValueError(f"No permission to create the installation under {parent}.")
+        raise ValueError(tr("No permission to create the installation under {path}.", path=parent))
     if state_file(root).is_file():
         state = json.loads(state_file(root).read_text())
         if state["mode"] != mode:
             raise ValueError("This directory belongs to another installation mode.")
         say(
-            f"Existing instance at {root}, phase {state['phase']}. Configuration and accounts are preserved."
+            tr("Existing instance at {root}, phase {phase}. Configuration and accounts are preserved.", root=root, phase=tr(state["phase"]))
         )
         if ask("Start/resume and check readiness?", "no", ("yes", "no")) == "yes":
             project, _, _ = installed_settings(root)
@@ -558,50 +580,57 @@ def install(mode):
         raise ValueError(
             "Destination is occupied. Choose an empty directory or manage the existing instance with crm.sh."
         )
-    project = ask("Compose project name", name, valid=PROJECT.fullmatch)
-    host_check("host_check_project", project)
     version, assets = choose_version(mode)
     env = {
-        "COMPOSE_PROJECT_NAME": project,
         "MP_CRM_ENV": "development" if mode == "dev" else "production",
         "MP_CRM_AUTH_COOKIE_NAME": "mp_crm_" + secrets.token_hex(8),
-        "MP_CRM_CACHE_NAMESPACE": project[:46] + "-" + secrets.token_hex(8),
     }
     options = ["--development"] if mode == "dev" else []
-    transport = network(env, options, mode)
-    db, cache, storage = dependencies(env, options)
+    network(env, options, mode)
+    db, cache = dependencies(env, options)
     credentials = account()
-    origin = env["MP_CRM_AUTH_WEB_ORIGIN"]
-    say(
-        f"Directory: {root}\nProject: {project}\nMode: {mode}, revision: {version}\n"
-        f"Listen: {env['WEB_HOST']}:{env['WEB_PORT']}, {transport}, origin: {origin}\n"
-        f"PostgreSQL: {db}, Redis: {cache}, files: {storage}\nAdministrator: {credentials[0]}"
-    )
+    files = storage(env)
+    say(tr("Directory: {root}\nRevision: {version}\nBrowser address: {origin}\nPostgreSQL: {db}, Redis: {cache}, files: {files}\nAdministrator: {email} ({username}, {display_name})",
+           root=root, version=version, origin=env["MP_CRM_AUTH_WEB_ORIGIN"], db=tr(db), cache=tr(cache),
+           files=tr(files), email=credentials.email, username=credentials.username, display_name=credentials.display_name))
     if db == "external":
         say(
-            f"PostgreSQL target: {env['MP_CRM_DATABASE_HOST']}:{env['MP_CRM_DATABASE_PORT']}, "
-            f"database {env['POSTGRES_DB']}, owner {env['POSTGRES_USER']}, TLS {env['MP_CRM_DATABASE_SSLMODE']}"
+            tr("PostgreSQL target: {host}:{port}, database {db}, owner {owner}, TLS {tls}", host=env["MP_CRM_DATABASE_HOST"], port=env["MP_CRM_DATABASE_PORT"], db=env["POSTGRES_DB"], owner=env["POSTGRES_USER"], tls=env["MP_CRM_DATABASE_SSLMODE"])
         )
     if cache == "external":
         redis = urlsplit(env["MP_CRM_CACHE_REDIS_URL"])
-        say(f"Redis target: {redis.scheme}://{redis.hostname}:{redis.port or 6379}")
-    if storage == "s3":
+        say(tr("Redis target: {host}:{port}", host=redis.hostname, port=redis.port or 6379))
+    if files == "s3":
         say(
-            f"S3 target: {env['MP_CRM_S3_ENDPOINT']}, bucket {env['MP_CRM_S3_BUCKET']}, "
-            f"region {env['MP_CRM_S3_REGION']}"
+            tr("S3 target: {endpoint}, bucket {bucket}, region {region}", endpoint=env["MP_CRM_S3_ENDPOINT"], bucket=env["MP_CRM_S3_BUCKET"], region=env["MP_CRM_S3_REGION"])
         )
     if ask("Install and start?", "no", ("yes", "no")) != "yes":
         say("Cancelled.")
         return
-    with project_lock(project):
-        host_check("host_check_project", project)
+    with free_project(base) as project:
+        env["COMPOSE_PROJECT_NAME"] = project
         prepare(root, project, mode, version, assets, options, env, credentials)
+
+
+@contextmanager
+def free_project(base):
+    for number in range(1, 10001):
+        project = base if number == 1 else f"{base}-{number}"
+        try:
+            with project_lock(project):
+                if not host_available("host_check_project", project):
+                    continue
+                yield project
+                return
+        except ProjectBusy:
+            continue
+    raise ValueError(tr("No free Compose project name found."))
 
 
 def require_private(path):
     if path.stat().st_mode & 0o077:
         raise ValueError(
-            f"{path} does not enforce private Unix permissions. Choose a Linux filesystem directory."
+            tr("{path} does not enforce private Unix permissions. Choose a Linux filesystem directory.", path=path)
         )
 
 
@@ -642,14 +671,14 @@ def clone_source(stage, version):
                 os.replace(checkout, stage)
                 return run(["git", "rev-parse", "HEAD"], cwd=stage, capture=True)
         say(
-            f"{version} predates interactive installation. Select a compatible branch or tag."
+            tr("{version} predates interactive installation. Select a compatible branch or tag.", version=version)
         )
         version = ask("Alternative Git ref (Enter to cancel)")
         if not version:
             raise ValueError("Cancelled before creating the instance.")
         if (
             ask(
-                f"Install the reviewed configuration using {version}?",
+                tr("Install the reviewed configuration using {version}?", version=version),
                 "no",
                 ("yes", "no"),
             )
@@ -676,7 +705,8 @@ def acquire_image(reference):
 
 def prepare(root, project, mode, version, assets, options, env, credentials):
     root.parent.mkdir(parents=True, exist_ok=True)
-    state = {"phase": "initialize", "mode": mode, "email": credentials[0]}
+    state = {"phase": "initialize", "mode": mode, "email": credentials.email,
+             "username": credentials.username, "display_name": credentials.display_name}
     with tempfile.TemporaryDirectory(
         prefix=".mp-crm-install-", dir=root.parent
     ) as temp:
@@ -733,6 +763,10 @@ def prepare(root, project, mode, version, assets, options, env, credentials):
             "".join(option + "\n" for option in options)
         )
         store_state(stage, state)
+        if credentials.generated:
+            fd = os.open(pending_password(stage), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+            with os.fdopen(fd, "w") as out:
+                out.write(credentials.password)
         os.rename(stage, root)
     start(root, state, credentials)
 
@@ -748,5 +782,5 @@ if __name__ == "__main__":
         subprocess.CalledProcessError,
         KeyboardInterrupt,
     ) as error:
-        print(f"Installation stopped. {error}", file=sys.stderr)
+        print(tr("Installation stopped. {reason}", reason=tr(str(error))), file=sys.stderr)
         sys.exit(1)

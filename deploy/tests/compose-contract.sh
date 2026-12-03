@@ -17,8 +17,9 @@ MP_CRM_DATABASE_HOST=postgres.example.test MP_CRM_CACHE_REDIS_URL=rediss://redis
   "${compose[@]}" -f "$root/compose.external-postgres.yaml" config --format json > "$temporary/external.json"
 "${compose[@]}" --profile cache -f "$root/compose.development.yaml" \
   config --format json > "$temporary/development.json"
-"${compose[@]}" -f "$root/compose.development.yaml" -f "$root/compose.local.yaml" \
-  -f "$root/compose.database-port.yaml" config --format json > "$temporary/development-ports.json"
+MP_CRM_DATABASE_PORT=15441 MP_CRM_REDIS_PORT=16381 bash "$root/deploy/crm.sh" \
+  --env-file "$temporary/.env" --development --publish-postgres --cache \
+  --override "$root/compose.local.yaml" compose config --format json > "$temporary/development-ports.json"
 MP_CRM_WEB_ADDRESS=crm.example.test WEB_HOST=0.0.0.0 WEB_PORT=443 \
   "${compose[@]}" -f "$root/compose.https.yaml" config --format json > "$temporary/https.json"
 python3 - "$temporary" "$root" <<'PY'
@@ -106,6 +107,13 @@ development_ports = load("development-ports")
 assert development_ports["app"]["ports"][0]["host_ip"] == "127.0.0.1"
 assert development_ports["db"]["ports"][0]["host_ip"] == "127.0.0.1"
 assert development_ports["db"]["ports"][0]["published"] == "0"
+assert development_ports["db"]["ports"][0]["target"] == 15441
+assert development_ports["db"]["environment"]["PGPORT"] == "15441"
+assert development_ports["db"]["command"] == ["postgres", "-p", "15441"]
+assert development_ports["app"]["environment"]["MP_CRM_DATABASE_PORT"] == "15441"
+assert development_ports["app"]["environment"]["MP_CRM_CACHE_REDIS_URL"] == "redis://redis:16381/0"
+assert development_ports["redis"]["environment"]["REDIS_PORT"] == "16381"
+assert "ports" not in development_ports["redis"]
 https = load("https")
 assert https["web"]["environment"]["MP_CRM_WEB_ADDRESS"] == "crm.example.test"
 assert {(port["published"], port["target"]) for port in https["web"]["ports"]} == {

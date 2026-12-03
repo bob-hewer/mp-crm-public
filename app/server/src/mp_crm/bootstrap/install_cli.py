@@ -36,6 +36,7 @@ class AdministratorSettings(BaseSettings):
         env_prefix="BOOTSTRAP_ADMIN_", extra="ignore", hide_input_in_errors=True
     )
     email: str = ""
+    username: str = ""
     display_name: str = "Administrator"
     password: SecretStr = SecretStr("")
 
@@ -86,6 +87,7 @@ async def install(
             result = await (await container.get(BootstrapAdministrator)).execute(
                 email=administrator.email,
                 display_name=administrator.display_name,
+                username=administrator.username or None,
                 password=administrator.password.get_secret_value(),
                 only_if_absent=True,
             )

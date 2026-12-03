@@ -4,11 +4,15 @@
 
 Start with the [public installers](../README.md#installation) in an interactive Linux or WSL 2 terminal. Run them as the account that will own the instance. The host check identifies the distribution and architecture, checks Compose and the local Linux daemon, and requests consent for any Ubuntu package or permission changes. Docker Desktop users can enable WSL integration and use the existing Engine. Source builds require Git and Buildx. Image installs use the published runtime and require neither tool.
 
-Select the installation directory, Compose project and public browser address. Use a separate project, directory and web port for each instance. Local installs default to loopback. For a remote server choose its listening interface and the public hostname. Production authentication requires HTTPS. Configure DNS and the external proxy or Caddy challenge ports before installation so the installer can verify the public origin. Development also supports direct HTTP. For built-in HTTPS on localhost, the installer verifies the site using its own Caddy CA and writes the public certificate to `.runtime/caddy-root.crt`. To trust this instance in a Windows browser, import that certificate into the current user’s Trusted Root Certification Authorities after checking that it came from your installation.
+Choose the wizard language (English by default, or Russian), then accept the suggested installation directory or enter your own. The installer allocates the Compose project name, checks existing containers, networks and retained volumes, and picks a free suffix for additional instances. You can override the proposed web ports.
 
-Choose a dedicated database, cache mode and attachment backend using the topology guidance below. The wizard generates private database credentials, cookie names and cache namespaces. Supply existing owner credentials for external PostgreSQL, a connection URL for external Redis, and credentials for the private bucket when using S3. Review the redacted summary before starting.
+Enter a public domain to serve HTTPS through the bundled Caddy, or accept `localhost` to bind only to loopback. For a public domain, point DNS at the server and allow the HTTP challenge and HTTPS ports before starting. Local development uses HTTP. Local production uses HTTPS and writes Caddy’s public certificate to `.runtime/caddy-root.crt`. To trust this instance in a Windows browser, import that certificate into the current user’s Trusted Root Certification Authorities after checking that it came from your installation. For a manually configured external reverse proxy, see the TLS instructions below.
 
-Enter a valid administrator email and a password of 14–1024 characters, or press Enter to generate a password. Save the generated value from the terminal. The initial password reaches the one-shot installer through standard input. The private `.env` contains ongoing service settings and secrets. Keep it with the instance and restrict access to the owning account.
+PostgreSQL and Redis both run inside the project by default. Their ports stay private. Accept the defaults to generate service passwords, or choose to customize the database name, owner, passwords, internal ports and Redis namespace. A blank namespace uses the application's default in a dedicated Redis. When sharing an external Redis, the installer allocates a unique prefix if you leave it blank. An external PostgreSQL instance needs a dedicated database and an owner with role provisioning privileges.
+
+Enter the first administrator’s email, login and display name. Type and confirm a password of 14–1024 characters, or press Enter to generate one. Near the end the wizard offers external S3-compatible file storage. Press Enter to keep attachments on a local volume. Choosing S3 opens the endpoint, bucket, region and credential prompts. Review the summary and confirm before the application starts.
+
+A generated administrator password appears once in the terminal after the public site passes readiness. Save it then. A private file under `.runtime` retains the generated password until delivery, so you can resume an interrupted installation. The wizard removes the file immediately after display. The initial password is excluded from `.env` and operational backups. The private `.env` holds ongoing service settings and secrets.
 
 The image installer selects an exact published version and verifies the deployment archive and image identity. A trusted local set of the three release assets can be selected with `MP_CRM_RELEASE_ASSETS=/absolute/path` before invoking the installer. For source installations, choose an exact release tag or explicitly name the branch to build. The default clone URL is the public project. `MP_CRM_SOURCE_REPOSITORY` selects a trusted mirror.
 
@@ -135,9 +139,7 @@ passwords on the source cluster.
 
 ### Redis
 
-The default empty `MP_CRM_CACHE_REDIS_URL` disables Redis. Supply `--cache` on
-all launcher invocations to start Compose's optional, nonpersistent Redis
-service. For external Redis, set `MP_CRM_CACHE_REDIS_URL` to the provider's
+The wizard enables bundled Redis and saves `--cache` in `.crm-options`. For manual configuration, an empty `MP_CRM_CACHE_REDIS_URL` disables Redis. Use `--cache` to start the nonpersistent Compose service. For external Redis, set `MP_CRM_CACHE_REDIS_URL` to the provider's
 `redis://` or `rediss://` URL, configure a distinct `MP_CRM_CACHE_NAMESPACE`, and
 omit `--cache`. When recovering into a different instance, use a fresh namespace
 or leave Redis disabled until validation is complete. Redis is derived state and

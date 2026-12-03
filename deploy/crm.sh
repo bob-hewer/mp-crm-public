@@ -20,7 +20,7 @@ Options:
   --release-assets DIR    Read release assets from a local directory
   --storage-hook FILE     Executable provider snapshot hook for an S3 instance
   --local-image          Use an already loaded image for update
-Commands: initialize EMAIL, start, stop, status, diagnose, check-services, reload, update, backup, verify, restore
+Commands: initialize EMAIL [USERNAME DISPLAY_NAME], start, stop, status, diagnose, check-services, reload, update, backup, verify, restore
   initialize reads one administrator password line on stdin.
   compose ARGS... runs Docker Compose with the instance settings.
   reload and update require a backup directory; reload builds the checkout.
@@ -118,7 +118,7 @@ command=${1:-}
 backup_path=${2:-}
 case $command in
   compose) shift; (( $# )) || fail 'Expected Docker Compose arguments' ;;
-  initialize) (( $# == 2 )) || fail 'Expected administrator email (password on stdin)' ;;
+  initialize) (( $# == 2 || $# == 4 )) || fail 'Expected EMAIL [USERNAME DISPLAY_NAME] and password on stdin' ;;
   start|stop|status|diagnose|check-services) (( $# == 1 )) || fail 'Unexpected arguments' ;;
   reload|update|backup|verify|restore) (( $# == 2 )) || fail 'A backup directory is required' ;;
   *) usage >&2; exit 2 ;;
@@ -184,6 +184,7 @@ if any(services[name]["image"] != sys.argv[1] for name in ("app", "publisher", "
     raise SystemExit("Managed services must all use the image from the active release manifest")
 ' "$1" <<< "$2"
 }
+if $local_cache; then compose+=(--profile cache); fi
 configuration=$("${compose[@]}" --profile tools config --format json)
 if $managed; then
   ! $development || fail 'Development mode requires a source checkout'
@@ -195,7 +196,8 @@ database_host=$(setting services app environment MP_CRM_DATABASE_HOST)
 if $external_postgres; then
   [[ -n $database_host && $database_host != db ]] || fail 'Set MP_CRM_DATABASE_HOST to the external PostgreSQL host'
 else
-  [[ $database_host == db && $(setting services app environment MP_CRM_DATABASE_PORT) == 5432 ]] || fail 'Select --external-postgres for a custom PostgreSQL endpoint'
+  bundled_pg_port=$(setting services db environment PGPORT)
+  [[ $database_host == db && $(setting services app environment MP_CRM_DATABASE_PORT) == "${bundled_pg_port:-5432}" ]] || fail 'Select --external-postgres for a custom PostgreSQL endpoint'
 fi
 check_database_configuration() {
   python3 -c '
@@ -223,9 +225,10 @@ case $command in
 esac
 cache_url=$(setting services app environment MP_CRM_CACHE_REDIS_URL)
 if $local_cache; then
-  [[ -z $cache_url || $cache_url == redis://redis:6379/0 ]] || fail 'Choose either the bundled cache or an external Redis URL'
-  export MP_CRM_CACHE_REDIS_URL=redis://redis:6379/0
-  compose+=(--profile cache)
+  bundled_redis_port=$(setting services redis environment REDIS_PORT)
+  bundled_cache_url="redis://redis:${bundled_redis_port:-6379}/0"
+  [[ -z $cache_url || $cache_url == "$bundled_cache_url" ]] || fail 'Choose either the bundled cache or an external Redis URL'
+  export MP_CRM_CACHE_REDIS_URL="$bundled_cache_url"
 elif [[ $cache_url == redis://redis:* ]]; then
   fail 'Select --cache to start the bundled Redis service'
 fi
@@ -444,7 +447,7 @@ restore() {
   printf 'Recovery complete in project %s. Verify application data before cutover.\n' "$project"
 }
 initialize() {
-  local email=$1 password install_args=() fingerprint marker empty lock_result db_input db_output db_pid
+  local email=$1 username=${2:-} display_name=${3:-} password install_args=() fingerprint marker empty lock_result db_input db_output db_pid
   local pg_options=(-X -qAt -v ON_ERROR_STOP=1)
   IFS= read -r password || fail 'Expected a password line on stdin'
   [[ -n $password ]] || fail 'Empty administrator password'
@@ -493,9 +496,11 @@ SQL
     IFS= read -r BOOTSTRAP_ADMIN_PASSWORD
     BOOTSTRAP_ADMIN_EMAIL=$1
     export BOOTSTRAP_ADMIN_EMAIL BOOTSTRAP_ADMIN_PASSWORD
-    shift
+    if [ -n "$2" ]; then export BOOTSTRAP_ADMIN_USERNAME="$2"; fi
+    if [ -n "$3" ]; then export BOOTSTRAP_ADMIN_DISPLAY_NAME="$3"; fi
+    shift 3
     exec "$@"
-  ' sh "$email" "${install_args[@]}"
+  ' sh "$email" "$username" "$display_name" "${install_args[@]}"
   unset password
   if $external_postgres; then
     printf '\\q\n' >&"$db_input"
@@ -541,7 +546,7 @@ upgrade_release() (
   exec bash "$root/deploy/crm.sh" --env-file "$env_file" --project-name "$project" "${explicit_options[@]}" start 9>&-
 )
 case $command in
-  initialize) initialize "$backup_path" ;;
+  initialize) shift; initialize "$@" ;;
   start)
     if $development; then docker build -f "$root/Dockerfile" --target development -t "$MP_CRM_IMAGE" "$root"; fi
     start_application
