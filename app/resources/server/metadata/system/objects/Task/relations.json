@@ -1,0 +1,41 @@
+{
+  "requestedResources": {
+    "kind": "many_to_many",
+    "sourceField": "requestedResources",
+    "target": "PlanningResource"
+  },
+  "requestedPerformers": {
+    "kind": "many_to_many",
+    "sourceField": "requestedPerformers",
+    "target": "Performer"
+  },
+  "predecessors": {
+    "kind": "many_to_many",
+    "sourceField": "predecessors",
+    "target": "Task",
+    "targetField": "successors"
+  },
+  "assignee": {
+    "kind": "many_to_one",
+    "sourceField": "assignee",
+    "target": "User"
+  },
+  "parent": {
+    "kind": "many_to_one",
+    "sourceField": "parent",
+    "target": "Task",
+    "targetField": "subtasks"
+  },
+  "lists": {
+    "kind": "many_to_many",
+    "sourceField": "lists",
+    "target": "TaskList",
+    "targetField": "tasks"
+  },
+  "contexts": {
+    "kind": "polymorphic_to_many",
+    "sourceField": "contexts",
+    "taskContexts": true,
+    "inverseGeneration": "none"
+  }
+}

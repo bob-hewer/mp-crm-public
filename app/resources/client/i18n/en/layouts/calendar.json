@@ -1,0 +1,22 @@
+{
+  "allDayField": "All-day field",
+  "calendar": "Calendar",
+  "calendarEndHour": "Last hour",
+  "calendarHint": "Calendarhint",
+  "calendarHours": "Visible hours",
+  "calendarMappingHelp": "For date choose a date end field. For datetime choose end and/or duration. Mapped fields must be ordinary, stored and compatible.",
+  "calendarSchedule": "Schedule",
+  "calendarSettings": "Calendar settings",
+  "calendarStartHour": "First hour",
+  "colorField": "Color field",
+  "dateRange": "Daterange",
+  "durationField": "Duration field",
+  "endField": "End field",
+  "endTimeField": "End time",
+  "startField": "Start field",
+  "startTimeField": "Start time",
+  "taskCalendarByList": "By list",
+  "taskCalendarByPriority": "By priority",
+  "taskCalendarByTag": "By tag",
+  "taskCalendarEventColor": "Event color"
+}

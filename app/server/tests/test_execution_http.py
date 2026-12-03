@@ -1,0 +1,397 @@
+"""Operator endpoints and a separate worker process, against disposable PostgreSQL."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import subprocess
+import sys
+from http import HTTPStatus
+from typing import TYPE_CHECKING
+from uuid import UUID, uuid4
+
+import pytest
+from sqlalchemy import func, select
+
+from mp_crm.core.execution.durable_jobs import DurableJobs
+from mp_crm.core.execution.models import HandlerKey, JobRequest
+from mp_crm.orm.execution.tables import jobs
+from mp_crm.workers.host import WorkerHost
+from tests.execution_support import context, request, setup, update_payload
+from tests.test_access_postgres import (
+    BUSINESS,
+    assign_test_role,
+    permission_rules,
+    permit_test_user,
+    setup_access_scenario,
+)
+from tests.test_auth_postgres import create_test_user, login_client, run_http_scenario
+from tests.test_relations_postgres import (
+    RelationTestMutation,
+    change_test_record,
+    create_test_record,
+    prepare_test_records,
+)
+
+EXPECTED_LINK_EVENTS = 2
+
+
+if TYPE_CHECKING:
+    import httpx
+
+    from tests.test_identity_postgres import IdentityHarness
+
+pytestmark = pytest.mark.integration
+
+
+def test_selected_field_rebuild_http_contract_and_retry() -> None:
+    async def scenario(client: httpx.AsyncClient, harness: IdentityHarness) -> None:
+        csrf, _ = await login_client(client)
+        await setup(harness, calculations=True)
+        body = {
+            "objectKey": "ExecutionItem",
+            "fieldKey": "doubled",
+            "runAutomations": False,
+            "idempotencyKey": str(uuid4()),
+        }
+        path = "/api/operations/jobs/calculation-rebuilds"
+        headers = {"X-CSRF-Token": csrf}
+        assert (await client.post(path, json=body)).status_code == HTTPStatus.FORBIDDEN
+        assert (
+            await client.post(
+                path, json=body | {"runAutomations": "false"}, headers=headers
+            )
+        ).status_code == HTTPStatus.UNPROCESSABLE_ENTITY
+        assert (
+            await client.post(path, json=body | {"force": True}, headers=headers)
+        ).status_code == HTTPStatus.UNPROCESSABLE_ENTITY
+        response = await client.post(path, json=body, headers=headers)
+        assert response.status_code == HTTPStatus.OK, response.text
+        job = response.json()["job"]
+        repeated = await client.post(path, json=body, headers=headers)
+        assert repeated.json()["created"] is False
+        assert repeated.json()["job"]["id"] == job["id"]
+        cancelled = await client.post(
+            f"/api/operations/jobs/{job['id']}/cancel",
+            json={"expectedVersion": job["version"]},
+            headers=headers,
+        )
+        assert cancelled.status_code == HTTPStatus.OK
+        retry_path = f"/api/operations/jobs/{job['id']}/retry"
+        assert (
+            await client.post(
+                retry_path, json={"expectedVersion": job["version"]}, headers=headers
+            )
+        ).status_code == HTTPStatus.CONFLICT
+        resumed = await client.post(
+            retry_path,
+            json={"expectedVersion": cancelled.json()["version"]},
+            headers=headers,
+        )
+        assert resumed.status_code == HTTPStatus.OK, resumed.text
+        assert (
+            await (await harness.container.get(WorkerHost)).once()
+        ).status == "succeeded"
+        current = await client.get(f"/api/operations/jobs/{job['id']}")
+        assert current.json()["progress"] == {"processed": 1, "total": 1}
+        await create_test_user(client, csrf)
+        member_csrf, _ = await login_client(client, "member@example.com")
+        assert (
+            await client.post(
+                path,
+                json=body | {"idempotencyKey": str(uuid4())},
+                headers={"X-CSRF-Token": member_csrf},
+            )
+        ).status_code == HTTPStatus.FORBIDDEN
+
+    run_http_scenario(scenario)
+
+
+def test_operator_routes_require_current_admin_and_valid_csrf() -> None:
+    async def scenario(client: httpx.AsyncClient, harness: IdentityHarness) -> None:
+        assert (
+            await client.get("/api/operations/audit")
+        ).status_code == HTTPStatus.UNAUTHORIZED
+        assert (
+            await client.get("/api/operations/jobs")
+        ).status_code == HTTPStatus.UNAUTHORIZED
+        csrf, _ = await login_client(client)
+        await create_test_user(client, csrf)
+        _, item = await setup(harness)
+        body = update_payload(item)
+        for headers in (
+            {},
+            {"X-CSRF-Token": "bad"},
+            {"X-CSRF-Token": csrf, "Origin": "https://evil.example"},
+        ):
+            response = await client.post(
+                "/api/operations/jobs/record-updates", json=body, headers=headers
+            )
+            assert response.status_code == HTTPStatus.FORBIDDEN
+        member_csrf, _ = await login_client(client, "member@example.com")
+        assert (
+            await client.get("/api/operations/audit")
+        ).status_code == HTTPStatus.FORBIDDEN
+        assert (
+            await client.get("/api/operations/jobs")
+        ).status_code == HTTPStatus.FORBIDDEN
+        denied = await client.post(
+            "/api/operations/jobs/record-updates",
+            json=body,
+            headers={"X-CSRF-Token": member_csrf},
+        )
+        assert denied.status_code == HTTPStatus.FORBIDDEN
+        async with harness.database.engine.connect() as connection:
+            assert await connection.scalar(select(func.count()).select_from(jobs)) == 0
+
+    run_http_scenario(scenario)
+
+
+def test_http_job_round_trip_idempotency_safe_status_and_attempt_journal() -> None:
+    async def scenario(client: httpx.AsyncClient, harness: IdentityHarness) -> None:
+        csrf, _ = await login_client(client)
+        _, item = await setup(harness)
+        body = update_payload(item, "PRIVATE-NEW-VALUE") | {
+            "idempotencyKey": "http-retry"
+        }
+        headers = {"X-CSRF-Token": csrf}
+        first = await client.post(
+            "/api/operations/jobs/record-updates", headers=headers, json=body
+        )
+        assert first.status_code == HTTPStatus.OK, first.text
+        second = await client.post(
+            "/api/operations/jobs/record-updates", headers=headers, json=body
+        )
+        assert second.status_code == HTTPStatus.OK, second.text
+        assert first.json()["created"] is True
+        assert second.json()["created"] is False
+        job_id = first.json()["job"]["id"]
+        assert second.json()["job"]["id"] == job_id
+        assert "PRIVATE-NEW-VALUE" not in first.text
+        assert first.headers["cache-control"] == "no-store"
+        changed = await client.post(
+            "/api/operations/jobs/record-updates",
+            headers=headers,
+            json=body | {"values": {"name": "DIFFERENT"}},
+        )
+        assert changed.status_code == HTTPStatus.CONFLICT
+        assert (
+            await (await harness.container.get(WorkerHost)).once()
+        ).status == "succeeded"
+        status = await client.get(f"/api/operations/jobs/{job_id}")
+        assert status.status_code == HTTPStatus.OK
+        assert status.json()["status"] == "succeeded"
+        attempt_result = await client.get(f"/api/operations/jobs/{job_id}/attempts")
+        assert attempt_result.status_code == HTTPStatus.OK
+        assert [row["outcome"] for row in attempt_result.json()["items"]] == [
+            "succeeded"
+        ]
+        assert "leaseToken" not in attempt_result.text
+
+    run_http_scenario(scenario)
+
+
+def test_client_cannot_choose_principal_handler_or_suppression() -> None:
+    async def scenario(client: httpx.AsyncClient, harness: IdentityHarness) -> None:
+        csrf, _ = await login_client(client)
+        _, item = await setup(harness)
+        for injection in (
+            {"actorId": str(item.id)},
+            {"isSystemAdministrator": True},
+            {"handler": "os.system"},
+            {"suppressAutomation": True},
+            {"context": {"effectiveUserId": str(item.id)}},
+        ):
+            result = await client.post(
+                "/api/operations/jobs/record-updates",
+                headers={"X-CSRF-Token": csrf},
+                json=update_payload(item) | injection,
+            )
+            assert result.status_code == HTTPStatus.UNPROCESSABLE_CONTENT
+            assert "os.system" not in result.text
+        async with harness.database.engine.connect() as connection:
+            assert await connection.scalar(select(func.count()).select_from(jobs)) == 0
+
+    run_http_scenario(scenario)
+
+
+def test_audit_uses_generated_trace_not_client_claim_and_is_not_cached() -> None:
+    async def scenario(client: httpx.AsyncClient, harness: IdentityHarness) -> None:
+        csrf, admin = await login_client(client)
+        _, item = await setup(harness)
+        result = await client.patch(
+            f"/api/records/{item.object_key}/{item.id}",
+            headers={
+                "X-CSRF-Token": csrf,
+                "X-Request-ID": "forged-correlation",
+                "X-Actor-ID": str(item.id),
+            },
+            json={
+                "expectedVersion": item.version,
+                "modelRevision": item.model_revision,
+                "values": {"name": "From API"},
+            },
+        )
+        assert result.status_code == HTTPStatus.OK, result.text
+        trace = result.headers["x-request-id"]
+        UUID(trace)
+        assert trace != "forged-correlation"
+        response = await client.get(
+            "/api/operations/audit", params={"record_id": str(item.id)}
+        )
+        assert response.status_code == HTTPStatus.OK
+        assert response.headers["cache-control"] == "no-store"
+        latest = response.json()["items"][-1]
+        assert latest["context"]["correlationId"] == trace
+        assert latest["context"]["actorUserId"] == admin.id
+        assert latest["details"]["after"]["values"]["name"] == "From API"
+
+    run_http_scenario(scenario)
+
+
+def test_job_cancellation_has_version_check_and_never_runs_cancelled_job() -> None:
+    async def scenario(client: httpx.AsyncClient, harness: IdentityHarness) -> None:
+        csrf, _ = await login_client(client)
+        _, item = await setup(harness)
+        result = await client.post(
+            "/api/operations/jobs/record-updates",
+            headers={"X-CSRF-Token": csrf},
+            json=update_payload(item),
+        )
+        assert result.status_code == HTTPStatus.OK, result.text
+        job = result.json()["job"]
+        path = f"/api/operations/jobs/{job['id']}/cancel"
+        stale = await client.post(
+            path,
+            headers={"X-CSRF-Token": csrf},
+            json={"expectedVersion": job["version"] + 1},
+        )
+        assert stale.status_code == HTTPStatus.CONFLICT
+        cancelled = await client.post(
+            path,
+            headers={"X-CSRF-Token": csrf},
+            json={"expectedVersion": job["version"]},
+        )
+        assert cancelled.status_code == HTTPStatus.OK
+        assert cancelled.json()["status"] == "cancelled"
+        assert (await (await harness.container.get(WorkerHost)).once()).status == "idle"
+
+    run_http_scenario(scenario)
+
+
+def test_worker_rehydrates_current_roles_after_enqueue_not_stale_grant() -> None:
+    async def scenario(client: httpx.AsyncClient, harness: IdentityHarness) -> None:
+        case = await setup_access_scenario(client, harness)
+        await permission_rules(
+            harness, case, permit_test_user("read"), permit_test_user("update")
+        )
+        await assign_test_role(harness, case)
+        created = await client.post(
+            f"/api/records/{BUSINESS}",
+            headers=case.admin_headers,
+            json={
+                "modelRevision": case.model_revision,
+                "values": {"name": "Initial"},
+            },
+        )
+        assert created.status_code == HTTPStatus.CREATED, created.text
+        job_request = JobRequest(
+            HandlerKey("records.update", 1),
+            {
+                "objectKey": BUSINESS,
+                "recordId": created.json()["id"],
+                "expectedVersion": created.json()["version"],
+                "modelRevision": created.json()["modelRevision"],
+                "values": {"name": "Revoked edit"},
+            },
+            context(case.member_id),
+        )
+        queued = await (await harness.container.get(DurableJobs)).enqueue(job_request)
+        await assign_test_role(harness, case, enabled=False)
+        assert (
+            await (await harness.container.get(WorkerHost)).once()
+        ).status == "failed"
+        status = await client.get(f"/api/operations/jobs/{queued.job.id}")
+        assert status.json()["failureCode"] == "access_denied"
+        current = await client.get(f"/api/records/{BUSINESS}/{created.json()['id']}")
+        assert current.json()["values"]["name"] == "Initial"
+
+    run_http_scenario(scenario)
+
+
+def test_worker_cli_once_uses_the_installed_package_and_closes_its_resources() -> None:
+    async def scenario(_client: httpx.AsyncClient, harness: IdentityHarness) -> None:
+        admin, item = await setup(harness)
+        queued = await (await harness.container.get(DurableJobs)).enqueue(
+            request(admin, item)
+        )
+        environment = {
+            key: value
+            for key, value in os.environ.items()
+            if not key.startswith("MP_CRM_")
+        }
+        environment["MP_CRM_ENV"] = "test"
+        environment["MP_CRM_DATABASE_URL"] = (
+            harness.settings.database_url.get_secret_value()
+        )
+
+        def execute() -> subprocess.CompletedProcess[str]:
+            return subprocess.run(  # noqa: S603 - fixed Python module/argv; see ACCEPTANCE_FIX_01.md.
+                [sys.executable, "-m", "mp_crm.bootstrap.worker_cli", "--once"],
+                env=environment,
+                capture_output=True,
+                text=True,
+                timeout=25,
+                check=False,
+            )
+
+        result = await asyncio.to_thread(execute)
+        assert result.returncode == 0, "Worker process failed; inspect sanitized output"
+        assert json.loads(result.stdout) == {
+            "jobId": str(queued.job.id),
+            "status": "succeeded",
+        }
+        assert environment["MP_CRM_DATABASE_URL"] not in result.stdout + result.stderr
+
+    run_http_scenario(scenario)
+
+
+def test_relation_change_is_journaled_once_and_noop_preserves_history() -> None:
+    async def scenario(client: httpx.AsyncClient, harness: IdentityHarness) -> None:
+        case = await prepare_test_records(client, harness)
+        source = await create_test_record(client, case)
+        target = await create_test_record(client, case, key="RelationTag")
+        changed = await change_test_record(
+            client, case, "tags", source, RelationTestMutation(target)
+        )
+        assert changed.status_code == HTTPStatus.OK, changed.text
+        history_before = await client.get(
+            "/api/operations/audit", params={"record_id": source["id"]}
+        )
+        assert history_before.status_code == HTTPStatus.OK
+        links = [
+            item
+            for item in history_before.json()["items"]
+            if item["type"] == "relation.link"
+        ]
+        assert (
+            len(links) == EXPECTED_LINK_EVENTS
+        )  # owner initialization plus the explicit tag edge
+        current = await client.get(f"/api/records/{source['objectKey']}/{source['id']}")
+        assert current.status_code == HTTPStatus.OK
+        # Explicit record GET now journals a read occurrence. Compare the no-op
+        # against the history after that read, retaining an exact equality check.
+        history_before = await client.get(
+            "/api/operations/audit", params={"record_id": source["id"]}
+        )
+        repeated = await change_test_record(
+            client, case, "tags", current.json(), RelationTestMutation(target)
+        )
+        assert repeated.status_code == HTTPStatus.OK, repeated.text
+        history_after = await client.get(
+            "/api/operations/audit", params={"record_id": source["id"]}
+        )
+        assert history_after.json() == history_before.json()
+
+    run_http_scenario(scenario)

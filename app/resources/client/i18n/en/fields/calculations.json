@@ -1,0 +1,20 @@
+{
+  "aggregate": "Aggregation",
+  "aggregateField": "Aggregatefield",
+  "aggregate_avg": "Average",
+  "aggregate_count": "Record count",
+  "aggregate_count_distinct": "Distinct value count",
+  "aggregate_max": "Maximum",
+  "aggregate_min": "Minimum",
+  "aggregate_sum": "Sum",
+  "calculationPath": "Data source",
+  "calculationPathPlaceholder": "Select a relation or field",
+  "calculationResultType": "Result type",
+  "computed": "Computed",
+  "expression": "Expression",
+  "formula": "Formula",
+  "formulaHelp": "Ctrl/Cmd+Space opens suggestions; use arrows and Enter or Tab to insert. Publication performs the authoritative server type and path validation.",
+  "rollupFilter": "Related record filter",
+  "rollupFilterUnsupported": "The saved filter cannot be displayed in the builder and will be preserved unchanged. Clear it to define new conditions.",
+  "rollupSelectPath": "Select a data source first."
+}

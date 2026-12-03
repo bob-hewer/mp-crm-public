@@ -1,0 +1,5 @@
+[
+  { "code": "RUB", "name": "Российский рубль", "symbol": "₽", "prefix": false },
+  { "code": "USD", "name": "Доллар США", "symbol": "$", "prefix": true },
+  { "code": "EUR", "name": "Евро", "symbol": "€", "prefix": false }
+]

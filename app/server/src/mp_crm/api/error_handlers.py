@@ -1,0 +1,398 @@
+"""Safe public errors: no SQL parameters, passwords, cookies or validation input."""
+
+import logging
+from typing import overload
+from uuid import uuid4
+
+from argon2.exceptions import HashingError
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from fastapi.routing import APIRoute
+from pydantic import BaseModel
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+from starlette.exceptions import HTTPException
+from starlette.websockets import WebSocket
+
+from mp_crm.api.error_registry import classified_error
+from mp_crm.api.integrity_errors import integrity_message
+from mp_crm.api.validation_messages import rule_message, validation_message
+from mp_crm.calculations.errors import CalculationError
+from mp_crm.core.access.errors import (
+    AccessDeniedError,
+    AccessError,
+    AccessSchemaError,
+    AccessValidationError,
+    PolicyConflictError,
+)
+from mp_crm.core.auth.errors import (
+    ApiAuthenticationRequiredError,
+    AuthenticationFailedError,
+    AuthenticationRequiredError,
+    CsrfRejectedError,
+    CsrfTokenRejectedError,
+    LoginRateLimitedError,
+)
+from mp_crm.core.configuration.errors import (
+    ConfigurationConflictError,
+    ConfigurationError,
+    ConfigurationInvalidError,
+    ConfigurationUnavailableError,
+)
+from mp_crm.core.execution.errors import (
+    ExecutionConflictError,
+    ExecutionError,
+    ExecutionHistoryExpiredError,
+    ExecutionNotFoundError,
+    ExecutionValidationError,
+    JournalLimitError,
+    RuntimeNotReadyError,
+)
+from mp_crm.core.identity.errors import (
+    IdentityAccessDeniedError,
+    IdentityConflictError,
+    IdentityNotFoundError,
+    IdentitySchemaError,
+    IdentityValidationError,
+)
+from mp_crm.core.workflows.validation_errors import WorkflowValidationError
+from mp_crm.files.i_storage import StorageError
+from mp_crm.options.errors import OptionUnavailableError
+from mp_crm.pipelines.errors import PipelineRequirementsError
+from mp_crm.records.errors import (
+    BoardBookingConflictError,
+    BoardCapacityError,
+    BoardPerformerCapacityError,
+    CalendarPlanError,
+    ColumnCapacityError,
+    ColumnPerformerCapacityError,
+    DefinitionError,
+    FutureReservationsError,
+    IdempotencyKeyExpiredError,
+    IncompleteSubtasksError,
+    LocalizedValidationError,
+    ModelVersionConflictError,
+    ObjectNotFoundError,
+    PerformerCapacityError,
+    RecordError,
+    RecordNotFoundError,
+    RequiredFieldError,
+    TaskHierarchyCycleError,
+    TaskParentCompletedError,
+    TrashRetentionExpiredError,
+    ValidationRuleError,
+    VersionConflictError,
+)
+
+logger = logging.getLogger(__name__)
+
+
+def error_response(  # noqa: PLR0913 - explicit HTTP status, headers and safe details
+    request: Request,
+    status: int,
+    code: str,
+    message: str,
+    headers: dict[str, str] | None = None,
+    *,
+    details: dict[str, object] | None = None,
+) -> JSONResponse:
+    correlation = getattr(request.state, "correlation_id", None) or str(uuid4())
+    return JSONResponse(
+        status_code=status,
+        content={
+            "error": classified_error(code, message, correlation, details=details)
+        },
+        headers={
+            "Cache-Control": "no-store",
+            "X-Request-ID": correlation,
+            **(headers or {}),
+        },
+    )
+
+
+# Ordered: narrow exceptions must precede their base classes. A None message
+# means the application's documented safe message, never arbitrary DB/input text.
+_ERROR_POLICIES: tuple[
+    tuple[type[Exception] | tuple[type[Exception], ...], int, str, str | None], ...
+] = (
+    (RuntimeNotReadyError, 503, "SERVICE_UNAVAILABLE", None),
+    (StorageError, 503, "STORAGE_UNAVAILABLE", "File storage is unavailable"),
+    (ConfigurationInvalidError, 422, "CONFIGURATION_INVALID", None),
+    (ConfigurationConflictError, 409, "CONFIGURATION_CONFLICT", None),
+    (ConfigurationUnavailableError, 503, "CONFIGURATION_UNAVAILABLE", None),
+    (DefinitionError, 422, "CONFIGURATION_INVALID", None),
+    (ExecutionConflictError, 409, "EXECUTION_CONFLICT", None),
+    (ExecutionNotFoundError, 404, "NOT_FOUND", None),
+    (ExecutionHistoryExpiredError, 410, "EXECUTION_HISTORY_EXPIRED", None),
+    ((ExecutionValidationError, JournalLimitError), 422, "VALIDATION_FAILED", None),
+    (ExecutionError, 503, "SERVICE_UNAVAILABLE", "Execution storage is unavailable"),
+    (AccessDeniedError, 403, "AUTHORIZATION_DENIED", None),
+    (PolicyConflictError, 409, "POLICY_VERSION_CONFLICT", None),
+    (AccessValidationError, 422, "VALIDATION_FAILED", None),
+    (
+        CalendarPlanError,
+        422,
+        "TASK_RESOURCE_CALENDAR_REQUIRED",
+        "Change planned time in the resource calendar",
+    ),
+    (TaskParentCompletedError, 422, "TASK_PARENT_COMPLETED", None),
+    (TaskHierarchyCycleError, 422, "TASK_HIERARCHY_CYCLE", None),
+    (IncompleteSubtasksError, 422, "TASK_SUBTASKS_INCOMPLETE", None),
+    (IntegrityError, 409, "CONFLICT", None),
+    (
+        AccessSchemaError,
+        503,
+        "SERVICE_UNAVAILABLE",
+        "Access configuration is unavailable",
+    ),
+    (AuthenticationFailedError, 401, "AUTHENTICATION_FAILED", None),
+    (AuthenticationRequiredError, 401, "AUTHENTICATION_REQUIRED", None),
+    (CsrfTokenRejectedError, 403, "CSRF_TOKEN_REJECTED", None),
+    ((CsrfRejectedError, IdentityAccessDeniedError), 403, "AUTHORIZATION_DENIED", None),
+    (
+        (IdentityNotFoundError, RecordNotFoundError, ObjectNotFoundError),
+        404,
+        "NOT_FOUND",
+        "Requested record was not found",
+    ),
+    (BoardCapacityError, 409, "BOARD_WIP_LIMIT", None),
+    (BoardPerformerCapacityError, 409, "BOARD_PERFORMER_WIP_LIMIT", None),
+    (ColumnPerformerCapacityError, 409, "COLUMN_PERFORMER_WIP_LIMIT", None),
+    (ColumnCapacityError, 409, "COLUMN_WIP_LIMIT", None),
+    (PerformerCapacityError, 409, "PERFORMER_WIP_LIMIT", None),
+    (FutureReservationsError, 409, "FUTURE_RESERVATIONS", None),
+    (ModelVersionConflictError, 409, "MODEL_VERSION_CONFLICT", None),
+    (IdempotencyKeyExpiredError, 409, "IDEMPOTENCY_KEY_EXPIRED", None),
+    (TrashRetentionExpiredError, 410, "TRASH_RETENTION_EXPIRED", None),
+    ((IdentityConflictError, VersionConflictError), 409, "CONFLICT", None),
+)
+
+
+@overload
+async def expected_error(request: Request, error: Exception) -> JSONResponse: ...
+
+
+@overload
+async def expected_error(request: WebSocket, error: Exception) -> None: ...
+
+
+async def expected_error(
+    request: Request | WebSocket, error: Exception
+) -> JSONResponse | None:
+    # Starlette passes a WebSocket to registered exception handlers as well.
+    # An accepted connection must never attempt an HTTP error response.
+    if isinstance(request, WebSocket):
+        code = 1008 if isinstance(error, AuthenticationRequiredError) else 1013
+        logger.error("Live transport failed: %s", type(error).__name__)
+        await request.close(code=code)
+        return None
+    if isinstance(error, LoginRateLimitedError):
+        return error_response(
+            request,
+            429,
+            "RATE_LIMITED",
+            str(error),
+            {"Retry-After": str(error.retry_after)},
+        )
+    if isinstance(error, ApiAuthenticationRequiredError):
+        return error_response(
+            request,
+            401,
+            "AUTHENTICATION_REQUIRED",
+            str(error),
+            {"WWW-Authenticate": "Bearer"},
+        )
+    if isinstance(
+        error,
+        (BoardBookingConflictError, OptionUnavailableError, PipelineRequirementsError),
+    ):
+        code = (
+            "BOARD_BOOKING_CONFLICT"
+            if isinstance(error, BoardBookingConflictError)
+            else "OPTION_UNAVAILABLE"
+            if isinstance(error, OptionUnavailableError)
+            else "PIPELINE_REQUIREMENTS"
+        )
+        return error_response(
+            request,
+            409 if isinstance(error, BoardBookingConflictError) else 422,
+            code,
+            str(error),
+            details=error.details,
+        )
+    for error_types, status_code, code, message in _ERROR_POLICIES:
+        if isinstance(error, error_types):
+            safe_message = (
+                integrity_message(error)
+                if isinstance(error, IntegrityError)
+                else str(error)
+                if message is None
+                else message
+            )
+            return error_response(request, status_code, code, safe_message)
+    return _infrastructure_error(request, error)
+
+
+def _infrastructure_error(request: Request, error: Exception) -> JSONResponse:
+    if isinstance(error, (SQLAlchemyError, HashingError, IdentitySchemaError)):
+        logger.error("Authentication infrastructure failed: %s", type(error).__name__)
+        return error_response(
+            request,
+            503,
+            "SERVICE_UNAVAILABLE",
+            "Required service is temporarily unavailable",
+        )
+    if isinstance(error, HTTPException):
+        return error_response(
+            request,
+            error.status_code,
+            "REQUEST_REJECTED",
+            "Request could not be processed",
+        )
+    if isinstance(error, RequestValidationError):
+        return _request_validation_error(request, error)
+    if isinstance(
+        error, (LocalizedValidationError, RequiredFieldError, ValidationRuleError)
+    ):
+        if isinstance(error, LocalizedValidationError):
+            rule_details: dict[str, object] = {
+                "validationMessage": error.message_details()
+            }
+        elif isinstance(error, RequiredFieldError):
+            rule_details = {
+                "validationMessages": [
+                    validation_message("apiValidationRequired", error.field)
+                ]
+            }
+        else:
+            rule_details = {
+                "validationReasons": [str(error)],
+                "validationMessages": [rule_message(error.rule, error.field)],
+            }
+        return error_response(
+            request,
+            422,
+            "VALIDATION_FAILED",
+            str(error),
+            details=rule_details,
+        )
+    if isinstance(error, (IdentityValidationError, RecordError)):
+        validation_details: dict[str, object] | None = None
+        if (
+            isinstance(error, CalculationError)
+            and error.configuration_field is not None
+        ):
+            object_key, field_key, section = error.configuration_field
+            validation_details = {
+                "configurationObjectKey": object_key,
+                "configurationFieldKey": field_key,
+                "configurationFieldSection": section,
+            }
+        elif isinstance(error, WorkflowValidationError) and error.messages:
+            validation_details = {
+                "validationMessages": [
+                    message.message_details()
+                    for message in error.messages[:_MAX_VALIDATION_REASONS]
+                ]
+            }
+        return error_response(
+            request, 422, "VALIDATION_FAILED", str(error), details=validation_details
+        )
+    logger.error("Unhandled API error: %s", type(error).__name__)
+    return error_response(
+        request, 500, "INTERNAL_ERROR", "Request could not be completed"
+    )
+
+
+def _request_validation_error(
+    request: Request, error: RequestValidationError
+) -> JSONResponse:
+    # Field paths and validator messages explain the failure. Never expose
+    # Pydantic's input/context values: request bodies may contain secrets.
+    details: list[str] = []
+    reasons: list[str] = []
+    messages: list[dict[str, object]] = []
+    fields = _request_field_names(request)
+    for item in error.errors():
+        path = ".".join(str(part) for part in item["loc"] if part != "body")
+        message = str(item["msg"])
+        details.append(f"{path}: {message}" if path else message)
+        # Dictionary keys and custom validator messages may contain input. Only
+        # the first declared field and a fixed reason may be copied or persisted.
+        loc = list(item["loc"])
+        if loc and loc[0] in {"body", "query", "path", "header", "cookie"}:
+            loc = loc[1:]
+        field = str(loc[0]) if loc and loc[0] in fields else ""
+        reason, key = _TRANSPORT_REASONS.get(
+            str(item["type"]), ("Invalid request value", "apiValidationGeneral")
+        )
+        reasons.append(f"{field}: {reason}" if field else reason)
+        localized = validation_message(key, field or None)
+        if len(messages) < _MAX_VALIDATION_REASONS and localized not in messages:
+            messages.append(localized)
+    return error_response(
+        request,
+        422,
+        "VALIDATION_FAILED",
+        "; ".join(details) or "Request fields are invalid",
+        details={
+            "validationReasons": list(dict.fromkeys(reasons))[:_MAX_VALIDATION_REASONS],
+            "validationMessages": messages,
+        },
+    )
+
+
+_MAX_VALIDATION_REASONS = 15
+_TRANSPORT_REASONS = {
+    "missing": ("Field required", "apiValidationRequired"),
+    "int_parsing": ("Expected an integer", "apiValidationInteger"),
+    "int_type": ("Expected an integer", "apiValidationInteger"),
+    "bool_parsing": ("Expected a boolean", "apiValidationBoolean"),
+    "bool_type": ("Expected a boolean", "apiValidationBoolean"),
+    "string_type": ("Expected text", "apiValidationText"),
+    "list_type": ("Expected a list", "apiValidationList"),
+    "dict_type": ("Expected an object", "apiValidationObject"),
+    "uuid_parsing": ("Expected a UUID", "apiValidationUuid"),
+    "extra_forbidden": ("Unexpected field", "apiValidationUnexpectedField"),
+}
+
+
+def _request_field_names(request: Request) -> set[str]:
+    route = request.scope.get("route")
+    if not isinstance(route, APIRoute):
+        return set()
+    fields = {
+        item.alias
+        for item in (*route.dependant.path_params, *route.dependant.query_params)
+    }
+    for param in route.dependant.body_params:
+        fields.add(param.alias)
+        model = param.field_info.annotation
+        if isinstance(model, type) and issubclass(model, BaseModel):
+            fields.update(item.alias or key for key, item in model.model_fields.items())
+    return fields
+
+
+def install_error_handlers(app: FastAPI) -> None:
+    for error_type in (
+        ConfigurationError,
+        ExecutionError,
+        AccessError,
+        AuthenticationRequiredError,
+        AuthenticationFailedError,
+        CsrfRejectedError,
+        LoginRateLimitedError,
+        IdentityAccessDeniedError,
+        IdentityConflictError,
+        IdentityNotFoundError,
+        IdentityValidationError,
+        IdentitySchemaError,
+        RecordError,
+        StorageError,
+        RequestValidationError,
+        SQLAlchemyError,
+        HashingError,
+        HTTPException,
+        Exception,
+    ):
+        app.add_exception_handler(error_type, expected_error)

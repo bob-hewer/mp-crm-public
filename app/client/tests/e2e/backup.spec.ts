@@ -1,0 +1,310 @@
+import { test, expect, devices } from '@playwright/test';
+const fixture = process.env['MP_CRM_WORKFLOW_FIXTURE_URL'];
+test.skip(!fixture, 'Requires the local Vite fixture server');
+for (const mobile of [false, true])
+  test.describe(mobile ? 'mobile' : 'desktop', () => {
+    const profile = devices['Pixel 7'];
+    if (mobile)
+      test.use({
+        viewport: profile.viewport,
+        hasTouch: true,
+        isMobile: true,
+        userAgent: profile.userAgent,
+        deviceScaleFactor: profile.deviceScaleFactor,
+      });
+    test('backup export, selective preview, explicit replacement and cancellation', async ({
+      page,
+    }) => {
+      test.setTimeout(90000);
+      const exported: string[][] = [],
+        restores: Record<string, unknown>[] = [];
+      const id = '00000000-0000-4000-8000-000000000022';
+      const sections = ['entity:Contact', 'records:Contact', 'credentials'];
+      const token = 'records:Contact/' + id;
+      const report = {
+        sections: [
+          { key: sections[0], count: 1 },
+          {
+            key: sections[1],
+            count: 2,
+            fields: ['name', 'email'],
+            required: ['name'],
+            dependencies: ['records:User'],
+          },
+          { key: sections[2], count: 2 },
+        ],
+        conflicts: [
+          {
+            section: sections[1],
+            item: id,
+            token,
+            revision: 'r1',
+            title: 'Тестовый контакт',
+            fields: ['email'],
+          },
+        ],
+        changedRecords: 0,
+        skippedConflicts: 1,
+      };
+      const zip = Buffer.from('UEsFBgAAAAAAAAAAAAAAAAAAAAAAAA==', 'base64');
+      await page.route('**/__backup_fixture__/*', async (route) => {
+        const op = route.request().url().split('/').pop();
+        if (op === 'catalogue') return route.fulfill({ json: sections });
+        const body = JSON.parse(route.request().postData() ?? '{}');
+        if (op === 'export') {
+          exported.push(body.selection);
+          return route.fulfill({ body: zip, contentType: 'application/zip' });
+        }
+        expect(body.archive).toBe(zip.toString('base64'));
+        if (op === 'restore') restores.push(body);
+        return route.fulfill({ json: report });
+      });
+      await page.goto(`${fixture}/tests/fixtures/backup.html`);
+      const data = page.getByRole('checkbox', { name: /Записи/ }).first();
+      const credentials = page.getByRole('checkbox', { name: /Хеши паролей/ });
+      await expect(data).toBeChecked();
+      await expect(credentials).not.toBeChecked();
+      const all = page.getByRole('checkbox', { name: 'Выбрать все обычные разделы' });
+      await all.uncheck();
+      await all.check();
+      await expect(credentials).not.toBeChecked();
+      await data.uncheck();
+      const download = page.waitForEvent('download');
+      await page.getByRole('button', { name: 'Скачать ZIP' }).click();
+      expect((await download).suggestedFilename()).toMatch(/\.zip$/);
+      expect(exported).toEqual([[sections[0]]]);
+      await page.getByRole('button', { name: 'Восстановить из архива' }).click();
+      const upload = page.locator('input[type=file]');
+      const file = { name: 'library.zip', mimeType: 'application/zip', buffer: zip };
+      await upload.setInputFiles(file);
+      const conflict = page.getByRole('checkbox', { name: new RegExp(id) });
+      await expect(conflict).not.toBeChecked();
+      await expect(page.getByText('library.zip', { exact: true }).first()).toBeVisible();
+      await expect(conflict).toHaveAccessibleName(/Тестовый контакт/);
+      await expect(conflict).toHaveAccessibleDescription(/email|почт/i);
+      expect(
+        await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
+      ).toBe(true);
+      await expect(credentials).not.toBeChecked();
+      await page.getByText('Поля объекта', { exact: true }).click();
+      const fields = page.locator('details');
+      await expect(fields.getByRole('checkbox').first()).toBeDisabled();
+      await fields.getByRole('checkbox').last().uncheck();
+      await conflict.check();
+      await page.locator('[data-slot=fileTrailingButton]').click();
+      await expect(conflict).toHaveCount(0);
+      await expect(page.getByRole('button', { name: 'Восстановить выбранное' })).toBeDisabled();
+      expect(restores).toHaveLength(0);
+      await upload.setInputFiles(file);
+      await expect(conflict).not.toBeChecked();
+      await page.getByText('Поля объекта', { exact: true }).click();
+      await fields.getByRole('checkbox').last().uncheck();
+      await conflict.check();
+      await page.getByRole('button', { name: 'Восстановить выбранное' }).click();
+      await expect(page.getByRole('status')).toContainText('Восстановлено');
+      expect(restores).toMatchObject([
+        {
+          selection: sections.slice(0, 2),
+          replacements: { [token]: 'r1' },
+          fields: { 'records:Contact': ['name'] },
+        },
+      ]);
+    });
+
+    test('explains which passwords and preferences are replaced before restoring', async ({
+      page,
+    }) => {
+      const ownerId = '00000000-0000-4000-8000-000000000033';
+      const passwordItem = 'auth_credential/' + ownerId;
+      const preferenceItem = 'mp_user_preference/' + ownerId;
+      const sections = ['preferences', 'credentials'];
+      const zip = Buffer.from('UEsFBgAAAAAAAAAAAAAAAAAAAAAAAA==', 'base64');
+      const restores: Record<string, unknown>[] = [];
+      await page.route('**/__backup_fixture__/*', async (route) => {
+        const operation = route.request().url().split('/').pop();
+        if (operation === 'catalogue') return route.fulfill({ json: sections });
+        const body = JSON.parse(route.request().postData() ?? '{}');
+        if (operation === 'restore') restores.push(body);
+        return route.fulfill({
+          json: {
+            sections: sections.map((key) => ({ key, count: 1 })),
+            conflicts: [
+              {
+                section: 'credentials',
+                item: passwordItem,
+                token: 'credentials/' + passwordItem,
+                revision: 'r1',
+                title: 'Ирина (irina)',
+              },
+              {
+                section: 'preferences',
+                item: preferenceItem,
+                token: 'preferences/' + preferenceItem,
+                revision: 'r2',
+                title: 'Ирина (irina)',
+                fields: ['theme', 'accentColor'],
+              },
+            ],
+            changedRecords: 0,
+            skippedConflicts: 1,
+          },
+        });
+      });
+
+      await page.goto(`${fixture}/tests/fixtures/backup.html`);
+      await page.getByRole('button', { name: 'Восстановить из архива' }).click();
+      await page.locator('input[type=file]').setInputFiles({
+        name: 'preferences.zip',
+        mimeType: 'application/zip',
+        buffer: zip,
+      });
+
+      const credentials = page.getByRole('checkbox', { name: 'Хеши паролей пользователей' });
+      const password = page.getByRole('checkbox', { name: 'Пароль для входа · Ирина (irina)' });
+      const appearance = page.getByRole('checkbox', {
+        name: 'Настройки интерфейса · Ирина (irina)',
+      });
+      const replacements = page.getByRole('group', { name: 'Замена существующих данных' });
+      await expect(replacements).toContainText('Без отметки сохранятся данные этой установки');
+      await expect(replacements).toContainText(
+        'Новые данные из выбранных разделов будут добавлены',
+      );
+      await expect(credentials).not.toBeChecked();
+      await expect(credentials).toHaveAccessibleDescription(
+        /Новые учётные записи.*пароль из архива/,
+      );
+      await expect(password).toHaveCount(0);
+      await expect(appearance).toHaveAccessibleDescription(/Тема, Акцент/);
+      await credentials.check();
+      await expect(password).not.toBeChecked();
+      await expect(password).toHaveAccessibleDescription(
+        /при следующем входе действует пароль из архива.*действует текущий пароль/i,
+      );
+      await expect(replacements).not.toContainText(ownerId);
+      await appearance.check();
+      await page.getByRole('button', { name: 'Восстановить выбранное' }).click();
+      await expect(page.getByRole('status')).toContainText('Восстановлено');
+      expect(restores[0]).toMatchObject({
+        selection: sections,
+        replacements: { ['preferences/' + preferenceItem]: 'r2' },
+      });
+    });
+
+    test('offers exact CRM duplicates and service replacements directly after preview', async ({
+      page,
+    }) => {
+      const selection = [
+        'entity:Contact',
+        'settings',
+        'collaboration',
+        'records:Task',
+        'instancePreferences',
+      ];
+      const archive = 'UEsFBgAAAAAAAAAAAAAAAAAAAAAAAA==';
+      const boardId = '00000000-0000-4000-8000-000000000033';
+      const taskId = '00000000-0000-4000-8000-000000000044';
+      const sameNameTaskIds = [
+        '00000000-0000-4000-8000-000000000055',
+        '00000000-0000-4000-8000-000000000066',
+      ];
+      const boardItem = 'mp_task_board/["' + boardId + '"]';
+      const boardToken = 'settings/' + boardItem;
+      const taskToken = 'records:Task/' + taskId;
+      const serviceToken = 'instancePreferences/';
+      const requests: { operation: string | undefined; body: Record<string, unknown> }[] = [];
+      await page.route('**/__backup_fixture__/*', async (route) => {
+        const operation = route.request().url().split('/').pop();
+        if (operation === 'catalogue') return route.fulfill({ json: selection });
+        requests.push({ operation, body: JSON.parse(route.request().postData() ?? '{}') });
+        return route.fulfill({
+          json: {
+            sections: selection.map((key) => ({ key, count: 1 })),
+            conflicts: [
+              {
+                section: 'settings',
+                item: boardItem,
+                token: boardToken,
+                revision: 'board-r1',
+                title: 'Доска клиентов',
+                duplicate: true,
+              },
+              {
+                section: 'records:Task',
+                item: taskId,
+                token: taskToken,
+                revision: 'task-r1',
+                title: 'Согласовать договор',
+                duplicate: true,
+              },
+              {
+                section: 'instancePreferences',
+                item: '',
+                token: serviceToken,
+                revision: 'service-r1',
+                duplicate: false,
+              },
+              ...sameNameTaskIds.map((id) => ({
+                section: 'records:Task',
+                item: id,
+                token: 'records:Task/' + id,
+                revision: 'same-name-r1',
+                title: 'Отправить письмо',
+                duplicate: true,
+              })),
+            ],
+            changedRecords: 0,
+            skippedConflicts: 0,
+          },
+        });
+      });
+
+      await page.goto(`${fixture}/tests/fixtures/backup.html`);
+      await page.getByRole('button', { name: 'Восстановить из архива' }).click();
+      await page.locator('input[type=file]').setInputFiles({
+        name: 'current.zip',
+        mimeType: 'application/zip',
+        buffer: Buffer.from(archive, 'base64'),
+      });
+      const restore = page.getByRole('button', { name: 'Восстановить выбранное' });
+      await expect(
+        page.getByRole('checkbox', { name: 'Настройки приложения (1)', exact: true }),
+      ).toBeChecked();
+      await expect(
+        page.getByRole('checkbox', { name: /Файлы, комментарии и история/ }),
+      ).toBeChecked();
+      await expect(restore).toBeEnabled();
+      await expect(page.getByRole('combobox')).toHaveCount(0);
+      const board = page.getByRole('checkbox', { name: /Дубликат.*Доска клиентов/ });
+      const task = page.getByRole('checkbox', { name: /Дубликат.*Согласовать договор/ });
+      const replacements = page.getByRole('group', { name: 'Замена существующих данных' });
+      const service = replacements.getByRole('checkbox', { name: 'Настройки экземпляра' });
+      await expect(board).not.toBeChecked();
+      await expect(task).not.toBeChecked();
+      await expect(service).not.toBeChecked();
+      await expect(board).toHaveAccessibleDescription(/Данные из архива совпадают/);
+      await expect(replacements).not.toContainText(boardId);
+      await expect(replacements).not.toContainText(taskId);
+      for (const id of sameNameTaskIds) {
+        await expect(
+          replacements.getByRole('checkbox', {
+            name: new RegExp('Дубликат.*Отправить письмо.*' + id),
+          }),
+        ).not.toBeChecked();
+      }
+      await board.check();
+      await service.check();
+      await restore.click();
+      await expect(page.getByRole('status')).toContainText('Восстановлено');
+      const body = {
+        archive,
+        selection,
+        replacements: { [boardToken]: 'board-r1', [serviceToken]: 'service-r1' },
+        fields: {},
+      };
+      expect(requests).toEqual([
+        { operation: 'preview', body: { archive } },
+        { operation: 'preview', body },
+        { operation: 'restore', body },
+      ]);
+    });
+  });

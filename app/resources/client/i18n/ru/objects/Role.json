@@ -1,0 +1,9 @@
+{
+  "fields": {
+    "description": "Описание",
+    "disabled": "Отключена",
+    "name": "Название"
+  },
+  "plural": "Роли",
+  "singular": "Роль"
+}

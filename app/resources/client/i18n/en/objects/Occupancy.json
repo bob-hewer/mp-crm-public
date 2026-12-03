@@ -1,0 +1,14 @@
+{
+  "fields": {
+    "booking": "Booking",
+    "name": "Name",
+    "performer": "Performer",
+    "quantity": "Quantity",
+    "resource": "Resource",
+    "scheduledEndAt": "End",
+    "startAt": "Start",
+    "task": "Task"
+  },
+  "plural": "Allocations",
+  "singular": "Allocation"
+}

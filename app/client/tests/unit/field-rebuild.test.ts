@@ -1,0 +1,75 @@
+// @vitest-environment happy-dom
+import { describe, expect, it, vi } from 'vitest';
+import { flushPromises, mount } from '@vue/test-utils';
+import FieldRebuildButton from '@platform/configuration/views/FieldRebuildButton.vue';
+import { fieldRebuildPort } from '@core/fields/rebuild-port';
+
+vi.mock('@tanstack/vue-query', () => ({
+  useQueryClient: () => ({ invalidateQueries: vi.fn() }),
+}));
+vi.mock('@core/ui/use-notifications', () => ({
+  useNotifications: () => ({ success: vi.fn(), error: vi.fn() }),
+}));
+vi.mock('@nuxt/ui/components/Button.vue', () => ({
+  default: { template: '<button><slot /></button>' },
+}));
+vi.mock('@nuxt/ui/components/Modal.vue', () => ({
+  default: {
+    props: ['open', 'title'],
+    template:
+      '<section v-if="open"><h2>{{ title }}</h2><slot name="body" /><slot name="footer" /></section>',
+  },
+}));
+
+describe('selected field rebuild', () => {
+  it.each([
+    ['Да', true],
+    ['Нет', false],
+  ] as const)('starts with automation choice %s', async (label, runAutomations) => {
+    const rebuild = vi.fn().mockResolvedValue({});
+    const wrapper = mount(FieldRebuildButton, {
+      props: { objectKey: 'Invoice', fieldKey: 'total', label: 'Итого' },
+      global: { provide: { [fieldRebuildPort as symbol]: { rebuild } } },
+    });
+    expect(rebuild).not.toHaveBeenCalled();
+    await wrapper.get('button').trigger('click');
+    expect(wrapper.get('h2').text()).toBe('Запускать автоматизации?');
+    const choice = () => wrapper.findAll('button').find((button) => button.text() === label)!;
+    await choice().trigger('click');
+    await flushPromises();
+    expect(rebuild).toHaveBeenCalledWith({
+      objectKey: 'Invoice',
+      fieldKey: 'total',
+      runAutomations,
+      idempotencyKey: expect.any(String),
+    });
+    const first = rebuild.mock.calls[0]![0].idempotencyKey;
+    await wrapper.get('button').trigger('click');
+    await choice().trigger('click');
+    await flushPromises();
+    expect(rebuild.mock.calls[1]![0].idempotencyKey).not.toBe(first);
+    wrapper.unmount();
+  });
+
+  it('preserves idempotency for a failed request retry', async () => {
+    const rebuild = vi.fn().mockRejectedValueOnce(new Error('network')).mockResolvedValue({});
+    const wrapper = mount(FieldRebuildButton, {
+      props: { objectKey: 'Invoice', fieldKey: 'total', label: 'Итого' },
+      global: { provide: { [fieldRebuildPort as symbol]: { rebuild } } },
+    });
+    await wrapper.get('button').trigger('click');
+    await wrapper
+      .findAll('button')
+      .find((button) => button.text() === 'Нет')!
+      .trigger('click');
+    await flushPromises();
+    expect(wrapper.find('h2').exists()).toBe(true);
+    await wrapper
+      .findAll('button')
+      .find((button) => button.text() === 'Нет')!
+      .trigger('click');
+    await flushPromises();
+    expect(rebuild.mock.calls[1]![0]).toEqual(rebuild.mock.calls[0]![0]);
+    wrapper.unmount();
+  });
+});

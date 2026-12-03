@@ -1,0 +1,10 @@
+{
+  "fields": {
+    "lists": "Lists",
+    "name": "Name",
+    "owner": "Owner",
+    "position": "Order"
+  },
+  "plural": "List folders",
+  "singular": "List folder"
+}

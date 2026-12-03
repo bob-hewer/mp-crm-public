@@ -1,0 +1,23 @@
+{
+  "formsAtLeast": "Не менее",
+  "formsAtLeastValue1Characters": "Не менее {value1} символов",
+  "formsAutomaticChange": "Автоматическое изменение",
+  "formsChangeToFieldValue1": "Изменение поля {value1}",
+  "formsCharacters": "символов.",
+  "formsCouldNotRecalculateDraft": "Не удалось пересчитать черновик",
+  "formsCurrentlySaved": "Сохранено сейчас:",
+  "formsFieldChangedAfterTheFormWasOpened": "Поле изменено после открытия формы",
+  "formsMedium": "Средний",
+  "formsNoAvailableOptions": "Нет доступных вариантов",
+  "formsNoMoreThanValue1Characters": "Не более {value1} символов",
+  "formsPasswordsDoNotMatch": "Пароли не совпадают",
+  "formsPasswordStrength": "Сила пароля",
+  "formsRecordUnavailable": "Недоступная запись",
+  "formsRelatedRecordsAreAvailableAfterSaving": "Связанные записи доступны после сохранения.",
+  "formsStrong": "Сильный",
+  "formsTheChangeHasBeenIncludedInThe": "Изменение учтено в черновике.",
+  "formsTheRecordHasChangedSaveYourChanges": "Запись была изменена. Сохранить изменения?",
+  "formsValue1Password": "{value1} пароль. ",
+  "formsWeak": "Слабый",
+  "formsWhenOpened": "Было при открытии:"
+}

@@ -1,0 +1,10 @@
+{
+  "formatVersion": 2,
+  "key": "Contact",
+  "titleField": "name",
+  "persistence": "physical",
+  "ui": {
+    "icon": "address-book",
+    "color": "#2563eb"
+  }
+}

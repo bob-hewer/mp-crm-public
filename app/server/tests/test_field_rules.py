@@ -1,0 +1,116 @@
+"""Shared filter conformance and canonical field-rule enforcement."""
+
+from __future__ import annotations
+
+import json
+from dataclasses import replace
+from pathlib import Path
+from typing import cast
+
+import pytest
+
+from mp_crm.records.codec import decode
+from mp_crm.records.definitions import parse_definition
+from mp_crm.records.errors import DefinitionError, ValueValidationError
+from mp_crm.records.field_rules import rule_matches, validate_rule_values
+
+SHARED = cast(
+    "dict[str, object]",
+    json.loads(
+        (
+            Path(__file__).parents[2] / "client/tests/fixtures/field-rule-cases.json"
+        ).read_text(encoding="utf-8")
+    ),
+)
+CASES = cast("list[dict[str, object]]", SHARED["cases"])
+
+
+def source(rules: object) -> dict[str, object]:
+    fields = cast("dict[str, dict[str, object]]", SHARED["fields"])
+    return {
+        "formatVersion": 2,
+        "key": "RuleCheck",
+        "titleField": "name",
+        "fields": {**fields, "probe": {"type": "short_text", "rules": rules}},
+    }
+
+
+@pytest.mark.parametrize("case", CASES, ids=[str(item["name"]) for item in CASES])
+def test_shared_literal_rule_conformance(case: dict[str, object]) -> None:
+    if case.get("valid") is False:
+        with pytest.raises(DefinitionError):
+            parse_definition(source({"visible": case["filters"]}))
+        return
+    definition = parse_definition(source({"visible": case["filters"]}))
+    raw = cast("dict[str, object]", case["values"])
+    values = {key: decode(definition.field(key), value) for key, value in raw.items()}
+    assert rule_matches(case["filters"], values, definition) is case["match"]
+
+
+def test_rules_validate_merged_values_and_preserve_unchanged_readonly_values() -> None:
+    condition = [{"field": "flag", "op": "eq", "value": True}]
+    definition = parse_definition(
+        source({"required": condition, "editable": condition})
+    )
+    definition = replace(
+        definition,
+        fields=tuple(
+            replace(field, editability="read_only") if field.key == "probe" else field
+            for field in definition.fields
+        ),
+    )
+    with pytest.raises(ValueValidationError, match="Required field"):
+        validate_rule_values(
+            definition,
+            {"flag": True, "probe": None},
+            {"flag": True},
+            before={"flag": False, "probe": None},
+        )
+    with pytest.raises(ValueValidationError, match="not editable"):
+        validate_rule_values(
+            definition,
+            {"flag": False, "probe": "Changed"},
+            {"probe": "Changed"},
+            before={"flag": False, "probe": "Saved"},
+        )
+    validate_rule_values(
+        definition, {"flag": True, "probe": "Filled"}, {"flag": True, "probe": "Filled"}
+    )
+    validate_rule_values(
+        definition,
+        {"flag": False, "probe": "Saved"},
+        {"probe": "Saved"},
+        before={"flag": False, "probe": "Saved"},
+    )
+    validate_rule_values(
+        definition,
+        {"flag": True, "probe": None},
+        {"flag": True},
+        required_fields=frozenset({"name", "flag"}),
+    )
+
+
+@pytest.mark.parametrize("baseline", [False, True])
+@pytest.mark.parametrize("matched", [False, True])
+def test_required_rule_toggles_baseline(*, baseline: bool, matched: bool) -> None:
+    document = source({"required": [{"field": "flag", "op": "eq", "value": True}]})
+    fields = cast("dict[str, dict[str, object]]", document["fields"])
+    fields["probe"]["required"] = baseline
+    fields["probe"]["hidden"] = True
+    definition = parse_definition(document)
+    assert definition.field("probe").hidden is True
+    assert definition.field("name").hidden is False
+    assert decode(definition.field("probe"), None) is None
+    if baseline != matched:
+        with pytest.raises(ValueValidationError, match="Required field"):
+            validate_rule_values(definition, {"flag": matched, "probe": None}, {})
+    else:
+        validate_rule_values(definition, {"flag": matched, "probe": None}, {})
+
+
+def test_hidden_is_strict_boolean() -> None:
+    document = source({})
+    fields = cast("dict[str, dict[str, object]]", document["fields"])
+    fields["probe"]["hidden"] = "false"
+    with pytest.raises(DefinitionError, match="hidden must be boolean"):
+        parse_definition(document)

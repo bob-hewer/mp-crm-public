@@ -1,0 +1,10 @@
+# Separate installation boundary: never resolve against the legacy root workspace.
+packages: []
+allowBuilds:
+  core-js: false
+  esbuild: true
+  vue-demi: true
+minimumReleaseAgeExclude:
+  - '@tanstack/query-core@5.103.0'
+  - '@tanstack/vue-query@5.103.0'
+  - '@vue/test-utils@2.5.1'

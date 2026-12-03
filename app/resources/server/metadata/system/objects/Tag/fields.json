@@ -1,0 +1,25 @@
+{
+  "name": {
+    "type": "short_text",
+    "required": true,
+    "config": {
+      "maxLength": 120
+    }
+  },
+  "color": {
+    "type": "short_text",
+    "config": {
+      "maxLength": 7
+    }
+  },
+  "isPrivate": {
+    "type": "boolean",
+    "required": true,
+    "defaultValue": false
+  },
+  "owner": {
+    "type": "relation",
+    "required": true,
+    "editability": "read_only_after_create"
+  }
+}

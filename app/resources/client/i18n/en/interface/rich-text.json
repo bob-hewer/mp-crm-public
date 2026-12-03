@@ -1,0 +1,21 @@
+{
+  "taskMarkdownCallout": "Callout",
+  "taskMarkdownBlock": "Block",
+  "taskMarkdownMarker": "Marker",
+  "taskMarkdownKindAndTone": "{value1} ({value2})",
+  "richTextDivider": "Divider",
+  "richTextHeading1": "Heading 1",
+  "richTextHeading2": "Heading 2",
+  "richTextHeading3": "Heading 3",
+  "richTextHeading4": "Heading 4",
+  "richTextHeading5": "Heading 5",
+  "richTextHeading6": "Heading 6",
+  "richTextNumberedList": "Numbered list",
+  "richTextQuote": "Quote",
+  "richTextRedo": "Redo",
+  "richTextTaskList": "Task list",
+  "richTextText": "Text",
+  "richTextUndo": "Undo",
+  "taskMarkdownLink": "Link",
+  "taskMarkdownUnderline": "Underline"
+}

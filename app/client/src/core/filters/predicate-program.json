@@ -1,0 +1,501 @@
+{
+  "operators": {
+    "eq": ["equal"],
+    "ne": ["equal", "not"],
+    "lt": ["less"],
+    "lte": ["greater", "not"],
+    "gt": ["greater"],
+    "gte": ["less", "not"],
+    "in": ["member"],
+    "not_in": ["member", "not"],
+    "contains": ["contains"],
+    "not_contains": ["contains", "not"],
+    "starts_with": ["prefix"],
+    "not_starts_with": ["prefix", "not"],
+    "ends_with": ["suffix"],
+    "not_ends_with": ["suffix", "not"],
+    "is_null": ["null"],
+    "is_not_null": ["null", "not"],
+    "has": ["member"],
+    "not_has": ["member", "not"],
+    "has_task_resource": ["member"],
+    "not_has_task_resource": ["member", "not"],
+    "has_blocking": ["member"]
+  },
+  "groups": {
+    "and": false,
+    "or": true
+  },
+  "values": {
+    "null": [["always", "left_null"]],
+    "member": [["always", "member"]],
+    "equal": [
+      ["left_null", "unknown"],
+      ["right_null", "unknown"],
+      ["always", "equal"]
+    ],
+    "less": [
+      ["left_null", "unknown"],
+      ["right_null", "unknown"],
+      ["always", "less"]
+    ],
+    "greater": [
+      ["left_null", "unknown"],
+      ["right_null", "unknown"],
+      ["always", "greater"]
+    ],
+    "contains": [
+      ["left_null", "unknown"],
+      ["right_null", "unknown"],
+      ["always", "contains"]
+    ],
+    "prefix": [
+      ["left_null", "unknown"],
+      ["right_null", "unknown"],
+      ["always", "prefix"]
+    ],
+    "suffix": [
+      ["left_null", "unknown"],
+      ["right_null", "unknown"],
+      ["always", "suffix"]
+    ]
+  },
+  "membership": [
+    ["right_null", "unknown"],
+    ["empty", "no"],
+    ["left_null", "unknown"],
+    ["member", "yes"],
+    ["has_null", "unknown"],
+    ["always", "no"]
+  ],
+  "fields": {
+    "attachments": {
+      "operators": [],
+      "aggregates": ["count"],
+      "ruleSource": false,
+      "literalOperators": []
+    },
+    "boolean": {
+      "operators": ["eq", "ne", "in", "not_in", "is_null", "is_not_null"],
+      "aggregates": ["count"],
+      "ruleSource": true,
+      "literalOperators": [
+        "eq",
+        "ne",
+        "lt",
+        "lte",
+        "gt",
+        "gte",
+        "in",
+        "not_in",
+        "is_null",
+        "is_not_null"
+      ],
+      "family": "boolean",
+      "accepts": ["boolean"]
+    },
+    "currency": {
+      "operators": ["eq", "ne", "lt", "lte", "gt", "gte", "in", "not_in", "is_null", "is_not_null"],
+      "aggregates": ["avg", "count", "max", "min", "sum"],
+      "ruleSource": true,
+      "literalOperators": [
+        "eq",
+        "ne",
+        "lt",
+        "lte",
+        "gt",
+        "gte",
+        "in",
+        "not_in",
+        "is_null",
+        "is_not_null"
+      ],
+      "family": "number",
+      "accepts": ["number"]
+    },
+    "date": {
+      "operators": ["eq", "ne", "lt", "lte", "gt", "gte", "in", "not_in", "is_null", "is_not_null"],
+      "aggregates": ["count", "max", "min"],
+      "ruleSource": true,
+      "literalOperators": [
+        "eq",
+        "ne",
+        "lt",
+        "lte",
+        "gt",
+        "gte",
+        "in",
+        "not_in",
+        "is_null",
+        "is_not_null"
+      ],
+      "family": "date",
+      "accepts": ["date"]
+    },
+    "datetime": {
+      "operators": ["eq", "ne", "lt", "lte", "gt", "gte", "in", "not_in", "is_null", "is_not_null"],
+      "aggregates": ["count", "max", "min"],
+      "ruleSource": true,
+      "literalOperators": [
+        "eq",
+        "ne",
+        "lt",
+        "lte",
+        "gt",
+        "gte",
+        "in",
+        "not_in",
+        "is_null",
+        "is_not_null"
+      ],
+      "family": "datetime",
+      "accepts": ["datetime"]
+    },
+    "decimal": {
+      "operators": ["eq", "ne", "lt", "lte", "gt", "gte", "in", "not_in", "is_null", "is_not_null"],
+      "aggregates": ["avg", "count", "max", "min", "sum"],
+      "ruleSource": true,
+      "literalOperators": [
+        "eq",
+        "ne",
+        "lt",
+        "lte",
+        "gt",
+        "gte",
+        "in",
+        "not_in",
+        "is_null",
+        "is_not_null"
+      ],
+      "family": "number",
+      "accepts": ["number"]
+    },
+    "duration": {
+      "operators": ["eq", "ne", "lt", "lte", "gt", "gte", "in", "not_in", "is_null", "is_not_null"],
+      "aggregates": ["avg", "count", "max", "min", "sum"],
+      "ruleSource": true,
+      "literalOperators": [
+        "eq",
+        "ne",
+        "lt",
+        "lte",
+        "gt",
+        "gte",
+        "in",
+        "not_in",
+        "is_null",
+        "is_not_null"
+      ],
+      "family": "number",
+      "accepts": ["number"]
+    },
+    "email": {
+      "operators": [
+        "eq",
+        "ne",
+        "contains",
+        "not_contains",
+        "starts_with",
+        "not_starts_with",
+        "ends_with",
+        "not_ends_with",
+        "in",
+        "not_in",
+        "is_null",
+        "is_not_null"
+      ],
+      "aggregates": ["count", "max", "min"],
+      "ruleSource": true,
+      "literalOperators": [
+        "eq",
+        "ne",
+        "lt",
+        "lte",
+        "gt",
+        "gte",
+        "in",
+        "not_in",
+        "contains",
+        "not_contains",
+        "starts_with",
+        "not_starts_with",
+        "ends_with",
+        "not_ends_with",
+        "is_null",
+        "is_not_null"
+      ],
+      "family": "text",
+      "accepts": ["number", "text"]
+    },
+    "enum": {
+      "operators": ["eq", "ne", "in", "not_in", "is_null", "is_not_null"],
+      "aggregates": ["count", "max", "min"],
+      "ruleSource": true,
+      "literalOperators": [
+        "eq",
+        "ne",
+        "lt",
+        "lte",
+        "gt",
+        "gte",
+        "in",
+        "not_in",
+        "contains",
+        "not_contains",
+        "starts_with",
+        "not_starts_with",
+        "ends_with",
+        "not_ends_with",
+        "is_null",
+        "is_not_null"
+      ],
+      "family": "text",
+      "accepts": ["number", "text"]
+    },
+    "image": {
+      "operators": [],
+      "aggregates": ["count"],
+      "ruleSource": false,
+      "literalOperators": []
+    },
+    "integer": {
+      "operators": ["eq", "ne", "lt", "lte", "gt", "gte", "in", "not_in", "is_null", "is_not_null"],
+      "aggregates": ["avg", "count", "max", "min", "sum"],
+      "ruleSource": true,
+      "literalOperators": [
+        "eq",
+        "ne",
+        "lt",
+        "lte",
+        "gt",
+        "gte",
+        "in",
+        "not_in",
+        "is_null",
+        "is_not_null"
+      ],
+      "family": "number",
+      "accepts": ["number"]
+    },
+    "long_text": {
+      "operators": [
+        "eq",
+        "ne",
+        "contains",
+        "not_contains",
+        "starts_with",
+        "not_starts_with",
+        "ends_with",
+        "not_ends_with",
+        "in",
+        "not_in",
+        "is_null",
+        "is_not_null"
+      ],
+      "aggregates": ["count", "max", "min"],
+      "ruleSource": true,
+      "literalOperators": [
+        "eq",
+        "ne",
+        "lt",
+        "lte",
+        "gt",
+        "gte",
+        "in",
+        "not_in",
+        "contains",
+        "not_contains",
+        "starts_with",
+        "not_starts_with",
+        "ends_with",
+        "not_ends_with",
+        "is_null",
+        "is_not_null"
+      ],
+      "family": "text",
+      "accepts": ["number", "text"]
+    },
+    "multi_email": {
+      "operators": ["eq", "ne", "is_null", "is_not_null"],
+      "aggregates": ["count"],
+      "ruleSource": false,
+      "literalOperators": [],
+      "family": "multi_email",
+      "accepts": ["multi_email"],
+      "elementType": "email"
+    },
+    "multi_enum": {
+      "operators": ["eq", "ne", "is_null", "is_not_null"],
+      "aggregates": ["count"],
+      "ruleSource": false,
+      "literalOperators": [],
+      "family": "multi_enum",
+      "accepts": ["multi_enum"],
+      "elementType": "enum"
+    },
+    "multi_phone": {
+      "operators": ["eq", "ne", "is_null", "is_not_null"],
+      "aggregates": ["count"],
+      "ruleSource": false,
+      "literalOperators": [],
+      "family": "multi_phone",
+      "accepts": ["multi_phone"],
+      "elementType": "phone"
+    },
+    "multi_url": {
+      "operators": ["eq", "ne", "is_null", "is_not_null"],
+      "aggregates": ["count"],
+      "ruleSource": false,
+      "literalOperators": [],
+      "family": "multi_url",
+      "accepts": ["multi_url"],
+      "elementType": "url"
+    },
+    "phone": {
+      "operators": [
+        "eq",
+        "ne",
+        "contains",
+        "not_contains",
+        "starts_with",
+        "not_starts_with",
+        "ends_with",
+        "not_ends_with",
+        "in",
+        "not_in",
+        "is_null",
+        "is_not_null"
+      ],
+      "aggregates": ["count", "max", "min"],
+      "ruleSource": true,
+      "literalOperators": [
+        "eq",
+        "ne",
+        "lt",
+        "lte",
+        "gt",
+        "gte",
+        "in",
+        "not_in",
+        "contains",
+        "not_contains",
+        "starts_with",
+        "not_starts_with",
+        "ends_with",
+        "not_ends_with",
+        "is_null",
+        "is_not_null"
+      ],
+      "family": "text",
+      "accepts": ["number", "text"]
+    },
+    "relation": {
+      "operators": ["eq", "ne", "in", "not_in", "is_null", "is_not_null"],
+      "aggregates": [],
+      "ruleSource": false,
+      "literalOperators": [],
+      "family": "reference",
+      "accepts": ["reference"]
+    },
+    "relation_many": {
+      "operators": ["has", "not_has", "is_null", "is_not_null"],
+      "aggregates": [],
+      "ruleSource": false,
+      "literalOperators": [],
+      "family": "reference",
+      "accepts": ["reference"],
+      "elementType": "relation"
+    },
+    "rich_text": {
+      "operators": [],
+      "aggregates": ["count"],
+      "ruleSource": false,
+      "literalOperators": []
+    },
+    "short_text": {
+      "operators": [
+        "eq",
+        "ne",
+        "contains",
+        "not_contains",
+        "starts_with",
+        "not_starts_with",
+        "ends_with",
+        "not_ends_with",
+        "in",
+        "not_in",
+        "is_null",
+        "is_not_null"
+      ],
+      "aggregates": ["count", "max", "min"],
+      "ruleSource": true,
+      "literalOperators": [
+        "eq",
+        "ne",
+        "lt",
+        "lte",
+        "gt",
+        "gte",
+        "in",
+        "not_in",
+        "contains",
+        "not_contains",
+        "starts_with",
+        "not_starts_with",
+        "ends_with",
+        "not_ends_with",
+        "is_null",
+        "is_not_null"
+      ],
+      "family": "text",
+      "accepts": ["number", "text"]
+    },
+    "string_array": {
+      "operators": ["eq", "ne", "is_null", "is_not_null"],
+      "aggregates": ["count"],
+      "ruleSource": false,
+      "literalOperators": [],
+      "family": "string_array",
+      "accepts": ["string_array"],
+      "elementType": "short_text"
+    },
+    "url": {
+      "operators": [
+        "eq",
+        "ne",
+        "contains",
+        "not_contains",
+        "starts_with",
+        "not_starts_with",
+        "ends_with",
+        "not_ends_with",
+        "in",
+        "not_in",
+        "is_null",
+        "is_not_null"
+      ],
+      "aggregates": ["count", "max", "min"],
+      "ruleSource": true,
+      "literalOperators": [
+        "eq",
+        "ne",
+        "lt",
+        "lte",
+        "gt",
+        "gte",
+        "in",
+        "not_in",
+        "contains",
+        "not_contains",
+        "starts_with",
+        "not_starts_with",
+        "ends_with",
+        "not_ends_with",
+        "is_null",
+        "is_not_null"
+      ],
+      "family": "text",
+      "accepts": ["number", "text"]
+    }
+  }
+}

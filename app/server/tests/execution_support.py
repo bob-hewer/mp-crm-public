@@ -1,0 +1,178 @@
+"Shared execution acceptance fixtures, never connected to owner databases."
+
+from __future__ import annotations
+
+import asyncio
+import json
+from typing import TYPE_CHECKING
+from uuid import uuid4
+
+from sqlalchemy import select
+
+from mp_crm.core.access.authorization import RecordAuthorization
+from mp_crm.core.access.record_commands import AuthorizedRecordCommands
+from mp_crm.core.access.record_requests import RecordCreate
+from mp_crm.core.contracts import IUnitOfWork
+from mp_crm.core.execution.context import ExecutionContext
+from mp_crm.core.execution.errors import RetryableJobError
+from mp_crm.core.execution.handler_registry import HandlerRegistry
+from mp_crm.core.execution.i_change_recorder import IChangeRecorder
+from mp_crm.core.execution.i_job_repository import IJobRepository
+from mp_crm.core.execution.models import HandlerKey, JobRequest
+from mp_crm.core.identity.i_account_repository import IAccountRepository
+from mp_crm.orm.execution.tables import audit
+from mp_crm.orm.unit_of_work import SqlAlchemyUnitOfWork
+from mp_crm.records.definitions import parse_definition
+from mp_crm.records.schema import SchemaApplier
+from mp_crm.workers.host import WorkerHost
+from mp_crm.workers.ports import WorkerPorts
+from mp_crm.workers.record_update import RecordUpdateHandler
+
+if TYPE_CHECKING:
+    from uuid import UUID
+
+
+if TYPE_CHECKING:
+    from mp_crm.core.execution.i_job_handler import IJobHandler
+    from mp_crm.records.models import RecordResult
+    from tests.test_identity_postgres import IdentityHarness
+
+OBJECT = "ExecutionItem"
+
+
+def document(*, calculations: bool = False) -> dict[str, object]:
+    fields: dict[str, object] = {
+        "name": {"type": "short_text", "required": True},
+        "quantity": {"type": "integer", "defaultValue": 1},
+    }
+    if calculations:
+        fields["doubled"] = {
+            "type": "integer",
+            "formula": {"enabled": True, "expression": "quantity * 2"},
+        }
+    return {
+        "formatVersion": 2,
+        "persistence": "physical",
+        "key": OBJECT,
+        "titleField": "name",
+        "fields": fields,
+    }
+
+
+async def setup(
+    harness: IdentityHarness, *, calculations: bool = False
+) -> tuple[RecordResult, RecordResult]:
+    admin = await harness.bootstrap()
+    applier = await harness.container.get(SchemaApplier)
+    async with harness.database.engine.begin() as connection:
+        await applier.apply_definitions(
+            connection, [parse_definition(document(calculations=calculations))]
+        )
+    commands = await harness.container.get(AuthorizedRecordCommands)
+    authorization = await harness.container.get(RecordAuthorization)
+    uow = await harness.container.get(IUnitOfWork)
+
+    async def resolve_revision() -> str:
+        return (await authorization.resolve(admin.id, OBJECT)).model_revision
+
+    revision = await uow.execute(resolve_revision)
+    item = await commands.create(
+        admin.id, OBJECT, RecordCreate(revision, {"name": "Initial"})
+    )
+    return admin, item
+
+
+def context(user_id: UUID) -> ExecutionContext:
+    return ExecutionContext(user_id, user_id, uuid4(), origin="api")
+
+
+def update_payload(item: RecordResult, name: str = "Changed") -> dict[str, object]:
+    return {
+        "objectKey": item.object_key,
+        "recordId": str(item.id),
+        "expectedVersion": item.version,
+        "modelRevision": item.model_revision,
+        "values": {"name": name},
+    }
+
+
+def request(
+    admin: RecordResult, item: RecordResult, *, key: str | None = None
+) -> JobRequest:
+    return JobRequest(
+        HandlerKey("records.update", 1),
+        update_payload(item),
+        context(admin.id),
+        idempotency_key=key,
+    )
+
+
+async def history(
+    harness: IdentityHarness, record_id: UUID
+) -> tuple[dict[str, object], ...]:
+    async with harness.database.engine.connect() as connection:
+        rows = (
+            await connection.execute(
+                select(audit)
+                .where(audit.c.record_id == record_id)
+                .order_by(audit.c.sequence)
+            )
+        ).mappings()
+        return tuple(
+            {
+                "type": row["event_type"],
+                "details": json.loads(row["details_json"]),
+                "context": json.loads(row["context_json"]),
+            }
+            for row in rows
+        )
+
+
+class ExpectedRollbackError(RuntimeError):
+    pass
+
+
+class ProbeHandler:
+    """Real authorized write plus deterministic failure/cancellation points."""
+
+    key = HandlerKey("test.record-update", 1)
+
+    def __init__(
+        self, commands: AuthorizedRecordCommands, outcomes: tuple[str, ...] = ()
+    ) -> None:
+        self._delegate = RecordUpdateHandler(commands)
+        self._outcomes = outcomes
+        self.calls = 0
+        self.started = asyncio.Event()
+        self.release = asyncio.Event()
+
+    def validate(self, payload: dict[str, object]) -> dict[str, object]:
+        return self._delegate.validate(payload)
+
+    async def execute(
+        self, context: ExecutionContext, payload: dict[str, object]
+    ) -> None:
+        await self._delegate.execute(context, payload)
+        index = self.calls
+        self.calls += 1
+        outcome = self._outcomes[index] if index < len(self._outcomes) else "success"
+        if outcome == "hold":
+            self.started.set()
+            await self.release.wait()
+        elif outcome == "retry":
+            raise RetryableJobError
+        elif outcome == "terminal":
+            raise ExpectedRollbackError
+
+
+async def worker(harness: IdentityHarness, handler: IJobHandler) -> WorkerHost:
+    return WorkerHost(
+        WorkerPorts(
+            await harness.container.get(SqlAlchemyUnitOfWork),
+            await harness.container.get(IUnitOfWork),
+            await harness.container.get(IJobRepository),
+            HandlerRegistry((handler,)),
+            await harness.container.get(IAccountRepository),
+            await harness.container.get(IChangeRecorder),
+        )
+    )

@@ -1,0 +1,154 @@
+{
+	admin off
+	http_port 3080
+	https_port 3443
+	servers {
+		protocols h1 h2
+		timeouts {
+			read_header 15s
+		}
+	}
+}
+
+(api_headers) {
+	header_up Host {upstream_hostport}
+	header_up -Forwarded
+	header_up -X-Forwarded-*
+}
+
+{$MP_CRM_WEB_ADDRESS:http://:3200} {
+	@api path /api /api/*
+	@upgrade expression `header({'Upgrade':'*'}) || method('CONNECT')`
+	@development expression `'{$MP_CRM_WEB_MODE:production}' == 'development'`
+
+	route {
+		handle @api {
+			@live {
+				expression <<CEL
+					{path} == '/api/live' && (
+						(method('GET') && header_regexp('Upgrade', '(?i)^websocket$') &&
+							header_regexp('Connection', '(?i)(^|,)[[:space:]]*upgrade[[:space:]]*(,|$)')) ||
+						(method('CONNECT') && header({':protocol':'websocket'}))
+					)
+					CEL
+			}
+			@backup {
+				method POST
+				path /api/admin/backup/preview /api/admin/backup/restore
+			}
+			route {
+				reverse_proxy @live {$MP_CRM_WEB_API:app:3201} {
+					import api_headers
+					transport http {
+						response_header_timeout 15s
+					}
+					@denied status 4xx 5xx
+					handle_response @denied {
+						respond "" {rp.status_code}
+					}
+				}
+				respond @upgrade "" 400
+				reverse_proxy @backup {$MP_CRM_WEB_API:app:3201} {
+					import api_headers
+					header_up Expect 100-continue
+					header_up Connection close
+					transport http {
+						versions 1.1
+						# A final denial must never trigger body transmission. Closing
+						# the upstream and timing out reads before the Expect fallback
+						# keep this true even if authorization stalls.
+						keepalive off
+						read_timeout 120s
+						write_timeout 120s
+						expect_continue_timeout 5m
+					}
+				}
+				reverse_proxy {$MP_CRM_WEB_API:app:3201} {
+					import api_headers
+					transport http {
+						response_header_timeout 120s
+						write_timeout 120s
+					}
+				}
+			}
+		}
+
+		handle @development {
+			reverse_proxy {$MP_CRM_WEB_VITE:vite:3200}
+		}
+
+		handle {
+			root * {$MP_CRM_WEB_ROOT:/app/client/dist}
+			@health {
+				method GET
+				expression `{uri} == '/__client_health'`
+			}
+			@unsupported not method GET HEAD
+			@hidden path_regexp (?:^|/)\.[^/]*|\.map$
+			@asset {
+				path /assets/*
+				file
+			}
+			@spa {
+				header Accept *text/html*
+				not path /assets /assets/*
+				not path_regexp /[^/]*\.[^/]*/?$
+			}
+			route {
+				respond @upgrade "" 400
+				handle @health {
+					header {
+						Content-Type application/json
+						Cache-Control no-store
+					}
+					respond `{"status":"ok","client":"vue"}`
+				}
+				header {
+					Referrer-Policy same-origin
+					X-Frame-Options DENY
+					Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
+					X-Content-Type-Options nosniff
+					Cache-Control no-store
+				}
+				handle @unsupported {
+					header Allow "GET, HEAD"
+					respond "" 405
+				}
+				respond @hidden "Not found" 404
+				header @asset Cache-Control "public, max-age=31536000, immutable"
+				rewrite / /index.html
+				file_server {
+					index __no_directory_index__
+					disable_canonical_uris
+					pass_thru
+				}
+				handle @spa {
+					rewrite * /index.html
+					file_server
+				}
+				respond "Not found" 404
+			}
+		}
+	}
+
+	handle_errors {
+		route {
+			@apiFailure path /api /api/*
+			respond @upgrade "" 502
+			handle @apiFailure {
+				header {
+					Content-Type application/json
+					Cache-Control no-store
+					X-Request-Id {http.request.uuid}
+				}
+				respond `{"error":{"code":"API_UNAVAILABLE","correlationId":"{http.request.uuid}","humanCode":"E504","message":"Backend connection failed; verify the result before retrying a change","title":"Backend connection failed","severity":"error","description":"The request outcome is unknown. Verify the result before retrying a change."}}` 502
+			}
+			respond "{err.status_text}" {err.status_code}
+		}
+	}
+}
+
+{$MP_CRM_WEB_HEALTH_ADDRESS:http://:3210} {
+	bind 127.0.0.1
+	respond /ready 200
+}

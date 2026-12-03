@@ -1,0 +1,20 @@
+{
+  "systemKey": {
+    "type": "short_text",
+    "editability": "read_only"
+  },
+  "name": {
+    "type": "short_text",
+    "required": true
+  },
+  "description": {
+    "type": "long_text",
+    "defaultValue": ""
+  },
+  "disabled": {
+    "type": "boolean",
+    "required": true,
+    "defaultValue": false,
+    "editability": "read_only"
+  }
+}

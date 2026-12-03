@@ -1,0 +1,18 @@
+{
+  "formatVersion": 2,
+  "key": "Booking",
+  "titleField": "name",
+  "serviceManaged": true,
+  "persistence": "physical",
+  "ui": {
+    "globalCalendar": true,
+    "recordViews": {
+      "calendar": {
+        "enabled": true,
+        "startField": "startAt",
+        "endField": "scheduledEndAt",
+        "defaultView": "week"
+      }
+    }
+  }
+}

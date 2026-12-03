@@ -1,0 +1,20 @@
+services:
+  server:
+    build:
+      context: ..
+      dockerfile: server/Dockerfile
+      target: runtime
+      args:
+        PYTHON_VERSION: 3.13.5
+        UV_VERSION: 0.8.22
+    environment:
+      MP_CRM_DATABASE_URL: postgresql+psycopg://mp_crm_test:test_only@postgres:5432/mp_crm_test
+      MP_CRM_DATABASE_POOL_SIZE: "2"
+      MP_CRM_DATABASE_MAX_OVERFLOW: "0"
+      MP_CRM_DATABASE_PROBE_TIMEOUT_SECONDS: "1"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1::3201"
+    restart: "no"

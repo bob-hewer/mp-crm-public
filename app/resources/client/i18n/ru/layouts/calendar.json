@@ -1,0 +1,22 @@
+{
+  "allDayField": "Весь день",
+  "calendar": "Календарь",
+  "calendarEndHour": "Конечный час",
+  "calendarHint": "Изменения времени сохраняются на сервере; при отказе перетаскивание отменяется.",
+  "calendarHours": "Диапазон часов",
+  "calendarMappingHelp": "Для date выбери end типа date. Для datetime выбери end и/или duration. Поля должны быть обычными, хранимыми и совместимыми.",
+  "calendarSchedule": "Расписание",
+  "calendarSettings": "Настройки календаря",
+  "calendarStartHour": "Начальный час",
+  "colorField": "Поле цвета",
+  "dateRange": "Диапазон дат",
+  "durationField": "Продолжительность",
+  "endField": "Поле окончания",
+  "endTimeField": "Время окончания",
+  "startField": "Поле начала",
+  "startTimeField": "Время начала",
+  "taskCalendarByList": "По списку",
+  "taskCalendarByPriority": "По приоритету",
+  "taskCalendarByTag": "По тегу",
+  "taskCalendarEventColor": "Цвет событий"
+}

@@ -1,0 +1,6 @@
+[
+  { "objectKey": "RestoreItem", "action": "read", "scope": "all" },
+  { "objectKey": "RestoreProject", "action": "read", "scope": "all" },
+  { "objectKey": "$admin.crm", "action": "read", "scope": "all" },
+  { "objectKey": "Task", "action": "read", "scope": "own" }
+]

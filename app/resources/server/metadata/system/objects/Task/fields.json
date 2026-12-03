@@ -1,0 +1,189 @@
+{
+  "name": {
+    "type": "short_text",
+    "required": true
+  },
+  "completed": {
+    "type": "boolean",
+    "required": true,
+    "defaultValue": false
+  },
+  "isCrmRoot": {
+    "type": "boolean",
+    "defaultValue": false,
+    "editability": "read_only"
+  },
+  "taskOutcome": {
+    "type": "enum",
+    "editability": "read_only",
+    "config": {
+      "options": [
+        {
+          "key": "open",
+          "labelKey": "tasksOutcomeOpen"
+        },
+        {
+          "key": "success",
+          "labelKey": "completed"
+        },
+        {
+          "key": "failure",
+          "labelKey": "automationsCancelled"
+        }
+      ]
+    }
+  },
+  "completedAt": {
+    "type": "datetime",
+    "editability": "read_only"
+  },
+  "workflowStatus": {
+    "type": "enum",
+    "editability": "read_only",
+    "hidden": true,
+    "config": {
+      "options": [
+        {
+          "key": "form",
+          "labelKey": "tasksWorkflowForm"
+        },
+        {
+          "key": "approval",
+          "labelKey": "approvalTask"
+        },
+        {
+          "key": "completed",
+          "labelKey": "completed"
+        },
+        {
+          "key": "cancelled",
+          "labelKey": "automationsCancelled"
+        }
+      ]
+    }
+  },
+  "dueAt": {
+    "type": "datetime"
+  },
+  "startAt": {
+    "type": "datetime"
+  },
+  "scheduledEndAt": {
+    "type": "datetime"
+  },
+  "duration": {
+    "type": "duration"
+  },
+  "allDay": {
+    "type": "boolean",
+    "defaultValue": false,
+    "config": {
+      "displayMode": "checkbox"
+    }
+  },
+  "manualDueAt": {
+    "type": "datetime",
+    "editability": "read_only",
+    "hidden": true
+  },
+  "subtaskDueAt": {
+    "type": "datetime",
+    "editability": "read_only",
+    "hidden": true
+  },
+  "boardId": {
+    "type": "short_text",
+    "editability": "api_only",
+    "config": {
+      "maxLength": 36
+    }
+  },
+  "stageId": {
+    "type": "short_text",
+    "editability": "api_only",
+    "config": {
+      "maxLength": 36
+    }
+  },
+  "typeId": {
+    "type": "short_text",
+    "editability": "api_only",
+    "config": {
+      "maxLength": 63
+    }
+  },
+  "priority": {
+    "type": "enum",
+    "config": {
+      "options": [
+        {
+          "key": "low",
+          "labelKey": "taskPriorityLow",
+          "color": "#64748b"
+        },
+        {
+          "key": "normal",
+          "labelKey": "taskPriorityNormal",
+          "color": "#2563eb"
+        },
+        {
+          "key": "high",
+          "labelKey": "taskPriorityHigh",
+          "color": "#c2410c"
+        },
+        {
+          "key": "urgent",
+          "labelKey": "taskPriorityUrgent",
+          "color": "#dc2626"
+        }
+      ]
+    }
+  },
+  "assignee": {
+    "type": "relation"
+  },
+  "parent": {
+    "type": "relation"
+  },
+  "subtasks": {
+    "type": "relation_many"
+  },
+  "requestedResources": {
+    "type": "relation_many"
+  },
+  "requestedPerformers": {
+    "type": "relation_many"
+  },
+  "predecessors": {
+    "type": "relation_many"
+  },
+  "successors": {
+    "type": "relation_many"
+  },
+  "lists": {
+    "type": "relation_many"
+  },
+  "contexts": {
+    "type": "relation_many"
+  },
+  "description": {
+    "type": "rich_text",
+    "hidden": true
+  },
+  "descriptionMarkdown": {
+    "type": "long_text",
+    "config": {
+      "preserveEmpty": true
+    },
+    "presentation": {
+      "list": false,
+      "layoutEditor": false
+    }
+  },
+  "rollUpDueDate": {
+    "type": "boolean",
+    "required": true,
+    "defaultValue": true,
+    "hidden": true
+  }
+}

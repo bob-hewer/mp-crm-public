@@ -1,0 +1,16 @@
+[
+  {
+    "key": "systemKeyUnique",
+    "fields": [
+      "systemKey"
+    ],
+    "unique": true
+  },
+  {
+    "key": "nameUnique",
+    "fields": [
+      "name"
+    ],
+    "unique": true
+  }
+]

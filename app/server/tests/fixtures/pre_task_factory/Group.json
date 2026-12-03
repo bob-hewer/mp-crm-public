@@ -1,0 +1,31 @@
+{
+  "formatVersion": 2,
+  "key": "Group",
+  "titleField": "name",
+  "persistence": "system",
+  "fields": {
+    "name": {
+      "type": "short_text",
+      "required": true
+    },
+    "description": {
+      "type": "long_text",
+      "defaultValue": ""
+    },
+    "disabled": {
+      "type": "boolean",
+      "required": true,
+      "defaultValue": false,
+      "editability": "read_only"
+    }
+  },
+  "indexes": [
+    {
+      "key": "nameUnique",
+      "fields": [
+        "name"
+      ],
+      "unique": true
+    }
+  ]
+}

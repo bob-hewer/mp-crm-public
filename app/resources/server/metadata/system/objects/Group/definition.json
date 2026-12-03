@@ -1,0 +1,14 @@
+{
+  "formatVersion": 2,
+  "key": "Group",
+  "titleField": "name",
+  "persistence": "system",
+  "metadataProtection": {
+    "visible": true,
+    "editor": true,
+    "allowedPaths": [
+      "feedEnabled",
+      "ui.recordOpening"
+    ]
+  }
+}

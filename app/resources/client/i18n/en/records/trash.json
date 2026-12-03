@@ -1,0 +1,16 @@
+{
+  "archiveConfirm": "Archiveconfirm",
+  "archived": "Archived",
+  "purgeAt": "Permanent deletion",
+  "trash": "Trash",
+  "trashAll": "All",
+  "trashChooseObject": "Choose an object to view and restore its deleted records.",
+  "trashConfirm": "Move this record to Trash?",
+  "trashEmpty": "No records in Trash",
+  "trashManyConfirm": "Move selected records ({count}) to Trash?",
+  "trashNoObjects": "No accessible record types with Trash",
+  "trashObject": "Object in Trash",
+  "trashRetention": "Deleted records are kept for 100 days from deletion, then permanently deleted automatically.",
+  "trashSelectObject": "Choose an object",
+  "trashedAt": "Deleted"
+}

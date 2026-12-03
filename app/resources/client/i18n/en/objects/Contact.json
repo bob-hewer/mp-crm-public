@@ -1,0 +1,7 @@
+{
+  "fields": {
+    "name": "Name"
+  },
+  "plural": "Contacts",
+  "singular": "Contact"
+}

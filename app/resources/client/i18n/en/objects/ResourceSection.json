@@ -1,0 +1,8 @@
+{
+  "fields": {
+    "kind": "Section type",
+    "name": "Name"
+  },
+  "plural": "Resource sections",
+  "singular": "Resource section"
+}

@@ -1,0 +1,7 @@
+{
+  "operationsAttempt": "Попытка",
+  "operationsContinue": "Продолжить",
+  "operationsProcessed": "Обработано",
+  "operationsProcessedHelp": "Обработано:",
+  "operationsTheJobFailedNoDetailedReasonWas": "Не удалось выполнить задание. Подробная причина для этой попытки не сохранена."
+}

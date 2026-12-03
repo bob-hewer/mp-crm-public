@@ -1,0 +1,13 @@
+{
+  "apiIntegrations": "API",
+  "apiIntegrationsEmpty": "No integrations yet.",
+  "apiIntegrationsHelp": "Integrations have their own permissions and appear as record authors. Rotate a key while keeping the integration and its history.",
+  "apiKey": "API key",
+  "apiKeyActive": "Key active",
+  "apiKeyOnce": "Save this key now. It is shown only once.",
+  "apiKeyRevoke": "Revoke key",
+  "apiKeyRevokeHelp": "The current key will stop working. The integration and its history are preserved.",
+  "apiKeyRevoked": "Key revoked",
+  "apiKeyRotate": "Rotate key",
+  "apiKeyRotateHelp": "The new key immediately replaces the old one. Permissions, authorship and history are preserved. Update n8n and other connections."
+}

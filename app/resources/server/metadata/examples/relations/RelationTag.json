@@ -1,0 +1,15 @@
+{
+  "formatVersion": 2,
+  "persistence": "physical",
+  "key": "RelationTag",
+  "titleField": "name",
+  "fields": {
+    "name": {
+      "type": "short_text",
+      "required": true
+    },
+    "tasks": {
+      "type": "relation_many"
+    }
+  }
+}

@@ -1,0 +1,42 @@
+{
+  "wipLimit": {
+    "type": "integer"
+  },
+  "name": {
+    "type": "short_text",
+    "required": true
+  },
+  "timeZone": {
+    "type": "short_text",
+    "required": true,
+    "defaultValue": "UTC"
+  },
+  "workingHours": {
+    "type": "string_array"
+  },
+  "showInCalendar": {
+    "type": "boolean"
+  },
+  "section": {
+    "type": "relation",
+    "required": true,
+    "editability": "read_only_after_create"
+  },
+  "allBookingUsers": {
+    "type": "boolean"
+  },
+  "allManagers": {
+    "type": "boolean"
+  },
+  "bookingUsers": {
+    "type": "relation_many"
+  },
+  "managers": {
+    "type": "relation_many"
+  },
+  "contact": {
+    "type": "relation",
+    "required": true,
+    "editability": "read_only_after_create"
+  }
+}

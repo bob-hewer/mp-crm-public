@@ -1,0 +1,122 @@
+{
+  "formatVersion": 2,
+  "persistence": "physical",
+  "key": "PresentationTask",
+  "titleField": "name",
+  "fields": {
+    "name": {
+      "type": "short_text",
+      "required": true
+    },
+    "secret": {
+      "type": "short_text"
+    },
+    "status": {
+      "type": "enum",
+      "defaultValue": "todo",
+      "config": {
+        "options": [
+          {
+            "key": "todo",
+            "label": "To do",
+            "color": "#607d8b"
+          },
+          {
+            "key": "in_progress",
+            "label": "In progress",
+            "color": "#0066cc"
+          },
+          {
+            "key": "done",
+            "label": "Done",
+            "color": "#008800"
+          }
+        ]
+      }
+    },
+    "amount": {
+      "type": "currency",
+      "config": {
+        "currency": "RUB",
+        "precision": 2
+      }
+    },
+    "start": {
+      "type": "datetime"
+    },
+    "end": {
+      "type": "datetime"
+    },
+    "duration": {
+      "type": "duration"
+    },
+    "allDay": {
+      "type": "boolean",
+      "defaultValue": false
+    },
+    "startDate": {
+      "type": "date"
+    },
+    "endDate": {
+      "type": "date"
+    },
+    "owner": {
+      "type": "relation"
+    },
+    "group": {
+      "type": "relation"
+    }
+  },
+  "relations": {
+    "owner": {
+      "kind": "many_to_one",
+      "sourceField": "owner",
+      "target": "User"
+    },
+    "group": {
+      "kind": "many_to_one",
+      "sourceField": "group",
+      "target": "Group"
+    }
+  },
+  "access": {
+    "ownerField": "owner",
+    "groupField": "group"
+  },
+  "ui": {
+    "recordOpenMode": "side_panel",
+    "icon": "calendar",
+    "color": "#0066cc",
+    "navigation": {
+      "visible": true,
+      "folder": "Work",
+      "order": 20
+    },
+    "recordViews": {
+      "table": {
+        "enabled": true
+      },
+      "kanban": {
+        "enabled": true,
+        "statusField": "status",
+        "createInOptions": [
+          "todo",
+          "in_progress"
+        ],
+        "aggregate": {
+          "operation": "sum",
+          "field": "amount"
+        }
+      },
+      "calendar": {
+        "enabled": true,
+        "startField": "start",
+        "endField": "end",
+        "durationField": "duration",
+        "allDayField": "allDay",
+        "colorField": "status",
+        "defaultView": "week"
+      }
+    }
+  }
+}

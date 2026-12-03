@@ -1,0 +1,20 @@
+{
+  "aggregate": "Операция агрегации",
+  "aggregateField": "Поле суммы",
+  "aggregate_avg": "Среднее",
+  "aggregate_count": "Количество записей",
+  "aggregate_count_distinct": "Количество уникальных значений",
+  "aggregate_max": "Максимум",
+  "aggregate_min": "Минимум",
+  "aggregate_sum": "Сумма",
+  "calculationPath": "Источник данных",
+  "calculationPathPlaceholder": "Выберите связь или поле",
+  "calculationResultType": "Тип результата",
+  "computed": "Вычисляемое",
+  "expression": "Выражение",
+  "formula": "Формула",
+  "formulaHelp": "Ctrl/Cmd+Space открывает подсказки; стрелки выбирают вариант, Enter или Tab вставляют его. Публикация выполняет окончательную серверную проверку типов и путей.",
+  "rollupFilter": "Фильтр связанных записей",
+  "rollupFilterUnsupported": "Сохранённый фильтр не поддерживается конструктором и будет сохранён без изменений. Чтобы задать новые условия, очистите фильтр.",
+  "rollupSelectPath": "Сначала выберите источник данных."
+}

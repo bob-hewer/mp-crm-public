@@ -1,0 +1,405 @@
+<script setup lang="ts">
+import { computed, onMounted, ref, watch } from 'vue';
+import { useQueryClient } from '@tanstack/vue-query';
+import UFileUpload from '@nuxt/ui/components/FileUpload.vue';
+import UButton from '@nuxt/ui/components/Button.vue';
+import UCheckbox from '@nuxt/ui/components/Checkbox.vue';
+import { useLabels } from '@core/i18n/use-labels';
+import { useUiText } from '@core/i18n/ui-text';
+import { keys } from '@core/query/keys';
+import { requireInjection } from '@core/runtime/injection';
+import { namedRoute, routeNames } from '@core/routing/routes';
+import PageHeader from '@core/ui/PageHeader.vue';
+import ErrorState from '@core/ui/ErrorState.vue';
+import { backupPort } from '../ports';
+import type { BackupPreview } from '../application/backup-api';
+
+const api = requireInjection(backupPort);
+const queryClient = useQueryClient();
+const { t, entity, field } = useLabels();
+const uiText = useUiText();
+const mode = ref<'export' | 'restore'>('export');
+const catalogue = ref<string[]>([]);
+const selection = ref<string[]>([]);
+const file = ref<File>();
+const encoded = ref('');
+const preview = ref<BackupPreview>();
+const selectionIssues = ref<BackupPreview['issues']>([]);
+const fieldSelection = ref<Record<string, string[]>>({});
+const replacements = ref<Record<string, string>>({});
+watch(
+  [fieldSelection, replacements],
+  () => {
+    selectionIssues.value = [];
+  },
+  { deep: true },
+);
+const busy = ref(false);
+const error = ref<unknown>();
+const canRetryRead = ref(false);
+const restored = ref<{ changed: number; skipped: number }>();
+let uploadRevision = 0;
+let operationRevision = 0;
+const sections = computed(() =>
+  mode.value === 'export'
+    ? catalogue.value.map((key) => ({
+        key,
+        count: undefined,
+        fields: undefined,
+        required: undefined,
+        dependencies: undefined,
+      }))
+    : (preview.value?.sections ?? []),
+);
+const ordinarySections = computed(() => sections.value.filter((row) => row.key !== 'credentials'));
+const selectedOrdinary = computed(
+  () => ordinarySections.value.filter((row) => selection.value.includes(row.key)).length,
+);
+const credentials = computed(() => sections.value.find((row) => row.key === 'credentials'));
+const credentialsDescription = computed(() =>
+  t(mode.value === 'restore' ? 'backupCredentialsRestore' : 'backupCredentialsExplicit'),
+);
+const replacementConflicts = computed(() => {
+  if (mode.value !== 'restore') return [];
+  const conflicts = (preview.value?.conflicts ?? [])
+    .filter((row) => selection.value.includes(row.section))
+    .map((row) => ({ ...row, label: conflictLabel(row), description: conflictDescription(row) }));
+  const labelCounts = new Map<string, number>();
+  for (const { label } of conflicts) labelCounts.set(label, (labelCounts.get(label) ?? 0) + 1);
+  return conflicts.map((row) =>
+    row.duplicate && row.title && (labelCounts.get(row.label) ?? 0) > 1
+      ? { ...row, label: row.label + ' · ' + row.item }
+      : row,
+  );
+});
+function toggleOrdinary(checked: boolean | 'indeterminate') {
+  selection.value = [
+    ...(checked === true ? ordinarySections.value.map((row) => row.key) : []),
+    ...selection.value.filter((key) => key === 'credentials'),
+  ];
+  selectionIssues.value = [];
+}
+
+function title(key: string) {
+  const [kind, owner, part] = key.split(':');
+  const layout = part?.startsWith('mobile_')
+    ? t('backupMobileLayout') + ' · ' + t(part.slice(7) + 'Layout')
+    : part && t(part + 'Layout');
+  return [t('backupSection_' + kind), owner && entity(owner), layout].filter(Boolean).join(' · ');
+}
+const preferenceSubjects: Record<string, string> = {
+  mp_user_preference: 'backupConflictUserPreferences',
+  mp_filter_preset: 'backupConflictSavedFilter',
+  mp_filter_favorite: 'backupConflictFavoriteFilter',
+  mp_record_favorite: 'backupConflictFavoriteRecord',
+  mp_task_workspace_order: 'backupConflictWorkspaceOrder',
+  mp_task_assignment_seen: 'backupConflictSeenAssignments',
+  mp_user_notification: 'notifications',
+};
+const preferenceLabels: Record<string, string> = {
+  theme: 'theme',
+  accentColor: 'accent',
+  density: 'density',
+  kanbanColumnWidth: 'kanbanColumnWidth',
+  language: 'language',
+  timeZone: 'timeZone',
+  taskDayStart: 'taskDayStart',
+  sidebarCollapsed: 'sidebarCollapsed',
+  sidebarFolders: 'backupPreferenceSidebarFolders',
+  cardWidths: 'backupPreferenceCardWidths',
+  interfaceMode: 'preferenceInterfaceMode',
+  calendar: 'calendar',
+  taskCalendar: 'backupPreferenceTaskCalendar',
+  notifications: 'notifications',
+  records: 'records',
+  dashboard: 'backupPreferenceDashboard',
+};
+type Conflict = BackupPreview['conflicts'][number];
+
+function conflictLabel(conflict: Conflict) {
+  if (conflict.duplicate) {
+    return [t('backupConflictDuplicate'), title(conflict.section), conflict.title || conflict.item]
+      .filter(Boolean)
+      .join(' · ');
+  }
+  const [table = ''] = conflict.item.split('/', 1);
+  const account = conflict.title || conflict.item.match(/\/(?:\[")?([\da-f-]{36})(?:"\])?$/i)?.[1];
+  if (conflict.section === 'credentials') {
+    return [t('backupConflictPassword'), account].filter(Boolean).join(' · ');
+  }
+  if (conflict.section === 'preferences') {
+    const subject = preferenceSubjects[table];
+    const item = conflict.item.slice(table.length + 1);
+    const detail =
+      table === 'mp_filter_preset' ? [conflict.title, item].filter(Boolean).join(' · ') : item;
+    return [
+      subject ? t(subject) : title(conflict.section),
+      table === 'mp_user_preference' ? account : detail,
+    ]
+      .filter(Boolean)
+      .join(' · ');
+  }
+  return [title(conflict.section), conflict.title, conflict.item].filter(Boolean).join(' · ');
+}
+
+function conflictDescription(conflict: Conflict) {
+  if (conflict.duplicate) return t('backupConflictDuplicateDescription');
+  if (conflict.section === 'credentials') return t('backupConflictPasswordDescription');
+  if (conflict.section === 'preferences' || conflict.section === 'instancePreferences') {
+    const fields = conflict.fields?.map((key) => {
+      const label = preferenceLabels[key];
+      return label ? t(label) : key;
+    });
+    return [fields?.join(', '), t('backupConflictPreferencesDescription')]
+      .filter(Boolean)
+      .join(' · ');
+  }
+  return conflict.fields?.map((key) => field(conflict.section.slice(8), key)).join(', ');
+}
+
+function selectMode(next: 'export' | 'restore') {
+  uploadRevision++;
+  mode.value = next;
+  selection.value =
+    next === 'export'
+      ? catalogue.value.filter((key) => key !== 'credentials')
+      : (preview.value?.sections.map((row) => row.key).filter((key) => key !== 'credentials') ??
+        []);
+  error.value = undefined;
+  canRetryRead.value = false;
+  restored.value = undefined;
+  selectionIssues.value = [];
+}
+async function run(action: () => Promise<void>, retryRead = false) {
+  const revision = ++operationRevision;
+  canRetryRead.value = retryRead;
+  error.value = undefined;
+  busy.value = true;
+  try {
+    await action();
+  } catch (reason) {
+    if (revision === operationRevision) error.value = reason;
+  } finally {
+    if (revision === operationRevision) busy.value = false;
+  }
+}
+async function load() {
+  await run(async () => {
+    catalogue.value = await api.catalogue();
+    selectMode('export');
+  }, true);
+}
+onMounted(load);
+function toggle(key: string, checked: boolean) {
+  selectionIssues.value = [];
+  selection.value = checked
+    ? [...selection.value, key]
+    : selection.value.filter((item) => item !== key);
+}
+async function upload(value?: File | null) {
+  const revision = ++uploadRevision;
+  file.value = value ?? undefined;
+  preview.value = undefined;
+  encoded.value = '';
+  replacements.value = {};
+  selection.value = [];
+  restored.value = undefined;
+  selectionIssues.value = [];
+  if (!value) {
+    operationRevision++;
+    busy.value = false;
+    error.value = undefined;
+    canRetryRead.value = false;
+    return;
+  }
+  await run(async () => {
+    const data = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result).split(',')[1] ?? '');
+      reader.onerror = () => reject(reader.error);
+      reader.readAsDataURL(value);
+    });
+    const parsed = await api.process('preview', data);
+    if (revision !== uploadRevision) return;
+    encoded.value = data;
+    preview.value = parsed;
+    selection.value = parsed.sections.map((row) => row.key).filter((key) => key !== 'credentials');
+    fieldSelection.value = Object.fromEntries(
+      parsed.sections.filter((row) => row.fields?.length).map((row) => [row.key, row.fields ?? []]),
+    );
+  }, true);
+}
+async function submit() {
+  if (!selection.value.length || busy.value) return;
+  const revision = uploadRevision;
+  await run(async () => {
+    if (mode.value === 'restore') {
+      const archive = encoded.value;
+      const prepared = await api.process(
+        'preview',
+        archive,
+        selection.value,
+        replacements.value,
+        fieldSelection.value,
+      );
+      if (revision !== uploadRevision) return;
+      selectionIssues.value = prepared.issues;
+      if (prepared.issues.length) return;
+      const restoresPreferences = selection.value.includes('preferences');
+      const result = await api.process(
+        'restore',
+        archive,
+        selection.value,
+        replacements.value,
+        fieldSelection.value,
+      );
+      if (restoresPreferences) void queryClient.invalidateQueries({ queryKey: keys.preferences });
+      if (revision !== uploadRevision) return;
+      restored.value = { changed: result.changedRecords, skipped: result.skippedConflicts };
+      preview.value = undefined;
+      selection.value = [];
+      file.value = undefined;
+      encoded.value = '';
+    } else {
+      const blob = await api.export(selection.value);
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = 'mp-crm-' + new Date().toISOString().slice(0, 10) + '.zip';
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
+  });
+}
+</script>
+<template>
+  <div class="page page--form">
+    <PageHeader
+      :title="t('backupTitle')"
+      :breadcrumbs="[{ label: t('settings'), to: namedRoute(routeNames.settings) }]"
+    />
+    <div class="panel space-y-4">
+      <div class="flex flex-wrap gap-2">
+        <UButton
+          v-for="tab in ['export', 'restore'] as const"
+          :key="tab"
+          :variant="mode === tab ? 'solid' : 'outline'"
+          :disabled="busy"
+          @click="selectMode(tab)"
+          >{{ t('backupMode_' + tab) }}</UButton
+        >
+      </div>
+      <UFileUpload
+        v-if="mode === 'restore'"
+        :model-value="file"
+        accept=".zip"
+        :ui="{
+          base: 'data-[dragging=true]:bg-primary/15 data-[dragging=true]:ring-2 data-[dragging=true]:ring-primary',
+        }"
+        variant="area"
+        :label="t('backupChooseZip')"
+        :disabled="busy"
+        @update:model-value="upload"
+      >
+        <template #file-leading="{ file: selectedFile }">
+          <span
+            class="max-w-full break-all px-8 py-4 text-center text-lg font-semibold text-toned"
+            >{{ selectedFile.name }}</span
+          >
+        </template>
+      </UFileUpload>
+      <ErrorState
+        v-if="error && canRetryRead"
+        :error="error"
+        @retry="mode === 'export' ? load() : upload(file)"
+      />
+      <ErrorState v-else-if="error" :error="error" />
+      <p v-if="restored !== undefined" role="status">
+        {{ t('backupRestored') }} {{ restored.changed }} · {{ t('backupSkipped') }}
+        {{ restored.skipped }}
+      </p>
+      <fieldset v-if="sections.length" class="space-y-3" :disabled="busy">
+        <UCheckbox
+          v-if="ordinarySections.length"
+          :label="t('backupSelectAllOrdinary')"
+          :model-value="
+            !selectedOrdinary
+              ? false
+              : selectedOrdinary === ordinarySections.length
+                ? true
+                : 'indeterminate'
+          "
+          @update:model-value="toggleOrdinary"
+        />
+        <div v-for="row in ordinarySections" :key="row.key" class="border-t border-default pt-2">
+          <UCheckbox
+            :label="title(row.key) + (row.count === undefined ? '' : ' (' + row.count + ')')"
+            :model-value="selection.includes(row.key)"
+            @update:model-value="toggle(row.key, $event === true)"
+          />
+          <p
+            v-if="mode === 'restore' && row.key === 'workflows' && selection.includes(row.key)"
+            class="ml-6 text-sm text-muted"
+          >
+            {{ t('backupWorkflowAuthority') }}
+          </p>
+          <p v-if="row.dependencies?.length" class="ml-6 text-sm text-muted">
+            {{ t('backupLinkedRecords') }}
+            {{ row.dependencies.map((dep) => entity(dep.slice(8))).join(', ') }}
+          </p>
+          <details v-if="row.fields?.length" class="ml-6 mt-1 text-sm text-muted">
+            <summary>{{ t('backupObjectFields') }}</summary>
+            <div class="grid gap-1 py-2 sm:grid-cols-2">
+              <UCheckbox
+                v-for="name in row.fields"
+                :key="name"
+                :label="field(row.key.slice(8), name)"
+                :disabled="row.required?.includes(name)"
+                :model-value="fieldSelection[row.key]?.includes(name)"
+                @update:model-value="
+                  fieldSelection[row.key] = $event
+                    ? [...(fieldSelection[row.key] ?? []), name]
+                    : (fieldSelection[row.key] ?? []).filter((key) => key !== name)
+                "
+              />
+            </div>
+          </details>
+        </div>
+        <UCheckbox
+          v-if="credentials"
+          class="border-t border-default pt-2"
+          :label="title(credentials.key)"
+          :description="credentialsDescription"
+          :aria-description="credentialsDescription"
+          :model-value="selection.includes(credentials.key)"
+          @update:model-value="toggle(credentials.key, $event === true)"
+        />
+      </fieldset>
+      <ul v-if="selectionIssues.length" role="alert" class="list-disc ps-5 text-sm text-error">
+        <li v-for="issue in selectionIssues" :key="issue.section + issue.code">
+          {{ uiText('backupIssue_' + issue.code, title(issue.section), issue.count) }}
+        </li>
+      </ul>
+      <fieldset v-if="replacementConflicts.length" :disabled="busy" class="space-y-2">
+        <legend>{{ t('backupReplaceConflicts') }}</legend>
+        <p class="text-sm text-muted">{{ t('backupReplaceConflictsHelp') }}</p>
+        <UCheckbox
+          v-for="conflict in replacementConflicts"
+          :key="conflict.token"
+          :label="conflict.label"
+          :description="conflict.description"
+          :aria-description="conflict.description"
+          :model-value="!!replacements[conflict.token]"
+          @update:model-value="
+            $event
+              ? (replacements[conflict.token] = conflict.revision)
+              : delete replacements[conflict.token]
+          "
+        />
+      </fieldset>
+      <UButton :loading="busy" :disabled="!selection.length || busy" @click="submit">{{
+        t(mode === 'export' ? 'backupDownload' : 'backupRestoreSelected')
+      }}</UButton>
+    </div>
+  </div>
+</template>

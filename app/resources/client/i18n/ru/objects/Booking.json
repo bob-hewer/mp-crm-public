@@ -1,0 +1,11 @@
+{
+  "fields": {
+    "name": "Название",
+    "responsible": "Ответственный",
+    "scheduledEndAt": "Окончание",
+    "startAt": "Начало",
+    "task": "Задача"
+  },
+  "plural": "Брони",
+  "singular": "Бронь"
+}

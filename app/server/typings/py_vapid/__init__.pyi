@@ -1,0 +1,9 @@
+from cryptography.hazmat.primitives.asymmetric.ec import EllipticCurvePublicKey
+
+class Vapid02:
+    conf: dict[str, bool]
+    @classmethod
+    def from_pem(cls, private_key: bytes) -> Vapid02: ...
+    @property
+    def public_key(self) -> EllipticCurvePublicKey: ...
+    def sign(self, claims: dict[str, str]) -> dict[str, str]: ...

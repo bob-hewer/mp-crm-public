@@ -1,0 +1,21 @@
+{
+  "taskMarkdownCallout": "Выноска",
+  "taskMarkdownBlock": "Блок",
+  "taskMarkdownMarker": "Маркер",
+  "taskMarkdownKindAndTone": "{value1} ({value2})",
+  "richTextDivider": "Разделитель",
+  "richTextHeading1": "Заголовок 1",
+  "richTextHeading2": "Заголовок 2",
+  "richTextHeading3": "Заголовок 3",
+  "richTextHeading4": "Заголовок 4",
+  "richTextHeading5": "Заголовок 5",
+  "richTextHeading6": "Заголовок 6",
+  "richTextNumberedList": "Нумерованный список",
+  "richTextQuote": "Цитата",
+  "richTextRedo": "Повторить действие",
+  "richTextTaskList": "Список задач",
+  "richTextText": "Текст",
+  "richTextUndo": "Отменить действие",
+  "taskMarkdownLink": "Ссылка",
+  "taskMarkdownUnderline": "Подчёркнутый"
+}

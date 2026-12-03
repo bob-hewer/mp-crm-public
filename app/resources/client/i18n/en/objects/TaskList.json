@@ -1,0 +1,15 @@
+{
+  "fields": {
+    "bookingEnabled": "Allow resource booking",
+    "color": "Color",
+    "folder": "Folder",
+    "isPrivate": "Private",
+    "name": "Name",
+    "owner": "Owner",
+    "position": "Order",
+    "subtaskDepth": "Subtask levels",
+    "tasks": "Tasks"
+  },
+  "plural": "Task lists",
+  "singular": "Task list"
+}

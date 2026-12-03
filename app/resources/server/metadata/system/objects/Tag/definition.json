@@ -1,0 +1,15 @@
+{
+  "formatVersion": 2,
+  "key": "Tag",
+  "titleField": "name",
+  "serviceManaged": true,
+  "persistence": "physical",
+  "access": {
+    "ownerField": "owner"
+  },
+  "ui": {
+    "navigation": {
+      "visible": false
+    }
+  }
+}

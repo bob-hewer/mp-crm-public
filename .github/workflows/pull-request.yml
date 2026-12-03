@@ -1,0 +1,83 @@
+name: Pull request validation
+
+on:
+  pull_request:
+    branches: [main, develop]
+    types: [opened, synchronize, reopened, ready_for_review, labeled, unlabeled]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  branch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22.17.1
+      - env:
+          TARGET: ${{ github.base_ref }}
+          SOURCE: ${{ github.head_ref }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          REF_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: node scripts/ci/branch-policy.mjs "$TARGET" "$SOURCE" "$BASE_SHA" "$REF_HEAD"
+
+  suites:
+    needs: branch
+    uses: ./.github/workflows/check-suites.yml
+    with:
+      target: ${{ github.base_ref }}
+      base: ${{ github.event.pull_request.base.sha }}
+      expand: ${{ contains(github.event.pull_request.labels.*.name, 'ci:full') }}
+
+  runtime:
+    needs: suites
+    if: needs.suites.outputs.smoke == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: app/package.json
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22.17.1
+          cache: pnpm
+          cache-dependency-path: app/pnpm-lock.yaml
+      - run: pnpm --dir app install --frozen-lockfile
+      - run: pnpm --dir app exec playwright install --with-deps chromium
+      - run: docker build --target production --build-arg MP_CRM_RELEASE_BUILD=1 -t mp-crm:pr-validation .
+      - run: node scripts/ci/lifecycle.mjs runtime mp-crm:pr-validation
+      - if: github.base_ref == 'main'
+        run: node scripts/ci/restore-drill.mjs mp-crm:pr-validation
+
+  required:
+    name: Required pull request checks
+    if: always()
+    needs: [branch, suites, runtime]
+    runs-on: ubuntu-latest
+    env:
+      BRANCH: ${{ needs.branch.result }}
+      SUITES: ${{ needs.suites.result }}
+      RUNTIME: ${{ needs.runtime.result }}
+      SMOKE: ${{ needs.suites.outputs.smoke }}
+    steps:
+      - run: |
+          if test "$BRANCH" != success || test "$SUITES" != success; then
+            exit 1
+          fi
+          if test "$SMOKE" = true; then
+            test "$RUNTIME" = success
+          else
+            test "$SMOKE" = false && test "$RUNTIME" = skipped
+          fi

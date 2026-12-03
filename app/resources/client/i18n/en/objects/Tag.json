@@ -1,0 +1,10 @@
+{
+  "fields": {
+    "color": "Color",
+    "isPrivate": "Private",
+    "name": "Name",
+    "owner": "Owner"
+  },
+  "plural": "Tags",
+  "singular": "Tag"
+}

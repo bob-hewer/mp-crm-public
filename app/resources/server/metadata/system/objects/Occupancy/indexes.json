@@ -1,0 +1,14 @@
+[
+  {
+    "key": "intervalStart",
+    "fields": [
+      "startAt"
+    ]
+  },
+  {
+    "key": "intervalEnd",
+    "fields": [
+      "scheduledEndAt"
+    ]
+  }
+]

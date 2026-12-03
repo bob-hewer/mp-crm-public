@@ -1,0 +1,51 @@
+<script setup lang="ts">
+import { computed, ref } from 'vue';
+import ExpressionInput from '@core/ui/ExpressionInput.vue';
+import {
+  referenceExpression,
+  expressionPreview,
+  workflowExpressionFunctions,
+} from '../application/workflow-expression';
+import {
+  expressionSources,
+  type ReferenceOption,
+  type ValueType,
+} from '../application/reference-options';
+const props = defineProps<{
+  modelValue: string;
+  sources: ReferenceOption[];
+  label: string;
+  placeholder?: string;
+  error?: string;
+  expected?: ValueType;
+}>();
+const emit = defineEmits<{ 'update:modelValue': [value: string] }>();
+const editor = ref<InstanceType<typeof ExpressionInput>>();
+const choices = computed(() =>
+  expressionSources(props.sources, props.expected).map((item) => ({
+    ...item,
+    insertion: referenceExpression(item.value),
+  })),
+);
+const functions = computed(() =>
+  ['record_id', 'relation'].includes(props.expected?.kind ?? '')
+    ? ['coalesce']
+    : workflowExpressionFunctions,
+);
+defineExpose({ focus: (all?: boolean) => editor.value?.focus(all) });
+</script>
+<template>
+  <ExpressionInput
+    ref="editor"
+    :model-value="modelValue"
+    :choices="choices"
+    :preview="expressionPreview(modelValue, sources)"
+    :label="label"
+    :placeholder="placeholder"
+    :error="error"
+    :functions="functions"
+    @update:model-value="emit('update:modelValue', $event)"
+  >
+    <template #context="{ search }"><slot name="context" :search="search" /></template>
+  </ExpressionInput>
+</template>

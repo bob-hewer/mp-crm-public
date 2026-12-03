@@ -1,0 +1,6 @@
+docs/audits/**
+.runtime/**
+dist/**
+coverage/**
+node_modules/**
+pnpm-lock.yaml

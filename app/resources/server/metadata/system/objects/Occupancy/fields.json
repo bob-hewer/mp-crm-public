@@ -1,0 +1,31 @@
+{
+  "name": {
+    "type": "short_text",
+    "required": true
+  },
+  "startAt": {
+    "type": "datetime",
+    "required": true
+  },
+  "scheduledEndAt": {
+    "type": "datetime",
+    "required": true
+  },
+  "quantity": {
+    "type": "integer",
+    "required": true,
+    "defaultValue": 1
+  },
+  "booking": {
+    "type": "relation"
+  },
+  "task": {
+    "type": "relation"
+  },
+  "resource": {
+    "type": "relation"
+  },
+  "performer": {
+    "type": "relation"
+  }
+}

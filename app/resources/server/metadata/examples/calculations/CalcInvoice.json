@@ -1,0 +1,53 @@
+{
+  "formatVersion": 2,
+  "key": "CalcInvoice",
+  "persistence": "physical",
+  "titleField": "name",
+  "fields": {
+    "name": {
+      "type": "short_text",
+      "required": true
+    },
+    "lines": {
+      "type": "relation_many"
+    },
+    "total": {
+      "type": "rollup",
+      "storage": "column",
+      "config": {
+        "calculation": {
+          "path": "lines.subtotal",
+          "aggregate": "sum"
+        }
+      }
+    },
+    "paidTotal": {
+      "type": "rollup",
+      "storage": "virtual",
+      "config": {
+        "calculation": {
+          "path": "lines.subtotal",
+          "aggregate": "sum",
+          "filter": "status == \"paid\""
+        }
+      }
+    },
+    "lineCount": {
+      "type": "rollup",
+      "config": {
+        "calculation": {
+          "path": "lines",
+          "aggregate": "count"
+        }
+      }
+    },
+    "labels": {
+      "type": "lookup",
+      "config": {
+        "calculation": {
+          "path": "lines.name"
+        }
+      }
+    }
+  }
+}
