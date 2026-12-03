@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import re
 import secrets
+import shutil
 import ssl
 import subprocess
 import sys
@@ -213,6 +214,10 @@ def network(env, options, mode):
     local = domain == "localhost"
     bind = "127.0.0.1" if local else "0.0.0.0"
     tls = mode != "dev" or not local
+    if local and tls:
+        say(
+            "Local production uses HTTPS. Caddy creates a local certificate. The HTTP port redirects to the HTTPS web port."
+        )
     if not local:
         say(
             "Point your domain at this server and allow incoming HTTP and HTTPS connections."
@@ -416,6 +421,17 @@ def caddy_trust(root, origin):
                     path=public_ca,
                 )
             )
+            if os.environ.get("WSL_DISTRO_NAME") and shutil.which("wslpath"):
+                windows_path = subprocess.run(
+                    ["wslpath", "-w", public_ca], capture_output=True, text=True
+                )
+                if windows_path.returncode == 0:
+                    say(
+                        tr(
+                            "Windows certificate path (Current User → Trusted Root Certification Authorities): {path}",
+                            path=windows_path.stdout.rstrip(),
+                        )
+                    )
             return ssl.create_default_context(cadata=certificate)
     return None
 
@@ -825,6 +841,16 @@ def install(mode):
         raise ValueError(
             "Destination is occupied. Choose an empty directory or manage the existing instance with crm.sh."
         )
+    # Stage on the destination filesystem, without creating the requested
+    # directory until confirmation. Cancellation discards the entire checkout.
+    with tempfile.TemporaryDirectory(prefix=".mp-crm-install-", dir=parent) as temp:
+        stage = Path(temp) / "instance"
+        stage.mkdir(mode=0o700)
+        require_private(stage)
+        configure_new(root, stage, base, mode)
+
+
+def configure_new(root, stage, base, mode):
     try:
         version, assets = choose_version(mode)
     except NoPublishedRelease as error:
@@ -847,6 +873,26 @@ def install(mode):
         )
         mode = "source"
         version, assets = choose_version(mode)
+    revision = None
+    if mode != "prod":
+        while True:
+            try:
+                revision = clone_source(stage, version)
+                break
+            except IncompatibleSource as error:
+                say(str(error))
+            except subprocess.CalledProcessError:
+                # Git also exits nonzero for network, disk and permission errors.
+                # Retry the menu only if the remote confirms the ref is missing.
+                if not source_ref_missing(source_repository(), version):
+                    raise
+                say(
+                    tr(
+                        "{version} is unavailable. Select another branch or tag.",
+                        version=short_source_ref(version),
+                    )
+                )
+            version = source_version(mode)
     env = {
         "MP_CRM_ENV": "development" if mode == "dev" else "production",
         "MP_CRM_AUTH_COOKIE_NAME": "mp_crm_" + secrets.token_hex(8),
@@ -899,12 +945,23 @@ def install(mode):
                 region=env["MP_CRM_S3_REGION"],
             )
         )
-    if ask("Install and start?", "no", ("yes", "no")) != "yes":
+    if ask("Install and start?", "yes", ("yes", "no")) != "yes":
         say("Cancelled.")
         return
     with free_project(base) as project:
         env["COMPOSE_PROJECT_NAME"] = project
-        prepare(root, project, mode, version, assets, options, env, credentials)
+        prepare(
+            root,
+            stage,
+            project,
+            mode,
+            version,
+            revision,
+            assets,
+            options,
+            env,
+            credentials,
+        )
 
 
 @contextmanager
@@ -940,81 +997,85 @@ def write_env(stage, env):
         out.writelines(env_line(key, value) for key, value in env.items())
 
 
+def source_ref_missing(repository, version):
+    refs = (
+        [version]
+        if version.startswith(("refs/heads/", "refs/tags/"))
+        else ["refs/heads/" + version, "refs/tags/" + version]
+    )
+    result = subprocess.run(
+        ["git", "ls-remote", "--exit-code", "--refs", "--", repository, *refs],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},
+    )
+    return result.returncode == 2
+
+
+class IncompatibleSource(ValueError):
+    pass
+
+
 def clone_source(stage, version):
     repository = source_repository()
-    while True:
-        if not valid_source_ref(version):
-            raise ValueError("Invalid source revision.")
-        name = short_source_ref(version)
-        with tempfile.TemporaryDirectory(dir=stage.parent) as temp:
-            checkout = Path(temp) / "checkout"
-            checkout.mkdir(mode=0o700)
-            # Runtime image users must be able to read tracked public source.
+    if not valid_source_ref(version):
+        raise ValueError("Invalid source revision.")
+    name = short_source_ref(version)
+    with tempfile.TemporaryDirectory(dir=stage.parent) as temp:
+        checkout = Path(temp) / "checkout"
+        checkout.mkdir(mode=0o700)
+        # Runtime image users must be able to read tracked public source.
+        run(
+            [
+                "git",
+                "clone",
+                "--single-branch",
+                "--branch",
+                name,
+                "--",
+                repository,
+                checkout,
+            ],
+            umask=0o022,
+        )
+        if version.startswith("refs/tags/"):
+            # clone --branch prefers a branch over a tag of the same name.
+            # Fetch the fully qualified selection and detach at that tag.
             run(
                 [
                     "git",
-                    "clone",
-                    "--single-branch",
-                    "--branch",
-                    name,
-                    "--",
-                    repository,
-                    checkout,
+                    "fetch",
+                    "--quiet",
+                    "--no-tags",
+                    "origin",
+                    f"{version}:{version}",
                 ],
+                cwd=checkout,
+            )
+            run(
+                ["git", "checkout", "--quiet", "--detach", version],
+                cwd=checkout,
                 umask=0o022,
             )
-            if version.startswith("refs/tags/"):
-                # clone --branch prefers a branch over a tag of the same name.
-                # Fetch the fully qualified selection and detach at that tag.
-                run(
-                    [
-                        "git",
-                        "fetch",
-                        "--quiet",
-                        "--no-tags",
-                        "origin",
-                        f"{version}:{version}",
-                    ],
-                    cwd=checkout,
-                )
-                run(
-                    ["git", "checkout", "--quiet", "--detach", version],
-                    cwd=checkout,
-                    umask=0o022,
-                )
-            elif version.startswith("refs/heads/"):
-                head = subprocess.run(
-                    ["git", "symbolic-ref", "--quiet", "HEAD"],
-                    cwd=checkout,
-                    capture_output=True,
-                    text=True,
-                )
-                if head.stdout.strip() != version:
-                    raise ValueError("Selected branch is no longer available.")
-            if (checkout / "deploy/install-main.sh").is_file():
-                os.replace(checkout, stage)
-                return run(["git", "rev-parse", "HEAD"], cwd=stage, capture=True)
-        say(
-            tr(
-                "{version} predates interactive installation. Select a compatible branch or tag.",
-                version=version,
+        elif version.startswith("refs/heads/"):
+            head = subprocess.run(
+                ["git", "symbolic-ref", "--quiet", "HEAD"],
+                cwd=checkout,
+                capture_output=True,
+                text=True,
             )
-        )
-        version = ask("Alternative Git ref (Enter to cancel)")
-        if not version:
-            raise ValueError("Cancelled before creating the instance.")
-        if (
-            ask(
+            if head.stdout.strip() != version:
+                raise IncompatibleSource(tr("Selected branch is no longer available."))
+        if not (checkout / "deploy/install-main.sh").is_file():
+            raise IncompatibleSource(
                 tr(
-                    "Install the reviewed configuration using {version}?",
-                    version=version,
-                ),
-                "no",
-                ("yes", "no"),
+                    "{version} predates interactive installation. Select a compatible branch or tag.",
+                    version=short_source_ref(version),
+                )
             )
-            != "yes"
-        ):
-            raise ValueError("Cancelled before creating the instance.")
+        revision = run(["git", "rev-parse", "HEAD"], cwd=checkout, capture=True)
+        os.replace(checkout, stage)
+        return revision
 
 
 def acquire_image(reference):
@@ -1033,7 +1094,9 @@ def acquire_image(reference):
             ) from None
 
 
-def prepare(root, project, mode, version, assets, options, env, credentials):
+def prepare(
+    root, stage, project, mode, version, revision, assets, options, env, credentials
+):
     root.parent.mkdir(parents=True, exist_ok=True)
     state = {
         "phase": "initialize",
@@ -1042,69 +1105,58 @@ def prepare(root, project, mode, version, assets, options, env, credentials):
         "username": credentials.username,
         "display_name": credentials.display_name,
     }
-    with tempfile.TemporaryDirectory(
-        prefix=".mp-crm-install-", dir=root.parent
-    ) as temp:
-        stage = Path(temp) / "instance"
-        stage.mkdir(mode=0o700)
-        require_private(stage)
-        if mode == "prod":
-            bundle = stage / ".runtime" / "releases" / version
-            bundle.mkdir(parents=True)
-            image = (
-                release("unpack", version, assets, bundle)
-                if assets
-                else release("fetch", version, bundle)
-            )
-            acquire_image(image)
-            run(["bash", bundle / "deploy/crm.sh", "link-release", stage])
-        else:
-            revision = clone_source(stage, version)
-            image = (
-                f"{project}-development:local"
-                if mode == "dev"
-                else f"{project}-production:{revision}"
-            )
-            if mode == "source":
-                product_version = json.loads((stage / "package.json").read_text())[
-                    "version"
-                ]
-                tags = run(
-                    ["git", "tag", "--points-at", "HEAD"], cwd=stage, capture=True
-                )
-                release_build = int("v" + product_version in tags.splitlines())
-                run(
-                    [
-                        "docker",
-                        "build",
-                        "--target",
-                        "production",
-                        "--build-arg",
-                        f"MP_CRM_RELEASE_BUILD={release_build}",
-                        "--label",
-                        f"org.opencontainers.image.version={product_version}",
-                        "--label",
-                        f"org.opencontainers.image.revision={revision}",
-                        "-t",
-                        image,
-                        ".",
-                    ],
-                    cwd=stage,
-                )
-        if mode != "prod":
-            env["MP_CRM_IMAGE"] = image
-        write_env(stage, env)
-        (stage / ".crm-options").write_text(
-            "".join(option + "\n" for option in options)
+    if mode == "prod":
+        bundle = stage / ".runtime" / "releases" / version
+        bundle.mkdir(parents=True)
+        image = (
+            release("unpack", version, assets, bundle)
+            if assets
+            else release("fetch", version, bundle)
         )
-        store_state(stage, state)
-        if credentials.generated:
-            fd = os.open(
-                pending_password(stage), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600
+        acquire_image(image)
+        run(["bash", bundle / "deploy/crm.sh", "link-release", stage])
+    else:
+        image = (
+            f"{project}-development:local"
+            if mode == "dev"
+            else f"{project}-production:{revision}"
+        )
+        if mode == "source":
+            product_version = json.loads((stage / "package.json").read_text())[
+                "version"
+            ]
+            tags = run(["git", "tag", "--points-at", "HEAD"], cwd=stage, capture=True)
+            release_build = int("v" + product_version in tags.splitlines())
+            run(
+                [
+                    "docker",
+                    "build",
+                    "--target",
+                    "production",
+                    "--build-arg",
+                    f"MP_CRM_RELEASE_BUILD={release_build}",
+                    "--label",
+                    f"org.opencontainers.image.version={product_version}",
+                    "--label",
+                    f"org.opencontainers.image.revision={revision}",
+                    "-t",
+                    image,
+                    ".",
+                ],
+                cwd=stage,
             )
-            with os.fdopen(fd, "w") as out:
-                out.write(credentials.password)
-        os.rename(stage, root)
+    if mode != "prod":
+        env["MP_CRM_IMAGE"] = image
+    write_env(stage, env)
+    (stage / ".crm-options").write_text("".join(option + "\n" for option in options))
+    store_state(stage, state)
+    if credentials.generated:
+        fd = os.open(
+            pending_password(stage), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600
+        )
+        with os.fdopen(fd, "w") as out:
+            out.write(credentials.password)
+    os.rename(stage, root)
     start(root, state, credentials)
 
 

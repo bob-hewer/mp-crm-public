@@ -3,9 +3,12 @@
 import os
 
 RU = {
+    "Local production uses HTTPS. Caddy creates a local certificate. The HTTP port redirects to the HTTPS web port.": "Для локального production Caddy создаст сертификат HTTPS. По HTTP будет работать перенаправление на HTTPS-порт приложения.",
+    "Windows certificate path (Current User → Trusted Root Certification Authorities): {path}": "Путь к сертификату для Windows (Текущий пользователь → Доверенные корневые центры сертификации): {path}",
     "There are no published releases with an installation kit yet.": "Пока нет опубликованных релизов с установочным комплектом.",
     "Build production from source instead?": "Собрать production из исходников?",
     "Could not list Git branches and tags. Enter a revision manually.": "Не удалось получить список веток и тегов Git. Введите название вручную.",
+    "{version} is unavailable. Select another branch or tag.": "Ветка или тег {version} недоступны. Выберите другую версию.",
     "Selected branch is no longer available.": "Выбранная ветка больше недоступна.",
     "Revision: {version}": "Версия: {version}",
     "Branch: {name}": "Ветка: {name}",
@@ -75,7 +78,6 @@ RU = {
     "{path} does not enforce private Unix permissions. Choose a Linux filesystem directory.": "В {path} не действуют ограничения доступа Unix. Выберите каталог в файловой системе Linux.",
     "Use a source URL without embedded credentials or query parameters.": "Укажите URL исходников без учётных данных и параметров запроса.",
     "{version} predates interactive installation. Select a compatible branch or tag.": "Версия {version} выпущена до появления интерактивного установщика. Выберите совместимую ветку или тег.",
-    "Alternative Git ref (Enter to cancel)": "Другая ветка или тег Git (Enter для отмены)",
     "Public domain or localhost for local use": "Публичный домен или localhost для локальной установки",
     "Database TLS mode": "Режим TLS для базы данных",
     "Redis port": "Порт Redis",
@@ -88,8 +90,6 @@ RU = {
     "This directory belongs to another installation mode.": "В этом каталоге уже выполнена установка в другом режиме.",
     "Start/resume and check readiness?": "Запустить или продолжить установку и проверить готовность?",
     "Invalid source revision.": "Недопустимая версия исходников.",
-    "Cancelled before creating the instance.": "Установка отменена до создания экземпляра.",
-    "Install the reviewed configuration using {version}?": "Установить выбранную конфигурацию с версией {version}?",
     "Control characters are unsupported.": "Управляющие символы недопустимы.",
     "Database owner password (Enter to generate)": "Пароль владельца базы (Enter для генерации)",
     "Runtime database password (Enter to generate)": "Пароль приложения для доступа к базе (Enter для генерации)",

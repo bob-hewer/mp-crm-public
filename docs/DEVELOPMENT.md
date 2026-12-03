@@ -30,7 +30,7 @@ use the same lockfiles and do not require a host dependency installation.
 
 ## Local Environment
 
-Run the [development installer](../README.md#installation) for a new checkout. Choose a branch (default `develop`) and a domain or the local option. The installer builds from source, allocates a Compose project, and suggests an available port. The development image contains the tools for serving the backend and Vite. Host-side linting, tests and standalone commands use the toolchain described above. If the selected branch predates interactive installation, the installer lets you choose a compatible ref before starting any services. For remote development point the selected domain at the server for Caddy HTTPS. On WSL 2, open the configured loopback origin from Windows.
+Run the [development installer](../README.md#installation) for a new checkout. Choose a branch (default `develop`) and a domain or the local option. The installer builds from source, allocates a Compose project, and suggests an available port. The development image contains the tools for serving the backend and Vite. Host-side linting, tests and standalone commands use the toolchain described above. If the selected branch predates interactive installation, the installer returns to branch selection before asking for instance settings. For remote development point the selected domain at the server for Caddy HTTPS. On WSL 2, open the configured loopback origin from Windows.
 
 From the installed checkout run `bash deploy/crm.sh status` or `bash deploy/crm.sh stop`. Topology selections persist across launcher calls. The installer uses a one-shot administrator password. For manual setup, follow the steps below.
 

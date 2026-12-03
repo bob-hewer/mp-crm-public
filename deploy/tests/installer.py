@@ -58,6 +58,25 @@ class InstallTests(unittest.TestCase):
             subprocess.run(
                 ["git", "branch", "feature/example"], cwd=repository, check=True
             )
+            # feature/example stays at the incompatible commit. The installer
+            # marker makes the next commit on main a compatible source tree.
+            (repository / "deploy").mkdir()
+            (repository / "deploy/install-main.sh").touch()
+            subprocess.run(["git", "add", "deploy"], cwd=repository, check=True)
+            subprocess.run(
+                [
+                    "git",
+                    "-c",
+                    "user.name=Test",
+                    "-c",
+                    "user.email=test@example.org",
+                    "commit",
+                    "-qm",
+                    "add installer",
+                ],
+                cwd=repository,
+                check=True,
+            )
             revision = "a" * 40
             # Only replace network transfer and preflight. Run the actual public
             # entry, pinned loader, dialogue, secret reads and cancellation path.
@@ -90,6 +109,7 @@ esac
                     **os.environ,
                     "PATH": str(root) + ":" + os.environ["PATH"],
                     "TERM": "xterm-256color",
+                    "TMPDIR": str(root),
                     "MP_CRM_SOURCE_REPOSITORY": str(repository),
                     "REVISION": revision,
                     "REAL_DEPLOY": str(DEPLOY),
@@ -121,6 +141,7 @@ esac
                         else []
                     ),
                     ("feature/example", "\x1b[B"),
+                    ("Source branch or tag", ""),
                     ("Public domain", ""),
                     ("Web port", ""),
                     ("HTTP redirect port", ""),
@@ -140,7 +161,7 @@ esac
                     ("S3 access key", "example-access-credential"),
                     ("S3 secret key", "example-secret-credential"),
                     ("S3 session token", "example-session-credential"),
-                    ("Install and start?", ""),
+                    ("Install and start?", "no"),
                 ]
             )
             transcript = bytearray()
@@ -175,7 +196,13 @@ esac
             self.assertIsNone(prompt)
             self.assertEqual(result, 0)
             self.assertIn(b"Cancelled.", transcript)
-            self.assertIn(b"Branch: feature/example\r\nBrowser address:", transcript)
+            self.assertEqual(transcript.count(b"Source branch or tag"), 2)
+            self.assertLess(
+                transcript.index(b"predates interactive installation"),
+                transcript.index(b"Public domain"),
+            )
+            self.assertIn(b"Branch: main\r\nBrowser address:", transcript)
+            self.assertIn(b"> 1) yes", transcript.split(b"Install and start?")[-1])
             self.assertIn(b"Redis: bundled", transcript)
             self.assertIn(b"Example Person", transcript)
             self.assertNotIn(b"Compose project name", transcript)
@@ -191,8 +218,10 @@ esac
             ):
                 self.assertNotIn(private, transcript)
             self.assertFalse(target.exists())
+            self.assertEqual(set(root.iterdir()), {repository, curl})
 
-    def test_checkout_is_readable_by_container_and_settings_stay_private(self):
+    def test_install_uses_reviewed_checkout_and_keeps_settings_private(self):
+        from contextlib import nullcontext
         from unittest.mock import patch
 
         with tempfile.TemporaryDirectory() as directory:
@@ -217,12 +246,41 @@ esac
                 check=True,
             )
             target = root / "instance"
-            target.mkdir(mode=0o700)
+
+            def answers(label, default="", *_args, **_kwargs):
+                if label == "Installation directory":
+                    return str(target)
+                if label == "Administrator email":
+                    return "tester@example.org"
+                return default
+
+            def configure_network(env, _options, _mode):
+                # Simulate the upstream disappearing while the operator configures
+                # the instance. Confirming must use the already validated commit.
+                repo.rename(root / "offline")
+                env["MP_CRM_AUTH_WEB_ORIGIN"] = "http://localhost:3200"
+
             original = os.umask(0o077)
             try:
-                with patch.dict(os.environ, MP_CRM_SOURCE_REPOSITORY=str(repo)):
-                    installer.clone_source(target, "develop")
-                installer.write_env(target, {"EXAMPLE": "value"})
+                with (
+                    patch.dict(os.environ, MP_CRM_SOURCE_REPOSITORY=str(repo)),
+                    patch.object(
+                        installer,
+                        "choose_version",
+                        return_value=("refs/heads/develop", None),
+                    ),
+                    patch.object(installer, "network", configure_network),
+                    patch.object(installer, "ask", side_effect=answers),
+                    patch.object(installer, "say"),
+                    patch.object(
+                        installer,
+                        "free_project",
+                        return_value=nullcontext("installer-test"),
+                    ),
+                    patch.object(installer, "start") as start,
+                ):
+                    installer.install("dev")
+                    start.assert_called_once()
             finally:
                 os.umask(original)
             self.assertEqual(target.stat().st_mode & 0o777, 0o700)
