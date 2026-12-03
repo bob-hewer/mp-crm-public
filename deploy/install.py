@@ -31,13 +31,20 @@ def say(message):
     print(tr(message), file=TTY, flush=True)
 
 
+def choose(label, items, default=None):
+    arguments = ["bash", TOOLS / "install-menu.sh", label, default or ""]
+    for value, display in items:
+        arguments.extend((value, display))
+    return subprocess.check_output(arguments, text=True).removesuffix("\n")
+
+
 def ask(label, default="", choices=(), secret=False, valid=None):
+    if choices:
+        return choose(tr(label), [(c, tr(c)) for c in choices], default)
     while True:
         prompt = tr(label)
-        if choices:
-            prompt += " (" + "/".join(tr(c) for c in choices) + ")"
         if default:
-            prompt += f" [{tr(default) if default in choices else default}]"
+            prompt += f" [{default}]"
         if secret:
             answer = getpass.getpass(prompt + ": ", stream=TTY)
         else:
@@ -48,18 +55,7 @@ def ask(label, default="", choices=(), secret=False, valid=None):
                 raise EOFError
             answer = line.rstrip("\r\n")
         value = answer or default
-        if choices:
-            value = next(
-                (
-                    c
-                    for c in choices
-                    if value.casefold() in (c.casefold(), tr(c).casefold())
-                ),
-                value,
-            )
-        if choices and value not in choices:
-            say("Select one of the listed choices.")
-        elif any(ord(c) < 32 or ord(c) == 127 for c in value):
+        if any(ord(c) < 32 or ord(c) == 127 for c in value):
             say("Control characters are unsupported.")
         elif valid and not valid(value):
             say("Invalid value. Please try again.")
@@ -608,42 +604,181 @@ def start(root, state, credentials=None):
         pending.unlink()
 
 
+# A colon is forbidden in both Git ref names and release versions.
+MANUAL_REF = ":"
+MENU_REF_LIMIT = 6
+
+
+def source_repository():
+    repository = os.environ.get("MP_CRM_SOURCE_REPOSITORY", REPO)
+    parsed = urlsplit(repository)
+    if parsed.scheme in ("http", "https") and (
+        parsed.username or parsed.password or parsed.query
+    ):
+        raise ValueError(
+            "Use a source URL without embedded credentials or query parameters."
+        )
+    return repository
+
+
+def recent_source_refs(repository, include_tags):
+    namespaces = ["refs/heads"] + (["refs/tags"] if include_tags else [])
+    # ls-remote advertises names and hashes but has no dates. Fetch only tip
+    # metadata into a disposable bare repo to order remote and local refs alike.
+    with tempfile.TemporaryDirectory() as temporary:
+        directory = Path(repository)
+        if not directory.is_dir():
+            directory = Path(temporary)
+            run(["git", "init", "--bare", "--quiet", directory])
+            subprocess.run(
+                [
+                    "git",
+                    "-C",
+                    directory,
+                    "fetch",
+                    "--quiet",
+                    "--depth=1",
+                    "--no-tags",
+                    "--filter=tree:0",
+                    "--",
+                    repository,
+                    *(f"+{prefix}/*:{prefix}/*" for prefix in namespaces),
+                ],
+                check=True,
+                timeout=20,
+                stdin=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},
+            )
+        listing = subprocess.check_output(
+            [
+                "git",
+                "-C",
+                directory,
+                "for-each-ref",
+                "--sort=refname",
+                "--sort=-creatordate",
+                "--format=%(refname)%09%(objecttype)%09%(*objecttype)",
+                *namespaces,
+            ],
+            text=True,
+            errors="replace",
+            stderr=subprocess.DEVNULL,
+            timeout=10,
+        )
+    refs = []
+    for line in listing.split("\n"):
+        fields = line.split("\t")
+        if len(fields) != 3:
+            continue
+        ref, object_type, target_type = fields
+        if ref.isprintable() and (object_type == "commit" or target_type == "commit"):
+            refs.append(ref)
+    return refs
+
+
+def short_source_ref(value):
+    for prefix in ("refs/heads/", "refs/tags/"):
+        if value.startswith(prefix):
+            return value[len(prefix) :]
+    return value
+
+
+def revision_label(value):
+    if value.startswith("refs/heads/"):
+        return tr("Branch: {name}", name=short_source_ref(value))
+    if value.startswith("refs/tags/"):
+        return tr("Tag: {name}", name=short_source_ref(value))
+    return tr("Revision: {version}", version=value)
+
+
+def valid_source_ref(value):
+    name = short_source_ref(value)
+    if not name.isprintable() or name.startswith("-") or name == "HEAD":
+        return False
+    return (
+        subprocess.run(
+            ["git", "check-ref-format", "refs/heads/" + name],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        ).returncode
+        == 0
+    )
+
+
+def source_version(mode):
+    development = mode == "dev"
+    recommended = "develop" if development else "main"
+    manual_prompt = (
+        "Enter a branch name" if development else "Enter a branch name or tag"
+    )
+    repository = source_repository()
+    try:
+        refs = recent_source_refs(repository, not development)
+    except (OSError, subprocess.SubprocessError):
+        say("Could not list Git branches and tags. Enter a revision manually.")
+        return ask(manual_prompt, recommended, valid=valid_source_ref)
+    default_ref = "refs/heads/" + recommended
+    if default_ref in refs:
+        refs.remove(default_ref)
+        refs.insert(0, default_ref)
+    items = [(ref, revision_label(ref)) for ref in refs[:MENU_REF_LIMIT]]
+    items.append((MANUAL_REF, tr("Enter another value…")))
+    default = items[0][0] if development or default_ref in refs else MANUAL_REF
+    selected = choose(
+        tr("Git branch" if development else "Source branch or tag"), items, default
+    )
+    if selected == MANUAL_REF:
+        return ask(manual_prompt, valid=valid_source_ref)
+    return selected
+
+
+class NoPublishedRelease(ValueError):
+    pass
+
+
 def choose_version(mode):
-    if mode == "dev":
-        return ask("Git branch", "develop"), None
-    local = os.environ.get("MP_CRM_RELEASE_ASSETS") if mode == "prod" else None
+    if mode in ("source", "dev"):
+        return source_version(mode), None
+    local = os.environ.get("MP_CRM_RELEASE_ASSETS") or None
     if local:
         evidence = json.loads((Path(local) / "release-artifact.json").read_text())
         from release import version_key
 
         version_key(evidence["version"])
         say(tr("Trusted local release kit: {version}", version=evidence["version"]))
-        version = ask(
-            "Type exact release version", valid=lambda x: x == evidence["version"]
-        )
-    elif mode == "source":
-        version = ask("Release tag or explicit source branch", "main", valid=bool)
+        rows = [(evidence["version"], "")]
     else:
         listing = release("list")
         if not listing:
-            raise ValueError(
-                "No installable releases. Rerun and choose source, or use install-dev.sh."
+            raise NoPublishedRelease(
+                "There are no published releases with an installation kit yet."
             )
         rows = [line.split() for line in listing.splitlines()]
-        say(tr("Available versions:\n{listing}", listing=listing))
-        stable = next((v for v, channel in rows if channel == "stable"), None)
-        if not stable:
-            say(
-                "There is no stable release yet. Enter an exact beta or preview version, or rerun with --source."
-            )
-        chosen = ask(
-            "Release version (latest selects the newest stable release)",
-            "latest" if stable else "",
-            valid=lambda x: (x == "latest" and stable is not None)
-            or any(r[0] == x for r in rows),
+    versions = dict(rows)
+    stable = next((v for v, channel in rows if channel == "stable"), None)
+    if not stable and not local:
+        say(
+            "There is no stable release yet. Enter an exact beta or preview version, or rerun with --source."
         )
-        version = stable if chosen == "latest" else chosen
-    return version, local
+    # Keep previews explicit even when the catalogue contains only one version.
+    items = (
+        [("latest", tr("Latest stable ({version})", version=stable))] if stable else []
+    )
+    for version, channel in rows:
+        if version != stable:
+            items.append(
+                (version, f"v{version}" + (f" ({channel})" if channel else ""))
+            )
+        if len(items) == MENU_REF_LIMIT:
+            break
+    items.append((MANUAL_REF, tr("Enter another value…")))
+    selection = choose(tr("Release version"), items, "latest" if stable else MANUAL_REF)
+    if selection == MANUAL_REF:
+        selection = ask(
+            "Enter a release version", valid=lambda x: x.removeprefix("v") in versions
+        ).removeprefix("v")
+    return (stable if selection == "latest" else selection), local
 
 
 def install(mode):
@@ -690,7 +825,28 @@ def install(mode):
         raise ValueError(
             "Destination is occupied. Choose an empty directory or manage the existing instance with crm.sh."
         )
-    version, assets = choose_version(mode)
+    try:
+        version, assets = choose_version(mode)
+    except NoPublishedRelease as error:
+        say(str(error))
+        if ask("Build production from source instead?", "no", ("yes", "no")) != "yes":
+            say("Cancelled.")
+            return
+        # A release installation only checked image dependencies. Get consent
+        # for any missing source-build tools before listing branches and tags.
+        subprocess.run(
+            [
+                "bash",
+                "-ec",
+                'source "$1/install-menu.sh"; source "$1/install-host.sh"; host_prepare source',
+                "host",
+                TOOLS,
+            ],
+            pass_fds=(3,),
+            check=True,
+        )
+        mode = "source"
+        version, assets = choose_version(mode)
     env = {
         "MP_CRM_ENV": "development" if mode == "dev" else "production",
         "MP_CRM_AUTH_COOKIE_NAME": "mp_crm_" + secrets.token_hex(8),
@@ -702,9 +858,9 @@ def install(mode):
     files = storage(env)
     say(
         tr(
-            "Directory: {root}\nRevision: {version}\nBrowser address: {origin}\nPostgreSQL: {db}, Redis: {cache}, files: {files}\nAdministrator: {email} ({username}, {display_name})",
+            "Directory: {root}\n{revision}\nBrowser address: {origin}\nPostgreSQL: {db}, Redis: {cache}, files: {files}\nAdministrator: {email} ({username}, {display_name})",
             root=root,
-            version=version,
+            revision=revision_label(version),
             origin=env["MP_CRM_AUTH_WEB_ORIGIN"],
             db=tr(db),
             cache=tr(cache),
@@ -785,17 +941,11 @@ def write_env(stage, env):
 
 
 def clone_source(stage, version):
-    repository = os.environ.get("MP_CRM_SOURCE_REPOSITORY", REPO)
-    parsed = urlsplit(repository)
-    if parsed.scheme in ("http", "https") and (
-        parsed.username or parsed.password or parsed.query
-    ):
-        raise ValueError(
-            "Use a source URL without embedded credentials or query parameters."
-        )
+    repository = source_repository()
     while True:
-        if version.startswith("-"):
+        if not valid_source_ref(version):
             raise ValueError("Invalid source revision.")
+        name = short_source_ref(version)
         with tempfile.TemporaryDirectory(dir=stage.parent) as temp:
             checkout = Path(temp) / "checkout"
             checkout.mkdir(mode=0o700)
@@ -806,13 +956,41 @@ def clone_source(stage, version):
                     "clone",
                     "--single-branch",
                     "--branch",
-                    version,
+                    name,
                     "--",
                     repository,
                     checkout,
                 ],
                 umask=0o022,
             )
+            if version.startswith("refs/tags/"):
+                # clone --branch prefers a branch over a tag of the same name.
+                # Fetch the fully qualified selection and detach at that tag.
+                run(
+                    [
+                        "git",
+                        "fetch",
+                        "--quiet",
+                        "--no-tags",
+                        "origin",
+                        f"{version}:{version}",
+                    ],
+                    cwd=checkout,
+                )
+                run(
+                    ["git", "checkout", "--quiet", "--detach", version],
+                    cwd=checkout,
+                    umask=0o022,
+                )
+            elif version.startswith("refs/heads/"):
+                head = subprocess.run(
+                    ["git", "symbolic-ref", "--quiet", "HEAD"],
+                    cwd=checkout,
+                    capture_output=True,
+                    text=True,
+                )
+                if head.stdout.strip() != version:
+                    raise ValueError("Selected branch is no longer available.")
             if (checkout / "deploy/install-main.sh").is_file():
                 os.replace(checkout, stage)
                 return run(["git", "rev-parse", "HEAD"], cwd=stage, capture=True)

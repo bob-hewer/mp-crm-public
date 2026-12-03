@@ -13,9 +13,9 @@ host_error() { host_text "$@" >&2; printf '\n' >&2; return 1; }
 
 host_consent() {
   local answer
-  host_text "$@" >&3
-  host_text ' [y/N] ' ' [да/Нет] ' >&3
-  IFS= read -r answer <&3 && [[ ${answer,,} =~ ^(y|yes|д|да)$ ]]
+  answer=$(menu_choice "$(host_text "$@")" no \
+    no "$(host_text 'No' 'Нет')" yes "$(host_text 'Yes' 'Да')") || return 1
+  [[ $answer == yes ]]
 }
 
 host_root() {

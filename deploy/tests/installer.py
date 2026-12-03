@@ -30,13 +30,39 @@ class InstallTests(unittest.TestCase):
             self.assertIn("OPERATOR_VALUE=" + value, output.splitlines())
 
     def test_piped_entry_uses_terminal_and_pins_modules(self):
+        self.run_piped_source_wizard(empty_release_catalogue=False)
+
+    def test_empty_release_catalogue_offers_source_build(self):
+        self.run_piped_source_wizard(empty_release_catalogue=True)
+
+    def run_piped_source_wizard(self, empty_release_catalogue):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
+            repository = root / "source"
+            subprocess.run(["git", "init", "-q", "-b", "main", repository], check=True)
+            subprocess.run(
+                [
+                    "git",
+                    "-c",
+                    "user.name=Test",
+                    "-c",
+                    "user.email=test@example.org",
+                    "commit",
+                    "-qm",
+                    "fixture",
+                    "--allow-empty",
+                ],
+                cwd=repository,
+                check=True,
+            )
+            subprocess.run(
+                ["git", "branch", "feature/example"], cwd=repository, check=True
+            )
             revision = "a" * 40
             # Only replace network transfer and preflight. Run the actual public
             # entry, pinned loader, dialogue, secret reads and cancellation path.
             curl = root / "curl"
-            curl.write_text("""#!/usr/bin/env bash
+            curl.write_text(r"""#!/usr/bin/env bash
 set -eu
 dest=/dev/stdout
 for ((i=1;i<=$#;i++)); do
@@ -47,9 +73,11 @@ for ((i=1;i<=$#;i++)); do
 done
 case $url in
   */commits/main) echo "$REVISION" ;;
+  */releases\?*) echo '[]' ;;
   */main/deploy/install-main.sh) cat "$REAL_DEPLOY/install-main.sh" ;;
   *"/$REVISION/deploy/install-host.sh")
-    echo 'host_prepare() { :; }; host_run() { "$@"; }; host_check_project() { :; }; host_check_port() { :; }' > "$dest" ;;
+    cat "$REAL_DEPLOY/install-host.sh" > "$dest"
+    echo 'host_prepare() { :; }; host_run() { "$@"; }; host_check_project() { :; }; host_check_port() { :; }' >> "$dest" ;;
   *"/$REVISION/deploy/"*) cat "$REAL_DEPLOY/${url##*/}" > "$dest" ;;
   *) exit 91 ;;
 esac
@@ -61,6 +89,8 @@ esac
                 env = {
                     **os.environ,
                     "PATH": str(root) + ":" + os.environ["PATH"],
+                    "TERM": "xterm-256color",
+                    "MP_CRM_SOURCE_REPOSITORY": str(repository),
                     "REVISION": revision,
                     "REAL_DEPLOY": str(DEPLOY),
                 }
@@ -72,7 +102,7 @@ esac
                         "bash",
                         "-c",
                         "/usr/bin/curl -fsSL "
-                        + shlex.quote((DEPLOY / "install-dev.sh").as_uri())
+                        + shlex.quote((DEPLOY / "install-prod.sh").as_uri())
                         + " | bash",
                     ],
                     env,
@@ -80,12 +110,22 @@ esac
             prompts = iter(
                 [
                     ("English", ""),
+                    (
+                        "Installation source",
+                        "" if empty_release_catalogue else "\x1b[B",
+                    ),
                     ("Installation directory", str(target)),
-                    ("Git branch", ""),
+                    *(
+                        [("Build production from source instead?", "\x1b[A")]
+                        if empty_release_catalogue
+                        else []
+                    ),
+                    ("feature/example", "\x1b[B"),
                     ("Public domain", ""),
                     ("Web port", ""),
-                    ("PostgreSQL (", ""),
-                    ("Redis (", ""),
+                    ("HTTP redirect port", ""),
+                    ("PostgreSQL", ""),
+                    ("Redis", ""),
                     ("Customize database", ""),
                     ("Administrator email", "tester@example.org"),
                     ("Login (", "tester.name"),
@@ -93,14 +133,14 @@ esac
                     ("Administrator password", "short"),
                     ("Administrator password", "private-test-value"),
                     ("Confirm password", "private-test-value"),
-                    ("Connect external S3", "yes"),
+                    ("Connect external S3", "\x1b[A"),
                     ("S3 endpoint", "https://objects.example.org"),
                     ("Private bucket", "installer-check"),
                     ("Region", ""),
                     ("S3 access key", "example-access-credential"),
                     ("S3 secret key", "example-secret-credential"),
                     ("S3 session token", "example-session-credential"),
-                    ("Install and start?", "no"),
+                    ("Install and start?", ""),
                 ]
             )
             transcript = bytearray()
@@ -135,6 +175,7 @@ esac
             self.assertIsNone(prompt)
             self.assertEqual(result, 0)
             self.assertIn(b"Cancelled.", transcript)
+            self.assertIn(b"Branch: feature/example\r\nBrowser address:", transcript)
             self.assertIn(b"Redis: bundled", transcript)
             self.assertIn(b"Example Person", transcript)
             self.assertNotIn(b"Compose project name", transcript)
@@ -295,6 +336,116 @@ esac
         self.assertTrue(
             installer.valid_s3_endpoint("https://storage.local:9443/objects")
         )
+
+    def test_source_menu_uses_remote_tip_dates_and_checks_out_the_selected_tag(self):
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            repo = base / "remote"
+            repo.mkdir()
+            env = {
+                **os.environ,
+                "GIT_AUTHOR_NAME": "Test",
+                "GIT_AUTHOR_EMAIL": "test@example.org",
+                "GIT_COMMITTER_NAME": "Test",
+                "GIT_COMMITTER_EMAIL": "test@example.org",
+            }
+
+            def git(*args, date="2020-01-01T00:00:00+00:00"):
+                return subprocess.check_output(
+                    ["git", *args],
+                    cwd=repo,
+                    text=True,
+                    env={**env, "GIT_AUTHOR_DATE": date, "GIT_COMMITTER_DATE": date},
+                ).strip()
+
+            git("init", "--quiet", "-b", "main")
+            (repo / "deploy").mkdir()
+            (repo / "deploy/install-main.sh").touch()
+            git("add", "deploy")
+            git("commit", "--quiet", "-m", "first")
+            tag_commit = git("rev-parse", "HEAD")
+            git("tag", "-a", "v1.0.0", "-m", "release")
+            git("switch", "--quiet", "-c", "v1.0.0")
+            git(
+                "commit",
+                "--quiet",
+                "--allow-empty",
+                "-m",
+                "next",
+                date="2024-01-01T00:00:00+00:00",
+            )
+            git("branch", "refs/tags/example", "HEAD")
+            for n in range(7):
+                git("branch", f"old-{n}", tag_commit)
+
+            # Use Git transport rather than direct filesystem ref enumeration.
+            remote = repo.as_uri()
+            refs = installer.recent_source_refs(remote, True)
+            self.assertIn("refs/tags/v1.0.0", refs)
+            self.assertLess(
+                refs.index("refs/heads/v1.0.0"), refs.index("refs/heads/main")
+            )
+            self.assertNotIn(
+                "refs/tags/v1.0.0", installer.recent_source_refs(str(repo), False)
+            )
+            with patch.dict(os.environ, MP_CRM_SOURCE_REPOSITORY=remote):
+                with patch.object(
+                    installer, "choose", return_value="refs/heads/main"
+                ) as menu:
+                    self.assertEqual(
+                        installer.choose_version("source"), ("refs/heads/main", None)
+                    )
+                _, items, default = menu.call_args.args
+                self.assertEqual(len(items), 7)  # Six refs plus manual entry.
+                self.assertEqual(default, "refs/heads/main")
+                self.assertEqual(items[0][0], default)
+                self.assertIn("refs/heads/refs/tags/example", dict(items))
+                self.assertEqual(items[-1][0], installer.MANUAL_REF)
+                stage = base / "checkout"
+                stage.mkdir()
+                self.assertEqual(
+                    installer.clone_source(stage, "refs/tags/v1.0.0"), tag_commit
+                )
+                self.assertIn(
+                    "v1.0.0",
+                    subprocess.check_output(
+                        ["git", "-C", stage, "tag", "--points-at", "HEAD"], text=True
+                    ).splitlines(),
+                )
+
+    def test_release_menu_limits_entries_and_requires_explicit_preview(self):
+        from unittest.mock import patch
+
+        listing = "\n".join(f"2.0.0-rc.{i} preview" for i in range(8, 0, -1))
+        with (
+            patch.dict(os.environ, MP_CRM_RELEASE_ASSETS=""),
+            patch.object(installer, "say"),
+        ):
+            with (
+                patch.object(
+                    installer, "release", return_value=listing + "\n1.0.0 stable"
+                ),
+                patch.object(installer, "choose", return_value="latest") as menu,
+            ):
+                self.assertEqual(installer.choose_version("prod"), ("1.0.0", None))
+                _, items, default = menu.call_args.args
+                self.assertEqual(default, "latest")
+                self.assertEqual(len(items), 7)
+            with (
+                patch.object(installer, "release", return_value=listing),
+                patch.object(
+                    installer, "choose", return_value=installer.MANUAL_REF
+                ) as menu,
+                patch.object(installer, "ask", return_value="v2.0.0-rc.1") as manual,
+            ):
+                self.assertEqual(installer.choose_version("prod"), ("2.0.0-rc.1", None))
+                self.assertEqual(menu.call_args.args[2], installer.MANUAL_REF)
+                valid = manual.call_args.kwargs["valid"]
+                self.assertTrue(valid("v2.0.0-rc.1"))
+                self.assertFalse(valid("latest"))
+                self.assertFalse(valid("unknown"))
 
     def test_competing_project_lock(self):
         with installer.project_lock("installer-contract"):
