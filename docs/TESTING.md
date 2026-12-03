@@ -300,7 +300,7 @@ The required checks are determined by the purpose of the pre-release build and t
 
 Pre-release builds may be used for targeted, experimental, and extended verification of individual mechanisms.
 
-The default manual release workflow uses the complete source suite and verifies the exact candidate image with an authenticated API and browser lifecycle, backup and recovery. When a previous public release exists, the workflow restores the old release into a separate project, upgrades the source installation, and compares the candidate database catalogue to a clean installation. The first public alpha has no public upgrade source. Application archive compatibility with existing private installations is assessed separately from public release CI.
+The default manual release workflow uses the complete source suite and verifies the exact candidate image with an authenticated API and browser lifecycle, backup and recovery. Before retaining release evidence, it installs the verified deployment archive in an empty directory, initializes the administrator and checks the frontend, API and login over HTTPS. Run `node scripts/ci/installed-release.mjs <asset-directory>` to repeat this check with a local release kit and its digest-addressed production image. When a previous public release exists, the workflow restores the old release into a separate project, upgrades the source installation, and compares the candidate database catalogue to a clean installation. The first public alpha has no public upgrade source. Application archive compatibility with existing private installations is assessed separately from public release CI.
 
 ### Validity of Verification Results
 
@@ -325,7 +325,7 @@ Testing critical mechanisms must not be limited to successful scenarios.
 ## Installation, Upgrades, and Recovery
 
 Run `bash deploy/tests/compose-contract.sh` to check the resolved topology
-and launcher guards. Run `node --test deploy/tests/caddy.test.mjs` with Caddy
+and launcher guards. Run `bash deploy/tests/install-host.sh` for preflight conflicts and `python3 deploy/tests/installer.py` for the public piped dialogue, secret handling and Compose dotenv round trip. Run `python3 deploy/tests/storage_snapshot.py` to verify the provider snapshot hook contract. Run `node --test deploy/tests/caddy.test.mjs` with Caddy
 on PATH, or set `CADDY_BINARY` to the binary from the Caddy image pinned in
 [the Dockerfile](../Dockerfile). The edge suite starts isolated Caddy
 listeners and exercises production and development routing against controlled

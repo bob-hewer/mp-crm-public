@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- Interactive development and production installation on Linux and WSL 2, with one-time administrator setup and verified, source-free release upgrades.
+
 ## 0.1.0-alpha.1
 
 Initial experimental release of the independent MP CRM project.

@@ -144,6 +144,8 @@ jobs:
           DIGEST: ${{ needs.candidate.outputs.digest }}
         run: node scripts/ci/release-artifact.mjs record "ghcr.io/${GITHUB_REPOSITORY,,}" "$DIGEST" "$GITHUB_SHA" > release-artifact.json
       - run: node scripts/ci/release-bundle.mjs release-artifact.json verified-release
+      - name: Install the exact deployment archive outside the checkout
+        run: node scripts/ci/installed-release.mjs verified-release
       - uses: actions/upload-artifact@v7
         with:
           name: release-artifact-${{ github.sha }}-${{ github.run_attempt }}

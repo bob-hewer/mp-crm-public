@@ -45,19 +45,31 @@ Feedback, bug reports, and suggestions are very much appreciated.
 
 ## Installation
 
-MP CRM is designed for self-hosted deployment using Docker Compose.
+Run either installer from a Bash terminal on Linux or inside Ubuntu on WSL 2. You need curl, access to a Linux Docker Engine with Compose, and permission to install any missing host packages. Docker Desktop users can enable WSL integration for their Ubuntu distribution.
 
-The following deployment options are supported:
+**Production** installs a published image and its matching management files. Choose a release with an image for your Docker platform, or build from source.
 
-- Production deployment using published container images.
-- Production deployment built from source.
-- Development deployment on a local machine or remote server.
+```bash
+curl -fsSL https://raw.githubusercontent.com/bob-hewer/mp-crm-public/main/deploy/install-prod.sh | bash
+```
 
-Both containerized and external PostgreSQL and Redis instances are supported.
+**Development** clones a branch (default `develop`) and starts the application with Vite for local or remote development.
 
-The primary supported environments are Linux and Windows with WSL 2.
+```bash
+curl -fsSL https://raw.githubusercontent.com/bob-hewer/mp-crm-public/main/deploy/install-dev.sh | bash
+```
 
-For detailed installation and administration instructions, see the [Operations Guide](docs/OPERATIONS.md).
+Stable releases and unsuffixed public betas are eligible by default. During the alpha stage you may find only previews. Select an exact preview explicitly or build from source.
+
+To inspect the entry point first, download it and open it before running it. Substitute `install-dev.sh` for the development installer.
+
+```bash
+curl -fsSLO https://raw.githubusercontent.com/bob-hewer/mp-crm-public/main/deploy/install-prod.sh
+less install-prod.sh
+bash install-prod.sh
+```
+
+See the [Operations Guide](docs/OPERATIONS.md) for the setup choices, service requirements and recovery procedures.
 
 ## Technology Stack
 

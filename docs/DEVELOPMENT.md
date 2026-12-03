@@ -30,6 +30,10 @@ use the same lockfiles and do not require a host dependency installation.
 
 ## Local Environment
 
+Run the [development installer](../README.md#installation) for a new checkout. Choose a branch (default `develop`), a unique instance name and the exact origin you will open in the browser. The development image contains the tools for serving the backend and Vite. Host-side linting, tests and standalone commands use the toolchain described above. If the selected branch predates interactive installation, the installer lets you choose a compatible ref before starting any services. For remote development configure an accessible DNS name and the selected listener or reverse proxy. On WSL 2, open the configured loopback origin from Windows.
+
+From the installed checkout run `bash deploy/crm.sh status` or `bash deploy/crm.sh stop`. Topology selections persist across launcher calls. The installer uses a one-shot administrator password. For manual setup, follow the steps below.
+
 Create a private `.env` from [the example](../.env.example). Fill the three
 PostgreSQL role passwords and the bootstrap administrator password. Use a unique
 value for each. `openssl rand -hex 24` can generate a password. The development

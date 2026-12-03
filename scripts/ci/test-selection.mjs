@@ -67,15 +67,18 @@ export function classifyTest(path, source = '') {
     runner = 'node';
     types = ['unit'];
   } else if (
-    /^scripts\/ci\/(lifecycle|restore-drill|upgrade-drill)\.mjs$/.test(path)
+    /^scripts\/ci\/(installed-release|lifecycle|restore-drill|upgrade-drill)\.mjs$/.test(path)
   ) {
     runner = 'workflow';
     types = ['operational'];
   } else if (path === 'deploy/tests/caddy.test.mjs') {
     runner = 'node';
     types = ['operational', 'contract'];
+  } else if (/^deploy\/tests\/(installer|storage_snapshot)\.py$/.test(path)) {
+    runner = 'python';
+    types = ['operational', 'contract'];
   } else if (
-    /^deploy\/tests\/(compose-contract|launcher-development)\.sh$/.test(path)
+    /^deploy\/tests\/(compose-contract|launcher-development|install-host)\.sh$/.test(path)
   ) {
     runner = 'bash';
     types = ['operational', 'contract'];

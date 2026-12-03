@@ -8,6 +8,8 @@ The [Vue application](../app/client/src/bootstrap/main.ts) uses typed HTTP adapt
 
 PostgreSQL is the authoritative store for application state, including durable jobs. The [worker entry point](../app/server/src/mp_crm/bootstrap/worker_cli.py) consumes committed work through the same application contracts. Runtime processes can delegate privileged configuration and restore activity to separately configured hosts. Redis can accelerate prepared reads, and file content uses private storage configured for the deployment. See [operations](OPERATIONS.md) for topology and service management.
 
+The interactive installers prepare an isolated Compose project and call the [operational launcher](../deploy/crm.sh) for schema installation, administrator bootstrap and readiness. Production distribution binds the launcher, Compose files and image digest to one release through the [deployment bundle](RELEASING.md#building-release-artifacts). Instance configuration and persistent volumes are owned by the operator across bundle changes.
+
 [Factory resources](../app/resources) ship with the application. An installation owns its applied metadata configuration and user data. The model crosses process and client boundaries through revision-aware projections.
 
 ## Data Model and Configuration

@@ -63,6 +63,11 @@ jobs:
       - if: steps.plan.outputs.server == 'true'
         run: bash deploy/tests/compose-contract.sh
       - if: steps.plan.outputs.server == 'true'
+        name: Check installer preflight and terminal dialogue
+        run: |
+          bash deploy/tests/install-host.sh
+          python3 deploy/tests/installer.py
+      - if: steps.plan.outputs.server == 'true'
         name: Check Caddy edge contracts
         run: |
           set -euo pipefail
