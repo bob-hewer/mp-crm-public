@@ -5,12 +5,13 @@ import re
 from collections.abc import Iterator, Mapping
 from typing import cast
 
-from mp_crm.core.configuration.backup_archive import InvalidBackupError
+from mp_crm.core.configuration.backup_archive import InvalidBackupError, archive_uuid
 from mp_crm.core.configuration.backup_rich_text import (
     project_rich_text,
     rich_references,
 )
 from mp_crm.core.contracts.value_shapes import is_object_array, is_string_object
+from mp_crm.presentation.parsing import FIELD_KEY, OBJECT_KEY
 
 type Row = dict[str, object]
 
@@ -43,14 +44,50 @@ def export_feed_fields(row: Row, fields: Mapping[str, str]) -> None:
             )
 
 
-def normalize_feed_fields(rows: Mapping[str, Row], fields: Mapping[str, str]) -> None:
-    """Older archives can use physical field IDs from this same installation."""
+def qualified_feed_field(value: str) -> bool:
+    owner, _, key = value.partition(".")
+    return bool(OBJECT_KEY.fullmatch(owner) and FIELD_KEY.fullmatch(key))
+
+
+def normalize_feed_fields(
+    rows: Mapping[str, Row],
+    fields: Mapping[str, str],
+    *,
+    require_evidence: bool = False,
+) -> int:
+    """Resolve physical field IDs only when a registry confirms their owner and key."""
+    converted = 0
     for token, row in rows.items():
-        if token.startswith("mp_record_feed/"):
-            for key, change in changes_in(row):
-                identity = str(change["fieldId"])
-                if fields.get(identity) == f"{row.get('object_id')}.{key}":
-                    change["fieldId"] = fields[identity]
+        if not token.startswith("mp_record_feed/"):
+            continue
+        for key, change in changes_in(row):
+            identity = str(change["fieldId"])
+            qualified = f"{row.get('object_id')}.{key}"
+            if fields.get(identity) == qualified:
+                change["fieldId"] = qualified
+                converted += 1
+            elif require_evidence:
+                _require_portable_field(identity, qualified, fields)
+    return converted
+
+
+def _require_portable_field(
+    identity: str, qualified: str, fields: Mapping[str, str]
+) -> None:
+    if qualified_feed_field(qualified):
+        if identity == qualified or retired_field(identity):
+            return
+        if archive_uuid(identity):
+            if identity not in fields:
+                msg = f"Source registry has no entry for {identity} in {qualified}"
+            else:
+                msg = (
+                    f"Source registry maps {identity} to {fields[identity]}; "
+                    f"history requires {qualified}"
+                )
+            raise InvalidBackupError(msg)
+    msg = "Invalid or conflicting archived feed field identity"
+    raise InvalidBackupError(msg)
 
 
 def restore_feed_fields(row: Row, fields: Mapping[str, str]) -> None:

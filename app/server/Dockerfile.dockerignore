@@ -11,6 +11,7 @@
 !server/tests/**
 !server/scripts/
 !server/scripts/export_predicates.py
+!server/scripts/export_backup_feed_fields.sql
 !client/
 !client/src/
 !client/src/core/

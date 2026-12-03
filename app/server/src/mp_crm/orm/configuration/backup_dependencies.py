@@ -151,25 +151,29 @@ def _row_issues(
             )
 
 
-def _feed_issues(
-    row: Row, identity: object, field_ids: dict[str, str]
-) -> Iterator[Row]:
+def _feed_issues(row: Row, identity: object, field_keys: set[str]) -> Iterator[Row]:
     for field, change in changes_in(row):
         logical = f"{row.get('object_id')}.{field}"
-        identity_ref = str(change["fieldId"])
-        if not retired_field(identity_ref) and (
-            logical not in field_ids
-            or identity_ref not in {logical, field_ids[logical]}
-        ):
-            yield (
-                Reference(
-                    "collaboration",
-                    "mp_record_feed",
-                    identity,
-                    "changes.fieldId",
-                    field,
-                ).issue("field")
-            )
+        reference = str(change["fieldId"])
+        if retired_field(reference):
+            continue
+        if reference == logical:
+            if logical in field_keys:
+                continue
+            reason, target = "missingTarget", field
+        elif _uuid(reference) is not None:
+            # Matching local registry IDs have already been normalized. The
+            # candidate definition cannot authenticate a foreign generation.
+            reason, target = "missingSourceFieldIdentity", reference
+        else:
+            reason, target = "invalidReference", reference
+        yield Reference(
+            "collaboration",
+            "mp_record_feed",
+            identity,
+            f"changes.{field}.fieldId",
+            target,
+        ).issue("field", reason)
 
 
 def _counter_issues(
@@ -261,13 +265,16 @@ def _document_references(
     plan: RestorePlan,
     name: str,
     row: Row,
-    field_ids: dict[str, str],
+    field_keys: set[str],
     records: list[tuple[Reference, str | None]],
 ) -> None:
     if name == comments.name:
         _comment_body(plan, row, records)
     elif name == "mp_record_feed":
-        plan.issues.extend(_feed_issues(row, row["sequence"], field_ids))
+        record = str(row.get("record_id"))
+        plan.issues.extend(
+            _feed_issues(row, plan.archive_ids.get(record, record), field_keys)
+        )
         records.extend(
             (
                 Reference("collaboration", name, row["sequence"], column, target),
@@ -311,8 +318,8 @@ async def validate_supplement_dependencies(
     contributions: dict[Table, list[Reference]] = defaultdict(list)
     _document_contributions(plan, contributions)
     _field_references(plan, definitions, records, contributions[attachments])
-    field_ids = {
-        f"{obj.key}.{field.key}": str(field.id)
+    field_keys = {
+        f"{obj.key}.{field.key}"
         for obj in definitions
         for field in readable_fields(obj)
     }
@@ -343,7 +350,7 @@ async def validate_supplement_dependencies(
                 records.append(
                     (Reference(section, name, identity, column, target), expected)
                 )
-            _document_references(plan, name, row, field_ids, records)
+            _document_references(plan, name, row, field_keys, records)
             for column, target, dest in _contribution_refs(name, row):
                 contributions[dest].append(
                     Reference(

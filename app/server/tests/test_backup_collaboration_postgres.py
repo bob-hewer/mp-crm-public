@@ -5,17 +5,20 @@ from __future__ import annotations
 import base64
 import json
 from http import HTTPStatus
+from pathlib import Path
 from typing import TYPE_CHECKING, cast
 from uuid import uuid4
 
 import pytest
 
+from mp_crm.bootstrap.backup_feed_cli import main as convert_feed
 from mp_crm.core.configuration.backup_archive import (
     decode_archive,
     decode_archive_with_identities,
     encode_archive,
 )
 from mp_crm.core.configuration.backup_resources import pack_json
+from mp_crm.records.registry import Registry
 from mp_crm.records.writer import RecordWriter
 from tests.test_auth_postgres import login_client, run_http_scenario
 from tests.test_collaboration_http import KEY, definition, text_body
@@ -273,5 +276,189 @@ def test_body_references_and_attachment_owners_survive_independent_restore() -> 
             ]
             == 0
         )
+
+    run_http_scenario(target)
+
+
+CONTACT_FEED_FIELD = "transferNote"
+
+
+async def _install_feed_field(
+    client: httpx.AsyncClient, headers: dict[str, str], entity: str
+) -> None:
+    exported = await client.post(
+        f"{API}/export", headers=headers, json={"selection": [entity]}
+    )
+    assert exported.status_code == HTTPStatus.OK, exported.text
+    schema = json.loads(decode_archive(exported.content)[entity])
+    schema["feedEnabled"] = True
+    schema["fields"][CONTACT_FEED_FIELD] = {"type": "short_text", "showInFeed": True}
+    payload = {
+        "archive": base64.b64encode(
+            encode_archive({entity: pack_json(schema)})
+        ).decode(),
+        "selection": [entity],
+    }
+    preview = await client.post(f"{API}/preview", headers=headers, json=payload)
+    assert preview.status_code == HTTPStatus.OK, preview.text
+    (choice,) = preview.json()["conflicts"]
+    restored = await client.post(
+        f"{API}/restore",
+        headers=headers,
+        json=payload | {"replacements": {choice["token"]: choice["revision"]}},
+    )
+    assert restored.status_code == HTTPStatus.OK, restored.text
+
+
+async def _convert_legacy_feed(
+    client: httpx.AsyncClient,
+    headers: dict[str, str],
+    tmp_path: Path,
+    accepted: dict[str, object],
+    source_field: str,
+) -> dict[str, object]:
+    field = CONTACT_FEED_FIELD
+    sections, hints = decode_archive_with_identities(
+        base64.b64decode(str(accepted["archive"]))
+    )
+    collaboration = json.loads(sections["collaboration"])
+    for token, row in collaboration.items():
+        if token.startswith("mp_record_feed/") and field in row["changes"]:
+            row["changes"][field]["fieldId"] = source_field
+    sections["collaboration"] = pack_json(collaboration)
+    legacy = encode_archive(sections, identity_hints=hints)
+    unresolved = accepted | {"archive": base64.b64encode(legacy).decode()}
+    preview = await client.post(f"{API}/preview", headers=headers, json=unresolved)
+    assert preview.status_code == HTTPStatus.OK, preview.text
+    (issue,) = preview.json()["issues"]
+    assert (issue["reason"], issue["field"], issue["reference"]) == (
+        "missingSourceFieldIdentity",
+        f"changes.{field}.fieldId",
+        source_field,
+    )
+    failed = await client.post(f"{API}/restore", headers=headers, json=unresolved)
+    assert failed.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
+    source, registry, output = (
+        tmp_path / name for name in ("source.zip", "fields.json", "converted.zip")
+    )
+    source.write_bytes(legacy)
+    convert_feed([str(source), str(registry), str(output)])
+    converted = accepted | {"archive": base64.b64encode(output.read_bytes()).decode()}
+    preview = await client.post(f"{API}/preview", headers=headers, json=converted)
+    assert preview.status_code == HTTPStatus.OK, preview.text
+    assert preview.json()["issues"] == []
+    return converted
+
+
+@pytest.mark.parametrize("legacy", [False, True], ids=["qualified", "source-uuid"])
+def test_replaced_contact_schema_restores_feed_field(  # noqa: PLR0915 - independent source/target scenarios.
+    tmp_path: Path, *, legacy: bool
+) -> None:
+    entity, records = "entity:Contact", "records:Contact"
+    field = CONTACT_FEED_FIELD
+    selection = [entity, records, "collaboration"]
+    archive = b""
+    source_record = ""
+    source_field = ""
+
+    async def source(client: httpx.AsyncClient, harness: IdentityHarness) -> None:
+        nonlocal archive, source_field, source_record
+        csrf, _ = await login_client(client)
+        headers = {"X-CSRF-Token": csrf}
+        await _install_feed_field(client, headers, entity)
+        registry = await harness.container.get(Registry)
+        async with harness.database.engine.connect() as conn:
+            source_field = str((await registry.get(conn, "Contact")).field(field).id)
+            if legacy:
+                script = (
+                    Path(__file__).parents[1]
+                    / "scripts"
+                    / "export_backup_feed_fields.sql"
+                )
+                snapshot = (await conn.exec_driver_sql(script.read_text())).scalar_one()
+                assert snapshot[source_field] == f"Contact.{field}"
+                (tmp_path / "fields.json").write_bytes(pack_json(snapshot))
+        writer = await harness.container.get(RecordWriter)
+        record = await writer.create(
+            "Contact", {"name": "Synthetic", field: "First note"}
+        )
+        source_record = str(record.id)
+        exported = await client.post(
+            f"{API}/export", headers=headers, json={"selection": selection}
+        )
+        assert exported.status_code == HTTPStatus.OK, exported.text
+        archive = exported.content
+        contributions = json.loads(decode_archive(archive)["collaboration"])
+        (change,) = [
+            row["changes"][field]
+            for token, row in contributions.items()
+            if token.startswith("mp_record_feed/") and field in row["changes"]
+        ]
+        assert change["fieldId"] == f"Contact.{field}"
+
+    run_http_scenario(source)
+
+    async def target(client: httpx.AsyncClient, harness: IdentityHarness) -> None:
+        csrf, _ = await login_client(client)
+        headers = {"X-CSRF-Token": csrf}
+        registry = await harness.container.get(Registry)
+        async with harness.database.engine.connect() as conn:
+            base = await registry.get(conn, "Contact")
+            assert field not in {f.key for f in base.fields}
+        payload = {
+            "archive": base64.b64encode(archive).decode(),
+            "selection": selection,
+        }
+        preview = await client.post(f"{API}/preview", headers=headers, json=payload)
+        assert preview.status_code == HTTPStatus.OK, preview.text
+        (choice,) = [
+            row for row in preview.json()["conflicts"] if row["section"] == entity
+        ]
+        accepted: dict[str, object] = {
+            **payload,
+            "replacements": {choice["token"]: choice["revision"]},
+        }
+        prepared = await client.post(f"{API}/preview", headers=headers, json=accepted)
+        assert prepared.status_code == HTTPStatus.OK, prepared.text
+        assert prepared.json()["issues"] == []
+        if legacy:
+            accepted = await _convert_legacy_feed(
+                client, headers, tmp_path, accepted, source_field
+            )
+        restored = await client.post(f"{API}/restore", headers=headers, json=accepted)
+        assert restored.status_code == HTTPStatus.OK, restored.text
+        async with harness.database.engine.connect() as conn:
+            local_field = str((await registry.get(conn, "Contact")).field(field).id)
+            assert local_field != source_field
+        exported = await client.post(
+            f"{API}/export", headers=headers, json={"selection": [records]}
+        )
+        assert exported.status_code == HTTPStatus.OK, exported.text
+        (local_record,) = json.loads(decode_archive(exported.content)[records])
+        assert local_record != source_record
+        record = await client.get(f"/api/records/Contact/{local_record}")
+        assert record.json()["values"][field] == "First note"
+        feed = await client.get(f"/api/collaboration/Contact/{local_record}/feed")
+        assert feed.status_code == HTTPStatus.OK, feed.text
+        (change,) = [
+            item["changes"][field]
+            for item in feed.json()["items"]
+            if field in item["changes"]
+        ]
+        assert change["after"] == "First note"
+        repeated = await client.post(
+            f"{API}/restore",
+            headers=headers,
+            json=payload | {"archive": accepted["archive"]},
+        )
+        assert repeated.status_code == HTTPStatus.OK, repeated.text
+        feed_again = await client.get(f"/api/collaboration/Contact/{local_record}/feed")
+        assert feed_again.json()["items"] == feed.json()["items"]
+        again = await client.post(
+            f"{API}/export", headers=headers, json={"selection": [records]}
+        )
+        assert list(json.loads(decode_archive(again.content)[records])) == [
+            local_record
+        ]
 
     run_http_scenario(target)

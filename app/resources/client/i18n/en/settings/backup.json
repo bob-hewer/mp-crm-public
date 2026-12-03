@@ -65,6 +65,7 @@
   "backupExpected_checksum": "matching file contents",
   "backupReason_missingOwnerEvidence": "The archive does not link the source registry UUID to an object key. Export again with portable owner references or use an archive that contains this mapping.",
   "backupReason_conflictingOwnerEvidence": "The archive assigns incompatible owners. Correct the conflicting links in the source installation and export again.",
+  "backupReason_missingSourceFieldIdentity": "This history entry uses a source field UUID. Use a portable export or convert the archive with the original field registry.",
   "backupReason_missingTarget": "The target is absent from both the selected sections and the destination. Include its section or restore it first.",
   "backupReason_invalidReference": "The reference does not match the declared relationship. Check the source link and export again.",
   "backupReason_conflictingCredentials": "Multiple archive accounts provide different password hashes for this account. Resolve the conflicting identities or exclude password hashes.",

@@ -192,6 +192,38 @@ field at the same key cannot display its history. Typed relation changes project
 record IDs in their before and after values. Free-form change values preserve
 their contents.
 
+Older exporters kept the source UUID inside each feed change. Preview accepts
+a UUID already identified by the installed registry for the same object and
+field. On another installation the key stored beside a change identifies the
+field at the time of the event. A later field can reuse that key. The archive's
+object definition alone cannot establish that the two fields are the same.
+
+To transfer this history, export again using a portable exporter on a copy
+of the source installation, or convert the legacy ZIP offline. For native
+fields, run the [read-only registry query](../../app/server/scripts/export_backup_feed_fields.sql)
+against the source database. The result is a JSON object mapping field UUIDs to
+qualified keys.
+
+```sh
+psql -XAt -f export_backup_feed_fields.sql -o source-fields.json
+```
+
+The connection must point to the source database. A database snapshot from the time of export is appropriate
+when the source fields have since been removed. System envelope fields have
+derived identities and require their entries from the source readable-field
+registry if those changes occur in the archive.
+
+Run the converter using the project Python environment.
+
+```sh
+python -m mp_crm.bootstrap.backup_feed_cli original.zip source-fields.json portable.zip
+```
+
+The converter verifies the archive, checks the UUID, owner and key of each
+legacy change and creates a new ZIP. Unresolved or contradictory references
+stop conversion before an output file is created. The new ZIP uses the ordinary
+preview and restore workflow. Record values and credentials stay local throughout.
+
 The selected plan checks supplemental rows against destination table shapes,
 the resulting metadata, projected records and required contributions. Embedded
 attachments must match their declared size and checksum before file staging.
