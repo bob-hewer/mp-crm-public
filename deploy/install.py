@@ -49,7 +49,14 @@ def ask(label, default="", choices=(), secret=False, valid=None):
             answer = line.rstrip("\r\n")
         value = answer or default
         if choices:
-            value = next((c for c in choices if value.casefold() in (c.casefold(), tr(c).casefold())), value)
+            value = next(
+                (
+                    c
+                    for c in choices
+                    if value.casefold() in (c.casefold(), tr(c).casefold())
+                ),
+                value,
+            )
         if choices and value not in choices:
             say("Select one of the listed choices.")
         elif any(ord(c) < 32 or ord(c) == 127 for c in value):
@@ -76,8 +83,18 @@ def run(args, *, cwd=None, capture=False, data=None, umask=-1):
 
 def host_available(name, *args):
     result = subprocess.run(
-        ["bash", "-c", 'source "$1"; shift; "$@"', "host", str(TOOLS / "install-host.sh"), name, *args],
-        pass_fds=(3,), stderr=subprocess.PIPE, text=True,
+        [
+            "bash",
+            "-c",
+            'source "$1"; shift; "$@"',
+            "host",
+            str(TOOLS / "install-host.sh"),
+            name,
+            *args,
+        ],
+        pass_fds=(3,),
+        stderr=subprocess.PIPE,
+        text=True,
     )
     if result.returncode == 2:
         return False
@@ -110,12 +127,29 @@ def valid_host(value):
         )
 
 
-def valid_ip(value):
-    try:
-        ipaddress.ip_address(value)
-        return "%" not in value
-    except ValueError:
-        return False
+def valid_domain(value):
+    domain = value.lower()
+    if domain == "localhost":
+        return True
+    return (
+        valid_host(domain)
+        and "." in domain
+        and not domain.endswith(".localhost")
+        and domain.rsplit(".", 1)[1][0].isalpha()
+    )
+
+
+def valid_email(value):
+    local, separator, domain = value.strip().lower().partition("@")
+    atom = r"[a-z0-9!#$%&'*+/=?^_`{|}~-]+"
+    return bool(
+        separator
+        and len(value.strip()) <= 254
+        and re.fullmatch(rf"{atom}(?:\.{atom})*", local)
+        and valid_host(domain)
+        and "." in domain
+        and re.fullmatch(r"[a-z]{2,63}", domain.rsplit(".", 1)[1])
+    )
 
 
 def port(label, default):
@@ -159,23 +193,12 @@ def valid_s3_endpoint(value):
     )
 
 
-def valid_origin(value, scheme):
-    if not endpoint(value, (scheme,)):
-        return False
-    parsed = urlsplit(value)
-    return bool(
-        valid_host(parsed.hostname)
-        and parsed.username is None
-        and parsed.password is None
-        and parsed.netloc
-        and value == f"{scheme}://{parsed.netloc}"
-    )
-
-
 def published_port(label, bind, default, exclude=None):
     candidate = default
     while candidate <= 65535:
-        if str(candidate) != exclude and host_available("host_check_port", bind, str(candidate)):
+        if str(candidate) != exclude and host_available(
+            "host_check_port", bind, str(candidate)
+        ):
             break
         candidate += 100
     else:
@@ -188,13 +211,16 @@ def published_port(label, bind, default, exclude=None):
 
 
 def network(env, options, mode):
-    domain = ask("Public domain or localhost for local use", "localhost",
-                 valid=lambda x: valid_host(x) and (x == "localhost" or "." in x) and not x.endswith(".localhost")).lower()
+    domain = ask(
+        "Public domain or localhost for local use", "localhost", valid=valid_domain
+    ).lower()
     local = domain == "localhost"
     bind = "127.0.0.1" if local else "0.0.0.0"
     tls = mode != "dev" or not local
     if not local:
-        say("Point your domain at this server and allow incoming HTTP and HTTPS connections.")
+        say(
+            "Point your domain at this server and allow incoming HTTP and HTTPS connections."
+        )
     listen = published_port("Web port", bind, (3443 if local else 443) if tls else 3200)
     env.update(WEB_HOST=bind, WEB_PORT=listen)
     scheme = "https" if tls else "http"
@@ -203,42 +229,66 @@ def network(env, options, mode):
     if tls:
         options.append("--https")
         env["MP_CRM_WEB_ADDRESS"] = domain
-        env["WEB_HTTP_PORT"] = published_port("HTTP redirect port", bind, 3080 if local else 80, listen)
+        env["WEB_HTTP_PORT"] = published_port(
+            "HTTP redirect port", bind, 3080 if local else 80, listen
+        )
     return scheme
 
 
 def dependencies(env, options):
     db = ask("PostgreSQL", "bundled", ("bundled", "external"))
     cache = ask("Redis", "bundled", ("bundled", "external", "disabled"))
-    customize = ask("Customize database and cache settings?", "no", ("yes", "no")) == "yes"
+    customize = (
+        ask("Customize database and cache settings?", "no", ("yes", "no")) == "yes"
+    )
     env.update(POSTGRES_DB="mp_crm", POSTGRES_USER="mp_crm_owner")
     if db == "external":
-        say("Use a dedicated empty PostgreSQL 18 database whose owner can create roles.")
+        say(
+            "Use a dedicated empty PostgreSQL 18 database whose owner can create roles."
+        )
         options.append("--external-postgres")
         env["MP_CRM_DATABASE_HOST"] = ask(
             "PostgreSQL hostname", valid=lambda x: valid_host(x) and x != "db"
         )
         env["MP_CRM_DATABASE_SSLMODE"] = (
-            ask("Database TLS mode", "verify-full", ("verify-full", "require", "prefer", "disable"))
-            if customize else "verify-full"
+            ask(
+                "Database TLS mode",
+                "verify-full",
+                ("verify-full", "require", "prefer", "disable"),
+            )
+            if customize
+            else "verify-full"
         )
         if env["MP_CRM_DATABASE_SSLMODE"] == "verify-full":
             env["MP_CRM_DATABASE_SSLROOTCERT"] = "system"
     if customize or db == "external":
         env["MP_CRM_DATABASE_PORT"] = port("PostgreSQL port", "5432")
         env["POSTGRES_DB"] = ask(
-            "Database name", "mp_crm", valid=lambda x: 0 < len(x.encode()) <= 63
+            "Database name",
+            "mp_crm",
+            valid=lambda x: 0 < len(x.encode()) <= 63
             and x not in ("template0", "template1"),
         )
-        reserved_roles = {"mp_crm_runtime", "mp_crm_publisher", "mp_crm_publisher_restore"} if db == "bundled" else set()
+        reserved_roles = (
+            {"mp_crm_runtime", "mp_crm_publisher", "mp_crm_publisher_restore"}
+            if db == "bundled"
+            else set()
+        )
         env["POSTGRES_USER"] = ask(
-            "Database owner", "mp_crm_owner", valid=lambda x: 0 < len(x.encode()) <= 63
-            and not x.startswith("pg_") and x not in reserved_roles,
+            "Database owner",
+            "mp_crm_owner",
+            valid=lambda x: 0 < len(x.encode()) <= 63
+            and not x.startswith("pg_")
+            and x not in reserved_roles,
         )
     if db == "external":
-        env["POSTGRES_PASSWORD"] = ask("Database owner password", secret=True, valid=bool)
+        env["POSTGRES_PASSWORD"] = ask(
+            "Database owner password", secret=True, valid=bool
+        )
     elif customize:
-        env["POSTGRES_PASSWORD"] = ask("Database owner password (Enter to generate)", secret=True) or token()
+        env["POSTGRES_PASSWORD"] = (
+            ask("Database owner password (Enter to generate)", secret=True) or token()
+        )
     else:
         env["POSTGRES_PASSWORD"] = token()
 
@@ -250,7 +300,11 @@ def dependencies(env, options):
     ):
         prefix = f"MP_CRM_{role.upper()}_DATABASE_"
         env[prefix + "USER"] = "mp_crm_" + role + suffix
-        password = ask(prompt, secret=True, valid=lambda x: x not in passwords) if customize else ""
+        password = (
+            ask(prompt, secret=True, valid=lambda x: x not in passwords)
+            if customize
+            else ""
+        )
         env[prefix + "PASSWORD"] = password or token()
         passwords.add(env[prefix + "PASSWORD"])
 
@@ -269,12 +323,15 @@ def dependencies(env, options):
     if customize:
         namespace = ask(
             "Redis namespace (optional)",
-            valid=lambda x: not x or bool(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", x)),
+            valid=lambda x: not x
+            or bool(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", x)),
         )
     # A dedicated Redis has its own network and storage. Shared Redis needs an
     # installation-specific key prefix even when the operator omits one.
     env["MP_CRM_CACHE_NAMESPACE"] = (
-        "mp-crm-" + secrets.token_hex(12) if cache == "external" and not namespace else namespace
+        "mp-crm-" + secrets.token_hex(12)
+        if cache == "external" and not namespace
+        else namespace
     )
     return db, cache
 
@@ -284,7 +341,8 @@ def storage(env):
         return "local"
     env["MP_CRM_S3_ENDPOINT"] = ask("S3 endpoint", valid=valid_s3_endpoint)
     env["MP_CRM_S3_BUCKET"] = ask(
-        "Private bucket dedicated to this instance", valid=lambda x: bool(x) and "/" not in x
+        "Private bucket dedicated to this instance",
+        valid=lambda x: bool(x) and "/" not in x,
     )
     env["MP_CRM_S3_REGION"] = ask("Region", "us-east-1")
     env["MP_CRM_S3_ACCESS_KEY"] = ask("S3 access key", secret=True, valid=bool)
@@ -303,18 +361,31 @@ class Administrator:
 
 
 def account():
-    email = ask("Administrator email", valid=lambda x: len(x) <= 254 and
-                re.fullmatch(r"[^\s@]+@[^\s@]+\.[a-zA-Z]{2,63}", x))
-    username = ask("Login (at least 8 letters, digits, dots or underscores)", "administrator",
-                   valid=lambda x: re.fullmatch(r"[a-z][a-z0-9._]{7,253}", x.lower())).lower()
-    display_name = ask("Display name", tr("Administrator"), valid=lambda x: 1 <= len(x.strip()) <= 200).strip()
+    email = ask("Administrator email", valid=valid_email).strip().lower()
+    username = ask(
+        "Login (at least 8 letters, digits, dots or underscores)",
+        "administrator",
+        valid=lambda x: re.fullmatch(r"[a-z][a-z0-9._]{7,253}", x.lower()),
+    ).lower()
+    display_name = ask(
+        "Display name", tr("Administrator"), valid=lambda x: 1 <= len(x.strip()) <= 200
+    ).strip()
     while True:
-        password = ask("Administrator password (14–1024 characters, Enter to generate)", secret=True,
-                       valid=lambda x: not x or 14 <= len(x) <= 1024)
+        password = ask(
+            "Administrator password (14–1024 characters, Enter to generate)",
+            secret=True,
+            valid=lambda x: not x or 14 <= len(x) <= 1024,
+        )
         if not password or password == ask("Confirm password", secret=True):
             break
         say("Passwords differ. Try again.")
-    return Administrator(email, username, display_name, password or secrets.token_urlsafe(24), not password)
+    return Administrator(
+        email,
+        username,
+        display_name,
+        password or secrets.token_urlsafe(24),
+        not password,
+    )
 
 
 def caddy_trust(root, origin):
@@ -344,7 +415,10 @@ def caddy_trust(root, origin):
             public_ca = root / ".runtime" / "caddy-root.crt"
             public_ca.write_text(certificate + "\n")
             say(
-                tr("To trust this local HTTPS site in your browser, import its public CA certificate: {path}", path=public_ca)
+                tr(
+                    "To trust this local HTTPS site in your browser, import its public CA certificate: {path}",
+                    path=public_ca,
+                )
             )
             return ssl.create_default_context(cadata=certificate)
     return None
@@ -394,7 +468,10 @@ def ready(origin, context=None, cookie_name=None):
             except (OSError, ValueError):
                 if attempt == 9:
                     raise ValueError(
-                        tr("Cannot verify {url}. Check DNS, TLS, routing and crm.sh status.", url=origin + path)
+                        tr(
+                            "Cannot verify {url}. Check DNS, TLS, routing and crm.sh status.",
+                            url=origin + path,
+                        )
                     )
                 time.sleep(2)
 
@@ -486,7 +563,11 @@ def start(root, state, credentials=None):
         elif pending.is_file():
             password = pending.read_text()
         else:
-            password = ask("Original initial password", secret=True, valid=lambda x: 14 <= len(x) <= 1024)
+            password = ask(
+                "Original initial password",
+                secret=True,
+                valid=lambda x: 14 <= len(x) <= 1024,
+            )
         run(crm + ["initialize", *arguments], cwd=root, data=password + "\n")
         for key in ("email", "username", "display_name"):
             state.pop(key, None)
@@ -500,14 +581,29 @@ def start(root, state, credentials=None):
     state["phase"] = "ready"
     store_state(root, state)
     say(tr("Ready at {origin}\nInstance directory: {root}", origin=origin, root=root))
-    say("Run bash deploy/crm.sh status from that directory. Use stop or start to control the instance.")
+    say(
+        "Run bash deploy/crm.sh status from that directory. Use stop or start to control the instance."
+    )
     if state["mode"] == "dev":
-        say("Edit app/client for live reload. Rebuild with bash deploy/crm.sh reload /new/backup/path.")
+        say(
+            "Edit app/client for live reload. Rebuild with bash deploy/crm.sh reload /new/backup/path."
+        )
     if pending.is_file():
-        warning = tr("SAVE YOUR ADMINISTRATOR PASSWORD NOW. IT WILL NOT BE SHOWN AGAIN.")
+        warning = tr(
+            "SAVE YOUR ADMINISTRATOR PASSWORD NOW. IT WILL NOT BE SHOWN AGAIN."
+        )
         bold = TTY.isatty() and "NO_COLOR" not in os.environ
-        print(("\033[1;93m" if bold else "") + "\n" + "=" * 68 + "\n" + warning +
-              "\n" + "=" * 68 + ("\033[0m" if bold else ""), file=TTY)
+        print(
+            ("\033[1;93m" if bold else "")
+            + "\n"
+            + "=" * 68
+            + "\n"
+            + warning
+            + "\n"
+            + "=" * 68
+            + ("\033[0m" if bold else ""),
+            file=TTY,
+        )
         print(pending.read_text(), file=TTY, flush=True)
         pending.unlink()
 
@@ -536,8 +632,16 @@ def choose_version(mode):
         rows = [line.split() for line in listing.splitlines()]
         say(tr("Available versions:\n{listing}", listing=listing))
         stable = next((v for v, channel in rows if channel == "stable"), None)
-        chosen = ask("Release version (latest selects the newest stable release)", "latest" if stable else "",
-                     valid=lambda x: (x == "latest" and stable is not None) or any(r[0] == x for r in rows))
+        if not stable:
+            say(
+                "There is no stable release yet. Enter an exact beta or preview version, or rerun with --source."
+            )
+        chosen = ask(
+            "Release version (latest selects the newest stable release)",
+            "latest" if stable else "",
+            valid=lambda x: (x == "latest" and stable is not None)
+            or any(r[0] == x for r in rows),
+        )
         version = stable if chosen == "latest" else chosen
     return version, local
 
@@ -563,13 +667,19 @@ def install(mode):
     while not parent.exists():
         parent = parent.parent
     if not parent.is_dir() or not os.access(parent, os.W_OK | os.X_OK):
-        raise ValueError(tr("No permission to create the installation under {path}.", path=parent))
+        raise ValueError(
+            tr("No permission to create the installation under {path}.", path=parent)
+        )
     if state_file(root).is_file():
         state = json.loads(state_file(root).read_text())
         if state["mode"] != mode:
             raise ValueError("This directory belongs to another installation mode.")
         say(
-            tr("Existing instance at {root}, phase {phase}. Configuration and accounts are preserved.", root=root, phase=tr(state["phase"]))
+            tr(
+                "Existing instance at {root}, phase {phase}. Configuration and accounts are preserved.",
+                root=root,
+                phase=tr(state["phase"]),
+            )
         )
         if ask("Start/resume and check readiness?", "no", ("yes", "no")) == "yes":
             project, _, _ = installed_settings(root)
@@ -590,19 +700,48 @@ def install(mode):
     db, cache = dependencies(env, options)
     credentials = account()
     files = storage(env)
-    say(tr("Directory: {root}\nRevision: {version}\nBrowser address: {origin}\nPostgreSQL: {db}, Redis: {cache}, files: {files}\nAdministrator: {email} ({username}, {display_name})",
-           root=root, version=version, origin=env["MP_CRM_AUTH_WEB_ORIGIN"], db=tr(db), cache=tr(cache),
-           files=tr(files), email=credentials.email, username=credentials.username, display_name=credentials.display_name))
+    say(
+        tr(
+            "Directory: {root}\nRevision: {version}\nBrowser address: {origin}\nPostgreSQL: {db}, Redis: {cache}, files: {files}\nAdministrator: {email} ({username}, {display_name})",
+            root=root,
+            version=version,
+            origin=env["MP_CRM_AUTH_WEB_ORIGIN"],
+            db=tr(db),
+            cache=tr(cache),
+            files=tr(files),
+            email=credentials.email,
+            username=credentials.username,
+            display_name=credentials.display_name,
+        )
+    )
     if db == "external":
         say(
-            tr("PostgreSQL target: {host}:{port}, database {db}, owner {owner}, TLS {tls}", host=env["MP_CRM_DATABASE_HOST"], port=env["MP_CRM_DATABASE_PORT"], db=env["POSTGRES_DB"], owner=env["POSTGRES_USER"], tls=env["MP_CRM_DATABASE_SSLMODE"])
+            tr(
+                "PostgreSQL target: {host}:{port}, database {db}, owner {owner}, TLS {tls}",
+                host=env["MP_CRM_DATABASE_HOST"],
+                port=env["MP_CRM_DATABASE_PORT"],
+                db=env["POSTGRES_DB"],
+                owner=env["POSTGRES_USER"],
+                tls=env["MP_CRM_DATABASE_SSLMODE"],
+            )
         )
     if cache == "external":
         redis = urlsplit(env["MP_CRM_CACHE_REDIS_URL"])
-        say(tr("Redis target: {host}:{port}", host=redis.hostname, port=redis.port or 6379))
+        say(
+            tr(
+                "Redis target: {host}:{port}",
+                host=redis.hostname,
+                port=redis.port or 6379,
+            )
+        )
     if files == "s3":
         say(
-            tr("S3 target: {endpoint}, bucket {bucket}, region {region}", endpoint=env["MP_CRM_S3_ENDPOINT"], bucket=env["MP_CRM_S3_BUCKET"], region=env["MP_CRM_S3_REGION"])
+            tr(
+                "S3 target: {endpoint}, bucket {bucket}, region {region}",
+                endpoint=env["MP_CRM_S3_ENDPOINT"],
+                bucket=env["MP_CRM_S3_BUCKET"],
+                region=env["MP_CRM_S3_REGION"],
+            )
         )
     if ask("Install and start?", "no", ("yes", "no")) != "yes":
         say("Cancelled.")
@@ -630,7 +769,10 @@ def free_project(base):
 def require_private(path):
     if path.stat().st_mode & 0o077:
         raise ValueError(
-            tr("{path} does not enforce private Unix permissions. Choose a Linux filesystem directory.", path=path)
+            tr(
+                "{path} does not enforce private Unix permissions. Choose a Linux filesystem directory.",
+                path=path,
+            )
         )
 
 
@@ -645,8 +787,12 @@ def write_env(stage, env):
 def clone_source(stage, version):
     repository = os.environ.get("MP_CRM_SOURCE_REPOSITORY", REPO)
     parsed = urlsplit(repository)
-    if parsed.scheme in ("http", "https") and (parsed.username or parsed.password or parsed.query):
-        raise ValueError("Use a source URL without embedded credentials or query parameters.")
+    if parsed.scheme in ("http", "https") and (
+        parsed.username or parsed.password or parsed.query
+    ):
+        raise ValueError(
+            "Use a source URL without embedded credentials or query parameters."
+        )
     while True:
         if version.startswith("-"):
             raise ValueError("Invalid source revision.")
@@ -671,14 +817,20 @@ def clone_source(stage, version):
                 os.replace(checkout, stage)
                 return run(["git", "rev-parse", "HEAD"], cwd=stage, capture=True)
         say(
-            tr("{version} predates interactive installation. Select a compatible branch or tag.", version=version)
+            tr(
+                "{version} predates interactive installation. Select a compatible branch or tag.",
+                version=version,
+            )
         )
         version = ask("Alternative Git ref (Enter to cancel)")
         if not version:
             raise ValueError("Cancelled before creating the instance.")
         if (
             ask(
-                tr("Install the reviewed configuration using {version}?", version=version),
+                tr(
+                    "Install the reviewed configuration using {version}?",
+                    version=version,
+                ),
                 "no",
                 ("yes", "no"),
             )
@@ -705,8 +857,13 @@ def acquire_image(reference):
 
 def prepare(root, project, mode, version, assets, options, env, credentials):
     root.parent.mkdir(parents=True, exist_ok=True)
-    state = {"phase": "initialize", "mode": mode, "email": credentials.email,
-             "username": credentials.username, "display_name": credentials.display_name}
+    state = {
+        "phase": "initialize",
+        "mode": mode,
+        "email": credentials.email,
+        "username": credentials.username,
+        "display_name": credentials.display_name,
+    }
     with tempfile.TemporaryDirectory(
         prefix=".mp-crm-install-", dir=root.parent
     ) as temp:
@@ -764,7 +921,9 @@ def prepare(root, project, mode, version, assets, options, env, credentials):
         )
         store_state(stage, state)
         if credentials.generated:
-            fd = os.open(pending_password(stage), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+            fd = os.open(
+                pending_password(stage), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600
+            )
             with os.fdopen(fd, "w") as out:
                 out.write(credentials.password)
         os.rename(stage, root)
@@ -782,5 +941,7 @@ if __name__ == "__main__":
         subprocess.CalledProcessError,
         KeyboardInterrupt,
     ) as error:
-        print(tr("Installation stopped. {reason}", reason=tr(str(error))), file=sys.stderr)
+        print(
+            tr("Installation stopped. {reason}", reason=tr(str(error))), file=sys.stderr
+        )
         sys.exit(1)

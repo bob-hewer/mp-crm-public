@@ -3,6 +3,7 @@
 import os
 
 RU = {
+    "There is no stable release yet. Enter an exact beta or preview version, or rerun with --source.": "Стабильного релиза пока нет. Введите точную версию beta или preview либо запустите установщик с --source.",
     "yes": "да",
     "no": "нет",
     "local": "локальное",

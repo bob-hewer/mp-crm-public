@@ -1,5 +1,6 @@
 """Public pipe/terminal contract and private configuration encoding."""
 
+import importlib
 import sys
 import os
 from pathlib import Path
@@ -13,7 +14,7 @@ import unittest
 
 DEPLOY = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(DEPLOY))
-import install as installer
+installer = importlib.import_module("install")
 
 
 class InstallTests(unittest.TestCase):
@@ -92,7 +93,13 @@ esac
                     ("Administrator password", "short"),
                     ("Administrator password", "private-test-value"),
                     ("Confirm password", "private-test-value"),
-                    ("Connect external S3", ""),
+                    ("Connect external S3", "yes"),
+                    ("S3 endpoint", "https://objects.example.org"),
+                    ("Private bucket", "installer-check"),
+                    ("Region", ""),
+                    ("S3 access key", "example-access-credential"),
+                    ("S3 secret key", "example-secret-credential"),
+                    ("S3 session token", "example-session-credential"),
                     ("Install and start?", "no"),
                 ]
             )
@@ -131,7 +138,17 @@ esac
             self.assertIn(b"Redis: bundled", transcript)
             self.assertIn(b"Example Person", transcript)
             self.assertNotIn(b"Compose project name", transcript)
-            self.assertNotIn(b"private-test-value", transcript)
+            self.assertIn(
+                b"S3 target: https://objects.example.org, bucket installer-check, region us-east-1",
+                transcript,
+            )
+            for private in (
+                b"private-test-value",
+                b"example-access-credential",
+                b"example-secret-credential",
+                b"example-session-credential",
+            ):
+                self.assertNotIn(private, transcript)
             self.assertFalse(target.exists())
 
     def test_checkout_is_readable_by_container_and_settings_stay_private(self):
@@ -195,22 +212,79 @@ esac
         self.assertEqual(len(set(passwords)), 3)
         self.assertTrue(all(passwords))
 
-        custom, _ = configure(**{
-            "Customize database and cache settings?": "yes", "PostgreSQL port": "5543",
-            "Database name": "crm_trial", "Database owner password (Enter to generate)": "test-owner",
-            "Redis port": "6381", "Redis namespace (optional)": "trial",
-        })
+        custom, _ = configure(
+            **{
+                "Customize database and cache settings?": "yes",
+                "PostgreSQL port": "5543",
+                "Database name": "crm_trial",
+                "Database owner password (Enter to generate)": "test-owner",
+                "Redis port": "6381",
+                "Redis namespace (optional)": "trial",
+            }
+        )
         self.assertEqual(custom["MP_CRM_DATABASE_PORT"], "5543")
         self.assertEqual(custom["POSTGRES_DB"], "crm_trial")
         self.assertEqual(custom["POSTGRES_PASSWORD"], "test-owner")
         self.assertEqual(custom["MP_CRM_CACHE_REDIS_URL"], "redis://redis:6381/0")
         self.assertEqual(custom["MP_CRM_CACHE_NAMESPACE"], "trial")
 
-        external = {"Redis": "external", "Redis URL (hidden)": "rediss://cache.example.org/1"}
+        external = {
+            "Redis": "external",
+            "Redis URL (hidden)": "rediss://cache.example.org/1",
+        }
         first, options = configure(**external)
         second, _ = configure(**external)
         self.assertNotIn("--cache", options)
-        self.assertNotEqual(first["MP_CRM_CACHE_NAMESPACE"], second["MP_CRM_CACHE_NAMESPACE"])
+        self.assertNotEqual(
+            first["MP_CRM_CACHE_NAMESPACE"], second["MP_CRM_CACHE_NAMESPACE"]
+        )
+
+    def test_interrupted_password_delivery(self):
+        import io
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            state = {"mode": "source", "phase": "verify"}
+            installer.store_state(root, state)
+            pending = installer.pending_password(root)
+            pending.write_text("example-generated-password")
+            terminal = io.StringIO()
+            with (
+                patch.object(installer, "run"),
+                patch.object(installer, "TTY", terminal),
+                patch.object(
+                    installer,
+                    "installed_settings",
+                    return_value=("project", "https://localhost", "cookie"),
+                ),
+                patch.object(installer, "caddy_trust"),
+                patch.object(
+                    installer, "ready", side_effect=[ValueError("offline"), None, None]
+                ),
+            ):
+                with self.assertRaisesRegex(ValueError, "offline"):
+                    installer.start(root, state)
+                self.assertNotIn(pending.read_text(), terminal.getvalue())
+                installer.start(root, state)
+                installer.start(root, state)
+            self.assertFalse(pending.exists())
+            self.assertEqual(terminal.getvalue().count("example-generated-password"), 1)
+            self.assertIn("IT WILL NOT BE SHOWN AGAIN", terminal.getvalue())
+
+    def test_domain_and_administrator_email(self):
+        for domain in ("LocalHost", "crm.example.org"):
+            self.assertTrue(installer.valid_domain(domain))
+        for domain in (
+            "127.0.0.1",
+            "127.0.0.2",
+            "site.localhost",
+            "https://example.org",
+        ):
+            self.assertFalse(installer.valid_domain(domain))
+        self.assertTrue(installer.valid_email("User.Name+crm@example.org"))
+        for mailbox in ("two..dots@example.org", "user@-host.org", "юзер@example.org"):
+            self.assertFalse(installer.valid_email(mailbox))
 
     def test_external_service_url_contract(self):
         self.assertTrue(installer.valid_redis_url("rediss://user:p%40ss@cache.local/1"))
