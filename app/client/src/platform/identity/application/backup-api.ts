@@ -10,6 +10,7 @@ const dependencyIssue = z.object({
   field: z.string(),
   reference: z.string().nullable(),
   expected: z.string(),
+  schemaSource: z.enum(['archive', 'destination']).optional(),
   reason: z.string(),
 });
 export const dependencyIssues = z.array(dependencyIssue);
@@ -25,6 +26,9 @@ const preview = z.object({
       kept: z.number().optional(),
       fields: z.array(z.string()).optional(),
       required: z.array(z.string()).optional(),
+      archiveFields: z.array(z.string()).optional(),
+      archiveRequired: z.array(z.string()).optional(),
+      schemaSource: z.enum(['archive', 'destination']).optional(),
       dependencies: z.array(z.string()).optional(),
     }),
   ),

@@ -116,6 +116,15 @@ calculations and layout paths. Record previews use the resulting compiled table
 descriptors. Selected permission rules are checked against the resulting
 objects and fields using the role editor's validator.
 
+For each record section, discovery returns the installed field choices when
+available and the archived choices when its object definition is included.
+Selecting or withdrawing an object replacement switches the field picker to
+that definition. A full record import omits the field mask. A partial import
+sends the explicitly selected fields and the fields required by the effective
+definition. Preview and restore validate that mask against the same schema.
+Field-selection diagnostics identify the key and schema source. Record-value
+diagnostics identify the archived record separately.
+
 Replacement approvals select the archive's version of the indicated
 destination resource. Unapproved replacements keep the installed version.
 Personal appearance settings belong to the user preferences section and

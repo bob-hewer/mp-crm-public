@@ -326,7 +326,7 @@ async def _check_incompatible_record_selection(
     for target, issue in (
         (record_id, "invalidReference"),
         (uuid4(), "missingTarget"),
-        (None, "invalidRow"),
+        (None, "unknownRecordColumn"),
     ):
         modified = sections.copy()
         rows = json.loads(sections[selection[0]])
@@ -345,8 +345,8 @@ async def _check_incompatible_record_selection(
         assert problem["section"] == selection[0]
         assert problem["identity"] == str(record_id)
         assert problem["reason"] == issue
-        assert problem["field"] == ("producer" if target else "values")
-        assert problem["reference"] == (str(target) if target else None)
+        assert problem["field"] == ("producer" if target else "uninstalled")
+        assert problem["reference"] == (str(target) if target else "uninstalled")
         with pytest.raises(InvalidBackupError, match="Archive dependencies"):
             await process(incompatible, apply=True)
     current = await uow.execute(lambda: backup.export(actor, selection))

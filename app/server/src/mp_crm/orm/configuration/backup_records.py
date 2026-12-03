@@ -247,6 +247,41 @@ class BackupRecordStore:
             await self.put_rows(table, edges)
 
 
+@dataclass(frozen=True)
+class _RecordColumns:
+    columns: frozenset[str]
+    non_nullable: frozenset[str]
+    schema_source: str
+    retained: bool
+
+    def issues(self, owner: str, identity: str, values: Row) -> list[Row]:
+        # Retirement publication can materialize columns absent from the preview
+        # descriptor. Preserve its shape exception while checking known NOT NULLs.
+        missing = self.columns - values.keys() if not self.retained else set[str]()
+        unknown = values.keys() - self.columns if not self.retained else set[str]()
+        nulls = {
+            key for key in self.non_nullable & values.keys() if values[key] is None
+        }
+        return [
+            dependency_issue(
+                section=f"records:{owner}",
+                entity="record",
+                identity=identity,
+                field=key,
+                reference=key,
+                expected="field",
+                reason=reason,
+            )
+            | {"schemaSource": self.schema_source}
+            for reason, keys in (
+                ("missingRecordColumn", missing),
+                ("unknownRecordColumn", unknown),
+                ("nullRecordColumn", nulls),
+            )
+            for key in sorted(keys)
+        ]
+
+
 async def validate_record_selection(
     store: BackupRecordStore,
     plan: RestorePlan,
@@ -284,18 +319,25 @@ async def validate_record_selection(
             if f"entity:{owner}" not in sections
             else descriptor
         )
-        columns = set(physical.records.c.keys())
+        columns = _RecordColumns(
+            frozenset(physical.records.c.keys()),
+            frozenset(col.name for col in physical.records.c if not col.nullable),
+            "archive" if f"entity:{owner}" in sections else "destination",
+            owner in retained,
+        )
         for identity, row in rows.items():
             selected.setdefault(identity, set()).add(owner)
             targets = descriptor.targets(row)
             values = cast("Row", row["values"])
-            if targets is None or (owner not in retained and values.keys() != columns):
+            archive_id = plan.archive_ids.get(identity, identity)
+            plan.issues.extend(columns.issues(owner, archive_id, values))
+            if targets is None:
                 plan.issues.append(
                     dependency_issue(
                         section=section,
                         entity="record",
-                        identity=plan.archive_ids.get(identity, identity),
-                        field="relations" if targets is None else "values",
+                        identity=archive_id,
+                        field="relations",
                         reference=None,
                         expected="row",
                         reason="invalidRow",

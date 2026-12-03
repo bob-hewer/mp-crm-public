@@ -70,7 +70,7 @@
   "backupReason_conflictingCredentials": "Multiple archive accounts provide different password hashes for this account. Resolve the conflicting identities or exclude password hashes.",
   "backupReason_invalidRow": "The archived row does not match the destination schema. Check the selected configuration and source archive.",
   "backupReason_checksumMismatch": "File contents do not match the attachment metadata. Export an intact copy of the file.",
-  "backupReviewChanges": "Replacement choices have changed since the first preview. Review the current values before continuing.",
+  "backupReviewChanges": "Fields or replacement choices have changed. Review the current selection and run preview again.",
   "backupExpected_taskBoardList": "list settings for the board",
   "backupExpected_taskBoard": "a task board",
   "backupExpected_taskStage": "a stage of the referenced board",
@@ -87,5 +87,13 @@
   "backupExpected_contributionOwner": "a file or comment owned by the same record and field",
   "backupExpected_rootOwner": "the CRM record owning the root task",
   "backupReason_uniqueConflict": "Another record already uses the unique values of these fields. Correct the source data or exclude this section.",
-  "backupReason_ownerChanged": "This contribution is already bound to another record or field. Keep the existing contribution, or correct its ownership in the source installation."
+  "backupReason_ownerChanged": "This contribution is already bound to another record or field. Keep the existing contribution, or correct its ownership in the source installation.",
+  "backupReason_unknownSelectedField": "{value1}.{value2} is absent from {value3}. Check the updated field selection and run preview again.",
+  "backupReason_missingRequiredField": "{value1}.{value2} must be included under {value3}. Required and calculated fields are selected automatically. Run preview again.",
+  "backupFieldSchema_archive": "the accepted archive definition",
+  "backupFieldSchema_destination": "the installed definition",
+  "backupFieldSchema_effective": "the resulting definition",
+  "backupReason_missingRecordColumn": "{value1}, record {value2}: the archive is missing column {value3}, which belongs to {value4}.",
+  "backupReason_unknownRecordColumn": "{value1}, record {value2}: column {value3} is absent from {value4}.",
+  "backupReason_nullRecordColumn": "{value1}, record {value2}: column {value3} contains null, which is invalid under {value4}."
 }

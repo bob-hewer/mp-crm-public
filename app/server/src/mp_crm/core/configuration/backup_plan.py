@@ -40,6 +40,24 @@ def rows_in(payload: bytes) -> dict[str, Row]:
     return cast("dict[str, Row]", rows)
 
 
+def record_fields(schema: Row) -> dict[str, Row]:
+    fields = schema.get("fields", {})
+    if not is_string_object(fields) or not all(
+        is_string_object(spec) for spec in fields.values()
+    ):
+        msg = "Invalid field definitions in archive object"
+        raise InvalidBackupError(msg)
+    return cast("dict[str, Row]", fields)
+
+
+def required_record_fields(fields: dict[str, Row]) -> set[str]:
+    return {
+        key
+        for key, spec in fields.items()
+        if spec.get("required") or spec.get("calculation")
+    }
+
+
 @dataclass
 class RestorePlan:
     replacements: dict[str, str]
@@ -131,20 +149,16 @@ class RestorePlan:
         title_field: str = "",
         preserved: int = 0,
     ) -> None:
-        required = {
-            key
-            for key, spec in field_defs.items()
-            if spec.get("required") or spec.get("calculation")
-        }
+        required = required_record_fields(field_defs)
         if selected is not None:
             chosen = set(selected)
-            if chosen - field_defs.keys() or required - chosen:
-                msg = f"Unknown or missing required field selection in {section}"
-                raise InvalidBackupError(msg)
-            incoming = {
-                key: choose_fields(row, existing.get(key), chosen, field_defs)
-                for key, row in incoming.items()
-            }
+            issues = self._field_selection_issues(section, field_defs, required, chosen)
+            self.issues.extend(issues)
+            if not issues:
+                incoming = {
+                    key: choose_fields(row, existing.get(key), chosen, field_defs)
+                    for key, row in incoming.items()
+                }
         first_conflict = len(self.conflicts)
         changed = {
             key: row
@@ -176,6 +190,44 @@ class RestorePlan:
                 "required": sorted(required),
             }
         )
+
+    def describe_record_schema(
+        self, owner: str, schema: Row, offered: bytes | None, dependencies: list[str]
+    ) -> None:
+        report = self.sections[-1]
+        report["dependencies"] = dependencies
+        if schema:
+            report["schemaSource"] = (
+                "archive" if f"entity:{owner}" in self.schema else "destination"
+            )
+        if offered is not None:
+            # Discovery supplies both choices before any replacement is approved.
+            fields = record_fields(json_object(offered))
+            report["archiveFields"] = list(fields)
+            report["archiveRequired"] = sorted(required_record_fields(fields))
+
+    def _field_selection_issues(
+        self, section: str, fields: dict[str, Row], required: set[str], chosen: set[str]
+    ) -> list[Row]:
+        owner = section.removeprefix("records:")
+        source = "archive" if f"entity:{owner}" in self.schema else "destination"
+        return [
+            dependency_issue(
+                section=section,
+                entity=owner,
+                identity=None,
+                field=key,
+                reference=key,
+                expected="field",
+                reason=reason,
+            )
+            | {"schemaSource": source}
+            for reason, keys in (
+                ("unknownSelectedField", chosen - fields.keys()),
+                ("missingRequiredField", required - chosen),
+            )
+            for key in sorted(keys)
+        ]
 
     def _record_conflicts(
         self,

@@ -124,6 +124,178 @@ for (const mobile of [false, true])
       ]);
     });
 
+    test('uses the accepted schema for implicit and explicit field selections', async ({
+      page,
+    }) => {
+      const section = 'records:MigrationExample';
+      const original = ['name', 'fromDiscovery'];
+      const installed = ['name', 'oldProfile', 'keepValue', 'skipValue'];
+      const accepted = ['name', 'keepValue', 'computedValue', 'newOptional'];
+      const reports: Record<string, string[]>[] = [];
+      const restored: Record<string, string[]>[] = [];
+      await page.route('**/__backup_fixture__/*', async (route) => {
+        const op = route.request().url().split('/').pop();
+        if (op === 'catalogue') return route.fulfill({ json: [section] });
+        const request = route.request().postDataJSON();
+        const discovery = request.selection === undefined;
+        if (op === 'restore') restored.push(request.fields);
+        else if (!discovery) reports.push(request.fields);
+        const firstSelection = reports.length === 1;
+        const stale = reports.length === 2;
+        const fields = discovery ? original : firstSelection ? installed : accepted;
+        const issues = stale
+          ? [
+              { field: 'oldProfile', reason: 'unknownSelectedField', schemaSource: 'archive' },
+              { field: 'computedValue', reason: 'missingRequiredField', schemaSource: 'archive' },
+            ].map((problem) => ({
+              ...problem,
+              code: 'dependency',
+              section,
+              entity: 'MigrationExample',
+              identity: null,
+              reference: null,
+              expected: 'field',
+              stage: 'resolveDependencies',
+            }))
+          : [];
+        return route.fulfill({
+          json: {
+            sections: [
+              {
+                key: section,
+                fields,
+                required: fields.includes('computedValue') ? ['name', 'computedValue'] : ['name'],
+                count: 2,
+                created: 2,
+                updated: 0,
+                kept: 0,
+              },
+            ],
+            conflicts: [],
+            issues,
+            changedRecords: 2,
+            skippedConflicts: 0,
+          },
+        });
+      });
+      await page.goto(`${fixture}/tests/fixtures/backup.html`);
+      await page.getByRole('button', { name: 'Восстановить из архива' }).click();
+      await page.locator('input[type=file]').setInputFiles({
+        name: 'schema.zip',
+        mimeType: 'application/zip',
+        buffer: Buffer.from('zip'),
+      });
+      const preview = page.getByRole('button', { name: 'Проверить выбранное' });
+      await page.getByText('Поля объекта', { exact: true }).click();
+      await expect(page.getByRole('checkbox', { name: 'fromDiscovery' })).toBeChecked();
+      await preview.click();
+      await expect(page.getByRole('checkbox', { name: 'fromDiscovery' })).toHaveCount(0);
+      await expect(page.getByRole('checkbox', { name: 'oldProfile' })).toBeChecked();
+      expect(reports).toEqual([{}]);
+      await page.getByRole('checkbox', { name: 'skipValue' }).uncheck();
+      await preview.click();
+      const diagnosis = page.getByRole('alert');
+      await expect(diagnosis).toContainText('MigrationExample.oldProfile');
+      await expect(diagnosis).toContainText('принятом определении объекта из архива');
+      await expect(diagnosis).toContainText('MigrationExample.computedValue');
+      const required = page.getByRole('checkbox', { name: 'computedValue' });
+      await expect(required).toBeDisabled();
+      await expect(required).toBeChecked();
+      await expect(page.getByRole('checkbox', { name: 'newOptional' })).not.toBeChecked();
+      await expect(page.getByRole('checkbox', { name: 'oldProfile' })).toHaveCount(0);
+      await expect(page.getByRole('button', { name: 'Восстановить выбранное' })).toHaveCount(0);
+      await preview.click();
+      await expect(page.getByRole('region', { name: 'План восстановления' })).toBeVisible();
+      expect(reports[1]).toEqual({ [section]: ['name', 'oldProfile', 'keepValue'] });
+      expect(reports[2]).toEqual({ [section]: ['name', 'keepValue', 'computedValue'] });
+      await page.getByRole('checkbox', { name: 'newOptional' }).check();
+      await preview.click();
+      await page.getByRole('button', { name: 'Восстановить выбранное' }).click();
+      await expect(page.getByRole('status')).toContainText('Восстановлено');
+      expect(reports[3]).toEqual({});
+      expect(restored).toEqual([{}]);
+    });
+
+    test('switches record fields immediately with the object definition choice', async ({
+      page,
+    }) => {
+      const object = 'entity:Contact',
+        records = 'records:Contact',
+        token = object + '/';
+      const sourceFields = ['archivedName', 'shared', 'archiveNote'];
+      const destinationFields = ['localName', 'shared', 'localNote'];
+      const masks: Record<string, string[]>[] = [];
+      await page.route('**/__backup_fixture__/*', async (route) => {
+        const op = route.request().url().split('/').pop();
+        if (op === 'catalogue') return route.fulfill({ json: [object, records] });
+        const request = route.request().postDataJSON();
+        if (request.selection) masks.push(request.fields);
+        const useArchive =
+          request.selection?.includes(object) && request.replacements?.[token] === 'r1';
+        return route.fulfill({
+          json: {
+            sections: [
+              { key: object, count: 1 },
+              {
+                key: records,
+                count: 1,
+                fields: useArchive ? sourceFields : destinationFields,
+                required: [useArchive ? 'archivedName' : 'localName'],
+                archiveFields: sourceFields,
+                archiveRequired: ['archivedName'],
+                schemaSource: useArchive ? 'archive' : 'destination',
+              },
+            ],
+            conflicts: [{ section: object, item: '', token, revision: 'r1' }],
+            changedRecords: 0,
+            skippedConflicts: 0,
+          },
+        });
+      });
+      await page.goto(`${fixture}/tests/fixtures/backup.html`);
+      await page.getByRole('button', { name: 'Восстановить из архива' }).click();
+      await page
+        .locator('input[type=file]')
+        .setInputFiles({
+          name: 'contact.zip',
+          mimeType: 'application/zip',
+          buffer: Buffer.from('zip'),
+        });
+      await page.getByText('Поля объекта', { exact: true }).click();
+      const fields = page.locator('details');
+      const local = fields.getByRole('checkbox', { name: 'localName' }),
+        archived = fields.getByRole('checkbox', { name: 'archivedName' });
+      await expect(local).toBeDisabled();
+      await expect(archived).toHaveCount(0);
+      const replace = page
+        .getByRole('group', { name: 'Замена существующих данных' })
+        .getByRole('checkbox');
+      const definition = page.getByRole('checkbox', { name: /.*Контакт.*\(1\)/ }).first();
+      await replace.check();
+      await expect(archived).toBeDisabled();
+      await expect(local).toHaveCount(0);
+      await definition.uncheck();
+      await expect(local).toBeDisabled();
+      await expect(archived).toHaveCount(0);
+      await definition.check();
+      await expect(archived).toBeDisabled();
+      await replace.uncheck();
+      await expect(local).toBeDisabled();
+      expect(masks).toEqual([]);
+      await replace.check();
+      await page.getByRole('button', { name: 'Проверить выбранное' }).click();
+      await expect(page.getByRole('region', { name: 'План восстановления' })).toBeVisible();
+      expect(masks).toEqual([{}]);
+      await fields.getByRole('checkbox', { name: 'archiveNote' }).uncheck();
+      await replace.uncheck();
+      await expect(fields.getByRole('checkbox', { name: 'localNote' })).not.toBeChecked();
+      await replace.check();
+      await expect(fields.getByRole('checkbox', { name: 'archiveNote' })).not.toBeChecked();
+      await page.getByRole('button', { name: 'Проверить выбранное' }).click();
+      await expect(page.getByRole('region', { name: 'План восстановления' })).toBeVisible();
+      expect(masks[1]).toEqual({ [records]: ['archivedName', 'shared'] });
+    });
+
     test('explains which passwords and preferences are replaced before restoring', async ({
       page,
     }) => {

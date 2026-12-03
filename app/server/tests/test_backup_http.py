@@ -395,3 +395,136 @@ def test_selected_preview_reports_each_missing_favorite_dependency() -> None:
         assert token not in json.loads(decode_archive(after.content)["preferences"])
 
     run_http_scenario(scenario)
+
+
+def test_factory_contact_field_selection_uses_the_accepted_schema() -> None:  # noqa: PLR0915 - two independent installations.
+    object_key = "Contact"
+    entity, records = f"entity:{object_key}", f"records:{object_key}"
+    base = "/api/admin/backup"
+    selection = [entity, records]
+    archive = b""
+    source_record = ""
+
+    async def source(client: httpx.AsyncClient, _harness: IdentityHarness) -> None:
+        nonlocal archive, source_record
+        csrf, _ = await login_client(client)
+        headers = {"X-CSRF-Token": csrf}
+        response = await client.get("/api/admin/configuration/export", headers=headers)
+        assert response.status_code == HTTPStatus.OK, response.text
+        bundle = response.json()["bundle"]
+        contact = next(row for row in bundle["entities"] if row["key"] == object_key)
+        assert contact["titleField"] == "name"
+        assert contact["fields"]["name"]["required"]
+        assert "contactCode" not in contact["fields"]
+        contact["fields"]["contactCode"] = {"type": "short_text", "required": True}
+        proposed = await client.post(
+            "/api/admin/configuration/plan", headers=headers, json={"bundle": bundle}
+        )
+        assert proposed.status_code == HTTPStatus.OK, proposed.text
+        plan = proposed.json()
+        published = await client.post(
+            "/api/admin/configuration/publish",
+            headers=headers,
+            json={
+                "bundle": bundle,
+                "expectedRevision": plan["baseRevision"],
+                "expectedSourceDigest": plan["sourceDigest"],
+            },
+        )
+        assert published.status_code == HTTPStatus.OK, published.text
+        source_record = await TaskTestRecords(client, headers).create(
+            object_key,
+            name="Synthetic contact",
+            contactCode="SRC-42",
+        )
+        exported = await client.post(
+            f"{base}/export", headers=headers, json={"selection": selection}
+        )
+        assert exported.status_code == HTTPStatus.OK, exported.text
+        archive = exported.content
+
+    async def destination(client: httpx.AsyncClient, _harness: IdentityHarness) -> None:
+        csrf, _ = await login_client(client)
+        headers = {"X-CSRF-Token": csrf}
+        payload = {"archive": base64.b64encode(archive).decode()}
+        discovery = await client.post(f"{base}/preview", headers=headers, json=payload)
+        assert discovery.status_code == HTTPStatus.OK, discovery.text
+        initial = next(
+            row for row in discovery.json()["sections"] if row["key"] == records
+        )
+        assert initial["schemaSource"] == "destination"
+        assert "name" in initial["required"]
+        assert "contactCode" in initial["archiveFields"]
+        assert "contactCode" in initial["archiveRequired"]
+        assert "contactCode" not in initial["fields"]
+        conflict = next(
+            c for c in discovery.json()["conflicts"] if c["section"] == entity
+        )
+        chosen = payload | {
+            "selection": selection,
+            "replacements": {conflict["token"]: conflict["revision"]},
+        }
+        # A cached selection can also name a field removed before the upload.
+        stale = chosen | {"fields": {records: [*initial["fields"], "retiredCode"]}}
+
+        invalid = await client.post(f"{base}/preview", headers=headers, json=stale)
+        assert invalid.status_code == HTTPStatus.OK, invalid.text
+        assert {
+            (i["section"], i["field"], i["reason"]) for i in invalid.json()["issues"]
+        } == {
+            (records, "contactCode", "missingRequiredField"),
+            (records, "retiredCode", "unknownSelectedField"),
+        }
+        assert all(
+            issue["schemaSource"] == "archive" for issue in invalid.json()["issues"]
+        )
+        rejected = await client.post(f"{base}/restore", headers=headers, json=stale)
+        assert rejected.status_code == HTTPStatus.UNPROCESSABLE_ENTITY, rejected.text
+        assert rejected.json()["error"]["details"]["issues"] == invalid.json()["issues"]
+        before = await client.post(
+            f"{base}/export", headers=headers, json={"selection": selection}
+        )
+        assert before.status_code == HTTPStatus.OK, before.text
+        unchanged = decode_archive(before.content)
+        assert json.loads(unchanged[records]) == {}
+        assert "contactCode" not in json.loads(unchanged[entity])["fields"]
+
+        preview = await client.post(f"{base}/preview", headers=headers, json=chosen)
+        assert preview.status_code == HTTPStatus.OK, preview.text
+        assert preview.json()["issues"] == []
+        section = next(
+            row for row in preview.json()["sections"] if row["key"] == records
+        )
+        assert section["schemaSource"] == "archive"
+        assert section["fields"] == initial["archiveFields"]
+        assert section["required"] == initial["archiveRequired"]
+        assert "contactCode" in section["required"]
+        assert "retiredCode" not in section["fields"]
+        for attempt in range(2):
+            restored = await client.post(
+                f"{base}/restore", headers=headers, json=chosen
+            )
+            assert restored.status_code == HTTPStatus.OK, restored.text
+            assert restored.json()["changedRecords"] == (1 if attempt == 0 else 0)
+            again = await client.post(f"{base}/preview", headers=headers, json=chosen)
+            assert again.status_code == HTTPStatus.OK, again.text
+            assert again.json()["issues"] == []
+            assert any(
+                row["section"] == records and row.get("duplicate")
+                for row in again.json()["conflicts"]
+            )
+
+        exported = await client.post(
+            f"{base}/export", headers=headers, json={"selection": [records]}
+        )
+        assert exported.status_code == HTTPStatus.OK, exported.text
+        (target_record,) = json.loads(decode_archive(exported.content)[records])
+        assert target_record != source_record
+        current = await client.get(
+            f"/api/records/{object_key}/{target_record}", headers=headers
+        )
+        assert current.status_code == HTTPStatus.OK, current.text
+        assert current.json()["values"]["contactCode"] == "SRC-42"
+
+    run_http_scenario(source)
+    run_http_scenario(destination)

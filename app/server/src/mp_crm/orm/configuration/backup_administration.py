@@ -25,7 +25,12 @@ from mp_crm.core.configuration.backup_document_refs import (
     relation_field_targets,
 )
 from mp_crm.core.configuration.backup_feed import normalize_feed_fields
-from mp_crm.core.configuration.backup_plan import RestorePlan, json_object, rows_in
+from mp_crm.core.configuration.backup_plan import (
+    RestorePlan,
+    json_object,
+    record_fields,
+    rows_in,
+)
 from mp_crm.core.configuration.backup_projection import (
     DocumentRecordReference,
     archived_human_administrators,
@@ -238,6 +243,7 @@ class BackupAdministration:
         docs, data_keys = self._plan_documents(
             plan, bundle, identities, archive, keys, current
         )
+        discovery = selection is None and not apply
         for section in sorted(data_keys):
             payload = archive[section]
             entity = section[8:]
@@ -260,10 +266,7 @@ class BackupAdministration:
             schema: Row = {}
             if section.startswith("records:"):
                 source = plan.schema.get(
-                    "entity:" + entity,
-                    current.get(
-                        "entity:" + entity, archive.get("entity:" + entity, b"{}")
-                    ),
+                    "entity:" + entity, current.get("entity:" + entity, b"{}")
                 )
                 schema = json_object(source)
             if section != "settings":
@@ -271,7 +274,7 @@ class BackupAdministration:
                     incoming,
                     section,
                     identities.aliases,
-                    discovery=selection is None and not apply,
+                    discovery=discovery,
                 )
             if section == "collaboration":
                 normalize_feed_fields(
@@ -279,13 +282,13 @@ class BackupAdministration:
                 )
                 incoming = plan_feed_sequences(incoming, existing)
             self._project_documents(docs, plan, section, incoming)
-            field_defs = cast("dict[str, Row]", schema.get("fields", {}))
+            field_defs = record_fields(schema)
             plan.add_rows(
                 section,
                 incoming,
                 existing,
                 field_defs,
-                (fields or {}).get(section),
+                (fields or {}).get(section) if schema else None,
                 str(schema.get("titleField", "")),
                 preserved=len(
                     installation.protected_users.intersection(rows_in(payload))
@@ -294,8 +297,11 @@ class BackupAdministration:
                 else 0,
             )
             if section.startswith("records:"):
-                plan.sections[-1]["dependencies"] = relation_dependencies(
-                    incoming, schema
+                plan.describe_record_schema(
+                    entity,
+                    schema,
+                    archive.get(f"entity:{entity}") if discovery else None,
+                    relation_dependencies(incoming, schema),
                 )
         await self._finish_plan(
             actor, bundle, tables, plan, apply=apply, selection=selection
@@ -425,6 +431,15 @@ class BackupAdministration:
             await self._label_account_conflicts(plan.conflicts, users)
         # Discovery reports choices. Only a selected plan has a resulting model.
         if not apply and selection is None:
+            return
+        # A stale explicit field list cannot produce projected record values.
+        # Return the effective field choices so the operator can review them.
+        if any(
+            issue.get("reason") in {"unknownSelectedField", "missingRequiredField"}
+            for issue in plan.issues
+        ):
+            if apply:
+                plan.require_complete()
             return
         await self._check_selection(bundle, tables, plan)
         if apply:

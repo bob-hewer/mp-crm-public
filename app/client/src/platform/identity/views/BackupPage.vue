@@ -47,6 +47,17 @@ const visibleIssues = computed(() => dependencyError.value?.issues ?? selectionI
 function issueMessage(issue: BackupPreview['issues'][number]) {
   if (issue.code !== 'dependency')
     return uiText('backupIssue_' + issue.code, title(issue.section), issue.count);
+  const source = t('backupFieldSchema_' + (issue.schemaSource ?? 'effective'));
+  if (issue.reason === 'missingRequiredField' || issue.reason === 'unknownSelectedField')
+    return uiText('backupReason_' + issue.reason, issue.entity, issue.field, source);
+  if (['missingRecordColumn', 'unknownRecordColumn', 'nullRecordColumn'].includes(issue.reason))
+    return uiText(
+      'backupReason_' + issue.reason,
+      title(issue.section),
+      issue.identity ?? t('backupIssueUnknownIdentity'),
+      issue.field,
+      source,
+    );
   const unidentified = t('backupIssueUnknownIdentity');
   return uiText(
     'backupIssueDependency',
@@ -62,6 +73,10 @@ function issueMessage(issue: BackupPreview['issues'][number]) {
   );
 }
 const fieldSelection = ref<Record<string, string[]>>({});
+type SchemaSource = 'destination' | 'archive';
+type Section = BackupPreview['sections'][number];
+type FieldList = { fields: string[]; required: string[] };
+const fieldSchemas = ref<Record<string, Partial<Record<SchemaSource, FieldList>>>>({});
 const replacements = ref<Record<string, string>>({});
 watch(
   [selection, fieldSelection, replacements],
@@ -69,13 +84,34 @@ watch(
     reviewedPlan.value = undefined;
     selectionIssues.value = [];
   },
-  { deep: true },
+  { deep: true, flush: 'sync' },
 );
 const busy = ref(false);
 const canRetryRead = ref(false);
 const restored = ref<{ changed: number; skipped: number }>();
 let uploadRevision = 0;
 let operationRevision = 0;
+function fieldSource(row: Section): SchemaSource {
+  const definition = 'entity:' + row.key.slice('records:'.length);
+  if (!selection.value.includes(definition)) return 'destination';
+  const conflict = preview.value?.conflicts.find((item) => item.section === definition);
+  return !conflict || replacements.value[conflict.token] === conflict.revision
+    ? 'archive'
+    : 'destination';
+}
+
+function visibleSection(row: Section) {
+  const choices = fieldSchemas.value[row.key];
+  if (!choices) return row;
+  const source = fieldSource(row);
+  return {
+    ...row,
+    fields: choices[source]?.fields ?? [],
+    required: choices[source]?.required ?? [],
+    schemaSource: source,
+  };
+}
+
 const sections = computed(() =>
   mode.value === 'export'
     ? catalogue.value.map((key) => ({
@@ -84,8 +120,25 @@ const sections = computed(() =>
         fields: undefined,
         required: undefined,
         dependencies: undefined,
+        schemaSource: undefined,
+        archiveFields: undefined,
       }))
-    : (preview.value?.sections ?? []),
+    : (preview.value?.sections.map(visibleSection) ?? []),
+);
+function includedFields(key: string, fields: string[], required?: string[]) {
+  const explicit = fieldSelection.value[key];
+  return explicit
+    ? fields.filter((name) => explicit.includes(name) || required?.includes(name))
+    : fields;
+}
+const selectedFields = computed(() =>
+  Object.fromEntries(
+    sections.value
+      .filter(
+        (row) => selection.value.includes(row.key) && fieldSelection.value[row.key] !== undefined,
+      )
+      .map((row) => [row.key, includedFields(row.key, row.fields ?? [], row.required)]),
+  ),
 );
 const ordinarySections = computed(() => sections.value.filter((row) => row.key !== 'credentials'));
 const selectedOrdinary = computed(
@@ -108,6 +161,50 @@ const replacementConflicts = computed(() => {
       : row,
   );
 });
+function toggleField(
+  section: string,
+  fields: string[],
+  required: string[] | undefined,
+  name: string,
+  checked: boolean,
+) {
+  // Keep the explicit selection across schema switches. Hidden optional fields
+  // become selected again only when the user selected them in that definition.
+  const current = new Set(fieldSelection.value[section] ?? fields);
+  if (checked) current.add(name);
+  else current.delete(name);
+  if (fields.every((key) => current.has(key) || required?.includes(key)))
+    delete fieldSelection.value[section];
+  else fieldSelection.value[section] = [...current];
+}
+
+function discoverFields(report: BackupPreview) {
+  fieldSchemas.value = {};
+  for (const row of report.sections) {
+    if (!row.archiveFields || !row.fields) continue;
+    const source = row.schemaSource ?? 'destination';
+    fieldSchemas.value[row.key] = {
+      archive: { fields: row.archiveFields, required: row.archiveRequired ?? [] },
+      [source]: { fields: row.fields, required: row.required ?? [] },
+    };
+  }
+}
+
+function refreshSectionFields(prepared: BackupPreview) {
+  if (!preview.value) return;
+  const reports = new Map(prepared.sections.map((row) => [row.key, row]));
+  preview.value.sections = preview.value.sections.map((row) => {
+    const updated = reports.get(row.key);
+    if (!updated) return row;
+    const choices = fieldSchemas.value[row.key];
+    if (choices && updated.fields)
+      choices[updated.schemaSource ?? fieldSource(row)] = {
+        fields: updated.fields,
+        required: updated.required ?? [],
+      };
+    return { ...row, ...updated };
+  });
+}
 function toggleOrdinary(checked: boolean | 'indeterminate') {
   selection.value = [
     ...(checked === true ? ordinarySections.value.map((row) => row.key) : []),
@@ -243,6 +340,7 @@ async function upload(value?: File | null) {
   const revision = ++uploadRevision;
   file.value = value ?? undefined;
   preview.value = undefined;
+  fieldSelection.value = {};
   encoded.value = '';
   replacements.value = {};
   selection.value = [];
@@ -265,11 +363,9 @@ async function upload(value?: File | null) {
     const parsed = await api.process('preview', data);
     if (revision !== uploadRevision) return;
     encoded.value = data;
+    discoverFields(parsed);
     preview.value = parsed;
     selection.value = parsed.sections.map((row) => row.key).filter((key) => key !== 'credentials');
-    fieldSelection.value = Object.fromEntries(
-      parsed.sections.filter((row) => row.fields?.length).map((row) => [row.key, row.fields ?? []]),
-    );
   }, true);
 }
 async function submit() {
@@ -279,14 +375,20 @@ async function submit() {
     if (mode.value === 'restore') {
       const archive = encoded.value;
       if (!reviewedPlan.value) {
+        const requestedFields = selectedFields.value;
         const prepared = await api.process(
           'preview',
           archive,
           selection.value,
           replacements.value,
-          fieldSelection.value,
+          requestedFields,
         );
         if (revision !== uploadRevision) return;
+        refreshSectionFields(prepared);
+        const fieldMaskChanged = Object.entries(requestedFields).some(([key, before]) => {
+          const after = selectedFields.value[key] ?? [];
+          return before.length !== after.length || before.some((name) => !after.includes(name));
+        });
         const known = new Map(preview.value?.conflicts.map((row) => [row.token, row.revision]));
         const changedConflicts = prepared.conflicts.filter(
           (row) => known.get(row.token) !== row.revision,
@@ -300,7 +402,7 @@ async function submit() {
         for (const row of changedConflicts) delete replacements.value[row.token];
         selectionIssues.value = prepared.issues;
         previewRequestId.value = prepared.correlationId;
-        changedChoices.value = changedConflicts.length > 0;
+        changedChoices.value = fieldMaskChanged || changedConflicts.length > 0;
         if (!prepared.issues.length && !changedChoices.value) reviewedPlan.value = prepared;
         return;
       }
@@ -311,7 +413,7 @@ async function submit() {
         archive,
         selection.value,
         replacements.value,
-        fieldSelection.value,
+        selectedFields.value,
       );
       if (restoresPreferences) void queryClient.invalidateQueries({ queryKey: keys.preferences });
       if (revision !== uploadRevision) return;
@@ -415,11 +517,13 @@ async function submit() {
                 :key="name"
                 :label="field(row.key.slice(8), name)"
                 :disabled="row.required?.includes(name)"
-                :model-value="fieldSelection[row.key]?.includes(name)"
+                :model-value="
+                  fieldSelection[row.key]?.includes(name) ||
+                  row.required?.includes(name) ||
+                  fieldSelection[row.key] === undefined
+                "
                 @update:model-value="
-                  fieldSelection[row.key] = $event
-                    ? [...(fieldSelection[row.key] ?? []), name]
-                    : (fieldSelection[row.key] ?? []).filter((key) => key !== name)
+                  toggleField(row.key, row.fields ?? [], row.required, name, $event === true)
                 "
               />
             </div>
