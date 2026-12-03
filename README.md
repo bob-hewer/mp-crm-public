@@ -1,5 +1,5 @@
 <p align="right">
-  <i>The world doestn't need another CRM</i><br>
+  <i>The world doesn't need another CRM</i><br>
   — Somebody
 </p>
 
