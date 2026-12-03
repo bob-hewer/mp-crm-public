@@ -4,7 +4,17 @@
 
 Start with the [public installers](../README.md#installation) in an interactive Linux or WSL 2 terminal. Run them as the account that will own the instance. The host check identifies the distribution and architecture, checks Compose and the local Linux daemon, and requests consent for any Ubuntu package or permission changes. Docker Desktop users can enable WSL integration and use the existing Engine. Source builds require Git and Buildx. Image installs use the published runtime and require neither tool.
 
-Use ↑ and ↓ to highlight an option and Enter to confirm. On a basic terminal, type the option number and press Enter. Choose the wizard language (English by default, or Russian). In production, choose a published release or a build from source. If the release catalogue is empty, the wizard offers to continue with a source build. Accept the suggested installation directory or enter your own. The installer allocates the Compose project name, checks existing containers, networks and retained volumes, and picks a free suffix for additional instances. You can override the proposed web ports.
+To inspect a script first, download and open the entry point, then run it. Substitute `install-dev.sh` for development.
+
+```bash
+curl -fsSLO https://raw.githubusercontent.com/bob-hewer/mp-crm-public/main/deploy/install-prod.sh
+less install-prod.sh
+bash install-prod.sh
+```
+
+Production defaults to the latest stable release when available. Choose an exact public beta or preview explicitly, or build from source.
+
+Use ↑ and ↓ to highlight an option and Enter to confirm. On a basic terminal, type the option number and press Enter. Choose the wizard language (English by default, or Russian). In production, choose a published release or a build from source. If the release catalogue is empty, the wizard offers to continue with a source build. Accept the suggested installation directory or enter your own. The installer allocates the Compose project name, checks existing containers, networks and retained volumes, and picks a free suffix for additional instances. Production projects start with `mp-crm`, then `mp-crm-2`. Development projects start with `mp-crm-dev-1`, then `mp-crm-dev-2`. Compose appends the service name and replica number to each container name. You can override the proposed web ports.
 
 Enter a public domain to serve HTTPS through the bundled Caddy, or accept `localhost` to bind only to loopback. For a public domain, point DNS at the server and allow the HTTP challenge and HTTPS ports before starting. Local development uses HTTP. Local production uses HTTPS and writes Caddy’s public certificate to `.runtime/caddy-root.crt`. To trust this instance in a Windows browser, import that certificate into the current user’s Trusted Root Certification Authorities after checking that it came from your installation. For a manually configured external reverse proxy, see the TLS instructions below.
 

@@ -847,10 +847,10 @@ def install(mode):
         stage = Path(temp) / "instance"
         stage.mkdir(mode=0o700)
         require_private(stage)
-        configure_new(root, stage, base, mode)
+        configure_new(root, stage, mode)
 
 
-def configure_new(root, stage, base, mode):
+def configure_new(root, stage, mode):
     try:
         version, assets = choose_version(mode)
     except NoPublishedRelease as error:
@@ -948,7 +948,7 @@ def configure_new(root, stage, base, mode):
     if ask("Install and start?", "yes", ("yes", "no")) != "yes":
         say("Cancelled.")
         return
-    with free_project(base) as project:
+    with free_project(mode) as project:
         env["COMPOSE_PROJECT_NAME"] = project
         prepare(
             root,
@@ -965,9 +965,10 @@ def configure_new(root, stage, base, mode):
 
 
 @contextmanager
-def free_project(base):
+def free_project(mode):
+    base = "mp-crm-dev" if mode == "dev" else "mp-crm"
     for number in range(1, 10001):
-        project = base if number == 1 else f"{base}-{number}"
+        project = base if mode != "dev" and number == 1 else f"{base}-{number}"
         try:
             with project_lock(project):
                 if not host_available("host_check_project", project):

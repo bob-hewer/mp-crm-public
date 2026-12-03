@@ -45,31 +45,21 @@ Feedback, bug reports, and suggestions are very much appreciated.
 
 ## Installation
 
-Run either installer from a Bash terminal on Linux or inside Ubuntu on WSL 2. You need curl, access to a Linux Docker Engine with Compose, and permission to install any missing host packages. Docker Desktop users can enable WSL integration for their Ubuntu distribution.
+Run one of these commands in Bash on Linux or Ubuntu on WSL 2, then follow the installer prompts.
 
-**Production** installs a published image and its matching management files. Choose a release with an image for your Docker platform, or build from source.
+**Production** — install a published release or build from source.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/bob-hewer/mp-crm-public/main/deploy/install-prod.sh | bash
 ```
 
-**Development** clones a branch (default `develop`) and starts the application with Vite for local or remote development.
+**Development** — build from a Git branch and run with Vite.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/bob-hewer/mp-crm-public/main/deploy/install-dev.sh | bash
 ```
 
-Use the arrow keys and Enter to choose the language, installation source and version. The wizard defaults to English and also supports Russian. You can enter a branch, tag or release version outside the suggested list. A default installation includes PostgreSQL, Redis and local file storage. Enter a domain for HTTPS or accept localhost for local use. Production defaults to the latest stable release when available. Choose an exact version for a public beta. During the alpha stage you may find only previews. Select an exact preview explicitly or build from source.
-
-To inspect the entry point first, download it and open it before running it. Substitute `install-dev.sh` for the development installer.
-
-```bash
-curl -fsSLO https://raw.githubusercontent.com/bob-hewer/mp-crm-public/main/deploy/install-prod.sh
-less install-prod.sh
-bash install-prod.sh
-```
-
-See the [Operations Guide](docs/OPERATIONS.md) for the setup choices, service requirements and recovery procedures.
+See the [Operations Guide](docs/OPERATIONS.md#installation-and-topology) for requirements, preview releases and how to inspect a script before running it.
 
 ## Technology Stack
 

@@ -521,6 +521,25 @@ esac
                 self.assertFalse(valid("latest"))
                 self.assertFalse(valid("unknown"))
 
+    def test_default_project_names_and_collisions(self):
+        from unittest.mock import patch
+
+        for mode, first, second in (
+            ("prod", "mp-crm", "mp-crm-2"),
+            ("source", "mp-crm", "mp-crm-2"),
+            ("dev", "mp-crm-dev-1", "mp-crm-dev-2"),
+        ):
+            with (
+                self.subTest(mode=mode),
+                patch.object(
+                    installer, "host_available", side_effect=[True, False, True]
+                ),
+            ):
+                with installer.free_project(mode) as project:
+                    self.assertEqual(project, first)
+                with installer.free_project(mode) as project:
+                    self.assertEqual(project, second)
+
     def test_competing_project_lock(self):
         with installer.project_lock("installer-contract"):
             with self.assertRaisesRegex(ValueError, "Another installation"):
