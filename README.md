@@ -5,13 +5,21 @@
 
 # MP CRM
 
-**An open-source, configurable business management platform.**
+## In the beninging
 
-MP CRM brings business data, tasks, resources, and business processes together in a unified system that can be adapted to individual organizational needs.
+I'm a music producer and arranger by profession, but oddly enough, a significant part of my work has nothing to do with music. It's about managing time, projects, clients, and a bit of finances. I spent about a year and a half looking for a system that would bring all of this together in one place. I tried a bunch of paid, free and open-source solutions, low-code and no-code platforms - and none of them met what seemed like fairly basic requirements. They all had their pros, but the cons and missing features outweighed them. Or maybe what seemed basic to me wasn't actually all that obvious. If I could combine them all, they'd cover everything I needed, but alas.
 
-Unlike traditional CRM systems, MP CRM is not limited to a predefined business model. Users can define their own data structures, configure user interfaces, establish business rules, and automate workflows.
+That's how I got the idea to build my own CRM, complete with blackjack and flexible configuration. The only problem is that I know a thing or two about programming, but only at a very superficial level. I do know what I want, though, so... I vibecoded it.
 
-The platform is evolving towards a general-purpose no-code and low-code environment for building business applications.
+There's still plenty of work to do, but I can already use it for my small business, and I'll keep developing the project. And since I'm doing it anyway, why not open-source it? Maybe someone else will find it useful.
+
+## So, what is MP CRM?
+
+Despite the name, it's not necessarily a CRM. Or rather, it doesn't have to be one.
+
+The idea is to give you a set of building blocks instead of a predefined way of running your business. You decide what kind of data you want to store, how it relates to other data, what your interfaces look like, and how things should work.
+
+It could be a CRM, a project management system, a resource planner, or something entirely different. The goal is to let you build the system around your workflow, not the other way around.
 
 ## Features
 
@@ -29,9 +37,11 @@ The platform is evolving towards a general-purpose no-code and low-code environm
 
 ## Project Status
 
-MP CRM is in the early stages of open-source development.
+It's alive. I'm using it. It even works most of the time.
 
-Pre-release versions are intended for evaluation, testing, and feedback. The architecture, functionality, and programming interfaces may change before the first stable release.
+That said, MP CRM is still in alpha. Expect bugs, missing features, questionable design decisions, and breaking changes. Things may change quite a bit before the first stable release.
+
+Feedback, bug reports, and suggestions are very much appreciated.
 
 ## Installation
 
@@ -72,11 +82,13 @@ For detailed installation and administration instructions, see the [Operations G
 
 ## Contributing
 
-Suggestions, bug reports, and contributions to the project are welcome.
+As you may have gathered from the introduction, I'm not a professional software developer. So if you are one and something in the code makes you question my sanity, feel free to help make it better.
 
-Before contributing, please review the [Contribution Guidelines](CONTRIBUTING.md).
+Suggestions, bug reports, and contributions are welcome.
 
-To report security vulnerabilities, follow the procedures described in the [Security Policy](SECURITY.md).
+Please take a look at the [Contribution Guidelines](CONTRIBUTING.md) before getting started.
+
+For security-related issues, see the [Security Policy](SECURITY.md).
 
 ## License
 
