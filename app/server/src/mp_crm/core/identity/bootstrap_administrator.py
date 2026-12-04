@@ -9,6 +9,7 @@ from mp_crm.core.identity.user_state import account_email, blocked_at
 from mp_crm.core.identity.validation import (
     normalize_display_name,
     normalize_email,
+    normalize_username,
     validate_password,
 )
 
@@ -27,6 +28,7 @@ class BootstrapAdministrator:
         email: str,
         display_name: str,
         password: str,
+        username: str | None = None,
         only_if_absent: bool = False,
     ) -> BootstrapResult:
         async def operation() -> BootstrapResult:
@@ -37,6 +39,7 @@ class BootstrapAdministrator:
                     return BootstrapResult(user=existing[0], created=False)
             normalized_email = normalize_email(email)
             normalized_name = normalize_display_name(display_name)
+            login = normalize_username(username) if username is not None else None
             validate_password(password)
             encoded_hash = await self._passwords.hash(password)
             await self._accounts.lock_administration()
@@ -51,7 +54,11 @@ class BootstrapAdministrator:
                 message = "An administrator already exists; bootstrap made no changes"
                 raise IdentityConflictError(message)
             user = await self._accounts.create(
-                normalized_email, normalized_name, encoded_hash, administrator=True
+                normalized_email,
+                normalized_name,
+                encoded_hash,
+                administrator=True,
+                username=login,
             )
             return BootstrapResult(user=user, created=True)
 

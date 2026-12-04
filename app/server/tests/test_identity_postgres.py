@@ -213,10 +213,20 @@ def run_identity_scenario(
 def test_identity_schema_and_bootstrap_are_idempotent() -> None:
     async def scenario(harness: IdentityHarness) -> None:
         assert await (await harness.container.get(IdentitySchema)).apply() is False
-        original = await harness.bootstrap()
         bootstrap = await harness.container.get(BootstrapAdministrator)
+        original = (
+            await bootstrap.execute(
+                email="admin@example.com",
+                username="First.Owner",
+                display_name="Owner",
+                password=password_value(),
+            )
+        ).user
+        assert original.values["username"] == "first.owner"
+        assert original.values["displayName"] == "Owner"
         repeated = await bootstrap.execute(
             email=" ADMIN@example.com ",
+            username="replacement",
             display_name="Do not rename",
             password=password_value() + "new",
         )
@@ -224,6 +234,8 @@ def test_identity_schema_and_bootstrap_are_idempotent() -> None:
         assert repeated.user == original
         assert await harness.counts() == (1, 1)
         verifier = await harness.container.get(CredentialVerifier)
+        assert await verifier.verify("FIRST.OWNER", password_value()) == original
+        assert await verifier.verify("replacement", password_value()) is None
         assert (
             await verifier.verify(account_email(original), password_value()) == original
         )
@@ -454,6 +466,8 @@ def test_identity_cli_bootstrap_reads_password_only_from_stdin() -> None:
             "bootstrap-admin",
             "--email",
             "cli@example.com",
+            "--username",
+            "owner.cli",
             "--display-name",
             "CLI Owner",
             "--password-stdin",
@@ -475,6 +489,7 @@ def test_identity_cli_bootstrap_reads_password_only_from_stdin() -> None:
         payload = json.loads(result.stdout)
         assert payload["created"] is True
         assert payload["user"]["values"]["email"] == "cli@example.com"
+        assert payload["user"]["values"]["username"] == "owner.cli"
         assert "password" not in payload["user"]["values"]
         assert "passwordHash" not in payload["user"]["values"]
         assert password_value() not in result.stdout + result.stderr

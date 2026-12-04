@@ -28,9 +28,11 @@ permissions:
 
 jobs:
   preflight:
+    name: Plan checks
     runs-on: ubuntu-latest
-    timeout-minutes: 180
     outputs:
+      parts: ${{ steps.run.outputs.parts }}
+      plan: ${{ steps.run.outputs.plan }}
       operations: ${{ steps.run.outputs.operations }}
       live_specs: ${{ steps.run.outputs.live_specs }}
       previous: ${{ steps.run.outputs.previous }}
@@ -39,19 +41,9 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: pnpm/action-setup@v6
-        with:
-          package_json_file: app/package.json
       - uses: actions/setup-node@v7
         with:
           node-version: 22.17.1
-          cache: pnpm
-          cache-dependency-path: app/pnpm-lock.yaml
-      - uses: astral-sh/setup-uv@v10.2.0
-        with:
-          version: 0.8.22
-          enable-cache: true
-          cache-dependency-glob: app/server/uv.lock
       - id: run
         env:
           TARGET: ${{ inputs.target }}
@@ -63,13 +55,59 @@ jobs:
           options=("$TARGET")
           if test -n "$BASE_SHA"; then options+=("$BASE_SHA"); fi
           if test "$EXPAND" = true; then options+=(--expand); fi
-          node scripts/ci/check.mjs preflight "${options[@]}"
-      - name: Retain failed browser fixture traces
-        if: failure() && hashFiles('.runtime/browser-fixtures/**/trace.zip') != ''
+          node scripts/ci/check.mjs preflight "${options[@]}" --plan-only
+
+  checks:
+    name: ${{ matrix.part }}
+    needs: preflight
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      max-parallel: 10
+      matrix:
+        part: ${{ fromJSON(needs.preflight.outputs.parts) }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+        if: contains(fromJSON('["contracts","client","browser","runtime"]'), matrix.part)
+        with:
+          package_json_file: app/package.json
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22.17.1
+          cache: ${{ contains(fromJSON('["contracts","client","browser","runtime"]'), matrix.part) && 'pnpm' || '' }}
+          cache-dependency-path: app/pnpm-lock.yaml
+      - uses: astral-sh/setup-uv@v10.2.0
+        if: startsWith(matrix.part, 'pytest-') || matrix.part == 'server-checks'
+        with:
+          version: 0.8.22
+          enable-cache: true
+          cache-dependency-glob: app/server/uv.lock
+      - name: Execute check group
+        env:
+          PART: ${{ matrix.part }}
+          MP_CRM_CI_PLAN: ${{ needs.preflight.outputs.plan }}
+          MP_CRM_CI_REPORT_ROOT: .runtime/ci-reports/${{ matrix.part }}
+          MP_CRM_CI_PYTEST_WORKERS: '4'
+        run: |
+          set -o pipefail
+          mkdir -p "$MP_CRM_CI_REPORT_ROOT"
+          node scripts/ci/check.mjs preflight-part "$PART" 2>&1 |
+            tee "$MP_CRM_CI_REPORT_ROOT/run.log"
+      - name: Retain test evidence
+        if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: browser-fixture-traces-${{ github.run_attempt }}
-          path: .runtime/browser-fixtures/**/trace.zip
+          name: checks-${{ matrix.part }}-${{ github.run_attempt }}
+          path: |
+            .runtime/ci-reports/${{ matrix.part }}/run.log
+            .runtime/ci-reports/${{ matrix.part }}/*.xml
+            .runtime/ci-reports/${{ matrix.part }}/browser/**/browser-results.json
+            .runtime/ci-reports/${{ matrix.part }}/browser/**/trace.zip
           include-hidden-files: true
-          if-no-files-found: error
+          if-no-files-found: warn
           retention-days: 7

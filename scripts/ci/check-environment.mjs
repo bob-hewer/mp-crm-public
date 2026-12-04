@@ -40,6 +40,22 @@ export function run(command, argv, options = {}) {
   console.info(`Passed ${label} in ${elapsed}s`);
   return result.stdout?.trim();
 }
+export function collectChecks(execute) {
+  const failures = [];
+  execute((label, action) => {
+    try {
+      action();
+      return true;
+    } catch (error) {
+      console.error(`FAILED: ${label}`, error);
+      failures.push(error);
+      return false;
+    }
+  });
+  if (failures.length)
+    throw new AggregateError(failures, `${failures.length} checks failed`);
+}
+
 export function verifyReport(report) {
   // Native runners return success for explicit skips, including missing services.
   run('python3', [
@@ -143,10 +159,12 @@ function browserImage() {
   );
   return `mcr.microsoft.com/playwright:v${version}-noble`;
 }
-export function browserFixtures(files) {
+export function browserFixtures(
+  files,
+  reports = join(root, '.runtime', 'browser-fixtures'),
+) {
   // Both the fixture web server and its browsers live on the container's own
   // loopback interface. The checkout already contains the locked JS packages.
-  const reports = join(root, '.runtime', 'browser-fixtures');
   mkdirSync(reports, { recursive: true });
   run(
     'docker',
@@ -250,14 +268,24 @@ export function executeRuntime(
   directory,
   liveSpecs,
 ) {
-  if (operations.includes('lifecycle')) lifecycle(image, liveSpecs);
-  if (operations.includes('restore'))
-    run(process.execPath, ['scripts/ci/restore-drill.mjs', image]);
-  if (operations.includes('upgrade')) {
-    if (!previous)
-      throw new Error('Upgrade requires previous public release evidence');
-    const evidence = join(directory, 'previous.json');
-    writeFileSync(evidence, JSON.stringify(previous));
-    run(process.execPath, ['scripts/ci/upgrade-drill.mjs', image, evidence]);
-  }
+  collectChecks((check) => {
+    if (operations.includes('lifecycle'))
+      check('Lifecycle', () => lifecycle(image, liveSpecs));
+    if (operations.includes('restore'))
+      check('Restore', () =>
+        run(process.execPath, ['scripts/ci/restore-drill.mjs', image]),
+      );
+    if (operations.includes('upgrade'))
+      check('Upgrade', () => {
+        if (!previous)
+          throw new Error('Upgrade requires previous public release evidence');
+        const evidence = join(directory, 'previous.json');
+        writeFileSync(evidence, JSON.stringify(previous));
+        run(process.execPath, [
+          'scripts/ci/upgrade-drill.mjs',
+          image,
+          evidence,
+        ]);
+      });
+  });
 }

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+
+- Interactive development and production installation on Linux and WSL 2, with keyboard menus in English and Russian, branch and release selection, bundled PostgreSQL and Redis, one-time administrator credentials, optional S3 attachments and verified, source-free release upgrades.
+
 ### Fixed
 
 - A backward adjustment of the system clock no longer causes the interface to discard clicks.

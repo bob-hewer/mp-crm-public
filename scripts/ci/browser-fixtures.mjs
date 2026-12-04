@@ -1,5 +1,5 @@
 import { spawn, spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { setTimeout } from 'node:timers/promises';
@@ -92,7 +92,6 @@ try {
       '--config',
       'client/playwright.config.ts',
       '--forbid-only',
-      '--max-failures=6',
       '--global-timeout=2400000',
       ...fileFilters,
     ],
@@ -102,7 +101,6 @@ try {
   process.exitCode = result.status ?? 1;
   if (result.status === 0) {
     verifyBrowserReport(join(reports, 'browser-results.json'), selected);
-    rmSync(reports, { recursive: true });
   } else console.error(`Browser failure details: ${reports}`);
 } finally {
   if (server.exitCode === null) server.kill();

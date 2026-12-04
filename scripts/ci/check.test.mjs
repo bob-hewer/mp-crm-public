@@ -5,6 +5,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
+import {
+  partsFor,
+  shardFiles,
+  distributePytest,
+  nativeProgress,
+} from './check-parts.mjs';
+import { collectChecks } from './check-environment.mjs';
 
 const runner = fileURLToPath(new URL('./check.mjs', import.meta.url));
 const database = 'MP_CRM_TEST_DATABASE_URL';
@@ -158,4 +165,70 @@ test('mandatory Node contracts reject a successful runner with skipped cases', (
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
+});
+
+test('parallel pytest groups cover every selected file exactly once', () => {
+  const files = Array.from({ length: 17 }, (_, i) => `test-${i}.py`);
+  const plan = {
+    suites: ['docs', 'server', 'client'],
+    operations: ['browser-fixtures', 'lifecycle', 'restore'],
+    files: { pytest: files },
+  };
+  const parts = partsFor({ plan, releaseSource: false });
+  const selected = parts
+    .filter((part) => part.startsWith('pytest-'))
+    .flatMap((part) => shardFiles(plan, part));
+
+  assert.deepEqual(selected.sort(), [...files].sort());
+  assert.equal(new Set(selected).size, files.length);
+  assert.equal(parts.length, 11);
+  assert.ok(parts.includes('runtime'));
+  assert.ok(!partsFor({ plan, releaseSource: true }).includes('runtime'));
+});
+
+test('independent checks continue after failure without returning success', () => {
+  let continued = false;
+  assert.throws(
+    () =>
+      collectChecks((check) => {
+        check('Expected failure', () => {
+          throw new Error('fixture');
+        });
+        check('Next check', () => {
+          continued = true;
+        });
+      }),
+    AggregateError,
+  );
+  assert.equal(continued, true);
+});
+
+test('weighted pytest distribution is balanced and deterministic', () => {
+  const files = Array.from({ length: 12 }, (_, i) => `test-${i}.py`);
+  const values = [12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1];
+  const weights = Object.fromEntries(files.map((file, i) => [file, values[i]]));
+  const groups = distributePytest(files, weights);
+  const loads = groups.map((group) =>
+    group.reduce((sum, file) => sum + weights[file], 0),
+  );
+
+  assert.equal(groups.length, 6);
+  assert.deepEqual(groups.flat().sort(), [...files].sort());
+  assert.ok(Math.max(...loads) - Math.min(...loads) <= 1);
+  assert.deepEqual(distributePytest([...files].reverse(), weights), groups);
+});
+
+test('native progress reads completed tests rather than estimated duration', () => {
+  assert.equal(
+    nativeProgress('pytest-1', '[gw0] [ 42%] PASSED test_a.py::test_a'),
+    '42% tests',
+  );
+  assert.equal(
+    nativeProgress(
+      'browser',
+      'Running 4 tests using 2 workers\n  ✓ 1 test\n  ✓ 3 test\n',
+    ),
+    '50% tests (2/4)',
+  );
+  assert.equal(nativeProgress('runtime', 'Running docker compose'), null);
 });

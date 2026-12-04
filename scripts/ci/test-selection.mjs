@@ -284,6 +284,8 @@ export function planChecks(paths, options = {}) {
       reason = firstPublic
         ? 'No preceding public release exists.'
         : 'Verified against a previous public release during release qualification.';
+    if (operation === 'release-install' && !release)
+      reason = 'Requires the verified release archive.';
     if (operation === 'lifecycle' && !runtime)
       reason = 'Live stack is outside this change and target.';
     if (
@@ -292,7 +294,8 @@ export function planChecks(paths, options = {}) {
         full ||
         affected ||
         (allCritical && priority === 'P0') ||
-        (operation === 'lifecycle' && runtime)
+        (operation === 'lifecycle' && runtime) ||
+        (operation === 'release-install' && release)
       )
     )
       reason = 'Outside the affected areas and mandatory target baseline.';

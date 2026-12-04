@@ -607,7 +607,7 @@ try {
   try {
     assert.match(
       expectFailure(project, 'backup', resolve(base, 'external-snapshot')),
-      /external-storage procedure/,
+      /Provide --storage-hook for a coordinated S3 snapshot/,
     );
     assert.equal(
       docker(

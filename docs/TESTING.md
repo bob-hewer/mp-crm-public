@@ -205,7 +205,7 @@ The command defaults to `main`. Supply a comparison revision after the target to
 
 Install the [development tools](DEVELOPMENT.md#development-environment), including Node 22, pnpm, uv, Git, Python 3 and Docker Engine with Compose. Preflight installs locked project dependencies, starts private PostgreSQL and Redis on dynamically allocated loopback ports, and runs browser tests in the Playwright image matching the installed package. The browser container for the live stack connects back to the private application on loopback. Missing services, browser binaries, required test execution or integration credentials fail the corresponding step.
 
-Each server test worker receives a private database. To provide PostgreSQL yourself for an integration run, use a disposable cluster whose test role can connect to the maintenance database and create databases. Preflight provisions this role automatically. The shared identity fixture prepares a migrated template and clones it for each scenario requiring committed state; migration and recovery tests still exercise the installer and persistent storage directly. Pytest reports slow calls. Pull request and release preflights stop the server suite on its first failure. An expanded local audit (`pnpm preflight local origin/main --expand`) collects all server failures in one run. A test timeout and a preceding Python stack dump bound hanging cases. The disposable integration cluster uses memory-backed storage; the recovery drill uses its own persistent cluster to verify restart behavior. The executor reports elapsed time and removes its Compose projects and temporary image after use.
+Each server test worker receives a private database. To provide PostgreSQL yourself for an integration run, use a disposable cluster whose test role can connect to the maintenance database and create databases. Preflight provisions this role automatically. The shared identity fixture prepares a migrated template and clones it for each scenario requiring committed state; migration and recovery tests still exercise the installer and persistent storage directly. Pytest reports slow calls. Independent execution groups and native test suites continue after failures. Local preflight uses up to four concurrent groups by default; `MP_CRM_CI_JOBS` controls this limit and `MP_CRM_CI_PYTEST_WORKERS` controls pytest workers per group (two locally by default). Logs, the selection plan, JUnit reports and the group summary are retained under `.runtime/ci-*`. Local execution emits progress every 15 seconds, including group state, elapsed duration and native test progress when available. Six pytest shards use deterministic longest-processing-time distribution based on versioned historical timing estimates in `scripts/ci/pytest-weights.json`; unmeasured files receive a median estimate. These estimates affect scheduling only, never test selection. GitHub allows up to ten concurrent check groups. GitHub runs the groups on separate standard runners with matrix fail-fast disabled and retains test evidence for seven days. A test timeout and a preceding Python stack dump bound hanging cases. The disposable integration cluster uses memory-backed storage; the recovery drill uses its own persistent cluster to verify restart behavior. The executor reports elapsed time and removes its Compose projects and temporary image after use.
 
 ## Local Development Checks
 
@@ -320,6 +320,8 @@ Release validation resolves the preceding applicable public version and derives 
 
 The release workflow verifies the pushed candidate digest and its commit label, then runs the planned operations on that digest before producing publication evidence. The upgrade drill uses the previous public release's immutable image when applicable. A first public release has no preceding public upgrade source. The frozen F7 measurement programs require their own experiment manifest, while their measurement logic and SQL performance regressions run with the source suite.
 
+Before retaining release evidence, the release workflow installs the verified deployment archive in an empty directory and checks administrator initialization, frontend, API and login over HTTPS. Run `node scripts/ci/installed-release.mjs <asset-directory>` to repeat this check with a local release kit.
+
 ### Validity of Verification Results
 
 Release verification results must correspond to the exact source revision being released, its dependencies, configuration, and the artifacts being verified.
@@ -343,7 +345,7 @@ Testing critical mechanisms must not be limited to successful scenarios.
 ## Installation, Upgrades, and Recovery
 
 Run `bash deploy/tests/compose-contract.sh` to check the resolved topology
-and launcher guards. Run `node --test deploy/tests/caddy.test.mjs` with Caddy
+and launcher guards. Run `bash deploy/tests/install-host.sh` for host preflight conflicts, `python3 deploy/tests/installer.py` for terminal dialogue and configuration encoding, and `python3 deploy/tests/storage_snapshot.py` for the provider snapshot contract. Run `node --test deploy/tests/caddy.test.mjs` with Caddy
 on PATH, or set `CADDY_BINARY` to the binary from the Caddy image pinned in
 [the Dockerfile](../Dockerfile). The edge suite starts isolated Caddy
 listeners and exercises production and development routing against controlled

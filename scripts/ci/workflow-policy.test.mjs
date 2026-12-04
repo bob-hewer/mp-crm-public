@@ -47,6 +47,8 @@ test('PR CI checks the proposed merge and cannot publish or deploy', () => {
   assert.match(workflow, /name: Required pull request checks/);
   assert.match(read('check-suites'), /node scripts\/ci\/check\.mjs preflight/);
   assert.match(workflow, /needs: \[branch, suites\]/);
+  assert.match(read('check-suites'), /fail-fast: false/);
+  assert.match(read('check-suites'), /preflight-part/);
 });
 
 test('release validation produces evidence only after exact candidate lifecycle and recovery', () => {

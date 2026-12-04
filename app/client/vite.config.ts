@@ -111,6 +111,9 @@ export default defineConfig(({ command }) => ({
     host: '0.0.0.0',
     port: 3200,
     strictPort: true,
+    allowedHosts: process.env['MP_CRM_AUTH_WEB_ORIGIN']
+      ? [new URL(process.env['MP_CRM_AUTH_WEB_ORIGIN']).hostname]
+      : [],
     // Compose makes Vite's WebSocket available through the same public origin.
     hmr: process.env['MP_CRM_VITE_HMR'] === '1',
     watch: {

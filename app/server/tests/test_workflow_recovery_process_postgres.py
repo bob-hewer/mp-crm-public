@@ -112,14 +112,17 @@ async def crash(config: Path, point: str) -> int:
         return code
 
 
-async def restart(config: Path) -> None:
-    async with child(config) as (process, _worker_id):
+async def restart(config: Path, *, retry_attempt: bool = False) -> None:
+    point = "retry_attempt" if retry_attempt else "none"
+    async with child(config, point) as (process, _worker_id):
         output, errors = await asyncio.to_thread(
             process.communicate, timeout=PROCESS_SECONDS
         )
         assert process.returncode == 0, errors
         observations = [json.loads(line) for line in output.splitlines()]
         assert observations
+        if retry_attempt and observations[-1]["external"]["status"] == "queued":
+            return
         assert observations[-1]["internal"]["status"] == "idle"
         assert observations[-1]["external"]["status"] == "idle"
 
@@ -303,11 +306,12 @@ def test_real_http_retry_is_bounded_visible_and_manual_replay_keeps_effect_key()
             executions = await harness.container.get(WorkflowExecutions)
             operations = await harness.container.get(JobAdministration)
             for attempt in range(EXPECTED_ATTEMPTS):
-                await restart(config)
+                await restart(config, retry_attempt=True)
                 current = await executions.get(actor.id, run.id)
                 job_id = UUID(str(current["jobId"]))
                 job = await operations.get(actor.id, job_id)
                 assert job.attempts == attempt + 1
+                assert receiver.counts() == (1, attempt + 1)
                 if attempt + 1 < EXPECTED_ATTEMPTS:
                     assert job.status == "queued"
                     await wait_due(harness, job_id, lease=False)

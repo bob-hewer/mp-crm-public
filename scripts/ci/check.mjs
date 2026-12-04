@@ -2,17 +2,19 @@ import { randomUUID } from 'node:crypto';
 import {
   existsSync,
   mkdtempSync,
+  mkdirSync,
   readFileSync,
   readdirSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
 import { availableParallelism, tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import {
   root,
   run,
   nodeTests,
+  collectChecks,
   verifyReport,
   browserFixtures,
   caddyContract,
@@ -26,6 +28,14 @@ import {
   releaseContext,
 } from './test-selection.mjs';
 import { validatePreviousRelease } from './previous-release.mjs';
+import {
+  partsFor,
+  shardFiles,
+  encodeBundle,
+  decodeBundle,
+  newReportDir,
+  runLocalParts,
+} from './check-parts.mjs';
 
 const server = join(root, 'app/server');
 const args = process.argv.slice(2);
@@ -55,19 +65,24 @@ const repositoryFormat = () =>
     '../package.json',
   );
 function serverStatic() {
-  uv('ruff', 'check', '.');
-  uv('pyright');
+  collectChecks((check) => {
+    check('Ruff', () => uv('ruff', 'check', '.'));
+    check('Pyright', () => uv('pyright'));
+  });
 }
 function clientStatic() {
-  for (const script of [
-    'prepare:ui',
-    'architecture:check',
-    'localization:check',
-    'typecheck',
-    'lint',
-  ])
-    client(script);
+  collectChecks((check) => {
+    for (const script of [
+      'prepare:ui',
+      'architecture:check',
+      'localization:check',
+      'typecheck',
+      'lint',
+    ])
+      check(script, () => client(script));
+  });
 }
+
 function ciStatic() {
   node('scripts/ci/validate-contracts.mjs');
   for (const dir of ['deploy', 'app/local']) {
@@ -86,8 +101,11 @@ function serverTests(
   required,
   env = process.env,
   report,
-  maxFailures = 1,
+  maxFailures = 0,
 ) {
+  const workers = Number(process.env.MP_CRM_CI_PYTEST_WORKERS ?? 4);
+  if (!Number.isInteger(workers) || workers < 1 || workers > 4)
+    throw new Error('Expected 1 to 4 pytest workers per group');
   if (required) {
     const missing = integration.filter((name) => !env[name]?.trim());
     if (missing.length)
@@ -114,7 +132,7 @@ function serverTests(
       ...(required
         ? [
             '-n',
-            String(Math.min(4, availableParallelism())),
+            String(Math.min(workers, availableParallelism())),
             '--dist',
             'load',
             '--maxschedchunk=2',
@@ -137,82 +155,97 @@ function serverTests(
   if (report) verifyReport(report);
 }
 function clientTests(files, nodeFiles, directory) {
-  if (!files || files.length) {
-    const report = directory && join(directory, 'vitest.xml');
-    client(
-      'test',
-      ...(report
-        ? [
-            '--allowOnly=false',
-            '--reporter=default',
-            '--reporter=junit',
-            '--outputFile.junit=' + report,
-          ]
-        : []),
-      ...(files ?? []).map((path) => path.replace(/^app\//, '')),
+  collectChecks((check) => {
+    if (!files || files.length)
+      check('Vitest', () => {
+        const report = directory && join(directory, 'vitest.xml');
+        client(
+          'test',
+          ...(report
+            ? [
+                '--allowOnly=false',
+                '--reporter=default',
+                '--reporter=junit',
+                '--outputFile.junit=' + report,
+              ]
+            : []),
+          ...(files ?? []).map((path) => path.replace(/^app\//, '')),
+        );
+        if (report) verifyReport(report);
+      });
+    check('Client Node contracts', () =>
+      nodeTests(nodeFiles, directory && join(directory, 'client-node.xml')),
     );
-    if (report) verifyReport(report);
-  }
-  nodeTests(nodeFiles, directory && join(directory, 'client-node.xml'));
+  });
 }
-function suite(name, files, temp, { maxFailures = 1 } = {}) {
-  if (name === 'docs') return docs();
-  if (name === 'ci') {
-    ciStatic();
-    nodeTests(
-      files?.node.filter((path) => path.startsWith('scripts/ci/')) ?? [
-        'scripts/ci/*.test.mjs',
-      ],
-      temp && join(temp, 'ci-node.xml'),
-    );
-  } else if (name === 'server') {
-    serverFormat();
-    serverStatic();
-    if (files?.pytest.length) {
-      withDatabase((env) =>
-        serverTests(
-          files.pytest,
-          true,
-          env,
-          join(temp, 'pytest.xml'),
-          maxFailures,
+
+function suite(name, files, temp) {
+  collectChecks((check) => {
+    if (name === 'docs') {
+      check('Documentation', docs);
+    } else if (name === 'ci') {
+      check('CI static checks', ciStatic);
+      check('CI Node contracts', () =>
+        nodeTests(
+          files?.node.filter((path) => path.startsWith('scripts/ci/')) ?? [
+            'scripts/ci/*.test.mjs',
+          ],
+          temp && join(temp, 'ci-node.xml'),
         ),
       );
-    } else if (!files) serverTests(undefined, requestFullIntegration);
-    run('uv', [
-      ...uvPrefix,
-      'build',
-      '--project',
-      'app/server',
-      ...(temp ? ['--out-dir', join(temp, 'dist')] : []),
-    ]);
-  } else if (name === 'client') {
-    clientFormat();
-    clientStatic();
-    clientTests(
-      files?.vitest,
-      files?.node.filter((path) => path.startsWith('app/client/')) ?? [
-        'app/client/tests/server/*.test.mjs',
-      ],
-      temp,
-    );
-    client('build');
-  } else throw new Error(`Unknown suite: ${name}`);
+    } else if (name === 'server') {
+      check('Server formatting', serverFormat);
+      check('Server static checks', serverStatic);
+      if (files?.pytest.length) {
+        check('Pytest', () =>
+          withDatabase((env) =>
+            serverTests(files.pytest, true, env, join(temp, 'pytest.xml')),
+          ),
+        );
+      } else if (!files) {
+        check('Pytest', () => serverTests(undefined, requestFullIntegration));
+      }
+      check('Server build', () =>
+        run('uv', [
+          ...uvPrefix,
+          'build',
+          '--project',
+          'app/server',
+          ...(temp ? ['--out-dir', join(temp, 'dist')] : []),
+        ]),
+      );
+    } else if (name === 'client') {
+      check('Client formatting', clientFormat);
+      check('Client static checks', clientStatic);
+      check('Client tests', () =>
+        clientTests(
+          files?.vitest,
+          files?.node.filter((path) => path.startsWith('app/client/')) ?? [
+            'app/client/tests/server/*.test.mjs',
+          ],
+          temp,
+        ),
+      );
+      check('Client build', () => client('build'));
+    } else throw new Error(`Unknown suite: ${name}`);
+  });
 }
-function preparePython() {
+
+function preparePython(sync = true) {
   const pinned = /^required-version = "==([\d.]+)"$/m.exec(
     readFileSync(join(server, 'pyproject.toml'), 'utf8'),
   )[1];
   const installed = run('uv', ['--version'], { output: 'pipe' }).split(' ')[1];
   if (installed !== pinned)
     uvPrefix = ['tool', 'run', '--from', `uv==${pinned}`, 'uv'];
-  run('uv', [...uvPrefix, 'sync', '--project', 'app/server', '--locked']);
+  if (sync)
+    run('uv', [...uvPrefix, 'sync', '--project', 'app/server', '--locked']);
 }
-function preflight(
+async function preflight(
   target,
   base,
   expand,
-  { releaseSource = false, previous, purpose } = {},
+  { releaseSource = false, previous, purpose, planOnly = false } = {},
 ) {
   if (!['local', 'main', 'develop', 'release'].includes(target))
     throw new Error('Expected local, main, develop or release');
@@ -244,84 +277,179 @@ function preflight(
       git('rev-parse', 'HEAD'),
     );
   }
-  const ops = plan.operations;
-  const temp = mkdtempSync(join(tmpdir(), 'mp-crm-preflight-'));
-  try {
-    if (plan.suites.includes('docs')) docs();
-    if (plan.suites.includes('ci')) suite('ci', plan.files, temp);
-    if (
-      plan.suites.includes('client') ||
+  const bundle = { plan, releaseSource, previous: previous ?? null };
+
+  if (planOnly) {
+    writeFileSync(
+      process.env.GITHUB_OUTPUT,
+      `parts=${JSON.stringify(partsFor(bundle))}\n` +
+        `plan=${encodeBundle(bundle)}\n` +
+        `operations=${JSON.stringify(plan.operations)}\n` +
+        `live_specs=${JSON.stringify(plan.browser.lifecycle)}\n`,
+      { flag: 'a' },
+    );
+    return;
+  }
+
+  const parts = partsFor(bundle);
+  function prepare(needed, action) {
+    if (!needed) return 'unused';
+    try {
+      action();
+      return 'ok';
+    } catch (error) {
+      console.error('Dependency preparation failed', error);
+      return 'failed';
+    }
+  }
+
+  const prepared = {
+    node: prepare(
       plan.suites.includes('ci') ||
-      ops.includes('browser-fixtures') ||
-      ops.includes('lifecycle')
-    ) {
-      client('install', '--frozen-lockfile');
-      if (plan.suites.includes('ci')) repositoryFormat();
-    }
-    if (ops.includes('compose'))
-      run('bash', ['deploy/tests/compose-contract.sh']);
-    if (ops.includes('caddy')) caddyContract(temp);
-    if (plan.suites.includes('client')) suite('client', plan.files, temp);
-    if (ops.includes('browser-fixtures')) {
-      browserFixtures(plan.browser['browser-fixtures']);
-    }
-    if (
-      plan.suites.includes('server') ||
-      ops.includes('recovery') ||
-      ops.includes('isolation')
-    )
-      preparePython();
-    if (plan.suites.includes('server')) {
-      // An expanded local audit reports independent failures in the same run.
-      suite('server', plan.files, temp, {
-        maxFailures: target === 'local' && expand ? 0 : 1,
-      });
-    }
-    if (ops.includes('isolation')) {
-      const report = join(temp, 'isolation.xml');
-      uv(
-        'pytest',
-        '-q',
-        '--junitxml=' + report,
-        '--basetemp=' + join(temp, 'isolation-tmp'),
-        'tests/test_pytest_isolation_script.py',
-      );
-      verifyReport(report);
-    }
-    if (ops.includes('recovery'))
-      uv('python', 'scripts/verify_database_recovery.py');
-    if (releaseSource) {
-      // The release job supplies the exact pushed digest to the same executor.
-      writeFileSync(
-        process.env.GITHUB_OUTPUT,
-        `operations=${JSON.stringify(ops)}\nlive_specs=${JSON.stringify(plan.browser.lifecycle)}\n`,
-        { flag: 'a' },
-      );
-    } else if (
-      ops.some((op) => ['lifecycle', 'restore', 'upgrade'].includes(op))
-    ) {
-      const image = 'mp-crm:preflight-' + randomUUID();
-      run('docker', [
-        'build',
-        '--target',
-        'production',
-        '--build-arg',
-        'MP_CRM_RELEASE_BUILD=1',
-        '-t',
-        image,
-        '.',
-      ]);
-      try {
-        executeRuntime(ops, image, previous, temp, plan.browser.lifecycle);
-      } finally {
-        run('docker', ['image', 'rm', image]);
+        parts.includes('client') ||
+        parts.includes('browser') ||
+        (!releaseSource && plan.operations.includes('lifecycle')),
+      () => client('install', '--frozen-lockfile'),
+    ),
+    python: prepare(
+      parts.includes('server-checks') ||
+        parts.some((part) => part.startsWith('pytest-')),
+      preparePython,
+    ),
+  };
+
+  await runLocalParts(bundle, prepared);
+}
+
+function executePart(bundle, part, directory) {
+  const { plan, previous } = bundle;
+  const ops = plan.operations;
+
+  if (!partsFor(bundle).includes(part))
+    throw new Error(`Unexpected execution group: ${part}`);
+
+  mkdirSync(directory, { recursive: true });
+
+  try {
+    collectChecks((check) => {
+      const nodeReady = () =>
+        check('Node dependencies', () => {
+          const status = process.env.MP_CRM_CI_PREPARED_NODE;
+          if (status === 'failed') throw new Error('Local Node setup failed');
+          if (status !== 'ok') client('install', '--frozen-lockfile');
+        });
+
+      const pythonReady = () =>
+        check('Python dependencies', () => {
+          const status = process.env.MP_CRM_CI_PREPARED_PYTHON;
+          if (status === 'failed') throw new Error('Local Python setup failed');
+          preparePython(status !== 'ok');
+        });
+
+      if (part === 'contracts') {
+        if (plan.suites.includes('docs')) check('Documentation', docs);
+        if (plan.suites.includes('ci')) {
+          check('CI contracts', () => suite('ci', plan.files, directory));
+          if (nodeReady()) check('Repository formatting', repositoryFormat);
+        }
+        if (ops.includes('compose'))
+          check('Compose and installer', () =>
+            run('bash', ['deploy/tests/compose-contract.sh']),
+          );
+        if (ops.includes('caddy'))
+          check('Caddy', () => caddyContract(directory));
+      } else if (part === 'client') {
+        if (nodeReady())
+          check('Client', () => suite('client', plan.files, directory));
+      } else if (part === 'browser') {
+        if (nodeReady())
+          check('Browser fixtures', () =>
+            browserFixtures(
+              plan.browser['browser-fixtures'],
+              join(directory, 'browser'),
+            ),
+          );
+      } else if (part === 'server-checks') {
+        if (!pythonReady()) return;
+        if (plan.suites.includes('server'))
+          check('Server checks and build', () =>
+            suite('server', { ...plan.files, pytest: [] }, directory),
+          );
+        if (ops.includes('isolation'))
+          check('Pytest isolation', () => {
+            const report = join(directory, 'isolation.xml');
+            uv(
+              'pytest',
+              '-q',
+              '--junitxml=' + report,
+              '--basetemp=' + join(directory, 'isolation-tmp'),
+              'tests/test_pytest_isolation_script.py',
+            );
+            verifyReport(report);
+          });
+        if (ops.includes('recovery'))
+          check('Database recovery', () =>
+            uv('python', 'scripts/verify_database_recovery.py'),
+          );
+      } else if (part.startsWith('pytest-')) {
+        if (pythonReady())
+          check(part, () =>
+            withDatabase((env) =>
+              serverTests(
+                shardFiles(plan, part),
+                true,
+                env,
+                join(directory, 'pytest.xml'),
+              ),
+            ),
+          );
+      } else if (part === 'runtime') {
+        let selected = ops.filter((op) =>
+          ['lifecycle', 'restore', 'upgrade'].includes(op),
+        );
+        if (selected.includes('lifecycle') && !nodeReady())
+          selected = selected.filter((op) => op !== 'lifecycle');
+        if (!selected.length) return;
+
+        const image = 'mp-crm:preflight-' + randomUUID();
+        if (
+          check('Production image', () =>
+            run('docker', [
+              'build',
+              '--target',
+              'production',
+              '--build-arg',
+              'MP_CRM_RELEASE_BUILD=1',
+              '-t',
+              image,
+              '.',
+            ]),
+          )
+        ) {
+          try {
+            check('Runtime operations', () =>
+              executeRuntime(
+                selected,
+                image,
+                previous,
+                directory,
+                plan.browser.lifecycle,
+              ),
+            );
+          } finally {
+            check('Image cleanup', () => run('docker', ['image', 'rm', image]));
+          }
+        }
       }
-    }
+    });
   } finally {
-    rmSync(temp, { recursive: true, force: true });
+    // Preserve evidence, not temporary databases, binaries or build outputs.
+    for (const name of ['server-tmp', 'isolation-tmp', 'dist', 'caddy'])
+      rmSync(join(directory, name), { recursive: true, force: true });
   }
 }
-function cli() {
+
+async function cli() {
   const p0 = args.includes('--critical')
     ? inventory(root).filter((entry) => entry.priority === 'P0')
     : null;
@@ -351,17 +479,23 @@ function cli() {
       suite(args[1]);
       break;
     case 'affected':
-      preflight('local', args[1], args.includes('--expand'));
+      await preflight('local', args[1], args.includes('--expand'));
       break;
     case 'preflight': {
       const target = args[1] ?? 'main';
       if (
         args
           .slice(2)
-          .some((value) => value.startsWith('--') && value !== '--expand')
+          .some(
+            (value) =>
+              value.startsWith('--') &&
+              !['--expand', '--plan-only'].includes(value),
+          )
       )
         throw new Error('Unknown preflight option');
-      const positional = args.slice(2).filter((value) => value !== '--expand');
+      const positional = args
+        .slice(2)
+        .filter((value) => !['--expand', '--plan-only'].includes(value));
       if (positional.length > 1)
         throw new Error('Expected at most one comparison revision');
       let previous;
@@ -386,11 +520,22 @@ function cli() {
         target === 'release'
           ? previous?.commit
           : (positional[0] ?? `origin/${target === 'local' ? 'main' : target}`);
-      preflight(target, base, args.includes('--expand'), {
+      await preflight(target, base, args.includes('--expand'), {
+        planOnly: args.includes('--plan-only'),
         releaseSource,
         previous,
         purpose: target === 'release' && process.env.RELEASE_PURPOSE,
       });
+      break;
+    }
+    case 'preflight-part': {
+      const bundle = args[2]
+        ? JSON.parse(readFileSync(args[2], 'utf8'))
+        : decodeBundle(process.env.MP_CRM_CI_PLAN);
+      const directory = resolve(
+        process.env.MP_CRM_CI_REPORT_ROOT ?? newReportDir(),
+      );
+      executePart(bundle, args[1], directory);
       break;
     }
     case 'release-runtime': {
@@ -424,4 +569,4 @@ function cli() {
       );
   }
 }
-cli();
+await cli();

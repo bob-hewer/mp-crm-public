@@ -32,6 +32,7 @@ services:
     command: [pnpm, dev]
     environment:
       NODE_ENV: development
+      MP_CRM_AUTH_WEB_ORIGIN: ${MP_CRM_AUTH_WEB_ORIGIN:?MP_CRM_AUTH_WEB_ORIGIN is required}
       MP_CRM_VITE_HMR: ${MP_CRM_VITE_HMR:-1}
       MP_CRM_WATCH_POLLING: ${MP_CRM_WATCH_POLLING:-0}
     volumes:

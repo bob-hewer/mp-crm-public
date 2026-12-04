@@ -2,11 +2,13 @@
 
 import builtins
 from datetime import UTC, datetime
+from typing import Unpack
 from uuid import UUID
 
 from mp_crm.core.execution.task_notification_schedule import TaskNotificationScheduler
 from mp_crm.core.identity.errors import IdentityConflictError
 from mp_crm.core.identity.i_account_lookup import IAccountLookup
+from mp_crm.core.identity.i_account_repository import AccountCreationOptions
 from mp_crm.core.identity.i_credential_repository import ICredentialRepository
 from mp_crm.core.identity.models import AccountCredentials
 from mp_crm.core.identity.user_state import (
@@ -100,9 +102,7 @@ class RecordAccounts:
         email: str,
         display_name: str,
         password_hash: str,
-        *,
-        administrator: bool,
-        actor_id: UUID | None = None,
+        **options: Unpack[AccountCreationOptions],
     ) -> RecordResult:
         # Account commands already hold the administration lock. The declared
         # unique index additionally protects integrity in PostgreSQL.
@@ -113,14 +113,16 @@ class RecordAccounts:
         if count:
             message = "User could not be created: account already exists"
             raise IdentityConflictError(message)
+        username = options.get("username")
         user = await self._writer.create(
             USER_ENTITY_KEY,
             {
                 "email": email,
+                **({"username": username} if username is not None else {}),
                 "displayName": display_name,
-                "isSystemAdministrator": administrator,
+                "isSystemAdministrator": options["administrator"],
             },
-            actor_id=actor_id,
+            actor_id=options.get("actor_id"),
         )
         await self._credentials.insert(user.id, password_hash)
         await self._start_digest(user.id)

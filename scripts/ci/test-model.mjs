@@ -109,6 +109,14 @@ export function consumers(areas) {
 // Standalone checks have entry points outside test runner discovery. Some
 // are intentionally owned by one driver to prevent double-running a drill.
 const operations = {
+  'deploy/tests/install-host.sh': ['bash', 'compose', ['deployment']],
+  'deploy/tests/installer.py': ['python', 'compose', ['deployment']],
+  'deploy/tests/storage_snapshot.py': ['python', 'compose', ['recovery']],
+  'scripts/ci/installed-release.mjs': [
+    'workflow',
+    'release-install',
+    ['deployment'],
+  ],
   'deploy/tests/compose-contract.sh': ['bash', 'compose', ['deployment']],
   'deploy/tests/launcher-development.sh': ['bash', 'compose', ['deployment']],
   'deploy/tests/caddy.test.mjs': ['node', 'caddy', ['edge']],
@@ -341,7 +349,7 @@ export function isTestCandidate(path) {
     /(?:^|\/)(?:test_.+|.+_test)\.(?:py|rs|go)$|\.(?:test|spec)\.[cm]?[jt]sx?$/.test(
       path,
     ) ||
-    /^deploy\/tests\/.+\.sh$|^app\/server\/scripts\/verify_.+\.py$|^scripts\/ci\/.+-drill\.mjs$/.test(
+    /^deploy\/tests\/.+\.(?:sh|py|mjs)$|^app\/server\/scripts\/verify_.+\.py$|^scripts\/ci\/.+-drill\.mjs$/.test(
       path,
     ) ||
     Object.hasOwn(operations, path) ||

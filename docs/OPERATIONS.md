@@ -2,27 +2,42 @@
 
 ## Installation and topology
 
-Run the Compose client on Linux or WSL 2 with access to a Linux Docker Engine.
-[DEVELOPMENT.md](DEVELOPMENT.md#development-environment) lists client
-requirements. Obtain the files for the exact release you are installing and
-pin its `MP_CRM_IMAGE` to the verified release image digest, or build and label
-the image from that release's source. Follow [RELEASING.md](RELEASING.md) for
-artifact provenance and compatibility.
+Start with the [public installers](../README.md#installation) in an interactive Linux or WSL 2 terminal. Run them as the account that will own the instance. The host check identifies the distribution and architecture, checks Compose and the local Linux daemon, and requests consent for any Ubuntu package or permission changes. Docker Desktop users can enable WSL integration and use the existing Engine. Source builds require Git and Buildx. Image installs use the published runtime and require neither tool.
 
-```sh
-cp deploy/prod.env.example .env
-chmod 600 .env
-# Fill .env with this installation's values before starting.
-bash deploy/crm.sh start
-bash deploy/crm.sh status
+To inspect a script first, download and open the entry point, then run it. Substitute `install-dev.sh` for development.
+
+```bash
+curl -fsSLO https://raw.githubusercontent.com/bob-hewer/mp-crm-public/main/deploy/install-prod.sh
+less install-prod.sh
+bash install-prod.sh
 ```
 
-Assign one Compose project name per instance. Assign three different database
-passwords for the installer, runtime, and configuration publisher. On first
-installation set `BOOTSTRAP_ADMIN_EMAIL` and `BOOTSTRAP_ADMIN_PASSWORD` with a
-valid email and a password of at least 14 characters. After confirming access,
-remove the initial administrator password from the environment file. Subsequent
-installation preserves the existing administrator.
+Production defaults to the latest stable release when available. Choose an exact public beta or preview explicitly, or build from source.
+
+Use ↑ and ↓ to highlight an option and Enter to confirm. On a basic terminal, type the option number and press Enter. Choose the wizard language (English by default, or Russian). In production, choose a published release or a build from source. If the release catalogue is empty, the wizard offers to continue with a source build. Accept the suggested installation directory or enter your own. The installer allocates the Compose project name, checks existing containers, networks and retained volumes, and picks a free suffix for additional instances. Production projects start with `mp-crm`, then `mp-crm-2`. Development projects start with `mp-crm-dev-1`, then `mp-crm-dev-2`. Compose appends the service name and replica number to each container name. You can override the proposed web ports.
+
+Enter a public domain to serve HTTPS through the bundled Caddy, or accept `localhost` to bind only to loopback. For a public domain, point DNS at the server and allow the HTTP challenge and HTTPS ports before starting. Local development uses HTTP. Local production uses HTTPS and writes Caddy’s public certificate to `.runtime/caddy-root.crt`. To trust this instance in a Windows browser, import that certificate into the current user’s Trusted Root Certification Authorities after checking that it came from your installation. For a manually configured external reverse proxy, see the TLS instructions below.
+
+PostgreSQL and Redis both run inside the project by default. Their ports stay private. Accept the defaults to generate service passwords, or choose to customize the database name, owner, passwords, internal ports and Redis namespace. A blank namespace uses the application's default in a dedicated Redis. When sharing an external Redis, the installer allocates a unique prefix if you leave it blank. An external PostgreSQL instance needs a dedicated database and an owner with role provisioning privileges.
+
+Enter the first administrator’s email, login and display name. Type and confirm a password of 14–1024 characters, or press Enter to generate one. Near the end the wizard offers external S3-compatible file storage. Press Enter to keep attachments on a local volume. Choosing S3 opens the endpoint, bucket, region and credential prompts. Review the summary. Press Enter to install and start, or choose No to cancel.
+
+A generated administrator password appears once in the terminal after the public site passes readiness. Save it then. A private file under `.runtime` retains the generated password until delivery, so you can resume an interrupted installation. The wizard removes the file immediately after display. The initial password is excluded from `.env` and operational backups. The private `.env` holds ongoing service settings and secrets.
+
+The image installer selects an exact published version and verifies the deployment archive and image identity. A trusted local set of the three release assets can be selected with `MP_CRM_RELEASE_ASSETS=/absolute/path` before invoking the installer. The version menu offers up to six suggestions and a manual entry for another version. Source builds show branches and tags. Development shows branches. Use manual entry for a ref outside the list. The wizard checks the selected revision before asking for network settings, services or credentials. If the revision is incompatible, it returns to the version menu. The default clone URL is the public project. `MP_CRM_SOURCE_REPOSITORY` selects a trusted mirror.
+
+Run these commands from the installed directory:
+
+```sh
+bash deploy/crm.sh status
+bash deploy/crm.sh diagnose
+bash deploy/crm.sh stop
+bash deploy/crm.sh start
+```
+
+The installer saves the selected topology in `.crm-options`. The launcher applies it to every command. Use `bash deploy/crm.sh compose ps` for direct Compose access with the same files, profiles, project and image. Verified release files are kept under `.runtime/releases/`; keep the active release link and `.runtime` with the instance.
+
+If interrupted, rerun the same installer, select the same distribution and directory, and confirm resume. Once configuration has been committed, it is retained along with the project volumes. If the bootstrap had already succeeded, the original password still applies. An unrecognized nonempty directory is rejected. Manual configurations can still be prepared from `deploy/prod.env.example` and managed directly with the launcher.
 
 See the [complete environment reference](../.env.example) for optional Compose
 settings, their defaults, and variables accepted by standalone processes.
@@ -55,7 +70,7 @@ For a public installation, point the DNS hostname at the host, set
 `MP_CRM_WEB_ADDRESS` to that hostname, and set `MP_CRM_AUTH_WEB_ORIGIN`
 to its HTTPS origin. Set `WEB_HOST` to the server's binding address,
 `WEB_HTTP_PORT=80` for redirects and HTTP ACME challenges, and `WEB_PORT=443`
-for HTTPS. Allow inbound TCP on both ports. Caddy manages the certificates
+for HTTPS. The HTTP listener redirects to the configured public origin, including its non-default port. Allow inbound TCP on both ports. Caddy manages the certificates
 and keeps them in the project-scoped `caddy-data` volume.
 
 ```sh
@@ -134,9 +149,7 @@ passwords on the source cluster.
 
 ### Redis
 
-The default empty `MP_CRM_CACHE_REDIS_URL` disables Redis. Supply `--cache` on
-all launcher invocations to start Compose's optional, nonpersistent Redis
-service. For external Redis, set `MP_CRM_CACHE_REDIS_URL` to the provider's
+The wizard enables bundled Redis and saves `--cache` in `.crm-options`. For manual configuration, an empty `MP_CRM_CACHE_REDIS_URL` disables Redis. Use `--cache` to start the nonpersistent Compose service. For external Redis, set `MP_CRM_CACHE_REDIS_URL` to the provider's
 `redis://` or `rediss://` URL, configure a distinct `MP_CRM_CACHE_NAMESPACE`, and
 omit `--cache`. When recovering into a different instance, use a fresh namespace
 or leave Redis disabled until validation is complete. Redis is derived state and
@@ -200,45 +213,29 @@ proxy. Leave the old instance stopped during the switch to prevent divergence.
 If recovery fails, diagnose the isolated target and repeat in another clean
 project using the same backup. Preserve the source and backup while testing.
 
-For S3-backed installations, first create a private backup directory and
-prepare the Compose command with the deployment's environment file, project,
-and overlays. The launcher only automates disk-backed backup and restore. Use
-these commands with the configured installation during the maintenance window.
+### Coordinated object storage snapshots
 
-```bash
-compose=(docker compose --env-file .env -f compose.yaml)
-"${compose[@]}" stop web worker app publisher restore install
-"${compose[@]}" run --rm --no-deps -T db-tools pg_dump --format=custom > "$backup/database.dump"
-"${compose[@]}" run --rm --no-deps -T --entrypoint tar app -czf - -C /data/configuration . > "$backup/configuration.tar.gz"
-"${compose[@]}" run --rm --no-deps -T --entrypoint tar app -czf - -C /data/files . > "$backup/files.tar.gz"
+For S3-backed installations, provide an executable hook from your storage provider or operations team. Keep the executable, provider credentials and snapshot retention policy outside the public checkout. Use the same hook for backup, verification and recovery. The launcher stops writers, captures the database and local volumes (including encryption keys under `.secrets/`), calls the hook, and records the immutable provider snapshot identifier in the checksummed `storage.json`.
+
+```sh
+bash deploy/crm.sh --storage-hook /opt/backup/crm-bucket backup "$backup"
+bash deploy/crm.sh --storage-hook /opt/backup/crm-bucket verify "$backup"
+bash deploy/crm.sh start
 ```
 
-Keep PostgreSQL available while dumping the database. Quiesce any out-of-band
-writers and keep the application stopped while taking a bucket snapshot or
-replicating object versions using the provider's tools. Record the snapshot
-identifiers, exact image identity, environment and archive checksums together.
-Keep the files archive alongside the bucket snapshot. The local files volume
-contains encryption keys under `.secrets/` even when attachment bytes are in S3.
+The launcher runs the executable with one operation argument and a JSON object on standard input. Each storage descriptor contains `endpoint`, `bucket` and `region`. Obtain credentials from the hook's own private configuration.
 
-For recovery, use a **new** project with the original owner and role names.
-Restore the bucket snapshot and make it available under the original
-`MP_CRM_S3_ENDPOINT` and `MP_CRM_S3_BUCKET` values. Attachment rows retain a
-storage identifier derived from those values. Isolated rehearsals need an
-isolated bucket view with the same endpoint and bucket identity. Changing
-either value requires rebinding existing attachment references before cutover.
-Prepare the empty database and restore both volumes before first startup.
+| Operation | Input fields | Required result |
+| --- | --- | --- |
+| `backup` | `source` | Create the provider snapshot while writers are stopped. Print its immutable identifier on one line. |
+| `verify` | `source`, `snapshot` | Confirm the identified snapshot is available and recoverable. |
+| `restore` | `source`, `snapshot`, `target` | Verify the physical target is independent and empty, then restore and verify the snapshot. |
 
-```bash
-"${compose[@]}" run --rm --no-deps -T install mp-crm-database-roles --prepare
-"${compose[@]}" run --rm --no-deps -T db-tools sh -ec \
-  'exec pg_restore --single-transaction --exit-on-error -d "$PGDATABASE"' < "$backup/database.dump"
-"${compose[@]}" run --rm --no-deps -T --entrypoint tar app -xzf - -C /data/configuration < "$backup/configuration.tar.gz"
-"${compose[@]}" run --rm --no-deps -T --entrypoint tar app -xzf - -C /data/files < "$backup/files.tar.gz"
+Return zero only on success. A hook failure aborts the operation. For recovery, use a fresh database and project. The recovered app needs the exact original logical endpoint and bucket because its attachment records include a hash of those values. Isolate the backing storage through an independent account or network/DNS routing with the same logical names. The hook must refuse to restore over the active source bucket. Run the following in the recovery installation, then verify existing attachment reads.
+
+```sh
+bash deploy/crm.sh --storage-hook /opt/backup/crm-bucket restore "$backup"
 ```
-
-Restore only trusted archives into empty volumes. Start the new project with
-the launcher options used for its dependencies and TLS settings. Verify that
-several attachment references resolve to the original bytes before cutover.
 
 The administrator's in-application backup feature serves its own application
 archive contract. Consult the corresponding architecture documentation for
@@ -246,6 +243,16 @@ that operation. It does not replace the operator's recovery drill for the
 entire instance.
 
 ## Updating
+
+For an image installation, choose the exact target version and a new backup directory. The launcher verifies and stages the target bundle before pausing writers, backs up the active release, then activates the matching files and starts migrations. Preserve the earlier release and snapshot until recovery has been rehearsed.
+
+```sh
+bash deploy/crm.sh --release 0.1.1 update "$backup"
+bash deploy/crm.sh verify "$backup"
+bash deploy/crm.sh diagnose
+```
+
+For offline staging add `--release-assets /path/to/verified-assets` and `--local-image` if the exact digest is already available in Docker. For an S3-backed instance, also pass `--storage-hook /path/to/hook` to coordinate the pre-update snapshot. For manually configured or source-built installations, use the following procedure.
 
 Review the target release notes and verify the corresponding image. Preserve
 the previously deployed image and its matching Compose configuration. Prepare
