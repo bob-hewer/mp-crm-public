@@ -49,7 +49,6 @@ from mp_crm.records.errors import ValueValidationError
 from mp_crm.records.reader import RecordReader
 from mp_crm.records.task_boards import BoardChange, BoardDraft, TaskBoard
 from mp_crm.records.writer import RecordWriter
-from mp_crm.workers.host import WorkerHost
 from tests.test_access_postgres import current_policy_revision
 from tests.test_calculations_metadata import relation_documents
 from tests.test_calculations_postgres import set_test_project
@@ -1229,14 +1228,13 @@ def test_workflows_only_archive_runs_with_destination_administrator_reference() 
             assert report["issues"] == []
         executions = await h.container.get(WorkflowExecutions)
         run = await executions.invoke(actor.id, workflow_id, "restored-owner", {})
-        worker = await h.container.get(WorkerHost)
-        await finish(worker)
+        await finish(h.container)
         tasks = await h.container.get(WorkflowHumanTasks)
         (approval,) = await tasks.pending(actor.id)
         assert approval.run_id == run.id
         assert approval.assignee_id == actor.id
         await tasks.resolve(actor.id, approval.id, {"approved": True})
-        await finish(worker)
+        await finish(h.container)
         result = await executions.get(actor.id, run.id)
         assert result["status"] == "succeeded"
         assert result["result"] == {"approved": True, "comment": ""}

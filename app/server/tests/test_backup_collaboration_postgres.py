@@ -169,7 +169,7 @@ def test_body_references_and_attachment_owners_survive_independent_restore() -> 
         assert exported.status_code == HTTPStatus.OK, exported.text
         archive = exported.content
 
-    run_http_scenario(source)
+    run_http_scenario(source, fresh_install=True)
 
     async def target(client: httpx.AsyncClient, _harness: IdentityHarness) -> None:
         csrf, admin = await login_client(client)
@@ -277,7 +277,7 @@ def test_body_references_and_attachment_owners_survive_independent_restore() -> 
             == 0
         )
 
-    run_http_scenario(target)
+    run_http_scenario(target, fresh_install=True)
 
 
 CONTACT_FEED_FIELD = "transferNote"

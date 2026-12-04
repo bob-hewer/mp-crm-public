@@ -254,13 +254,11 @@ for (const mobile of [false, true])
       });
       await page.goto(`${fixture}/tests/fixtures/backup.html`);
       await page.getByRole('button', { name: 'Восстановить из архива' }).click();
-      await page
-        .locator('input[type=file]')
-        .setInputFiles({
-          name: 'contact.zip',
-          mimeType: 'application/zip',
-          buffer: Buffer.from('zip'),
-        });
+      await page.locator('input[type=file]').setInputFiles({
+        name: 'contact.zip',
+        mimeType: 'application/zip',
+        buffer: Buffer.from('zip'),
+      });
       await page.getByText('Поля объекта', { exact: true }).click();
       const fields = page.locator('details');
       const local = fields.getByRole('checkbox', { name: 'localName' }),
