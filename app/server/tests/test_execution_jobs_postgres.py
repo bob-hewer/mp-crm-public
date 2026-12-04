@@ -28,6 +28,7 @@ from mp_crm.orm.unit_of_work import SqlAlchemyUnitOfWork
 from mp_crm.records.reader import RecordReader
 from mp_crm.workers.host import LEASE, WorkerHost
 from tests.execution_support import (
+    ALREADY_DUE,
     OBJECT,
     ExpectedRollbackError,
     ProbeHandler,
@@ -70,10 +71,7 @@ async def _stored(harness: IdentityHarness, job_id: UUID) -> JobRecord:
 
 async def _due(harness: IdentityHarness, job_id: UUID, *, expire: bool = False) -> None:
     async with harness.database.engine.begin() as connection:
-        values = {
-            "leased_until" if expire else "run_at": func.clock_timestamp()
-            - timedelta(seconds=1)
-        }
+        values = {"leased_until" if expire else "run_at": ALREADY_DUE}
         await connection.execute(
             update(jobs).where(jobs.c.id == job_id).values(**values)
         )
@@ -144,7 +142,8 @@ def test_parallel_claims_use_distinct_rows_without_waiting_for_locked_candidate(
     async def scenario(harness: IdentityHarness) -> None:
         admin, item = await setup(harness)
         service = await harness.container.get(DurableJobs)
-        ids = {(await service.enqueue(request(admin, item))).job.id for _ in range(2)}
+        due = replace(request(admin, item), run_at=ALREADY_DUE)
+        ids = {(await service.enqueue(due)).job.id for _ in range(2)}
         started = 0
         both = asyncio.Event()
 
@@ -180,7 +179,9 @@ def test_unknown_handler_version_is_not_claimed() -> None:
         raw = await harness.container.get(SqlAlchemyUnitOfWork)
         repository = await harness.container.get(IJobRepository)
         future = replace(
-            request(admin, item), handler=HandlerKey("records.update", 999)
+            request(admin, item),
+            handler=HandlerKey("records.update", 999),
+            run_at=ALREADY_DUE,
         )
         queued = await raw.execute(lambda: repository.enqueue(future))
         assert await _claim(harness, (HandlerKey("records.update", 1),)) is None
@@ -209,7 +210,7 @@ def test_expired_claim_is_recovered_and_old_epoch_cannot_complete_or_fail() -> N
     async def scenario(harness: IdentityHarness) -> None:
         admin, item = await setup(harness)
         queued = await (await harness.container.get(DurableJobs)).enqueue(
-            request(admin, item)
+            replace(request(admin, item), run_at=ALREADY_DUE)
         )
         first = await _claim(harness, (queued.job.handler,))
         assert first is not None
@@ -239,7 +240,7 @@ def test_expiration_at_attempt_limit_becomes_terminal_without_extra_claim() -> N
     async def scenario(harness: IdentityHarness) -> None:
         admin, item = await setup(harness)
         queued = await (await harness.container.get(DurableJobs)).enqueue(
-            replace(request(admin, item), max_attempts=1)
+            replace(request(admin, item), max_attempts=1, run_at=ALREADY_DUE)
         )
         assert await _claim(harness, (queued.job.handler,)) is not None
         await _due(harness, queued.job.id, expire=True)
@@ -385,7 +386,7 @@ def test_cancellation_checks_version_and_fences_an_already_committed_claim() -> 
     async def scenario(harness: IdentityHarness) -> None:
         admin, item = await setup(harness)
         queued = await (await harness.container.get(DurableJobs)).enqueue(
-            request(admin, item)
+            replace(request(admin, item), run_at=ALREADY_DUE)
         )
         claim = await _claim(harness, (queued.job.handler,))
         assert claim is not None
@@ -477,7 +478,7 @@ def test_expired_deadline_after_handler_rolls_back_effect_and_checkpoint() -> No
             await self._raw.session.execute(
                 update(jobs)
                 .where(jobs.c.status == "running")
-                .values(leased_until=func.clock_timestamp() - timedelta(seconds=1))
+                .values(leased_until=ALREADY_DUE)
             )
 
     async def scenario(harness: IdentityHarness) -> None:

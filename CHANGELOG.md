@@ -5,6 +5,7 @@
 ### Fixed
 
 - A backward adjustment of the system clock no longer causes the interface to discard clicks.
+- Opening a rich-text field whose document ends in a code block no longer saves a new record revision before the user edits it.
 - Calendar queries now reuse matching paginated record projections and honor the selected fields.
 - Publishing custom email and phone fields on users applies their configured length and collection constraints.
 - Record cards retain their summary header while scrolling. Nested layout dialogs accept field selections and new fields, and multi-field groups can be published with valid dimensions.

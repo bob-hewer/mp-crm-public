@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import type { JSONContent } from '@tiptap/core';
 const fixture = process.env['MP_CRM_RICH_TEXT_FIXTURE_URL'];
 test.skip(!fixture, 'Requires an explicitly started isolated Vite fixture server');
 
@@ -101,6 +102,17 @@ test('the native handle moves and autosaves a block through the actual inline ed
   page,
 }) => {
   const editor = page.getByTestId('integration');
+  const version = page.getByTestId('saved-version');
+  const savedDocument = page.getByTestId('saved-json');
+  const original = JSON.parse(await savedDocument.innerText()) as JSONContent;
+  expect(original.content?.at(-1)?.type).toBe('codeBlock');
+  // TipTap offers a trailing paragraph for continued typing. Leaving the untouched
+  // field flushes any pending edit and must preserve the stored document and version.
+  await expect(editor.locator('.tiptap > :last-child')).toHaveJSProperty('tagName', 'P');
+  await editor.getByRole('textbox').focus();
+  await version.click();
+  await expect(version).toHaveText('1');
+  expect(JSON.parse(await savedDocument.innerText())).toEqual(original);
   const first = editor.locator('.tiptap > p').first();
   await first.hover();
   const handle = editor.getByRole('button', { name: 'Переместить блок' });
@@ -121,11 +133,14 @@ test('the native handle moves and autosaves a block through the actual inline ed
   await page.mouse.up();
   await expect(editor.locator('.tiptap > p').first()).toHaveText('Second block');
   await expect(editor.locator('.tiptap > p').nth(2)).toHaveText('First block');
-  await page.getByTestId('saved-version').click();
-  await expect(page.getByTestId('saved-version')).toHaveText('2');
+  await version.click();
+  await expect(version).toHaveText('2');
   await expect(editor.getByRole('status')).toHaveText('Сохранено');
-  const saved = await page.getByTestId('saved-json').textContent();
-  expect(saved).toContain('First block');
+  const [firstBlock, secondBlock, thirdBlock, ...rest] = original.content!;
+  expect(JSON.parse(await savedDocument.innerText())).toEqual({
+    ...original,
+    content: [secondBlock, thirdBlock, firstBlock, ...rest, { type: 'paragraph' }],
+  });
   await expect(editor.locator('.tiptap > p').first()).toHaveText('Second block');
 });
 

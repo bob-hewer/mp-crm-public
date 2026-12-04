@@ -11,6 +11,7 @@ from unittest.mock import patch
 from uuid import uuid4
 
 import pytest
+from redis.asyncio import from_url
 
 from mp_crm.cache.redis_backend import RedisCacheBackend
 from mp_crm.core.config import Settings
@@ -18,12 +19,17 @@ from mp_crm.core.contracts import IUnitOfWork
 from mp_crm.orm.auth.login_throttle import LoginThrottle
 from mp_crm.orm.execution import unit_of_work
 from mp_crm.orm.unit_of_work import SqlAlchemyUnitOfWork
-from mp_crm.records.metadata_publication import METADATA_POINTER, MetadataPublication
+from mp_crm.records.metadata_publication import (
+    METADATA_POINTER,
+    MetadataPublication,
+    MetadataPublicationOptions,
+)
 from mp_crm.records.publication_context import (
     MetadataPublicationChangedError,
     metadata_publication_scope,
 )
 from mp_crm.records.registry import Registry
+from tests.prepared_cache_support import wait_for_redis_expiry
 from tests.test_identity_postgres import password_value, run_identity_scenario
 from tests.test_prepared_auth_lifecycle_postgres import prepared_client
 from tests.test_registry_publication_stamp_postgres import document, publish
@@ -43,71 +49,82 @@ _REDIS_URL = os.environ.get("MP_CRM_TEST_REDIS_URL")
 
 @pytest.mark.parametrize("loss", ["missing", "expired"])
 def test_login_waits_for_metadata_before_taking_its_exclusive_fence(loss: str) -> None:
-    if _REDIS_URL is None:
+    url = _REDIS_URL
+    if url is None:
         pytest.skip("Set MP_CRM_TEST_REDIS_URL to disposable Redis")
 
     async def scenario(h: IdentityHarness) -> None:
         namespace = "prepared-prologue-" + uuid4().hex
-        backend = RedisCacheBackend(
-            Settings.model_validate({"cache_redis_url": _REDIS_URL})
-        )
         publisher_entered, publish = asyncio.Event(), asyncio.Event()
         exclusive_entered = asyncio.Event()
-        # The gate pauses the real producer immediately before its source fence.
-        activate = MetadataPublication._activate  # pyright: ignore[reportPrivateUsage]  # noqa: SLF001
+        request_waiting = asyncio.Event()
+        # Both renewal and recovery reach this gate before taking a source fence.
+        renew = MetadataPublication._renew_payload  # pyright: ignore[reportPrivateUsage]  # noqa: SLF001
         acquire = unit_of_work.lock_calculations
 
         async def paused_publish(
             owner: MetadataPublication, stamp: AppliedPublicationStamp
-        ) -> bool:
+        ) -> None:
             publisher_entered.set()
             await publish.wait()
-            return await activate(owner, stamp)
+            await renew(owner, stamp)
 
         async def observed_acquire(
             executor: AsyncConnection | AsyncSession, *, shared: bool = False
         ) -> None:
             await acquire(executor, shared=shared)
             if not shared:
+                assert publish.is_set()
                 exclusive_entered.set()
 
-        try:
-            async with prepared_client(h, namespace=namespace) as client:
-                pointer = METADATA_POINTER.storage_key(namespace)
-                with (
-                    patch.object(MetadataPublication, "_activate", paused_publish),
-                    patch.object(unit_of_work, "lock_calculations", observed_acquire),
-                ):
-                    if loss == "missing":
-                        await backend.invalidate(pointer)
-                    else:
-                        value = await backend.get(pointer)
-                        assert value is not None
-                        await backend.put(pointer, value, 1)
-                        await asyncio.sleep(0.01)
-                    await asyncio.wait_for(publisher_entered.wait(), timeout=2)
-                    request = asyncio.create_task(
-                        client.post(
-                            "/api/auth/login",
-                            json={
-                                "email": "admin@example.com",
-                                "password": password_value(),
-                            },
-                        )
+        containers: list[AsyncContainer] = []
+        async with prepared_client(
+            h, namespace=namespace, containers=containers
+        ) as client:
+            registry = await containers[0].get(Registry)
+            lookup = registry.operation_publication
+            assert await lookup(wait=True) is not None
+            pointer = METADATA_POINTER.storage_key(namespace)
+
+            async def observe_lookup(*, wait: bool) -> AppliedPublicationStamp | None:
+                if wait:
+                    request_waiting.set()
+                return await lookup(wait=wait)
+
+            with (
+                patch.object(MetadataPublication, "_renew_payload", paused_publish),
+                patch.object(unit_of_work, "lock_calculations", observed_acquire),
+                patch.object(registry, "operation_publication", observe_lookup),
+            ):
+                await asyncio.wait_for(publisher_entered.wait(), timeout=3)
+                if loss == "missing":
+                    async with from_url(url) as probe:
+                        await probe.delete(pointer)
+                else:
+                    await wait_for_redis_expiry(
+                        url, pointer, MetadataPublicationOptions().lease_ms
                     )
-                    try:
-                        await asyncio.sleep(0.075)
-                        assert not exclusive_entered.is_set()
-                        publish.set()
-                        response = await asyncio.wait_for(request, timeout=3)
-                        assert response.status_code == HTTPStatus.OK, response.text
-                    finally:
-                        publish.set()
-                        request.cancel()
-                        await asyncio.gather(request, return_exceptions=True)
-        finally:
-            publish.set()
-            await backend.close()
+                request = asyncio.create_task(
+                    client.post(
+                        "/api/auth/login",
+                        json={
+                            "email": "admin@example.com",
+                            "password": password_value(),
+                        },
+                    )
+                )
+                try:
+                    await asyncio.wait_for(request_waiting.wait(), timeout=3)
+                    assert not request.done()
+                    assert not exclusive_entered.is_set()
+                    publish.set()
+                    response = await asyncio.wait_for(request, timeout=3)
+                    assert response.status_code == HTTPStatus.OK, response.text
+                    assert exclusive_entered.is_set()
+                finally:
+                    publish.set()
+                    request.cancel()
+                    await asyncio.gather(request, return_exceptions=True)
 
     run_identity_scenario(scenario, timeout=30)
 

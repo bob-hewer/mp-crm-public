@@ -25,7 +25,12 @@ from mp_crm.records.writer import RecordWriter
 from mp_crm.workers.host import LEASE, WorkerHost
 from mp_crm.workers.record_trash_cleanup import RecordTrashCleanupWorker
 from mp_crm.workers.record_trash_purge import TRASH_PURGE_HANDLER
-from tests.execution_support import next_job, pending_jobs
+from tests.execution_support import (
+    ALREADY_DUE,
+    backdate_immediate_jobs,
+    next_job,
+    pending_jobs,
+)
 from tests.test_identity_postgres import run_identity_scenario
 from tests.test_record_trash_postgres import OLD_ARCHIVE_DATE, set_trash_date
 from tests.test_relation_collection_scaling_postgres import ANCHOR, seed
@@ -96,6 +101,7 @@ def test_budget_recovery_after_progress_preserves_unknown_total() -> None:
 def test_budget_recovery_never_revives_lost_or_cancelled_claim(fence: str) -> None:
     async def scenario(harness: IdentityHarness) -> None:
         (record_id,) = await prepare(harness)
+        await backdate_immediate_jobs(harness.database, TRASH_PURGE_HANDLER)
         repository = await harness.container.get(IJobRepository)
         uow = await harness.container.get(IUnitOfWork)
         claim = await uow.execute(
@@ -132,7 +138,7 @@ def test_budget_recovery_never_revives_lost_or_cancelled_claim(fence: str) -> No
                         await connection.execute(
                             update(jobs)
                             .where(jobs.c.id == selected.job.id)
-                            .values(leased_until=func.clock_timestamp() - LEASE)
+                            .values(leased_until=ALREADY_DUE)
                         )
                     if fence == "reclaimed":
                         remote = await other.get(IJobRepository)

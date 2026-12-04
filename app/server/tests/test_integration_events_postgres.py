@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import replace
+from datetime import timedelta
 from typing import TYPE_CHECKING
 
 import pytest
@@ -29,8 +30,10 @@ from mp_crm.orm.integrations.tables import subscriptions as subscription_table
 from mp_crm.workers.integration_webhook import IntegrationWebhookWorker
 from mp_crm.workers.ports import WorkerPorts
 from tests.execution_support import (
+    ALREADY_DUE,
     OBJECT,
     ExpectedRollbackError,
+    backdate_immediate_jobs,
     context,
     next_job,
     setup,
@@ -120,6 +123,7 @@ def test_healthy_recipient_passes_ten_blocked_deliveries() -> None:
                         item.version, item.model_revision, {"name": f"Slow {index}"}
                     ),
                 )
+        await backdate_immediate_jobs(harness.database, WEBHOOK_HANDLER)
         await subscriptions.create(
             admin.id,
             command("record.update").model_copy(
@@ -134,6 +138,9 @@ def test_healthy_recipient_passes_ten_blocked_deliveries() -> None:
                 item.id,
                 RecordPatch(item.version, item.model_revision, {"name": "Healthy"}),
             )
+        await backdate_immediate_jobs(
+            harness.database, WEBHOOK_HANDLER, ALREADY_DUE + timedelta(seconds=1)
+        )
         ports = await harness.container.get(WorkerPorts)
         received = asyncio.Event()
 
@@ -211,6 +218,7 @@ def test_outbox_rolls_back_and_create_retry_is_owner_idempotent() -> None:
         rows = await queued(harness)
         assert len(rows) == 1
         assert "a" * 64 not in str(rows)
+        await backdate_immediate_jobs(harness.database, WEBHOOK_HANDLER)
         transport = Transport(await harness.container.get(WorkerPorts))
         worker = await webhook_worker(harness, transport)
         results = await asyncio.gather(worker.once(), worker.once())

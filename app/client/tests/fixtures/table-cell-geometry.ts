@@ -236,9 +236,6 @@ const http: IHttpClient = {
         fieldKey: 'files',
       });
     if (path === '/api/field-values/snapshot') {
-      const delay = Math.min(1000, Number(params.get('snapshotDelay') ?? 0));
-      if (Number.isFinite(delay) && delay > 0)
-        await new Promise((resolve) => setTimeout(resolve, delay));
       const body = options?.body as {
         objectKey: string;
         recordId: string;
@@ -247,6 +244,17 @@ const http: IHttpClient = {
         modelRevision: string;
         policyRevision: number;
       };
+      if (
+        params.has('holdOwnerSnapshot') &&
+        body.fieldKey === 'owner' &&
+        body.recordId === rows.value[0]?.id
+      ) {
+        document.documentElement.dataset['pendingOwnerSnapshot'] = body.recordId;
+        await new Promise<void>((resolve) =>
+          window.addEventListener('release-owner-snapshot', () => resolve(), { once: true }),
+        );
+        delete document.documentElement.dataset['pendingOwnerSnapshot'];
+      }
       return decoder.parse({
         ...body,
         atVersion: body.expectedVersion,

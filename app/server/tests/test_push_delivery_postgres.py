@@ -18,7 +18,7 @@ from mp_crm.orm.unit_of_work import SqlAlchemyUnitOfWork
 from mp_crm.presentation.notification_preferences import CATEGORIES
 from mp_crm.records.storage import user_notifications
 from mp_crm.workers.push import PushWorker
-from tests.execution_support import next_job
+from tests.execution_support import ALREADY_DUE, next_job
 from tests.test_access_postgres import setup_access_scenario
 from tests.test_auth_postgres import run_http_scenario
 from tests.test_task_deadline_postgres import TaskTestRecords
@@ -93,13 +93,12 @@ def test_browser_delivery(monkeypatch: pytest.MonkeyPatch) -> None:
             await repo.deliver(
                 case.admin_id, "task_reminder", str(uuid4()), {"taskId": task}
             )
-            # Make the fixture due according to PostgreSQL even when the host and
-            # container clocks differ slightly.
+            # Both timestamps participate in the queue's eligibility predicate.
             await uow.session.execute(
-                update(user_notifications).values(created_at=func.now())
+                update(user_notifications).values(created_at=ALREADY_DUE)
             )
             await uow.session.execute(
-                update(deliveries).values(available_at=func.now())
+                update(deliveries).values(available_at=ALREADY_DUE)
             )
 
         async def rollback() -> None:
@@ -135,7 +134,9 @@ def test_browser_delivery(monkeypatch: pytest.MonkeyPatch) -> None:
         assert sorted(item.status for item in results) == ["idle", "retry"]
         assert (await worker.once()).status == "idle"
         async with harness.database.engine.begin() as connection:
-            await connection.execute(update(deliveries).values(available_at=func.now()))
+            await connection.execute(
+                update(deliveries).values(available_at=ALREADY_DUE)
+            )
         assert (await next_job(worker.once)).status == "succeeded"
         assert calls[0].url == ENDPOINT
         assert calls[0].content == b""

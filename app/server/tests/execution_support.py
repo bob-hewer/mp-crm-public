@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import asyncio
 import json
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
-from sqlalchemy import and_, func, or_, select, tuple_
+from sqlalchemy import and_, func, or_, select, tuple_, update
 
 from mp_crm.core.access.authorization import RecordAuthorization
 from mp_crm.core.access.record_commands import AuthorizedRecordCommands
@@ -41,6 +42,24 @@ if TYPE_CHECKING:
     from tests.test_identity_postgres import IdentityHarness
 
 OBJECT = "ExecutionItem"
+ALREADY_DUE = datetime(2024, 1, 1, tzinfo=UTC)
+
+
+async def backdate_immediate_jobs(
+    database: Database, handler: HandlerKey, at: datetime = ALREADY_DUE
+) -> None:
+    """Make freshly enqueued work eligible throughout a one-shot claim race."""
+    async with database.engine.begin() as connection:
+        await connection.execute(
+            update(jobs)
+            .where(
+                jobs.c.handler == handler.name,
+                jobs.c.handler_version == handler.version,
+                jobs.c.status == "queued",
+                jobs.c.run_at == jobs.c.created_at,
+            )
+            .values(run_at=at)
+        )
 
 
 async def next_job(
