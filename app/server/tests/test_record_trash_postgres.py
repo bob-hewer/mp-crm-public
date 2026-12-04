@@ -22,9 +22,11 @@ from mp_crm.core.access.record_requests import RecordVersionChange
 from mp_crm.core.contracts import IUnitOfWork
 from mp_crm.core.execution.context import ExecutionContext, execution_context
 from mp_crm.core.execution.i_job_repository import IJobRepository
+from mp_crm.core.execution.models import RunResult
 from mp_crm.core.identity.virtual_identities import VirtualIdentities
 from mp_crm.core.identity.virtual_identity_models import SYSTEM_USER_ID
-from mp_crm.orm.execution.tables import events
+from mp_crm.orm.database import Database
+from mp_crm.orm.execution.tables import events, jobs
 from mp_crm.records.errors import RecordNotFoundError, ValueValidationError
 from mp_crm.records.lifecycle import TRASH_RETENTION
 from mp_crm.records.reader import RecordReader
@@ -40,6 +42,7 @@ from tests.execution_support import (
     OBJECT,
     ExpectedRollbackError,
     history,
+    next_job,
     setup,
 )
 from tests.test_access_postgres import (
@@ -74,18 +77,40 @@ async def drain_trash(container: AsyncContainer) -> None:
     worker = await container.get(WorkerHost)
     uow = await container.get(IUnitOfWork)
     repository = await container.get(IJobRepository)
-    for _ in range(10_000):
+    database = await container.get(Database)
+
+    async def once() -> RunResult:
         claim = await uow.execute(
             lambda: repository.claim((TRASH_PURGE_HANDLER,), uuid4(), LEASE)
         )
-        if claim is None:
+        if claim is not None:
+            return await worker.execute_claim(claim)
+        # A queued continuation may not yet be due, or a peer can hold its
+        # row lock. Only the durable state can confirm that the drain is done.
+        async with database.engine.connect() as connection:
+            pending = (
+                await connection.execute(
+                    select(jobs.c.id, jobs.c.status)
+                    .where(
+                        jobs.c.handler == TRASH_PURGE_HANDLER.name,
+                        jobs.c.status != "succeeded",
+                    )
+                    .limit(1)
+                )
+            ).first()
+        if pending is None:
+            return RunResult(None, "succeeded")
+        status = "idle" if pending.status in {"queued", "running"} else pending.status
+        return RunResult(pending.id, status)
+
+    for _ in range(10_000):
+        result = await next_job(once)
+        job_id = result.job_id
+        if job_id is None:
             return
-        result = await worker.execute_claim(claim)
         assert result.status in {"queued", "succeeded"}, (
             result,
-            await uow.execute(
-                lambda selected=claim: repository.attempts(selected.job.id)
-            ),
+            await uow.execute(lambda selected=job_id: repository.attempts(selected)),
         )
     pytest.fail("Retention failed to make bounded progress")
 

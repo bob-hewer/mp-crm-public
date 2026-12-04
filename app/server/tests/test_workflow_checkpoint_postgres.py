@@ -14,16 +14,18 @@ from sqlalchemy import event, select, update
 from mp_crm.bootstrap.container import create_container
 from mp_crm.core.contracts import IUnitOfWork
 from mp_crm.core.workflows.administration import WorkflowAdministration
-from mp_crm.core.workflows.definition import Definition, Trigger
+from mp_crm.core.workflows.definition import Definition, Node, Trigger
 from mp_crm.core.workflows.executions import WorkflowExecutions
+from mp_crm.core.workflows.human import WorkflowHumanTasks
 from mp_crm.core.workflows.i_execution_repository import IWorkflowExecutionRepository
 from mp_crm.core.workflows.machine import Checkpoint, advance
 from mp_crm.orm.workflows import executions as persistence
 from mp_crm.orm.workflows.tables import runs
 from mp_crm.workers.host import WorkerHost
-from tests.execution_support import ExpectedRollbackError, setup
+from tests.execution_support import ExpectedRollbackError, next_job, setup
 from tests.test_identity_postgres import run_identity_scenario
 from tests.test_workflow_checkpoints import loop_graph
+from tests.test_workflow_runtime_postgres import finish
 from tests.test_workflow_subscription_selector_postgres import seed_published
 
 if TYPE_CHECKING:
@@ -37,7 +39,7 @@ pytestmark = pytest.mark.integration
 CHECKPOINT_FORMAT = 2
 
 
-@pytest.mark.parametrize("restart_at", [2, 4, 8])
+@pytest.mark.parametrize("restart_at", [0, 1, 2])
 def test_nested_compact_run_survives_two_restarts_and_keeps_original_version(
     restart_at: int,
 ) -> None:
@@ -45,10 +47,16 @@ def test_nested_compact_run_survives_two_restarts_and_keeps_original_version(
         actor, _ = await setup(harness)
         administration = await harness.container.get(WorkflowAdministration)
         workflow_id = uuid4()
+        pause = Node(
+            id="review",
+            kind="approval",
+            label="Review item",
+            config={"title": "Review item", "assigneeId": str(actor.id)},
+        )
         definition: dict[str, object] = {
             "name": "Nested compact checkpoint",
             "trigger": {"kind": "action"},
-            "graph": loop_graph(nested=True).model_dump(mode="json"),
+            "graph": loop_graph(nested=True, pause=pause).model_dump(mode="json"),
         }
         await administration.save(
             actor.id, workflow_id, 0, "Nested compact checkpoint", definition
@@ -57,25 +65,25 @@ def test_nested_compact_run_survives_two_restarts_and_keeps_original_version(
         service = await harness.container.get(WorkflowExecutions)
         rows: list[JsonValue] = [[1, 2], [3, 4]]
         run = await service.invoke(actor.id, workflow_id, "nested", {"rows": rows})
-        worker = await harness.container.get(WorkerHost)
-        for _ in range(restart_at):
-            assert (await worker.once()).status == "succeeded"
-        # An already queued execution is pinned even if current publication moves.
-        await administration.save(
-            actor.id, workflow_id, 2, "New publication", definition
-        )
-        await administration.publish(actor.id, workflow_id, 3)
-        for segment in range(2):
+        # Pure nested steps commit atomically. Human approvals are durable
+        # boundaries at which the worker can actually restart within a loop.
+        for segment, approvals in enumerate((restart_at, 1, 3 - restart_at)):
             restarted = create_container(harness.settings)
             try:
-                worker = await restarted.get(WorkerHost)
-                for _ in range(2 if segment == 0 else 50):
-                    result = await worker.once()
-                    if result.status == "idle":
-                        break
-                    assert result.status == "succeeded"
-                else:
-                    assert segment == 0
+                tasks = await restarted.get(WorkflowHumanTasks)
+                await finish(restarted)
+                for _ in range(approvals):
+                    [pending] = await tasks.pending(actor.id)
+                    await tasks.resolve(actor.id, pending.id, {"approved": True})
+                    await finish(restarted)
+                if segment == 0:
+                    assert (await service.get(actor.id, run.id))["status"] == "waiting"
+                    replacement = {**definition, "name": "New publication"}
+                    await administration.save(
+                        actor.id, workflow_id, 2, "New publication", replacement
+                    )
+                    published = await administration.publish(actor.id, workflow_id, 3)
+                    assert published["publishedVersionId"] != str(run.version_id)
             finally:
                 await restarted.close()
         result = await service.get(actor.id, run.id)
@@ -144,7 +152,7 @@ def test_checkpoint_update_has_no_decode_and_rolls_back_atomically() -> None:
                 .values(checkpoint_json=run.checkpoint.model_dump_json())
             )
         assert (
-            await (await harness.container.get(WorkerHost)).once()
+            await next_job((await harness.container.get(WorkerHost)).once)
         ).status == "succeeded"
         async with harness.database.engine.connect() as connection:
             source = await connection.scalar(

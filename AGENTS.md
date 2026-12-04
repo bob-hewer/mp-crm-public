@@ -140,6 +140,8 @@ Follow the product requirements, architectural contracts, and engineering conven
 
 Follow the procedures defined in TESTING.md. Determine the necessary checks based on the scope of changes, affected contracts, dependencies, and the criticality of the mechanisms involved.
 
+Contributors own the applicability and reliability of tests for the contracts they change. Update their classifications and affected consumers with the implementation. Before opening a pull request, run the applicable local preflight for its target branch as described in [TESTING.md](docs/TESTING.md#preflight-before-a-pull-request) and resolve failures.
+
 Before creating new tests, examine existing coverage. Prefer updating and extending existing checks over creating duplicate tests.
 
 Add new tests if existing checks do not provide the necessary coverage of changed behavior and potential regressions, or if required by project procedures.

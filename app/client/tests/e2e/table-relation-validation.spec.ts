@@ -8,15 +8,24 @@ test('first relation focus resumes editing after the baseline finishes loading',
   page,
 }) => {
   await page.goto(
-    `${fixture}/tests/fixtures/table-cell-geometry.html?mode=ordinary&snapshotDelay=500`,
+    `${fixture}/tests/fixtures/table-cell-geometry.html?mode=ordinary&holdOwnerSnapshot`,
   );
-  const cell = page.locator('tr[data-virtual-item]').first().locator('[data-column-key="owner"]');
+  const row = page.locator('tr[data-virtual-item]').first();
+  const cell = row.locator('[data-column-key="owner"]');
   const input = cell.locator('input');
   await expect(input).toHaveValue('Анна Смирнова');
   await input.focus();
+  await expect(page.locator('html')).toHaveAttribute(
+    'data-pending-owner-snapshot',
+    (await row.getAttribute('data-virtual-item'))!,
+  );
   await expect(input).toHaveAttribute('readonly');
+  await expect(input).toBeFocused();
+  await expect(input).toHaveValue('Анна Смирнова');
+  await page.evaluate(() => window.dispatchEvent(new Event('release-owner-snapshot')));
   await expect(input).not.toHaveAttribute('readonly');
   await expect(input).toBeFocused();
+  await expect(input).toHaveValue('Анна Смирнова');
   await expect(cell.locator('[data-clear-value]')).toBeVisible();
   await expect(cell.locator('a')).toHaveCount(0);
 });

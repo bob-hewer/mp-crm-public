@@ -8,23 +8,34 @@ import json
 import os
 import sys
 from datetime import timedelta
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING
 from unittest.mock import patch
 
 from mp_crm.bootstrap.container import create_container
 from mp_crm.core.config import Settings
-from mp_crm.core.workflows.http_models import IWorkflowHttpTransport
+from mp_crm.core.workflows.http_models import (
+    HTTP_WORKFLOW_HANDLER,
+    IWorkflowHttpTransport,
+)
 from mp_crm.core.workflows.i_execution_repository import IWorkflowExecutionRepository
 from mp_crm.core.workflows.machine import current_node
+from mp_crm.orm.database import Database
 from mp_crm.workers.host import WorkerHost
 from mp_crm.workers.ports import WorkerPorts
 from mp_crm.workers.workflow_http import WorkflowHttpWorker
+from tests.execution_support import next_job, pending_jobs
 
 if TYPE_CHECKING:
     from pydantic import JsonValue
 
-    from mp_crm.core.execution.models import JobBatchResult, JobClaim, RunResult
+    from mp_crm.core.execution.models import (
+        HandlerKey,
+        JobBatchResult,
+        JobClaim,
+        RunResult,
+    )
     from mp_crm.core.workflows.execution_models import WorkflowRun
     from mp_crm.core.workflows.http_models import HttpStep
     from mp_crm.core.workflows.machine import Checkpoint
@@ -38,11 +49,23 @@ async def pause(point: str) -> None:
     await asyncio.Event().wait()
 
 
-async def drain(internal: WorkerHost, external: WorkflowHttpWorker, point: str) -> None:
+async def drain(
+    internal: WorkerHost,
+    external: WorkflowHttpWorker,
+    database: Database,
+    handlers: tuple[HandlerKey, ...],
+    point: str,
+) -> None:
     if point == "before_claim":
         await pause(point)
     for _ in range(20):
-        first, second = await internal.once(), await external.once()
+        first = await next_job(
+            internal.once, pending_work=partial(pending_jobs, database, handlers)
+        )
+        second = await next_job(
+            external.once,
+            pending_work=partial(pending_jobs, database, (HTTP_WORKFLOW_HANDLER,)),
+        )
         sys.stdout.write(
             json.dumps({"internal": first.public(), "external": second.public()}) + "\n"
         )
@@ -130,7 +153,13 @@ async def run(config: Path, point: str) -> None:  # noqa: C901 - deterministic k
                 ports.repository, "checkpoint", side_effect=gated_job_checkpoint
             ),
         ):
-            await drain(internal, external, point)
+            await drain(
+                internal,
+                external,
+                await container.get(Database),
+                ports.handlers.keys(),
+                point,
+            )
     finally:
         await container.close()
 

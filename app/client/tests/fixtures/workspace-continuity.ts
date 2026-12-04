@@ -397,61 +397,77 @@ const app = createApp(
         UApp,
         {},
         {
-          default: () => [
-            useLayoutEditorMode().value && h(LayoutEditorActions),
-            location.search.includes('client-update') && h(ApplicationUpdate),
-            h('aside', { class: 'p-3 flex gap-3', 'aria-label': 'Fixture controls' }, [
-              h('button', { onClick: () => router.push('/') }, 'Открыть главную'),
-              h('button', { onClick: () => router.push('/records/WorkItem') }, 'Открыть таблицу'),
-              h(
-                'button',
-                {
-                  onClick: () => {
-                    failure.value = !failure.value;
-                  },
-                },
-                failure.value ? 'Восстановить сеть' : 'Ошибка сети',
-              ),
-              h(
-                'button',
-                { onClick: () => runtime.cache.invalidateQueries({ queryKey: ['records'] }) },
-                'Фоновое обновление',
-              ),
-              h(
-                'button',
-                { onClick: () => router.replace({ query: { view: 'kanban' } }) },
-                'Тест перехода с открытой формой',
-              ),
-              h(
-                'button',
-                {
-                  onClick: () => {
-                    const mode = useLayoutEditorMode();
-                    mode.value = !mode.value;
-                  },
-                },
-                'Режим редактора',
-              ),
-              h('button', { onClick: previewKanbanGap }, 'Показать место внутри колонки'),
-              h('button', { onClick: cancelKanbanPreview }, 'Отменить перенос'),
-            ]),
-            sidebarFixture
-              ? h('aside', { style: 'width:260px' }, [h(SidebarNavigation)])
-              : h(
-                  RouterView,
-                  {},
-                  {
-                    default: ({
-                      Component,
-                      route,
-                    }: {
-                      Component: object;
-                      route: Parameters<typeof workspaceIdentity>[0];
-                    }) => h(Component, { key: workspaceIdentity(route) }),
-                  },
-                ),
-            h('pre', { class: 'p-4 text-xs', 'aria-label': 'Requests' }, log.value.join('\n')),
-          ],
+          default: () =>
+            new URLSearchParams(location.search).has('viewportWidths')
+              ? h('section', { class: 'app-main' }, [
+                  h('header', { class: 'app-header' }, 'Table viewport'),
+                  h('div', { class: 'app-body' }, [
+                    h('main', { class: 'app-content' }, [h('div', [h(RouterView)])]),
+                  ]),
+                ])
+              : [
+                  useLayoutEditorMode().value && h(LayoutEditorActions),
+                  location.search.includes('client-update') && h(ApplicationUpdate),
+                  h('aside', { class: 'p-3 flex gap-3', 'aria-label': 'Fixture controls' }, [
+                    h('button', { onClick: () => router.push('/') }, 'Открыть главную'),
+                    h(
+                      'button',
+                      { onClick: () => router.push('/records/WorkItem') },
+                      'Открыть таблицу',
+                    ),
+                    h(
+                      'button',
+                      {
+                        onClick: () => {
+                          failure.value = !failure.value;
+                        },
+                      },
+                      failure.value ? 'Восстановить сеть' : 'Ошибка сети',
+                    ),
+                    h(
+                      'button',
+                      { onClick: () => runtime.cache.invalidateQueries({ queryKey: ['records'] }) },
+                      'Фоновое обновление',
+                    ),
+                    h(
+                      'button',
+                      { onClick: () => router.replace({ query: { view: 'kanban' } }) },
+                      'Тест перехода с открытой формой',
+                    ),
+                    h(
+                      'button',
+                      {
+                        onClick: () => {
+                          const mode = useLayoutEditorMode();
+                          mode.value = !mode.value;
+                        },
+                      },
+                      'Режим редактора',
+                    ),
+                    h('button', { onClick: previewKanbanGap }, 'Показать место внутри колонки'),
+                    h('button', { onClick: cancelKanbanPreview }, 'Отменить перенос'),
+                  ]),
+                  sidebarFixture
+                    ? h('aside', { style: 'width:260px' }, [h(SidebarNavigation)])
+                    : h(
+                        RouterView,
+                        {},
+                        {
+                          default: ({
+                            Component,
+                            route,
+                          }: {
+                            Component: object;
+                            route: Parameters<typeof workspaceIdentity>[0];
+                          }) => h(Component, { key: workspaceIdentity(route) }),
+                        },
+                      ),
+                  h(
+                    'pre',
+                    { class: 'p-4 text-xs', 'aria-label': 'Requests' },
+                    log.value.join('\n'),
+                  ),
+                ],
         },
       ),
   }),

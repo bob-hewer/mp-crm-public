@@ -143,6 +143,8 @@ if bash "$root/deploy/crm.sh" --env-file "$temporary/.env" \
 fi
 grep -Fq 'The PostgreSQL tools must use the application database endpoint' "$temporary/backup.log"
 test ! -e "$temporary/snapshot"
+bash "$root/deploy/tests/install-host.sh"
+python3 "$root/deploy/tests/installer.py"
 python3 "$root/deploy/tests/storage_snapshot.py"
 bash "$root/deploy/tests/launcher-development.sh"
 printf 'Compose configuration and launcher guards passed.\n'

@@ -27,6 +27,7 @@ from mp_crm.core.execution.context import (
     current_context,
     execution_context,
 )
+from mp_crm.core.execution.handler_registry import HandlerRegistry
 from mp_crm.core.execution.models import JobRequest
 from mp_crm.core.identity.errors import IdentityAccessDeniedError
 from mp_crm.core.identity.user_administration import UserAdministration
@@ -56,9 +57,11 @@ from mp_crm.records.writer import RecordWriter
 from mp_crm.relations.models import RecordReference
 from mp_crm.workers.host import WorkerHost
 from mp_crm.workers.workflow_event import WorkflowEventHandler
+from tests.execution_support import next_job, pending_jobs
 from tests.test_auth_postgres import login_client, run_http_scenario
 from tests.test_calculations_postgres import apply_test_definitions
 from tests.test_identity_postgres import password_value, run_identity_scenario
+from tests.test_metadata_prototypes_postgres import publish_definitions
 from tests.test_pipelines import document
 from tests.test_workflow_runtime_postgres import finish
 
@@ -391,8 +394,9 @@ def test_relation_input_is_atomic_and_relation_only_unlink_preserves_stage_rules
             "sourceField": "client",
             "target": "PipelineClient",
         }
-        await apply_test_definitions(
+        await publish_definitions(
             harness,
+            actor,
             [
                 {
                     "formatVersion": 2,
@@ -574,7 +578,7 @@ def test_pipeline_workflow_is_pinned_once_and_rollback_does_not_deliver() -> Non
 
         with actor_context(actor), pytest.raises(RollbackError):
             await (await harness.container.get(IUnitOfWork)).execute(rollback)
-        await finish(await harness.container.get(WorkerHost))
+        await finish(harness.container)
         runs = await (await harness.container.get(WorkflowExecutions)).page(
             actor, workflow_id
         )
@@ -694,8 +698,14 @@ def test_failed_exit_workflow_does_not_suppress_entry_workflow() -> None:
                 OBJECT, row.id, row.version, {"status": target.key}, actor_id=actor
             )
         worker = await harness.container.get(WorkerHost)
+        handlers = (await harness.container.get(HandlerRegistry)).keys()
         for _ in range(20):
-            if (await worker.once()).status == "idle":
+            if (
+                await next_job(
+                    worker.once,
+                    pending_work=lambda: pending_jobs(harness.database, handlers),
+                )
+            ).status == "idle":
                 break
         executions = await harness.container.get(WorkflowExecutions)
         assert [run["status"] for run in await executions.page(actor, exit_action)] == [
@@ -1031,7 +1041,7 @@ def test_computed_transition_predicates_use_current_draft_inputs() -> None:
             "type": "integer",
             "formula": {"enabled": True, "expression": "amount * 2"},
         }
-        await apply_test_definitions(harness, [source])
+        await publish_definitions(harness, actor, [source])
         pipeline = config.default
         work = next(stage for stage in pipeline.stages if stage.role == "normal")
         pipeline = pipeline.model_copy(

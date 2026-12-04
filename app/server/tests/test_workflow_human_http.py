@@ -10,7 +10,6 @@ from mp_crm.core.access.models import Permission
 from mp_crm.core.access.role_policies import RolePolicies
 from mp_crm.core.workflows.administration import WorkflowAdministration
 from mp_crm.core.workflows.executions import WorkflowExecutions
-from mp_crm.workers.host import WorkerHost
 from tests.execution_support import OBJECT, setup
 from tests.test_access_postgres import current_policy_revision
 from tests.test_auth_postgres import create_test_user, login_client, run_http_scenario
@@ -59,7 +58,7 @@ def test_order_approval_disappears_from_both_inboxes_after_module_revocation() -
             "order-wait",
             {"objectKey": OBJECT, "recordId": str(order.id)},
         )
-        await finish(await harness.container.get(WorkerHost))
+        await finish(harness.container)
         token, _ = await login_client(client, "member@example.com")
         headers = {"X-CSRF-Token": token}
         inbox = await client.get("/api/workflow-tasks")
@@ -96,7 +95,7 @@ def test_human_inbox_session_csrf_and_assignment() -> None:
         )
         await admin.publish(actor.id, workflow_id, 1)
         run = await runs.invoke(actor.id, workflow_id, "http-human", {})
-        await finish(await harness.container.get(WorkerHost))
+        await finish(harness.container)
         assert (await client.get("/api/workflow-tasks")).json()["items"] == []
         member_csrf, _ = await login_client(client, "member@example.com")
         inbox = await client.get("/api/workflow-tasks")
@@ -115,7 +114,7 @@ def test_human_inbox_session_csrf_and_assignment() -> None:
         assert response.status_code == HTTPStatus.OK, response.text
         assert response.json()["status"] == "completed"
         assert (await client.get("/api/workflow-tasks")).json()["items"] == []
-        await finish(await harness.container.get(WorkerHost))
+        await finish(harness.container)
         assert (await runs.get(actor.id, run.id))["result"] == {
             "approved": True,
             "comment": "",

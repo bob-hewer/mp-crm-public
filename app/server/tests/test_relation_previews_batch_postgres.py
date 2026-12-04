@@ -26,6 +26,7 @@ from mp_crm.records.errors import RecordNotFoundError
 from mp_crm.records.reader import RecordReader
 from mp_crm.records.registry import Registry
 from mp_crm.records.repository import RecordRepository
+from mp_crm.records.storage import identity_table
 from mp_crm.records.writer import RecordWriter
 from mp_crm.relations.graph import RelationGraph
 from mp_crm.relations.models import RecordReference
@@ -164,6 +165,22 @@ def test_preview_limit_total_order_empty_and_virtual_values() -> None:
             await writer.create("BatchTarget", {"name": str(index)})
             for index in range(53)
         ]
+        # Imported records can share a timestamp. Put the largest active UUID
+        # first by its creation date and let the remaining UUIDs break the tie.
+        active_ids = sorted(target.id for target in targets[:-1])
+        first_id = active_ids[-1]
+        expected_ids = [first_id, *active_ids[:-1]]
+        async with harness.database.engine.begin() as connection:
+            await connection.execute(
+                identity_table.update()
+                .where(identity_table.c.id.in_([target.id for target in targets]))
+                .values(created_at=datetime(2024, 1, 2, tzinfo=UTC))
+            )
+            await connection.execute(
+                identity_table.update()
+                .where(identity_table.c.id == first_id)
+                .values(created_at=datetime(2024, 1, 1, tzinfo=UTC))
+            )
         await seed_edges(
             harness,
             "BatchAnchor",
@@ -188,7 +205,7 @@ def test_preview_limit_total_order_empty_and_virtual_values() -> None:
             )
             assert page == expected
             assert page.total == len(targets) - 1
-            assert len(page.items) == PREVIEW_LIMIT
+            assert [row.id for row in page.items] == expected_ids[:PREVIEW_LIMIT]
             assert all(row.values["virtual"] == 1 for row in page.items)
         assert pages[anchors[-1].id].items == ()
         assert pages[anchors[-1].id].total == 0
@@ -211,7 +228,7 @@ def test_preview_limit_total_order_empty_and_virtual_values() -> None:
                 ),
                 read=True,
             )
-            assert value == [str(row.id) for row in targets[:-1]]
+            assert value == [str(record_id) for record_id in expected_ids]
             assert identities.call_count == 1
 
     run_identity_scenario(scenario)
@@ -325,7 +342,10 @@ def test_preview_preserves_own_target_labels_and_field_denial() -> None:
                 member.id, "BatchAnchor", anchors[0].id, "targets"
             ),
             read=True,
-        ) == [str(row.id) for row in targets]
+        ) == [
+            str(row.id)
+            for row in sorted(targets, key=lambda row: (row.created_at, row.id))
+        ]
         with pytest.raises(RecordNotFoundError):
             await uow.execute(
                 lambda: relations.field_value(
@@ -402,7 +422,10 @@ def test_reverse_and_polymorphic_groups_match_individual_pages() -> None:
                 admin.id, "BatchTarget", target.id, "anchors"
             ),
             read=True,
-        ) == [str(row.id) for row in anchors]
+        ) == [
+            str(row.id)
+            for row in sorted(anchors, key=lambda row: (row.created_at, row.id))
+        ]
 
         for key, records in (("targets", (target,)), ("parent", (target, other))):
             reverse = tuple(

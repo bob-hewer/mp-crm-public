@@ -262,6 +262,7 @@ function keydown(event: KeyboardEvent) {
   if (
     target instanceof Element &&
     target.closest('textarea,[contenteditable="true"]') &&
+    !props.heading &&
     (!props.quiet || props.automatic || event.shiftKey) &&
     !event.ctrlKey &&
     !event.metaKey

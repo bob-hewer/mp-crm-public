@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from http import HTTPStatus
 from typing import TYPE_CHECKING
 from uuid import UUID, uuid4
 
@@ -12,13 +13,9 @@ from mp_crm.core.contracts.value_shapes import is_string_object
 from mp_crm.core.identity.virtual_identities import VirtualIdentities
 from mp_crm.core.workflows.administration import WorkflowAdministration
 from mp_crm.core.workflows.executions import WorkflowExecutions
-from mp_crm.workers.host import WorkerHost
 from tests.test_access_postgres import BUSINESS, permission_rules, setup_access_scenario
 from tests.test_auth_postgres import run_http_scenario
-from tests.test_configuration_http import (  # pyright: ignore[reportPrivateUsage] - shared HTTP test fixture
-    ROOT,
-    _publication,  # pyright: ignore[reportPrivateUsage]
-)
+from tests.test_configuration_http import ROOT
 from tests.test_task_deadline_postgres import TaskTestRecords
 from tests.test_workflow_runtime_postgres import finish
 
@@ -38,12 +35,16 @@ def test_cross_workflow_field_read_and_external_publication(tmp_path: Path) -> N
         harness.settings.configuration_source_root = tmp_path
         case = await setup_access_scenario(client, harness)
         headers = case.admin_headers
-        created = await client.post(
-            "/api/workflows/service-fields",
-            headers=headers,
-            json={"objectKey": BUSINESS, "key": "workflowScore", "type": "integer"},
-        )
-        assert created.is_success, created.text
+        for key, options in (
+            ("workflowScore", {}),
+            ("publicScore", {"publishExternal": True}),
+        ):
+            created = await client.post(
+                "/api/workflows/service-fields",
+                headers=headers,
+                json={"objectKey": BUSINESS, "key": key, "type": "integer", **options},
+            )
+            assert created.is_success, created.text
         records = TaskTestRecords(client, headers)
         record_id = await records.create(BUSINESS, name="Service field")
         config: dict[str, object] = {"objectKey": BUSINESS, "recordId": record_id}
@@ -51,12 +52,12 @@ def test_cross_workflow_field_read_and_external_publication(tmp_path: Path) -> N
             harness,
             case.admin_id,
             "update",
-            {**config, "values": {"workflowScore": SCORE}},
+            {**config, "values": {"workflowScore": SCORE, "publicScore": SCORE}},
         )
         read = await run_step(harness, case.admin_id, "read", config)
         assert is_string_object(read)
         assert is_string_object(values := read["values"])
-        assert values["workflowScore"] == SCORE
+        assert values["workflowScore"] == values["publicScore"] == SCORE
         await permission_rules(harness, case, Permission(BUSINESS, "read", "all"))
         identities = await harness.container.get(VirtualIdentities)
         grant = await identities.create(
@@ -74,21 +75,25 @@ def test_cross_workflow_field_read_and_external_publication(tmp_path: Path) -> N
         bundle = (await client.get(ROOT + "/export", headers=headers)).json()["bundle"]
         entity = next(e for e in bundle["entities"] if e["key"] == BUSINESS)
         entity["fields"]["workflowScore"]["workflowService"]["publishExternal"] = True
-        published = await _publication(client, bundle, headers)
-        assert published.is_success, published.text
+        rejected = await client.post(
+            ROOT + "/plan", headers=headers, json={"bundle": bundle}
+        )
+        assert rejected.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
+        assert "workflowService.publishExternal" in rejected.json()["error"]["message"]
         after = await client.get(url, headers=external)
         assert after.is_success, after.text
-        assert after.json()["values"]["_service"] == {"workflowScore": SCORE}
-        assert "workflowScore" not in after.json()["values"]
+        assert after.json()["values"]["_service"] == {"publicScore": SCORE}
+        assert "publicScore" not in after.json()["values"]
+        assert "workflowScore" not in str(after.json()["values"])
         await permission_rules(
             harness,
             case,
             Permission(BUSINESS, "read", "all"),
-            Permission(BUSINESS, "read", "denied", "workflowScore"),
+            Permission(BUSINESS, "read", "denied", "publicScore"),
         )
         denied = await client.get(url, headers=external)
         assert denied.is_success, denied.text
-        assert "workflowScore" not in str(denied.json()["values"])
+        assert "publicScore" not in str(denied.json()["values"])
 
     run_http_scenario(scenario)
 
@@ -122,5 +127,5 @@ async def run_step(
     await admin.save(actor, workflow, 0, kind, definition)
     await admin.publish(actor, workflow, 1)
     run = await runs.invoke(actor, workflow, kind, {})
-    await finish(await harness.container.get(WorkerHost))
+    await finish(harness.container)
     return (await runs.get(actor, run.id))["result"]

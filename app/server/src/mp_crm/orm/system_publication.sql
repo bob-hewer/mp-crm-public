@@ -87,9 +87,9 @@ BEGIN
             RAISE EXCEPTION 'Invalid custom field transfer' USING ERRCODE='42501';
         END IF;
         present_pattern := CASE
-            WHEN kind IN ('attachments','multi_enum','multi_email','multi_url','multi_phone','string_array')
+            WHEN sql_type = 'TEXT[]'
                 THEN 'cardinality(%I) > 0'
-            WHEN kind IN ('short_text','long_text','url','email','phone','enum')
+            WHEN sql_type = 'TEXT' OR kind = 'short_text'
                 THEN '%I <> '''''
             WHEN kind IN ('rich_text','image') THEN 'jsonb_typeof(%I) <> ''null'''
             ELSE '%I IS NOT NULL' END;
@@ -108,7 +108,7 @@ BEGIN
         EXECUTE format('ALTER TABLE %s DROP COLUMN %I', qualified, key);
     ELSIF operation='backfill' THEN
         value := command->'value';
-        IF kind IN ('attachments','string_array','multi_enum','multi_url') THEN
+        IF sql_type = 'TEXT[]' THEN
             EXECUTE format('WITH changed AS (UPDATE %s SET %I=ARRAY(SELECT jsonb_array_elements_text($1))
                 WHERE %I IS NULL RETURNING record_id) SELECT coalesce(array_agg(record_id),ARRAY[]::uuid[]) FROM changed',
                 qualified, key, key) INTO result USING value;
@@ -145,7 +145,7 @@ BEGIN
                     END IF;
                 END IF;
             END IF;
-            IF kind IN ('short_text','long_text','url') THEN
+            IF kind IN ('short_text','long_text','url','email','phone') THEN
                 IF cfg ? 'minLength' THEN
                     bound := (cfg->>'minLength')::integer;
                     rules := array_append(rules, format('char_length(%I) >= %L::integer',key,bound));
@@ -161,7 +161,7 @@ BEGIN
                 rules := array_append(rules, CASE WHEN kind='enum' THEN format('%I = ANY(%L::text[])',key,options)
                     ELSE format('%I <@ %L::text[]',key,options) END);
             END IF;
-            IF kind IN ('attachments','string_array','multi_enum','multi_url') THEN
+            IF sql_type = 'TEXT[]' THEN
                 bound := coalesce((cfg->>'minItems')::integer,0);
                 rules := array_append(rules, format('cardinality(%I) >= %L::integer',key,bound));
                 bound := coalesce((cfg->>'maxItems')::integer,1000);

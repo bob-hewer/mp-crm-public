@@ -4,7 +4,7 @@ from typing import TYPE_CHECKING
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import func, select, update
+from sqlalchemy import select, update
 
 from mp_crm.bootstrap.container import create_container
 from mp_crm.core.access.record_commands import AuthorizedRecordCommands
@@ -12,21 +12,30 @@ from mp_crm.core.access.record_requests import RecordCreate
 from mp_crm.core.contracts import IUnitOfWork
 from mp_crm.core.contracts.value_shapes import is_object_array, is_string_object
 from mp_crm.core.execution.errors import RetryableJobError
+from mp_crm.core.execution.handler_registry import HandlerRegistry
 from mp_crm.core.identity.i_account_repository import IAccountRepository
 from mp_crm.core.workflows.administration import WorkflowAdministration
 from mp_crm.core.workflows.executions import WorkflowExecutions
 from mp_crm.core.workflows.i_execution_repository import IWorkflowExecutionRepository
+from mp_crm.orm.database import Database
 from mp_crm.orm.execution.tables import jobs
 from mp_crm.orm.workflows.tables import steps
 from mp_crm.records.errors import ValueValidationError, VersionConflictError
 from mp_crm.records.reader import RecordReader
 from mp_crm.workers.host import WorkerHost
-from tests.execution_support import OBJECT, ExpectedRollbackError, setup
+from tests.execution_support import (
+    OBJECT,
+    ExpectedRollbackError,
+    next_job,
+    pending_jobs,
+    setup,
+)
 from tests.test_identity_postgres import run_identity_scenario
 
 if TYPE_CHECKING:
     from uuid import UUID
 
+    from dishka import AsyncContainer
     from pydantic import JsonValue
 
     from mp_crm.core.workflows.execution_models import CompletedTransition, WorkflowRun
@@ -101,9 +110,16 @@ async def publish(
     return workflow_id
 
 
-async def finish(worker: WorkerHost) -> None:
+async def finish(container: AsyncContainer) -> None:
+    worker = await container.get(WorkerHost)
+    database = await container.get(Database)
+    handlers = (await container.get(HandlerRegistry)).keys()
+
+    async def pending_work() -> bool:
+        return await pending_jobs(database, handlers)
+
     for _ in range(20):
-        result = await worker.once()
+        result = await next_job(worker.once, pending_work=pending_work)
         if result.status == "idle":
             return
         assert result.status == "succeeded"
@@ -120,7 +136,6 @@ def test_workflow_worker_commits_steps_and_pins_published_version(
             harness, actor.id, automatic_version=automatic_version
         )
         service = await harness.container.get(WorkflowExecutions)
-        worker = await harness.container.get(WorkerHost)
         run = await service.invoke(actor.id, workflow_id, "invoke", {"name": "Created"})
         assert run.status == "queued"
         assert (
@@ -133,7 +148,7 @@ def test_workflow_worker_commits_steps_and_pins_published_version(
             actor.id, workflow_id, 2, "New", {**definition(), "name": "New"}
         )
         await administration.publish(actor.id, workflow_id, 3)
-        await finish(worker)
+        await finish(harness.container)
         result = await service.get(actor.id, run.id)
         assert result["status"] == "succeeded"
         assert result["versionId"] == str(run.version_id)
@@ -191,7 +206,9 @@ def test_failed_segment_checkpoint_rolls_back_records_and_history(
             return changed
 
         monkeypatch.setattr(repository, "checkpoint", fail_after_checkpoint)
-        assert (await worker.once()).status == ("queued" if automatic else "failed")
+        assert (await next_job(worker.once)).status == (
+            "queued" if automatic else "failed"
+        )
         reader = await harness.container.get(RecordReader)
         assert await reader.count(OBJECT) == 1  # failed create rolled back
         assert failed
@@ -206,7 +223,7 @@ def test_failed_segment_checkpoint_rolls_back_records_and_history(
                 await connection.execute(
                     update(jobs)
                     .where(jobs.c.status == "queued")
-                    .values(run_at=func.clock_timestamp())
+                    .values(run_at=jobs.c.created_at)
                 )
         else:
             revision = (await service.get(actor.id, run.id))["revision"]
@@ -215,7 +232,7 @@ def test_failed_segment_checkpoint_rolls_back_records_and_history(
             assert retried.status == "queued"
             with pytest.raises(VersionConflictError):
                 await service.control(actor.id, run.id, revision, retry=True)
-        await finish(worker)
+        await finish(harness.container)
         assert await reader.count(OBJECT) == EXPECTED_RECORDS
         result = await service.get(actor.id, run.id)
         assert result["status"] == "succeeded"
@@ -241,7 +258,7 @@ def test_workflow_cancellation_prevents_queued_record_effect() -> None:
         run = await service.invoke(actor.id, workflow_id, "cancel", {"name": "Never"})
         cancelled = await service.control(actor.id, run.id, run.revision, retry=False)
         assert cancelled.status == "cancelled"
-        await finish(await harness.container.get(WorkerHost))
+        await finish(harness.container)
         assert await (await harness.container.get(RecordReader)).count(OBJECT) == 1
 
     run_identity_scenario(scenario)
@@ -310,7 +327,7 @@ def test_workflow_foreach_survives_new_application_container() -> None:
         assert run.status == "queued"
         restarted = create_container(harness.settings)
         try:
-            await finish(await restarted.get(WorkerHost))
+            await finish(restarted)
         finally:
             await restarted.close()
         result = await service.get(actor.id, run.id, limit=1)
@@ -338,7 +355,7 @@ def test_workflow_worker_rechecks_blocked_actor() -> None:
             lambda: accounts.set_blocked(actor, blocked=True, actor_id=actor.id)
         )
         assert (
-            await (await harness.container.get(WorkerHost)).once()
+            await next_job((await harness.container.get(WorkerHost)).once)
         ).status == "failed"
         repository = await harness.container.get(IWorkflowExecutionRepository)
         assert (await uow.execute(lambda: repository.get(run.id))).status == "failed"
@@ -410,7 +427,6 @@ def test_workflow_read_over_one_page_runs_through_worker() -> None:
         await uow.execute(seed)
         administration = await harness.container.get(WorkflowAdministration)
         service = await harness.container.get(WorkflowExecutions)
-        worker = await harness.container.get(WorkerHost)
         for limit in (101, 500):
             workflow_id = uuid4()
             await administration.save(
@@ -461,7 +477,7 @@ def test_workflow_read_over_one_page_runs_through_worker() -> None:
             )
             await administration.publish(actor.id, workflow_id, 1)
             run = await service.invoke(actor.id, workflow_id, f"read-{limit}", {})
-            await finish(worker)
+            await finish(harness.container)
             result = (await service.get(actor.id, run.id))["result"]
             assert is_string_object(result)
             assert result["total"] == len(range(105))

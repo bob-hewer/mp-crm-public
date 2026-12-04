@@ -118,7 +118,12 @@ def test_root_optional_hydration_directions_poly_empty_and_unavailable() -> None
         assert page["atVersion"] == root["version"]
         assert page["modelRevision"] == root["modelRevision"]
         assert page["dependencies"] == ["BatchTarget"]
-        assert [row["referenceLabel"] for row in page["items"]] == ["TITLE0", "TITLE1"]
+        assert [(row["id"], row["referenceLabel"]) for row in page["items"]] == [
+            (str(target.id), str(target.values["secret"]).upper())
+            for target in sorted(targets, key=lambda row: (row.created_at, row.id))[
+                :TABLE_LIMIT
+            ]
+        ]
         assert all("relationPreviews" not in row for row in page["items"])
         assert all(set(row["values"]) == {"recordImage"} for row in page["items"])
         assert previews["parent"]["items"][0]["objectKey"] == "BatchOther"
@@ -183,13 +188,26 @@ async def assert_table_transport(
         table_url, headers=headers, json={"hydrateRelations": {"limit": TABLE_LIMIT}}
     )
     assert table.status_code == HTTPStatus.OK, table.text
-    assert all(
-        set(row["relationPreviews"]) == {"owner", "targets", "parent", "tasks"}
-        for row in table.json()["items"]
+    for row in table.json()["items"]:
+        assert set(row["relationPreviews"]) == {"owner", "targets", "parent"}
+    # A missing relation is absent from the implicit list layout. An explicit
+    # request still reports it as unavailable alongside the configured field.
+    explicit = await client.post(
+        table_url,
+        headers=headers,
+        json={
+            "hydrateRelations": {"fields": ["targets", "tasks"], "limit": TABLE_LIMIT}
+        },
     )
-    assert all(
-        row["relationPreviews"]["tasks"] is None for row in table.json()["items"]
-    )
+    assert explicit.status_code == HTTPStatus.OK, explicit.text
+    for original, row in zip(
+        table.json()["items"], explicit.json()["items"], strict=True
+    ):
+        assert row["id"] == original["id"]
+        assert row["relationPreviews"] == {
+            "targets": original["relationPreviews"]["targets"],
+            "tasks": None,
+        }
     source = old_table.json()
     known = {
         key: source[key]

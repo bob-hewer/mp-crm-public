@@ -9,13 +9,9 @@ from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
 import pytest
-from pydantic import SecretStr
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from mp_crm.cache.redis_backend import RedisCacheBackend
 from mp_crm.calculations.catalogue import CalculationCatalogue
-from mp_crm.core.cache.publication import PublicationStore
-from mp_crm.core.cache.shared import SharedCache
 from mp_crm.core.configuration.errors import ConfigurationUnavailableError
 from mp_crm.orm.calculations.locking import lock_calculations
 from mp_crm.records.definitions import parse_definition
@@ -33,10 +29,15 @@ from mp_crm.records.publication_context import (
 )
 from mp_crm.records.registry import Registry
 from mp_crm.records.schema import SchemaApplier
+from mp_crm.records.system_catalogue import SystemCatalogue
+from tests.prepared_cache_support import redis_publication
 from tests.test_identity_postgres import run_identity_scenario
 from tests.test_registry_publication_stamp_postgres import document, publish
 
 if TYPE_CHECKING:
+    from mp_crm.cache.redis_backend import RedisCacheBackend
+    from mp_crm.core.cache.publication import PublicationStore
+    from mp_crm.core.cache.shared import SharedCache
     from mp_crm.records.models import AppliedPublicationStamp
     from tests.test_identity_postgres import IdentityHarness
 
@@ -50,15 +51,10 @@ def setup(
     if _REDIS_URL is None:
         pytest.skip("Set MP_CRM_TEST_REDIS_URL to disposable Redis")
     deployment = "metadata-runtime-" + uuid4().hex
-    backend = RedisCacheBackend(
-        h.settings.model_copy(update={"cache_redis_url": SecretStr(_REDIS_URL)})
+    backend, cache, store = redis_publication(
+        _REDIS_URL, deployment, settings=h.settings
     )
-    return (
-        backend,
-        SharedCache(backend, deployment, 1),
-        PublicationStore(backend, deployment, 1),
-        deployment,
-    )
+    return backend, cache, store, deployment
 
 
 async def disconnected_read(registry: Registry) -> bool:
@@ -148,9 +144,14 @@ def test_configured_schema_own_transaction_rollback_and_failed_withdrawal() -> N
         backend, cache, store, deployment = setup(h)
         registry = Registry()
         owner = MetadataPublication(registry, h.database.engine, cache, store)
-        applier = SchemaApplier(h.database.engine, registry, publication_cache=cache)
+        applier = SchemaApplier(
+            h.database.engine,
+            registry,
+            await h.container.get(SystemCatalogue),
+            publication_cache=cache,
+        )
         try:
-            await owner.refresh()
+            await owner.start()
             stamp = registry.ready_stamp
             assert stamp is not None
             async with AsyncSession(h.database.engine) as session:
@@ -205,10 +206,15 @@ def test_old_auth_context_crossing_schema_commit_restarts_after_record_fence() -
         backend, cache, store, deployment = setup(h)
         registry = Registry()
         owner = MetadataPublication(registry, h.database.engine, cache, store)
-        applier = SchemaApplier(h.database.engine, registry, publication_cache=cache)
+        applier = SchemaApplier(
+            h.database.engine,
+            registry,
+            await h.container.get(SystemCatalogue),
+            publication_cache=cache,
+        )
         stamps: list[AppliedPublicationStamp] = []
         try:
-            await owner.refresh()
+            await owner.start()
             old = registry.ready_stamp
             assert old is not None
             stamps.append(old)
@@ -276,7 +282,14 @@ def test_loss_fails_closed_reader_never_starts_warm_and_background_recovers() ->
             await owner.start()
             await backend.invalidate(METADATA_POINTER.storage_key(deployment))
             # Recovery belongs to the already running worker, not a read.
-            await asyncio.sleep(0.35)
+            async with asyncio.timeout(5):
+                while True:
+                    if (
+                        await backend.get(METADATA_POINTER.storage_key(deployment))
+                        is not None
+                    ):
+                        break
+                    await asyncio.sleep(0.025)
             assert await disconnected_read(consumer)
             assert decode_metadata_pointer(await store.read(METADATA_POINTER)) == stamp
         finally:

@@ -12,7 +12,6 @@ from mp_crm.core.workflows.administration import WorkflowAdministration
 from mp_crm.core.workflows.executions import WorkflowExecutions
 from mp_crm.core.workflows.human import WorkflowHumanTasks
 from mp_crm.records.errors import ValueValidationError
-from mp_crm.workers.host import WorkerHost
 from tests.execution_support import setup
 from tests.test_identity_postgres import run_identity_scenario
 from tests.test_workflow_human_postgres import human_definition
@@ -45,7 +44,7 @@ def test_human_reply_inherits_global_country_and_returns_canonical_contacts() ->
         await workflows.publish(admin.id, workflow_id, 1)
         executions = await harness.container.get(WorkflowExecutions)
         run = await executions.invoke(admin.id, workflow_id, "contacts", {})
-        await finish(await harness.container.get(WorkerHost))
+        await finish(harness.container)
         human = await harness.container.get(WorkflowHumanTasks)
         task = (await human.pending(admin.id))[0]
         with pytest.raises(ValueValidationError):
@@ -56,7 +55,7 @@ def test_human_reply_inherits_global_country_and_returns_canonical_contacts() ->
             admin.id, task.id, {"phone": "(987) 654-32-10", "email": "A@EXAMPLE.COM"}
         )
         assert result.response == {"phone": "+79876543210", "email": "A@example.com"}
-        await finish(await harness.container.get(WorkerHost))
+        await finish(harness.container)
         history = await executions.get(admin.id, run.id)
         assert history["status"] == "succeeded"
         assert history["result"] == result.response

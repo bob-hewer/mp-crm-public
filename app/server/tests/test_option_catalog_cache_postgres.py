@@ -92,7 +92,7 @@ def test_shared_source_cache_changes_revision_and_rollback_keeps_published_data(
         stamps: list[AppliedPublicationStamp] = []
 
         try:
-            await owner.refresh()
+            await owner.start()
             first = decode_metadata_pointer(await store.read(METADATA_POINTER))
             assert first is not None
             stamps.append(first)
@@ -178,7 +178,7 @@ def test_rule_only_publication_advances_prepared_generation_and_rollback_does_no
         reader = MetadataPublication(consumer, harness.database.engine, cache, store)
         stamps: list[AppliedPublicationStamp] = []
         try:
-            await owner.refresh()
+            await owner.start()
             first = decode_metadata_pointer(await store.read(METADATA_POINTER))
             assert first is not None
             stamps.append(first)

@@ -1,5 +1,6 @@
 import { fileURLToPath, URL } from 'node:url';
 import { readFileSync } from 'node:fs';
+import { availableParallelism } from 'node:os';
 import { defineConfig } from 'vitest/config';
 import vue from '@vitejs/plugin-vue';
 import ui from '@nuxt/ui/vite';
@@ -32,5 +33,11 @@ export default defineConfig({
       '@resources': fileURLToPath(new URL('../resources/client', import.meta.url)),
     },
   },
-  test: { include: ['client/tests/unit/**/*.test.ts'], environment: 'node', restoreMocks: true },
+  test: {
+    include: ['client/tests/unit/**/*.test.ts'],
+    environment: 'node',
+    restoreMocks: true,
+    // Each Vue worker loads the component compiler and a DOM for component suites.
+    maxWorkers: Math.min(4, availableParallelism()),
+  },
 });

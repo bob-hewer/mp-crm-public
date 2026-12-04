@@ -12,16 +12,6 @@ async function openTable(page: Page, rows: number) {
   const table = page.locator('.record-table:visible');
   await expect(table.locator('tbody tr')).not.toHaveCount(0);
   await page.evaluate(() => document.fonts.ready);
-  // Exercise the record-list's real viewport shell rather than an artificial table height.
-  await page.evaluate(() => {
-    const list = document.querySelector('.object-list-page')!;
-    const shell = document.createElement('section');
-    shell.className = 'app-main';
-    shell.innerHTML =
-      '<header class="app-header">Table viewport</header><div class="app-body"><main class="app-content"><div></div></main></div>';
-    shell.querySelector('.app-content > div')!.append(list);
-    document.body.replaceChildren(shell);
-  });
   // The fixture supplies persisted widths. Scroll tests must not depend
   // on a separate asynchronous resize gesture.
   await page.setViewportSize({ width: 900, height: 700 });
@@ -184,13 +174,12 @@ test('long table keeps pagination visible and synchronizes native overlay tracks
   await content.evaluate((element) => (element.scrollTop = element.scrollHeight));
   await expect
     .poll(() =>
-      table
-        .locator('tbody tr')
-        .last()
-        .evaluate((row) => {
-          const main = row.closest('.record-table-content')!;
-          return Math.abs(row.getBoundingClientRect().bottom - main.getBoundingClientRect().bottom);
-        }),
+      content.evaluate((viewport) => {
+        const lastRow = viewport.querySelector('tbody tr:last-child')!;
+        return Math.abs(
+          lastRow.getBoundingClientRect().bottom - viewport.getBoundingClientRect().bottom,
+        );
+      }),
     )
     .toBeLessThanOrEqual(0.5);
   // The horizontal strip covers the last row's lower pixels rather than a separate track below it.

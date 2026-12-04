@@ -86,7 +86,9 @@ test('failed object publication stays anchored to Create and retries the same dr
   );
   const before = await bounds(form);
   await create.click();
-  await expect(page.locator('[data-field-error-tooltip]')).toContainText('Публикация отклонена');
+  await expect(page.locator('[data-field-error-tooltip]')).toContainText(
+    'Проверьте введённые значения и повторите попытку.',
+  );
   expect(await bounds(form)).toEqual(before);
   await expect(key).toHaveValue('FreshObject');
   await expect(page.locator('[data-created-object]')).toBeEmpty();
@@ -109,7 +111,7 @@ for (const failedReload of [false, true]) {
     };
     await save.click();
     await expect(page.locator('[data-field-error-tooltip]')).toContainText(
-      'Настройки телефона не сохранены',
+      'Проверьте введённые значения и повторите попытку.',
     );
     expect({
       root: await bounds(root),
@@ -125,7 +127,7 @@ for (const failedReload of [false, true]) {
     if (failedReload) {
       await save.focus();
       await expect(page.locator('[data-field-error-tooltip]')).toContainText(
-        'Не удалось обновить настройки телефона',
+        'Повторите попытку, когда сервис станет доступен.',
       );
       await expect(format).toContainText('Без разделителей');
       expect({

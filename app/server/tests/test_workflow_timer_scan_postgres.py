@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 from datetime import UTC, datetime, time, timedelta, timezone
 from typing import TYPE_CHECKING, cast
 from unittest.mock import patch
@@ -12,6 +11,7 @@ import pytest
 from sqlalchemy import event, func, select, update
 
 from mp_crm.core.access.record_queries import AuthorizedRecordQueries
+from mp_crm.core.execution.handler_registry import HandlerRegistry
 from mp_crm.core.execution.i_job_repository import IJobRepository
 from mp_crm.core.execution.json_codec import json_object
 from mp_crm.core.workflows.executions import WorkflowExecutions
@@ -24,7 +24,7 @@ from mp_crm.records.schema import SchemaApplier
 from mp_crm.records.storage import identity_table, record_table
 from mp_crm.workers.host import LEASE, WorkerHost
 from mp_crm.workers.ports import WorkerPorts
-from tests.execution_support import OBJECT, document, setup
+from tests.execution_support import OBJECT, document, next_job, pending_jobs, setup
 from tests.test_identity_postgres import run_identity_scenario
 from tests.test_workflow_timers_postgres import publish
 
@@ -90,16 +90,12 @@ async def seed(
     return actor.id, table.name
 
 
-async def drain(worker: WorkerHost, maximum: int, *, minimum: int = 0) -> int:
+async def drain(h: IdentityHarness, worker: WorkerHost, maximum: int) -> int:
+    handlers = (await h.container.get(HandlerRegistry)).keys()
     for count in range(maximum):
-        result = await worker.once()
-        if result.status == "idle" and count < minimum:
-            # A backward wall-clock adjustment can briefly put an immediate
-            # continuation ahead of PostgreSQL's next due-job check.
-            async with asyncio.timeout(3):
-                while result.status == "idle":
-                    await asyncio.sleep(0.05)
-                    result = await worker.once()
+        result = await next_job(
+            worker.once, pending_work=lambda: pending_jobs(h.database, handlers)
+        )
         if result.status == "idle":
             return count
         assert result.status == "succeeded"
@@ -121,7 +117,7 @@ async def wake_scans(h: IdentityHarness) -> None:
             if json_object(str(row["payload_json"])).get("kind") == "scan"
         ]
         await connection.execute(
-            update(jobs).where(jobs.c.id.in_(ids)).values(run_at=func.clock_timestamp())
+            update(jobs).where(jobs.c.id.in_(ids)).values(run_at=jobs.c.created_at)
         )
 
 
@@ -143,10 +139,7 @@ def test_ten_thousand_future_dates_have_constant_warm_work(timer_count: int) -> 
             )
         worker = await h.container.get(WorkerHost)
         expected_cold = timer_count * 101
-        assert (
-            await drain(worker, timer_count * 110, minimum=expected_cold)
-            == expected_cold
-        )
+        assert await drain(h, worker, timer_count * 110) == expected_cold
         async with h.database.engine.connect() as connection:
             before = await connection.scalar(select(func.count()).select_from(jobs))
         assert isinstance(before, int)
@@ -165,9 +158,7 @@ def test_ten_thousand_future_dates_have_constant_warm_work(timer_count: int) -> 
 
         event.listen(h.database.engine.sync_engine, "before_cursor_execute", capture)
         try:
-            assert (
-                await drain(worker, timer_count + 2, minimum=timer_count) == timer_count
-            )
+            assert await drain(h, worker, timer_count + 2) == timer_count
         finally:
             event.remove(
                 h.database.engine.sync_engine, "before_cursor_execute", capture
@@ -206,14 +197,14 @@ def test_failed_scan_keeps_cursor_and_recovers_after_worker_restart(
             h, actor, "field_date", {"actorId": str(actor), "fieldKey": "dueAt"}
         )
         worker = await h.container.get(WorkerHost)
-        assert (await worker.once()).status == "succeeded"
+        assert (await next_job(worker.once)).status == "succeeded"
         if failure == "terminal":
             with patch.object(
                 AuthorizedRecordQueries,
                 "scan",
                 side_effect=RuntimeError("scan interrupted"),
             ):
-                assert (await worker.once()).status == "failed"
+                assert (await next_job(worker.once)).status == "failed"
         else:
             repository = await h.container.get(IJobRepository)
             uow = await h.container.get(SqlAlchemyUnitOfWork)
@@ -233,7 +224,7 @@ def test_failed_scan_keeps_cursor_and_recovers_after_worker_restart(
             assert (await worker.once()).status == "idle"
         await wake_scans(h)
         restarted = WorkerHost(await h.container.get(WorkerPorts))
-        assert await drain(restarted, 5) == 1
+        assert await drain(h, restarted, 5) == 1
         async with h.database.engine.connect() as connection:
             payloads = (
                 await connection.execute(
@@ -277,9 +268,9 @@ def test_date_entering_previous_lookahead_is_reconciled(field_type: str) -> None
             },
         )
         worker = await h.container.get(WorkerHost)
-        assert await drain(worker, 5) == 1
+        assert await drain(h, worker, 5) == 1
         await wake_scans(h)
-        assert await drain(worker, 5) == 1
+        assert await drain(h, worker, 5) == 1
         # Simulate a change with suppressed automation after lookahead was read.
         registry = await h.container.get(Registry)
         async with h.database.engine.begin() as connection:
@@ -293,7 +284,7 @@ def test_date_entering_previous_lookahead_is_reconciled(field_type: str) -> None
                 .values(dueAt=local_day if field_type == "date" else desired)
             )
         await wake_scans(h)
-        assert await drain(worker, 5) == 1
+        assert await drain(h, worker, 5) == 1
         async with h.database.engine.begin() as connection:
             rows = (
                 await connection.execute(
@@ -310,11 +301,9 @@ def test_date_entering_previous_lookahead_is_reconciled(field_type: str) -> None
             ]
             assert len(due) == 1
             await connection.execute(
-                update(jobs)
-                .where(jobs.c.id.in_(due))
-                .values(run_at=func.clock_timestamp())
+                update(jobs).where(jobs.c.id.in_(due)).values(run_at=jobs.c.created_at)
             )
-        await drain(worker, 10)
+        await drain(h, worker, 10)
         runs = await (await h.container.get(WorkflowExecutions)).page(actor, workflow)
         assert len(runs) == 1
         assert runs[0]["status"] == "succeeded"

@@ -9,17 +9,15 @@ from unittest.mock import patch
 from uuid import uuid4
 
 import pytest
-from pydantic import SecretStr
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from mp_crm.cache.redis_backend import RedisCacheBackend
 from mp_crm.calculations.catalogue import CalculationCatalogue
-from mp_crm.core.cache.shared import SharedCache
 from mp_crm.orm.cache_proof import RuntimeCacheProof
 from mp_crm.orm.calculations.locking import lock_calculations
 from mp_crm.records.definitions import parse_definition
 from mp_crm.records.registry import Registry
 from mp_crm.records.schema import SchemaApplier
+from tests.prepared_cache_support import redis_publication
 from tests.test_identity_postgres import run_identity_scenario
 from tests.test_registry_publication_stamp_postgres import document, publish
 
@@ -120,10 +118,9 @@ def test_second_process_owner_restores_prepared_redis_without_any_compilation() 
 
     async def scenario(h: IdentityHarness) -> None:
         await publish(h, (document("Prepared"),))
-        backend = RedisCacheBackend(
-            h.settings.model_copy(update={"cache_redis_url": SecretStr(redis_url)})
+        backend, cache, _ = redis_publication(
+            redis_url, "prepared-" + uuid4().hex, settings=h.settings
         )
-        cache = SharedCache(backend, "prepared-" + uuid4().hex, 1)
         first, second = Registry(), Registry()
         first.configure_metadata_cache(cache)
         second.configure_metadata_cache(cache)

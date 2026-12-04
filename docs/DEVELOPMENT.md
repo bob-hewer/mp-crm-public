@@ -28,6 +28,11 @@ uv sync --project app/server --locked
 [TESTING.md](TESTING.md) owns test requirements and selection. Container builds
 use the same lockfiles and do not require a host dependency installation.
 
+The pinned Vue DOM runtime uses a pnpm patch for DOM event ordering. Its event
+listener and dispatch timestamps use the monotonic browser clock so a system
+clock adjustment cannot discard a user's click. Remove the patch when the Vue
+version selected for the client passes `vue-event-timing.test.ts` unpatched.
+
 ## Local Environment
 
 Run the [development installer](../README.md#installation) for a new checkout. Choose a branch (default `develop`) and a domain or the local option. The installer builds from source, allocates a Compose project, and suggests an available port. The development image contains the tools for serving the backend and Vite. Host-side linting, tests and standalone commands use the toolchain described above. If the selected branch predates interactive installation, the installer returns to branch selection before asking for instance settings. For remote development point the selected domain at the server for Caddy HTTPS. On WSL 2, open the configured loopback origin from Windows.

@@ -194,10 +194,11 @@ function ensureInverse(objectKey: string) {
   return inverses[objectKey]!;
 }
 function relatedCaption(key: string, many: boolean): string {
-  const caption = labels.entity(key, many);
-  return caption === key
-    ? labels.t(many ? 'relationsRelatedRecords' : 'relationsRelatedObject')
-    : caption;
+  return labels.entity(
+    key,
+    many,
+    labels.t(many ? 'relationsRelatedRecords' : 'relationsRelatedObject'),
+  );
 }
 function refreshDefaults() {
   if (!creating.value) return;

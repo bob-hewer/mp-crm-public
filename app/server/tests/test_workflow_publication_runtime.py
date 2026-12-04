@@ -12,11 +12,7 @@ from uuid import uuid4
 
 import pytest
 
-from mp_crm.cache.redis_backend import RedisCacheBackend
 from mp_crm.core.cache.key import CacheKey
-from mp_crm.core.cache.publication import PublicationStore
-from mp_crm.core.cache.shared import SharedCache
-from mp_crm.core.config import Settings
 from mp_crm.core.workflows.actions import Action
 from mp_crm.core.workflows.definition import Definition
 from mp_crm.core.workflows.event_settings import EventSettings
@@ -31,6 +27,7 @@ from mp_crm.orm.workflows.publication_runtime import (
 )
 from mp_crm.orm.workflows.repository import WorkflowRepository
 from tests.execution_support import ExpectedRollbackError
+from tests.prepared_cache_support import redis_publication, wait_for_redis_expiry
 from tests.test_identity_postgres import run_identity_scenario
 from tests.test_workflow_subscription_selector_postgres import (
     published_definition,
@@ -44,16 +41,14 @@ if TYPE_CHECKING:
 
 pytestmark = pytest.mark.integration
 _REDIS_URL = os.environ.get("MP_CRM_TEST_REDIS_URL")
+_MAX_WORKFLOW_LEASE_MS = 500
 
 
 def test_saved_action_replaces_redis_descriptor_only_after_commit() -> None:
     async def scenario(harness: IdentityHarness) -> None:
-        backend = RedisCacheBackend(
-            Settings.model_validate({"cache_redis_url": _redis_url()})
-        )
+        url = _redis_url()
         namespace = "action-" + uuid4().hex
-        cache = SharedCache(backend, namespace, 1)
-        store = PublicationStore(backend, namespace, 1)
+        backend, cache, store = redis_publication(url, namespace)
         owner = WorkflowPublicationRuntime(harness.database.engine, cache, store)
         reader = WorkflowPublicationRuntime(harness.database.engine, cache, store)
         raw = await harness.container.get(SqlAlchemyUnitOfWork)
@@ -141,11 +136,7 @@ def test_workflow_redis_publication_restoration_recovery_and_rollback() -> None:
 
     async def scenario(harness: IdentityHarness) -> None:
         namespace = "workflow-" + uuid4().hex
-        backend = RedisCacheBackend(Settings.model_validate({"cache_redis_url": url}))
-        cache, store = (
-            SharedCache(backend, namespace, 1),
-            PublicationStore(backend, namespace, 1),
-        )
+        backend, cache, store = redis_publication(url, namespace)
         owner = WorkflowPublicationRuntime(harness.database.engine, cache, store)
         reader = WorkflowPublicationRuntime(harness.database.engine, cache, store)
         key = f"Prepared{uuid4().hex}"
@@ -197,10 +188,12 @@ def test_workflow_redis_publication_restoration_recovery_and_rollback() -> None:
             assert (await owner.current()).matching(key, ("update",))[
                 0
             ].definition.name == "Changed"
-            await owner.close()
             pointer = await store.read(POINTER)
             assert pointer is not None
-            await asyncio.sleep(0.8)
+            await owner.close()
+            await wait_for_redis_expiry(
+                url, POINTER.storage_key(namespace), _MAX_WORKFLOW_LEASE_MS
+            )
             assert await store.read(POINTER) is None
             await cache.invalidate(payload_key(pointer.decode()))
             waiting = asyncio.create_task(reader.current())
@@ -223,9 +216,7 @@ def test_slow_publisher_cannot_cross_new_publication_commit() -> None:
 
     async def scenario(harness: IdentityHarness) -> None:
         namespace = "workflow-race-" + uuid4().hex
-        backend = RedisCacheBackend(Settings.model_validate({"cache_redis_url": url}))
-        cache = SharedCache(backend, namespace, 1)
-        store = PublicationStore(backend, namespace, 1)
+        backend, cache, store = redis_publication(url, namespace)
         owner = WorkflowPublicationRuntime(harness.database.engine, cache, store)
         key = f"Prepared{uuid4().hex}"
         definition = published_definition(key)
@@ -288,11 +279,7 @@ def test_semantic_scope_reader_ignores_old_redis_placement_snapshot() -> None:
 
     async def scenario(harness: IdentityHarness) -> None:
         namespace = "workflow-scope-upgrade-" + uuid4().hex
-        backend = RedisCacheBackend(Settings.model_validate({"cache_redis_url": url}))
-        cache, store = (
-            SharedCache(backend, namespace, 1),
-            PublicationStore(backend, namespace, 1),
-        )
+        backend, cache, store = redis_publication(url, namespace)
         owner = WorkflowPublicationRuntime(harness.database.engine, cache, store)
         reader = WorkflowPublicationRuntime(harness.database.engine, cache, store)
         key = f"Prepared{uuid4().hex}"

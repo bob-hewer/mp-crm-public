@@ -12,7 +12,6 @@ import pytest
 from mp_crm.core.workflows.administration import WorkflowAdministration
 from mp_crm.core.workflows.executions import WorkflowExecutions
 from mp_crm.core.workflows.human import WorkflowHumanTasks
-from mp_crm.workers.host import WorkerHost
 from tests.test_access_postgres import setup_access_scenario
 from tests.test_auth_postgres import run_http_scenario
 from tests.test_task_deadline_postgres import TaskTestRecords
@@ -324,8 +323,7 @@ def test_automatic_booking_conflict_preserves_or_waits_for_a_human(
         await admin.publish(case.admin_id, workflow, 1)
         runs = await harness.container.get(WorkflowExecutions)
         run = await runs.invoke(case.admin_id, workflow, "booking", {})
-        worker = await harness.container.get(WorkerHost)
-        await finish(worker)
+        await finish(harness.container)
         state = await runs.get(case.admin_id, run.id)
         if human:
             assert state["status"] == "waiting", state
@@ -341,7 +339,7 @@ def test_automatic_booking_conflict_preserves_or_waits_for_a_human(
                 {field.key: field.options[0]},
                 revision=wait.run_revision,
             )
-            await finish(worker)
+            await finish(harness.container)
             assert (await runs.get(case.admin_id, run.id))["status"] == "waiting"
             retry = next(
                 t for t in await waits.pending(case.admin_id) if t.run_id == run.id
@@ -355,7 +353,7 @@ def test_automatic_booking_conflict_preserves_or_waits_for_a_human(
                 {field.key: field.options[0]},
                 revision=retry.run_revision,
             )
-            await finish(worker)
+            await finish(harness.container)
             state = await runs.get(case.admin_id, run.id)
             assert not [
                 t for t in await waits.pending(case.admin_id) if t.run_id == run.id

@@ -11,7 +11,6 @@ from uuid import UUID, uuid4
 
 import pytest
 
-from mp_crm.workers.host import WorkerHost
 from tests.test_auth_postgres import (
     COOKIE,
     create_test_user,
@@ -222,7 +221,7 @@ def test_restore_reader_fixture_resumes_only_its_assigned_workflow() -> None:
             )
             assert run.status_code == HTTPStatus.OK, run.text
             run_paths.append(f"/api/workflow-runs/{run.json()['id']}")
-        await finish(await harness.container.get(WorkerHost))
+        await finish(harness.container)
         denied = await client.get("/api/workflow-tasks", headers=reader.member_headers)
         assert denied.status_code == HTTPStatus.FORBIDDEN, denied.text
         await _binding(client, reader.role_binding, reader.admin_headers, enabled=True)
@@ -264,7 +263,7 @@ def test_restore_reader_fixture_resumes_only_its_assigned_workflow() -> None:
         )
         assert resolved.status_code == HTTPStatus.OK, resolved.text
         assert resolved.json()["status"] == "completed"
-        await finish(await harness.container.get(WorkerHost))
+        await finish(harness.container)
         completed = await client.get(run_paths[0], headers=reader.admin_headers)
         assert completed.status_code == HTTPStatus.OK, completed.text
         assert completed.json()["status"] == "succeeded"

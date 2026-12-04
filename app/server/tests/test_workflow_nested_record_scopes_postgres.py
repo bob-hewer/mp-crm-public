@@ -12,7 +12,6 @@ from mp_crm.core.workflows.administration import WorkflowAdministration
 from mp_crm.core.workflows.executions import WorkflowExecutions
 from mp_crm.core.workflows.human import WorkflowHumanTasks
 from mp_crm.records.errors import ValueValidationError
-from mp_crm.workers.host import WorkerHost
 from tests.execution_support import OBJECT, setup
 from tests.test_identity_postgres import run_identity_scenario
 from tests.test_workflow_calls_postgres import graph
@@ -35,7 +34,6 @@ def test_form_rows_and_contacts_keep_distinct_scopes_through_a_call() -> None:
         publish = await harness.container.get(WorkflowAdministration)
         runs = await harness.container.get(WorkflowExecutions)
         tasks = await harness.container.get(WorkflowHumanTasks)
-        worker = await harness.container.get(WorkerHost)
         child, parent = uuid4(), uuid4()
         await publish.save(
             admin,
@@ -147,7 +145,7 @@ def test_form_rows_and_contacts_keep_distinct_scopes_through_a_call() -> None:
         )
         await publish.publish(admin, parent, 1)
         run = await runs.invoke(admin, parent, "nested", {})
-        await finish(worker)
+        await finish(harness.container)
         (request,) = await tasks.inline_pending(admin)
         await tasks.resolve(
             admin,
@@ -159,7 +157,7 @@ def test_form_rows_and_contacts_keep_distinct_scopes_through_a_call() -> None:
                 ]
             },
         )
-        await finish(worker)
+        await finish(harness.container)
         assert (await runs.get(admin, run.id))["status"] == "succeeded"
         queries = await harness.container.get(AuthorizedRecordQueries)
         assert (await queries.get(admin, OBJECT, first.id)).values[

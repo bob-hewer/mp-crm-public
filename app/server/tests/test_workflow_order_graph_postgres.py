@@ -12,7 +12,6 @@ from mp_crm.core.workflows.administration import WorkflowAdministration
 from mp_crm.core.workflows.executions import WorkflowExecutions
 from mp_crm.core.workflows.human import WorkflowHumanTasks
 from mp_crm.records.writer import RecordWriter
-from mp_crm.workers.host import WorkerHost
 from tests.test_calculations_postgres import apply_test_definitions
 from tests.test_identity_postgres import run_identity_scenario
 from tests.test_workflow_calls_postgres import graph
@@ -175,9 +174,8 @@ def test_called_form_creates_linked_order_in_one_worker_transaction() -> None:  
         )
         await service.publish(admin.id, parent, 1)
         runs = await harness.container.get(WorkflowExecutions)
-        worker = await harness.container.get(WorkerHost)
         run = await runs.invoke(admin.id, parent, "order", {})
-        await finish(worker)
+        await finish(harness.container)
         tasks = await harness.container.get(WorkflowHumanTasks)
         (wait,) = await tasks.inline_pending(admin.id)
         await tasks.resolve(
@@ -191,7 +189,7 @@ def test_called_form_creates_linked_order_in_one_worker_transaction() -> None:  
                 ],
             },
         )
-        await finish(worker)
+        await finish(harness.container)
         result = await runs.get(admin.id, run.id)
         assert result["status"] == "succeeded"
         steps = result["steps"]

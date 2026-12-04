@@ -195,7 +195,10 @@ def test_calendar_selection_is_private_and_does_not_enable_object_view() -> None
         )
         assert saved.status_code == HTTPStatus.OK, saved.text
         reloaded = await client.get("/api/ui/preferences", headers=case.admin_headers)
-        assert reloaded.json()["values"]["calendar"] == calendar
+        assert (
+            reloaded.json()["values"]["calendar"]
+            == value["values"]["calendar"] | calendar
+        )
         other = await client.get("/api/ui/preferences", headers=case.member_headers)
         assert other.json()["values"]["calendar"]["objects"] == []
         descriptor = await client.get(

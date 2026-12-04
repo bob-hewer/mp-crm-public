@@ -1,5 +1,6 @@
 """Durable private link keys, independent of login passwords and database rows."""
 
+from base64 import urlsafe_b64decode, urlsafe_b64encode
 from pathlib import Path
 
 import pytest
@@ -19,5 +20,7 @@ def test_link_cipher_survives_new_instance_and_rejects_tampering(
     assert token.encode() not in ciphertext
     assert token not in repr(first)
     assert InvitationCipher(path).open(ciphertext) == token
+    tampered = bytearray(urlsafe_b64decode(ciphertext))
+    tampered[-1] ^= 1
     with pytest.raises(IdentityValidationError):
-        first.open(ciphertext[:-1] + b"x")
+        first.open(urlsafe_b64encode(tampered))

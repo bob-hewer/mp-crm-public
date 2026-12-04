@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from copy import deepcopy
 from typing import TYPE_CHECKING, cast
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from sqlalchemy import select
@@ -25,7 +25,6 @@ from mp_crm.records.definitions import parse_definition
 from mp_crm.records.errors import RecordError
 from mp_crm.records.registry import Registry
 from mp_crm.records.schema import SchemaApplier
-from mp_crm.workers.host import WorkerHost
 from tests.test_identity_postgres import run_identity_scenario
 from tests.test_metadata_prototypes_postgres import entity, fields, publish
 from tests.test_schema_evolution_postgres import (
@@ -93,6 +92,15 @@ def test_existing_workflow_drift_does_not_block_an_unrelated_metadata_change() -
     run_identity_scenario(scenario)
 
 
+async def replace_with_inactive_version(
+    workflows: WorkflowAdministration, actor: UUID, identifier: UUID
+) -> None:
+    paused = await workflows.set_active(actor, identifier, 2, active=False)
+    replacement = await workflows.publish(actor, identifier, 3)
+    assert replacement["active"] is False
+    assert replacement["publishedVersionId"] != paused["publishedVersionId"]
+
+
 @pytest.mark.parametrize("active_run", [False, True])
 def test_disabled_current_and_inactive_history_do_not_block_but_active_pins_do(
     *, active_run: bool
@@ -115,14 +123,11 @@ def test_disabled_current_and_inactive_history_do_not_block_but_active_pins_do(
         fields(entity(candidate, "SchemaExample"))["quantity"]["archived"] = True
         with pytest.raises(RecordError):
             await service.preview(admin.id, candidate)
-        disabled = deepcopy(source)
-        cast("dict[str, object]", disabled["trigger"])["config"] = {"enabled": False}
-        await workflows.save(admin.id, identifier, 2, "Disabled", disabled)
-        await workflows.publish(admin.id, identifier, 3)
+        await replace_with_inactive_version(workflows, admin.id, identifier)
         if active_run:
             with pytest.raises(RecordError):
                 await service.preview(admin.id, candidate)
-            await finish(await harness.container.get(WorkerHost))
+            await finish(harness.container)
         assert (await service.preview(admin.id, candidate))["applied"] is False
         await publish(service, admin.id, candidate)
         assert (
@@ -216,20 +221,14 @@ def test_queued_event_version_pin_survives_disabling_current_publication() -> No
                     )
                 )
             ).first() is not None
-        disabled = deepcopy(source)
-        cast(
-            "dict[str, object]",
-            cast("dict[str, object]", disabled["trigger"])["config"],
-        )["enabled"] = False
-        await workflows.save(admin.id, identifier, 2, "Disabled event", disabled)
-        await workflows.publish(admin.id, identifier, 3)
+        await replace_with_inactive_version(workflows, admin.id, identifier)
         service = await harness.container.get(ConfigurationAdministration)
         before = await service.export(admin.id)
         candidate = deepcopy(cast("dict[str, object]", before["bundle"]))
         fields(entity(candidate, "SchemaExample"))["quantity"]["archived"] = True
         with pytest.raises(RecordError):
             await service.preview(admin.id, candidate)
-        await finish(await harness.container.get(WorkerHost))
+        await finish(harness.container)
         assert (await service.preview(admin.id, candidate))["applied"] is False
 
     run_identity_scenario(scenario)
@@ -344,19 +343,13 @@ def test_disabled_timer_retires_a_stale_queued_version_without_blocking() -> Non
                     )
                 )
             ).first() is not None
-        disabled = deepcopy(source)
-        cast(
-            "dict[str, object]",
-            cast("dict[str, object]", disabled["trigger"])["config"],
-        )["enabled"] = False
-        await workflows.save(admin.id, identifier, 2, "Disabled timer", disabled)
-        await workflows.publish(admin.id, identifier, 3)
+        await replace_with_inactive_version(workflows, admin.id, identifier)
         service = await harness.container.get(ConfigurationAdministration)
         before = await service.export(admin.id)
         candidate = deepcopy(cast("dict[str, object]", before["bundle"]))
         fields(entity(candidate, "SchemaExample"))["dueAt"]["archived"] = True
         await publish(service, admin.id, candidate)
-        await finish(await harness.container.get(WorkerHost))
+        await finish(harness.container)
         assert (
             await (await harness.container.get(WorkflowExecutions)).page(
                 admin.id, identifier

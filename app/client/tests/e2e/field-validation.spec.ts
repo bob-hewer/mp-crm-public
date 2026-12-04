@@ -136,19 +136,26 @@ test('settings field validation floats without moving the type selector', async 
   const dialog = page.getByRole('dialog');
   const label = dialog.getByRole('textbox', { name: 'Название', exact: true });
   const type = dialog.getByRole('combobox', { name: 'Тип', exact: true });
-  await dialog.evaluate((element) =>
-    Promise.all(
-      element
-        .getAnimations({ subtree: true })
-        .map((animation) => animation.finished.catch(() => undefined)),
-    ),
-  );
-  const before = await type.boundingBox();
+  // The dialog is centered and animated independently of the fields it contains.
+  // Compare the selector to its form, so a newly inserted inline error would move it.
+  await type.click({ trial: true });
+  const position = () =>
+    type.evaluate((element) => {
+      const field = element.getBoundingClientRect();
+      const form = element.closest('fieldset')!.getBoundingClientRect();
+      return {
+        top: field.top - form.top,
+        left: field.left - form.left,
+        width: field.width,
+        height: field.height,
+      };
+    });
+  const before = await position();
   await dialog.getByRole('button', { name: 'Сохранить', exact: true }).click();
   await label.focus();
   await expect(label).toHaveAttribute('aria-invalid', 'true');
   await expect(page.locator('[data-field-error-tooltip]')).toContainText('Введите название поля');
-  expect(await type.boundingBox()).toEqual(before);
+  expect(await position()).toEqual(before);
 });
 
 test('numeric field settings errors float without moving controls or replacing the rejected draft', async ({

@@ -15,7 +15,7 @@ from mp_crm.orm.execution.tables import jobs
 from mp_crm.orm.unit_of_work import SqlAlchemyUnitOfWork
 from mp_crm.records.registry import Registry
 from mp_crm.workers.host import WorkerHost
-from tests.execution_support import ExpectedRollbackError
+from tests.execution_support import ExpectedRollbackError, next_job
 from tests.test_calculations_metadata import relation_documents
 from tests.test_calculations_postgres import apply_test_definitions
 from tests.test_identity_postgres import run_identity_scenario
@@ -60,7 +60,7 @@ def test_burst_rollback_and_started_scan_followup() -> None:
         async with harness.database.engine.connect() as connection:
             assert await connection.scalar(select(func.count()).select_from(jobs)) == 2  # noqa: PLR2004
         worker = await harness.container.get(WorkerHost)
-        assert (await worker.once()).status == "succeeded"
+        assert (await next_job(worker.once)).status == "succeeded"
         async with harness.database.engine.connect() as connection:
             assert (
                 await connection.scalar(
@@ -68,7 +68,7 @@ def test_burst_rollback_and_started_scan_followup() -> None:
                 )
                 == 1
             )
-        assert (await worker.once()).status == "succeeded"
+        assert (await next_job(worker.once)).status == "succeeded"
         async with harness.database.engine.connect() as connection:
             assert (
                 await connection.scalar(

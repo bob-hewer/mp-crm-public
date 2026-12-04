@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, expect, it, vi } from 'vitest';
 import { defineComponent, h, ref } from 'vue';
+import { routeLocationKey, START_LOCATION } from 'vue-router';
 import { DOMWrapper, flushPromises, mount, type VueWrapper } from '@vue/test-utils';
 import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query';
 import InlineFieldEditor from '@core/records/views/InlineFieldEditor.vue';
@@ -149,6 +150,7 @@ function setup(
       global: {
         plugins: [[VueQueryPlugin, { queryClient: cache }]],
         provide: {
+          [routeLocationKey as symbol]: START_LOCATION,
           ...(options.prepare
             ? {
                 [fieldEditingPort as symbol]: {

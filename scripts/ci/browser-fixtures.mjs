@@ -1,41 +1,48 @@
 import { spawn, spawnSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { tmpdir } from 'node:os';
 import { setTimeout } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { loopbackPort } from './loopback-port.mjs';
+import { browserFileFilters, verifyBrowserReport } from './browser-results.mjs';
 import { inventory } from './test-selection.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const app = join(root, 'app');
 const filters = process.argv.slice(2);
-const files = inventory(root)
-  .filter(
-    ({ path, runner }) =>
-      runner === 'playwright' &&
-      !/\/(?:live-stack|login-form)\.spec\.ts$/.test(path),
-  )
-  .map(({ path }) => path.replace(/^app\//, ''))
-  .filter(
-    (path) =>
-      !filters.length || filters.some((filter) => path.includes(filter)),
-  );
-if (!files.length)
-  throw new Error('No browser fixture files match the requested filters');
+// A preflight plan supplies exact repository paths so the browser container does
+// not need the checkout's shared Git directory. Manual filters still use the inventory.
+const selected =
+  filters[0] === '--files'
+    ? filters.slice(1)
+    : inventory(root)
+        .filter(({ operation }) => operation === 'browser-fixtures')
+        .map(({ path }) => path)
+        .filter(
+          (path) =>
+            !filters.length || filters.some((filter) => path.includes(filter)),
+        );
+const fileFilters = browserFileFilters(selected);
 const names = new Set(
-  files.flatMap((file) =>
+  selected.flatMap((file) =>
     [
-      ...readFileSync(join(app, file), 'utf8').matchAll(
+      ...readFileSync(join(root, file), 'utf8').matchAll(
         /\bMP_CRM_[A-Z_]+_FIXTURE_URL\b/g,
       ),
     ].map(([name]) => name),
   ),
 );
-if (!names.size)
-  throw new Error('Browser fixtures have no associated fixture URL');
 const port = await loopbackPort();
 const origin = `http://127.0.0.1:${port}`;
-const environment = { ...process.env };
+const reports = mkdtempSync(
+  join(process.env.MP_CRM_BROWSER_REPORT_ROOT ?? tmpdir(), 'mp-crm-browser-'),
+);
+const environment = {
+  ...process.env,
+  MP_CRM_BROWSER_FIXTURE_ORIGIN: origin,
+  MP_CRM_BROWSER_REPORT_DIR: reports,
+};
 for (const name of names) environment[name] = origin;
 // The record-exchange specs synthesize input when private samples are absent.
 delete environment.MP_CRM_EXCHANGE_SAMPLE_DIR;
@@ -76,7 +83,7 @@ try {
     throw new Error(
       'Disposable browser fixture server failed its readiness probe',
     );
-  console.info(`Running ${files.length} browser fixture files at ${origin}`);
+  console.info(`Running ${selected.length} browser fixture files at ${origin}`);
   const result = spawnSync(
     process.execPath,
     [
@@ -84,12 +91,17 @@ try {
       'test',
       '--config',
       'client/playwright.config.ts',
-      ...files,
+      '--forbid-only',
+      '--global-timeout=2400000',
+      ...fileFilters,
     ],
     { cwd: app, env: environment, stdio: 'inherit' },
   );
   if (result.error) throw result.error;
   process.exitCode = result.status ?? 1;
+  if (result.status === 0) {
+    verifyBrowserReport(join(reports, 'browser-results.json'), selected);
+  } else console.error(`Browser failure details: ${reports}`);
 } finally {
   if (server.exitCode === null) server.kill();
   await stopped;

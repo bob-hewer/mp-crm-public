@@ -3,7 +3,9 @@
 from typing import cast
 from uuid import UUID
 
+from psycopg.errors import UndefinedTable
 from sqlalchemy import select
+from sqlalchemy.exc import ProgrammingError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from mp_crm.core.configuration.errors import ConfigurationInvalidError
@@ -12,17 +14,24 @@ from mp_crm.core.workflows.definition_codec import decode_definition, encode_def
 from mp_crm.core.workflows.i_repository import IWorkflowRepository
 from mp_crm.orm.execution.observer import action_change
 from mp_crm.orm.workflows.tables import actions, workflows
+from mp_crm.records.errors import DefinitionError
 
 
 async def workflow_resources(session: AsyncSession) -> dict[str, object]:
-    drafts = await session.execute(
-        select(workflows.c.id, workflows.c.name, workflows.c.draft_json).order_by(
-            workflows.c.id
+    try:
+        drafts = await session.execute(
+            select(workflows.c.id, workflows.c.name, workflows.c.draft_json).order_by(
+                workflows.c.id
+            )
         )
-    )
-    definitions = await session.execute(
-        select(actions.c.id, actions.c.definition_json).order_by(actions.c.id)
-    )
+        definitions = await session.execute(
+            select(actions.c.id, actions.c.definition_json).order_by(actions.c.id)
+        )
+    except ProgrammingError as error:
+        if not isinstance(error.orig, UndefinedTable):
+            raise
+        message = "Partial workflow storage; explicit repair is required"
+        raise DefinitionError(message) from error
     return {
         "workflows": [
             {"id": str(key), "name": name, "draft": decode_definition(raw)}

@@ -21,12 +21,13 @@ from mp_crm.core.workflows.administration import WorkflowAdministration
 from mp_crm.core.workflows.definition import Edge, Graph, Node
 from mp_crm.core.workflows.execution_models import WorkflowRun
 from mp_crm.core.workflows.executions import WorkflowExecutions
+from mp_crm.core.workflows.human import WorkflowHumanTasks
 from mp_crm.core.workflows.validation_errors import WorkflowValidationError
 from mp_crm.records.definitions import parse_definition
 from mp_crm.records.schema import SchemaApplier
 from mp_crm.records.storage import record_table
 from mp_crm.workers.host import WorkerHost
-from tests.execution_support import OBJECT, document, setup
+from tests.execution_support import OBJECT, document, next_job, setup
 from tests.test_identity_postgres import run_identity_scenario
 from tests.test_workflow_runtime_postgres import finish
 
@@ -138,8 +139,7 @@ def test_null_single_read_fails_before_reading_any_records(tag: str) -> None:
         event.listen(engine, "before_cursor_execute", observe)
         try:
             worker = await harness.container.get(WorkerHost)
-            assert (await worker.once()).status == "succeeded"
-            assert (await worker.once()).status == "failed"
+            assert (await next_job(worker.once)).status == "failed"
             assert (await worker.once()).status == "idle"
         finally:
             event.remove(engine, "before_cursor_execute", observe)
@@ -184,7 +184,7 @@ def test_explicit_list_read_keeps_filters_and_collection_result(
         run = await actions.invoke(
             actor.id, workflow, ActionRequest(OBJECT, (), "list-read", "object")
         )
-        await finish(await harness.container.get(WorkerHost))
+        await finish(harness.container)
         executions = await harness.container.get(WorkflowExecutions)
         result = await executions.get(actor.id, run.id)
         assert result["status"] == "succeeded"
@@ -238,7 +238,7 @@ def test_record_action_id_singular_record_executes_successfully() -> None:
         run = await actions.invoke(
             actor.id, workflow, ActionRequest(OBJECT, (first.id,), "read-one", "record")
         )
-        await finish(await harness.container.get(WorkerHost))
+        await finish(harness.container)
         executions = await harness.container.get(WorkflowExecutions)
         result = await executions.get(actor.id, run.id)
         assert result["status"] == "succeeded"
@@ -286,6 +286,15 @@ def test_record_loop_preserves_metadata_bindings_after_restart(
                     nodes=(
                         Node(id="body", kind="trigger", label="Body"),
                         Node(
+                            id="review",
+                            kind="approval",
+                            label="Review item",
+                            config={
+                                "title": "Review item",
+                                "assigneeId": str(actor.id),
+                            },
+                        ),
+                        Node(
                             id="update",
                             kind="update",
                             label="Use item metadata",
@@ -305,7 +314,10 @@ def test_record_loop_preserves_metadata_bindings_after_restart(
                             },
                         ),
                     ),
-                    edges=(Edge(source="body", target="update"),),
+                    edges=(
+                        Edge(source="body", target="review"),
+                        Edge(source="review", target="update"),
+                    ),
                 ),
             )
         )
@@ -318,15 +330,18 @@ def test_record_loop_preserves_metadata_bindings_after_restart(
         run = await actions.invoke(
             actor.id, workflow, ActionRequest(OBJECT, selected, "loop-records", scope)
         )
-        worker = await harness.container.get(WorkerHost)
-        for _ in nodes:
-            assert (await worker.once()).status == "succeeded"
+        await finish(harness.container)
+        executions = await harness.container.get(WorkflowExecutions)
+        assert (await executions.get(actor.id, run.id))["status"] == "waiting"
         restarted = create_container(harness.settings)
         try:
-            await finish(await restarted.get(WorkerHost))
+            tasks = await restarted.get(WorkflowHumanTasks)
+            for _ in (first, second):
+                [pending] = await tasks.pending(actor.id)
+                await tasks.resolve(actor.id, pending.id, {"approved": True})
+                await finish(restarted)
         finally:
             await restarted.close()
-        executions = await harness.container.get(WorkflowExecutions)
         result = await executions.get(actor.id, run.id)
         assert result["status"] == "succeeded"
         output = result["result"]

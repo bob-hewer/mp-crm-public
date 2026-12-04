@@ -278,11 +278,12 @@ it('keeps the chosen toolbar type, CRM destination and executor in its inline co
     .findAll('button')
     .find((el) => el.text() === 'Создать')!
     .trigger('click');
-  await flushPromises();
-  await new DOMWrapper(document.body)
-    .findAll('[role="menuitem"]')
-    .find((el) => el.text() === 'meeting')!
-    .trigger('click');
+  const meeting = () =>
+    new DOMWrapper(document.body)
+      .findAll('[role="menuitem"]')
+      .find((el) => el.text() === 'meeting');
+  await expect.poll(() => meeting()?.exists()).toBe(true);
+  await meeting()!.trigger('click');
   await vi.waitFor(() => expect(document.querySelector('[role="menuitem"]')).toBeNull());
   await flushPromises();
   const input = wrapper.get<HTMLInputElement>('input[aria-label="Название новой задачи"]');
@@ -683,7 +684,9 @@ it('accepts another drag while saving and rolls back only the rejected card', as
   const toggle = wrapper.get('[aria-label="Развернуть Без доски"]');
   expect(toggle.attributes('aria-expanded')).toBe('false');
   await toggle.trigger('click');
-  await flushPromises();
+  await expect
+    .poll(() => wrapper.find('section[data-task-drop-kind="backlog"]').exists())
+    .toBe(true);
   const backlog = wrapper.get('section[data-task-drop-kind="backlog"]');
   const target = wrapper.get('[data-task-stage="' + first.id + '"]');
   const selector = '[data-kanban-record="' + record.id + '"]';

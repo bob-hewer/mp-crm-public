@@ -2,6 +2,12 @@ name: Validate release on main
 
 on:
   workflow_dispatch:
+    inputs:
+      purpose:
+        description: Pre-release verification purpose (auto follows the version stage)
+        type: choice
+        options: [auto, targeted, integration, qualification]
+        default: auto
 
 permissions:
   contents: read
@@ -16,6 +22,7 @@ jobs:
     uses: ./.github/workflows/check-suites.yml
     with:
       target: release
+      purpose: ${{ inputs.purpose != 'auto' && inputs.purpose || '' }}
 
   candidate:
     needs: verify
@@ -74,13 +81,8 @@ jobs:
           IMAGE: ${{ steps.repository.outputs.name }}
           DIGEST: ${{ steps.build.outputs.digest }}
         run: echo "image=$IMAGE@$DIGEST" >> "$GITHUB_OUTPUT"
-      - name: Verify the production bundle by digest
-        env:
-          CANDIDATE: ${{ steps.reference.outputs.image }}
-        run: node scripts/ci/release-artifact.mjs verify "$CANDIDATE" "$GITHUB_SHA"
-
   runtime:
-    needs: candidate
+    needs: [verify, candidate]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -97,29 +99,18 @@ jobs:
           node-version: 22.17.1
           cache: pnpm
           cache-dependency-path: app/pnpm-lock.yaml
-      - run: pnpm --dir app install --frozen-lockfile
-      - run: pnpm --dir app exec playwright install --with-deps chromium
       - uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ github.token }}
-      - name: Verify exact candidate lifecycle, backup and recovery
+      - name: Verify the planned operations on the exact candidate
         env:
           CANDIDATE: ${{ needs.candidate.outputs.reference }}
-        run: |
-          set -euo pipefail
-          docker pull "$CANDIDATE"
-          node scripts/ci/lifecycle.mjs runtime "$CANDIDATE"
-          node scripts/ci/restore-drill.mjs "$CANDIDATE"
-      - name: Resolve previous public version and verify the upgrade
-        env:
-          CANDIDATE: ${{ needs.candidate.outputs.reference }}
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          node scripts/ci/previous-release.mjs .runtime/previous-release.json
-          node scripts/ci/upgrade-drill.mjs "$CANDIDATE" .runtime/previous-release.json
+          RELEASE_LIVE_SPECS: ${{ needs.verify.outputs.live_specs }}
+          RELEASE_OPERATIONS: ${{ needs.verify.outputs.operations }}
+          PREVIOUS_RELEASE: ${{ needs.verify.outputs.previous }}
+        run: node scripts/ci/check.mjs release-runtime "$CANDIDATE" "$GITHUB_SHA"
 
   image:
     needs: [candidate, runtime]

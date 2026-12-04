@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { beforeEach, afterEach, expect, it, vi } from 'vitest';
 import { shallowMount } from '@vue/test-utils';
-import { defineComponent, h, nextTick, reactive, ref } from 'vue';
+import { defineComponent, h, nextTick, reactive, ref, type PropType } from 'vue';
 import RecordTable from '@core/records/views/RecordTable.vue';
 import RecordActionMenu from '@core/records/views/RecordActionMenu.vue';
 import RecordDraftScope from '@core/forms/RecordDraftScope.vue';
@@ -37,13 +37,23 @@ const props = () => ({
   records: [row('first'), row('second')],
 });
 
+const draftScopeContract = {
+  props: {
+    record: { type: Object as PropType<RecordEnvelope>, required: true as const },
+    metadata: Object,
+    recover: Boolean,
+  },
+  emits: ['dirty', 'retained'],
+};
+const draftScopeStub = { ...draftScopeContract, template: '<slot />' };
+
 it('forwards the removed row identity from the default action menu', async () => {
   const initial = props();
   const view = shallowMount(RecordTable, {
     props: initial,
     global: {
       renderStubDefaultSlot: true,
-      stubs: { RecordDraftScope: { props: ['metadata', 'record'], template: '<slot />' } },
+      stubs: { RecordDraftScope: draftScopeStub },
     },
   });
   try {
@@ -58,7 +68,7 @@ it('forwards the removed row identity from the default action menu', async () =>
 it('does not rerender rows for container changes, but retains values, selection, sizing and labels', async () => {
   const renders = new Map<string, number>();
   const Draft = defineComponent({
-    props: ['record', 'metadata'],
+    ...draftScopeContract,
     setup:
       (props, { slots }) =>
       () => {
@@ -116,7 +126,7 @@ it('retains reactivity of custom cells rather than memoizing external slot conte
   const view = shallowMount(RecordTable, {
     props: props(),
     slots: { 'cell-note': () => h('span', content.value) },
-    global: { renderStubDefaultSlot: true, stubs: { RecordDraftScope: { template: '<slot />' } } },
+    global: { renderStubDefaultSlot: true, stubs: { RecordDraftScope: draftScopeStub } },
   });
   try {
     expect(view.get('tbody').text()).toContain('before');
@@ -148,11 +158,10 @@ it('bounds visited columns while retaining focused editors and keyboard access',
     global: {
       renderStubDefaultSlot: true,
       stubs: {
-        RecordDraftScope: { inheritAttrs: false, template: '<slot />' },
+        RecordDraftScope: draftScopeStub,
         TableRecordField: {
           props: ['field'],
-          template:
-            '<table-record-field-stub><input :aria-label="field.key" /></table-record-field-stub>',
+          template: '<input data-mounted-field :aria-label="field.key" />',
         },
       },
     },
@@ -161,13 +170,11 @@ it('bounds visited columns while retaining focused editors and keyboard access',
     await nextTick();
     const first = view.get('tbody tr');
     expect(first.findAll('td[data-column-key]')).toHaveLength(7);
-    expect(first.get('[data-column-key="two"]').find('table-record-field-stub').exists()).toBe(
-      true,
-    );
-    expect(first.get('[data-column-key="three"]').find('table-record-field-stub').exists()).toBe(
+    expect(first.get('[data-column-key="two"]').find('[data-mounted-field]').exists()).toBe(true);
+    expect(first.get('[data-column-key="three"]').find('[data-mounted-field]').exists()).toBe(
       false,
     );
-    const retained = first.get('[data-column-key="one"] table-record-field-stub').element;
+    const retained = first.get('[data-column-key="one"] [data-mounted-field]').element;
     await first.get('[data-column-key="one"] input').trigger('focusin');
     const scroll = view.get('.record-table-content');
     await scroll.trigger('scroll');
@@ -177,23 +184,17 @@ it('bounds visited columns while retaining focused editors and keyboard access',
     expect(geometry).not.toHaveBeenCalled();
     (scroll.element as HTMLElement).scrollLeft = 650;
     await scroll.trigger('scroll');
-    expect(first.get('[data-column-key="four"]').find('table-record-field-stub').exists()).toBe(
-      true,
-    );
-    expect(first.get('[data-column-key="one"] table-record-field-stub').element).toBe(retained);
+    expect(first.get('[data-column-key="four"]').find('[data-mounted-field]').exists()).toBe(true);
+    expect(first.get('[data-column-key="one"] [data-mounted-field]').element).toBe(retained);
     expect(first.get('[data-column-key="name"]').find('record-field-shell-stub').exists()).toBe(
       false,
     );
     await first.get('[data-column-key="six"] button').trigger('focus');
     expect(document.activeElement?.getAttribute('aria-label')).toBe('six');
-    expect(first.get('[data-column-key="six"]').find('table-record-field-stub').exists()).toBe(
-      true,
-    );
+    expect(first.get('[data-column-key="six"]').find('[data-mounted-field]').exists()).toBe(true);
     (scroll.element as HTMLElement).scrollLeft = 0;
     await scroll.trigger('scroll');
-    expect(first.get('[data-column-key="six"]').find('table-record-field-stub').exists()).toBe(
-      true,
-    );
+    expect(first.get('[data-column-key="six"]').find('[data-mounted-field]').exists()).toBe(true);
   } finally {
     view.unmount();
   }
@@ -204,7 +205,7 @@ it('keeps selection over all 100 records while bounding visited rows and retaini
   const records = Array.from({ length: 100 }, (_, index) => row(String(index)));
   const view = shallowMount(RecordTable, {
     props: { ...initial, records, selected: new Set<string>() },
-    global: { renderStubDefaultSlot: true, stubs: { RecordDraftScope: { template: '<slot />' } } },
+    global: { renderStubDefaultSlot: true, stubs: { RecordDraftScope: draftScopeStub } },
   });
   try {
     const scroll = view.get('.record-table-content');
@@ -244,7 +245,7 @@ it('mounts a replacement column even when the total table width is unchanged', a
     },
     global: {
       renderStubDefaultSlot: true,
-      stubs: { RecordDraftScope: { template: '<slot />' } },
+      stubs: { RecordDraftScope: draftScopeStub },
     },
   });
   try {

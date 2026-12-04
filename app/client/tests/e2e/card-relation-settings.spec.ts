@@ -111,6 +111,8 @@ test('moves the toolbar of a titleless standalone relation into its section head
   await page.locator('[data-layout-publish]').click();
   await page.locator('[data-layout-edit]').click();
 
+  const toggle = card.getByRole('button', { name: 'Услуги', exact: true });
+  if ((await toggle.getAttribute('aria-expanded')) === 'false') await toggle.click();
   const heading = card.locator('[data-card-section="services"] .card-layout-v5__section-heading');
   await expect(heading.getByRole('button', { name: /^Развернуть:/ })).toBeVisible();
   await expect(table.locator('.related-view-widget__tools')).toHaveCount(0);

@@ -73,13 +73,17 @@ fi
 : > "$instance/.crm-options"
 exec 8>"$instance/.runtime/release.lock"
 flock -x 8
-bash "$instance/deploy/crm.sh" status 8>&- > "$temporary/wait-result" &
+(
+  exec 8>&-
+  : > "$temporary/wait-ready"
+  exec bash "$instance/deploy/crm.sh" status
+) > "$temporary/wait-result" &
 waiter=$!
 for ((i=0;i<200;i++)); do
-  [[ /proc/$waiter/fd/8 -ef "$instance/.runtime/release.lock" ]] && break
+  [[ -f $temporary/wait-ready && /proc/$waiter/fd/8 -ef "$instance/.runtime/release.lock" ]] && break
   sleep 0.025
 done
-[[ /proc/$waiter/fd/8 -ef "$instance/.runtime/release.lock" ]]
+[[ -f $temporary/wait-ready && /proc/$waiter/fd/8 -ef "$instance/.runtime/release.lock" ]]
 mkdir -p "$instance/.runtime/releases/v2/deploy"
 printf '#!/usr/bin/env bash\nprintf "updated launcher\\n"\n' > "$instance/.runtime/releases/v2/deploy/crm.sh"
 ln -s releases/v2 "$instance/.runtime/next-release"

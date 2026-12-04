@@ -38,7 +38,7 @@ it('loads a newly selected optional icon without reload and replaces it with exa
     props: { objectKey: 'Item', surface: 'object' },
     global: { plugins: [ui], provide: { [recordActionsPort as symbol]: { invoke } } },
   });
-  const button = wrapper.get('button[aria-label="Start"]');
+  const button = wrapper.get<HTMLButtonElement>('button[aria-label="Start"]');
   await vi.waitFor(() => expect(button.find('svg.tabler-icon-air-balloon').exists()).toBe(true));
   catalogue.value = { items: [{ ...action, icon: 'zodiac-aquarius' }] };
   await vi.waitFor(() =>

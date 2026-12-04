@@ -13,6 +13,7 @@ test('full card, discussion and related compact card keep adjacent columns witho
   const full = page.locator('.docked-record-pane').filter({ has: parent });
   const list = page.locator('[data-background-list]');
   await expect.poll(async () => Math.round((await full.boundingBox())!.width)).toBe(1290);
+  await expect(full).not.toHaveClass(/(?:enter|leave)-active/);
   await parent
     .getByRole('textbox', { name: 'name', exact: true })
     .fill('Сохранённый локальный черновик');
@@ -63,6 +64,9 @@ test('full card, discussion and related compact card keep adjacent columns witho
     .toBeLessThanOrEqual(1);
   await edge.press('Home');
   await expect.poll(async () => Math.round((await child.boundingBox())!.width)).toBe(650);
+  await edge.press('ArrowLeft');
+  await expect.poll(async () => Math.round((await child.boundingBox())!.width)).toBe(666);
+  await expect(child).not.toHaveClass(/(?:enter|leave)-active/);
   await child.getByRole('button', { name: 'Назад к предыдущей карточке', exact: true }).click();
   await expect(child).toHaveCount(0);
   await expect(parent.getByRole('textbox', { name: 'name', exact: true })).toHaveValue(
@@ -79,6 +83,8 @@ test('constrained discussion overlay keeps the full card mounted and restores it
   await page.goto(`${fixture}/tests/fixtures/card-panel-stack.html`);
   const parent = page.locator('[data-fixture-record="root"]');
   const pane = page.locator('.docked-record-pane').filter({ has: parent });
+  await expect.poll(async () => Math.round((await pane.boundingBox())!.width)).toBe(1290);
+  await expect(pane).not.toHaveClass(/(?:enter|leave)-active/);
   await parent.getByRole('textbox', { name: 'name', exact: true }).fill('Не терять карточку');
   await parent.locator('[data-open-discussion]').click();
   const discussion = page.getByLabel('Панель карточки', { exact: true });

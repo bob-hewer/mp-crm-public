@@ -7,7 +7,6 @@ import pytest
 
 from mp_crm.core.workflows.administration import WorkflowAdministration
 from mp_crm.core.workflows.executions import WorkflowExecutions
-from mp_crm.workers.host import WorkerHost
 from tests.test_auth_postgres import run_http_scenario
 from tests.test_relations_postgres import (
     RelationTestMutation,
@@ -73,7 +72,7 @@ def test_relation_occurrence_starts_published_workflow(kind: str) -> None:
             RelationTestMutation(target, op="link" if kind == "relate" else "unlink"),
         )
         assert response.is_success
-        await finish(await harness.container.get(WorkerHost))
+        await finish(harness.container)
         runs = await (await harness.container.get(WorkflowExecutions)).page(
             case.admin_id, workflow_id
         )
@@ -153,7 +152,7 @@ def test_workflow_relates_and_unrelates_using_record_versions(
         await administration.publish(case.admin_id, workflow_id, 1)
         service = await harness.container.get(WorkflowExecutions)
         run = await service.invoke(case.admin_id, workflow_id, "relations", {})
-        await finish(await harness.container.get(WorkerHost))
+        await finish(harness.container)
         result = await service.get(case.admin_id, run.id)
         assert result["status"] == "succeeded"
         assert result["result"] is True
