@@ -684,7 +684,7 @@ function addGroup() {
     x: 0,
     y: 0,
     width: destination.value === 'left' ? 12 : 6,
-    height: Math.min(100, Math.max(2, y + 1)),
+    height: Math.min(100, Math.max(2, Math.ceil(y + 1))),
     widthUnits: 4,
   };
   if (destination.value === 'left')
@@ -946,6 +946,7 @@ defineExpose({
         </template>
       </FieldDialog>
       <UModal
+        v-if="!fieldDialog && !fieldSettingsOpen && !contextRequest"
         v-model:open="pickerOpen"
         :title="
           panelMode === 'create'

@@ -23,7 +23,7 @@ from mp_crm.core.workflows.task_records import WorkflowTaskRecords
 from mp_crm.orm.unit_of_work import SqlAlchemyUnitOfWork
 from mp_crm.records.errors import VersionConflictError
 from mp_crm.workers.host import LEASE, WorkerHost
-from tests.execution_support import ExpectedRollbackError, setup
+from tests.execution_support import ExpectedRollbackError, next_job, setup
 from tests.test_access_postgres import setup_access_scenario
 from tests.test_auth_postgres import run_http_scenario
 from tests.test_identity_postgres import run_identity_scenario
@@ -114,7 +114,7 @@ async def resumed_conflict(
     )
     assert response.is_success, response.text
     run = await executions.invoke(case.admin_id, workflow, "cancel-resume", {})
-    await finish(await harness.container.get(WorkerHost))
+    await finish(harness.container)
     human = await harness.container.get(WorkflowHumanTasks)
     pending = await human.pending(case.admin_id)
     assert len(pending) == 1
@@ -186,7 +186,7 @@ def test_jobs_cancel_closes_resumed_conflict_and_fences_delivery(
         assert (await worker.once()).status == "idle"
         # Retrying the obsolete delivery cannot revive the cancelled checkpoint.
         await jobs.retry(case.admin_id, job.id, cancelled_job.version)
-        assert (await worker.once()).status == "failed"
+        assert (await next_job(worker.once)).status == "failed"
         assert (await executions.get(case.admin_id, run.id))["status"] == "cancelled"
         assert not await (await harness.container.get(WorkflowHumanTasks)).pending(
             case.admin_id
@@ -264,7 +264,7 @@ def test_jobs_cancel_finalizes_current_step_for_both_delivery_lanes(
         run = await executions.invoke(actor.id, workflow, "cancel-delivery", {})
         if http:
             assert (
-                await (await harness.container.get(WorkerHost)).once()
+                await next_job((await harness.container.get(WorkerHost)).once)
             ).status == "succeeded"
         repository = await harness.container.get(IWorkflowExecutionRepository)
         uow = await harness.container.get(IUnitOfWork)
@@ -356,7 +356,7 @@ def test_cancelling_obsolete_retried_delivery_keeps_current_run_live() -> None:
         assert unchanged["status"] == "queued"
         assert unchanged["revision"] == current.revision
         assert unchanged["jobId"] == str(current.job_id)
-        await finish(await harness.container.get(WorkerHost))
+        await finish(harness.container)
         assert (await executions.get(actor.id, run.id))["status"] == "succeeded"
 
     run_identity_scenario(scenario)

@@ -327,7 +327,7 @@ async function main() {
       }
     }
   }
-  const paths = (await Promise.all(['client/src', 'client/public', 'client/server'].map(files)))
+  const paths = (await Promise.all(['client/src', 'client/public'].map(files)))
     .flat()
     .filter((file) => /\.(vue|[cm]?[jt]sx?)$/.test(file));
   for (const file of paths) {

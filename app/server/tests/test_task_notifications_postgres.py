@@ -19,6 +19,7 @@ from mp_crm.core.execution.task_notification_schedule import (
 )
 from mp_crm.records.task_reminders import DeadlineReminder
 from mp_crm.workers.host import WorkerHost
+from tests.execution_support import next_job
 from tests.replay_support import replay_key
 from tests.test_access_postgres import (
     assign_test_role,
@@ -148,9 +149,9 @@ def test_digest_uses_personal_day_start_and_excludes_private_tasks() -> None:
         )
         await uow.execute(lambda: queue.enqueue_digest(case.member_id, job))
         worker = await harness.container.get(WorkerHost)
-        assert (await worker.once()).status == "succeeded"
+        assert (await next_job(worker.once)).status == "succeeded"
         assert await inbox(client, case.member_headers) == []
-        assert (await worker.once()).status == "succeeded"
+        assert (await next_job(worker.once)).status == "succeeded"
         assert await inbox(client, case.admin_headers) == []
         [summary] = await inbox(client, case.member_headers)
         assert summary["kind"] == "task_digest"

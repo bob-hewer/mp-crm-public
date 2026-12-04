@@ -16,7 +16,6 @@ from mp_crm.core.workflows.executions import WorkflowExecutions
 from mp_crm.core.workflows.human import WorkflowHumanTasks
 from mp_crm.records.registry import Registry
 from mp_crm.records.storage import identity_table, record_table
-from mp_crm.workers.host import WorkerHost
 from tests.test_access_postgres import (
     assign_test_role,
     permission_rules,
@@ -256,7 +255,7 @@ def test_resource_session_transition_opens_approval_and_notifies_reviewer() -> N
             },
         )
         assert placed.status_code == HTTPStatus.OK, placed.text
-        await finish(await harness.container.get(WorkerHost))
+        await finish(harness.container)
         runs = await (await harness.container.get(WorkflowExecutions)).page(
             case.admin_id, workflow_id
         )

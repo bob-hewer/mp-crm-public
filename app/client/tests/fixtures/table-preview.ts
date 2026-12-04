@@ -7,11 +7,11 @@ import ui from '@nuxt/ui/vue-plugin';
 import UApp from '@nuxt/ui/components/App.vue';
 import { createFieldRuntime } from '../../src/bootstrap/register-fields';
 import { createRuntime } from '../../src/bootstrap/runtime';
-import TableFieldPreview from '@core/records/views/TableFieldPreview.vue';
+import TableRecordField from '@core/records/views/TableRecordField.vue';
 import FieldValue from '@core/fields/FieldValue.vue';
 import FieldEditor from '@core/fields/FieldEditor.vue';
 import PreviewFieldValue from '@core/forms/PreviewFieldValue.vue';
-import { field } from '../unit/fixtures';
+import { field, object } from '../unit/fixtures';
 const runtime = createRuntime();
 const examples = [
   {
@@ -61,6 +61,15 @@ const examples = [
     })),
   ),
 ];
+const metadata = object(examples.map((example) => example.field));
+metadata.actions['update'] = false;
+const record = {
+  id: '00000000-0000-4000-8000-000000000001',
+  objectKey: metadata.key,
+  version: 1,
+  deletedAt: null,
+  values: Object.fromEntries(examples.map((example) => [example.field.key, example.value])),
+};
 const app = createApp({
   render: () =>
     h(
@@ -70,16 +79,28 @@ const app = createApp({
         default: () => [
           ...['small', 'medium', 'large'].map((density) =>
             h('div', { class: 'record-table', 'data-row-height': density }, [
-              h('table', { class: 'record-table-grid' }, [
-                h('tbody', [
-                  h(
-                    'tr',
-                    examples.map((props) =>
-                      h('td', { 'data-example': props.field.key }, [h(TableFieldPreview, props)]),
+              h(
+                'table',
+                { class: 'record-table-grid', style: { width: examples.length * 160 + 'px' } },
+                [
+                  h('tbody', [
+                    h(
+                      'tr',
+                      examples.map((props) =>
+                        h(
+                          'td',
+                          { 'data-example': props.field.key, 'data-column-key': props.field.key },
+                          [
+                            h('div', { class: 'record-table-cell' }, [
+                              h(TableRecordField, { field: props.field, metadata, record }),
+                            ]),
+                          ],
+                        ),
+                      ),
                     ),
-                  ),
-                ]),
-              ]),
+                  ]),
+                ],
+              ),
             ]),
           ),
           ...['column', 'stacked'].map((presentation) =>

@@ -23,10 +23,11 @@ if TYPE_CHECKING:
     from pydantic import JsonValue
 
 
-def loop_graph(*, nested: bool = False) -> Graph:
+def loop_graph(*, nested: bool = False, pause: Node | None = None) -> Graph:
     body = Graph(
         nodes=(
             Node(id="start", kind="trigger", label="Start"),
+            *((pause,) if pause else ()),
             Node(
                 id="end",
                 kind="end",
@@ -34,7 +35,12 @@ def loop_graph(*, nested: bool = False) -> Graph:
                 config={"result": {"$ref": "item"}},
             ),
         ),
-        edges=(Edge(source="start", target="end"),),
+        edges=(
+            Edge(source="start", target=pause.id),
+            Edge(source=pause.id, target="end"),
+        )
+        if pause
+        else (Edge(source="start", target="end"),),
     )
     if nested:
         body = _loop(body, "item")

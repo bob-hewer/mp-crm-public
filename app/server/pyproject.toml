@@ -39,6 +39,8 @@ mp-crm-publisher = "mp_crm.bootstrap.publisher_cli:main"
 dev = [
   "pyright==1.1.414",
   "pytest>=8.4.0,<9",
+  "pytest-timeout>=2.4,<3",
+  "pytest-xdist>=3.8,<4",
   "ruff==0.12.11",
 ]
 
@@ -51,6 +53,9 @@ required-version = "==0.8.22"
 [tool.pytest.ini_options]
 addopts = "--strict-config --strict-markers -p no:cacheprovider"
 testpaths = ["tests"]
+# The longest explicit runtime scenario has a 240-second deadline.
+timeout = 300
+faulthandler_timeout = 270
 markers = ["integration: requires the disposable PostgreSQL Compose service"]
 
 [tool.ruff]

@@ -165,7 +165,7 @@ def test_append_only_rejects_invalid_relation_and_partial_storage() -> None:
 
 def test_unchanged_contracts_still_reject_missing_action_reference() -> None:
     async def scenario(harness: IdentityHarness) -> None:
-        actor, identifier, service, before = await legacy_pin(harness)
+        actor, identifier, service, _ = await legacy_pin(harness)
         authoring = await harness.container.get(WorkflowAdministration)
         action_id = uuid4()
         await authoring.save_action(
@@ -181,10 +181,13 @@ def test_unchanged_contracts_still_reject_missing_action_reference() -> None:
         # Emulate restored action-catalog corruption in this disposable schema.
         async with harness.database.engine.begin() as connection:
             await connection.execute(delete(actions).where(actions.c.id == action_id))
+        # Exercise unchanged contracts. Export after editing the workflow, since
+        # configuration bundles also carry the current authored drafts.
+        current = await service.export(actor)
         with pytest.raises(
             WorkflowConfigurationError, match="Published workflow action is unavailable"
         ):
-            await service.preview(actor, before["bundle"])
+            await service.preview(actor, current["bundle"])
 
     run_identity_scenario(scenario)
 

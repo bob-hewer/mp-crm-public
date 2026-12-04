@@ -2,7 +2,6 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { defineComponent, h, ref } from 'vue';
 import { DOMWrapper, flushPromises, mount, type VueWrapper } from '@vue/test-utils';
-import USelect from '@nuxt/ui/components/Select.vue';
 import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query';
 import { createMemoryHistory, createRouter } from 'vue-router';
 import DateEditor from '@core/fields/views/DateEditor.vue';
@@ -715,15 +714,6 @@ it('keeps nullable trigger selection and enabled state without serializing UI pl
       },
     ),
   );
-  await expect
-    .poll(
-      () =>
-        view
-          .findAllComponents(USelect)
-          .find((item) => item.props('modelValue') === '__manual__')
-          ?.props('items') ?? [],
-    )
-    .toContainEqual({ value: actionId, label: 'Run now · WorkItem' });
   await select(view, 'Экшен триггера', 'Run now · WorkItem');
   expect(trigger.value).toMatchObject({
     object_key: 'WorkItem',

@@ -48,10 +48,9 @@ def run_http_scenario(
     scenario: Callable[[httpx.AsyncClient, IdentityHarness], Awaitable[None]],
     *,
     timeout: float = 30,
+    fresh_install: bool = False,
 ) -> None:
     async def execute(harness: IdentityHarness) -> None:
-        await harness.bootstrap()
-        await harness.install_runtime()
         app = create_app(harness.settings)
         async with (
             app.router.lifespan_context(app),
@@ -64,7 +63,9 @@ def run_http_scenario(
         ):
             await scenario(client, harness)
 
-    run_identity_scenario(execute, timeout=timeout)
+    run_identity_scenario(
+        execute, timeout=timeout, baseline="http", fresh_install=fresh_install
+    )
 
 
 async def login_client(

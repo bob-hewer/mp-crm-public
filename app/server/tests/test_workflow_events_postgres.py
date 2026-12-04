@@ -16,7 +16,6 @@ from mp_crm.core.contracts import IUnitOfWork
 from mp_crm.core.execution.context import actor_context
 from mp_crm.core.workflows.administration import WorkflowAdministration
 from mp_crm.core.workflows.executions import WorkflowExecutions
-from mp_crm.workers.host import WorkerHost
 from tests.execution_support import OBJECT, ExpectedRollbackError, setup
 from tests.test_identity_postgres import run_identity_scenario
 from tests.test_workflow_runtime_postgres import finish
@@ -79,7 +78,7 @@ def test_record_event_pins_version_and_starts_once_after_commit(kind: str) -> No
                 )
         await admin.save(actor.id, workflow_id, 2, "New", {**definition, "name": "New"})
         await admin.publish(actor.id, workflow_id, 3)
-        await finish(await harness.container.get(WorkerHost))
+        await finish(harness.container)
         executions = await harness.container.get(WorkflowExecutions)
         runs = await executions.page(actor.id, workflow_id)
         assert len(runs) == 1
@@ -130,7 +129,7 @@ def test_rollback_does_not_deliver_workflow_event() -> None:
 
         with actor_context(actor.id), pytest.raises(ExpectedRollbackError):
             await (await harness.container.get(IUnitOfWork)).execute(rollback)
-        await finish(await harness.container.get(WorkerHost))
+        await finish(harness.container)
         assert (
             await (await harness.container.get(WorkflowExecutions)).page(
                 actor.id, workflow_id
@@ -205,7 +204,7 @@ def test_event_filters_match_originating_snapshot(kind: str) -> None:
                             record.version, record.model_revision, {"quantity": 2}
                         ),
                     )
-        await finish(await harness.container.get(WorkerHost))
+        await finish(harness.container)
         runs = await (await harness.container.get(WorkflowExecutions)).page(
             actor.id, workflow_id
         )

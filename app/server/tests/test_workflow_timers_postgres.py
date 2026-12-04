@@ -6,7 +6,7 @@ from unittest.mock import patch
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import func, select, update
+from sqlalchemy import select, update
 
 from mp_crm.core.access.authorization import RecordAuthorization
 from mp_crm.core.access.record_commands import AuthorizedRecordCommands
@@ -20,7 +20,6 @@ from mp_crm.core.workflows.executions import WorkflowExecutions
 from mp_crm.orm.execution.tables import jobs
 from mp_crm.records.definitions import parse_definition
 from mp_crm.records.schema import SchemaApplier
-from mp_crm.workers.host import WorkerHost
 from tests.execution_support import OBJECT, document, setup
 from tests.test_identity_postgres import run_identity_scenario
 from tests.test_workflow_runtime_postgres import finish
@@ -74,7 +73,7 @@ def test_schedule_runs_once_and_new_publication_invalidates_old_timer() -> None:
             actor.id, workflow, 2, "Timer", definition("schedule", settings)
         )
         await service.publish(actor.id, workflow, 3)
-        await finish(await harness.container.get(WorkerHost))
+        await finish(harness.container)
         runs = await (await harness.container.get(WorkflowExecutions)).page(
             actor.id, workflow
         )
@@ -128,8 +127,7 @@ def test_field_date_reschedule_ignores_old_delivery_and_deduplicates_scan(
             "field_date",
             {"actorId": str(actor.id), "fieldKey": "dueAt", "offsetSeconds": -60},
         )
-        worker = await harness.container.get(WorkerHost)
-        await finish(worker)
+        await finish(harness.container)
         # An unrelated update must not even construct a duplicate occurrence.
         with patch.object(
             event_deliveries, "date_request", wraps=event_deliveries.date_request
@@ -169,9 +167,9 @@ def test_field_date_reschedule_ignores_old_delivery_and_deduplicates_scan(
             await connection.execute(
                 update(jobs)
                 .where(jobs.c.id.in_([row["id"] for row in dated]))
-                .values(run_at=func.clock_timestamp())
+                .values(run_at=jobs.c.created_at)
             )
-        await finish(worker)
+        await finish(harness.container)
         runs = await (await harness.container.get(WorkflowExecutions)).page(
             actor.id, workflow
         )

@@ -123,7 +123,7 @@ def test_instance_changes_refresh_private_prepared_entries_and_survive_rollback(
         await registry.warm(harness.database.engine)
         observer = PreparedPreferences(registry, harness.database.engine, cache, store)
         try:
-            await observer.refresh()
+            await observer.start()
             original = await observer.get(admin.id)
             assert original.values["language"] == "ru"
             async with harness.database.engine.begin() as connection:
@@ -181,7 +181,9 @@ def test_restore_refreshes_prepared_theme_with_equal_versions() -> None:
         backup = await harness.container.get(BackupAdministration)
         uow = await harness.container.get(IUnitOfWork)
         try:
-            await owner.refresh()
+            # Restore spans multiple transactions. The publisher renews its short
+            # readiness lease throughout the operation, as it does at startup.
+            await owner.start()
             assert await owner.get(admin.id) == before
             discovery = await uow.execute(
                 lambda: backup.process(admin.id, archive, sections, {}, apply=False),

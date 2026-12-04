@@ -15,7 +15,7 @@ from mp_crm.core.workflows.executions import WorkflowExecutions
 from mp_crm.orm.execution.tables import jobs
 from mp_crm.workers.host import WorkerHost
 from mp_crm.workers.workflow_http import WorkflowHttpWorker
-from tests.execution_support import setup
+from tests.execution_support import next_job, setup
 from tests.test_identity_postgres import run_identity_scenario
 
 if TYPE_CHECKING:
@@ -58,9 +58,8 @@ def test_http_configuration_failure_belongs_to_http_step(field: str) -> None:
         await admin.publish(actor.id, workflow, 1)
         executions = await harness.container.get(WorkflowExecutions)
         run = await executions.invoke(actor.id, workflow, "bad-http-config", {})
-        assert (
-            await (await harness.container.get(WorkerHost)).once()
-        ).status == "succeeded"
+        worker = await harness.container.get(WorkerHost)
+        assert (await next_job(worker.once)).status == "succeeded"
         async with harness.database.engine.connect() as connection:
             queued = (
                 await connection.execute(
@@ -73,9 +72,8 @@ def test_http_configuration_failure_belongs_to_http_step(field: str) -> None:
         assert queued.recipient_key == (
             None if field == "url" else recipient_key("https://example.test/hook")
         )
-        assert (
-            await (await harness.container.get(WorkflowHttpWorker)).once()
-        ).status == "failed"
+        http = await harness.container.get(WorkflowHttpWorker)
+        assert (await next_job(http.once)).status == "failed"
         result = await executions.get(actor.id, run.id)
         assert result["status"] == "failed"
         history = result["steps"]

@@ -27,6 +27,7 @@ import type { ConfigurationBundle } from '@platform/configuration/application/co
 import type { IHttpClient } from '@core/http/i-http-client';
 import { createRuntime } from '../../src/bootstrap/runtime';
 import CardLayoutFixture from './CardLayoutFixture.vue';
+import { applyFixtureResources } from './configuration-resources';
 import { owner, target, record, bundle, relatedRows } from './card-layout-data';
 
 const runtime = createRuntime();
@@ -106,6 +107,20 @@ const http: IHttpClient = {
         layouts: [],
         publication: {},
       });
+    if (path === '/api/admin/configuration/resources') {
+      published = applyFixtureResources(
+        { revision: String(revision), bundle: published },
+        options?.body,
+      );
+      revision++;
+      return decoder.parse({
+        revision: String(revision),
+        sourceDigest: 'fixture',
+        changed: true,
+        applied: true,
+        bundle: published,
+      });
+    }
     if (path === '/api/admin/configuration/plan')
       return decoder.parse({
         baseRevision: String(revision),

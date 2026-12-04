@@ -19,7 +19,7 @@ from mp_crm.records.definitions import parse_definition
 from mp_crm.records.schema import SchemaApplier
 from mp_crm.records.writer import RecordWriter
 from mp_crm.workers.host import WorkerHost
-from tests.execution_support import OBJECT, setup
+from tests.execution_support import OBJECT, next_job, setup
 from tests.test_identity_postgres import run_identity_scenario
 from tests.test_workflow_timers_postgres import definition, publish
 
@@ -76,7 +76,7 @@ def test_worker_scope_allows_independent_record_patch(handler_name: str) -> None
                 },
             )
             if handler_name == "workflow.step":
-                assert (await worker.once()).status == "succeeded"
+                assert (await next_job(worker.once)).status == "succeeded"
         handlers = await harness.container.get(HandlerRegistry)
         handler = handlers.get(HandlerKey(handler_name, 1))
         execute = handler.execute
@@ -91,7 +91,7 @@ def test_worker_scope_allows_independent_record_patch(handler_name: str) -> None
             return result
 
         with patch.object(handler, "execute", side_effect=held):
-            task = asyncio.create_task(worker.once())
+            task = asyncio.create_task(next_job(worker.once))
             try:
                 await asyncio.wait_for(entered.wait(), timeout=5)
                 updated = await asyncio.wait_for(

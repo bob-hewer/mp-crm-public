@@ -5,13 +5,15 @@ from __future__ import annotations
 import asyncio
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import uuid4
 
 import pytest
 from sqlalchemy import select, update
+from sqlalchemy.ext.asyncio import AsyncEngine
 
 from mp_crm.core.configuration.errors import ConfigurationUnavailableError
+from mp_crm.core.execution.profiling import request_profile
 from mp_crm.orm.execution.cache_revisions import read_revisions
 from mp_crm.orm.presentation.prepared_preferences import (
     PREFERENCES_READY,
@@ -22,6 +24,7 @@ from mp_crm.orm.presentation.tables import preferences
 from mp_crm.presentation.preference_service import UserPreferences
 from mp_crm.records.registry import Registry
 from mp_crm.records.storage import identity_table, record_table
+from tests.prepared_cache_support import capture_request_sql
 from tests.test_analytics_widgets import dashboard
 from tests.test_identity_postgres import run_identity_scenario
 from tests.test_metadata_publication_postgres import setup
@@ -46,9 +49,16 @@ def test_dashboard_and_calendar_survive_real_publication_to_a_fresh_sql_free_rea
         registry.configure_metadata_cache(cache)
         await registry.warm(h.database.engine)
         producer = PreparedPreferences(registry, h.database.engine, cache, store)
-        consumer = PreparedPreferences(registry, h.database.engine, cache, store)
+        reader_engine = MagicMock(spec_set=AsyncEngine)
+        reader_engine.connect.side_effect = AssertionError(
+            "Reader opened a SQL connection"
+        )
+        reader_engine.begin.side_effect = AssertionError(
+            "Reader opened a SQL transaction"
+        )
+        consumer = PreparedPreferences(registry, reader_engine, cache, store)
         try:
-            await producer.refresh()
+            await producer.start()
             service = await h.container.get(UserPreferences)
             values: dict[str, object] = {"theme": "dark", "dashboard": dashboard()}
             if calendar_mode == "custom":
@@ -72,15 +82,9 @@ def test_dashboard_and_calendar_survive_real_publication_to_a_fresh_sql_free_rea
             await producer.refresh()
             # A distinct consumer must restore the actual Redis publication.
             # SQL or a producer's in-process normalized state cannot mask failure.
-            with (
-                patch.object(
-                    type(h.database.engine), "connect", side_effect=AssertionError
-                ),
-                patch.object(
-                    type(h.database.engine), "begin", side_effect=AssertionError
-                ),
-            ):
+            with capture_request_sql(), request_profile() as profile:
                 restored = await consumer.get(admin.id)
+                assert not profile.sql
             assert restored == saved
             assert restored.prepared
             assert restored.values["dashboard"] == values["dashboard"]

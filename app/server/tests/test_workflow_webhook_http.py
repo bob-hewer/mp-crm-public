@@ -8,7 +8,6 @@ from uuid import uuid4
 
 from mp_crm.core.workflows.administration import WorkflowAdministration
 from mp_crm.core.workflows.executions import WorkflowExecutions
-from mp_crm.workers.host import WorkerHost
 from tests.execution_support import setup
 from tests.test_auth_postgres import run_http_scenario
 from tests.test_workflow_runtime_postgres import finish
@@ -74,7 +73,7 @@ def test_webhook_auth_replay_conflict_rotation_and_payload_limit() -> None:
         assert (
             await client.post(url, headers=headers, content=b"x" * 100_001)
         ).status_code == HTTPStatus.REQUEST_ENTITY_TOO_LARGE
-        await finish(await harness.container.get(WorkerHost))
+        await finish(harness.container)
         runs = await (await harness.container.get(WorkflowExecutions)).page(
             actor.id, workflow
         )

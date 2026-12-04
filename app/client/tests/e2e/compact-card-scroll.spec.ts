@@ -2,6 +2,7 @@ import { expect, test } from '@playwright/test';
 
 const fixture = process.env['MP_CRM_RECORD_FIXTURE_URL'];
 test.skip(!fixture, 'Requires an explicitly started isolated Vite fixture server');
+test.use({ launchOptions: { ignoreDefaultArgs: ['--hide-scrollbars'] } });
 
 for (const image of ['none', 'avatar', 'cover', 'avatar-reduced-motion']) {
   test(`compact card scrolls its whole content and pins its original title with ${image} image`, async ({
@@ -25,13 +26,16 @@ for (const image of ['none', 'avatar', 'cover', 'avatar-reduced-motion']) {
     });
     await page.locator('.record-table-link').first().click();
     const pane = page.getByRole('complementary', { name: 'Карточка записи', exact: true });
-    const data = pane.locator('.record-workspace-data');
+    const workspace = pane.locator('.record-card-host .record-workspace');
+    const data = workspace.locator('.record-workspace-data');
     const title = data.locator('.record-workspace-heading');
-    const sectionHeading = data.locator('.record-section-heading[data-card-section]').first();
+    const sectionHeading = data.getByRole('button', { name: 'Подробности', exact: true });
     await expect(title).toBeVisible();
     await expect(sectionHeading).toHaveAttribute('aria-expanded', 'false');
     await sectionHeading.click();
-    const section = data.locator('.record-card-section:visible');
+    const section = data
+      .locator('[data-card-section]')
+      .filter({ has: page.getByRole('button', { name: 'Подробности', exact: true }) });
     await expect(section).toBeVisible();
     await page.evaluate(() => document.fonts.ready);
     // Give the real card a bounded viewport and enough section content to cross the main block.
@@ -58,7 +62,10 @@ for (const image of ['none', 'avatar', 'cover', 'avatar-reduced-motion']) {
       control.dataset.sameTitleControl = 'true';
       return {
         titleOffset: heading.getBoundingClientRect().top - element.getBoundingClientRect().top,
-        mainTop: element.querySelector('.record-widget--fixed')!.getBoundingClientRect().top,
+        mainTop:
+          element.querySelector('.record-widget--fixed')!.getBoundingClientRect().top -
+          element.getBoundingClientRect().top,
+        scrollTop: element.scrollTop,
         headerTop: element
           .closest('.record-workspace')!
           .querySelector('header')!
@@ -84,7 +91,11 @@ for (const image of ['none', 'avatar', 'cover', 'avatar-reduced-motion']) {
       .toBe(initial.headerWidth);
     expect(initial.left).toBeCloseTo(initial.headerLeft, 1);
     expect(initial.contentRight).toBeCloseTo(initial.headerRight, 1);
-    const scroll = initial.titleOffset + 160;
+    const scroll = await data.evaluate(
+      (element, requested) => Math.min(requested, element.scrollHeight - element.clientHeight),
+      initial.titleOffset + 160,
+    );
+    expect(scroll).toBeGreaterThan(initial.titleOffset);
     await data.evaluate((element, amount) => (element.scrollTop = amount), scroll);
     await expect(title).toHaveClass(/record-workspace-heading--pinned/);
     await expect(title.locator('textarea, input, h1, .record-value').first()).toHaveCSS(
@@ -102,13 +113,17 @@ for (const image of ['none', 'avatar', 'cover', 'avatar-reduced-motion']) {
       )
       .toBeLessThanOrEqual(0.5);
     const moved = await data.evaluate((element) => ({
-      mainTop: element.querySelector('.record-widget--fixed')!.getBoundingClientRect().top,
+      mainTop:
+        element.querySelector('.record-widget--fixed')!.getBoundingClientRect().top -
+        element.getBoundingClientRect().top,
+      scrollTop: element.scrollTop,
       headerTop: element
         .closest('.record-workspace')!
         .querySelector('header')!
         .getBoundingClientRect().top,
     }));
-    expect(initial.mainTop - moved.mainTop).toBeCloseTo(scroll, 0);
+    expect(moved.scrollTop - initial.scrollTop).toBeGreaterThan(100);
+    expect(initial.mainTop - moved.mainTop).toBeCloseTo(moved.scrollTop - initial.scrollTop, 0);
     expect(moved.headerTop).toBe(initial.headerTop);
     await expect(data.locator('[data-same-heading]')).toHaveCount(1);
     await expect(data.locator('[data-same-title-control]')).toHaveCount(1);
@@ -138,11 +153,14 @@ for (const image of ['none', 'avatar', 'cover', 'avatar-reduced-motion']) {
       .poll(() => data.evaluate((element) => element.clientWidth))
       .toBe(initial.headerWidth);
     await pane.getByRole('button', { name: 'Полная карточка', exact: true }).click();
-    await expect(pane.locator('.widget-layout')).toHaveAttribute('data-presentation', 'full');
+    await expect(workspace).toHaveAttribute('data-presentation', 'full');
     await expect(title).not.toHaveClass(/record-workspace-heading--pinned/);
+    // The full variant has its own section defaults.
+    await expect(sectionHeading).toHaveAttribute('aria-expanded', 'false');
+    await sectionHeading.click();
     await expect(sectionHeading).toHaveAttribute('aria-expanded', 'true');
     await expect(section).toHaveCSS('overflow-y', 'visible');
-    await expect(pane.locator('.record-card-center')).toHaveCSS('overflow-y', 'auto');
+    await expect(data).toHaveCSS('overflow-y', 'auto');
     expect(errors).toEqual([]);
   });
 }

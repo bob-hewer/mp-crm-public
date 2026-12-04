@@ -22,6 +22,7 @@ import { ResourcesApi } from '@core/resources/resources-api';
 import { MetadataApi } from '@core/metadata/metadata-api';
 import { RecordsApi } from '@core/records/records-api';
 import { ResourcePlanningApi, resourcePlanningPort } from '@core/resources/resource-planning';
+import { CollaborationApi, collaborationPort } from '@core/collaboration/api';
 import { UserNotificationsApi, userNotificationsPort } from '@core/ui/user-notifications-api';
 import { initialAppearance } from '@core/preferences/contracts';
 import type { IHttpClient } from '@core/http/i-http-client';
@@ -64,6 +65,8 @@ const http: IHttpClient = {
       return decoder.parse({ locale: 'ru', common: {}, entities: {} });
     if (path === '/api/ui/navigation')
       return decoder.parse({ entries: [], administration: true, policyRevision: 1 });
+    if (path === '/api/collaboration/Contact/root/comments')
+      return decoder.parse({ items: [], authors: [], nextCursor: null });
     if (path.startsWith('/api/notifications'))
       return decoder.parse({ items: [], unreadCount: 0, nextOffset: null });
     if (path.startsWith('/api/metadata/objects/'))
@@ -98,6 +101,7 @@ const router = createRouter({
 await router.push('/');
 const app = createApp({ render: () => h(UApp, null, { default: () => h(RouterView) }) });
 runtime.install(app);
+app.provide(collaborationPort, new CollaborationApi(http));
 app.provide(preferencesPort, new PreferencesApi(http));
 app.provide(resourcesPort, new ResourcesApi(http));
 app.provide(metadataPort, new MetadataApi(http));

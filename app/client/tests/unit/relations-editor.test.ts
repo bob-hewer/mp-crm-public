@@ -20,7 +20,7 @@ import { field, object, runtime } from './fixtures';
 vi.mock('@core/i18n/use-labels', () => ({
   useLabels: () => ({
     t: (key: string) => factoryLabels.ru.common[key] ?? key,
-    entity: (key: string, plural = false) =>
+    entity: (key: string, plural = false, fallback = key) =>
       key === 'Order'
         ? plural
           ? 'Заказы'
@@ -29,7 +29,7 @@ vi.mock('@core/i18n/use-labels', () => ({
           ? plural
             ? 'Контакты'
             : 'Контакт'
-          : key,
+          : fallback,
     field: (_object: string, key: string) =>
       (({ contacts: 'Контакты', orders: 'Заказы' }) as Record<string, string>)[key] ?? key,
     locale: ref('ru'),
@@ -249,7 +249,7 @@ describe('relation editor side ownership', () => {
     const view = await editor(bundle);
     await choose(view, 'Тип связи', 'one_to_many');
     await choose(view, 'Целевой объект', 'Contact');
-    await input(side(view, 'Заказы'), 'Ключ поля').setValue('selectedItems');
+    await enterText(side(view, 'Заказы'), 'Ключ поля', 'selectedItems');
     await choose(view, 'Целевой объект', 'ServiceItem');
     expect(input(side(view, 'Заказы'), 'Ключ связи').element.value).toBe('serviceItems');
     expect(input(side(view, 'Заказы'), 'Ключ поля').element.value).toBe('selectedItems');

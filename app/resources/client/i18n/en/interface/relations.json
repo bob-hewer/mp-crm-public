@@ -1,5 +1,6 @@
 {
   "relationsSelectedViewUnavailable": "The selected view is unavailable. Check the object settings and the reverse relation field.",
+  "relationsViewValue": "View linked records: {value1}",
   "relationsEditValue": "Edit relation: {value1}",
   "relationsCompleteTheFieldThatDeterminesTheAvailable": "Complete the field that determines the available relations",
   "relationsCouldNotRefreshTheRelationLinkThe": "Could not refresh the relation. Link the created record again.",

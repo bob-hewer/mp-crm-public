@@ -164,7 +164,7 @@ for (const mode of ['ordinary', 'popup']) {
       await page.keyboard.press('Escape');
       const phone = row.locator('[data-column-key="phone"] input[type="tel"]');
       const country = row.locator('[data-column-key="phone"] .phone-control__country');
-      await expect(phone).toHaveValue(/^\+7/);
+      await expect(phone).toHaveValue('+1 (202) 555-0123');
       await expect(country).toHaveCount(0);
       expect(await phone.getAttribute('placeholder')).toBeNull();
       await phone.focus();
@@ -396,7 +396,7 @@ test('rich-text previews and read-only images fit the cell while full text remai
   const rich = row.locator('[data-column-key="rich"]');
   const picture = row.locator('[data-column-key="picture"]');
   await expect(rich.locator('.rich-text-document')).toBeVisible();
-  await expect(rich.getByRole('button', { name: 'Bold', exact: true })).toHaveCount(0);
+  await expect(rich.getByRole('button', { name: 'Полужирный', exact: true })).toHaveCount(0);
   for (const [density, lines] of [
     ['small', 1],
     ['medium', 2],
@@ -421,7 +421,7 @@ test('rich-text previews and read-only images fit the cell while full text remai
   await expand.focus();
   await expand.press('Enter');
   const dialog = page.getByRole('dialog');
-  await expect(dialog.getByRole('button', { name: 'Bold', exact: true })).toBeVisible();
+  await expect(dialog.getByRole('button', { name: 'Полужирный', exact: true })).toBeVisible();
   await expect(dialog.locator('.tiptap')).toHaveAttribute('contenteditable', 'true');
   await expect(dialog.locator('.tiptap')).toContainText('Четвёртая строка');
 });
@@ -435,7 +435,7 @@ test('table phone copy matches the displayed value and row hover preserves the d
   const row = page.locator('tr[data-virtual-item]').first();
   const cell = row.locator('[data-column-key="phone"]');
   const input = cell.locator('input[type="tel"]');
-  await expect(input).toHaveValue(/^\+7/);
+  await expect(input).toHaveValue('+1 (202) 555-0123');
   const displayed = await input.inputValue();
   const surface = cell.locator('.phone-control');
   await cell.hover();
@@ -528,7 +528,8 @@ test('holding the rightmost resize handle at the viewport edge grows and scrolls
   const content = table.locator('.record-table-content');
   const header = table.locator('th[data-column-key]').last();
   const handle = header.locator('.table-column-resize');
-  await handle.scrollIntoViewIfNeeded();
+  // Wait for the popup transition and pointer hit target before recording drag coordinates.
+  await handle.click({ trial: true });
   const start = (await handle.boundingBox())!;
   const viewport = (await content.boundingBox())!;
   const width = () => header.evaluate((el) => el.getBoundingClientRect().width);

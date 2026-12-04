@@ -17,6 +17,7 @@ from mp_crm.options.queries import OptionQueries
 from mp_crm.records.reader import RecordReader
 from mp_crm.records.writer import RecordWriter
 from mp_crm.workers.host import WorkerHost
+from tests.execution_support import next_job
 from tests.test_access_postgres import (
     assign_test_role,
     permission_rules,
@@ -300,9 +301,8 @@ def test_workflow_update_cannot_assign_unavailable_option() -> None:
         executions = await harness.container.get(WorkflowExecutions)
         run = await executions.invoke(actor.id, workflow_id, "unavailable", {})
         worker = await harness.container.get(WorkerHost)
-        for _ in range(10):
-            if (await worker.once()).status == "idle":
-                break
+        assert (await next_job(worker.once)).status == "succeeded"
+        assert (await next_job(worker.once)).status == "failed"
         result = await executions.get(actor.id, run.id)
         assert result["status"] == "failed"
         persisted = await (await harness.container.get(RecordReader)).get(

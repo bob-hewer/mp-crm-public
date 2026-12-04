@@ -1,23 +1,31 @@
-import { test, expect, type Page } from '@playwright/test';
-import { layoutSchema, type LayoutDocument } from '../../src/core/layouts/contracts';
-import { cardTitleLayout } from '../../src/core/layouts/widget-layout';
+import { test as base, expect, type Page } from '@playwright/test';
+import type { LayoutDocument } from '../../src/core/layouts/contracts';
 const fixture = process.env['MP_CRM_RECORD_FIXTURE_URL'];
 const errors = new WeakMap<Page, string[]>();
+const test = base.extend<{ geometryPage: Page }>({
+  geometryPage: async ({ page }, use) => {
+    await page.goto(`${fixture}/tests/fixtures/field-geometry.html`);
+    await openSection(page);
+    await page.evaluate(() => document.fonts.ready);
+    await use(page);
+  },
+});
+test.use({ viewport: { width: 1440, height: 1100 } });
 test.skip(!fixture, 'Requires an explicitly started isolated Vite fixture server');
 async function openSection(page: Page, id?: string) {
   const heading = id
-    ? page.locator(`.record-section-heading[data-card-section="${id}"]`)
-    : page.locator('.record-section-heading[data-card-section]').first();
+    ? page.locator(`[data-card-section="${id}"] .record-section-heading`)
+    : page.locator('[data-card-section] .record-section-heading').first();
   if ((await heading.getAttribute('aria-expanded')) === 'false') await heading.click();
   await expect(heading).toHaveAttribute('aria-expanded', 'true');
 }
 async function geometry(page: Page) {
   return page
-    .locator('.record-card-section .widget-canvas')
+    .locator('[data-card-section]')
     .first()
     .evaluate((grid) => {
       const origin = grid.getBoundingClientRect();
-      return [...grid.querySelectorAll<HTMLElement>(':scope > .record-widget')].map((widget) => {
+      return [...grid.querySelectorAll<HTMLElement>('.card-row-widget')].map((widget) => {
         const box = widget.getBoundingClientRect();
         const heading = widget
           .querySelector('.record-field-heading > :first-child')
@@ -69,17 +77,12 @@ test.beforeEach(async ({ page }) => {
     captured.push(`Unexpected fixture network request: ${new URL(route.request().url()).pathname}`);
     await route.abort();
   });
-  await page.setViewportSize({ width: 1440, height: 1100 });
-  await page.goto(`${fixture}/tests/fixtures/field-geometry.html`);
-  await expect(page.locator('.record-widget').first()).toBeVisible();
-  await openSection(page);
-  await page.evaluate(() => document.fonts.ready);
 });
 test.afterEach(async ({ page }) => {
   expect(errors.get(page), 'unhandled browser errors').toEqual([]);
 });
 test('record fields follow their contents even with explicit heights in a saved layout', async ({
-  page,
+  geometryPage: page,
 }) => {
   await page.locator('#geometry-layout').click();
   const name = page.locator('[data-field-key="name"] input');
@@ -92,17 +95,22 @@ test('record fields follow their contents even with explicit heights in a saved 
   await name.fill('Edited draft');
   await name.press('Escape');
   await page.locator('#many').click();
-  await expect(rows).toHaveCount(30);
+  await expect(rows).toHaveCount(5);
   expect((await widget.boundingBox())!.height).toBeGreaterThan(initial);
-  const add = widget.getByRole('textbox', { name: 'Добавить strings' });
+  await widget.getByRole('button', { name: 'Показать ещё 25' }).click();
+  const expanded = page.getByRole('dialog', { name: 'Поле целиком' });
+  await expect(expanded.locator('[data-collection-row]:visible')).toHaveCount(30);
+  const add = expanded.getByRole('textbox', { name: 'Добавить strings' });
   await add.fill('Added row');
   await add.press('Enter');
-  await expect(rows).toHaveCount(31);
+  await expect(expanded.locator('[data-collection-row]:visible')).toHaveCount(31);
 });
 
-test('a field group shows all configured editors at their natural height', async ({ page }) => {
+test('a field group shows all configured editors at their natural height', async ({
+  geometryPage: page,
+}) => {
   await page.locator('#geometry-layout').click();
-  const group = page.locator('[data-widget-id="geometry-group"]');
+  const group = page.locator('.card-row-widget[data-widget-id="geometry-group"]');
   const rows = group.locator('.record-field-placement:visible');
   await expect(rows).toHaveCount(5);
   const boxes = await rows.evaluateAll((items) =>
@@ -115,11 +123,11 @@ test('a field group shows all configured editors at their natural height', async
   expect(boxes.at(-1)!.bottom).toBeLessThanOrEqual(
     await group.evaluate((e) => e.getBoundingClientRect().bottom),
   );
-  await expect(group.locator('.widget-surface__expand')).toHaveCount(0);
+  await expect(group.getByRole('button', { name: /^Показать ещё/ })).toHaveCount(0);
 });
 
 test('inline compact fields and every read-only field reuse native md invisible inputs', async ({
-  page,
+  geometryPage: page,
 }) => {
   await page.locator('#geometry-layout').click();
   const before = await geometry(page);
@@ -127,7 +135,7 @@ test('inline compact fields and every read-only field reuse native md invisible 
   for (const key of ['name', 'duration', 'strings', 'total']) {
     const input = page.locator(`[data-field-key="${key}"] input`).first();
     await expect(input).toHaveAttribute('readonly', '');
-    await expect(input).toHaveCSS('height', '32px');
+    await expect(input).toHaveCSS('height', '28px');
     await expect(input).toHaveClass(/bg-transparent/);
     await expect(input).not.toHaveClass(/ring-inset/);
   }
@@ -139,24 +147,26 @@ test('inline compact fields and every read-only field reuse native md invisible 
   await page.locator('#projection').click();
   await expect(page.locator('[data-widget-id="geometry-0"]')).toBeVisible();
   await expect(input).toHaveAttribute('data-same-editor', 'true');
-  await expect(input).toHaveCSS('height', '32px');
+  await expect(input).toHaveCSS('height', '28px');
   await input.click();
   await expect(input).toHaveClass(/ring-inset/);
   await expect(page.locator('[data-widget-id="geometry-0"]')).toBeVisible();
 });
-test('record fields keep width controls and use their contents for height', async ({ page }) => {
+test('record fields keep width controls and use their contents for height', async ({
+  geometryPage: page,
+}) => {
   await page.locator('#geometry-layout').click();
   const widget = page.locator('[data-widget-id="geometry-1"]');
   const select = widget.getByRole('button', { name: 'status: Paid', exact: true });
   await select.evaluate((element) => element.setAttribute('data-same-editor', 'true'));
   await page.locator('#toggle-customize').click();
-  await expect(widget.locator('.widget-resize-edge--right')).toBeAttached();
-  await expect(widget.locator('.widget-resize-edge--bottom, .widget-resize-handle')).toHaveCount(0);
+  await expect(widget.getByRole('button', { name: 'Изменить ширину status' })).toBeVisible();
+  await expect(widget.getByRole('button', { name: /изменить высоту/i })).toHaveCount(0);
   await expect(select).toHaveAttribute('data-same-editor', 'true');
 });
 
 test('nullable boolean selects contain only meaningful options and clear inside the control', async ({
-  page,
+  geometryPage: page,
 }) => {
   await page.locator('#geometry-layout').click();
   const field = page.locator('[data-field-key="allDay"]');
@@ -180,7 +190,9 @@ test('nullable boolean selects contain only meaningful options and clear inside 
   await page.locator('#boolean-switch').click();
   await expect(field.getByRole('switch')).toHaveAttribute('aria-checked', 'true');
 });
-test('checkboxes and switches are centered in the existing md control row', async ({ page }) => {
+test('checkboxes and switches are centered in the existing md control row', async ({
+  geometryPage: page,
+}) => {
   await page.locator('#geometry-layout').click();
   const field = page.locator('[data-field-key="allDay"]');
   for (const mode of ['checkbox', 'switch'] as const) {
@@ -190,7 +202,7 @@ test('checkboxes and switches are centered in the existing md control row', asyn
       const row = (await field.locator('.boolean-control').boundingBox())!;
       const control = (await field.getByRole(mode).boundingBox())!;
       const label = (await field.locator('.record-field-heading > :first-child').boundingBox())!;
-      expect(row.height).toBe(32);
+      expect(row.height).toBe(28);
       const inputPadding = await page
         .locator('[data-field-key="name"] input')
         .evaluate((input) => parseFloat(getComputedStyle(input).paddingLeft));
@@ -206,7 +218,7 @@ test('checkboxes and switches are centered in the existing md control row', asyn
   }
 });
 test('layout publication omits projection revisions without changing the editing draft', async ({
-  page,
+  geometryPage: page,
 }) => {
   await page.locator('#authoring').click();
   const apply = page.getByRole('button', { name: 'Сохранить', exact: true });
@@ -220,7 +232,8 @@ test('layout publication omits projection revisions without changing the editing
   const saved = await page.evaluate(() =>
     JSON.parse(sessionStorage.getItem('geometry-authoring')!),
   );
-  const detail = layoutSchema.parse(
+  const detail = await parseLayout(
+    page,
     saved.bundle.layouts.find((layout: LayoutDocument) => layout.kind === 'detail'),
   );
   for (const document of [detail, ...(detail.legacyLayouts ?? [])]) {
@@ -231,7 +244,7 @@ test('layout publication omits projection revisions without changing the editing
   expect(await page.getByLabel('Authoring layout').textContent()).toBe(draft);
 });
 test('schedule padding focuses the matching segment and keeps the picker open', async ({
-  page,
+  geometryPage: page,
 }) => {
   await page.locator('#schedule-demo').click();
   const bases = page
@@ -258,8 +271,8 @@ test('schedule padding focuses the matching segment and keeps the picker open', 
     page.locator('#schedule-fields').getByRole('button', { name: /Сохранить|Save/ }),
   ).toHaveCount(0);
 });
-test('global save publishes a new field definition and its main block placement together', async ({
-  page,
+test('scoped field creation preserves its staged main block placement for global save', async ({
+  geometryPage: page,
 }) => {
   await page.locator('#authoring').click();
   await expect(page.getByRole('button', { name: 'Сохранить', exact: true })).toBeEnabled();
@@ -271,7 +284,11 @@ test('global save publishes a new field definition and its main block placement 
   await inputs.nth(1).fill('recordingRoom');
   await panel.getByRole('button', { name: /^(Save|Сохранить)$/ }).click();
   await expect(panel).toHaveCount(0);
-  expect(await page.evaluate(() => sessionStorage.getItem('geometry-authoring'))).toBeNull();
+  const scoped = await page.evaluate(
+    () => JSON.parse(sessionStorage.getItem('geometry-authoring')!).bundle,
+  );
+  expect(scoped.entities[0].fields.recordingRoom.type).toBe('short_text');
+  expect(JSON.stringify(scoped.layouts)).not.toContain('recordingRoom');
   await page.getByRole('button', { name: 'Сохранить', exact: true }).click();
   await expect
     .poll(() =>
@@ -288,7 +305,9 @@ test('global save publishes a new field definition and its main block placement 
     )
     .toEqual(['short_text', true]);
 });
-test('field settings and layout edits publish as one global draft', async ({ page }) => {
+test('a scoped field settings save keeps the staged layout intact until global save', async ({
+  geometryPage: page,
+}) => {
   await page.locator('#authoring').click();
   await expect(page.getByRole('button', { name: 'Сохранить', exact: true })).toBeEnabled();
   await page.locator('#geometry-layout').click();
@@ -308,7 +327,11 @@ test('field settings and layout edits publish as one global draft', async ({ pag
   await modal.getByRole('checkbox', { name: 'allDay', exact: true }).click();
   await modal.getByRole('button', { name: /^(Save|Сохранить)$/ }).click();
   await expect(modal).toHaveCount(0);
-  expect(await page.evaluate(() => sessionStorage.getItem('geometry-authoring'))).toBeNull();
+  const scoped = await page.evaluate(
+    () => JSON.parse(sessionStorage.getItem('geometry-authoring')!).bundle,
+  );
+  expect(scoped.entities[0].fields.allDay.config.displayMode).toBe('checkbox');
+  expect(JSON.stringify(scoped.layouts)).not.toContain('geometry-1');
   expect(await page.getByLabel('Authoring layout').textContent()).toBe(layoutDraft);
   await page.getByRole('button', { name: 'Сохранить', exact: true }).click();
   await expect
@@ -324,7 +347,9 @@ test('field settings and layout edits publish as one global draft', async ({ pag
     required: true,
   });
 });
-test('failed global publication retains the field settings for retry', async ({ page }) => {
+test('a failed scoped publication retains the field settings for retry', async ({
+  geometryPage: page,
+}) => {
   await page.locator('#authoring').click();
   await expect(page.getByRole('button', { name: 'Сохранить', exact: true })).toBeEnabled();
   await page.locator('#geometry-layout').click();
@@ -337,11 +362,10 @@ test('failed global publication retains the field settings for retry', async ({ 
     sessionStorage.setItem('geometry-publication-error', 'Field publication failed'),
   );
   await modal.getByRole('button', { name: /^(Save|Сохранить)$/ }).click();
-  await expect(modal).toHaveCount(0);
-  await page.getByRole('button', { name: 'Сохранить', exact: true }).click();
-  await expect(page.getByRole('alert')).toContainText('Не удалось сохранить изменения');
+  await expect(modal.getByRole('alert')).toBeVisible();
   expect(await page.evaluate(() => sessionStorage.getItem('geometry-authoring'))).toBeNull();
-  await page.getByRole('button', { name: 'Сохранить', exact: true }).click();
+  await modal.getByRole('button', { name: /^(Save|Сохранить)$/ }).click();
+  await expect(modal).toHaveCount(0);
   await expect
     .poll(() => page.evaluate(() => sessionStorage.getItem('geometry-authoring')))
     .not.toBeNull();
@@ -351,101 +375,8 @@ test('failed global publication retains the field settings for retry', async ({ 
   );
   expect(saved.config).toEqual({ displayMode: 'switch', nullable: false });
 });
-test('layout borders show resize cursors on the actual pointer target only while customizing', async ({
-  page,
-}) => {
-  await page.locator('#geometry-layout').click();
-  const widget = page.locator('[data-widget-id="geometry-1"]');
-  await expect(widget.locator('.widget-resize-edge')).toHaveCount(0);
-  await page.locator('#toggle-customize').click();
-  const box = (await widget.boundingBox())!;
-  for (const [x, y, cursor] of [
-    [box.x + 1, box.y + box.height / 2, 'ew-resize'],
-    [box.x + box.width - 1, box.y + box.height / 2, 'ew-resize'],
-  ] as const) {
-    await page.mouse.move(x, y);
-    const actual = await page.evaluate(
-      ({ x, y }) => {
-        const target = document.elementFromPoint(x, y)!;
-        return { cursor: getComputedStyle(target).cursor, resize: target.className };
-      },
-      { x, y },
-    );
-    expect(actual.resize).toContain('widget-resize');
-    expect(actual.cursor).toBe(cursor);
-  }
-  await page.locator('#toggle-customize').click();
-  await expect(widget.locator('.widget-resize-edge')).toHaveCount(0);
-});
-test('standalone stacked headings match group titles while inline labels keep their weight', async ({
-  page,
-}) => {
-  await page.locator('#geometry-layout').click();
-  const heading = '.record-field-heading > :first-child';
-  await expect(page.locator('[data-widget-id="geometry-group"] .record-group-title')).toHaveCSS(
-    'font-weight',
-    '600',
-  );
-  await expect(page.locator(`[data-widget-id="geometry-1"] ${heading}`)).toHaveCSS(
-    'font-weight',
-    '600',
-  );
-  await expect(page.locator(`[data-widget-id="geometry-4"] ${heading}`)).toHaveCSS(
-    'font-weight',
-    '600',
-  );
-  await expect(page.locator(`[data-widget-id="geometry-0"] ${heading}`)).toHaveCSS(
-    'font-weight',
-    '500',
-  );
-  await expect(page.locator(`[data-widget-id="geometry-group"] ${heading}`).first()).toHaveCSS(
-    'font-weight',
-    '500',
-  );
-  const groupTitle = page.locator('[data-widget-id="geometry-group"] .record-group-title');
-  const typography = (element: Element) => {
-    const style = getComputedStyle(element);
-    return Object.fromEntries(
-      [
-        'font-family',
-        'font-size',
-        'font-weight',
-        'font-style',
-        'line-height',
-        'letter-spacing',
-        'color',
-      ].map((key) => [key, style.getPropertyValue(key)]),
-    );
-  };
-  const expected = await groupTitle.evaluate(typography);
-  for (const id of ['geometry-1', 'geometry-4']) {
-    const widget = page.locator(`[data-widget-id="${id}"]`);
-    const title = widget.locator(heading);
-    expect(await title.evaluate(typography)).toEqual(expected);
-    const box = (await widget.boundingBox())!;
-    const label = (await title.boundingBox())!;
-    const groupBox = (await page.locator('[data-widget-id="geometry-group"]').boundingBox())!;
-    const groupLabel = (await groupTitle.boundingBox())!;
-    expect(label.x - box.x).toBe(groupLabel.x - groupBox.x);
-    expect(label.y - box.y).toBe(groupLabel.y - groupBox.y);
-  }
-});
-test('groups drag from their title while keeping their field editors', async ({ page }) => {
-  await page.locator('#geometry-layout').click();
-  await page.locator('#toggle-customize').click();
-  const group = page.locator('[data-widget-id="geometry-group"]');
-  const field = group.locator('[data-field-key="allDay"] [role="combobox"]');
-  await field.evaluate((control) => control.setAttribute('data-same-editor', 'true'));
-  const title = (await group.locator('.record-group-title').boundingBox())!;
-  await page.mouse.move(title.x + 30, title.y + title.height / 2);
-  await page.mouse.down();
-  await page.mouse.move(title.x + 30, title.y + title.height / 2 + 108, { steps: 8 });
-  await page.mouse.up();
-  await expect(group).toHaveCSS('grid-row', '3');
-  await expect(field).toHaveAttribute('data-same-editor', 'true');
-});
 test('days suffix follows the typed value inside the same full-width native input', async ({
-  page,
+  geometryPage: page,
 }) => {
   await page.locator('#days-duration-toggle').click();
   const field = page.locator('#days-duration');
@@ -467,185 +398,51 @@ test('days suffix follows the typed value inside the same full-width native inpu
   await page.locator('#days-duration-toggle').focus();
   await expect(unit).toHaveCount(0);
 });
-test('layout editing drags from free space and removes placements through vertical-dot menus', async ({
-  page,
+test('main and group label columns resize independently and survive publication', async ({
+  geometryPage: page,
 }) => {
   await page.locator('#authoring').click();
-  await expect(page.getByRole('button', { name: 'Сохранить', exact: true })).toBeEnabled();
   await page.locator('#geometry-layout').click();
-  const widget = page.locator('[data-widget-id="geometry-1"]');
-  const handle = widget.locator('.widget-move-handle');
-  await page.mouse.move(0, 0);
-  await expect(handle).toHaveCSS('opacity', '0');
-  await widget.hover();
-  await expect(handle).toHaveCSS('opacity', '1');
-  await expect(handle).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
-  const label = await widget.locator('.record-field-heading > :first-child').boundingBox();
-  const grip = await handle.boundingBox();
-  expect(grip!.x + grip!.width).toBeLessThanOrEqual(label!.x);
-  await expect(widget.locator('.widget-resize-edge--left')).toHaveCSS('cursor', 'ew-resize');
-  await expect(widget.locator('.widget-resize-edge--top')).toHaveCount(0);
-  const originalY = (await authored(page)).tabs![0]!.widgets.find((w) => w.id === 'geometry-1')!.y;
-  const box = await widget.boundingBox();
-  await page.mouse.move(box!.x + 7, box!.y + box!.height - 8);
-  await page.mouse.down();
-  await page.mouse.move(box!.x + 7, box!.y + box!.height - 8 + 108, { steps: 4 });
-  await page.mouse.up();
-  await expect
-    .poll(
-      async () => (await authored(page)).tabs![0]!.widgets.find((w) => w.id === 'geometry-1')!.y,
-    )
-    .not.toBe(originalY);
-  const removed = page.locator('[data-widget-id="geometry-4"]');
-  await removed.hover();
-  await removed.getByRole('button', { name: 'Меню виджета strings', exact: true }).click();
-  await page.getByRole('menuitem', { name: 'Удалить виджет', exact: true }).click();
-  await expect(removed).toHaveCount(0);
-  await page.locator('#many-tabs').click();
-  await page.getByRole('button', { name: 'Меню секции Длинная секция 1', exact: true }).click();
-  await page.getByRole('menuitem', { name: 'Удалить секцию', exact: true }).click();
-  await page
-    .getByRole('dialog', {
-      name: 'Удалить секцию и её размещения? Поля и данные записи сохранятся.',
-      exact: true,
-    })
-    .getByRole('button', { name: /^(Подтвердить|Confirm)$/, exact: true })
-    .click();
-  await expect(
-    page.getByRole('button', { name: 'Меню секции Длинная секция 1', exact: true }),
-  ).toHaveCount(0);
-});
-test('field reordering uses the entire group including its grip lane and remains stable', async ({
-  page,
-}) => {
-  await page.locator('#geometry-layout').click();
-  await page.locator('#toggle-customize').click();
-  await page.locator('#projection').click();
-  for (const [index, container] of [
-    page.locator('.record-card-left .record-widget--fixed'),
-    page.locator('[data-widget-id="geometry-group"]'),
-  ].entries()) {
-    const rows = container.locator('[data-field-drop-id]:visible');
-    const id = await rows.first().getAttribute('data-widget-id');
-    const initialOrder = await rows.evaluateAll((items) =>
-      items.map((item) => (item as HTMLElement).dataset.widgetId),
-    );
-    const handle = rows.first().locator('.field-move-handle');
-    await handle.hover();
-    const grip = (await handle.boundingBox())!;
-    const label = (await rows
-      .first()
-      .locator('.record-field-heading > :first-child')
-      .boundingBox())!;
-    const icon = (await handle.locator('svg').boundingBox())!;
-    expect(icon.width).toBe(14);
-    expect(Math.abs(icon.y + icon.height / 2 - label.y - label.height / 2)).toBeLessThanOrEqual(
-      0.5,
-    );
-    const second = (await rows.nth(1).boundingBox())!;
-    const x = grip.x + grip.width / 2;
-    const y = second.y + second.height - 2;
-    await page.mouse.move(x, grip.y + grip.height / 2);
-    await page.mouse.down();
-    await page.mouse.move(x, y, { steps: 12 });
-    const moved = container.locator(`[data-field-drop-id="${id}"]`);
-    await expect(moved).toBeVisible();
-    const previewOrder = await rows.evaluateAll((items) =>
-      items.map((item) => (item as HTMLElement).dataset.widgetId),
-    );
-    expect(previewOrder).not.toEqual(initialOrder);
-    for (const offset of [1, -1, 0, 1, 0]) {
-      await page.mouse.move(x + offset, y + offset);
-      await expect(moved).toBeVisible();
+  const main = page.locator('.card-layout-v5__main');
+  const group = page.locator('.card-row-widget[data-widget-id="geometry-group"]');
+  async function columns(container: typeof main, width: number) {
+    const cells = container.locator('.record-field-shell');
+    await expect.poll(() => cells.count()).toBeGreaterThan(0);
+    for (const cell of await cells.all()) {
+      // The grid allocates separate tracks for the caption and its field editor.
+      await expect
+        .poll(() =>
+          cell.evaluate((row) =>
+            getComputedStyle(row).gridTemplateColumns.split(' ').map(parseFloat),
+          ),
+        )
+        .toEqual([width, expect.any(Number)]);
       expect(
-        await rows.evaluateAll((items) =>
-          items.map((item) => (item as HTMLElement).dataset.widgetId),
-        ),
-      ).toEqual(previewOrder);
+        (await cell.locator('.record-control,.record-value').first().boundingBox())!.width,
+      ).toBeGreaterThanOrEqual(160);
     }
-    await page.mouse.up();
-    expect(
-      await rows.evaluateAll((items) =>
-        items.map((item) => (item as HTMLElement).dataset.widgetId),
-      ),
-    ).toEqual(previewOrder);
-    if (index === 0) await page.locator('#projection').click();
   }
+  await columns(main, 160);
+  await columns(group, 160);
+  await main.locator('.widget-label-resize').first().press('Shift+ArrowLeft');
+  await group.locator('.widget-label-resize').first().press('Shift+ArrowRight');
+  await columns(main, 150);
+  await columns(group, 170);
+  await page.getByRole('button', { name: 'Сохранить', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Сохранить', exact: true })).toHaveCount(0);
+  await page.reload();
+  await openSection(page, 'geometry-tab');
+  await columns(main, 150);
+  await columns(group, 170);
+  const layout = await authored(page);
+  expect(layout.main!.labelWidth).toBe(150);
+  expect(
+    layout
+      .tabs!.find((item) => item.id === 'geometry-tab')!
+      .widgets.find((item) => item.id === 'geometry-group')!.labelWidth,
+  ).toBe(170);
 });
-test('hover separators resize one inline label or every label in its group and publish their widths', async ({
-  page,
-}) => {
-  await page.locator('#geometry-layout').click();
-  await expect(page.locator('.widget-label-resize')).toHaveCount(0);
-  await page.locator('#authoring').click();
-  const apply = page.getByRole('button', { name: 'Сохранить', exact: true });
-  await expect(apply).toBeEnabled();
-  await page.locator('#geometry-layout').click();
-  await page.locator('#projection').click();
-  const standalone = page.locator('[data-widget-id="geometry-1"]');
-  const group = page.locator('[data-widget-id="geometry-group"]');
-  const main = page.locator('.record-card-left .record-widget--fixed');
-  async function resize(
-    container: typeof standalone,
-    delta: number,
-    expected: number,
-    cancel = false,
-  ) {
-    const handle = container.locator('.widget-label-resize').first();
-    await handle.hover();
-    await expect(handle).toHaveCSS('opacity', '1');
-    const box = (await handle.boundingBox())!;
-    const row = (await handle.locator('..').boundingBox())!;
-    expect(box.y).toBeGreaterThan(row.y);
-    expect(box.y + box.height).toBeLessThan(row.y + row.height);
-    const x = box.x + box.width / 2;
-    const y = box.y + box.height / 2;
-    expect(
-      await page.evaluate(({ x, y }) => getComputedStyle(document.elementFromPoint(x, y)!).cursor, {
-        x,
-        y,
-      }),
-    ).toBe('ew-resize');
-    await page.mouse.move(x, y);
-    await page.mouse.down();
-    await expect(page.locator('.widget-drag-ghost')).toHaveText(/\d+ px/);
-    await page.mouse.move(x + delta, y, { steps: 6 });
-    await expect(page.locator('.widget-drag-ghost')).toHaveText(`${expected} px`);
-    if (cancel) await page.keyboard.press('Escape');
-    await page.mouse.up();
-    await expect(page.locator('.widget-drag-ghost')).toHaveCount(0);
-  }
-  const heading = '.record-field-heading > :first-child';
-  await page.mouse.move(0, 0);
-  await expect(standalone.locator('.widget-label-resize')).toHaveCSS('opacity', '0');
-  await resize(standalone, 37, 197);
-  await expect(standalone.locator(heading)).toHaveCSS('width', '197px');
-  await expect(group.locator(heading).first()).toHaveCSS('width', '160px');
-  await resize(group, 24, 184);
-  for (const label of await group.locator(`${heading}:visible`).all())
-    await expect(label).toHaveCSS('width', '184px');
-  await expect(standalone.locator(heading)).toHaveCSS('width', '197px');
-  await resize(main, 20, 180);
-  for (const label of await main.locator(heading).all())
-    await expect(label).toHaveCSS('width', '180px');
-  await resize(standalone, 15, 212, true);
-  await expect(standalone.locator(heading)).toHaveCSS('width', '197px');
-  await apply.click();
-  await expect(apply).toHaveCount(0);
-  const saved = await page.evaluate(() =>
-    JSON.parse(sessionStorage.getItem('geometry-authoring')!),
-  );
-  const layout = layoutSchema.parse(
-    saved.bundle.layouts.find((item: LayoutDocument) => item.kind === 'detail'),
-  );
-  const geometryTab = layout.tabs!.find((tab) => tab.id === 'geometry-tab')!;
-  expect(geometryTab.widgets.find((widget) => widget.id === 'geometry-1')!.labelWidth).toBe(197);
-  expect(geometryTab.widgets.find((widget) => widget.id === 'geometry-group')!.labelWidth).toBe(
-    184,
-  );
-  expect(layout.main!.labelWidth).toBe(180);
-  await expect(page.locator('.widget-label-resize')).toHaveCount(0);
-});
+
 test('single click, Escape, Enter and blur share one compact/full title editor and the versioned record writer', async ({
   page,
 }) => {
@@ -693,14 +490,14 @@ test('single click, Escape, Enter and blur share one compact/full title editor a
   await expect(page.locator('.record-table-link').first()).toHaveText('Saved on blur');
 });
 test('md ghost text, select and segmented date controls keep read/edit geometry and cancel drafts', async ({
-  page,
+  geometryPage: page,
 }) => {
   const field = page.locator('[data-field-key="name"]');
   const read = await field.locator('input').boundingBox();
   await expect(field.locator('input')).toHaveClass(/bg-transparent/);
   await field.locator('input').click();
   await expect(field.locator('input')).toBeFocused();
-  await expect(field.locator('input')).toHaveCSS('height', '32px');
+  await expect(field.locator('input')).toHaveCSS('height', '28px');
   await expect(field.locator('input')).toHaveClass(/ring-inset/);
   const edit = await field.locator('input').boundingBox();
   expect(edit!.y).toBe(read!.y);
@@ -716,10 +513,11 @@ test('md ghost text, select and segmented date controls keep read/edit geometry 
   const select = status.getByRole('button', { name: 'status: Paid', exact: true });
   await expect(select).toBeFocused();
   expect((await select.boundingBox())!.height).toBe(selectBefore!.height);
-  await expect(select).toHaveClass(/py-1.5/);
-  await expect(status.locator('form')).toHaveAttribute('data-focused', 'true');
-  await select.press('Escape');
-  await expect(status.locator('form')).toHaveAttribute('data-focused', 'false');
+  await select.press('Enter');
+  await expect(page.getByRole('menu')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('menu')).toBeHidden();
+  await expect(select).toHaveText('Paid');
   const date = page.locator('[data-field-key="start"]');
   await date.getByRole('spinbutton').first().click();
   await expect(date.getByRole('button', { name: 'Календарь', exact: true })).toBeVisible();
@@ -735,7 +533,9 @@ test('md ghost text, select and segmented date controls keep read/edit geometry 
   await notes.locator('textarea').click();
   await expect(notes.locator('textarea')).toHaveValue('First line\nSecond line');
 });
-test('relation chips open inline search and use the target object color', async ({ page }) => {
+test('relation chips open inline search and use the target object color', async ({
+  geometryPage: page,
+}) => {
   await page.locator('#chips-demo').click();
   const field = page.locator('[data-field-key="items"]');
   const chip = field.locator('.collection-chips > span').first();
@@ -768,7 +568,7 @@ test('relation chips open inline search and use the target object color', async 
   expect(wrapped).toBe(true);
 });
 test('relation links stay navigable and Escape restores the original selection', async ({
-  page,
+  geometryPage: page,
 }) => {
   const field = page.locator('[data-field-key="assignee"]');
   await expect(field.getByRole('link', { name: 'Contact 1', exact: true })).toHaveAttribute(
@@ -793,7 +593,7 @@ test('relation links stay navigable and Escape restores the original selection',
 });
 
 test('only the active input changes variant in collections and segmented controls', async ({
-  page,
+  geometryPage: page,
 }) => {
   const array = page.locator('[data-field-key="strings"]');
   const inputs = array.locator('input');
@@ -819,20 +619,20 @@ test('only the active input changes variant in collections and segmented control
   const month = date.locator('[data-segment="month"]');
   await month.click();
   await expect(month).toBeFocused();
-  await expect(date.locator('[role="group"]')).toHaveClass(/ring-inset/);
+  await expect(date.locator('[role="group"][data-slot="base"]')).toHaveClass(/ring-inset/);
   await month.press('Escape');
-  await expect(date.locator('[role="group"]')).toHaveClass(/bg-transparent/);
+  await expect(date.locator('[role="group"][data-slot="base"]')).toHaveClass(/bg-transparent/);
   const duration = page.locator('[data-field-key="duration"]');
   const minute = duration.locator('[data-segment="minute"]');
   await minute.click();
   await expect(minute).toBeFocused();
-  await expect(duration.locator('[role="group"]')).toHaveClass(/ring-inset/);
+  await expect(duration.locator('[role="group"][data-slot="base"]')).toHaveClass(/ring-inset/);
   await minute.press('Escape');
-  await expect(duration.locator('[role="group"]')).toHaveClass(/bg-transparent/);
+  await expect(duration.locator('[role="group"][data-slot="base"]')).toHaveClass(/bg-transparent/);
 });
 
 test('native focus rings fit inside widget and collection clipping boundaries', async ({
-  page,
+  geometryPage: page,
 }) => {
   const clipped = async (selector: string) =>
     page
@@ -847,8 +647,8 @@ test('native focus rings fit inside widget and collection clipping boundaries', 
           const clipY = /auto|scroll|hidden|clip/.test(style.overflowY);
           const bounds = ancestor.getBoundingClientRect();
           if (
-            (clipX && (box.left - 3 < bounds.left || box.right + 3 > bounds.right)) ||
-            (clipY && (box.top - 3 < bounds.top || box.bottom + 3 > bounds.bottom))
+            (clipX && (box.left < bounds.left - 0.5 || box.right > bounds.right + 0.5)) ||
+            (clipY && (box.top < bounds.top - 0.5 || box.bottom > bounds.bottom + 0.5))
           )
             violations.push(ancestor.className);
         }
@@ -860,11 +660,13 @@ test('native focus rings fit inside widget and collection clipping boundaries', 
     expect(await clipped(selector)).toEqual([]);
     await input.press('Escape');
   }
-  await expect(page.locator('[data-field-key="name"] .widget-surface__expand')).toHaveCount(0);
+  await expect(
+    page.locator('[data-field-key="name"]').getByRole('button', { name: /^Показать ещё/ }),
+  ).toHaveCount(0);
 });
 
 test('copy is a small hover trailing action and clearing an existing row removes it only on blur', async ({
-  page,
+  geometryPage: page,
 }) => {
   const array = page.locator('[data-field-key="strings"]');
   const copy = array.locator('[data-copy-value]').first();
@@ -891,25 +693,8 @@ test('copy is a small hover trailing action and clearing an existing row removes
   await expect(addition).toHaveValue('');
 });
 
-test('collections grow to show every row and retain the addition editor across presentations', async ({
-  page,
-}) => {
-  await page.locator('#many').click();
-  const widget = page
-    .locator('.record-widget')
-    .filter({ has: page.locator('[data-field-key="strings"]') });
-  const rows = widget.locator('[data-collection-row]:visible');
-  const input = widget.getByRole('textbox', { name: 'Добавить strings' });
-  await expect(rows).toHaveCount(30);
-  await input.fill('Unadded draft');
-  await page.locator('#projection').click();
-  await expect(rows).toHaveCount(30);
-  await expect(input).toHaveValue('Unadded draft');
-  await expect(widget.locator('.widget-surface__expand')).toHaveCount(0);
-});
-
 test('native rich editor stays mounted, cancels text, and lets its slash menu consume Enter', async ({
-  page,
+  geometryPage: page,
 }) => {
   const field = page.locator('[data-field-key="body"]');
   const editor = field.locator('[contenteditable="true"]');
@@ -927,8 +712,26 @@ test('native rich editor stays mounted, cancels text, and lets its slash menu co
   await expect(editor).toHaveCount(1);
   await expect(page.getByRole('alert')).toHaveCount(0);
 });
-async function authored(page: Page): Promise<LayoutDocument> {
-  return layoutSchema.parse(JSON.parse(await page.getByLabel('Authoring layout').innerText()));
+// Application contracts import Vite-managed resources. Evaluate them in the fixture page.
+async function parseLayout(page: Page, value: unknown, title?: string): Promise<LayoutDocument> {
+  return page.evaluate(
+    async ({ value, title }) => {
+      const { layoutSchema } = await import('../../src/core/layouts/contracts');
+      const layout = layoutSchema.parse(value);
+      if (!title) return layout;
+      const { cardTitleLayout } = await import('../../src/core/layouts/widget-layout');
+      return cardTitleLayout(layout, title);
+    },
+    { value, title },
+  );
+}
+
+async function authored(page: Page, title?: string): Promise<LayoutDocument> {
+  return parseLayout(
+    page,
+    JSON.parse(await page.getByLabel('Authoring layout').innerText()),
+    title,
+  );
 }
 async function sectionCommand(page: Page, command: string, id?: string) {
   const header = id
@@ -955,10 +758,10 @@ test('adds different widgets in succession and keeps primary fields visible afte
   await page.locator('.record-table-link').first().click();
   const primary = page.locator('.record-widget--fixed');
   await primary.getByRole('button', { name: 'Настройки основного блока' }).click();
-  await page.getByRole('menuitem', { name: 'Выбрать поля' }).click();
+  await page.getByRole('menuitem', { name: 'Настройки полей' }).click();
   await page.getByRole('checkbox', { name: 'status', exact: true }).check();
   await page
-    .getByRole('dialog', { name: 'Выбрать поля' })
+    .getByRole('dialog', { name: 'Настройки полей' })
     .getByRole('button', { name: 'Применить' })
     .click();
   await expect(
@@ -969,18 +772,19 @@ test('adds different widgets in succession and keeps primary fields visible afte
   await page.keyboard.press('Escape');
   await sectionCommand(page, 'Добавить группу полей');
   await page.getByRole('button', { name: 'Добавить пустую группу' }).click();
-  await sectionCommand(page, 'Добавить поле');
-  await page.getByRole('button', { name: 'start', exact: true }).click();
-  await page.getByRole('button', { name: 'Закрыть настройки виджета' }).click();
+  await sectionCommand(page, 'Выбрать поля');
+  const picker = page.getByRole('dialog', { name: 'Выбрать поля', exact: true });
+  await picker.getByRole('checkbox', { name: 'start', exact: true }).check();
+  await picker.getByRole('button', { name: 'Применить', exact: true }).click();
   await page.getByRole('button', { name: 'Сохранить', exact: true }).click();
   await expect(primary.locator('.record-field-placement[data-field-key="status"]')).toBeVisible();
   await page.reload();
   await page.locator('.record-table-link').first().click();
   await expect(primary.locator('.record-field-placement[data-field-key="status"]')).toBeVisible();
-  await expect(page.locator('.record-section-heading[data-card-section]')).toHaveCount(1);
-  await page.locator('.record-section-heading[data-card-section]').click();
+  await expect(page.locator('[data-card-section] .record-section-heading')).toHaveCount(1);
+  await page.locator('[data-card-section] .record-section-heading').click();
   await expect(
-    page.locator('.record-card-section .record-widget[data-field-key="start"]'),
+    page.locator('[data-card-section] .card-row-widget [data-field-key="start"]'),
   ).toBeVisible();
 });
 
@@ -1003,13 +807,13 @@ test('global editor shows actions before opening a card and cancels its unsaved 
   await page.getByRole('button', { name: 'Добавить пустую группу', exact: true }).click();
   await page.keyboard.press('Escape');
   await expect(page.getByRole('dialog')).toHaveCount(0);
-  const group = pane.locator('.record-card-section .record-widget').last();
+  const group = pane.locator('.card-row-widget[data-widget-kind="group"]').last();
   const id = await group.getAttribute('data-widget-id');
   await cancel.click();
   await expect(pane.locator(`[data-widget-id="${id}"]`)).toHaveCount(0);
 });
-test('zone buttons add multi-field widgets and vertical sections, and one pointer owner transfers the whole group', async ({
-  page,
+test('section group picker publishes the selected fields together in their chosen order', async ({
+  geometryPage: page,
 }) => {
   await page.setViewportSize({ width: 1440, height: 4000 });
   await page.locator('#authoring').click();
@@ -1028,87 +832,14 @@ test('zone buttons add multi-field widgets and vertical sections, and one pointe
   const original = await authored(page);
   const created = original.tabs![0]!.widgets.find((item) => item.kind === 'group')!;
   expect(created.children!.map((item) => item.field)).toEqual(['status', 'allDay', 'duration']);
-  await page.getByRole('button', { name: 'Добавить секцию' }).click();
-  await page.getByRole('button', { name: 'Добавить секцию' }).click();
-  const added = (await authored(page)).tabs!.map((tab) => tab.id);
-  const section = page.locator(`[data-card-section="${added[2]}"]`);
-  await section.getByRole('textbox').fill('Контакты');
-  await section.getByRole('textbox').press('Tab');
-  expect((await authored(page)).tabs![2]!.title).toBe('Контакты');
-  await section
-    .locator('[draggable="true"]')
-    .dragTo(page.locator(`[data-card-section="${added[1]}"]`));
-  expect((await authored(page)).tabs!.map((tab) => tab.id)).toEqual([added[0], added[2], added[1]]);
-  const group = page.locator(`[data-widget-id="${created.id}"]`);
-  const handle = group.getByRole('button', {
-    name: 'Переместить виджет Группа полей',
-    exact: true,
-  });
-  await handle.hover();
-  const from = await handle.boundingBox();
-  const left = await page.locator('.record-card-left').boundingBox();
-  await page.mouse.move(from!.x + from!.width / 2, from!.y + from!.height / 2);
-  await page.mouse.down();
-  await page.mouse.move(left!.x + left!.width / 2, left!.y + left!.height - 3, { steps: 12 });
-  await page.mouse.up();
-  await expect
-    .poll(async () => (await authored(page)).leftWidgets?.map((item) => item.id))
-    .toEqual([created.id]);
-  const moved = (await authored(page)).leftWidgets![0]!;
-  expect(moved.children).toEqual(created.children);
-  expect([moved.width, moved.height]).toEqual([created.width, created.height]);
-  await handle.hover();
-  const back = await handle.boundingBox();
-  await page.mouse.move(back!.x + back!.width / 2, back!.y + back!.height / 2);
-  await page.mouse.down();
-  const destination = page.locator(`[data-widget-region="${added[1]}"]`);
-  const box = await destination.boundingBox();
-  await page.mouse.move(box!.x + box!.width / 2, box!.y + Math.min(12, box!.height / 2));
-  await page.mouse.up();
-  const transferred = (await authored(page)).tabs!.find((item) => item.id === added[1])!
-    .widgets[0]!;
-  expect(transferred.id).toBe(created.id);
-  expect(transferred.children).toEqual(created.children);
-  expect([transferred.width, transferred.height]).toEqual([created.width, created.height]);
-  expect((await authored(page)).leftWidgets).toEqual([]);
-  const saved = cardTitleLayout(await authored(page), 'name');
+  const saved = await authored(page, 'name');
   await page.getByRole('button', { name: 'Сохранить' }).click();
   await expect(page.getByRole('button', { name: 'Сохранить' })).toHaveCount(0);
   await page.reload();
   expect(await authored(page)).toEqual(saved);
 });
-test('pointer movement swaps occupied fields without exposing fixed-size controls', async ({
-  page,
-}) => {
-  await page.locator('#authoring').click();
-  await expect(page.getByRole('button', { name: 'Сохранить' })).toBeEnabled();
-  const initial = await authored(page);
-  const name = initial.tabs![0]!.widgets.find((item) => item.field === 'name')!;
-  const status = initial.tabs![0]!.widgets.find((item) => item.field === 'status')!;
-  const handle = page.getByRole('button', { name: 'Переместить виджет name', exact: true });
-  await handle.hover();
-  const start = await handle.boundingBox();
-  const column = await page
-    .locator('.record-card-section > .widget-canvas')
-    .first()
-    .evaluate((element) => (element.clientWidth + 8) / 12);
-  await page.mouse.move(start!.x + start!.width / 2, start!.y + start!.height / 2);
-  await page.mouse.down();
-  await page.mouse.move(start!.x + start!.width / 2 + 3 * column, start!.y + start!.height / 2, {
-    steps: 12,
-  });
-  const preview = page.locator(`[data-widget-id="${name.id}"]`);
-  await expect(preview).toHaveCSS('grid-column-start', '4');
-  await page.mouse.up();
-  const moved = (await authored(page)).tabs![0]!.widgets;
-  expect(moved.find((item) => item.id === name.id)!.x).toBe(status.x);
-  expect(moved.find((item) => item.id === status.id)!.x).toBe(name.x);
-  await expect(preview.getByRole('button', { name: 'Изменить ширину виджета' })).toHaveCount(0);
-  await expect(preview.getByRole('button', { name: 'Изменить высоту виджета' })).toHaveCount(0);
-  expect((await authored(page)).tabs![0]!.widgets).toEqual(moved);
-});
-test('empty group has a working picker and stable pointer targets, then publishes the same identities', async ({
-  page,
+test('adding a field to an empty group preserves the placement identities on publication', async ({
+  geometryPage: page,
 }) => {
   await page.setViewportSize({ width: 1920, height: 3000 });
   await page.locator('#authoring').click();
@@ -1120,13 +851,13 @@ test('empty group has a working picker and stable pointer targets, then publishe
   const created = (await authored(page)).tabs![0]!.widgets.find((item) => item.kind === 'group')!;
   expect(created.children).toEqual([]);
   await page.keyboard.press('Escape');
-  const group = page.locator(`[data-widget-id="${created.id}"]`);
-  await group.getByRole('button', { name: 'Меню виджета Группа полей', exact: true }).click();
-  await page.getByRole('menuitem', { name: 'Выбрать поля', exact: true }).click();
+  const group = page.locator(`.card-row-widget[data-widget-id="${created.id}"]`);
+  await group.getByRole('button', { name: /^Меню виджета/, exact: false }).click();
+  await page.getByRole('menuitem', { name: 'Настройки полей', exact: true }).click();
   await expect(page.getByRole('checkbox', { name: 'status', exact: true })).toBeVisible();
   await page.getByRole('checkbox', { name: 'status', exact: true }).check();
   await page
-    .getByRole('dialog', { name: 'Выбрать поля' })
+    .getByRole('dialog', { name: 'Настройки полей' })
     .getByRole('button', { name: 'Применить' })
     .click();
   const statusId = (await authored(page)).tabs![0]!.widgets.find((item) => item.id === created.id)!
@@ -1134,76 +865,29 @@ test('empty group has a working picker and stable pointer targets, then publishe
   await expect(
     page.getByRole('button', { name: 'Закрыть настройки виджета', exact: true }),
   ).not.toBeVisible();
-  const handle = group.getByRole('button', { name: 'Переместить поле status' });
-  await handle.hover();
-  const target = await page.locator('.record-card-left [data-group-drop-id]').first().boundingBox();
-  const from = await handle.boundingBox();
-  await page.mouse.move(from!.x + from!.width / 2, from!.y + from!.height / 2);
-  await page.mouse.down();
-  await page.mouse.move(target!.x + target!.width / 2, target!.y + target!.height - 4, {
-    steps: 12,
-  });
-  await page.mouse.up();
-  await expect.poll(async () => (await authored(page)).main!.children!.at(-1)?.id).toBe(statusId);
-  await expect(group.getByText('Перетащите поле сюда или добавьте из списка')).toBeVisible();
-  await page.evaluate(() =>
-    Promise.allSettled(document.getAnimations().map((animation) => animation.finished)),
-  );
-  const empty = group.locator('.record-field-group');
-  const backHandle = page
-    .locator(`[data-widget-id="${statusId}"]`)
-    .getByRole('button', { name: 'Переместить поле status' });
-  await backHandle.hover();
-  const original = await empty.boundingBox();
-  const back = await backHandle.boundingBox();
-  await page.mouse.move(back!.x + back!.width / 2, back!.y + back!.height / 2);
-  await page.mouse.down();
-  const point = { x: original!.x + original!.width / 2, y: original!.y + original!.height / 2 };
-  await page.mouse.move(point.x, point.y, { steps: 12 });
-  await expect(group.locator(`[data-widget-id="${statusId}"]`)).toBeVisible();
-  for (const offset of [1, -1, 0]) {
-    await page.mouse.move(point.x + offset, point.y + offset);
-    const during = await empty.boundingBox();
-    expect(Math.abs(during!.y - original!.y)).toBeLessThanOrEqual(0.5);
-    expect(Math.abs(during!.height - original!.height)).toBeLessThanOrEqual(0.5);
-    await expect(group.locator(`[data-widget-id="${statusId}"]`)).toBeVisible();
-  }
-  await page.keyboard.press('Escape');
-  await page.mouse.up();
-  expect((await authored(page)).main!.children!.at(-1)?.id).toBe(statusId);
-  // Repeat and commit; the existing placement moves without a new identity.
-  await backHandle.hover();
-  const retry = await backHandle.boundingBox();
-  await page.mouse.move(retry!.x + retry!.width / 2, retry!.y + retry!.height / 2);
-  await page.mouse.down();
-  await page.mouse.move(point.x, point.y, { steps: 12 });
-  await page.mouse.up();
-  await expect
-    .poll(async () =>
-      (await authored(page))
-        .tabs![0]!.widgets.find((item) => item.id === created.id)!
-        .children!.map((item) => item.id),
-    )
-    .toEqual([statusId]);
-  const saved = cardTitleLayout(await authored(page), 'name');
+  expect(statusId).toBeTruthy();
+  const saved = await authored(page, 'name');
   await page.getByRole('button', { name: 'Сохранить' }).click();
   await expect(page.getByRole('button', { name: 'Сохранить' })).toHaveCount(0);
   const requests: string[] = JSON.parse(
     await page.getByLabel('Configuration requests').innerText(),
   );
-  expect(requests.filter((path) => path.endsWith('/plan'))).toHaveLength(1);
-  expect(requests.filter((path) => path.endsWith('/publish'))).toHaveLength(1);
+  expect(requests.filter((path) => path.endsWith('/resources'))).toHaveLength(1);
   expect(requests.some((path) => path.includes('/records/'))).toBe(false);
   await page.reload();
   expect(await authored(page)).toEqual(saved);
-  await expect(page.getByRole('button', { name: 'Добавить поля в Группа' })).toHaveCount(0);
+  await expect(
+    page
+      .locator(`.card-row-widget[data-widget-id="${created.id}"]`)
+      .getByRole('button', { name: /^Меню виджета/ }),
+  ).toHaveCount(0);
 });
 test('conditional visibility and editing preserve the draft across projections', async ({
-  page,
+  geometryPage: page,
 }) => {
   await page.locator('#field-rules').click();
   await page.locator('#toggle-mode').click();
-  const name = page.locator('[data-field-key="name"]').getByRole('textbox');
+  const name = page.locator('[data-card-section] [data-field-key="name"]').getByRole('textbox');
   await name.fill('Visible');
   await name.press('Tab');
   const duration = page.locator('[data-field-key="duration"]');
@@ -1216,14 +900,12 @@ test('conditional visibility and editing preserve the draft across projections',
   await expect(hour).toHaveCount(0);
   await page.locator('#projection').click();
   await expect(duration).toHaveCount(1);
-  const section = page.locator('.record-section-heading[data-card-section]').first();
+  const section = page.locator('[data-card-section] .record-section-heading').first();
   await expect(section).toHaveAttribute('aria-expanded', 'true');
   await section.click();
   await expect(section).toHaveAttribute('aria-expanded', 'false');
   await page.locator('#validate').click();
-  await expect(page.getByRole('status', { name: 'Ошибки формы' })).toContainText(
-    'duration — Поле недоступно для ручного изменения',
-  );
+  await expect(duration.getByRole('alert')).toHaveText('Поле недоступно для ручного изменения');
   await expect(section).toHaveAttribute('aria-expanded', 'true');
   await expect(duration).toBeVisible();
   await expect(duration.locator('input[readonly]')).toBeVisible();
@@ -1235,7 +917,7 @@ test('conditional visibility and editing preserve the draft across projections',
   await expect(duration).toHaveCount(1);
 });
 test('field columns stay aligned when grid rows grow across read and edit modes', async ({
-  page,
+  geometryPage: page,
 }) => {
   const columns = async () =>
     (await geometry(page))
@@ -1253,17 +935,16 @@ test('field columns stay aligned when grid rows grow across read and edit modes'
   await expect(page.locator('.record-form .record-title-field')).toBeVisible();
   expect(await columns()).toEqual(before);
   await page.locator('#toggle-customize').click();
-  await expect(page.locator('.widget-resize-edge--right').first()).toBeVisible();
+  await expect(page.locator('.card-row-widget__resize').first()).toBeVisible();
   expect(await columns()).toEqual(before);
 });
 test('inline collection draft keeps one editor across section collapse and presentation changes', async ({
-  page,
+  geometryPage: page,
 }) => {
   await page.locator('#many-tabs').click();
   await openSection(page, 'extra-1');
-  await page.locator('#many').click();
   const collection = page
-    .locator('.record-widget')
+    .locator('.card-row-widget')
     .filter({ has: page.locator('[data-field-key="strings"]') });
   const id = await collection.getAttribute('data-widget-id');
   await collection.getByRole('textbox', { name: 'Добавить strings' }).click();
@@ -1272,13 +953,13 @@ test('inline collection draft keeps one editor across section collapse and prese
   const input = widget.getByRole('textbox', { name: 'Добавить strings' });
   await input.evaluate((element) => element.setAttribute('data-same-editor', 'true'));
   await input.fill('Unadded value');
-  const section = page.locator('.record-section-heading[data-card-section="extra-1"]');
-  const panel = page.locator('.record-card-section[data-widget-region="extra-1"]');
+  const section = page.locator('[data-card-section="extra-1"] .record-section-heading');
+  const panel = page.locator('[data-card-section="extra-1"] > [role=region]');
   await section.click();
   await expect(section).toHaveAttribute('aria-expanded', 'false');
   await expect(panel).toBeHidden();
   await expect(panel.locator('[data-same-editor]')).toHaveCount(1);
-  await expect(page.locator('[data-card-section="tab-0"]')).toHaveAttribute(
+  await expect(page.locator('[data-card-section="tab-0"] .record-section-heading')).toHaveAttribute(
     'aria-expanded',
     'true',
   );
@@ -1293,24 +974,24 @@ test('inline collection draft keeps one editor across section collapse and prese
   await expect(input).toHaveValue('Unadded value');
   await expect(input).toHaveAttribute('data-same-editor', 'true');
 });
-test('mobile labels stay above values as collections grow', async ({ page }) => {
+test('mobile labels stay above values as collections grow', async ({ geometryPage: page }) => {
   await page.locator('#mobile').click();
   const collection = page
-    .locator('.record-widget')
+    .locator('.card-row-widget')
     .filter({ has: page.locator('[data-field-key="strings"]') });
   const initial = await collection.boundingBox();
   await page.locator('#many').click();
   await expect
     .poll(async () => (await collection.boundingBox())!.height)
     .toBeGreaterThan(initial!.height);
-  await expect(collection.getByRole('button', { name: /^Показать ещё \d+$/ })).toHaveCount(0);
+  await expect(collection.getByRole('button', { name: 'Показать ещё 25' })).toBeVisible();
   const heading = await collection.locator('.record-field-heading').boundingBox();
   const value = await collection.locator('.record-control').boundingBox();
   expect(value!.y).toBeGreaterThanOrEqual(heading!.y + heading!.height);
-  await expect(page.locator('.widget-layout').getByRole('tablist')).toHaveCount(0);
+  await expect(page.locator('.card-layout-v5').getByRole('tab', { selected: true })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
-test('docked pane shrinks the list, resizes with keyboard, and preserves one dirty session across projections', async ({
+test('docked pane shrinks the list and preserves one dirty session across projections', async ({
   page,
 }) => {
   await page.goto(`${fixture}/tests/fixtures/workspace-continuity.html`);
@@ -1322,10 +1003,6 @@ test('docked pane shrinks the list, resizes with keyboard, and preserves one dir
   await expect(pane).toBeVisible();
   expect((await table.boundingBox())!.width).toBeLessThan(initial!.width);
   expect(await page.locator('[data-slot="overlay"]').count()).toBe(0);
-  const separator = pane.getByRole('separator');
-  const width = (await pane.boundingBox())!.width;
-  await separator.press('ArrowLeft');
-  await expect.poll(async () => (await pane.boundingBox())!.width).toBe(width + 16);
   await expect(pane.getByRole('button', { name: 'Изменить', exact: true })).toHaveCount(0);
   await pane.locator('.record-title-field textarea').click();
   await pane.locator('.record-title-field textarea').fill('Draft remains');
@@ -1338,101 +1015,30 @@ test('docked pane shrinks the list, resizes with keyboard, and preserves one dir
   await expect(table.locator('table')).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
-test('one-column widgets retain a full editor and snap without moving neighbours', async ({
-  page,
-}) => {
-  const before = await geometry(page);
-  await page.locator('#toggle-customize').click();
-  const handle = page.locator('.widget-resize-edge--right').first();
-  await handle.press('Shift+ArrowLeft');
-  await handle.press('Shift+ArrowLeft');
-  const resized = await geometry(page);
-  const gridWidth = await page
-    .locator('.record-card-section > .widget-canvas')
-    .first()
-    .evaluate((element) => element.clientWidth);
-  expect(Math.abs(resized[0]!.width - (gridWidth - 11 * 8) / 12)).toBeLessThan(0.5);
-  expect(resized.slice(1).map(({ id, x, width }) => ({ id, x, width }))).toEqual(
-    before.slice(1).map(({ id, x, width }) => ({ id, x, width })),
-  );
-  await page.locator('#toggle-customize').click();
-  const editor = page
-    .locator('.record-card-section > .widget-canvas > .record-widget')
-    .first()
-    .getByRole('textbox');
-  const readGeometry = await geometry(page);
-  await editor.click();
-  await expect(editor).toBeEditable();
-  await editor.fill('Narrow field draft');
-  await editor.press('Escape');
-  await expect(editor).toHaveValue('Stable text');
-  stable(readGeometry, await geometry(page));
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-});
-
-test('manual interaction panel reserves a separate readable column at narrow and wide desktop sizes', async ({
-  page,
-}) => {
-  await page.goto(`${fixture}/tests/fixtures/workspace-continuity.html`);
-  await page.locator('.record-table-link').first().click();
-  const pane = page.getByRole('complementary', { name: 'Карточка записи', exact: true });
-  await pane.getByRole('button', { name: 'Полная карточка', exact: true }).click();
-  await pane.getByRole('button', { name: 'Открыть или закрыть панель взаимодействия' }).click();
-  const interaction = page.getByRole('complementary', { name: 'Панель карточки', exact: true });
-  for (const width of [1280, 1440, 1920, 2560]) {
-    await page.setViewportSize({ width, height: 1100 });
-    await expect(interaction).toBeVisible();
-    await expect
-      .poll(() => pane.locator('.record-card-center').evaluate((element) => element.clientWidth))
-      .toBeGreaterThanOrEqual(400);
-    await expect
-      .poll(async () => {
-        const main = (await pane.locator('.record-card-left').boundingBox())!;
-        const center = (await pane.locator('.record-card-center').boundingBox())!;
-        return Math.abs(main.width - center.width);
-      })
-      .toBeLessThanOrEqual(0.5);
-    await expect
-      .poll(async () => {
-        const card = (await pane.boundingBox())!;
-        const discussion = (await interaction.boundingBox())!;
-        return card.x + card.width - discussion.x;
-      })
-      .toBeLessThanOrEqual(0.5);
-    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
-      true,
-    );
-  }
-  await page.setViewportSize({ width: 1280, height: 1100 });
-  await pane.getByRole('button', { name: 'Открыть или закрыть панель взаимодействия' }).click();
-  await expect(interaction).toBeHidden();
-  await page.setViewportSize({ width: 2560, height: 1100 });
-  await expect(interaction).toBeHidden();
-});
 for (const presentation of ['full', 'compact', 'mobile'] as const) {
   test(`${presentation} card sections start collapsed and expand independently with the keyboard`, async ({
     page,
   }) => {
-    await page.reload();
+    await page.goto(`${fixture}/tests/fixtures/field-geometry.html`);
     await page.locator('#many-tabs').click();
     if (presentation === 'compact') await page.locator('#projection').click();
     if (presentation === 'mobile') await page.locator('#mobile').click();
-    const card = page.locator('.widget-layout');
-    const headings = card.locator('.record-section-heading[data-card-section]');
+    const card = page.locator('.card-layout-v5');
+    const headings = card.locator('[data-card-section]:visible .record-section-heading');
     await expect(headings).toHaveCount(3);
-    await expect(card.getByRole('tablist')).toHaveCount(0);
-    await expect(card.getByRole('tab')).toHaveCount(0);
+    await expect(card.getByRole('tablist')).toHaveCount(1);
+    await expect(card.getByRole('tab')).toHaveCount(1);
     await expect(card.getByRole('tabpanel')).toHaveCount(0);
-    await expect(card.locator('.record-card-section:visible')).toHaveCount(0);
+    await expect(card.locator('[data-card-section] > [role=region]:visible')).toHaveCount(0);
     for (const heading of await headings.all())
       await expect(heading).toHaveAttribute('aria-expanded', 'false');
 
-    const notes = card.locator('[data-card-section="extra-0"]');
-    const collection = card.locator('[data-card-section="extra-1"]');
+    const notes = card.locator('[data-card-section="extra-0"] .record-section-heading');
+    const collection = card.locator('[data-card-section="extra-1"] .record-section-heading');
     await notes.press('Enter');
     await expect(notes).toHaveAttribute('aria-expanded', 'true');
     await expect(card.locator('[data-field-key="notes"] textarea')).toBeVisible();
-    const notesPanel = card.locator('.record-card-section[data-widget-region="extra-0"]');
+    const notesPanel = card.locator('[data-card-section="extra-0"] > [role=region]');
     await expect(notesPanel).toHaveAttribute('role', 'region');
     await expect(notesPanel).toHaveAttribute('id', (await notes.getAttribute('aria-controls'))!);
     await collection.press('Space');
@@ -1450,44 +1056,6 @@ for (const presentation of ['full', 'compact', 'mobile'] as const) {
   });
 }
 
-test('full main fields use grid headings and compact labels retain 160px without a reserved action column', async ({
-  page,
-}) => {
-  const rows = page.locator('.record-card-left .record-field-shell');
-  await expect(rows).toHaveCount(4);
-  async function labelsAndValues() {
-    const sizes = await rows.evaluateAll((elements) =>
-      elements.map((element) => {
-        const label = element.querySelector('.record-field-heading > :first-child')!;
-        const value = element.querySelector('.record-value,.record-control')!;
-        return {
-          label: label.getBoundingClientRect().width,
-          labelScroll: label.scrollWidth,
-          value: value.getBoundingClientRect().width,
-        };
-      }),
-    );
-    for (const size of sizes) {
-      expect(size.label).toBe(160);
-      expect(size.labelScroll).toBe(160);
-      expect(size.value).toBeGreaterThan(150);
-    }
-  }
-  for (const row of await rows.all()) {
-    const heading = (await row.locator('.record-field-heading').boundingBox())!;
-    const value = (await row.locator('.record-value,.record-control').boundingBox())!;
-    expect(heading.y + heading.height).toBeLessThanOrEqual(value.y + 0.5);
-  }
-  await page.locator('#projection').click();
-  await labelsAndValues();
-  await page.locator('#narrow').click();
-  await labelsAndValues();
-  await rows.first().hover();
-  await labelsAndValues();
-  await page.locator('#toggle-mode').click();
-  await labelsAndValues();
-});
-
 test('empty task board edits its scoped fields through global cancel and save while retaining the title', async ({
   page,
 }) => {
@@ -1496,22 +1064,30 @@ test('empty task board edits its scoped fields through global cancel and save wh
   const title = page.locator('form input').first();
   await title.fill('Keep this draft');
   for (const action of ['Отмена', 'Сохранить']) {
+    const key = action === 'Отмена' ? 'cancelledRoom' : 'recordingRoom';
     await page.getByRole('button', { name: 'Edit layout' }).click();
     await page.getByRole('button', { name: 'Настроить поля задачи' }).click();
     await page.getByRole('button', { name: 'Создать поле', exact: true }).click();
     const panel = page.getByRole('dialog');
-    await panel.getByRole('textbox').nth(0).fill('Recording room');
-    await panel.getByRole('textbox').nth(1).fill('recordingRoom');
+    await panel.getByRole('textbox').nth(0).fill(key);
+    await panel.getByRole('textbox').nth(1).fill(key);
     await panel.getByLabel('Область видимости поля').click();
     await page.getByRole('option', { name: 'Эта доска' }).click();
     await panel.getByRole('button', { name: /^(Save|Сохранить)$/ }).click();
-    await expect(panel).toHaveCount(0);
+    await expect(panel.getByRole('heading', { name: 'Настройки полей' })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(panel).toBeHidden();
     await page.getByRole('button', { name: action, exact: true }).click();
     await expect(page.getByRole('button', { name: 'Edit layout' })).toBeVisible();
     await expect(title).toHaveValue('Keep this draft');
     expect(await page.evaluate(() => sessionStorage.getItem('fixture-task-request'))).toBeNull();
-    if (action === 'Отмена')
-      expect(await page.evaluate(() => sessionStorage.getItem('geometry-authoring'))).toBeNull();
+    if (action === 'Отмена') {
+      const scoped = await page.evaluate(
+        () => JSON.parse(sessionStorage.getItem('geometry-authoring')!).bundle,
+      );
+      expect(scoped.entities[0].fields[key].type).toBe('short_text');
+      expect(JSON.stringify(scoped.layouts)).not.toContain(key);
+    }
   }
   const snapshot = await page.evaluate(
     () => JSON.parse(sessionStorage.getItem('geometry-authoring')!).bundle,

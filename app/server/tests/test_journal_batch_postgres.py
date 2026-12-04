@@ -24,7 +24,6 @@ from mp_crm.core.workflows.administration import WorkflowAdministration
 from mp_crm.core.workflows.executions import WorkflowExecutions
 from mp_crm.orm.execution.journal import MAX_DELIVERIES, persist_changes
 from mp_crm.orm.execution.tables import audit, events, jobs, receipts
-from mp_crm.workers.host import WorkerHost
 from tests.execution_support import OBJECT, ExpectedRollbackError, context, setup
 from tests.test_identity_postgres import run_identity_scenario
 from tests.test_workflow_runtime_postgres import finish
@@ -349,7 +348,7 @@ def test_batch_dynamic_filters_use_snapshots_and_pin_published_version() -> None
             await (await harness.container.get(IUnitOfWork)).execute(update_both)
         await workflows.save(actor.id, workflow_id, 2, "New draft", draft)
         await workflows.publish(actor.id, workflow_id, 3)
-        await finish(await harness.container.get(WorkerHost))
+        await finish(harness.container)
         executions = await harness.container.get(WorkflowExecutions)
         runs = await executions.page(actor.id, workflow_id)
         assert len(runs) == 1

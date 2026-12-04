@@ -6,7 +6,6 @@ from uuid import uuid4
 
 import pytest
 
-from mp_crm.workers.host import WorkerHost
 from tests.execution_support import setup
 from tests.test_auth_postgres import create_test_user, login_client, run_http_scenario
 from tests.test_workflow_runtime_postgres import definition, finish
@@ -52,7 +51,7 @@ def test_workflow_http_invocation_history_and_current_authorization() -> None:
         run_id = response.json()["id"]
         repeat = await client.post(root + "/invoke", headers=headers, json=body)
         assert repeat.json()["id"] == run_id
-        await finish(await harness.container.get(WorkerHost))
+        await finish(harness.container)
         history = await client.get(f"/api/workflow-runs/{run_id}?limit=1")
         assert history.status_code == HTTPStatus.OK, history.text
         assert history.json()["status"] == "succeeded"

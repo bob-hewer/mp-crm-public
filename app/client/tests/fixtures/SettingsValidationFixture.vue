@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { provide, ref } from 'vue';
+import { ApiError } from '@core/http/errors';
 import UApp from '@nuxt/ui/components/App.vue';
 import ObjectOwnershipSettings from '@platform/configuration/views/ObjectOwnershipSettings.vue';
 import EntityCreatePage from '@platform/configuration/views/EntityCreatePage.vue';
@@ -53,12 +54,13 @@ const phone = ref({
 const phoneHttp: IHttpClient = {
   async request(_path, decoder, options) {
     if (options?.method === 'PUT') {
-      if (++phoneWrites === 1) throw new Error('Настройки телефона не сохранены');
+      if (++phoneWrites === 1)
+        throw new ApiError(422, 'VALIDATION_FAILED', 'Phone settings rejected');
       const body = options.body as { defaultCountry: string; displayFormat: string };
       phone.value = { ...phone.value, ...body, revision: phone.value.revision + 1 };
     }
     if (sessionStorage.getItem('settings-phone-reload-error'))
-      throw new Error('Не удалось обновить настройки телефона');
+      throw new ApiError(503, 'SERVICE_UNAVAILABLE', 'Failed to read phone settings');
     return decoder.parse(phone.value);
   },
 };

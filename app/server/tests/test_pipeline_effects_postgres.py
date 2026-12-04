@@ -38,6 +38,7 @@ from tests.test_auth_postgres import login_client, run_http_scenario
 from tests.test_available_options_postgres import effects
 from tests.test_calculations_postgres import apply_test_definitions
 from tests.test_identity_postgres import password_value, run_identity_scenario
+from tests.test_metadata_prototypes_postgres import publish_definitions
 from tests.test_option_catalog_runtime_postgres import exported
 from tests.test_pipelines import document
 from tests.test_pipelines_postgres import OBJECT, revision
@@ -570,7 +571,7 @@ def test_conditional_enum_effect_failure_rolls_back_all_composed_changes() -> No
                 ],
             },
         }
-        await apply_test_definitions(harness, [document])
+        await publish_definitions(harness, actor, [document])
         raw = config.model_dump(mode="json", by_alias=True)
         model = cast("list[dict[str, object]]", raw["pipelines"])[0]
         work = next(

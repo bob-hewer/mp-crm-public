@@ -28,6 +28,11 @@ uv sync --project app/server --locked
 [TESTING.md](TESTING.md) owns test requirements and selection. Container builds
 use the same lockfiles and do not require a host dependency installation.
 
+The pinned Vue DOM runtime uses a pnpm patch for DOM event ordering. Its event
+listener and dispatch timestamps use the monotonic browser clock so a system
+clock adjustment cannot discard a user's click. Remove the patch when the Vue
+version selected for the client passes `vue-event-timing.test.ts` unpatched.
+
 ## Local Environment
 
 Create a private `.env` from [the example](../.env.example). Fill the three

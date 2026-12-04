@@ -14,6 +14,7 @@
     "format:check": "node scripts/ci/check.mjs format",
     "lint": "node scripts/ci/check.mjs static",
     "typecheck": "uv run --project app/server --locked pyright && pnpm --dir app prepare:ui && pnpm --dir app typecheck",
+    "preflight": "node scripts/ci/check.mjs preflight",
     "test": "node scripts/ci/check.mjs test",
     "release:prepare": "node scripts/ci/version.mjs prepare",
     "release:publish": "node scripts/ci/publish-release.mjs"

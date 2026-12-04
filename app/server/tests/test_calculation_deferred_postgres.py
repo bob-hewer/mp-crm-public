@@ -22,6 +22,7 @@ from mp_crm.records.storage import identity_table, record_table
 from mp_crm.records.writer import RecordWriter
 from mp_crm.relations.graph import RelationGraph
 from mp_crm.workers.host import WorkerHost
+from tests.execution_support import next_job
 from tests.test_calculations_metadata import relation_documents
 from tests.test_calculations_postgres import apply_test_definitions
 from tests.test_identity_postgres import run_identity_scenario
@@ -39,7 +40,7 @@ async def dirty_after_first_batch(
     harness: IdentityHarness, actor: UUID, source: RecordResult
 ) -> None:
     host = await harness.container.get(WorkerHost)
-    assert (await host.once()).status == "queued"
+    assert (await next_job(host.once)).status == "queued"
     reader = await harness.container.get(RecordReader)
     writer = await harness.container.get(RecordWriter)
     current = await reader.get("CalcProject", source.id)
@@ -47,6 +48,22 @@ async def dirty_after_first_batch(
         await writer.update(
             "CalcProject", source.id, current.version, {"name": "Latest"}
         )
+
+
+async def finish_rebuild(
+    harness: IdentityHarness, host: WorkerHost, max_batches: int
+) -> None:
+    for _ in range(max_batches):
+        result = await next_job(host.once)
+        assert result.status in {"queued", "succeeded"}
+        if result.status == "succeeded":
+            async with harness.database.engine.connect() as connection:
+                states = (await connection.execute(select(jobs))).mappings().all()
+                if all(row["status"] == "succeeded" for row in states):
+                    break
+    else:
+        pytest.fail("Rebuild did not finish within its bounded batches")
+    assert (await host.once()).status == "idle"
 
 
 def test_completed_rebuild_clears_older_pending_but_preserves_newer_work() -> None:
@@ -72,14 +89,14 @@ def test_completed_rebuild_clears_older_pending_but_preserves_newer_work() -> No
                 .values(status="failed")
             )
         host = await harness.container.get(WorkerHost)
-        assert (await host.once()).status == "succeeded"
+        assert (await next_job(host.once)).status == "succeeded"
         async with harness.database.engine.connect() as connection:
             assert list(
                 (
                     await connection.execute(select(pending_calculations.c.job_id))
                 ).scalars()
             ) == [requests[2].job.id]
-        assert (await host.once()).status == "succeeded"
+        assert (await next_job(host.once)).status == "succeeded"
         async with harness.database.engine.connect() as connection:
             assert (
                 await connection.scalar(
@@ -164,16 +181,7 @@ def test_broad_lookup_fanout_is_pending_until_all_batches_commit(
         dirty = fanout == 1101 and not publication  # noqa: PLR2004 - bounded fixture.
         if dirty:
             await dirty_after_first_batch(harness, admin.id, source)
-        for _ in range((fanout // 100 + 5) * (2 if dirty else 1)):
-            result = await host.once()
-            if result.status == "idle":
-                async with harness.database.engine.connect() as connection:
-                    states = (await connection.execute(select(jobs))).mappings().all()
-                    assert all(row["status"] == "succeeded" for row in states), states
-                break
-            assert result.status in {"queued", "succeeded"}
-        else:
-            pytest.fail("Rebuild did not finish within its bounded batches")
+        await finish_rebuild(harness, host, (fanout // 100 + 5) * (2 if dirty else 1))
         async with harness.database.engine.connect() as connection:
             assert (
                 await connection.scalar(

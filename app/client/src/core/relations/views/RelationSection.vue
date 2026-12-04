@@ -638,7 +638,9 @@ const displayPending = computed(() =>
       :icon="triggerOnly ? 'i-tabler-link' : 'i-tabler-arrows-diagonal'"
       class="relation-table-field__expand shrink-0"
       :aria-label="
-        uiText(triggerOnly && writable ? 'relationsEditValue' : 'relationsExpandValue1', fieldLabel)
+        triggerOnly
+          ? uiText(writable ? 'relationsEditValue' : 'relationsViewValue', fieldLabel)
+          : uiText('relationsExpandValue1', fieldLabel)
       "
       @click="expand"
     />

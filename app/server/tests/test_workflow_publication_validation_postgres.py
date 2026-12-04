@@ -24,7 +24,7 @@ from mp_crm.records.schema import SchemaApplier
 from mp_crm.records.writer import RecordWriter
 from mp_crm.workers.host import WorkerHost
 from mp_crm.workers.http_transport import WorkflowHttpTransport
-from tests.execution_support import OBJECT, document, setup
+from tests.execution_support import OBJECT, document, next_job, setup
 from tests.test_identity_postgres import run_identity_scenario
 from tests.test_workflow_runtime_postgres import finish
 
@@ -89,7 +89,7 @@ def test_restored_record_outputs_keep_typed_references_and_execute() -> None:
         )
         executions = await harness.container.get(WorkflowExecutions)
         run = await executions.invoke(actor.id, identity, "restore-and-use-output", {})
-        await finish(await harness.container.get(WorkerHost))
+        await finish(harness.container)
         history = await executions.get(actor.id, run.id)
         assert history["status"] == "succeeded"
         assert history["result"] == str(record.id)
@@ -162,7 +162,7 @@ def test_published_typed_condition_executes_through_worker(
         )
         executions = await harness.container.get(WorkflowExecutions)
         run = await executions.invoke(actor.id, identity, "typed-condition", {})
-        await finish(await harness.container.get(WorkerHost))
+        await finish(harness.container)
         history = await executions.get(actor.id, run.id)
         assert history["status"] == "succeeded"
         assert history["result"] is True
@@ -442,8 +442,8 @@ def test_queued_run_keeps_contextual_failure_after_rollback_and_can_retry() -> N
         run = await executions.invoke(actor.id, identity, "queued-before-drift", {})
         await legacy_required_quantity(harness)
         worker = await harness.container.get(WorkerHost)
-        assert (await worker.once()).status == "succeeded"
-        failed = await worker.once()
+        assert (await next_job(worker.once)).status == "succeeded"
+        failed = await next_job(worker.once)
         assert failed.status == "failed"
         history = await executions.get(actor.id, run.id)
         assert history["status"] == "failed"
@@ -462,7 +462,7 @@ def test_queued_run_keeps_contextual_failure_after_rollback_and_can_retry() -> N
         revision = history["revision"]
         assert isinstance(revision, int)
         await executions.control(actor.id, run.id, revision, retry=True)
-        await finish(worker)
+        await finish(harness.container)
         assert (await executions.get(actor.id, run.id))["status"] == "succeeded"
         assert (await jobs.attempts(actor.id, failed.job_id))[0] == attempt
 
@@ -480,7 +480,7 @@ def test_schema_reinstall_preserves_existing_job_diagnostics() -> None:
             actor.id, identity, "retained-attempt", {}
         )
         assert (
-            await (await harness.container.get(WorkerHost)).once()
+            await next_job((await harness.container.get(WorkerHost)).once)
         ).status == "succeeded"
         async with harness.database.engine.begin() as connection:
             before = (await connection.execute(select(attempts))).mappings().one()

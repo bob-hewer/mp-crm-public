@@ -45,7 +45,6 @@ from mp_crm.records.schema import SchemaApplier
 from mp_crm.records.storage import record_table
 from mp_crm.records.system_catalogue import SystemCatalogue
 from mp_crm.records.writer import RecordWriter
-from mp_crm.workers.host import WorkerHost
 from tests.test_access_postgres import current_policy_revision
 from tests.test_calculations_postgres import apply_test_definitions
 from tests.test_identity_postgres import run_identity_scenario
@@ -95,6 +94,20 @@ def entity(bundle: dict[str, object], key: str = "QueryRecord") -> dict[str, obj
 
 def fields(document: dict[str, object]) -> dict[str, dict[str, object]]:
     return cast("dict[str, dict[str, object]]", document["fields"])
+
+
+async def publish_definitions(
+    harness: IdentityHarness, actor: UUID, documents: list[dict[str, object]]
+) -> None:
+    """Publish entity changes alongside authored resources in the same checkpoint."""
+    service = await harness.container.get(ConfigurationAdministration)
+    bundle = cast("dict[str, object]", (await service.export(actor))["bundle"])
+    replacements = {item["key"]: item for item in documents}
+    installed = cast("list[dict[str, object]]", bundle["entities"])
+    bundle["entities"] = [
+        item for item in installed if item["key"] not in replacements
+    ] + documents
+    await publish(service, actor, bundle)
 
 
 async def publish(
@@ -457,7 +470,7 @@ async def behavior(
     run = await executions.invoke(
         actor, workflow_id, "portable-test", {"name": "Workflow-only record"}
     )
-    await finish(await harness.container.get(WorkerHost))
+    await finish(harness.container)
     assert (await executions.get(actor, run.id))["status"] == "succeeded"
     rows = await reader.list("QueryRecord", 20, 0)
     return {

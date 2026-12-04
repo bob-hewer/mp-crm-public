@@ -7,148 +7,60 @@ on:
         required: true
         type: string
       base:
-        required: false
         default: ''
         type: string
       expand:
-        required: false
         default: false
         type: boolean
+      purpose:
+        default: ''
+        type: string
     outputs:
-      smoke:
-        value: ${{ jobs.plan.outputs.smoke }}
+      operations:
+        value: ${{ jobs.preflight.outputs.operations }}
+      live_specs:
+        value: ${{ jobs.preflight.outputs.live_specs }}
+      previous:
+        value: ${{ jobs.preflight.outputs.previous }}
 
 permissions:
   contents: read
 
-env:
-  UV_VERSION: 0.8.22
-  NODE_VERSION: 22.17.1
-
 jobs:
-  plan:
+  preflight:
     runs-on: ubuntu-latest
+    timeout-minutes: 180
     outputs:
-      ci: ${{ steps.plan.outputs.ci }}
-      client: ${{ steps.plan.outputs.client }}
-      server: ${{ steps.plan.outputs.server }}
-      smoke: ${{ steps.plan.outputs.smoke }}
+      operations: ${{ steps.run.outputs.operations }}
+      live_specs: ${{ steps.run.outputs.live_specs }}
+      previous: ${{ steps.run.outputs.previous }}
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
           persist-credentials: false
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: app/package.json
       - uses: actions/setup-node@v7
         with:
-          node-version: ${{ env.NODE_VERSION }}
-      - id: plan
+          node-version: 22.17.1
+          cache: pnpm
+          cache-dependency-path: app/pnpm-lock.yaml
+      - uses: astral-sh/setup-uv@v10.2.0
+        with:
+          version: 0.8.22
+          enable-cache: true
+          cache-dependency-glob: app/server/uv.lock
+      - id: run
         env:
           TARGET: ${{ inputs.target }}
           BASE_SHA: ${{ inputs.base }}
           EXPAND: ${{ inputs.expand }}
+          RELEASE_PURPOSE: ${{ inputs.purpose }}
+          GH_TOKEN: ${{ inputs.target == 'release' && github.token || '' }}
         run: |
-          set -euo pipefail
-          options=("$TARGET" "$BASE_SHA")
+          options=("$TARGET")
+          if test -n "$BASE_SHA"; then options+=("$BASE_SHA"); fi
           if test "$EXPAND" = true; then options+=(--expand); fi
-          plan=$(node scripts/ci/test-selection.mjs "${options[@]}")
-          printf '%s\n' "$plan"
-          for suite in ci client server; do
-            printf '%s=%s\n' "$suite" "$(jq -r --arg suite "$suite" '.suites | contains([$suite])' <<<"$plan")" >> "$GITHUB_OUTPUT"
-          done
-          printf 'smoke=%s\n' "$(jq -r '.smoke' <<<"$plan")" >> "$GITHUB_OUTPUT"
-      - name: Check documentation
-        run: node scripts/ci/check.mjs suite docs
-      - if: steps.plan.outputs.ci == 'true'
-        run: node scripts/ci/check.mjs suite ci
-      - if: steps.plan.outputs.server == 'true'
-        run: bash deploy/tests/compose-contract.sh
-      - if: steps.plan.outputs.server == 'true'
-        name: Check Caddy edge contracts
-        run: |
-          set -euo pipefail
-          caddy_image=$(awk '$1 == "FROM" && $NF == "caddy" { print $2; exit }' Dockerfile)
-          caddy_binary="$RUNNER_TEMP/mp-crm-caddy"
-          docker run --rm --network none --entrypoint cat "$caddy_image" /usr/bin/caddy > "$caddy_binary"
-          chmod +x "$caddy_binary"
-          CADDY_BINARY="$caddy_binary" node --test deploy/tests/caddy.test.mjs
-
-  client:
-    needs: plan
-    if: needs.plan.outputs.client == 'true'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - uses: pnpm/action-setup@v6
-        with:
-          package_json_file: app/package.json
-      - uses: actions/setup-node@v7
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-          cache: pnpm
-          cache-dependency-path: app/pnpm-lock.yaml
-      - run: pnpm --dir app install --frozen-lockfile
-      - run: node scripts/ci/check.mjs suite client
-
-  browser-fixtures:
-    needs: plan
-    if: inputs.target == 'release' && needs.plan.outputs.client == 'true'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - uses: pnpm/action-setup@v6
-        with:
-          package_json_file: app/package.json
-      - uses: actions/setup-node@v7
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-          cache: pnpm
-          cache-dependency-path: app/pnpm-lock.yaml
-      - run: pnpm --dir app install --frozen-lockfile
-      - run: pnpm --dir app exec playwright install --with-deps chromium firefox webkit
-      - run: node scripts/ci/browser-fixtures.mjs
-
-  server:
-    needs: plan
-    if: needs.plan.outputs.server == 'true'
-    runs-on: ubuntu-latest
-    services:
-      postgres:
-        image: postgres:18.6-alpine
-        env:
-          POSTGRES_DB: mp_crm_test
-          POSTGRES_USER: mp_crm_test
-          POSTGRES_PASSWORD: test_only
-        ports: [5432/tcp]
-        options: >-
-          --health-cmd "pg_isready -U mp_crm_test -d mp_crm_test"
-          --health-interval 2s --health-timeout 5s --health-retries 30
-      redis:
-        image: redis:8.8.3-alpine
-        ports: [6379/tcp]
-        options: >-
-          --health-cmd "redis-cli ping"
-          --health-interval 2s --health-timeout 5s --health-retries 30
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v7
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-      - uses: astral-sh/setup-uv@v10.2.0
-        with:
-          version: ${{ env.UV_VERSION }}
-          enable-cache: true
-          cache-dependency-glob: app/server/uv.lock
-      - run: uv sync --project app/server --locked
-      - run: node scripts/ci/check.mjs suite server --require-integration
-        env:
-          MP_CRM_TEST_DATABASE_URL: postgresql+psycopg://mp_crm_test:test_only@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/mp_crm_test
-          MP_CRM_TEST_REDIS_URL: redis://127.0.0.1:${{ job.services.redis.ports['6379'] }}/0
-          MP_CRM_TEST_POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
-      - if: inputs.target == 'release'
-        run: uv run --project app/server --locked python app/server/scripts/verify_database_recovery.py
+          node scripts/ci/check.mjs preflight "${options[@]}"

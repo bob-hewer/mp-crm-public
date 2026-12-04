@@ -1,28 +1,37 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, devices, type Locator, type Page } from '@playwright/test';
 
 const fixture = process.env['MP_CRM_RECORD_FIXTURE_URL'];
 test.skip(!fixture, 'Requires an explicitly started isolated Vite fixture server');
-test.use({ hasTouch: true });
 
 for (const image of ['none', 'avatar', 'cover'])
   test(`summary card spacing with ${image} image stays stable across compact, mobile and full views`, async ({
     page,
+    browser,
   }) => {
     const errors: string[] = [];
-    page.on('pageerror', (error) => errors.push(error.message));
-    await page.route('**/api/**', async (route) => {
-      errors.push(`Unexpected fixture request: ${new URL(route.request().url()).pathname}`);
-      await route.abort();
-    });
+    async function openCard(target: Page) {
+      target.on('pageerror', (error) => errors.push(error.message));
+      await target.route('**/api/**', async (route) => {
+        errors.push(`Unexpected fixture request: ${new URL(route.request().url()).pathname}`);
+        await route.abort();
+      });
+      await target.goto(
+        `${fixture}/tests/fixtures/workspace-continuity.html?summaryImage=${image}`,
+      );
+      await target.evaluate(() => document.fonts.ready);
+      await target.getByText('Проверка контекста', { exact: true }).first().click();
+      const layout = target.locator('.record-card-host .card-layout-v5');
+      await expect(layout.locator('.record-main-image .record-image-field')).toHaveCount(
+        image === 'none' ? 0 : 1,
+      );
+      return layout;
+    }
     await page.setViewportSize({ width: 1440, height: 1100 });
-    await page.goto(`${fixture}/tests/fixtures/workspace-continuity.html?summaryImage=${image}`);
-    await page.evaluate(() => document.fonts.ready);
-    await page.locator('.record-table-link').first().click();
+    const layout = await openCard(page);
     const pane = page.locator('.docked-record-pane');
-    const layout = pane.locator('.widget-layout');
     const main = layout.locator('.record-widget--fixed');
-    await expect(main.locator('.record-image-field')).toHaveCount(image === 'none' ? 0 : 1);
-    async function spacing(presentation: string, inset: number) {
+    async function spacing(layout: Locator, presentation: string, inset: number) {
+      const main = layout.locator('.record-widget--fixed');
       await expect(layout).toHaveAttribute('data-presentation', presentation);
       await expect
         .poll(() =>
@@ -48,19 +57,35 @@ for (const image of ['none', 'avatar', 'cover'])
         );
       }
     }
-    await spacing('compact', 8);
+    await spacing(layout, 'compact', 8);
     await pane.getByRole('button', { name: 'Полная карточка', exact: true }).click();
-    await spacing('full', 12);
+    await spacing(layout, 'full', 12);
+    await expect
+      .poll(() =>
+        main.evaluate(
+          (element) =>
+            element
+              .getAnimations({ subtree: true })
+              .filter((animation) => animation.playState === 'running').length,
+        ),
+      )
+      .toBe(0);
     const fullTitle = await main.locator('.record-workspace-heading').boundingBox();
     const fullImage =
       image === 'none' ? null : await main.locator('.record-image-field').boundingBox();
     await pane.getByRole('button', { name: 'Сокращённая карточка', exact: true }).click();
-    await spacing('compact', 8);
+    await spacing(layout, 'compact', 8);
     await page.setViewportSize({ width: 390, height: 844 });
-    await spacing('mobile', 8);
+    await spacing(layout, 'compact', 8);
+    const phone = await browser.newPage(devices['Pixel 7']);
+    try {
+      await spacing(await openCard(phone), 'mobile', 8);
+    } finally {
+      await phone.close();
+    }
     await page.setViewportSize({ width: 1440, height: 1100 });
     await pane.getByRole('button', { name: 'Полная карточка', exact: true }).click();
-    await spacing('full', 12);
+    await spacing(layout, 'full', 12);
     await expect
       .poll(() => main.locator('.record-workspace-heading').boundingBox())
       .toEqual(fullTitle);
