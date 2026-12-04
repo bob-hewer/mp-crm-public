@@ -7,6 +7,7 @@ ENV PATH=/pnpm:$PATH
 RUN npm install --global --no-audit --no-fund pnpm@11.19.0
 WORKDIR /workspace/app
 COPY app/package.json app/pnpm-lock.yaml app/pnpm-workspace.yaml app/.npmrc ./
+COPY app/patches ./patches
 RUN pnpm install --frozen-lockfile
 
 FROM client-dependencies AS client-build

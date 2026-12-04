@@ -28,11 +28,13 @@ from mp_crm.orm.unit_of_work import SqlAlchemyUnitOfWork
 from mp_crm.records.reader import RecordReader
 from mp_crm.workers.host import LEASE, WorkerHost
 from tests.execution_support import (
+    ALREADY_DUE,
     OBJECT,
     ExpectedRollbackError,
     ProbeHandler,
     context,
     history,
+    next_job,
     request,
     setup,
     worker,
@@ -69,10 +71,7 @@ async def _stored(harness: IdentityHarness, job_id: UUID) -> JobRecord:
 
 async def _due(harness: IdentityHarness, job_id: UUID, *, expire: bool = False) -> None:
     async with harness.database.engine.begin() as connection:
-        values = {
-            "leased_until" if expire else "run_at": func.clock_timestamp()
-            - timedelta(seconds=1)
-        }
+        values = {"leased_until" if expire else "run_at": ALREADY_DUE}
         await connection.execute(
             update(jobs).where(jobs.c.id == job_id).values(**values)
         )
@@ -143,7 +142,8 @@ def test_parallel_claims_use_distinct_rows_without_waiting_for_locked_candidate(
     async def scenario(harness: IdentityHarness) -> None:
         admin, item = await setup(harness)
         service = await harness.container.get(DurableJobs)
-        ids = {(await service.enqueue(request(admin, item))).job.id for _ in range(2)}
+        due = replace(request(admin, item), run_at=ALREADY_DUE)
+        ids = {(await service.enqueue(due)).job.id for _ in range(2)}
         started = 0
         both = asyncio.Event()
 
@@ -179,7 +179,9 @@ def test_unknown_handler_version_is_not_claimed() -> None:
         raw = await harness.container.get(SqlAlchemyUnitOfWork)
         repository = await harness.container.get(IJobRepository)
         future = replace(
-            request(admin, item), handler=HandlerKey("records.update", 999)
+            request(admin, item),
+            handler=HandlerKey("records.update", 999),
+            run_at=ALREADY_DUE,
         )
         queued = await raw.execute(lambda: repository.enqueue(future))
         assert await _claim(harness, (HandlerKey("records.update", 1),)) is None
@@ -208,7 +210,7 @@ def test_expired_claim_is_recovered_and_old_epoch_cannot_complete_or_fail() -> N
     async def scenario(harness: IdentityHarness) -> None:
         admin, item = await setup(harness)
         queued = await (await harness.container.get(DurableJobs)).enqueue(
-            request(admin, item)
+            replace(request(admin, item), run_at=ALREADY_DUE)
         )
         first = await _claim(harness, (queued.job.handler,))
         assert first is not None
@@ -238,7 +240,7 @@ def test_expiration_at_attempt_limit_becomes_terminal_without_extra_claim() -> N
     async def scenario(harness: IdentityHarness) -> None:
         admin, item = await setup(harness)
         queued = await (await harness.container.get(DurableJobs)).enqueue(
-            replace(request(admin, item), max_attempts=1)
+            replace(request(admin, item), max_attempts=1, run_at=ALREADY_DUE)
         )
         assert await _claim(harness, (queued.job.handler,)) is not None
         await _due(harness, queued.job.id, expire=True)
@@ -259,7 +261,7 @@ def test_worker_effect_and_checkpoint_survive_container_restart() -> None:
         )
         other = create_container(harness.settings)
         try:
-            outcome = await (await other.get(WorkerHost)).once()
+            outcome = await next_job((await other.get(WorkerHost)).once)
             assert outcome.job_id == queued.job.id
             assert outcome.status == "succeeded"
             assert (await (await other.get(RecordReader)).get(OBJECT, item.id)).values[
@@ -287,14 +289,14 @@ def test_retryable_failure_rolls_back_business_effect_then_success_commits_once(
         )
         queued = await _enqueue_probe(harness, request(admin, item), handler)
         host = await worker(harness, handler)
-        assert (await host.once()).status == "queued"
+        assert (await next_job(host.once)).status == "queued"
         assert (
             await (await harness.container.get(RecordReader)).get(OBJECT, item.id)
         ).values["name"] == "Initial"
         assert len(await history(harness, item.id)) == 1
         assert (await host.once()).status == "idle"
         await _due(harness, queued.job.id)
-        assert (await host.once()).status == "succeeded"
+        assert (await next_job(host.once)).status == "succeeded"
         assert len(await history(harness, item.id)) == EXPECTED_ATTEMPT_COUNT
         async with harness.database.engine.connect() as connection:
             outcomes = (
@@ -320,7 +322,9 @@ def test_unknown_exception_is_terminal_and_never_exposes_its_message() -> None:
             await harness.container.get(AuthorizedRecordCommands), ("terminal",)
         )
         queued = await _enqueue_probe(harness, request(admin, item), handler)
-        assert (await (await worker(harness, handler)).once()).status == "failed"
+        assert (
+            await next_job((await worker(harness, handler)).once)
+        ).status == "failed"
         current = await _stored(harness, queued.job.id)
         assert current.failure_code == "handler_failed"
         assert current.attempts == 1
@@ -339,9 +343,9 @@ def test_exhausted_explicit_retries_become_terminal() -> None:
             harness, replace(request(admin, item), max_attempts=2), handler
         )
         host = await worker(harness, handler)
-        assert (await host.once()).status == "queued"
+        assert (await next_job(host.once)).status == "queued"
         await _due(harness, queued.job.id)
-        assert (await host.once()).status == "failed"
+        assert (await next_job(host.once)).status == "failed"
         assert (
             await _stored(harness, queued.job.id)
         ).attempts == EXPECTED_ATTEMPT_COUNT
@@ -358,7 +362,7 @@ def test_task_cancellation_rolls_back_effect_and_preserves_recoverable_claim() -
         )
         queued = await _enqueue_probe(harness, request(admin, item), handler)
         host = await worker(harness, handler)
-        task = asyncio.create_task(host.once())
+        task = asyncio.create_task(next_job(host.once))
         try:
             async with asyncio.timeout(5):
                 await handler.started.wait()
@@ -372,7 +376,7 @@ def test_task_cancellation_rolls_back_effect_and_preserves_recoverable_claim() -
         assert (await _stored(harness, queued.job.id)).status == "running"
         assert len(await history(harness, item.id)) == 1
         await _due(harness, queued.job.id, expire=True)
-        assert (await host.once()).status == "succeeded"
+        assert (await next_job(host.once)).status == "succeeded"
         assert len(await history(harness, item.id)) == EXPECTED_ATTEMPT_COUNT
 
     run_identity_scenario(scenario)
@@ -382,7 +386,7 @@ def test_cancellation_checks_version_and_fences_an_already_committed_claim() -> 
     async def scenario(harness: IdentityHarness) -> None:
         admin, item = await setup(harness)
         queued = await (await harness.container.get(DurableJobs)).enqueue(
-            request(admin, item)
+            replace(request(admin, item), run_at=ALREADY_DUE)
         )
         claim = await _claim(harness, (queued.job.handler,))
         assert claim is not None
@@ -423,7 +427,7 @@ def test_blocked_effective_user_fails_job_without_business_change() -> None:
         await administration.set_blocked(
             admin.id, member.id, member.version, blocked=True
         )
-        outcome = await (await harness.container.get(WorkerHost)).once()
+        outcome = await next_job((await harness.container.get(WorkerHost)).once)
         assert outcome.status == "failed"
         assert (await _stored(harness, queued.job.id)).failure_code == "access_denied"
         assert len(await history(harness, item.id)) == 1
@@ -445,7 +449,7 @@ def test_expected_record_version_conflict_is_terminal_not_automatic_overwrite() 
             RecordPatch(item.version, item.model_revision, {"name": "Newer edit"}),
         )
         assert (
-            await (await harness.container.get(WorkerHost)).once()
+            await next_job((await harness.container.get(WorkerHost)).once)
         ).status == "failed"
         assert (
             await _stored(harness, queued.job.id)
@@ -474,7 +478,7 @@ def test_expired_deadline_after_handler_rolls_back_effect_and_checkpoint() -> No
             await self._raw.session.execute(
                 update(jobs)
                 .where(jobs.c.status == "running")
-                .values(leased_until=func.clock_timestamp() - timedelta(seconds=1))
+                .values(leased_until=ALREADY_DUE)
             )
 
     async def scenario(harness: IdentityHarness) -> None:
@@ -484,7 +488,7 @@ def test_expired_deadline_after_handler_rolls_back_effect_and_checkpoint() -> No
             await harness.container.get(SqlAlchemyUnitOfWork),
         )
         queued = await _enqueue_probe(harness, request(admin, item), handler)
-        result = await (await worker(harness, handler)).once()
+        result = await next_job((await worker(harness, handler)).once)
         assert result.status == "lease_lost"
         assert (await _stored(harness, queued.job.id)).status == "running"
         assert len(await history(harness, item.id)) == 1

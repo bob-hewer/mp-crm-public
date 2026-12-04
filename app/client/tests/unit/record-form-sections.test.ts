@@ -177,6 +177,9 @@ it.each(['full', 'compact', 'mobile'] as const)(
     expect(editor('notes').get('input').element.value).toBe('Unfinished notes');
     await wrapper.get('[data-card-section="detail-section"]').trigger('click');
     expect(editor('detail').isVisible()).toBe(false);
+    await wrapper.setProps({ busy: true });
+    expect(editor('detail').isVisible()).toBe(false);
+    await wrapper.setProps({ busy: false });
     await wrapper.get('form').trigger('submit');
     await flushPromises();
     expect(editor('detail').isVisible()).toBe(true);

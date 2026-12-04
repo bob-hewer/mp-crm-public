@@ -10,6 +10,12 @@
 	}
 }
 
+# The HTTPS overlay turns this unused snippet into a host-matched HTTP site.
+# Its public destination can use a different port from the container listener.
+{$MP_CRM_WEB_REDIRECT_SITE:(https_redirect)} {
+	redir {$MP_CRM_AUTH_WEB_ORIGIN}{uri} 308
+}
+
 (api_headers) {
 	header_up Host {upstream_hostport}
 	header_up -Forwarded

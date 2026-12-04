@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from dataclasses import fields, replace
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Unpack
 from unittest.mock import AsyncMock
 from uuid import uuid4
 
@@ -40,6 +40,8 @@ from mp_crm.security.argon2_password_hasher import Argon2PasswordHasher
 
 if TYPE_CHECKING:
     from uuid import UUID
+
+    from mp_crm.core.identity.i_account_repository import AccountCreationOptions
 
 
 if TYPE_CHECKING:
@@ -105,14 +107,13 @@ class FakeAccounts:
         email: str,
         display_name: str,
         password_hash: str,
-        *,
-        administrator: bool,
-        actor_id: UUID | None = None,
+        **options: Unpack[AccountCreationOptions],
     ) -> RecordResult:
         if any(account_email(user) == email for user in self.users.values()):
             message = "Account already exists"
             raise IdentityConflictError(message)
         now = datetime.now(UTC)
+        username = options.get("username")
         user = RecordResult(
             "User",
             uuid4(),
@@ -122,13 +123,14 @@ class FakeAccounts:
             None,
             {
                 "email": email,
+                **({"username": username} if username is not None else {}),
                 "displayName": display_name,
-                "isSystemAdministrator": administrator,
+                "isSystemAdministrator": options["administrator"],
                 "blockedAt": None,
                 "credentialVersion": 1,
             },
-            created_by=actor_id,
-            updated_by=actor_id,
+            created_by=options.get("actor_id"),
+            updated_by=options.get("actor_id"),
         )
         self.users[user.id] = user
         self.hashes[user.id] = password_hash

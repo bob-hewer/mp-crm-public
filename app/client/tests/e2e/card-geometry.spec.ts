@@ -116,12 +116,15 @@ test('computed title keeps the same intrinsic width contract as an editable titl
 });
 
 test('narrow relation ellipsizes its value on one line', async ({ page }) => {
-  await page.goto(`${fixture}/tests/fixtures/card-geometry.html`);
+  const ownerName = 'Administrator with a long display name';
+  await page.goto(
+    `${fixture}/tests/fixtures/card-geometry.html?${new URLSearchParams({ ownerName })}`,
+  );
   await page.locator('[data-open-standard]').click();
   await page.getByRole('button', { name: 'Контакт', exact: true }).click();
   const link = page
     .locator('[data-readonly-owner]')
-    .getByRole('link', { name: 'Administrator', exact: true });
+    .getByRole('link', { name: ownerName, exact: true });
   await link.scrollIntoViewIfNeeded();
   await expect(link).toHaveCSS('white-space', 'nowrap');
   await expect(link).toHaveCSS('text-overflow', 'ellipsis');

@@ -121,14 +121,19 @@ test('default country, field phone types and record country selectors preserve t
     await dialog.locator('[aria-label="Страна по умолчанию"]').click();
     await page.getByRole('option').filter({ hasText: 'Германия +49' }).click();
     await expect(dialog.locator('[aria-label="Страна по умолчанию"]')).toContainText('🇩🇪');
-    await dialog.getByRole('combobox', { name: 'Формат отображения', exact: true }).click();
+    await expect(page.locator('[role="listbox"]')).toHaveCount(0);
+    await dialog
+      .getByRole('combobox', { name: 'Формат отображения', exact: true })
+      .press('ArrowDown');
     await page.getByRole('option', { name: 'Из общих настроек', exact: true }).click();
+    await expect(page.locator('[role="listbox"]')).toHaveCount(0);
   }
   await page.screenshot({ path: info.outputPath('phone-field-settings.png'), fullPage: true });
   await dialog.getByRole('button', { name: 'Отмена', exact: true }).click();
+  await expect(page.locator('[role="dialog"]')).toHaveCount(0);
   const recordPhone = page.locator('[data-inline] .phone-control').first();
   await expect(recordPhone.locator('.phone-control__country')).toHaveCount(0);
-  await recordPhone.locator('input[type="tel"]').focus();
+  await recordPhone.locator('input[type="tel"]').click();
   await recordPhone.locator('[aria-label="Страна и код"]').click();
   await page.getByRole('option').filter({ hasText: 'Германия +49' }).click();
   await expect(recordPhone.locator('[aria-label="Страна и код"]')).toContainText('🇩🇪');

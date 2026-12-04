@@ -82,7 +82,7 @@ const ownerRecord: RecordEnvelope = {
   createdBy: null,
   updatedBy: null,
   deletedAt: null,
-  values: { name: 'Administrator' },
+  values: { name: new URLSearchParams(location.search).get('ownerName') ?? 'Administrator' },
 };
 const record: RecordEnvelope = {
   id: 'contact-1',

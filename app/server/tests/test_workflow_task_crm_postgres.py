@@ -13,7 +13,6 @@ from mp_crm.core.workflows.administration import WorkflowAdministration
 from mp_crm.core.workflows.executions import WorkflowExecutions
 from mp_crm.records.definitions import parse_definition
 from mp_crm.records.schema import SchemaApplier
-from mp_crm.workers.host import WorkerHost
 from tests.test_access_postgres import setup_access_scenario
 from tests.test_auth_postgres import run_http_scenario
 from tests.test_task_context_postgres import context_entity
@@ -95,7 +94,7 @@ def test_create_task_then_relate_to_trigger_crm_record() -> None:
         await administration.publish(case.admin_id, workflow, 1)
         records = TaskTestRecords(client, case.admin_headers)
         source = await records.create(key, name="Customer meeting")
-        await finish(await harness.container.get(WorkerHost))
+        await finish(harness.container)
         executions = await harness.container.get(WorkflowExecutions)
         [run] = await executions.page(case.admin_id, workflow)
         result = await executions.get(case.admin_id, UUID(str(run["id"])))

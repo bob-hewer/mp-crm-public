@@ -7,11 +7,13 @@ import json
 import os
 import subprocess
 import sys
+from contextlib import ExitStack, asynccontextmanager, contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from importlib.metadata import version
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 from uuid import uuid4
 
 import pytest
@@ -48,9 +50,10 @@ from mp_crm.records.schema import SchemaApplier
 from mp_crm.records.storage import identity_table, record_table
 from mp_crm.records.system_catalogue import SystemCatalogue
 from mp_crm.records.writer import RecordWriter
+from tests.identity_database import owned_database
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable
+    from collections.abc import AsyncGenerator, Awaitable, Callable, Generator
 
     from dishka import AsyncContainer
 
@@ -100,70 +103,130 @@ class IdentityHarness:
             return int(users), int(credentials)
 
 
+@asynccontextmanager
+async def identity_harness(
+    raw_url: str, namespace: str
+) -> AsyncGenerator[IdentityHarness]:
+    scoped_url = make_url(raw_url).update_query_dict(
+        {"options": f"-csearch_path={namespace}"}
+    )
+    with TemporaryDirectory(prefix="mp-crm-test-files-") as temporary:
+        configuration = Path(temporary) / "configuration"
+        configuration.mkdir()
+        settings = Settings.model_validate(
+            {
+                "env": "test",
+                "file_storage_root": Path(temporary),
+                "configuration_source_root": configuration,
+                "database_url": scoped_url.render_as_string(hide_password=False),
+            }
+        )
+        container = create_container(settings)
+        try:
+            yield IdentityHarness(settings, container, await container.get(Database))
+        finally:
+            await container.close()
+
+
+Baseline = Literal["identity", "http"]
+
+
+async def prepare_baseline(harness: IdentityHarness, baseline: Baseline) -> None:
+    assert await (await harness.container.get(IdentitySchema)).apply() is True
+    if baseline == "http":
+        await harness.bootstrap()
+        await harness.install_runtime()
+
+
+class DatabaseTemplates:
+    def __init__(self, raw_url: str, resources: ExitStack) -> None:
+        self.raw_url = raw_url
+        self.namespace = "identity_test_" + uuid4().hex
+        self.resources = resources
+        self.templates: dict[Baseline, str] = {}
+
+    def template(self, baseline: Baseline) -> str:
+        if baseline not in self.templates:
+            url = self.resources.enter_context(owned_database(self.raw_url))
+
+            async def install() -> None:
+                async with identity_harness(url, self.namespace) as harness:
+                    async with harness.database.engine.begin() as connection:
+                        await connection.execute(CreateSchema(self.namespace))
+                    await prepare_baseline(harness, baseline)
+
+            asyncio.run(install())
+            name = make_url(url).database
+            assert name is not None
+            self.templates[baseline] = name
+        return self.templates[baseline]
+
+
+_DATABASES: ContextVar[DatabaseTemplates | None] = ContextVar("databases", default=None)
+
+
+@contextmanager
+def identity_templates(raw_url: str) -> Generator[None]:
+    with ExitStack() as resources:
+        token = _DATABASES.set(DatabaseTemplates(raw_url, resources))
+        try:
+            yield
+        finally:
+            _DATABASES.reset(token)
+
+
 def run_identity_scenario(
     scenario: Callable[[IdentityHarness], Awaitable[None]],
     *,
     timeout: float = 30,
+    baseline: Baseline = "identity",
+    fresh_install: bool = False,
 ) -> None:
     raw_url = os.environ.get("MP_CRM_TEST_DATABASE_URL")
     if raw_url is None:
         pytest.skip("MP_CRM_TEST_DATABASE_URL must name the disposable PostgreSQL")
-    namespace = "identity_test_" + uuid4().hex
+    templates = _DATABASES.get()
 
-    async def execute() -> None:
-        owner = Database(
-            Settings.model_validate({"env": "test", "database_url": raw_url})
-        )
-        created = False
-        container: AsyncContainer | None = None
-        try:
-            async with owner.engine.begin() as connection:
-                await connection.execute(CreateSchema(namespace))
-            created = True
-            scoped_url = make_url(raw_url).update_query_dict(
-                {"options": f"-csearch_path={namespace}"}
-            )
-            settings = Settings.model_validate(
-                {
-                    "env": "test",
-                    "file_storage_root": Path(temporary),
-                    "configuration_source_root": Path(temporary) / "configuration",
-                    "database_url": scoped_url.render_as_string(hide_password=False),
-                }
-            )
-            assert settings.configuration_source_root is not None
-            settings.configuration_source_root.mkdir()
-            container = create_container(settings)
-            database = await container.get(Database)
-            schema = await container.get(IdentitySchema)
-            assert await schema.apply() is True
-            async with asyncio.timeout(timeout):
-                await scenario(IdentityHarness(settings, container, database))
-        finally:
+    async def execute(url: str, namespace: str, *, initialize: bool) -> None:
+        async with identity_harness(url, namespace) as harness:
+            if initialize:
+                # Restore/transfer tests supply the exact database their CLI uses.
+                async with harness.database.engine.begin() as connection:
+                    await connection.execute(CreateSchema(namespace))
             try:
-                if container is not None:
-                    await container.close()
+                if initialize:
+                    await prepare_baseline(harness, baseline)
+                async with asyncio.timeout(timeout):
+                    await scenario(harness)
             finally:
-                try:
-                    if created:
-                        async with owner.engine.begin() as connection:
-                            await connection.execute(
-                                DropSchema(namespace, cascade=True)
-                            )
-                finally:
-                    await owner.close()
+                if initialize:
+                    async with harness.database.engine.begin() as connection:
+                        await connection.execute(DropSchema(namespace, cascade=True))
 
-    with TemporaryDirectory(prefix="mp-crm-test-files-") as temporary:
-        asyncio.run(execute())
+    if fresh_install or templates is None or templates.raw_url != raw_url:
+        asyncio.run(execute(raw_url, "identity_test_" + uuid4().hex, initialize=True))
+    else:
+        with owned_database(raw_url, template=templates.template(baseline)) as url:
+            asyncio.run(execute(url, templates.namespace, initialize=False))
 
 
 def test_identity_schema_and_bootstrap_are_idempotent() -> None:
     async def scenario(harness: IdentityHarness) -> None:
         assert await (await harness.container.get(IdentitySchema)).apply() is False
-        original = await harness.bootstrap()
         bootstrap = await harness.container.get(BootstrapAdministrator)
+        original = (
+            await bootstrap.execute(
+                email="admin@example.com",
+                username="First.Owner",
+                display_name="Owner",
+                password=password_value(),
+            )
+        ).user
+        assert original.values["username"] == "first.owner"
+        assert original.values["displayName"] == "Owner"
         repeated = await bootstrap.execute(
             email=" ADMIN@example.com ",
+            username="replacement",
             display_name="Do not rename",
             password=password_value() + "new",
         )
@@ -171,6 +234,8 @@ def test_identity_schema_and_bootstrap_are_idempotent() -> None:
         assert repeated.user == original
         assert await harness.counts() == (1, 1)
         verifier = await harness.container.get(CredentialVerifier)
+        assert await verifier.verify("FIRST.OWNER", password_value()) == original
+        assert await verifier.verify("replacement", password_value()) is None
         assert (
             await verifier.verify(account_email(original), password_value()) == original
         )
@@ -401,6 +466,8 @@ def test_identity_cli_bootstrap_reads_password_only_from_stdin() -> None:
             "bootstrap-admin",
             "--email",
             "cli@example.com",
+            "--username",
+            "owner.cli",
             "--display-name",
             "CLI Owner",
             "--password-stdin",
@@ -422,6 +489,7 @@ def test_identity_cli_bootstrap_reads_password_only_from_stdin() -> None:
         payload = json.loads(result.stdout)
         assert payload["created"] is True
         assert payload["user"]["values"]["email"] == "cli@example.com"
+        assert payload["user"]["values"]["username"] == "owner.cli"
         assert "password" not in payload["user"]["values"]
         assert "passwordHash" not in payload["user"]["values"]
         assert password_value() not in result.stdout + result.stderr

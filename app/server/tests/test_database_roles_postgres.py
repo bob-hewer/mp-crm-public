@@ -38,6 +38,7 @@ from mp_crm.records.schema import SchemaApplier
 from tests.test_auth_postgres import COOKIE, ORIGIN, create_test_user, login_client
 from tests.test_factory_schema_postgres import factory
 from tests.test_identity_postgres import IdentityHarness, run_identity_scenario
+from tests.test_metadata_lifecycle_http import publication
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
@@ -854,11 +855,12 @@ def test_isolated_root_backfill_uses_runtime_credentials(
                 "fields": {"name": {"type": "short_text"}},
                 "ui": {"tasksEnabled": True},
             }
-            applier = await case.publisher_container.get(SchemaApplier)
-            async with case.publisher.engine.begin() as connection:
-                await applier.apply_definitions(
-                    connection, [parse_definition(definition)]
-                )
+            bundle = (await client.get("/api/admin/configuration/export")).json()[
+                "bundle"
+            ]
+            bundle["entities"].append(definition)
+            saved = await publication(client, bundle, {"X-CSRF-Token": csrf})
+            assert saved.status_code == HTTPStatus.OK, saved.text
             await assert_runtime_root_backfill(client, csrf, case)
 
     run_roles_scenario(scenario)

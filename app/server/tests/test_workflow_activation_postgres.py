@@ -29,7 +29,6 @@ from mp_crm.orm.workflows.tables import versions
 from mp_crm.records.definitions import parse_definition
 from mp_crm.records.errors import ValueValidationError, VersionConflictError
 from mp_crm.records.schema import SchemaApplier
-from mp_crm.workers.host import WorkerHost
 from tests.execution_support import OBJECT, document, setup
 from tests.test_identity_postgres import run_identity_scenario
 from tests.test_workflow_authority_postgres import capability_author
@@ -89,7 +88,7 @@ def test_activation_preserves_invalid_draft_versions_and_accepted_runs() -> None
             await admin.set_active(actor.id, identity, _revision(saved), active=True)
         with pytest.raises(ValueValidationError, match="inactive"):
             await runtime.invoke(actor.id, identity, "blocked", {"name": "After"})
-        await finish(await harness.container.get(WorkerHost))
+        await finish(harness.container)
         assert (await runtime.get(actor.id, accepted.id))["status"] == "succeeded"
         enabled = await admin.set_active(
             actor.id, identity, _revision(disabled), active=True
@@ -151,7 +150,7 @@ def test_activation_reuses_legacy_version_and_refreshes_catalogue() -> None:
         run = await runtime.invoke(
             actor.id, identity, "legacy-enabled", {"name": "Enabled"}
         )
-        await finish(await harness.container.get(WorkerHost))
+        await finish(harness.container)
         assert (await runtime.get(actor.id, run.id))["status"] == "succeeded"
         assert enabled["publishedVersionId"] == published["publishedVersionId"]
         async with harness.database.engine.connect() as connection:
@@ -248,7 +247,7 @@ def test_activation_stops_new_events_but_keeps_previously_accepted_events() -> N
                     record.version, record.model_revision, {"name": "Not accepted"}
                 ),
             )
-        await finish(await harness.container.get(WorkerHost))
+        await finish(harness.container)
         runtime = await harness.container.get(WorkflowExecutions)
         assert len(await runtime.page(actor.id, identity)) == 1
         await admin.set_active(actor.id, identity, _revision(disabled), active=True)
@@ -261,7 +260,7 @@ def test_activation_stops_new_events_but_keeps_previously_accepted_events() -> N
                     record.version, record.model_revision, {"name": "Accepted again"}
                 ),
             )
-        await finish(await harness.container.get(WorkerHost))
+        await finish(harness.container)
         expected_runs = 2
         assert len(await runtime.page(actor.id, identity)) == expected_runs
 
@@ -299,7 +298,7 @@ def test_other_admin_can_toggle_webhook_without_changing_publisher() -> None:
             )
             == author.id
         )
-        await finish(await harness.container.get(WorkerHost))
+        await finish(harness.container)
         assert (
             await (await harness.container.get(WorkflowExecutions)).get(
                 admin_actor.id, run.id
@@ -307,6 +306,18 @@ def test_other_admin_can_toggle_webhook_without_changing_publisher() -> None:
         )["status"] == "succeeded"
 
     run_identity_scenario(scenario)
+
+
+async def deliver_queued_timers(harness: IdentityHarness) -> None:
+    async with harness.database.engine.begin() as connection:
+        delivered = await connection.execute(
+            update(jobs)
+            .where(jobs.c.handler == "workflow.timer", jobs.c.status == "queued")
+            .values(run_at=jobs.c.created_at)
+            .returning(jobs.c.id)
+        )
+        assert delivered.first() is not None
+    await finish(harness.container)
 
 
 def test_paused_timer_does_not_start_and_resumes_without_republishing() -> None:
@@ -326,21 +337,14 @@ def test_paused_timer_does_not_start_and_resumes_without_republishing() -> None:
         disabled = await admin.set_active(
             actor.id, identity, _revision(published), active=False
         )
-        worker = await harness.container.get(WorkerHost)
-        await finish(worker)
+        await deliver_queued_timers(harness)
         runtime = await harness.container.get(WorkflowExecutions)
         assert await runtime.page(actor.id, identity) == ()
         enabled = await admin.set_active(
             actor.id, identity, _revision(disabled), active=True
         )
         assert enabled["publishedVersionId"] == published["publishedVersionId"]
-        async with harness.database.engine.begin() as connection:
-            await connection.execute(
-                update(jobs)
-                .where(jobs.c.handler == "workflow.timer", jobs.c.status == "queued")
-                .values(run_at=func.clock_timestamp())
-            )
-        await finish(worker)
+        await deliver_queued_timers(harness)
         runs = await runtime.page(actor.id, identity)
         assert len(runs) == 1
         assert runs[0]["status"] == "succeeded"
@@ -354,13 +358,7 @@ def test_paused_timer_does_not_start_and_resumes_without_republishing() -> None:
             timer_definition("schedule", settings),
         )
         revised = await admin.publish(actor.id, identity, _revision(saved))
-        async with harness.database.engine.begin() as connection:
-            await connection.execute(
-                update(jobs)
-                .where(jobs.c.handler == "workflow.timer", jobs.c.status == "queued")
-                .values(run_at=func.clock_timestamp())
-            )
-        await finish(worker)
+        await deliver_queued_timers(harness)
         runs = await runtime.page(actor.id, identity)
         assert {run["versionId"] for run in runs} == {
             published["publishedVersionId"],
@@ -395,8 +393,7 @@ def test_field_date_reactivation_keeps_one_scan_chain() -> None:
         )
         state = await admin.publish(actor.id, identity, 1)
         published = state["publishedVersionId"]
-        worker = await harness.container.get(WorkerHost)
-        await finish(worker)
+        await finish(harness.container)
         # Resume before the existing polling delivery has fired. Both the old
         # queued delivery and the new initial scan become runnable together.
         for _ in range(3):
@@ -406,15 +403,7 @@ def test_field_date_reactivation_keeps_one_scan_chain() -> None:
             state = await admin.set_active(
                 actor.id, identity, _revision(state), active=True
             )
-            async with harness.database.engine.begin() as connection:
-                await connection.execute(
-                    update(jobs)
-                    .where(
-                        jobs.c.handler == "workflow.timer", jobs.c.status == "queued"
-                    )
-                    .values(run_at=func.clock_timestamp())
-                )
-            await finish(worker)
+            await deliver_queued_timers(harness)
             async with harness.database.engine.connect() as connection:
                 pending = (
                     (
@@ -462,8 +451,7 @@ def test_schedule_reactivation_does_not_replay_accepted_occurrence() -> None:
             ),
         )
         state = await admin.publish(actor.id, identity, 1)
-        worker = await harness.container.get(WorkerHost)
-        await finish(worker)
+        await finish(harness.container)
         runtime = await harness.container.get(WorkflowExecutions)
         original = await runtime.page(actor.id, identity)
         assert len(original) == 1
@@ -471,7 +459,7 @@ def test_schedule_reactivation_does_not_replay_accepted_occurrence() -> None:
             actor.id, identity, _revision(state), active=False
         )
         await admin.set_active(actor.id, identity, _revision(state), active=True)
-        await finish(worker)
+        await finish(harness.container)
         assert await runtime.page(actor.id, identity) == original
 
     run_identity_scenario(scenario)

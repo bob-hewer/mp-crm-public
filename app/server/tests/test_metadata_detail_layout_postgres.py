@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import os
 from http import HTTPStatus
 from typing import TYPE_CHECKING, cast
@@ -10,16 +11,13 @@ from uuid import uuid4
 
 import pytest
 
-from mp_crm.cache.redis_backend import RedisCacheBackend
 from mp_crm.core.access.metadata_queries import AuthorizedMetadata
-from mp_crm.core.cache.publication import PublicationStore
-from mp_crm.core.cache.shared import SharedCache
-from mp_crm.core.config import Settings
 from mp_crm.orm.presentation.layout_repository import LayoutRepository
 from mp_crm.orm.presentation.publication_runtime import PresentationPublicationRuntime
 from mp_crm.presentation.i_layout_repository import ILayoutRepository
 from mp_crm.presentation.layout_queries import LayoutQueries
 from mp_crm.records.registry import Registry
+from tests.prepared_cache_support import redis_publication
 from tests.presentation_support import ENTITY, apply, document, grant, setup
 from tests.test_auth_postgres import run_http_scenario
 from tests.test_identity_postgres import run_identity_scenario
@@ -106,19 +104,18 @@ def test_embedded_layout_reuses_prepared_publication_without_catalogue_reads() -
         queries = await harness.container.get(LayoutQueries)
         expected = await queries.get(admin.id, ENTITY, "detail")
         registry = await harness.container.get(Registry)
-        backend = RedisCacheBackend(Settings.model_validate({"cache_redis_url": url}))
         namespace = "metadata-detail-" + uuid4().hex
+        backend, cache, store = redis_publication(url, namespace)
         owner = PresentationPublicationRuntime(
             harness.database.engine,
             registry,
-            SharedCache(backend, namespace, 1),
-            PublicationStore(backend, namespace, 1),
+            cache,
+            store,
         )
         repository = await harness.container.get(ILayoutRepository)
         assert isinstance(repository, LayoutRepository)
         try:
-            # Prepare through the real publisher without starting its renewal worker.
-            await owner.refresh()
+            await owner.start()
             repository.configure_publication(owner)
             metadata = await harness.container.get(AuthorizedMetadata)
             with (
@@ -143,6 +140,8 @@ def test_embedded_layout_reuses_prepared_publication_without_catalogue_reads() -
             ):
                 assert "detailLayout" not in await metadata.get(admin.id, ENTITY)
                 prepared.assert_not_called()
+                # The next request arrives after the original 500 ms lease.
+                await asyncio.sleep(0.7)
                 descriptor = await metadata.get(
                     admin.id, ENTITY, include_detail_layout=True
                 )

@@ -19,7 +19,6 @@ from mp_crm.orm.execution.tables import jobs
 from mp_crm.orm.unit_of_work import SqlAlchemyUnitOfWork
 from mp_crm.orm.workflows.tables import runs
 from mp_crm.workers.history_cleanup import ExecutionHistoryCleanupWorker
-from mp_crm.workers.host import WorkerHost
 from tests.execution_support import request, setup
 from tests.test_execution_history_retention_postgres import age_jobs
 from tests.test_identity_postgres import run_identity_scenario
@@ -175,7 +174,7 @@ def test_completed_barriers_do_not_force_full_table_scans_on_idle_cleanup() -> N
         run = await (await harness.container.get(WorkflowExecutions)).invoke(
             actor.id, workflow, "plan", {"name": "Plan"}
         )
-        await finish(await harness.container.get(WorkerHost))
+        await finish(harness.container)
         async with harness.database.engine.begin() as connection:
             await connection.execute(
                 update(runs).values(

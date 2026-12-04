@@ -1,0 +1,145 @@
+import assert from 'node:assert/strict';
+import { execFileSync, spawnSync } from 'node:child_process';
+import {
+  chmodSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import { deploymentName, sha256 } from './deployment-artifact.mjs';
+
+const project = 'bob-hewer/mp-crm-public';
+const releases = (version) => ({
+  draft: false,
+  published_at: '2026-01-01T00:00:00Z',
+  prerelease: version.startsWith('0.') || version.includes('-'),
+  tag_name: 'v' + version,
+  assets: [
+    deploymentName(version),
+    deploymentName(version) + '.sha256',
+    'release-artifact.json',
+  ].map((name) => ({ name, digest: 'sha256:' + '0'.repeat(64) })),
+});
+
+test('release installer discovers numeric channel order and validates each downloaded asset', (t) => {
+  const temp = mkdtempSync(join(tmpdir(), 'mp-crm-release-install-'));
+  t.after(() => rmSync(temp, { recursive: true, force: true }));
+  const command = (...args) =>
+    spawnSync('python3', ['deploy/release.py', ...args], {
+      encoding: 'utf8',
+      env: { ...process.env, PATH: temp + ':' + process.env.PATH },
+    });
+  // Supply GitHub API and asset responses via the downloader, including its
+  // public digest field. The unpacked archive is produced by the real tar tool.
+  const curl = join(temp, 'curl');
+  writeFileSync(
+    curl,
+    `#!/usr/bin/env python3
+import pathlib, sys
+url = sys.argv[-1]
+base = pathlib.Path(__file__).parent
+if '/releases?' in url: file = 'list.json'
+elif '/tags/' in url: file = 'tag.json'
+else: file = url.rsplit('/', 1)[-1]
+sys.stdout.buffer.write((base / file).read_bytes())
+`,
+  );
+  chmodSync(curl, 0o700);
+  const versions = ['0.11.0', '2.0.0-rc.2', '1.0.9', '1.0.10', '2.0.0-rc.10'];
+  writeFileSync(
+    join(temp, 'list.json'),
+    JSON.stringify([
+      ...versions.map(releases),
+      { ...releases('3.0.0'), draft: true },
+      { ...releases('4.0.0'), assets: [] },
+    ]),
+  );
+  assert.equal(
+    command('list').stdout,
+    '2.0.0-rc.10\tpreview\n2.0.0-rc.2\tpreview\n1.0.10\tstable\n1.0.9\tstable\n0.11.0\tbeta\n',
+  );
+
+  const version = '0.11.0';
+  const name = deploymentName(version);
+  const digest = 'sha256:' + 'b'.repeat(64);
+  const candidate = `ghcr.io/${project}@${digest}`;
+  const commit = 'a'.repeat(40);
+  // Archive only the operational files, using the same relative paths as a release.
+  const archive = join(temp, name);
+  writeFileSync(
+    join(temp, 'release.json'),
+    JSON.stringify({ version, commit, image: candidate }),
+  );
+  execFileSync('tar', [
+    '-czf',
+    archive,
+    'compose.yaml',
+    'compose.https.yaml',
+    'compose.external-postgres.yaml',
+    'deploy/crm.sh',
+    'deploy/release.py',
+    'deploy/storage_snapshot.py',
+    'LICENSE',
+    '-C',
+    temp,
+    '--transform=s#^release.json$#deploy/release.json#',
+    'release.json',
+  ]);
+  const checksum = sha256(readFileSync(archive));
+  writeFileSync(
+    join(temp, name + '.sha256'),
+    checksum.slice(7) + '  ' + name + '\n',
+  );
+  writeFileSync(
+    join(temp, 'release-artifact.json'),
+    JSON.stringify({
+      version,
+      commit,
+      digest,
+      candidate,
+      deployment: { name, checksum },
+    }),
+  );
+  const files = [name, name + '.sha256', 'release-artifact.json'];
+  const tag = {
+    ...releases(version),
+    assets: files.map((name) => ({
+      name,
+      digest: sha256(readFileSync(join(temp, name))),
+    })),
+  };
+  writeFileSync(join(temp, 'tag.json'), JSON.stringify(tag));
+  const destination = join(temp, 'extracted');
+  const result = command('fetch', version, destination);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout.trim(), candidate);
+  assert.deepEqual(
+    JSON.parse(readFileSync(join(destination, 'deploy/release.json'))),
+    {
+      version,
+      commit,
+      image: candidate,
+    },
+  );
+  assert.match(
+    command('unpack', version, temp, destination).stderr,
+    /empty directory/,
+  );
+  writeFileSync(archive, 'corrupted');
+  assert.match(
+    command('fetch', version, destination).stderr,
+    /asset digest mismatch/,
+  );
+  assert.match(
+    command('unpack', version, temp, destination).stderr,
+    /checksum mismatch/,
+  );
+  assert.match(
+    command('unpack', '2.0.0', temp, destination).stderr,
+    /evidence does not match/,
+  );
+});

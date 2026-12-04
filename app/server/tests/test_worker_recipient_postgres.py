@@ -4,12 +4,12 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import replace
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import func, select, update
+from sqlalchemy import select, update
 
 from mp_crm.core.execution.i_job_repository import IJobRepository
 from mp_crm.core.execution.models import HandlerKey, JobRequest
@@ -34,13 +34,21 @@ def test_concurrent_claims_skip_busy_origin_and_expired_lease_recovers() -> None
         actor, _ = await setup(h)
         repository = await h.container.get(IJobRepository)
         uow = await h.container.get(SqlAlchemyUnitOfWork)
+        # Both origins must already be due throughout the race, with all slow
+        # jobs ahead of the healthy origin regardless of wall-clock adjustments.
+        due = datetime(2024, 1, 1, tzinfo=UTC)
         slow = JobRequest(
             HANDLER,
             {},
             context(actor.id),
+            run_at=due,
             recipient_key=recipient_key("https://slow.test/a"),
         )
-        healthy = replace(slow, recipient_key=recipient_key("https://healthy.test/b"))
+        healthy = replace(
+            slow,
+            run_at=due + timedelta(seconds=1),
+            recipient_key=recipient_key("https://healthy.test/b"),
+        )
         queued = await uow.execute(lambda: repository.enqueue_many(tuple([slow] * 300)))
         queued += (await uow.execute(lambda: repository.enqueue(healthy)),)
 
@@ -49,25 +57,22 @@ def test_concurrent_claims_skip_busy_origin_and_expired_lease_recovers() -> None
                 lambda: repository.claim((HANDLER,), uuid4(), LEASE, fair=True)
             )
 
-        oldest = min((item.job.id for item in queued[:-1]), key=str)
+        backlog = sorted(item.job.id for item in queued[:-1])
         claims = [
             value
             for value in await asyncio.gather(*(claim() for _ in range(4)))
             if value is not None
         ]
-        assert {value.job.id for value in claims} == {
-            oldest,
-            queued[-1].job.id,
-        }
-        first = next(value for value in claims if value.job.id == oldest)
+        assert sorted(value.job.id for value in claims) == sorted(
+            [backlog[0], queued[-1].job.id]
+        )
+        first = next(value for value in claims if value.job.id == backlog[0])
         fast = next(value for value in claims if value.job.id == queued[-1].job.id)
         await uow.execute(lambda: repository.complete(fast))
         assert await claim() is None
         async with h.database.engine.begin() as connection:
             await connection.execute(
-                update(jobs)
-                .where(jobs.c.id == first.job.id)
-                .values(leased_until=func.clock_timestamp() - timedelta(seconds=1))
+                update(jobs).where(jobs.c.id == first.job.id).values(leased_until=due)
             )
         recovered = await claim()
         assert recovered is not None
@@ -76,7 +81,7 @@ def test_concurrent_claims_skip_busy_origin_and_expired_lease_recovers() -> None
         await uow.execute(lambda: repository.complete(recovered))
         following = await claim()
         assert following is not None
-        assert following.job.id in {item.job.id for item in queued[:-1]} - {oldest}
+        assert following.job.id == backlog[1]
 
     run_identity_scenario(scenario)
 

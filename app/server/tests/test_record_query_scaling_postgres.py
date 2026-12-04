@@ -499,7 +499,8 @@ def test_existing_record_list_count_and_search_scaling(size: int, variant: str) 
             await measure(harness, definition, size, case, variant)
         await write_cost(harness, definition, size, variant)
 
-    run_identity_scenario(scenario)
+    # The measured plans include real 100,000-row index builds and write cost.
+    run_identity_scenario(scenario, timeout=180)
 
 
 @pytest.mark.parametrize("requested", [50, 200])

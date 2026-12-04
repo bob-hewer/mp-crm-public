@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import replace
+from datetime import timedelta
 from typing import TYPE_CHECKING
 
 import pytest
@@ -28,7 +29,15 @@ from mp_crm.orm.identity.schema import IdentitySchema
 from mp_crm.orm.integrations.tables import subscriptions as subscription_table
 from mp_crm.workers.integration_webhook import IntegrationWebhookWorker
 from mp_crm.workers.ports import WorkerPorts
-from tests.execution_support import OBJECT, ExpectedRollbackError, context, setup
+from tests.execution_support import (
+    ALREADY_DUE,
+    OBJECT,
+    ExpectedRollbackError,
+    backdate_immediate_jobs,
+    context,
+    next_job,
+    setup,
+)
 from tests.test_identity_postgres import run_identity_scenario
 from tests.test_record_trash_postgres import (
     OLD_ARCHIVE_DATE,
@@ -114,6 +123,7 @@ def test_healthy_recipient_passes_ten_blocked_deliveries() -> None:
                         item.version, item.model_revision, {"name": f"Slow {index}"}
                     ),
                 )
+        await backdate_immediate_jobs(harness.database, WEBHOOK_HANDLER)
         await subscriptions.create(
             admin.id,
             command("record.update").model_copy(
@@ -128,6 +138,9 @@ def test_healthy_recipient_passes_ten_blocked_deliveries() -> None:
                 item.id,
                 RecordPatch(item.version, item.model_revision, {"name": "Healthy"}),
             )
+        await backdate_immediate_jobs(
+            harness.database, WEBHOOK_HANDLER, ALREADY_DUE + timedelta(seconds=1)
+        )
         ports = await harness.container.get(WorkerPorts)
         received = asyncio.Event()
 
@@ -205,6 +218,7 @@ def test_outbox_rolls_back_and_create_retry_is_owner_idempotent() -> None:
         rows = await queued(harness)
         assert len(rows) == 1
         assert "a" * 64 not in str(rows)
+        await backdate_immediate_jobs(harness.database, WEBHOOK_HANDLER)
         transport = Transport(await harness.container.get(WorkerPorts))
         worker = await webhook_worker(harness, transport)
         results = await asyncio.gather(worker.once(), worker.once())
@@ -292,7 +306,7 @@ def test_external_events_include_trash_restore_purge_and_flags_are_independent()
         worker = await webhook_worker(harness, transport)
         # Prior events are revoked after physical purge; only the purge occurrence
         # carries its authorized pre-purge identity witness.
-        statuses = [(await worker.once()).status for _ in rows]
+        statuses = [(await next_job(worker.once)).status for _ in rows]
         assert statuses == ["failed", "failed", "failed", "failed", "succeeded"]
         assert {str(delivery.event["type"]) for delivery in transport.deliveries} == {
             "record.purge",
@@ -316,7 +330,7 @@ def test_legacy_archive_subscription_receives_explicit_safe_trash_alias() -> Non
             )
         transport = Transport(await harness.container.get(WorkerPorts))
         worker = await webhook_worker(harness, transport)
-        assert (await worker.once()).status == "succeeded"
+        assert (await next_job(worker.once)).status == "succeeded"
         assert (await worker.once()).status == "idle"
         assert len(transport.deliveries) == 1
         event = transport.deliveries[0].event
@@ -344,16 +358,16 @@ def test_http_retry_and_cancelled_attempt_recover_with_same_event_id() -> None:
         transport = Transport(await harness.container.get(WorkerPorts))
         worker = await webhook_worker(harness, transport)
         transport.retry = True
-        assert (await worker.once()).status == "queued"
+        assert (await next_job(worker.once)).status == "queued"
         async with harness.database.engine.begin() as connection:
             await connection.execute(
                 update(jobs)
                 .where(jobs.c.handler == WEBHOOK_HANDLER.name)
-                .values(run_at=func.now())
+                .values(run_at=jobs.c.created_at)
             )
         transport.hold = True
         transport.started.clear()
-        task = asyncio.create_task(worker.once())
+        task = asyncio.create_task(next_job(worker.once))
         await transport.started.wait()
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
@@ -366,7 +380,7 @@ def test_http_retry_and_cancelled_attempt_recover_with_same_event_id() -> None:
                 .values(leased_until=func.now())
             )
         transport.hold = False
-        assert (await worker.once()).status == "succeeded"
+        assert (await next_job(worker.once)).status == "succeeded"
         assert len(transport.deliveries) == EXPECTED_RECOVERY_ATTEMPTS
         assert (
             len({str(delivery.event["eventId"]) for delivery in transport.deliveries})

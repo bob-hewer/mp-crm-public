@@ -20,7 +20,6 @@ from mp_crm.core.workflows.human_models import HumanSpec
 from mp_crm.orm.workflows.tables import human_tasks
 from mp_crm.records.definitions import parse_definition
 from mp_crm.records.schema import SchemaApplier
-from mp_crm.workers.host import WorkerHost
 from tests.execution_support import OBJECT, document, setup
 from tests.test_identity_postgres import run_identity_scenario
 from tests.test_workflow_runtime_postgres import finish
@@ -170,7 +169,7 @@ def test_event_expression_and_assignee_use_originating_snapshot_after_later_edit
                     },
                 ),
             )
-        await finish(await harness.container.get(WorkerHost))
+        await finish(harness.container)
         await assert_waiting(
             harness,
             actor.id,
@@ -242,7 +241,7 @@ def test_created_relation_result_and_exact_expression_are_reused_by_human_step()
         await service.publish(actor.id, workflow, 1)
         executions = await harness.container.get(WorkflowExecutions)
         await executions.invoke(actor.id, workflow, "typed-output", {})
-        await finish(await harness.container.get(WorkerHost))
+        await finish(harness.container)
         await assert_waiting(
             harness, actor.id, workflow, actor.id, f"42 / 100.25 / {actor.id} / 1"
         )

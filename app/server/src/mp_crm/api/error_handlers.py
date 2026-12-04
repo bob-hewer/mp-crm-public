@@ -1,6 +1,7 @@
 """Safe public errors: no SQL parameters, passwords, cookies or validation input."""
 
 import logging
+from traceback import walk_tb
 from typing import overload
 from uuid import uuid4
 
@@ -9,8 +10,9 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
+from psycopg import Error as PostgresError
 from pydantic import BaseModel
-from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+from sqlalchemy.exc import DBAPIError, IntegrityError, SQLAlchemyError
 from starlette.exceptions import HTTPException
 from starlette.websockets import WebSocket
 
@@ -244,7 +246,18 @@ async def expected_error(
 
 def _infrastructure_error(request: Request, error: Exception) -> JSONResponse:
     if isinstance(error, (SQLAlchemyError, HashingError, IdentitySchemaError)):
-        logger.error("Authentication infrastructure failed: %s", type(error).__name__)
+        original = error.orig if isinstance(error, DBAPIError) else None
+        sqlstate = original.sqlstate if isinstance(original, PostgresError) else None
+        stack = "\n".join(
+            f"  {frame.f_code.co_filename}:{line} in {frame.f_code.co_name}"
+            for frame, line in walk_tb(error.__traceback__)
+        )
+        logger.error(
+            "Authentication infrastructure failed: %s (SQLSTATE %s)\n%s",
+            type(error).__name__,
+            sqlstate or "n/a",
+            stack or "No traceback available",
+        )
         return error_response(
             request,
             503,

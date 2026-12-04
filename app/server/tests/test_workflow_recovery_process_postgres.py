@@ -21,7 +21,7 @@ from mp_crm.core.workflows.executions import WorkflowExecutions
 from mp_crm.orm.execution.tables import attempts, jobs
 from mp_crm.records.reader import RecordReader
 from mp_crm.workers.host import WorkerHost
-from tests.execution_support import OBJECT, setup
+from tests.execution_support import OBJECT, next_job, setup
 from tests.test_identity_postgres import run_identity_scenario
 from tests.workflow_recovery_receiver import Receiver
 
@@ -112,14 +112,17 @@ async def crash(config: Path, point: str) -> int:
         return code
 
 
-async def restart(config: Path) -> None:
-    async with child(config) as (process, _worker_id):
+async def restart(config: Path, *, retry_attempt: bool = False) -> None:
+    point = "retry_attempt" if retry_attempt else "none"
+    async with child(config, point) as (process, _worker_id):
         output, errors = await asyncio.to_thread(
             process.communicate, timeout=PROCESS_SECONDS
         )
         assert process.returncode == 0, errors
         observations = [json.loads(line) for line in output.splitlines()]
         assert observations
+        if retry_attempt and observations[-1]["external"]["status"] == "queued":
+            return
         assert observations[-1]["internal"]["status"] == "idle"
         assert observations[-1]["external"]["status"] == "idle"
 
@@ -171,9 +174,8 @@ async def prepare(
     executions = await harness.container.get(WorkflowExecutions)
     run = await executions.invoke(actor.id, workflow_id, "p6", {})
     # Keep the kill gate on a real record-creating step, rather than the trigger.
-    assert (
-        await (await harness.container.get(WorkerHost)).once()
-    ).status == "succeeded"
+    worker = await harness.container.get(WorkerHost)
+    assert (await next_job(worker.once)).status == "succeeded"
     config = harness.settings.file_storage_root / "recovery-process.json"
     config.write_text(
         json.dumps(
@@ -230,9 +232,8 @@ def test_kill_matrix_recovers_after_two_process_restarts(point: str) -> None:
             actor, run, config = await prepare(harness, origin)
             executions = await harness.container.get(WorkflowExecutions)
             if point in {"remote_accept", "during_retry"}:
-                assert (
-                    await (await harness.container.get(WorkerHost)).once()
-                ).status == "succeeded"
+                worker = await harness.container.get(WorkerHost)
+                assert (await next_job(worker.once)).status == "succeeded"
             crash_at = "before_commit" if point == "cancel_before_commit" else point
             exit_code = await crash(config, crash_at)
             # Killing the worker never changes the receiver's accepted effect.
@@ -305,11 +306,12 @@ def test_real_http_retry_is_bounded_visible_and_manual_replay_keeps_effect_key()
             executions = await harness.container.get(WorkflowExecutions)
             operations = await harness.container.get(JobAdministration)
             for attempt in range(EXPECTED_ATTEMPTS):
-                await restart(config)
+                await restart(config, retry_attempt=True)
                 current = await executions.get(actor.id, run.id)
                 job_id = UUID(str(current["jobId"]))
                 job = await operations.get(actor.id, job_id)
                 assert job.attempts == attempt + 1
+                assert receiver.counts() == (1, attempt + 1)
                 if attempt + 1 < EXPECTED_ATTEMPTS:
                     assert job.status == "queued"
                     await wait_due(harness, job_id, lease=False)

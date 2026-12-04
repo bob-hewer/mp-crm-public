@@ -53,6 +53,7 @@ async def prepared_client(
     h: IdentityHarness,
     *,
     namespace: str | None = None,
+    cache_timeout_seconds: float = 1,
     containers: list[AsyncContainer] | None = None,
 ) -> AsyncGenerator[httpx.AsyncClient]:
     if _REDIS_URL is None:
@@ -65,7 +66,7 @@ async def prepared_client(
         | {
             "cache_redis_url": _REDIS_URL,
             "cache_namespace": namespace,
-            "cache_timeout_seconds": 0.1,
+            "cache_timeout_seconds": cache_timeout_seconds,
         }
     )
     app = create_app(settings)
@@ -124,17 +125,24 @@ async def prepared_client(
             await cleanup.close()
 
 
+async def prepared_response(
+    client: httpx.AsyncClient, token: str | None = None
+) -> httpx.Response:
+    headers = {} if token is None else {"Cookie": f"{COOKIE}={token}"}
+    with request_profile() as profile:
+        response = await client.get(_PROTECTED, headers=headers)
+        assert not profile.sql
+    return response
+
+
 async def assert_prepared_response(
     client: httpx.AsyncClient,
     expected: HTTPStatus,
     *,
     token: str | None = None,
 ) -> None:
-    headers = {} if token is None else {"Cookie": f"{COOKIE}={token}"}
-    with request_profile() as profile:
-        response = await client.get(_PROTECTED, headers=headers)
-        assert response.status_code == expected, response.text
-        assert not profile.sql
+    response = await prepared_response(client, token)
+    assert response.status_code == expected, response.text
 
 
 async def stored_session(h: IdentityHarness, token: str) -> StoredSession:
@@ -275,7 +283,7 @@ def test_prepared_expiry_uses_exact_clock_boundary(
 
 def test_backend_outage_fails_closed_without_auth_sql_then_recovers() -> None:
     async def scenario(h: IdentityHarness) -> None:
-        async with prepared_client(h) as client:
+        async with prepared_client(h, cache_timeout_seconds=0.1) as client:
             await login_client(client)
             await assert_prepared_response(client, HTTPStatus.OK)
 
@@ -300,7 +308,14 @@ def test_backend_outage_fails_closed_without_auth_sql_then_recovers() -> None:
                     asyncio.get_running_loop().time() - started
                     < _UNAVAILABLE_BOUND_SECONDS
                 )
-            await asyncio.sleep(0.35)
-            await assert_prepared_response(client, HTTPStatus.OK)
+            async with asyncio.timeout(5):
+                while True:
+                    recovered = await prepared_response(client)
+                    if recovered.status_code == HTTPStatus.OK:
+                        break
+                    assert recovered.status_code == HTTPStatus.SERVICE_UNAVAILABLE, (
+                        recovered.text
+                    )
+                    await asyncio.sleep(0.025)
 
     run_identity_scenario(scenario, timeout=60)

@@ -44,7 +44,7 @@ for (const popup of [false, true]) {
       expect(geometry.message.top).toBeGreaterThanOrEqual(geometry.body.top);
       expect(geometry.message.bottom).toBeLessThanOrEqual(geometry.body.bottom + 1);
       expect(geometry.message.bottom).toBeLessThanOrEqual(geometry.cell.bottom + 1);
-      expect(await edited.evaluate((row) => row.getBoundingClientRect().height)).toBeGreaterThan(
+      expect(await edited.evaluate((row) => row.getBoundingClientRect().height)).toBe(
         originalHeight,
       );
       expect(await untouched.evaluate((row) => row.getBoundingClientRect().height)).toBe(

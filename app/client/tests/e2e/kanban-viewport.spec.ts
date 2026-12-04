@@ -81,7 +81,7 @@ test('table, board and calendar use header actions to discard or submit the crea
     const title = card.locator('.record-title-field').getByRole('textbox');
     await title.fill('Discarded draft');
     await expect(card.locator('form button[type="submit"]')).toHaveCount(0);
-    await header.getByRole('button', { name: 'Отменить создание' }).click();
+    await header.getByRole('button', { name: 'Отмена', exact: true }).click();
     await expect(title).toHaveCount(0);
     expect(await page.evaluate(() => sessionStorage.getItem('fixture-created-record'))).toBeNull();
     await create.click();
@@ -95,7 +95,7 @@ test('table, board and calendar use header actions to discard or submit the crea
       ).toMatchObject({
         values: { name: 'Calendar creation' },
       });
-    } else await header.getByRole('button', { name: 'Отменить создание' }).click();
+    } else await header.getByRole('button', { name: 'Отмена', exact: true }).click();
   }
 });
 
@@ -244,10 +244,12 @@ test('kanban and calendar share rounded corners and equal side and bottom insets
   const calendarInsets = () =>
     calendar.evaluate((element) => {
       const parent = element.closest('.records-split__list')!;
+      // The backlog controls share the calendar's horizontal space. Measure the complete view.
+      const calendarView = element.closest('.crm-calendar')!;
       const viewport = element.closest('.app-content')!;
       const rect = element.getBoundingClientRect();
       return {
-        left: rect.left - viewport.getBoundingClientRect().left,
+        left: calendarView.getBoundingClientRect().left - viewport.getBoundingClientRect().left,
         bottom:
           parent.getBoundingClientRect().top + parent.clientTop + parent.clientHeight - rect.bottom,
       };

@@ -423,7 +423,7 @@ def test_grouped_and_hydrated_growth(
                     )
                 )
 
-    run_identity_scenario(scenario)
+    run_identity_scenario(scenario, timeout=60)
 
 
 @pytest.mark.parametrize("target_count", [10, 100, 1000])

@@ -65,7 +65,7 @@ def _mapping(value: object) -> dict[str, object]:
     return cast("dict[str, object]", value)
 
 
-def _documents() -> list[dict[str, object]]:
+def _documents(*, parent_inverse: str = "auto") -> list[dict[str, object]]:
     def plain(key: str, extras: dict[str, object] | None = None) -> dict[str, object]:
         return {
             "formatVersion": 2,
@@ -121,6 +121,7 @@ def _documents() -> list[dict[str, object]]:
         "parent": {
             "kind": "polymorphic_to_one",
             "sourceField": "parent",
+            "inverseGeneration": parent_inverse,
             "allowedTargets": ["RelationProject", "RelationTag"],
         },
         "contexts": {
@@ -140,13 +141,17 @@ def _documents() -> list[dict[str, object]]:
 
 
 async def prepare_test_records(
-    client: httpx.AsyncClient, harness: IdentityHarness
+    client: httpx.AsyncClient, harness: IdentityHarness, *, parent_inverse: str = "auto"
 ) -> Case:
     case = await setup_access_scenario(client, harness)
     applier = await harness.container.get(SchemaApplier)
     async with harness.database.engine.begin() as connection:
         await applier.apply_definitions(
-            connection, [parse_definition(item) for item in _documents()]
+            connection,
+            [
+                parse_definition(item)
+                for item in _documents(parent_inverse=parent_inverse)
+            ],
         )
     return case
 

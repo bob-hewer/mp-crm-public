@@ -137,7 +137,11 @@ watch(mainDetails, (element) => {
   mainSize?.disconnect();
   if (!element || typeof ResizeObserver === 'undefined') return;
   mainSize = new ResizeObserver(([entry]) => {
-    if (!entry || !element.closest('.widget-layout[data-presentation="full"]')) return;
+    if (
+      !entry ||
+      !element.closest(':is(.widget-layout, .card-layout-v5)[data-presentation="full"]')
+    )
+      return;
     const size = entry.contentRect.height;
     if (size > 0) element.parentElement?.style.setProperty('--summary-image-size', `${size}px`);
   });

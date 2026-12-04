@@ -25,6 +25,12 @@ from mp_crm.records.writer import RecordWriter
 from mp_crm.workers.host import LEASE, WorkerHost
 from mp_crm.workers.record_trash_cleanup import RecordTrashCleanupWorker
 from mp_crm.workers.record_trash_purge import TRASH_PURGE_HANDLER
+from tests.execution_support import (
+    ALREADY_DUE,
+    backdate_immediate_jobs,
+    next_job,
+    pending_jobs,
+)
 from tests.test_identity_postgres import run_identity_scenario
 from tests.test_record_trash_postgres import OLD_ARCHIVE_DATE, set_trash_date
 from tests.test_relation_collection_scaling_postgres import ANCHOR, seed
@@ -58,7 +64,7 @@ def test_budget_recovery_after_progress_preserves_unknown_total() -> None:
     async def scenario(harness: IdentityHarness) -> None:
         await prepare(harness)
         worker = await harness.container.get(WorkerHost)
-        first = await worker.once()
+        first = await next_job(worker.once)
         assert first.status == "queued"
         assert first.job_id is not None
         job_id = first.job_id
@@ -78,12 +84,12 @@ def test_budget_recovery_after_progress_preserves_unknown_total() -> None:
             return await original(entries)
 
         with patch.object(dynamic, "resolve_many", side_effect=reject):
-            assert (await worker.once()).status == "queued"
+            assert (await next_job(worker.once)).status == "queued"
         current = await uow.execute(lambda: repository.get(job_id))
         assert current.processed == SMALL_UNLINKS
         assert current.total is None
         assert json_object(current.payload_json)["batchLimit"] == TRASH_EDGE_BATCH // 2
-        assert (await worker.once()).status == "succeeded"
+        assert (await next_job(worker.once)).status == "succeeded"
         current = await uow.execute(lambda: repository.get(job_id))
         assert current.processed == SMALL_UNLINKS + 1
         assert current.total == current.processed
@@ -95,6 +101,7 @@ def test_budget_recovery_after_progress_preserves_unknown_total() -> None:
 def test_budget_recovery_never_revives_lost_or_cancelled_claim(fence: str) -> None:
     async def scenario(harness: IdentityHarness) -> None:
         (record_id,) = await prepare(harness)
+        await backdate_immediate_jobs(harness.database, TRASH_PURGE_HANDLER)
         repository = await harness.container.get(IJobRepository)
         uow = await harness.container.get(IUnitOfWork)
         claim = await uow.execute(
@@ -131,7 +138,7 @@ def test_budget_recovery_never_revives_lost_or_cancelled_claim(fence: str) -> No
                         await connection.execute(
                             update(jobs)
                             .where(jobs.c.id == selected.job.id)
-                            .values(leased_until=func.clock_timestamp() - LEASE)
+                            .values(leased_until=ALREADY_DUE)
                         )
                     if fence == "reclaimed":
                         remote = await other.get(IJobRepository)
@@ -194,7 +201,12 @@ def test_poison_record_is_visible_and_cannot_starve_other_retention_jobs() -> No
         with patch.object(dynamic, "resolve_many", side_effect=reject):
             outcomes: list[str] = []
             for _ in range(20):
-                result = await worker.once()
+                result = await next_job(
+                    worker.once,
+                    pending_work=lambda: pending_jobs(
+                        harness.database, (TRASH_PURGE_HANDLER,)
+                    ),
+                )
                 outcomes.append(result.status)
                 if result.status == "idle":
                     break

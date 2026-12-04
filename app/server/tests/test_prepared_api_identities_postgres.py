@@ -14,6 +14,7 @@ from uuid import UUID, uuid4
 
 import httpx
 import pytest
+from redis.asyncio import from_url
 
 from mp_crm.api.integration_schemas import IntegrationGrantResponse
 from mp_crm.bootstrap import create_app
@@ -35,6 +36,7 @@ from mp_crm.orm.execution.cache_revisions import read_revisions
 from mp_crm.records.metadata_publication import MetadataPublication
 from mp_crm.records.registry import Registry
 from mp_crm.security.auth_tokens import token_digest
+from tests.prepared_cache_support import wait_for_redis_expiry
 from tests.test_auth_postgres import ORIGIN, login_client
 from tests.test_identity_postgres import password_value, run_identity_scenario
 from tests.test_metadata_publication_postgres import setup
@@ -114,6 +116,16 @@ async def ready_session(case: _PreparedCase) -> PreparedSessionAuthentication:
     )
 
 
+async def wait_past_observer_lease() -> None:
+    # The producer may renew or replace its 500 ms lease during a bulk phase.
+    # An independent key expires on the same Redis clock even while renewals run.
+    assert _REDIS_URL is not None
+    clock_key = f"observer-expiry-test:{uuid4().hex}"
+    async with from_url(_REDIS_URL) as probe:
+        assert await probe.set(clock_key, b"waiting", px=700)
+    await wait_for_redis_expiry(_REDIS_URL, clock_key, 700)
+
+
 @pytest.mark.parametrize(
     "phase", ["renew_payloads", "_rebind_unchanged", "retain_payloads"]
 )
@@ -143,7 +155,7 @@ def test_observer_lease_survives_slow_bulk_phase(phase: str) -> None:
                         await entered.wait()
                     # The actual Redis observer expires at 500 ms. Simulate a
                     # bulk I/O phase exceeding it while the producer stays alive.
-                    await asyncio.sleep(0.7)
+                    await wait_past_observer_lease()
                     assert (await ready_session(case)).session == before.session
                 finally:
                     release.set()
@@ -221,7 +233,7 @@ def test_late_bulk_cannot_restore_remote_revoked_generation(
                             f"{current['metadata']:020d}{current['identity']:020d}"
                         ).encode("ascii")
                         assert await runtime.sessions.renew_observer(generation)
-                    await asyncio.sleep(0.7)
+                    await wait_past_observer_lease()
                     with pytest.raises(AccessSchemaError):
                         await access.execute_actor(login.token, callback, read=True)
                 finally:
@@ -293,7 +305,7 @@ def test_final_confirmation_requires_fresh_source(phase: str) -> None:
                 pytest.raises(AccessSchemaError, match="Source proof expired"),
             ):
                 await runtime.refresh()
-            await asyncio.sleep(0.7)
+            await wait_past_observer_lease()
             with pytest.raises(AccessSchemaError):
                 await ready_session(case)
             unavailable = False

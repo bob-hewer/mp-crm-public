@@ -11,10 +11,6 @@ from uuid import uuid4
 import pytest
 from sqlalchemy import update
 
-from mp_crm.cache.redis_backend import RedisCacheBackend
-from mp_crm.core.cache.publication import PublicationStore
-from mp_crm.core.cache.shared import SharedCache
-from mp_crm.core.config import Settings
 from mp_crm.core.configuration.i_repository import IConfigurationRepository
 from mp_crm.orm.calculations.locking import lock_calculations, set_operation_mode
 from mp_crm.orm.configuration.repository import ConfigurationRepository
@@ -28,6 +24,7 @@ from mp_crm.presentation.layout_queries import LayoutQueries
 from mp_crm.presentation.layouts import KINDS
 from mp_crm.records.registry import Registry
 from tests.execution_support import ExpectedRollbackError
+from tests.prepared_cache_support import redis_publication
 from tests.presentation_support import ENTITY, apply, layout
 from tests.test_identity_postgres import run_identity_scenario
 
@@ -49,12 +46,8 @@ def test_shared_ui_prepared_projection_and_layout_only_publication() -> None:
         queries = await harness.container.get(LayoutQueries)
         expected = {kind: await queries.get(admin.id, ENTITY, kind) for kind in KINDS}
         registry = await harness.container.get(Registry)
-        backend = RedisCacheBackend(Settings.model_validate({"cache_redis_url": url}))
         namespace = "prepared-ui-" + uuid4().hex
-        cache, store = (
-            SharedCache(backend, namespace, 1),
-            PublicationStore(backend, namespace, 1),
-        )
+        backend, cache, store = redis_publication(url, namespace)
         owner = PresentationPublicationRuntime(
             harness.database.engine, registry, cache, store
         )

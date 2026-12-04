@@ -183,7 +183,7 @@ def test_retention_unlink_captures_proven_trash_and_survives_final_purge() -> No
                 )
                 is None
             )
-        await finish(worker)
+        await finish(harness.container)
         executions = await harness.container.get(WorkflowExecutions)
         [run] = await executions.page(author.id, workflow)
         result = await executions.get(author.id, UUID(str(run["id"])))

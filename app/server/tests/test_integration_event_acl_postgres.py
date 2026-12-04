@@ -20,12 +20,12 @@ from mp_crm.core.access.role_policies import RolePolicies
 from mp_crm.core.contracts import IUnitOfWork
 from mp_crm.core.execution.context import execution_context
 from mp_crm.core.identity.virtual_identities import VirtualIdentities
-from mp_crm.core.integrations.models import SubscriptionCreate
+from mp_crm.core.integrations.models import WEBHOOK_HANDLER, SubscriptionCreate
 from mp_crm.core.integrations.subscriptions import EventSubscriptions
 from mp_crm.records.definitions import parse_definition
 from mp_crm.records.schema import SchemaApplier
 from mp_crm.workers.ports import WorkerPorts
-from tests.execution_support import context
+from tests.execution_support import context, next_job, pending_jobs
 from tests.test_access_postgres import (
     BUSINESS,
     permission_rules,
@@ -107,7 +107,7 @@ def test_api_acl_registration_and_revocation_preserve_mutations() -> None:
             )
         transport = Transport(await harness.container.get(WorkerPorts))
         worker = await webhook_worker(harness, transport)
-        assert (await worker.once()).status == "succeeded"
+        assert (await next_job(worker.once)).status == "succeeded"
         assert transport.deliveries[0].event["changedFields"] == ["name", "updatedAt"]
         assert "Still hidden" not in str(transport.deliveries[0])
         current_version = item.version
@@ -134,7 +134,7 @@ def test_api_acl_registration_and_revocation_preserve_mutations() -> None:
                 ),
             )
         await permission_rules(harness, case, permit_test_user(scope="denied"))
-        assert (await worker.once()).status == "failed"
+        assert (await next_job(worker.once)).status == "failed"
         assert len(transport.deliveries) == 1
         with execution_context(context(case.admin_id)):
             item = await commands.update(
@@ -258,8 +258,8 @@ def test_own_scope_delete_witness_and_relate_unrelate_use_common_journal() -> No
             )
         transport = Transport(await harness.container.get(WorkerPorts))
         worker = await webhook_worker(harness, transport)
-        assert (await worker.once()).status == "succeeded"
-        assert (await worker.once()).status == "succeeded"
+        assert (await next_job(worker.once)).status == "succeeded"
+        assert (await next_job(worker.once)).status == "succeeded"
         assert [delivery.event["type"] for delivery in transport.deliveries] == [
             "relation.link",
             "relation.unlink",
@@ -277,7 +277,12 @@ def test_own_scope_delete_witness_and_relate_unrelate_use_common_journal() -> No
                 other.id,
                 RecordVersionChange(other.version, model_revision),
             )
-        while (await worker.once()).status != "idle":
+        while (
+            await next_job(
+                worker.once,
+                pending_work=lambda: pending_jobs(harness.database, (WEBHOOK_HANDLER,)),
+            )
+        ).status != "idle":
             pass
         scoped = [
             delivery

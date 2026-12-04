@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+from datetime import timedelta
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 
 from mp_crm.bootstrap.container import create_container
 from mp_crm.core.access.i_access_repository import IAccessRepository
@@ -151,7 +152,7 @@ def test_large_retention_recovers_budget_and_projects_private_proof() -> None:
         assert (
             await (await harness.container.get(WorkerHost)).execute_claim(claim)
         ).status == "queued"
-        # More than1000 selected deliveries fails at flush, after tentative edge
+        # More than 1000 selected deliveries fails at flush, after tentative edge
         # removal/audit inserts; recovery may only commit the smaller job payload.
         async with harness.database.engine.connect() as connection:
             assert (
@@ -172,9 +173,20 @@ def test_large_retention_recovers_budget_and_projects_private_proof() -> None:
         assert attempts[0]["failureCode"] == "journal_limit"
         restarted = create_container(harness.settings)
         try:
+            # A restarted worker can observe an idle poll while the durable
+            # continuation is still queued for a later database timestamp.
+            async with harness.database.engine.begin() as connection:
+                await connection.execute(
+                    update(jobs)
+                    .where(jobs.c.id == claim.job.id)
+                    .values(run_at=func.clock_timestamp() + timedelta(seconds=1))
+                )
             await drain_trash(restarted)
         finally:
             await restarted.close()
+        finished = await uow.execute(lambda: repository.get(claim.job.id))
+        assert finished.status == "succeeded"
+        assert finished.processed == LARGE_LINKS + 2
         async with harness.database.engine.connect() as connection:
             queued = tuple(
                 (
@@ -194,8 +206,5 @@ def test_large_retention_recovers_budget_and_projects_private_proof() -> None:
                 )
                 is None
             )
-        finished = await uow.execute(lambda: repository.get(claim.job.id))
-        assert finished.status == "succeeded"
-        assert finished.processed == LARGE_LINKS + 2
 
     run_identity_scenario(scenario, timeout=180)

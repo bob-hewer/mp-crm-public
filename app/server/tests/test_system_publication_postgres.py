@@ -44,6 +44,34 @@ def scalar_cases() -> tuple[ScalarCase, ...]:
         ScalarCase("integer", {"min": 0, "max": 3}, 1, (0, 3), (-1, 4)),
         ScalarCase("duration", {}, 1, (0, 315576000), (-1, 315576001)),
         ScalarCase("boolean", {"nullable": False}, default=False, accepted=(True,)),
+        ScalarCase(
+            "email",
+            {"minLength": 3, "maxLength": 32},
+            "a@example.com",
+            ("b@example.com",),
+            ("a", "a" * 33),
+        ),
+        ScalarCase(
+            "phone",
+            {"minLength": 3, "maxLength": 16},
+            "+442079460018",
+            ("+33123456789",),
+            ("+1", "0" * 17),
+        ),
+        ScalarCase(
+            "multi_email",
+            {"minItems": 1, "maxItems": 2},
+            ("a@example.com",),
+            (["a@example.com", "b@example.com"],),
+            ([], ["a@example.com"] * 3, [None]),
+        ),
+        ScalarCase(
+            "multi_phone",
+            {"minItems": 1, "maxItems": 2},
+            ("+442079460018",),
+            (["+442079460018", "+33123456789"],),
+            ([], ["+442079460018"] * 3, [None]),
+        ),
         ScalarCase("date", {}, date(2026, 10, 9)),
         ScalarCase("datetime", {}, datetime(2026, 10, 9, tzinfo=UTC)),
         ScalarCase("rich_text", {}, {"type": "doc", "content": []}),
@@ -167,11 +195,11 @@ async def verify_scalar(case: RoleHarness, sample: ScalarCase) -> None:
         reference_type, capability_type = reflected
         assert reference_type == capability_type
         for value in (sample.default, *sample.accepted):
-            assert await accepts(owner, reference, value)
-            assert await accepts(owner, user_column, value)
+            assert await accepts(owner, reference, value), (sample.kind, value)
+            assert await accepts(owner, user_column, value), (sample.kind, value)
         for value in sample.rejected:
-            assert not await accepts(owner, reference, value)
-            assert not await accepts(owner, user_column, value)
+            assert not await accepts(owner, reference, value), (sample.kind, value)
+            assert not await accepts(owner, user_column, value), (sample.kind, value)
         # SQL NULL is explicit: JSONB's application encoder uses JSON null for None.
         for table in (reference, user_column):
             assert not await accepts(owner, table, text("NULL"))

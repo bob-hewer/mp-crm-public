@@ -23,6 +23,7 @@ from mp_crm.core.access.role_policies import RolePolicies
 from mp_crm.core.config import Settings
 from mp_crm.core.contracts import IUnitOfWork
 from mp_crm.core.execution.context import actor_context, execution_context
+from mp_crm.core.execution.handler_registry import HandlerRegistry
 from mp_crm.core.execution.i_change_recorder import IChangeRecorder
 from mp_crm.core.execution.i_job_repository import IJobRepository
 from mp_crm.core.execution.job_administration import JobAdministration
@@ -53,7 +54,15 @@ from mp_crm.records.writer import RecordWriter
 from mp_crm.workers.host import WorkerHost
 from mp_crm.workers.ports import WorkerPorts
 from mp_crm.workers.workflow_http import WorkflowHttpWorker
-from tests.execution_support import OBJECT, context, document, history, setup
+from tests.execution_support import (
+    OBJECT,
+    context,
+    document,
+    history,
+    next_job,
+    pending_jobs,
+    setup,
+)
 from tests.test_identity_postgres import run_identity_scenario
 from tests.test_record_trash_postgres import (
     OLD_ARCHIVE_DATE,
@@ -295,9 +304,9 @@ def test_unproven_legacy_jobs_fail_before_any_record_or_http_effect(lane: str) -
                     await restarted.get(WorkflowStepScheduler),
                     transport,
                 )
-                result = await worker.once()
+                result = await next_job(worker.once)
             else:
-                result = await (await restarted.get(WorkerHost)).once()
+                result = await next_job((await restarted.get(WorkerHost)).once)
             assert result.status == "failed"
         finally:
             await restarted.close()
@@ -352,14 +361,16 @@ def test_system_can_author_but_never_be_workflow_effective_principal(lane: str) 
         transport = ForbiddenTransport()
         try:
             if lane == "http":
-                result = await WorkflowHttpWorker(
-                    await restarted.get(WorkerPorts),
-                    await restarted.get(IWorkflowExecutionRepository),
-                    await restarted.get(WorkflowStepScheduler),
-                    transport,
-                ).once()
+                result = await next_job(
+                    WorkflowHttpWorker(
+                        await restarted.get(WorkerPorts),
+                        await restarted.get(IWorkflowExecutionRepository),
+                        await restarted.get(WorkflowStepScheduler),
+                        transport,
+                    ).once
+                )
             else:
-                result = await (await restarted.get(WorkerHost)).once()
+                result = await next_job((await restarted.get(WorkerHost)).once)
             assert result.status == "failed"
         finally:
             await restarted.close()
@@ -456,13 +467,15 @@ def test_deleted_publisher_after_enqueue_and_restart_cannot_execute(stage: str) 
         await publish(harness, author.id, draft("schedule", author.id))
         if stage == "step":
             assert (
-                await (await harness.container.get(WorkerHost)).once()
+                await next_job((await harness.container.get(WorkerHost)).once)
             ).status == "succeeded"
         # Trusted fixture of an identity removed by its domain owner/restore.
         await set_trash_date(harness, author.id, datetime.now(UTC))
         restarted = create_container(harness.settings)
         try:
-            assert (await (await restarted.get(WorkerHost)).once()).status == "failed"
+            assert (
+                await next_job((await restarted.get(WorkerHost)).once)
+            ).status == "failed"
         finally:
             await restarted.close()
         assert await (await harness.container.get(RecordReader)).count(OBJECT) == 1
@@ -576,9 +589,9 @@ def test_purge_read_own_subscription_never_receives_other_private_record_identit
                 await uow.execute(repository.revision),
                 (*permissions, Permission(OBJECT, "read", "denied")),
             )
-            assert (await worker.once()).status == "failed"
+            assert (await next_job(worker.once)).status == "failed"
         else:
-            await finish(worker)
+            await finish(harness.container)
         runs = await harness.container.get(IWorkflowExecutionRepository)
         assert len(await uow.execute(lambda: runs.page(workflow, 10, 0))) == (
             1 if scope_after_enqueue == "own" else 0
@@ -684,7 +697,7 @@ def test_trash_delete_rechecks_current_row_visibility_before_invocation() -> Non
             (*permissions, Permission(OBJECT, "read", "own")),
         )
         assert (
-            await (await harness.container.get(WorkerHost)).once()
+            await next_job((await harness.container.get(WorkerHost)).once)
         ).status == "failed"
         assert await (await harness.container.get(RecordReader)).count(OBJECT) == 0
 
@@ -716,10 +729,10 @@ def test_purge_uses_system_initiator_but_only_publisher_current_acl(
         await cleanup_trash(harness)
         worker = await harness.container.get(WorkerHost)
         if revoke:
-            assert (await worker.once()).status == "failed"
+            assert (await next_job(worker.once)).status == "failed"
             assert (await worker.once()).status == "idle"
         else:
-            await finish(worker)
+            await finish(harness.container)
         reader = await harness.container.get(RecordReader)
         assert await reader.count(OBJECT) == (0 if revoke else 1)
         if not revoke:
@@ -757,7 +770,7 @@ def test_blocked_publisher_after_enqueue_restart_and_retry_never_gains_other_aut
         )
         if stage == "step":
             assert (
-                await (await harness.container.get(WorkerHost)).once()
+                await next_job((await harness.container.get(WorkerHost)).once)
             ).status == "succeeded"
         uow = await harness.container.get(IUnitOfWork)
         accounts = await harness.container.get(IAccountRepository)
@@ -768,7 +781,7 @@ def test_blocked_publisher_after_enqueue_restart_and_retry_never_gains_other_aut
         try:
             async with prepared_caches(restarted, role="worker"):
                 assert (
-                    await (await restarted.get(WorkerHost)).once()
+                    await next_job((await restarted.get(WorkerHost)).once)
                 ).status == "failed"
         finally:
             await restarted.close()
@@ -801,8 +814,12 @@ def test_blocked_publisher_after_enqueue_restart_and_retry_never_gains_other_aut
             async with prepared_caches(restarted, role="worker"):
                 worker = await restarted.get(WorkerHost)
                 outcomes: list[str] = []
+                handlers = (await restarted.get(HandlerRegistry)).keys()
                 for _ in range(5):
-                    result = await worker.once()
+                    result = await next_job(
+                        worker.once,
+                        pending_work=lambda: pending_jobs(harness.database, handlers),
+                    )
                     if result.status == "idle":
                         break
                     outcomes.append(result.status)

@@ -1,4 +1,6 @@
 import { ref } from 'vue';
+import { applyFixtureResources } from './configuration-resources';
+import { ApiError } from '@core/http/errors';
 import type { IHttpClient } from '@core/http/i-http-client';
 import type { ObjectDescriptor } from '@core/metadata/contracts';
 import type { LayoutDocument } from '@core/layouts/contracts';
@@ -51,6 +53,8 @@ export function authoringFixture(
       if (path.endsWith('/editor'))
         return decoder.parse({
           formatVersion: 1,
+          envelopeFields: {},
+          fieldSettingsPolicy: {},
           types: [],
           derivedTypes: [],
           relationKinds: [],
@@ -59,38 +63,14 @@ export function authoringFixture(
           publication: {},
         });
       const body = options?.body;
-      if (!body || typeof body !== 'object' || !('bundle' in body))
-        throw new Error('Missing fixture bundle');
-      const bundle = bundleSchema.parse(body.bundle);
-      if (
-        bundle.layouts.some((layout) =>
-          [layout, ...(layout.legacyLayouts ?? [])].some(
-            (document) => 'revision' in document || 'policyRevision' in document,
-          ),
-        )
-      )
-        throw new Error('Unsupported properties in layout');
-      if (path.endsWith('/plan'))
-        return decoder.parse({
-          baseRevision: current.revision,
-          sourceDigest: JSON.stringify(bundle),
-          plan: {},
-          applied: false,
-        });
-      if (path.endsWith('/publish')) {
+      if (path.endsWith('/configuration/resources')) {
         const failure = sessionStorage.getItem('geometry-publication-error');
         if (failure) {
           sessionStorage.removeItem('geometry-publication-error');
-          throw new Error(failure);
+          throw new ApiError(422, 'CONFIGURATION_INVALID', failure);
         }
-        if (
-          !('expectedRevision' in body) ||
-          body.expectedRevision !== current.revision ||
-          !('expectedSourceDigest' in body) ||
-          body.expectedSourceDigest !== JSON.stringify(bundle)
-        )
-          throw new Error('Fixture publication conflict');
-        current = { revision: String(Number(current.revision) + 1), bundle: cloneJson(bundle) };
+        const bundle = applyFixtureResources(current, body);
+        current = { revision: String(Number(current.revision) + 1), bundle };
         sessionStorage.setItem('geometry-authoring', JSON.stringify(current));
         return decoder.parse({
           revision: current.revision,

@@ -9,6 +9,7 @@ from unittest.mock import patch
 import pytest
 from sqlalchemy import func, select, update
 
+from mp_crm.core.execution.handler_registry import HandlerRegistry
 from mp_crm.orm.calculations.deferred import pending_calculations
 from mp_crm.orm.calculations.publication import finish_calculations
 from mp_crm.orm.execution.tables import jobs
@@ -16,6 +17,7 @@ from mp_crm.records.registry import Registry
 from mp_crm.records.storage import identity_table, record_table
 from mp_crm.records.writer import RecordWriter
 from mp_crm.workers.host import WorkerHost
+from tests.execution_support import next_job, pending_jobs
 from tests.test_identity_postgres import run_identity_scenario
 from tests.test_metadata_prototypes_postgres import entities, entity, fields, publish
 from tests.test_record_query_scaling_postgres import seed
@@ -120,8 +122,12 @@ def test_default_and_stored_formula_publication_is_bounded_and_atomic(  # noqa: 
             return
         if count > SMALL:
             host = await harness.container.get(WorkerHost)
+            handlers = (await harness.container.get(HandlerRegistry)).keys()
             for _ in range(30):
-                result = await host.once()
+                result = await next_job(
+                    host.once,
+                    pending_work=lambda: pending_jobs(harness.database, handlers),
+                )
                 if result.status == "idle":
                     break
                 assert result.status in {"queued", "succeeded"}

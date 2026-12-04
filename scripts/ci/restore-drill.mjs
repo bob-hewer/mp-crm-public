@@ -250,6 +250,7 @@ try {
     BOOTSTRAP_ADMIN_EMAIL: 'admin@restoreqa.test',
     BOOTSTRAP_ADMIN_PASSWORD: password,
     BOOTSTRAP_ADMIN_DISPLAY_NAME: 'Restore QA administrator',
+    MP_CRM_AUTH_COOKIE_NAME: `mp_crm_${project.slice(-8)}`,
     MP_CRM_CACHE_NAMESPACE: project,
     WEB_HOST: '127.0.0.1',
     WEB_PORT: String(port),
@@ -606,7 +607,7 @@ try {
   try {
     assert.match(
       expectFailure(project, 'backup', resolve(base, 'external-snapshot')),
-      /external-storage procedure/,
+      /Provide --storage-hook for a coordinated S3 snapshot/,
     );
     assert.equal(
       docker(

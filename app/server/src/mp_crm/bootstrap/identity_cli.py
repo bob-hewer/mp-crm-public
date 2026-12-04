@@ -54,6 +54,8 @@ def build_parser() -> argparse.ArgumentParser:
         command.add_argument("--email", required=True)
         command.add_argument("--display-name", required=True)
         command.add_argument("--password-stdin", action="store_true")
+        if name == "bootstrap-admin":
+            command.add_argument("--username")
         if name == "create-user":
             command.add_argument("--actor", type=UUID, required=True)
     listed = commands.add_parser("list-users")
@@ -142,6 +144,7 @@ async def run(
             await (await container.get(VirtualIdentities)).ensure_system()
             bootstrap = await container.get(BootstrapAdministrator)
             result = await bootstrap.execute(
+                username=arguments.username,
                 email=arguments.email,
                 display_name=arguments.display_name,
                 password=password,

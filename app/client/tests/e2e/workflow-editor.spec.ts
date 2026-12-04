@@ -413,6 +413,7 @@ test('numeric mappings offer only compatible predecessor results', async ({ page
   await page.goto(`${fixture}/tests/fixtures/workflow-editor.html`);
   await page.getByRole('button', { name: 'Создать запись', exact: true }).click();
   await choose(page, 'Объект шага', 'WorkItem');
+  await page.getByRole('button', { name: 'Закрыть настройки', exact: true }).click();
   await page
     .locator('.workflow-node--trigger .source')
     .dragTo(page.locator('.workflow-node--create .target'));

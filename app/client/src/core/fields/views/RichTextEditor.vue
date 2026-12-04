@@ -60,6 +60,10 @@ const content = computed<JSONContent>((previous) => {
   const next: JSONContent = props.input
     ? (JSON.parse(String(props.input)) as JSONContent)
     : { type: 'doc', content: [{ type: 'paragraph' }] };
+  // StarterKit adds a paragraph after a terminal block so typing can continue.
+  // Include it in the editor input so opening a stored document cannot emit an edit.
+  if (next.type === 'doc' && next.content?.at(-1)?.type !== 'paragraph')
+    next.content = [...(next.content ?? []), { type: 'paragraph' }];
   return previous && sameValue(previous, next) ? previous : next;
 });
 function updateContent(next: JSONContent) {

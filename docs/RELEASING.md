@@ -367,6 +367,14 @@ A verified release artifact must not be rebuilt and replaced with a new, unverif
 
 Docker images must be identified by their immutable digests in addition to version tags.
 
+The deployment archive contains the canonical production Compose file, its HTTPS and external PostgreSQL overlays, the release's management and verification tools, and the license. Caddy reads its configuration from the matching image. The generated `deploy/release.json` binds those files to the product version, Git commit and immutable image reference. No checkout or development tools are required on the production host.
+
+The installer obtains the list of published versions from GitHub Releases. The default `latest` resolves to the newest published stable version and pins its verified digest. When only public betas or previews are available, the operator selects an exact version. A version with an `alpha.N`, `beta.N` or `rc.N` suffix requires explicit selection. An empty catalogue means that installation from published images is unavailable.
+
+For a selected version, the installer verifies the GitHub asset digests of `release-artifact.json`, `mp-crm-<version>-deployment.tar.gz` and its `.sha256` file. It checks the archive against the CI evidence and compares the embedded manifest to the evidence before activating the operational files. The publication workflow retains the extracted-and-verified archive from validation.
+
+For an isolated pre-publication drill, build the production target with the release build argument and OCI revision and version labels in a committed test checkout. Record its repository digest in the same image evidence format used by the validation workflow. A local Docker Engine with a loaded digest or a loopback registry can supply the image. Package a `localhost:<port>/mp-crm@sha256:…` reference using `node scripts/ci/release-bundle.mjs <evidence.json> <asset-directory> --local-registry`. Run the production installer with `MP_CRM_RELEASE_ASSETS` pointing to that trusted directory. Local evidence and its checksum must come from a trusted builder. Public release verification accepts only the project’s GHCR repository.
+
 ## Publication
 
 ### Git Tags

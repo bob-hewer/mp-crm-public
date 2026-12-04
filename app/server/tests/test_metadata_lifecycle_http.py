@@ -287,7 +287,9 @@ def test_parent_allowlist_update_is_preflighted_and_preserves_edges(
 ) -> None:
     async def scenario(client: httpx.AsyncClient, harness: IdentityHarness) -> None:
         harness.settings.configuration_source_root = tmp_path
-        case = await prepare_test_records(client, harness)
+        # Existing generated inverse keys are immutable. This fixture exercises
+        # narrowing a forward-only relation and its row-level edge preflight.
+        case = await prepare_test_records(client, harness, parent_inverse="none")
         project = await create_test_record(client, case, "RelationProject")
         record = await create_test_record(
             client,
@@ -297,7 +299,8 @@ def test_parent_allowlist_update_is_preflighted_and_preserves_edges(
         exported = (await client.get(ROOT + "/export")).json()
         bundle = exported["bundle"]
         entity = next(item for item in bundle["entities"] if item["key"] == SOURCE)
-        entity["relations"]["parent"]["allowedTargets"] = ["RelationTag"]
+        relation = entity["relations"]["parent"]
+        relation["allowedTargets"] = ["RelationTag"]
         rejected = await client.post(
             ROOT + "/plan", headers=case.admin_headers, json={"bundle": bundle}
         )
@@ -305,7 +308,7 @@ def test_parent_allowlist_update_is_preflighted_and_preserves_edges(
         assert (await client.get(ROOT + "/export")).json()["revision"] == exported[
             "revision"
         ]
-        entity["relations"]["parent"]["allowedTargets"] = ["RelationProject"]
+        relation["allowedTargets"] = ["RelationProject"]
         changed = await publication(client, bundle, case.admin_headers)
         assert changed.status_code == HTTPStatus.OK, changed.text
         page = await client.post(
@@ -317,7 +320,7 @@ def test_parent_allowlist_update_is_preflighted_and_preserves_edges(
             },
         )
         assert [item["id"] for item in page.json()["items"]] == [project["id"]]
-        entity["relations"]["parent"]["allowedTargets"] = [
+        relation["allowedTargets"] = [
             "RelationProject",
             "RelationTag",
         ]

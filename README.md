@@ -45,19 +45,21 @@ Feedback, bug reports, and suggestions are very much appreciated.
 
 ## Installation
 
-MP CRM is designed for self-hosted deployment using Docker Compose.
+Run one of these commands in Bash on Linux or Ubuntu on WSL 2, then follow the installer prompts.
 
-The following deployment options are supported:
+**Production** — install a published release or build from source.
 
-- Production deployment using published container images.
-- Production deployment built from source.
-- Development deployment on a local machine or remote server.
+```bash
+curl -fsSL https://raw.githubusercontent.com/bob-hewer/mp-crm-public/main/deploy/install-prod.sh | bash
+```
 
-Both containerized and external PostgreSQL and Redis instances are supported.
+**Development** — build from a Git branch and run with Vite.
 
-The primary supported environments are Linux and Windows with WSL 2.
+```bash
+curl -fsSL https://raw.githubusercontent.com/bob-hewer/mp-crm-public/main/deploy/install-dev.sh | bash
+```
 
-For detailed installation and administration instructions, see the [Operations Guide](docs/OPERATIONS.md).
+See the [Operations Guide](docs/OPERATIONS.md#installation-and-topology) for requirements, preview releases and how to inspect a script before running it.
 
 ## Technology Stack
 

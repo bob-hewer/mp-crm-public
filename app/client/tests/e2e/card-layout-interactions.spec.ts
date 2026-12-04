@@ -63,6 +63,8 @@ for (const viewer of [false, true]) {
     await page.keyboard.press('Escape');
     await page.getByRole('button', { name: 'Отмена', exact: true }).click();
     await expect(card).not.toHaveClass(/record-workspace--customize/);
+    const fields = card.getByRole('button', { name: 'Поля', exact: true });
+    if ((await fields.getAttribute('aria-expanded')) === 'false') await fields.click();
     await widget.dblclick({ position: { x: 20, y: 2 } });
     await expect(
       page.getByRole('dialog', { name: 'Редактировать поле: name', exact: true }),
@@ -86,18 +88,15 @@ for (const variant of ['standard', 'full'])
     await page.getByRole('dialog', { name: /Редактировать поле/ }).waitFor();
     await page.keyboard.press('Escape');
     await card.locator('.widget-main-settings:visible').click();
-    await page.getByRole('menuitem', { name: 'Выбрать поля' }).click();
-    const dialog = page.getByRole('dialog', { name: 'Выбрать поля' });
-    const panel = page.getByRole('button', {
-      name: 'Закрыть настройки виджета',
-      includeHidden: true,
-    });
+    await page.getByRole('menuitem', { name: 'Настройки полей' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Настройки полей' });
+    const panel = page.getByRole('dialog', { name: 'Настройки виджета', exact: true });
     await expect(panel).toHaveCount(0);
     await page.keyboard.press('Escape');
     await expect(dialog).not.toBeVisible();
     await expect(panel).toHaveCount(0);
     await card.locator('.widget-main-settings:visible').click();
-    await page.getByRole('menuitem', { name: 'Выбрать поля' }).click();
+    await page.getByRole('menuitem', { name: 'Настройки полей' }).click();
     await dialog.getByRole('button', { name: /ServiceItem/ }).click();
     await dialog.getByRole('checkbox', { name: 'email', exact: true }).click();
     await dialog.getByRole('button', { name: 'Применить' }).click();
@@ -109,7 +108,7 @@ for (const variant of ['standard', 'full'])
       if (!(await group.isVisible()))
         await collection.getByRole('button', { name: 'Коллекции', exact: true }).click();
       await group.getByRole('button', { name: /Меню виджета Линейные поля/ }).click();
-      await page.getByRole('menuitem', { name: 'Выбрать поля' }).click();
+      await page.getByRole('menuitem', { name: 'Настройки полей' }).click();
       await dialog.getByRole('button', { name: /ServiceItem/ }).click();
       const email = dialog.getByRole('checkbox', { name: 'email', exact: true });
       await expect(email).not.toBeChecked();
@@ -121,9 +120,10 @@ for (const variant of ['standard', 'full'])
       );
       await expect(panel).toHaveCount(0);
       await group.getByRole('button', { name: /Меню виджета Линейные поля/ }).click();
-      await page.getByRole('menuitem', { name: 'Настройки группы полей' }).click();
+      await page.getByRole('menuitem', { name: 'Настройки виджета' }).click();
       await expect(panel).toBeVisible();
-      await panel.click();
+      await page.keyboard.press('Escape');
+      await expect(panel).not.toBeVisible();
     }
     await page.getByRole('button', { name: 'Сохранить', exact: true }).first().click();
     await expect(card).not.toHaveClass(/record-workspace--customize/);
@@ -505,12 +505,14 @@ for (const variant of ['standard', 'full']) {
     await expect(createDialog).toBeHidden();
     const source = JSON.parse((await page.locator('[data-layout-source]').textContent())!);
     const edited = variant === 'full' ? source.fullLayout : source;
-    expect(edited.tabs.find((item: { id: string }) => item.id === 'details').widgets).toEqual(
+    const details = edited.tabs.find((item: { id: string }) => item.id === 'details');
+    expect(details.widgets).toEqual(
       expect.arrayContaining([expect.objectContaining({ field: 'studioNumber' })]),
     );
     await menu.click();
     const rows = section.locator('[data-card-row]');
-    const before = await rows.count();
+    const before = details.rows.length;
+    await expect(rows).toHaveCount(before);
     await page.getByRole('menuitem', { name: 'Добавить пустую строку', exact: true }).click();
     await expect(rows).toHaveCount(before + 1);
     await menu.click();

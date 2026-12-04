@@ -1,4 +1,5 @@
 import '../../src/styles/main.css';
+import { applyFixtureResources } from './configuration-resources';
 import { createApp, defineComponent, h, ref } from 'vue';
 import { createPinia } from 'pinia';
 import { VueQueryPlugin } from '@tanstack/vue-query';
@@ -21,7 +22,6 @@ import { ConfigurationDraftState } from '@platform/configuration/application/con
 import { useConfigurationDraft } from '@platform/configuration/application/use-configuration-draft';
 import { relationEndpointRows } from '@platform/configuration/application/relation-authoring';
 import {
-  bundleSchema,
   cloneJson,
   exportSchema,
   type ConfigurationBundle,
@@ -195,24 +195,8 @@ const http: IHttpClient = {
       });
     }
     const body = options?.body;
-    if (!body || typeof body !== 'object' || !('bundle' in body))
-      throw new Error(`Unsupported isolated fixture request ${path}`);
-    const bundle = bundleSchema.parse(body.bundle);
-    if (path.endsWith('/configuration/plan'))
-      return decoder.parse({
-        baseRevision: current.revision,
-        sourceDigest: JSON.stringify(bundle),
-        plan: {},
-        applied: false,
-      });
-    if (path.endsWith('/configuration/publish')) {
-      if (
-        !('expectedRevision' in body) ||
-        body.expectedRevision !== current.revision ||
-        !('expectedSourceDigest' in body) ||
-        body.expectedSourceDigest !== JSON.stringify(bundle)
-      )
-        throw new Error('Fixture publication conflict');
+    if (path.endsWith('/configuration/resources')) {
+      const bundle = applyFixtureResources(current, body);
       current = { revision: String(Number(current.revision) + 1), bundle: cloneJson(bundle) };
       sessionStorage.setItem(storageKey, JSON.stringify(current));
       return decoder.parse({

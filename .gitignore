@@ -46,3 +46,6 @@ app/server/build/
 snapshot.meta
 *.key
 *.pem
+
+# Installer-selected local Compose options
+.crm-options

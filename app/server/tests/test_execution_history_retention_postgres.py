@@ -36,7 +36,7 @@ from mp_crm.records.storage import fields_table, identity_table
 from mp_crm.workers.history_cleanup import ExecutionHistoryCleanupWorker
 from mp_crm.workers.host import WorkerHost
 from mp_crm.workers.workflow_timer import WorkflowTimerHandler
-from tests.execution_support import ExpectedRollbackError, request, setup
+from tests.execution_support import ExpectedRollbackError, next_job, request, setup
 from tests.test_auth_postgres import login_client, run_http_scenario
 from tests.test_identity_postgres import run_identity_scenario
 from tests.test_workflow_runtime_postgres import finish, publish
@@ -91,11 +91,11 @@ def test_history_expires_and_exact_invocation_job_keys_survive() -> None:
             actor.id, workflow, "retained-key", {"name": "Private output"}
         )
         worker = await harness.container.get(WorkerHost)
-        await finish(worker)
+        await finish(harness.container)
         durable = await harness.container.get(DurableJobs)
         original = request(actor, item, key="retained-job-key")
         job = (await durable.enqueue(original)).job
-        assert (await worker.once()).status == "succeeded"
+        assert (await next_job(worker.once)).status == "succeeded"
         async with harness.database.engine.begin() as connection:
             await connection.execute(
                 update(runs)
@@ -246,7 +246,7 @@ def test_active_workflow_calculation_and_failed_trash_recovery_keep_history() ->
         service = await harness.container.get(WorkflowExecutions)
         run = await service.invoke(actor.id, workflow, "active", {"name": "Pinned"})
         worker = await harness.container.get(WorkerHost)
-        assert (await worker.once()).status == "succeeded"
+        assert (await next_job(worker.once)).status == "succeeded"
         async with harness.database.engine.begin() as connection:
             old_step = (
                 await connection.scalars(
@@ -318,7 +318,7 @@ def test_active_workflow_calculation_and_failed_trash_recovery_keep_history() ->
                     select(jobs.c.id).where(jobs.c.history_purged_at.is_not(None))
                 )
             ).all()
-        await finish(worker)
+        await finish(harness.container)
         async with harness.database.engine.begin() as connection:
             # Recent completion pins even very old successful deliveries.
             await connection.execute(
@@ -476,11 +476,10 @@ def test_expired_exact_timer_receipt_preserves_next_occurrence() -> None:
             await connection.execute(
                 update(jobs)
                 .where(jobs.c.handler == "workflow.timer")
-                .values(run_at=func.clock_timestamp())
+                .values(run_at=jobs.c.created_at)
             )
         occurrence = schedule_request(version, due)
-        worker = await harness.container.get(WorkerHost)
-        await finish(worker)
+        await finish(harness.container)
         async with harness.database.engine.begin() as connection:
             await connection.execute(
                 update(runs)

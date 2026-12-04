@@ -23,7 +23,7 @@ from mp_crm.workers.host import WorkerHost
 from mp_crm.workers.ports import WorkerPorts
 from mp_crm.workers.runtime import WorkerRuntime
 from mp_crm.workers.workflow_http import WorkflowHttpWorker
-from tests.execution_support import ExpectedRollbackError, request, setup
+from tests.execution_support import ExpectedRollbackError, next_job, request, setup
 from tests.test_identity_postgres import run_identity_scenario
 from tests.test_workflow_runtime_postgres import finish
 
@@ -190,7 +190,7 @@ def test_http_is_outside_transaction_and_manual_retry_keeps_remote_key(
         executions = await harness.container.get(WorkflowExecutions)
         run = await executions.invoke(actor.id, workflow_id, "http-test", {})
         internal = await harness.container.get(WorkerHost)
-        await finish(internal)
+        await finish(harness.container)
         if lanes:
             jobs = await harness.container.get(DurableJobs)
             await run_held_lanes(
@@ -205,12 +205,12 @@ def test_http_is_outside_transaction_and_manual_retry_keeps_remote_key(
                 "name"
             ] == "Changed"
         else:
-            assert (await external.once()).status == "failed"
+            assert (await next_job(external.once)).status == "failed"
         runs = await harness.container.get(IWorkflowExecutionRepository)
         failed = await ports.application.execute(lambda: runs.get(run.id))
         await executions.control(actor.id, run.id, failed.revision, retry=True)
-        assert (await external.once()).status == "succeeded"
-        await finish(internal)
+        assert (await next_job(external.once)).status == "succeeded"
+        await finish(harness.container)
         assert keys[0] == keys[1]
         result = await executions.get(actor.id, run.id)
         assert result["status"] == "succeeded"

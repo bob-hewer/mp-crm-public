@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from http import HTTPStatus
 from typing import TYPE_CHECKING
 from uuid import uuid4
@@ -12,7 +13,6 @@ from mp_crm.core.contracts import IUnitOfWork
 from mp_crm.core.workflows.administration import WorkflowAdministration
 from mp_crm.core.workflows.executions import WorkflowExecutions
 from mp_crm.core.workflows.record_effects import WorkflowRecordEffects
-from mp_crm.workers.host import WorkerHost
 from tests.test_access_postgres import setup_access_scenario
 from tests.test_auth_postgres import run_http_scenario
 from tests.test_task_deadline_postgres import TaskTestRecords
@@ -95,8 +95,7 @@ def test_parallel_workflows_ask_for_changed_type_then_required_field() -> None: 
         assert response.is_success, response.text
         run_a = await runs.invoke(case.admin_id, workflow, "first", {})
         run_b = await runs.invoke(case.admin_id, workflow, "second", {})
-        worker = await harness.container.get(WorkerHost)
-        await finish(worker)
+        await finish(harness.container)
         inbox = await client.get("/api/workflow-tasks", headers=headers)
         waits = {w["runId"]: w for w in inbox.json()["items"]}
         assert set(waits) == {str(run_a.id), str(run_b.id)}, await runs.get(
@@ -124,23 +123,31 @@ def test_parallel_workflows_ask_for_changed_type_then_required_field() -> None: 
         for _ in range(2):
             response = await client.post(reply_url, headers=headers, json=reply)
             assert response.is_success, response.text
-        await finish(worker)
+        await finish(harness.container)
         inbox = await client.get("/api/workflow-tasks", headers=headers)
         assert any(w["runId"] == str(run_a.id) for w in inbox.json()["items"]), str(
             (await runs.get(case.admin_id, run_a.id))["steps"]
         )
         current = next(w for w in inbox.json()["items"] if w["runId"] == str(run_a.id))
-        notifications = await client.get("/api/notifications", headers=headers)
-        assert notifications.is_success, notifications.text
-        notices = [
-            n
-            for n in notifications.json()["items"]
-            if n["kind"] == "workflow_request" and n["payload"]["taskId"] == first["id"]
-        ]
-        assert {n["payload"]["runRevision"] for n in notices} == {
-            first["runRevision"],
-            current["runRevision"],
-        }
+        expected_revisions = {first["runRevision"], current["runRevision"]}
+        deadline = asyncio.get_running_loop().time() + 5
+        while True:
+            notifications = await client.get("/api/notifications", headers=headers)
+            assert notifications.is_success, notifications.text
+            revisions = {
+                n["payload"]["runRevision"]
+                for n in notifications.json()["items"]
+                if n["kind"] == "workflow_request"
+                and n["payload"]["taskId"] == first["id"]
+            }
+            if (
+                expected_revisions <= revisions
+                or asyncio.get_running_loop().time() >= deadline
+            ):
+                break
+            # The inbox exposes notifications once their PostgreSQL timestamp is due.
+            await asyncio.sleep(0.05)
+        assert revisions == expected_revisions
         assert current["id"] == first["id"]
         assert current["spec"]["fields"][0]["key"] == "descriptionMarkdown"
         assert current["spec"]["fields"][0]["labelObject"] == "Task"
@@ -156,7 +163,7 @@ def test_parallel_workflows_ask_for_changed_type_then_required_field() -> None: 
             },
         )
         assert response.is_success, response.text
-        await finish(worker)
+        await finish(harness.container)
         duplicate = await client.post(
             reply_url,
             headers=headers,

@@ -207,7 +207,7 @@ def test_human_resume_survives_restart_and_preserves_actor(*, form: bool) -> Non
         actor, reviewer, workflow_id = await prepare(harness, form=form)
         runs = await harness.container.get(WorkflowExecutions)
         run = await runs.invoke(actor, workflow_id, "human", {})
-        await finish(await harness.container.get(WorkerHost))
+        await finish(harness.container)
         assert (await runs.get(actor, run.id))["status"] == "waiting"
         restarted = create_container(harness.settings)
         try:
@@ -260,7 +260,7 @@ def test_human_resume_survives_restart_and_preserves_actor(*, form: bool) -> Non
                     task.id,
                     {"answer": "Changed"} if form else {"approved": True},
                 )
-            await finish(await restarted.get(WorkerHost))
+            await finish(restarted)
             history = await runs.get(actor, run.id)
             assert history["status"] == "succeeded"
             assert history["actorId"] == str(actor)
@@ -280,7 +280,7 @@ def test_human_resolution_rolls_back_with_delivery_and_cancel_closes_task(
         runs = await harness.container.get(WorkflowExecutions)
         tasks = await harness.container.get(WorkflowHumanTasks)
         run = await runs.invoke(actor, workflow_id, "human", {})
-        await finish(await harness.container.get(WorkerHost))
+        await finish(harness.container)
         task = (await tasks.pending(reviewer))[0]
         original = WorkflowStepScheduler.enqueue
 
@@ -357,7 +357,6 @@ def test_backfill_projects_active_wait_once(monkeypatch: pytest.MonkeyPatch) -> 
         runs = await harness.container.get(WorkflowExecutions)
         tasks = await harness.container.get(WorkflowHumanTasks)
         run = await runs.invoke(actor, workflow_id, "existing-human-wait", {})
-        worker = await harness.container.get(WorkerHost)
 
         async def pre_upgrade(_self: WorkflowTaskRecords, _task: HumanTask) -> None:
             # The old worker did not create an ordinary Task.
@@ -366,7 +365,7 @@ def test_backfill_projects_active_wait_once(monkeypatch: pytest.MonkeyPatch) -> 
         # Replace the projection for this worker transaction with the old no-op.
         with monkeypatch.context() as patch:
             patch.setattr(WorkflowTaskRecords, "create", pre_upgrade)
-            await finish(worker)
+            await finish(harness.container)
         assert (await runs.get(actor, run.id))["status"] == "waiting"
         assert await tasks.pending(reviewer) == ()
         queries = await harness.container.get(AuthorizedRecordQueries)
@@ -458,8 +457,7 @@ def test_approval_relation_answer_checks_current_record_access(
         await administration.publish(admin.id, workflow_id, 1)
         runs = await harness.container.get(WorkflowExecutions)
         run = await runs.invoke(admin.id, workflow_id, "typed", {})
-        worker = await harness.container.get(WorkerHost)
-        await finish(worker)
+        await finish(harness.container)
         tasks = await harness.container.get(WorkflowHumanTasks)
         task = (await tasks.pending(reviewer))[0]
         reply: dict[str, JsonValue] = {
@@ -475,7 +473,7 @@ def test_approval_relation_answer_checks_current_record_access(
             return
         result = await tasks.resolve(reviewer, task.id, reply)
         assert result.response == {**reply, "comment": ""}
-        await finish(worker)
+        await finish(harness.container)
         assert (await runs.get(admin.id, run.id))["status"] == "succeeded"
 
     run_identity_scenario(scenario)
@@ -488,7 +486,7 @@ def test_placed_wait_finishes_in_its_board_final_stage(*, cancel: bool) -> None:
         container = harness.container
         runs = await container.get(WorkflowExecutions)
         run = await runs.invoke(actor, workflow_id, "human", {})
-        await finish(await container.get(WorkerHost))
+        await finish(container)
         tasks = await container.get(WorkflowHumanTasks)
         wait = (await tasks.pending(reviewer))[0]
         queries = await container.get(AuthorizedRecordQueries)
@@ -578,7 +576,7 @@ def test_single_record_approval_shares_one_task_between_crm_and_inbox() -> None:
             "review",
             {"objectKey": OBJECT, "recordId": str(item.id)},
         )
-        await finish(await harness.container.get(WorkerHost))
+        await finish(harness.container)
         queries = await harness.container.get(AuthorizedRecordQueries)
 
         async def tasks(workspace: TaskWorkspaceQuery) -> set[UUID]:
@@ -688,7 +686,6 @@ def test_inline_collection_form_resumes_without_projecting_a_task() -> None:
         replay = await runs.invoke(admin, workflow_id, "inline", {})
         assert replay.id == run.id
         assert replay.version_id == run.version_id
-        host = await harness.container.get(WorkerHost)
         tasks = await harness.container.get(WorkflowHumanTasks)
         await tasks.backfill()
         (task,) = await tasks.inline_pending(admin)
@@ -706,7 +703,7 @@ def test_inline_collection_form_resumes_without_projecting_a_task() -> None:
             "songs": [{"name": "Song", "artists": [str(artist.id)]}]
         }
         assert (await tasks.resolve(admin, task.id, reply)).response == reply
-        await finish(host)
+        await finish(harness.container)
         assert (await runs.get(admin, run.id))["result"] == reply["songs"]
         assert any(
             row.values.get("name") == "Song"

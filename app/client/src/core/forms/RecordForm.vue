@@ -144,6 +144,14 @@ const scheduleInvalid = ref(false);
 const issues = reactive<Record<string, string>>({});
 const formError = ref('');
 const errorRevision = ref(0);
+const revealFields = computed(() => {
+  // Reveal on each validation attempt, but preserve manual section changes on unrelated renders.
+  void errorRevision.value;
+  const fields = Object.keys(issues);
+  return scheduleInvalid.value && groupedSchedule.value
+    ? [groupedSchedule.value, ...fields]
+    : fields;
+});
 const formRoot = ref<HTMLElement>();
 async function focusIssue(key: string) {
   await nextTick();
@@ -592,11 +600,11 @@ function saveVersion() {
 }
 function collect(): RecordValues | undefined {
   if (props.busy) return undefined;
+  errorRevision.value++;
   if (scheduleInvalid.value) {
     if (groupedSchedule.value) void focusIssue(groupedSchedule.value);
     return undefined;
   }
-  errorRevision.value++;
   formError.value = '';
   for (const key of Object.keys(issues)) delete issues[key];
   const result = compileDraft(
@@ -777,11 +785,7 @@ defineExpose({
       :reveal-section="revealSection"
       :customize="customize"
       :selected="selected"
-      :reveal-fields="
-        scheduleInvalid && groupedSchedule
-          ? [groupedSchedule, ...Object.keys(issues)]
-          : Object.keys(issues)
-      "
+      :reveal-fields="revealFields"
       @section-open="emit('section-open', $event)"
       @visible-sections="emit('visible-sections', $event)"
       @change="emit('layout', $event)"

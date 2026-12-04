@@ -51,7 +51,16 @@ async function unusedAddress() {
 
 async function startCaddy(
   t,
-  { api, vite, root, site, config = caddyfile, extendedConnect = false },
+  {
+    api,
+    vite,
+    root,
+    site,
+    redirectSite,
+    origin,
+    config = caddyfile,
+    extendedConnect = false,
+  },
 ) {
   await access(config);
   const address = site ?? `http://${await unusedAddress()}`;
@@ -65,6 +74,12 @@ async function startCaddy(
         ...process.env,
         ...(extendedConnect ? { GODEBUG: 'http2xconnect=1' } : {}),
         MP_CRM_WEB_ADDRESS: address,
+        ...(redirectSite
+          ? {
+              MP_CRM_WEB_REDIRECT_SITE: redirectSite,
+              MP_CRM_AUTH_WEB_ORIGIN: origin,
+            }
+          : {}),
         MP_CRM_WEB_HEALTH_ADDRESS: `http://${healthAddress}`,
         MP_CRM_WEB_API: api,
         MP_CRM_WEB_MODE: vite ? 'development' : 'production',
@@ -626,6 +641,8 @@ test(
       api: await listen(t, backend),
       root,
       site: 'localhost',
+      redirectSite: `http://localhost:${httpPort}`,
+      origin: `https://localhost:${httpsPort}`,
       config,
       extendedConnect: true,
     });
@@ -636,7 +653,7 @@ test(
     assert.equal(redirect.status, 308);
     assert.equal(
       redirect.headers.get('location'),
-      'https://localhost/o/Task/42?x=1',
+      `https://localhost:${httpsPort}/o/Task/42?x=1`,
     );
     await redirect.body.cancel();
 

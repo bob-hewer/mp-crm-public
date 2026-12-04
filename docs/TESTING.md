@@ -103,7 +103,7 @@ Test names must reflect the behavior or contract being verified.
 
 Tests must be readable, maintainable, and sufficiently clear to explain the scenario being verified.
 
-Run `node scripts/ci/test-selection.mjs --inventory` from the repository root for the current file inventory. It records the runner, test types, criticality, and covered areas. Where a file covers several scenarios, the inventory uses the highest indicated criticality for selection. Tests with uncertain ownership enter the shared P0 group until their impact is understood. File classifications use suite location, real-service markers, and the mechanism named or imported by the tests.
+Run `node scripts/ci/test-selection.mjs --inventory` from the repository root to inspect each test entry point, its runner, types, priority, subsystem owners and operational driver. The [test model](../scripts/ci/test-model.mjs) records source boundaries, consumer dependencies, standalone scenarios and explicit classifications. Native runner discovery covers tracked and new test files. An unsupported test entry point fails inventory validation. Add its runner and execution path together. An unclassified scenario in a known runner defaults to P0; file-level selection includes all cases in that file.
 
 The Python suite uses pytest under `app/server/tests`. The client uses Vitest for isolated tests, Node's test runner for the Caddy edge contracts and repository tools, and Playwright for browser fixtures and the live stack. Operational drills in `scripts/ci` exercise release images through the Compose configuration and operator commands.
 
@@ -187,9 +187,25 @@ Test selection results must make it possible to determine which checks were sele
 
 Changes to test selection tools must undergo their own verification and must not be used to circumvent mandatory requirements.
 
-`node scripts/ci/test-selection.mjs <local|main|develop|release> [base] [--expand]` prints the selected suites and runtime indication. Documentation-only changes select link verification. Changes confined to client source or client unit tests select the client and tooling suites, with runtime verification for acceptance into `main`. Server code, shared contracts, operational files, dependency locks, and unknown paths select the broader plan. A missing comparison revision also selects the broader plan.
+`node scripts/ci/test-selection.mjs <local|develop|main|release> [base] [--expand]` prints a JSON plan containing selected files, operations, affected subsystems and the reason for each exclusion. Changes propagate to direct and transitive consumers. Shared test infrastructure, unknown paths or an unavailable range expand the plan. A documentation-only PR checks relative links. The main target also exercises the live application for client changes.
 
-`node scripts/ci/check.mjs affected <base>` executes the selected local suites. Append `--expand` to run the full static and test suites. `suite docs`, `suite ci`, `suite server`, and `suite client` select individual suites. `test --critical` narrows the source tests to the P0 file selection plus the tooling and web-server contract tests. `--require-integration` makes missing PostgreSQL and Redis test URLs an error. Runtime and browser drills require separate processes and resources as described below.
+Use `node scripts/ci/check.mjs affected <base>` during development. For a focused investigation, `suite docs`, `suite ci`, `suite server` and `suite client` on the same command run individual source suites. Ordinary `pnpm test` reports its reduced local scope when PostgreSQL is unavailable.
+
+### Preflight before a pull request
+
+Fetch the current target branch, then run one command from the working tree on Linux or WSL2:
+
+```sh
+pnpm preflight main
+# For an integration PR
+pnpm preflight develop
+```
+
+The command defaults to `main`. Supply a comparison revision after the target to reproduce a particular PR, or append `--expand` for every applicable check. The local plan includes staged, unstaged and untracked source changes. Run it again after changing the proposed patch or its target. The GitHub workflow invokes the same executor independently on the proposed merge commit.
+
+Install the [development tools](DEVELOPMENT.md#development-environment), including Node 22, pnpm, uv, Git, Python 3 and Docker Engine with Compose. Preflight installs locked project dependencies, starts private PostgreSQL and Redis on dynamically allocated loopback ports, and runs browser tests in the Playwright image matching the installed package. The browser container for the live stack connects back to the private application on loopback. Missing services, browser binaries, required test execution or integration credentials fail the corresponding step.
+
+Each server test worker receives a private database. To provide PostgreSQL yourself for an integration run, use a disposable cluster whose test role can connect to the maintenance database and create databases. Preflight provisions this role automatically. The shared identity fixture prepares a migrated template and clones it for each scenario requiring committed state; migration and recovery tests still exercise the installer and persistent storage directly. Pytest reports slow calls. Independent execution groups and native test suites continue after failures. Local preflight uses up to four concurrent groups by default; `MP_CRM_CI_JOBS` controls this limit and `MP_CRM_CI_PYTEST_WORKERS` controls pytest workers per group (two locally by default). Logs, the selection plan, JUnit reports and the group summary are retained under `.runtime/ci-*`. Local execution emits progress every 15 seconds, including group state, elapsed duration and native test progress when available. Six pytest shards use deterministic longest-processing-time distribution based on versioned historical timing estimates in `scripts/ci/pytest-weights.json`; unmeasured files receive a median estimate. These estimates affect scheduling only, never test selection. GitHub allows up to ten concurrent check groups. GitHub runs the groups on separate standard runners with matrix fail-fast disabled and retains test evidence for seven days. A test timeout and a preceding Python stack dump bound hanging cases. The disposable integration cluster uses memory-backed storage; the recovery drill uses its own persistent cluster to verify restart behavior. The executor reports elapsed time and removes its Compose projects and temporary image after use.
 
 ## Local Development Checks
 
@@ -300,7 +316,11 @@ The required checks are determined by the purpose of the pre-release build and t
 
 Pre-release builds may be used for targeted, experimental, and extended verification of individual mechanisms.
 
-The default manual release workflow uses the complete source suite and verifies the exact candidate image with an authenticated API and browser lifecycle, backup and recovery. When a previous public release exists, the workflow restores the old release into a separate project, upgrades the source installation, and compares the candidate database catalogue to a clean installation. The first public alpha has no public upgrade source. Application archive compatibility with existing private installations is assessed separately from public release CI.
+Release validation resolves the preceding applicable public version and derives the release type from the candidate manifests. PATCH selects baseline and affected checks, MINOR also includes all P0 checks and operational coverage, and MAJOR selects the full applicable inventory. The first public release always selects the full applicable suite. The pre-release purpose defaults to targeted verification for alpha, integration with P0 coverage for beta, and full qualification for a release candidate. The manual workflow can specify the purpose of a pre-release build. To inspect these plans locally, pass `--release-type=patch|minor|major|prerelease`, `--purpose=targeted|integration|qualification` (for pre-releases), or `--first-public` to the release selector.
+
+The release workflow verifies the pushed candidate digest and its commit label, then runs the planned operations on that digest before producing publication evidence. The upgrade drill uses the previous public release's immutable image when applicable. A first public release has no preceding public upgrade source. The frozen F7 measurement programs require their own experiment manifest, while their measurement logic and SQL performance regressions run with the source suite.
+
+Before retaining release evidence, the release workflow installs the verified deployment archive in an empty directory and checks administrator initialization, frontend, API and login over HTTPS. Run `node scripts/ci/installed-release.mjs <asset-directory>` to repeat this check with a local release kit.
 
 ### Validity of Verification Results
 
@@ -325,7 +345,7 @@ Testing critical mechanisms must not be limited to successful scenarios.
 ## Installation, Upgrades, and Recovery
 
 Run `bash deploy/tests/compose-contract.sh` to check the resolved topology
-and launcher guards. Run `node --test deploy/tests/caddy.test.mjs` with Caddy
+and launcher guards. Run `bash deploy/tests/install-host.sh` for host preflight conflicts, `python3 deploy/tests/installer.py` for terminal dialogue and configuration encoding, and `python3 deploy/tests/storage_snapshot.py` for the provider snapshot contract. Run `node --test deploy/tests/caddy.test.mjs` with Caddy
 on PATH, or set `CADDY_BINARY` to the binary from the Caddy image pinned in
 [the Dockerfile](../Dockerfile). The edge suite starts isolated Caddy
 listeners and exercises production and development routing against controlled

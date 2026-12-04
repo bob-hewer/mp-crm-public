@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-import asyncio
 import json
-import os
 from contextlib import contextmanager
 from copy import deepcopy
 from typing import TYPE_CHECKING
@@ -14,8 +12,6 @@ import pytest
 from sqlalchemy import event, select, text, update
 from sqlalchemy.exc import ProgrammingError
 
-from mp_crm.core.config import Settings
-from mp_crm.orm.database import Database
 from mp_crm.orm.presentation.tables import marker
 from mp_crm.orm.record_schema_ddl import ensure_trigram_extension
 from mp_crm.records.definitions import parse_definition
@@ -38,10 +34,11 @@ from tests.test_record_query_scaling_postgres import (
 from tests.test_record_search_indexes import document
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable, Generator
+    from collections.abc import Generator
 
     from sqlalchemy.engine import Connection, ExecutionContext
 
+    from mp_crm.orm.database import Database
     from tests.test_identity_postgres import IdentityHarness
 
 pytestmark = pytest.mark.integration
@@ -60,43 +57,6 @@ async def extension(database: Database) -> tuple[int, str] | None:
             )
         ).one_or_none()
     return None if row is None else (int(row[0]), str(row[1]))
-
-
-def run_search_scenario(scenario: Callable[[IdentityHarness], Awaitable[None]]) -> None:
-    raw = os.environ.get("MP_CRM_TEST_DATABASE_URL")
-    if raw is None:
-        pytest.skip("MP_CRM_TEST_DATABASE_URL must name the disposable PostgreSQL")
-    settings = Settings.model_validate({"env": "test", "database_url": raw})
-
-    async def before() -> tuple[int, str] | None:
-        owner = Database(settings)
-        try:
-            return await extension(owner)
-        finally:
-            await owner.close()
-
-    previous = asyncio.run(before())
-    try:
-        run_identity_scenario(scenario)
-    finally:
-
-        async def cleanup() -> None:
-            owner = Database(settings)
-            try:
-                current = await extension(owner)
-                if previous is None and current is not None:
-                    # Harness already dropped only its owned schema. RESTRICT is
-                    # deliberate: never cascade through another test's objects.
-                    async with owner.engine.begin() as connection:
-                        await connection.execute(
-                            text("DROP EXTENSION pg_trgm RESTRICT")
-                        )
-                elif previous is not None:
-                    assert current == previous, "Do not alter a shared extension"
-            finally:
-                await owner.close()
-
-        asyncio.run(cleanup())
 
 
 @contextmanager
@@ -154,7 +114,7 @@ def test_old_metadata_publication_and_reads_do_not_install_trigram() -> None:
         assert await extension(harness.database) == previous
         assert not any("pg_trgm" in sql for sql in observed)
 
-    run_search_scenario(scenario)
+    run_identity_scenario(scenario)
 
 
 def test_gin_publication_preview_reuse_and_search_path_are_correct() -> None:
@@ -194,7 +154,7 @@ def test_gin_publication_preview_reuse_and_search_path_are_correct() -> None:
         assert (await native_index(harness))[0] == oid
         assert not any(sql.startswith("CREATE EXTENSION") for sql in observed)
 
-    run_search_scenario(scenario)
+    run_identity_scenario(scenario)
 
 
 def test_changing_method_uses_existing_remove_add_and_preserves_data() -> None:
@@ -222,7 +182,7 @@ def test_changing_method_uses_existing_remove_add_and_preserves_data() -> None:
         assert method == "btree"
         assert await reader.get("CalcScalar", row.id) == row
 
-    run_search_scenario(scenario)
+    run_identity_scenario(scenario)
 
 
 def test_preflight_rejects_wrong_access_method_without_repairing_or_publishing() -> (
@@ -254,7 +214,7 @@ def test_preflight_rejects_wrong_access_method_without_repairing_or_publishing()
             sql.startswith(("CREATE ", "DROP ", "ALTER ")) for sql in observed
         )
 
-    run_search_scenario(scenario)
+    run_identity_scenario(scenario)
 
 
 def test_gin_publication_later_failure_rolls_back_extension_index_and_snapshot() -> (
@@ -290,7 +250,7 @@ def test_gin_publication_later_failure_rolls_back_extension_index_and_snapshot()
                 == snapshot
             )
 
-    run_search_scenario(scenario)
+    run_identity_scenario(scenario)
 
 
 def test_preflight_rejects_identically_named_opclass_in_another_namespace() -> None:
@@ -327,13 +287,12 @@ def test_preflight_rejects_identically_named_opclass_in_another_namespace() -> N
             await apply_test_definitions(harness, [raw])
         assert await native_index(harness) == before
 
-    run_search_scenario(scenario)
+    run_identity_scenario(scenario)
 
 
 def test_extension_in_another_namespace_fails_without_relocation() -> None:
     async def scenario(harness: IdentityHarness) -> None:
-        if await extension(harness.database) is not None:
-            pytest.skip("Existing shared extension belongs to another owner")
+        assert await extension(harness.database) is None
         async with harness.database.engine.begin() as connection:
             await connection.execute(text("CREATE EXTENSION pg_trgm"))
         existing = await extension(harness.database)
@@ -356,15 +315,13 @@ def test_extension_in_another_namespace_fails_without_relocation() -> None:
                 is None
             )
 
-    run_search_scenario(scenario)
+    run_identity_scenario(scenario)
 
 
 def test_missing_dependency_permissions_and_unprivileged_public_reuse() -> None:
     async def scenario(harness: IdentityHarness) -> None:
         role = "search_test_" + uuid4().hex
-        previous = await extension(harness.database)
-        if previous is not None:
-            pytest.skip("Absent dependency permission proof requires owned extension")
+        assert await extension(harness.database) is None
         async with harness.database.engine.begin() as connection:
             await connection.execute(text("CREATE ROLE " + role + " NOLOGIN"))
 
@@ -391,7 +348,7 @@ def test_missing_dependency_permissions_and_unprivileged_public_reuse() -> None:
             async with harness.database.engine.begin() as connection:
                 await connection.execute(text("DROP ROLE " + role))
 
-    run_search_scenario(scenario)
+    run_identity_scenario(scenario)
 
 
 @pytest.mark.parametrize("size", [10_000, 100_000])
@@ -449,4 +406,5 @@ def test_metadata_configured_gin_keeps_search_acl_counts_order_and_native_plans(
         assert "ix_QueryRecord_searchName" in plan
         assert "ix_QueryRecord_searchNotes" in plan
 
-    run_search_scenario(scenario)
+    # Building the real GIN indexes and replaying EXPLAIN scans 100,000 rows.
+    run_identity_scenario(scenario, timeout=180)

@@ -10,17 +10,17 @@ import pytest
 from mp_crm.core.access.models import RecordQuery
 from mp_crm.core.access.record_queries import AuthorizedRecordQueries
 from mp_crm.core.configuration.administration import ConfigurationAdministration
+from mp_crm.core.contracts import IUnitOfWork
 from mp_crm.core.workflows.action_invocations import ActionRequest, WorkflowActions
 from mp_crm.core.workflows.actions import Action
 from mp_crm.core.workflows.administration import WorkflowAdministration
 from mp_crm.core.workflows.definition import Definition, Edge, Graph, Node
 from mp_crm.core.workflows.executions import WorkflowExecutions
-from mp_crm.workers.host import WorkerHost
+from mp_crm.core.workflows.i_repository import IWorkflowRepository
 from tests.test_identity_postgres import run_identity_scenario
 from tests.test_polymorphic_relation_runtime import mapping, runtime_documents
 from tests.test_polymorphic_runtime_postgres import publish_runtime, typed
 from tests.test_workflow_runtime_postgres import finish
-from tests.test_workflow_subscription_selector_postgres import seed_published
 
 if TYPE_CHECKING:
     from tests.test_identity_postgres import IdentityHarness
@@ -136,7 +136,7 @@ def test_published_workflow_loops_inverse_ids_and_reuses_both_relation_values() 
             workflow_id,
             ActionRequest("PolyContact", (contact.id,), "poly-values", "record"),
         )
-        await finish(await harness.container.get(WorkerHost))
+        await finish(harness.container)
         executions = await harness.container.get(WorkflowExecutions)
         result = await executions.get(case.actor, run.id)
         assert result["status"] == "succeeded", result
@@ -221,7 +221,23 @@ def test_inverse_publication_keeps_valid_workflows_and_existing_drift() -> None:
         before = await administration.get(case.actor, workflow_id)
         legacy = definition.model_copy(deep=True)
         legacy.graph.nodes[1].config["values"] = {}
-        await seed_published(harness, [legacy])
+        historical = uuid4()
+        await administration.save(
+            case.actor,
+            historical,
+            0,
+            definition.name,
+            definition.model_dump(mode="json"),
+        )
+        # Insert the immutable version as an old publisher would have recorded it.
+        # Its saved draft is present in the authored source checkpoint.
+        repository = await harness.container.get(IWorkflowRepository)
+        uow = await harness.container.get(IUnitOfWork)
+        await uow.execute(
+            lambda: repository.publish(
+                historical, 1, legacy.model_dump_json(), legacy.checksum()
+            )
+        )
 
         configuration = await harness.container.get(ConfigurationAdministration)
         bundle = mapping((await configuration.export(case.actor))["bundle"])
@@ -258,7 +274,7 @@ def test_inverse_publication_keeps_valid_workflows_and_existing_drift() -> None:
             workflow_id,
             ActionRequest("PolyContact", (), "after-inverse", "object"),
         )
-        await finish(await harness.container.get(WorkerHost))
+        await finish(harness.container)
         result = await (await harness.container.get(WorkflowExecutions)).get(
             case.actor, run.id
         )
