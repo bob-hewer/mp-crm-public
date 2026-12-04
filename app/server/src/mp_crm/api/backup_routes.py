@@ -77,23 +77,17 @@ async def preview(
     boundary: FromDishka[SessionHttpBoundary],
     service: FromDishka[BackupAdministration],
 ) -> dict[str, object]:
-    async def inspect_archive() -> dict[str, object]:
-        return await boundary.execute(
-            request,
-            lambda actor: service.process(
-                actor,
-                payload.content(),
-                payload.selection,
-                payload.replacements,
-                apply=False,
-                fields=payload.fields,
-            ),
-            mutation=True,
-            read=True,
-        )
-
-    report = await service.records.uow.execute(
-        inspect_archive, read=True, snapshot=True
+    report = await boundary.execute(
+        request,
+        lambda actor: service.process(
+            actor,
+            payload.content(),
+            payload.selection,
+            payload.replacements,
+            apply=False,
+            fields=payload.fields,
+        ),
+        mutation=True,
     )
     if report.get("issues"):
         report["correlationId"] = request.state.correlation_id
