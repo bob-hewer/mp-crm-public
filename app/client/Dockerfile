@@ -10,6 +10,7 @@ WORKDIR /workspace/app
 
 FROM toolchain AS dependencies
 COPY app/package.json app/pnpm-lock.yaml app/pnpm-workspace.yaml app/.npmrc ./
+COPY app/patches ./patches
 RUN pnpm install --frozen-lockfile
 
 # Local development target. Source/resource directories are bind-mounted by Compose,

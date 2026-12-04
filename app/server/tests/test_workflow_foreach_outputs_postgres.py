@@ -20,6 +20,7 @@ from mp_crm.records.errors import fail_value
 from mp_crm.records.reader import RecordReader
 from mp_crm.records.schema import SchemaApplier
 from mp_crm.workers.host import WorkerHost
+from tests.execution_support import next_job
 from tests.test_identity_postgres import run_identity_scenario
 from tests.test_workflow_runtime_postgres import finish
 
@@ -32,6 +33,7 @@ if TYPE_CHECKING:
     from tests.test_identity_postgres import IdentityHarness
 
 pytestmark = pytest.mark.integration
+CONTACT = "WorkflowContact"
 
 
 async def seed_contacts(
@@ -46,7 +48,7 @@ async def seed_contacts(
                 parse_definition(
                     {
                         "formatVersion": 2,
-                        "key": "Contact",
+                        "key": CONTACT,
                         "titleField": "name",
                         "persistence": "physical",
                         "fields": {
@@ -59,13 +61,13 @@ async def seed_contacts(
         )
     uow = await harness.container.get(IUnitOfWork)
     authorization = await harness.container.get(RecordAuthorization)
-    decision = await uow.execute(lambda: authorization.resolve(actor.id, "Contact"))
+    decision = await uow.execute(lambda: authorization.resolve(actor.id, CONTACT))
     commands = await harness.container.get(AuthorizedRecordCommands)
     contacts = tuple(
         [
             await commands.create(
                 actor.id,
-                "Contact",
+                CONTACT,
                 RecordCreate(
                     decision.model_revision, {"name": name, "firstName": name}
                 ),
@@ -88,7 +90,7 @@ def definition() -> dict[str, object]:
                     "kind": "read",
                     "label": "Read contacts",
                     "config": {
-                        "objectKey": "Contact",
+                        "objectKey": CONTACT,
                         "sortField": "name",
                         "sortDirection": "asc",
                     },
@@ -106,7 +108,7 @@ def definition() -> dict[str, object]:
                                 "kind": "read",
                                 "label": "Read contact",
                                 "config": {
-                                    "objectKey": "Contact",
+                                    "objectKey": CONTACT,
                                     "recordId": {"$ref": "item.id"},
                                 },
                             },
@@ -115,7 +117,7 @@ def definition() -> dict[str, object]:
                                 "kind": "update",
                                 "label": "Update contact",
                                 "config": {
-                                    "objectKey": "Contact",
+                                    "objectKey": CONTACT,
                                     "recordId": {
                                         "$expr": 'ref("steps.read-contact.id")'
                                     },
@@ -168,7 +170,7 @@ def test_terminal_update_commits_every_contact_and_records_each_output(
         await administration.publish(actor, workflow, 1)
         executions = await harness.container.get(WorkflowExecutions)
         run = await executions.invoke(actor, workflow, "terminal-update", {})
-        await finish(await harness.container.get(WorkerHost))
+        await finish(harness.container)
         result = await executions.get(actor, run.id)
         assert result["status"] == "succeeded"
         history = result["steps"]
@@ -198,7 +200,7 @@ def test_terminal_update_commits_every_contact_and_records_each_output(
             values = output["values"]
             assert is_string_object(values)
             assert values["firstName"] == name + " Тест"
-            stored = await reader.get("Contact", contact.id)
+            stored = await reader.get(CONTACT, contact.id)
             assert stored.values["firstName"] == name + " Тест"
             assert stored.version == contact.version + 1 == output["version"]
 
@@ -237,11 +239,11 @@ def test_second_update_error_rolls_back_first_iteration(
 
         monkeypatch.setattr(WorkflowRecordEffects, "execute", fail_second)
         worker = await harness.container.get(WorkerHost)
-        await worker.once()
+        await next_job(worker.once)
         assert writes == [str(contact.id) for contact in contacts]
         reader = await harness.container.get(RecordReader)
         for contact in contacts:
-            stored = await reader.get("Contact", contact.id)
+            stored = await reader.get(CONTACT, contact.id)
             assert stored.version == contact.version
             assert stored.values["firstName"] == contact.values["firstName"]
 

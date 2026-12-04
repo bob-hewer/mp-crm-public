@@ -1,5 +1,6 @@
 {
   "relationsSelectedViewUnavailable": "Выбранное представление недоступно. Проверьте настройки объекта и обратное поле связи.",
+  "relationsViewValue": "Просмотреть связанные записи: {value1}",
   "relationsEditValue": "Изменить связь: {value1}",
   "relationsCompleteTheFieldThatDeterminesTheAvailable": "Заполните поле, от которого зависит список связей",
   "relationsCouldNotRefreshTheRelationLinkThe": "Не удалось получить актуальное состояние связи. Свяжите созданную запись повторно.",

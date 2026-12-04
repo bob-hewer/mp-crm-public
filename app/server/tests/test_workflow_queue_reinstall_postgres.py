@@ -12,7 +12,7 @@ from mp_crm.orm.execution.tables import SCHEMA_REVISION, marker
 from mp_crm.orm.workflows.tables import runs
 from mp_crm.records.reader import RecordReader
 from mp_crm.workers.host import WorkerHost
-from tests.execution_support import OBJECT, setup
+from tests.execution_support import OBJECT, next_job, setup
 from tests.test_deployment_postgres import migrator
 from tests.test_identity_postgres import run_identity_scenario
 from tests.test_workflow_publication_validation_postgres import snapshot
@@ -37,7 +37,7 @@ def test_pending_workflow_and_its_replay_survive_reinstall() -> None:
             actor.id, workflow_id, "queue-reinstall", {"name": "Once"}
         )
         worker = await harness.container.get(WorkerHost)
-        assert (await worker.once()).status == "succeeded"
+        assert (await next_job(worker.once)).status == "succeeded"
         async with harness.database.engine.connect() as connection:
             before = await connection.run_sync(snapshot)
 
@@ -47,7 +47,7 @@ def test_pending_workflow_and_its_replay_survive_reinstall() -> None:
             assert await connection.scalar(select(marker.c.revision)) == SCHEMA_REVISION
             assert await connection.run_sync(snapshot) == before
 
-        await finish(worker)
+        await finish(harness.container)
         result = await service.get(actor.id, run.id)
         assert result["status"] == "succeeded"
         assert result["versionId"] == str(run.version_id)

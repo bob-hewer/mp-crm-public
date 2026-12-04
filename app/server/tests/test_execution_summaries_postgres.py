@@ -12,7 +12,6 @@ from mp_crm.core.execution.i_job_repository import IJobRepository
 from mp_crm.core.execution.job_administration import JobAdministration
 from mp_crm.core.workflows.executions import WorkflowExecutions
 from mp_crm.core.workflows.i_execution_repository import IWorkflowExecutionRepository
-from mp_crm.workers.host import WorkerHost
 from tests.execution_support import setup
 from tests.test_identity_postgres import run_identity_scenario
 from tests.test_workflow_runtime_postgres import finish, publish
@@ -42,7 +41,7 @@ def test_history_and_job_summaries_match_detail_without_decoding() -> None:
             assert await admin.list(actor.id) == (job.public(),)
         for completed in (False, True):
             if completed:
-                await finish(await harness.container.get(WorkerHost))
+                await finish(harness.container)
             expected = await uow.execute(lambda: runs.get(run.id))
             with patch(
                 "mp_crm.orm.workflows.executions.decode_checkpoint",

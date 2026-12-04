@@ -81,7 +81,7 @@ it.each(['schedule', 'field_date', 'webhook'] as const)(
       },
     });
     try {
-      await flushPromises();
+      await expect.poll(() => view.text()).toContain('Сохранено · редакция 3');
       const button = view.findAll('button').find((item) => item.text() === 'Сохранить черновик');
       expect(button).toBeDefined();
       await button!.trigger('click');

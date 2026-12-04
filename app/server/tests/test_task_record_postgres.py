@@ -86,7 +86,7 @@ def test_upgrade_from_factory_without_task(
         finally:
             await container.close()
 
-    run_identity_scenario(scenario)
+    run_identity_scenario(scenario, fresh_install=True)
 
 
 def test_task_markdown_upgrade_preserves_legacy_description(
@@ -164,7 +164,7 @@ def test_task_markdown_upgrade_preserves_legacy_description(
         assert cleared["descriptionMarkdown"] == ""
         assert cleared["description"] == old_value
 
-    run_http_scenario(scenario)
+    run_http_scenario(scenario, fresh_install=True)
 
 
 def test_factory_task_schema_accepts_extensions_and_protects_required_roles() -> None:
@@ -184,7 +184,10 @@ def test_factory_task_schema_accepts_extensions_and_protects_required_roles() ->
             assert applied.field("dueAt").id == definition.field("dueAt").id
         async with harness.database.engine.begin() as connection:
             del fields["dueAt"]
-            with pytest.raises(DefinitionError, match="cannot be changed or removed"):
+            with pytest.raises(
+                DefinitionError,
+                match=r"Field 'Task\.dueAt'.*managed by the application",
+            ):
                 await applier.apply_definitions(connection, [parse_definition(raw)])
         async with harness.database.engine.begin() as connection:
             user = await registry.get(connection, "User")

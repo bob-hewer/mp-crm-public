@@ -358,6 +358,9 @@
   gap: 4px;
   padding-block: 4px;
 }
+.card-layout-v5 .record-main-image .record-field-shell.record-image-field {
+  padding: 0;
+}
 .card-layout-v5[data-presentation='mobile'] .record-field-editor {
   width: 100%;
 }

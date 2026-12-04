@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import asyncio
 import json
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
-from sqlalchemy import select
+from sqlalchemy import and_, func, or_, select, tuple_, update
 
 from mp_crm.core.access.authorization import RecordAuthorization
 from mp_crm.core.access.record_commands import AuthorizedRecordCommands
@@ -20,7 +21,7 @@ from mp_crm.core.execution.i_change_recorder import IChangeRecorder
 from mp_crm.core.execution.i_job_repository import IJobRepository
 from mp_crm.core.execution.models import HandlerKey, JobRequest
 from mp_crm.core.identity.i_account_repository import IAccountRepository
-from mp_crm.orm.execution.tables import audit
+from mp_crm.orm.execution.tables import audit, jobs
 from mp_crm.orm.unit_of_work import SqlAlchemyUnitOfWork
 from mp_crm.records.definitions import parse_definition
 from mp_crm.records.schema import SchemaApplier
@@ -29,15 +30,78 @@ from mp_crm.workers.ports import WorkerPorts
 from mp_crm.workers.record_update import RecordUpdateHandler
 
 if TYPE_CHECKING:
+    from collections.abc import Awaitable, Callable
     from uuid import UUID
 
 
 if TYPE_CHECKING:
     from mp_crm.core.execution.i_job_handler import IJobHandler
+    from mp_crm.core.execution.models import RunResult
+    from mp_crm.orm.database import Database
     from mp_crm.records.models import RecordResult
     from tests.test_identity_postgres import IdentityHarness
 
 OBJECT = "ExecutionItem"
+ALREADY_DUE = datetime(2024, 1, 1, tzinfo=UTC)
+
+
+async def backdate_immediate_jobs(
+    database: Database, handler: HandlerKey, at: datetime = ALREADY_DUE
+) -> None:
+    """Make freshly enqueued work eligible throughout a one-shot claim race."""
+    async with database.engine.begin() as connection:
+        await connection.execute(
+            update(jobs)
+            .where(
+                jobs.c.handler == handler.name,
+                jobs.c.handler_version == handler.version,
+                jobs.c.status == "queued",
+                jobs.c.run_at == jobs.c.created_at,
+            )
+            .values(run_at=at)
+        )
+
+
+async def next_job(
+    once: Callable[[], Awaitable[RunResult]],
+    *,
+    pending_work: Callable[[], Awaitable[bool]] | None = None,
+) -> RunResult:
+    """Wait for expected durable work without treating one missed claim as terminal."""
+    deadline = asyncio.get_running_loop().time() + 5
+    while (result := await once()).status == "idle":
+        if pending_work is not None and not await pending_work():
+            break
+        assert asyncio.get_running_loop().time() < deadline, "Expected a due worker job"
+        await asyncio.sleep(0.05)
+    return result
+
+
+async def pending_jobs(database: Database, handlers: tuple[HandlerKey, ...]) -> bool:
+    # SKIP LOCKED can miss committed work. A future timer or a job for
+    # another worker is not part of this drain.
+    now = func.clock_timestamp()
+    pending = (
+        select(jobs.c.id)
+        .where(
+            jobs.c.history_purged_at.is_(None),
+            tuple_(jobs.c.handler, jobs.c.handler_version).in_(
+                [(handler.name, handler.version) for handler in handlers]
+            ),
+            or_(
+                and_(
+                    jobs.c.status == "queued",
+                    # Immediate jobs keep their enqueue time if the clock steps back.
+                    or_(jobs.c.run_at <= now, jobs.c.run_at == jobs.c.created_at),
+                ),
+                and_(jobs.c.status == "running", jobs.c.leased_until <= now),
+            ),
+        )
+        .limit(1)
+    )
+
+    async with database.engine.connect() as connection:
+        return await connection.scalar(pending) is not None
 
 
 def document(*, calculations: bool = False) -> dict[str, object]:

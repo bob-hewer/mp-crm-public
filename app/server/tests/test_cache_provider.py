@@ -12,6 +12,7 @@ from pydantic import ValidationError
 from mp_crm.bootstrap.container import create_container
 from mp_crm.core.cache import CacheKey, CacheMetrics, SharedCache
 from mp_crm.core.config import Settings
+from tests.prepared_cache_support import wait_for_redis_expiry
 
 _TEST_REDIS_URL = os.environ.get("MP_CRM_TEST_REDIS_URL")
 
@@ -116,7 +117,9 @@ def test_real_redis_shares_values_isolates_revisions_and_expires_ttl() -> None:
             assert await reader.get(current) == b"current"
             assert await writer.put(expiring, b"", ttl_seconds=0.05)
             assert await reader.get(expiring) == b""
-            await asyncio.sleep(0.1)
+            await wait_for_redis_expiry(
+                url, expiring.storage_key(settings.cache_namespace), 50
+            )
             assert await reader.get(expiring) is None
             assert reader.metrics() == CacheMetrics(hits=3, misses=3, errors=0)
             assert await writer.invalidate(current)

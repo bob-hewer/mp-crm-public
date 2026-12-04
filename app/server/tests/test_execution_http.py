@@ -18,7 +18,7 @@ from mp_crm.core.execution.durable_jobs import DurableJobs
 from mp_crm.core.execution.models import HandlerKey, JobRequest
 from mp_crm.orm.execution.tables import jobs
 from mp_crm.workers.host import WorkerHost
-from tests.execution_support import context, request, setup, update_payload
+from tests.execution_support import context, next_job, request, setup, update_payload
 from tests.test_access_postgres import (
     BUSINESS,
     assign_test_role,
@@ -91,7 +91,7 @@ def test_selected_field_rebuild_http_contract_and_retry() -> None:
         )
         assert resumed.status_code == HTTPStatus.OK, resumed.text
         assert (
-            await (await harness.container.get(WorkerHost)).once()
+            await next_job((await harness.container.get(WorkerHost)).once)
         ).status == "succeeded"
         current = await client.get(f"/api/operations/jobs/{job['id']}")
         assert current.json()["progress"] == {"processed": 1, "total": 1}
@@ -177,7 +177,7 @@ def test_http_job_round_trip_idempotency_safe_status_and_attempt_journal() -> No
         )
         assert changed.status_code == HTTPStatus.CONFLICT
         assert (
-            await (await harness.container.get(WorkerHost)).once()
+            await next_job((await harness.container.get(WorkerHost)).once)
         ).status == "succeeded"
         status = await client.get(f"/api/operations/jobs/{job_id}")
         assert status.status_code == HTTPStatus.OK
@@ -310,7 +310,7 @@ def test_worker_rehydrates_current_roles_after_enqueue_not_stale_grant() -> None
         queued = await (await harness.container.get(DurableJobs)).enqueue(job_request)
         await assign_test_role(harness, case, enabled=False)
         assert (
-            await (await harness.container.get(WorkerHost)).once()
+            await next_job((await harness.container.get(WorkerHost)).once)
         ).status == "failed"
         status = await client.get(f"/api/operations/jobs/{queued.job.id}")
         assert status.json()["failureCode"] == "access_denied"

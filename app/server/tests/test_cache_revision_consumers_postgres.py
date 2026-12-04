@@ -9,10 +9,6 @@ from uuid import uuid4
 
 import pytest
 
-from mp_crm.cache.redis_backend import RedisCacheBackend
-from mp_crm.core.cache.publication import PublicationStore
-from mp_crm.core.cache.shared import SharedCache
-from mp_crm.core.config import Settings
 from mp_crm.orm.cache_revision_observer import CacheRevisionObserver
 from mp_crm.orm.presentation.publication_runtime import POINTER as UI_POINTER
 from mp_crm.orm.presentation.publication_runtime import PresentationPublicationRuntime
@@ -20,6 +16,7 @@ from mp_crm.orm.workflows.publication_runtime import POINTER as WORKFLOW_POINTER
 from mp_crm.orm.workflows.publication_runtime import WorkflowPublicationRuntime
 from mp_crm.orm.workflows.publication_runtime import payload_key as workflow_payload_key
 from mp_crm.records.registry import Registry
+from tests.prepared_cache_support import redis_publication
 from tests.test_identity_postgres import run_identity_scenario
 
 if TYPE_CHECKING:
@@ -38,12 +35,8 @@ def test_unchanged_producer_uses_zero_sql_and_missing_pointer_requires_fresh_fen
         pytest.skip("Set disposable Redis URL")
 
     async def scenario(harness: IdentityHarness) -> None:
-        backend = RedisCacheBackend(Settings.model_validate({"cache_redis_url": url}))
         namespace = "revision-consumer-" + uuid4().hex
-        cache, store = (
-            SharedCache(backend, namespace, 1),
-            PublicationStore(backend, namespace, 1),
-        )
+        backend, cache, store = redis_publication(url, namespace)
         observer = CacheRevisionObserver(harness.database.engine)
         registry = await harness.container.get(Registry)
         owner = (
@@ -89,10 +82,8 @@ def test_workflow_renewal_preserves_lease_without_rewriting_bytes() -> None:
         pytest.skip("Set disposable Redis URL")
 
     async def scenario(harness: IdentityHarness) -> None:
-        backend = RedisCacheBackend(Settings.model_validate({"cache_redis_url": url}))
         namespace = "workflow-renewal-" + uuid4().hex
-        cache = SharedCache(backend, namespace, 1)
-        store = PublicationStore(backend, namespace, 1)
+        backend, cache, store = redis_publication(url, namespace)
         observer = CacheRevisionObserver(harness.database.engine)
         owner = WorkflowPublicationRuntime(harness.database.engine, cache, store)
         await observer.start()

@@ -30,12 +30,12 @@ const labelsState = sharedQueryState((generation) => {
   );
   const t = (key: string): string =>
     remote.data.value?.common[`ui.${key}`] ?? factory.value.common[key] ?? key;
-  const entity = (key: string, plural = false): string => {
+  const entity = (key: string, plural = false, fallback = key): string => {
     const item = remote.data.value?.entities[key];
     return (
       (plural ? item?.plural : item?.singular) ??
       (plural ? factory.value.entities[key]?.plural : factory.value.entities[key]?.singular) ??
-      key
+      fallback
     );
   };
   const field = (objectKey: string, fieldKey: string, defaultLabelKey?: string): string => {

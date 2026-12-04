@@ -11,15 +11,31 @@ import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { setTimeout } from 'node:timers/promises';
+import { browserFileFilters, verifyBrowserReport } from './browser-results.mjs';
+import { inventory } from './test-selection.mjs';
 import { loopbackPort } from './loopback-port.mjs';
 import {
   chromium,
   expect,
 } from '../../app/node_modules/@playwright/test/index.mjs';
 
-const [mode, image] = process.argv.slice(2);
+const [mode, image, option, ...files] = process.argv.slice(2);
 assert.ok(['runtime', 'development'].includes(mode));
 assert.ok(image);
+assert.ok(
+  option === undefined || option === '--files',
+  'Expected --files followed by planned live browser specs',
+);
+const liveSpecs =
+  option === '--files'
+    ? files
+    : inventory()
+        .filter(
+          (entry) =>
+            entry.runner === 'playwright' && entry.operation === 'lifecycle',
+        )
+        .map((entry) => entry.path);
+const liveFilters = browserFileFilters(liveSpecs);
 const version = JSON.parse(readFileSync('package.json', 'utf8')).version;
 const project = `mp-crm-ci-${mode}-${randomUUID().slice(0, 8)}`;
 mkdirSync('.runtime', { recursive: true });
@@ -45,7 +61,8 @@ const settings = {
   MP_CRM_PUBLISHER_DATABASE_USER: `publisher_${project.slice(-8)}`,
   MP_CRM_PUBLISHER_DATABASE_PASSWORD: randomUUID(),
   MP_CRM_AUTH_WEB_ORIGIN: origin,
-  MP_CRM_AUTH_COOKIE_NAME: 'mp_crm_ci_session',
+  MP_CRM_AUTH_COOKIE_NAME: `mp_crm_${project.slice(-8)}`,
+  MP_CRM_CACHE_NAMESPACE: project,
   WEB_HOST: '127.0.0.1',
   WEB_PORT: String(webPort),
 };
@@ -381,10 +398,13 @@ try {
     "from pathlib import Path; assert Path('/data/configuration/ci-sentinel').read_text() == 'preserved'",
   ]);
   docker(['exec', '-T', 'worker', 'mp-crm-worker', '--once']);
-  browser = await chromium.launch({
-    headless: true,
-    channel: process.env.MP_CRM_BROWSER_CHANNEL,
-  });
+  const endpoint = process.env.PW_TEST_CONNECT_WS_ENDPOINT;
+  browser = endpoint
+    ? await chromium.connect(endpoint, { exposeNetwork: '<loopback>' })
+    : await chromium.launch({
+        headless: true,
+        channel: process.env.MP_CRM_BROWSER_CHANNEL,
+      });
   const page = await browser.newPage();
   const fieldCommands = [];
   page.on('websocket', (socket) => {
@@ -1184,9 +1204,11 @@ try {
   browserStep = 'single relation idle display and own editing participation';
   diagnosticPage = page;
   await page.goto(`${origin}/records/IconProbe/${browserEvent.id}`);
-  const relationCard = page.getByRole('complementary', {
-    name: 'Карточка записи',
-  });
+  // The loading skeleton also exposes section controls. Open the loaded card so
+  // a cold reload cannot discard the expanded state together with its skeleton.
+  const relationCard = page
+    .getByRole('complementary', { name: 'Карточка записи' })
+    .locator('.record-card-host');
   await relationCard
     .getByRole('button', { name: 'Подробности', exact: true })
     .click();
@@ -1308,15 +1330,15 @@ try {
   assert.deepEqual(errors, [], 'Browser runtime errors');
   browserStep = 'opt-in live browser contracts';
   const liveConfig = resolve(directory, 'live-browser.config.mjs');
+  const reportFile = resolve(directory, 'live-results.json');
   writeFileSync(
     liveConfig,
     `import { defineConfig } from ${JSON.stringify(pathToFileURL(resolve('app/node_modules/@playwright/test/index.mjs')).href)};
 export default defineConfig(${JSON.stringify({
       testDir: resolve('app/client/tests/e2e'),
-      testMatch: ['**/live-stack.spec.ts', '**/login-form.spec.ts'],
       workers: 1,
       retries: 0,
-      reporter: 'list',
+      reporter: [['list'], ['json', { outputFile: reportFile }]],
       outputDir: resolve(directory, 'live-browser-results'),
       use: {
         baseURL: origin,
@@ -1334,6 +1356,8 @@ export default defineConfig(${JSON.stringify({
       'test',
       '--config',
       liveConfig,
+      '--forbid-only',
+      ...liveFilters,
     ],
     {
       stdio: 'inherit',
@@ -1345,6 +1369,7 @@ export default defineConfig(${JSON.stringify({
     },
   );
   assert.equal(liveResult.status, 0, 'Authenticated live browser contracts');
+  verifyBrowserReport(reportFile, liveSpecs);
   const logs = dockerOutput(['logs', '--no-color']);
   assert.ok(
     !logs.includes(databasePassword),

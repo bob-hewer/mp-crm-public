@@ -12,7 +12,6 @@ from mp_crm.core.workflows.administration import WorkflowAdministration
 from mp_crm.core.workflows.executions import WorkflowExecutions
 from mp_crm.core.workflows.human import WorkflowHumanTasks
 from mp_crm.records.errors import ValueValidationError
-from mp_crm.workers.host import WorkerHost
 from tests.test_identity_postgres import run_identity_scenario
 from tests.test_workflow_human_postgres import prepare
 from tests.test_workflow_runtime_postgres import finish
@@ -116,7 +115,7 @@ def test_worker_calls_published_workflow(mode: str) -> None:
         run = await executions.invoke(
             user.id, parent, "subworkflow-test", {"source": expected}
         )
-        await finish(await harness.container.get(WorkerHost))
+        await finish(harness.container)
         result = await executions.get(user.id, run.id)
         assert result["status"] == "succeeded"
         assert result["result"] == expected
@@ -130,7 +129,6 @@ def test_terminal_inline_child_resumes_pinned_parent_after_republication() -> No
         service = await harness.container.get(WorkflowAdministration)
         tasks = await harness.container.get(WorkflowHumanTasks)
         runs = await harness.container.get(WorkflowExecutions)
-        worker = await harness.container.get(WorkerHost)
         child, parent = uuid4(), uuid4()
         form: dict[str, object] = {
             "id": "form",
@@ -176,7 +174,7 @@ def test_terminal_inline_child_resumes_pinned_parent_after_republication() -> No
         )
         await service.publish(admin, parent, 1)
         run = await runs.invoke(admin, parent, "inline-child", {})
-        await finish(worker)
+        await finish(harness.container)
         (form_wait,) = await tasks.inline_pending(admin)
         changed: dict[str, object] = {
             **definition,
@@ -186,7 +184,7 @@ def test_terminal_inline_child_resumes_pinned_parent_after_republication() -> No
         await service.save(admin, child, revision, "Child", changed)
         await service.publish(admin, child, revision + 1)
         await tasks.resolve(admin, form_wait.id, {"answer": "durable"})
-        await finish(worker)
+        await finish(harness.container)
         result = await runs.get(admin, run.id)
         assert result["status"] == "succeeded"
         assert result["result"] == "durable"

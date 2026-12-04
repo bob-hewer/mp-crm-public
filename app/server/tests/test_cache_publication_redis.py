@@ -10,8 +10,8 @@ from redis.asyncio import Redis
 
 from mp_crm.cache.redis_backend import RedisCacheBackend
 from mp_crm.core.cache.key import CacheKey
-from mp_crm.core.cache.publication import PublicationStore
 from mp_crm.core.config import Settings
+from tests.prepared_cache_support import redis_publication, wait_for_redis_expiry
 
 _REDIS_URL = os.environ.get("MP_CRM_TEST_REDIS_URL")
 _CANDIDATES = 20
@@ -53,8 +53,7 @@ def test_atomic_cas_dependencies_expiry_and_recovery() -> None:
 
     async def scenario() -> None:
         deployment = "publication-" + uuid4().hex
-        backend = RedisCacheBackend(Settings.model_validate({"cache_redis_url": url}))
-        store = PublicationStore(backend, deployment, 1)
+        backend, _, store = redis_publication(url, deployment)
         pointer = CacheKey("publication", "ready", "v1")
         dependency = CacheKey("prepared", "metadata", "generation1")
         missing = CacheKey("prepared", "policy", "missing")
@@ -106,7 +105,7 @@ def test_atomic_cas_dependencies_expiry_and_recovery() -> None:
             )
             assert await store.read(pointer) == winner
             assert await backend.put(short.storage_key(deployment), b"expiring", 20)
-            await asyncio.sleep(0.05)
+            await wait_for_redis_expiry(url, short.storage_key(deployment), 20)
             assert not await store.publish(
                 pointer, winner, b"expired-dependency", (short,), ttl_ms=1000
             )
@@ -119,7 +118,7 @@ def test_atomic_cas_dependencies_expiry_and_recovery() -> None:
             assert await store.publish(
                 pointer, b"", b"expiring", (dependency,), ttl_ms=30
             )
-            await asyncio.sleep(0.08)
+            await wait_for_redis_expiry(url, pointer.storage_key(deployment), 30)
             assert await store.read(pointer) is None
             # Only an explicit producer can recover an expired publication.
             assert not await store.publish(
@@ -150,8 +149,7 @@ def test_source_fence_survives_ready_expiry_and_rejects_late_publishers() -> Non
 
     async def scenario() -> None:
         deployment = "fenced-" + uuid4().hex
-        backend = RedisCacheBackend(Settings.model_validate({"cache_redis_url": url}))
-        store = PublicationStore(backend, deployment, 1)
+        backend, _, store = redis_publication(url, deployment)
         pointer = CacheKey("session-ready", "observer", "active-v2")
         fence = CacheKey("session-ready", "source-fence", "v1")
         try:
@@ -161,7 +159,7 @@ def test_source_fence_survives_ready_expiry_and_rejects_late_publishers() -> Non
             assert not await store.publish_fenced(
                 pointer, b"old", (), ttl_ms=1000, fence=fence, generation=b"001"
             )
-            await asyncio.sleep(0.06)
+            await wait_for_redis_expiry(url, pointer.storage_key(deployment), 30)
             assert await store.read(pointer) is None
             assert not await store.publish_fenced(
                 pointer, b"old", (), ttl_ms=1000, fence=fence, generation=b"001"

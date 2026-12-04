@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING
 from uuid import UUID
 
 from mp_crm.core.access.calculation_visibility import CalculationVisibility
+from mp_crm.records.field_catalogue import ENVELOPE_KEYS
 from mp_crm.records.filters import iter_filters, parse_filters
 from mp_crm.records.projection import RecordProjection
 from mp_crm.records.reader import RecordReader
@@ -85,6 +86,11 @@ class PresentationRecords:
                             for key, value in public.values.items()
                             if key in fields
                         },
+                        hidden_envelope_fields=tuple(
+                            key
+                            for key in ENVELOPE_KEYS
+                            if key not in fields or key in public.hidden_envelope_fields
+                        ),
                         pending_calculations=tuple(
                             key for key in public.pending_calculations if key in fields
                         ),

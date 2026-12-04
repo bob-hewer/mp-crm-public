@@ -9,6 +9,7 @@ import {
   provide,
   ref,
   shallowReactive,
+  useId,
   useSlots,
   watch,
   type ComponentPublicInstance,
@@ -69,6 +70,7 @@ import { relatedSectionToolbar } from './field-placement-context';
 import './card-layout.css';
 const uiText = useUiText();
 
+const sectionPrefix = useId();
 const props = withDefaults(
   defineProps<{
     layout: LayoutDocument;
@@ -1097,6 +1099,7 @@ onBeforeUnmount(() => {
           <RecordSectionSummary
             v-else
             :expanded="customize || isExpanded(section.id)"
+            :aria-controls="`${sectionPrefix}-${section.id}`"
             :count="sectionCounts?.[section.id]"
             @click="!customize && toggleSection(section.id)"
             >{{ title(section, index) }}</RecordSectionSummary
@@ -1184,7 +1187,12 @@ onBeforeUnmount(() => {
             />
           </UDropdownMenu>
         </div>
-        <div v-show="sectionActive(section.id)" :aria-label="title(section, index)" role="region">
+        <div
+          v-show="sectionActive(section.id)"
+          :id="`${sectionPrefix}-${section.id}`"
+          :aria-label="title(section, index)"
+          role="region"
+        >
           <slot
             v-if="$slots[`section-${section.id}`]"
             :name="`section-${section.id}`"

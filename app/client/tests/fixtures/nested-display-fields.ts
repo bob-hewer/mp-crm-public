@@ -132,6 +132,7 @@ const app = createApp({
                 ...(mode === 'mini'
                   ? [
                       h(MiniTableSettings, {
+                        fieldsOnly: true,
                         widget: widget.value,
                         targets: [target.key],
                         variant: 'standard',

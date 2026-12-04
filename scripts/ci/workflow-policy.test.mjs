@@ -45,16 +45,43 @@ test('PR CI checks the proposed merge and cannot publish or deploy', () => {
   );
   assert.match(workflow, /node scripts\/ci\/branch-policy\.mjs/);
   assert.match(workflow, /name: Required pull request checks/);
+  assert.match(read('check-suites'), /node scripts\/ci\/check\.mjs preflight/);
+  assert.match(workflow, /needs: \[branch, suites\]/);
 });
 
 test('release validation produces evidence only after exact candidate lifecycle and recovery', () => {
   const workflow = read('ci');
   assert.match(workflow, /workflow_dispatch:/);
   assert.match(workflow, /github\.ref == 'refs\/heads\/main'/);
-  assert.match(workflow, /node scripts\/ci\/release-artifact\.mjs verify/);
-  assert.match(workflow, /node scripts\/ci\/lifecycle\.mjs runtime/);
-  assert.match(workflow, /node scripts\/ci\/restore-drill\.mjs/);
-  assert.match(workflow, /node scripts\/ci\/upgrade-drill\.mjs/);
+  assert.match(
+    workflow,
+    /node scripts\/ci\/check\.mjs release-runtime "\$CANDIDATE" "\$GITHUB_SHA"/,
+  );
+  assert.match(
+    workflow,
+    /CANDIDATE: \$\{\{ needs\.candidate\.outputs\.reference \}\}/,
+  );
+  assert.match(
+    workflow,
+    /RELEASE_OPERATIONS: \$\{\{ needs\.verify\.outputs\.operations \}\}/,
+  );
+  assert.match(
+    workflow,
+    /RELEASE_LIVE_SPECS: \$\{\{ needs\.verify\.outputs\.live_specs \}\}/,
+  );
+  const source = read('check-suites');
+  assert.match(
+    source,
+    /live_specs:\s*value: \$\{\{ jobs\.preflight\.outputs\.live_specs \}\}/,
+  );
+  assert.match(
+    source,
+    /live_specs: \$\{\{ steps\.run\.outputs\.live_specs \}\}/,
+  );
+  assert.match(
+    workflow,
+    /PREVIOUS_RELEASE: \$\{\{ needs\.verify\.outputs\.previous \}\}/,
+  );
   assert.match(workflow, /needs: \[candidate, runtime\]/);
   assert.doesNotMatch(
     workflow,

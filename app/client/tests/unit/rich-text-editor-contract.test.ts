@@ -2,7 +2,7 @@ import { factoryLabels } from '@core/i18n/factory-labels';
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils';
-import { isRef, ref } from 'vue';
+import { isRef, markRaw, ref } from 'vue';
 import { Editor } from '@tiptap/core';
 import { EditorView } from '@codemirror/view';
 import { undo } from '@codemirror/commands';
@@ -34,13 +34,22 @@ vi.mock('@core/i18n/use-labels', () => ({
 
 let wrapper: VueWrapper | undefined;
 let client: QueryClient | undefined;
+let router: ReturnType<typeof createRouter>;
+function editorGlobals(blocks = createRichTextBlocks()) {
+  return { plugins: [router], provide: { [richTextBlocksPort as symbol]: blocks } };
+}
 function ignoreSynchronousSelectionChange(event: Event) {
   // Browsers queue this event. Happy DOM dispatches it synchronously inside CodeMirror's update.
   event.stopImmediatePropagation();
 }
-beforeEach(() =>
-  document.addEventListener('selectionchange', ignoreSynchronousSelectionChange, true),
-);
+beforeEach(async () => {
+  document.addEventListener('selectionchange', ignoreSynchronousSelectionChange, true);
+  router = createRouter({
+    history: createMemoryHistory(),
+    routes: [{ path: '/', component: { template: '<div />' } }],
+  });
+  await router.push('/');
+});
 afterEach(() => {
   wrapper?.unmount();
   client?.clear();
@@ -50,7 +59,7 @@ afterEach(() => {
 it('renders the supported document and registered task blocks without a TipTap editor', () => {
   wrapper = mount(RichTextValue, {
     props: { value: expectedDocument, text: '' },
-    global: { provide: { [richTextBlocksPort as symbol]: createRichTextBlocks() } },
+    global: editorGlobals(),
   });
   expect(wrapper.findComponent(UEditor).exists()).toBe(false);
   expect(wrapper.findAll('h1,h2,h3,h4,h5,h6')).toHaveLength(6);
@@ -65,11 +74,6 @@ it('renders the supported document and registered task blocks without a TipTap e
 it.each([false, true])(
   'keeps the quiet editor and toolbar mounted with disabled=%s',
   async (disabled) => {
-    const router = createRouter({
-      history: createMemoryHistory(),
-      routes: [{ path: '/', component: { template: '<div />' } }],
-    });
-    await router.push('/');
     client = new QueryClient();
     wrapper = mount(RichTextEditor, {
       attachTo: document.body,
@@ -106,11 +110,6 @@ it.each([false, true])(
 );
 
 it('serializes all supported text blocks and marks through the actual Nuxt Editor', async () => {
-  const router = createRouter({
-    history: createMemoryHistory(),
-    routes: [{ path: '/', component: { template: '<div />' } }],
-  });
-  await router.push('/');
   client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
   wrapper = mount(RichTextEditor, {
     attachTo: document.body,
@@ -178,12 +177,13 @@ it('previews a Markdown heading, reveals its syntax at the caret and autosaves t
       field: field('descriptionMarkdown', 'long_text'),
       objectKey: 'Task',
       modelRevision: 'model',
-      control: { component: MarkdownEditor },
+      control: { component: markRaw(MarkdownEditor) },
       quiet: true,
       automatic: true,
       autosave,
     },
     global: {
+      plugins: [router],
       provide: {
         [fieldsPort as symbol]: runtime,
         [richTextBlocksPort as symbol]: createRichTextBlocks(),
@@ -224,7 +224,7 @@ it('displays legacy blocks without saving on open and leaves a cleared descripti
       field: field('descriptionMarkdown', 'long_text'),
       legacy: expectedDocument,
     },
-    global: { provide: { [richTextBlocksPort as symbol]: createRichTextBlocks() } },
+    global: editorGlobals(),
   });
   await flushPromises();
   expect(wrapper.get('.md-preview-heading-1').text()).toBe('Heading');
@@ -249,7 +249,7 @@ it('offers block commands on slash and inserts the selected Markdown syntax', as
   wrapper = mount(MarkdownEditor, {
     attachTo: document.body,
     props: { input: '/Заголовок 1', field: field('descriptionMarkdown', 'long_text') },
-    global: { provide: { [richTextBlocksPort as symbol]: blocks } },
+    global: editorGlobals(blocks),
   });
   const view = EditorView.findFromDOM(wrapper.get<HTMLElement>('.cm-editor').element);
   if (!view) throw new Error('Missing Markdown editor');
@@ -278,7 +278,7 @@ it('uses the same editor, selection and undo history when formatting through the
   wrapper = mount(MarkdownEditor, {
     attachTo: document.body,
     props: { input: 'Notes', field: field('descriptionMarkdown', 'long_text') },
-    global: { provide: { [richTextBlocksPort as symbol]: createRichTextBlocks() } },
+    global: editorGlobals(),
   });
   const view = EditorView.findFromDOM(wrapper.get<HTMLElement>('.cm-editor').element);
   if (!view) throw new Error('Missing Markdown editor');
@@ -308,7 +308,7 @@ it('tracks heading selections and restores editor focus after the menu closes', 
       input: 'First\nSecond',
       field: field('descriptionMarkdown', 'long_text'),
     },
-    global: { provide: { [richTextBlocksPort as symbol]: createRichTextBlocks() } },
+    global: editorGlobals(),
   });
   const view = EditorView.findFromDOM(wrapper.get<HTMLElement>('.cm-editor').element)!;
   const button = wrapper.get<HTMLButtonElement>('[aria-label="taskMarkdownHeading"]');
@@ -345,7 +345,7 @@ it('tracks heading selections and restores editor focus after the menu closes', 
 it('places a pointer caret after the invisible prefix of an empty visual heading', async () => {
   wrapper = mount(MarkdownEditor, {
     props: { visual: true, input: 'Notes\n### ', field: field('descriptionMarkdown', 'long_text') },
-    global: { provide: { [richTextBlocksPort as symbol]: createRichTextBlocks() } },
+    global: editorGlobals(),
   });
   const view = EditorView.findFromDOM(wrapper.get<HTMLElement>('.cm-editor').element)!;
   view.focus();
@@ -366,7 +366,7 @@ it('protects code and callout headers while allowing emphasis within a heading',
   const input = ['# Heading', '```bash', 'echo ok', '```', '', '> [!info]', '> Message'].join('\n');
   wrapper = mount(MarkdownEditor, {
     props: { visual: true, input, field: field('descriptionMarkdown', 'long_text') },
-    global: { provide: { [richTextBlocksPort as symbol]: createRichTextBlocks() } },
+    global: editorGlobals(),
   });
   const view = EditorView.findFromDOM(wrapper.get<HTMLElement>('.cm-editor').element)!;
   const italic = wrapper.get('[aria-label="taskMarkdownItalic"]');
@@ -390,7 +390,7 @@ it('renders highlights, inline code and fenced code as distinct formats', async 
       input: '==Important== and `inline`\n\n~~~\n==literal==\n~~~',
       field: field('descriptionMarkdown', 'long_text'),
     },
-    global: { provide: { [richTextBlocksPort as symbol]: createRichTextBlocks() } },
+    global: editorGlobals(),
   });
   await flushPromises();
   expect(wrapper.get('.md-preview-highlight').text()).toBe('Important');
@@ -403,7 +403,7 @@ it('renders highlights, inline code and fenced code as distinct formats', async 
 it('pairs a typed fence, keeps its language header and wraps selected text', async () => {
   wrapper = mount(MarkdownEditor, {
     props: { input: '', field: field('descriptionMarkdown', 'long_text') },
-    global: { provide: { [richTextBlocksPort as symbol]: createRichTextBlocks() } },
+    global: editorGlobals(),
   });
   const view = EditorView.findFromDOM(wrapper.get<HTMLElement>('.cm-editor').element)!;
   function type(text: string) {
@@ -461,7 +461,7 @@ it('renders palette blocks, callouts and inline marker colours from the document
       input: '> [!block-info]\n> Blue\n\n> [!warning]\n> Notice\n\n==success:Done==',
       field: field('descriptionMarkdown', 'long_text'),
     },
-    global: { provide: { [richTextBlocksPort as symbol]: createRichTextBlocks() } },
+    global: editorGlobals(),
   });
   await flushPromises();
   expect(wrapper.findAll('.md-block.md-info')).toHaveLength(2);
@@ -472,7 +472,7 @@ it('renders palette blocks, callouts and inline marker colours from the document
 it('formats future visual input without saving empty delimiters and treats typed markers as text', async () => {
   wrapper = mount(MarkdownEditor, {
     props: { input: '', visual: true, field: field('descriptionMarkdown', 'long_text') },
-    global: { provide: { [richTextBlocksPort as symbol]: createRichTextBlocks() } },
+    global: editorGlobals(),
   });
   const view = EditorView.findFromDOM(wrapper.get<HTMLElement>('.cm-editor').element)!;
   await wrapper.get('[aria-label="taskMarkdownBold"]').trigger('click');

@@ -25,6 +25,7 @@ from mp_crm.records.reader import RecordReader
 from mp_crm.records.writer import RecordWriter
 from mp_crm.relations.models import RecordReference, RelationOperation
 from mp_crm.workers.host import WorkerHost
+from tests.execution_support import next_job
 from tests.test_calculations_metadata import relation_documents
 from tests.test_calculations_postgres import apply_test_definitions, set_test_project
 from tests.test_identity_postgres import run_identity_scenario
@@ -233,7 +234,7 @@ def test_lookup_modes_and_explicit_rebuild(mode: str, *, run_automations: bool) 
             idempotency_key=str(uuid4()),
         )
         assert queued.job.context.suppress_automation is not run_automations
-        result = await (await harness.container.get(WorkerHost)).once()
+        result = await next_job((await harness.container.get(WorkerHost)).once)
         assert result.job_id == queued.job.id
         repository = await harness.container.get(IJobRepository)
         uow = await harness.container.get(SqlAlchemyUnitOfWork)
@@ -355,7 +356,7 @@ def test_copy_mode_switch_freezes_value_and_rebuild_resumes(
             idempotency_key=str(uuid4()),
         )
         assert (
-            await (await harness.container.get(WorkerHost)).once()
+            await next_job((await harness.container.get(WorkerHost)).once)
         ).status == "queued"
         repository = await harness.container.get(IJobRepository)
         raw = await harness.container.get(SqlAlchemyUnitOfWork)
@@ -373,8 +374,8 @@ def test_copy_mode_switch_freezes_value_and_rebuild_resumes(
         other = create_container(harness.settings)
         try:
             host = await other.get(WorkerHost)
-            assert (await host.once()).status == "queued"
-            assert (await host.once()).status == "succeeded"
+            assert (await next_job(host.once)).status == "queued"
+            assert (await next_job(host.once)).status == "succeeded"
         finally:
             await other.close()
         final = await raw.execute(lambda: repository.get(queued.job.id))

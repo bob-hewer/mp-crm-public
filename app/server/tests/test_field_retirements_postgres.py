@@ -296,8 +296,20 @@ def test_publisher_resolves_and_restores_a_backup_of_retained_data() -> None:
         async with harness.database.engine.connect() as conn:
             restored = await Registry().get(conn, "Ledger")
             assert restored.field("old").archived
-            assert await conn.scalar(select(record_table(restored).c.old)) == 0
-            assert await conn.scalar(select(record_table(restored).c.spare)) is None
+            table = record_table(restored)
+            rows = (
+                await conn.execute(
+                    select(table.c.record_id, table.c.old, table.c.spare)
+                )
+            ).all()
+            # Restore identifies ordinary records by their contents and relations.
+            # The destination kept the transfer, so the archive gets a fresh ID.
+            assert [(row.old, row.spare) for row in rows if row.record_id == rid] == [
+                (None, 0)
+            ]
+            assert [(row.old, row.spare) for row in rows if row.record_id != rid] == [
+                (0, None)
+            ]
         listing = await administration.pending(admin.id)
         assert (
             cast("list[dict[str, object]]", listing["fields"])[0]["fieldKey"] == "old"

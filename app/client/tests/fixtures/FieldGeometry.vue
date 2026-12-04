@@ -13,6 +13,7 @@ import DurationEditor from '@core/fields/views/DurationEditor.vue';
 import type { ObjectDescriptor } from '@core/metadata/contracts';
 import type { RecordEnvelope } from '@core/records/contracts';
 import type { LayoutDocument } from '@core/layouts/contracts';
+import { updateCardVariant } from '@core/layouts/card-layout';
 import { migrateRecordLayout } from '@core/layouts/widget-layout';
 import RecordLayoutAuthoring from '@platform/configuration/views/RecordLayoutAuthoring.vue';
 import {
@@ -99,50 +100,68 @@ function geometryLayout() {
   const fields = ['name', 'status', 'duration', 'notes', 'strings'];
   const heights = [0.5, 1, 2, 3, 4];
   let y = 0;
-  current.value = {
-    ...current.value,
-    tabs: [
-      {
-        id: 'geometry-tab',
-        title: 'Geometry',
-        widgets: [
-          ...fields.map((field, index) => {
-            const widget = {
-              id: `geometry-${index}`,
-              kind: 'field' as const,
-              field,
-              x: 0,
-              y,
-              width: 6,
-              height: heights[index]!,
-            };
-            y += widget.height;
-            return widget;
-          }),
+  current.value = updateCardVariant(
+    current.value,
+    {
+      ...current.value,
+      main: {
+        ...current.value.main!,
+        children: [
           {
-            id: 'geometry-group',
-            kind: 'group',
-            title: 'Shared fields',
-            x: 6,
+            id: 'geometry-primary-url',
+            kind: 'field',
+            field: 'urls',
+            x: 0,
             y: 0,
-            width: 6,
-            height: 2,
-            labelWidth: 160,
-            children: ['allDay', 'start', 'end', 'total', 'assignee'].map((field, index) => ({
-              id: `group-field-${index}`,
-              kind: 'field',
-              field,
-              x: 0,
-              y: index,
-              width: 12,
-              height: 1,
-            })),
+            width: 12,
+            height: 0.5,
           },
         ],
       },
-    ],
-    startTab: 'geometry-tab',
-  };
+      tabs: [
+        {
+          id: 'geometry-tab',
+          title: 'Geometry',
+          widgets: [
+            ...fields.map((field, index) => {
+              const widget = {
+                id: `geometry-${index}`,
+                kind: 'field' as const,
+                field,
+                x: 0,
+                y,
+                width: 6,
+                height: heights[index]!,
+              };
+              y += widget.height;
+              return widget;
+            }),
+            {
+              id: 'geometry-group',
+              kind: 'group',
+              title: 'Shared fields',
+              x: 6,
+              y: 0,
+              width: 6,
+              height: 2,
+              labelWidth: 160,
+              children: ['allDay', 'start', 'end', 'total', 'assignee'].map((field, index) => ({
+                id: `group-field-${index}`,
+                kind: 'field',
+                field,
+                x: 0,
+                y: index,
+                width: 12,
+                height: 1,
+              })),
+            },
+          ],
+        },
+      ],
+      startTab: 'geometry-tab',
+    },
+    'standard',
+  );
   activeSection.value = 'geometry-tab';
 }
 function manySections() {
@@ -151,21 +170,25 @@ function manySections() {
   const moved = ['notes', 'strings'].map((key) =>
     first?.widgets.find((widget) => widget.field === key),
   );
-  current.value = {
-    ...current.value,
-    tabs: [
-      ...sections.map((section) =>
-        section === first
-          ? { ...section, widgets: section.widgets.filter((widget) => !moved.includes(widget)) }
-          : section,
-      ),
-      ...Array.from({ length: 15 }, (_, index) => ({
-        id: `extra-${index}`,
-        title: `Длинная секция ${index + 1}`,
-        widgets: moved[index] ? [moved[index]] : [],
-      })),
-    ],
-  };
+  current.value = updateCardVariant(
+    current.value,
+    {
+      ...current.value,
+      tabs: [
+        ...sections.map((section) =>
+          section === first
+            ? { ...section, widgets: section.widgets.filter((widget) => !moved.includes(widget)) }
+            : section,
+        ),
+        ...Array.from({ length: 15 }, (_, index) => ({
+          id: `extra-${index}`,
+          title: `Длинная секция ${index + 1}`,
+          widgets: moved[index] ? [moved[index]] : [],
+        })),
+      ],
+    },
+    'standard',
+  );
 }
 const record = computed(() => ({
   ...props.record,

@@ -16,7 +16,6 @@ from mp_crm.records.condition_evaluator import ConditionEvaluator
 from mp_crm.records.filter_matcher import ConditionContext
 from mp_crm.records.filters import parse_filters
 from mp_crm.records.reader import RecordReader
-from mp_crm.workers.host import WorkerHost
 from tests.test_access_postgres import (
     assign_test_role,
     permission_rules,
@@ -177,7 +176,7 @@ def test_effective_task_resources_query_and_workflow() -> None:
         workflow_id = await publish_resource_filter(harness, case.admin_id, payload)
         await records.patch("Task", ordinary, name="Unbooked update")
         await records.patch("Task", booked, name="Booked update")
-        await finish(await harness.container.get(WorkerHost))
+        await finish(harness.container)
         runs = await (await harness.container.get(WorkflowExecutions)).page(
             case.admin_id, workflow_id
         )

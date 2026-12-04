@@ -14,12 +14,10 @@ from mp_crm.core.workflows.administration import WorkflowAdministration
 from mp_crm.core.workflows.api_catalogue import WorkflowApiCatalogue
 from mp_crm.core.workflows.executions import WorkflowExecutions
 from mp_crm.core.workflows.i_execution_repository import IWorkflowExecutionRepository
-from mp_crm.records.definitions import parse_definition
 from mp_crm.records.errors import ValueValidationError, VersionConflictError
-from mp_crm.records.schema import SchemaApplier
-from mp_crm.workers.host import WorkerHost
 from tests.execution_support import OBJECT, document, setup
 from tests.test_identity_postgres import run_identity_scenario
+from tests.test_metadata_prototypes_postgres import publish_definitions
 from tests.test_workflow_runtime_postgres import finish
 
 if TYPE_CHECKING:
@@ -79,7 +77,7 @@ def test_action_uses_published_config_authorized_record_and_durable_run() -> Non
             await actions.invoke(
                 actor.id, workflow_id, ActionRequest(OBJECT, (), request.key, "record")
             )
-        await finish(await harness.container.get(WorkerHost))
+        await finish(harness.container)
         executions = await harness.container.get(WorkflowExecutions)
         result = await executions.get(actor.id, run.id)
         assert result["status"] == "succeeded"
@@ -120,11 +118,7 @@ async def _check_scope_changes(
             ActionRequest(OBJECT, (), "empty-selection", "selection"),
         )
     other_object = "OtherExecutionItem"
-    applier = await harness.container.get(SchemaApplier)
-    async with harness.database.engine.begin() as connection:
-        await applier.apply_definitions(
-            connection, [parse_definition({**document(), "key": other_object})]
-        )
+    await publish_definitions(harness, actor_id, [{**document(), "key": other_object}])
     await admin.save_action(
         actor_id,
         action_id,

@@ -19,6 +19,7 @@ from mp_crm.core.cache.access_plan_snapshot import (
     encode_access_plan_snapshot,
 )
 from mp_crm.core.cache.applied_domain import applied_domain
+from mp_crm.core.cache.key import CacheKey
 from mp_crm.core.cache.metadata_snapshot import (
     decode_metadata_snapshot,
     encode_metadata_snapshot,
@@ -29,6 +30,15 @@ from mp_crm.records.definitions import parse_definition
 from mp_crm.records.models import AppliedPublicationStamp
 
 _REDIS_URL = os.environ.get("MP_CRM_TEST_REDIS_URL")
+
+
+async def wait_for_expiry(cache: SharedCache, key: CacheKey) -> None:
+    # Redis owns expiry and can run on a different clock from pytest.
+    async with asyncio.timeout(1):
+        while True:
+            if await cache.get(key) is None:
+                return
+            await asyncio.sleep(0.02)
 
 
 def test_real_redis_candidate_wire_revision_expiry_and_corruption() -> None:
@@ -160,8 +170,7 @@ def test_real_redis_candidate_wire_revision_expiry_and_corruption() -> None:
                 )
                 is not None
             )
-            await asyncio.sleep(0.2)
-            assert await reader.get(expiring) is None
+            await wait_for_expiry(reader, expiring)
             assert reader.metrics().errors == 0
         finally:
             if writer is not None:

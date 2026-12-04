@@ -114,8 +114,9 @@ def test_prepared_runtime_sql_free_read_and_source_revocation() -> None:
         )
         runtime.configure_revision_reader(observer.current)
         try:
-            await metadata.refresh()
             await observer.start()
+            metadata.configure_revision_reader(observer.current)
+            await metadata.start()
             await runtime.start()
             value = await runtime.sessions.read(
                 token_digest(token), now=datetime.now(UTC)

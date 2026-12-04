@@ -9,7 +9,6 @@ import pytest
 
 from mp_crm.core.workflows.administration import WorkflowAdministration
 from mp_crm.core.workflows.executions import WorkflowExecutions
-from mp_crm.workers.host import WorkerHost
 from tests.execution_support import OBJECT, history, setup
 from tests.test_auth_postgres import login_client, run_http_scenario
 from tests.test_workflow_runtime_postgres import finish
@@ -55,7 +54,7 @@ def test_open_and_api_reads_observe_but_refreshes_do_not() -> None:
             if row["type"] == "record.read"
         ]
         assert len(observations) == OBSERVED_READS
-        await finish(await harness.container.get(WorkerHost))
+        await finish(harness.container)
         runs = await (await harness.container.get(WorkflowExecutions)).page(
             actor.id, workflow_id
         )
