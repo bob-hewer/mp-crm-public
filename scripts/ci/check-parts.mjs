@@ -4,13 +4,45 @@ import {
   mkdirSync,
   mkdtempSync,
   openSync,
+  readFileSync,
+  statSync,
   writeFileSync,
 } from 'node:fs';
 import { join } from 'node:path';
 import { gzipSync, gunzipSync } from 'node:zlib';
 import { root } from './check-environment.mjs';
 
-const shards = 4;
+const shards = 6;
+const pytestWeights = JSON.parse(
+  readFileSync(new URL('./pytest-weights.json', import.meta.url), 'utf8'),
+);
+
+export function distributePytest(files, weights = pytestWeights) {
+  if (!files.length) return [];
+
+  const known = Object.values(weights).sort((a, b) => a - b);
+  const fallback = known[Math.floor(known.length / 2)] ?? 1000;
+  const weight = (file) => weights[file] ?? fallback;
+
+  const ordered = [...files].sort(
+    (a, b) => weight(b) - weight(a) || (a < b ? -1 : a > b ? 1 : 0),
+  );
+
+  const buckets = Array.from(
+    { length: Math.min(shards, files.length) },
+    () => ({ files: [], weight: 0 }),
+  );
+
+  for (const file of ordered) {
+    const bucket = buckets.reduce((best, candidate) =>
+      candidate.weight < best.weight ? candidate : best,
+    );
+    bucket.files.push(file);
+    bucket.weight += weight(file);
+  }
+
+  return buckets.map((bucket) => bucket.files);
+}
 
 export function partsFor({ plan, releaseSource }) {
   const ops = plan.operations;
@@ -40,7 +72,7 @@ export function partsFor({ plan, releaseSource }) {
 
 export function shardFiles(plan, part) {
   const index = Number(part.slice('pytest-'.length)) - 1;
-  return plan.files.pytest.filter((_, i) => i % shards === index);
+  return distributePytest(plan.files.pytest)[index] ?? [];
 }
 
 export const encodeBundle = (bundle) =>
@@ -53,6 +85,40 @@ export function newReportDir() {
   const directory = join(root, '.runtime');
   mkdirSync(directory, { recursive: true, mode: 0o700 });
   return mkdtempSync(join(directory, 'ci-'));
+}
+
+function duration(milliseconds) {
+  const seconds = Math.floor(milliseconds / 1000);
+  return `${Math.floor(seconds / 60)}m ${String(seconds % 60).padStart(2, '0')}s`;
+}
+
+export function nativeProgress(part, text) {
+  if (part.startsWith('pytest-')) {
+    let percent = -1;
+    for (const match of text.matchAll(
+      /\[\s*(\d{1,3})%\]\s+(?:PASSED|FAILED|SKIPPED|ERROR|XFAIL|XPASS)\b|(?:PASSED|FAILED|SKIPPED|ERROR|XFAIL|XPASS)\s+\[\s*(\d{1,3})%\]/g,
+    )) {
+      percent = Math.max(percent, Number(match[1] ?? match[2]));
+    }
+    return percent >= 0 && percent <= 100 ? `${percent}% tests` : null;
+  }
+
+  if (part === 'browser') {
+    const total = Number(
+      /Running (\d+) tests? using \d+ workers?/.exec(text)?.[1],
+    );
+    if (!total) return null;
+
+    const completed = new Set(
+      [...text.matchAll(/^\s*[✓✘×✗-]\s+(\d+)\s+/gm)]
+        .map((match) => Number(match[1]))
+        .filter((index) => index > 0 && index <= total),
+    );
+
+    return `${Math.floor((completed.size * 100) / total)}% tests (${completed.size}/${total})`;
+  }
+
+  return null;
 }
 
 export async function runLocalParts(bundle, prepared) {
@@ -78,10 +144,49 @@ export async function runLocalParts(bundle, prepared) {
 
   const jobs = Math.min(requested, queue.length);
   const results = [];
+  const running = new Map();
+  const started = performance.now();
+
+  function heartbeat() {
+    const passed = results.filter((result) => result.passed).length;
+    const failed = results.length - passed;
+    const waiting = parts.length - results.length - running.size;
+    const filled = Math.floor((results.length * 20) / parts.length);
+    const bar = '#'.repeat(filled) + '-'.repeat(20 - filled);
+
+    console.info(
+      `CI [${bar}] ${results.length}/${parts.length} groups | ` +
+        `${duration(performance.now() - started)} | ` +
+        `PASS ${passed} FAIL ${failed} RUN ${running.size} WAIT ${waiting}`,
+    );
+
+    for (const [part, state] of running) {
+      let activity = 'log unavailable';
+
+      try {
+        const stats = statSync(state.log);
+        activity = `last log ${duration(Math.max(0, Date.now() - stats.mtimeMs))} ago`;
+
+        // Monitoring must not consume unbounded memory or fail a check.
+        if (stats.size !== state.size && stats.size <= 2 * 1024 * 1024) {
+          const text = readFileSync(state.log, 'utf8');
+          state.progress = nativeProgress(part, text) ?? state.progress;
+          state.size = stats.size;
+        }
+      } catch {
+        // A missing or unreadable progress log is not a test failure.
+      }
+
+      console.info(
+        `  RUN ${part} | ${duration(performance.now() - state.started)} | ` +
+          `${state.progress ?? 'in progress'} | ${activity}`,
+      );
+    }
+  }
   console.info(`Running ${parts.length} groups, concurrency ${jobs}`);
   console.info(`Reports: ${directory}`);
 
-  async function runPart(part) {
+  async function runPart(part, state) {
     const report = join(directory, part);
     mkdirSync(report, { recursive: true, mode: 0o700 });
     const log = join(report, 'run.log');
@@ -114,8 +219,11 @@ export async function runLocalParts(bundle, prepared) {
       child.once('error', (error) => console.error(part, error));
       child.once('close', (code, signal) => {
         const passed = code === 0;
-        console.info(`${passed ? 'PASS' : 'FAIL'} ${part}: ${log}`);
-        done({ part, passed, code, signal, log });
+        const durationMs = Math.round(performance.now() - state.started);
+        console.info(
+          `${passed ? 'PASS' : 'FAIL'} ${part}: ${log} (${duration(durationMs)})`,
+        );
+        done({ part, passed, code, signal, log, durationMs });
       });
     });
   }
@@ -125,22 +233,45 @@ export async function runLocalParts(bundle, prepared) {
       const group = queue.shift();
       if (!group) return;
       for (const part of group) {
+        const state = {
+          started: performance.now(),
+          log: join(directory, part, 'run.log'),
+        };
+        running.set(part, state);
         try {
-          results.push(await runPart(part));
+          results.push(await runPart(part, state));
         } catch (error) {
           console.error(part, error);
-          results.push({ part, passed: false });
+          results.push({
+            part,
+            passed: false,
+            durationMs: Math.round(performance.now() - state.started),
+          });
+        } finally {
+          running.delete(part);
         }
       }
     }
   }
 
-  await Promise.all(Array.from({ length: jobs }, () => worker()));
+  const timer = setInterval(heartbeat, 15_000);
+  try {
+    await Promise.all(Array.from({ length: jobs }, () => worker()));
+  } finally {
+    clearInterval(timer);
+  }
   writeFileSync(
     join(directory, 'summary.json'),
     JSON.stringify(results, null, 2),
   );
-  console.table(results.map(({ part, passed }) => ({ part, passed })));
+  console.table(
+    results.map(({ part, passed, durationMs }) => ({
+      part,
+      passed,
+      duration: duration(durationMs),
+    })),
+  );
+  console.info(`Total CI group time: ${duration(performance.now() - started)}`);
   console.info(`Reports retained: ${directory}`);
 
   if (results.some((result) => !result.passed))

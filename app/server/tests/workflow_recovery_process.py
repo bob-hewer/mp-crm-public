@@ -58,6 +58,7 @@ async def drain(
 ) -> None:
     if point == "before_claim":
         await pause(point)
+    expect_http_attempt = point == "retry_attempt"
     for _ in range(20):
         first = await next_job(
             internal.once, pending_work=partial(pending_jobs, database, handlers)
@@ -66,10 +67,16 @@ async def drain(
             external.once,
             pending_work=partial(pending_jobs, database, (HTTP_WORKFLOW_HANDLER,)),
         )
+        if expect_http_attempt and first.status == second.status == "idle":
+            second = await next_job(external.once)
         sys.stdout.write(
             json.dumps({"internal": first.public(), "external": second.public()}) + "\n"
         )
         sys.stdout.flush()
+        if expect_http_attempt and second.status != "idle":
+            expect_http_attempt = False
+            if second.status == "queued":
+                return
         if first.status == second.status == "idle":
             return
     message = "Recovery subprocess did not drain bounded workflow"
