@@ -6,9 +6,11 @@ import asyncio
 from datetime import UTC, datetime, time, timedelta
 from http import HTTPStatus
 from typing import TYPE_CHECKING, cast
+from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
 import pytest
+from sqlalchemy import func, select
 
 from mp_crm.core.access.models import Permission
 from mp_crm.core.contracts import IUnitOfWork
@@ -105,7 +107,18 @@ def test_digest_uses_personal_day_start_and_excludes_private_tasks() -> None:
         await assign_test_role(harness, case)
         tasks = TaskTestRecords(client, case.admin_headers)
         zone = ZoneInfo("Europe/Moscow")
-        local = datetime.now(UTC).astimezone(zone)
+        async with harness.database.engine.connect() as connection:
+            database_now = await connection.scalar(select(func.clock_timestamp()))
+        assert isinstance(database_now, datetime)
+
+        # Freeze the business clock well inside the delivery window.
+        # PostgreSQL still decides when durable jobs become eligible.
+        local = (
+            (database_now - timedelta(hours=6))
+            .astimezone(zone)
+            .replace(second=30, microsecond=0)
+        )
+        fixed_now = local.astimezone(UTC)
         today = datetime.combine(local.date(), time(12), zone)
         yesterday = today - timedelta(days=1)
         private = await tasks.create(
@@ -131,36 +144,48 @@ def test_digest_uses_personal_day_start_and_excludes_private_tasks() -> None:
             "taskDayStart": local.strftime("%H:%M"),
             "taskCalendar": {"startHour": previous_hour, "dailyDigest": True},
         }
-        updated = await client.put(
-            path,
-            headers=case.member_headers,
-            json={
-                "expectedVersion": body["version"],
-                "values": values,
-            },
-        )
-        assert updated.status_code == HTTPStatus.OK, updated.text
+        with (
+            patch(
+                "mp_crm.core.execution.task_notification_schedule.datetime",
+                wraps=datetime,
+            ) as schedule_clock,
+            patch(
+                "mp_crm.workers.task_notification.datetime",
+                wraps=datetime,
+            ) as delivery_clock,
+        ):
+            schedule_clock.now.return_value = fixed_now
+            delivery_clock.now.return_value = fixed_now
+            updated = await client.put(
+                path,
+                headers=case.member_headers,
+                json={
+                    "expectedVersion": body["version"],
+                    "values": values,
+                },
+            )
+            assert updated.status_code == HTTPStatus.OK, updated.text
 
-        # A queued calendar-hour job from the previous version finds the new slot.
-        queue = await harness.container.get(TaskNotificationScheduler)
-        uow = await harness.container.get(IUnitOfWork)
-        job = TaskDigestDelivery(
-            day=yesterday.date(), zone=zone.key, hour=previous_hour
-        )
-        await uow.execute(lambda: queue.enqueue_digest(case.member_id, job))
-        worker = await harness.container.get(WorkerHost)
-        assert (await next_job(worker.once)).status == "succeeded"
-        assert await inbox(client, case.member_headers) == []
-        assert (await next_job(worker.once)).status == "succeeded"
-        assert await inbox(client, case.admin_headers) == []
-        [summary] = await inbox(client, case.member_headers)
-        assert summary["kind"] == "task_digest"
-        assert summary["payload"] == {
-            "day": local.date().isoformat(),
-            "today": 1,
-            "overdue": 1,
-        }
-        assert (await worker.once()).status == "idle"
+            # A queued calendar-hour job from the previous version finds the new slot.
+            queue = await harness.container.get(TaskNotificationScheduler)
+            uow = await harness.container.get(IUnitOfWork)
+            job = TaskDigestDelivery(
+                day=yesterday.date(), zone=zone.key, hour=previous_hour
+            )
+            await uow.execute(lambda: queue.enqueue_digest(case.member_id, job))
+            worker = await harness.container.get(WorkerHost)
+            assert (await next_job(worker.once)).status == "succeeded"
+            assert await inbox(client, case.member_headers) == []
+            assert (await next_job(worker.once)).status == "succeeded"
+            assert await inbox(client, case.admin_headers) == []
+            [summary] = await inbox(client, case.member_headers)
+            assert summary["kind"] == "task_digest"
+            assert summary["payload"] == {
+                "day": local.date().isoformat(),
+                "today": 1,
+                "overdue": 1,
+            }
+            assert (await worker.once()).status == "idle"
 
     run_http_scenario(scenario)
 
