@@ -201,17 +201,14 @@ if $managed; then
   ! $development || fail 'Development mode requires a source checkout'
   check_image_pin "$MP_CRM_IMAGE" "$configuration"
 fi
-if $external_proxy_network && $external_data_network; then
-  [[ $(setting networks external-web name) != "$(setting networks external-data name)" ]] || fail 'Use separate external proxy and data networks'
-fi
 project=$(setting name)
 [[ $project =~ ^[a-z0-9][a-z0-9_-]*$ ]] || fail 'Invalid Compose project name'
 database_host=$(setting services app environment MP_CRM_DATABASE_HOST)
 if $external_postgres; then
-  [[ -n $database_host && $database_host != db ]] || fail 'Set MP_CRM_DATABASE_HOST to the external PostgreSQL host'
+  [[ -n $database_host && $database_host != db && $database_host != "$project-internal-db" ]] || fail 'Set MP_CRM_DATABASE_HOST to the external PostgreSQL host'
 else
   bundled_pg_port=$(setting services db environment PGPORT)
-  [[ $database_host == db && $(setting services app environment MP_CRM_DATABASE_PORT) == "${bundled_pg_port:-5432}" ]] || fail 'Select --external-postgres for a custom PostgreSQL endpoint'
+  [[ ( $database_host == db || $database_host == "$project-internal-db" ) && $(setting services app environment MP_CRM_DATABASE_PORT) == "${bundled_pg_port:-5432}" ]] || fail 'Select --external-postgres for a custom PostgreSQL endpoint'
 fi
 check_database_configuration() {
   python3 -c '
@@ -241,9 +238,10 @@ cache_url=$(setting services app environment MP_CRM_CACHE_REDIS_URL)
 if $local_cache; then
   bundled_redis_port=$(setting services redis environment REDIS_PORT)
   bundled_cache_url="redis://redis:${bundled_redis_port:-6379}/0"
-  [[ -z $cache_url || $cache_url == "$bundled_cache_url" ]] || fail 'Choose either the bundled cache or an external Redis URL'
-  export MP_CRM_CACHE_REDIS_URL="$bundled_cache_url"
-elif [[ $cache_url == redis://redis:* ]]; then
+  private_cache_url="redis://$project-internal-redis:${bundled_redis_port:-6379}/0"
+  [[ -z $cache_url || $cache_url == "$bundled_cache_url" || $cache_url == "$private_cache_url" ]] || fail 'Choose either the bundled cache or an external Redis URL'
+  export MP_CRM_CACHE_REDIS_URL="${cache_url:-$bundled_cache_url}"
+elif [[ $cache_url == redis://redis:* ]] && ! $external_data_network; then
   fail 'Select --cache to start the bundled Redis service'
 fi
 if $development; then

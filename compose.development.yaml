@@ -21,10 +21,15 @@ services:
   web:
     environment:
       MP_CRM_WEB_MODE: development
+      MP_CRM_WEB_VITE: ${COMPOSE_PROJECT_NAME:-mp-crm}-internal-vite:3200
     depends_on:
       vite:
         condition: service_healthy
   vite:
+    networks:
+      default:
+        aliases:
+          - '${COMPOSE_PROJECT_NAME:-mp-crm}-internal-vite'
     image: ${MP_CRM_IMAGE:-mp-crm:local}
     init: true
     restart: unless-stopped

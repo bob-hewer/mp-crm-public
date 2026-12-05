@@ -26,13 +26,14 @@ MP_CRM_ENV=production \
 MP_CRM_AUTH_WEB_ORIGIN=https://crm.example.test \
 MP_CRM_DATABASE_HOST=postgres.example.test \
 MP_CRM_DATABASE_SSLMODE=disable \
-MP_CRM_CACHE_REDIS_URL=redis://cache.example.test:6379/0 \
-MP_CRM_PROXY_NETWORK=test-shared-web \
-MP_CRM_DATA_NETWORK=test-shared-data \
+MP_CRM_CACHE_REDIS_URL=redis://redis:6379/0 \
+MP_CRM_EXTERNAL_NETWORK=test-shared-services \
 MP_CRM_WEB_PROXY_ALIAS=crm-test-web \
   bash "$root/deploy/crm.sh" --env-file "$temporary/.env" \
   --external-postgres --external-data-network --external-proxy-network \
   compose --profile tools config --format json > "$temporary/external-networks.json"
+
+
 uv run --no-project --python "$(cat "$root/app/server/.python-version")" python - "$temporary" "$root" <<'PY'
 import ast
 import json
@@ -107,23 +108,38 @@ for name in ("app", "install", "publisher", "restore", "worker"):
     assert external[name]["environment"]["PGSSLMODE"] == "verify-full"
     assert external[name]["environment"]["PGSSLROOTCERT"] == "system"
 assert external["app"]["environment"]["MP_CRM_CACHE_REDIS_URL"] == "rediss://redis.example.test:6379/0"
+
 shared = json.loads((path / "external-networks.json").read_text())
 services = shared["services"]
+project = shared["name"]
+
+assert set(shared["networks"]) == {"default", "external-shared"}
+assert shared["networks"]["external-shared"]["external"]
+assert shared["networks"]["external-shared"]["name"] == "test-shared-services"
+
 assert set(services) == (set(default) - {"db"}) | {"db-tools"}
-assert not services["install"].get("depends_on")
-assert shared["networks"]["external-web"]["external"]
-assert shared["networks"]["external-web"]["name"] == "test-shared-web"
-assert shared["networks"]["external-data"]["external"]
-assert shared["networks"]["external-data"]["name"] == "test-shared-data"
-assert set(services["web"]["networks"]) == {"default", "external-web"}
-assert "crm-test-web" in services["web"]["networks"]["external-web"]["aliases"]
-assert services["web"]["environment"]["MP_CRM_WEB_ADDRESS"] == "http://:3200"
-for name in ("app", "publisher", "worker", "restore", "install", "db-tools"):
-    assert set(services[name]["networks"]) == {"default", "external-data"}
-assert all(not service.get("ports") for service in services.values())
-assert services["app"]["environment"]["PGSSLMODE"] == "disable"
+
+for name in services:
+    assert set(services[name]["networks"]) == {
+        "default", "external-shared"
+    }
+
+assert "crm-test-web" in (
+    services["web"]["networks"]["external-shared"]["aliases"]
+)
+
+for name in ("app", "publisher", "restore"):
+    assert project + "-internal-" + name in (
+        services[name]["networks"]["default"]["aliases"]
+    )
+
+assert not any(service.get("ports") for service in services.values())
 assert services["db-tools"]["environment"]["PGSSLMODE"] == "disable"
 assert services["db-tools"]["environment"]["PGHOST"] == "postgres.example.test"
+assert services["web"]["environment"]["MP_CRM_WEB_API"] == (
+    project + "-internal-app:3201"
+)
+
 
 development = load("development")
 assert development["vite"]["command"] == ["pnpm", "dev"]

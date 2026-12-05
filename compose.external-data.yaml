@@ -3,7 +3,7 @@ services:
   install:
     networks: &data-networks
       default: {}
-      external-data: {}
+      external-shared: {}
   app:
     networks: *data-networks
   publisher:
@@ -16,6 +16,6 @@ services:
     networks: *data-networks
 
 networks:
-  external-data:
+  external-shared:
     external: true
-    name: ${MP_CRM_DATA_NETWORK:?Set the existing data network}
+    name: ${MP_CRM_EXTERNAL_NETWORK:?Set the existing data network}

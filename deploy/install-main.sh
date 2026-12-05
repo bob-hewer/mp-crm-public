@@ -29,11 +29,5 @@ if (( $# )); then
   host_text 'Only the production installer accepts --source.\n' 'Параметр --source доступен только для установки production.\n' >&2
   exit 2
 fi
-if [[ $mode == prod ]]; then
-  distribution=$(menu_choice "$(host_text 'Installation source' 'Источник установки')" release \
-    release "$(host_text 'Published release' 'Опубликованный релиз')" \
-    source "$(host_text 'Build from source' 'Сборка из исходников')")
-  if [[ $distribution == source ]]; then mode=source; fi
-fi
 host_prepare "$mode"
 host_run python3 "$directory/install.py" "$mode"

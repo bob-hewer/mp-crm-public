@@ -4,11 +4,11 @@ services:
     ports: !reset []
     networks:
       default: {}
-      external-web:
+      external-shared:
         aliases:
           - ${MP_CRM_WEB_PROXY_ALIAS:?Set the unique web proxy alias}
 
 networks:
-  external-web:
+  external-shared:
     external: true
-    name: ${MP_CRM_PROXY_NETWORK:?Set the existing proxy network}
+    name: ${MP_CRM_EXTERNAL_NETWORK:?Set the existing proxy network}

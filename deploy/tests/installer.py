@@ -130,11 +130,11 @@ esac
             prompts = iter(
                 [
                     ("English", ""),
+                    ("Installation directory", str(target)),
                     (
                         "Installation source",
                         "" if empty_release_catalogue else "\x1b[B",
                     ),
-                    ("Installation directory", str(target)),
                     *(
                         [("Build production from source instead?", "\x1b[A")]
                         if empty_release_catalogue
@@ -150,19 +150,10 @@ esac
                         else []
                     ),
                     ("Source branch or tag", ""),
-                    ("HTTPS termination", ""),
-                    ("Public domain", ""),
-                    ("Web port", ""),
-                    ("HTTP redirect port", ""),
+                    ("Public URL", ""),
+                    ("Reverse proxy", ""),
                     ("PostgreSQL", ""),
                     ("Redis", ""),
-                    ("Customize database", ""),
-                    ("Administrator email", "tester@example.org"),
-                    ("Login (", "tester.name"),
-                    ("Display name", "Example Person"),
-                    ("Administrator password", "short"),
-                    ("Administrator password", "private-test-value"),
-                    ("Confirm password", "private-test-value"),
                     ("Connect external S3", "\x1b[A"),
                     ("S3 endpoint", "https://objects.example.org"),
                     ("Private bucket", "installer-check"),
@@ -170,6 +161,13 @@ esac
                     ("S3 access key", "example-access-credential"),
                     ("S3 secret key", "example-secret-credential"),
                     ("S3 session token", "example-session-credential"),
+                    ("Administrator email", "tester@example.org"),
+                    ("Login (", "tester.name"),
+                    ("Display name", "Example Person"),
+                    ("Administrator password", "short"),
+                    ("Administrator password", "private-test-value"),
+                    ("Confirm password", "private-test-value"),
+
                     ("Install and start?", "no"),
                 ]
             )
@@ -212,11 +210,11 @@ esac
             if empty_release_catalogue:
                 self.assertLess(
                     transcript.index(b"unavailable-branch is unavailable"),
-                    transcript.index(b"Public domain"),
+                    transcript.index(b"Public URL"),
                 )
             self.assertLess(
                 transcript.index(b"predates interactive installation"),
-                transcript.index(b"Public domain"),
+                transcript.index(b"Public URL"),
             )
             self.assertIn(b"Branch: main\r\nBrowser address:", transcript)
             self.assertIn(b"> 1) yes", transcript.split(b"Install and start?")[-1])
@@ -310,54 +308,99 @@ esac
                 (target / "deploy/install-main.sh").stat().st_mode & 0o444, 0o444
             )
 
+
+
     def test_service_defaults_and_external_cache_isolation(self):
         from unittest.mock import patch
 
-        def configure(**answers):
+        def configure(answers=None, initial_options=None):
+            answers = answers or {}
+
             def ask(label, default="", choices=(), **kwargs):
                 return answers.get(label, default)
 
-            env, options = {}, []
-            with patch.object(installer, "ask", ask):
+            env = {}
+            options = list(initial_options or [])
+
+            with (
+                patch.object(installer, "ask", ask),
+                patch.object(
+                    installer, "choose_network",
+                    return_value="shared-services",
+                ) as menu,
+            ):
                 installer.dependencies(env, options)
-                self.assertEqual(installer.storage(env), "local")
-            return env, options
 
-        env, options = configure()
+            return env, options, menu.call_count
+
+        env, options, count = configure()
         self.assertIn("--cache", options)
-        self.assertEqual(env["MP_CRM_CACHE_REDIS_URL"], "redis://redis:6379/0")
-        self.assertEqual(env["MP_CRM_CACHE_NAMESPACE"], "")
-        self.assertFalse(any(key.startswith("MP_CRM_S3_") for key in env))
-        passwords = [v for k, v in env.items() if k.endswith("PASSWORD")]
+        self.assertEqual(count, 0)
+        self.assertNotIn("MP_CRM_EXTERNAL_NETWORK", env)
+
+        passwords = [
+            value for key, value in env.items()
+            if key.endswith("PASSWORD")
+        ]
         self.assertEqual(len(set(passwords)), 3)
-        self.assertTrue(all(passwords))
 
-        custom, _ = configure(
-            **{
-                "Customize database and cache settings?": "yes",
-                "PostgreSQL port": "5543",
-                "Database name": "crm_trial",
-                "Database owner password (Enter to generate)": "test-owner",
-                "Redis port": "6381",
-                "Redis namespace (optional)": "trial",
-            }
-        )
-        self.assertEqual(custom["MP_CRM_DATABASE_PORT"], "5543")
-        self.assertEqual(custom["POSTGRES_DB"], "crm_trial")
-        self.assertEqual(custom["POSTGRES_PASSWORD"], "test-owner")
-        self.assertEqual(custom["MP_CRM_CACHE_REDIS_URL"], "redis://redis:6381/0")
-        self.assertEqual(custom["MP_CRM_CACHE_NAMESPACE"], "trial")
-
-        external = {
+        answers = {
+            "PostgreSQL": "external",
             "Redis": "external",
-            "Redis URL (hidden)": "rediss://cache.example.org/1",
+            "Redis password (Enter if none)": "test:password",
         }
-        first, options = configure(**external)
-        second, _ = configure(**external)
-        self.assertNotIn("--cache", options)
-        self.assertNotEqual(
-            first["MP_CRM_CACHE_NAMESPACE"], second["MP_CRM_CACHE_NAMESPACE"]
+
+        first, options, count = configure(
+            answers, ["--external-proxy-network"]
         )
+
+        second, _, _ = configure(answers)
+
+        self.assertEqual(count, 1)
+        self.assertIn("--external-data-network", options)
+        self.assertIn("--external-postgres", options)
+        self.assertNotIn("--cache", options)
+        self.assertEqual(
+            first["MP_CRM_EXTERNAL_NETWORK"], "shared-services"
+        )
+        self.assertEqual(first["MP_CRM_DATABASE_SSLMODE"], "disable")
+        self.assertEqual(
+            first["MP_CRM_CACHE_REDIS_URL"],
+            "redis://:test%3Apassword@redis:6379/0",
+        )
+        self.assertNotEqual(first["POSTGRES_DB"], second["POSTGRES_DB"])
+        self.assertNotEqual(first["POSTGRES_USER"], second["POSTGRES_USER"])
+        self.assertNotEqual(
+            first["MP_CRM_CACHE_NAMESPACE"],
+            second["MP_CRM_CACHE_NAMESPACE"],
+        )
+
+        env, options, count = configure({
+            "PostgreSQL": "external",
+            "PostgreSQL location": "host",
+            "Redis": "external",
+            "Redis location": "host",
+        })
+        self.assertEqual(count, 0)
+        self.assertNotIn("--external-data-network", options)
+        self.assertEqual(
+            env["MP_CRM_DATABASE_HOST"], "host.docker.internal"
+        )
+
+        env, options, count = configure({"Redis": "external"})
+        self.assertEqual(count, 1)
+        self.assertIn("--external-data-network", options)
+
+        env, options, count = configure(
+            {}, ["--external-proxy-network"]
+        )
+        self.assertEqual(count, 1)
+        self.assertNotIn("--external-data-network", options)
+
+        env, options, count = configure({"Redis": "disabled"})
+        self.assertEqual(count, 0)
+        self.assertNotIn("--cache", options)
+
 
     def test_interrupted_password_delivery(self):
         import io
@@ -406,49 +449,66 @@ esac
         for mailbox in ("two..dots@example.org", "user@-host.org", "юзер@example.org"):
             self.assertFalse(installer.valid_email(mailbox))
 
+
+
     def test_external_proxy_modes(self):
         from unittest.mock import patch
 
         answers = {
-            "HTTPS termination": "docker-proxy",
-            "Public HTTPS origin": "https://crm.example.org",
-            "Existing Docker proxy network": "shared-web",
-            "Unique web proxy alias": "crm-test-web",
+            "Public protocol": "https",
+            "Public URL": "https://crm.example.org/",
+            "Reverse proxy": "external",
+            "Reverse proxy location": "docker",
         }
 
         def answer(label, default="", choices=(), **kwargs):
             return answers.get(label, default)
 
-        env, options = {}, []
-        with patch.object(installer, "ask", answer):
-            installer.network(env, options, "prod")
+        for mode in ("prod", "source", "dev"):
+            with self.subTest(mode=mode):
+                env, options = {}, []
 
-        self.assertEqual(options, ["--external-proxy-network"])
-        self.assertEqual(env["MP_CRM_PROXY_NETWORK"], "shared-web")
-        self.assertEqual(
-            installer.proxy_upstream(env, options),
-            "http://crm-test-web:3200",
-        )
-        self.assertTrue(installer.valid_proxy_alias("crm-test-web"))
-        self.assertFalse(installer.valid_proxy_alias("web"))
-        self.assertTrue(installer.valid_https_origin("https://crm.example.org:8443"))
-        self.assertFalse(installer.valid_https_origin("http://crm.example.org"))
-        self.assertFalse(installer.valid_https_origin("https://crm.example.org/path"))
-        self.assertFalse(installer.valid_https_origin("https://user@crm.example.org"))
+                with (
+                    patch.object(installer, "ask", answer),
+                    patch.object(
+                        installer, "choose_network",
+                        return_value="shared-services",
+                    ) as menu,
+                ):
+                    upstream = installer.network(env, options, mode)
+                    menu.assert_not_called()
+                    installer.dependencies(env, options)
+                    menu.assert_called_once()
 
-        answers["HTTPS termination"] = "host-proxy"
+                self.assertEqual(
+                    env["MP_CRM_AUTH_WEB_ORIGIN"],
+                    "https://crm.example.org",
+                )
+                self.assertIn("--external-proxy-network", options)
+                self.assertEqual(
+                    env["MP_CRM_EXTERNAL_NETWORK"], "shared-services"
+                )
+                self.assertEqual(
+                    upstream,
+                    "http://" + env["MP_CRM_WEB_PROXY_ALIAS"] + ":3200",
+                )
+
+        answers["Reverse proxy location"] = "host"
         env, options = {}, []
+
         with (
             patch.object(installer, "ask", answer),
-            patch.object(installer, "published_port", return_value="3300"),
+            patch.object(
+                installer, "automatic_port", return_value="3300"
+            ),
+            patch.object(installer, "choose_network") as menu,
         ):
-            installer.network(env, options, "prod")
+            upstream = installer.network(env, options, "prod")
+            menu.assert_not_called()
 
         self.assertEqual(options, [])
-        self.assertEqual(
-            installer.proxy_upstream(env, options),
-            "http://127.0.0.1:3300",
-        )
+        self.assertEqual(upstream, "http://127.0.0.1:3300")
+
 
     def test_external_service_url_contract(self):
         self.assertTrue(installer.valid_redis_url("rediss://user:p%40ss@cache.local/1"))
