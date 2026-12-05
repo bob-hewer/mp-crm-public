@@ -50,7 +50,7 @@ dev = [
 packages = ["src/mp_crm"]
 
 [tool.uv]
-required-version = "==0.8.22"
+required-version = "==0.13.12"
 constraint-dependencies = ["certifi>=2026.10.18"]
 
 [tool.pytest.ini_options]

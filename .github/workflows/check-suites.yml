@@ -84,7 +84,7 @@ jobs:
       - uses: astral-sh/setup-uv@v10.2.0
         if: startsWith(matrix.part, 'pytest-') || matrix.part == 'server-checks'
         with:
-          version: 0.8.22
+          version: 0.13.12
           enable-cache: true
           cache-dependency-glob: app/server/uv.lock
       - name: Execute check group
