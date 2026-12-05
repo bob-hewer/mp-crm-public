@@ -15,8 +15,8 @@ def test_inherited_basetemp_does_not_affect_probe_processes(tmp_path: Path) -> N
         pytest.skip("the development image intentionally excludes standalone scripts")
     foreign_basetemp = tmp_path / "foreign-basetemp"
     foreign_basetemp.mkdir()
-    sentinel = foreign_basetemp / "owner-file.txt"
-    sentinel.write_text("keep", encoding="utf-8")
+    owner_file = foreign_basetemp / "owner-file.txt"
+    owner_file.write_text("keep", encoding="utf-8")
     environment = os.environ | {"PYTEST_ADDOPTS": f"--basetemp={foreign_basetemp}"}
 
     result = subprocess.run(  # noqa: S603 -- fixed local interpreter and script.
@@ -30,4 +30,4 @@ def test_inherited_basetemp_does_not_affect_probe_processes(tmp_path: Path) -> N
     )
 
     assert result.returncode == 0, result.stderr
-    assert sentinel.read_text(encoding="utf-8") == "keep"
+    assert owner_file.read_text(encoding="utf-8") == "keep"

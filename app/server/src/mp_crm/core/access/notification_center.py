@@ -77,7 +77,7 @@ class NotificationCenter:
                 visible.intersection_update(
                     await self._scope.visible_ids(decision, ids, "read")
                 )
-            except (AccessDeniedError, ObjectNotFoundError):
+            except AccessDeniedError, ObjectNotFoundError:
                 continue
             allowed = {
                 f.key

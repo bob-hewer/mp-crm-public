@@ -101,6 +101,11 @@ it.each([
   vi.useFakeTimers();
   try {
     vi.setSystemTime(new Date('2026-11-23T12:00:00Z'));
+    vi.spyOn(Temporal.Now, 'plainDateISO').mockImplementation((zone) =>
+      Temporal.Instant.fromEpochMilliseconds(Date.now())
+        .toZonedDateTimeISO(zone ?? 'UTC')
+        .toPlainDate(),
+    );
     const spec = {
       enabled: true,
       startField: 'startAt',
@@ -149,6 +154,7 @@ it.each([
     expect(create.mock.lastCall?.[6]).toBe('Deal');
     wrapper.unmount();
   } finally {
+    vi.restoreAllMocks();
     vi.useRealTimers();
   }
 });

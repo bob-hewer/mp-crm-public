@@ -53,7 +53,7 @@ def parse_source(raw: bytes, *, limit: int = MAX_BUNDLE_BYTES) -> object:
                 raw.decode("utf-8"), object_pairs_hook=_pairs, parse_constant=_constant
             ),
         )
-    except (UnicodeError, ValueError, RecursionError):
+    except UnicodeError, ValueError, RecursionError:
         fail_definition("Metadata source must contain valid UTF-8 JSON")
 
 

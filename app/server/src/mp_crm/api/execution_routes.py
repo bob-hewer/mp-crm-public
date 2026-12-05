@@ -75,9 +75,7 @@ async def job_page(
 async def job_diagnostics(
     request: Request, services: FromDishka[ExecutionHttpServices]
 ) -> dict[str, object]:
-    return await services.boundary.execute(
-        request, lambda actor: services.jobs.diagnostics(actor)
-    )
+    return await services.boundary.execute(request, services.jobs.diagnostics)
 
 
 @router.get("/jobs/{job_id}")

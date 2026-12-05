@@ -91,5 +91,5 @@ class IntegrationWebhookTransport:
                         length += len(chunk)
                         if length > MAX_RESPONSE_BYTES:
                             raise ExecutionValidationError
-        except (httpx.TransportError, TimeoutError):
+        except httpx.TransportError, TimeoutError:
             raise RetryableJobError from None

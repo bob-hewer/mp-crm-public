@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+directory=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
+exec python3 "$directory/stand_manager.py" up "$@"

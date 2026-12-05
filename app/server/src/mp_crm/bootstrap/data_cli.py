@@ -142,8 +142,10 @@ async def run(arguments: argparse.Namespace, container: AsyncContainer) -> objec
             async def migrate() -> dict[str, object]:
                 await lock_calculations(uow.session)
                 applied = await repository.export()
-                destination = Path(arguments.destination).absolute()
-                created = not (destination / "metadata").is_dir()
+                destination = await asyncio.to_thread(
+                    Path(arguments.destination).absolute
+                )
+                created = not await asyncio.to_thread((destination / "metadata").is_dir)
                 store = FileSourceArchive(destination, factory.definitions())
                 committed = await uow.session.scalar(
                     select(resources.c.source_digest).where(resources.c.singleton == 1)

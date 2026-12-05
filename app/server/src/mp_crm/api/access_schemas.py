@@ -204,7 +204,7 @@ class PermissionModel(CommandModel):
         return Permission(self.object_key, self.action, self.scope, self.field_key)
 
     @classmethod
-    def from_rule(cls, rule: Permission) -> "PermissionModel":
+    def from_rule(cls, rule: Permission) -> PermissionModel:
         return cls.model_validate(
             {
                 "objectKey": rule.object_key,
@@ -225,7 +225,7 @@ class PolicyResponse(BaseModel):
     permissions: list[PermissionModel]
 
     @classmethod
-    def from_state(cls, state: PolicyState) -> "PolicyResponse":
+    def from_state(cls, state: PolicyState) -> PolicyResponse:
         return cls.model_validate(
             {
                 "policyRevision": state.revision,
@@ -241,7 +241,7 @@ class ChangeResponse(BaseModel):
     changed: bool
 
     @classmethod
-    def from_change(cls, result: PolicyChange) -> "ChangeResponse":
+    def from_change(cls, result: PolicyChange) -> ChangeResponse:
         return cls.model_validate(
             {"policyRevision": result.revision, "changed": result.changed}
         )
@@ -254,7 +254,7 @@ class BindingResponse(BaseModel):
     policy_revision: int = Field(alias="policyRevision")
 
     @classmethod
-    def from_state(cls, state: BindingState) -> "BindingResponse":
+    def from_state(cls, state: BindingState) -> BindingResponse:
         return cls.model_validate(
             {
                 "kind": state.kind,
@@ -288,7 +288,7 @@ class TaskWorkspaceRequest(CommandModel):
     backlog: bool = False
 
     @model_validator(mode="after")
-    def require_context(self) -> "TaskWorkspaceRequest":
+    def require_context(self) -> TaskWorkspaceRequest:
         if (self.kind == "crm") != (self.object_key is not None) or (
             self.kind == "list"
         ) != (self.list_id is not None):
@@ -320,7 +320,7 @@ class QueryRequest(SearchRequest):
     )
 
     @model_validator(mode="after")
-    def explicit_sort(self) -> "QueryRequest":
+    def explicit_sort(self) -> QueryRequest:
         if self.sort_field is None and self.sort_direction != "asc":
             message = "sortDirection must be 'asc' when sortField is omitted"
             raise ValueError(message)
@@ -345,7 +345,7 @@ class RelationHydrationRequest(CommandModel):
     limit: int = Field(default=50, ge=1, le=50)
 
     @model_validator(mode="after")
-    def distinct_fields(self) -> "RelationHydrationRequest":
+    def distinct_fields(self) -> RelationHydrationRequest:
         if self.fields is None and "fields" in self.model_fields_set:
             message = "Relation hydration fields must be an explicit array"
             raise ValueError(message)
@@ -366,7 +366,7 @@ class ExplicitRelationHydrationRequest(RelationHydrationRequest):
     )
 
     @model_validator(mode="after")
-    def explicit_fields(self) -> "ExplicitRelationHydrationRequest":
+    def explicit_fields(self) -> ExplicitRelationHydrationRequest:
         if self.fields is None:
             message = "Record hydration requires explicit fields"
             raise ValueError(message)
@@ -392,7 +392,7 @@ class PageResponse(BaseModel):
     policy_revision: int = Field(alias="policyRevision")
 
     @classmethod
-    def from_page(cls, page: RecordPage) -> "PageResponse":
+    def from_page(cls, page: RecordPage) -> PageResponse:
         return cls.model_validate(
             {
                 "items": [

@@ -3,9 +3,10 @@
   "version": "0.1.0-alpha.1",
   "private": true,
   "type": "module",
-  "packageManager": "pnpm@11.19.0",
+  "packageManager": "pnpm@12.26.0",
   "scripts": {
-    "dev": "bash deploy/crm.sh --development start",
+    "setup:dev": "pnpm install --frozen-lockfile && pnpm exec node scripts/ci/check.mjs setup",
+    "dev": "python3 deploy/install.py dev-start",
     "dev:down": "bash deploy/crm.sh --development stop",
     "dev:reload": "bash deploy/crm.sh --development reload",
     "build": "pnpm build:server && pnpm build:client",
@@ -18,5 +19,12 @@
     "test": "node scripts/ci/check.mjs test",
     "release:prepare": "node scripts/ci/version.mjs prepare",
     "release:publish": "node scripts/ci/publish-release.mjs"
+  },
+  "devEngines": {
+    "runtime": {
+      "name": "node",
+      "version": "26.14.0",
+      "onFail": "download"
+    }
   }
 }

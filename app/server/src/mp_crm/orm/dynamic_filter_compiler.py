@@ -312,7 +312,9 @@ def dynamic_predicate(
         item.operator,
         left,
         right,
-        lambda: left.in_(right.element)
-        if isinstance(right, ScalarSelect)
-        else left == any_(right),
+        lambda: (
+            left.in_(right.element)
+            if isinstance(right, ScalarSelect)
+            else left == any_(right)
+        ),
     )

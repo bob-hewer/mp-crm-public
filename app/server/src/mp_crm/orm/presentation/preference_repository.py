@@ -14,7 +14,7 @@ from mp_crm.orm.calculations.locking import is_read_operation
 from mp_crm.orm.configuration.preference_defaults import preference_baseline
 from mp_crm.orm.presentation.tables import preferences
 from mp_crm.orm.unit_of_work import (
-    SqlAlchemyUnitOfWork,  # noqa: TC001 - DI resolves constructor annotations
+    SqlAlchemyUnitOfWork,
 )
 from mp_crm.presentation.preference_scopes import (
     effective_preferences,

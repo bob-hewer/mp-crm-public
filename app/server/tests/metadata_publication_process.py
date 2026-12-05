@@ -33,10 +33,12 @@ async def pause(point: str) -> None:
 
 
 async def run(config: Path, point: str) -> None:
-    raw = json.loads(config.read_text(encoding="utf-8"))
+    raw = json.loads(await asyncio.to_thread(config.read_text, encoding="utf-8"))
     settings = Settings.model_validate(raw["settings"])
     actor = UUID(raw["actor"])
-    candidate = json.loads(Path(raw["candidate"]).read_text(encoding="utf-8"))
+    candidate = json.loads(
+        await asyncio.to_thread(Path(raw["candidate"]).read_text, encoding="utf-8")
+    )
     container = create_container(settings)
     try:
         service = await container.get(ConfigurationAdministration)

@@ -15,7 +15,7 @@ if TYPE_CHECKING:
     from mp_crm.records.models import FieldDefinition, ObjectDefinition
 
 
-def related_predicate_scope(decision: "RecordDecision", path: str) -> DynamicValueScope:
+def related_predicate_scope(decision: RecordDecision, path: str) -> DynamicValueScope:
     edge, leaf = path.split(".", 1)
     if not leaf or "." in leaf:
         fail_value("Related conditions support one relation hop")
@@ -59,8 +59,8 @@ MAX_PREFLIGHT_DEPTH = 5
 
 
 def prepare_predicates(
-    decision: "RecordDecision", filters: object, known: set[str]
-) -> tuple[object, "ObjectDefinition"]:
+    decision: RecordDecision, filters: object, known: set[str]
+) -> tuple[object, ObjectDefinition]:
     aliases: dict[str, FieldDefinition] = {}
 
     def visit(nodes: object, depth: int) -> object:

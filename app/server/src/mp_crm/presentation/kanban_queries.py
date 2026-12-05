@@ -455,7 +455,7 @@ def board_options(
 
 def add_aggregates(
     columns: list[dict[str, object]],
-    totals: dict[str | None, "ColumnSummary"],
+    totals: dict[str | None, ColumnSummary],
     decision: RecordDecision,
     spec: KanbanSpec,
     aggregate: str,

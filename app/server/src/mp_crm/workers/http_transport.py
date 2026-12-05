@@ -66,5 +66,5 @@ class WorkflowHttpTransport:
                     "body": result,
                     "contentType": content_type,
                 }
-        except (httpx.TransportError, TimeoutError):
+        except httpx.TransportError, TimeoutError:
             raise RetryableJobError from None

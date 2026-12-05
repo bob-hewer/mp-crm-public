@@ -33,7 +33,7 @@ def compatible_routing_changes(
         return ()
     try:
         value: object = ast.literal_eval(after)
-    except (ValueError, SyntaxError):
+    except ValueError, SyntaxError:
         return ()
     if not isinstance(value, tuple):
         return ()

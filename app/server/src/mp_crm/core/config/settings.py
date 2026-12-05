@@ -179,7 +179,7 @@ class Settings(BaseSettings):
     s3_session_token: SecretStr | None = Field(default=None, repr=False)
 
     @model_validator(mode="after")
-    def validate_storage(self) -> "Settings":
+    def validate_storage(self) -> Settings:
         configured = bool(self.s3_bucket or self.s3_endpoint)
         if configured:
             endpoint = urlsplit(self.s3_endpoint)
@@ -223,7 +223,7 @@ class Settings(BaseSettings):
         return normalized_origin(value)
 
     @model_validator(mode="after")
-    def validate_runtime_policy(self) -> "Settings":
+    def validate_runtime_policy(self) -> Settings:
         if self.database_password is not None:
             if "database_url" in self.model_fields_set:
                 message = "database URL conflicts with structured password"

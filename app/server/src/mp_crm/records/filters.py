@@ -129,7 +129,7 @@ type RecordFilter = (
 @dataclass(frozen=True, slots=True)
 class FilterGroup:
     logic: Literal["and", "or"]
-    filters: tuple["FilterNode", ...]
+    filters: tuple[FilterNode, ...]
 
 
 type FilterNode = RecordFilter | FilterGroup

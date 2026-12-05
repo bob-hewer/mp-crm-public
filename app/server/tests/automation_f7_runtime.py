@@ -455,11 +455,13 @@ class Runtime:
                         "docker",
                         "info",
                         "--format",
-                        '{"OSType":{{json .OSType}},'
-                        '"Architecture":{{json .Architecture}},'
-                        '"NCPU":{{.NCPU}},"MemTotal":{{.MemTotal}},'
-                        '"KernelVersion":{{json .KernelVersion}},'
-                        '"CgroupVersion":{{json .CgroupVersion}}}',
+                        (
+                            '{"OSType":{{json .OSType}},'
+                            '"Architecture":{{json .Architecture}},'
+                            '"NCPU":{{.NCPU}},"MemTotal":{{.MemTotal}},'
+                            '"KernelVersion":{{json .KernelVersion}},'
+                            '"CgroupVersion":{{json .CgroupVersion}}}'
+                        ),
                     ]
                 )
             )
@@ -485,8 +487,8 @@ class Runtime:
         infrastructure = {
             name: run(["docker", "image", "inspect", reference, "--format", "{{.Id}}"])
             for name, reference in (
-                ("postgres", "postgres:18.6-alpine"),
-                ("redis", "redis:8.8.3-alpine"),
+                ("postgres", "postgres:18.7-alpine"),
+                ("redis", "redis:8.12.0-alpine"),
             )
         }
         self.compose.write_text(

@@ -91,7 +91,7 @@ def test_api_resolves_actual_tag_and_task_inverse_fields_on_custom_objects() -> 
     _fields(invoice)["tasks2"]["showInFeed"] = True
     validate_generated_fields(installed, [installed[0], parse_definition(invoice)])
     _fields(invoice)["tasks2"]["hidden"] = True
-    with pytest.raises(DefinitionError, match="Invoice.tasks2.*hidden"):
+    with pytest.raises(DefinitionError, match=r"Invoice\.tasks2.*hidden"):
         validate_generated_fields(installed, [installed[0], parse_definition(invoice)])
 
 

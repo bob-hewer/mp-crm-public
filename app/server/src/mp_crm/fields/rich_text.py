@@ -168,7 +168,7 @@ def document(value: object) -> dict[str, object]:
         fail_value("Rich text requires a TipTap document")
     try:
         encoded = json.dumps(value, ensure_ascii=False, allow_nan=False).encode()
-    except (TypeError, ValueError, RecursionError, UnicodeEncodeError):
+    except TypeError, ValueError, RecursionError, UnicodeEncodeError:
         fail_value("Invalid rich text document")
     if len(encoded) > MAX_DOCUMENT_BYTES:
         fail_value("Rich text document exceeds its size limit")

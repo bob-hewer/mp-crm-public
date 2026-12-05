@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
-from uuid import UUID  # noqa: TC003 - Pydantic model field
+from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue
 from sqlalchemy import and_, delete, or_, select, update
@@ -13,7 +13,7 @@ from sqlalchemy.dialects.postgresql import insert
 
 from mp_crm.orm.presentation.tables import favorites, presets
 from mp_crm.orm.unit_of_work import (
-    SqlAlchemyUnitOfWork,  # noqa: TC001 - injected at runtime
+    SqlAlchemyUnitOfWork,
 )
 from mp_crm.records.errors import fail_conflict
 

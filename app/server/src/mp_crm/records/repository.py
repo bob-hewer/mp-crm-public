@@ -68,8 +68,8 @@ if TYPE_CHECKING:
 
 
 def _scalar_order(
-    table: "Table", field: str, direction: str
-) -> tuple["ColumnElement[object]", "ColumnElement[object]"]:
+    table: Table, field: str, direction: str
+) -> tuple[ColumnElement[object], ColumnElement[object]]:
     column = record_field_column(table, field)
     ordered = column.asc() if direction == "asc" else column.desc()
     return ordered.nulls_last(), identity_table.c.id.asc()

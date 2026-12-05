@@ -36,6 +36,8 @@ export default defineConfig({
   test: {
     include: ['client/tests/unit/**/*.test.ts'],
     environment: 'node',
+    // Let Happy DOM own browser storage in component tests.
+    execArgv: ['--no-experimental-webstorage'],
     restoreMocks: true,
     // Each Vue worker loads the component compiler and a DOM for component suites.
     maxWorkers: Math.min(4, availableParallelism()),

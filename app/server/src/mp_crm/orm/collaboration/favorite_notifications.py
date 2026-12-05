@@ -58,7 +58,7 @@ async def _recipients(
 
 
 async def notify_feed_recipients(
-    executor: AsyncSession | AsyncConnection, delta: "FeedDelta", graph: RelationGraph
+    executor: AsyncSession | AsyncConnection, delta: FeedDelta, graph: RelationGraph
 ) -> None:
     definition, record_id = delta.definition, delta.record_id
     exclude = None if delta.automated else delta.author_id

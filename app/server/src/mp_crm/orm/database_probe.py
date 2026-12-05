@@ -40,6 +40,6 @@ class DatabaseProbe:
                     if self._before_operation is not None:
                         await self._before_operation(connection)
                     await connection.execute(text("SELECT 1"))
-        except (TimeoutError, SQLAlchemyError, RuntimeNotReadyError):
+        except TimeoutError, SQLAlchemyError, RuntimeNotReadyError:
             return False
         return True

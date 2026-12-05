@@ -61,7 +61,7 @@ class RelationRepository:
         self._records = records
 
     async def require_assignment_capacity(
-        self, plans: tuple["RelationPlan", ...]
+        self, plans: tuple[RelationPlan, ...]
     ) -> None:
         affected: dict[RecordReference, bool] = {}
         for plan in plans:

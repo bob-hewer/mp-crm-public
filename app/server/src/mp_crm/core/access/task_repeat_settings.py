@@ -77,7 +77,7 @@ class TaskRepeatSettings:
                 try:
                     await self._scope.require_many(decision, (task_id,), "update")
                     allowed = True
-                except (AccessDeniedError, RecordNotFoundError):
+                except AccessDeniedError, RecordNotFoundError:
                     pass
             occurrence = (
                 await self._occurrences.active(task_id)

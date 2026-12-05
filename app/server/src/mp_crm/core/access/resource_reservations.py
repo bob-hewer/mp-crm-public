@@ -138,7 +138,7 @@ class Reservations:
             for i in dict.fromkeys(s.booking or s.id for s in rows):
                 try:
                     entries.append(await self.document(actor, i))
-                except (AccessDeniedError, RecordNotFoundError):
+                except AccessDeniedError, RecordNotFoundError:
                     continue
             return {"reservations": entries}
 

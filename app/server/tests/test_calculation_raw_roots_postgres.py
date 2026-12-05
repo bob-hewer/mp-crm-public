@@ -121,13 +121,15 @@ def test_reader_roots_keep_canonical_payload_and_budget(method: str) -> None:
             producer = CalculationProbe(harness)
             shown = await producer.run(
                 f"rawRoots/reader/{method}",
-                lambda: reader.get(row.object_key, row.id)
-                if method == "get"
-                else reader.list(
-                    row.object_key,
-                    50,
-                    0,
-                    selection=RecordSelection(record_ids=(row.id,)),
+                lambda: (
+                    reader.get(row.object_key, row.id)
+                    if method == "get"
+                    else reader.list(
+                        row.object_key,
+                        50,
+                        0,
+                        selection=RecordSelection(record_ids=(row.id,)),
+                    )
                 ),
             )
             actual = shown if isinstance(shown, RecordResult) else shown[0]

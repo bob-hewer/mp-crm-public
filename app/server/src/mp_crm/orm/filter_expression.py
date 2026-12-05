@@ -68,8 +68,10 @@ def _binary(
         "+": lambda: left + right,
         "-": lambda: left - right,
         "*": lambda: left * right,
-        "/": lambda: cast(left, Numeric(asdecimal=True))
-        / cast(func.nullif(right, 0), Numeric(asdecimal=True)),
+        "/": lambda: (
+            cast(left, Numeric(asdecimal=True))
+            / cast(func.nullif(right, 0), Numeric(asdecimal=True))
+        ),
         "%": lambda: func.mod(left, func.nullif(right, 0), type_=Numeric()),
         ".": lambda: left.concat(right),
         "??": lambda: func.coalesce(left, right),

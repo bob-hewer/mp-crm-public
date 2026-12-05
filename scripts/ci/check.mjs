@@ -87,7 +87,7 @@ function clientStatic() {
 
 function ciStatic() {
   node('scripts/ci/validate-contracts.mjs');
-  for (const dir of ['deploy', 'app/local']) {
+  for (const dir of ['deploy', 'app/local', 'scripts/dev']) {
     if (!existsSync(join(root, dir))) continue;
     for (const entry of readdirSync(join(root, dir), {
       recursive: true,
@@ -461,6 +461,11 @@ async function cli() {
     ? inventory(root).filter((entry) => entry.priority === 'P0')
     : null;
   switch (args[0]) {
+    case 'setup':
+      client('install', '--frozen-lockfile');
+      preparePython();
+      client('prepare:ui');
+      break;
     case 'format':
       serverFormat();
       clientFormat();

@@ -109,7 +109,7 @@ def _decode_baseline(rows: Sequence[RowMapping]) -> FactoryBaseline | None:
         fail_definition("Invalid installed factory baseline receipt")
     try:
         raw = cast("object", json.loads(snapshot))
-    except (ValueError, TypeError, RecursionError):
+    except ValueError, TypeError, RecursionError:
         fail_definition("Invalid installed factory baseline JSON")
     if not is_string_object(raw) or set(raw) != {"definitions", "retired"}:
         fail_definition("Invalid installed factory baseline payload")

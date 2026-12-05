@@ -68,7 +68,7 @@ class PublicationStore:
         try:
             async with asyncio.timeout(self._timeout):
                 return await self._backend.get(pointer.storage_key(self._deployment))
-        except (CacheBackendError, TimeoutError):
+        except CacheBackendError, TimeoutError:
             return None
 
     async def publish_fenced(  # noqa: PLR0913 - atomic publication protocol
@@ -96,7 +96,7 @@ class PublicationStore:
                     fence.storage_key(self._deployment),
                     generation,
                 )
-        except (CacheBackendError, TimeoutError):
+        except CacheBackendError, TimeoutError:
             return False
 
     async def publish(
@@ -121,5 +121,5 @@ class PublicationStore:
                 return await self._backend.publish(
                     key, expected, value, dependency_keys, ttl_ms
                 )
-        except (CacheBackendError, TimeoutError):
+        except CacheBackendError, TimeoutError:
             return False

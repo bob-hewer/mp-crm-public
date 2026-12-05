@@ -49,8 +49,10 @@ from mp_crm.calculations.type_checker import check
         ),
         ('if (true) { "not an implicit return"; } return 9;', Fraction(9)),
         (
-            "let total = 1; if (false) { total = 4; } "
-            "else { total = 6; } return total;",
+            (
+                "let total = 1; if (false) { total = 4; } "
+                "else { total = 6; } return total;"
+            ),
             Fraction(6),
         ),
     ],

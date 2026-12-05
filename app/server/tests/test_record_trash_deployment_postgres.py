@@ -88,8 +88,10 @@ def test_real_owner_upgrade_plan_reinstall_and_legacy_timestamps(target: str) ->
     "drift",
     [
         "ALTER TABLE record_identity ADD COLUMN unexpected_value text",
-        "ALTER TABLE record_identity ADD CONSTRAINT unexpected_record_check "
-        "CHECK (version < 1000000)",
+        (
+            "ALTER TABLE record_identity ADD CONSTRAINT unexpected_record_check "
+            "CHECK (version < 1000000)"
+        ),
         "CREATE INDEX unexpected_identity_index ON record_identity(version)",
     ],
 )

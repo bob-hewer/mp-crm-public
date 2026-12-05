@@ -39,7 +39,7 @@ def test_outer_uow_releases_owned_graph(
             if outcome == "cancel":
                 raise asyncio.CancelledError
             if outcome == "nested":
-                with pytest.raises(ValueError, match="^$"):
+                with pytest.raises(ValueError, match=r"^$"):
                     await uow.execute(fail)
 
         expected = {
@@ -77,7 +77,7 @@ def test_reused_session_and_nested_transactions_preserve_foreign_info() -> None:
                     async with session.begin_nested():
                         assert session.info["owned"] is payload
                     assert session.info["owned"] is payload
-                    with pytest.raises(ValueError, match="^$"):
+                    with pytest.raises(ValueError, match=r"^$"):
                         async with session.begin_nested():
                             raise ValueError
                     assert session.info["owned"] is payload

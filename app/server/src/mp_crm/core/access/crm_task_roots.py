@@ -1,6 +1,5 @@
 """Create the single CRM root Task and mirror its outcome and dates atomically."""
 
-# ruff: noqa: TC001 -- Dishka resolves constructor types at runtime.
 from __future__ import annotations
 
 from contextlib import contextmanager

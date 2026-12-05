@@ -81,7 +81,7 @@ async def install_api_credentials(connection: AsyncConnection, user: Table) -> b
             message = "API credential storage is incompatible"
             raise IdentitySchemaError(message)
         return False
-    await connection.run_sync(lambda sync: table.metadata.create_all(sync))
+    await connection.run_sync(table.metadata.create_all)
     return True
 
 

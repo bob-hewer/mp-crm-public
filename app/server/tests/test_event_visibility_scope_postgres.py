@@ -134,9 +134,11 @@ def test_retention_witness_cannot_be_reused_with_forged_principal_or_correlation
             return tuple(
                 sorted(
                     declared(graph),
-                    key=lambda item: not (
-                        item.source.id == definition.id
-                        and item.spec.source_field == "owner"
+                    key=lambda item: (
+                        not (
+                            item.source.id == definition.id
+                            and item.spec.source_field == "owner"
+                        )
                     ),
                 )
             )

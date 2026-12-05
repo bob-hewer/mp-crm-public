@@ -86,7 +86,7 @@ def _shared_step_job_contract(
         return ()
     try:
         raw: object = ast.literal_eval(before)
-    except (ValueError, SyntaxError):
+    except ValueError, SyntaxError:
         return ()
     if not isinstance(raw, tuple):
         return ()
@@ -122,7 +122,7 @@ class WorkflowSchema:
             return step_changes
         try:
             raw: object = ast.literal_eval(before)
-        except (ValueError, SyntaxError):
+        except ValueError, SyntaxError:
             return step_changes
         if not isinstance(raw, tuple):
             return step_changes

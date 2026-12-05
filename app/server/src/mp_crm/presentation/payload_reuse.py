@@ -30,7 +30,7 @@ class KnownRecords:
 
 
 class PayloadReuse:
-    def __init__(self, decision: "RecordDecision", known: KnownRecords | None) -> None:
+    def __init__(self, decision: RecordDecision, known: KnownRecords | None) -> None:
         self._known = (
             {str(item.id): item for item in known.items}
             if known is not None
@@ -62,5 +62,5 @@ class PayloadReuse:
         }
 
 
-def payload_revision(decision: "RecordDecision") -> str:
+def payload_revision(decision: RecordDecision) -> str:
     return identity_digest((decision.definition,))

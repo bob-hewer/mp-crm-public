@@ -222,7 +222,7 @@ def main(argv: Sequence[str] | None = None) -> None:
         FileNotFoundError,
     ) as error:
         parser.exit(2, f"error: {error}\n")
-    except (SQLAlchemyError, HashingError):
+    except SQLAlchemyError, HashingError:
         parser.exit(1, "error: account storage or password service unavailable\n")
     else:
         sys.stdout.write(json.dumps(result, ensure_ascii=False) + "\n")

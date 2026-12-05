@@ -32,6 +32,6 @@ def load_layout_sources(source: Path) -> list[object]:
             fail_definition("Layout document exceeds the size limit")
         try:
             result.append(json.loads(path.read_text(encoding="utf-8")))
-        except (OSError, UnicodeError, json.JSONDecodeError):
+        except OSError, UnicodeError, json.JSONDecodeError:
             fail_definition("Cannot read a valid layout JSON document")
     return result

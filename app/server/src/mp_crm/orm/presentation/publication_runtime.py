@@ -341,6 +341,6 @@ class PresentationPublicationRuntime:
             state = await self._reader.restore(self._cache, revision, payload)
             if state is None or state.revision != revision:
                 return None
-        except (ValueError, TypeError, KeyError, UnicodeError, RecursionError):
+        except ValueError, TypeError, KeyError, UnicodeError, RecursionError:
             return None
         return state

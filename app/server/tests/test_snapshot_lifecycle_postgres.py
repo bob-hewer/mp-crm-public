@@ -51,7 +51,7 @@ def test_real_snapshots_release_and_next_operation_is_fresh(*, rollback: bool) -
 
         for _ in range(2):
             if rollback:
-                with pytest.raises(ValueError, match="^$"):
+                with pytest.raises(ValueError, match=r"^$"):
                     await uow.execute(operation)
             else:
                 await uow.execute(operation)

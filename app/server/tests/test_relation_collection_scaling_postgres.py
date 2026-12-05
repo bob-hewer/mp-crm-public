@@ -200,7 +200,7 @@ class SqlProbe:
     ranked: int = 0
     locks: int = 0
     ranked_reads: list[tuple[str, dict[str, object]]] = field(
-        default_factory=lambda: list[tuple[str, dict[str, object]]]()
+        default_factory=list[tuple[str, dict[str, object]]]
     )
 
     def before(

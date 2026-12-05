@@ -7,9 +7,13 @@ import {
 } from '@core/fields/temporal-format';
 import { TemporalHandler } from '@core/fields/handlers/temporal-handler';
 import { DurationHandler } from '@core/fields/handlers/duration-handler';
+import { Temporal } from 'temporal-polyfill';
 import { field } from './fixtures';
 
-afterEach(() => vi.useRealTimers());
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.useRealTimers();
+});
 describe('field date presentation', () => {
   it.each(['dd.mm.yyyy, HH:mm', 'dd mmm yyyy, HH:mm', 'dd mmmm yyyy, HH:mm', 'yyyy-mm-dd HH:mm'])(
     'round-trips the configured format %s',
@@ -29,6 +33,9 @@ describe('field date presentation', () => {
   it('keeps seconds in the untouched draft and only uses relative text for read mode', () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-09-27T10:00:00Z'));
+    vi.spyOn(Temporal.Now, 'zonedDateTimeISO').mockImplementation((zone) =>
+      Temporal.Instant.fromEpochMilliseconds(Date.now()).toZonedDateTimeISO(zone ?? 'UTC'),
+    );
     const handler = new TemporalHandler('datetime');
     const context = {
       field: field('start', 'datetime', { config: { relativeDisplay: true } }),

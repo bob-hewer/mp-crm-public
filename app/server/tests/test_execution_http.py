@@ -337,7 +337,7 @@ def test_worker_cli_once_uses_the_installed_package_and_closes_its_resources() -
         )
 
         def execute() -> subprocess.CompletedProcess[str]:
-            return subprocess.run(  # noqa: S603 - fixed Python module/argv; see ACCEPTANCE_FIX_01.md.
+            return subprocess.run(
                 [sys.executable, "-m", "mp_crm.bootstrap.worker_cli", "--once"],
                 env=environment,
                 capture_output=True,

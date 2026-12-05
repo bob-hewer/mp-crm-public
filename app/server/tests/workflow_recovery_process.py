@@ -97,7 +97,9 @@ async def drain(  # noqa: PLR0913 - recovery driver dependencies and expected wo
 async def run(  # noqa: C901 - deterministic kill gates around the production workers
     config: Path, point: str, *, expected_job: UUID | None = None
 ) -> None:
-    settings = Settings.model_validate_json(config.read_text(encoding="utf-8"))
+    settings = Settings.model_validate_json(
+        await asyncio.to_thread(config.read_text, encoding="utf-8")
+    )
     container = create_container(settings)
     try:
         internal = await container.get(WorkerHost)

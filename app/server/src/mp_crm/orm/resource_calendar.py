@@ -117,7 +117,7 @@ class ResourceStore:
             )
 
             def permission(
-                field: str, *, key: str = key, data: "Table" = data
+                field: str, *, key: str = key, data: Table = data
             ) -> ColumnElement[bool]:
                 edge = tables.relation(graph.get(key, field))
                 return (

@@ -24,8 +24,8 @@ class PresentationAccess:
         self._pipelines = pipelines
 
     async def pipeline_creation(
-        self, decision: "RecordDecision", status_field: str
-    ) -> "PipelineConfiguration | None":
+        self, decision: RecordDecision, status_field: str
+    ) -> PipelineConfiguration | None:
         if (
             decision.definition.field(status_field).config.get("pipelineRole")
             != "status"
@@ -42,7 +42,7 @@ class PresentationAccess:
         object_key: str,
         kind: str,
         calendar_mapping: object | None = None,
-    ) -> "tuple[RecordDecision, EntityUI]":
+    ) -> tuple[RecordDecision, EntityUI]:
         decision = await self._authorization.resolve(actor_id, object_key)
         decision.require("read")
         ui = entity_ui(decision.definition)

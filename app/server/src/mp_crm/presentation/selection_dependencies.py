@@ -79,7 +79,7 @@ def _condition_dependencies(
                 parsed = parse_filters(rule.filters, decision.definition)
                 decision.validate_query(parsed, None)
                 conditions.extend(parsed)
-    except (RecordError, AccessDeniedError):
+    except RecordError, AccessDeniedError:
         return None
     dependencies: set[str] = set()
     for condition in iter_filters(conditions):

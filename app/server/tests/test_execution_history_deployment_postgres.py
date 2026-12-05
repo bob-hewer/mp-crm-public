@@ -27,8 +27,10 @@ VERSION = "0.1.0-alpha.1"
     [
         "ALTER TABLE mp_durable_job ADD COLUMN unexpected_history text",
         "CREATE INDEX unexpected_run_history ON mp_workflow_run(revision)",
-        "ALTER TABLE mp_workflow_run ADD CONSTRAINT unexpected_run_check "
-        "CHECK (revision < 1000000)",
+        (
+            "ALTER TABLE mp_workflow_run ADD CONSTRAINT unexpected_run_check "
+            "CHECK (revision < 1000000)"
+        ),
     ],
 )
 def test_history_owner_rejects_unknown_drift_without_changing_receipts(

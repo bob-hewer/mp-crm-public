@@ -22,7 +22,7 @@ class BlobCleanupWorker:
         for backend, key in rows:
             try:
                 await self._storage.delete(backend, key)
-            except (StorageError, OSError):
+            except StorageError, OSError:
                 continue
             await self._uow.execute(partial(self._repository.acknowledge, backend, key))
         return RunResult(None, "succeeded" if rows else "idle")

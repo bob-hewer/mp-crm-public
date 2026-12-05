@@ -1,10 +1,10 @@
 # syntax=docker/dockerfile:1
 FROM caddy:2.11.9-alpine AS caddy
 
-FROM node:22.17.1-bookworm-slim AS client-dependencies
+FROM node:26.14.0-bookworm-slim AS client-dependencies
 ENV PNPM_HOME=/pnpm
 ENV PATH=/pnpm:$PATH
-RUN npm install --global --no-audit --no-fund pnpm@11.19.0
+RUN npm install --global --no-audit --no-fund pnpm@12.26.0
 WORKDIR /workspace/app
 COPY app/package.json app/pnpm-lock.yaml app/pnpm-workspace.yaml app/.npmrc ./
 COPY app/patches ./patches
@@ -19,7 +19,7 @@ RUN pnpm build \
     && test -z "$(find client/dist ! -type d ! -type f -print -quit)"
 
 FROM ghcr.io/astral-sh/uv:0.13.12 AS uv
-FROM python:3.13.5-slim-bookworm AS server-build
+FROM python:3.15.2-slim-bookworm AS server-build
 COPY --from=uv /uv /bin/uv
 ENV UV_PROJECT_ENVIRONMENT=/opt/venv UV_LINK_MODE=copy UV_COMPILE_BYTECODE=1
 WORKDIR /build/server
@@ -29,7 +29,7 @@ COPY app/resources/server/metadata/system /build/resources/server/metadata/syste
 COPY app/resources/client/i18n /build/resources/client/i18n
 RUN uv sync --locked --no-dev --no-editable
 
-FROM python:3.13.5-slim-bookworm AS runtime
+FROM python:3.15.2-slim-bookworm AS runtime
 ENV PATH=/opt/venv/bin:$PATH MP_CRM_BIND_HOST=0.0.0.0 MP_CRM_PORT=3201 PYTHONUNBUFFERED=1
 RUN groupadd --gid 1000 crm && useradd --uid 1000 --gid crm --create-home crm \
     && install -d -o crm -g crm /data/configuration /data/files /data/restore-key /data/caddy
@@ -51,12 +51,20 @@ COPY --from=client-dependencies /usr/local/lib/node_modules /usr/local/lib/node_
 COPY --from=client-dependencies --chown=crm:crm /workspace/app /workspace/app
 ENV PNPM_HOME=/pnpm PATH=/pnpm:$PATH
 USER root
-RUN ln -s /usr/local/lib/node_modules/pnpm/bin/pnpm.mjs /usr/local/bin/pnpm
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends libatomic1 \
+    && rm -rf /var/lib/apt/lists/* \
+    && install -d -o crm -g crm /pnpm \
+    && entry="/usr/local/lib/node_modules/pnpm/$(node -p 'require("/usr/local/lib/node_modules/pnpm/package.json").bin.pnpm')" \
+    && test -f "$entry" \
+    && chmod a+x "$entry" \
+    && ln -s "$entry" /usr/local/bin/pnpm
 COPY --chown=crm:crm app/client /workspace/app/client
 COPY --chown=crm:crm app/resources /workspace/app/resources
 COPY --chown=crm:crm app/server/src /workspace/app/server/src
 WORKDIR /workspace/app
 USER crm
+RUN node --version && pnpm --version && pnpm exec vite --version
 CMD ["mp-crm-server"]
 
 FROM runtime AS production

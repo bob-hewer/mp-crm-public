@@ -32,7 +32,7 @@ class TaskRepeatRule(BaseModel):
     def valid_zone(cls, value: str) -> str:
         try:
             ZoneInfo(value)
-        except (ZoneInfoNotFoundError, ValueError):
+        except ZoneInfoNotFoundError, ValueError:
             fail_value("Repeat requires a valid time zone")
         return value
 
@@ -90,7 +90,7 @@ class CalendarRepeatRule(TaskRepeatRule):
                 if self.until is None or due.astimezone(zone).date() <= self.until
                 else None
             )
-        except (OverflowError, ValueError):
+        except OverflowError, ValueError:
             return None  # Outside the representable calendar.
 
     def _next_day(self, anchor: date, cursor: date) -> date:

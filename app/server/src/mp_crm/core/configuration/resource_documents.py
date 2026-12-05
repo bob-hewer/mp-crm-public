@@ -156,7 +156,7 @@ def payload_from_files(files: dict[Path, object]) -> dict[str, object]:
 def _check_definition(path: Path, value: dict[str, object]) -> None:
     separate = value.keys() & {"fields", "relations", "indexes"}
     if separate:
-        name = sorted(separate)[0]
+        name = min(separate)
         message = f"{path.as_posix()}: {name} belongs in {name}.json"
         raise ConfigurationInvalidError(message)
 

@@ -283,7 +283,7 @@ async def _load_related_decisions(
                 if len(relation.objects) == 1 and not relation.polymorphic:
                     try:
                         await decision(relation.objects[0])
-                    except (RecordError, AccessDeniedError):
+                    except RecordError, AccessDeniedError:
                         continue
 
 
@@ -578,7 +578,7 @@ def object_keys(graph: Graph) -> set[str]:
             keys.add(key)
         try:
             fields = human_fields(node)
-        except (RecordError, ValidationError):
+        except RecordError, ValidationError:
             # Rehearsal reports malformed human fields alongside other nodes.
             fields = ()
         for field in fields:

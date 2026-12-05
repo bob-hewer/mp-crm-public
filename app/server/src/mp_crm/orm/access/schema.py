@@ -26,8 +26,8 @@ if TYPE_CHECKING:
 
 def validate_ownership_changes(
     connection: Connection,
-    before: "Sequence[ObjectDefinition]",
-    after: "Sequence[ObjectDefinition]",
+    before: Sequence[ObjectDefinition],
+    after: Sequence[ObjectDefinition],
 ) -> None:
     """Reject owner removal while any retained role still depends on own scope."""
     existing = {item.key: item for item in before}

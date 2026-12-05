@@ -67,7 +67,7 @@ def server_phone_defaults() -> tuple[str, str | None]:
             )
     try:
         ZoneInfo(candidate)
-    except (ZoneInfoNotFoundError, ValueError):
+    except ZoneInfoNotFoundError, ValueError:
         candidate = "UTC"
     for path in TZPATH:
         try:

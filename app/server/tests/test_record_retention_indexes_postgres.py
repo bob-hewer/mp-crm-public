@@ -188,8 +188,10 @@ def test_full_installer_extends_legacy_reverse_indexes_including_polymorphic() -
     [
         "CREATE INDEX unexpected_audit_index ON mp_audit_entry(occurred_at)",
         "ALTER TABLE mp_audit_entry ADD COLUMN unexpected_value text",
-        "ALTER TABLE mp_audit_entry ADD CONSTRAINT unexpected_audit_check "
-        "CHECK (sequence < 1000000)",
+        (
+            "ALTER TABLE mp_audit_entry ADD CONSTRAINT unexpected_audit_check "
+            "CHECK (sequence < 1000000)"
+        ),
     ],
 )
 def test_retention_index_owner_rejects_unexpected_drift(drift: str) -> None:

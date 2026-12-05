@@ -264,6 +264,8 @@ esac
             target = root / "instance"
 
             def answers(label, default="", *_args, **_kwargs):
+                if label == "Development source":
+                    return "clone"
                 if label == "Installation directory":
                     return str(target)
                 if label == "Administrator email":
@@ -293,10 +295,12 @@ esac
                         "free_project",
                         return_value=nullcontext("installer-test"),
                     ),
+                    patch.object(installer, "prepare_development_tools") as tools,
                     patch.object(installer, "start") as start,
                 ):
                     installer.install("dev")
-                    start.assert_called_once()
+                    tools.assert_called_once()
+                    start.assert_not_called()
             finally:
                 os.umask(original)
             self.assertEqual(target.stat().st_mode & 0o777, 0o700)
@@ -527,7 +531,6 @@ esac
         for mode, first, second in (
             ("prod", "mp-crm", "mp-crm-2"),
             ("source", "mp-crm", "mp-crm-2"),
-            ("dev", "mp-crm-dev-1", "mp-crm-dev-2"),
         ):
             with (
                 self.subTest(mode=mode),
@@ -539,6 +542,70 @@ esac
                     self.assertEqual(project, first)
                 with installer.free_project(mode) as project:
                     self.assertEqual(project, second)
+
+    def test_deferred_development_projects_have_unique_names(self):
+        from unittest.mock import patch
+
+        with (
+            patch.object(
+                installer.secrets, "token_hex",
+                side_effect=["a" * 16, "b" * 16, "c" * 16],
+            ),
+            patch.object(
+                installer, "host_available",
+                side_effect=[True, False, True],
+            ),
+        ):
+            with installer.free_project("dev") as first:
+                self.assertEqual(first, "mp-crm-dev-" + "a" * 16)
+            with installer.free_project("dev") as second:
+                self.assertEqual(second, "mp-crm-dev-" + "c" * 16)
+
+    def test_existing_development_configuration_is_preserved(self):
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            env = root / ".env"
+            env.write_text("EXISTING_CONFIGURATION=keep")
+            source = root / "source.txt"
+            source.write_text("uncommitted source changes")
+
+            with (
+                patch.object(installer, "prepare_development_tools") as tools,
+                patch.object(installer, "development_prepared"),
+                patch.object(installer, "start") as start,
+                patch.object(installer, "configure_instance") as configure,
+            ):
+                installer.configure_existing_development(root)
+                tools.assert_called_once_with(root)
+                configure.assert_not_called()
+                start.assert_not_called()
+
+            self.assertEqual(env.read_text(), "EXISTING_CONFIGURATION=keep")
+            self.assertEqual(source.read_text(), "uncommitted source changes")
+
+    def test_existing_tools_follow_project_pins(self):
+        from unittest.mock import patch
+
+        root = DEPLOY.parent
+        pnpm, node, uv, python = installer.development_pins(root)
+
+        with (
+            patch.object(
+                installer, "probe_version",
+                side_effect=[pnpm, pnpm, "v" + node, "v" + node, "uv " + uv, "uv " + uv],
+            ),
+            patch.object(installer, "run") as run,
+            patch.object(installer, "say"),
+            patch.object(installer, "tool_consent") as consent,
+        ):
+            installer.prepare_development_tools(root)
+            consent.assert_not_called()
+            run.assert_called_once_with(
+                ["uv", "python", "install", python],
+                cwd=root / "app/server",
+            )
 
     def test_competing_project_lock(self):
         with installer.project_lock("installer-contract"):

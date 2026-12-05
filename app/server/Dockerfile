@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-ARG PYTHON_VERSION=3.13.5
+ARG PYTHON_VERSION=3.15.2
 ARG UV_VERSION=0.13.12
 
 FROM ghcr.io/astral-sh/uv:${UV_VERSION} AS uv

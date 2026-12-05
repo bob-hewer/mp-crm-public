@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from http import HTTPStatus
 from typing import TYPE_CHECKING, cast
@@ -120,7 +121,7 @@ def test_configuration_http_is_admin_only_csrf_protected_and_path_free(
                 json={"entity": entity},
             )
         ).status_code == HTTPStatus.FORBIDDEN
-        assert not list(tmp_path.iterdir())
+        assert not await asyncio.to_thread(lambda: list(tmp_path.iterdir()))
 
     run_http_scenario(scenario)
 
@@ -746,7 +747,7 @@ def test_failing_schema_and_resource_publication_cannot_partially_activate(
         after = (await client.get(ROOT + "/export")).json()
         assert after["revision"] == exported["revision"]
         assert after["bundle"]["navigation"] is None
-        assert not list(tmp_path.iterdir())
+        assert not await asyncio.to_thread(lambda: list(tmp_path.iterdir()))
 
     run_http_scenario(scenario)
 

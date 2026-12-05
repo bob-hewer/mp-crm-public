@@ -105,7 +105,7 @@ def test_installer_rebase_uses_old_factory_baseline_and_preserves_pending_edits(
     conflict = ConfigurationBundle.parse(
         applied.payload() | {"navigation": None}, installed=True
     )
-    with pytest.raises(ConfigurationInvalidError, match="navigation/main.json"):
+    with pytest.raises(ConfigurationInvalidError, match=r"navigation/main\.json"):
         asyncio.run(store.rebase_install(conflict))
     assert asyncio.run(store.checkpoint()).digest == applied.digest
     assert nav.read_bytes() == b"unfinished independent edit"

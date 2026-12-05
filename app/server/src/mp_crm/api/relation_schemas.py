@@ -109,7 +109,7 @@ class RelationChangeResponse(BaseModel):
     changed: bool
 
     @classmethod
-    def from_change(cls, change: RelationChange) -> "RelationChangeResponse":
+    def from_change(cls, change: RelationChange) -> RelationChangeResponse:
         # Assignment may remove row access. Never serialize record values in this
         # response.
         return cls.model_validate(

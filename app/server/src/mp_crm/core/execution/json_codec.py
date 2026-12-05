@@ -84,7 +84,7 @@ def json_object(
 ) -> dict[str, object]:
     try:
         value: object = json.loads(encoded)
-    except (ValueError, RecursionError):
+    except ValueError, RecursionError:
         raise ExecutionValidationError from None
     if not is_string_object(value):
         raise ExecutionValidationError

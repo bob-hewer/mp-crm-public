@@ -365,9 +365,9 @@ def expected_ids(size: int, case: QueryCase) -> list[UUID]:
     if case.sort == "name":
         numbers.sort(
             key=lambda number: (
-                "Special_target " if number % SPARSE_MODULUS == 0 else "Order "
+                ("Special_target " if number % SPARSE_MODULUS == 0 else "Order ")
+                + f"{number:08}"
             )
-            + f"{number:08}"
         )
     return [
         fixture_id("record", number)

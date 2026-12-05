@@ -237,7 +237,7 @@ class Invitations:
         return invitation, user
 
     @staticmethod
-    def _invalid() -> "Never":
+    def _invalid() -> Never:
         message = "Приглашение недействительно или срок ссылки истек"
         raise IdentityValidationError(message)
 

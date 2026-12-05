@@ -40,7 +40,7 @@ class CommentRequest(BaseModel):
     id: UUID
     body: dict[str, object]
     reply_to: UUID | None = Field(default=None, alias="replyTo")
-    attachments: list[UUID] = Field(default_factory=lambda: list[UUID](), max_length=20)
+    attachments: list[UUID] = Field(default_factory=list[UUID], max_length=20)
 
 
 class UploadParameters(BaseModel):

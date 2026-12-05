@@ -403,7 +403,7 @@ def test_real_worker_once_restarts_purge_old_archive_and_preserve_active_restore
         )
 
         def execute() -> subprocess.CompletedProcess[str]:
-            return subprocess.run(  # noqa: S603 - fixed trusted installed module
+            return subprocess.run(
                 [sys.executable, "-m", "mp_crm.bootstrap.worker_cli", "--once"],
                 env=environment,
                 capture_output=True,

@@ -135,14 +135,14 @@ def test_dishka_resolves_sqlalchemy_unit_of_work(
 
             # The facade must call the SAME concrete coordinator resolved by DI.
             # Do not connect to PostgreSQL in this wiring-only test.
-            sentinel = object()
-            execute = AsyncMock(return_value=sentinel)
+            expected_result = object()
+            execute = AsyncMock(return_value=expected_result)
             monkeypatch.setattr(concrete, "execute", execute)
 
             async def operation() -> object:
-                return sentinel
+                return expected_result
 
-            assert await unit_of_work.execute(operation) is sentinel
+            assert await unit_of_work.execute(operation) is expected_result
             execute.assert_awaited_once()
             assert execute.await_args is not None
             delegated_operation = execute.await_args.args[0]

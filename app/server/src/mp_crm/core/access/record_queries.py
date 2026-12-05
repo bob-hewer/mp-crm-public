@@ -463,7 +463,7 @@ class AuthorizedRecordQueries:
                     actor_id, object_key, reference=True
                 )
                 decision.require("read")
-            except (AccessDeniedError, ObjectNotFoundError):
+            except AccessDeniedError, ObjectNotFoundError:
                 if optional:
                     return []
                 raise

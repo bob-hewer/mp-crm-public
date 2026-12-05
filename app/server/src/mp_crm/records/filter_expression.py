@@ -25,7 +25,7 @@ MAX_PATH_SEGMENTS = 2
 
 
 @lru_cache(maxsize=256)
-def parsed(source: str) -> "Expression":
+def parsed(source: str) -> Expression:
     try:
         node = expression(source)
         for ref in dependencies(node):

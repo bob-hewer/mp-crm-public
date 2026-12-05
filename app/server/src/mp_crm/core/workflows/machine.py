@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from typing import Literal
-from uuid import UUID  # noqa: TC003 - runtime Pydantic checkpoint schema.
+from uuid import UUID
 
 from pydantic import Field, JsonValue
 

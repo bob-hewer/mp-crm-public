@@ -14,10 +14,10 @@ type ContractValue = (
     str
     | bool
     | int
-    | None
     | list[ContractValue]
     | dict[str, ContractValue]
     | tuple[ContractValue, ...]
+    | None
 )
 type IdentityContract = tuple[
     list[ContractValue],
@@ -124,7 +124,7 @@ def _trash_index_changes(
         valid = (
             ast.literal_eval(before) == _LEGACY and ast.literal_eval(after) == _CURRENT
         )
-    except (ValueError, SyntaxError):
+    except ValueError, SyntaxError:
         return ()
     return (CompatibleServiceChange("record_identity", before, after),) if valid else ()
 
@@ -138,7 +138,7 @@ def _board_defaults_change(
         return ()
     try:
         raw: object = ast.literal_eval(before)
-    except (ValueError, SyntaxError):
+    except ValueError, SyntaxError:
         return ()
     if not isinstance(raw, tuple):
         return ()

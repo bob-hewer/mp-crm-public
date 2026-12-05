@@ -35,7 +35,7 @@ async def resources(
 ) -> dict[str, object]:
     return await boundary.execute(
         request,
-        lambda actor: c.catalog(actor),
+        c.catalog,
         read=True,
         record_objects=RESOURCE_OBJECTS | {"Task", "TaskList", "User", "Contact"},
     )
@@ -185,9 +185,7 @@ async def booking_sources(
     boundary: FromDishka[SessionHttpBoundary],
     service: FromDishka[ResourceCalendar],
 ) -> dict[str, object]:
-    return await boundary.execute(
-        request, lambda actor: service.sources(actor), read=True
-    )
+    return await boundary.execute(request, service.sources, read=True)
 
 
 @router.get("/task-planning/tasks/{identifier}/resources")

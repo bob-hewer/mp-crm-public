@@ -138,7 +138,7 @@ def test_polymorphic_relations_reject_inverse_description_keys(
     mapping(mapping(raw["fields"])[SOURCE_FIELD])["type"] = (
         "relation_many" if kind == "polymorphic_to_many" else "relation"
     )
-    with pytest.raises(DefinitionError, match="Polymorphic relation.*targetKey"):
+    with pytest.raises(DefinitionError, match=r"Polymorphic relation.*targetKey"):
         parse_definition(raw)
 
 
@@ -159,7 +159,7 @@ def test_explicit_inverse_keys_reserve_the_target_relation_namespace(
             mapping(mapping(other["relations"])[RELATION])["archived"] = True
             mapping(mapping(other["fields"])[SOURCE_FIELD])["archived"] = True
         raw.append(other)
-    with pytest.raises(DefinitionError, match="Relation key.*already in use"):
+    with pytest.raises(DefinitionError, match=r"Relation key.*already in use"):
         RelationGraph(tuple(map(parse_definition, raw)))
 
 

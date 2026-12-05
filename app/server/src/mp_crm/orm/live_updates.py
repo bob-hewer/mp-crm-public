@@ -177,6 +177,6 @@ async def listen_changes(database_url: str, hub: LiveUpdateHub) -> None:
                                 commit_ids=message.get("commitIds"),
                                 preference_version=message.get("preferenceVersion"),
                             )
-        except (psycopg.Error, OSError, ValueError):
+        except psycopg.Error, OSError, ValueError:
             logger.warning("Live notification connection interrupted; reconnecting")
             await asyncio.sleep(2)
