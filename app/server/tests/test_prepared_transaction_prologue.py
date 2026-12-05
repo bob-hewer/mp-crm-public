@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 from mp_crm.core.configuration.errors import ConfigurationUnavailableError
 from mp_crm.core.contracts import NestedOperationFailedError
 from mp_crm.core.execution.profiling import request_profile
+from mp_crm.core.execution.transaction_wait import extended_transaction_wait
 from mp_crm.orm.execution import unit_of_work
 from mp_crm.orm.execution.unit_of_work import ExecutionUnitOfWork
 from mp_crm.orm.unit_of_work import SqlAlchemyUnitOfWork
@@ -254,3 +255,43 @@ def test_actor_pinned_change_returns_to_authentication_owner_without_local_retry
         asyncio.run(uow.execute(command))
     assert registry.waits == [True]
     assert journal.calls == 0
+
+
+def test_extended_wait_preserves_ordinary_request_deadline(
+    monkeypatch: pytest.MonkeyPatch,
+    prepared_transaction: tuple[
+        SqlAlchemyUnitOfWork,
+        ExecutionUnitOfWork,
+        RecordingJournal,
+        ReadyRegistry,
+        list[AsyncSession],
+    ],
+) -> None:
+    _, uow, journal, registry, _ = prepared_transaction
+    registry.available.clear()
+    monkeypatch.setattr(unit_of_work, "_PUBLICATION_WAIT_SECONDS", 0.05)
+
+    async def command() -> str:
+        return "committed"
+
+    async def scenario() -> None:
+        with extended_transaction_wait():
+            extended = asyncio.create_task(uow.execute(command))
+
+        try:
+            await asyncio.wait_for(registry.entered.wait(), timeout=2)
+
+            with pytest.raises(ConfigurationUnavailableError):
+                await asyncio.wait_for(uow.execute(command), timeout=2)
+
+            assert not extended.done()
+            registry.available.set()
+            assert await asyncio.wait_for(extended, timeout=2) == "committed"
+        finally:
+            registry.available.set()
+            if not extended.done():
+                extended.cancel()
+            await asyncio.gather(extended, return_exceptions=True)
+
+    asyncio.run(scenario())
+    assert journal.calls == 1

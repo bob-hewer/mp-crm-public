@@ -14,11 +14,25 @@ from mp_crm.core.config import Settings
 from mp_crm.core.configuration.administration import ConfigurationAdministration
 from mp_crm.core.configuration.backup_archive import (
     InvalidBackupError,
-    decode_archive,
+    archive_uuid,
+    decode_archive_with_identities,
+    dependency_issue,
     encode_archive,
 )
-from mp_crm.core.configuration.backup_plan import RestorePlan, json_object, rows_in
+from mp_crm.core.configuration.backup_board_identity import changes_board_catalogue
+from mp_crm.core.configuration.backup_document_refs import (
+    DocumentReferences,
+    relation_field_targets,
+)
+from mp_crm.core.configuration.backup_feed import normalize_feed_fields
+from mp_crm.core.configuration.backup_plan import (
+    RestorePlan,
+    json_object,
+    record_fields,
+    rows_in,
+)
 from mp_crm.core.configuration.backup_projection import (
+    DocumentRecordReference,
     archived_human_administrators,
     mapped_rows,
     relation_dependencies,
@@ -26,6 +40,7 @@ from mp_crm.core.configuration.backup_projection import (
     validate_records,
 )
 from mp_crm.core.configuration.backup_resources import (
+    catalog_dependencies,
     configuration_sections,
     merge_configuration,
     pack_json,
@@ -39,15 +54,25 @@ from mp_crm.core.configuration.i_repository import IConfigurationRepository
 from mp_crm.core.identity.authorization import require_administrator
 from mp_crm.core.identity.i_account_repository import IAccountRepository
 from mp_crm.core.identity.virtual_identity_models import SYSTEM_USER_ID
-from mp_crm.orm.configuration.backup_identity_plan import plan_archive_rows
+from mp_crm.orm.configuration.backup_dependencies import (
+    validate_supplement_dependencies,
+)
+from mp_crm.orm.configuration.backup_identity_plan import (
+    BackupIdentityPlan,
+    InstallationIdentities,
+    plan_archive_rows,
+    plan_feed_sequences,
+)
 from mp_crm.orm.configuration.backup_permissions import validate_backup_permissions
 from mp_crm.orm.configuration.backup_records import (
     BackupRecordStore,
     BackupRecordTable,
     Row,
     record_tables,
+    validate_record_selection,
 )
 from mp_crm.orm.configuration.backup_supplement import SECTIONS, BackupSupplement
+from mp_crm.orm.configuration.backup_unique import unique_record_issues
 from mp_crm.orm.configuration.backup_workflows import prepare_workflow_restore
 from mp_crm.orm.configuration.retirement_backup import restore_retained_columns
 from mp_crm.orm.execution.cache_revisions import CACHE_DOMAINS, bump_revisions
@@ -77,35 +102,6 @@ def _authored_backup_sections(plan: RestorePlan) -> dict[str, bytes]:
         msg = "Workflow backup contains conflicting authored documents"
         raise InvalidBackupError(msg)
     return sections | plan.schema
-
-
-def _record_selection_issues(
-    key: str,
-    records: dict[str, set[tuple[str, str]]],
-    invalid: set[str],
-    selected: dict[str, set[str]],
-    installed: dict[str, str],
-) -> list[Row]:
-    missing: set[str] = set()
-    for identity, targets in records.items():
-        if selected[identity] != {key} or installed.get(identity, key) != key:
-            invalid.add(identity)
-        for target, expected in targets:
-            actual = (
-                {installed[target]} if target in installed else selected.get(target)
-            )
-            if actual is None:
-                missing.add(target)
-            elif actual != {expected}:
-                invalid.add(identity)
-    return [
-        {"section": f"records:{key}", "code": code, "count": count}
-        for code, count in (
-            ("incompatibleRecords", len(invalid)),
-            ("missingTargets", len(missing)),
-        )
-        if count
-    ]
 
 
 class BackupAdministration:
@@ -148,13 +144,37 @@ class BackupAdministration:
             if key in schema:
                 sections[key] = schema[key]
             elif key in SECTIONS:
-                sections[key] = pack_json(await self.supplement.read(key))
+                sections[key] = pack_json(await self._read_section(key))
             elif key.startswith("records:") and (table := tables.get(key[8:])):
                 sections[key] = pack_json(await self.records.read(table))
             else:
                 msg = f"Unknown backup section {key}"
                 raise InvalidBackupError(msg)
-        return encode_archive(sections)
+        hints: dict[str, str] = {}
+        if sections:
+            # References can outlive the selected User and Role record sections.
+            # Only installation identities are described, never account profiles.
+            hints.update(
+                {
+                    str(account.id): "user:administrator"
+                    for account in await self.accounts.get_administrators()
+                }
+            )
+            hints[str(SYSTEM_USER_ID)] = "user:system"
+            if role := tables.get("Role"):
+                roles = role.records
+                rows = await self.records.uow.session.execute(
+                    select(roles.c.record_id, roles.c.systemKey).where(
+                        roles.c.systemKey.is_not(None)
+                    )
+                )
+                hints.update(
+                    {
+                        str(identity): "role:" + system_key
+                        for identity, system_key in rows
+                    }
+                )
+        return encode_archive(sections, identity_hints=hints)
 
     async def process(  # noqa: PLR0913 - shared preview and restore choices.
         self,
@@ -167,7 +187,7 @@ class BackupAdministration:
         fields: dict[str, list[str]] | None = None,
     ) -> dict[str, object]:
         await require_administrator(self.accounts, actor)
-        archive = decode_archive(content)
+        archive, hints = decode_archive_with_identities(content)
         keys = set(archive if selection is None else selection)
         if "activeRuns" in keys:
             msg = "Transferring unfinished workflow runs is disabled"
@@ -189,10 +209,10 @@ class BackupAdministration:
                 [table for key, table in tables.items() if f"records:{key}" in keys]
             )
 
-        admins, fixed = await self._archive_identities(actor, archive, tables)
+        installation = await self._archive_identities(archive, tables, hints)
         installed_settings = (
             await self.supplement.read("settings", lock=apply)
-            if {"settings", "records:Task"} & keys
+            if "settings" in task_rows or "records:Task" in task_rows
             else {}
         )
         root_sources = {
@@ -207,28 +227,30 @@ class BackupAdministration:
             tables,
             archive,
             keys,
-            task_owners.normalize(task_rows.get("settings", {}))
-            if {"settings", "records:Task"} & keys
-            else {},
+            task_owners.normalize(task_rows.get("settings", {})),
             installed_settings,
-            fixed,
-            admins,
+            installation,
             root_sources,
             await self.supplement.crm_root_refs() if root_sources else {},
         )
+        plan.installed_records = identities.installed
+        plan.archive_ids = {
+            local: source for source, local in identities.aliases.items()
+        }
         plan.duplicates = identities.duplicates
         plan.service_records = identities.service_records
 
-        for section in sorted(keys):
+        docs, data_keys = self._plan_documents(
+            plan, bundle, identities, archive, keys, current
+        )
+        discovery = selection is None and not apply
+        for section in sorted(data_keys):
             payload = archive[section]
-            if section not in SECTIONS and not section.startswith("records:"):
-                plan.add_schema(section, current.get(section), payload)
-                continue
             entity = section[8:]
             existing = (
                 installed_settings
                 if section == "settings"
-                else await self.supplement.read(section, lock=apply)
+                else await self._read_section(section, lock=apply)
                 if section in SECTIONS
                 else identities.installed.get(entity, {})
             )
@@ -243,7 +265,7 @@ class BackupAdministration:
             )
             schema: Row = {}
             if section.startswith("records:"):
-                source = archive.get(
+                source = plan.schema.get(
                     "entity:" + entity, current.get("entity:" + entity, b"{}")
                 )
                 schema = json_object(source)
@@ -252,25 +274,108 @@ class BackupAdministration:
                     incoming,
                     section,
                     identities.aliases,
-                    discovery=selection is None and not apply,
+                    discovery=discovery,
                 )
-            field_defs = cast("dict[str, Row]", schema.get("fields", {}))
+            if section == "collaboration":
+                normalize_feed_fields(
+                    incoming, (await self.supplement.metadata_refs()).fields
+                )
+                incoming = plan_feed_sequences(incoming, existing)
+            self._project_documents(docs, plan, section, incoming)
+            field_defs = record_fields(schema)
             plan.add_rows(
                 section,
                 incoming,
                 existing,
                 field_defs,
-                (fields or {}).get(section),
+                (fields or {}).get(section) if schema else None,
                 str(schema.get("titleField", "")),
+                preserved=len(
+                    installation.protected_users.intersection(rows_in(payload))
+                )
+                if entity == "User"
+                else 0,
             )
             if section.startswith("records:"):
-                plan.sections[-1]["dependencies"] = relation_dependencies(
-                    incoming, schema
+                plan.describe_record_schema(
+                    entity,
+                    schema,
+                    archive.get(f"entity:{entity}") if discovery else None,
+                    relation_dependencies(incoming, schema),
                 )
         await self._finish_plan(
             actor, bundle, tables, plan, apply=apply, selection=selection
         )
-        return plan.report()
+        return plan.report() | {"excludedSections": sorted(archive.keys() - keys)}
+
+    @staticmethod
+    def _project_documents(
+        docs: DocumentReferences,
+        plan: RestorePlan,
+        section: str,
+        incoming: dict[str, Row],
+    ) -> None:
+        if section not in {"settings", "preferences", "workflows"}:
+            return
+        for token, document in incoming.items():
+            incoming[token] = docs.supplemental(token, document)
+            if docs.required:
+                plan.document_refs[section, token] = docs.required
+                docs.required = []
+
+    @staticmethod
+    def _plan_documents(  # noqa: PLR0913 - accepted sections and operation identity spaces.
+        plan: RestorePlan,
+        bundle: ConfigurationBundle,
+        identities: BackupIdentityPlan,
+        archive: dict[str, bytes],
+        keys: set[str],
+        current: dict[str, bytes],
+    ) -> tuple[DocumentReferences, set[str]]:
+        schemas = {
+            key
+            for key in keys
+            if key not in SECTIONS and not key.startswith("records:")
+        }
+        drafts = {
+            key
+            for key in schemas
+            if key.startswith(("workflowDraft:", "pipeline:", "layout:"))
+            or key == "instancePreferences"
+        }
+        for section in sorted(schemas - drafts):
+            plan.add_schema(section, current.get(section), archive[section])
+
+        effective = merge_configuration(bundle.payload(), plan.schema)
+        docs = DocumentReferences(
+            identities.aliases,
+            identities.boards,
+            relation_field_targets(cast("list[Row]", effective["entities"])),
+        )
+        for section in sorted(drafts):
+            row = json_object(archive[section])
+            docs.configuration(section, row)
+            plan.add_schema(section, current.get(section), pack_json(row))
+            if section in plan.schema:
+                plan.document_refs[section, section.partition(":")[2] or section] = (
+                    docs.required
+                )
+            docs.required = []
+
+        return docs, keys - schemas
+
+    async def _read_section(
+        self, section: str, *, lock: bool = False
+    ) -> dict[str, Row]:
+        rows = await self.supplement.read(section, lock=lock)
+        if section == "workflows":
+            # Compare and export the same logical relation selection, including
+            # installed versions originally published with a local registry ID.
+            portable = DocumentReferences({}, {}, {})
+            rows = {
+                token: portable.supplemental(token, row) for token, row in rows.items()
+            }
+        return rows
 
     async def _label_account_conflicts(
         self, conflicts: list[Row], users: BackupRecordTable
@@ -300,8 +405,11 @@ class BackupAdministration:
         archive: dict[str, bytes], selected: set[str]
     ) -> dict[str, dict[str, Row]]:
         rows: dict[str, dict[str, Row]] = {}
-        if selected & TASK_SECTIONS or "records:Task" in selected:
-            for section in archive.keys() & TASK_SECTIONS:
+        if selected & TASK_SECTIONS or (
+            "records:Task" in archive
+            and any(key.startswith("records:") for key in selected)
+        ):
+            for section in archive.keys() & (TASK_SECTIONS | {"records:Task"}):
                 try:
                     rows[section] = rows_in(archive[section])
                 except InvalidBackupError:
@@ -324,6 +432,15 @@ class BackupAdministration:
         # Discovery reports choices. Only a selected plan has a resulting model.
         if not apply and selection is None:
             return
+        # A stale explicit field list cannot produce projected record values.
+        # Return the effective field choices so the operator can review them.
+        if any(
+            issue.get("reason") in {"unknownSelectedField", "missingRequiredField"}
+            for issue in plan.issues
+        ):
+            if apply:
+                plan.require_complete()
+            return
         await self._check_selection(bundle, tables, plan)
         if apply:
             plan.require_complete()
@@ -345,9 +462,13 @@ class BackupAdministration:
     ) -> None:
         sections = _authored_backup_sections(plan)
         installed_tables = tables
+        full_schema = merge_configuration(bundle.payload(), sections)
+        if issues := catalog_dependencies(full_schema):
+            plan.issues.extend(issues)
+            return
         candidate = (
             ConfigurationBundle.parse(
-                merge_configuration(bundle.payload(), sections),
+                full_schema,
                 previous=bundle.definitions,
             )
             if sections
@@ -361,78 +482,113 @@ class BackupAdministration:
             ).definitions
             tables = record_tables(definitions)
         validate_backup_permissions(plan.extras.get("access", {}), definitions)
+        board_changes = changes_board_catalogue(plan.extras.get("settings", {}))
+        workflow_rows = plan.extras.get("workflows", {})
+        board_workflows = (
+            await prepare_workflow_restore(
+                self.records.uow.session,
+                sections,
+                workflow_rows,
+                partial(self._stage_workflows, workflow_rows),
+            )
+            if board_changes and (sections or workflow_rows)
+            else None
+        )
         await self.supplement.validate_task_dependencies(
             plan.extras.get("settings", {}) | plan.extras.get("collaboration", {}),
-            {item.key for item in definitions},
+            definitions,
+            board_workflows.hook_objects if board_workflows else {},
+            tasks=plan.records.get("Task", {}),
         )
-        selected: dict[str, set[str]] = {}
-        references: dict[str, dict[str, set[tuple[str, str]]]] = {}
-        invalid: dict[str, set[str]] = {}
-        lookup: set[str] = set()
-        retained = {
-            owner
-            for token, row in plan.extras.get("settings", {}).items()
-            if token.startswith("mp_field_retirement/")
-            and isinstance(owner := row.get("object_key"), str)
-        }
-        for key, rows in plan.records.items():
-            if key not in tables:
-                plan.issues.append(
-                    {"section": f"records:{key}", "code": "missingObject"}
-                )
-                continue
-            references[key], invalid[key] = {}, set()
-            descriptor = tables[key]
-            columns = (
-                set(installed_tables[key].records.c.keys())
-                if key in installed_tables
-                and f"entity:{key}" not in sections
-                and key not in retained
-                else None
-            )
-            for identity, row in rows.items():
-                selected.setdefault(identity, set()).add(key)
-                lookup.add(identity)
-                targets = descriptor.targets(row)
-                if targets is None or (
-                    columns is not None and set(cast("Row", row["values"])) != columns
-                ):
-                    invalid[key].add(identity)
-                else:
-                    references[key][identity] = targets
-                    lookup.update(target for target, _ in targets)
+        selected = await validate_record_selection(
+            self.records, plan, tables, installed_tables, sections
+        )
 
-        installed = await self.records.existing_record_objects(lookup)
-        for key, records in references.items():
-            plan.issues.extend(
-                _record_selection_issues(
-                    key, records, invalid[key], selected, installed
+        plan.issues.extend(
+            await unique_record_issues(self.records.uow.session, plan, tables)
+        )
+        await validate_supplement_dependencies(self.supplement, plan, definitions)
+        await self._validate_document_refs(plan, selected)
+
+    async def _validate_document_refs(
+        self, plan: RestorePlan, selected: dict[str, set[str]]
+    ) -> None:
+        accepted = {
+            (section, token): [
+                ref for ref in refs if isinstance(ref, DocumentRecordReference)
+            ]
+            for (section, token), refs in plan.document_refs.items()
+            if section in plan.schema or token in plan.extras.get(section, {})
+        }
+        local = await self.records.existing_record_objects(
+            {
+                ref.destination
+                for refs in accepted.values()
+                for ref in refs
+                if archive_uuid(ref.destination)
+            }
+        )
+        for (section, token), refs in accepted.items():
+            for field, source, target, expected in refs:
+                actual = (
+                    {local[target]} if target in local else selected.get(target, set())
                 )
-            )
+                if not actual or (expected is not None and actual != {expected}):
+                    entity, _, raw = token.partition("/")
+                    identity = loads(raw)[0] if raw else token
+                    plan.issues.append(
+                        dependency_issue(
+                            section=section,
+                            entity=entity if raw else section.partition(":")[0],
+                            identity=identity,
+                            field=field,
+                            reference=source,
+                            expected="record",
+                            reason="missingTarget"
+                            if archive_uuid(source)
+                            else "invalidReference",
+                        )
+                    )
 
     async def _archive_identities(
         self,
-        actor: UUID,
         archive: dict[str, bytes],
         tables: dict[str, BackupRecordTable],
-    ) -> tuple[set[str], dict[str, str]]:
+        hints: dict[str, str],
+    ) -> InstallationIdentities:
         users = rows_in(archive["records:User"]) if "records:User" in archive else {}
         validate_records(users)
         admins = archived_human_administrators(users)
-        target = str(actor)
+        hinted_admins = {
+            key for key, value in hints.items() if value == "user:administrator"
+        }
+        hinted_system = {key for key, value in hints.items() if value == "user:system"}
+        if (hinted_admins & users.keys()) - admins:
+            msg = "Archive administrator hints disagree with user records"
+            raise InvalidBackupError(msg)
+        admins |= hinted_admins
+        destination = await self.accounts.get_administrators()
+        if len(destination) != 1:
+            msg = "Restore requires exactly one destination human administrator"
+            raise InvalidBackupError(msg)
+        target = str(destination[0].id)
         if target in users and target not in admins:
             msg = "The archive conflicts with the destination administrator identity"
             raise InvalidBackupError(msg)
-        roles: dict[str, str] = {}
-        if "records:Role" in archive and (table := tables.get("Role")):
-            incoming = rows_in(archive["records:Role"])
-            validate_records(incoming)
-            roles = system_role_mapping(incoming, await self.records.read(table))
+        roles = await self._system_roles(archive, tables, hints)
         system = {
             key
             for key, row in users.items()
             if cast("Row", row["values"]).get("accountType") == "system"
         }
+        if (hinted_system & users.keys()) - system:
+            msg = "Archive system account hints disagree with user records"
+            raise InvalidBackupError(msg)
+        stable_system = str(SYSTEM_USER_ID)
+        if stable_system in users and stable_system not in system:
+            msg = "Archive reuses the internal system identity for a different account"
+            raise InvalidBackupError(msg)
+        system |= hinted_system | {stable_system}
         flagged = {
             key
             for key, row in users.items()
@@ -446,10 +602,50 @@ class BackupAdministration:
         fixed = {str(section): str(section) for section in FACTORY_RESOURCE_SECTIONS}
         if "records:ResourceSection" in archive:
             self._validate_factory_resource_sections(archive["records:ResourceSection"])
+        reserved_roles = roles.keys() | {
+            key for key, hint in hints.items() if hint.startswith("role:")
+        }
+        if (
+            admins & system
+            or (admins | system) & reserved_roles
+            or fixed.keys() & (admins | system | reserved_roles)
+        ):
+            msg = "Archive assigns incompatible contracts to one installation identity"
+            raise InvalidBackupError(msg)
+        objects = (
+            dict.fromkeys(fixed, "ResourceSection")
+            | dict.fromkeys(reserved_roles, "Role")
+            | dict.fromkeys(admins | system, "User")
+        )
         fixed.update(roles)
         fixed.update(dict.fromkeys(admins, target))
         fixed.update({key: str(SYSTEM_USER_ID) for key in system})
-        return admins | system, fixed
+        return InstallationIdentities(fixed, objects, admins | system)
+
+    async def _system_roles(
+        self,
+        archive: dict[str, bytes],
+        tables: dict[str, BackupRecordTable],
+        hints: dict[str, str],
+    ) -> dict[str, str]:
+        roles: dict[str, str] = {}
+        role_keys = {
+            key: value[5:] for key, value in hints.items() if value.startswith("role:")
+        }
+        if ("records:Role" in archive or role_keys) and (table := tables.get("Role")):
+            incoming = rows_in(archive.get("records:Role", b"{}"))
+            validate_records(incoming)
+            for key, system_key in role_keys.items():
+                if (
+                    key in incoming
+                    and cast("Row", incoming[key]["values"]).get("systemKey")
+                    != system_key
+                ):
+                    msg = "Archive role hints disagree with role records"
+                    raise InvalidBackupError(msg)
+                incoming.setdefault(key, {"values": {"systemKey": system_key}})
+            roles = system_role_mapping(incoming, await self.records.read(table))
+        return roles
 
     @staticmethod
     def _validate_factory_resource_sections(payload: bytes) -> None:

@@ -35,6 +35,7 @@ from tests.execution_support import (
     context,
     history,
     next_job,
+    pending_jobs,
     request,
     setup,
     worker,
@@ -199,7 +200,13 @@ def test_future_job_is_not_claimed_until_due() -> None:
         queued = await (await harness.container.get(DurableJobs)).enqueue(
             replace(request(admin, item), run_at=now + timedelta(days=1))
         )
-        assert await _claim(harness, (queued.job.handler,)) is None
+        handlers = (queued.job.handler,)
+        assert not await pending_jobs(harness.database, handlers)
+        assert not await pending_jobs(harness.database, handlers, expected_job=uuid4())
+        assert await pending_jobs(
+            harness.database, handlers, expected_job=queued.job.id
+        )
+        assert await _claim(harness, handlers) is None
         await _due(harness, queued.job.id)
         assert await _claim(harness, (queued.job.handler,)) is not None
 

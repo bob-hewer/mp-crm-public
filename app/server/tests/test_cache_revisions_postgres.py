@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from contextlib import AsyncExitStack
+from contextlib import AsyncExitStack, asynccontextmanager
 from typing import TYPE_CHECKING
 from unittest.mock import patch
 from uuid import uuid4
@@ -36,7 +36,9 @@ from tests.execution_support import ExpectedRollbackError, context
 from tests.test_identity_postgres import run_identity_scenario
 
 if TYPE_CHECKING:
-    from sqlalchemy.ext.asyncio import AsyncConnection
+    from collections.abc import AsyncGenerator
+
+    from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
     from mp_crm.orm.execution.cache_revisions import CacheDomain
     from tests.test_identity_postgres import IdentityHarness
@@ -408,3 +410,57 @@ async def assert_pool_is_transactional(
                 .all()
             )
         assert states == ["idle in transaction"] * capacity
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("capacity", [2, 3])
+def test_slow_observer_checkout_waits_for_fresh_revision(capacity: int) -> None:
+    async def scenario(harness: IdentityHarness) -> None:
+        engine = harness.database.engine
+        owner = CacheRevisionObserver(engine, capacity=capacity)
+        connect = type(engine).connect
+        entered = asyncio.Event()
+        resume = asyncio.Event()
+        delay_next = True
+
+        @asynccontextmanager
+        async def delayed_connect(
+            instance: AsyncEngine,
+        ) -> AsyncGenerator[AsyncConnection]:
+            nonlocal delay_next
+            if instance is engine and delay_next:
+                delay_next = False
+                entered.set()
+                await resume.wait()
+            async with connect(instance) as connection:
+                yield connection
+
+        await owner.start()
+        try:
+            before = await owner.current()
+            with patch.object(type(engine), "connect", delayed_connect):
+                await asyncio.wait_for(entered.wait(), timeout=3)
+                async with connect(engine) as connection, connection.begin():
+                    await bump_revisions(connection, ("workflow",))
+
+                # Exceed the previous checkout timeout and freshness limit.
+                await asyncio.sleep(0.65)
+
+                pending = asyncio.create_task(owner.current())
+                try:
+                    # An expired revision must not be returned while SQL
+                    # has not yet observed the committed change.
+                    with pytest.raises(TimeoutError):
+                        await asyncio.wait_for(asyncio.shield(pending), timeout=0.05)
+
+                    resume.set()
+                    fresh = await asyncio.wait_for(pending, timeout=3)
+                    assert fresh["workflow"] == before["workflow"] + 1
+                finally:
+                    resume.set()
+                    await asyncio.gather(pending, return_exceptions=True)
+        finally:
+            resume.set()
+            await owner.close()
+
+    run_identity_scenario(scenario)

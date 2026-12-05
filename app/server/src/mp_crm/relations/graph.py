@@ -4,12 +4,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
-from uuid import uuid5
 
 from mp_crm.records.errors import fail_definition, fail_value
 from mp_crm.records.immutable_values import PublishedGraph
 from mp_crm.records.task_context import crm_task_context
-from mp_crm.relations.models import RelationDefinition
+from mp_crm.relations.models import RelationDefinition, relation_identity
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -106,7 +105,7 @@ class RelationGraph(PublishedGraph):
                     fail_definition("Inverse endpoint references a disallowed target")
                 targets = tuple(self._target(key) for key in keys)
                 relation = RelationDefinition(
-                    uuid5(source.id, "relation:" + spec.key), source, spec, targets
+                    relation_identity(source.id, spec.key), source, spec, targets
                 )
                 visible = not spec.archived and (
                     include_archived_objects

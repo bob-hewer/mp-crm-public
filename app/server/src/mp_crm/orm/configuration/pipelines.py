@@ -43,7 +43,7 @@ class PipelineTransfer:
 
 
 @dataclass(frozen=True, slots=True)
-class _CandidateWorkflowLookup:
+class CandidateWorkflowLookup:
     installed: PipelineWorkflowLookup
     owners: dict[UUID, str | None]
 
@@ -60,7 +60,7 @@ async def _preview_workflow_lookup(
 ) -> PipelineWorkflowLookup:
     restore = workflow_restore_publication.get()
     if restore is not None:
-        return _CandidateWorkflowLookup(installed, restore.hook_objects)
+        return CandidateWorkflowLookup(installed, restore.hook_objects)
     drafts = {
         UUID(str(item["id"])): pipeline_hook_object(item["draft"])
         for item in cast("WorkflowDocuments", candidate.payload()["workflows"])
@@ -75,7 +75,7 @@ async def _preview_workflow_lookup(
     )
     for key in published:
         drafts.pop(key)
-    return _CandidateWorkflowLookup(installed, drafts)
+    return CandidateWorkflowLookup(installed, drafts)
 
 
 def _validate_candidate(

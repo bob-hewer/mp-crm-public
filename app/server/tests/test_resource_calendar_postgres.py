@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import base64
+import json
 from dataclasses import replace
 from datetime import datetime
 from http import HTTPStatus
@@ -13,7 +15,15 @@ import pytest
 
 from mp_crm.core.access.models import Permission
 from mp_crm.core.access.resource_reservations import Reservations
+from mp_crm.core.configuration.administration import ConfigurationAdministration
+from mp_crm.core.configuration.backup_archive import (
+    decode_archive,
+    decode_archive_with_identities,
+    encode_archive,
+)
+from mp_crm.core.configuration.backup_resources import pack_json
 from mp_crm.core.contracts import IUnitOfWork
+from mp_crm.orm.resource_examples import FACTORY_RESOURCE_SECTIONS
 from mp_crm.presentation.preference_service import UserPreferences
 from mp_crm.records.definitions import parse_definition
 from mp_crm.records.reader import RecordReader
@@ -23,7 +33,7 @@ from tests.test_access_postgres import (
     permission_rules,
     setup_access_scenario,
 )
-from tests.test_auth_postgres import run_http_scenario
+from tests.test_auth_postgres import login_client, run_http_scenario
 from tests.test_task_context_postgres import context_entity
 from tests.test_task_deadline_postgres import TaskTestRecords
 
@@ -845,3 +855,261 @@ def test_create_task_on_board_from_reservation(*, crm: bool) -> None:
         assert [r["id"] for r in matches.json()["items"]] == [task_id]
 
     run_http_scenario(scenario)
+
+
+async def _calendar_backup_headers(
+    client: httpx.AsyncClient, harness: IdentityHarness
+) -> dict[str, str]:
+    csrf, actor = await login_client(client)
+    actor_id = UUID(actor.id)
+    configuration = await harness.container.get(ConfigurationAdministration)
+    bundle = cast("dict[str, object]", (await configuration.export(actor_id))["bundle"])
+    entity = next(
+        row
+        for row in cast("list[dict[str, object]]", bundle["entities"])
+        if row["key"] == "TaskList"
+    )
+    fields = cast("dict[str, object]", entity["fields"])
+    fields["scheduleNotes"] = {"type": "rich_text"}
+    added = frozenset({("TaskList", "scheduleNotes")})
+    check = await configuration.preview(actor_id, bundle, added_fields=added)
+    await configuration.publish(
+        actor_id,
+        bundle,
+        expected_revision=str(check["baseRevision"]),
+        expected_source_digest=str(check["sourceDigest"]),
+        added_fields=added,
+    )
+    return {"X-CSRF-Token": csrf}
+
+
+def test_archive_keeps_board_managed_reservation_in_an_independent_calendar() -> None:  # noqa: PLR0915 - independent calendars.
+    base = "/api/admin/backup"
+    selection = [
+        "settings",
+        "collaboration",
+        "records:Task",
+        "records:TaskList",
+        "records:ResourceSection",
+        "records:PlanningResource",
+        "records:Booking",
+        "records:Occupancy",
+    ]
+    archive = ""
+    source_task = source_resource = ""
+
+    async def source(client: httpx.AsyncClient, harness: IdentityHarness) -> None:
+        nonlocal archive, source_task, source_resource
+        headers = await _calendar_backup_headers(client, harness)
+        records = TaskTestRecords(client, headers)
+        section = await records.create(
+            "ResourceSection", name="Archive studio", kind="place"
+        )
+        source_resource = await records.create(
+            "PlanningResource", name="Mixer", section=section, capacity=2
+        )
+        owner = await records.create("TaskList", name="Archive sessions")
+        board = str(uuid4())
+        configured = await client.put(
+            f"{ROOT}/lists/{owner}/boards",
+            headers=headers,
+            json={
+                "expectedRevision": 0,
+                "listResourceIds": [source_resource],
+                "boards": [
+                    {
+                        "id": board,
+                        "key": "sessions",
+                        "name": "Sessions",
+                        "allowedTypeIds": ["task"],
+                        "autoResourceIds": [source_resource],
+                    }
+                ],
+            },
+        )
+        assert configured.is_success, configured.text
+        source_task = await records.create(
+            "Task", name="Archive rehearsal", lists=[owner]
+        )
+        # The list refers back to its task. Matching the list and the task's
+        # board now requires solving the cycle together.
+        await records.patch(
+            "TaskList",
+            owner,
+            scheduleNotes={
+                "type": "doc",
+                "content": [
+                    {
+                        "type": "paragraph",
+                        "content": [
+                            {
+                                "type": "text",
+                                "text": "Session",
+                                "marks": [
+                                    {
+                                        "type": "link",
+                                        "attrs": {
+                                            "href": f"/records/Task/{source_task}"
+                                        },
+                                    }
+                                ],
+                            }
+                        ],
+                    }
+                ],
+            },
+        )
+        row = await records.get("Task", source_task)
+        booked = await client.post(
+            f"/api/records/Task/{source_task}/distribute",
+            headers=headers,
+            json={
+                "listId": owner,
+                "boardId": board,
+                "expectedVersion": row["version"],
+                "modelRevision": row["modelRevision"],
+                "inputs": {
+                    "startAt": START,
+                    "scheduledEndAt": END,
+                },
+            },
+        )
+        assert booked.is_success, booked.text
+        exported = await client.post(
+            f"{base}/export", headers=headers, json={"selection": selection}
+        )
+        assert exported.is_success, exported.text
+        archive = base64.b64encode(exported.content).decode()
+
+    async def destination(client: httpx.AsyncClient, harness: IdentityHarness) -> None:
+        headers = await _calendar_backup_headers(client, harness)
+        request = {"archive": archive, "selection": selection}
+        preview = await client.post(f"{base}/preview", headers=headers, json=request)
+        assert preview.is_success, preview.text
+        assert not preview.json()["issues"], preview.json()["issues"]
+        restored = await client.post(f"{base}/restore", headers=headers, json=request)
+        assert restored.is_success, restored.text
+        exported = await client.post(
+            f"{base}/export", headers=headers, json={"selection": selection}
+        )
+        assert exported.is_success, exported.text
+        before = decode_archive(exported.content)
+        repeated = await client.post(f"{base}/restore", headers=headers, json=request)
+        assert repeated.is_success, repeated.text
+        replay = await client.post(
+            f"{base}/export", headers=headers, json={"selection": selection}
+        )
+        assert replay.is_success, replay.text
+        assert decode_archive(replay.content) == before
+        sections = before
+        tasks = json.loads(sections["records:Task"])
+        (task,) = (
+            key
+            for key, row in tasks.items()
+            if row["values"]["name"] == "Archive rehearsal"
+        )
+        ((owner, list_row),) = json.loads(sections["records:TaskList"]).items()
+        notes = list_row["values"]["scheduleNotes"]
+        assert (
+            notes["content"][0]["content"][0]["marks"][0]["attrs"]["href"]
+            == f"/records/Task/{task}"
+        )
+        assert tasks[task]["relations"]["lists"][0]["target_id"] == owner
+        (resource,) = json.loads(sections["records:PlanningResource"])
+        assert task != source_task
+        assert resource != source_resource
+        resource_sections = json.loads(sections["records:ResourceSection"])
+        assert len(resource_sections) == len(FACTORY_RESOURCE_SECTIONS) + 1
+        assert {
+            str(identity) for identity in FACTORY_RESOURCE_SECTIONS
+        } <= resource_sections.keys()
+        reservations = await client.get(
+            f"{ROOT}/tasks/{task}/reservations", headers=headers
+        )
+        assert reservations.is_success, reservations.text
+        (session,) = reservations.json()["reservations"]
+        (allocation,) = session["allocations"]
+        assert allocation["targetId"] == resource
+        assert session["id"] in json.loads(sections["records:Booking"])
+        (marker,) = (
+            row
+            for token, row in json.loads(sections["collaboration"]).items()
+            if token.startswith("mp_board_booking_session/")
+        )
+        assert marker == {"task_id": task, "booking_id": session["id"]}
+        await _check_archive_board_replacement(
+            client, headers, archive, tasks[task]["values"]["boardId"]
+        )
+        # This command removes only the reservation owned by the board.
+        await TaskTestRecords(client, headers).patch(
+            "Task", task, startAt=None, scheduledEndAt=None, allDay=False
+        )
+        after = await client.get(f"{ROOT}/tasks/{task}/reservations", headers=headers)
+        assert after.is_success, after.text
+        assert after.json()["reservations"] == []
+
+    run_http_scenario(source, timeout=90)
+    run_http_scenario(destination, timeout=90)
+
+
+async def _check_archive_board_replacement(
+    client: httpx.AsyncClient,
+    headers: dict[str, str],
+    archive: str,
+    board: str,
+) -> None:
+    base = "/api/admin/backup"
+    sections, hints = decode_archive_with_identities(base64.b64decode(archive))
+    settings = json.loads(sections["settings"])
+    (source,) = (
+        row["definition"]
+        for token, row in settings.items()
+        if token.startswith("mp_task_board/")
+    )
+    source["name"] = "Updated schedule"
+
+    def request() -> dict[str, object]:
+        data = encode_archive(
+            sections | {"settings": pack_json(settings)}, identity_hints=hints
+        )
+        return {"archive": base64.b64encode(data).decode(), "selection": ["settings"]}
+
+    token = f'settings/mp_task_board/["{board}"]'
+    changed = request()
+    preview = await client.post(f"{base}/preview", headers=headers, json=changed)
+    assert preview.is_success, preview.text
+    (conflict,) = (row for row in preview.json()["conflicts"] if row["token"] == token)
+    approved = {"replacements": {token: conflict["revision"]}}
+    before = await client.post(f"{base}/restore", headers=headers, json=changed)
+    assert before.is_success, before.text
+
+    async def board_name() -> str:
+        response = await client.post(
+            f"{base}/export", headers=headers, json={"selection": ["settings"]}
+        )
+        assert response.is_success, response.text
+        rows = json.loads(decode_archive(response.content)["settings"])
+        return str(rows[f'mp_task_board/["{board}"]']["definition"]["name"])
+
+    assert await board_name() == "Sessions"
+
+    # Acceptance must validate workflow hooks even on an already matched board.
+    hook = str(uuid4())
+    source["stages"][0]["workflowIds"] = [hook]
+    bad = await client.post(
+        f"{base}/restore", headers=headers, json=request() | approved
+    )
+    assert bad.status_code == HTTPStatus.UNPROCESSABLE_ENTITY, bad.text
+    error = bad.json()["error"]
+    assert error["code"] == "BACKUP_DEPENDENCY_INVALID"
+    assert any(
+        issue["field"] == "workflowIds" and issue["reference"] == hook
+        for issue in error["details"]["issues"]
+    )
+    assert await board_name() == "Sessions"
+
+    after = await client.post(
+        f"{base}/restore", headers=headers, json=changed | approved
+    )
+    assert after.is_success, after.text
+    assert await board_name() == "Updated schedule"

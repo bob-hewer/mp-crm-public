@@ -5,6 +5,7 @@ import binascii
 import hashlib
 import json
 from collections.abc import Mapping
+from dataclasses import dataclass
 from datetime import timedelta
 from graphlib import CycleError, TopologicalSorter
 from typing import cast
@@ -14,20 +15,38 @@ from sqlalchemy import Connection, MetaData, Table, delete, func, inspect, selec
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 
-from mp_crm.core.configuration.backup_archive import InvalidBackupError
+from mp_crm.core.configuration.backup_archive import (
+    BackupDependencyError,
+    InvalidBackupError,
+    dependency_issue,
+)
+from mp_crm.core.configuration.backup_board_identity import (
+    board_assignment_issues,
+    changes_board_catalogue,
+    validate_board_catalogue,
+)
+from mp_crm.core.configuration.backup_feed import (
+    export_feed_fields,
+    restore_feed_fields,
+)
 from mp_crm.core.configuration.backup_resources import pack_json
+from mp_crm.core.configuration.backup_task_owners import root_binding_issues
 from mp_crm.core.execution.context import mutation_context
 from mp_crm.core.execution.i_change_recorder import IChangeRecorder
+from mp_crm.core.workflows.i_execution_repository import IWorkflowExecutionRepository
 from mp_crm.files.i_storage import IBlobStorage
 from mp_crm.orm.collaboration.tables import attachments, blob_deletions
 from mp_crm.orm.configuration.backup_records import BackupRecordStore, Row
+from mp_crm.orm.configuration.pipelines import CandidateWorkflowLookup
 from mp_crm.orm.configuration.preference_defaults import preference_baseline
 from mp_crm.orm.database import Database
 from mp_crm.orm.presentation.preference_repository import PreferenceRepository
 from mp_crm.presentation.i_preference_repository import IPreferenceRepository
 from mp_crm.presentation.preference_scopes import effective_preferences
 from mp_crm.presentation.preferences import PreferenceState, prepare_preferences
-from mp_crm.records.storage import crm_task_roots, objects_table, task_board_lists
+from mp_crm.records.field_catalogue import readable_fields
+from mp_crm.records.models import ObjectDefinition
+from mp_crm.records.storage import crm_task_roots, objects_table
 
 # Operational jobs, sessions, API tokens, private keys and release/schema
 # ledgers are installation-local.
@@ -65,6 +84,7 @@ SECTIONS = {
         "mp_record_feed",
         "mp_pipeline_history",
         "mp_crm_task_root",
+        "mp_board_booking_session",
         "mp_task_list_location",
         "mp_task_reminder",
         "mp_task_repeat_occurrence",
@@ -83,15 +103,100 @@ _TASK_METADATA_COLUMNS = {
 }
 
 
+@dataclass(frozen=True)
+class _MetadataReferences:
+    objects: dict[str, str]
+    fields: dict[str, str]
+
+    def by_key(self) -> dict[str, str]:
+        # Field keys include the owning object, so the two logical namespaces
+        # are disjoint even when the underlying UUID values coincide.
+        return {
+            key: identity
+            for mapping in (self.objects, self.fields)
+            for identity, key in mapping.items()
+        }
+
+
+def _invalid_owner_slot(table: str, row: Row) -> str | None:
+    if table == "mp_task_board_list":
+        crm, record = row.get("crm_owner"), row.get("record_owner")
+        if (crm is None) == (record is None):
+            return "crm_owner"
+        if row.get("list_id") != (crm if record is None else record):
+            return "list_id"
+    if table == "mp_task_list_location":
+        kind = row.get("kind")
+        if kind not in ("list", "crm", "inbox") or (kind == "crm") != (
+            row.get("crm_id") is not None
+        ):
+            return "crm_id"
+    return None
+
+
+def task_owner_issues(
+    rows: Mapping[str, Row], settings: Mapping[str, Row], object_keys: set[str]
+) -> list[Row]:
+    issues: list[Row] = []
+    for token, row in rows.items():
+        table = token.partition("/")[0]
+        if table not in {
+            "mp_task_board_list",
+            "mp_task_list_location",
+            "mp_task_board",
+        }:
+            continue
+        field = {
+            "mp_task_board_list": "crm_owner",
+            "mp_task_list_location": "crm_id",
+            "mp_task_board": "list_id",
+        }[table]
+        ref = row.get(field)
+        if invalid := _invalid_owner_slot(table, row):
+            expected, reason = (
+                "taskBoardList" if field != "crm_id" else "objectKey",
+                "invalidReference",
+            )
+            field, ref = invalid, row.get(invalid)
+        elif table == "mp_task_board":
+            parent = f"mp_task_board_list/{pack_json([ref]).decode()}"
+            if parent in rows or parent in settings:
+                continue
+            expected, reason = "taskBoardList", "missingTarget"
+        else:
+            if ref is None or (isinstance(ref, str) and ref in object_keys):
+                continue
+            expected, reason = "objectKey", "missingTarget"
+            try:
+                UUID(str(ref))
+                reason = "missingOwnerEvidence"
+            except ValueError:
+                pass
+        issues.append(
+            dependency_issue(
+                section="collaboration" if field == "crm_id" else "settings",
+                entity=table,
+                identity=row.get("id", row.get("task_id", row.get("list_id"))),
+                field=field,
+                reference=ref,
+                expected=expected,
+                reason=reason,
+            )
+        )
+    return issues
+
+
 class BackupSupplement:
-    def __init__(
+    def __init__(  # noqa: PLR0913 - restore service dependencies.
         self,
         records: BackupRecordStore,
         blobs: IBlobStorage,
         database: Database,
         preferences: IPreferenceRepository,
         journal: IChangeRecorder,
+        workflows: IWorkflowExecutionRepository,
     ) -> None:
+        self.workflows = workflows
         self.database = database
         self.records, self.blobs = records, blobs
         self.preferences, self.journal = preferences, journal
@@ -134,13 +239,14 @@ class BackupSupplement:
 
         return await connection.run_sync(reflect)
 
-    async def metadata_refs(self) -> dict[str, str]:
-        refs: dict[str, str] = {}
+    async def metadata_refs(self) -> _MetadataReferences:
+        objects: dict[str, str] = {}
+        fields: dict[str, str] = {}
         for definition in await self.records.registry.all(self.records.uow.session):
-            refs[str(definition.id)] = definition.key
-            for field in definition.fields:
-                refs[str(field.id)] = definition.key + "." + field.key
-        return refs
+            objects[str(definition.id)] = definition.key
+            for field in readable_fields(definition):
+                fields[str(field.id)] = definition.key + "." + field.key
+        return _MetadataReferences(objects, fields)
 
     async def task_owner_refs(self) -> dict[str, str]:
         result = await self.records.uow.session.execute(
@@ -155,45 +261,62 @@ class BackupSupplement:
         return {str(record): str(task) for record, task in roots}
 
     async def validate_task_dependencies(
-        self, rows: Mapping[str, Row], object_keys: set[str]
+        self,
+        rows: Mapping[str, Row],
+        definitions: tuple[ObjectDefinition, ...],
+        hook_objects: dict[UUID, str | None],
+        *,
+        tasks: Mapping[str, Row] | None = None,
     ) -> None:
-        selected: set[str] = set()
-        required: set[str] = set()
-        for token, row in rows.items():
-            table = token.partition("/")[0]
-            if table == "mp_task_board_list":
-                owner = row.get("crm_owner")
-                if owner is not None and (
-                    not isinstance(owner, str) or owner not in object_keys
-                ):
-                    msg = "CRM task board list requires a portable object owner"
-                    raise InvalidBackupError(msg)
-                selected.add(str(row.get("list_id")))
-            elif table == "mp_task_board":
-                required.add(str(row.get("list_id")))
-            elif table == "mp_task_list_location":
-                location = row.get("crm_id")
-                if location is not None and (
-                    not isinstance(location, str) or location not in object_keys
-                ):
-                    msg = "Task location requires its portable CRM object"
-                    raise InvalidBackupError(msg)
-        if not (unresolved := required - selected):
-            return
-        refs = {value: key for key, value in (await self.metadata_refs()).items()}
-        try:
-            ids = {UUID(refs.get(value, value)) for value in unresolved}
-        except ValueError as exc:
-            msg = "Task board requires its list settings"
-            raise InvalidBackupError(msg) from exc
-        existing = await self.records.uow.session.scalars(
-            select(task_board_lists.c.list_id).where(
-                task_board_lists.c.list_id.in_(ids)
+        object_keys = {item.key for item in definitions}
+        boards = changes_board_catalogue(rows)
+        settings = await self.read("settings") if boards or tasks else {}
+        issues = task_owner_issues(rows, settings, object_keys)
+        roots = {
+            token: row
+            for token, row in rows.items()
+            if token.startswith("mp_crm_task_root/")
+        }
+        if boards or tasks or roots:
+            # Retained tasks still use board stages and root bindings. Only
+            # accepted record replacements supersede their values and edges.
+            retained: dict[str, Row] = {}
+            if (boards or roots) and (
+                descriptor := (await self.records.descriptors()).get("Task")
+            ):
+                retained = await self.records.read(descriptor)
+            changes = dict(tasks or {})
+            if roots or changes:
+                existing_roots = await self.records.uow.session.execute(
+                    select(crm_task_roots)
+                )
+                previous: dict[str, Row] = {
+                    f"mp_crm_task_root/{pack_json([str(row.record_id)]).decode()}": {
+                        "record_id": str(row.record_id),
+                        "task_id": str(row.task_id),
+                        "object_key": row.object_key,
+                    }
+                    for row in existing_roots
+                }
+                root_tasks = {str(row.get("task_id")) for row in roots.values()}
+                affected = {key: retained[key] for key in root_tasks if key in retained}
+                issues.extend(root_binding_issues(affected | changes, previous, roots))
+            if boards or changes:
+                issues.extend(
+                    board_assignment_issues(
+                        (retained if boards else {}) | changes, settings | dict(rows)
+                    )
+                )
+        if boards:
+            issues.extend(
+                await validate_board_catalogue(
+                    settings | dict(rows),
+                    definitions,
+                    CandidateWorkflowLookup(self.workflows, hook_objects),
+                )
             )
-        )
-        if not ids <= set(existing.all()):
-            msg = "Task board requires its list settings"
-            raise InvalidBackupError(msg)
+        if issues:
+            raise BackupDependencyError(issues)
 
     async def read(self, section: str, *, lock: bool = False) -> dict[str, Row]:
         if section == "counters":
@@ -211,15 +334,18 @@ class BackupSupplement:
                 await self.records.uow.session.execute(
                     text(f'LOCK TABLE "{table.name}" IN SHARE ROW EXCLUSIVE MODE')
                 )
-            rows = await self.records.uow.session.scalars(
-                text(f'SELECT to_jsonb(t) FROM "{table.name}" t')  # noqa: S608 - allowlist
+            statement = (
+                # Parentage, not the UUID spelling, determines the namespace.
+                "SELECT to_jsonb(t) || jsonb_build_object('crm_owner', p.crm_owner)"
+                " FROM mp_task_board t JOIN mp_task_board_list p USING (list_id)"
+                if table.name == "mp_task_board"
+                else f'SELECT to_jsonb(t) FROM "{table.name}" t'  # noqa: S608 - allowlist
             )
+            rows = await self.records.uow.session.scalars(text(statement))
             for row in rows:
-                for col in _METADATA_COLUMNS + _TASK_METADATA_COLUMNS.get(
-                    table.name, ()
-                ):
-                    if row.get(col) in refs:
-                        row[col] = refs[row[col]]
+                self._export_metadata(row, refs, table.name)
+                if table.name == "mp_record_feed":
+                    export_feed_fields(row, refs.fields)
                 if table.name == "mp_field_retirement":
                     owner = await self.records.registry.get(
                         self.records.uow.session, row["object_key"]
@@ -232,6 +358,21 @@ class BackupSupplement:
                     row["content"] = await self._attachment_content(row)
                 result[f"{table.name}/{key}"] = row
         return result
+
+    @staticmethod
+    def _export_metadata(row: Row, refs: _MetadataReferences, table: str) -> None:
+        record_list = row.get("crm_owner") is None
+        if table == "mp_task_board":
+            row.pop("crm_owner")
+        for column in _METADATA_COLUMNS + _TASK_METADATA_COLUMNS.get(table, ()):
+            source = row.get(column)
+            if source is None or (column == "list_id" and record_list):
+                continue
+            mapping = refs.fields if column == "status_field_id" else refs.objects
+            if not isinstance(source, str) or source not in mapping:
+                msg = f"Cannot export unresolved schema reference {table}.{column}"
+                raise InvalidBackupError(msg)
+            row[column] = mapping[source]
 
     async def _attachment_content(self, row: Row) -> str:
         content = await self.blobs.get(
@@ -260,7 +401,7 @@ class BackupSupplement:
                 pending.setdefault(name, {})[token] = row
         if not pending:
             return
-        ids = {value: key for key, value in (await self.metadata_refs()).items()}
+        ids = (await self.metadata_refs()).by_key()
         tables = await self._descriptors(tuple(pending), dependency_order=True)
         for table in tables:
             await self._write_table(table, pending.pop(table.name), ids)
@@ -289,6 +430,8 @@ class BackupSupplement:
                 msg = "Published workflow versions are immutable."
                 raise InvalidBackupError(msg)
             await self._retain_workflow_revision(table, row)
+            if table.name == "mp_record_feed":
+                restore_feed_fields(row, ids)
             self._resolve_metadata(row, ids, table.name)
             if table.name == "mp_attachment":
                 await self._stage_blob(row)
@@ -427,16 +570,8 @@ class BackupSupplement:
         )
 
     async def _stage_blob(self, row: Row) -> None:
-        try:
-            content = base64.b64decode(cast("str", row.pop("content")), validate=True)
-        except (ValueError, KeyError, TypeError, binascii.Error) as exc:
-            msg = "Invalid attachment content"
-            raise InvalidBackupError(msg) from exc
-        if len(content) != row.get("size") or hashlib.sha256(
-            content
-        ).hexdigest() != row.get("checksum"):
-            msg = "Invalid attachment checksum"
-            raise InvalidBackupError(msg)
+        content = attachment_bytes(row)
+        row.pop("content")
         key = uuid4().hex
         # The independent reservation survives a failed or uncertain outer commit.
         async with self.database.engine.begin() as conn:
@@ -473,3 +608,18 @@ class BackupSupplement:
             )
         )
         row.update(backend=self.blobs.backend, blob_key=key)
+
+
+def attachment_bytes(row: Row) -> bytes:
+    """Validate embedded file bytes before reserving storage or writing metadata."""
+    try:
+        content = base64.b64decode(cast("str", row.get("content")), validate=True)
+    except (ValueError, KeyError, TypeError, binascii.Error) as exc:
+        msg = "Invalid attachment content"
+        raise InvalidBackupError(msg) from exc
+    if len(content) != row.get("size") or hashlib.sha256(
+        content
+    ).hexdigest() != row.get("checksum"):
+        msg = "Invalid attachment checksum"
+        raise InvalidBackupError(msg)
+    return content

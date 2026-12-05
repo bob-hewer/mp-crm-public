@@ -17,7 +17,7 @@ COPY resources/client/i18n /build/resources/client/i18n
 
 FROM base AS development
 COPY server/tests ./tests
-COPY server/scripts/export_predicates.py ./scripts/export_predicates.py
+COPY server/scripts/export_predicates.py server/scripts/export_backup_feed_fields.sql ./scripts/
 COPY client/tests/fixtures /build/client/tests/fixtures
 COPY client/src/core/filters/predicate-program.json /build/client/src/core/filters/predicate-program.json
 RUN uv sync --locked --no-editable

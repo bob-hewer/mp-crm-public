@@ -7,9 +7,11 @@ from http import HTTPStatus
 from typing import TYPE_CHECKING
 
 import pytest
+from sqlalchemy import text
 
 from mp_crm.core.access.models import Permission
 from mp_crm.core.identity.virtual_identities import VirtualIdentities
+from mp_crm.orm.calculations.locking import CALCULATION_LOCK, lock_calculations
 from mp_crm.records.definitions import parse_definition
 from mp_crm.records.schema import SchemaApplier
 from tests.replay_support import replay_key
@@ -23,6 +25,7 @@ from tests.test_auth_postgres import run_http_scenario
 from tests.test_relations_postgres import create_test_record
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
     from pathlib import Path
 
     import httpx
@@ -30,6 +33,56 @@ if TYPE_CHECKING:
     from tests.test_identity_postgres import IdentityHarness
 
 pytestmark = pytest.mark.integration
+
+
+async def _concurrent_import(
+    client: httpx.AsyncClient,
+    harness: IdentityHarness,
+    url: str,
+    payload: Mapping[str, object],
+    headers: Mapping[str, str],
+) -> tuple[httpx.Response, httpx.Response]:
+    tasks: list[asyncio.Task[httpx.Response]] = []
+    try:
+        async with harness.database.engine.begin() as blocker:
+            await lock_calculations(blocker)
+
+            tasks = [
+                asyncio.create_task(client.post(url, json=payload, headers=headers))
+                for _ in range(2)
+            ]
+
+            # Observe the actual lock wait, not merely task creation.
+            async with asyncio.timeout(10):
+                while True:
+                    waiting = await blocker.scalar(
+                        text(
+                            "SELECT count(*) FROM pg_locks "
+                            "WHERE locktype = 'advisory' AND NOT granted "
+                            "AND database = (SELECT oid FROM pg_database "
+                            "WHERE datname = current_database()) "
+                            "AND classid = CAST(:high AS oid) "
+                            "AND objid = CAST(:low AS oid) "
+                            "AND objsubid = 1 AND mode = 'ExclusiveLock'"
+                        ),
+                        {
+                            "high": CALCULATION_LOCK >> 32,
+                            "low": CALCULATION_LOCK & 0xFFFFFFFF,
+                        },
+                    )
+                    if waiting == len(tasks):
+                        break
+                    assert not any(task.done() for task in tasks)
+                    await asyncio.sleep(0.025)
+
+            # Both requests must survive the old five-second deadline.
+            finished, _ = await asyncio.wait(tasks, timeout=5.5)
+            assert not finished
+
+        first, retry = await asyncio.gather(*tasks)
+        return first, retry
+    finally:
+        await asyncio.gather(*tasks, return_exceptions=True)
 
 
 def test_import_rolls_back_records_and_metadata_then_retries(tmp_path: Path) -> None:
@@ -84,11 +137,8 @@ def test_import_rolls_back_records_and_metadata_then_retries(tmp_path: Path) -> 
         assert "sourceNote" not in str(descriptor["fields"])
         request["rows"] = [["First", "note", date, changed, "16.09.2026"]]
         replay_headers = case.admin_headers | {"Idempotency-Key": replay_key("import")}
-        first, retry = await asyncio.gather(
-            *(
-                client.post(url + "/import", json=request, headers=replay_headers)
-                for _ in range(2)
-            )
+        first, retry = await _concurrent_import(
+            client, harness, url + "/import", request, replay_headers
         )
         assert first.status_code == HTTPStatus.OK, first.text
         assert retry.status_code == HTTPStatus.OK, retry.text

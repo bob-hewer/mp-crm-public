@@ -6,6 +6,7 @@ from uuid import UUID
 import pytest
 
 from mp_crm.core.configuration.backup_archive import InvalidBackupError
+from mp_crm.core.configuration.backup_board_identity import TaskGraphReferences
 from mp_crm.core.configuration.backup_record_identity import plan_record_identities
 
 if TYPE_CHECKING:
@@ -153,3 +154,77 @@ def test_record_identity_rejects_malformed_source_relation_uuid() -> None:
         InvalidBackupError, match="Invalid backup record or relation target ID"
     ):
         plan_record_identities(_group((1, row)), {}, {}, _allocate)
+
+
+def test_task_and_board_owner_cycle_is_matched_with_local_stage_ids() -> None:
+    def installation(
+        base: int,
+    ) -> tuple[dict[str, dict[str, Row]], TaskGraphReferences]:
+        task, owner, board, stage, predecessor = map(_id, range(base, base + 5))
+        task_values: Row = {"record_id": task, "boardId": board, "stageId": stage}
+        task_row: Row = {
+            "identity": {"id": task},
+            "values": task_values,
+            "relations": {
+                "predecessors": [
+                    {
+                        "source_id": task,
+                        "target_id": predecessor,
+                        "transition_rules": {
+                            "stageRules": [
+                                {
+                                    "predecessorStageId": stage,
+                                    "successorBoardId": board,
+                                    "allowedStageIds": [stage],
+                                }
+                            ]
+                        },
+                    }
+                ]
+            },
+        }
+        owner_row: Row = {
+            "identity": {"id": owner},
+            "values": {"record_id": owner, "name": "Same"},
+            "relations": {"featuredTask": [{"source_id": owner, "target_id": task}]},
+        }
+        return (
+            {
+                "Task": {task: task_row, predecessor: _record(base + 4, "Before")},
+                "TaskList": {owner: owner_row},
+            },
+            TaskGraphReferences(
+                {board: (owner, "planning")}, {stage: (board, "start")}, {}
+            ),
+        )
+
+    source, source_graph = installation(1)
+    target, target_graph = installation(10)
+    aliases = plan_record_identities(
+        source,
+        target,
+        {},
+        _allocate,
+        source_tasks=source_graph,
+        installed_tasks=target_graph,
+    )
+    assert aliases == {_id(1): _id(10), _id(2): _id(11), _id(5): _id(14)}
+
+
+def test_root_identity_follows_owner_even_when_owner_links_back_to_changed_task() -> (
+    None
+):
+    def installation(owner: int, root: int, label: str) -> dict[str, dict[str, Row]]:
+        return {
+            "Project": {_id(owner): _record(owner, "Same", root, target_object="Task")},
+            "Task": {_id(root): _record(root, label, owner, target_object="Project")},
+        }
+
+    assert plan_record_identities(
+        installation(1, 2, "Old root"),
+        installation(11, 12, "Edited root"),
+        {},
+        _allocate,
+        source_tasks=TaskGraphReferences({}, {}, {_id(2): _id(1)}),
+        installed_tasks=TaskGraphReferences({}, {}, {_id(12): _id(11)}),
+    ) == {_id(1): _id(11), _id(2): _id(12)}

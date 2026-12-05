@@ -81,11 +81,27 @@ class WorkflowEventConditions:
             settings,
         )
 
+    async def _selected(
+        self, change: Change, settings: EventSettings, details: dict[str, object]
+    ) -> bool:
+        if settings.relation_key is None or settings.relation_id is not None:
+            return settings.selected(details)
+        # Portable event selections resolve against the installation receiving
+        # the event. The journal always identifies edges by their physical UUID.
+        actor = change.context.effective_user_id
+        if actor is None:
+            return False
+        try:
+            decision = await self._authorization.resolve(actor, change.object_key)
+        except AccessDeniedError:
+            return False
+        return settings.selected(details, decision.definition.id)
+
     async def matches(self, change: Change, settings: EventSettings) -> bool:
         details = json_object(
             change.details_json, record=True, maximum_bytes=RECORD_CHANGE_BYTES
         )
-        if not settings.selected(details):
+        if not await self._selected(change, settings, details):
             return False
         if not settings.filters:
             return True

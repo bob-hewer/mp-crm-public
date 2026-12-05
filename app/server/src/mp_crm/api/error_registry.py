@@ -34,6 +34,11 @@ ERROR_REGISTRY: dict[str, PublicError] = {
     "CONFIGURATION_INVALID": PublicError(
         "W202", "Invalid configuration", "Check the configuration before saving."
     ),
+    "BACKUP_DEPENDENCY_INVALID": PublicError(
+        "W210",
+        "Archive dependency unresolved",
+        "Review the affected archive references and the selected sections.",
+    ),
     "OPTION_UNAVAILABLE": PublicError(
         "W203", "Option unavailable", "Refresh the available options and select again."
     ),

@@ -4,6 +4,12 @@ from dataclasses import dataclass
 from datetime import datetime
 from uuid import UUID
 
+from mp_crm.fields.rich_text import document, has_text
+from mp_crm.records.errors import fail_value
+
+MAX_COMMENT_CHARS = 20_000
+MAX_COMMENT_FILES = 20
+
 
 @dataclass(frozen=True, slots=True)
 class Attachment:
@@ -28,6 +34,22 @@ class Attachment:
             "authorId": str(self.author_id),
             "fieldKey": self.field_key,
         }
+
+
+def validate_comment_content(
+    raw: object, attachments: tuple[UUID, ...]
+) -> dict[str, object]:
+    body = document(raw)
+    if (
+        len(str(body)) > MAX_COMMENT_CHARS
+        or len(attachments) > MAX_COMMENT_FILES
+        or len(set(attachments)) != len(attachments)
+    ):
+        fail_value("Comment exceeds its size limit")
+    if not attachments and not has_text(body):
+        fail_value("Comment cannot be empty")
+
+    return body
 
 
 @dataclass(frozen=True, slots=True)

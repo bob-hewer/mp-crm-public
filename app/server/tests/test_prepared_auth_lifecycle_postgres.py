@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import os
 from contextlib import asynccontextmanager
 from datetime import timedelta
@@ -19,6 +20,8 @@ from mp_crm.cache.redis_backend import RedisCacheBackend
 from mp_crm.core.auth.i_session_repository import ISessionRepository
 from mp_crm.core.cache.i_backend import CacheBackendError
 from mp_crm.core.config import Settings
+from mp_crm.core.configuration.backup_archive import encode_archive
+from mp_crm.core.configuration.backup_resources import pack_json
 from mp_crm.core.contracts import IUnitOfWork
 from mp_crm.core.execution.profiling import request_profile
 from mp_crm.core.identity.i_account_repository import IAccountRepository
@@ -32,6 +35,7 @@ from tests.test_auth_postgres import (
     create_test_user,
     login_client,
 )
+from tests.test_collaboration_http import KEY, definition
 from tests.test_identity_postgres import password_value, run_identity_scenario
 
 if TYPE_CHECKING:
@@ -317,5 +321,37 @@ def test_backend_outage_fails_closed_without_auth_sql_then_recovers() -> None:
                         recovered.text
                     )
                     await asyncio.sleep(0.025)
+
+    run_identity_scenario(scenario, timeout=60)
+
+
+def test_backup_preview_with_prepared_auth() -> None:
+    async def scenario(h: IdentityHarness) -> None:
+        async with prepared_client(h) as client:
+            csrf, _ = await login_client(client)
+            headers = {"X-CSRF-Token": csrf}
+            section = f"entity:{KEY}"
+            path = "/api/admin/backup"
+
+            before = await client.get(path + "/catalogue", headers=headers)
+            assert before.status_code == HTTPStatus.OK, before.text
+            assert section not in before.json()
+
+            archive = encode_archive({section: pack_json(definition())})
+
+            result = await client.post(
+                path + "/preview",
+                headers=headers,
+                json={
+                    "archive": base64.b64encode(archive).decode(),
+                    "selection": [section],
+                },
+            )
+            assert result.status_code == HTTPStatus.OK, result.text
+            assert result.json()["issues"] == []
+
+            after = await client.get(path + "/catalogue", headers=headers)
+            assert after.status_code == HTTPStatus.OK, after.text
+            assert section not in after.json()
 
     run_identity_scenario(scenario, timeout=60)

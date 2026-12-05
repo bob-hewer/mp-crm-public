@@ -6,13 +6,14 @@ import UButton from '@nuxt/ui/components/Button.vue';
 import UCheckbox from '@nuxt/ui/components/Checkbox.vue';
 import { useLabels } from '@core/i18n/use-labels';
 import { useUiText } from '@core/i18n/ui-text';
+import { ApiError } from '@core/http/errors';
 import { keys } from '@core/query/keys';
 import { requireInjection } from '@core/runtime/injection';
 import { namedRoute, routeNames } from '@core/routing/routes';
 import PageHeader from '@core/ui/PageHeader.vue';
 import ErrorState from '@core/ui/ErrorState.vue';
 import { backupPort } from '../ports';
-import type { BackupPreview } from '../application/backup-api';
+import { dependencyIssues, type BackupPreview } from '../application/backup-api';
 
 const api = requireInjection(backupPort);
 const queryClient = useQueryClient();
@@ -25,21 +26,92 @@ const file = ref<File>();
 const encoded = ref('');
 const preview = ref<BackupPreview>();
 const selectionIssues = ref<BackupPreview['issues']>([]);
+const error = ref<unknown>();
+const changedChoices = ref(false);
+const reviewedPlan = ref<BackupPreview>();
+const previewRequestId = ref<string>();
+const dependencyError = computed(() => {
+  const failure = error.value;
+  if (!(failure instanceof ApiError) || failure.code !== 'BACKUP_DEPENDENCY_INVALID')
+    return undefined;
+  const parsed = dependencyIssues.safeParse(failure.details?.['issues']);
+  return parsed.success ? { issues: parsed.data, correlationId: failure.correlationId } : undefined;
+});
+const issueRequestId = computed(
+  () =>
+    dependencyError.value?.correlationId ??
+    (selectionIssues.value.length ? previewRequestId.value : undefined),
+);
+const visibleIssues = computed(() => dependencyError.value?.issues ?? selectionIssues.value);
+
+function issueMessage(issue: BackupPreview['issues'][number]) {
+  if (issue.code !== 'dependency')
+    return uiText('backupIssue_' + issue.code, title(issue.section), issue.count);
+  const source = t('backupFieldSchema_' + (issue.schemaSource ?? 'effective'));
+  if (issue.reason === 'missingRequiredField' || issue.reason === 'unknownSelectedField')
+    return uiText('backupReason_' + issue.reason, issue.entity, issue.field, source);
+  if (['missingRecordColumn', 'unknownRecordColumn', 'nullRecordColumn'].includes(issue.reason))
+    return uiText(
+      'backupReason_' + issue.reason,
+      title(issue.section),
+      issue.identity ?? t('backupIssueUnknownIdentity'),
+      issue.field,
+      source,
+    );
+  const unidentified = t('backupIssueUnknownIdentity');
+  return uiText(
+    'backupIssueDependency',
+    title(issue.section),
+    issue.entity,
+    issue.identity ?? unidentified,
+    issue.field,
+    issue.reference ?? unidentified,
+    t('backupExpected_' + issue.expected),
+    issue.expected === 'catalog' && issue.reason === 'missingTarget'
+      ? t('backupCatalogResolution')
+      : t('backupReason_' + issue.reason),
+  );
+}
 const fieldSelection = ref<Record<string, string[]>>({});
+type SchemaSource = 'destination' | 'archive';
+type Section = BackupPreview['sections'][number];
+type FieldList = { fields: string[]; required: string[] };
+const fieldSchemas = ref<Record<string, Partial<Record<SchemaSource, FieldList>>>>({});
 const replacements = ref<Record<string, string>>({});
 watch(
-  [fieldSelection, replacements],
+  [selection, fieldSelection, replacements],
   () => {
+    reviewedPlan.value = undefined;
     selectionIssues.value = [];
   },
-  { deep: true },
+  { deep: true, flush: 'sync' },
 );
 const busy = ref(false);
-const error = ref<unknown>();
 const canRetryRead = ref(false);
 const restored = ref<{ changed: number; skipped: number }>();
 let uploadRevision = 0;
 let operationRevision = 0;
+function fieldSource(row: Section): SchemaSource {
+  const definition = 'entity:' + row.key.slice('records:'.length);
+  if (!selection.value.includes(definition)) return 'destination';
+  const conflict = preview.value?.conflicts.find((item) => item.section === definition);
+  return !conflict || replacements.value[conflict.token] === conflict.revision
+    ? 'archive'
+    : 'destination';
+}
+
+function visibleSection(row: Section) {
+  const choices = fieldSchemas.value[row.key];
+  if (!choices) return row;
+  const source = fieldSource(row);
+  return {
+    ...row,
+    fields: choices[source]?.fields ?? [],
+    required: choices[source]?.required ?? [],
+    schemaSource: source,
+  };
+}
+
 const sections = computed(() =>
   mode.value === 'export'
     ? catalogue.value.map((key) => ({
@@ -48,8 +120,25 @@ const sections = computed(() =>
         fields: undefined,
         required: undefined,
         dependencies: undefined,
+        schemaSource: undefined,
+        archiveFields: undefined,
       }))
-    : (preview.value?.sections ?? []),
+    : (preview.value?.sections.map(visibleSection) ?? []),
+);
+function includedFields(key: string, fields: string[], required?: string[]) {
+  const explicit = fieldSelection.value[key];
+  return explicit
+    ? fields.filter((name) => explicit.includes(name) || required?.includes(name))
+    : fields;
+}
+const selectedFields = computed(() =>
+  Object.fromEntries(
+    sections.value
+      .filter(
+        (row) => selection.value.includes(row.key) && fieldSelection.value[row.key] !== undefined,
+      )
+      .map((row) => [row.key, includedFields(row.key, row.fields ?? [], row.required)]),
+  ),
 );
 const ordinarySections = computed(() => sections.value.filter((row) => row.key !== 'credentials'));
 const selectedOrdinary = computed(
@@ -72,6 +161,50 @@ const replacementConflicts = computed(() => {
       : row,
   );
 });
+function toggleField(
+  section: string,
+  fields: string[],
+  required: string[] | undefined,
+  name: string,
+  checked: boolean,
+) {
+  // Keep the explicit selection across schema switches. Hidden optional fields
+  // become selected again only when the user selected them in that definition.
+  const current = new Set(fieldSelection.value[section] ?? fields);
+  if (checked) current.add(name);
+  else current.delete(name);
+  if (fields.every((key) => current.has(key) || required?.includes(key)))
+    delete fieldSelection.value[section];
+  else fieldSelection.value[section] = [...current];
+}
+
+function discoverFields(report: BackupPreview) {
+  fieldSchemas.value = {};
+  for (const row of report.sections) {
+    if (!row.archiveFields || !row.fields) continue;
+    const source = row.schemaSource ?? 'destination';
+    fieldSchemas.value[row.key] = {
+      archive: { fields: row.archiveFields, required: row.archiveRequired ?? [] },
+      [source]: { fields: row.fields, required: row.required ?? [] },
+    };
+  }
+}
+
+function refreshSectionFields(prepared: BackupPreview) {
+  if (!preview.value) return;
+  const reports = new Map(prepared.sections.map((row) => [row.key, row]));
+  preview.value.sections = preview.value.sections.map((row) => {
+    const updated = reports.get(row.key);
+    if (!updated) return row;
+    const choices = fieldSchemas.value[row.key];
+    if (choices && updated.fields)
+      choices[updated.schemaSource ?? fieldSource(row)] = {
+        fields: updated.fields,
+        required: updated.required ?? [],
+      };
+    return { ...row, ...updated };
+  });
+}
 function toggleOrdinary(checked: boolean | 'indeterminate') {
   selection.value = [
     ...(checked === true ? ordinarySections.value.map((row) => row.key) : []),
@@ -160,6 +293,7 @@ function conflictDescription(conflict: Conflict) {
 function selectMode(next: 'export' | 'restore') {
   uploadRevision++;
   mode.value = next;
+  changedChoices.value = false;
   selection.value =
     next === 'export'
       ? catalogue.value.filter((key) => key !== 'credentials')
@@ -174,6 +308,7 @@ async function run(action: () => Promise<void>, retryRead = false) {
   const revision = ++operationRevision;
   canRetryRead.value = retryRead;
   error.value = undefined;
+  changedChoices.value = false;
   busy.value = true;
   try {
     await action();
@@ -192,6 +327,11 @@ async function load() {
 onMounted(load);
 function toggle(key: string, checked: boolean) {
   selectionIssues.value = [];
+  error.value = undefined;
+  if (!checked && key === 'credentials') {
+    for (const row of preview.value?.conflicts ?? [])
+      if (row.section === key) delete replacements.value[row.token];
+  }
   selection.value = checked
     ? [...selection.value, key]
     : selection.value.filter((item) => item !== key);
@@ -200,6 +340,7 @@ async function upload(value?: File | null) {
   const revision = ++uploadRevision;
   file.value = value ?? undefined;
   preview.value = undefined;
+  fieldSelection.value = {};
   encoded.value = '';
   replacements.value = {};
   selection.value = [];
@@ -222,11 +363,9 @@ async function upload(value?: File | null) {
     const parsed = await api.process('preview', data);
     if (revision !== uploadRevision) return;
     encoded.value = data;
+    discoverFields(parsed);
     preview.value = parsed;
     selection.value = parsed.sections.map((row) => row.key).filter((key) => key !== 'credentials');
-    fieldSelection.value = Object.fromEntries(
-      parsed.sections.filter((row) => row.fields?.length).map((row) => [row.key, row.fields ?? []]),
-    );
   }, true);
 }
 async function submit() {
@@ -235,23 +374,46 @@ async function submit() {
   await run(async () => {
     if (mode.value === 'restore') {
       const archive = encoded.value;
-      const prepared = await api.process(
-        'preview',
-        archive,
-        selection.value,
-        replacements.value,
-        fieldSelection.value,
-      );
-      if (revision !== uploadRevision) return;
-      selectionIssues.value = prepared.issues;
-      if (prepared.issues.length) return;
+      if (!reviewedPlan.value) {
+        const requestedFields = selectedFields.value;
+        const prepared = await api.process(
+          'preview',
+          archive,
+          selection.value,
+          replacements.value,
+          requestedFields,
+        );
+        if (revision !== uploadRevision) return;
+        refreshSectionFields(prepared);
+        const fieldMaskChanged = Object.entries(requestedFields).some(([key, before]) => {
+          const after = selectedFields.value[key] ?? [];
+          return before.length !== after.length || before.some((name) => !after.includes(name));
+        });
+        const known = new Map(preview.value?.conflicts.map((row) => [row.token, row.revision]));
+        const changedConflicts = prepared.conflicts.filter(
+          (row) => known.get(row.token) !== row.revision,
+        );
+        // Keep choices from discovery for sections the user may reselect.
+        const current = new Map(preview.value?.conflicts.map((row) => [row.token, row]));
+        for (const row of current.values())
+          if (selection.value.includes(row.section)) current.delete(row.token);
+        for (const row of prepared.conflicts) current.set(row.token, row);
+        if (preview.value) preview.value.conflicts = [...current.values()];
+        for (const row of changedConflicts) delete replacements.value[row.token];
+        selectionIssues.value = prepared.issues;
+        previewRequestId.value = prepared.correlationId;
+        changedChoices.value = fieldMaskChanged || changedConflicts.length > 0;
+        if (!prepared.issues.length && !changedChoices.value) reviewedPlan.value = prepared;
+        return;
+      }
+      reviewedPlan.value = undefined;
       const restoresPreferences = selection.value.includes('preferences');
       const result = await api.process(
         'restore',
         archive,
         selection.value,
         replacements.value,
-        fieldSelection.value,
+        selectedFields.value,
       );
       if (restoresPreferences) void queryClient.invalidateQueries({ queryKey: keys.preferences });
       if (revision !== uploadRevision) return;
@@ -355,11 +517,13 @@ async function submit() {
                 :key="name"
                 :label="field(row.key.slice(8), name)"
                 :disabled="row.required?.includes(name)"
-                :model-value="fieldSelection[row.key]?.includes(name)"
+                :model-value="
+                  fieldSelection[row.key]?.includes(name) ||
+                  row.required?.includes(name) ||
+                  fieldSelection[row.key] === undefined
+                "
                 @update:model-value="
-                  fieldSelection[row.key] = $event
-                    ? [...(fieldSelection[row.key] ?? []), name]
-                    : (fieldSelection[row.key] ?? []).filter((key) => key !== name)
+                  toggleField(row.key, row.fields ?? [], row.required, name, $event === true)
                 "
               />
             </div>
@@ -375,11 +539,15 @@ async function submit() {
           @update:model-value="toggle(credentials.key, $event === true)"
         />
       </fieldset>
-      <ul v-if="selectionIssues.length" role="alert" class="list-disc ps-5 text-sm text-error">
-        <li v-for="issue in selectionIssues" :key="issue.section + issue.code">
-          {{ uiText('backupIssue_' + issue.code, title(issue.section), issue.count) }}
+      <ul v-if="visibleIssues.length" role="alert" class="list-disc ps-5 text-sm text-error">
+        <li v-for="(issue, index) in visibleIssues" :key="index">
+          {{ issueMessage(issue) }}
         </li>
       </ul>
+      <p v-if="issueRequestId" class="text-sm break-all text-muted">
+        {{ uiText('backupIssueCorrelation', issueRequestId) }}
+      </p>
+      <p v-if="changedChoices" role="status">{{ t('backupReviewChanges') }}</p>
       <fieldset v-if="replacementConflicts.length" :disabled="busy" class="space-y-2">
         <legend>{{ t('backupReplaceConflicts') }}</legend>
         <p class="text-sm text-muted">{{ t('backupReplaceConflictsHelp') }}</p>
@@ -397,8 +565,38 @@ async function submit() {
           "
         />
       </fieldset>
+      <section v-if="reviewedPlan" class="space-y-2" :aria-label="t('backupPlanTitle')">
+        <h2 class="font-semibold">{{ t('backupPlanTitle') }}</h2>
+        <table class="w-full text-start text-sm">
+          <thead>
+            <tr>
+              <th scope="col" class="text-start">{{ t('backupPlanSection') }}</th>
+              <th scope="col">{{ t('backupPlanCreate') }}</th>
+              <th scope="col">{{ t('backupPlanUpdate') }}</th>
+              <th scope="col">{{ t('backupPlanKeep') }}</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="row in reviewedPlan.sections" :key="row.key">
+              <th scope="row" class="text-start">{{ title(row.key) }}</th>
+              <td class="text-center">{{ row.created }}</td>
+              <td class="text-center">{{ row.updated }}</td>
+              <td class="text-center">{{ row.kept }}</td>
+            </tr>
+          </tbody>
+        </table>
+        <p v-if="reviewedPlan.excludedSections?.length" class="text-sm text-muted">
+          {{ uiText('backupPlanExcluded', reviewedPlan.excludedSections.map(title).join(', ')) }}
+        </p>
+      </section>
       <UButton :loading="busy" :disabled="!selection.length || busy" @click="submit">{{
-        t(mode === 'export' ? 'backupDownload' : 'backupRestoreSelected')
+        t(
+          mode === 'export'
+            ? 'backupDownload'
+            : reviewedPlan
+              ? 'backupRestoreSelected'
+              : 'backupPreviewSelected',
+        )
       }}</UButton>
     </div>
   </div>

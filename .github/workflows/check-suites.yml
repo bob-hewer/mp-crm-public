@@ -64,7 +64,7 @@ jobs:
     timeout-minutes: 180
     strategy:
       fail-fast: false
-      max-parallel: 10
+      max-parallel: 16
       matrix:
         part: ${{ fromJSON(needs.preflight.outputs.parts) }}
     steps:
@@ -73,13 +73,13 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - uses: pnpm/action-setup@v6
-        if: contains(fromJSON('["contracts","client","browser","runtime"]'), matrix.part)
+        if: (contains(fromJSON('["contracts","client","runtime"]'), matrix.part) || startsWith(matrix.part, 'browser'))
         with:
           package_json_file: app/package.json
       - uses: actions/setup-node@v7
         with:
           node-version: 22.17.1
-          cache: ${{ contains(fromJSON('["contracts","client","browser","runtime"]'), matrix.part) && 'pnpm' || '' }}
+          cache: ${{ (contains(fromJSON('["contracts","client","runtime"]'), matrix.part) || startsWith(matrix.part, 'browser')) && 'pnpm' || '' }}
           cache-dependency-path: app/pnpm-lock.yaml
       - uses: astral-sh/setup-uv@v10.2.0
         if: startsWith(matrix.part, 'pytest-') || matrix.part == 'server-checks'

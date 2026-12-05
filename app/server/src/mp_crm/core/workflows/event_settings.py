@@ -11,6 +11,7 @@ from mp_crm.records.field_catalogue import payload_field_values
 from mp_crm.records.filter_matcher import ConditionContext, matches_filters
 from mp_crm.records.filters import parse_filters
 from mp_crm.records.models import ObjectDefinition
+from mp_crm.relations.models import relation_identity
 
 
 class EventSettings(WorkflowModel):
@@ -21,10 +22,13 @@ class EventSettings(WorkflowModel):
     relation_id: UUID | None = None
     target_key: str | None = None
 
-    def selected(self, details: dict[str, object]) -> bool:
-        if self.relation_id is not None and details.get("relationId") != str(
-            self.relation_id
-        ):
+    def selected(self, details: dict[str, object], owner: UUID | None = None) -> bool:
+        relation = self.relation_id
+        if relation is None and self.relation_key is not None:
+            if owner is None:
+                return False
+            relation = relation_identity(owner, self.relation_key)
+        if relation is not None and details.get("relationId") != str(relation):
             return False
         if self.target_key and details.get("targetKey") != self.target_key:
             return False
@@ -43,7 +47,7 @@ class EventSettings(WorkflowModel):
         definition: ObjectDefinition,
         context: ConditionContext | None = None,
     ) -> bool:
-        if not self.selected(details):
+        if not self.selected(details, definition.id):
             return False
         filters = parse_filters(self.filters, definition)
         if not filters:

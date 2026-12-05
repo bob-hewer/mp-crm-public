@@ -212,7 +212,7 @@ Do not include temporary files, local configuration, diagnostic artifacts, secre
 
 A pull request should represent a coherent, complete set of related changes.
 
-Run the [local preflight for the target branch](docs/TESTING.md#preflight-before-a-pull-request) before opening a pull request. Include its result in the pull request description. Draft pull requests may be opened for work in progress.
+Run the [focused local checks](docs/TESTING.md#preflight-before-a-pull-request) before opening a pull request. The complete preflight normally runs in hosted CI. Include its result in the pull request description. Draft pull requests may be opened for work in progress.
 
 The target branch depends on the purpose of the pull request: `develop` for integration testing or `main` for final acceptance.
 

@@ -30,6 +30,7 @@ test('only independent working branches are accepted into main', () => {
 
 test('PR CI checks the proposed merge and cannot publish or deploy', () => {
   const workflow = read('pull-request');
+  assert.match(workflow, /types: \[opened, synchronize, reopened\]/);
   assert.match(workflow, /pull_request:\s*\n\s*branches: \[main, develop\]/);
   assert.match(
     workflow,
@@ -48,6 +49,12 @@ test('PR CI checks the proposed merge and cannot publish or deploy', () => {
   assert.match(read('check-suites'), /node scripts\/ci\/check\.mjs preflight/);
   assert.match(workflow, /needs: \[branch, suites\]/);
   assert.match(read('check-suites'), /fail-fast: false/);
+  assert.match(read('check-suites'), /max-parallel: 16/);
+  assert.equal(
+    (read('check-suites').match(/startsWith\(matrix\.part, 'browser'\)/g) ?? [])
+      .length,
+    2,
+  );
   assert.match(read('check-suites'), /preflight-part/);
 });
 

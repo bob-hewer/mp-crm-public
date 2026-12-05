@@ -3,6 +3,7 @@
 from sqlalchemy import func, select, true
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession
 
+from mp_crm.core.execution.transaction_wait import transaction_wait_seconds
 from mp_crm.orm.transaction_info import set_transaction_info
 
 # Acquire before identity policy locks, schema locks, relation and record locks.
@@ -38,7 +39,8 @@ async def lock_calculations(
                 message = "A read operation cannot upgrade its calculation fence"
                 raise RuntimeError(message)
             return
-    await executor.execute(select(func.set_config("lock_timeout", "5s", true())))
+    timeout = f"{transaction_wait_seconds(5):g}s"
+    await executor.execute(select(func.set_config("lock_timeout", timeout, true())))
     lock = func.pg_advisory_xact_lock_shared if shared else func.pg_advisory_xact_lock
     await executor.execute(select(lock(CALCULATION_LOCK)))
     if isinstance(executor, AsyncSession):

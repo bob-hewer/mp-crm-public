@@ -31,6 +31,8 @@ import { validatePreviousRelease } from './previous-release.mjs';
 import {
   partsFor,
   shardFiles,
+  browserShardFiles,
+  isBrowserPart,
   encodeBundle,
   decodeBundle,
   newReportDir,
@@ -277,7 +279,12 @@ async function preflight(
       git('rev-parse', 'HEAD'),
     );
   }
-  const bundle = { plan, releaseSource, previous: previous ?? null };
+  const bundle = {
+    plan,
+    releaseSource,
+    previous: previous ?? null,
+    browserShards: planOnly ? 4 : 1,
+  };
 
   if (planOnly) {
     writeFileSync(
@@ -307,7 +314,7 @@ async function preflight(
     node: prepare(
       plan.suites.includes('ci') ||
         parts.includes('client') ||
-        parts.includes('browser') ||
+        parts.some(isBrowserPart) ||
         (!releaseSource && plan.operations.includes('lifecycle')),
       () => client('install', '--frozen-lockfile'),
     ),
@@ -361,11 +368,11 @@ function executePart(bundle, part, directory) {
       } else if (part === 'client') {
         if (nodeReady())
           check('Client', () => suite('client', plan.files, directory));
-      } else if (part === 'browser') {
+      } else if (isBrowserPart(part)) {
         if (nodeReady())
           check('Browser fixtures', () =>
             browserFixtures(
-              plan.browser['browser-fixtures'],
+              browserShardFiles(bundle, part),
               join(directory, 'browser'),
             ),
           );

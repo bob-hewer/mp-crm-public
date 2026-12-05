@@ -1,20 +1,115 @@
 """Resolve known seed identities and project record fields at the archive boundary."""
 
 import json
-from typing import cast
+from collections.abc import Iterator
+from typing import NamedTuple, cast
 
-from mp_crm.core.configuration.backup_archive import InvalidBackupError
+from mp_crm.core.configuration.backup_archive import (
+    BackupDependencyError,
+    InvalidBackupError,
+    dependency_issue,
+)
+from mp_crm.core.configuration.backup_feed import project_feed_records
 from mp_crm.core.configuration.backup_resources import pack_json
+from mp_crm.core.configuration.backup_rich_text import project_rich_text
 from mp_crm.core.contracts.value_shapes import is_object_array, is_string_object
 
 Row = dict[str, object]
-_SUPPLEMENTAL_OWNER_COLUMNS = {
-    "mp_task_assignment_seen": "assignee",
-    "mp_task_board_list": "record_owner",
+
+
+class DocumentRecordReference(NamedTuple):
+    field: str
+    source: str
+    destination: str
+    object_key: str | None
+
+
+class DocumentResourceReference(NamedTuple):
+    field: str
+    table: str
+    destination: str
+    object_key: str | None
+
+
+type DocumentReference = DocumentRecordReference | DocumentResourceReference
+
+
+# Only these slots belong to the record registry. Authored workflow IDs,
+# collaboration event IDs and board graph IDs belong to separate namespaces.
+# A "$column" target is the portable object key carried by the same row.
+_RECORD_COLUMNS: dict[str, dict[str, str]] = {
+    "auth_credential": {"user_id": "User"},
+    "access_group_member": {"source_id": "Group", "target_id": "User"},
+    "access_group_role": {"source_id": "Group", "target_id": "Role"},
+    "access_user_role": {"source_id": "User", "target_id": "Role"},
+    "access_role_permission": {"role_id": "Role"},
+    "mp_user_preference": {"user_id": "User"},
+    "mp_filter_preset": {"owner_id": "User"},
+    "mp_filter_favorite": {"user_id": "User"},
+    "mp_kanban_position": {"record_id": "$object_id"},
+    "mp_record_favorite": {"recipient": "User", "record_id": "$object_id"},
+    "mp_attachment": {"author_id": "User", "record_id": "$object_id"},
+    "mp_record_comment": {"author_id": "User", "record_id": "$object_id"},
+    "mp_record_feed": {"author_id": "User", "record_id": "$object_id"},
+    "mp_pipeline_history": {"actor_id": "User", "record_id": "$object_key"},
+    "mp_task_board_list": {"record_owner": "TaskList"},
+    "mp_task_list_location": {"task_id": "Task"},
+    "mp_crm_task_root": {"record_id": "$object_key", "task_id": "Task"},
+    "mp_task_workspace_order": {"task_id": "Task"},
+    "mp_task_assignment_seen": {"task_id": "Task", "assignee": "User"},
+    "mp_task_reminder": {"task_id": "Task", "recipient": "User"},
+    "mp_task_repeat_occurrence": {"task_id": "Task", "actor_id": "User"},
+    "mp_user_notification": {"recipient": "User"},
+    "mp_board_booking_session": {"task_id": "Task", "booking_id": "Booking"},
+}
+
+# Only primary-key positions that point into the record namespace are rewritten.
+_FEED_DELIVERY_PARTS = 3
+_RECORD_KEY_SLOTS = {
+    "auth_credential": (0,),
+    "access_group_member": (0, 1),
+    "access_group_role": (0, 1),
+    "access_user_role": (0, 1),
+    "access_role_permission": (0,),
+    "mp_user_preference": (0,),
+    "mp_filter_favorite": (1,),
+    "mp_kanban_position": (2,),
+    "mp_record_favorite": (0, 2),
+    "mp_crm_task_root": (0,),
+    "mp_task_list_location": (0,),
+    "mp_task_workspace_order": (0,),
+    "mp_task_assignment_seen": (0, 1),
+    "mp_task_reminder": (0, 1),
+    "mp_board_booking_session": (0,),
 }
 _ACCESS_BINDINGS = frozenset(
     {"access_group_member", "access_group_role", "access_user_role"}
 )
+
+
+def supplemental_record_references(
+    table: str, row: Row
+) -> Iterator[tuple[str, str, str | None]]:
+    for column, target in _RECORD_COLUMNS.get(table, {}).items():
+        if isinstance(identity := row.get(column), str):
+            expected = row.get(target[1:]) if target.startswith("$") else target
+            yield column, identity, expected if isinstance(expected, str) else None
+    if table == "mp_task_board_list" and is_object_array(
+        resources := row.get("resource_ids")
+    ):
+        for index, value in enumerate(resources):
+            if isinstance(value, str):
+                yield f"resource_ids.{index}", value, None
+    if table == "mp_user_notification" and is_string_object(
+        payload := row.get("payload")
+    ):
+        for key, target in (("taskId", "Task"), ("recordId", payload.get("objectKey"))):
+            if isinstance(value := payload.get(key), str):
+                yield (
+                    f"payload.{key}",
+                    value,
+                    target if isinstance(target, str) else None,
+                )
 
 
 def validate_records(rows: dict[str, Row]) -> None:
@@ -59,6 +154,13 @@ def relation_dependencies(rows: dict[str, Row], schema: Row) -> list[str]:
 
 
 def archived_human_administrators(users: dict[str, Row]) -> set[str]:
+    for row in users.values():
+        values = cast("Row", row["values"])
+        # PostgreSQL also casts strings like "yes" into true. Accept only the
+        # JSON boolean used by the account contract before excluding admins.
+        if not isinstance(values.get("isSystemAdministrator"), bool):
+            msg = "Archived administrator flag must be a boolean"
+            raise InvalidBackupError(msg)
     return {
         identity
         for identity, record in users.items()
@@ -84,20 +186,80 @@ def system_role_mapping(
     }
 
 
-def remap_refs(value: object, mapping: dict[str, str]) -> object:
-    if is_string_object(value):
-        return {
-            key: (
-                mapping.get(item, item)
-                if isinstance(item, str)
-                and (key.endswith("_id") or key in {"id", "recipient"})
-                else remap_refs(item, mapping)
-            )
-            for key, item in value.items()
+def _map_columns(row: Row, columns: tuple[str, ...], aliases: dict[str, str]) -> Row:
+    return row | {
+        key: aliases[value]
+        for key in columns
+        if isinstance(value := row.get(key), str) and value in aliases
+    }
+
+
+def _project_contribution(table: str, row: Row, aliases: dict[str, str]) -> Row:
+    if table == "mp_record_feed":
+        return project_feed_records(row, aliases)
+    if table == "mp_record_comment" and "body" in row:
+        return row | {
+            "body": project_rich_text(row["body"], lambda _, ref: aliases.get(ref, ref))
         }
-    if is_object_array(value):
-        return [remap_refs(item, mapping) for item in value]
-    return value
+    return dict(row)
+
+
+def _project_extra(
+    table: str, raw: str, row: Row, aliases: dict[str, str]
+) -> tuple[str, Row]:
+    projected = _project_contribution(table, row, aliases)
+    for field, value, _ in supplemental_record_references(table, row):
+        if value not in aliases:
+            continue
+        if field.startswith("resource_ids."):
+            if projected["resource_ids"] is row["resource_ids"]:
+                projected["resource_ids"] = list(cast("list[str]", row["resource_ids"]))
+            cast("list[str]", projected["resource_ids"])[int(field.split(".")[1])] = (
+                aliases[value]
+            )
+        elif field.startswith("payload."):
+            projected["payload"] = cast("Row", projected["payload"]) | {
+                field.split(".")[1]: aliases[value]
+            }
+        else:
+            projected[field] = aliases[value]
+    if table == "mp_user_notification" and row.get("kind") == "record_feed":
+        projected["delivery_key"] = _feed_delivery_key(row, aliases)
+    slots = _RECORD_KEY_SLOTS.get(table, ())
+    if table == "mp_task_board_list" and row.get("record_owner") is not None:
+        projected = _map_columns(projected, ("list_id",), aliases)
+        slots = (0,)
+    return _mapped_key(table, raw, slots, aliases), projected
+
+
+def _feed_delivery_key(row: Row, aliases: dict[str, str]) -> object:
+    # Feed debounce addresses the record and author using this prefix.
+    # The final component identifies the authored notification.
+    key = row.get("delivery_key")
+    if isinstance(key, str):
+        parts = key.split(":")
+        if len(parts) == _FEED_DELIVERY_PARTS and parts[-1] == row.get("id"):
+            record, author, notification = parts
+            return ":".join(
+                (aliases.get(record, record), aliases.get(author, author), notification)
+            )
+    return key
+
+
+def _mapped_key(
+    table: str, raw: str, slots: tuple[int, ...], aliases: dict[str, str]
+) -> str:
+    msg = "Invalid backup supplemental row key"
+    try:
+        parts = json.loads(raw)
+    except (ValueError, RecursionError) as exc:
+        raise InvalidBackupError(msg) from exc
+    if not is_object_array(parts) or any(index >= len(parts) for index in slots):
+        raise InvalidBackupError(msg)
+    for index in slots:
+        if isinstance(value := parts[index], str):
+            parts[index] = aliases.get(value, value)
+    return table + "/" + pack_json(parts).decode()
 
 
 def mapped_rows(
@@ -114,24 +276,25 @@ def mapped_rows(
         table, _, raw = key.partition("/")
         if section.startswith("records:"):
             token = mapping.get(key, key)
-            mapped = {
-                "identity": remap_refs(row["identity"], mapping),
+            relations = cast("dict[str, list[Row]]", row["relations"])
+            mapped: Row = {
+                "identity": _map_columns(
+                    cast("Row", row["identity"]),
+                    ("id", "created_by_user_id", "updated_by_user_id"),
+                    mapping,
+                ),
                 "values": cast("Row", row["values"]) | {"record_id": token},
-                "relations": remap_refs(row["relations"], mapping),
+                "relations": {
+                    name: [
+                        _map_columns(edge, ("source_id", "target_id"), mapping)
+                        for edge in edges
+                    ]
+                    for name, edges in relations.items()
+                },
             }
             _coalesce_mapped_edges(row, mapped)
         else:
-            mapped = cast("Row", remap_refs(row, mapping))
-            values = json.loads(raw)
-            token = (
-                table
-                + "/"
-                + pack_json([mapping.get(item, item) for item in values]).decode()
-            )
-            owner = _SUPPLEMENTAL_OWNER_COLUMNS.get(table)
-            if owner is not None and isinstance(value := row.get(owner), str):
-                mapped[owner] = mapping.get(value, value)
-            _project_supplemental_refs(table, row, mapped, mapping)
+            token, mapped = _project_extra(table, raw, row, mapping)
         if token in result:
             if table in _ACCESS_BINDINGS and mapped == result[token]:
                 continue
@@ -142,30 +305,23 @@ def mapped_rows(
                     # Credential selection is opt-in. The other sections can
                     # still be discovered without choosing an arbitrary hash.
                     return {}
-                msg = "Different password hashes map to one destination account"
-                raise InvalidBackupError(msg)
+                raise BackupDependencyError(
+                    [
+                        dependency_issue(
+                            section=section,
+                            entity=table,
+                            identity=mapped.get("user_id"),
+                            field="user_id",
+                            reference=mapped.get("user_id"),
+                            expected="account",
+                            reason="conflictingCredentials",
+                        )
+                    ]
+                )
             msg = "Duplicate archive identity after resolving installation accounts"
             raise InvalidBackupError(msg)
         result[token] = mapped
     return result
-
-
-def _project_supplemental_refs(
-    table: str, original: Row, projected: Row, mapping: dict[str, str]
-) -> None:
-    if table == "mp_record_comment" and isinstance(
-        reply := original.get("reply_to"), str
-    ):
-        projected["reply_to"] = mapping.get(reply, reply)
-    column = {
-        "mp_task_board_list": "resource_ids",
-        "mp_record_comment": "attachments",
-    }.get(table)
-    if column and isinstance(values := original.get(column), list):
-        projected[column] = [
-            mapping.get(value, value) if isinstance(value, str) else value
-            for value in cast("list[object]", values)
-        ]
 
 
 def _coalesce_mapped_edges(original: Row, mapped: Row) -> None:

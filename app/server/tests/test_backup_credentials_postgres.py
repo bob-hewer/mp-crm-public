@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from base64 import b64encode
 from http import HTTPStatus
 from secrets import token_urlsafe
@@ -9,6 +10,11 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from mp_crm.core.configuration.backup_archive import (
+    decode_archive_with_identities,
+    encode_archive,
+)
+from mp_crm.core.configuration.backup_resources import pack_json
 from mp_crm.core.contracts import IUnitOfWork
 from mp_crm.core.identity.bootstrap_administrator import BootstrapAdministrator
 from mp_crm.core.identity.i_account_repository import IAccountRepository
@@ -29,7 +35,11 @@ _SECTIONS = ["records:User", "credentials"]
 
 
 def _export_admin_archive(
-    source_email: str, source_password: str, *, extra_admin: bool = False
+    source_email: str,
+    source_password: str,
+    *,
+    extra_admin: bool = False,
+    sections: list[str] | None = None,
 ) -> str:
     archive = ""
 
@@ -55,7 +65,9 @@ def _export_admin_archive(
                 )
             )
         backup = await harness.container.get(BackupAdministration)
-        content = await uow.execute(lambda: backup.export(admin.user.id, _SECTIONS))
+        content = await uow.execute(
+            lambda: backup.export(admin.user.id, sections or _SECTIONS)
+        )
         archive = b64encode(content).decode()
 
     run_identity_scenario(source)
@@ -67,7 +79,8 @@ def test_restore_keeps_local_admin_and_optionally_replaces_the_password(
     source_email: str,
 ) -> None:
     source_password = token_urlsafe(24)
-    archive = _export_admin_archive(source_email, source_password)
+    sections = ["credentials"] if source_email == _LOCAL_EMAIL else _SECTIONS
+    archive = _export_admin_archive(source_email, source_password, sections=sections)
 
     async def target(client: httpx.AsyncClient, _harness: IdentityHarness) -> None:
         csrf, local = await login_client(client)
@@ -98,7 +111,7 @@ def test_restore_keeps_local_admin_and_optionally_replaces_the_password(
             headers={"X-CSRF-Token": csrf},
             json={
                 "archive": archive,
-                "selection": _SECTIONS,
+                "selection": sections,
                 "replacements": replacements,
             },
         )
@@ -146,8 +159,54 @@ def test_archive_with_different_admin_hashes_leaves_local_password_intact() -> N
             json={"archive": archive, "selection": _SECTIONS},
         )
         assert rejected.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
-        assert "password hashes" in rejected.json()["error"]["message"]
+        assert (
+            rejected.json()["error"]["details"]["issues"][0]["reason"]
+            == "conflictingCredentials"
+        )
         _, unchanged = await login_client(client)
         assert unchanged.id == local.id
 
     run_http_scenario(target)
+
+
+def test_unusable_credential_is_rejected_before_an_approved_replacement() -> None:
+    async def scenario(client: httpx.AsyncClient, _harness: IdentityHarness) -> None:
+        csrf, local = await login_client(client)
+        headers = {"X-CSRF-Token": csrf}
+        selection = {"selection": ["credentials"]}
+        exported = await client.post(
+            f"{_BACKUP_API}/export", headers=headers, json=selection
+        )
+        assert exported.status_code == HTTPStatus.OK
+        sections, hints = decode_archive_with_identities(exported.content)
+        rows = json.loads(sections["credentials"])
+        token = f'auth_credential/["{local.id}"]'
+        invalid_value = token_urlsafe(34)
+        rows[token]["password_hash"] = invalid_value
+        archive = encode_archive({"credentials": pack_json(rows)}, identity_hints=hints)
+        payload = selection | {"archive": b64encode(archive).decode()}
+        discovery = await client.post(
+            f"{_BACKUP_API}/preview", headers=headers, json=payload
+        )
+        assert discovery.status_code == HTTPStatus.OK
+        (conflict,) = discovery.json()["conflicts"]
+        accepted = payload | {"replacements": {conflict["token"]: conflict["revision"]}}
+        for endpoint, status in (
+            ("preview", HTTPStatus.OK),
+            ("restore", HTTPStatus.UNPROCESSABLE_ENTITY),
+        ):
+            result = await client.post(
+                f"{_BACKUP_API}/{endpoint}", headers=headers, json=accepted
+            )
+            assert result.status_code == status
+            assert invalid_value not in result.text
+            report = (
+                result.json()
+                if endpoint == "preview"
+                else result.json()["error"]["details"]
+            )
+            assert report["issues"][0]["field"] == "credential"
+        _, unchanged = await login_client(client)
+        assert unchanged.id == local.id
+
+    run_http_scenario(scenario)

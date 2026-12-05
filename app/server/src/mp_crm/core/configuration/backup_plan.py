@@ -4,8 +4,16 @@ import json
 from dataclasses import dataclass, field
 from typing import cast
 
-from mp_crm.core.configuration.backup_archive import InvalidBackupError
-from mp_crm.core.configuration.backup_projection import Row, choose_fields
+from mp_crm.core.configuration.backup_archive import (
+    BackupDependencyError,
+    InvalidBackupError,
+    dependency_issue,
+)
+from mp_crm.core.configuration.backup_projection import (
+    DocumentReference,
+    Row,
+    choose_fields,
+)
 from mp_crm.core.configuration.backup_resources import pack_json, revision
 from mp_crm.core.contracts.value_shapes import is_string_object
 from mp_crm.presentation.preference_scopes import effective_preferences
@@ -32,14 +40,39 @@ def rows_in(payload: bytes) -> dict[str, Row]:
     return cast("dict[str, Row]", rows)
 
 
+def record_fields(schema: Row) -> dict[str, Row]:
+    fields = schema.get("fields", {})
+    if not is_string_object(fields) or not all(
+        is_string_object(spec) for spec in fields.values()
+    ):
+        msg = "Invalid field definitions in archive object"
+        raise InvalidBackupError(msg)
+    return cast("dict[str, Row]", fields)
+
+
+def required_record_fields(fields: dict[str, Row]) -> set[str]:
+    return {
+        key
+        for key, spec in fields.items()
+        if spec.get("required") or spec.get("calculation")
+    }
+
+
 @dataclass
 class RestorePlan:
     replacements: dict[str, str]
     duplicates: set[str] = field(default_factory=set[str])
+    archive_ids: dict[str, str] = field(default_factory=dict[str, str])
     service_records: set[str] = field(default_factory=set[str])
     sections: list[Row] = field(default_factory=list[Row])
     conflicts: list[Row] = field(default_factory=list[Row])
     issues: list[Row] = field(default_factory=list[Row])
+    document_refs: dict[tuple[str, str], list[DocumentReference]] = field(
+        default_factory=dict[tuple[str, str], list[DocumentReference]]
+    )
+    installed_records: dict[str, dict[str, Row]] = field(
+        default_factory=dict[str, dict[str, Row]]
+    )
     schema: dict[str, bytes] = field(default_factory=dict[str, bytes])
     extras: dict[str, dict[str, Row]] = field(default_factory=dict[str, dict[str, Row]])
     records: dict[str, dict[str, Row]] = field(
@@ -95,7 +128,16 @@ class RestorePlan:
             and len(self.conflicts) > previous_conflicts
         ):
             self.conflicts[-1]["fields"] = _changed_preference_fields(old, payload)
-        self.sections.append({"key": key, "count": 1})
+        accepted = key in self.schema
+        self.sections.append(
+            {
+                "key": key,
+                "count": 1,
+                "created": int(accepted and old is None),
+                "updated": int(accepted and old is not None),
+                "kept": int(not accepted),
+            }
+        )
 
     def add_rows(  # noqa: PLR0913 - source, destination and field selection.
         self,
@@ -105,21 +147,18 @@ class RestorePlan:
         field_defs: dict[str, Row],
         selected: list[str] | None,
         title_field: str = "",
+        preserved: int = 0,
     ) -> None:
-        required = {
-            key
-            for key, spec in field_defs.items()
-            if spec.get("required") or spec.get("calculation")
-        }
+        required = required_record_fields(field_defs)
         if selected is not None:
             chosen = set(selected)
-            if chosen - field_defs.keys() or required - chosen:
-                msg = f"Unknown or missing required field selection in {section}"
-                raise InvalidBackupError(msg)
-            incoming = {
-                key: choose_fields(row, existing.get(key), chosen, field_defs)
-                for key, row in incoming.items()
-            }
+            issues = self._field_selection_issues(section, field_defs, required, chosen)
+            self.issues.extend(issues)
+            if not issues:
+                incoming = {
+                    key: choose_fields(row, existing.get(key), chosen, field_defs)
+                    for key, row in incoming.items()
+                }
         first_conflict = len(self.conflicts)
         changed = {
             key: row
@@ -131,6 +170,8 @@ class RestorePlan:
                 pack_json(_comparison_row(section, key, row, existing.get(key))),
             )
         }
+        if section == "collaboration":
+            self.issues.extend(_changed_contribution_owners(changed, existing))
         conflicts = self.conflicts[first_conflict:]
         if section.startswith("records:"):
             self.records[section[8:]] = changed
@@ -141,11 +182,52 @@ class RestorePlan:
         self.sections.append(
             {
                 "key": section,
-                "count": len(incoming),
+                "count": len(incoming) + preserved,
+                "created": len(changed.keys() - existing.keys()),
+                "updated": len(changed.keys() & existing.keys()),
+                "kept": len(incoming) - len(changed) + preserved,
                 "fields": list(field_defs),
                 "required": sorted(required),
             }
         )
+
+    def describe_record_schema(
+        self, owner: str, schema: Row, offered: bytes | None, dependencies: list[str]
+    ) -> None:
+        report = self.sections[-1]
+        report["dependencies"] = dependencies
+        if schema:
+            report["schemaSource"] = (
+                "archive" if f"entity:{owner}" in self.schema else "destination"
+            )
+        if offered is not None:
+            # Discovery supplies both choices before any replacement is approved.
+            fields = record_fields(json_object(offered))
+            report["archiveFields"] = list(fields)
+            report["archiveRequired"] = sorted(required_record_fields(fields))
+
+    def _field_selection_issues(
+        self, section: str, fields: dict[str, Row], required: set[str], chosen: set[str]
+    ) -> list[Row]:
+        owner = section.removeprefix("records:")
+        source = "archive" if f"entity:{owner}" in self.schema else "destination"
+        return [
+            dependency_issue(
+                section=section,
+                entity=owner,
+                identity=None,
+                field=key,
+                reference=key,
+                expected="field",
+                reason=reason,
+            )
+            | {"schemaSource": source}
+            for reason, keys in (
+                ("unknownSelectedField", chosen - fields.keys()),
+                ("missingRequiredField", required - chosen),
+            )
+            for key in sorted(keys)
+        ]
 
     def _record_conflicts(
         self,
@@ -205,6 +287,10 @@ class RestorePlan:
                     conflict["title"] = name
 
     def require_complete(self) -> None:
+        if unresolved := [
+            issue for issue in self.issues if issue["code"] == "dependency"
+        ]:
+            raise BackupDependencyError(unresolved)
         if self.issues:
             issue = self.issues[0]
             message = (
@@ -223,6 +309,42 @@ class RestorePlan:
             ),
             "changedRecords": sum(map(len, self.records.values())),
         }
+
+
+def _changed_contribution_owners(
+    changed: dict[str, Row], existing: dict[str, Row]
+) -> list[Row]:
+    # Comment replies and file bindings can survive outside the selection.
+    # Updating their target UUID must preserve the record/field access scope.
+    issues: list[Row] = []
+    for key in changed.keys() & existing.keys():
+        table = key.partition("/")[0]
+        if table not in {"mp_record_comment", "mp_attachment"}:
+            continue
+        before, after = existing[key], changed[key]
+        for column in ("object_id", "record_id", "field_key"):
+            if before.get(column) == after.get(column):
+                continue
+            if (
+                table == "mp_attachment"
+                and column == "record_id"
+                and before.get(column) is None
+                and before.get("author_id") == after.get("author_id")
+            ):
+                # The ordinary upload lifecycle permits binding a staged file.
+                continue
+            issues.append(
+                dependency_issue(
+                    section="collaboration",
+                    entity=table,
+                    identity=after.get("id"),
+                    field=column,
+                    reference=after.get(column),
+                    expected="contributionOwner",
+                    reason="ownerChanged",
+                )
+            )
+    return issues
 
 
 def _comparison_row(section: str, key: str, incoming: Row, existing: Row | None) -> Row:

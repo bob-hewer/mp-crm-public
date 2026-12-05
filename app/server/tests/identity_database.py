@@ -31,4 +31,24 @@ def owned_database(raw_url: str, *, template: str = "template0") -> Generator[st
         try:
             yield url.set(database=name).render_as_string(hide_password=False)
         finally:
-            connection.execute(sql.SQL("DROP DATABASE {}").format(sql.Identifier(name)))
+            try:
+                connection.execute(
+                    sql.SQL("DROP DATABASE {}").format(sql.Identifier(name))
+                )
+            except psycopg.errors.ObjectInUse as error:
+                try:
+                    sessions = connection.execute(
+                        "SELECT pid, backend_type, state, "
+                        "wait_event_type, wait_event "
+                        "FROM pg_stat_activity "
+                        "WHERE datname = %s ORDER BY pid",
+                        (name,),
+                    ).fetchall()
+                except psycopg.Error as diagnostic_error:
+                    error.add_note(
+                        "Session diagnostics unavailable: "
+                        + type(diagnostic_error).__name__
+                    )
+                else:
+                    error.add_note(f"Remaining PostgreSQL sessions: {sessions!r}")
+                raise

@@ -1,5 +1,6 @@
 from mp_crm.core.workflows.event_settings import EventSettings
 from mp_crm.records.definitions import parse_definition
+from mp_crm.relations.models import relation_identity
 from tests.execution_support import document
 
 
@@ -44,3 +45,17 @@ def test_filter_null_does_not_match_negative_comparison() -> None:
         {"filters": [{"field": "quantity", "op": "is_null"}]}
     )
     assert settings.matches(details, definition)
+
+
+def test_portable_relation_selection_matches_only_the_local_edge() -> None:
+    source, target = (parse_definition(document()) for _ in range(2))
+    settings = EventSettings(relation_key="owner")
+    for owner, key, expected in (
+        (source, "owner", False),
+        (target, "other", False),
+        (target, "owner", True),
+    ):
+        details: dict[str, object] = {
+            "relationId": str(relation_identity(owner.id, key))
+        }
+        assert settings.matches(details, target) is expected

@@ -17,7 +17,11 @@ const pytestWeights = JSON.parse(
   readFileSync(new URL('./pytest-weights.json', import.meta.url), 'utf8'),
 );
 
-export function distributePytest(files, weights = pytestWeights) {
+const browserWeights = JSON.parse(
+  readFileSync(new URL('./browser-weights.json', import.meta.url), 'utf8'),
+);
+
+function distributeWeighted(files, weights, count) {
   if (!files.length) return [];
 
   const known = Object.values(weights).sort((a, b) => a - b);
@@ -28,10 +32,10 @@ export function distributePytest(files, weights = pytestWeights) {
     (a, b) => weight(b) - weight(a) || (a < b ? -1 : a > b ? 1 : 0),
   );
 
-  const buckets = Array.from(
-    { length: Math.min(shards, files.length) },
-    () => ({ files: [], weight: 0 }),
-  );
+  const buckets = Array.from({ length: Math.min(count, files.length) }, () => ({
+    files: [],
+    weight: 0,
+  }));
 
   for (const file of ordered) {
     const bucket = buckets.reduce((best, candidate) =>
@@ -44,12 +48,55 @@ export function distributePytest(files, weights = pytestWeights) {
   return buckets.map((bucket) => bucket.files);
 }
 
-export function partsFor({ plan, releaseSource }) {
+export function distributePytest(files, weights = pytestWeights) {
+  return distributeWeighted(files, weights, shards);
+}
+
+export function distributeBrowser(files, weights = browserWeights, count = 4) {
+  return distributeWeighted(files, weights, count);
+}
+
+function browserAssignments({ plan, browserShards = 1 }) {
+  if (!plan.operations.includes('browser-fixtures')) return [];
+
+  if (![1, 4].includes(browserShards))
+    throw new Error('Expected one local or four hosted browser shards');
+
+  const files = plan.browser?.['browser-fixtures'];
+  if (
+    !Array.isArray(files) ||
+    !files.length ||
+    new Set(files).size !== files.length
+  )
+    throw new Error('Invalid mandatory browser selection');
+
+  return distributeBrowser(files, browserWeights, browserShards).map(
+    (files, index) => ({
+      part: browserShards === 1 ? 'browser' : `browser-${index + 1}`,
+      files,
+    }),
+  );
+}
+
+export function browserShardFiles(bundle, part) {
+  const assignment = browserAssignments(bundle).find(
+    (item) => item.part === part,
+  );
+  if (!assignment) throw new Error(`Unexpected browser group: ${part}`);
+  return assignment.files;
+}
+
+export function isBrowserPart(part) {
+  return part === 'browser' || /^browser-[1-4]$/.test(part);
+}
+
+export function partsFor(bundle) {
+  const { plan, releaseSource } = bundle;
   const ops = plan.operations;
   const parts = ['contracts'];
 
   if (plan.suites.includes('client')) parts.push('client');
-  if (ops.includes('browser-fixtures')) parts.push('browser');
+  parts.push(...browserAssignments(bundle).map(({ part }) => part));
 
   if (
     plan.suites.includes('server') ||
@@ -103,7 +150,7 @@ export function nativeProgress(part, text) {
     return percent >= 0 && percent <= 100 ? `${percent}% tests` : null;
   }
 
-  if (part === 'browser') {
+  if (isBrowserPart(part)) {
     const total = Number(
       /Running (\d+) tests? using \d+ workers?/.exec(text)?.[1],
     );
