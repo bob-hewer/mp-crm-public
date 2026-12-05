@@ -20,6 +20,9 @@ if TYPE_CHECKING:
 
 _INTERVAL_SECONDS = 0.25
 _MAX_AGE_SECONDS = 0.5
+_CHECKOUT_TIMEOUT_SECONDS = 2.0
+_SAMPLE_TIMEOUT_SECONDS = 0.5
+_WAIT_FOR_FRESH_SECONDS = 3.0
 _MIN_RESERVED_CAPACITY = 3  # Presence owner, observer, and an ordinary operation.
 _LOGGER = logging.getLogger(__name__)
 type RevisionReader = Callable[[], Awaitable[Mapping[CacheDomain, int]]]
@@ -63,39 +66,46 @@ class CacheRevisionObserver:
 
     async def current(self) -> Mapping[CacheDomain, int]:
         snapshot = self._snapshot
-        if (
-            snapshot
-            and time.monotonic() - snapshot[0] > _MAX_AGE_SECONDS
-            and self._worker is not None
-            and not self._failed
-        ):
-            # Under load the owner can be ready to sample while requests resume
-            # first. Join its next sample without issuing SQL or using stale ACLs.
-            try:
-                async with asyncio.timeout(_MAX_AGE_SECONDS):
-                    await self._next_sample.wait()
-            except TimeoutError:
-                raise ConfigurationUnavailableError from None
-            snapshot = self._snapshot
-        if snapshot is None or time.monotonic() - snapshot[0] > _MAX_AGE_SECONDS:
-            raise ConfigurationUnavailableError
-        return snapshot[1]
+        if snapshot is not None and time.monotonic() - snapshot[0] <= _MAX_AGE_SECONDS:
+            return snapshot[1]
 
-    async def _sample(
-        self, connection: AsyncConnection | None = None, *, started: float | None = None
-    ) -> None:
-        # Timestamp the beginning, not end, so delayed SQL cannot certify stale
-        # values as freshly observed after a long connection/network wait.
-        started = time.monotonic() if started is None else started
+        if snapshot is None or self._worker is None or self._failed:
+            raise ConfigurationUnavailableError
+
+        # A healthy owner may still be obtaining a connection. Wait for its
+        # next fresh sample without issuing SQL or accepting an expired proof.
+        try:
+            async with asyncio.timeout(_WAIT_FOR_FRESH_SECONDS):
+                while not self._failed:
+                    snapshot = self._snapshot
+                    if snapshot is None:
+                        break
+                    if time.monotonic() - snapshot[0] <= _MAX_AGE_SECONDS:
+                        return snapshot[1]
+                    await self._next_sample.wait()
+        except TimeoutError:
+            raise ConfigurationUnavailableError from None
+
+        raise ConfigurationUnavailableError
+
+    async def _checkout(self, cleanup: AsyncExitStack) -> AsyncConnection:
+        async with asyncio.timeout(_CHECKOUT_TIMEOUT_SECONDS):
+            connection = await cleanup.enter_async_context(self._engine.connect())
+            await connection.execution_options(isolation_level="AUTOCOMMIT")
+        return connection
+
+    async def _sample(self, connection: AsyncConnection | None = None) -> None:
         async with AsyncExitStack() as cleanup:
             if connection is None:
-                connection = await cleanup.enter_async_context(self._engine.connect())
-                await connection.execution_options(isolation_level="AUTOCOMMIT")
-            # This single SELECT owns no multi-statement snapshot or locks.
-            # Avoid a BEGIN/ROLLBACK protocol exchange on every 250 ms sample;
-            # SQLAlchemy restores the pool connection's isolation on return.
-            async with connection.begin():
-                revisions = await read_revisions(connection)
+                connection = await self._checkout(cleanup)
+
+            # No revision has been observed while acquiring the connection.
+            # Timestamp before SQL, never after a potentially delayed query.
+            started = time.monotonic()
+            async with asyncio.timeout(_SAMPLE_TIMEOUT_SECONDS):
+                async with connection.begin():
+                    revisions = await read_revisions(connection)
+
         self._snapshot = (started, MappingProxyType(revisions))
         self._next_sample.set()
         self._next_sample = asyncio.Event()
@@ -111,16 +121,9 @@ class CacheRevisionObserver:
                     pass
                 self._sample_requested.clear()
                 try:
-                    async with asyncio.timeout(_MAX_AGE_SECONDS):
-                        started = time.monotonic()
-                        if self._reserve_connection and connection is None:
-                            connection = await ownership.enter_async_context(
-                                self._engine.connect()
-                            )
-                            await connection.execution_options(
-                                isolation_level="AUTOCOMMIT"
-                            )
-                        await self._sample(connection, started=started)
+                    if self._reserve_connection and connection is None:
+                        connection = await self._checkout(ownership)
+                    await self._sample(connection)
                 except Exception:
                     # Discard a failed owner before reacquisition; the old sample
                     # expires naturally and never certifies the replacement.
