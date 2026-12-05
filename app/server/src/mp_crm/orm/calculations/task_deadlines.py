@@ -163,18 +163,12 @@ async def schedule_rows(
         )
     )
     pairs = (
-        (
-            await source.executor.execute(
-                select(
-                    related.c.id, edges.c.target_id, edges.c.expand, edges.c.inherit
-                ).select_from(
-                    related.outerjoin(edges, edges.c.source_id == related.c.id)
-                )
-            )
+        await source.executor.execute(
+            select(
+                related.c.id, edges.c.target_id, edges.c.expand, edges.c.inherit
+            ).select_from(related.outerjoin(edges, edges.c.source_id == related.c.id))
         )
-        .tuples()
-        .all()
-    )
+    ).all()
     refs = tuple(RecordReference("Task", task_id) for task_id, _, _, _ in pairs)
     rows: dict[UUID, RecordResult] = {}
     for batch in batched(sorted(refs), 500, strict=False):

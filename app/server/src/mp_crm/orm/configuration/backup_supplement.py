@@ -462,9 +462,7 @@ class BackupSupplement:
         session = self.records.uow.session
         epoch, baseline = await preference_baseline(session)
         current = dict(
-            (await session.execute(select(table.c.user_id, table.c.version)))
-            .tuples()
-            .all()
+            (await session.execute(select(table.c.user_id, table.c.version))).all()
         )
         written: dict[UUID, int] = {}
         for row in rows:

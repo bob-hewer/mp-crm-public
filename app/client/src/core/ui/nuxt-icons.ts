@@ -17,6 +17,7 @@ export const uiIcons = {
   copyCheck: 'i-tabler-copy-check',
   dark: 'i-tabler-moon',
   drag: 'i-tabler-grip-vertical',
+  edit: 'i-tabler-pencil',
   ellipsis: 'i-tabler-dots',
   error: 'i-tabler-circle-x',
   external: 'i-tabler-arrow-up-right',
@@ -41,6 +42,7 @@ export const uiIcons = {
   success: 'i-tabler-circle-check',
   system: 'i-tabler-device-desktop',
   tip: 'i-tabler-bulb',
+  trash: 'i-tabler-trash',
   upload: 'i-tabler-upload',
   warning: 'i-tabler-alert-triangle',
 } as const;

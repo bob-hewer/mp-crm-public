@@ -39,7 +39,7 @@ _REASONS = {
 
 
 def _description(
-    rows: Sequence[Row[tuple[UUID, str, str, UUID | None, str]]],
+    rows: Sequence[Row[UUID, str, str, UUID | None, str]],
     wording: Callable[[str], str],
 ) -> dict[str, object]:
     content: list[object] = [

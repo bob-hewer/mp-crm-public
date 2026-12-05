@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { describe, expect, it, vi } from 'vitest';
 import { mount, flushPromises } from '@vue/test-utils';
+import '../fixtures/tabler-icons';
 import { defineComponent, h, ref } from 'vue';
 import USelect from '@nuxt/ui/components/Select.vue';
 import { createMemoryHistory, createRouter } from 'vue-router';
@@ -450,14 +451,13 @@ describe('shared settings navigation and existing action execution', () => {
     expect(scopeProps.items.map((item) => item.value)).toEqual(['object', 'record', 'selection']);
     scope.vm.$emit('update:modelValue', 'record');
     await flushPromises();
-    const change = wrapper.emitted('change')?.[0]?.[0] as {
-      config: { action: Record<string, unknown> };
-    };
-    expect(change.config.action['scope']).toBe('record');
-    expect(change.config.action['position']).toBe(-10);
-    expect(change.config.action).not.toHaveProperty('target');
-    expect(change.config.action).not.toHaveProperty('placements');
-    expect(change.config.action).not.toHaveProperty('grouped');
+    const change = wrapper.emitted('change')?.[0]?.[0];
+    const action = change?.config['action'];
+
+    expect(action).toMatchObject({ scope: 'record', position: -10 });
+    expect(action).not.toHaveProperty('target');
+    expect(action).not.toHaveProperty('placements');
+    expect(action).not.toHaveProperty('grouped');
     expect(wrapper.text()).not.toContain('Объединять с соседними кнопками');
     wrapper.unmount();
   });

@@ -23,13 +23,11 @@ class TaskLocationColumns:
 
 def _candidate_ids(
     relation: RelationDefinition, tables: QueryTables, *, crm: bool, active: bool = True
-) -> Select[tuple[UUID]]:
+) -> Select[UUID]:
     edge = tables.relation(relation).alias()
     target = identity_table.alias()
     key = edge.c.target_object_id if crm else edge.c.target_id
-    query: Select[tuple[UUID]] = select(key).where(
-        edge.c.source_id == identity_table.c.id
-    )
+    query: Select[UUID] = select(key).where(edge.c.source_id == identity_table.c.id)
     if active:
         query = query.select_from(
             edge.join(target, target.c.id == edge.c.target_id)
@@ -39,7 +37,7 @@ def _candidate_ids(
     return query.distinct().correlate(identity_table)
 
 
-def _bounded_count(candidates: Select[tuple[UUID]]) -> ColumnElement[int]:
+def _bounded_count(candidates: Select[UUID]) -> ColumnElement[int]:
     return (
         select(func.count())
         .select_from(candidates.limit(2).subquery())

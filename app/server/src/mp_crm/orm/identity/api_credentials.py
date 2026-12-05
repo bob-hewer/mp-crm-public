@@ -119,7 +119,7 @@ class ApiCredentialRepository:
         return {row["user_id"]: self._credential(row) for row in rows}
 
     async def _read(
-        self, statement: Select[tuple[object, ...]]
+        self, statement: Select[*tuple[object, ...]]
     ) -> ApiCredential | None:
         row = (await self._uow.session.execute(statement)).mappings().one_or_none()
         if row is None:

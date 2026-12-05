@@ -66,7 +66,7 @@ async def prepare_workflow_restore(
             workflows.c.id.in_(drafts.keys() - selected.keys())
         )
     )
-    pins = dict(untouched_pins.tuples().all())
+    pins = dict(untouched_pins.all())
     pins.update(
         {
             key: _identity(pin)

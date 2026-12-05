@@ -1,6 +1,7 @@
 """SQLAlchemy handles private credentials only; User uses the record API."""
 
 from datetime import UTC, datetime
+from typing import cast
 from uuid import UUID
 
 from sqlalchemy import Table, func, select, update
@@ -34,7 +35,7 @@ class CredentialRepository:
         user = await self._registry.table(session, definition)
         cached = user.info.get("mp_crm_identity_credential_query_table")
         if isinstance(cached, Table):
-            return cached
+            return cast("Table", cached)
         _, credentials = identity_tables(user)
         # Query descriptors follow the applied Table's transaction/generation.
         # DDL callers retain their fresh identity_tables construction.

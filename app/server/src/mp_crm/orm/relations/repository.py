@@ -324,19 +324,17 @@ class RelationRepository:
             graph.get("Task", "contexts"),
             self._registry.query_tables(self._uow.session),
         )
-        rows = (
-            await self._uow.session.execute(
-                select(
-                    identity_table.c.id,
-                    columns.kind,
-                    columns.list_id,
-                    columns.crm_id,
-                    columns.ambiguous,
-                )
-                .select_from(identity_table)
-                .where(identity_table.c.id.in_(task_ids))
+        rows = await self._uow.session.execute(
+            select(
+                identity_table.c.id,
+                columns.kind,
+                columns.list_id,
+                columns.crm_id,
+                columns.ambiguous,
             )
-        ).tuples()
+            .select_from(identity_table)
+            .where(identity_table.c.id.in_(task_ids))
+        )
         return {
             task_id: (kind, list_id, crm_id, ambiguous)
             for task_id, kind, list_id, crm_id, ambiguous in rows

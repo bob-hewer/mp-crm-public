@@ -1,13 +1,15 @@
 // @vitest-environment happy-dom
-import { expect, it, vi } from 'vitest';
-import { mount, flushPromises } from '@vue/test-utils';
+import { afterEach, expect, it, vi } from 'vitest';
+import { mount, flushPromises, enableAutoUnmount } from '@vue/test-utils';
+import '../fixtures/tabler-icons';
 import UCheckbox from '@nuxt/ui/components/Checkbox.vue';
-import USelectMenu from '@nuxt/ui/components/SelectMenu.vue';
 import { defineComponent } from 'vue';
 import RecordExportDialog from '@core/records/views/RecordExportDialog.vue';
 import RecordImportDialog from '@core/records/views/RecordImportDialog.vue';
 import SearchableFieldChecklist from '@core/records/views/SearchableFieldChecklist.vue';
 import { matchingFields } from '@core/records/views/record-exchange-dialog';
+
+enableAutoUnmount(afterEach);
 
 const parse = vi.hoisted(() => vi.fn());
 vi.mock('@core/records/record-exchange-file', () => ({ readExchangeFile: parse }));
@@ -21,13 +23,25 @@ const inputComponent = defineComponent({
   template:
     '<input :value="modelValue" @input="$emit(\'update:modelValue\', $event.target.value)" />',
 });
+const selectMenu = defineComponent({
+  props: { modelValue: String, items: Array },
+  emits: ['update:modelValue'],
+  template: `
+    <select :value="modelValue" @change="$emit('update:modelValue', $event.target.value)">
+      <option v-for="item in items" :key="item.value" :value="item.value">
+        {{ item.label }}
+      </option>
+    </select>
+  `,
+});
+
 const global = {
   stubs: {
     UModal: modal,
     UButton: button,
     UInput: inputComponent,
     USelect: true,
-    USelectMenu: true,
+    USelectMenu: selectMenu,
     UCheckbox: true,
     ErrorState: true,
   },
@@ -88,7 +102,7 @@ it.each([undefined, 'UTC'])(
     await flushPromises();
     expect(wrapper.getComponent(UCheckbox).props()).toMatchObject({ modelValue: false });
     if (zone) {
-      wrapper.getComponent(USelectMenu).vm.$emit('update:modelValue', zone);
+      await wrapper.get('select[aria-label="importZone"]').setValue(zone);
       wrapper.getComponent(UCheckbox).vm.$emit('update:modelValue', true);
     }
     expect(wrapper.text()).toContain('Артист - Имя');

@@ -95,7 +95,7 @@ def test_sql_http_and_audit_match_precommitted_scope_oracle(  # noqa: PLR0915
         authorization = await harness.container.get(RecordAuthorization)
         uow = await harness.container.get(IUnitOfWork)
 
-        async def sql_selection() -> tuple[Select[tuple[UUID]], str]:
+        async def sql_selection() -> tuple[Select[UUID], str]:
             decision = await authorization.resolve(case.member_id, ENTITY)
             statement = select(identity_table.c.id).where(
                 identity_table.c.object_id == decision.definition.id,

@@ -30,7 +30,7 @@ class TaskDependencyEdges:
                 self.lists.c.source_id.in_(ids)
             )
         )
-        return dict(rows.tuples().all())
+        return dict(rows.all())
 
     async def rules(self, successor: UUID, predecessor: UUID) -> DependencyRules:
         edge = (

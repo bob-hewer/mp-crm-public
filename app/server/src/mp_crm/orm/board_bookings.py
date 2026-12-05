@@ -35,7 +35,7 @@ async def managed_sessions(session: AsyncSession, tasks: set[UUID]) -> dict[UUID
             board_booking_sessions.c.task_id, board_booking_sessions.c.booking_id
         ).where(board_booking_sessions.c.task_id.in_(tasks))
     )
-    return dict(iter(result.tuples()))
+    return dict(iter(result))
 
 
 async def remember_session(

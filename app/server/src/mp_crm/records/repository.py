@@ -580,7 +580,7 @@ class RecordRepository:
             .order_by(identity_table.c.id)
             .with_for_update(of=identity_table)
         )
-        return dict(rows.tuples().all())
+        return dict(rows.all())
 
     async def _visible_identity_statement(
         self,
@@ -589,7 +589,7 @@ class RecordRepository:
         selection: RecordSelection,
         *,
         include_archived: bool,
-    ) -> Select[tuple[UUID]]:
+    ) -> Select[UUID]:
         table = await self._registry.table(self.session, definition)
         return (
             select(identity_table.c.id)

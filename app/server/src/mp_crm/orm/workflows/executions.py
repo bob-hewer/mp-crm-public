@@ -106,7 +106,7 @@ def _encode(checkpoint: Checkpoint, version_id: UUID) -> str:
     return encoded
 
 
-def _query() -> Select[tuple[object, ...]]:
+def _query() -> Select[*tuple[object, ...]]:
     return (
         select(
             runs,
@@ -395,7 +395,7 @@ class WorkflowExecutionRepository:
         return tuple(configured_action(item, catalogue) for item in candidates)
 
     async def _published_many(
-        self, statement: Select[tuple[object, ...]]
+        self, statement: Select[*tuple[object, ...]]
     ) -> tuple[PublishedWorkflow, ...]:
         rows = (await self._uow.session.execute(statement)).mappings()
         result: list[PublishedWorkflow] = []

@@ -4,6 +4,8 @@ import { ref } from 'vue';
 import { flushPromises, mount } from '@vue/test-utils';
 import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query';
 import FullCalendar from '@fullcalendar/vue3';
+import classic from '@fullcalendar/vue3/themes/classic';
+import { resourceCalendarPremium } from '@core/resources/resource-calendar-premium';
 import ResourceCalendar from '@core/resources/ResourceCalendar.vue';
 import { resourcePlanningPort } from '@core/resources/resource-planning';
 import CalendarToolbar from '@core/presentation/calendar/CalendarToolbar.vue';
@@ -250,5 +252,63 @@ it('filters task-linked slots and queues booking gestures with independent rollb
   } finally {
     wrapper.unmount();
     queryClient.clear();
+  }
+});
+
+it('loads licensed Premium resource views and preserves event assignments', async () => {
+  const wrapper = mount(FullCalendar, {
+    props: {
+      options: {
+        ...resourceCalendarPremium,
+        plugins: [classic, ...resourceCalendarPremium.plugins],
+        initialView: 'resourceTimeGridDay',
+        initialDate: '2026-12-05',
+        headerToolbar: false,
+        resources: [
+          { id: 'studio', title: 'Studio' },
+          { id: 'room', title: 'Room' },
+        ],
+        events: [
+          {
+            id: 'recording',
+            title: 'Recording',
+            start: '2026-12-05T10:00:00',
+            end: '2026-12-05T11:00:00',
+            resourceId: 'studio',
+          },
+        ],
+      },
+    },
+  });
+  try {
+    await flushPromises();
+
+    const api = wrapper.vm.getApi();
+    expect(api.view.type).toBe('resourceTimeGridDay');
+    expect(
+      api
+        .getResources()
+        .map((resource) => resource.id)
+        .sort(),
+    ).toEqual(['room', 'studio']);
+    expect(
+      api
+        .getEventById('recording')
+        ?.getResources()
+        .map((r) => r.id),
+    ).toEqual(['studio']);
+
+    api.changeView('resourceTimelineWeek');
+    await flushPromises();
+
+    expect(api.view.type).toBe('resourceTimelineWeek');
+    expect(
+      api
+        .getEventById('recording')
+        ?.getResources()
+        .map((r) => r.id),
+    ).toEqual(['studio']);
+  } finally {
+    wrapper.unmount();
   }
 });
