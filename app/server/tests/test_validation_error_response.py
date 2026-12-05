@@ -2,12 +2,22 @@
 
 from http import HTTPStatus
 
-from fastapi import FastAPI
+import pytest
+from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
 from pydantic import BaseModel, field_validator
+from starlette.exceptions import HTTPException
+from starlette.types import Receive, Scope, Send
 
+from mp_crm.api.backup_upload_guard import BackupUploadGuard
 from mp_crm.api.error_handlers import install_error_handlers
 from mp_crm.calculations.catalogue import CalculationCatalogue
+from mp_crm.core.auth.errors import (
+    ApiAuthenticationRequiredError,
+    CsrfTokenRejectedError,
+)
+from mp_crm.core.configuration.errors import ConfigurationInvalidError
+from mp_crm.core.identity.errors import IdentityValidationError
 from mp_crm.records.definitions import parse_definition
 from mp_crm.records.errors import fail_rule
 from tests.test_calculations_metadata import scalar_document
@@ -128,3 +138,66 @@ def test_calculation_validation_identifies_the_field_without_its_expression() ->
         "configurationFieldSection": "formula",
     }
     assert "private-value" not in response.text
+
+
+@pytest.mark.parametrize(
+    ("failure", "status", "code", "stage"),
+    [
+        (
+            IdentityValidationError("private-stack-details"),
+            422,
+            "VALIDATION_FAILED",
+            "authorize",
+        ),
+        (
+            ConfigurationInvalidError("private-stack-details"),
+            422,
+            "CONFIGURATION_INVALID",
+            "authorize",
+        ),
+        (
+            RuntimeError("private-stack-details"),
+            500,
+            "INTERNAL_ERROR",
+            "authorize",
+        ),
+        (
+            ApiAuthenticationRequiredError(),
+            401,
+            "AUTHENTICATION_REQUIRED",
+            "authorize",
+        ),
+        (
+            CsrfTokenRejectedError(),
+            403,
+            "CSRF_TOKEN_REJECTED",
+            "authorize",
+        ),
+        (
+            HTTPException(413, detail="private-stack-details"),
+            413,
+            "REQUEST_REJECTED",
+            "downstream",
+        ),
+    ],
+)
+def test_backup_guard_does_not_expose_exception_details(
+    failure: Exception, status: int, code: str, stage: str
+) -> None:
+    async def authorize(_request: Request) -> None:
+        if stage == "authorize":
+            raise failure
+
+    async def downstream(_scope: Scope, _receive: Receive, _send: Send) -> None:
+        if stage == "downstream":
+            raise failure
+        pytest.fail("Rejected upload reached the application")
+
+    response = TestClient(BackupUploadGuard(downstream, authorize)).post(
+        "/api/admin/backup/preview", content=b""
+    )
+    assert response.status_code == status
+    assert response.json()["error"]["code"] == code
+    assert "private-stack-details" not in response.text
+    if isinstance(failure, ApiAuthenticationRequiredError):
+        assert response.headers["WWW-Authenticate"] == "Bearer"

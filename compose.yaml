@@ -2,6 +2,8 @@ name: ${COMPOSE_PROJECT_NAME:-mp-crm}
 
 x-server: &server
   image: ${MP_CRM_IMAGE:-mp-crm:local}
+  extra_hosts:
+    - 'host.docker.internal:host-gateway'
   environment: &runtime-environment
     MP_CRM_ENV: ${MP_CRM_ENV:-production}
     MP_CRM_LOG_LEVEL: ${MP_CRM_LOG_LEVEL:-INFO}
@@ -21,8 +23,8 @@ x-server: &server
     MP_CRM_DATABASE_MAX_OVERFLOW: ${MP_CRM_DATABASE_MAX_OVERFLOW:-2}
     MP_CRM_DATABASE_POOL_TIMEOUT_SECONDS: ${MP_CRM_DATABASE_POOL_TIMEOUT_SECONDS:-5}
     MP_CRM_DATABASE_PROBE_TIMEOUT_SECONDS: ${MP_CRM_DATABASE_PROBE_TIMEOUT_SECONDS:-2}
-    MP_CRM_PUBLISHER_URL: http://publisher:3201
-    MP_CRM_RESTORE_URL: http://restore:3201
+    MP_CRM_PUBLISHER_URL: http://${COMPOSE_PROJECT_NAME:-mp-crm}-internal-publisher:3201
+    MP_CRM_RESTORE_URL: http://${COMPOSE_PROJECT_NAME:-mp-crm}-internal-restore:3201
     MP_CRM_AUTH_WEB_ORIGIN: ${MP_CRM_AUTH_WEB_ORIGIN:?MP_CRM_AUTH_WEB_ORIGIN is required}
     MP_CRM_AUTH_COOKIE_NAME: ${MP_CRM_AUTH_COOKIE_NAME:-mp_crm_session}
     MP_CRM_SESSION_IDLE_MINUTES: ${MP_CRM_SESSION_IDLE_MINUTES:-60}
@@ -53,6 +55,10 @@ x-server: &server
 services:
   # Optional and reconstructible. The profile does not activate a cache consumer.
   redis:
+    networks:
+      default:
+        aliases:
+          - '${COMPOSE_PROJECT_NAME:-mp-crm}-internal-redis'
     image: redis:8.12.0-alpine
     profiles: [cache]
     environment:
@@ -79,6 +85,10 @@ services:
       - allkeys-lru
 
   db:
+    networks:
+      default:
+        aliases:
+          - '${COMPOSE_PROJECT_NAME:-mp-crm}-internal-db'
     image: postgres:18.7-alpine
     restart: unless-stopped
     command: [postgres, -p, '${MP_CRM_DATABASE_PORT:-5432}']
@@ -97,6 +107,8 @@ services:
       retries: 30
 
   db-tools:
+    extra_hosts:
+      - 'host.docker.internal:host-gateway'
     image: postgres:18.7-alpine
     profiles: [tools]
     command: ['true']
@@ -145,6 +157,10 @@ services:
         condition: service_healthy
 
   publisher:
+    networks:
+      default:
+        aliases:
+          - '${COMPOSE_PROJECT_NAME:-mp-crm}-internal-publisher'
     <<: *server
     command: [mp-crm-publisher]
     restart: unless-stopped
@@ -169,6 +185,10 @@ services:
       retries: 30
 
   restore:
+    networks:
+      default:
+        aliases:
+          - '${COMPOSE_PROJECT_NAME:-mp-crm}-internal-restore'
     <<: *server
     command: [python, -m, mp_crm.bootstrap.restore_cli]
     restart: unless-stopped
@@ -199,6 +219,10 @@ services:
       retries: 30
 
   app:
+    networks:
+      default:
+        aliases:
+          - '${COMPOSE_PROJECT_NAME:-mp-crm}-internal-app'
     <<: *server
     restart: unless-stopped
     depends_on:
@@ -234,6 +258,7 @@ services:
     command: [caddy, run, --config, /etc/caddy/Caddyfile, --adapter, caddyfile]
     environment:
       MP_CRM_WEB_ADDRESS: ${MP_CRM_WEB_ADDRESS:-http://:3200}
+      MP_CRM_WEB_API: ${COMPOSE_PROJECT_NAME:-mp-crm}-internal-app:3201
       XDG_DATA_HOME: /data
     volumes:
       - caddy-data:/data/caddy

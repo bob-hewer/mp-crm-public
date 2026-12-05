@@ -17,6 +17,11 @@ The [development installer](../README.md#development-setup)
 prepares missing host tools with operator consent. It supports a new Git clone
 or an existing checkout without changing its branch or uncommitted source.
 It reads the required pnpm, Node.js, uv and Python versions from that checkout.
+To prepare a remote development branch with its matching installer, use the
+[documented `--branch` command](OPERATIONS.md#installing-from-a-branch).
+The branch must be pushed first; its name is shown by `git branch --show-current`
+in the local checkout or by GitHub's branch selector. An explicit branch skips
+the source and branch menus and pins a new checkout to the installer's commit.
 
 The installer optionally creates the local instance configuration. It does
 not install project dependencies or start application services.
@@ -47,10 +52,11 @@ After preparing the environment and configuring an instance, run
 `pnpm setup:dev`, followed by `pnpm dev`, from the checkout.
 
 The first launch initializes the database and administrator, then starts
-the development stack and checks readiness. A generated administrator
-password is displayed once after readiness. A manually selected password
-must be entered again on first launch. Neither is stored in the instance
-environment file by the interactive installer.
+the development stack and checks readiness. The access table is written
+directly to the terminal after readiness, including the initial password
+when it is available in that run. A generated password is delivered once;
+a manually selected password must be entered again on first launch.
+Neither is stored in the instance environment file by the interactive installer.
 
 Subsequent launches preserve the existing configuration and data.
 New installer-managed development projects use unique names so multiple

@@ -1,0 +1,14 @@
+# Connect only the application web entry point to an existing proxy network.
+services:
+  web:
+    ports: !reset []
+    networks:
+      default: {}
+      external-shared:
+        aliases:
+          - ${MP_CRM_WEB_PROXY_ALIAS:?Set the unique web proxy alias}
+
+networks:
+  external-shared:
+    external: true
+    name: ${MP_CRM_EXTERNAL_NETWORK:?Set the existing proxy network}

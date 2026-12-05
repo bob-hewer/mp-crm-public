@@ -59,7 +59,7 @@ diagnostic=$("${launcher[@]}" --override "$root/compose.local.yaml" start)
 instance="$temporary/new-instance"
 kit="$instance/.runtime/releases/v1"
 mkdir -p "$kit/deploy"
-cp "$root"/{compose.yaml,compose.https.yaml,compose.external-postgres.yaml,LICENSE} "$kit"
+cp "$root"/{compose.yaml,compose.https.yaml,compose.external-postgres.yaml,compose.external-proxy.yaml,compose.external-data.yaml,LICENSE} "$kit"
 cp "$root/deploy/crm.sh" "$kit/deploy"
 pinned="ghcr.io/example/mp-crm@sha256:$(printf '%064d' 1)"
 printf '{"version":"1.0.0","image":"%s"}\n' "$pinned" > "$kit/deploy/release.json"

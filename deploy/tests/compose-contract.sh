@@ -22,6 +22,18 @@ MP_CRM_DATABASE_PORT=15441 MP_CRM_REDIS_PORT=16381 bash "$root/deploy/crm.sh" \
   --override "$root/compose.local.yaml" compose config --format json > "$temporary/development-ports.json"
 MP_CRM_WEB_ADDRESS=crm.example.test WEB_HOST=0.0.0.0 WEB_PORT=443 \
   "${compose[@]}" -f "$root/compose.https.yaml" config --format json > "$temporary/https.json"
+MP_CRM_ENV=production \
+MP_CRM_AUTH_WEB_ORIGIN=https://crm.example.test \
+MP_CRM_DATABASE_HOST=postgres.example.test \
+MP_CRM_DATABASE_SSLMODE=disable \
+MP_CRM_CACHE_REDIS_URL=redis://redis:6379/0 \
+MP_CRM_EXTERNAL_NETWORK=test-shared-services \
+MP_CRM_WEB_PROXY_ALIAS=crm-test-web \
+  bash "$root/deploy/crm.sh" --env-file "$temporary/.env" \
+  --external-postgres --external-data-network --external-proxy-network \
+  compose --profile tools config --format json > "$temporary/external-networks.json"
+
+
 uv run --no-project --python "$(cat "$root/app/server/.python-version")" python - "$temporary" "$root" <<'PY'
 import ast
 import json
@@ -40,6 +52,8 @@ for compose in (
     "compose.https.yaml",
     "compose.external-postgres.yaml",
     "compose.database-port.yaml",
+    "compose.external-proxy.yaml",
+    "compose.external-data.yaml",
 ):
     keys = set(re.findall(r"(?<!\$)\$\{([A-Z][A-Z_0-9]*)", (root / compose).read_text()))
     assert keys <= documented, (compose, sorted(keys - documented))
@@ -94,6 +108,39 @@ for name in ("app", "install", "publisher", "restore", "worker"):
     assert external[name]["environment"]["PGSSLMODE"] == "verify-full"
     assert external[name]["environment"]["PGSSLROOTCERT"] == "system"
 assert external["app"]["environment"]["MP_CRM_CACHE_REDIS_URL"] == "rediss://redis.example.test:6379/0"
+
+shared = json.loads((path / "external-networks.json").read_text())
+services = shared["services"]
+project = shared["name"]
+
+assert set(shared["networks"]) == {"default", "external-shared"}
+assert shared["networks"]["external-shared"]["external"]
+assert shared["networks"]["external-shared"]["name"] == "test-shared-services"
+
+assert set(services) == (set(default) - {"db"}) | {"db-tools"}
+
+for name in services:
+    assert set(services[name]["networks"]) == {
+        "default", "external-shared"
+    }
+
+assert "crm-test-web" in (
+    services["web"]["networks"]["external-shared"]["aliases"]
+)
+
+for name in ("app", "publisher", "restore"):
+    assert project + "-internal-" + name in (
+        services[name]["networks"]["default"]["aliases"]
+    )
+
+assert not any(service.get("ports") for service in services.values())
+assert services["db-tools"]["environment"]["PGSSLMODE"] == "disable"
+assert services["db-tools"]["environment"]["PGHOST"] == "postgres.example.test"
+assert services["web"]["environment"]["MP_CRM_WEB_API"] == (
+    project + "-internal-app:3201"
+)
+
+
 development = load("development")
 assert development["vite"]["command"] == ["pnpm", "dev"]
 assert development["web"]["command"] == default["web"]["command"]

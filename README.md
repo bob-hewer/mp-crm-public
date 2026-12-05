@@ -71,7 +71,14 @@ mp-crm-public/main/deploy/install-prod.sh | bash
 
 The interactive installer prepares the required infrastructure, installs a published release or builds from source, configures the instance, creates the administrator account, and starts the services.
 
+The installer supports both bundled infrastructure and existing PostgreSQL, Redis, reverse proxy, and S3-compatible storage services.
+
+Prefer configuring Docker Compose yourself? Download the deployment archive from [GitHub Releases](https://github.com/bob-hewer/mp-crm-public/releases), copy its `.env.example` to `.env`, and follow the included installation guide.
+
 See the [Operations Guide](docs/OPERATIONS.md) for additional deployment options.
+
+To test a specific source branch with its matching installer, see
+[Installing from a branch](docs/OPERATIONS.md#installing-from-a-branch).
 
 ### Development setup
 
@@ -89,6 +96,10 @@ For an existing local checkout:
 ```bash
 bash deploy/install-dev.sh
 ```
+
+For a specific remote branch, use the
+[documented `--branch` option](docs/OPERATIONS.md#installing-from-a-branch).
+Without this option, the installer offers a branch menu for new checkouts.
 
 The installer checks and prepares Git, Docker, Docker Compose, Node.js, pnpm, Python, uv, and the required system dependencies. It can clone a repository or use an existing checkout, and optionally configure a local development instance.
 

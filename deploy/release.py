@@ -24,6 +24,10 @@ REQUIRED = {
     "compose.yaml",
     "compose.https.yaml",
     "compose.external-postgres.yaml",
+    "compose.external-proxy.yaml",
+    "compose.external-data.yaml",
+    ".env.example",
+    "deploy/INSTALL.md",
     "deploy/crm.sh",
     "deploy/release.json",
     "deploy/storage_snapshot.py",
@@ -222,7 +226,7 @@ def unpack(version, assets, destination, allow_local):
                     not member.isfile()
                     or path in members
                     or not re.fullmatch(
-                        r"(?:compose(?:\.[a-z0-9_-]+)?\.yaml|deploy/[a-zA-Z0-9_-]+\.(?:json|py|sh)|LICENSE|THIRD_PARTY_NOTICES\.md)",
+                        r"(?:compose(?:\.[a-z0-9_-]+)?\.yaml|deploy/[a-zA-Z0-9_-]+\.(?:json|py|sh)|\.env\.example|deploy/INSTALL\.md|LICENSE|THIRD_PARTY_NOTICES\.md)",
                         path,
                     )
                 ):
@@ -258,6 +262,18 @@ def unpack(version, assets, destination, allow_local):
                 message(
                     "Packaged deployment identity differs from release evidence",
                     "Манифест установки отличается от опубликованных сведений о релизе",
+                )
+            )
+        template = (stage / ".env.example").read_text()
+        image_settings = [
+            line for line in template.splitlines()
+            if line.startswith("MP_CRM_IMAGE=")
+        ]
+        if image_settings != ["MP_CRM_IMAGE=" + image]:
+            raise ValueError(
+                message(
+                    "Production template differs from the verified release image",
+                    "Образ в шаблоне конфигурации не соответствует релизу",
                 )
             )
         # A same-filesystem replacement also leaves the destination empty on interruption.

@@ -367,7 +367,7 @@ A verified release artifact must not be rebuilt and replaced with a new, unverif
 
 Docker images must be identified by their immutable digests in addition to version tags.
 
-The deployment archive contains the canonical production Compose file, its HTTPS and external PostgreSQL overlays, the release's management and verification tools, and the license. Caddy reads its configuration from the matching image. The generated `deploy/release.json` binds those files to the product version, Git commit and immutable image reference. No checkout or development tools are required on the production host.
+The deployment archive contains the canonical production Compose file, its HTTPS and external service network overlays, a production environment template pinned to the verified image digest, manual installation instructions, the release's management and verification tools, and the license. Caddy reads its configuration from the matching image. The generated `deploy/release.json` binds those files to the product version, Git commit and immutable image reference. No checkout or development tools are required on the production host.
 
 The installer obtains the list of published versions from GitHub Releases. The default `latest` resolves to the newest published stable version and pins its verified digest. When only public betas or previews are available, the operator selects an exact version. A version with an `alpha.N`, `beta.N` or `rc.N` suffix requires explicit selection. An empty catalogue means that installation from published images is unavailable.
 

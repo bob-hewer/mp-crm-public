@@ -2,7 +2,7 @@
 
 ## Installation and topology
 
-Start with the [production installer](../README.md#production-setup) in an interactive Linux or WSL 2 terminal. Run them as the account that will own the instance. The host check identifies the distribution and architecture, checks Compose and the local Linux daemon, and requests consent for any Ubuntu package or permission changes. Docker Desktop users can enable WSL integration and use the existing Engine. Source builds require Git and Buildx. Image installs use the published runtime and require neither tool.
+Start with the [production installer](../README.md#production-setup) in an interactive Linux or WSL 2 terminal. Run it as the account that will own the instance. The host check identifies the distribution and architecture, checks Compose and the local Linux daemon, and requests consent for any Ubuntu package or permission changes. Docker Desktop users can enable WSL integration and use the existing Engine. Source builds require Git and Buildx. Image installs use the published runtime and require neither tool.
 
 To inspect a script first, download and open the entry point, then run it. Substitute `install-dev.sh` for development.
 
@@ -14,15 +14,28 @@ bash install-prod.sh
 
 Production defaults to the latest stable release when available. Choose an exact public beta or preview explicitly, or build from source.
 
-Use ↑ and ↓ to highlight an option and Enter to confirm. On a basic terminal, type the option number and press Enter. Choose the wizard language (English by default, or Russian). In production, choose a published release or a build from source. If the release catalogue is empty, the wizard offers to continue with a source build. Accept the suggested installation directory or enter your own. The installer allocates the Compose project name, checks existing containers, networks and retained volumes, and picks a free suffix for additional instances. Production projects start with `mp-crm`, then `mp-crm-2`. New development projects use a unique `mp-crm-dev-` name with a random suffix. Compose appends the service name and replica number to each container name. You can override the proposed web ports.
+Use ↑ and ↓ to highlight an option and Enter to confirm. On a basic terminal, type the option number and press Enter. Choose the wizard language (English by default, or Russian), then the installation directory; its default is the current working directory. In production, choose a published release or a build from source, followed by its version or branch. If the release catalogue is empty, the wizard offers a source build. An explicit [branch argument](#installing-from-a-branch) supplies the source choice and branch without asking again.
 
-Enter a public domain to serve HTTPS through the bundled Caddy, or accept `localhost` to bind only to loopback. For a public domain, point DNS at the server and allow the HTTP challenge and HTTPS ports before starting. Local development uses HTTP. Local production uses HTTPS and writes Caddy’s public certificate to `.runtime/caddy-root.crt`. To trust this instance in a Windows browser, import that certificate into the current user’s Trusted Root Certification Authorities after checking that it came from your installation. For a manually configured external reverse proxy, see the TLS instructions below.
+Next review the public protocol and enter the URL, then choose the reverse proxy, PostgreSQL and Redis. Production requires HTTPS; development offers HTTP or HTTPS. For each external service, choose Docker or a host. Redis can also be disabled. If any external service is in Docker, select one existing network shared by those services. Only then enter external connection details, optional S3 storage and the CRM administrator account, and review the confirmation summary. The installer generates internal database names, roles, passwords, cache namespaces and the web alias automatically.
 
-PostgreSQL and Redis both run inside the project by default. Their ports stay private. Accept the defaults to generate service passwords, or choose to customize the database name, owner, passwords, internal ports and Redis namespace. A blank namespace uses the application's default in a dedicated Redis. When sharing an external Redis, the installer allocates a unique prefix if you leave it blank. An external PostgreSQL instance needs a dedicated database and an owner with role provisioning privileges.
+The installer allocates the Compose project name, checks existing containers, networks and retained volumes, and picks a free suffix for additional instances. Production projects start with `mp-crm`, then `mp-crm-2`. Compose supplies the container names by appending the service and replica number, for example `mp-crm-app-1` and `mp-crm-web-1`; the installer does not set fixed container names. The Docker proxy alias follows the project name: `mp-crm-web` for `mp-crm`, or `mp-crm-2-web` for `mp-crm-2`. New development projects retain a unique `mp-crm-dev-` name with a random suffix so prepared checkouts remain isolated; their proxy alias adds only `-web` to that project name.
 
-Enter the first administrator’s email, login and display name. Type and confirm a password of 14–1024 characters, or press Enter to generate one. Near the end the wizard offers external S3-compatible file storage. Press Enter to keep attachments on a local volume. Choosing S3 opens the endpoint, bucket, region and credential prompts. Review the summary. For production, press Enter to install and start, or choose No to cancel. The development installer prepares the configuration without starting services.
+Enter a public domain to serve HTTPS through the bundled Caddy, or accept `localhost` to bind only to loopback. For a public domain, point DNS at the server and allow the HTTP challenge and HTTPS ports before starting. Local development defaults to HTTP. Local production uses HTTPS and writes Caddy’s public certificate to `.runtime/caddy-root.crt`. To trust this instance in a Windows browser, import that certificate into the current user’s Trusted Root Certification Authorities after checking that it came from your installation. Alternatively, choose an existing reverse proxy on the host or in Docker. The wizard generates its private HTTP upstream: a free loopback port for a host proxy, or a unique web alias on the selected Docker network.
 
-A generated administrator password appears once in the terminal after the public site passes readiness. Save it then. A private file under `.runtime` retains the generated password until delivery, so you can resume an interrupted installation. The wizard removes the file immediately after display. The initial password is excluded from `.env` and operational backups. The private `.env` holds ongoing service settings and secrets.
+PostgreSQL and Redis both run inside the project by default. Their ports stay private. For external PostgreSQL, the wizard creates a dedicated database and owner through a cluster administrator; application role names and passwords are generated per instance. Use the actual cluster administrator login configured on that server, which may differ from `postgres`. External Redis receives a unique cache namespace. Docker services use their network name or alias, such as `postgres` or `redis`, and their container port. For a service on the Docker host, use `host.docker.internal`; `localhost` inside a container refers to that container. See [External services](#external-services) for network and TLS configuration.
+
+After the external service settings, choose local attachment storage or external S3-compatible storage. Choosing S3 opens the endpoint, bucket, region and credential prompts. Then enter the first CRM administrator’s email, login and display name. Type and confirm a password of 14–1024 characters, or press Enter to generate one. Review the summary. For production, confirm installation and startup, or cancel. The development installer prepares the configuration without starting application services.
+
+After confirmation, the installer checks external PostgreSQL and Redis from
+disposable client containers on the selected networks before building the
+application image. PostgreSQL must accept the supplied administrator credentials,
+run major version 18, and allow creating databases and roles. Redis must answer
+an authenticated `PING` when a password is configured. These checks do not create
+database objects. A failed check identifies the endpoint and the relevant network,
+credentials or compatibility problem without printing passwords or raw database
+errors. Correct that configuration before continuing installation.
+
+After the public site passes readiness, the installer displays a table with the URL and CRM administrator identity. It includes the password when supplied during that run or when a generated password is still awaiting delivery. The table is written directly to the controlling terminal; it does not enter redirected standard output or error. Save a generated password when it appears. A private file under `.runtime` retains it until terminal delivery completes, then the installer removes that file. A manually selected password is never persisted by the wizard. If verification is deferred to another run, the table identifies the account and instructs you to use the password you chose. Initial administrator passwords are excluded from `.env` and operational backups. The private `.env` holds ongoing service settings and secrets.
 
 The image installer selects an exact published version and verifies the deployment archive and image identity. A trusted local set of the three release assets can be selected with `MP_CRM_RELEASE_ASSETS=/absolute/path` before invoking the installer. The version menu offers up to six suggestions and a manual entry for another version. Source builds show branches and tags. Development shows branches. Use manual entry for a ref outside the list. The wizard checks the selected revision before asking for network settings, services or credentials. If the revision is incompatible, it returns to the version menu. The default clone URL is the public project. `MP_CRM_SOURCE_REPOSITORY` selects a trusted mirror.
 
@@ -37,7 +50,9 @@ bash deploy/crm.sh start
 
 The installer saves the selected topology in `.crm-options`. The launcher applies it to every command. Use `bash deploy/crm.sh compose ps` for direct Compose access with the same files, profiles, project and image. Verified release files are kept under `.runtime/releases/`; keep the active release link and `.runtime` with the instance.
 
-If production installation is interrupted, rerun the same installer, select the same distribution and directory, and confirm resume. For a prepared development checkout, rerun `pnpm dev` to finish initialization. Once configuration has been committed, it is retained along with the project volumes. If the bootstrap had already succeeded, the original password still applies. An unrecognized nonempty production destination is rejected. Development can use an existing Git checkout without replacing its source or configuration. See [Development Environment](DEVELOPMENT.md#development-environment) for tool preparation and the separate startup steps. Manual configurations can still be prepared from `deploy/prod.env.example` and managed directly with the launcher.
+If production installation is interrupted after saving the instance configuration, run `bash deploy/install-prod.sh` from that installation directory, accept the same directory and continue the unfinished step. Its local installer recognizes both release and source installations. It retains the configuration and volumes, and does not repeat the source clone or build. If administrator initialization has not finished, a manually chosen CRM password must be entered again; a generated password is recovered from the private pending file. The PostgreSQL administrator password may also be requested again because it is not saved. If initialization already succeeded, the existing CRM account remains in use.
+
+For a prepared development checkout, rerun `pnpm dev` to finish initialization. An unrecognized nonempty production destination is rejected. Development can use an existing Git checkout without replacing its source or configuration. See [Development Environment](DEVELOPMENT.md#development-environment) for tool preparation and the separate startup steps. Manual installations can use the deployment archive, its production `.env.example`, and the included [installation guide](../deploy/INSTALL.md). Source checkouts also provide `deploy/prod.env.example`.
 
 See the [complete environment reference](../.env.example) for optional Compose
 settings, their defaults, and variables accepted by standalone processes.
@@ -54,6 +69,44 @@ Check `/__client_health` and `/api/health/ready` through the public origin
 before admitting users. Set `MP_CRM_AUTH_WEB_ORIGIN` to the exact public URL
 without a path or trailing slash, including its scheme and non-default port.
 
+### Installing from a branch
+
+Use `--branch NAME` when an unpublished change needs its own installer,
+including development work. It selects both the installer and application
+source. Production builds from that branch instead of a release image;
+the installation source and branch/version questions are skipped.
+Language, destination and instance configuration remain interactive.
+
+For development, substitute the desired branch name for `develop`:
+
+```bash
+branch='develop'
+curl -fsSL "https://raw.githubusercontent.com/bob-hewer/mp-crm-public/$branch/deploy/install-dev.sh" |
+  bash -s -- --branch "$branch"
+```
+
+For production, use `install-prod.sh` in the same command. Download the entry
+script from that branch too: an older entry script on `main` may not support
+the option yet. The branch must have been pushed to the remote repository.
+
+Find the name in GitHub's branch selector, or run `git branch --show-current`
+in a local checkout. Without `--branch`, a new development checkout uses the
+interactive branch menu; ordinary production keeps the release/source menu.
+For an existing local checkout, `bash deploy/install-dev.sh` continues to use
+its local installer and source, including uncommitted changes.
+
+An explicit branch downloads the installer modules to a temporary directory
+and pins them to one commit. A new source checkout uses that same commit,
+even if the branch advances during the dialogue. Only that source checkout
+is cloned; no separate full repository clone is needed to run the installer.
+An unavailable or incompatible explicit branch stops installation instead
+of falling back to another branch or reopening the version menu.
+
+An existing checkout must already be on the requested branch. Its source,
+configuration and uncommitted changes are preserved. For an existing source
+installation, the normal resume confirmation is shown. `--branch` does not
+switch branches or update an installed instance.
+
 ### TLS at an existing reverse proxy
 
 Leave Caddy on its default HTTP listener, published on `127.0.0.1:3200`.
@@ -62,6 +115,37 @@ and configure the outer proxy to support WebSocket upgrades and stream SSE
 and large request and response bodies. Configure HTTPS as the public origin
 in MP CRM. If the external proxy is on a different machine, restrict access
 to the Caddy listener to that proxy.
+
+### Reverse proxy on an existing Docker network
+
+Select the Docker reverse proxy option in the installer, or set
+`MP_CRM_EXTERNAL_NETWORK` and `MP_CRM_WEB_PROXY_ALIAS` in a manual configuration.
+Use `--external-proxy-network` with the launcher or include
+`compose.external-proxy.yaml` in the direct Compose configuration.
+
+The proxy overlay attaches the internal `web` service to that network. It keeps
+its HTTP listener on port 3200 without publishing a host port. Use the unique
+network alias printed by the installer, or assign one for a manual installation.
+
+For example, for an upstream of `http://mp-crm-web:3200`, configure an
+existing Caddy instance as follows:
+
+    crm.example.com {
+        reverse_proxy http://mp-crm-web:3200
+    }
+
+The public origin is `https://crm.example.com`. Replace the example alias with
+the exact generated alias for this instance. Forward the whole site, including
+API and WebSocket requests. Do not enable the built-in HTTPS overlay in this
+configuration.
+
+The installer does not modify the existing reverse proxy. After starting
+the application, it displays the public URL and exact upstream address.
+Apply the route in your proxy, then select **Check public URL now** to verify
+the frontend, API and instance identity through that URL. **Finish verification
+later** keeps the running services and saved configuration, and prints the
+command to resume from this directory. A deferred check does not mark the
+installation as ready.
 
 ### TLS at Caddy
 
@@ -91,12 +175,37 @@ material may contain secret settings.
 
 ## External services
 
+### Existing Docker data network
+
+Set `MP_CRM_EXTERNAL_NETWORK` to one existing trusted network and enable
+`--external-data-network` in the launcher, or add
+`compose.external-data.yaml` when using Compose directly.
+
+The installer, application, publisher, worker, restore service and database
+tools join this network while retaining their private project network.
+The internal web service joins the same external network only when the
+external Docker proxy overlay is also enabled.
+
+Every external service selected as Docker-hosted, including the proxy, must
+already be attached to this network. Docker service names and aliases resolve
+within a shared network; listing a network in another Compose project does not
+attach that project's containers to the CRM network. Preserve existing network
+memberships when adding the shared network to the external services' Compose
+files. External networks and services remain under the operator's control and
+are not created, connected or removed by the installer.
+
+
 ### PostgreSQL
 
-Provision a fresh PostgreSQL 18 database and an installer login that owns that
-database. The installer needs privileges to create and manage the dedicated
-application roles, grant role memberships and object privileges, and create
-`pg_trgm`. Verify those capabilities with the selected provider. Reserve unique
+The interactive wizard creates a fresh PostgreSQL 18 database and its owner.
+Provide a cluster administrator with permission to create roles and databases;
+its password is used for provisioning and is not retained in the instance.
+
+For manual installation, provision a fresh PostgreSQL 18 database and an
+installer login that owns that database. The login needs privileges to create
+and manage the dedicated application roles, grant role memberships and object
+privileges, and create `pg_trgm`. Verify those capabilities with the selected
+provider. Reserve unique
 role names per instance on shared clusters. Use a trusted private network
 between Compose and the database. Configure the database side to enforce TLS
 and the client side to verify the server on networks you do not control.
@@ -112,7 +221,7 @@ bash deploy/crm.sh --external-postgres start
 bash deploy/crm.sh --external-postgres status
 ```
 
-For verified TLS, set `MP_CRM_DATABASE_SSLMODE=verify-full` and
+On a trusted private Docker network without database TLS, explicitly select `MP_CRM_DATABASE_SSLMODE=disable`. On untrusted networks, use verified TLS. For verified TLS, set `MP_CRM_DATABASE_SSLMODE=verify-full` and
 `MP_CRM_DATABASE_SSLROOTCERT=system` for a certificate chained to the
 container's system certificate authorities. For a private CA, set the latter
 variable to `/run/postgres-ca.pem` and pass `--override /path/to/postgres-tls.yaml`
