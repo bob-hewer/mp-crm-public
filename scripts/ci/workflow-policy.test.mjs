@@ -48,6 +48,12 @@ test('PR CI checks the proposed merge and cannot publish or deploy', () => {
   assert.match(read('check-suites'), /node scripts\/ci\/check\.mjs preflight/);
   assert.match(workflow, /needs: \[branch, suites\]/);
   assert.match(read('check-suites'), /fail-fast: false/);
+  assert.match(read('check-suites'), /max-parallel: 16/);
+  assert.equal(
+    (read('check-suites').match(/startsWith\(matrix\.part, 'browser'\)/g) ?? [])
+      .length,
+    2,
+  );
   assert.match(read('check-suites'), /preflight-part/);
 });
 

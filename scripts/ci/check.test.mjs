@@ -9,6 +9,8 @@ import {
   partsFor,
   shardFiles,
   distributePytest,
+  distributeBrowser,
+  browserShardFiles,
   nativeProgress,
 } from './check-parts.mjs';
 import { collectChecks } from './check-environment.mjs';
@@ -173,6 +175,9 @@ test('parallel pytest groups cover every selected file exactly once', () => {
     suites: ['docs', 'server', 'client'],
     operations: ['browser-fixtures', 'lifecycle', 'restore'],
     files: { pytest: files },
+    browser: {
+      'browser-fixtures': ['app/client/tests/e2e/example.spec.ts'],
+    },
   };
   const parts = partsFor({ plan, releaseSource: false });
   const selected = parts
@@ -231,4 +236,81 @@ test('native progress reads completed tests rather than estimated duration', () 
     '50% tests (2/4)',
   );
   assert.equal(nativeProgress('runtime', 'Running docker compose'), null);
+});
+
+test('hosted browser shards preserve every selected spec exactly once', () => {
+  const files = Array.from(
+    { length: 41 },
+    (_, i) => `app/client/tests/e2e/example-${i}.spec.ts`,
+  );
+  const plan = {
+    suites: ['client', 'server'],
+    operations: ['browser-fixtures', 'lifecycle', 'restore'],
+    files: {
+      pytest: Array.from({ length: 17 }, (_, i) => `test-${i}.py`),
+    },
+    browser: {
+      'browser-fixtures': files,
+      lifecycle: ['app/client/tests/e2e/live.spec.ts'],
+    },
+  };
+
+  const local = { plan, releaseSource: false };
+  assert.equal(partsFor(local).length, 11);
+  assert.deepEqual(
+    browserShardFiles(local, 'browser').sort(),
+    [...files].sort(),
+  );
+
+  const hosted = { ...local, browserShards: 4 };
+  const parts = partsFor(hosted);
+  assert.equal(parts.length, 14);
+  assert.deepEqual(
+    parts.filter((p) => p.startsWith('browser-')),
+    ['browser-1', 'browser-2', 'browser-3', 'browser-4'],
+  );
+
+  const selected = parts
+    .filter((p) => p.startsWith('browser-'))
+    .flatMap((p) => browserShardFiles(hosted, p));
+
+  assert.deepEqual(selected.sort(), [...files].sort());
+  assert.equal(new Set(selected).size, files.length);
+
+  const reduced = {
+    ...hosted,
+    plan: {
+      ...plan,
+      browser: { ...plan.browser, 'browser-fixtures': files.slice(0, 2) },
+    },
+  };
+  assert.deepEqual(
+    partsFor(reduced).filter((p) => p.startsWith('browser-')),
+    ['browser-1', 'browser-2'],
+  );
+  assert.throws(() => browserShardFiles(reduced, 'browser-3'));
+});
+
+test('browser duration estimates balance files deterministically', () => {
+  const files = Array.from({ length: 8 }, (_, i) => `spec-${i}`);
+  const weights = Object.fromEntries(files.map((file, i) => [file, 8 - i]));
+  const groups = distributeBrowser(files, weights);
+  const loads = groups.map((group) =>
+    group.reduce((sum, file) => sum + weights[file], 0),
+  );
+
+  assert.equal(groups.length, 4);
+  assert.deepEqual(loads, [9, 9, 9, 9]);
+  assert.deepEqual(groups.flat().sort(), [...files].sort());
+  assert.deepEqual(distributeBrowser([...files].reverse(), weights), groups);
+});
+
+test('browser progress supports hosted shards', () => {
+  assert.equal(
+    nativeProgress(
+      'browser-4',
+      'Running 4 tests using 2 workers\n  ✓ 1 test\n',
+    ),
+    '25% tests (1/4)',
+  );
 });
