@@ -2,7 +2,7 @@
 
 ## Installation and topology
 
-Start with the [production installer](../README.md#one-command-installation) in an interactive Linux or WSL 2 terminal. Run them as the account that will own the instance. The host check identifies the distribution and architecture, checks Compose and the local Linux daemon, and requests consent for any Ubuntu package or permission changes. Docker Desktop users can enable WSL integration and use the existing Engine. Source builds require Git and Buildx. Image installs use the published runtime and require neither tool.
+Start with the [production installer](../README.md#production-setup) in an interactive Linux or WSL 2 terminal. Run them as the account that will own the instance. The host check identifies the distribution and architecture, checks Compose and the local Linux daemon, and requests consent for any Ubuntu package or permission changes. Docker Desktop users can enable WSL integration and use the existing Engine. Source builds require Git and Buildx. Image installs use the published runtime and require neither tool.
 
 To inspect a script first, download and open the entry point, then run it. Substitute `install-dev.sh` for development.
 

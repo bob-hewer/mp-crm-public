@@ -5,6 +5,21 @@
 
 # MP CRM
 
+**Contents**
+
+- [In the beninging](#in-the-beninging)
+- [So, what is MP CRM?](#so-what-is-mp-crm)
+- [Features](#features)
+- [Project Status](#project-status)
+- [Quick start](#quick-start)
+  - [Production Setup](#production-setup)
+  - [Development setup](#development-setup)
+- [Disposable test stands](#disposable-test-stands)
+- [Technology Stack](#technology-stack)
+- [Documentation](#documentation)
+- [Contributing](#contributing)
+- [License](#license)
+
 ## In the beninging
 
 I'm a music producer and arranger by profession, but oddly enough, a significant part of my work has nothing to do with music. It's about managing time, projects, clients, and a bit of finances. I spent about a year and a half looking for a system that would bring all of this together in one place. I tried a bunch of paid, free and open-source solutions, low-code and no-code platforms - and none of them met what seemed like fairly basic requirements. They all had their pros, but the cons and missing features outweighed them. Or maybe what seemed basic to me wasn't actually all that obvious. If I could combine them all, they'd cover everything I needed, but alas.
@@ -43,9 +58,11 @@ That said, MP CRM is still in alpha. Expect bugs, missing features, questionable
 
 Feedback, bug reports, and suggestions are very much appreciated.
 
-## One-command installation
+## Quick start
 
-Run the following command in Bash on Linux or WSL 2 to install MP CRM for production use:
+### Production Setup
+
+Run the following command:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/bob-hewer/\
@@ -56,9 +73,9 @@ The interactive installer prepares the required infrastructure, installs a publi
 
 See the [Operations Guide](docs/OPERATIONS.md) for additional deployment options.
 
-## Development setup
+### Development setup
 
-### 1. Prepare the development environment
+#### 1. Prepare the development environment
 
 For a new checkout:
 
@@ -79,7 +96,7 @@ It does not build or start the application.
 
 Open a new Bash terminal if the installation changed your PATH, then navigate to the repository root.
 
-### 2. Install project dependencies
+#### 2. Install project dependencies
 
 ```bash
 pnpm setup:dev
@@ -89,7 +106,7 @@ Installs the locked project dependencies, prepares the Python virtual environmen
 
 Run this command again when switching to a branch with different dependencies.
 
-### 3. Start the development stack
+#### 3. Start the development stack
 
 ```bash
 pnpm dev
@@ -99,7 +116,7 @@ Builds the development image, initializes the instance on its first launch, and 
 
 Frontend source changes are reflected through hot module replacement.
 
-### 4. Stop the development stack
+#### 4. Stop the development stack
 
 ```bash
 pnpm dev:down
@@ -107,7 +124,7 @@ pnpm dev:down
 
 Stops the development instance without deleting its data or configuration.
 
-### 5. Rebuild the development stack
+#### 5. Rebuild the development stack
 
 ```bash
 mkdir -p -m 700 "$HOME/mp-crm-backups"
@@ -117,7 +134,7 @@ pnpm dev:reload \
 
 Builds an updated image, backs up the existing instance, and applies the changes while preserving its data. Use this after changing backend code or other image build inputs.
 
-### 6. Check your changes
+#### 6. Check your changes
 
 ```bash
 pnpm lint

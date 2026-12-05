@@ -129,7 +129,7 @@ def wait_for(client: httpx.Client, url: str, status: int, body: object) -> None:
     while time.monotonic() < deadline:
         try:
             request(client, url, "/api/health/ready", status, body)
-        except (httpx.HTTPError, RecoveryError):
+        except httpx.HTTPError, RecoveryError:
             time.sleep(0.25)
         else:
             return

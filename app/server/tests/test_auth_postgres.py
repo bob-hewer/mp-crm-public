@@ -583,7 +583,8 @@ def test_validation_does_not_echo_password_and_body_limit_is_enforced() -> None:
             "severity",
             "details",
         }
-        assert error["message"] == "actorId: Extra inputs are not permitted"
+        assert error["message"] == "Unexpected field"
+        assert "actorId" not in result.text
         assert error["details"] == {
             "validationReasons": ["Unexpected field"],
             "validationMessages": [

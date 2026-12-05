@@ -70,8 +70,8 @@ def main() -> None:
             first_basetemp = validate_created_basetemp(
                 run_probe(evidence_root / "first.txt"),
             )
-            sentinel = first_basetemp / "isolation-sentinel.txt"
-            sentinel.write_text(SENTINEL_CONTENT, encoding="utf-8")
+            sentinel_path = first_basetemp / "isolation-sentinel.txt"
+            sentinel_path.write_text(SENTINEL_CONTENT, encoding="utf-8")
             second_basetemp = validate_created_basetemp(
                 run_probe(evidence_root / "second.txt"),
             )
@@ -83,7 +83,7 @@ def main() -> None:
             ):
                 msg = "pytest basetemp is inside app/server"
                 raise RuntimeError(msg)
-            if sentinel.read_text(encoding="utf-8") != SENTINEL_CONTENT:
+            if sentinel_path.read_text(encoding="utf-8") != SENTINEL_CONTENT:
                 msg = "the second pytest run changed the first basetemp"
                 raise RuntimeError(msg)
             sys.stdout.write(f"first pytest basetemp: {first_basetemp}\n")
