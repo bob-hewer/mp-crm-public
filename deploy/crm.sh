@@ -16,6 +16,8 @@ Options:
   --publish-postgres     Publish the bundled development database on loopback
   --override FILE        Append a Compose overlay (compose.local.yaml publishes the diagnostic API port)
   --https                 Publish the built-in Caddy TLS listener
+  --external-proxy-network Connect web to an existing Docker proxy network
+  --external-data-network  Connect database and cache clients to an existing Docker network
   --release VERSION       Upgrade a managed installation to an exact release
   --release-assets DIR    Read release assets from a local directory
   --storage-hook FILE     Executable provider snapshot hook for an S3 instance
@@ -35,11 +37,11 @@ if [[ ${1:-} == link-release ]]; then
   [[ $# == 2 ]] || fail 'link-release requires an instance directory'
   instance=$(realpath -e -- "$2")
   [[ $(dirname "$root") == "$instance/.runtime/releases" && -f $root/deploy/release.json ]] || fail 'Expected a staged release below the instance'
-  for item in deploy compose.yaml compose.https.yaml compose.external-postgres.yaml LICENSE; do
+  for item in deploy compose.yaml compose.https.yaml compose.external-postgres.yaml compose.external-proxy.yaml compose.external-data.yaml LICENSE; do
     [[ -e $root/$item && ! -e $instance/$item && ! -L $instance/$item ]] || fail "Missing release file or occupied destination: $item"
   done
   ln -s -- "releases/$(basename "$root")" "$instance/.runtime/current-release"
-  for item in deploy compose.yaml compose.https.yaml compose.external-postgres.yaml LICENSE; do
+  for item in deploy compose.yaml compose.https.yaml compose.external-postgres.yaml compose.external-proxy.yaml compose.external-data.yaml LICENSE; do
     ln -s -- ".runtime/current-release/$item" "$instance/$item"
   done
   exit
@@ -69,6 +71,8 @@ development=false
 external_postgres=false
 local_cache=false
 https=false
+external_proxy_network=false
+external_data_network=false
 release_version=
 release_assets=
 storage_hook=
@@ -81,7 +85,7 @@ if [[ -f $root/.crm-options ]]; then
   options=()
   while IFS= read -r option || [[ -n $option ]]; do
     case $option in
-      --development|--external-postgres|--cache|--https|--publish-postgres) options+=("$option") ;;
+      --development|--external-postgres|--cache|--https|--publish-postgres|--external-proxy-network|--external-data-network) options+=("$option") ;;
       '') ;;
       *) fail 'Unrecognized installed option in .crm-options' ;;
     esac
@@ -97,6 +101,8 @@ while [[ ${1:-} == --* ]]; do
     --cache) local_cache=true ;;
     --publish-postgres) publish_postgres=true ;;
     --https) https=true ;;
+    --external-proxy-network) external_proxy_network=true ;;
+    --external-data-network) external_data_network=true ;;
     --release) release_version=${2:?Missing release version}; shift ;;
     --release-assets) release_assets=${2:?Missing asset directory}; shift ;;
     --local-image) local_image=true ;;
@@ -162,7 +168,12 @@ fi
 env_file=$(realpath -e -- "$env_file")
 compose=(docker compose --project-directory "$root" --env-file "$env_file" -f "$root/compose.yaml")
 if [[ -n $project_override ]]; then compose+=(--project-name "$project_override"); fi
+if $https && $external_proxy_network; then
+  fail 'Select either built-in HTTPS or an external proxy network'
+fi
 if $https; then compose+=(-f "$root/compose.https.yaml"); fi
+if $external_proxy_network; then compose+=(-f "$root/compose.external-proxy.yaml"); fi
+if $external_data_network; then compose+=(-f "$root/compose.external-data.yaml"); fi
 if $development; then compose+=(-f "$root/compose.development.yaml"); fi
 if $external_postgres; then compose+=(-f "$root/compose.external-postgres.yaml"); fi
 if $publish_postgres; then
@@ -189,6 +200,9 @@ configuration=$("${compose[@]}" --profile tools config --format json)
 if $managed; then
   ! $development || fail 'Development mode requires a source checkout'
   check_image_pin "$MP_CRM_IMAGE" "$configuration"
+fi
+if $external_proxy_network && $external_data_network; then
+  [[ $(setting networks external-web name) != "$(setting networks external-data name)" ]] || fail 'Use separate external proxy and data networks'
 fi
 project=$(setting name)
 [[ $project =~ ^[a-z0-9][a-z0-9_-]*$ ]] || fail 'Invalid Compose project name'
@@ -552,7 +566,7 @@ upgrade_release() (
   image_id "$image" >/dev/null
   for index in "${!candidate_compose[@]}"; do
     case ${candidate_compose[index]} in
-      "$root/compose.yaml"|"$root/compose.https.yaml"|"$root/compose.external-postgres.yaml")
+      "$root/compose.yaml"|"$root/compose.https.yaml"|"$root/compose.external-postgres.yaml"|"$root/compose.external-proxy.yaml"|"$root/compose.external-data.yaml")
         candidate_compose[index]="$stage/${candidate_compose[index]##*/}" ;;
     esac
   done
@@ -568,6 +582,8 @@ upgrade_release() (
   # The updated launcher owns the new version's migration and start procedures.
   # Release the old process lock when replacing the process.
   if $https; then explicit_options+=(--https); fi
+  if $external_proxy_network; then explicit_options+=(--external-proxy-network); fi
+  if $external_data_network; then explicit_options+=(--external-data-network); fi
   if $external_postgres; then explicit_options+=(--external-postgres); fi
   if $local_cache; then explicit_options+=(--cache); fi
   flock -u 9

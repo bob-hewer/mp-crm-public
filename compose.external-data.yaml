@@ -1,0 +1,21 @@
+# Keep application services private to the project and the trusted data network.
+services:
+  install:
+    networks: &data-networks
+      default: {}
+      external-data: {}
+  app:
+    networks: *data-networks
+  publisher:
+    networks: *data-networks
+  restore:
+    networks: *data-networks
+  worker:
+    networks: *data-networks
+  db-tools:
+    networks: *data-networks
+
+networks:
+  external-data:
+    external: true
+    name: ${MP_CRM_DATA_NETWORK:?Set the existing data network}

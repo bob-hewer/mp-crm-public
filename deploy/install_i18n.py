@@ -3,6 +3,20 @@
 import os
 
 RU = {
+    "HTTPS termination": "Настройка HTTPS",
+    "host-proxy": "Существующий reverse proxy на сервере",
+    "docker-proxy": "Существующий reverse proxy в Docker",
+    "Public HTTPS origin": "Публичный HTTPS-адрес",
+    "Internal HTTP port": "Внутренний HTTP-порт",
+    "Existing Docker proxy network": "Существующая Docker-сеть прокси",
+    "Unique web proxy alias": "Уникальный сетевой алиас приложения",
+    "Connect to an existing Docker data network?": "Подключить существующую Docker-сеть базы данных и кеша?",
+    "Existing Docker data network": "Существующая Docker-сеть данных",
+    "External proxy target: {upstream}": "Адрес приложения для внешнего прокси: {upstream}",
+    "External data network: {name}": "Внешняя сеть данных: {name}",
+    "Configure your HTTPS proxy for {origin} to forward all requests to {upstream}.": "Настройте HTTPS-прокси для {origin}, направив все запросы на {upstream}.",
+    "External proxy configured?": "Внешний прокси настроен?",
+    "Services are running. Rerun the same installer and select this directory to finish public readiness verification.": "Сервисы запущены. Повторно запустите тот же установщик и выберите этот каталог для завершения проверки публичного адреса.",
     "Development source": "Источник исходного кода",
     "existing": "Использовать существующий локальный репозиторий",
     "clone": "Клонировать репозиторий и выбрать ветку",

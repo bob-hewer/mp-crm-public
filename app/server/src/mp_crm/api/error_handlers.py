@@ -16,7 +16,7 @@ from sqlalchemy.exc import DBAPIError, IntegrityError, SQLAlchemyError
 from starlette.exceptions import HTTPException
 from starlette.websockets import WebSocket
 
-from mp_crm.api.error_registry import classified_error
+from mp_crm.api.error_registry import ERROR_REGISTRY, classified_error
 from mp_crm.api.integrity_errors import integrity_message
 from mp_crm.api.validation_messages import rule_message, validation_message
 from mp_crm.calculations.errors import CalculationError
@@ -170,6 +170,54 @@ _ERROR_POLICIES: tuple[
     (TrashRetentionExpiredError, 410, "TRASH_RETENTION_EXPIRED", None),
     ((IdentityConflictError, VersionConflictError), 409, "CONFLICT", None),
 )
+
+
+def upload_guard_error(request: Request, error: Exception) -> JSONResponse:
+    """Reject pre-routing failures using only fixed public messages."""
+    if isinstance(error, ApiAuthenticationRequiredError):
+        return error_response(
+            request,
+            401,
+            "AUTHENTICATION_REQUIRED",
+            "An active API key is required",
+            {"WWW-Authenticate": "Bearer"},
+        )
+    if isinstance(error, LoginRateLimitedError):
+        return error_response(
+            request,
+            429,
+            "RATE_LIMITED",
+            "Too many login attempts; try again later",
+            {"Retry-After": str(error.retry_after)},
+        )
+    for error_types, status_code, code, message in _ERROR_POLICIES:
+        if isinstance(error, error_types):
+            return error_response(
+                request,
+                status_code,
+                code,
+                message or ERROR_REGISTRY[code].description,
+            )
+    if isinstance(error, HTTPException):
+        return error_response(
+            request,
+            error.status_code,
+            "REQUEST_REJECTED",
+            "Request could not be processed",
+        )
+    if isinstance(
+        error, (IdentityValidationError, RecordError, RequestValidationError)
+    ):
+        return error_response(
+            request, 422, "VALIDATION_FAILED", "Request fields are invalid"
+        )
+    logger.error("Backup upload guard failed: %s", type(error).__name__)
+    status, code, public_message = (
+        (503, "SERVICE_UNAVAILABLE", "Required service is temporarily unavailable")
+        if isinstance(error, (SQLAlchemyError, HashingError, IdentitySchemaError))
+        else (500, "INTERNAL_ERROR", "Request could not be completed")
+    )
+    return error_response(request, status, code, public_message)
 
 
 @overload

@@ -6,7 +6,7 @@ from starlette.exceptions import HTTPException
 from starlette.requests import Request
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from mp_crm.api.error_handlers import error_response, expected_error
+from mp_crm.api.error_handlers import error_response, upload_guard_error
 from mp_crm.core.configuration.backup_archive import MAX_COMPRESSED
 
 MAX_ARCHIVE_REQUEST = 4 * ((MAX_COMPRESSED + 2) // 3) + 2 * 1024 * 1024
@@ -33,7 +33,7 @@ class BackupUploadGuard:
         try:
             await self.authorize(request)
         except Exception as exc:  # noqa: BLE001 - common HTTP exception mapping.
-            response = await expected_error(request, exc)
+            response = upload_guard_error(request, exc)
             await response(scope, receive, send)
             return
         raw_length = request.headers.get("content-length", "0")
@@ -59,4 +59,4 @@ class BackupUploadGuard:
         try:
             await self.app(scope, limited, send)
         except HTTPException as exc:
-            await (await expected_error(request, exc))(scope, receive, send)
+            await upload_guard_error(request, exc)(scope, receive, send)

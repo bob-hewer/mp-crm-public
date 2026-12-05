@@ -150,6 +150,7 @@ esac
                         else []
                     ),
                     ("Source branch or tag", ""),
+                    ("HTTPS termination", ""),
                     ("Public domain", ""),
                     ("Web port", ""),
                     ("HTTP redirect port", ""),
@@ -404,6 +405,50 @@ esac
         self.assertTrue(installer.valid_email("User.Name+crm@example.org"))
         for mailbox in ("two..dots@example.org", "user@-host.org", "юзер@example.org"):
             self.assertFalse(installer.valid_email(mailbox))
+
+    def test_external_proxy_modes(self):
+        from unittest.mock import patch
+
+        answers = {
+            "HTTPS termination": "docker-proxy",
+            "Public HTTPS origin": "https://crm.example.org",
+            "Existing Docker proxy network": "shared-web",
+            "Unique web proxy alias": "crm-test-web",
+        }
+
+        def answer(label, default="", choices=(), **kwargs):
+            return answers.get(label, default)
+
+        env, options = {}, []
+        with patch.object(installer, "ask", answer):
+            installer.network(env, options, "prod")
+
+        self.assertEqual(options, ["--external-proxy-network"])
+        self.assertEqual(env["MP_CRM_PROXY_NETWORK"], "shared-web")
+        self.assertEqual(
+            installer.proxy_upstream(env, options),
+            "http://crm-test-web:3200",
+        )
+        self.assertTrue(installer.valid_proxy_alias("crm-test-web"))
+        self.assertFalse(installer.valid_proxy_alias("web"))
+        self.assertTrue(installer.valid_https_origin("https://crm.example.org:8443"))
+        self.assertFalse(installer.valid_https_origin("http://crm.example.org"))
+        self.assertFalse(installer.valid_https_origin("https://crm.example.org/path"))
+        self.assertFalse(installer.valid_https_origin("https://user@crm.example.org"))
+
+        answers["HTTPS termination"] = "host-proxy"
+        env, options = {}, []
+        with (
+            patch.object(installer, "ask", answer),
+            patch.object(installer, "published_port", return_value="3300"),
+        ):
+            installer.network(env, options, "prod")
+
+        self.assertEqual(options, [])
+        self.assertEqual(
+            installer.proxy_upstream(env, options),
+            "http://127.0.0.1:3300",
+        )
 
     def test_external_service_url_contract(self):
         self.assertTrue(installer.valid_redis_url("rediss://user:p%40ss@cache.local/1"))

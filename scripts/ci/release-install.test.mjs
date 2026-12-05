@@ -68,6 +68,10 @@ sys.stdout.buffer.write((base / file).read_bytes())
   const digest = 'sha256:' + 'b'.repeat(64);
   const candidate = `ghcr.io/${project}@${digest}`;
   const commit = 'a'.repeat(40);
+  writeFileSync(
+    join(temp, '.env.example'),
+    'MP_CRM_IMAGE=' + candidate + '\n',
+  );
   // Archive only the operational files, using the same relative paths as a release.
   const archive = join(temp, name);
   writeFileSync(
@@ -80,6 +84,9 @@ sys.stdout.buffer.write((base / file).read_bytes())
     'compose.yaml',
     'compose.https.yaml',
     'compose.external-postgres.yaml',
+    'compose.external-proxy.yaml',
+    'compose.external-data.yaml',
+    'deploy/INSTALL.md',
     'deploy/crm.sh',
     'deploy/release.py',
     'deploy/storage_snapshot.py',
@@ -88,6 +95,7 @@ sys.stdout.buffer.write((base / file).read_bytes())
     temp,
     '--transform=s#^release.json$#deploy/release.json#',
     'release.json',
+    '.env.example',
   ]);
   const checksum = sha256(readFileSync(archive));
   writeFileSync(
@@ -117,6 +125,10 @@ sys.stdout.buffer.write((base / file).read_bytes())
   const result = command('fetch', version, destination);
   assert.equal(result.status, 0, result.stderr);
   assert.equal(result.stdout.trim(), candidate);
+  assert.equal(
+    readFileSync(join(destination, '.env.example'), 'utf8'),
+    'MP_CRM_IMAGE=' + candidate + '\n',
+  );
   assert.deepEqual(
     JSON.parse(readFileSync(join(destination, 'deploy/release.json'))),
     {

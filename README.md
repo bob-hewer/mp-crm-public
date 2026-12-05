@@ -71,6 +71,10 @@ mp-crm-public/main/deploy/install-prod.sh | bash
 
 The interactive installer prepares the required infrastructure, installs a published release or builds from source, configures the instance, creates the administrator account, and starts the services.
 
+The installer supports both bundled infrastructure and existing PostgreSQL, Redis, reverse proxy, and S3-compatible storage services.
+
+Prefer configuring Docker Compose yourself? Download the deployment archive from [GitHub Releases](https://github.com/bob-hewer/mp-crm-public/releases), copy its `.env.example` to `.env`, and follow the included installation guide.
+
 See the [Operations Guide](docs/OPERATIONS.md) for additional deployment options.
 
 ### Development setup

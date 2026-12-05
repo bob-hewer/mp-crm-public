@@ -207,7 +207,90 @@ def published_port(label, bind, default, exclude=None):
         say("This port is occupied. Choose another port.")
 
 
+def valid_https_origin(value):
+    try:
+        parsed = urlsplit(value)
+        return bool(
+            parsed.scheme == "https"
+            and parsed.hostname
+            and valid_host(parsed.hostname)
+            and parsed.port != 0
+            and not parsed.netloc.endswith(":")
+            and parsed.username is None
+            and parsed.password is None
+            and value == "https://" + parsed.netloc
+        )
+    except ValueError:
+        return False
+
+
+def valid_docker_network(value):
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", value):
+        return False
+    if value in ("bridge", "host", "none"):
+        return False
+    result = subprocess.run(
+        ["docker", "network", "inspect", "--", value],
+        capture_output=True,
+        text=True,
+    )
+    if result.returncode:
+        return False
+    network = json.loads(result.stdout)[0]
+    return network["Name"] == value and (
+        network["Driver"] == "bridge"
+        or (network["Driver"] == "overlay" and network["Attachable"])
+    )
+
+
+def valid_proxy_alias(value):
+    return bool(
+        re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", value)
+        and value not in {
+            "web", "app", "db", "redis", "install", "publisher",
+            "restore", "worker", "db-tools", "vite",
+        }
+    )
+
+
+def proxy_upstream(env, options):
+    if "--development" in options or "--https" in options:
+        return None
+    if "--external-proxy-network" in options:
+        return "http://" + env["MP_CRM_WEB_PROXY_ALIAS"] + ":3200"
+    return "http://127.0.0.1:" + env["WEB_PORT"]
+
+
 def network(env, options, mode):
+    if mode != "dev":
+        tls_mode = ask(
+            "HTTPS termination",
+            "bundled",
+            ("bundled", "host-proxy", "docker-proxy"),
+        )
+        if tls_mode != "bundled":
+            env["MP_CRM_AUTH_WEB_ORIGIN"] = ask(
+                "Public HTTPS origin", valid=valid_https_origin
+            )
+            env["WEB_HOST"] = "127.0.0.1"
+            if tls_mode == "host-proxy":
+                env["WEB_PORT"] = published_port(
+                    "Internal HTTP port", "127.0.0.1", 3200
+                )
+            else:
+                env["WEB_PORT"] = "3200"
+                env["MP_CRM_PROXY_NETWORK"] = ask(
+                    "Existing Docker proxy network",
+                    valid=valid_docker_network,
+                )
+                env["MP_CRM_WEB_PROXY_ALIAS"] = ask(
+                    "Unique web proxy alias",
+                    "mp-crm-web-" + secrets.token_hex(4),
+                    valid=valid_proxy_alias,
+                )
+                options.append("--external-proxy-network")
+            return "https"
+
     domain = ask(
         "Public domain or localhost for local use", "localhost", valid=valid_domain
     ).lower()
@@ -239,6 +322,19 @@ def network(env, options, mode):
 def dependencies(env, options):
     db = ask("PostgreSQL", "bundled", ("bundled", "external"))
     cache = ask("Redis", "bundled", ("bundled", "external", "disabled"))
+    if "external" in (db, cache) and ask(
+        "Connect to an existing Docker data network?",
+        "no",
+        ("yes", "no"),
+    ) == "yes":
+        env["MP_CRM_DATA_NETWORK"] = ask(
+            "Existing Docker data network",
+            valid=lambda value: (
+                value != env.get("MP_CRM_PROXY_NETWORK")
+                and valid_docker_network(value)
+            ),
+        )
+        options.append("--external-data-network")
     customize = (
         ask("Customize database and cache settings?", "no", ("yes", "no")) == "yes"
     )
@@ -251,14 +347,10 @@ def dependencies(env, options):
         env["MP_CRM_DATABASE_HOST"] = ask(
             "PostgreSQL hostname", valid=lambda x: valid_host(x) and x != "db"
         )
-        env["MP_CRM_DATABASE_SSLMODE"] = (
-            ask(
-                "Database TLS mode",
-                "verify-full",
-                ("verify-full", "require", "prefer", "disable"),
-            )
-            if customize
-            else "verify-full"
+        env["MP_CRM_DATABASE_SSLMODE"] = ask(
+            "Database TLS mode",
+            "verify-full",
+            ("verify-full", "require", "prefer", "disable"),
         )
         if env["MP_CRM_DATABASE_SSLMODE"] == "verify-full":
             env["MP_CRM_DATABASE_SSLROOTCERT"] = "system"
@@ -589,6 +681,15 @@ def start(root, state, credentials=None):
         run(crm + ["start"], cwd=root)
     run(crm + ["check-services"], cwd=root)
     _, origin, cookie_name = installed_settings(root)
+    if state.get("proxy_upstream") and state["phase"] != "ready":
+        say(tr(
+            "Configure your HTTPS proxy for {origin} to forward all requests to {upstream}.",
+            origin=origin,
+            upstream=state["proxy_upstream"],
+        ))
+        if ask("External proxy configured?", "no", ("yes", "no")) != "yes":
+            say("Services are running. Rerun the same installer and select this directory to finish public readiness verification.")
+            return
     ready(origin, caddy_trust(root, origin), cookie_name)
     state["phase"] = "ready"
     store_state(root, state)
@@ -1173,6 +1274,11 @@ def configure_instance(root, stage, mode, version, revision, assets, *, existing
                 port=redis.port or 6379,
             )
         )
+    upstream = proxy_upstream(env, options)
+    if upstream:
+        say(tr("External proxy target: {upstream}", upstream=upstream))
+    if env.get("MP_CRM_DATA_NETWORK"):
+        say(tr("External data network: {name}", name=env["MP_CRM_DATA_NETWORK"]))
     if files == "s3":
         say(
             tr(
@@ -1351,6 +1457,9 @@ def prepare(
         "username": credentials.username,
         "display_name": credentials.display_name,
     }
+    upstream = proxy_upstream(env, options)
+    if upstream:
+        state["proxy_upstream"] = upstream
     if mode == "prod":
         bundle = stage / ".runtime" / "releases" / version
         bundle.mkdir(parents=True)

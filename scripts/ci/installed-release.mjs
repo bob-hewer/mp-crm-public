@@ -37,7 +37,18 @@ try {
     'link-release',
     instance,
   ]);
+  const template = readFileSync(join(bundle, '.env.example'), 'utf8');
+  assert.equal(template.match(/^MP_CRM_IMAGE=(.*)$/m)?.[1], image);
   const settings = {
+    ...Object.fromEntries(
+      template
+        .split('\n')
+        .filter((line) => /^[A-Z][A-Z_0-9]*=/.test(line))
+        .map((line) => {
+          const index = line.indexOf('=');
+          return [line.slice(0, index), line.slice(index + 1)];
+        }),
+    ),
     COMPOSE_PROJECT_NAME: project,
     POSTGRES_USER: 'mp_crm_owner',
     POSTGRES_PASSWORD: randomUUID(),

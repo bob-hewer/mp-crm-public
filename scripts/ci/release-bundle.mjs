@@ -66,6 +66,9 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       'compose.yaml',
       'compose.https.yaml',
       'compose.external-postgres.yaml',
+      'compose.external-proxy.yaml',
+      'compose.external-data.yaml',
+      'deploy/INSTALL.md',
       'deploy/crm.sh',
       'deploy/release.py',
       'deploy/storage_snapshot.py',
@@ -76,7 +79,18 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     });
     execFileSync('tar', ['-xf', '-', '-C', directory], { input: source });
     const manifest = 'deploy/release.json';
-    paths.push(manifest);
+    const template = execFileSync(
+      'git',
+      ['show', head + ':deploy/prod.env.example'],
+      { encoding: 'utf8' },
+    );
+    if (template.match(/^MP_CRM_IMAGE=.*$/gm)?.length !== 1)
+      throw new Error('Production template must declare exactly one image');
+    writeFileSync(
+      join(directory, '.env.example'),
+      template.replace(/^MP_CRM_IMAGE=.*$/m, `MP_CRM_IMAGE=${reference}`),
+    );
+    paths.push(manifest, '.env.example');
     writeFileSync(
       join(directory, manifest),
       JSON.stringify({ version, commit: head, image: reference }, null, 2) +

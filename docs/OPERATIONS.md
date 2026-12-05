@@ -16,9 +16,9 @@ Production defaults to the latest stable release when available. Choose an exact
 
 Use ↑ and ↓ to highlight an option and Enter to confirm. On a basic terminal, type the option number and press Enter. Choose the wizard language (English by default, or Russian). In production, choose a published release or a build from source. If the release catalogue is empty, the wizard offers to continue with a source build. Accept the suggested installation directory or enter your own. The installer allocates the Compose project name, checks existing containers, networks and retained volumes, and picks a free suffix for additional instances. Production projects start with `mp-crm`, then `mp-crm-2`. New development projects use a unique `mp-crm-dev-` name with a random suffix. Compose appends the service name and replica number to each container name. You can override the proposed web ports.
 
-Enter a public domain to serve HTTPS through the bundled Caddy, or accept `localhost` to bind only to loopback. For a public domain, point DNS at the server and allow the HTTP challenge and HTTPS ports before starting. Local development uses HTTP. Local production uses HTTPS and writes Caddy’s public certificate to `.runtime/caddy-root.crt`. To trust this instance in a Windows browser, import that certificate into the current user’s Trusted Root Certification Authorities after checking that it came from your installation. For a manually configured external reverse proxy, see the TLS instructions below.
+Enter a public domain to serve HTTPS through the bundled Caddy, or accept `localhost` to bind only to loopback. For a public domain, point DNS at the server and allow the HTTP challenge and HTTPS ports before starting. Local development uses HTTP. Local production uses HTTPS and writes Caddy’s public certificate to `.runtime/caddy-root.crt`. To trust this instance in a Windows browser, import that certificate into the current user’s Trusted Root Certification Authorities after checking that it came from your installation. Alternatively, choose an existing reverse proxy on the host or in Docker. The installer asks for the public HTTPS origin and either a private HTTP port or an existing Docker network and a unique web alias.
 
-PostgreSQL and Redis both run inside the project by default. Their ports stay private. Accept the defaults to generate service passwords, or choose to customize the database name, owner, passwords, internal ports and Redis namespace. A blank namespace uses the application's default in a dedicated Redis. When sharing an external Redis, the installer allocates a unique prefix if you leave it blank. An external PostgreSQL instance needs a dedicated database and an owner with role provisioning privileges.
+PostgreSQL and Redis both run inside the project by default. Their ports stay private. Accept the defaults to generate service passwords, or choose to customize the database name, owner, passwords, internal ports and Redis namespace. A blank namespace uses the application's default in a dedicated Redis. When sharing an external Redis, the installer allocates a unique prefix if you leave it blank. An external PostgreSQL instance needs a dedicated empty database and an owner with role provisioning privileges. External database and cache clients can join an existing trusted Docker data network. The PostgreSQL TLS mode is selected independently of the application's HTTPS configuration.
 
 Enter the first administrator’s email, login and display name. Type and confirm a password of 14–1024 characters, or press Enter to generate one. Near the end the wizard offers external S3-compatible file storage. Press Enter to keep attachments on a local volume. Choosing S3 opens the endpoint, bucket, region and credential prompts. Review the summary. For production, press Enter to install and start, or choose No to cancel. The development installer prepares the configuration without starting services.
 
@@ -37,7 +37,7 @@ bash deploy/crm.sh start
 
 The installer saves the selected topology in `.crm-options`. The launcher applies it to every command. Use `bash deploy/crm.sh compose ps` for direct Compose access with the same files, profiles, project and image. Verified release files are kept under `.runtime/releases/`; keep the active release link and `.runtime` with the instance.
 
-If production installation is interrupted, rerun the same installer, select the same distribution and directory, and confirm resume. For a prepared development checkout, rerun `pnpm dev` to finish initialization. Once configuration has been committed, it is retained along with the project volumes. If the bootstrap had already succeeded, the original password still applies. An unrecognized nonempty production destination is rejected. Development can use an existing Git checkout without replacing its source or configuration. See [Development Environment](DEVELOPMENT.md#development-environment) for tool preparation and the separate startup steps. Manual configurations can still be prepared from `deploy/prod.env.example` and managed directly with the launcher.
+If production installation is interrupted, rerun the same installer, select the same distribution and directory, and confirm resume. For a prepared development checkout, rerun `pnpm dev` to finish initialization. Once configuration has been committed, it is retained along with the project volumes. If the bootstrap had already succeeded, the original password still applies. An unrecognized nonempty production destination is rejected. Development can use an existing Git checkout without replacing its source or configuration. See [Development Environment](DEVELOPMENT.md#development-environment) for tool preparation and the separate startup steps. Manual installations can use the deployment archive, its production `.env.example`, and the included [installation guide](../deploy/INSTALL.md). Source checkouts also provide `deploy/prod.env.example`.
 
 See the [complete environment reference](../.env.example) for optional Compose
 settings, their defaults, and variables accepted by standalone processes.
@@ -62,6 +62,31 @@ and configure the outer proxy to support WebSocket upgrades and stream SSE
 and large request and response bodies. Configure HTTPS as the public origin
 in MP CRM. If the external proxy is on a different machine, restrict access
 to the Caddy listener to that proxy.
+
+### Reverse proxy on an existing Docker network
+
+Select the Docker reverse proxy option in the installer, or set
+`MP_CRM_PROXY_NETWORK` and `MP_CRM_WEB_PROXY_ALIAS` in a manual configuration.
+Use `--external-proxy-network` with the launcher or include
+`compose.external-proxy.yaml` in the direct Compose configuration.
+
+Only the internal `web` service joins the proxy network. It keeps its
+HTTP listener on port 3200 without publishing a host port. Use a unique
+network alias for each installation.
+
+For example, configure an existing Caddy instance as follows:
+
+    crm.example.com {
+        reverse_proxy mp-crm-web:3200
+    }
+
+The public origin is `https://crm.example.com`. Do not enable the built-in
+HTTPS overlay in this configuration.
+
+The installer does not modify the existing reverse proxy. After starting
+the application, it displays the upstream address and asks whether the
+proxy is configured. If it is not ready, the installation can be resumed
+later without losing configuration or administrator credentials.
 
 ### TLS at Caddy
 
@@ -91,6 +116,21 @@ material may contain secret settings.
 
 ## External services
 
+### Existing Docker data network
+
+Set `MP_CRM_DATA_NETWORK` to an existing trusted network and enable
+`--external-data-network` in the launcher, or add
+`compose.external-data.yaml` when using Compose directly.
+
+The installer, application, publisher, worker, restore service and database
+tools join this network while retaining their private project network.
+The internal web service does not join the data network.
+
+Database and cache endpoints must resolve inside their client containers.
+Use separate proxy and data networks. External networks remain under the
+operator's control and are not created or removed by the installer.
+
+
 ### PostgreSQL
 
 Provision a fresh PostgreSQL 18 database and an installer login that owns that
@@ -112,7 +152,7 @@ bash deploy/crm.sh --external-postgres start
 bash deploy/crm.sh --external-postgres status
 ```
 
-For verified TLS, set `MP_CRM_DATABASE_SSLMODE=verify-full` and
+On a trusted private Docker network without database TLS, explicitly select `MP_CRM_DATABASE_SSLMODE=disable`. On untrusted networks, use verified TLS. For verified TLS, set `MP_CRM_DATABASE_SSLMODE=verify-full` and
 `MP_CRM_DATABASE_SSLROOTCERT=system` for a certificate chained to the
 container's system certificate authorities. For a private CA, set the latter
 variable to `/run/postgres-ca.pem` and pass `--override /path/to/postgres-tls.yaml`
