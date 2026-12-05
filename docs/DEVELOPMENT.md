@@ -173,7 +173,9 @@ bundled Redis, private Compose resources and generated credentials.
 
 The registry is stored under `~/.local/state/mp-crm/test-stands/`, separately
 for each Docker Engine. Stands can be managed across local Git worktrees.
-The startup command prints the browser address and administrator credentials.
+The startup command prints the browser address, administrator login,
+and a command to read the password from the private environment file.
+Passwords are not printed automatically.
 
 `test-down.sh` accepts a stand identifier, an interactive selection, or
 an explicit `--all` option. Destruction requires both a valid registry

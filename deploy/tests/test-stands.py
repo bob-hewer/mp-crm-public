@@ -53,6 +53,8 @@ class TestStandContracts(unittest.TestCase):
                 "http://127.0.0.1:43210",
             )
 
+            self.assertEqual((directory / ".env").stat().st_mode & 0o777, 0o600)
+
             for section in ("services", "networks", "volumes"):
                 for resource in config[section].values():
                     self.assertEqual(

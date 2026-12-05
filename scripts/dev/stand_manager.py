@@ -7,6 +7,7 @@ import json
 import os
 import re
 import secrets
+import shlex
 import shutil
 import socket
 import subprocess
@@ -234,9 +235,13 @@ def validate_configuration(config, identifier, port):
 def prepare(docker, directory, identifier, port):
     values = settings(identifier, port)
 
-    (directory / ".env").write_text(
-        "".join(f"{key}={value}\n" for key, value in values.items())
+    fd = os.open(
+        directory / ".env",
+        os.O_WRONLY | os.O_CREAT | os.O_EXCL,
+        0o600,
     )
+    with os.fdopen(fd, "w") as out:
+        out.writelines(f"{key}={value}\n" for key, value in values.items())
 
     # Keep the exact Compose configuration used at creation time.
     shutil.copyfile(ROOT / "compose.yaml", directory / "compose.yaml")
@@ -368,7 +373,9 @@ def start(docker, state, requested_port):
     print(f"Commit:   {metadata['commit']}")
     print(f"URL:      {origin}")
     print(f"Login:    {values['BOOTSTRAP_ADMIN_EMAIL']}")
-    print(f"Password: {values['BOOTSTRAP_ADMIN_PASSWORD']}")
+    env_path = shlex.quote(str(directory / ".env"))
+    print("Read the administrator password locally:")
+    print(f"  sed -n 's/^BOOTSTRAP_ADMIN_PASSWORD=//p' -- {env_path}")
     print(f"State:    {directory}")
     print(f"Remove:   bash scripts/dev/test-down.sh {identifier}")
 
