@@ -329,22 +329,17 @@ def _infrastructure_error(request: Request, error: Exception) -> JSONResponse:
 def _request_validation_error(
     request: Request, error: RequestValidationError
 ) -> JSONResponse:
-    # Field paths and validator messages explain the failure. Never expose
-    # Pydantic's input/context values: request bodies may contain secrets.
-    details: list[str] = []
+    # Never expose Pydantic's raw paths, messages, input or context.
     reasons: list[str] = []
     messages: list[dict[str, object]] = []
     fields = _request_field_names(request)
     for item in error.errors():
-        path = ".".join(str(part) for part in item["loc"] if part != "body")
-        message = str(item["msg"])
-        details.append(f"{path}: {message}" if path else message)
         # Dictionary keys and custom validator messages may contain input. Only
         # the first declared field and a fixed reason may be copied or persisted.
         loc = list(item["loc"])
         if loc and loc[0] in {"body", "query", "path", "header", "cookie"}:
             loc = loc[1:]
-        field = str(loc[0]) if loc and loc[0] in fields else ""
+        field = next((name for name in fields if loc and name == loc[0]), "")
         reason, key = _TRANSPORT_REASONS.get(
             str(item["type"]), ("Invalid request value", "apiValidationGeneral")
         )
@@ -352,13 +347,14 @@ def _request_validation_error(
         localized = validation_message(key, field or None)
         if len(messages) < _MAX_VALIDATION_REASONS and localized not in messages:
             messages.append(localized)
+    public_reasons = list(dict.fromkeys(reasons))[:_MAX_VALIDATION_REASONS]
     return error_response(
         request,
         422,
         "VALIDATION_FAILED",
-        "; ".join(details) or "Request fields are invalid",
+        "; ".join(public_reasons) or "Request fields are invalid",
         details={
-            "validationReasons": list(dict.fromkeys(reasons))[:_MAX_VALIDATION_REASONS],
+            "validationReasons": public_reasons,
             "validationMessages": messages,
         },
     )

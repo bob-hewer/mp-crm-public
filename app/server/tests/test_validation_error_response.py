@@ -4,7 +4,7 @@ from http import HTTPStatus
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from pydantic import BaseModel
+from pydantic import BaseModel, field_validator
 
 from mp_crm.api.error_handlers import install_error_handlers
 from mp_crm.calculations.catalogue import CalculationCatalogue
@@ -43,6 +43,46 @@ def test_request_validation_is_safe_and_does_not_raise_in_handler() -> None:
         }
     ]
     assert "private-secret" not in response.text
+
+
+class NestedInput(BaseModel):
+    attributes: dict[str, int]
+    label: str
+
+    @field_validator("label")
+    @classmethod
+    def reject_label(cls, value: str) -> str:
+        message = f"Rejected: {value}"
+        raise ValueError(message)
+
+
+def test_request_validation_redacts_nested_keys_and_validator_values() -> None:
+    app = FastAPI()
+    install_error_handlers(app)
+
+    @app.post("/validate")
+    def validate(value: NestedInput) -> dict[str, int]:
+        return value.attributes
+
+    response = TestClient(app).post(
+        "/validate",
+        json={"attributes": {"private-key": "invalid"}, "label": "private-value"},
+    )
+    assert response.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
+    error = response.json()["error"]
+    assert error["code"] == "VALIDATION_FAILED"
+    reasons = [
+        "attributes: Expected an integer",
+        "label: Invalid request value",
+    ]
+    assert error["message"] == "; ".join(reasons)
+    assert error["details"]["validationReasons"] == reasons
+    messages = error["details"]["validationMessages"]
+    assert [(item["key"], item["field"]) for item in messages] == [
+        ("apiValidationInteger", "attributes"),
+        ("apiValidationGeneral", "label"),
+    ]
+    assert "private-" not in response.text
 
 
 def test_domain_field_rule_is_copyable_without_the_submitted_value() -> None:
