@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from dataclasses import dataclass
 from datetime import datetime
 from typing import TYPE_CHECKING
@@ -24,6 +25,8 @@ FENCE_KEY = 0x43524D02
 ADMISSION_KEY = 0x43524D03
 WORKER_PRESENCE_KEY = 0x43524D04
 OWNER_PROBE_SECONDS = 1.0
+OWNER_PROBE_TIMEOUT_SECONDS = 3.0
+_LOGGER = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True, slots=True)
@@ -63,10 +66,11 @@ class RuntimeAdmission:
             raise RuntimeNotReadyError
         return self._ticket
 
-    def _mark_lost(self) -> None:
+    def _mark_lost(self, reason: str) -> None:
         if self._lost:
             return
         self._lost = True
+        _LOGGER.warning("Runtime admission lost: %s", reason)
         if self._on_lost is not None:
             self._on_lost()
 
@@ -252,7 +256,7 @@ class RuntimeAdmission:
             },
         )
         if valid is not True:
-            self._mark_lost()
+            self._mark_lost("owner presence or generation validation failed")
             raise RuntimeNotReadyError
 
     async def monitor(self) -> None:
@@ -263,14 +267,19 @@ class RuntimeAdmission:
                     return
                 connection = self._connection
                 if connection is None or connection.invalidated or connection.closed:
-                    self._mark_lost()
+                    self._mark_lost("owner connection unavailable")
                     return
                 try:
-                    async with asyncio.timeout(OWNER_PROBE_SECONDS):
+                    async with asyncio.timeout(OWNER_PROBE_TIMEOUT_SECONDS):
                         async with connection.begin():
                             await connection.execute(text("SELECT 1"))
-                except (SQLAlchemyError, TimeoutError):
-                    self._mark_lost()
+                except TimeoutError:
+                    self._mark_lost(
+                        f"owner probe exceeded {OWNER_PROBE_TIMEOUT_SECONDS:g} seconds"
+                    )
+                    return
+                except SQLAlchemyError as error:
+                    self._mark_lost(f"owner probe failed ({type(error).__name__})")
                     return
 
     async def close(self) -> None:

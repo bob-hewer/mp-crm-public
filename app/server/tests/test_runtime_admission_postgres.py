@@ -27,6 +27,7 @@ from tests.test_identity_postgres import run_identity_scenario
 
 if TYPE_CHECKING:
     from sqlalchemy.engine import Connection, ExecutionContext
+    from sqlalchemy.sql.elements import TextClause
 
     from tests.test_identity_postgres import IdentityHarness
 
@@ -163,6 +164,55 @@ def test_monitor_marks_owner_loss_fatal_without_reconnection() -> None:
         finally:
             monitor.cancel()
             await asyncio.gather(monitor, return_exceptions=True)
+            await owner.close()
+
+    run_identity_scenario(scenario)
+
+
+def test_slow_healthy_owner_probe_preserves_admission() -> None:
+    async def scenario(harness: IdentityHarness) -> None:
+        owner = RuntimeAdmission(harness.database.engine, capacity=5)
+        lost = asyncio.Event()
+        completed = asyncio.Event()
+        ticket = await owner.start(lost.set)
+
+        statement_with_delay = "SELECT 1 FROM pg_sleep(1.25)"
+
+        def slow_probe(statement: str) -> TextClause:
+            return text(statement_with_delay if statement == "SELECT 1" else statement)
+
+        def after_probe(
+            _connection: Connection,
+            _cursor: object,
+            statement: str,
+            _parameters: object,
+            _context: ExecutionContext,
+            _executemany: bool,  # noqa: FBT001 - SQLAlchemy event signature
+        ) -> None:
+            if statement == statement_with_delay:
+                completed.set()
+
+        engine = harness.database.engine.sync_engine
+        event.listen(engine, "after_cursor_execute", after_probe)
+        try:
+            with patch(
+                "mp_crm.orm.execution.runtime_admission.text",
+                side_effect=slow_probe,
+            ):
+                monitor = asyncio.create_task(owner.monitor())
+                try:
+                    await asyncio.wait_for(completed.wait(), timeout=6)
+                    assert owner.ready
+                    assert not lost.is_set()
+                    assert owner.ticket == ticket
+
+                    async with harness.database.engine.begin() as connection:
+                        await owner.validate(connection)
+                finally:
+                    monitor.cancel()
+                    await asyncio.gather(monitor, return_exceptions=True)
+        finally:
+            event.remove(engine, "after_cursor_execute", after_probe)
             await owner.close()
 
     run_identity_scenario(scenario)
