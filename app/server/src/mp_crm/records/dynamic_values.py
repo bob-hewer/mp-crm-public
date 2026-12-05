@@ -73,7 +73,7 @@ def dynamic_operand(raw: object) -> DynamicOperand | None:
             fail_value("Invalid dynamic timezone")
         try:
             ZoneInfo(zone)
-        except (ZoneInfoNotFoundError, ValueError):
+        except ZoneInfoNotFoundError, ValueError:
             fail_value("Invalid dynamic timezone")
         return DynamicOperand(context=context, time_zone=zone)
     if "$field" not in raw:

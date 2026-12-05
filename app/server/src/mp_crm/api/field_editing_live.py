@@ -186,7 +186,7 @@ class FieldEditingLive:
                 )
                 self._subscribe(addresses, projected)
                 snapshots.extend(projected)
-            except (RecordError, AccessError, IdentityError):
+            except RecordError, AccessError, IdentityError:
                 for address in addresses:
                     self._watched.pop(address.key, None)
                     snapshots.append(

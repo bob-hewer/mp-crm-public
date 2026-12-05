@@ -28,7 +28,7 @@ class KanbanBoardRequest(SearchRequest):
     sort_direction: Literal["asc", "desc"] = Field(default="asc", alias="sortDirection")
 
     @model_validator(mode="after")
-    def explicit_sort(self) -> "KanbanBoardRequest":
+    def explicit_sort(self) -> KanbanBoardRequest:
         if self.sort_field is None and self.sort_direction != "asc":
             message = "sortDirection must be 'asc' when sortField is omitted"
             raise ValueError(message)

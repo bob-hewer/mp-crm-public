@@ -1,5 +1,9 @@
 # Separate installation boundary: never resolve against the legacy root workspace.
 packages: []
+sharedWorkspaceLockfile: true
+saveExact: true
+strictPeerDependencies: true
+engineStrict: true
 allowBuilds:
   core-js: false
   esbuild: true
@@ -9,4 +13,13 @@ minimumReleaseAgeExclude:
   - '@tanstack/vue-query@5.103.0'
   - '@vue/test-utils@2.5.1'
 patchedDependencies:
-  '@vue/runtime-dom@3.5.42': patches/@vue__runtime-dom@3.5.42.patch
+  '@vue/runtime-dom@3.5.47': patches/@vue__runtime-dom@3.5.47.patch
+
+# Security compatibility overrides until upstream ranges are updated.
+overrides:
+  'archiver@8.0.0>readdir-glob': 4.0.0
+  'readdir-glob@4.0.0>minimatch': 11.0.10
+  'exceljs-community@5.2.3>fast-csv': 5.0.8
+  'js-beautify@2.0.3>glob': 14.0.6
+  'js-beautify@2.0.3>editorconfig': 4.0.1
+  'esbuild@0.27.7': 0.28.2

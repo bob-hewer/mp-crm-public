@@ -10,6 +10,6 @@ class InvitationCipher(SecretCipher):
     def open(self, ciphertext: bytes) -> str:
         try:
             return super().open(ciphertext)
-        except (InvalidToken, UnicodeDecodeError):
+        except InvalidToken, UnicodeDecodeError:
             message = "Сохраненную ссылку не удалось прочитать; обновите приглашение"
             raise IdentityValidationError(message) from None

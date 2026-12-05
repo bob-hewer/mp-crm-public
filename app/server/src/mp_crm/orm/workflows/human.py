@@ -148,7 +148,7 @@ class WorkflowHumanRepository:
             )
             .group_by(wait_sources.c.record_id)
         )
-        return dict(rows.tuples().all())
+        return dict(rows.all())
 
     async def refresh(self, task_id: UUID, revision: int, spec: HumanSpec) -> None:
         result = await self._uow.session.execute(

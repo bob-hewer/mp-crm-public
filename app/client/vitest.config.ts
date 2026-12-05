@@ -4,8 +4,8 @@ import { availableParallelism } from 'node:os';
 import { defineConfig } from 'vitest/config';
 import vue from '@vitejs/plugin-vue';
 import ui from '@nuxt/ui/vite';
-import { uiIcons } from './src/core/ui/nuxt-icons';
-import { displayVersion } from './build/app-version';
+import { uiIcons } from './src/core/ui/nuxt-icons.ts';
+import { displayVersion } from './build/app-version.ts';
 const packageVersion = (
   JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as {
     version: string;
@@ -36,6 +36,8 @@ export default defineConfig({
   test: {
     include: ['client/tests/unit/**/*.test.ts'],
     environment: 'node',
+    // Let Happy DOM own browser storage in component tests.
+    execArgv: ['--no-experimental-webstorage'],
     restoreMocks: true,
     // Each Vue worker loads the component compiler and a DOM for component suites.
     maxWorkers: Math.min(4, availableParallelism()),

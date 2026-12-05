@@ -326,9 +326,7 @@ class TaskResources:
                                 lists.c.record_id.in_(list_ids)
                             )
                         )
-                    )
-                    .tuples()
-                    .all()
+                    ).all()
                 )
         parents = {}
         if decision.field_readable("parent"):
@@ -340,9 +338,7 @@ class TaskResources:
                             edges.c.source_id.in_(ids)
                         )
                     )
-                )
-                .tuples()
-                .all()
+                ).all()
             )
             readable = await self.calendar.visible(
                 actor, "Task", set(candidates.values())

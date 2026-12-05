@@ -2,8 +2,10 @@ import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import {
+  closeSync,
   mkdirSync,
   mkdtempSync,
+  openSync,
   readFileSync,
   rmSync,
   writeFileSync,
@@ -101,29 +103,15 @@ function completed(child) {
   });
 }
 async function backupWithContention() {
-  const locker = spawn(
-    'bash',
-    [
-      '-c',
-      'exec 9>"$1"; flock 9; printf "locked\\n"; read -r release',
-      '--',
-      resolve(root, '.runtime', `compose-${project}.lock`),
-    ],
-    { cwd: root },
+  const lock = openSync(
+    resolve(root, '.runtime', `compose-${project}.lock`),
+    'w',
   );
-  const lockerDone = completed(locker);
   let operationDone;
   try {
-    await new Promise((done, reject) => {
-      locker.stdout.once('data', (data) =>
-        data.toString().includes('locked')
-          ? done()
-          : reject(new Error('Lock holder did not report readiness')),
-      );
-      locker.once('error', reject);
-      locker.once('close', () =>
-        reject(new Error('Lock holder exited before readiness')),
-      );
+    // The parent retains the open file description after flock exits.
+    run('flock', ['-x', '-w', '120', '3'], {
+      stdio: ['ignore', 'pipe', 'pipe', lock],
     });
     const operation = spawn('bash', cliArgs(project, 'backup', snapshot), {
       cwd: root,
@@ -146,8 +134,7 @@ async function backupWithContention() {
       'Backup cannot stop writers while another operation owns the lock',
     );
   } finally {
-    locker.stdin.end('release\n');
-    assert.equal((await lockerDone).status, 0);
+    closeSync(lock);
     if (operationDone) {
       const outcome = await operationDone;
       assert.equal(outcome.status, 0, outcome.output);

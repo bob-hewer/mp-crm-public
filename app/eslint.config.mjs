@@ -1,8 +1,9 @@
+import { defineConfig } from 'eslint/config';
 import vue from 'eslint-plugin-vue';
 import ts from 'typescript-eslint';
 import globals from 'globals';
 
-export default ts.config(
+export default defineConfig(
   {
     ignores: [
       'node_modules/**',

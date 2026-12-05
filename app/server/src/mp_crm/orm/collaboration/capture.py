@@ -32,9 +32,7 @@ class FeedDelta:
     author_id: UUID | None
     automated: bool = False
     event_type: str = "record.update"
-    changes: dict[str, object] = dataclass_field(
-        default_factory=lambda: dict[str, object]()
-    )
+    changes: dict[str, object] = dataclass_field(default_factory=dict[str, object])
 
 
 def _value_change(

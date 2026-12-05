@@ -5,7 +5,10 @@ from __future__ import annotations
 import ast
 from typing import TYPE_CHECKING, cast
 
-from mp_crm.orm.deployment_state import CompatibleServiceChange
+from mp_crm.orm.deployment_state import (
+    CompatibleServiceChange,
+    canonical_index_definition,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -14,10 +17,10 @@ type ContractValue = (
     str
     | bool
     | int
-    | None
     | list[ContractValue]
     | dict[str, ContractValue]
     | tuple[ContractValue, ...]
+    | None
 )
 
 _REPLAY_COLUMNS: list[ContractValue] = [
@@ -159,7 +162,7 @@ def _only_retention_index(before: str, after: str) -> bool:
     try:
         old: object = ast.literal_eval(before)
         new: object = ast.literal_eval(after)
-    except (ValueError, SyntaxError):
+    except ValueError, SyntaxError:
         return False
     if not isinstance(old, tuple) or not isinstance(new, tuple):
         return False
@@ -181,13 +184,13 @@ def _only_retention_index(before: str, after: str) -> bool:
 
 
 def is_retention_proof_index(index: Mapping[str, object]) -> bool:
-    return dict(index) == _RETENTION_PROOF_INDEX
+    return canonical_index_definition(index) == _RETENTION_PROOF_INDEX
 
 
 def _matches(raw: str, known: object) -> bool:
     try:
         return ast.literal_eval(raw) == known
-    except (ValueError, SyntaxError):
+    except ValueError, SyntaxError:
         return False
 
 

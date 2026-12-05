@@ -139,7 +139,7 @@ class TableQueries:
 
     @staticmethod
     def _display_fields(
-        layout: dict[str, object], decision: "RecordDecision"
+        layout: dict[str, object], decision: RecordDecision
     ) -> tuple[str, ...]:
         definition = decision.definition
         visible = {
@@ -200,7 +200,7 @@ class TableQueries:
     @staticmethod
     def _relation_columns(
         layout: dict[str, object],
-        decision: "RecordDecision",
+        decision: RecordDecision,
         requested: tuple[str, ...],
     ) -> tuple[str, ...]:
         """Select from the already-published list layout, not card visibility UX."""

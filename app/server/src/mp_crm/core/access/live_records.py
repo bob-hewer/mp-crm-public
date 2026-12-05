@@ -33,7 +33,7 @@ class AuthorizedLiveRecords:
                         actions.add("read")
                         decision.require("create")
                         actions.add("create")
-                    except (AccessDeniedError, ObjectNotFoundError):
+                    except AccessDeniedError, ObjectNotFoundError:
                         pass
                     readable[owner] = actions
                 action = (
@@ -57,7 +57,7 @@ class AuthorizedLiveRecords:
                     decision.definition
                 )
                 decision.require("read")
-            except (AccessDeniedError, ObjectNotFoundError):
+            except AccessDeniedError, ObjectNotFoundError:
                 continue
             # Own/group access must not reveal identities of other users' rows.
             # In that case refresh this object's authorized projections as a whole.
@@ -72,7 +72,7 @@ class AuthorizedLiveRecords:
             try:
                 task = await self._authorization.resolve(actor, "Task")
                 task.require("read")
-            except (AccessDeniedError, ObjectNotFoundError):
+            except AccessDeniedError, ObjectNotFoundError:
                 pass
             else:
                 result["Task"] = None

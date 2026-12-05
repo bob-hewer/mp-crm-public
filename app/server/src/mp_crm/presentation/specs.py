@@ -71,5 +71,5 @@ class EntityUI:
     booking_enabled: bool = False
     schedule_fields: frozenset[str] = frozenset()
     record_opening: dict[str, dict[str, str]] = field(
-        default_factory=lambda: dict[str, dict[str, str]]()
+        default_factory=dict[str, dict[str, str]]
     )

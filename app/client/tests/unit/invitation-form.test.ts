@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import type * as Iconify from '@iconify/vue';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
 import { useNotificationHistory } from '@core/shell/ui-state';
@@ -32,7 +33,11 @@ vi.mock('@nuxt/ui/components/Modal.vue', () => ({
   },
 }));
 vi.mock('@nuxt/ui/components/Icon.vue', () => ({ default: { template: '<span />' } }));
-vi.mock('@iconify/vue', () => ({ Icon: { template: '<span />' }, iconLoaded: () => true }));
+vi.mock('@iconify/vue', async (importOriginal) => ({
+  ...(await importOriginal<typeof Iconify>()),
+  Icon: { template: '<span />' },
+  iconLoaded: () => true,
+}));
 const cleanups: (() => void)[] = [];
 afterEach(() => {
   cleanups.splice(0).forEach((cleanup) => cleanup());

@@ -11,17 +11,17 @@ from fastapi import APIRouter, WebSocket
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
 from starlette.websockets import WebSocketDisconnect
 
-from mp_crm.api.auth_policy import AuthHttpPolicy  # noqa: TC001
+from mp_crm.api.auth_policy import AuthHttpPolicy
 from mp_crm.api.field_editing_live import (
     MAX_FRAME_SIZE,
     FieldEditingLive,
     compact_field_records,
 )
 from mp_crm.core.access.errors import AccessError
-from mp_crm.core.access.field_editing import FieldEditing  # noqa: TC001
-from mp_crm.core.access.live_records import AuthorizedLiveRecords  # noqa: TC001
+from mp_crm.core.access.field_editing import FieldEditing
+from mp_crm.core.access.live_records import AuthorizedLiveRecords
 from mp_crm.core.auth.errors import AuthenticationRequiredError, CsrfRejectedError
-from mp_crm.core.auth.session_access import SessionAccess  # noqa: TC001
+from mp_crm.core.auth.session_access import SessionAccess
 from mp_crm.core.identity.errors import IdentityError
 from mp_crm.core.presentation.live_updates import (
     LiveUpdateHub,
@@ -121,7 +121,7 @@ async def project_update(
 
     try:
         return await sessions.execute_actor(token, batch, read=True)
-    except (RecordError, AccessError, IdentityError):
+    except RecordError, AccessError, IdentityError:
         # A deleted/denied record or calculation budget can reject the batch.
         # Its UoW has rolled back: isolate failures through the existing per-record
         # path, never reuse a rollback-only transaction or cached authorization.
@@ -145,7 +145,7 @@ async def live_updates(  # noqa: PLR0913 - injected websocket dependencies
         policy.require_origin(websocket, mutation=True)
         token = policy.token(websocket)
         actor_id = await _validate_session(sessions, token)
-    except (AuthenticationRequiredError, CsrfRejectedError):
+    except AuthenticationRequiredError, CsrfRejectedError:
         await websocket.close(code=1008, reason="Authentication required")
         return
 

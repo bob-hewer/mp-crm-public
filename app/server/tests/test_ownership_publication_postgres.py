@@ -272,9 +272,9 @@ def test_own_policy_added_after_preview_blocks_disable_atomically() -> None:
             (Permission("Contact", "read", "own"),),
         )
         policy = await policies.get(actor, role.id)
-        with pytest.raises(DefinitionError, match="Contact.*own.*permissions"):
+        with pytest.raises(DefinitionError, match=r"Contact.*own.*permissions"):
             await service.preview(actor, bundle)
-        with pytest.raises(DefinitionError, match="Contact.*own.*permissions"):
+        with pytest.raises(DefinitionError, match=r"Contact.*own.*permissions"):
             await service.publish(
                 actor,
                 bundle,
@@ -282,7 +282,7 @@ def test_own_policy_added_after_preview_blocks_disable_atomically() -> None:
                 expected_source_digest=str(preview["sourceDigest"]),
             )
         applier = await harness.container.get(SchemaApplier)
-        with pytest.raises(DefinitionError, match="Contact.*own.*permissions"):
+        with pytest.raises(DefinitionError, match=r"Contact.*own.*permissions"):
             async with harness.database.engine.begin() as connection:
                 await applier.apply_definitions(
                     connection, [parse_definition(_entity(bundle))]

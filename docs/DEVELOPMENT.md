@@ -13,17 +13,25 @@ WSL users. `docker info` verifies access to the selected Engine and
 `docker compose version` verifies the Compose client. Runtime containers are
 built from the Linux checkout.
 
-Install Node.js 22 (at least 22.12) and the pnpm version pinned in
-[`package.json`](../package.json). Install `uv` and run `uv python install 3.13`
-for the server interpreter. `python3`, which can be the system interpreter, is
-also used by the Compose launcher to inspect its resolved configuration.
+The [development installer](../README.md#development-setup)
+prepares missing host tools with operator consent. It supports a new Git clone
+or an existing checkout without changing its branch or uncommitted source.
+It reads the required pnpm, Node.js, uv and Python versions from that checkout.
 
-Install dependencies for local checks with the lockfiles.
+The installer optionally creates the local instance configuration. It does
+not install project dependencies or start application services.
 
-```sh
-pnpm --dir app install --frozen-lockfile
-uv sync --project app/server --locked
-```
+Open a new terminal if tool installation changed your PATH. From the
+repository root, install the locked project dependencies:
+
+    pnpm setup:dev
+
+This installs both JavaScript dependency sets, provisions the pinned Node.js
+runtime, synchronizes the Python virtual environment, and prepares generated
+Nuxt UI resources. It does not update dependency versions.
+
+Run it again after changing branches or dependency manifests. Existing host
+tools and project-managed runtimes are reused where compatible.
 
 [TESTING.md](TESTING.md) owns test requirements and selection. Container builds
 use the same lockfiles and do not require a host dependency installation.
@@ -35,9 +43,22 @@ version selected for the client passes `vue-event-timing.test.ts` unpatched.
 
 ## Local Environment
 
-Run the [development installer](../README.md#installation) for a new checkout. Choose a branch (default `develop`) and a domain or the local option. The installer builds from source, allocates a Compose project, and suggests an available port. The development image contains the tools for serving the backend and Vite. Host-side linting, tests and standalone commands use the toolchain described above. If the selected branch predates interactive installation, the installer returns to branch selection before asking for instance settings. For remote development point the selected domain at the server for Caddy HTTPS. On WSL 2, open the configured loopback origin from Windows.
+After preparing the environment and configuring an instance, run
+`pnpm setup:dev`, followed by `pnpm dev`, from the checkout.
 
-From the installed checkout run `bash deploy/crm.sh status` or `bash deploy/crm.sh stop`. Topology selections persist across launcher calls. The installer uses a one-shot administrator password. For manual setup, follow the steps below.
+The first launch initializes the database and administrator, then starts
+the development stack and checks readiness. A generated administrator
+password is displayed once after readiness. A manually selected password
+must be entered again on first launch. Neither is stored in the instance
+environment file by the interactive installer.
+
+Subsequent launches preserve the existing configuration and data.
+New installer-managed development projects use unique names so multiple
+prepared checkouts do not accidentally share Docker resources. A selected
+web port must still be free when the instance starts.
+
+Use `pnpm dev:down` to stop the stack. For manual setup without the
+interactive installer, follow the steps below.
 
 Create a private `.env` from [the example](../.env.example). Fill the three
 PostgreSQL role passwords and the bootstrap administrator password. Use a unique
@@ -83,11 +104,24 @@ inputs, a lockfile, or Vite configuration. Assign a new path outside the
 checkout to each reload backup.
 
 ```sh
-pnpm dev:reload "$HOME/mp-crm-backups/dev-before-reload-$(date +%Y%m%d-%H%M%S)"
+mkdir -p -m 700 "$HOME/mp-crm-backups"
+pnpm dev:reload \
+    "$HOME/mp-crm-backups/dev-before-reload-$(date +%Y%m%d-%H%M%S)"
 ```
 
-The reload builds the new image before stopping the writers. It takes a backup
-and runs the one-shot installer before starting the updated services. If the
+Development startup recreates application containers using the current
+development image while retaining persistent volumes.
+
+The reload retains the original image under a dedicated backup tag, builds
+the new image before stopping the writers, takes a backup, and runs the
+one-shot installer before starting the updated services. Keep the retained
+image for as long as its backup may be needed for recovery.
+
+Verify a completed backup with:
+
+    bash deploy/crm.sh verify "$backup"
+
+Replace "$backup" with the actual backup directory. If the
 installer fails, inspect the logs before deciding whether to recover the
 backup. A routine stop retains PostgreSQL, configuration, file, and
 restore-key volumes. [OPERATIONS.md](OPERATIONS.md) explains the backup and
@@ -119,6 +153,39 @@ bash deploy/crm.sh --development --env-file .env.parallel stop
 
 For externally hosted dependencies, give each stack its own PostgreSQL database
 and role names, Redis namespace, and object storage bucket if used.
+
+### Disposable Test Stands
+
+For manual verification of the current working tree, create an independent
+test installation without committing changes or modifying an existing
+development environment.
+
+    bash scripts/dev/test-up.sh
+    bash scripts/dev/test-up.sh --port 3300
+    bash scripts/dev/test-down.sh --list
+    bash scripts/dev/test-down.sh
+    bash scripts/dev/test-down.sh --all
+
+Each invocation of `test-up.sh` builds a separate application image from
+the current checkout, including uncommitted changes. The stand uses the
+built frontend, a local HTTP origin, an isolated PostgreSQL database,
+bundled Redis, private Compose resources and generated credentials.
+
+The registry is stored under `~/.local/state/mp-crm/test-stands/`, separately
+for each Docker Engine. Stands can be managed across local Git worktrees.
+The startup command prints the browser address, administrator login,
+and a command to read the password from the private environment file.
+Passwords are not printed automatically.
+
+`test-down.sh` accepts a stand identifier, an interactive selection, or
+an explicit `--all` option. Destruction requires both a valid registry
+entry and matching Docker ownership labels. It removes the selected
+stand's containers, volumes, networks, application image tag and local
+state. Shared dependency images and build caches are retained.
+
+Interrupted or failed installations remain registered for explicit cleanup.
+These scripts require a local Linux Docker Engine and are supported on
+Linux and WSL 2. They must not be used as production deployment tools.
 
 ## Source Code Organization
 

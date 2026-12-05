@@ -21,10 +21,12 @@ from sqlalchemy import (
 )
 from sqlalchemy.dialects.postgresql import JSONB, insert
 
-from mp_crm.core.contracts.value_shapes import is_string_object
+from mp_crm.core.contracts.value_shapes import is_object_array, is_string_object
 from mp_crm.core.identity.errors import IdentitySchemaError
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
     from sqlalchemy.ext.asyncio import AsyncConnection
 
 FORMAT_VERSION = 2
@@ -36,6 +38,37 @@ _TEXT_ARRAY = re.compile(
     rf"ARRAY\[\s*(?P<items>{_TEXT_ITEM}(?:\s*,\s*{_TEXT_ITEM})*)\s*\]"
     r"(?:::text\[\])?"
 )
+
+
+def canonical_index_definition(
+    index: Mapping[str, object],
+) -> dict[str, object]:
+    """Preserve format-2 signatures across PostgreSQL index reflection versions."""
+    result = dict(index)
+    options = result.get("dialect_options")
+    if not is_string_object(options):
+        return result
+
+    included = options.get("postgresql_include")
+    if not is_object_array(included) or not all(
+        isinstance(name, str) for name in included
+    ):
+        return result
+
+    # SQLAlchemy 2.1 removed the redundant top-level include_columns
+    # field. Preserve the established contract, including its key order.
+    # Conflicting aliases must remain distinguishable from valid indexes.
+    if "include_columns" in result and result["include_columns"] != included:
+        return result
+
+    canonical: dict[str, object] = {}
+    for key, value in result.items():
+        if key == "include_columns":
+            continue
+        if key == "dialect_options":
+            canonical["include_columns"] = included
+        canonical[key] = value
+    return canonical
 
 
 def canonical_service_definition(definition: str) -> str:
@@ -70,14 +103,26 @@ def canonical_service_definition(definition: str) -> str:
             {
                 **check,
                 "sqltext": _TEXT_ARRAY.sub(
-                    lambda match: "ARRAY["
-                    + ", ".join(re.findall(_SQL_STRING, match["items"]))
-                    + "]",
+                    lambda match: (
+                        "ARRAY["
+                        + ", ".join(re.findall(_SQL_STRING, match["items"]))
+                        + "]"
+                    ),
                     sql,
                 ),
             }
         )
-    return repr((*parts[:4], checks, *parts[5:]))
+    raw_indexes = parts[5]
+    if not is_object_array(raw_indexes):
+        message = "Invalid installed service index definitions"
+        raise IdentitySchemaError(message)
+    indexes: list[dict[str, object]] = []
+    for index in raw_indexes:
+        if not is_string_object(index):
+            message = "Invalid installed service index definition"
+            raise IdentitySchemaError(message)
+        indexes.append(canonical_index_definition(index))
+    return repr((*parts[:4], checks, indexes))
 
 
 CONTRACTS = Table(

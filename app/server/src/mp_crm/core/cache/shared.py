@@ -46,7 +46,7 @@ class SharedCache:
         try:
             async with asyncio.timeout(self._timeout):
                 value = await self._backend.get(storage_key)
-        except (CacheBackendError, TimeoutError):
+        except CacheBackendError, TimeoutError:
             self._errors += 1
             return None
         if value is None:
@@ -61,7 +61,7 @@ class SharedCache:
         try:
             async with asyncio.timeout(self._timeout):
                 return await self._backend.put(storage_key, value, milliseconds)
-        except (CacheBackendError, TimeoutError):
+        except CacheBackendError, TimeoutError:
             self._errors += 1
             return False
 
@@ -71,7 +71,7 @@ class SharedCache:
         try:
             async with asyncio.timeout(self._timeout):
                 return await self._backend.invalidate(storage_key)
-        except (CacheBackendError, TimeoutError):
+        except CacheBackendError, TimeoutError:
             self._errors += 1
             return False
 

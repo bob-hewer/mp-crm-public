@@ -15,7 +15,7 @@ class ValueType:
     many: bool = False
     polymorphic: bool = False
     precision: int | None = None
-    columns: tuple[tuple[str, "ValueType"], ...] = ()
+    columns: tuple[tuple[str, ValueType], ...] = ()
 
 
 ARRAY_ELEMENTS = {

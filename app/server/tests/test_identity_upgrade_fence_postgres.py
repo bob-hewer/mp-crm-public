@@ -117,7 +117,7 @@ def test_schema_command_rejects_unsupported_revision_and_releases_fence(
             revision = await connection.scalar(text(query))
         with pytest.raises(
             (AccessSchemaError, IdentitySchemaError),
-            match="Unsupported .* schema revision",
+            match=r"Unsupported .* schema revision",
         ):
             await cli_apply(harness, kind)
 

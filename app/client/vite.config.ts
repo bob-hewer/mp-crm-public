@@ -3,9 +3,9 @@ import { readFileSync } from 'node:fs';
 import { defineConfig, type Plugin } from 'vite';
 import vue from '@vitejs/plugin-vue';
 import ui from '@nuxt/ui/vite';
-import { uiIcons } from './src/core/ui/nuxt-icons';
-import { clientRevision } from './build/client-revision';
-import { displayVersion } from './build/app-version';
+import { uiIcons } from './src/core/ui/nuxt-icons.ts';
+import { clientRevision } from './build/client-revision.ts';
+import { displayVersion } from './build/app-version.ts';
 
 const root = fileURLToPath(new URL('.', import.meta.url));
 const workspace = fileURLToPath(new URL('..', import.meta.url));
@@ -30,8 +30,12 @@ function tablerIconContract(): Plugin {
   return {
     name: 'mp-crm-tabler-icons',
     transform(code, id) {
-      if (id === 'virtual:nuxt-ui-app-config' && /i-(?!tabler-)[a-z]+-/.test(code)) {
-        this.error('Nuxt UI contains a non-Tabler icon; update the complete uiIcons mapping');
+      if (id !== 'virtual:nuxt-ui-app-config') return;
+      const foreignIcons = [...new Set(code.match(/i-(?!tabler-)[a-z]+-[a-z0-9-]*/g) ?? [])];
+      if (foreignIcons.length) {
+        this.error(
+          `Nuxt UI contains non-Tabler icons: ${foreignIcons.join(', ')}. Update uiIcons.`,
+        );
       }
     },
   };
@@ -80,6 +84,7 @@ export default defineConfig(({ command }) => ({
       colorMode: false,
       icon: {
         clientBundle: {
+          icons: Object.values(uiIcons),
           scan: {
             globInclude: [
               'client/src/**/*.{vue,ts}',

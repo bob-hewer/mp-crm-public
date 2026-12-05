@@ -124,7 +124,7 @@ def sql_views(
 def statement_sql(session: MagicMock) -> str:
     call = session.execute.await_args
     assert call is not None
-    statement = cast("Select[tuple[object, ...]]", call.args[0])
+    statement = cast("Select[*tuple[object, ...]]", call.args[0])
     return str(statement.compile(dialect=dialect()))
 
 

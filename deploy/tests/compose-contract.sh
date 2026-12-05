@@ -22,7 +22,7 @@ MP_CRM_DATABASE_PORT=15441 MP_CRM_REDIS_PORT=16381 bash "$root/deploy/crm.sh" \
   --override "$root/compose.local.yaml" compose config --format json > "$temporary/development-ports.json"
 MP_CRM_WEB_ADDRESS=crm.example.test WEB_HOST=0.0.0.0 WEB_PORT=443 \
   "${compose[@]}" -f "$root/compose.https.yaml" config --format json > "$temporary/https.json"
-python3 - "$temporary" "$root" <<'PY'
+uv run --no-project --python "$(cat "$root/app/server/.python-version")" python - "$temporary" "$root" <<'PY'
 import ast
 import json
 from pathlib import Path
@@ -145,6 +145,7 @@ grep -Fq 'The PostgreSQL tools must use the application database endpoint' "$tem
 test ! -e "$temporary/snapshot"
 bash "$root/deploy/tests/install-host.sh"
 python3 "$root/deploy/tests/installer.py"
+python3 "$root/deploy/tests/test-stands.py"
 python3 "$root/deploy/tests/storage_snapshot.py"
 bash "$root/deploy/tests/launcher-development.sh"
 printf 'Compose configuration and launcher guards passed.\n'

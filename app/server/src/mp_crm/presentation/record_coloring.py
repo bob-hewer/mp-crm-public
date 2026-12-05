@@ -24,10 +24,10 @@ class RecordColoring:
 
     async def decorate(
         self,
-        decision: "RecordDecision",
-        spec: "ColoringSpec | None",
-        rows: "Sequence[RecordResult]",
-    ) -> "tuple[dict[UUID, str], dict[UUID, list[dict[str, object]]]]":
+        decision: RecordDecision,
+        spec: ColoringSpec | None,
+        rows: Sequence[RecordResult],
+    ) -> tuple[dict[UUID, str], dict[UUID, list[dict[str, object]]]]:
         plans: dict[str, RecordQueryPlan] = {}
         for rule in spec.rules if spec else ():
             try:
@@ -72,20 +72,20 @@ class RecordColoring:
 
     async def live_rules(
         self,
-        decision: "RecordDecision",
-        spec: "ColoringSpec | None",
-        rows: "Sequence[RecordResult]",
-    ) -> "dict[UUID, list[dict[str, object]]]":
+        decision: RecordDecision,
+        spec: ColoringSpec | None,
+        rows: Sequence[RecordResult],
+    ) -> dict[UUID, list[dict[str, object]]]:
         return await live_color_rules(self._reader, decision, spec, rows)
 
     async def colors(
         self,
-        decision: "RecordDecision",
-        spec: "ColoringSpec | None",
-        rows: "Sequence[RecordResult]",
+        decision: RecordDecision,
+        spec: ColoringSpec | None,
+        rows: Sequence[RecordResult],
         *,
-        memo: "dict[str, set[UUID]] | None" = None,
-    ) -> "dict[UUID, str]":
+        memo: dict[str, set[UUID]] | None = None,
+    ) -> dict[UUID, str]:
         if spec is None or not rows:
             return {}
         result: dict[UUID, str] = {}

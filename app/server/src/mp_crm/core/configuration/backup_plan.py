@@ -385,7 +385,7 @@ def _changed_preference_fields(
         if personal:
             previous = effective_preferences(previous, {})
             incoming = effective_preferences(incoming, {})
-    except (InvalidBackupError, ValueValidationError):
+    except InvalidBackupError, ValueValidationError:
         return []
     return sorted(
         key

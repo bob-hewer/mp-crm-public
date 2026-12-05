@@ -88,7 +88,7 @@ class ColorProjector:
     reader: RecordReader
     decision: RecordDecision
     rows: Sequence[RecordResult]
-    memo: dict[str, set[UUID]] = field(default_factory=lambda: dict[str, set[UUID]]())
+    memo: dict[str, set[UUID]] = field(default_factory=dict[str, set[UUID]])
 
     async def project(
         self, raw: Sequence[object], parsed: Sequence[FilterNode]

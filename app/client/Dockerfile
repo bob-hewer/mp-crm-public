@@ -1,11 +1,11 @@
 # syntax=docker/dockerfile:1
-ARG NODE_VERSION=22.17.1
+ARG NODE_VERSION=26.14.0
 FROM caddy:2.11.9-alpine AS caddy
 
 FROM node:${NODE_VERSION}-bookworm-slim AS toolchain
 ENV PNPM_HOME=/pnpm
 ENV PATH=/pnpm:$PATH
-RUN npm install --global --no-audit --no-fund pnpm@11.19.0
+RUN npm install --global --no-audit --no-fund pnpm@12.26.0
 WORKDIR /workspace/app
 
 FROM toolchain AS dependencies

@@ -372,7 +372,7 @@ class AuthorizedMetadata:
     def _writable(
         decision: RecordDecision,
         field: FieldDefinition,
-        action: "RecordAction" = "update",
+        action: RecordAction = "update",
     ) -> bool:
         if (
             decision.definition.persistence != "physical"

@@ -28,7 +28,7 @@ class _LockedRecords:
 
 
 def remember(
-    session: "AsyncSession", definition: ObjectDefinition, row: RecordResult
+    session: AsyncSession, definition: ObjectDefinition, row: RecordResult
 ) -> None:
     if definition.persistence != "physical":
         return
@@ -41,7 +41,7 @@ def remember(
 
 
 def recall(
-    session: "AsyncSession", definition: ObjectDefinition, record_id: UUID
+    session: AsyncSession, definition: ObjectDefinition, record_id: UUID
 ) -> RecordResult | None:
     snapshots = session.info.get(_KEY)
     if not isinstance(snapshots, _LockedRecords):

@@ -36,7 +36,7 @@ def _document(path: Path) -> dict[str, object] | None:
         return None
     try:
         value: object = json.loads(raw)
-    except (ValueError, UnicodeError, RecursionError):
+    except ValueError, UnicodeError, RecursionError:
         raise ConfigurationUnavailableError from None
     if not is_string_object(value):
         raise ConfigurationUnavailableError

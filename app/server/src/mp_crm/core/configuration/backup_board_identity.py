@@ -401,7 +401,7 @@ def _rule_issues(
             continue
         try:
             rules = DependencyRules.model_validate(edge["transition_rules"])
-        except (ValidationError, ValueValidationError):
+        except ValidationError, ValueValidationError:
             issues.append(
                 _missing(task, "predecessors.transition_rules", None, "taskStage")
             )
@@ -462,7 +462,7 @@ async def validate_board_catalogue(
             if types
             else initial_types()
         )
-    except (ValidationError, ValueValidationError):
+    except ValidationError, ValueValidationError:
         return [_catalog_issue(None, "types", None, "row")]
     task = next((item for item in definitions if item.key == "Task"), None)
     if task is None and boards:
@@ -484,7 +484,7 @@ async def validate_board_catalogue(
                 }
             )
             change.configured(catalog, change.list_allowed_type_ids)
-        except (ValidationError, ValueValidationError):
+        except ValidationError, ValueValidationError:
             issues.append(_catalog_issue(owner, "allowed_type_ids", None, "row"))
             continue
         for model in models:

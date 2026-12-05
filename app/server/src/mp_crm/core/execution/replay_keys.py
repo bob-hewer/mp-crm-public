@@ -19,7 +19,7 @@ def replay_deadline(key: str, now: datetime) -> datetime | None:
         return None
     try:
         issued = datetime.fromtimestamp(int(match[1]), UTC)
-    except (OverflowError, OSError, ValueError):
+    except OverflowError, OSError, ValueError:
         fail_value("Idempotency-Key timestamp is invalid")
     if issued > now + MAX_KEY_CLOCK_SKEW:
         fail_value("Idempotency-Key timestamp is too far in the future")

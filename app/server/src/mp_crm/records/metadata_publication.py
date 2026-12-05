@@ -62,7 +62,7 @@ def decode_metadata_pointer(payload: bytes | None) -> AppliedPublicationStamp | 
         return AppliedPublicationStamp(
             cast("int", parts[1]), cast("str", parts[2]), cast("str", parts[3])
         )
-    except (ValueError, TypeError, RecursionError):
+    except ValueError, TypeError, RecursionError:
         return None
 
 

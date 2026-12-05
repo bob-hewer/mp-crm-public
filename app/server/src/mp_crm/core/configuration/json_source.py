@@ -35,7 +35,7 @@ def canonical(value: object, *, aggregate: bool = False) -> str:
             separators=(",", ":"),
             allow_nan=False,
         )
-    except (ValueError, TypeError, RecursionError):
+    except ValueError, TypeError, RecursionError:
         raise ConfigurationInvalidError from None
     if not aggregate and len(encoded.encode("utf-8")) > MAX_BUNDLE_BYTES:
         error_message = "Configuration exceeds the source size budget"

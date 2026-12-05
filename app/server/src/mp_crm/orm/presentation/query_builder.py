@@ -109,7 +109,7 @@ def ranked_ids(
     option: str | None,
     *,
     tables: QueryTables | None = None,
-) -> Select[tuple[UUID]]:
+) -> Select[UUID]:
     return (
         select(identity_table.c.id)
         .select_from(ranked_from(query.definition, table, status))

@@ -587,7 +587,7 @@ def start(root, state, credentials=None):
         store_state(root, state)
     else:
         run(crm + ["start"], cwd=root)
-    run(crm + ["check-services"])
+    run(crm + ["check-services"], cwd=root)
     _, origin, cookie_name = installed_settings(root)
     ready(origin, caddy_trust(root, origin), cookie_name)
     state["phase"] = "ready"
@@ -797,11 +797,233 @@ def choose_version(mode):
     return (stable if selection == "latest" else selection), local
 
 
+
+def development_pins(root):
+    manifest = json.loads((root / "package.json").read_text())
+    runtime = manifest.get("devEngines", {}).get("runtime", {})
+    server = root / "app/server"
+    python = (server / ".python-version").read_text().strip()
+    uv = re.search(
+        r'^required-version = "==([0-9.]+)"$',
+        (server / "pyproject.toml").read_text(),
+        re.M,
+    )
+    pnpm = re.fullmatch(
+        r"pnpm@([0-9]+\.[0-9]+\.[0-9]+)",
+        manifest.get("packageManager", ""),
+    )
+    node = runtime.get("version", "")
+    exact = r"[0-9]+\.[0-9]+\.[0-9]+"
+
+    if (
+        manifest.get("name") != "mp-crm"
+        or not manifest.get("scripts", {}).get("setup:dev")
+        or manifest.get("scripts", {}).get("dev")
+        != "python3 deploy/install.py dev-start"
+        or runtime.get("name") != "node"
+        or not re.fullmatch(exact, node)
+        or not re.fullmatch(exact, python)
+        or not pnpm
+        or not uv
+        or not re.fullmatch(exact, uv.group(1))
+    ):
+        raise ValueError(
+            tr("The selected checkout does not support this development installer.")
+        )
+
+    return pnpm.group(1), node, uv.group(1), python
+
+
+def probe_version(command, root):
+    try:
+        result = subprocess.run(
+            command,
+            cwd=root,
+            text=True,
+            capture_output=True,
+            check=True,
+        )
+        return result.stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def prepend_tool_path(*directories):
+    current = os.environ.get("PATH", "").split(os.pathsep)
+    paths = [str(directory) for directory in directories]
+    os.environ["PATH"] = os.pathsep.join(
+        paths + [item for item in current if item not in paths]
+    )
+
+
+def tool_consent(tool, version):
+    if ask(
+        tr("Install or prepare {tool} {version} for this user?",
+           tool=tool, version=version),
+        "yes",
+        ("yes", "no"),
+    ) != "yes":
+        raise ValueError(tr("Development tool preparation was declined."))
+
+
+def prepare_development_tools(root):
+    pnpm, node, uv, python = development_pins(root)
+
+    pnpm_home = Path(
+        os.environ.get("PNPM_HOME")
+        or Path(
+            os.environ.get(
+                "XDG_DATA_HOME", str(Path.home() / ".local/share")
+            )
+        ) / "pnpm"
+    )
+
+    if probe_version(["pnpm", "--version"], root) != pnpm:
+        tool_consent("pnpm", pnpm)
+        with tempfile.TemporaryDirectory() as temporary:
+            script = Path(temporary) / "install.sh"
+            run([
+                "curl", "-fsSL", "--proto", "=https",
+                "https://get.pnpm.io/install.sh",
+                "-o", script,
+            ])
+            run([
+                "env",
+                f"PNPM_VERSION={pnpm}",
+                f"PNPM_HOME={pnpm_home}",
+                "SHELL=/bin/bash",
+                "sh", script,
+            ], cwd=Path.home())
+
+        os.environ["PNPM_HOME"] = str(pnpm_home)
+        prepend_tool_path(pnpm_home / "bin", pnpm_home)
+
+    if probe_version(["pnpm", "--version"], root) != pnpm:
+        raise ValueError(tr("Cannot activate the pinned pnpm version."))
+
+    if probe_version(["node", "--version"], root) != f"v{node}":
+        tool_consent("Node.js", node)
+        os.environ["PNPM_HOME"] = str(pnpm_home)
+        prepend_tool_path(pnpm_home / "bin", pnpm_home)
+        run(["pnpm", "shim", "add", "node"], cwd=root)
+
+    if probe_version(["node", "--version"], root) != f"v{node}":
+        raise ValueError(tr("Cannot activate the pinned Node.js runtime."))
+
+    if probe_version(["uv", "--version"], root).split()[:2] != ["uv", uv]:
+        tool_consent("uv", uv)
+        binary_dir = Path.home() / ".local/bin"
+        with tempfile.TemporaryDirectory() as temporary:
+            script = Path(temporary) / "install.sh"
+            run([
+                "curl", "-fsSL", "--proto", "=https",
+                f"https://astral.sh/uv/{uv}/install.sh",
+                "-o", script,
+            ])
+            run([
+                "env", f"UV_INSTALL_DIR={binary_dir}", "sh", script,
+            ], cwd=Path.home())
+
+        prepend_tool_path(binary_dir)
+
+    if probe_version(["uv", "--version"], root).split()[:2] != ["uv", uv]:
+        raise ValueError(tr("Cannot activate the pinned uv version."))
+
+    run(["uv", "python", "install", python], cwd=root / "app/server")
+
+    say(tr(
+        "Development tools ready: pnpm {pnpm}, Node.js {node}, uv {uv}, Python {python}.",
+        pnpm=pnpm, node=node, uv=uv, python=python,
+    ))
+
+
+
+def development_checkout(directory):
+    try:
+        result = subprocess.run(
+            ["git", "rev-parse", "--show-toplevel"],
+            cwd=directory,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        root = Path(result.stdout.strip()).resolve()
+        manifest = json.loads((root / "package.json").read_text())
+        if manifest.get("name") == "mp-crm":
+            return root
+    except (OSError, ValueError, subprocess.SubprocessError):
+        pass
+    return None
+
+
+def development_prepared(root, configured):
+    say(tr("Development checkout: {root}", root=root))
+    say("Preparation complete. No application services were started.")
+    say("Open a new Bash terminal if the tool installation changed your PATH.")
+    say("Run pnpm setup:dev from the repository root.")
+    if configured:
+        say("Run pnpm dev to initialize and start the development instance.")
+    else:
+        say("Rerun the development installer to configure an instance when needed.")
+
+
+def configure_existing_development(root):
+    marker = state_file(root)
+    environment = root / ".env"
+
+    if marker.is_file():
+        state = json.loads(marker.read_text())
+        if state["mode"] != "dev":
+            raise ValueError(tr("This directory belongs to another installation mode."))
+
+    prepare_development_tools(root)
+
+    if environment.is_file():
+        say("Existing instance configuration is preserved.")
+        development_prepared(root, True)
+        return
+
+    if marker.exists() or (root / ".crm-options").exists():
+        raise ValueError(tr("Incomplete existing configuration. Inspect it before continuing."))
+
+    if ask("Configure a development instance?", "yes", ("yes", "no")) != "yes":
+        development_prepared(root, False)
+        return
+
+    revision = run(["git", "rev-parse", "HEAD"], cwd=root, capture=True)
+
+    with tempfile.TemporaryDirectory(
+        prefix=".mp-crm-install-", dir=root.parent
+    ) as temporary:
+        stage = Path(temporary) / "instance"
+        stage.mkdir(mode=0o700)
+        configure_instance(
+            root, stage, "dev", revision, revision, None, existing=True
+        )
+
+
 def install(mode):
     # Compose gives shell variables priority over .env. Keep other checkouts'
     # configuration out of this installer and all of its child processes.
     for key in conflicting_environment():
         os.environ.pop(key)
+    if mode == "dev":
+        current = development_checkout(Path.cwd())
+        source = ask(
+            "Development source",
+            "existing" if current else "clone",
+            ("existing", "clone"),
+        )
+        if source == "existing":
+            directory = Path(ask(
+                "Local checkout directory", str(current or Path.cwd())
+            )).expanduser()
+            root = development_checkout(directory)
+            if root is None:
+                raise ValueError(tr("Choose an existing MP CRM Git checkout."))
+            configure_existing_development(root)
+            return
+
     base = "mp-crm-dev" if mode == "dev" else "mp-crm-prod"
     directory = Path.home() / base
     number = 1
@@ -832,6 +1054,9 @@ def install(mode):
                 phase=tr(state["phase"]),
             )
         )
+        if mode == "dev":
+            configure_existing_development(root)
+            return
         if ask("Start/resume and check readiness?", "no", ("yes", "no")) == "yes":
             project, _, _ = installed_settings(root)
             with project_lock(project):
@@ -893,6 +1118,18 @@ def configure_new(root, stage, mode):
                     )
                 )
             version = source_version(mode)
+    if mode == "dev":
+        prepare_development_tools(stage)
+        if ask("Configure a development instance?", "yes", ("yes", "no")) != "yes":
+            root.parent.mkdir(parents=True, exist_ok=True)
+            os.rename(stage, root)
+            development_prepared(root, False)
+            return
+
+    configure_instance(root, stage, mode, version, revision, assets)
+
+
+def configure_instance(root, stage, mode, version, revision, assets, *, existing=False):
     env = {
         "MP_CRM_ENV": "development" if mode == "dev" else "production",
         "MP_CRM_AUTH_COOKIE_NAME": "mp_crm_" + secrets.token_hex(8),
@@ -945,7 +1182,8 @@ def configure_new(root, stage, mode):
                 region=env["MP_CRM_S3_REGION"],
             )
         )
-    if ask("Install and start?", "yes", ("yes", "no")) != "yes":
+    confirmation = "Prepare development instance?" if mode == "dev" else "Install and start?"
+    if ask(confirmation, "yes", ("yes", "no")) != "yes":
         say("Cancelled.")
         return
     with free_project(mode) as project:
@@ -961,6 +1199,7 @@ def configure_new(root, stage, mode):
             options,
             env,
             credentials,
+            existing=existing,
         )
 
 
@@ -968,7 +1207,12 @@ def configure_new(root, stage, mode):
 def free_project(mode):
     base = "mp-crm-dev" if mode == "dev" else "mp-crm"
     for number in range(1, 10001):
-        project = base if mode != "dev" and number == 1 else f"{base}-{number}"
+        # Prepared development checkouts may not own Docker resources yet.
+        project = (
+            f"{base}-{secrets.token_hex(8)}"
+            if mode == "dev"
+            else base if number == 1 else f"{base}-{number}"
+        )
         try:
             with project_lock(project):
                 if not host_available("host_check_project", project):
@@ -1096,7 +1340,8 @@ def acquire_image(reference):
 
 
 def prepare(
-    root, stage, project, mode, version, revision, assets, options, env, credentials
+    root, stage, project, mode, version, revision, assets, options, env,
+    credentials, *, existing=False
 ):
     root.parent.mkdir(parents=True, exist_ok=True)
     state = {
@@ -1148,6 +1393,8 @@ def prepare(
             )
     if mode != "prod":
         env["MP_CRM_IMAGE"] = image
+    if mode == "dev":
+        state["language"] = os.environ.get("INSTALL_LANGUAGE", "en")
     write_env(stage, env)
     (stage / ".crm-options").write_text("".join(option + "\n" for option in options))
     store_state(stage, state)
@@ -1157,14 +1404,83 @@ def prepare(
         )
         with os.fdopen(fd, "w") as out:
             out.write(credentials.password)
-    os.rename(stage, root)
-    start(root, state, credentials)
+    if existing:
+        publish_local_configuration(stage, root)
+    else:
+        os.rename(stage, root)
+
+    if mode == "dev":
+        development_prepared(root, True)
+    else:
+        start(root, state, credentials)
+
+
+def publish_local_configuration(stage, root):
+    # Publish only newly generated files, never replace checkout contents.
+    runtime = root / ".runtime"
+    if runtime.is_symlink():
+        raise ValueError(tr("Unsafe local runtime directory."))
+    runtime.mkdir(mode=0o700, exist_ok=True)
+    require_private(runtime)
+
+    created = []
+    try:
+        for relative in (
+            ".crm-options",
+            ".runtime/initial-password",
+            ".runtime/installation.json",
+            ".env",
+        ):
+            source = stage / relative
+            if source.is_file():
+                destination = root / relative
+                os.link(source, destination)
+                created.append(destination)
+    except OSError:
+        for destination in reversed(created):
+            destination.unlink()
+        raise
+
+
+
+def dev_start():
+    global TTY, ANSWERS
+    root = Path(__file__).resolve().parents[1]
+    marker = state_file(root)
+    crm = ["bash", root / "deploy/crm.sh"]
+
+    if not marker.is_file():
+        run(crm + ["--development", "start"], cwd=root)
+        return
+
+    state = json.loads(marker.read_text())
+    if state["mode"] != "dev":
+        raise ValueError(tr("This directory belongs to another installation mode."))
+
+    if state["phase"] == "ready" and not pending_password(root).is_file():
+        run(crm + ["--development", "start"], cwd=root)
+        return
+
+    os.environ.setdefault("INSTALL_LANGUAGE", state.get("language", "en"))
+    for key in conflicting_environment():
+        os.environ.pop(key)
+
+    project, _, _ = installed_settings(root)
+
+    with project_lock(project):
+        state = json.loads(marker.read_text())
+        with open("/dev/tty", "w", buffering=1) as terminal, open("/dev/tty") as answers:
+            TTY, ANSWERS = terminal, answers
+            start(root, state)
 
 
 if __name__ == "__main__":
     try:
-        with open("/dev/tty", "w", buffering=1) as TTY, open("/dev/tty") as ANSWERS:
-            install(sys.argv[1])
+        if sys.argv[1] == "dev-start":
+            dev_start()
+        else:
+            with open("/dev/tty", "w", buffering=1) as TTY, open("/dev/tty") as ANSWERS:
+                install(sys.argv[1])
     except (
         OSError,
         EOFError,

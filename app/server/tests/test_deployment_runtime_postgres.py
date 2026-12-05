@@ -143,47 +143,63 @@ def test_runtime_rejects_missing_receipt_without_creating_storage() -> None:
         ),
         pytest.param(
             (
-                "ALTER TABLE mp_deployment_state "
-                "DROP CONSTRAINT ck_deployment_state_singleton",
+                (
+                    "ALTER TABLE mp_deployment_state "
+                    "DROP CONSTRAINT ck_deployment_state_singleton"
+                ),
                 "UPDATE mp_deployment_state SET singleton = false",
             ),
             id="non-singleton-state",
         ),
         pytest.param(
             (
-                "ALTER TABLE mp_deployment_state "
-                "DROP CONSTRAINT ck_deployment_state_singleton",
-                "INSERT INTO mp_deployment_state "
-                "SELECT false, format_version, version, factory_digest "
-                "FROM mp_deployment_state",
+                (
+                    "ALTER TABLE mp_deployment_state "
+                    "DROP CONSTRAINT ck_deployment_state_singleton"
+                ),
+                (
+                    "INSERT INTO mp_deployment_state "
+                    "SELECT false, format_version, version, factory_digest "
+                    "FROM mp_deployment_state"
+                ),
             ),
             id="duplicate-state",
         ),
         pytest.param(
             (
-                "ALTER TABLE mp_deployment_contract "
-                "DROP CONSTRAINT mp_deployment_contract_pkey",
-                "INSERT INTO mp_deployment_contract "
-                "SELECT * FROM mp_deployment_contract",
+                (
+                    "ALTER TABLE mp_deployment_contract "
+                    "DROP CONSTRAINT mp_deployment_contract_pkey"
+                ),
+                (
+                    "INSERT INTO mp_deployment_contract "
+                    "SELECT * FROM mp_deployment_contract"
+                ),
             ),
             id="duplicate-target-contract",
         ),
         pytest.param(
             (
-                "ALTER TABLE mp_factory_schema "
-                "DROP CONSTRAINT ck_factory_schema_format",
+                (
+                    "ALTER TABLE mp_factory_schema "
+                    "DROP CONSTRAINT ck_factory_schema_format"
+                ),
                 "UPDATE mp_factory_schema SET format_version = 2",
             ),
             id="factory-format",
         ),
         pytest.param(
             (
-                "ALTER TABLE mp_factory_schema "
-                "DROP CONSTRAINT ck_factory_schema_singleton",
-                "INSERT INTO mp_factory_schema "
-                "SELECT false, format_version, factory_digest, snapshot, "
-                "snapshot_digest "
-                "FROM mp_factory_schema",
+                (
+                    "ALTER TABLE mp_factory_schema "
+                    "DROP CONSTRAINT ck_factory_schema_singleton"
+                ),
+                (
+                    "INSERT INTO mp_factory_schema "
+                    "SELECT false, format_version, factory_digest, snapshot, "
+                    "snapshot_digest "
+                    "FROM mp_factory_schema"
+                ),
             ),
             id="duplicate-factory",
         ),

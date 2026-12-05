@@ -164,7 +164,7 @@ def decode_metadata_snapshot(
         return None
     try:
         domain = _restored_domain(snapshot)
-    except (DefinitionError, ValueValidationError, ValueError, UnicodeError):
+    except DefinitionError, ValueValidationError, ValueError, UnicodeError:
         return None
     if domain is None or (
         domain.source_revision != stamp.source_revision

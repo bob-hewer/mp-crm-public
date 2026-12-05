@@ -1,8 +1,8 @@
 diff --git a/dist/runtime-dom.cjs.js b/dist/runtime-dom.cjs.js
-index 6bba9b8bc2fb76cefd7b9f62e81e5f839d5315de..18890e3e0f7745de7ff60cb69c5092b1f956b9d2 100644
+index 3a6e64396f4f695d409a39cf12824b9de4caafc1..e3f15fd8d3e217abe2c732a39599972b2abb38d0 100644
 --- a/dist/runtime-dom.cjs.js
 +++ b/dist/runtime-dom.cjs.js
-@@ -672,11 +672,11 @@ function parseName(name) {
+@@ -689,11 +689,11 @@ function parseName(name) {
  }
  let cachedNow = 0;
  const p = /* @__PURE__ */ Promise.resolve();
@@ -17,10 +17,10 @@ index 6bba9b8bc2fb76cefd7b9f62e81e5f839d5315de..18890e3e0f7745de7ff60cb69c5092b1
        return;
      }
 diff --git a/dist/runtime-dom.cjs.prod.js b/dist/runtime-dom.cjs.prod.js
-index a54a4510746aacb634b71fe1b18aa34b679491e7..b7d561a76190887e5f1f7724233632b7f6baa5dd 100644
+index 32244066b2daa214cccf2e6c46a516535e35498a..a3c13625166f3e124f0e5edc064691d311a74476 100644
 --- a/dist/runtime-dom.cjs.prod.js
 +++ b/dist/runtime-dom.cjs.prod.js
-@@ -654,11 +654,11 @@ function parseName(name) {
+@@ -671,11 +671,11 @@ function parseName(name) {
  }
  let cachedNow = 0;
  const p = /* @__PURE__ */ Promise.resolve();
@@ -35,10 +35,10 @@ index a54a4510746aacb634b71fe1b18aa34b679491e7..b7d561a76190887e5f1f7724233632b7
        return;
      }
 diff --git a/dist/runtime-dom.esm-bundler.js b/dist/runtime-dom.esm-bundler.js
-index e7feb0360dacca7264ce64c3061f1d5a2609d857..c962a81724d9d434d500c21275dc662cda4bf736 100644
+index f8d739b485de50ee4464aaa2355c4bcec2fc365a..7484182d8436bc35f7b2cab36d8722c5f4d9bd8d 100644
 --- a/dist/runtime-dom.esm-bundler.js
 +++ b/dist/runtime-dom.esm-bundler.js
-@@ -737,11 +737,11 @@ function parseName(name) {
+@@ -817,11 +817,11 @@ function parseName(name) {
  }
  let cachedNow = 0;
  const p = /* @__PURE__ */ Promise.resolve();

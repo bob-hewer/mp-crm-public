@@ -106,7 +106,7 @@ def main(argv: Sequence[str] | None = None) -> None:
                     settings, once=arguments.once, poll_seconds=arguments.poll_seconds
                 )
             )
-    except (ValidationError, FileNotFoundError, ExecutionError):
+    except ValidationError, FileNotFoundError, ExecutionError:
         parser.exit(2, "error: invalid worker configuration or execution state\n")
     except SQLAlchemyError:
         parser.exit(

@@ -257,13 +257,13 @@ class AccessRepository(IAccessRepository):
         result = await self._uow.session.execute(
             select(*columns).where(table.c.singleton.is_(True))
         )
-        row = result.one_or_none()
+        row = result.mappings().one_or_none()
         if row is None:
             message = "Access schema has not been installed"
             raise AccessSchemaError(message)
-        state.policy_revision = int(row[0])
+        state.policy_revision = int(row["policy_revision"])
         if cache_read:
-            snapshot.cache.schema_revision = int(row[1])
+            snapshot.cache.schema_revision = int(row["schema_revision"])
         return state.policy_revision
 
     async def _try_policy_cache(self, user_id: UUID) -> PolicyState | None:

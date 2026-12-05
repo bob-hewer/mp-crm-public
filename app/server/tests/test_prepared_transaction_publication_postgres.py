@@ -223,21 +223,23 @@ def test_nested_required_metadata_cannot_override_a_fenced_operation_pin() -> No
 
 
 @pytest.mark.parametrize("loss", ["before_verify", "after_verify"])
-def test_pointer_loss_at_fence_retries_only_the_prologue(loss: str) -> None:
+def test_pointer_loss_at_fence_retries_only_the_prologue(loss: str) -> None:  # noqa: PLR0915 - Keep fault timing and assertions together.
     if _REDIS_URL is None:
         pytest.skip("Set MP_CRM_TEST_REDIS_URL to disposable Redis")
 
-    async def scenario(h: IdentityHarness) -> None:
+    async def scenario(h: IdentityHarness) -> None:  # noqa: PLR0915 - Keep fault timing and assertions together.
         namespace = "prepared-recheck-" + uuid4().hex
         backend = RedisCacheBackend(
             Settings.model_validate({"cache_redis_url": _REDIS_URL})
         )
         publish = asyncio.Event()
-        # Pause actual recovery until the selected transaction boundary is reached.
+        publish.set()
+        pointer = METADATA_POINTER.storage_key(namespace)
+        # Allow ordinary recovery until the deliberate fault is injected.
         activate = MetadataPublication._activate  # pyright: ignore[reportPrivateUsage]  # noqa: SLF001
         verify = Registry.verify_operation_publication
         reserve = LoginThrottle.reserve
-        first = True
+        injected = False
         callbacks = 0
 
         async def paused_publish(
@@ -249,36 +251,49 @@ def test_pointer_loss_at_fence_retries_only_the_prologue(loss: str) -> None:
         async def lose_pointer(
             registry: Registry, stamp: AppliedPublicationStamp | None
         ) -> None:
-            nonlocal first
-            if not first:
+            nonlocal injected
+            if injected:
                 await verify(registry, stamp)
                 return
-            first = False
+
             assert callbacks == 0
-            pointer = METADATA_POINTER.storage_key(namespace)
+
+            if loss == "after_verify":
+                # Ordinary lease loss must remain recoverable before injection.
+                await verify(registry, stamp)
+
+            injected = True
+            publish.clear()
+            await backend.invalidate(pointer)
+
             if loss == "before_verify":
-                await backend.invalidate(pointer)
                 try:
                     await verify(registry, stamp)
                 finally:
                     publish.set()
-            else:
-                await verify(registry, stamp)
-                await backend.invalidate(pointer)
+                pytest.fail("Verification accepted a missing pointer")
 
         async def observe_reserve(
             owner: LoginThrottle, account: bytes, address: bytes, now: datetime
         ) -> int:
             nonlocal callbacks
+            assert injected
             callbacks += 1
             result = await reserve(owner, account, address, now)
+            if loss == "after_verify":
+                assert not publish.is_set()
+                assert await backend.get(pointer) is None
             # With post-verify loss this requires lazy metadata consumption to
             # complete from the exact pinned native generation, without waiting.
             publish.set()
             return result
 
         try:
-            async with prepared_client(h, namespace=namespace) as client:
+            containers: list[AsyncContainer] = []
+            async with prepared_client(
+                h, namespace=namespace, containers=containers
+            ) as client:
+                registry = await containers[0].get(Registry)
                 with (
                     patch.object(MetadataPublication, "_activate", paused_publish),
                     patch.object(
@@ -286,6 +301,10 @@ def test_pointer_loss_at_fence_retries_only_the_prologue(loss: str) -> None:
                     ),
                     patch.object(LoginThrottle, "reserve", observe_reserve),
                 ):
+                    # Exercise recovery before reaching the injection boundary.
+                    await backend.invalidate(pointer)
+                    assert await registry.operation_publication(wait=True) is not None
+
                     response = await asyncio.wait_for(
                         client.post(
                             "/api/auth/login",

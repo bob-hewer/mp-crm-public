@@ -358,7 +358,7 @@ def test_preview_and_disabled_publication_never_change_registry(tmp_path: Path) 
                 expected_source_digest=str(plan["sourceDigest"]),
             )
         assert await service.export(admin.id) == before
-        assert not list(tmp_path.iterdir())
+        assert not await asyncio.to_thread(lambda: list(tmp_path.iterdir()))
 
     run_identity_scenario(scenario)
 

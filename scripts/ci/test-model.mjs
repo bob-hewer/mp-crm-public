@@ -111,6 +111,7 @@ export function consumers(areas) {
 const operations = {
   'deploy/tests/install-host.sh': ['bash', 'compose', ['deployment']],
   'deploy/tests/installer.py': ['python', 'compose', ['deployment']],
+  'deploy/tests/test-stands.py': ['python', 'compose', ['deployment']],
   'deploy/tests/storage_snapshot.py': ['python', 'compose', ['recovery']],
   'scripts/ci/installed-release.mjs': [
     'workflow',

@@ -24,11 +24,11 @@ from mp_crm.relations.models import RecordReference
 
 
 def _incident_predicates(
-    table: "Table",
-    relation: "RelationDefinition",
+    table: Table,
+    relation: RelationDefinition,
     definition: ObjectDefinition,
     record_id: UUID,
-) -> list["ColumnElement[bool]"]:
+) -> list[ColumnElement[bool]]:
     predicates: list[ColumnElement[bool]] = []
     if relation.source.id == definition.id:
         predicates.append(table.c.source_id == record_id)
@@ -119,7 +119,7 @@ async def delete_record(
     definition: ObjectDefinition,
     record: RecordResult,
     *,
-    table: "Table",
+    table: Table,
 ) -> None:
     """Final physical removal after the common owner has drained all edges."""
     await session.execute(

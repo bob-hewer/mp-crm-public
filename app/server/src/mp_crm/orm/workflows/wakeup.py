@@ -19,7 +19,7 @@ async def listen_workflow_ready(database_url: str, wake: asyncio.Event) -> None:
                 wake.set()
                 async for _ in conn.notifies():
                     wake.set()
-        except (psycopg.Error, OSError):
+        except psycopg.Error, OSError:
             logger.warning(
                 "Workflow wakeup listener disconnected; polling remains active"
             )

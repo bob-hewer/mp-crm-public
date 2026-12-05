@@ -25,7 +25,7 @@ class SubscriptionResponse(BaseModel):
     created_at: datetime = Field(alias="createdAt")
 
     @classmethod
-    def from_subscription(cls, value: EventSubscription) -> "SubscriptionResponse":
+    def from_subscription(cls, value: EventSubscription) -> SubscriptionResponse:
         return cls(
             id=value.id,
             objectKey=value.object_key,

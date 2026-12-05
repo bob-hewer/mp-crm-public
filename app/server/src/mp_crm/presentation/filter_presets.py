@@ -49,7 +49,7 @@ class FilterPresets:
             for item in await self.repository.rows(actor, decision.definition.id):
                 try:
                     decision.query_plan(item.filters)
-                except (AccessDeniedError, ValueValidationError):
+                except AccessDeniedError, ValueValidationError:
                     continue
                 items.append(item.wire(actor, manage=manage))
             return {"items": items, "canManageShared": manage}

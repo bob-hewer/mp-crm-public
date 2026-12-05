@@ -387,9 +387,14 @@ for (const mode of ['production', 'development']) {
 
       let vite;
       if (mode === 'development') {
-        const viteFixture = createServer((incoming, response) =>
-          response.end(`Vite ${incoming.url}`),
-        );
+        const viteFixture = createServer((incoming, response) => {
+          response
+            .writeHead(200, {
+              'Content-Type': 'text/plain; charset=utf-8',
+              'X-Content-Type-Options': 'nosniff',
+            })
+            .end(`Vite ${incoming.url}`);
+        });
         installEchoWebSocket(viteFixture, (upgrade) => {
           viteUpgrade = upgrade;
         });
@@ -479,6 +484,11 @@ for (const mode of ['production', 'development']) {
         const page = await fetch(`${base}/o/Task/42`, {
           headers: { Accept: 'text/html' },
         });
+        assert.equal(
+          page.headers.get('content-type'),
+          'text/plain; charset=utf-8',
+        );
+        assert.equal(page.headers.get('x-content-type-options'), 'nosniff');
         assert.equal(await page.text(), 'Vite /o/Task/42');
         assert.deepEqual(await websocketEcho(base, '/?token=hmr-test'), {
           status: 101,

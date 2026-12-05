@@ -515,7 +515,7 @@ def test_upgrade_preserves_credentials_and_adds_virtual_storage() -> None:
             table = api_credential_table(
                 record_table(await registry.get(connection, "User"))
             )
-            await connection.run_sync(lambda sync: table.drop(sync))
+            await connection.run_sync(table.drop)
         with patch(
             "mp_crm.bootstrap.database_provider.system_catalogue",
             current_factory,

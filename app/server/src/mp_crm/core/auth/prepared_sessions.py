@@ -335,7 +335,7 @@ class PreparedSessions:
             raise AuthenticationRequiredError
         try:
             revision = UUID(pointer.decode("ascii")) if pointer is not None else None
-        except (ValueError, UnicodeError):
+        except ValueError, UnicodeError:
             revision = None
         if revision is None:
             message = "Current session publication is unavailable"

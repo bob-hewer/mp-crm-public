@@ -45,6 +45,13 @@ launcher=(bash "$root/deploy/crm.sh" --env-file "$temporary/.env" --project-name
 standard=$("${launcher[@]}" start)
 [[ $standard == *'api-private'* && $standard != *'api-published'* ]]
 [[ " $standard " == *' vite '* ]]
+[[ " $standard " == *' --force-recreate web worker app publisher restore install vite '* ]]
+
+if grep -Eq '^start .*--force-recreate (db|redis)$' <<< "$standard"; then
+  echo 'Development startup forced recreation of a database service' >&2
+  exit 1
+fi
+
 diagnostic=$("${launcher[@]}" --override "$root/compose.local.yaml" start)
 [[ $diagnostic == *'api-published'* && $diagnostic != *'api-private'* ]]
 # Resolve a relocated, source-free bundle through the same public launcher path

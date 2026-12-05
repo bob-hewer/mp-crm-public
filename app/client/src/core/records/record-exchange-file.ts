@@ -1,7 +1,7 @@
 import { translateUi } from '@core/i18n/ui-text';
 import { LocalizedError } from '@core/i18n/localized-error';
 import Papa from 'papaparse';
-import type { CellValue } from 'exceljs';
+import type { CellValue } from 'exceljs-community';
 
 export type ExchangeCell = string | number | boolean | null;
 export interface ExchangeSheet {
@@ -39,7 +39,7 @@ export async function readExchangeFile(file: File): Promise<ExchangeSheet> {
   const data = await file.arrayBuffer();
   const bytes = new Uint8Array(data);
   if (bytes[0] === 0x50 && bytes[1] === 0x4b) {
-    const { Workbook } = (await import('exceljs')).default;
+    const { Workbook } = (await import('exceljs-community')).default;
     const book = new Workbook();
     await book.xlsx.load(data);
     const sheet = book.worksheets[0];
@@ -76,7 +76,7 @@ export async function encodeExchangeFile(
   encoding: 'utf-8' | 'windows-1251',
 ): Promise<Blob> {
   if (format === 'xlsx') {
-    const { Workbook } = (await import('exceljs')).default;
+    const { Workbook } = (await import('exceljs-community')).default;
     const book = new Workbook();
     book.addWorksheet(translateUi('recordsData')).addRows([sheet.headers, ...sheet.rows]);
     return new Blob([await book.xlsx.writeBuffer()], {

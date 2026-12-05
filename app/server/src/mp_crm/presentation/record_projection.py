@@ -17,9 +17,9 @@ if TYPE_CHECKING:
 
 
 def display_fields(
-    decision: "RecordDecision",
+    decision: RecordDecision,
     fields: tuple[str | None, ...],
-    coloring: "ColoringSpec | None",
+    coloring: ColoringSpec | None,
 ) -> frozenset[str]:
     """Display/clock demand; SQL-only conditions still use identity matching."""
     demanded = {key for key in fields if key is not None}
@@ -44,11 +44,11 @@ class PresentationRecords:
 
     async def read(
         self,
-        decision: "RecordDecision",
+        decision: RecordDecision,
         ids: tuple[UUID, ...],
         *,
         fields: frozenset[str] | None = None,
-    ) -> "tuple[RecordResult, ...]":
+    ) -> tuple[RecordResult, ...]:
         if not ids:
             return ()
         by_id: dict[UUID, RecordResult] = {}

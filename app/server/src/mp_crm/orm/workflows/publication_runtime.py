@@ -190,6 +190,6 @@ class WorkflowPublicationRuntime:
             if payload is None or hashlib.sha256(payload).hexdigest() != digest:
                 return None
             catalogue = decode(payload)
-        except (ValueError, TypeError, RecursionError, UnicodeError):
+        except ValueError, TypeError, RecursionError, UnicodeError:
             return None
         return catalogue

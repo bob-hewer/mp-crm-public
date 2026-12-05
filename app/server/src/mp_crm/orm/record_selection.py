@@ -494,7 +494,7 @@ def _task_inbox(
 
 def task_list_rank(
     workspace: TaskWorkspaceSelection, tables: QueryTables, *, membership: bool = False
-) -> Select[tuple[int | None]]:
+) -> Select[int | None]:
     if workspace.list_id is None:
         raise AssertionError
     edge = tables.relation(workspace.lists).alias()

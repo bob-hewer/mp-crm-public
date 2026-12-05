@@ -28,7 +28,7 @@ def read_password(*, from_stdin: bool) -> str:
                 warnings.simplefilter("error", getpass.GetPassWarning)
                 password = getpass.getpass("Password: ")
                 confirmation = getpass.getpass("Confirm password: ")
-        except (getpass.GetPassWarning, EOFError):
+        except getpass.GetPassWarning, EOFError:
             message = "Secure terminal password input is unavailable"
             raise IdentityValidationError(message) from None
         if password != confirmation:

@@ -23,7 +23,7 @@ class InvitationRepository:
 
     async def _table(
         self, purpose: Literal["registration", "password_reset"] = "registration"
-    ) -> "Table":
+    ) -> Table:
         session = self._uow.session
         definition = await self._registry.get(session, "User")
         user = await self._registry.table(session, definition)
@@ -97,7 +97,7 @@ class InvitationRepository:
             return None
         return self._invitation(row, purpose)
 
-    async def for_user(self, user_id: "UUID") -> Invitation | None:
+    async def for_user(self, user_id: UUID) -> Invitation | None:
         table = await self._table()
         row = (
             (

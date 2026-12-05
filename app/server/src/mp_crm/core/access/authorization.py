@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 from typing import TYPE_CHECKING, cast
-from uuid import UUID  # noqa: TC003 - runtime annotation resolution
+from uuid import UUID
 
 from mp_crm.core.access.access_plan import (
     PreparedAccessPlan,
@@ -16,7 +16,7 @@ from mp_crm.core.access.administration import permits
 from mp_crm.core.access.decision import RecordDecision
 from mp_crm.core.access.effective_acl import merge_effective_acl
 from mp_crm.core.access.errors import AccessDeniedError, AccessSchemaError
-from mp_crm.core.access.i_access_repository import IAccessRepository  # noqa: TC001
+from mp_crm.core.access.i_access_repository import IAccessRepository
 from mp_crm.core.access.models import Permission, PolicyState
 from mp_crm.core.access.operation_state import account_in_operation
 from mp_crm.core.cache.access_plan_snapshot import (
@@ -26,7 +26,7 @@ from mp_crm.core.cache.access_plan_snapshot import (
 )
 from mp_crm.core.cache.applied_domain import applied_domain
 from mp_crm.core.execution.profiling import measured
-from mp_crm.core.identity.i_account_lookup import IAccountLookup  # noqa: TC001
+from mp_crm.core.identity.i_account_lookup import IAccountLookup
 from mp_crm.core.identity.user_state import blocked_at, is_administrator
 from mp_crm.records.schema_plan import identity_digest, source_digest
 from mp_crm.relations.graph import RelationGraph

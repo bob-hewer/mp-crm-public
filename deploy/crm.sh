@@ -312,7 +312,13 @@ start_dependencies() {
 }
 start_application() {
   start_dependencies
-  "${compose[@]}" up "${wait_args[@]}" "${writers[@]}"
+  if $development; then
+    # Compose may reuse a container whose platform manifest is unchanged,
+    # even when rebuilding has replaced its top-level image identity.
+    "${compose[@]}" up "${wait_args[@]}" --force-recreate "${writers[@]}"
+  else
+    "${compose[@]}" up "${wait_args[@]}" "${writers[@]}"
+  fi
 }
 storage_format() {
   if [[ -z $(setting services app environment MP_CRM_S3_BUCKET) ]]; then
@@ -344,14 +350,36 @@ with tarfile.open(fileobj=sys.stdin.buffer, mode="r|gz") as archive:
         archive.extract(member, root, filter="data")
 ' "/data/$1"
 }
+retain_development_image() {
+  local container image reference existing
+  container=$("${compose[@]}" ps -a -q app)
+  [[ $container =~ ^[0-9a-f]{12,64}$ ]] || fail 'Expected exactly one installed app container'
+  image=$(docker inspect --format '{{.Image}}' "$container")
+  [[ $image =~ ^sha256:[0-9a-f]{64}$ ]] || fail 'Cannot identify the running application image'
+  reference="$project-development:backup-${image#sha256:}"
+
+  if existing=$(image_id "$reference" 2>/dev/null); then
+    [[ $existing == "$image" ]] || fail 'Backup image tag references another image'
+  else
+    [[ $(image_id "$image") == "$image" ]] || fail 'Original application image is unavailable'
+    docker image tag "$image" "$reference" >&2
+  fi
+
+  [[ $(image_id "$reference") == "$image" ]] || fail 'Cannot retain the original application image'
+  backup_image_ref=$reference
+}
+
+backup_image_ref=
 backup() {
-  local app_container image source_container backup_destination format
+  local app_container image source_container backup_destination format archive_image
   local files=(settings.env snapshot.meta database.dump configuration.tar.gz files.tar.gz)
   format=$(storage_format)
   app_container=$("${compose[@]}" ps -a -q app)
   [[ $app_container =~ ^[0-9a-f]{12,64}$ ]] || fail 'Expected exactly one installed app container'
   image=$(docker inspect --format '{{.Image}}' "$app_container")
   [[ $image =~ ^sha256:[0-9a-f]{64}$ ]] || fail 'Cannot identify the running application image'
+  archive_image=${backup_image_ref:-$image}
+  [[ $(image_id "$archive_image") == "$image" ]] || fail 'Original backup image is unavailable'
   # Reject a different database or storage target before stopping anything.
   source_container=$(docker inspect --type container --format '{{json .}}' "$app_container")
   # A release update also checks the candidate's endpoint and mounts before downtime.
@@ -407,8 +435,8 @@ for destination in ("/data/configuration", "/data/files"):
   fi
   db_tool pg_dump --format=custom > "$backup_path/database.dump"
   # Archive only the existing container's storage, using the image that wrote it.
-  archive "$app_container" "$image" configuration > "$backup_path/configuration.tar.gz"
-  archive "$app_container" "$image" files > "$backup_path/files.tar.gz"
+  archive "$app_container" "$archive_image" configuration > "$backup_path/configuration.tar.gz"
+  archive "$app_container" "$archive_image" files > "$backup_path/files.tar.gz"
   (cd -- "$backup_path" && sha256sum "${files[@]}" > SHA256SUMS)
   verify_snapshot "$backup_path"
   printf 'Backup complete at %s. Writers are stopped.\n' "$backup_path"
@@ -555,6 +583,7 @@ case $command in
   backup) backup ;;
   reload)
     $development || fail 'Reload applies to a development checkout'
+    retain_development_image
     docker build -f "$root/Dockerfile" --target development -t "$MP_CRM_IMAGE" "$root"
     backup
     start_application

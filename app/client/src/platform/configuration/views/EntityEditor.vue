@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { copyEntities, copyEntityTranslation } from '../application/source-operations';
-import { computed, ref, watch } from 'vue';
+import { computed, defineAsyncComponent, ref, watch } from 'vue';
 import UBadge from '@nuxt/ui/components/Badge.vue';
 import UButton from '@nuxt/ui/components/Button.vue';
 import UCheckbox from '@nuxt/ui/components/Checkbox.vue';
@@ -18,7 +18,6 @@ import MetadataLifecycleActions from './MetadataLifecycleActions.vue';
 import RelationsEditor from './RelationsEditor.vue';
 import ViewSettingsEditor from './ViewSettingsEditor.vue';
 import PipelineSettings from './PipelineSettings.vue';
-import ObjectAccessEditor from './ObjectAccessEditor.vue';
 import ObjectOwnershipSettings from './ObjectOwnershipSettings.vue';
 import TaskPlanningImpact from './TaskPlanningImpact.vue';
 import ConfirmDialog from '@core/ui/ConfirmDialog.vue';
@@ -27,6 +26,8 @@ import AppIcon from '@core/ui/AppIcon.vue';
 import { useLabels } from '@core/i18n/use-labels';
 import { useConfigurationDraft } from '../application/use-configuration-draft';
 import { fieldSettingAllowed, fieldSettingsPolicy } from '../application/source-field-catalogue';
+
+const ObjectAccessEditor = defineAsyncComponent(() => import('./ObjectAccessEditor.vue'));
 
 const props = defineProps<{
   entity: EntitySource;

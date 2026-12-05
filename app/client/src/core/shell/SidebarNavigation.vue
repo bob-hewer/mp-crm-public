@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { translateUi, useUiText } from '@core/i18n/ui-text';
-import { computed, inject, ref, watch } from 'vue';
+import { computed, inject, ref, shallowRef, watch } from 'vue';
 import { useQuery, useQueryClient } from '@tanstack/vue-query';
 import { useRoute, useRouter } from 'vue-router';
 import UButton from '@nuxt/ui/components/Button.vue';
@@ -55,7 +55,7 @@ const layoutMode = useLayoutEditorMode();
 const editing = computed(
   () => layoutMode.value && session.administrativeAccess('settings', 'write'),
 );
-const dialog = inject(contextConfigurationDialogPort, undefined);
+const dialog = shallowRef(inject(contextConfigurationDialogPort, undefined));
 const request = ref<ContextConfigurationRequest>();
 const sourceKey = ['configuration', 'sidebar-navigation'];
 const source = useQuery({
@@ -65,6 +65,17 @@ const source = useQuery({
   staleTime: 0,
   refetchOnWindowFocus: false,
 });
+const sourceError = source.error;
+const navigationError = navigation.error;
+
+function retrySource() {
+  void source.refetch();
+}
+
+function retryNavigation() {
+  void navigation.refetch();
+}
+
 const defaults = computed(() => defaultMenuEntries(navigation.data.value?.entries ?? []));
 const currentSource = computed(
   () => (editing.value ? authoring.preview?.value : undefined) ?? source.data.value,
@@ -226,7 +237,7 @@ function addActions(parent?: string): DropdownMenuItem[] {
       onSelect: () => start('object', parent),
     },
   ];
-  if (dialog)
+  if (dialog.value)
     actions.push({
       label: translateUi('newObject'),
       icon: 'i-tabler-square-plus',
@@ -262,7 +273,7 @@ function rowActions(id: string): DropdownMenuItem[] {
   const entry = entries.value.find((item) => item.id === id);
   if (!entry) return [];
   const actions = entry.kind === 'folder' ? addActions(id) : [];
-  if (entry.objectKey && dialog) {
+  if (entry.objectKey && dialog.value) {
     const objectKey = entry.objectKey;
     actions.push({
       label: translateUi('relationMiniTableDefault'),
@@ -514,16 +525,8 @@ const { targetId, rootTarget, position, startDrag, endDrag } = useNavigationPoin
     </UModal>
     <component :is="dialog" v-if="editing && dialog && request" v-model:request="request" />
     <ErrorState v-if="editing && saveError" :error="saveError" @retry="retrySave?.()" />
-    <ErrorState
-      v-if="editing && source.error.value"
-      :error="source.error.value"
-      @retry="source.refetch()"
-    />
-    <ErrorState
-      v-if="navigation.error.value"
-      :error="navigation.error.value"
-      @retry="navigation.refetch()"
-    />
+    <ErrorState v-if="editing && sourceError" :error="sourceError" @retry="retrySource" />
+    <ErrorState v-if="navigationError" :error="navigationError" @retry="retryNavigation" />
   </nav>
 </template>
 

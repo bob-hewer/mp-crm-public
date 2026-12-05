@@ -7,7 +7,10 @@ from typing import cast
 from sqlalchemy import Connection, DateTime, Index, Table, inspect
 
 from mp_crm.core.execution.errors import ExecutionSchemaError
-from mp_crm.orm.deployment_state import CompatibleServiceChange
+from mp_crm.orm.deployment_state import (
+    CompatibleServiceChange,
+    canonical_index_definition,
+)
 from mp_crm.orm.execution.compatibility import ContractValue
 from mp_crm.orm.execution.tables import history_index, history_pending_index, jobs
 from mp_crm.orm.workflows.tables import history_indexes, runs
@@ -76,7 +79,10 @@ def verify_history_storage(
         or pending["default"] != "false"
     ):
         raise ExecutionSchemaError
-    physical = {item["name"]: item for item in inspector.get_indexes(table.name)}
+    physical = {
+        item["name"]: canonical_index_definition(item)
+        for item in inspector.get_indexes(table.name)
+    }
     for index in indexes:
         if physical.get(index.name) != index_contract(index):
             raise ExecutionSchemaError
@@ -135,7 +141,7 @@ def compatible_history_changes(
 def _contract(raw: str) -> tuple[object, ...] | None:
     try:
         value: object = ast.literal_eval(raw)
-    except (ValueError, SyntaxError):
+    except ValueError, SyntaxError:
         return None
     if not isinstance(value, tuple):
         return None

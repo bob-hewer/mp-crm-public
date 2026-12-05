@@ -82,7 +82,7 @@ def main() -> None:
     arguments = parser.parse_args()
     try:
         asyncio.run(administer(prepare=arguments.prepare))
-    except (DatabaseRoleError, SQLAlchemyError, ValidationError):
+    except DatabaseRoleError, SQLAlchemyError, ValidationError:
         message = (
             "Database role administration failed; verify deployment owner and roles"
         )

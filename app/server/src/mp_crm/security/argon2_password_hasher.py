@@ -36,7 +36,7 @@ class Argon2PasswordHasher:
             return False
         try:
             return self._hasher.verify(encoded_hash, password)
-        except (InvalidHashError, VerificationError):
+        except InvalidHashError, VerificationError:
             return False
 
     async def dummy_verify(self, password: str) -> None:
@@ -74,7 +74,7 @@ def supported_password_hash(encoded: object) -> bool:
             raw = base64.b64decode(part + "=" * (-len(part) % 4), validate=True)
             if base64.b64encode(raw).decode().rstrip("=") != part:
                 return False
-    except (ValueError, binascii.Error):
+    except ValueError, binascii.Error:
         return False
     # Older PHC strings omit the version field. libargon2 accepts that
     # encoding while argon2-cffi supplies a synthetic version during parsing.

@@ -7,13 +7,13 @@ from typing import TYPE_CHECKING, cast
 from sqlalchemy import func, select, tuple_
 
 from mp_crm.core.auth.i_clock import (
-    IClock,  # noqa: TC001 - Dishka resolves runtime hints
+    IClock,
 )
 from mp_crm.core.execution.json_codec import json_object, record_json
 from mp_crm.core.execution.replay_keys import replay_deadline
 from mp_crm.orm.execution.tables import command_replays
 from mp_crm.orm.unit_of_work import (
-    SqlAlchemyUnitOfWork,  # noqa: TC001 - DI runtime hints
+    SqlAlchemyUnitOfWork,
 )
 from mp_crm.records.errors import IdempotencyKeyExpiredError, fail_value
 

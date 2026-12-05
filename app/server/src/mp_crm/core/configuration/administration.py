@@ -476,7 +476,7 @@ class ConfigurationAdministration:
                     pruned, confirmed_field_ids, empty_schedule_fields=empty_fields
                 )
                 return plan, pruned, empty_fields
-        except (ConfigurationInvalidError, DefinitionError):
+        except ConfigurationInvalidError, DefinitionError:
             # A configured dependency still uses the fields. Retire their
             # presentation while keeping the data and references intact.
             pass

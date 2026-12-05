@@ -119,7 +119,7 @@ class ExecutionContext:
                 if isinstance(raw["causationId"], str)
                 else None
             )
-        except (ValueError, TypeError, AttributeError):
+        except ValueError, TypeError, AttributeError:
             raise ExecutionValidationError from None
         if any(
             raw[key] is not None and not isinstance(raw[key], str)

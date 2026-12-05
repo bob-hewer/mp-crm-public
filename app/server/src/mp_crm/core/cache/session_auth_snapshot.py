@@ -6,7 +6,7 @@ No token, password, executable object, SQL fallback or cache activation lives he
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, replace
-from datetime import datetime  # noqa: TC003 - runtime schema
+from datetime import datetime
 from typing import Annotated, Literal, cast
 from uuid import UUID
 
@@ -81,7 +81,7 @@ def decode_session_activity(payload: bytes | None) -> SessionActivity | None:
         return None
     try:
         return SessionActivity.model_validate_json(payload)
-    except (ValidationError, ValueError):
+    except ValidationError, ValueError:
         return None
 
 
@@ -331,5 +331,5 @@ def decode_session_snapshot(
             None if authority is None else authority.policy_revision,
             None if authority is None else authority.access_schema_revision,
         )
-    except (ValidationError, ValueError, TypeError, OverflowError, RecursionError):
+    except ValidationError, ValueError, TypeError, OverflowError, RecursionError:
         return None

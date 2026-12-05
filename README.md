@@ -5,6 +5,21 @@
 
 # MP CRM
 
+**Contents**
+
+- [In the beninging](#in-the-beninging)
+- [So, what is MP CRM?](#so-what-is-mp-crm)
+- [Features](#features)
+- [Project Status](#project-status)
+- [Quick start](#quick-start)
+  - [Production Setup](#production-setup)
+  - [Development setup](#development-setup)
+- [Disposable test stands](#disposable-test-stands)
+- [Technology Stack](#technology-stack)
+- [Documentation](#documentation)
+- [Contributing](#contributing)
+- [License](#license)
+
 ## In the beninging
 
 I'm a music producer and arranger by profession, but oddly enough, a significant part of my work has nothing to do with music. It's about managing time, projects, clients, and a bit of finances. I spent about a year and a half looking for a system that would bring all of this together in one place. I tried a bunch of paid, free and open-source solutions, low-code and no-code platforms - and none of them met what seemed like fairly basic requirements. They all had their pros, but the cons and missing features outweighed them. Or maybe what seemed basic to me wasn't actually all that obvious. If I could combine them all, they'd cover everything I needed, but alas.
@@ -43,31 +58,133 @@ That said, MP CRM is still in alpha. Expect bugs, missing features, questionable
 
 Feedback, bug reports, and suggestions are very much appreciated.
 
-## Installation
+## Quick start
 
-Run one of these commands in Bash on Linux or Ubuntu on WSL 2, then follow the installer prompts.
+### Production Setup
 
-**Production** — install a published release or build from source.
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/bob-hewer/mp-crm-public/main/deploy/install-prod.sh | bash
-```
-
-**Development** — build from a Git branch and run with Vite.
+Run the following command:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/bob-hewer/mp-crm-public/main/deploy/install-dev.sh | bash
+curl -fsSL https://raw.githubusercontent.com/bob-hewer/\
+mp-crm-public/main/deploy/install-prod.sh | bash
 ```
 
-See the [Operations Guide](docs/OPERATIONS.md#installation-and-topology) for requirements, preview releases and how to inspect a script before running it.
+The interactive installer prepares the required infrastructure, installs a published release or builds from source, configures the instance, creates the administrator account, and starts the services.
+
+See the [Operations Guide](docs/OPERATIONS.md) for additional deployment options.
+
+### Development setup
+
+#### 1. Prepare the development environment
+
+For a new checkout:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/bob-hewer/\
+mp-crm-public/main/deploy/install-dev.sh | bash
+```
+
+For an existing local checkout:
+
+```bash
+bash deploy/install-dev.sh
+```
+
+The installer checks and prepares Git, Docker, Docker Compose, Node.js, pnpm, Python, uv, and the required system dependencies. It can clone a repository or use an existing checkout, and optionally configure a local development instance.
+
+It does not build or start the application.
+
+Open a new Bash terminal if the installation changed your PATH, then navigate to the repository root.
+
+#### 2. Install project dependencies
+
+```bash
+pnpm setup:dev
+```
+
+Installs the locked project dependencies, prepares the Python virtual environment, and generates the required UI resources for development, linting, type checking, and testing.
+
+Run this command again when switching to a branch with different dependencies.
+
+#### 3. Start the development stack
+
+```bash
+pnpm dev
+```
+
+Builds the development image, initializes the instance on its first launch, and starts the application, database, backend services, configured cache, and Vite development server.
+
+Frontend source changes are reflected through hot module replacement.
+
+#### 4. Stop the development stack
+
+```bash
+pnpm dev:down
+```
+
+Stops the development instance without deleting its data or configuration.
+
+#### 5. Rebuild the development stack
+
+```bash
+mkdir -p -m 700 "$HOME/mp-crm-backups"
+pnpm dev:reload \
+    "$HOME/mp-crm-backups/dev-$(date +%Y%m%d-%H%M%S)"
+```
+
+Builds an updated image, backs up the existing instance, and applies the changes while preserving its data. Use this after changing backend code or other image build inputs.
+
+#### 6. Check your changes
+
+```bash
+pnpm lint
+pnpm typecheck
+pnpm format:check
+pnpm test
+```
+
+Runs static analysis, type checking, formatting checks, and local tests.
+
+See the [Development Guide](docs/DEVELOPMENT.md) and [Testing Guide](docs/TESTING.md) for additional commands and development conventions.
+
+## Disposable test stands
+
+Build and launch an isolated, production-like test stand from the current local working tree, including uncommitted source changes:
+
+```bash
+bash scripts/dev/test-up.sh
+```
+
+Each test stand has its own database, configuration, file storage, network, credentials, and web port. An existing development instance is not required.
+
+List existing test stands:
+
+```bash
+bash scripts/dev/test-down.sh --list
+```
+
+Select and completely destroy a test stand:
+
+```bash
+bash scripts/dev/test-down.sh
+```
+
+> **WARNING: These are disposable test stands.** Destroying a stand permanently deletes its containers, dedicated image, network, volumes, database, configuration, attachments, and stored credentials. All data within the selected stand is lost.
+
+Your source code, other instances, shared base images, and build cache are preserved.
 
 ## Technology Stack
 
-- **Frontend:** Vue, TypeScript, Vite, Nuxt UI.
-- **Backend:** Python, FastAPI, SQLAlchemy.
-- **Database:** PostgreSQL.
-- **Caching:** Redis.
-- **Deployment:** Docker Compose.
+- **Frontend:** Vue, TypeScript, Vite, Vue Router, Pinia, TanStack Vue Query.
+- **UI:** Nuxt UI, Reka UI, Tailwind CSS, Tabler Icons, Iconify.
+- **Editors:** Tiptap, CodeMirror, Vue Flow.
+- **Scheduling and planning:** FullCalendar Scheduler, Vue Gantt, Temporal.
+- **Data processing:** Zod, ExcelJS Community, Papa Parse, libphonenumber-js.
+- **Backend:** Python, FastAPI, Starlette, Uvicorn, Dishka, Pydantic, SQLAlchemy, Psycopg.
+- **Storage:** PostgreSQL, Redis for caching, local and S3-compatible file storage.
+- **Infrastructure:** Docker, Docker Compose, Caddy.
+- **Development tools:** Node.js, pnpm, uv, Ruff, Pyright, ESLint, Prettier.
+- **Testing:** pytest, Vitest, Vue Test Utils, Happy DOM, Playwright.
 
 ## Documentation
 

@@ -420,7 +420,7 @@ class FileSourceArchive:
                 continue
             try:
                 self._validate_files(previous | {path: files[path]}, checkpoint)
-            except (ConfigurationInvalidError, DefinitionError, ValueValidationError):
+            except ConfigurationInvalidError, DefinitionError, ValueValidationError:
                 invalid.append(path)
                 if path in previous:
                     restored[path] = previous[path]
@@ -432,7 +432,7 @@ class FileSourceArchive:
             combined = restored | {path: files[path]}
             try:
                 self._validate_files(combined, checkpoint)
-            except (ConfigurationInvalidError, DefinitionError, ValueValidationError):
+            except ConfigurationInvalidError, DefinitionError, ValueValidationError:
                 continue
             restored = combined
             invalid.remove(path)

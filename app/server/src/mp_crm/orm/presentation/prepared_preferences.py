@@ -135,7 +135,7 @@ def _pointer(
             cast("str", parts[4]),
             cast("str", parts[5]),
         )
-    except (ValueError, TypeError, RecursionError):
+    except ValueError, TypeError, RecursionError:
         return None
     else:
         return version, stamp, digest
@@ -165,7 +165,7 @@ def _restore(
             tuple(cast("list[str]", recovered)),
             prepared=True,
         )
-    except (ValueError, TypeError, RecursionError):
+    except ValueError, TypeError, RecursionError:
         return None
 
 
@@ -180,7 +180,7 @@ def _ready_matches(payload: bytes, stamp: AppliedPublicationStamp) -> bool:
             stamp.source_revision,
             stamp.identity_revision,
         ]
-    except (ValueError, TypeError, IndexError, RecursionError):
+    except ValueError, TypeError, IndexError, RecursionError:
         return False
 
 

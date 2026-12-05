@@ -59,7 +59,7 @@ class PublicResources:
                 cast("list[dict[str, object]]", catalogue["objects"]),
             )
             common = cast("dict[str, object]", result["common"])
-            language = "ru" if locale.split("-")[0] == "ru" else "en"
+            language = "ru" if locale.split("-", maxsplit=1)[0] == "ru" else "en"
             for key in ("notificationPushTitle", "notificationPushBody"):
                 if f"ui.{key}" not in common:
                     text = factory_message(language, key)

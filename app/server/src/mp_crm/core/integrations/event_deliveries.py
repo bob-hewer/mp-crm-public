@@ -125,7 +125,7 @@ class IntegrationEventDeliveries:
                     subscription.owner_id, job, change.context
                 )
                 job.event = await self._projection.project(subscription.owner_id, job)
-            except (AccessDeniedError, ObjectNotFoundError, RecordNotFoundError):
+            except AccessDeniedError, ObjectNotFoundError, RecordNotFoundError:
                 continue
             require_delivery_capacity(len(deliveries), 1, budget)
             event_id = UUID(str(payload["eventId"]))

@@ -70,7 +70,7 @@ def source_datetime(value: ImportCell, zone: str) -> datetime:
         return result.astimezone(UTC)
     try:
         local = result.replace(tzinfo=ZoneInfo(zone))
-    except (ValueError, ZoneInfoNotFoundError):
+    except ValueError, ZoneInfoNotFoundError:
         fail_localized_value("importErrorZone", "Укажите действительный часовой пояс.")
     if local.utcoffset() != local.replace(fold=1).utcoffset():
         fail_localized_value(

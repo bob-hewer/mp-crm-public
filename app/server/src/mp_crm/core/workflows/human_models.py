@@ -66,7 +66,7 @@ class HumanField(WorkflowModel):
         default=None, alias="optionLabelKeys", max_length=100
     )
 
-    columns: tuple["HumanField", ...] = Field(default=(), max_length=4)
+    columns: tuple[HumanField, ...] = Field(default=(), max_length=4)
 
     config: dict[str, JsonValue] = Field(default_factory=dict)
     allowed_objects: tuple[str, ...] = Field(

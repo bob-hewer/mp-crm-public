@@ -17,7 +17,7 @@ router = APIRouter(tags=["Invitations"], route_class=DishkaRoute)
 
 class CreateInvitationRequest(CommandModel):
     email: str = Field(min_length=1, max_length=254)
-    values: dict[str, JsonValue] = Field(default_factory=lambda: dict[str, JsonValue]())
+    values: dict[str, JsonValue] = Field(default_factory=dict[str, JsonValue])
     title_locale: str = Field(
         default="en",
         alias="titleLocale",

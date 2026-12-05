@@ -117,7 +117,7 @@ class ResourceStore:
             )
 
             def permission(
-                field: str, *, key: str = key, data: "Table" = data
+                field: str, *, key: str = key, data: Table = data
             ) -> ColumnElement[bool]:
                 edge = tables.relation(graph.get(key, field))
                 return (
@@ -140,15 +140,19 @@ class ResourceStore:
                 data.c.showInCalendar,
                 identity_table.c.version,
                 identity_table.c.created_by_user_id,
-                or_(data.c.allBookingUsers.is_(True), permission("bookingUsers")),
-                or_(data.c.allManagers.is_(True), permission("managers")),
+                or_(data.c.allBookingUsers.is_(True), permission("bookingUsers")).label(
+                    "can_book"
+                ),
+                or_(data.c.allManagers.is_(True), permission("managers")).label(
+                    "manager"
+                ),
             ]
             if key == "Performer":
                 contact = tables.relation(graph.get(key, "contact"))
                 joined = joined.join(contact, contact.c.source_id == data.c.record_id)
-                columns.append(contact.c.target_id)
+                columns.append(contact.c.target_id.label("extra"))
             else:
-                columns.append(data.c.capacity)
+                columns.append(data.c.capacity.label("extra"))
             query = (
                 select(*columns)
                 .select_from(joined)
@@ -159,22 +163,21 @@ class ResourceStore:
             )
             if ids is not None:
                 query = query.where(data.c.record_id.in_(ids))
-            for row in await self.records.session.execute(query):
-                (
-                    i,
-                    name,
-                    section_key,
-                    section_name,
-                    kind,
-                    zone,
-                    hours,
-                    shown,
-                    version,
-                    creator,
-                    can_book,
-                    manager,
-                    extra,
-                ) = row
+            rows = (await self.records.session.execute(query)).mappings()
+            for row in rows:
+                i = row["record_id"]
+                name = row["name"]
+                section_key = row["section"]
+                section_name = row["section_name"]
+                kind = row["kind"]
+                zone = row["timeZone"]
+                hours = row["workingHours"]
+                shown = row["showInCalendar"]
+                version = row["version"]
+                creator = row["created_by_user_id"]
+                can_book = row["can_book"]
+                manager = row["manager"]
+                extra = row["extra"]
                 manage = admin or actor == creator or manager
                 result[i] = ResourceTarget(
                     i,
@@ -360,7 +363,7 @@ class ResourceStore:
             )
             .order_by(table.c.name)
         )
-        return dict((await self.records.session.execute(query)).tuples().all())
+        return dict((await self.records.session.execute(query)).all())
 
     async def task_sources(self, task: UUID) -> tuple[set[UUID], set[str]]:
         graph = await self.graph()

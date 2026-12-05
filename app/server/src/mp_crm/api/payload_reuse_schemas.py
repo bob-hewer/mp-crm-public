@@ -21,7 +21,7 @@ class KnownRecordsRequest(CommandModel):
     items: list[KnownRecordRequest] = Field(max_length=1000)
 
     @model_validator(mode="after")
-    def distinct(self) -> "KnownRecordsRequest":
+    def distinct(self) -> KnownRecordsRequest:
         if len({UUID(item.id) for item in self.items}) != len(self.items):
             message = "Known records must have distinct identities"
             raise ValueError(message)

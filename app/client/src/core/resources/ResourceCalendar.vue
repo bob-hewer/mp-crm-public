@@ -6,6 +6,7 @@ import { useQuery, useQueryClient } from '@tanstack/vue-query';
 import FullCalendar, { type CalendarOptions } from '@fullcalendar/vue3';
 import classic from '@fullcalendar/vue3/themes/classic';
 import timeGrid from '@fullcalendar/vue3/timegrid';
+import { resourceCalendarPremium } from './resource-calendar-premium';
 import interaction, { Draggable } from '@fullcalendar/vue3/interaction';
 import ru from '@fullcalendar/vue3/locales/ru';
 import '@fullcalendar/vue3/skeleton.css';
@@ -432,7 +433,8 @@ const projected = computed(() =>
     })),
 );
 const options = computed<CalendarOptions>(() => ({
-  plugins: [classic, timeGrid, interaction],
+  plugins: [classic, timeGrid, interaction, ...resourceCalendarPremium.plugins],
+  schedulerLicenseKey: resourceCalendarPremium.schedulerLicenseKey,
   locales: [ru],
   locale: labels.locale.value,
   timeZone: labels.timeZone.value,

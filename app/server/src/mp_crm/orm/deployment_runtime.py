@@ -26,7 +26,7 @@ async def verify_deployment_runtime(
     """Reject an incompatible start without creating or repairing database state."""
     try:
         await _verify_contract(connection, version, factory_digest)
-    except (SQLAlchemyError, DefinitionError):
+    except SQLAlchemyError, DefinitionError:
         message = "Cannot read a valid installed deployment compatibility contract"
         raise IdentitySchemaError(message) from None
 

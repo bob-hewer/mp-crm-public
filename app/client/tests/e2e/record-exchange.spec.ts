@@ -1,4 +1,4 @@
-import type * as ExcelJS from 'exceljs';
+import type * as ExcelJS from 'exceljs-community';
 import { test, expect, chromium, firefox, webkit, devices, type Page } from '@playwright/test';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
@@ -16,7 +16,7 @@ for (const extension of ['csv', 'xlsx']) {
     if (samples) await upload.setInputFiles(join(samples, 'Артисты.' + extension));
     else {
       const row = ['Private artist', 'Private contact', '2026-01-01', 'Private name'];
-      const { Workbook } = createRequire(import.meta.url)('exceljs') as typeof ExcelJS;
+      const { Workbook } = createRequire(import.meta.url)('exceljs-community') as typeof ExcelJS;
       const book = new Workbook();
       book.addWorksheet('Артисты').addRows([headers, row]);
       await upload.setInputFiles({
