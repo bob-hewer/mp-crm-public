@@ -210,10 +210,39 @@ function missingAssets(release, assets) {
   });
 }
 
+function readRelease(api, id, ready) {
+  requireState(
+    Number.isSafeInteger(id) && id > 0,
+    'GitHub returned an invalid release ID',
+  );
+  for (let attempt = 0; attempt < 4; attempt++) {
+    if (attempt)
+      Atomics.wait(
+        new Int32Array(new SharedArrayBuffer(4)),
+        0,
+        0,
+        250 * 2 ** (attempt - 1),
+      );
+    let release;
+    try {
+      release = api(`releases/${id}`);
+    } catch (error) {
+      if (!/HTTP 404/.test(error.stderr ?? '') || attempt === 3) throw error;
+      continue;
+    }
+    requireState(release?.id === id, 'GitHub returned a different release ID');
+    if (ready(release)) return release;
+  }
+  throw new Error(
+    'GitHub release state is not ready; resume publication with the same validation run',
+  );
+}
+
 function publishGitHubRelease({
   gh,
-  list,
+  api,
   repo,
+  head,
   tag,
   notes,
   title,
@@ -223,48 +252,65 @@ function publishGitHubRelease({
 }) {
   const temporary = mkdtempSync(join(tmpdir(), 'mp-crm-release-notes-'));
   try {
-    let draft = existing;
-    if (!draft) {
-      const bodyFile = join(temporary, 'notes.md');
-      writeFileSync(bodyFile, notes, 'utf8');
-      gh(
-        'release',
-        'create',
-        tag,
-        '--repo',
-        repo,
-        '--verify-tag',
-        '--title',
-        title,
-        '--notes-file',
-        bodyFile,
-        '--draft',
-        ...(channel === 'latest' ? [] : ['--prerelease']),
+    const request = (method, path, body) => {
+      const file = join(temporary, 'request.json');
+      writeFileSync(file, JSON.stringify(body), 'utf8');
+      return api(
+        path,
+        '--method',
+        method,
+        '--header',
+        'Content-Type: application/json',
+        '--input',
+        file,
       );
-      draft = list().find((release) => release.tag_name === tag);
-    }
+    };
+    // Use the creation response and its ID; release discovery can lag writes.
+    const draft =
+      existing ??
+      request('POST', 'releases', {
+        tag_name: tag,
+        target_commitish: head,
+        name: title,
+        body: notes,
+        draft: true,
+        prerelease: channel !== 'latest',
+      });
     requireState(draft?.draft === true, 'Expected a resumable draft release');
+    requireState(
+      Number.isSafeInteger(draft.id) && draft.id > 0,
+      'GitHub returned an invalid release ID',
+    );
     verifyRelease(draft, tag, notes, title, { allowDraft: true });
     for (const [name, content] of missingAssets(draft, assets)) {
       const file = join(temporary, name);
       writeFileSync(file, content);
-      gh('release', 'upload', tag, file, '--repo', repo);
+      gh(
+        'api',
+        '--method',
+        'POST',
+        '--header',
+        'Content-Type: application/octet-stream',
+        '--header',
+        `Content-Length: ${content.length}`,
+        '--input',
+        file,
+        `https://uploads.github.com/repos/${repo}/releases/${draft.id}/assets?name=${encodeURIComponent(name)}`,
+      );
     }
-    const completeDraft = list().find((release) => release.tag_name === tag);
-    requireState(
-      completeDraft?.draft === true &&
-        !missingAssets(completeDraft, assets).length,
-      'Draft release has incomplete installation assets',
-    );
-    gh(
-      'release',
-      'edit',
-      tag,
-      '--repo',
-      repo,
-      '--draft=false',
-      channel === 'latest' ? '--latest' : '--latest=false',
-    );
+    const completeDraft = readRelease(api, draft.id, (release) => {
+      verifyRelease(release, tag, notes, title, { allowDraft: true });
+      return release.draft === true && !missingAssets(release, assets).length;
+    });
+    request('PATCH', `releases/${completeDraft.id}`, {
+      tag_name: tag,
+      draft: false,
+      make_latest: channel === 'latest' ? 'true' : 'false',
+    });
+    return readRelease(api, draft.id, (release) => {
+      verifyRelease(release, tag, notes, title, { allowDraft: true });
+      return release.draft === false && !missingAssets(release, assets).length;
+    });
   } finally {
     rmSync(temporary, { recursive: true, force: true });
   }
@@ -287,7 +333,8 @@ export function publish({ run, read, validationRun }) {
     /^(?:https:\/\/github\.com\/|git@github\.com:)([^/]+\/[^/]+?)(?:\.git)?$/,
   )?.[1];
   requireState(repo, 'Origin must be a GitHub repository');
-  const api = (path) => JSON.parse(gh('api', `repos/${repo}/${path}`));
+  const api = (path, ...args) =>
+    JSON.parse(gh('api', ...args, `repos/${repo}/${path}`));
   const assertHead = () =>
     requireState(
       api('git/ref/heads/main').object.sha === head,
@@ -390,19 +437,21 @@ export function publish({ run, read, validationRun }) {
     git('push', 'origin', `${head}:refs/tags/${tag}`);
   }
   verifyTag(remoteTags(), tag, head);
-  if (!published || published.draft)
-    publishGitHubRelease({
-      gh,
-      list,
-      repo,
-      tag,
-      notes,
-      title,
-      channel,
-      existing: published,
-      assets: artifact.assets,
-    });
-  const release = api(`releases/tags/${tag}`);
+  const release =
+    !published || published.draft
+      ? publishGitHubRelease({
+          gh,
+          api,
+          repo,
+          head,
+          tag,
+          notes,
+          title,
+          channel,
+          existing: published,
+          assets: artifact.assets,
+        })
+      : readRelease(api, published.id, () => true);
   verifyRelease(release, tag, notes, title);
   missingAssets(release, artifact.assets);
   if (channel === 'latest')

@@ -42,6 +42,7 @@ function fixture(overrides = {}) {
   const version = overrides.version ?? '0.1.0-alpha.1';
   const tag = `v${version}`;
   const publishedRelease = {
+    id: 1,
     tag_name: tag,
     draft: false,
     prerelease: releaseChannel(version) !== 'latest',
@@ -53,8 +54,12 @@ function fixture(overrides = {}) {
   const writes = [];
   let remoteTag = overrides.tag ?? '';
   let published = overrides.release;
+  const listedRelease = structuredClone(published);
   let failCreate = overrides.failCreate;
   let failUpload = overrides.failUpload;
+  let incompleteAssetsReads = overrides.incompleteAssetsReads ?? 0;
+  let unavailableReleaseReads = overrides.unavailableReleaseReads ?? 0;
+  let pendingPublicationReads = overrides.pendingPublicationReads ?? 0;
   const tags = new Map(overrides.tags);
   const files = { ...manifestFiles(version), ...overrides.files };
   function run(command, args) {
@@ -119,47 +124,91 @@ function fixture(overrides = {}) {
         );
         return '';
       }
-      if (args[0] === 'release') {
-        if (args[1] === 'create') {
-          assert.equal(
-            args[args.indexOf('--title') + 1],
-            publishedRelease.name,
+      const path = args.at(-1);
+      const method = args.includes('--method')
+        ? args[args.indexOf('--method') + 1]
+        : 'GET';
+      if (method === 'POST' && path === 'repos/example/crm/releases') {
+        const body = JSON.parse(
+          readFileSync(args[args.indexOf('--input') + 1], 'utf8'),
+        );
+        assert.equal(body.tag_name, tag);
+        assert.equal(body.target_commitish, head);
+        assert.equal(body.name, publishedRelease.name);
+        assert.equal(body.body, notes);
+        assert.equal(body.prerelease, publishedRelease.prerelease);
+        assert.equal(body.draft, true);
+        writes.push(`draft:${tag}`);
+        if (failCreate) {
+          failCreate = false;
+          throw new Error('network failure after tag');
+        }
+        published = { ...publishedRelease, draft: true };
+        return JSON.stringify(published);
+      }
+      if (
+        method === 'POST' &&
+        path.startsWith(
+          'https://uploads.github.com/repos/example/crm/releases/1/assets?',
+        )
+      ) {
+        if (failUpload) {
+          failUpload = false;
+          throw new Error('network failure uploading asset');
+        }
+        const file = args[args.indexOf('--input') + 1];
+        const content = readFileSync(file);
+        const name = new URL(path).searchParams.get('name');
+        assert.equal(name, basename(file));
+        assert.ok(args.includes('Content-Type: application/octet-stream'));
+        assert.ok(args.includes(`Content-Length: ${content.length}`));
+        writes.push(`upload:${name}`);
+        const asset = {
+          name,
+          digest: overrides.corruptUploadedAsset
+            ? differentDigest
+            : sha256(content),
+        };
+        published.assets.push(asset);
+        return JSON.stringify(asset);
+      }
+      if (path === 'repos/example/crm/releases/1') {
+        if (method === 'PATCH') {
+          const body = JSON.parse(
+            readFileSync(args[args.indexOf('--input') + 1], 'utf8'),
           );
+          assert.equal(body.tag_name, tag);
+          assert.equal(body.draft, false);
           assert.equal(
-            readFileSync(args[args.indexOf('--notes-file') + 1], 'utf8'),
-            notes,
+            body.make_latest,
+            publishedRelease.prerelease ? 'false' : 'true',
           );
-          assert.equal(
-            args.includes('--prerelease'),
-            publishedRelease.prerelease,
-          );
-          assert.ok(args.includes('--draft'));
-          writes.push(`draft:${tag}`);
-          if (failCreate) {
-            failCreate = false;
-            throw new Error('network failure after tag');
-          }
-          published = { ...publishedRelease, draft: true };
-        } else if (args[1] === 'upload') {
-          if (failUpload) {
-            failUpload = false;
-            throw new Error('network failure uploading asset');
-          }
-          const name = basename(args[3]);
-          writes.push(`upload:${name}`);
-          published.assets.push({
-            name,
-            digest: sha256(readFileSync(args[3])),
-          });
-        } else {
-          assert.equal(args.includes('--latest'), !publishedRelease.prerelease);
           assert.equal(published.assets.length, 3);
           writes.push(`release:${tag}`);
           published = { ...published, draft: false };
+          return JSON.stringify(published);
         }
-        return '';
+        assert.equal(method, 'GET');
+        if (unavailableReleaseReads > 0) {
+          unavailableReleaseReads--;
+          throw Object.assign(new Error('release not visible yet'), {
+            stderr: 'gh: Not Found (HTTP 404)',
+          });
+        }
+        if (pendingPublicationReads > 0 && !published.draft) {
+          pendingPublicationReads--;
+          return JSON.stringify({ ...published, draft: true });
+        }
+        if (
+          incompleteAssetsReads > 0 &&
+          published.draft &&
+          published.assets.length === 3
+        ) {
+          incompleteAssetsReads--;
+          return JSON.stringify({ ...published, assets: [] });
+        }
+        return JSON.stringify(published);
       }
-      const path = args.at(-1);
       if (path.endsWith('git/ref/heads/main'))
         return JSON.stringify({
           object: { sha: overrides.remoteHead ?? head },
@@ -172,9 +221,10 @@ function fixture(overrides = {}) {
         return JSON.stringify({
           jobs: [{ name: 'image', conclusion: overrides.job ?? 'success' }],
         });
-      if (path.endsWith('releases?per_page=100'))
-        return JSON.stringify([published ? [published] : []]);
-      if (path.includes('releases/tags/')) return JSON.stringify(published);
+      if (path.endsWith('releases?per_page=100')) {
+        const release = overrides.staleReleaseList ? listedRelease : published;
+        return JSON.stringify([release ? [release] : []]);
+      }
       if (path.endsWith('releases/latest'))
         return JSON.stringify({ tag_name: overrides.latest ?? tag });
     }
@@ -346,5 +396,73 @@ test('a pinned attempt can resume exact publication after a newer verification r
         validationRun: '10:1',
       }),
     /not successful/,
+  );
+});
+
+test('publication survives a stale release list after draft creation', () => {
+  const scenario = fixture({ staleReleaseList: true });
+  assert.equal(publish(scenario), scenario.publishedRelease.html_url);
+});
+
+test('an existing draft survives a stale asset list without being recreated', () => {
+  const release = { ...fixture().publishedRelease, draft: true };
+  const scenario = fixture({
+    release,
+    tag: `${head} refs/tags/v0.1.0-alpha.1`,
+    tags: [[`${image}:0.1.0-alpha.1`, digest]],
+    staleReleaseList: true,
+  });
+  assert.equal(publish(scenario), scenario.publishedRelease.html_url);
+  assert.equal(
+    scenario.writes.filter((call) => call.startsWith('draft:')).length,
+    0,
+  );
+  assert.equal(
+    scenario.writes.filter((call) => call.startsWith('upload:')).length,
+    3,
+  );
+});
+
+test('publication waits for uploaded assets to become visible by release ID', () => {
+  const scenario = fixture({ incompleteAssetsReads: 1 });
+  assert.equal(publish(scenario), scenario.publishedRelease.html_url);
+  assert.equal(
+    scenario.writes.filter((call) => call.startsWith('upload:')).length,
+    3,
+  );
+});
+
+test('publication retries a temporarily unavailable release read', () => {
+  const scenario = fixture({ unavailableReleaseReads: 1 });
+  assert.equal(publish(scenario), scenario.publishedRelease.html_url);
+});
+
+test('missing or mismatched installation assets never publish the draft', () => {
+  for (const [overrides, error] of [
+    [{ incompleteAssetsReads: 10 }, /GitHub release state is not ready/],
+    [
+      { corruptUploadedAsset: true },
+      /Release asset .* differs from CI evidence/,
+    ],
+  ]) {
+    const scenario = fixture(overrides);
+    assert.throws(() => publish(scenario), error);
+    assert.equal(
+      scenario.writes.filter((call) => call.startsWith('upload:')).length,
+      3,
+    );
+    assert.equal(
+      scenario.writes.filter((call) => call.startsWith('release:')).length,
+      0,
+    );
+  }
+});
+
+test('publication waits for the published state without repeating the mutation', () => {
+  const scenario = fixture({ pendingPublicationReads: 1 });
+  assert.equal(publish(scenario), scenario.publishedRelease.html_url);
+  assert.equal(
+    scenario.writes.filter((call) => call.startsWith('release:')).length,
+    1,
   );
 });
