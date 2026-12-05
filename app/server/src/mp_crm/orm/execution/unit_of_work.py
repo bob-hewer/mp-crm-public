@@ -13,6 +13,7 @@ from mp_crm.core.execution.live_receipts import (
     collecting_live_receipts,
     committed_live_receipt,
 )
+from mp_crm.core.execution.transaction_wait import transaction_wait_seconds
 from mp_crm.orm.calculations.locking import lock_calculations, set_operation_mode
 from mp_crm.orm.calculations.operation_locks import lock_record_operation
 from mp_crm.orm.execution.observer import BUFFER_KEY, buffer_for
@@ -138,7 +139,9 @@ class ExecutionUnitOfWork:
     ) -> T:
         committed_changes: tuple[Change, ...] = ()
         owns_boundary = not self._delegate.in_operation
-        deadline = asyncio.get_running_loop().time() + _PUBLICATION_WAIT_SECONDS
+        deadline = asyncio.get_running_loop().time() + transaction_wait_seconds(
+            _PUBLICATION_WAIT_SECONDS
+        )
         stamp = None
 
         async def protected() -> T:

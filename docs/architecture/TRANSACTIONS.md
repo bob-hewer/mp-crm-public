@@ -11,3 +11,10 @@ The owner probe interval and its execution timeout are independent.
 A failed probe invalidates process readiness; reconnection cannot
 silently restore the previous admission ticket. Transactional operations
 continue to validate the owner and generation under the execution fence.
+
+Trusted long-running import commands select an extended transaction
+preparation budget before entering authentication and the outer unit of
+work. The budget applies to the publication deadline and maintenance
+fence acquisition. Ordinary requests retain the default five-second
+budget. The extended budget does not change lock ordering, authorization,
+atomicity or command replay requirements.

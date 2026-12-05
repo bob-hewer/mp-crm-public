@@ -18,6 +18,7 @@ from mp_crm.core.access.import_values import (
 )
 from mp_crm.core.access.record_import import RecordImport
 from mp_crm.core.config import Settings
+from mp_crm.core.execution.transaction_wait import extended_transaction_wait
 
 router = APIRouter(
     prefix="/api/records", tags=["Authorized records"], route_class=DishkaRoute
@@ -117,9 +118,10 @@ async def import_records(  # noqa: PLR0913 - request, application services and r
     ] = None,
 ) -> dict[str, int]:
     table = payload.table(settings.time_zone)
-    count = await boundary.execute(
-        request,
-        lambda actor: importer.apply(actor, object_key, table, idempotency_key),
-        mutation=True,
-    )
+    with extended_transaction_wait():
+        count = await boundary.execute(
+            request,
+            lambda actor: importer.apply(actor, object_key, table, idempotency_key),
+            mutation=True,
+        )
     return {"created": count}
