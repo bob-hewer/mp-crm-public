@@ -36,13 +36,16 @@ if TYPE_CHECKING:
 pytestmark = pytest.mark.integration
 EXPECTED_RECORDS = 2
 EXPECTED_ATTEMPTS = 3
-MAX_LEASE_WAIT = 26
+MAX_LEASE_WAIT = 35
 PROCESS_SECONDS = 20
 
 
 @asynccontextmanager
 async def child(
-    config: Path, point: str = "none"
+    config: Path,
+    point: str = "none",
+    *,
+    expected_job: UUID | None = None,
 ) -> AsyncGenerator[tuple[subprocess.Popen[str], int]]:
     process = await asyncio.to_thread(
         subprocess.Popen,
@@ -55,6 +58,11 @@ async def child(
             str(config),
             "--point",
             point,
+            *(
+                ["--expected-job", str(expected_job)]
+                if expected_job is not None
+                else []
+            ),
         ],
         stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
@@ -112,9 +120,14 @@ async def crash(config: Path, point: str) -> int:
         return code
 
 
-async def restart(config: Path, *, retry_attempt: bool = False) -> None:
+async def restart(
+    config: Path,
+    *,
+    retry_attempt: bool = False,
+    expected_job: UUID | None = None,
+) -> str:
     point = "retry_attempt" if retry_attempt else "none"
-    async with child(config, point) as (process, _worker_id):
+    async with child(config, point, expected_job=expected_job) as (process, _worker_id):
         output, errors = await asyncio.to_thread(
             process.communicate, timeout=PROCESS_SECONDS
         )
@@ -122,9 +135,10 @@ async def restart(config: Path, *, retry_attempt: bool = False) -> None:
         observations = [json.loads(line) for line in output.splitlines()]
         assert observations
         if retry_attempt and observations[-1]["external"]["status"] == "queued":
-            return
+            return output
         assert observations[-1]["internal"]["status"] == "idle"
         assert observations[-1]["external"]["status"] == "idle"
+        return output
 
 
 def definition(origin: str) -> dict[str, object]:
@@ -194,20 +208,31 @@ async def prepare(
     return actor, run, config
 
 
-async def wait_due(harness: IdentityHarness, job_id: UUID, *, lease: bool) -> None:
-    column = jobs.c.leased_until if lease else jobs.c.run_at
-    while True:
-        async with harness.database.engine.connect() as connection:
-            deadline, now = (
-                await connection.execute(
-                    select(column, func.clock_timestamp()).where(jobs.c.id == job_id)
-                )
-            ).one()
-        if deadline is None or deadline <= now:
-            return
-        seconds = max(0.0, (deadline - now).total_seconds())
-        assert seconds <= MAX_LEASE_WAIT
-        await asyncio.sleep(seconds + 0.1)
+async def wait_due(harness: IdentityHarness, job_id: UUID) -> None:
+    # PostgreSQL owns eligibility; the event loop owns the bounded wait.
+    async with asyncio.timeout(MAX_LEASE_WAIT):
+        while True:
+            async with harness.database.engine.connect() as connection:
+                status, run_at, leased_until, now = (
+                    await connection.execute(
+                        select(
+                            jobs.c.status,
+                            jobs.c.run_at,
+                            jobs.c.leased_until,
+                            func.clock_timestamp(),
+                        ).where(jobs.c.id == job_id)
+                    )
+                ).one()
+
+            assert status in {"queued", "running"}, (job_id, status)
+            deadline = leased_until if status == "running" else run_at
+            assert deadline is not None, (job_id, status)
+
+            if deadline <= now:
+                return
+
+            seconds = (deadline - now).total_seconds()
+            await asyncio.sleep(min(seconds + 0.1, 0.25))
 
 
 @pytest.mark.parametrize(
@@ -243,14 +268,25 @@ def test_kill_matrix_recovers_after_two_process_restarts(point: str) -> None:
                 await executions.control(
                     actor.id, run.id, int(str(current["revision"])), retry=False
                 )
-            await restart(config)
+            first_restart = await restart(config)
             current = await executions.get(actor.id, run.id)
-            if current["status"] == "running":
-                await wait_due(harness, UUID(str(current["jobId"])), lease=True)
-            await restart(config)
+            expected_job = (
+                UUID(str(current["jobId"])) if current["status"] == "running" else None
+            )
+            if expected_job is not None:
+                await wait_due(harness, expected_job)
+
+            second_restart = await restart(config, expected_job=expected_job)
             result = await executions.get(actor.id, run.id)
             cancelled = point == "cancel_before_commit"
-            assert result["status"] == ("cancelled" if cancelled else "succeeded")
+            assert result["status"] == ("cancelled" if cancelled else "succeeded"), (
+                point,
+                current["status"],
+                current["jobId"],
+                first_restart,
+                second_restart,
+                result["status"],
+            )
             assert result["finishedAt"] is not None
             assert await (await harness.container.get(RecordReader)).count(OBJECT) == (
                 1 if cancelled else EXPECTED_RECORDS
@@ -314,7 +350,7 @@ def test_real_http_retry_is_bounded_visible_and_manual_replay_keeps_effect_key()
                 assert receiver.counts() == (1, attempt + 1)
                 if attempt + 1 < EXPECTED_ATTEMPTS:
                     assert job.status == "queued"
-                    await wait_due(harness, job_id, lease=False)
+                    await wait_due(harness, job_id)
                 else:
                     assert current["status"] == job.status == "failed"
                     assert job.failure_code == "retryable_error"

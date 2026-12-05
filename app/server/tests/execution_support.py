@@ -77,10 +77,30 @@ async def next_job(
     return result
 
 
-async def pending_jobs(database: Database, handlers: tuple[HandlerKey, ...]) -> bool:
-    # SKIP LOCKED can miss committed work. A future timer or a job for
-    # another worker is not part of this drain.
+async def pending_jobs(
+    database: Database,
+    handlers: tuple[HandlerKey, ...],
+    *,
+    expected_job: UUID | None = None,
+) -> bool:
+    # An explicitly expected recovery job must not be mistaken for an
+    # empty queue. Unrelated future timers remain outside the drain.
     now = func.clock_timestamp()
+    eligible = or_(
+        and_(
+            jobs.c.status == "queued",
+            or_(jobs.c.run_at <= now, jobs.c.run_at == jobs.c.created_at),
+        ),
+        and_(jobs.c.status == "running", jobs.c.leased_until <= now),
+    )
+    if expected_job is not None:
+        eligible = or_(
+            eligible,
+            and_(
+                jobs.c.id == expected_job,
+                jobs.c.status.in_(("queued", "running")),
+            ),
+        )
     pending = (
         select(jobs.c.id)
         .where(
@@ -88,14 +108,7 @@ async def pending_jobs(database: Database, handlers: tuple[HandlerKey, ...]) -> 
             tuple_(jobs.c.handler, jobs.c.handler_version).in_(
                 [(handler.name, handler.version) for handler in handlers]
             ),
-            or_(
-                and_(
-                    jobs.c.status == "queued",
-                    # Immediate jobs keep their enqueue time if the clock steps back.
-                    or_(jobs.c.run_at <= now, jobs.c.run_at == jobs.c.created_at),
-                ),
-                and_(jobs.c.status == "running", jobs.c.leased_until <= now),
-            ),
+            eligible,
         )
         .limit(1)
     )

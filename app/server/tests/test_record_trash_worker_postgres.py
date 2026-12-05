@@ -288,7 +288,7 @@ def test_real_process_kill_retention_checkpoints_resume_twice(point: str) -> Non
                 == record_id
             )
         if point == "before_retention_commit":
-            await wait_due(harness, job_id, lease=True)
+            await wait_due(harness, job_id)
         await restart(config)
         await restart(config)
         async with harness.database.engine.connect() as connection:

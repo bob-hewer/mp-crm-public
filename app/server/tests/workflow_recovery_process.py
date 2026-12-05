@@ -12,6 +12,7 @@ from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING
 from unittest.mock import patch
+from uuid import UUID
 
 from mp_crm.bootstrap.container import create_container
 from mp_crm.core.config import Settings
@@ -49,23 +50,33 @@ async def pause(point: str) -> None:
     await asyncio.Event().wait()
 
 
-async def drain(
+async def drain(  # noqa: PLR0913 - recovery driver dependencies and expected work
     internal: WorkerHost,
     external: WorkflowHttpWorker,
     database: Database,
     handlers: tuple[HandlerKey, ...],
     point: str,
+    *,
+    expected_job: UUID | None = None,
 ) -> None:
     if point == "before_claim":
         await pause(point)
     expect_http_attempt = point == "retry_attempt"
     for _ in range(20):
         first = await next_job(
-            internal.once, pending_work=partial(pending_jobs, database, handlers)
+            internal.once,
+            pending_work=partial(
+                pending_jobs, database, handlers, expected_job=expected_job
+            ),
         )
         second = await next_job(
             external.once,
-            pending_work=partial(pending_jobs, database, (HTTP_WORKFLOW_HANDLER,)),
+            pending_work=partial(
+                pending_jobs,
+                database,
+                (HTTP_WORKFLOW_HANDLER,),
+                expected_job=expected_job,
+            ),
         )
         if expect_http_attempt and first.status == second.status == "idle":
             second = await next_job(external.once)
@@ -83,7 +94,9 @@ async def drain(
     raise RuntimeError(message)
 
 
-async def run(config: Path, point: str) -> None:  # noqa: C901 - deterministic kill gates around the production workers
+async def run(  # noqa: C901 - deterministic kill gates around the production workers
+    config: Path, point: str, *, expected_job: UUID | None = None
+) -> None:
     settings = Settings.model_validate_json(config.read_text(encoding="utf-8"))
     container = create_container(settings)
     try:
@@ -166,6 +179,7 @@ async def run(config: Path, point: str) -> None:  # noqa: C901 - deterministic k
                 await container.get(Database),
                 ports.handlers.keys(),
                 point,
+                expected_job=expected_job,
             )
     finally:
         await container.close()
@@ -177,10 +191,17 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--config", type=Path, required=True)
     parser.add_argument("--point", default="none")
+    parser.add_argument("--expected-job", type=UUID)
     arguments = parser.parse_args()
     factory = asyncio.SelectorEventLoop if sys.platform == "win32" else None
     with asyncio.Runner(loop_factory=factory) as runner:
-        runner.run(run(arguments.config, arguments.point))
+        runner.run(
+            run(
+                arguments.config,
+                arguments.point,
+                expected_job=arguments.expected_job,
+            )
+        )
 
 
 if __name__ == "__main__":
