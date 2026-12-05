@@ -347,7 +347,7 @@ Testing critical mechanisms must not be limited to successful scenarios.
 ## Installation, Upgrades, and Recovery
 
 Run `bash deploy/tests/compose-contract.sh` to check the resolved topology
-and launcher guards. Run `bash deploy/tests/install-host.sh` for host preflight conflicts, `python3 deploy/tests/installer.py` for terminal dialogue and configuration encoding, and `python3 deploy/tests/storage_snapshot.py` for the provider snapshot contract. Run `node --test deploy/tests/caddy.test.mjs` with Caddy
+and launcher guards. Run `bash deploy/tests/install-host.sh` for host preflight conflicts, `python3 deploy/tests/installer.py` for terminal dialogue, external service preflight, interrupted installation, private credential delivery and configuration encoding, and `python3 deploy/tests/storage_snapshot.py` for the provider snapshot contract. The installer suite uses pseudo-terminals to check interactive output and ensures initial credentials do not enter redirected standard output or error. Its Compose encoding and real-service checks require Docker Engine with Compose. The real-service case starts disposable PostgreSQL and Redis containers on an isolated network, verifies read-only preflight and database/owner creation, and removes the test resources afterwards. Run `node --test deploy/tests/caddy.test.mjs` with Caddy
 on PATH, or set `CADDY_BINARY` to the binary from the Caddy image pinned in
 [the Dockerfile](../Dockerfile). The edge suite starts isolated Caddy
 listeners and exercises production and development routing against controlled

@@ -18,6 +18,146 @@ installer = importlib.import_module("install")
 
 
 class InstallTests(unittest.TestCase):
+    def test_external_services_on_real_postgres_and_redis(self):
+        import io
+        import json
+        import secrets
+        import shutil
+        from unittest.mock import patch
+        from urllib.parse import quote
+
+        suffix = secrets.token_hex(6)
+        project = "mp-crm-preflight-" + suffix
+        admin = installer.DatabaseAdministrator("fixture_admin", secrets.token_urlsafe(24))
+        redis_password = secrets.token_urlsafe(24) + ":/@#$"
+        terminal = io.StringIO()
+        isolated_environment = {
+            key: value for key, value in os.environ.items()
+            if not key.startswith(("MP_CRM_", "BOOTSTRAP_ADMIN_", "POSTGRES_", "WEB_", "COMPOSE_"))
+        }
+        isolated_environment["INSTALL_LANGUAGE"] = "en"
+        with patch.dict(os.environ, isolated_environment, clear=True), tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "deploy").mkdir()
+            shutil.copyfile(DEPLOY / "crm.sh", root / "deploy/crm.sh")
+            for name in ("compose.yaml", "compose.external-postgres.yaml", "compose.external-data.yaml"):
+                shutil.copyfile(DEPLOY.parent / name, root / name)
+            (root / ".crm-options").write_text("--external-postgres\n--external-data-network\n")
+            env = {
+                "COMPOSE_PROJECT_NAME": project,
+                "MP_CRM_IMAGE": "mp-crm-preflight-no-application:" + suffix,
+                "MP_CRM_EXTERNAL_NETWORK": project + "-external",
+                "MP_CRM_DATABASE_HOST": "external-postgres",
+                "MP_CRM_DATABASE_PORT": "5432", "MP_CRM_DATABASE_SSLMODE": "disable",
+                "POSTGRES_DB": "crm_" + suffix, "POSTGRES_USER": "owner_" + suffix,
+                "POSTGRES_PASSWORD": secrets.token_urlsafe(24),
+                "MP_CRM_RUNTIME_DATABASE_PASSWORD": secrets.token_urlsafe(24),
+                "MP_CRM_PUBLISHER_DATABASE_PASSWORD": secrets.token_urlsafe(24),
+                "MP_CRM_AUTH_WEB_ORIGIN": "https://localhost:3443",
+                "MP_CRM_CACHE_REDIS_URL": "redis://:" + quote(redis_password, safe="") + "@external-redis:6379/0",
+            }
+            installer.write_env(root, env)
+            fixture_env = root / "fixture.env"
+            descriptor = os.open(fixture_env, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+            with os.fdopen(descriptor, "w") as output:
+                output.write(
+                    "POSTGRES_USER=" + admin.username + "\nPOSTGRES_PASSWORD=" + admin.password
+                    + "\nPOSTGRES_DB=postgres\nPOSTGRES_INITDB_ARGS=--auth-host=scram-sha-256"
+                    + "\nREDISCLI_AUTH=" + redis_password + "\n"
+                )
+            redis_config = root / "redis.conf"
+            # The fixture directory is private; the container's Redis user must read this bind mount.
+            descriptor = os.open(redis_config, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+            os.fchmod(descriptor, 0o644)
+            with os.fdopen(descriptor, "w") as output:
+                output.write('save ""\nappendonly no\nrequirepass ' + json.dumps(redis_password) + "\n")
+            crm = ["bash", root / "deploy/crm.sh", "compose"]
+            configuration = json.loads(subprocess.check_output(
+                crm + ["--profile", "cache", "--profile", "tools", "config", "--format", "json"],
+                text=True,
+            ))
+
+            def docker(*arguments):
+                return subprocess.run(
+                    ["docker", *arguments], check=True, capture_output=True,
+                    text=True, timeout=120,
+                ).stdout.strip()
+
+            containers = []
+            network = None
+            with (
+                patch.object(installer, "TTY", terminal),
+                installer.preflight_network(configuration),
+            ):
+                try:
+                    network = docker("network", "create", env["MP_CRM_EXTERNAL_NETWORK"])
+                    for service, alias, image, extra in (
+                        ("postgres", "external-postgres", configuration["services"]["db-tools"]["image"], ["--tmpfs", "/var/lib/postgresql"]),
+                        ("redis", "external-redis", configuration["services"]["redis"]["image"], ["--tmpfs", "/data", "--mount", f"type=bind,src={redis_config},dst=/etc/redis-fixture.conf,readonly"]),
+                    ):
+                        command = ["redis-server", "/etc/redis-fixture.conf"] if service == "redis" else []
+                        containers.append(docker(
+                            "run", "--detach", "--name", project + "-" + service,
+                            "--network", network, "--network-alias", alias,
+                            "--env-file", str(fixture_env), *extra, image, *command,
+                        ))
+                    for container, command in (
+                        (containers[0], ["pg_isready", "-h", "127.0.0.1", "-U", admin.username, "-d", "postgres"]),
+                        (containers[1], ["redis-cli", "--raw", "PING"]),
+                    ):
+                        deadline = time.monotonic() + 40
+                        while time.monotonic() < deadline:
+                            result = subprocess.run(["docker", "exec", container, *command], capture_output=True, timeout=10)
+                            if result.returncode == 0 and (command[0] != "redis-cli" or result.stdout.strip() == b"PONG"):
+                                break
+                            time.sleep(0.25)
+                        else:
+                            self.fail("The isolated service fixture did not become ready")
+
+                    def query(sql):
+                        return docker("exec", containers[0], "psql", "-X", "-w", "-qAt", "-U", admin.username, "-d", "postgres", "-v", "ON_ERROR_STOP=1", "-c", sql)
+
+                    def settings(**changes):
+                        (root / ".env").unlink()
+                        installer.write_env(root, env | changes)
+
+                    installer.check_external_services(root, admin)
+                    absent = (
+                        "SELECT EXISTS (SELECT 1 FROM pg_database WHERE datname='" + env["POSTGRES_DB"]
+                        + "') OR EXISTS (SELECT 1 FROM pg_roles WHERE rolname='" + env["POSTGRES_USER"] + "')"
+                    )
+                    self.assertEqual(query(absent), "f", "Preflight must not create a database or role")
+                    settings(MP_CRM_DATABASE_HOST="missing-postgres.invalid")
+                    with self.assertRaisesRegex(ValueError, "hostname does not resolve") as failure:
+                        installer.check_external_services(root, admin)
+                    self.assertNotIn(admin.password, str(failure.exception))
+                    settings(MP_CRM_CACHE_REDIS_URL="redis://:wrong-password@external-redis:6379/0")
+                    with self.assertRaisesRegex(ValueError, "Authentication failed"):
+                        installer.check_external_services(root)
+                    settings()
+                    state = {"mode": "source", "phase": "provision"}
+                    installer.provision_database(root, state, admin)
+                    self.assertEqual(state["phase"], "initialize")
+                    flags = (
+                        "SELECT rolcanlogin, rolsuper, rolcreatedb, rolcreaterole FROM pg_database d "
+                        "JOIN pg_roles r ON r.oid=d.datdba WHERE d.datname='" + env["POSTGRES_DB"]
+                        + "' AND r.rolname='" + env["POSTGRES_USER"] + "'"
+                    )
+                    self.assertEqual(query(flags), "t|f|f|t")
+                    # Reproduce an interrupted create after the owner exists, in this disposable cluster only.
+                    query('DROP DATABASE "' + env["POSTGRES_DB"] + '"')
+                    state["phase"] = "provision"
+                    installer.provision_database(root, state, admin)
+                    self.assertEqual(state["phase"], "initialize")
+                    self.assertEqual(query(flags), "t|f|f|t")
+                    for secret in (admin.password, redis_password, env["POSTGRES_PASSWORD"]):
+                        self.assertNotIn(secret, terminal.getvalue())
+                finally:
+                    for container in reversed(containers):
+                        subprocess.run(["docker", "rm", "--force", "--volumes", container], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
+                    if network:
+                        subprocess.run(["docker", "network", "rm", network], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
+
     def test_dotenv_round_trip_in_compose(self):
         value = """ spaces #' \\" $VAR ${COMPOSE_PROJECT_NAME} \\ """
         with tempfile.TemporaryDirectory() as directory:
@@ -278,7 +418,10 @@ esac
             ):
                 self.assertNotIn(private, transcript)
             self.assertFalse(target.exists())
-            self.assertEqual(set(root.iterdir()), {repository, curl})
+            locks = root / f"mp-crm-install-{os.getuid()}"
+            self.assertEqual(set(root.iterdir()), {repository, curl, locks})
+            self.assertEqual(locks.stat().st_mode & 0o777, 0o700)
+            self.assertEqual((locks / "mp-crm").read_text(), "")
 
     def test_explicit_development_branch_pins_source_without_version_menu(self):
         from unittest.mock import patch
@@ -411,6 +554,156 @@ esac
 
 
 
+    def test_external_preflight_precedes_images_and_configuration_publication(self):
+        import json
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        for mode, existing in (("source", False), ("prod", False), ("dev", False), ("dev", True)):
+            for fail in (True, False):
+                with self.subTest(mode=mode, existing=existing, fail=fail), tempfile.TemporaryDirectory() as directory:
+                    root, stage = Path(directory) / "instance", Path(directory) / "stage"
+                    stage.mkdir(mode=0o700)
+                    source = root if existing else stage
+                    (source / "deploy").mkdir(parents=True)
+                    (source / "deploy/crm.sh").touch()
+                    (stage / "package.json").write_text('{"version":"0.1.0-alpha.1"}')
+                    if existing:
+                        (root / "source.txt").write_text("uncommitted source")
+                    credentials = installer.Administrator(
+                        "tester@example.org", "tester.name", "Test Administrator",
+                        "example-chosen-password", False,
+                    )
+                    database_admin = SimpleNamespace(username="cluster-setup", password="private-cluster-password")
+                    options = ["--external-postgres", "--external-data-network"]
+                    if mode == "dev":
+                        options.append("--development")
+                    env = {
+                        "COMPOSE_PROJECT_NAME": "mp-crm-test",
+                        "MP_CRM_DATABASE_HOST": "postgres",
+                        "MP_CRM_DATABASE_PORT": "5432",
+                        "POSTGRES_PASSWORD": "generated-owner-password",
+                        "MP_CRM_AUTH_WEB_ORIGIN": "https://crm.example.org",
+                    }
+                    events = []
+
+                    def check(check_root, administrator, **kwargs):
+                        events.append("check")
+                        self.assertEqual(check_root, source)
+                        self.assertIs(administrator, database_admin)
+                        self.assertEqual(kwargs, {"env_file": stage / ".env", "options": options} if existing else {})
+                        self.assertTrue((source / "deploy/crm.sh").is_file())
+                        self.assertEqual((stage / ".crm-options").read_text().splitlines(), options)
+                        self.assertEqual((stage / ".env").stat().st_mode & 0o777, 0o600)
+                        state = json.loads(installer.state_file(stage).read_text())
+                        self.assertEqual((state["phase"], state["mode"]), ("provision", mode))
+                        if fail:
+                            raise ValueError("External service is unavailable")
+
+                    def command(args, **kwargs):
+                        if args[:2] == ["docker", "build"]:
+                            events.append("build")
+                        elif "link-release" in args:
+                            events.append("link")
+                        elif args[:2] != ["git", "tag"]:
+                            raise AssertionError("Unexpected preparation command")
+                        return ""
+
+                    with (
+                        patch.object(installer, "check_external_services", side_effect=check),
+                        patch.object(installer, "release", side_effect=lambda *args: events.append("release") or "image@sha256:test"),
+                        patch.object(installer, "run", side_effect=command),
+                        patch.object(installer, "acquire_image", side_effect=lambda *args: events.append("pull")),
+                        patch.object(installer, "publish_tree", side_effect=lambda *args: events.append("publish")),
+                        patch.object(installer, "publish_local_configuration", side_effect=lambda *args: events.append("publish-local")),
+                        patch.object(installer, "provision_database", side_effect=lambda *args: events.append("provision")) as provision,
+                        patch.object(installer, "start", side_effect=lambda *args, **kwargs: events.append("start")) as start,
+                        patch.object(installer, "development_prepared", side_effect=lambda *args: events.append("prepared")),
+                    ):
+                        arguments = (root, stage, "mp-crm-test", mode, "0.1.0-alpha.1", "a" * 40, None, options, env, credentials)
+                        if fail:
+                            with self.assertRaisesRegex(ValueError, "External service is unavailable"):
+                                installer.prepare(*arguments, existing=existing, database_admin=database_admin)
+                            expected = ["release", "link", "check"] if mode == "prod" else ["check"]
+                        else:
+                            installer.prepare(*arguments, existing=existing, database_admin=database_admin)
+                            expected = {
+                                "source": ["check", "build", "publish", "start"],
+                                "prod": ["release", "link", "check", "pull", "publish", "start"],
+                                "dev": ["check", "publish-local" if existing else "publish", "provision", "prepared"],
+                            }[mode]
+                            if mode == "dev":
+                                self.assertIs(provision.call_args.args[2], database_admin)
+                                start.assert_not_called()
+                            else:
+                                self.assertIs(start.call_args.kwargs["database_admin"], database_admin)
+                                self.assertIs(start.call_args.args[2], credentials)
+                                provision.assert_not_called()
+                        self.assertEqual(events, expected)
+                    saved = (stage / ".env").read_text() + installer.state_file(stage).read_text()
+                    self.assertNotIn(database_admin.username, saved)
+                    self.assertNotIn(database_admin.password, saved)
+                    self.assertNotIn(credentials.password, saved)
+                    self.assertFalse(installer.pending_password(stage).exists())
+                    self.assertFalse((root / ".env").exists())
+                    if existing:
+                        self.assertEqual((root / "source.txt").read_text(), "uncommitted source")
+
+    def test_proxy_alias_uses_the_project_reserved_through_confirmation(self):
+        from contextlib import contextmanager
+        from unittest.mock import patch
+
+        for confirm in ("no", "yes"):
+            with self.subTest(confirm=confirm), tempfile.TemporaryDirectory() as directory:
+                root, stage = Path(directory) / "instance", Path(directory) / "stage"
+                active, messages = [], []
+                credentials = installer.Administrator(
+                    "tester@example.org", "tester.name", "Test Administrator", "example-chosen-password", False,
+                )
+
+                @contextmanager
+                def lock(project):
+                    self.assertEqual(active, [])
+                    active.append(project)
+                    try:
+                        yield
+                    finally:
+                        self.assertEqual(active.pop(), project)
+
+                def answer(label, default="", choices=(), **kwargs):
+                    self.assertEqual(active, ["mp-crm-2"])
+                    if label == "Install and start?":
+                        self.assertIn("External proxy target: http://mp-crm-2-web:3200", messages)
+                    return {
+                        "Public URL": "https://crm.example.org",
+                        "Reverse proxy": "external", "Reverse proxy location": "docker",
+                        "Install and start?": confirm,
+                    }.get(label, default)
+
+                def prepare(*args, **kwargs):
+                    self.assertEqual(active, ["mp-crm-2"])
+                    env = args[8]
+                    self.assertEqual(args[2], "mp-crm-2")
+                    self.assertEqual(env["COMPOSE_PROJECT_NAME"], "mp-crm-2")
+                    self.assertEqual(env["MP_CRM_WEB_PROXY_ALIAS"], "mp-crm-2-web")
+                    self.assertEqual(kwargs["upstream"], "http://mp-crm-2-web:3200")
+
+                with (
+                    patch.dict(os.environ, {"INSTALL_LANGUAGE": "en"}),
+                    patch.object(installer, "project_lock", lock),
+                    patch.object(installer, "host_available", side_effect=[False, True]),
+                    patch.object(installer, "ask", answer),
+                    patch.object(installer, "say", side_effect=messages.append),
+                    patch.object(installer, "dependencies", return_value=("bundled", "disabled", None)),
+                    patch.object(installer, "storage", return_value="disk"),
+                    patch.object(installer, "account", return_value=credentials),
+                    patch.object(installer, "prepare", side_effect=prepare) as prepared,
+                ):
+                    installer.configure_instance(root, stage, "source", "refs/heads/example", "a" * 40, None)
+                    self.assertEqual(prepared.call_count, int(confirm == "yes"))
+                self.assertEqual(active, [])
+
+
     def test_service_defaults_and_external_cache_isolation(self):
         from unittest.mock import patch
 
@@ -503,38 +796,204 @@ esac
         self.assertNotIn("--cache", options)
 
 
-    def test_interrupted_password_delivery(self):
-        import io
+    def capture_access_terminal(self, action):
+        import traceback
         from unittest.mock import patch
 
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            state = {"mode": "source", "phase": "verify"}
+            standard_output = root / "stdout"
+            standard_error = root / "stderr"
+            sys.stdout.flush()
+            sys.stderr.flush()
+            pid, terminal = pty.fork()
+            if pid == 0:
+                with standard_output.open("w") as out, standard_error.open("w") as err:
+                    os.dup2(out.fileno(), 1)
+                    os.dup2(err.fileno(), 2)
+                    try:
+                        # A redirected general message stream must not receive secrets.
+                        with patch.object(installer, "TTY", sys.stdout):
+                            action()
+                        sys.stdout.flush()
+                        sys.stderr.flush()
+                    except BaseException:
+                        traceback.print_exc()
+                        sys.stderr.flush()
+                        os._exit(1)
+                os._exit(0)
+            transcript = bytearray()
+            try:
+                deadline = time.monotonic() + 5
+                while time.monotonic() < deadline:
+                    if not select.select([terminal], [], [], 0.1)[0]:
+                        continue
+                    try:
+                        chunk = os.read(terminal, 8192)
+                    except OSError:
+                        break
+                    if not chunk:
+                        break
+                    transcript.extend(chunk)
+                else:
+                    os.kill(pid, 9)
+                    self.fail("Access table did not finish writing to the terminal")
+            finally:
+                os.close(terminal)
+                _, status = os.waitpid(pid, 0)
+            output = standard_output.read_text()
+            error = standard_error.read_text()
+            self.assertEqual(os.waitstatus_to_exitcode(status), 0, error)
+            return transcript.decode(), output, error
+
+    def test_interrupted_password_delivery(self):
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            state = {
+                "mode": "source", "phase": "verify", "email": "tester@example.org",
+                "username": "tester.name", "display_name": "Test Administrator",
+            }
             installer.store_state(root, state)
             pending = installer.pending_password(root)
             pending.write_text("example-generated-password")
-            terminal = io.StringIO()
-            with (
-                patch.object(installer, "run"),
-                patch.object(installer, "TTY", terminal),
-                patch.object(
-                    installer,
-                    "installed_settings",
-                    return_value=("project", "https://localhost", "cookie"),
-                ),
-                patch.object(installer, "caddy_trust"),
-                patch.object(
-                    installer, "ready", side_effect=[ValueError("offline"), None, None]
-                ),
-            ):
-                with self.assertRaisesRegex(ValueError, "offline"):
+
+            def resume():
+                with (
+                    patch.object(installer, "run"),
+                    patch.object(
+                        installer, "installed_settings",
+                        return_value=("project", "https://localhost", "cookie"),
+                    ),
+                    patch.object(installer, "caddy_trust"),
+                    patch.object(
+                        installer, "ready", side_effect=[ValueError("offline"), None, None]
+                    ),
+                ):
+                    with self.assertRaisesRegex(ValueError, "offline"):
+                        installer.start(root, state)
+                    self.assertTrue(pending.is_file())
                     installer.start(root, state)
-                self.assertNotIn(pending.read_text(), terminal.getvalue())
-                installer.start(root, state)
-                installer.start(root, state)
+                    installer.start(root, state)
+
+            terminal, output, error = self.capture_access_terminal(resume)
             self.assertFalse(pending.exists())
-            self.assertEqual(terminal.getvalue().count("example-generated-password"), 1)
-            self.assertIn("IT WILL NOT BE SHOWN AGAIN", terminal.getvalue())
+            self.assertEqual(terminal.count("example-generated-password"), 1)
+            self.assertIn("IT WILL NOT BE SHOWN AGAIN", terminal)
+            self.assertIn("https://localhost", terminal)
+            self.assertIn("tester.name", terminal)
+            self.assertIn("tester@example.org", terminal)
+            self.assertNotIn("example-generated-password", output + error)
+
+    def test_manual_password_table_bypasses_redirected_output(self):
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            state = {
+                "email": "tester@example.org", "username": "tester.name",
+                "display_name": "Test Administrator",
+                "proxy_upstream": "http://mp-crm-test:3200",
+            }
+
+            def display():
+                write = os.write
+                # POSIX writes may return fewer bytes than requested.
+                with patch.object(installer.os, "write", side_effect=lambda fd, data: write(fd, data[:7])):
+                    installer.show_access(root, "https://crm.example.org", state, "example-chosen-password")
+
+            terminal, output, error = self.capture_access_terminal(display)
+            self.assertEqual(output, "")
+            self.assertEqual(error, "")
+            self.assertIn("example-chosen-password", terminal)
+            self.assertIn("https://crm.example.org", terminal)
+            self.assertIn("http://mp-crm-test:3200", terminal)
+            self.assertIn("tester.name", terminal)
+            self.assertEqual(list(root.iterdir()), [])
+
+    def test_manual_password_is_delivered_after_initialization(self):
+        import json
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            state = {
+                "mode": "source", "phase": "initialize", "email": "tester@example.org",
+                "username": "tester.name", "display_name": "Test Administrator",
+            }
+            credentials = installer.Administrator(
+                state["email"], state["username"], state["display_name"],
+                "example-chosen-password", False,
+            )
+
+            def initialize():
+                with (
+                    patch.object(installer, "run") as run,
+                    patch.object(
+                        installer, "installed_settings",
+                        return_value=("project", "https://localhost", "cookie"),
+                    ),
+                    patch.object(installer, "caddy_trust"),
+                    patch.object(installer, "ready"),
+                ):
+                    installer.start(root, state, credentials)
+                    self.assertEqual(run.call_args_list[0].kwargs["data"], credentials.password + "\n")
+
+            terminal, output, error = self.capture_access_terminal(initialize)
+            self.assertEqual(terminal.count("example-chosen-password"), 1)
+            self.assertIn("tester.name", terminal)
+            self.assertNotIn("example-chosen-password", output + error)
+            self.assertFalse(installer.pending_password(root).exists())
+            stored = installer.state_file(root).read_text()
+            self.assertNotIn("example-chosen-password", stored)
+            self.assertEqual(json.loads(stored)["username"], "tester.name")
+
+    def test_password_delivery_requires_a_terminal(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            installer.store_state(root, {"phase": "ready"})
+            pending = installer.pending_password(root)
+            pending.write_text("example-generated-password")
+            result = subprocess.run(
+                [sys.executable, "-c", "\n".join([
+                    "import sys",
+                    "from pathlib import Path",
+                    "sys.path.insert(0, sys.argv[1])",
+                    "import install",
+                    "try:",
+                    "    install.show_access(Path(sys.argv[2]), 'https://localhost', {})",
+                    "except ValueError:",
+                    "    sys.exit(7)",
+                ]), str(DEPLOY), str(root)],
+                start_new_session=True, capture_output=True, text=True,
+            )
+            self.assertEqual(result.returncode, 7)
+            self.assertEqual(result.stdout, "")
+            self.assertEqual(result.stderr, "")
+            self.assertEqual(pending.read_text(), "example-generated-password")
+
+    def test_failed_terminal_write_keeps_pending_password(self):
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            installer.store_state(root, {"phase": "ready"})
+            pending = installer.pending_password(root)
+            pending.write_text("example-generated-password")
+
+            def display():
+                with patch.object(installer.os, "write", side_effect=OSError("Disconnected")):
+                    with self.assertRaisesRegex(ValueError, "Cannot display CRM access"):
+                        installer.show_access(root, "https://localhost", {})
+                self.assertEqual(pending.read_text(), "example-generated-password")
+                installer.show_access(root, "https://localhost", {})
+
+            terminal, output, error = self.capture_access_terminal(display)
+            self.assertFalse(pending.exists())
+            self.assertEqual(terminal.count("example-generated-password"), 1)
+            self.assertEqual(output, "")
+            self.assertEqual(error, "")
 
     def test_domain_and_administrator_email(self):
         for domain in ("LocalHost", "crm.example.org"):
@@ -552,6 +1011,117 @@ esac
 
 
 
+    def test_external_proxy_verification_can_finish_later_and_resume(self):
+        import io
+        import json
+        from unittest.mock import patch
+
+        for mode, command in (("source", "bash deploy/install-prod.sh"), ("dev", "pnpm dev")):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory) / "CRM instance's directory"
+                root.mkdir()
+                state = {
+                    "mode": mode, "phase": "verify",
+                    "proxy_upstream": "http://mp-crm-web-0123456789ab:3200",
+                }
+                installer.store_state(root, state)
+                pending = installer.pending_password(root)
+                pending.write_text("example-generated-password")
+                terminal = io.StringIO()
+                events = []
+                with (
+                    patch.dict(os.environ, {"INSTALL_LANGUAGE": "en"}),
+                    patch.object(installer, "provision_database"),
+                    patch.object(installer, "run"),
+                    patch.object(installer, "TTY", terminal),
+                    patch.object(
+                        installer, "installed_settings",
+                        return_value=("project", "https://crm.example.org", "cookie"),
+                    ),
+                    patch.object(installer, "caddy_trust", return_value=None),
+                    patch.object(installer, "choose", side_effect=["later", "check"]) as choose,
+                    patch.object(installer, "ready", side_effect=lambda *args: events.append("ready")) as ready,
+                    patch.object(installer, "show_access", side_effect=lambda *args: events.append("access")) as access,
+                ):
+                    installer.start(root, state)
+                    self.assertEqual(state["phase"], "verify")
+                    self.assertEqual(json.loads(installer.state_file(root).read_text()), state)
+                    self.assertTrue(pending.is_file())
+                    ready.assert_not_called()
+                    access.assert_not_called()
+                    self.assertIn(state["proxy_upstream"], terminal.getvalue())
+                    resume = next(line for line in terminal.getvalue().splitlines() if line.startswith("cd "))
+                    directory_command, start_command = resume.split(" && ", 1)
+                    self.assertEqual(shlex.split(directory_command), ["cd", str(root)])
+                    self.assertEqual(start_command, command)
+                    self.assertNotIn("example-generated-password", terminal.getvalue())
+                    self.assertEqual(choose.call_args.args[0], "Public URL verification")
+                    self.assertEqual(choose.call_args.args[1], [
+                        ("check", "Check public URL now"),
+                        ("later", "Finish verification later"),
+                    ])
+
+                    installer.start(root, state)
+                    self.assertEqual(events, ["ready", "access"])
+                    ready.assert_called_once_with("https://crm.example.org", None, "cookie")
+                    access.assert_called_once_with(root, "https://crm.example.org", state, None)
+                    self.assertEqual(state["phase"], "ready")
+                    self.assertEqual(state["proxy_upstream"], "http://mp-crm-web-0123456789ab:3200")
+
+                    # An already verified instance does not ask about proxy setup again.
+                    installer.start(root, state)
+                    self.assertEqual(choose.call_count, 2)
+                    self.assertEqual(events, ["ready", "access", "ready", "access"])
+
+    def test_resume_uses_saved_phase_without_selecting_or_building_source(self):
+        import io
+        from contextlib import nullcontext
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            subprocess.run(["git", "init", "-q", "-b", "feature/install", root], check=True)
+            for phase in ("provision", "initialize", "verify", "ready"):
+                for explicit in (False, True):
+                    with self.subTest(phase=phase, explicit_branch=explicit):
+                        state = {"mode": "source", "phase": phase}
+                        installer.store_state(root, state)
+                        question = (
+                            "Start this instance and check its public URL?"
+                            if phase == "ready"
+                            else "Continue this installation from the saved step?"
+                        )
+                        questions = []
+
+                        def answer(label, default="", choices=(), **kwargs):
+                            questions.append(label)
+                            if label == "Installation directory":
+                                return str(root)
+                            if label == question:
+                                return "yes"
+                            raise AssertionError("Unexpected setup question: " + label)
+
+                        with (
+                            patch.dict(os.environ, {"INSTALL_LANGUAGE": "en"}),
+                            patch.object(installer, "ask", answer),
+                            patch.object(installer, "TTY", io.StringIO()),
+                            patch.object(
+                                installer, "installed_settings",
+                                return_value=("project", "https://crm.example.org", "cookie"),
+                            ),
+                            patch.object(installer, "project_lock", return_value=nullcontext()),
+                            patch.object(installer, "start") as start,
+                            patch.object(installer, "clone_source") as clone,
+                            patch.object(installer, "prepare") as prepare,
+                            patch.object(installer, "run", side_effect=AssertionError("Unexpected build or download")),
+                        ):
+                            arguments = ["prod", "feature/install", "a" * 40] if explicit else ["prod"]
+                            installer.install(*arguments)
+                            start.assert_called_once_with(root, state)
+                            clone.assert_not_called()
+                            prepare.assert_not_called()
+                        self.assertEqual(questions, ["Installation directory", question])
+
     def test_external_proxy_modes(self):
         from unittest.mock import patch
 
@@ -565,9 +1135,9 @@ esac
         def answer(label, default="", choices=(), **kwargs):
             return answers.get(label, default)
 
-        for mode in ("prod", "source", "dev"):
+        for mode, project in (("prod", "mp-crm"), ("source", "mp-crm-2"), ("dev", "mp-crm-dev-test")):
             with self.subTest(mode=mode):
-                env, options = {}, []
+                env, options = {"COMPOSE_PROJECT_NAME": project}, []
 
                 with (
                     patch.object(installer, "ask", answer),
@@ -589,13 +1159,14 @@ esac
                 self.assertEqual(
                     env["MP_CRM_EXTERNAL_NETWORK"], "shared-services"
                 )
+                self.assertEqual(env["MP_CRM_WEB_PROXY_ALIAS"], project + "-web")
                 self.assertEqual(
                     upstream,
                     "http://" + env["MP_CRM_WEB_PROXY_ALIAS"] + ":3200",
                 )
 
         answers["Reverse proxy location"] = "host"
-        env, options = {}, []
+        env, options = {"COMPOSE_PROJECT_NAME": "mp-crm"}, []
 
         with (
             patch.object(installer, "ask", answer),
@@ -845,6 +1416,239 @@ esac
             with self.assertRaisesRegex(ValueError, "Another installation"):
                 with installer.project_lock("installer-contract"):
                     self.fail("Concurrent installation was admitted")
+
+
+    def test_external_service_question_order_and_private_admin(self):
+        from unittest.mock import patch
+
+        questions = []
+        secrets_seen = []
+
+        def ask(label, default="", choices=(), **kwargs):
+            questions.append(label)
+            if kwargs.get("secret"):
+                secrets_seen.append(label)
+            return {
+                "PostgreSQL": "external", "Redis": "external",
+                "PostgreSQL cluster administrator": "cluster-owner",
+                "PostgreSQL cluster administrator password": "admin-secret-unique",
+            }.get(label, default)
+
+        def network(label):
+            questions.append(label)
+            return "shared"
+
+        env, options = {}, ["--external-proxy-network"]
+        with (
+            patch.object(installer, "ask", ask),
+            patch.object(installer, "choose_network", network),
+            patch.object(installer, "say"),
+        ):
+            db, cache, admin = installer.dependencies(env, options)
+        self.assertEqual((db, cache), ("external", "external"))
+        self.assertEqual(questions[:5], [
+            "PostgreSQL", "PostgreSQL location", "Redis", "Redis location",
+            "Existing external Docker network",
+        ])
+        self.assertLess(questions.index("PostgreSQL hostname"), questions.index("Redis hostname"))
+        self.assertEqual(questions.count("Existing external Docker network"), 1)
+        self.assertEqual(admin.username, "cluster-owner")
+        self.assertEqual(admin.password, "admin-secret-unique")
+        self.assertIn("PostgreSQL cluster administrator password", secrets_seen)
+        self.assertNotIn(admin.password, repr(admin))
+        self.assertNotIn(admin.password, repr(env))
+
+    def test_postgres_preflight_version_permissions_and_secret_transport(self):
+        from unittest.mock import patch
+
+        admin = installer.DatabaseAdministrator("cluster-owner", "test-admin-secret")
+        for response, error in (
+            ("180007|t|f|f\n", None),
+            ("180007|f|t|t\n", None),
+            ("170003|t|t|t\n", "PostgreSQL 18"),
+            ("190000|t|t|t\n", "PostgreSQL 18"),
+            ("180007|f|t|f\n", "CREATEROLE"),
+            ("180007|f|f|t\n", "CREATEDB"),
+        ):
+            with self.subTest(response=response), patch.object(installer.subprocess, "run") as probe:
+                probe.return_value = subprocess.CompletedProcess([], 0, response, "")
+                if error:
+                    with self.assertRaisesRegex(ValueError, error):
+                        installer.check_database_administrator(["crm"], Path("/instance"), admin)
+                else:
+                    installer.check_database_administrator(["crm"], Path("/instance"), admin)
+                args, kwargs = probe.call_args
+                self.assertNotIn(admin.password, repr(args))
+                self.assertEqual(kwargs["input"], admin.password + "\n")
+                self.assertIn("--no-deps", args[0])
+                self.assertIn("PGCONNECT_TIMEOUT=8", args[0])
+                self.assertIn("SELECT current_setting", args[0][-1])
+                self.assertNotIn("CREATE ", args[0][-1])
+
+    def test_external_preflight_reuses_staged_configuration_and_redis_image(self):
+        import json
+        from contextlib import nullcontext
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            env_file = root / "private.env"
+            configuration = {
+                "name": "mp-crm",
+                "services": {
+                    "app": {"environment": {"MP_CRM_CACHE_REDIS_URL": "rediss://:redis%3Asecret@cache.example.org:6380/0"}},
+                    "db-tools": {"environment": {"PGHOST": "postgres", "PGPORT": "5432"}},
+                    "redis": {"image": "redis:fixture-pin"},
+                },
+            }
+            calls = []
+
+            def probe(command, **kwargs):
+                calls.append((command, kwargs))
+                if "--override" in command:
+                    path = Path(command[command.index("--override") + 1])
+                    self.assertEqual(json.loads(path.read_text()), {
+                        "services": {"db-tools": {"image": "redis:fixture-pin"}},
+                    })
+                    return subprocess.CompletedProcess(command, 0, "PONG\n", "")
+                return subprocess.CompletedProcess(command, 0, "180007|f|t|t\n", "")
+
+            options = ["--external-postgres", "--external-data-network"]
+            with (
+                patch.object(installer, "run", return_value=json.dumps(configuration)) as config,
+                patch.object(installer.subprocess, "run", side_effect=probe),
+                patch.object(installer, "preflight_network", return_value=nullcontext()),
+                patch.object(installer, "say") as say,
+            ):
+                installer.check_external_services(
+                    root, installer.DatabaseAdministrator("cluster-owner", "admin-secret"),
+                    env_file=env_file, options=options,
+                )
+            self.assertEqual(len(calls), 2)
+            commands = [config.call_args.args[0], *(command for command, _ in calls)]
+            for command in commands:
+                self.assertIn("--env-file", command)
+                self.assertIn(env_file, command)
+                for option in options:
+                    self.assertIn(option, command)
+                self.assertNotIn("admin-secret", repr(command))
+                self.assertNotIn("redis:secret", repr(command))
+            redis, kwargs = calls[1]
+            self.assertIn("--tls", redis)
+            self.assertIn("--sni", redis)
+            self.assertIn("--cacert", redis)
+            self.assertEqual(kwargs["input"], "redis:secret\n")
+            self.assertNotIn("admin-secret", repr(say.call_args_list))
+            self.assertNotIn("redis:secret", repr(say.call_args_list))
+
+    def test_external_preflight_does_not_probe_bundled_or_disabled_services(self):
+        import json
+        from unittest.mock import patch
+
+        for url, options in (("", []), ("redis://internal:6379/0", ["--cache"])):
+            with self.subTest(url=url), tempfile.TemporaryDirectory() as directory:
+                configuration = {"services": {"app": {"environment": {"MP_CRM_CACHE_REDIS_URL": url}}}}
+                with (
+                    patch.object(installer, "run", return_value=json.dumps(configuration)),
+                    patch.object(installer.subprocess, "run") as probe,
+                ):
+                    installer.check_external_services(Path(directory), options=options)
+                probe.assert_not_called()
+
+    def test_external_failure_messages_never_repeat_service_output(self):
+        from unittest.mock import patch
+
+        for detail, expected in (
+            ("could not translate host name secret-canary", "hostname does not resolve"),
+            ("password authentication failed secret-canary", "Authentication failed"),
+            ("no pg_hba.conf entry secret-canary", "access rules"),
+            ("connection refused secret-canary", "unreachable"),
+            ("SSL error secret-canary", "TLS verification"),
+            ("unexpected error secret-canary", "Docker access"),
+        ):
+            with self.subTest(detail=detail):
+                result = subprocess.CompletedProcess([], 1, "secret-canary", detail)
+                message = installer.external_connection_error("PostgreSQL", result)
+                self.assertIn(expected, message)
+                self.assertNotIn("secret-canary", message)
+                with patch.object(installer.subprocess, "run", return_value=result):
+                    with self.assertRaises(ValueError) as raised:
+                        installer.check_database_administrator(
+                            ["crm"], Path("/instance"),
+                            installer.DatabaseAdministrator("postgres", "secret-canary"),
+                        )
+                self.assertNotIn("secret-canary", str(raised.exception))
+
+    def test_preflight_cleans_only_new_empty_owned_network(self):
+        import json
+        from unittest.mock import patch
+
+        configuration = {"name": "mp-crm", "networks": {"default": {"name": "mp-crm_default"}}}
+        for existed, owner, containers, removed in (
+            (False, "mp-crm", {}, True),
+            (True, "mp-crm", {}, False),
+            (False, "other-project", {}, False),
+            (False, "mp-crm", {"active": {}}, False),
+        ):
+            with self.subTest(existed=existed, owner=owner, containers=containers):
+                calls = []
+
+                def docker(command, **kwargs):
+                    calls.append(command)
+                    if len(calls) == 1:
+                        return subprocess.CompletedProcess(command, 0 if existed else 1)
+                    return subprocess.CompletedProcess(command, 0, json.dumps([{
+                        "Labels": {"com.docker.compose.project": owner, "com.docker.compose.network": "default"},
+                        "Containers": containers,
+                    }]), "")
+
+                with patch.object(installer.subprocess, "run", side_effect=docker):
+                    with self.assertRaisesRegex(RuntimeError, "probe failed"):
+                        with installer.preflight_network(configuration):
+                            raise RuntimeError("probe failed")
+                self.assertEqual(any(command[2] == "rm" for command in calls), removed)
+                self.assertTrue(all(command[-1] == "mp-crm_default" for command in calls))
+
+    def test_database_provisioning_reuses_ephemeral_administrator(self):
+        from unittest.mock import patch
+
+        owner_secret, admin_secret = "owner-secret", "admin-secret"
+        state = {"phase": "provision"}
+        configuration = {"services": {"install": {"environment": {
+            "MP_CRM_DATABASE_USER": "new_owner", "MP_CRM_DATABASE_NAME": "new_database",
+            "MP_CRM_DATABASE_PASSWORD": owner_secret,
+        }}}}
+        calls = []
+
+        def probe(command, **kwargs):
+            calls.append((command, kwargs))
+            if len(calls) in (1, 2):
+                return subprocess.CompletedProcess(command, 1, "", "")
+            if len(calls) == 3:
+                return subprocess.CompletedProcess(command, 0, "", "")
+            return subprocess.CompletedProcess(command, 0, "t\n", "")
+
+        with (
+            patch.object(installer, "installed_configuration", return_value=configuration),
+            patch.object(installer.subprocess, "run", side_effect=probe),
+            patch.object(installer, "database_administrator") as prompt,
+            patch.object(installer, "store_state") as save,
+            patch.object(installer, "say") as say,
+        ):
+            installer.provision_database(
+                Path("/instance"), state, installer.DatabaseAdministrator("cluster-owner", admin_secret),
+            )
+        prompt.assert_not_called()
+        self.assertEqual(state["phase"], "initialize")
+        self.assertNotIn(admin_secret, repr(save.call_args_list))
+        self.assertNotIn(owner_secret, repr(save.call_args_list))
+        self.assertNotIn(admin_secret, repr(say.call_args_list))
+        for command, _ in calls:
+            self.assertNotIn(admin_secret, repr(command))
+            self.assertNotIn(owner_secret, repr(command))
+        data = calls[2][1]["input"]
+        self.assertTrue(data.startswith(admin_secret + "\nSCRAM-SHA-256$"))
+        self.assertNotIn(owner_secret, data)
 
 
 if __name__ == "__main__":
