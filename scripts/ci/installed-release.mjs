@@ -17,7 +17,8 @@ const evidence = JSON.parse(
   readFileSync(join(assets, 'release-artifact.json')),
 );
 const instance = mkdtempSync(join(tmpdir(), 'mp-crm-release-smoke-'));
-const project = 'mp-crm-release-' + randomUUID();
+// Keep internal service aliases within the 63-character DNS label limit.
+const project = 'mp-crm-release-' + randomUUID().slice(0, 8);
 const origin = `https://localhost:${await loopbackPort()}`;
 const email = 'admin@ci.test';
 const password = randomUUID();
