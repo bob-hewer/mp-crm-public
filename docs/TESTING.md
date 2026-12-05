@@ -260,7 +260,7 @@ Checks must cover the proposed merge result against the current target branch.
 
 Successful pull request checks do not replace mandatory release testing.
 
-Configure `Required pull request checks` as a required check for `main` and `develop`. Pull request CI checks the proposed merge result, verifies the merge direction, and reports a stable check name even when the affected-area plan omits runtime checks. To expand the plan for one pull request, apply the `ci:full` label. Branch protection and review rules are configured by maintainers on the hosting service.
+Configure `Required pull request checks` as a required check for `main` and `develop`. Pull request CI checks the proposed merge result, verifies the merge direction, and reports a stable check name even when the affected-area plan omits runtime checks. To expand the plan for one pull request, assign the `ci:full` label before a validation-triggering event. Opening, reopening or pushing new commits triggers validation. Label changes and transitions from draft to ready do not trigger duplicate runs. Branch protection and review rules are configured by maintainers on the hosting service.
 
 ## User Interface Testing
 

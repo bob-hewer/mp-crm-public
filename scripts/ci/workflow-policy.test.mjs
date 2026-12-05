@@ -30,6 +30,7 @@ test('only independent working branches are accepted into main', () => {
 
 test('PR CI checks the proposed merge and cannot publish or deploy', () => {
   const workflow = read('pull-request');
+  assert.match(workflow, /types: \[opened, synchronize, reopened\]/);
   assert.match(workflow, /pull_request:\s*\n\s*branches: \[main, develop\]/);
   assert.match(
     workflow,
