@@ -68,10 +68,7 @@ sys.stdout.buffer.write((base / file).read_bytes())
   const digest = 'sha256:' + 'b'.repeat(64);
   const candidate = `ghcr.io/${project}@${digest}`;
   const commit = 'a'.repeat(40);
-  writeFileSync(
-    join(temp, '.env.example'),
-    'MP_CRM_IMAGE=' + candidate + '\n',
-  );
+  writeFileSync(join(temp, '.env.example'), 'MP_CRM_IMAGE=' + candidate + '\n');
   // Archive only the operational files, using the same relative paths as a release.
   const archive = join(temp, name);
   writeFileSync(
