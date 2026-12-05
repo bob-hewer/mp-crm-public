@@ -54,6 +54,44 @@ Check `/__client_health` and `/api/health/ready` through the public origin
 before admitting users. Set `MP_CRM_AUTH_WEB_ORIGIN` to the exact public URL
 without a path or trailing slash, including its scheme and non-default port.
 
+### Installing from a branch
+
+Use `--branch NAME` when an unpublished change needs its own installer,
+including development work. It selects both the installer and application
+source. Production builds from that branch instead of a release image;
+the installation source and branch/version questions are skipped.
+Language, destination and instance configuration remain interactive.
+
+For development, substitute the desired branch name for `develop`:
+
+```bash
+branch='develop'
+curl -fsSL "https://raw.githubusercontent.com/bob-hewer/mp-crm-public/$branch/deploy/install-dev.sh" |
+  bash -s -- --branch "$branch"
+```
+
+For production, use `install-prod.sh` in the same command. Download the entry
+script from that branch too: an older entry script on `main` may not support
+the option yet. The branch must have been pushed to the remote repository.
+
+Find the name in GitHub's branch selector, or run `git branch --show-current`
+in a local checkout. Without `--branch`, a new development checkout uses the
+interactive branch menu; ordinary production keeps the release/source menu.
+For an existing local checkout, `bash deploy/install-dev.sh` continues to use
+its local installer and source, including uncommitted changes.
+
+An explicit branch downloads the installer modules to a temporary directory
+and pins them to one commit. A new source checkout uses that same commit,
+even if the branch advances during the dialogue. Only that source checkout
+is cloned; no separate full repository clone is needed to run the installer.
+An unavailable or incompatible explicit branch stops installation instead
+of falling back to another branch or reopening the version menu.
+
+An existing checkout must already be on the requested branch. Its source,
+configuration and uncommitted changes are preserved. For an existing source
+installation, the normal resume confirmation is shown. `--branch` does not
+switch branches or update an installed instance.
+
 ### TLS at an existing reverse proxy
 
 Leave Caddy on its default HTTP listener, published on `127.0.0.1:3200`.

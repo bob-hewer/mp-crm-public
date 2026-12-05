@@ -77,6 +77,9 @@ Prefer configuring Docker Compose yourself? Download the deployment archive from
 
 See the [Operations Guide](docs/OPERATIONS.md) for additional deployment options.
 
+To test a specific source branch with its matching installer, see
+[Installing from a branch](docs/OPERATIONS.md#installing-from-a-branch).
+
 ### Development setup
 
 #### 1. Prepare the development environment
@@ -93,6 +96,10 @@ For an existing local checkout:
 ```bash
 bash deploy/install-dev.sh
 ```
+
+For a specific remote branch, use the
+[documented `--branch` option](docs/OPERATIONS.md#installing-from-a-branch).
+Without this option, the installer offers a branch menu for new checkouts.
 
 The installer checks and prepares Git, Docker, Docker Compose, Node.js, pnpm, Python, uv, and the required system dependencies. It can clone a repository or use an existing checkout, and optionally configure a local development instance.
 

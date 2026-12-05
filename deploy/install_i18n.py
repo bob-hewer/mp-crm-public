@@ -3,6 +3,7 @@
 import os
 
 RU = {
+    "Existing checkout is not on the requested branch.": "Существующий репозиторий открыт на другой ветке. Выберите другой каталог или переключите ветку самостоятельно.",
     "Reverse proxy location": "Размещение внешнего reverse proxy",
     "PostgreSQL location": "Размещение внешнего PostgreSQL",
     "Redis location": "Размещение внешнего Redis",

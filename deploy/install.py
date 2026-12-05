@@ -1315,7 +1315,25 @@ def source_preflight():
     )
 
 
-def install(mode):
+def require_checkout_branch(root, branch):
+    if not branch:
+        return
+    current = subprocess.run(
+        ["git", "symbolic-ref", "--quiet", "HEAD"],
+        cwd=root, capture_output=True, text=True,
+    )
+    if current.stdout.strip() != "refs/heads/" + branch:
+        raise ValueError(tr("Existing checkout is not on the requested branch."))
+
+
+def install(mode, branch=None, revision=None):
+    if branch:
+        if not valid_source_ref("refs/heads/" + branch):
+            raise ValueError(tr("Invalid source revision."))
+        if mode == "prod":
+            mode = "source"
+    else:
+        revision = None
     for key in conflicting_environment():
         os.environ.pop(key)
 
@@ -1329,6 +1347,7 @@ def install(mode):
     if mode == "dev":
         checkout = development_checkout(root)
         if checkout is not None and checkout == root.resolve():
+            require_checkout_branch(checkout, branch)
             configure_existing_development(checkout)
             return
 
@@ -1341,6 +1360,7 @@ def install(mode):
         if state["mode"] != mode:
             raise ValueError("This directory belongs to another installation mode.")
 
+        require_checkout_branch(root, branch)
         say(tr(
             "Existing instance at {root}, phase {phase}. Configuration and accounts are preserved.",
             root=root,
@@ -1383,12 +1403,14 @@ def install(mode):
         stage = Path(temporary) / "instance"
         stage.mkdir(mode=0o700)
         require_private(stage)
-        configure_new(root, stage, mode)
+        configure_new(root, stage, mode, branch, revision)
 
 
-def configure_new(root, stage, mode):
+def configure_new(root, stage, mode, branch=None, source_revision=None):
     try:
-        version, assets = choose_version(mode)
+        version, assets = (
+            ("refs/heads/" + branch, None) if branch else choose_version(mode)
+        )
     except NoPublishedRelease as error:
         say(str(error))
         if ask("Build production from source instead?", "no", ("yes", "no")) != "yes":
@@ -1413,11 +1435,15 @@ def configure_new(root, stage, mode):
     if mode != "prod":
         while True:
             try:
-                revision = clone_source(stage, version)
+                revision = clone_source(stage, version, source_revision)
                 break
             except IncompatibleSource as error:
+                if branch:
+                    raise
                 say(str(error))
             except subprocess.CalledProcessError:
+                if branch:
+                    raise
                 # Git also exits nonzero for network, disk and permission errors.
                 # Retry the menu only if the remote confirms the ref is missing.
                 if not source_ref_missing(source_repository(), version):
@@ -1589,7 +1615,12 @@ class IncompatibleSource(ValueError):
     pass
 
 
-def clone_source(stage, version):
+def clone_source(stage, version, revision=None):
+    if revision and (
+        not re.fullmatch(r"[0-9a-f]{40}", revision)
+        or not version.startswith("refs/heads/")
+    ):
+        raise ValueError("Invalid source revision.")
     repository = source_repository()
     if not valid_source_ref(version):
         raise ValueError("Invalid source revision.")
@@ -1639,6 +1670,13 @@ def clone_source(stage, version):
             )
             if head.stdout.strip() != version:
                 raise IncompatibleSource(tr("Selected branch is no longer available."))
+        if revision:
+            # Keep source and downloaded installer modules on the same commit.
+            run(["git", "fetch", "--quiet", "--no-tags", "origin", revision], cwd=checkout)
+            run(
+                ["git", "checkout", "--quiet", "-B", name, revision],
+                cwd=checkout, umask=0o022,
+            )
         if not (checkout / "deploy/install-main.sh").is_file():
             raise IncompatibleSource(
                 tr(
@@ -1836,7 +1874,7 @@ if __name__ == "__main__":
             dev_start()
         else:
             with open("/dev/tty", "w", buffering=1) as TTY, open("/dev/tty") as ANSWERS:
-                install(sys.argv[1])
+                install(sys.argv[1], *sys.argv[2:])
     except (
         OSError,
         EOFError,

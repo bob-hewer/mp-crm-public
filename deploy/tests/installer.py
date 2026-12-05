@@ -32,10 +32,28 @@ class InstallTests(unittest.TestCase):
     def test_piped_entry_uses_terminal_and_pins_modules(self):
         self.run_piped_source_wizard(empty_release_catalogue=False)
 
+    def test_branch_arguments_fail_before_host_preparation(self):
+        for entry in ("install-prod.sh", "install-dev.sh"):
+            for arguments in (
+                ["--branch"], ["--branch", ""], ["--branch", "--source"],
+                ["--branch", "first", "--branch", "second"], ["--unknown"],
+            ):
+                with self.subTest(entry=entry, arguments=arguments):
+                    result = subprocess.run(
+                        ["bash", str(DEPLOY / entry), *arguments],
+                        capture_output=True, text=True,
+                    )
+                    self.assertEqual(result.returncode, 2)
+
     def test_empty_release_catalogue_offers_source_build(self):
         self.run_piped_source_wizard(empty_release_catalogue=True)
 
-    def run_piped_source_wizard(self, empty_release_catalogue):
+    def test_piped_branch_selects_installer_and_skips_source_questions(self):
+        self.run_piped_source_wizard(
+            empty_release_catalogue=False, explicit_branch="feature/selected"
+        )
+
+    def run_piped_source_wizard(self, empty_release_catalogue, explicit_branch=None):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             repository = root / "source"
@@ -77,7 +95,13 @@ class InstallTests(unittest.TestCase):
                 cwd=repository,
                 check=True,
             )
-            revision = "a" * 40
+            revision = subprocess.check_output(
+                ["git", "rev-parse", "HEAD"], cwd=repository, text=True
+            ).strip()
+            if explicit_branch:
+                subprocess.run(
+                    ["git", "branch", explicit_branch], cwd=repository, check=True
+                )
             # Only replace network transfer and preflight. Run the actual public
             # entry, pinned loader, dialogue, secret reads and cancellation path.
             curl = root / "curl"
@@ -91,9 +115,16 @@ for ((i=1;i<=$#;i++)); do
   esac
 done
 case $url in
-  */commits/main) echo "$REVISION" ;;
+  */commits/main)
+    [[ -z $EXPECTED_BRANCH ]] || exit 92
+    echo "$REVISION" ;;
+  */commits/refs%2Fheads%2Ffeature%2Fselected)
+    [[ $EXPECTED_BRANCH == feature/selected ]] || exit 93
+    echo "$REVISION" ;;
   */releases\?*) echo '[]' ;;
-  */main/deploy/install-main.sh) cat "$REAL_DEPLOY/install-main.sh" ;;
+  */main/deploy/install-main.sh)
+    [[ -z $EXPECTED_BRANCH ]] || exit 94
+    cat "$REAL_DEPLOY/install-main.sh" ;;
   *"/$REVISION/deploy/install-host.sh")
     cat "$REAL_DEPLOY/install-host.sh" > "$dest"
     echo 'host_prepare() { :; }; host_run() { "$@"; }; host_check_project() { :; }; host_check_port() { :; }' >> "$dest" ;;
@@ -112,9 +143,12 @@ esac
                     "TMPDIR": str(root),
                     "MP_CRM_SOURCE_REPOSITORY": str(repository),
                     "REVISION": revision,
+                    "EXPECTED_BRANCH": explicit_branch or "",
                     "REAL_DEPLOY": str(DEPLOY),
                 }
                 env.pop("MP_CRM_INSTALLER_DIR", None)
+                env.pop("MP_CRM_INSTALLER_REF", None)
+                env.pop("MP_CRM_INSTALLER_REVISION", None)
                 os.chdir(root)
                 os.execve(
                     "/bin/bash",
@@ -123,7 +157,11 @@ esac
                         "-c",
                         "/usr/bin/curl -fsSL "
                         + shlex.quote((DEPLOY / "install-prod.sh").as_uri())
-                        + " | bash",
+                        + " | bash"
+                        + (
+                            " -s -- --branch " + shlex.quote(explicit_branch)
+                            if explicit_branch else ""
+                        ),
                     ],
                     env,
                 )
@@ -131,7 +169,7 @@ esac
                 [
                     ("English", ""),
                     ("Installation directory", str(target)),
-                    (
+                    *([] if explicit_branch else [(
                         "Installation source",
                         "" if empty_release_catalogue else "\x1b[B",
                     ),
@@ -149,7 +187,7 @@ esac
                         if empty_release_catalogue
                         else []
                     ),
-                    ("Source branch or tag", ""),
+                    ("Source branch or tag", "")]),
                     ("Public URL", ""),
                     ("Reverse proxy", ""),
                     ("PostgreSQL", ""),
@@ -205,18 +243,25 @@ esac
             self.assertIn(b"Cancelled.", transcript)
             self.assertEqual(
                 transcript.count(b"Source branch or tag"),
-                3 if empty_release_catalogue else 2,
+                0 if explicit_branch else 3 if empty_release_catalogue else 2,
             )
             if empty_release_catalogue:
                 self.assertLess(
                     transcript.index(b"unavailable-branch is unavailable"),
                     transcript.index(b"Public URL"),
                 )
-            self.assertLess(
-                transcript.index(b"predates interactive installation"),
-                transcript.index(b"Public URL"),
+            if explicit_branch:
+                self.assertNotIn(b"Installation source", transcript)
+                self.assertNotIn(b"predates interactive installation", transcript)
+            else:
+                self.assertLess(
+                    transcript.index(b"predates interactive installation"),
+                    transcript.index(b"Public URL"),
+                )
+            self.assertIn(
+                ("Branch: " + (explicit_branch or "main") + "\r\nBrowser address:").encode(),
+                transcript,
             )
-            self.assertIn(b"Branch: main\r\nBrowser address:", transcript)
             self.assertIn(b"> 1) yes", transcript.split(b"Install and start?")[-1])
             self.assertIn(b"Redis: bundled", transcript)
             self.assertIn(b"Example Person", transcript)
@@ -234,6 +279,62 @@ esac
                 self.assertNotIn(private, transcript)
             self.assertFalse(target.exists())
             self.assertEqual(set(root.iterdir()), {repository, curl})
+
+    def test_explicit_development_branch_pins_source_without_version_menu(self):
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            repository = base / "repository"
+            branch = "feature/selected"
+            subprocess.run(
+                ["git", "init", "-q", "-b", branch, repository], check=True
+            )
+            (repository / "deploy").mkdir()
+            (repository / "deploy/install-main.sh").touch()
+            subprocess.run(["git", "add", "deploy"], cwd=repository, check=True)
+            commit = [
+                "git", "-c", "user.name=Test", "-c", "user.email=test@example.org",
+                "commit", "-qm",
+            ]
+            subprocess.run(commit + ["first"], cwd=repository, check=True)
+            revision = subprocess.check_output(
+                ["git", "rev-parse", "HEAD"], cwd=repository, text=True
+            ).strip()
+            subprocess.run(
+                commit + ["branch advanced", "--allow-empty"],
+                cwd=repository, check=True,
+            )
+            target, stage = base / "instance", base / "stage"
+            stage.mkdir(mode=0o700)
+            with (
+                patch.dict(os.environ, MP_CRM_SOURCE_REPOSITORY=str(repository)),
+                patch.object(installer, "choose_version") as choose_version,
+                patch.object(installer, "source_version") as source_version,
+                patch.object(installer, "prepare_development_tools"),
+                patch.object(installer, "ask", return_value="no") as ask,
+                patch.object(installer, "development_prepared"),
+                patch.object(installer, "start") as start,
+            ):
+                installer.configure_new(
+                    target, stage, "dev", branch=branch, source_revision=revision
+                )
+                choose_version.assert_not_called()
+                source_version.assert_not_called()
+                self.assertEqual(ask.call_args.args[0], "Configure a development instance?")
+                start.assert_not_called()
+            self.assertEqual(
+                subprocess.check_output(
+                    ["git", "rev-parse", "HEAD"], cwd=target, text=True
+                ).strip(),
+                revision,
+            )
+            self.assertEqual(
+                subprocess.check_output(
+                    ["git", "symbolic-ref", "HEAD"], cwd=target, text=True
+                ).strip(),
+                "refs/heads/" + branch,
+            )
 
     def test_install_uses_reviewed_checkout_and_keeps_settings_private(self):
         from contextlib import nullcontext
@@ -689,6 +790,33 @@ esac
 
             self.assertEqual(env.read_text(), "EXISTING_CONFIGURATION=keep")
             self.assertEqual(source.read_text(), "uncommitted source changes")
+
+    def test_explicit_branch_preserves_matching_existing_checkout(self):
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            subprocess.run(["git", "init", "-q", "-b", "develop", root], check=True)
+            (root / "package.json").write_text('{"name":"mp-crm"}')
+            (root / ".env").write_text("EXISTING_CONFIGURATION=keep")
+            with (
+                patch.object(installer, "ask", return_value=str(root)),
+                patch.object(installer, "configure_existing_development") as prepare,
+                patch.object(installer, "clone_source") as clone,
+            ):
+                with self.assertRaisesRegex(ValueError, "requested branch"):
+                    installer.install("dev", branch="feature/another")
+                prepare.assert_not_called()
+                installer.install("dev", branch="develop")
+                prepare.assert_called_once_with(root)
+                clone.assert_not_called()
+            self.assertEqual((root / ".env").read_text(), "EXISTING_CONFIGURATION=keep")
+            self.assertEqual(
+                subprocess.check_output(
+                    ["git", "symbolic-ref", "HEAD"], cwd=root, text=True
+                ).strip(),
+                "refs/heads/develop",
+            )
 
     def test_existing_tools_follow_project_pins(self):
         from unittest.mock import patch
