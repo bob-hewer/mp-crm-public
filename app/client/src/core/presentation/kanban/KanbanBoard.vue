@@ -643,6 +643,7 @@ function move(option: string, placement: Placement, record: RecordEnvelope | und
       ><KanbanSurface
         ref="columnSurface"
         :columns="projectedColumns"
+        :active="active"
         :can-reorder="canConfigure && !mobile"
         :reorder="reorder"
         v-slot="{ column, index, headerBindings }"

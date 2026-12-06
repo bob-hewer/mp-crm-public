@@ -99,6 +99,40 @@ test('table, board and calendar use header actions to discard or submit the crea
   }
 });
 
+test('returning from the table shows kanban columns in their final positions immediately', async ({
+  page,
+}) => {
+  await page.goto(`${fixture}/tests/fixtures/workspace-continuity.html`);
+  const toolbar = page.locator('.records-workspace-toolbar');
+  const kanban = toolbar.getByRole('button', { name: /^(kanban|канбан|доска)$/i });
+  const table = toolbar.getByRole('button', { name: /^(table|таблица)$/i });
+
+  for (let visit = 0; visit < 2; visit++) {
+    // Capture the first displayed frames instead of querying after Playwright settles the view.
+    const transforms = page.evaluate(
+      () =>
+        new Promise<string[]>((resolve) => {
+          function sample() {
+            const columns = [...document.querySelectorAll('.kanban-board .kanban-column')];
+            if (!columns[0]?.getClientRects().length) {
+              requestAnimationFrame(sample);
+              return;
+            }
+            requestAnimationFrame(() =>
+              resolve(columns.map((column) => getComputedStyle(column).transform)),
+            );
+          }
+          requestAnimationFrame(sample);
+        }),
+    );
+    await kanban.click();
+    await expect(page.locator('.kanban-card').first()).toBeVisible();
+    expect(await transforms).toEqual(['none', 'none', 'none']);
+    await table.click();
+    await expect(page.locator('.kanban-board')).toBeHidden();
+  }
+});
+
 test('kanban and calendar share rounded corners and equal side and bottom insets while the overlay scrollbar stays synchronized', async ({
   page,
 }, testInfo) => {

@@ -1,11 +1,20 @@
 <script setup lang="ts" generic="T extends { key: string; label: string; reorderable?: boolean }">
-import { computed, onBeforeUnmount, ref } from 'vue';
+import { computed, onBeforeUnmount, ref, watchPostEffect } from 'vue';
 
-const props = defineProps<{
-  columns: readonly T[];
-  canReorder?: boolean;
-  reorder?: (source: string, target: string) => Promise<void>;
-}>();
+const props = withDefaults(
+  defineProps<{
+    columns: readonly T[];
+    active?: boolean;
+    canReorder?: boolean;
+    reorder?: (source: string, target: string) => Promise<void>;
+  }>(),
+  { active: true },
+);
+const hadVisibleLayout = ref(false);
+watchPostEffect(() => {
+  // A board revealed with v-show had no previous column positions to animate from.
+  hadVisibleLayout.value = props.active;
+});
 const emit = defineEmits<{ error: [error: unknown] }>();
 const surface = ref<HTMLElement>();
 defineExpose({ surface });
@@ -127,7 +136,9 @@ onBeforeUnmount(cancel);
 </script>
 <template>
   <div ref="surface" class="kanban-scroll flex gap-2 overflow-x-auto">
-    <TransitionGroup name="kanban-column">
+    <TransitionGroup
+      :name="active && hadVisibleLayout ? 'kanban-column' : 'kanban-column-inactive'"
+    >
       <slot
         v-for="(column, index) in ordered"
         :key="column.key"
