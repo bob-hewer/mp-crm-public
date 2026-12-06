@@ -9,6 +9,7 @@ description = "MP CRM Python backend platform"
 readme = "README.md"
 requires-python = ">=3.15,<3.16"
 dependencies = [
+  "aiobotocore[httpx2]>=3.10,<3.11",
   "argon2-cffi==25.1.0",
   "httpx[http2]>=0.29.0,<1",
   "dishka>=1.10.1,<2",
@@ -39,6 +40,7 @@ mp-crm-publisher = "mp_crm.bootstrap.publisher_cli:main"
 [dependency-groups]
 dev = [
   "httpx2>=2.18.0,<3",
+  "types-aiobotocore-lite[s3]>=3.10,<3.11",
   "pyright==1.1.414",
   "pytest>=9.2.0,<10",
   "pytest-timeout>=2.4,<3",
