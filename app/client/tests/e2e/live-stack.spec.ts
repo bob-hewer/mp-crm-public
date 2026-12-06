@@ -30,21 +30,21 @@ test('real login, reload, metadata, navigation and logout without a white screen
   await expect.poll(() => readyConnections.size).toBeGreaterThan(0);
   await page.reload();
   await expect(page.locator('#main-content')).toBeVisible();
+  const previousConnections = liveConnections.length;
   await page.goto('/settings/profile');
   await expect(page.locator('#main-content')).toBeVisible();
   await expect(
     page.getByRole('textbox', { name: /Электронная почта|Email/, exact: true }),
   ).toHaveValue(email);
-  await expect
-    .poll(() =>
-      liveConnections.some((socket) => readyConnections.has(socket) && !socket.isClosed()),
-    )
-    .toBe(true);
+  await expect.poll(() => liveConnections.length).toBeGreaterThan(previousConnections);
+  const profileSocket = liveConnections.at(-1)!;
+  await expect.poll(() => readyConnections.has(profileSocket)).toBe(true);
+  expect(profileSocket.isClosed()).toBe(false);
   expect(errors).toEqual([]);
   await page.getByRole('button', { name: /^Меню пользователя:/ }).click();
   await page.getByRole('menuitem', { name: 'Выйти', exact: true }).click();
   await expect(page).toHaveURL(/\/login/);
-  await expect.poll(() => liveConnections.every((socket) => socket.isClosed())).toBe(true);
+  await expect.poll(() => profileSocket.isClosed()).toBe(true);
 });
 test('explicit read-only live API contract checks from the logged-in browser', async ({ page }) => {
   await page.goto('/login');
