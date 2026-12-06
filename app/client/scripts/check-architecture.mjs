@@ -2,91 +2,191 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import ts from 'typescript';
+import { alg, Graph } from '@dagrejs/graphlib';
+import tabler from '@iconify-json/tabler/icons.json' with { type: 'json' };
 import { parse } from '@vue/compiler-sfc';
+import ts from 'typescript';
+import { createServer } from 'vite';
 import { boundaryViolation } from './architecture-rules.mjs';
 
-const root = path.resolve(fileURLToPath(new URL('../..', import.meta.url)));
-const errors = [];
-const dependencies = new Map();
-const normalize = value => value.split(path.sep).join('/');
+const workspace = fileURLToPath(new URL('../..', import.meta.url));
+const normalize = (value) => value.split(path.sep).join('/');
 
-function walk(directory) {
-  if (!fs.existsSync(directory)) return [];
-  return fs.readdirSync(directory, { withFileTypes: true }).flatMap(entry => {
-    const file = path.join(directory, entry.name);
-    return entry.isDirectory() ? walk(file) : /\.(?:ts|vue)$/u.test(file) ? [file] : [];
-  });
-}
-function isInsideRoot(candidate) {
-  const relative = path.relative(root, candidate);
-  return relative === '' || (!relative.startsWith(`..${path.sep}`) && relative !== '..' && !path.isAbsolute(relative));
-}
-function resolve(from, specifier) {
-  let target;
-  if (specifier.startsWith('@core/')) target = path.join(root, 'client/src/core', specifier.slice(6));
-  else if (specifier.startsWith('@platform/')) target = path.join(root, 'client/src/platform', specifier.slice(10));
-  else if (specifier.startsWith('@/')) target = path.join(root, 'client/src', specifier.slice(2));
-  else if (specifier.startsWith('@modules/')) target = path.join(root, 'modules', specifier.slice(9));
-  else if (specifier.startsWith('@resources/')) target = path.join(root, 'resources/client', specifier.slice(11));
-  else if (specifier.startsWith('.')) target = path.resolve(path.dirname(from), specifier);
-  else return null;
-  return [target, `${target}.ts`, `${target}.vue`, `${target}.json`, path.join(target, 'index.ts')].find(candidate => fs.existsSync(candidate) && fs.statSync(candidate).isFile()) ?? target;
+function sourceFiles(root) {
+  return ['client/src', 'modules']
+    .flatMap((directory) => {
+      const source = path.join(root, directory);
+      if (!fs.existsSync(source)) return [];
+      return fs
+        .readdirSync(source, { recursive: true, withFileTypes: true })
+        .filter((entry) => !entry.isDirectory() && /\.(?:ts|vue)$/u.test(entry.name))
+        .map((entry) => path.join(entry.parentPath, entry.name));
+    })
+    .sort();
 }
 
-const files = [...walk(path.join(root, 'client/src')), ...walk(path.join(root, 'modules'))];
-const tabler = JSON.parse(fs.readFileSync(path.join(root, 'node_modules/@iconify-json/tabler/icons.json'), 'utf8'));
-for (const file of files) {
-  const relative = normalize(path.relative(root, file));
+function inspectSource(file, relative, errors) {
   const raw = fs.readFileSync(file, 'utf8');
   for (const match of raw.matchAll(/["'`]i-([a-z]+)-([a-z0-9-]+)/gu)) {
     const [, collection, name] = match;
     if (collection !== 'tabler') errors.push(`${relative}: non-Tabler icon ${match[0]}`);
-    else if (!tabler.icons[name] && !tabler.aliases?.[name]) errors.push(`${relative}: unknown Tabler icon ${name}`);
+    else if (!tabler.icons[name] && !tabler.aliases?.[name])
+      errors.push(`${relative}: unknown Tabler icon ${name}`);
   }
-  if (/@ts-(?:ignore|nocheck)|eslint-disable|\bv-html\b/u.test(raw)) errors.push(`${relative}: type/lint bypass or raw HTML is forbidden`);
+  if (/@ts-(?:ignore|nocheck)|eslint-disable|\bv-html\b/u.test(raw)) {
+    errors.push(`${relative}: type/lint bypass or raw HTML is forbidden`);
+  }
   let script = raw;
   if (file.endsWith('.vue')) {
     const parsed = parse(raw, { filename: file });
     if (parsed.errors.length) errors.push(`${relative}: invalid SFC`);
-    script = [parsed.descriptor.script?.content, parsed.descriptor.scriptSetup?.content].filter(Boolean).join('\n');
+    script = [parsed.descriptor.script?.content, parsed.descriptor.scriptSetup?.content]
+      .filter(Boolean)
+      .join('\n');
   }
-  const source = ts.createSourceFile(`${file}.ts`, script, ts.ScriptTarget.Latest, true);
+  const source = ts.createSourceFile(file, script, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
   const imports = [];
   function visit(node) {
-    if (node.kind === ts.SyntaxKind.AnyKeyword) errors.push(`${relative}: explicit any is forbidden`);
-    if ((ts.isCallExpression(node) || ts.isNewExpression(node)) && ['eval', 'Function'].includes(node.expression.getText(source))) errors.push(`${relative}: dynamic code execution is forbidden`);
-    if ((ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) && node.moduleSpecifier && ts.isStringLiteral(node.moduleSpecifier)) {
-      imports.push({ value: node.moduleSpecifier.text, typeOnly: ts.isImportDeclaration(node) ? node.importClause?.isTypeOnly : node.isTypeOnly });
+    if (node.kind === ts.SyntaxKind.AnyKeyword)
+      errors.push(`${relative}: explicit any is forbidden`);
+    if (
+      (ts.isCallExpression(node) || ts.isNewExpression(node)) &&
+      ['eval', 'Function'].includes(node.expression.getText(source))
+    ) {
+      errors.push(`${relative}: dynamic code execution is forbidden`);
     }
-    if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword && node.arguments[0] && ts.isStringLiteral(node.arguments[0])) imports.push({ value: node.arguments[0].text, typeOnly: false });
+    if (
+      (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) &&
+      node.moduleSpecifier &&
+      ts.isStringLiteral(node.moduleSpecifier)
+    ) {
+      const typeOnly = ts.isImportDeclaration(node)
+        ? node.importClause?.isTypeOnly
+        : node.isTypeOnly;
+      imports.push({ value: node.moduleSpecifier.text, typeOnly });
+    }
+    if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
+      const argument = node.arguments[0];
+      if (argument && ts.isStringLiteralLike(argument))
+        imports.push({ value: argument.text, typeOnly: false });
+    }
     ts.forEachChild(node, visit);
   }
   visit(source);
-  const links = [];
-  for (const imported of imports) {
-    if (imported.value === 'react' || imported.value.startsWith('@core/contracts') || imported.value.includes('@nestjs/')) errors.push(`${relative}: legacy runtime dependency ${imported.value}`);
-    if (imported.value === 'pinia' && relative !== 'client/src/core/shell/ui-state.ts' && !relative.startsWith('client/src/bootstrap/')) errors.push(`${relative}: Pinia is reserved for ephemeral shell state`);
-    const destination = resolve(file, imported.value);
-    if (!destination) continue;
-    if (!isInsideRoot(destination) || !fs.existsSync(destination)) { errors.push(`${relative}: unresolved/outside import ${imported.value}`); continue; }
-    const target = normalize(path.relative(root, destination));
-    const violation = boundaryViolation(relative, target);
-    if (violation) errors.push(`${relative}: ${violation}: ${target}`);
-    if (!imported.typeOnly) links.push(target);
+  return imports;
+}
+
+function checkDependencyPolicy(relative, value, errors) {
+  if (value === 'react' || value.startsWith('@core/contracts') || value.includes('@nestjs/')) {
+    errors.push(`${relative}: legacy runtime dependency ${value}`);
   }
-  dependencies.set(relative, links);
+  if (
+    value === 'pinia' &&
+    relative !== 'client/src/core/shell/ui-state.ts' &&
+    !relative.startsWith('client/src/bootstrap/')
+  ) {
+    errors.push(`${relative}: Pinia is reserved for ephemeral shell state`);
+  }
 }
-const visiting = new Set();
-const visited = new Set();
-function checkCycle(file, stack = []) {
-  if (visited.has(file)) return;
-  if (visiting.has(file)) { errors.push(`Runtime import cycle: ${[...stack, file].join(' -> ')}`); return; }
-  visiting.add(file);
-  for (const target of dependencies.get(file) ?? []) checkCycle(target, [...stack, file]);
-  visiting.delete(file);
-  visited.add(file);
+
+function typeScriptResolver(root) {
+  const config = ts.getParsedCommandLineOfConfigFile(
+    path.join(root, 'client/tsconfig.json'),
+    {},
+    {
+      ...ts.sys,
+      onUnRecoverableConfigFileDiagnostic(diagnostic) {
+        throw new Error(ts.flattenDiagnosticMessageText(diagnostic.messageText, '\n'));
+      },
+    },
+  );
+  const normalizeCase = ts.sys.useCaseSensitiveFileNames
+    ? (value) => value
+    : (value) => value.toLowerCase();
+  const cache = ts.createModuleResolutionCache(root, normalizeCase, config.options);
+  return (value, file) =>
+    ts.resolveModuleName(value, file, config.options, ts.sys, cache).resolvedModule
+      ?.resolvedFileName;
 }
-for (const file of dependencies.keys()) checkCycle(file);
-if (errors.length) { console.error(errors.join('\n')); process.exitCode = 1; }
-else console.info(`Architecture checked: ${dependencies.size} files, no forbidden dependencies or runtime cycles`);
+
+/** Return a workspace file, null for a loaded virtual/external module, or undefined for a failed lookup. */
+async function resolveImport(root, vite, resolveTypeScript, file, { value, typeOnly }) {
+  const typeTarget = typeOnly && resolveTypeScript(value, file);
+  const resolved = typeTarget ? { id: typeTarget } : await vite.resolveId(value, file);
+  if (!resolved) return undefined;
+  if (!path.isAbsolute(resolved.id)) {
+    if (resolved.external) return null;
+    // Virtual modules are valid only when a configured plugin can load the resolved ID.
+    try {
+      return (await vite.load(resolved.id)) == null ? undefined : null;
+    } catch {
+      return undefined;
+    }
+  }
+  const [filePath] = resolved.id.split(/[?#]/u, 1);
+  if (!fs.statSync(filePath, { throwIfNoEntry: false })?.isFile()) return undefined;
+  const target = normalize(path.relative(root, fs.realpathSync(filePath)));
+  if (target === '..' || target.startsWith('../') || path.isAbsolute(target)) return undefined;
+  return target;
+}
+
+export async function checkArchitecture(root = workspace) {
+  root = fs.realpathSync(root);
+  const files = sourceFiles(root);
+  const graph = new Graph();
+  for (const file of files) graph.setNode(normalize(path.relative(root, file)));
+  const errors = [];
+  const resolveTypeScript = typeScriptResolver(root);
+  const server = await createServer({
+    configFile: path.join(root, 'client/vite.config.ts'),
+    configLoader: 'native',
+    appType: 'custom',
+    server: { middlewareMode: true, ws: false, watch: null },
+    plugins: [
+      {
+        name: 'mp-crm-architecture-check',
+        enforce: 'post',
+        config(config) {
+          // Inline arrays merge with the app config. Clear its optimizer entries after merging.
+          config.optimizeDeps = { ...config.optimizeDeps, noDiscovery: true, include: [] };
+        },
+      },
+    ],
+  });
+  try {
+    const vite = server.environments.client.pluginContainer;
+    for (const file of files) {
+      const relative = normalize(path.relative(root, file));
+      for (const imported of inspectSource(file, relative, errors)) {
+        checkDependencyPolicy(relative, imported.value, errors);
+        const target = await resolveImport(root, vite, resolveTypeScript, file, imported);
+        if (target === undefined) {
+          errors.push(`${relative}: unresolved/outside import ${imported.value}`);
+          continue;
+        }
+        if (target === null) continue;
+        const violation = boundaryViolation(relative, target);
+        if (violation) errors.push(`${relative}: ${violation}: ${target}`);
+        if (!imported.typeOnly && graph.hasNode(target)) graph.setEdge(relative, target);
+      }
+    }
+  } finally {
+    await server.close();
+  }
+  for (const cycle of alg.findCycles(graph)) {
+    errors.push(`Runtime import cycle: ${cycle.sort().join(', ')}`);
+  }
+  return { errors, fileCount: files.length };
+}
+
+if (import.meta.main) {
+  const { errors, fileCount } = await checkArchitecture();
+  if (errors.length) {
+    console.error(errors.join('\n'));
+    process.exitCode = 1;
+  } else {
+    console.info(
+      `Architecture checked: ${fileCount} files, no forbidden dependencies or runtime cycles`,
+    );
+  }
+}

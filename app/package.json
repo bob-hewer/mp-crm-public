@@ -68,6 +68,7 @@
     "zod": "4.6.7"
   },
   "devDependencies": {
+    "@dagrejs/graphlib": "4.0.8",
     "@iconify-json/tabler": "1.2.49",
     "@playwright/test": "1.65.2",
     "@types/node": "26.6.11",
