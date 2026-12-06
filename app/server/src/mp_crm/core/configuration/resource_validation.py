@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from typing import Annotated, Literal, cast
+from typing import Annotated, cast
 from urllib.parse import unquote, urlsplit
 from uuid import UUID
 
@@ -17,7 +17,6 @@ from pydantic import (
     ValidationError,
     ValidationInfo,
     ValidatorFunctionWrapHandler,
-    WrapValidator,
     field_validator,
 )
 
@@ -116,16 +115,6 @@ class _ResourceObject(BaseModel):
         }
 
 
-def _navigation_kind(
-    value: object, handler: ValidatorFunctionWrapHandler
-) -> _NavigationKind:
-    try:
-        return cast("_NavigationKind", handler(value))
-    except ValidationError:
-        message = "Unknown navigation kind"
-        raise ConfigurationInvalidError(message) from None
-
-
 def _folder_icon(value: object) -> str:
     if not isinstance(value, str) or not _ICON.fullmatch(value):
         message = "Folder icon is invalid"
@@ -138,18 +127,6 @@ def _folder_color(value: object) -> str:
         message = "Folder color is invalid"
         raise ConfigurationInvalidError(message)
     return value.lower()
-
-
-type _NavigationKind = Literal["folder", "section", "object", "link"]
-type _NavigationIdentifier = Annotated[str, BeforeValidator(_identifier)]
-type _Label = Annotated[str, BeforeValidator(label)]
-
-
-class _NavigationHeader(_ResourceObject):
-    id: _NavigationIdentifier
-    kind: Annotated[_NavigationKind, WrapValidator(_navigation_kind)]
-    label: _Label
-    parent_id: _NavigationIdentifier | None = Field(alias="parentId")
 
 
 class _FolderNavigation(_ResourceObject):
@@ -178,12 +155,32 @@ class _LinkNavigation(_ResourceObject):
     target: Annotated[str, BeforeValidator(safe_target)]
 
 
-_NAVIGATION_VARIANTS: dict[_NavigationKind, type[_ResourceObject]] = {
+_NAVIGATION_VARIANTS: dict[str, type[_ResourceObject]] = {
     "folder": _FolderNavigation,
     "section": _SectionNavigation,
     "object": _ObjectNavigation,
     "link": _LinkNavigation,
 }
+
+
+def _navigation_kind(value: object) -> str:
+    if not isinstance(value, str) or value not in _NAVIGATION_VARIANTS:
+        message = "Unknown navigation kind"
+        raise ConfigurationInvalidError(message)
+    return value
+
+
+type _NavigationIdentifier = Annotated[str, BeforeValidator(_identifier)]
+type _Label = Annotated[str, BeforeValidator(label)]
+
+
+class _NavigationHeader(_ResourceObject):
+    id: _NavigationIdentifier
+    kind: Annotated[str, BeforeValidator(_navigation_kind)]
+    label: _Label
+    parent_id: _NavigationIdentifier | None = Field(alias="parentId")
+
+
 _NAVIGATION_HEADER_KEYS = _NavigationHeader.input_keys()
 _NAVIGATION_KEYS = _NAVIGATION_HEADER_KEYS.union(
     *(model.input_keys() for model in _NAVIGATION_VARIANTS.values())
@@ -195,7 +192,7 @@ _NAVIGATION_ARRAY = TypeAdapter(
 
 
 def _navigation_details(
-    kind: _NavigationKind, raw: dict[str, object], entity_keys: set[str]
+    kind: str, raw: dict[str, object], entity_keys: set[str]
 ) -> _ResourceObject:
     # Conflicting references have their own diagnostic, ahead of variant field errors.
     if kind in {"folder", "section"} and ("objectKey" in raw or "target" in raw):

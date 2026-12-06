@@ -690,28 +690,42 @@ def test_navigation_and_localization_publish_together_but_are_projected_per_user
                 },
             }
         }
-        malformed = bundle | {
-            "navigation": [
+        marker = "mp-crm-resource-input-marker"
+        for entry, message in (
+            (
                 {
                     "id": link,
                     "parentId": None,
                     "kind": "link",
                     "label": "Calendar",
-                    "target": {"private": "do not echo the input"},
+                    "target": {"value": marker},
                     "icon": None,
-                }
-            ]
-        }
-        rejected = await client.post(
-            ROOT + "/plan", headers=case.admin_headers, json={"bundle": malformed}
-        )
-        assert rejected.status_code == HTTPStatus.UNPROCESSABLE_CONTENT
-        error = rejected.json()["error"]
-        assert error["code"] == "CONFIGURATION_INVALID"
-        assert error["message"] == "Navigation target is invalid"
-        assert error["correlationId"] == rejected.headers["X-Request-ID"]
-        assert "details" not in error
-        assert "do not echo the input" not in rejected.text
+                },
+                "Navigation target is invalid",
+            ),
+            (
+                {
+                    "id": child,
+                    "parentId": None,
+                    "kind": "object",
+                    "label": "Entries",
+                    "objectKey": {"value": marker},
+                    "icon": None,
+                },
+                "Navigation references an unknown entity",
+            ),
+        ):
+            malformed = bundle | {"navigation": [entry]}
+            rejected = await client.post(
+                ROOT + "/plan", headers=case.admin_headers, json={"bundle": malformed}
+            )
+            assert rejected.status_code == HTTPStatus.UNPROCESSABLE_CONTENT
+            error = rejected.json()["error"]
+            assert error["code"] == "CONFIGURATION_INVALID"
+            assert error["message"] == message
+            assert error["correlationId"] == rejected.headers["X-Request-ID"]
+            assert "details" not in error
+            assert marker not in rejected.text
 
         result = await _publication(client, bundle, case.admin_headers)
         assert result.status_code == HTTPStatus.OK, result.text
