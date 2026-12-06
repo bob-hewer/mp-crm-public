@@ -187,6 +187,7 @@ const layoutWidths = computed(() =>
 const savedWidths = computed(() => recordTableWidths(props.metadata, props.widths ?? {}));
 const viewportWidth = ref(0);
 const viewportHeight = ref(0);
+const stickyHeaderHeight = ref(0);
 const utilityWidth = computed(() => (props.selected ? 60 : 28));
 
 const configuredWidths = computed(() => {
@@ -316,23 +317,36 @@ const virtualRows = computed(() =>
     height: virtual.height(record.id),
   })),
 );
-const scrolling = ref(false);
+const scrollbarOrientations = ['horizontal', 'vertical'] as const;
+type ScrollbarOrientation = (typeof scrollbarOrientations)[number];
+const scrollingAxis = ref<ScrollbarOrientation | 'both'>();
+let previousScrollLeft = 0;
+let previousScrollTop = 0;
 let scrollTimer: ReturnType<typeof setTimeout> | undefined;
-function onTableScroll() {
-  scrolling.value = true;
-  clearTimeout(scrollTimer);
-  scrollTimer = setTimeout(() => {
-    scrolling.value = false;
-  }, 700);
-  if (scroll.value?.scrollLeft !== measuredScrollLeft) measureColumns();
+
+function onTableScroll(event: Event) {
+  const element = event.currentTarget as HTMLElement;
+  const { scrollLeft, scrollTop } = element;
+  const horizontal = scrollLeft !== previousScrollLeft;
+  const vertical = scrollTop !== previousScrollTop;
+  if (horizontal || vertical) {
+    previousScrollLeft = scrollLeft;
+    previousScrollTop = scrollTop;
+    scrollingAxis.value = horizontal ? (vertical ? 'both' : 'horizontal') : 'vertical';
+    clearTimeout(scrollTimer);
+    scrollTimer = setTimeout(() => {
+      scrollingAxis.value = undefined;
+    }, 700);
+  }
+  if (scrollLeft !== measuredScrollLeft) measureColumns();
 }
 
 const scrollbarDrag = shallowRef<{
   target: HTMLElement;
   pointerId: number;
-  orientation: 'horizontal' | 'vertical';
+  orientation: ScrollbarOrientation;
 }>();
-function startScrollbarDrag(event: PointerEvent, orientation: 'horizontal' | 'vertical') {
+function startScrollbarDrag(event: PointerEvent, orientation: ScrollbarOrientation) {
   if (event.button !== 0 || !(event.target instanceof HTMLElement)) return;
   if (!event.isPrimary || scrollbarDrag.value) {
     event.stopPropagation();
@@ -364,6 +378,7 @@ function measureViewport() {
   if (!scroll.value) return;
   viewportWidth.value = scroll.value.clientWidth;
   viewportHeight.value = scroll.value.clientHeight;
+  stickyHeaderHeight.value = grid.value?.tHead?.getBoundingClientRect().height ?? 0;
   measureColumns();
 }
 watch(
@@ -373,8 +388,15 @@ watch(
     const observer = new ResizeObserver(measureViewport);
     observer.observe(element);
     observer.observe(table);
+    if (table.tHead) observer.observe(table.tHead);
+    previousScrollLeft = element.scrollLeft;
+    previousScrollTop = element.scrollTop;
     measureViewport();
-    onCleanup(() => observer.disconnect());
+    onCleanup(() => {
+      observer.disconnect();
+      clearTimeout(scrollTimer);
+      scrollingAxis.value = undefined;
+    });
   },
   { flush: 'post' },
 );
@@ -470,7 +492,6 @@ function resizeByKeyboard(event: KeyboardEvent, key: string, change: number) {
 }
 onScopeDispose(() => {
   stopResize?.();
-  clearTimeout(scrollTimer);
 });
 </script>
 <template>
@@ -591,7 +612,6 @@ onScopeDispose(() => {
     :class="{
       'data-surface--flush': flush,
       'record-table--dragging': drag.dragging.value,
-      'record-table--scrolling': scrolling,
     }"
     :data-row-height="rowHeight"
   >
@@ -613,14 +633,25 @@ onScopeDispose(() => {
       >
         <div
           class="record-table-scrollbar-overlay"
-          :style="{ width: viewportWidth + 'px', height: viewportHeight + 'px' }"
+          :data-scrolling-axis="scrollingAxis"
+          :style="{
+            top: stickyHeaderHeight + 'px',
+            width: viewportWidth + 'px',
+            height: Math.max(0, viewportHeight - stickyHeaderHeight) + 'px',
+          }"
         >
           <ScrollAreaScrollbar
-            v-for="orientation in ['horizontal', 'vertical'] as const"
+            v-for="orientation in scrollbarOrientations"
             :key="orientation"
             :orientation="orientation"
             :force-mount="scrollbarDrag?.orientation === orientation"
             class="record-table-scrollbar"
+            :class="{
+              'record-table-scrollbar--active':
+                scrollingAxis === orientation ||
+                scrollingAxis === 'both' ||
+                scrollbarDrag?.orientation === orientation,
+            }"
             @pointerdown.capture="startScrollbarDrag($event, orientation)"
             @pointermove.capture="guardScrollbarPointer"
             @pointerup.capture="finishScrollbarDrag"
@@ -904,8 +935,8 @@ onScopeDispose(() => {
   position: sticky;
   top: 0;
   left: 0;
-  /* Keep the sticky header's rightmost resize handle above the vertical track. */
-  z-index: 4;
+  /* Paint above the cell dividers. Start below the header so its edge stays resizable. */
+  z-index: 6;
   width: 0;
   height: 0;
 }
@@ -923,9 +954,14 @@ onScopeDispose(() => {
 .record-table-scrollbar[data-state='hidden'] {
   visibility: hidden;
 }
-.record-table--scrolling .record-table-scrollbar,
+.record-table-scrollbar--active,
 .record-table-scrollbar:is(:hover, :active) {
   opacity: 1;
+}
+/* While another axis moves, hide the previous thumb without an overlapping fade. */
+.record-table-scrollbar-overlay[data-scrolling-axis]
+  .record-table-scrollbar:not(.record-table-scrollbar--active, :hover, :active) {
+  transition-duration: 0s;
 }
 .record-table-scrollbar[data-orientation='horizontal'] {
   --reka-scroll-area-thumb-height: 100%;

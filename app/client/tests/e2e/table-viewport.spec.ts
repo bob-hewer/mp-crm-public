@@ -194,6 +194,102 @@ test('long table keeps pagination visible and scrolls both axes through overlay 
   expect(errors).toEqual([]);
 });
 
+test('each scrollbar appears only when its axis moves or its track is hovered', async ({
+  page,
+}) => {
+  const { content, horizontal, vertical } = await openTable(page, 100);
+  await expect(horizontal).toBeVisible();
+  await expect(vertical).toBeVisible();
+  const viewport = (await content.boundingBox())!;
+
+  for (const [dx, dy, active, inactive] of [
+    [100, 0, horizontal, vertical],
+    [0, 100, vertical, horizontal],
+  ] as const) {
+    const track = (await active.boundingBox())!;
+    await page.mouse.move(track.x + track.width / 2, track.y + track.height / 2);
+    await expect(active).toHaveCSS('opacity', '1');
+    expect(await inactive.evaluate((element) => getComputedStyle(element).opacity)).toBe('0');
+    await page.mouse.move(viewport.x + viewport.width / 2, viewport.y + viewport.height / 2);
+    await expect(active).toHaveCSS('opacity', '0');
+    await page.mouse.wheel(dx, dy);
+    await expect(active).toHaveCSS('opacity', '1');
+    expect(await inactive.evaluate((element) => getComputedStyle(element).opacity)).toBe('0');
+    await expect(active).toHaveCSS('opacity', '0');
+  }
+});
+
+test('switching scroll axes hides the previous thumb before the idle delay', async ({ page }) => {
+  const { content, horizontal, vertical } = await openTable(page, 100);
+  const viewport = (await content.boundingBox())!;
+  await page.mouse.move(viewport.x + viewport.width / 2, viewport.y + viewport.height / 2);
+  await page.mouse.wheel(0, 100);
+  await expect(vertical).toHaveCSS('opacity', '1');
+  await page.mouse.wheel(100, 0);
+  await expect(horizontal).toHaveCSS('opacity', '1');
+  expect(await vertical.evaluate((element) => getComputedStyle(element).opacity)).toBe('0');
+  await page.mouse.wheel(0, 100);
+  await expect(vertical).toHaveCSS('opacity', '1');
+  expect(await horizontal.evaluate((element) => getComputedStyle(element).opacity)).toBe('0');
+});
+
+test('both scrollbar thumbs paint over table dividers while the sticky header stays usable', async ({
+  page,
+}, testInfo) => {
+  const { table, content, horizontal, vertical } = await openTable(page, 100);
+  const horizontalThumb = horizontal.locator('.record-table-scrollbar-thumb');
+  const verticalThumb = vertical.locator('.record-table-scrollbar-thumb');
+  const header = table.locator('thead');
+
+  await content.evaluate((viewport) => {
+    const row = viewport.querySelector('tbody tr:nth-child(20)')!.getBoundingClientRect();
+    // Put the separator immediately above this row's bottom at the horizontal thumb center.
+    viewport.scrollTo(
+      viewport.scrollWidth,
+      row.bottom - viewport.getBoundingClientRect().bottom + 3,
+    );
+  });
+  await expect(horizontal).toHaveCSS('opacity', '1');
+  await expect(vertical).toHaveCSS('opacity', '1');
+  const horizontalBox = (await horizontalThumb.boundingBox())!;
+  const verticalBox = (await verticalThumb.boundingBox())!;
+  const headerBox = (await header.boundingBox())!;
+  const verticalTrackBox = (await vertical.boundingBox())!;
+  const screenshot = await page.screenshot({
+    path: testInfo.outputPath('table-overlays.png'),
+    scale: 'css',
+  });
+  const defects = await page.evaluate(
+    async ({ png, horizontal, vertical }) => {
+      const bitmap = await createImageBitmap(
+        new Blob([Uint8Array.from(atob(png), (character) => character.charCodeAt(0))], {
+          type: 'image/png',
+        }),
+      );
+      const context = new OffscreenCanvas(bitmap.width, bitmap.height).getContext('2d')!;
+      context.drawImage(bitmap, 0, 0);
+      const pixel = (x: number, y: number) =>
+        context.getImageData(Math.floor(x), Math.floor(y), 1, 1).data.join(',');
+      const x = horizontal.x + horizontal.width / 2;
+      const y = horizontal.y + horizontal.height / 2;
+      const verticalCenter = vertical.x + vertical.width / 2;
+      const verticalColors = new Set(
+        Array.from({ length: Math.floor(vertical.height) - 8 }, (_, offset) =>
+          pixel(verticalCenter, vertical.y + 4 + offset),
+        ),
+      );
+      return {
+        horizontalDivider: pixel(x, y) !== pixel(x, y + 1),
+        verticalColors: verticalColors.size,
+      };
+    },
+    { png: screenshot.toString('base64'), horizontal: horizontalBox, vertical: verticalBox },
+  );
+  expect.soft(defects).toEqual({ horizontalDivider: false, verticalColors: 1 });
+  expect.soft(verticalTrackBox.y).toBeGreaterThanOrEqual(headerBox.y + headerBox.height);
+  await header.locator('.table-column-resize').last().click({ trial: true });
+});
+
 test('short table overlays its bottom row and keeps its natural height with flush end columns', async ({
   page,
 }) => {
