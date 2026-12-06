@@ -3,7 +3,13 @@ import { mount } from '@vue/test-utils';
 import { defineComponent, h, nextTick, ref } from 'vue';
 import { describe, expect, it } from 'vitest';
 import { factoryLabels } from '@core/i18n/factory-labels';
-import { executionStatusLabel, provideUiText, translateUi } from '@core/i18n/ui-text';
+import { createUiTranslator } from '@core/i18n/message-runtime';
+import {
+  executionStatusLabel,
+  fieldTextForLocale,
+  provideUiText,
+  translateUi,
+} from '@core/i18n/ui-text';
 import { ApiError } from '@core/http/errors';
 import {
   localizedValidationReason,
@@ -49,7 +55,7 @@ describe('interface translations', () => {
     const root = mount(
       defineComponent({
         setup() {
-          provideUiText((key) => custom[key] ?? factoryLabels[locale.value].common[key] ?? key);
+          provideUiText(createUiTranslator(locale, (key) => custom[key]));
           return () => h(AuthPage);
         },
       }),
@@ -68,6 +74,8 @@ describe('interface translations', () => {
       ]);
       expect(humanKinds().find(([key]) => key === 'short_text')?.[1]).toBe('Text');
       expect(translateUi('example', 'A', '$1')).toBe('$1 / A');
+      expect(translateUi('unknown.{value1}', '$1')).toBe('unknown.$1');
+      expect(fieldTextForLocale('ru', 'unknown.{value1}', '$1')).toBe('unknown.$1');
       const error = new ApiError(422, 'VALIDATION_FAILED', 'internal diagnostic', undefined, {
         validationMessage: { key: 'importErrorInteger', values: [], row: 3, field: 'count' },
       });
@@ -107,5 +115,33 @@ describe('interface translations', () => {
     } finally {
       root.unmount();
     }
+  });
+
+  it('restores the latest live provider when an overlapping scope is disposed', () => {
+    const mountProvider = (label: string) =>
+      mount(
+        defineComponent({
+          setup() {
+            provideUiText(
+              () => label,
+              () => 'en',
+            );
+            return () => h('div');
+          },
+        }),
+      );
+    const first = mountProvider('First');
+    try {
+      const second = mountProvider('Second');
+      try {
+        expect(translateUi('app')).toBe('Second');
+      } finally {
+        second.unmount();
+      }
+      expect(translateUi('app')).toBe('First');
+    } finally {
+      first.unmount();
+    }
+    expect(translateUi('app')).toBe(factoryLabels.ru.common['app']);
   });
 });

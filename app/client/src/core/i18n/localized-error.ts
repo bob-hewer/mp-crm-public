@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { translateUi } from './ui-text';
+import { formatNamedUiMessage } from './message-runtime';
 
 export const validationMessageSchema = z.object({
   key: z.string(),
@@ -27,9 +28,6 @@ export class LocalizedError extends Error {
   }
 
   format(translate: (key: string) => string) {
-    return translate(this.labelKey).replace(
-      /\{(\w+)\}/g,
-      (original: string, key: string) => this.values[key] ?? original,
-    );
+    return formatNamedUiMessage(translate(this.labelKey), this.values);
   }
 }
