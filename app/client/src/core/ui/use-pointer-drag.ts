@@ -90,6 +90,7 @@ class DragPointerSensor extends PointerSensor {
 
 interface DragGesture {
   hold?: DragHold;
+  stopEscapePropagation?: boolean;
   move?(event: PointerEvent): void;
   accepts?(event: PointerEvent): boolean;
   finish(release?: PointerEvent): void;
@@ -220,6 +221,7 @@ export function usePointerDrag(
       (event) => {
         if (event.key === 'Escape') {
           event.preventDefault();
+          if (gesture.stopEscapePropagation) event.stopPropagation();
           cancel();
         }
       },

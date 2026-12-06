@@ -22,6 +22,7 @@ import UInput from '@nuxt/ui/components/Input.vue';
 import UDropdownMenu from '@nuxt/ui/components/DropdownMenu.vue';
 import AppIcon from '@core/ui/AppIcon.vue';
 import { createDragPreview } from '@core/ui/drag-preview';
+import { usePointerDrag } from '@core/ui/use-pointer-drag';
 import RecordSectionSummary from '@core/records/views/RecordSectionSummary.vue';
 import ViewActivityScope from '@core/runtime/ViewActivityScope.vue';
 import CollectionPreviewScope from '@core/ui/CollectionPreviewScope.vue';
@@ -506,11 +507,11 @@ function emptyRowActions(section: LayoutTab) {
 }
 type DragKind = 'widget' | 'row' | 'section' | 'tab';
 const dragging = ref<{ kind: DragKind; id: string }>();
+const dragPointer = usePointerDrag();
 let drag:
   | {
       kind: DragKind;
       id: string;
-      pointer: number;
       x: number;
       y: number;
       element: HTMLElement;
@@ -583,34 +584,26 @@ function suppressDragClick(event: MouseEvent) {
   event.stopPropagation();
 }
 function beginDrag(event: PointerEvent, kind: DragKind, id: string) {
-  if (
-    !props.customize ||
-    event.button !== 0 ||
-    drag ||
-    !(event.currentTarget instanceof HTMLElement)
-  )
-    return;
+  const card = root.value;
+  if (!props.customize || !card || !(event.currentTarget instanceof HTMLElement)) return;
   const selector = kind === 'widget' ? '[data-widget-id]' : `[data-card-${kind}]`;
   const element = event.currentTarget.closest<HTMLElement>(selector);
-  if (!element || !root.value?.contains(element)) return;
-  animations.forEach((animation) => animation.cancel());
-  animations = [];
-  event.stopPropagation();
-  drag = {
-    kind,
-    id,
-    pointer: event.pointerId,
-    x: event.clientX,
-    y: event.clientY,
-    element,
-    origin: element.getBoundingClientRect(),
-  };
-  if (kind === 'widget') emit('select', id);
-  window.addEventListener('pointermove', moveDrag, { passive: false });
-  window.addEventListener('pointerup', dropDrag);
-  window.addEventListener('pointercancel', cancelDrag);
-  window.addEventListener('keydown', escapeDrag, true);
-  window.addEventListener('blur', cancelDrag);
+  if (!element || !card.contains(element)) return;
+  dragPointer.start(event, card, () => {
+    animations.forEach((animation) => animation.cancel());
+    animations = [];
+    event.stopPropagation();
+    drag = {
+      kind,
+      id,
+      x: event.clientX,
+      y: event.clientY,
+      element,
+      origin: element.getBoundingClientRect(),
+    };
+    if (kind === 'widget') emit('select', id);
+    return { move: moveDrag, finish: finishDrag, stopEscapePropagation: true };
+  });
 }
 function beginWidgetFromSpace(event: PointerEvent, widget: LayoutWidget) {
   if (
@@ -679,9 +672,8 @@ function dropTarget(selector: string, x: number, y: number) {
 }
 function moveDrag(event: PointerEvent) {
   const current = drag;
-  if (!current || event.pointerId !== current.pointer) return;
+  if (!current) return;
   if (!current.ghost) {
-    if (Math.hypot(event.clientX - current.x, event.clientY - current.y) < 5) return;
     current.ghost = createDragPreview(
       current.element,
       current.origin,
@@ -693,7 +685,6 @@ function moveDrag(event: PointerEvent) {
     dragging.value = { kind: current.kind, id: current.id };
     window.addEventListener('click', suppressDragClick, true);
   }
-  event.preventDefault();
   current.ghost.style.transform = `translate3d(${event.clientX - current.x}px, ${event.clientY - current.y}px, 0)`;
   const hit = document.elementFromPoint(event.clientX, event.clientY);
   if (!hit || !root.value?.contains(hit)) {
@@ -798,36 +789,21 @@ function moveDrag(event: PointerEvent) {
     void animate(before);
   }
 }
-function finishDrag(commit: boolean) {
+function finishDrag(event?: PointerEvent) {
   const current = drag;
   if (!current) return;
   const before = positions();
-  if (commit && current.valid && current.ghost && preview.value) change(preview.value);
+  const card = root.value;
+  const hit = event && card?.ownerDocument.elementFromPoint(event.clientX, event.clientY);
+  if (hit && card?.contains(hit) && current.valid && current.ghost && preview.value)
+    change(preview.value);
   drag = undefined;
   current.ghost?.remove();
   preview.value = undefined;
   dragging.value = undefined;
   delete document.documentElement.dataset['dragCursor'];
-  window.removeEventListener('pointermove', moveDrag);
-  window.removeEventListener('pointerup', dropDrag);
-  window.removeEventListener('pointercancel', cancelDrag);
-  window.removeEventListener('keydown', escapeDrag, true);
-  window.removeEventListener('blur', cancelDrag);
   setTimeout(() => window.removeEventListener('click', suppressDragClick, true), 0);
   void animate(before);
-}
-function dropDrag(event: PointerEvent) {
-  if (event.pointerId === drag?.pointer) finishDrag(true);
-}
-function cancelDrag() {
-  finishDrag(false);
-}
-function escapeDrag(event: KeyboardEvent) {
-  if (event.key === 'Escape') {
-    event.preventDefault();
-    event.stopPropagation();
-    cancelDrag();
-  }
 }
 const previews = new Map<string, CollectionPreviewContext>();
 provide(collectionPreviews, (id) => {
@@ -1000,7 +976,7 @@ onBeforeUnmount(() => {
   cancelAnimationFrame(widthFrame);
   cancelAnimationFrame(companionFrame);
   cancelResize();
-  cancelDrag();
+  dragPointer.cancel();
   animations.forEach((animation) => animation.cancel());
 });
 </script>
