@@ -12,12 +12,19 @@ export function projectQueryData(
   project: (current: unknown, query: Query) => unknown,
 ): void {
   notifyManager.batch(() => {
-    for (const query of cache.getQueryCache().findAll(filters)) {
-      const next = project(query.state.data, query);
-      if (next === undefined || next === query.state.data) continue;
-      const { isInvalidated, dataUpdatedAt } = query.state;
-      cache.setQueryData(query.queryKey, next, { updatedAt: dataUpdatedAt });
-      if (isInvalidated) query.invalidate();
-    }
+    for (const query of cache.getQueryCache().findAll(filters))
+      projectCachedQuery(cache, query, project);
   });
+}
+
+export function projectCachedQuery(
+  cache: QueryClient,
+  query: Query,
+  project: (current: unknown, query: Query) => unknown,
+): void {
+  const { data, isInvalidated, dataUpdatedAt } = query.state;
+  const next = project(data, query);
+  if (next === undefined || next === data) return;
+  cache.setQueryData(query.queryKey, next, { updatedAt: dataUpdatedAt });
+  if (isInvalidated) query.invalidate();
 }

@@ -2,7 +2,7 @@ import type { Query, QueryClient, QueryFilters } from '@tanstack/vue-query';
 
 interface Refresh {
   again: boolean;
-  before: Set<() => void>;
+  before: Set<(query: Query) => void>;
   done: Promise<void>;
 }
 const refreshing = new WeakMap<Query, Refresh>();
@@ -11,7 +11,7 @@ const refreshing = new WeakMap<Query, Refresh>();
 export async function refreshLiveQueries(
   cache: QueryClient,
   filters: QueryFilters,
-  before?: () => void,
+  before?: (query: Query) => void,
 ): Promise<void> {
   const queries = cache.getQueryCache().findAll(filters);
   if (!queries.length) {
@@ -40,7 +40,7 @@ export async function refreshLiveQueries(
             const exact = { queryKey: query.queryKey, exact: true };
             await cache.cancelQueries(exact);
             if (cache.getQueryCache().get(query.queryHash) !== query) return;
-            for (const prepare of job.before) prepare();
+            for (const prepare of job.before) prepare(query);
             job.before.clear();
             await cache.invalidateQueries(exact, { cancelRefetch: false });
           } while (job.again);

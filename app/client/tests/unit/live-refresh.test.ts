@@ -38,3 +38,24 @@ it('does not serialize unrelated objects and retains a trailing read for the cha
   stopOther();
   cache.clear();
 });
+
+it('purges configuration refresh projections without rescanning every record query for each entry', async () => {
+  const cache = new QueryClient();
+  for (let index = 0; index < 12; index++) {
+    cache.setQueryData(['records', 'table', 'Task', index], {
+      items: [{ objectKey: 'Task', id: String(index), relationPreviews: { owner: null } }],
+    });
+  }
+  const scan = vi.spyOn(cache.getQueryCache(), 'findAll');
+  await invalidateRecords(cache, undefined, undefined, new Set(), undefined, undefined, {
+    preserveRelationDisplay: false,
+  });
+  const scansOfRecordFamily = scan.mock.calls.filter(
+    ([filter]) => filter?.queryKey?.[0] === 'records' && !filter.exact,
+  );
+  expect(scansOfRecordFamily.length).toBeLessThanOrEqual(2);
+  expect(cache.getQueryData(['records', 'table', 'Task', 0])).toEqual({
+    items: [{ objectKey: 'Task', id: '0', relationPreviews: {} }],
+  });
+  cache.clear();
+});
