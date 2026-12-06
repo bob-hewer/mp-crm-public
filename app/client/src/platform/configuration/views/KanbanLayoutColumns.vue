@@ -139,10 +139,6 @@ const drag = useLayoutPointerDrag({
     v-if="spec"
     class="space-y-2 rounded border border-default p-3"
     @pointerdown.stop="drag.pointerdown"
-    @pointermove.stop="drag.pointermove"
-    @pointerup.stop="drag.pointerup"
-    @pointercancel.stop="drag.pointercancel"
-    @lostpointercapture.stop="drag.lostpointercapture"
     @keydown.stop="drag.keydown"
   >
     <h2 v-if="!addOnly" class="font-semibold">{{ uiText('settingsKanbanColumns') }}</h2>

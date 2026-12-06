@@ -341,3 +341,156 @@ test('table reorders without slot animations when reduced motion is enabled', as
   await expect(table.locator('.table-column-dragging')).toHaveCount(0);
   expect(await cellAnimations()).toEqual([]);
 });
+
+test('kanban cancels a card move when capture is taken and accepts the next move once', async ({
+  page,
+}) => {
+  await page.goto(`${fixture}/tests/fixtures/workspace-continuity.html`);
+  await page
+    .locator('.records-workspace-toolbar')
+    .getByRole('button', { name: /^(kanban|канбан|доска)$/i })
+    .click();
+  const board = page.locator('.kanban-board');
+  const source = board.locator('[data-kanban-option="todo"] .kanban-card').first();
+  const destination = board.locator('[data-kanban-option="done"] .kanban-cards');
+  await expect(source).toBeVisible();
+  const recordId = await source.getAttribute('data-kanban-record');
+  const from = (await source.boundingBox())!;
+  const to = (await destination.boundingBox())!;
+  await source.evaluate((card) =>
+    card.addEventListener(
+      'pointerdown',
+      (event) => {
+        if (event instanceof PointerEvent)
+          document.body.dataset.testPointer = String(event.pointerId);
+      },
+      { once: true },
+    ),
+  );
+  const move = async () => {
+    await page.mouse.move(from.x + 16, from.y + 16);
+    await page.mouse.down();
+    await page.mouse.move(to.x + 16, to.y + 8, { steps: 6 });
+    await expect(destination.locator('.kanban-drop-space')).toHaveCount(1);
+  };
+  await move();
+  expect(
+    await page.evaluate(() => {
+      const id = Number(document.body.dataset.testPointer);
+      if (!document.body.hasPointerCapture(id)) return false;
+      document.body.releasePointerCapture(id);
+      return true;
+    }),
+  ).toBe(true);
+  await page.mouse.move(to.x + 17, to.y + 8);
+  await expect(destination.locator('.kanban-drop-space')).toHaveCount(0);
+  await page.mouse.up();
+  await expect(page.locator('.drag-ghost')).toHaveCount(0);
+  await expect(source).toHaveAttribute('data-kanban-record', recordId!);
+  const requests = page.getByLabel('Requests');
+  await expect(requests).not.toContainText('move ' + recordId);
+
+  await move();
+  await page.mouse.up();
+  await expect(destination.locator(`[data-kanban-record="${recordId}"]`)).toHaveCount(1);
+  expect((await requests.innerText()).split(`move ${recordId}`).length - 1).toBe(1);
+  await destination.getByRole('button', { name: 'Проверка контекста', exact: true }).click();
+  await expect(
+    page.locator('.docked-record-pane .record-title-field').getByRole('textbox'),
+  ).toHaveValue('Проверка контекста');
+});
+
+test('layout settings accept touch and keyboard ordering and restore the draft on touch cancellation', async ({
+  page,
+}) => {
+  await page.goto(`${fixture}/tests/fixtures/workspace-continuity.html?layoutEditor`);
+  const editor = page.locator('.layout-editor').first();
+  const list = editor.locator('.layout-list');
+  const field = (key: string) => list.locator(`[data-layout-drag-field="${key}"]`);
+  const order = () =>
+    list
+      .locator('[data-layout-drag-field]')
+      .evaluateAll((nodes) => nodes.map((node) => node.getAttribute('data-layout-drag-field')));
+  await expect(field('status')).toBeVisible();
+  expect(await order()).toEqual(['name', 'status']);
+  const cdp = await page.context().newCDPSession(page);
+  async function dragStatusBeforeName() {
+    const status = (await field('status').boundingBox())!;
+    const name = (await field('name').boundingBox())!;
+    await cdp.send('Input.dispatchTouchEvent', {
+      type: 'touchStart',
+      touchPoints: [{ x: Math.round(status.x + 14), y: Math.round(status.y + status.height / 2) }],
+    });
+    await cdp.send('Input.dispatchTouchEvent', {
+      type: 'touchMove',
+      touchPoints: [{ x: Math.round(name.x + 14), y: Math.round(name.y + 3) }],
+    });
+    await expect.poll(order).toEqual(['status', 'name']);
+  }
+  await dragStatusBeforeName();
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchCancel', touchPoints: [] });
+  await expect.poll(order).toEqual(['name', 'status']);
+  await expect(page.locator('.layout-drag-ghost')).toHaveCount(0);
+
+  await dragStatusBeforeName();
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await expect(page.locator('.layout-drag-ghost')).toHaveCount(0);
+  expect(await order()).toEqual(['status', 'name']);
+
+  await field('name').focus();
+  await page.keyboard.press('Space');
+  await expect(field('name')).toHaveAttribute('aria-pressed', 'true');
+  await field('status').focus();
+  await page.keyboard.press('Enter');
+  await expect.poll(order).toEqual(['name', 'status']);
+  await expect(field('name')).toBeFocused();
+  await expect(field('name')).toHaveAttribute('tabindex', '0');
+});
+
+test.describe('mobile kanban', () => {
+  test.use({
+    viewport: { width: 430, height: 780 },
+    isMobile: true,
+    userAgent: 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/130 Mobile Safari/537.36',
+  });
+
+  test('a quick swipe scrolls columns and a held card picks up and cancels independently', async ({
+    page,
+  }) => {
+    await page.goto(`${fixture}/tests/fixtures/workspace-continuity.html`);
+    await page.evaluate(() => (document.documentElement.dataset.interface = 'mobile'));
+    await page
+      .locator('.records-workspace-toolbar')
+      .getByRole('button', { name: /^(kanban|канбан|доска)$/i })
+      .click();
+    const board = page.locator('.kanban-board');
+    await expect(board).toHaveAttribute('data-mobile-kanban', 'true');
+    const strip = board.locator('.kanban-scroll');
+    const card = board.locator('[data-kanban-option="todo"] .kanban-card').first();
+    await expect(card).toBeVisible();
+    const cdp = await page.context().newCDPSession(page);
+    const touch = (
+      type: 'touchStart' | 'touchMove' | 'touchEnd' | 'touchCancel',
+      point?: { x: number; y: number },
+    ) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: point ? [point] : [] });
+    const from = (await card.boundingBox())!;
+    const point = { x: Math.round(from.x + from.width - 55), y: Math.round(from.y + 24) };
+    await touch('touchStart', point);
+    await touch('touchMove', { x: point.x - 240, y: point.y });
+    await touch('touchEnd');
+    await expect.poll(() => strip.evaluate((element) => element.scrollLeft)).toBeGreaterThan(300);
+    await expect(page.locator('.drag-ghost')).toHaveCount(0);
+
+    await strip.evaluate((element) => element.scrollTo({ left: 0, behavior: 'instant' }));
+    await expect.poll(() => strip.evaluate((element) => element.scrollLeft)).toBe(0);
+    await touch('touchStart', point);
+    await page.waitForTimeout(380);
+    await touch('touchMove', { x: point.x, y: point.y + 24 });
+    await expect(page.locator('.drag-ghost')).toHaveCount(1);
+    await expect(board).not.toHaveAttribute('data-swiping', 'true');
+    await touch('touchCancel');
+    await expect(page.locator('.drag-ghost')).toHaveCount(0);
+    await expect(card).toBeVisible();
+    await expect(page.getByLabel('Requests')).not.toContainText('move ');
+  });
+});

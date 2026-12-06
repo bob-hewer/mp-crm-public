@@ -1,5 +1,5 @@
 import '../../src/styles/main.css';
-import { createApp, defineComponent, h, ref, nextTick } from 'vue';
+import { createApp, defineComponent, h, ref } from 'vue';
 import { useLayoutEditorMode } from '@core/shell/use-layout-editor-mode';
 import DashboardPage from '@core/shell/DashboardPage.vue';
 import LayoutEditorActions from '@platform/configuration/views/LayoutEditorActions.vue';
@@ -7,6 +7,7 @@ import SidebarNavigation from '@core/shell/SidebarNavigation.vue';
 import { NavigationAuthoringAdapter } from '@platform/configuration/application/navigation-authoring-adapter';
 import { layoutEditorPort, navigationAuthoringPort } from '@core/runtime/ports';
 import { LayoutDraftPreview } from '@platform/configuration/application/layout-draft-preview';
+import LayoutPlayground from './LayoutPlayground.vue';
 import { UserNotificationsApi, userNotificationsPort } from '@core/ui/user-notifications-api';
 import { createPinia } from 'pinia';
 import { VueQueryPlugin } from '@tanstack/vue-query';
@@ -116,42 +117,6 @@ let boardRecords: RecordEnvelope[] = [
   }),
 ];
 installDragFeedback();
-// A held preview makes CSS displacement inspectable without mutating real data.
-async function previewKanbanGap() {
-  const nodes = document.querySelectorAll<HTMLElement>('.kanban-board [data-kanban-record]');
-  const source = nodes[2];
-  const target = nodes[1];
-  if (!source || !target) return;
-  const from = source.getBoundingClientRect();
-  const to = target.getBoundingClientRect();
-  source.dispatchEvent(
-    new PointerEvent('pointerdown', {
-      bubbles: true,
-      cancelable: true,
-      clientX: from.left + 20,
-      clientY: from.top + 20,
-      pointerId: 1,
-      button: 0,
-      buttons: 1,
-    }),
-  );
-  await nextTick();
-  await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
-  target.dispatchEvent(
-    new PointerEvent('pointermove', {
-      bubbles: true,
-      cancelable: true,
-      clientX: to.left + 20,
-      clientY: to.top + 10,
-      pointerId: 1,
-      button: 0,
-      buttons: 1,
-    }),
-  );
-}
-function cancelKanbanPreview() {
-  window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
-}
 const layout = (kind: string) => ({
   formatVersion: 3,
   entity: 'WorkItem',
@@ -390,6 +355,12 @@ runtime.cache.setQueryData(['session'], {
 const router = createRouter({
   history: createMemoryHistory(),
   routes: [
+    {
+      path: '/fixture-layout',
+      component: {
+        render: () => h(LayoutPlayground, { metadata, layout: layoutSchema.parse(layout('list')) }),
+      },
+    },
     { path: '/calendar', name: 'calendar', component: { render: () => null } },
     { path: '/', name: 'dashboard', component: DashboardPage },
     { path: '/records/:objectKey', name: 'records', component: RecordListPage },
@@ -401,7 +372,11 @@ const router = createRouter({
     },
   ],
 });
-await router.push('/records/WorkItem');
+await router.push(
+  new URLSearchParams(location.search).has('layoutEditor')
+    ? '/fixture-layout'
+    : '/records/WorkItem',
+);
 const app = createApp(
   defineComponent({
     setup: () => () =>
@@ -438,7 +413,9 @@ const app = createApp(
                     ),
                     h(
                       'button',
-                      { onClick: () => runtime.cache.invalidateQueries({ queryKey: ['records'] }) },
+                      {
+                        onClick: () => runtime.cache.invalidateQueries({ queryKey: ['records'] }),
+                      },
                       'Фоновое обновление',
                     ),
                     h(
@@ -456,8 +433,6 @@ const app = createApp(
                       },
                       'Режим редактора',
                     ),
-                    h('button', { onClick: previewKanbanGap }, 'Показать место внутри колонки'),
-                    h('button', { onClick: cancelKanbanPreview }, 'Отменить перенос'),
                   ]),
                   sidebarFixture
                     ? h('aside', { style: 'width:260px' }, [h(SidebarNavigation)])

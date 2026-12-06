@@ -1,7 +1,6 @@
 import { translateUi } from '@core/i18n/ui-text';
+import { usePointerDrag } from '@core/ui/use-pointer-drag';
 import { nextTick, onBeforeUnmount } from 'vue';
-
-const activationDistance = 5;
 
 export type LayoutDropTarget =
   | { kind: 'list'; element: HTMLElement; before?: string; sidebar?: boolean }
@@ -20,16 +19,12 @@ interface DragSession {
   field: string;
   source: HTMLElement;
   root: HTMLElement;
-  pointerId?: number;
   keyboard: boolean;
-  active: boolean;
+  tabStops?: Map<HTMLElement, string | null>;
   returning?: boolean;
   origin: DOMRect;
   offsetX: number;
   offsetY: number;
-  x: number;
-  y: number;
-  frame: number;
   ghost?: HTMLElement;
   drop?: LayoutDropTarget;
 }
@@ -135,6 +130,7 @@ export function useLayoutPointerDrag(options: {
   cancel?: () => void;
 }) {
   let session: DragSession | undefined;
+  const pointer = usePointerDrag();
 
   function setDrop(next?: LayoutDropTarget) {
     if (session?.drop?.element !== next?.element)
@@ -146,7 +142,6 @@ export function useLayoutPointerDrag(options: {
   function clean(rejected = false, restoreFocus = false) {
     const current = session;
     if (!current) return;
-    cancelAnimationFrame(current.frame);
     setDrop();
     session = undefined;
     current.source.classList.remove(
@@ -155,99 +150,90 @@ export function useLayoutPointerDrag(options: {
       'layout-keyboard-grabbed',
     );
     current.source.removeAttribute('aria-pressed');
-    current.root
-      .querySelectorAll<HTMLElement>('[data-layout-drop], [data-layout-node-target]')
-      .forEach((target) => (target.tabIndex = -1));
-    if (current.pointerId !== undefined && current.root.hasPointerCapture(current.pointerId))
-      current.root.releasePointerCapture(current.pointerId);
+    current.tabStops?.forEach((tabIndex, target) => {
+      if (tabIndex === null) target.removeAttribute('tabindex');
+      else target.setAttribute('tabindex', tabIndex);
+    });
     current.ghost?.remove();
     delete current.root.dataset.dragCursor;
-    options.cancel?.();
-    if (restoreFocus && current.source.isConnected) current.source.focus();
+    if (!current.returning) options.cancel?.();
+    if (restoreFocus) {
+      void nextTick(() => {
+        if (!session) (findSource(current) ?? current.source).focus();
+      });
+    }
     announce(
       current.root,
       rejected ? translateUi('settingsMoveCanceled') : translateUi('settingsItemMoved'),
     );
   }
 
-  function render() {
-    if (!session?.active || !session.ghost) return;
-    session.ghost.style.transform = `translate3d(${session.x}px, ${session.y}px, 0)`;
-    session.frame = requestAnimationFrame(render);
-  }
-
-  function activate(current: DragSession) {
-    current.active = true;
-    current.source.classList.add('drag-source');
-    current.ghost = ghostFor(current);
-    announce(current.root, translateUi('settingsItemGrabbedForMoving'));
-    current.frame = requestAnimationFrame(render);
-  }
-
   function pointerdown(event: PointerEvent) {
-    if (event.button !== 0 || !event.isPrimary || options.disabled() || session) return;
-    const source = sourceFor(event.target);
-    const field = source?.dataset.layoutDragField ?? source?.dataset.layoutDragNode;
-    if (!source || !field) return;
-    const origin = source.getBoundingClientRect();
-    session = {
-      field,
-      source,
-      root: event.currentTarget as HTMLElement,
-      pointerId: event.pointerId,
-      keyboard: false,
-      active: false,
-      origin,
-      offsetX: event.clientX - origin.left,
-      offsetY: event.clientY - origin.top,
-      x: 0,
-      y: 0,
-      frame: 0,
-    };
-    session.root.setPointerCapture(event.pointerId);
+    const root = event.currentTarget;
+    if (!(root instanceof HTMLElement)) return;
+    pointer.start(event, root, () => {
+      if (options.disabled() || session) return;
+      const source = sourceFor(event.target);
+      const field = source?.dataset.layoutDragField ?? source?.dataset.layoutDragNode;
+      if (!source || !field || !root.contains(source)) return;
+      const origin = source.getBoundingClientRect();
+      session = {
+        field,
+        source,
+        root,
+        keyboard: false,
+        origin,
+        offsetX: event.clientX - origin.left,
+        offsetY: event.clientY - origin.top,
+      };
+      return { move, finish: release };
+    });
   }
 
-  function pointermove(event: PointerEvent) {
+  function move(event: PointerEvent) {
     const current = session;
-    if (!current || current.returning || current.keyboard || current.pointerId !== event.pointerId)
-      return;
-    if (!current.active) {
-      const distance = Math.hypot(
-        event.clientX - (current.origin.left + current.offsetX),
-        event.clientY - (current.origin.top + current.offsetY),
-      );
-      if (distance < activationDistance) return;
-      activate(current);
+    if (!current || current.returning || current.keyboard) return;
+    if (!current.ghost) {
+      current.source.classList.add('drag-source');
+      current.ghost = ghostFor(current);
+      announce(current.root, translateUi('settingsItemGrabbedForMoving'));
     }
-    event.preventDefault();
-    current.x = event.clientX - current.offsetX - current.origin.left;
-    current.y = event.clientY - current.offsetY - current.origin.top;
+    const x = event.clientX - current.offsetX - current.origin.left;
+    const y = event.clientY - current.offsetY - current.origin.top;
+    current.ghost.style.transform = `translate3d(${x}px, ${y}px, 0)`;
     const next = dropFor(
       document.elementFromPoint(event.clientX, event.clientY),
       event.clientY,
       current.field,
     );
-    const accepted = next && options.accepts(current.field, next) ? next : undefined;
+    const accepted =
+      next &&
+      current.root.contains(next.element) &&
+      !options.disabled() &&
+      options.accepts(current.field, next)
+        ? next
+        : undefined;
     current.root.dataset.dragCursor = accepted ? 'grabbing' : 'not-allowed';
     setDrop(accepted);
     options.preview?.(current.field, accepted);
   }
 
+  function findSource(current: DragSession) {
+    const attribute = current.field.startsWith('@')
+      ? 'data-layout-drag-node'
+      : 'data-layout-drag-field';
+    return current.root.querySelector<HTMLElement>(`[${attribute}="${CSS.escape(current.field)}"]`);
+  }
+
   async function returnToSource(current: DragSession) {
     current.returning = true;
-    cancelAnimationFrame(current.frame);
     setDrop();
     options.cancel?.();
     await nextTick();
     if (session !== current) return;
-    const attribute = current.field.startsWith('@')
-      ? 'data-layout-drag-node'
-      : 'data-layout-drag-field';
-    const source = current.root.querySelector<HTMLElement>(
-      `[${attribute}="${CSS.escape(current.field)}"]`,
-    );
+    const source = findSource(current);
     const destination = source?.getBoundingClientRect() ?? current.origin;
-    if (current.ghost && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    if (current.ghost?.animate && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
       try {
         await current.ghost.animate(
           [
@@ -259,32 +245,41 @@ export function useLayoutPointerDrag(options: {
           { duration: 180, easing: 'cubic-bezier(.2,.8,.2,1)', fill: 'forwards' },
         ).finished;
       } catch {
-        /* An interrupted return still releases capture and the ghost. */
+        /* An interrupted return still removes the ghost. */
       }
     }
     if (session === current) clean(true);
   }
 
-  function pointerup(event: PointerEvent) {
+  function release(event?: PointerEvent) {
     const current = session;
-    if (!current || current.returning || current.keyboard || current.pointerId !== event.pointerId)
+    if (!current || current.returning || current.keyboard) return;
+    if (!current.ghost) {
+      clean(true);
       return;
-    const accepted = current.active && current.drop;
-    if (accepted) {
-      options.apply(current.field, accepted);
-      clean();
-    } else if (current.active) void returnToSource(current);
-    else clean(true);
+    }
+    if (event) move(event);
+    if (event && current.drop) {
+      try {
+        options.apply(current.field, current.drop);
+      } finally {
+        clean();
+      }
+    } else {
+      delete current.root.dataset.dragCursor;
+      void returnToSource(current);
+    }
   }
 
   function keydown(event: KeyboardEvent) {
     const current = session;
     if (event.key === 'Escape' && current) {
       event.preventDefault();
+      if (!current.keyboard) pointer.cancel();
       clean(true, true);
       return;
     }
-    if (event.key !== 'Enter' && event.key !== ' ') return;
+    if ((current && !current.keyboard) || (event.key !== 'Enter' && event.key !== ' ')) return;
     if (current?.keyboard) {
       const target = dropFor(event.target as Element, undefined, current.field);
       if (!target) return;
@@ -307,13 +302,9 @@ export function useLayoutPointerDrag(options: {
       source,
       root: event.currentTarget as HTMLElement,
       keyboard: true,
-      active: true,
       origin,
       offsetX: origin.width / 2,
       offsetY: origin.height / 2,
-      x: 0,
-      y: 0,
-      frame: 0,
     };
     source.classList.add('layout-keyboard-grabbed');
     source.setAttribute('aria-pressed', 'true');
@@ -322,29 +313,24 @@ export function useLayoutPointerDrag(options: {
         '[data-layout-drop], [data-layout-node-target]',
       ),
     ];
+    session.tabStops = new Map(targets.map((target) => [target, target.getAttribute('tabindex')]));
     targets.forEach((target) => (target.tabIndex = 0));
     announce(session.root, translateUi('settingsFieldGrabbedMoveToTheDestinationAnd'));
     targets.find((target) => target !== source)?.focus();
   }
 
-  const cancel = () => clean(true);
-  const hidden = () => document.hidden && cancel();
-  window.addEventListener('blur', cancel);
+  const cancelKeyboard = () => {
+    if (session?.keyboard) clean(true);
+  };
+  const hidden = () => document.hidden && cancelKeyboard();
+  window.addEventListener('blur', cancelKeyboard);
   document.addEventListener('visibilitychange', hidden);
   onBeforeUnmount(() => {
-    window.removeEventListener('blur', cancel);
+    window.removeEventListener('blur', cancelKeyboard);
     document.removeEventListener('visibilitychange', hidden);
+    pointer.cancel();
     clean();
   });
 
-  return {
-    pointerdown,
-    pointermove,
-    pointerup,
-    pointercancel: cancel,
-    lostpointercapture: () => {
-      if (!session?.returning) cancel();
-    },
-    keydown,
-  };
+  return { pointerdown, keydown };
 }

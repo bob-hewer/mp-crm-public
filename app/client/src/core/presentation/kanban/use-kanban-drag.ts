@@ -2,6 +2,7 @@ import { nextTick, onBeforeUnmount, ref, shallowRef } from 'vue';
 import type { RecordEnvelope } from '@core/records/contracts';
 import type { Placement } from '../contracts';
 import { createDragPreview } from '@core/ui/drag-preview';
+import { usePointerDrag } from '@core/ui/use-pointer-drag';
 
 export interface KanbanSlot {
   option: string | null;
@@ -9,7 +10,7 @@ export interface KanbanSlot {
   height: number;
 }
 
-/** The board owns one drag and one insertion slot, independently of native HTML drag. */
+/** Owns the card preview, insertion slot and board or task placement. */
 export function useKanbanDrag<T extends { id: string } = RecordEnvelope>(
   commit: (option: string, placement: Placement, record: T) => void,
   canDrop: (option: string, record: T) => boolean = () => true,
@@ -23,33 +24,27 @@ export function useKanbanDrag<T extends { id: string } = RecordEnvelope>(
   const dragging = shallowRef<{ record: T; option: string | null }>();
   const slot = ref<KanbanSlot>();
   const armed = ref(false);
-  let holdTimer: ReturnType<typeof setTimeout> | undefined;
   let lastEdgeFlip = 0;
   const landing = new Set<HTMLElement>();
   let lastPointer: PointerEvent | undefined;
-  let session:
-    | {
-        source: HTMLElement;
-        board: HTMLElement;
-        record: T;
-        option: string | null;
-        origin: DOMRect;
-        original: KanbanSlot;
-        x: number;
-        y: number;
-        pointer: number;
-        ghost?: HTMLElement;
-        finishing?: boolean;
-        armed: boolean;
-      }
-    | undefined;
+  interface CardDrag {
+    source: HTMLElement;
+    board: HTMLElement;
+    record: T;
+    option: string | null;
+    origin: DOMRect;
+    original: KanbanSlot;
+    x: number;
+    y: number;
+    ghost?: HTMLElement;
+    finishing?: boolean;
+  }
+  let session: CardDrag | undefined;
   const suppressClick = (event: MouseEvent) => {
     event.preventDefault();
     event.stopPropagation();
   };
   function clean() {
-    clearTimeout(holdTimer);
-    holdTimer = undefined;
     armed.value = false;
     lastEdgeFlip = 0;
     if (dragging.value) external?.end?.();
@@ -58,72 +53,54 @@ export function useKanbanDrag<T extends { id: string } = RecordEnvelope>(
     lastPointer = undefined;
     dragging.value = undefined;
     slot.value = undefined;
-    delete document.documentElement.dataset['dragCursor'];
-    window.removeEventListener('pointermove', move);
-    window.removeEventListener('pointerup', up);
-    window.removeEventListener('pointercancel', cancel);
-    window.removeEventListener('keydown', key);
-    window.removeEventListener('blur', cancel);
     setTimeout(() => window.removeEventListener('click', suppressClick, true), 0);
   }
+  const pointer = usePointerDrag();
   function start(event: PointerEvent, record: T, option: string | null, holdDelayMs = 0) {
-    if (event.button !== 0 || session || !(event.currentTarget instanceof HTMLElement)) return;
+    if (!(event.currentTarget instanceof HTMLElement)) return;
     const source = event.currentTarget;
     const board = source.closest<HTMLElement>('.kanban-board');
     if (!board) return;
-    const origin = source.getBoundingClientRect();
-    session = {
-      source,
-      board,
-      record,
-      option,
-      origin,
-      x: event.clientX,
-      y: event.clientY,
-      pointer: event.pointerId,
-      armed: holdDelayMs <= 0,
-      original: {
+    pointer.start(event, board, () => {
+      if (session) return;
+      const origin = source.getBoundingClientRect();
+      const next = source.nextElementSibling;
+      session = {
+        source,
+        board,
+        record,
         option,
-        before:
-          source.nextElementSibling instanceof HTMLElement
-            ? source.nextElementSibling.dataset['kanbanRecord']
+        origin,
+        x: event.clientX,
+        y: event.clientY,
+        original: {
+          option,
+          before: next instanceof HTMLElement ? next.dataset.kanbanRecord : undefined,
+          height: origin.height,
+        },
+      };
+      armed.value = holdDelayMs <= 0;
+      return {
+        hold:
+          holdDelayMs > 0
+            ? { delay: holdDelayMs, tolerance: 8, ready: () => (armed.value = true) }
             : undefined,
-        height: origin.height,
-      },
-    };
-    armed.value = holdDelayMs <= 0;
-    if (holdDelayMs > 0) {
-      const current = session;
-      holdTimer = setTimeout(() => {
-        if (session !== current) return;
-        current.armed = true;
-        armed.value = true;
-      }, holdDelayMs);
-    }
-    window.addEventListener('pointermove', move, { passive: false });
-    window.addEventListener('pointerup', up);
-    window.addEventListener('pointercancel', cancel);
-    window.addEventListener('keydown', key);
-    window.addEventListener('blur', cancel);
+        move,
+        finish: release,
+      };
+    });
   }
   function move(event: PointerEvent) {
     const current = session;
-    if (!current || current.finishing || current.pointer !== event.pointerId) return;
+    if (!current || current.finishing) return;
     lastPointer = event;
-    if (!current.armed) {
-      // A regular touch swipe wins over card dragging. Only a stationary hold arms drag.
-      if (Math.hypot(event.clientX - current.x, event.clientY - current.y) > 8) clean();
-      return;
-    }
     if (!current.ghost) {
-      if (Math.hypot(event.clientX - current.x, event.clientY - current.y) < 5) return;
       current.ghost = createDragPreview(current.source, current.origin, 'data-kanban-record');
       dragging.value = { record: current.record, option: current.option };
       external?.start?.(current.record);
       slot.value = current.original;
       window.addEventListener('click', suppressClick, true);
     }
-    event.preventDefault();
     // An armed drag at the screen edge flips one mobile column at a time.
     if (current.board.dataset['mobileKanban'] === 'true') {
       const strip = current.board.querySelector<HTMLElement>('.kanban-scroll');
@@ -249,36 +226,34 @@ export function useKanbanDrag<T extends { id: string } = RecordEnvelope>(
     if (session !== current) return;
     clean();
   }
-  const up = (event: PointerEvent) => {
-    if (event.pointerId !== session?.pointer || !session) return;
-    if (session.ghost) {
+  function release(event?: PointerEvent) {
+    const current = session;
+    if (!current) return;
+    if (current.ghost && event) {
       move(event);
       const element = document.elementFromPoint(event.clientX, event.clientY);
       if (
         !slot.value &&
         element &&
-        external?.canDrop?.(element, session.record, event.clientY, event.clientX - session.x)
+        external?.canDrop?.(element, current.record, event.clientY, event.clientX - current.x)
       ) {
         try {
-          external.drop?.(element, session.record, event.clientY, event.clientX - session.x);
+          external.drop?.(element, current.record, event.clientY, event.clientX - current.x);
         } finally {
+          delete document.documentElement.dataset['dragCursor'];
           clean();
         }
         return;
       }
     }
-    void finish(true);
-  };
-  const cancel = () => {
+    void finish(Boolean(event));
+  }
+  function cancel() {
+    pointer.cancel();
     void finish(false);
-  };
-  const key = (event: KeyboardEvent) => {
-    if (event.key === 'Escape') {
-      event.preventDefault();
-      cancel();
-    }
-  };
+  }
   onBeforeUnmount(() => {
+    cancel();
     clean();
     for (const ghost of landing) ghost.remove();
     landing.clear();

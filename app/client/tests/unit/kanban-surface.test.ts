@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { mount } from '@vue/test-utils';
+import { flushPromises, mount } from '@vue/test-utils';
 import { h, nextTick } from 'vue';
 import { expect, it, vi } from 'vitest';
 import KanbanSurface from '@core/presentation/kanban/KanbanSurface.vue';
@@ -14,6 +14,7 @@ it('previews the column order from its header, cancels freely, and submits once 
   );
   const columns = ['a', 'b', 'c'].map((key) => ({ key, label: key }));
   const wrapper = mount(KanbanSurface, {
+    attachTo: document.body,
     global: { stubs: { 'transition-group': false } },
     props: { columns, canReorder: true, reorder },
     slots: {
@@ -33,11 +34,15 @@ it('previews the column order from its header, cancels freely, and submits once 
     });
   const order = () => wrapper.findAll('span').map((node) => node.text());
   const pointer = (type: string, clientX: number) =>
-    window.dispatchEvent(new PointerEvent(type, { pointerId: 1, clientX, clientY: 20 }));
+    document.dispatchEvent(new PointerEvent(type, { pointerId: 1, clientX, clientY: 20 }));
   async function drag(selector: string) {
-    await wrapper
-      .get(selector)
-      .trigger('pointerdown', { button: 0, pointerId: 1, clientX: 20, clientY: 20 });
+    await wrapper.get(selector).trigger('pointerdown', {
+      button: 0,
+      isPrimary: true,
+      pointerId: 1,
+      clientX: 20,
+      clientY: 20,
+    });
     pointer('pointermove', 250);
     await nextTick();
   }
@@ -48,11 +53,12 @@ it('previews the column order from its header, cancels freely, and submits once 
     expect(order()).toEqual(['b', 'c', 'a']);
     expect(reorder).not.toHaveBeenCalled();
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
-    await nextTick();
+    await flushPromises();
     expect(order()).toEqual(['a', 'b', 'c']);
     await drag('span');
     pointer('pointerup', 250);
     pointer('pointerup', 250);
+    await flushPromises();
     expect(reorder).toHaveBeenCalledExactlyOnceWith('a', 'c');
     expect(order()).toEqual(['b', 'c', 'a']);
     await wrapper.setProps({ columns: [columns[1]!, columns[2]!, columns[0]!] });

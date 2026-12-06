@@ -1,5 +1,6 @@
 <script setup lang="ts" generic="T extends { key: string; label: string; reorderable?: boolean }">
 import { computed, onBeforeUnmount, ref, watchPostEffect } from 'vue';
+import { usePointerDrag } from '@core/ui/use-pointer-drag';
 
 const props = withDefaults(
   defineProps<{
@@ -28,103 +29,75 @@ const ordered = computed(() => {
     return column ? [column] : [];
   });
 });
-let gesture:
-  | {
-      id: number;
-      x: number;
-      y: number;
-      key: string;
-      slots: { key: string; left: number; right: number }[];
-    }
-  | undefined;
-function clear() {
-  gesture = undefined;
-  window.removeEventListener('pointermove', move);
-  window.removeEventListener('pointerup', finish);
-  window.removeEventListener('pointercancel', cancel);
-  window.removeEventListener('blur', cancel);
-  window.removeEventListener('keydown', keydown);
-}
-function cancel() {
-  if (!gesture) return;
-  clear();
-  preview.value = undefined;
-}
-function keydown(event: KeyboardEvent) {
-  if (event.key === 'Escape') cancel();
-}
+const pointer = usePointerDrag();
+
 function start(event: PointerEvent, column: T) {
   const board = surface.value;
-  if (
-    !board ||
-    !props.canReorder ||
-    column.reorderable === false ||
-    !props.reorder ||
-    saving.value ||
-    gesture ||
-    event.button !== 0 ||
-    (event.target instanceof Element &&
-      event.target.closest('button,a,input,select,textarea,[role="button"],[contenteditable=true]'))
-  )
-    return;
-  const slots = Array.from(board.children).flatMap((node, index) => {
-    const item = ordered.value[index];
-    if (!item || item.reorderable === false) return [];
-    const rect = node.getBoundingClientRect();
-    return [
-      { key: item.key, left: rect.left + board.scrollLeft, right: rect.right + board.scrollLeft },
-    ];
-  });
-  gesture = { id: event.pointerId, key: column.key, x: event.clientX, y: event.clientY, slots };
-  window.addEventListener('pointermove', move, { passive: false });
-  window.addEventListener('pointerup', finish);
-  window.addEventListener('pointercancel', cancel);
-  window.addEventListener('blur', cancel);
-  window.addEventListener('keydown', keydown);
-}
-function move(event: PointerEvent) {
-  const board = surface.value;
-  if (!board || !gesture || event.pointerId !== gesture.id) return;
-  if (!preview.value && Math.hypot(event.clientX - gesture.x, event.clientY - gesture.y) < 5)
-    return;
-  event.preventDefault();
-  const rect = board.getBoundingClientRect();
-  if (event.clientX < rect.left + 28) board.scrollLeft -= 16;
-  else if (event.clientX > rect.right - 28) board.scrollLeft += 16;
-  const x = event.clientX + board.scrollLeft;
-  const target = gesture.slots.find((slot) => slot.left <= x && x <= slot.right)?.key;
-  if (target && target !== preview.value?.target) {
-    const order = props.columns.map((column) => column.key);
-    const from = order.indexOf(gesture.key);
-    const to = order.indexOf(target);
-    if (from < 0 || to < 0) return cancel();
-    order.splice(to, 0, order.splice(from, 1)[0]!);
-    preview.value = { source: gesture.key, target, order };
-  }
-}
-async function finish(event: PointerEvent) {
-  if (!gesture || event.pointerId !== gesture.id) return;
-  const board = surface.value;
-  const x = event.clientX + (board?.scrollLeft ?? 0);
-  const overColumn = gesture.slots.some((slot) => slot.left <= x && x <= slot.right);
-  if (overColumn && preview.value) move(event);
-  const change = preview.value;
-  const rect = board?.getBoundingClientRect();
-  clear();
-  try {
+  if (!board) return;
+  pointer.start(event, board, () => {
     if (
-      change &&
-      change.source !== change.target &&
-      overColumn &&
-      rect &&
-      event.clientX >= rect.left &&
-      event.clientX <= rect.right &&
-      event.clientY >= rect.top &&
-      event.clientY <= rect.bottom
-    ) {
-      saving.value = true;
-      await props.reorder?.(change.source, change.target);
-    }
+      !props.canReorder ||
+      column.reorderable === false ||
+      !props.reorder ||
+      saving.value ||
+      (event.target instanceof Element &&
+        event.target.closest(
+          'button,a,input,select,textarea,[role="button"],[contenteditable=true]',
+        ))
+    )
+      return;
+    const slots = Array.from(board.children).flatMap((node, index) => {
+      const item = ordered.value[index];
+      if (!item || item.reorderable === false) return [];
+      const rect = node.getBoundingClientRect();
+      return [
+        { key: item.key, left: rect.left + board.scrollLeft, right: rect.right + board.scrollLeft },
+      ];
+    });
+    const slotAt = (event: PointerEvent) => {
+      const x = event.clientX + board.scrollLeft;
+      return slots.find((slot) => slot.left <= x && x <= slot.right);
+    };
+    const move = (event: PointerEvent) => {
+      const rect = board.getBoundingClientRect();
+      if (event.clientX < rect.left + 28) board.scrollLeft -= 16;
+      else if (event.clientX > rect.right - 28) board.scrollLeft += 16;
+      const target = slotAt(event)?.key;
+      if (target && target !== preview.value?.target) {
+        const order = props.columns.map((item) => item.key);
+        const from = order.indexOf(column.key);
+        const to = order.indexOf(target);
+        if (from < 0 || to < 0) return pointer.cancel();
+        order.splice(to, 0, order.splice(from, 1)[0]!);
+        preview.value = { source: column.key, target, order };
+      }
+    };
+    const finish = (event?: PointerEvent) => {
+      if (!event || !preview.value || !slotAt(event)) {
+        preview.value = undefined;
+        return;
+      }
+      move(event);
+      const rect = board.getBoundingClientRect();
+      const change = preview.value;
+      if (
+        change &&
+        change.source !== change.target &&
+        event.clientX >= rect.left &&
+        event.clientX <= rect.right &&
+        event.clientY >= rect.top &&
+        event.clientY <= rect.bottom
+      ) {
+        void commit(change);
+      } else preview.value = undefined;
+    };
+    return { move, finish };
+  });
+}
+async function commit(change: NonNullable<typeof preview.value>) {
+  try {
+    saving.value = true;
+    await props.reorder?.(change.source, change.target);
   } catch (error) {
     emit('error', error);
   } finally {
@@ -132,7 +105,7 @@ async function finish(event: PointerEvent) {
     saving.value = false;
   }
 }
-onBeforeUnmount(cancel);
+onBeforeUnmount(pointer.cancel);
 </script>
 <template>
   <div ref="surface" class="kanban-scroll flex gap-2 overflow-x-auto">
