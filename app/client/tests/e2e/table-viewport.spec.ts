@@ -261,6 +261,43 @@ test('switching scroll axes hides the previous thumb before the idle delay', asy
   expect(await horizontal.evaluate((element) => getComputedStyle(element).opacity)).toBe('0');
 });
 
+test('scrollbar thumbs stop reading scroll position when idle and resume on the next scroll', async ({
+  page,
+}) => {
+  const { content, vertical } = await openTable(page, 100);
+  const thumb = vertical.locator('.record-table-scrollbar-thumb');
+  const thumbOffset = () => thumb.evaluate((element) => element.style.transform);
+  const initialOffset = await thumbOffset();
+  await content.evaluate((element) => element.scrollTo(0, 100));
+  await expect.poll(thumbOffset).not.toBe(initialOffset);
+  await expect(vertical).toHaveCSS('opacity', '0');
+
+  const positionReads = await content.evaluate(async (element) => {
+    const descriptor = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollTop')!;
+    let reads = 0;
+    Object.defineProperty(element, 'scrollTop', {
+      configurable: true,
+      get() {
+        reads++;
+        return descriptor.get!.call(this);
+      },
+    });
+    try {
+      for (let frame = 0; frame < 12; frame++)
+        await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+      return reads;
+    } finally {
+      Reflect.deleteProperty(element, 'scrollTop');
+    }
+  });
+  expect(positionReads).toBe(0);
+
+  const idleOffset = await thumbOffset();
+  await content.evaluate((element) => element.scrollTo(0, 220));
+  await expect.poll(thumbOffset).not.toBe(idleOffset);
+  await expect(vertical).toHaveCSS('opacity', '1');
+});
+
 test('both scrollbar thumbs paint over table dividers while the sticky header stays usable', async ({
   page,
 }, testInfo) => {
