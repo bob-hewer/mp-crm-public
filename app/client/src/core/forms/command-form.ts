@@ -1,4 +1,5 @@
 import { translateUi } from '@core/i18n/ui-text';
+import { newPasswordLength } from '@core/auth/password-policy';
 import type { ObjectDescriptor, FieldDescriptor } from '@core/metadata/contracts';
 import type { LayoutDocument } from '@core/layouts/contracts';
 
@@ -62,8 +63,8 @@ export function passwordField(base: FieldDescriptor): FieldDescriptor {
     uiEditable: true,
     api: { read: false, write: true },
     query: { filter: false, sort: false, search: false },
-    config: { inputType: 'password', minLength: 14, maxLength: 1024 },
-    valueSchema: { type: 'string', minLength: 14, maxLength: 1024 },
+    config: { inputType: 'password', ...newPasswordLength },
+    valueSchema: { type: 'string', ...newPasswordLength },
   };
 }
 

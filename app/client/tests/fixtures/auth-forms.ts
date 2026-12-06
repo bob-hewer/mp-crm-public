@@ -12,6 +12,10 @@ import { SessionCoordinator } from '@core/auth/session-coordinator';
 import { RequestEpoch } from '@core/http/request-epoch';
 import { sessionPort } from '@core/runtime/ports';
 import type { IHttpClient } from '@core/http/i-http-client';
+import { useLabels } from '@core/i18n/use-labels';
+import { provideUiText } from '@core/i18n/ui-text';
+import { keys } from '@core/query/keys';
+import { initialAppearance } from '@core/preferences/contracts';
 import { field, object } from '../unit/fixtures';
 
 // No account or HTTP mutation: real views with bounded, in-memory command responses.
@@ -61,6 +65,12 @@ const http: IHttpClient = {
   },
 };
 const runtime = createRuntime();
+const parameters = new URLSearchParams(location.search);
+const language = parameters.get('language') === 'en' ? 'en' : 'ru';
+runtime.cache.setQueryData(keys.preferences, {
+  version: 1,
+  values: { ...initialAppearance, language },
+});
 const api = new AuthApi(http);
 const coordinator = new SessionCoordinator(api, runtime.cache, new RequestEpoch());
 const router = createRouter({
@@ -68,13 +78,19 @@ const router = createRouter({
   routes: [...authRoutes(), { path: '/', component: { template: '<p>Проверка завершена</p>' } }],
 });
 await router.push(
-  new URLSearchParams(location.search).get('page') === 'reset'
+  parameters.get('page') === 'reset'
     ? '/reset-password#token=fixture-only'
-    : new URLSearchParams(location.search).get('page') === 'login'
+    : parameters.get('page') === 'login'
       ? '/login'
       : '/invite#token=fixture-only',
 );
-const app = createApp({ render: () => h(UApp, null, { default: () => h(RouterView) }) });
+const app = createApp({
+  setup() {
+    const labels = useLabels();
+    provideUiText(labels.t, () => labels.locale.value);
+    return () => h(UApp, null, { default: () => h(RouterView) });
+  },
+});
 app.use(createPinia());
 app.use(VueQueryPlugin, { queryClient: runtime.cache });
 runtime.install(app);
