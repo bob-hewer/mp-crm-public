@@ -2,6 +2,7 @@ import { fileURLToPath, URL } from 'node:url';
 import { readFileSync } from 'node:fs';
 import { defineConfig, type Plugin } from 'vite';
 import vue from '@vitejs/plugin-vue';
+import { tablerIcons } from './build/tabler-icons.ts';
 import ui from '@nuxt/ui/vite';
 import { uiIcons } from './src/core/ui/nuxt-icons.ts';
 import { clientRevision } from './build/client-revision.ts';
@@ -73,6 +74,7 @@ export default defineConfig(({ command }) => ({
   },
   plugins: [
     vue(),
+    tablerIcons(),
     bundledFontNotice(),
     clientHealth(),
     clientRevision(),
@@ -107,9 +109,6 @@ export default defineConfig(({ command }) => ({
     dedupe: ['vue', 'vue-router', 'pinia', '@tanstack/vue-query', '@nuxt/ui'],
   },
   optimizeDeps: {
-    // The optional icon catalogue has thousands of literal deep imports. These
-    // native ESM modules can stay on demand instead of being prebundled at startup.
-    exclude: ['@tabler/icons-vue'],
     include: ['@dizzy_yakov/vue-gantt', 'date-fns/locale/ru'],
   },
   server: {

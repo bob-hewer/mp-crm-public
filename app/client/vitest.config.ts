@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { availableParallelism } from 'node:os';
 import { defineConfig } from 'vitest/config';
 import vue from '@vitejs/plugin-vue';
+import { tablerIcons } from './build/tabler-icons.ts';
 import ui from '@nuxt/ui/vite';
 import { uiIcons } from './src/core/ui/nuxt-icons.ts';
 import { displayVersion } from './build/app-version.ts';
@@ -17,6 +18,7 @@ export default defineConfig({
   },
   plugins: [
     vue(),
+    tablerIcons(),
     ui({
       root: fileURLToPath(new URL('..', import.meta.url)),
       components: false,

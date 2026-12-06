@@ -228,7 +228,10 @@ function suite(name, files, temp) {
           temp,
         ),
       );
-      check('Client build', () => client('build'));
+      check('Client build and icon budget', () => {
+        client('build', '--manifest');
+        client('exec', 'node', 'client/scripts/check-icon-budget.mjs');
+      });
     } else throw new Error(`Unknown suite: ${name}`);
   });
 }
