@@ -340,13 +340,21 @@ function startScrollbarDrag(event: PointerEvent, orientation: 'horizontal' | 've
   }
   scrollbarDrag.value = { target: event.target, pointerId: event.pointerId, orientation };
 }
+function guardScrollbarPointer(event: PointerEvent) {
+  const ownsDrag = scrollbarDrag.value?.pointerId === event.pointerId;
+  if (!ownsDrag) event.stopPropagation();
+  return ownsDrag;
+}
 function finishScrollbarDrag(event?: PointerEvent) {
+  if (event && !guardScrollbarPointer(event)) return;
   const drag = scrollbarDrag.value;
-  if (!drag || (event && event.pointerId !== drag.pointerId)) return;
-  scrollbarDrag.value = undefined;
-  if (event?.type === 'pointerup') return;
+  if (!drag) return;
+  if (event?.type === 'pointerup') {
+    scrollbarDrag.value = undefined;
+    return;
+  }
   // Reka 2.11.0 restores selection and scroll behavior only on pointerup.
-  // Finish a canceled drag through the same cleanup while its target is mounted.
+  // Keep the owner until that event passes the capture guard and reaches Reka.
   drag.target.dispatchEvent(
     new PointerEvent('pointerup', { bubbles: true, pointerId: drag.pointerId }),
   );
@@ -614,6 +622,7 @@ onScopeDispose(() => {
             :force-mount="scrollbarDrag?.orientation === orientation"
             class="record-table-scrollbar"
             @pointerdown.capture="startScrollbarDrag($event, orientation)"
+            @pointermove.capture="guardScrollbarPointer"
             @pointerup.capture="finishScrollbarDrag"
             @pointercancel.capture="finishScrollbarDrag"
             @lostpointercapture.capture="finishScrollbarDrag"

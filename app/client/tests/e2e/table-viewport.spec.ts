@@ -277,4 +277,45 @@ test.describe('touch input', () => {
     await page.mouse.move(x + 25, y);
     expect(await position(content)).toEqual(end);
   });
+
+  test('a second pointer cannot move or release a held scrollbar thumb', async ({
+    browserName,
+    page,
+  }) => {
+    test.skip(browserName !== 'chromium', 'Mixed mouse and touch input uses Chromium CDP');
+    const { content, horizontal } = await openTable(page, 100);
+    const thumb = horizontal.locator('.record-table-scrollbar-thumb');
+    await expect(thumb).toBeVisible();
+    const box = (await thumb.boundingBox())!;
+    const cdp = await page.context().newCDPSession(page);
+    const x = Math.round(box.x + box.width / 2);
+    const y = Math.round(box.y + box.height / 2);
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + 25, y, { steps: 2 });
+    await expect.poll(async () => (await position(content)).left).toBeGreaterThan(0);
+    const afterMouseMove = await position(content);
+
+    await cdp.send('Input.dispatchTouchEvent', {
+      type: 'touchStart',
+      touchPoints: [{ x: x + 45, y }],
+    });
+    await cdp.send('Input.dispatchTouchEvent', {
+      type: 'touchMove',
+      touchPoints: [{ x: x + 80, y }],
+    });
+    const afterTouchMove = await position(content);
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    expect(afterTouchMove).toEqual(afterMouseMove);
+    expect(await position(content)).toEqual(afterMouseMove);
+
+    await page.mouse.move(x + 65, y);
+    await expect
+      .poll(async () => (await position(content)).left)
+      .toBeGreaterThan(afterMouseMove.left);
+    await page.mouse.up();
+    const afterMouseUp = await position(content);
+    await page.mouse.move(x + 90, y);
+    expect(await position(content)).toEqual(afterMouseUp);
+  });
 });
