@@ -177,6 +177,27 @@ test('documentation changes skip runtime unless expanded; unmapped changes and a
   assert.ok(!full.operations.includes('upgrade'));
 });
 
+test('shared formula and field rules fixtures reach the client and server on both PR targets', () => {
+  for (const [fixture, vitest, pytest] of [
+    [
+      'app/client/tests/fixtures/formula-cases.json',
+      'app/client/tests/unit/workflow-expression.test.ts',
+      'app/server/tests/test_calculations_language.py',
+    ],
+    [
+      'app/client/tests/fixtures/field-rule-cases.json',
+      'app/client/tests/unit/field-rules.test.ts',
+      'app/server/tests/test_field_rules.py',
+    ],
+  ]) {
+    for (const target of ['develop', 'main']) {
+      const fixtureOnly = plan([fixture], { target });
+      assert.ok(fixtureOnly.files.vitest.includes(vitest));
+      assert.ok(fixtureOnly.files.pytest.includes(pytest));
+    }
+  }
+});
+
 test('component changes include transitive consumers and stable PR runtime acceptance', () => {
   const database = plan(['app/server/src/mp_crm/orm/unit_of_work.py'], {
     target: 'main',
