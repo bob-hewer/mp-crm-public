@@ -8,4 +8,6 @@ Desktop full, embedded, and expanded tables use one focusable Reka ScrollArea vi
 
 [The shared content virtualizer](../../app/client/src/core/ui/use-virtual-content.ts) uses TanStack Virtual to measure rendered items and select the viewport range with overscan. Rows and kanban cards keep their order and use measured or estimated height placeholders when their contents are outside that range. The existing viewport owns scrolling and native scroll anchoring. The adapter retains the focused item and supports retaining visited items until their keys leave the list. Tables also retain rows with unresolved field drafts, and pass the sticky header height as the start of the row list.
 
+Column reordering uses the [shared pointer adapter](UI_COMPONENTS.md#pointer-drag) with a horizontal threshold. The table retains its measured column slots during the drag and accounts for horizontal scrolling when choosing the destination. It owns reordering with Alt+Left or Alt+Right, header focus, resize and sort controls, reduced-motion handling, and preference updates.
+
 Inline edits use the common field draft and mutation lifecycle. Bulk commands bind the target set to the authorized selection contract.

@@ -126,7 +126,11 @@ const orderedKeys = computed(() =>
     ...availableKeys.value,
   ].filter((key, index, keys) => keys.indexOf(key) === index && availableKeys.value.includes(key)),
 );
-const drag = useTableColumns(orderedKeys, (keys) => emit('reorder', keys));
+const drag = useTableColumns(
+  orderedKeys,
+  (keys) => emit('reorder', keys),
+  () => props.resizeEnabled,
+);
 const columns = computed<
   Array<{
     key: string;
@@ -696,7 +700,7 @@ onScopeDispose(() => {
                 'record-table-first-column': column.key === columns[0]?.key,
                 'record-table-last-column': column.key === columns.at(-1)?.key,
               }"
-              @pointerdown="resizeEnabled && drag.start($event, column.key)"
+              :ref="(element) => drag.bindPointer(column.key, element)"
               @keydown="resizeEnabled && drag.keyboard($event, column.key)"
               tabindex="0"
               :aria-sort="

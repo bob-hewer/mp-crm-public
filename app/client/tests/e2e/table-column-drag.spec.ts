@@ -97,7 +97,11 @@ test('first and last columns keep a real insertion gap and do not cycle while th
     await page.mouse.move(reverseX + delta, pointerY);
     await expect.poll(() => columnOrder(table, 'thead')).toEqual(initial);
   }
-  await page.evaluate(() => window.dispatchEvent(new PointerEvent('pointercancel')));
+  await page.evaluate(() =>
+    document.body.dispatchEvent(
+      new PointerEvent('pointercancel', { bubbles: true, pointerId: 1, pointerType: 'mouse' }),
+    ),
+  );
   await page.mouse.up();
   await expect(table.locator('.table-column-dragging')).toHaveCount(0);
   await expect.poll(() => columnOrder(table, 'thead')).toEqual([other, key]);

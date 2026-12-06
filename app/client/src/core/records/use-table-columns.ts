@@ -1,9 +1,22 @@
+import { usePointerDrag } from '@core/ui/use-pointer-drag';
 import { computed, nextTick, onScopeDispose, ref, type MaybeRefOrGetter, toValue } from 'vue';
+
+function headerFocus(header: HTMLElement) {
+  const focused = header.ownerDocument.activeElement;
+  if (focused instanceof HTMLElement && header.contains(focused)) return focused;
+}
+
+function restoreHeaderFocus(focused: HTMLElement | undefined) {
+  if (focused?.isConnected && focused.ownerDocument.activeElement === focused.ownerDocument.body) {
+    focused.focus({ preventScroll: true });
+  }
+}
 
 /** Column slots move in the layout; the grabbed column follows the pointer above its reserved slot. */
 export function useTableColumns(
   keys: MaybeRefOrGetter<readonly string[]>,
   commit: (keys: string[]) => void,
+  enabled: () => boolean = () => true,
 ) {
   const draft = ref<string[]>();
   const dragging = ref<string>();
@@ -11,7 +24,7 @@ export function useTableColumns(
   const offset = ref(0);
   const order = computed(() => draft.value ?? [...toValue(keys)]);
   const animations = new Map<HTMLElement, Animation>();
-  let dispose: (() => void) | undefined;
+  const pointer = usePointerDrag(prepareDrag, 'horizontal');
   let suppressClick = false;
   let scopeDisposed = false;
 
@@ -46,11 +59,9 @@ export function useTableColumns(
     }
   }
 
-  function start(event: PointerEvent, key: string) {
-    if (event.button !== 0 || !(event.currentTarget instanceof HTMLElement)) return;
-    dispose?.();
-    cancelAnimations();
-    const table = event.currentTarget.closest('table');
+  function prepareDrag(event: PointerEvent, key: string, header: HTMLElement) {
+    if (!enabled()) return;
+    const table = header.closest('table');
     if (!table) return;
     const scroll = table.closest<HTMLElement>('.table-scroll');
     const initialScroll = scroll?.scrollLeft ?? 0;
@@ -72,6 +83,7 @@ export function useTableColumns(
       .slice(0, initialKeys.indexOf(key))
       .reduce((sum, column) => sum + (measuredWidths[column] ?? 0), 0);
     let active = false;
+    let focused: HTMLElement | undefined;
     let ended = false;
     let processing = false;
     let queued: { clientX: number } | undefined;
@@ -102,7 +114,7 @@ export function useTableColumns(
         queued = move;
         return;
       }
-      if (!active && Math.abs(move.clientX - firstX) < 5) return;
+      if (!active) focused = headerFocus(header);
       active = true;
       suppressClick = true;
       dragging.value = key;
@@ -130,38 +142,31 @@ export function useTableColumns(
         void step(latest);
       }
     };
-    const finish = async (end: PointerEvent) => {
+    const onScroll = () => {
+      if (active) void step({ clientX: latestX });
+    };
+    const finish = async (release?: PointerEvent) => {
       ended = true;
-      dispose?.();
+      scroll?.removeEventListener('scroll', onScroll);
+      if (!active) return;
       const before = capture(table);
       cancelAnimations();
-      if (active && queued && end.type !== 'pointercancel') place(targetFor(queued.clientX));
-      if (active && draft.value && end.type !== 'pointercancel') commit([...draft.value]);
+      if (release && queued) place(targetFor(queued.clientX));
+      if (release && draft.value && enabled()) commit([...draft.value]);
       draft.value = undefined;
       dragging.value = undefined;
       widths.value = undefined;
       offset.value = 0;
       await nextTick();
       animate(table, before);
+      restoreHeaderFocus(focused);
       setTimeout(() => {
         suppressClick = false;
       }, 0);
     };
-    window.addEventListener('pointermove', step);
-    window.addEventListener('pointerup', finish);
-    window.addEventListener('pointercancel', finish);
-    const onScroll = () => {
-      if (active) void step({ clientX: latestX });
-    };
+    cancelAnimations();
     scroll?.addEventListener('scroll', onScroll);
-    dispose = () => {
-      ended = true;
-      window.removeEventListener('pointermove', step);
-      window.removeEventListener('pointerup', finish);
-      window.removeEventListener('pointercancel', finish);
-      scroll?.removeEventListener('scroll', onScroll);
-      dispose = undefined;
-    };
+    return { move: step, finish };
   }
   function keyboard(event: KeyboardEvent, key: string) {
     if (!event.altKey || !['ArrowLeft', 'ArrowRight'].includes(event.key)) return;
@@ -172,14 +177,25 @@ export function useTableColumns(
     if (target < 0 || target >= updated.length) return;
     updated.splice(index, 1);
     updated.splice(target, 0, key);
+    const focused =
+      event.currentTarget instanceof HTMLElement ? headerFocus(event.currentTarget) : undefined;
     commit(updated);
+    // Moving a keyed node may blur it when Vue inserts it at the new slot.
+    void nextTick(() => restoreHeaderFocus(focused));
   }
   onScopeDispose(() => {
     scopeDisposed = true;
-    dispose?.();
     cancelAnimations();
   });
-  return { order, dragging, widths, offset, start, keyboard, canSort: () => !suppressClick };
+  return {
+    order,
+    dragging,
+    widths,
+    offset,
+    keyboard,
+    bindPointer: pointer.bind,
+    canSort: () => !suppressClick,
+  };
 }
 
 export const automaticColumnWidth = 320;
