@@ -2,7 +2,6 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 
 const fixture = process.env['MP_CRM_RECORD_FIXTURE_URL'];
 test.skip(!fixture, 'Requires an explicitly started isolated Vite fixture server');
-test.use({ launchOptions: { ignoreDefaultArgs: ['--hide-scrollbars'] } });
 
 async function openTable(page: Page, rows: number) {
   await page.setViewportSize({ width: 1440, height: 700 });
@@ -25,14 +24,34 @@ async function openTable(page: Page, rows: number) {
   return {
     table,
     content: table.locator('.record-table-content'),
-    horizontal: table.getByRole('region', { name: 'Прокрутка таблицы по горизонтали' }),
-    vertical: table.getByRole('region', { name: 'Прокрутка таблицы по вертикали' }),
+    horizontal: table.locator('.record-table-scrollbar[data-orientation="horizontal"]'),
+    vertical: table.locator('.record-table-scrollbar[data-orientation="vertical"]'),
     pagination: page.locator('.records-table-content > .pagination-bar'),
   };
 }
 
 async function position(content: Locator) {
   return content.evaluate((element) => ({ left: element.scrollLeft, top: element.scrollTop }));
+}
+
+function waitForScrollEnd(content: Locator) {
+  return content.evaluate(
+    (element) =>
+      new Promise<void>((resolve) =>
+        element.addEventListener('scrollend', () => resolve(), { once: true }),
+      ),
+  );
+}
+
+async function dragThumb(page: Page, thumb: Locator, deltaX: number, deltaY: number) {
+  await expect(thumb).toBeVisible();
+  const bounds = (await thumb.boundingBox())!;
+  const x = bounds.x + bounds.width / 2;
+  const y = bounds.y + bounds.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + deltaX, y + deltaY, { steps: 4 });
+  await page.mouse.up();
 }
 
 async function noGutter(content: Locator) {
@@ -45,7 +64,7 @@ async function noGutter(content: Locator) {
   ).toEqual({ horizontal: 0, vertical: 0 });
 }
 
-test('long table keeps pagination visible and synchronizes native overlay tracks without a gutter or axis latch', async ({
+test('long table keeps pagination visible and scrolls both axes through overlay tracks without a gutter or axis latch', async ({
   page,
 }) => {
   const errors: string[] = [];
@@ -80,46 +99,21 @@ test('long table keeps pagination visible and synchronizes native overlay tracks
     Math.abs(verticalBounds.x + verticalBounds.width - (bounds!.x + bounds!.width)),
   ).toBeLessThan(0.5);
 
-  // Native thumb input operates the strips themselves and updates the main content.
-  await content.evaluate((element) => {
-    element.scrollLeft = 0;
-    element.scrollTop = 0;
-  });
-  await expect.poll(() => horizontal.evaluate((element) => element.scrollLeft)).toBe(0);
-  const thumbWidth = await horizontal.evaluate(
-    (element) => (element.clientWidth * element.clientWidth) / element.scrollWidth,
-  );
-  await page.mouse.move(
-    horizontalBounds.x + thumbWidth / 2,
-    horizontalBounds.y + horizontalBounds.height - 3,
-  );
-  await page.mouse.down();
-  await page.mouse.move(
-    horizontalBounds.x + thumbWidth / 2 + 40,
-    horizontalBounds.y + horizontalBounds.height - 3,
-    { steps: 4 },
-  );
-  await page.mouse.up();
+  // Drag each thumb and verify that it moves only its own axis.
+  const horizontalThumb = horizontal.locator('.record-table-scrollbar-thumb');
+  const verticalThumb = vertical.locator('.record-table-scrollbar-thumb');
+  await dragThumb(page, horizontalThumb, 40, 0);
   await expect.poll(async () => (await position(content)).left).toBeGreaterThan(0);
-  const thumbHeight = await vertical.evaluate(
-    (element) => (element.clientHeight * element.clientHeight) / element.scrollHeight,
-  );
-  await page.mouse.move(
-    verticalBounds.x + verticalBounds.width - 3,
-    verticalBounds.y + thumbHeight / 2,
-  );
-  await page.mouse.down();
-  await page.mouse.move(
-    verticalBounds.x + verticalBounds.width - 3,
-    verticalBounds.y + thumbHeight / 2 + 40,
-    { steps: 4 },
-  );
-  await page.mouse.up();
+  const leftAfterDrag = (await position(content)).left;
+  expect((await position(content)).top).toBe(0);
+  await dragThumb(page, verticalThumb, 0, 40);
   await expect.poll(async () => (await position(content)).top).toBeGreaterThan(0);
+  expect((await position(content)).left).toBe(leftAfterDrag);
 
-  await horizontal.evaluate((element) => (element.scrollLeft = 80));
-  await vertical.evaluate((element) => (element.scrollTop = 100));
+  await content.evaluate((element) => element.scrollTo(80, 100));
   await expect.poll(() => position(content)).toEqual({ left: 80, top: 100 });
+  const horizontalThumbX = (await horizontalThumb.boundingBox())!.x;
+  const verticalThumbY = (await verticalThumb.boundingBox())!.y;
   await expect
     .poll(() =>
       table.locator('thead').evaluate((header) => {
@@ -132,26 +126,19 @@ test('long table keeps pagination visible and synchronizes native overlay tracks
     element.scrollLeft = 40;
     element.scrollTop = 50;
   });
-  await expect.poll(() => horizontal.evaluate((element) => element.scrollLeft)).toBe(40);
-  await expect.poll(() => vertical.evaluate((element) => element.scrollTop)).toBe(50);
-  await horizontal.focus();
-  const horizontalKeyboardEnd = horizontal.evaluate(
-    (element) =>
-      new Promise<void>((resolve) =>
-        element.addEventListener('scrollend', () => resolve(), { once: true }),
-      ),
-  );
-  await horizontal.press('ArrowRight');
+  await expect
+    .poll(async () => (await horizontalThumb.boundingBox())!.x)
+    .toBeLessThan(horizontalThumbX);
+  await expect
+    .poll(async () => (await verticalThumb.boundingBox())!.y)
+    .toBeLessThan(verticalThumbY);
+  await content.focus();
+  const horizontalKeyboardEnd = waitForScrollEnd(content);
+  await content.press('ArrowRight');
   await expect.poll(async () => (await position(content)).left).toBeGreaterThan(40);
   await horizontalKeyboardEnd;
-  await vertical.focus();
-  const verticalKeyboardEnd = vertical.evaluate(
-    (element) =>
-      new Promise<void>((resolve) =>
-        element.addEventListener('scrollend', () => resolve(), { once: true }),
-      ),
-  );
-  await vertical.press('ArrowDown');
+  const verticalKeyboardEnd = waitForScrollEnd(content);
+  await content.press('ArrowDown');
   await expect.poll(async () => (await position(content)).top).toBeGreaterThan(50);
   await verticalKeyboardEnd;
 
@@ -165,8 +152,11 @@ test('long table keeps pagination visible and synchronizes native overlay tracks
     await expect.poll(() => position(content)).toEqual({ left: 0, top: 0 });
     const area = (await target.boundingBox())!;
     await page.mouse.move(area.x + area.width / 2, area.y + area.height / 2);
-    await page.mouse.wheel(120, 0);
-    await page.mouse.wheel(0, 160);
+    await page.mouse.wheel(30, 60);
+    await page.keyboard.down('Shift');
+    await page.mouse.wheel(0, 90);
+    await page.keyboard.up('Shift');
+    await page.mouse.wheel(0, 100);
     await page.mouse.wheel(-60, 0);
     await expect.poll(() => position(content)).toEqual({ left: 60, top: 160 });
   }
@@ -186,7 +176,8 @@ test('long table keeps pagination visible and synchronizes native overlay tracks
   expect(
     await horizontal.evaluate((element) => {
       const row = element
-        .parentElement!.querySelector('tbody tr:last-child')!
+        .closest('.record-table')!
+        .querySelector('tbody tr:last-child')!
         .getBoundingClientRect();
       const track = element.getBoundingClientRect();
       return track.top < row.bottom && track.bottom <= row.bottom + 0.5;
@@ -245,5 +236,45 @@ test('automatic table columns share available width without horizontal overflow'
     })
     .toBeLessThanOrEqual(1);
   expect((await columns.first().boundingBox())!.width).toBeGreaterThanOrEqual(320);
-  await expect(table.locator('.record-table-horizontal-scroll')).toBeHidden();
+  await expect(
+    table.locator('.record-table-scrollbar[data-orientation="horizontal"]'),
+  ).toBeHidden();
+});
+
+test.describe('touch input', () => {
+  test.use({ hasTouch: true });
+
+  test('canceling a captured touch drag restores the viewport and document styles', async ({
+    browserName,
+    page,
+  }) => {
+    test.skip(browserName !== 'chromium', 'Native touch cancellation uses Chromium CDP');
+    const { content, horizontal } = await openTable(page, 100);
+    const thumb = horizontal.locator('.record-table-scrollbar-thumb');
+    await expect(thumb).toBeVisible();
+    const box = (await thumb.boundingBox())!;
+    const cdp = await page.context().newCDPSession(page);
+    const styles = () =>
+      content.evaluate((el: HTMLElement) => ({
+        userSelect: document.body.style.webkitUserSelect,
+        scrollBehavior: el.style.scrollBehavior,
+      }));
+    const previous = await styles();
+    const x = Math.round(box.x + box.width / 2);
+    const y = Math.round(box.y + box.height / 2);
+    await cdp.send('Input.dispatchTouchEvent', {
+      type: 'touchStart',
+      touchPoints: [{ x, y }],
+    });
+    await cdp.send('Input.dispatchTouchEvent', {
+      type: 'touchMove',
+      touchPoints: [{ x: x + 20, y }],
+    });
+    await expect.poll(async () => (await position(content)).left).toBeGreaterThan(0);
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchCancel', touchPoints: [] });
+    await expect.poll(styles).toEqual(previous);
+    const end = await position(content);
+    await page.mouse.move(x + 25, y);
+    expect(await position(content)).toEqual(end);
+  });
 });

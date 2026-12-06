@@ -461,7 +461,7 @@ test('modal table uses 320px automatic columns, accepts smaller manual widths an
     )
     .toEqual([320, 320, 320, 320, 320, 320, 320]);
 
-  const track = table.locator('.record-table-horizontal-scroll');
+  const track = table.locator('.record-table-scrollbar[data-orientation="horizontal"]');
   const content = table.locator('.record-table-content');
   await page.mouse.move(10, 10);
   await expect(track).toBeVisible();
