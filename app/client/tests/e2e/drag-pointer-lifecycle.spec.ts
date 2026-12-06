@@ -494,3 +494,123 @@ test.describe('mobile kanban', () => {
     await expect(page.getByLabel('Requests')).not.toContainText('move ');
   });
 });
+
+test('export rejects a release outside the column list, then reorders aliases on release', async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto(`${fixture}/tests/fixtures/record-exchange.html?export`);
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('button', { name: 'Порядок и названия' }).click();
+  await dialog.getByRole('textbox', { name: 'Заголовок для Контакт' }).fill('Представитель');
+  const contact = dialog.getByRole('button', { name: 'Контакт', exact: true });
+  const artist = dialog.getByRole('button', { name: 'Имя артиста', exact: true });
+  const order = () =>
+    dialog
+      .locator('li[data-export-column]')
+      .evaluateAll((rows) => rows.map((row) => row.getAttribute('data-export-column')));
+  async function pickUp() {
+    const from = (await contact.boundingBox())!;
+    const to = (await artist.boundingBox())!;
+    await page.mouse.move(from.x + 10, from.y + from.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(to.x + 10, to.y + 2, { steps: 8 });
+  }
+  const from = (await contact.boundingBox())!;
+  await page.mouse.move(from.x + 10, from.y + from.height / 2);
+  await page.mouse.down();
+  await dialog
+    .getByRole('button', { name: 'Поля и формат' })
+    .evaluate((button: HTMLButtonElement) => button.click());
+  await page.mouse.move(from.x + 10, from.y - 20);
+  await page.mouse.up();
+  await dialog.getByRole('button', { name: 'Порядок и названия' }).click();
+  await expect.poll(order).toEqual(['name', 'contact']);
+
+  await pickUp();
+  await page.mouse.move(10, 10);
+  await page.mouse.up();
+  await expect.poll(order).toEqual(['name', 'contact']);
+  await expect(dialog.getByRole('textbox', { name: 'Заголовок для Контакт' })).toHaveValue(
+    'Представитель',
+  );
+  await pickUp();
+  await page.keyboard.press('Escape');
+  await page.mouse.up();
+  await expect(dialog).toBeVisible();
+  await expect.poll(order).toEqual(['name', 'contact']);
+
+  await pickUp();
+  await page.mouse.up();
+  await expect.poll(order).toEqual(['contact', 'name']);
+
+  await contact.focus();
+  await page.keyboard.press('Alt+ArrowDown');
+  await expect.poll(order).toEqual(['name', 'contact']);
+  await expect(contact).toBeFocused();
+  await dialog.getByRole('button', { name: 'Экспортировать' }).click();
+  await expect(page.locator('output')).toContainText('"headers":["Имя артиста","Представитель"]');
+  expect(errors).toEqual([]);
+});
+
+test('enum options undo a touch reorder outside the editor and retain a changed label on drop', async ({
+  page,
+}) => {
+  await page.goto(`${fixture}/tests/fixtures/record-exchange.html?enum-options`);
+  const editor = page.locator('.enum-options-editor');
+  const row = (key: string) =>
+    editor.locator('.enum-options-editor__row').filter({
+      has: page.locator(`input[value="${key}"]`),
+    });
+  await row('doing').getByRole('textbox', { name: 'Значение варианта 2' }).fill('In progress');
+  const order = () =>
+    editor
+      .locator('input[aria-label^="Ключ варианта"]')
+      .evaluateAll((nodes) => nodes.map((node) => (node as HTMLInputElement).value));
+  const output = page.locator('output');
+  const touch = await page.context().newCDPSession(page);
+  async function pickUp() {
+    const from = (await row('doing')
+      .getByRole('button', { name: /Переместить/ })
+      .boundingBox())!;
+    const to = (await row('todo')
+      .getByRole('button', { name: /Переместить/ })
+      .boundingBox())!;
+    await touch.send('Input.dispatchTouchEvent', {
+      type: 'touchStart',
+      touchPoints: [
+        { x: Math.round(from.x + from.width / 2), y: Math.round(from.y + from.height / 2) },
+      ],
+    });
+    await touch.send('Input.dispatchTouchEvent', {
+      type: 'touchMove',
+      touchPoints: [{ x: Math.round(to.x + to.width / 2), y: Math.round(to.y + to.height / 2) }],
+    });
+  }
+  await pickUp();
+  await touch.send('Input.dispatchTouchEvent', {
+    type: 'touchMove',
+    touchPoints: [{ x: 25, y: 680 }],
+  });
+  await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await expect.poll(order).toEqual(['todo', 'doing', 'done']);
+  await expect(output).toHaveAttribute('data-commits', '1');
+  await expect(row('doing').getByRole('textbox', { name: 'Значение варианта 2' })).toHaveValue(
+    'In progress',
+  );
+
+  await pickUp();
+  await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await expect.poll(order).toEqual(['doing', 'todo', 'done']);
+  await expect(output).toHaveAttribute('data-commits', '2');
+  const saved = await output.evaluate((element) => JSON.parse(element.textContent ?? '{}'));
+  expect(saved).toMatchObject({
+    options: [
+      { id: '00000000-0000-4000-8000-000000000002', key: 'doing', label: 'In progress', order: 0 },
+      { id: '00000000-0000-4000-8000-000000000001', key: 'todo', order: 1 },
+      { id: '00000000-0000-4000-8000-000000000003', key: 'done', order: 2 },
+    ],
+  });
+});

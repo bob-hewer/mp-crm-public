@@ -1,6 +1,14 @@
 import { ActivationConstraint } from '@dnd-kit/abstract';
-import { DragDropManager, Draggable, PointerSensor, type PointerSensorOptions } from '@dnd-kit/dom';
+import {
+  DragDropManager,
+  Draggable,
+  PointerSensor,
+  type DragDropManagerInput,
+  type PointerSensorOptions,
+} from '@dnd-kit/dom';
 import { onScopeDispose, type ComponentPublicInstance } from 'vue';
+
+type DragAxis = 'horizontal' | 'vertical' | 'any';
 
 interface DragHold {
   delay: number;
@@ -10,7 +18,7 @@ interface DragHold {
 
 class DragDistance extends ActivationConstraint<
   PointerEvent,
-  { horizontal: boolean; hold?: DragHold; reject: () => void }
+  { axis: DragAxis; threshold: number; hold?: DragHold; reject: () => void }
 > {
   private origin?: PointerEvent;
   private holdTimer?: ReturnType<typeof setTimeout>;
@@ -34,9 +42,14 @@ class DragDistance extends ActivationConstraint<
         this.options.reject();
       return;
     }
-    if ((this.options.horizontal ? Math.abs(dx) : Math.hypot(dx, dy)) >= 5) {
-      this.activate(event);
-    }
+    const { axis, threshold } = this.options;
+    const distance =
+      axis === 'horizontal'
+        ? Math.abs(dx)
+        : axis === 'vertical'
+          ? Math.abs(dy)
+          : Math.hypot(dx, dy);
+    if (distance >= threshold) this.activate(event);
   }
 
   abort() {
@@ -77,7 +90,8 @@ class DragPointerSensor extends PointerSensor {
 
 interface DragGesture {
   hold?: DragHold;
-  move(event: PointerEvent): void;
+  move?(event: PointerEvent): void;
+  accepts?(event: PointerEvent): boolean;
   finish(release?: PointerEvent): void;
 }
 
@@ -93,11 +107,16 @@ const occupiedDocuments = new WeakSet<Document>();
 /** Owns pointer activation and cancellation. The surface owns placement and commit. */
 export function usePointerDrag(
   prepare?: (event: PointerEvent, id: string, element: HTMLElement) => DragGesture | undefined,
-  axis: 'horizontal' | 'any' = 'any',
+  axis: DragAxis = 'any',
+  options: { threshold?: number; plugins?: DragDropManagerInput['plugins'] } = {},
 ) {
   let session: DragSession | undefined;
   const sources = new Map<string, Draggable>();
-  const manager = new DragDropManager({ modifiers: [], plugins: [], sensors: [] });
+  const manager = new DragDropManager({
+    modifiers: [],
+    plugins: options.plugins ?? [],
+    sensors: [],
+  });
   let owner: Draggable | undefined;
   function canPrepare(event: PointerEvent, element: HTMLElement) {
     return (
@@ -109,7 +128,8 @@ export function usePointerDrag(
   const sensorOptions: PointerSensorOptions = {
     activationConstraints: () => [
       new DragDistance({
-        horizontal: axis === 'horizontal',
+        axis,
+        threshold: options.threshold ?? 5,
         hold: session?.gesture.hold,
         reject: () => sensor.cancel(),
       }),
@@ -130,7 +150,7 @@ export function usePointerDrag(
   };
   const sensor = manager.registry.sensors.register(DragPointerSensor, sensorOptions);
   sensor.onMove = (event) => {
-    if (session?.source.isConnected) session.gesture.move(event);
+    if (session?.source.isConnected) session.gesture.move?.(event);
     else sensor.cancel();
   };
   sensor.onCleanup = () => finish();
@@ -203,8 +223,20 @@ export function usePointerDrag(
           cancel();
         }
       },
-      { signal },
+      { capture: true, signal },
     );
+    const accepts = gesture.accepts;
+    if (accepts) {
+      // Cancel before the sensor signals a completed drop so sortable feedback
+      // can restore the source order when the pointer leaves the list.
+      doc.addEventListener(
+        'pointerup',
+        (event) => {
+          if (event.pointerId === pointerId && !accepts(event)) cancel();
+        },
+        { capture: true, signal },
+      );
+    }
     doc.addEventListener(
       'visibilitychange',
       () => {
@@ -224,11 +256,13 @@ export function usePointerDrag(
     );
   }
 
-  const cancel = () => sensor.cancel();
+  const cancel = () => {
+    if (session) sensor.cancel();
+  };
   onScopeDispose(() => {
     cancel();
     manager.destroy();
     sources.clear();
   });
-  return { bind, start, cancel };
+  return { bind, start, cancel, manager };
 }
