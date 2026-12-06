@@ -89,15 +89,8 @@ export function useDungeonMaster(
   function activeReady(): boolean {
     const keys = activeQueryKey();
     if (!keys) return false;
-    return cache
-      .getQueryCache()
-      .findAll({ queryKey: keys, exact: true })
-      .some(
-        (query) =>
-          query.state.data !== undefined &&
-          !query.state.isInvalidated &&
-          query.state.status === 'success',
-      );
+    const state = cache.getQueryState(keys);
+    return state?.data !== undefined && !state.isInvalidated && state.status === 'success';
   }
 
   async function prepare(current: number) {
