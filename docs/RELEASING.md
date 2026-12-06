@@ -438,6 +438,8 @@ Previously published version contents must not be silently replaced.
 
 After the release branch is accepted, run **Validate release on main** for that revision. It builds the production candidate once, verifies the image by digest, and records the image, deployment archive, checksum, and source revision in one evidence artifact. Run **Publish GitHub Release** separately from the same `main` revision. Publication verifies that evidence before creating missing version references, uploads the exact verified files to a draft, and publishes the draft once the asset digests match. If publication is interrupted, set the publication workflow's `validation_run` input to the original validation `RUN_ID:ATTEMPT`. This reuses the validated digest and files even after another validation run. A previously verified digest or uploaded asset is an immutable part of that version.
 
+Publication uses the GitHub release ID returned by creation for asset uploads, state checks, and publishing. It does not depend on the general release list immediately reflecting those writes. Read-only checks briefly retry a missing release or incomplete draft state; conflicting metadata or asset digests stop publication immediately. Failed writes are recovered by rerunning publication with the same verified artifacts.
+
 ## Integration Branch Lifecycle
 
 The `develop` branch is used for integration testing and is not a mandatory intermediate stage for accepting changes into `main`.
