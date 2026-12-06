@@ -112,9 +112,16 @@ test('resizes a column chart and keeps the formatted tooltip inside a compact pl
   const tooltip = plot.locator('.analytics-chart-library-tooltip');
   await expect(tooltip).toContainText('Очень длинная подпись категории для узкого виджета');
   await expect(tooltip).toContainText('10,00 EUR');
+  const card = tooltip.locator('.analytics-chart-tooltip__content');
+  await expect(card).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+  await expect(card).toHaveCSS('border-top-width', '1px');
+  await expect(card).toHaveCSS('border-top-style', 'solid');
+  await expect(card).toHaveCSS('padding', '6px 10px');
+  await expect(card).toHaveCSS('font-size', '12px');
+  await expect(card).toHaveCSS('max-width', '88px');
   await expect
     .poll(async () => {
-      const [frame, box] = await Promise.all([plot.boundingBox(), tooltip.boundingBox()]);
+      const [frame, box] = await Promise.all([plot.boundingBox(), card.boundingBox()]);
       return Boolean(
         frame &&
         box &&
@@ -124,6 +131,35 @@ test('resizes a column chart and keeps the formatted tooltip inside a compact pl
         box.y + box.height <= frame.y + frame.height + 0.1,
       );
     })
+    .toBe(true);
+});
+
+test('keeps the complete formatted value visible in a half-height chart', async ({ page }) => {
+  await load(page, 'chart=column&data=long&width=160&height=38');
+  const plot = page.locator('.analytics-chart__plot');
+  await expect(plot.locator('svg')).toHaveAttribute('viewBox', '0 0 160 38');
+  const { x, y } = await visibleMarkPoint(plot, '#6366f1');
+  await page.mouse.move(x, y);
+  const card = plot.locator('.analytics-chart-library-tooltip .analytics-chart-tooltip__content');
+  const value = card.locator('strong');
+  await expect(value).toHaveText('10,00 EUR');
+  await expect
+    .poll(async () =>
+      value.evaluate((element) => {
+        const valueBounds = element.getBoundingClientRect();
+        const cardBounds = element.parentElement!.getBoundingClientRect();
+        const plotBounds = element.closest('.analytics-chart__plot')!.getBoundingClientRect();
+        return (
+          element.scrollWidth <= element.clientWidth &&
+          valueBounds.left >= cardBounds.left &&
+          valueBounds.right <= cardBounds.right &&
+          valueBounds.top >= cardBounds.top &&
+          valueBounds.bottom <= cardBounds.bottom &&
+          cardBounds.top >= plotBounds.top &&
+          cardBounds.bottom <= plotBounds.bottom
+        );
+      }),
+    )
     .toBe(true);
 });
 
@@ -146,6 +182,21 @@ test('allows Enter and Space for groups with no drawable mark', async ({ page })
   ).toBeFocused();
   await page.keyboard.press('Enter');
   await expect(page.locator('#events')).toHaveText('[2,3,4]');
+});
+
+test('keeps focus and selection with a visible legend', async ({ page }) => {
+  await load(page, 'chart=donut&below');
+  const legend = page.getByRole('list', { name: 'Легенда' });
+  await expect(legend).toContainText('Нет данных');
+  const missing = page.getByRole('button', { name: 'Значение отсутствует: Нет данных' });
+  await expect(missing).toBeVisible();
+  await page.locator('#before').focus();
+  for (let index = 0; index < 3; index++) await page.keyboard.press('Tab');
+  await expect(missing).toBeFocused();
+  await expect(missing).toHaveCSS('outline-style', 'solid');
+  await expect(page.getByRole('tooltip')).toHaveCount(0);
+  await page.keyboard.press('Enter');
+  await expect(page.locator('#events')).toHaveText('[2]');
 });
 
 for (const acl of [false, true]) {
