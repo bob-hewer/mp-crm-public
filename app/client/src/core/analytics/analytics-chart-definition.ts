@@ -1,0 +1,182 @@
+import type {
+  ChartMark,
+  ChartPoint,
+  ChartValue,
+  SceneNode,
+  StaticChartDefinition,
+} from '@tanstack/charts';
+import { defineChart } from '@tanstack/charts';
+import { barX, barY } from '@tanstack/charts/bar';
+import { dot } from '@tanstack/charts/dot';
+import { lineY } from '@tanstack/charts/line';
+import { ruleX, ruleY } from '@tanstack/charts/rule';
+import { tickX, tickY } from '@tanstack/charts/tick';
+import { decorative } from '@tanstack/charts/mark/decorative';
+import { pie, polar, radialArc } from '@tanstack/charts/polar';
+import { scaleBand } from '@tanstack/charts/scales/band';
+import { scalePoint } from '@tanstack/charts/scales/point';
+import { scaleLinear } from '@tanstack/charts/scales/linear';
+import { scaleOrdinal } from '@tanstack/charts/scales/ordinal';
+import { tooltip } from '@tanstack/charts/tooltip';
+import { color, type ChartType, type ChartItem } from './analytics-chart-data';
+
+export type ChartDatum = ChartItem & { itemIndex: number };
+const itemIndex = (row: ChartDatum) => row.itemIndex;
+
+function selectableZeroTick(
+  mark: ChartMark<ChartDatum, number, number>,
+): ChartMark<ChartDatum, number, number> {
+  return {
+    ...mark,
+    initialize(context) {
+      const tick = mark.initialize(context);
+      return {
+        ...tick,
+        render(renderContext) {
+          const scene = tick.render(renderContext);
+          const points = new Map(scene.points?.map((point) => [point.key, point]));
+          // Tick marks expose a point at their centers. Associate the entire painted stroke with its point.
+          function attachPoint(node: SceneNode): SceneNode {
+            if (node.kind === 'group') return { ...node, children: node.children.map(attachPoint) };
+            const point = points.get(node.key);
+            return node.kind === 'rule' && point ? { ...node, interaction: { point } } : node;
+          }
+          return { ...scene, nodes: scene.nodes.map(attachPoint) };
+        },
+      };
+    },
+  };
+}
+
+export function createAnalyticsChartDefinition(
+  items: readonly ChartItem[],
+  chart: ChartType,
+  hover: boolean,
+  margin: number,
+): StaticChartDefinition<ChartDatum, ChartValue, ChartValue, 'dom'> {
+  const values = items.map((item, itemIndex): ChartDatum => ({ ...item, itemIndex }));
+  const domain = values.map(itemIndex);
+  const min = Math.min(0, ...values.map((row) => row.value ?? 0));
+  const max = Math.max(0, ...values.map((row) => row.value ?? 0));
+  // Match the existing all-zero baseline at the bottom of a column/line chart.
+  const extent = [min, max === min ? min + 1 : max];
+  const linear = { scale: scaleLinear().domain(extent), axis: false as const };
+  const band = {
+    scale: scaleBand<number>().domain(domain).paddingInner(0.3).paddingOuter(0.15),
+    axis: false as const,
+  };
+  const point = {
+    scale: scalePoint<number>().domain(domain).padding(0.5),
+    axis: false as const,
+  };
+  const stroke = 'var(--ui-border)';
+  const zeros = values.filter((row) => row.value === 0);
+  const nonzero = values.filter((row) => row.value !== 0);
+  const visual = {
+    margin,
+    guides: false,
+    clip: false,
+    theme: { background: 'transparent' },
+    color: { scale: scaleOrdinal<number>().domain(domain).range(domain.map(color)) },
+  };
+  const behavior = {
+    maxFocusDistance: 1,
+    keyboard: false,
+    tooltip: hover
+      ? {
+          use: tooltip,
+          sticky: false,
+          offset: 12,
+          className: 'analytics-chart-library-tooltip',
+          content: (points: readonly ChartPoint<ChartDatum>[]) => {
+            const item = points[0]?.datum;
+            return { rows: item ? [{ label: item.label, value: item.text }] : [] };
+          },
+        }
+      : (false as const),
+  };
+  if (chart === 'bar') {
+    return defineChart({
+      ...visual,
+      ...behavior,
+      marks: [
+        decorative(ruleX([0], { stroke })),
+        barX(nonzero, { x: 'value', y: itemIndex, key: itemIndex, color: itemIndex }),
+        selectableZeroTick(
+          tickX(zeros, {
+            x: () => 0,
+            y: itemIndex,
+            key: itemIndex,
+            color: itemIndex,
+            strokeWidth: 1,
+          }),
+        ),
+      ],
+      scales: { x: linear, y: band },
+    });
+  }
+  if (chart === 'column') {
+    return defineChart({
+      ...visual,
+      ...behavior,
+      marks: [
+        decorative(ruleY([0], { stroke })),
+        barY(nonzero, { x: itemIndex, y: 'value', key: itemIndex, color: itemIndex }),
+        selectableZeroTick(
+          tickY(zeros, {
+            x: itemIndex,
+            y: () => 0,
+            key: itemIndex,
+            color: itemIndex,
+            strokeWidth: 1,
+          }),
+        ),
+      ],
+      scales: { x: band, y: linear },
+    });
+  }
+  if (chart === 'donut') {
+    return defineChart({
+      ...visual,
+      ...behavior,
+      marks: [
+        polar({
+          marks: [
+            radialArc(
+              pie(
+                values.filter((row) => (row.value ?? 0) > 0),
+                { value: 'value' },
+              ),
+              {
+                key: itemIndex,
+                color: itemIndex,
+                innerRadius: ({ radius }) => radius * 0.47,
+                outerRadius: ({ radius }) => radius * 0.97,
+              },
+            ),
+          ],
+          scales: { angle: null, radius: null },
+        }),
+      ],
+      scales: { x: null, y: null },
+    });
+  }
+  return defineChart({
+    ...visual,
+    ...behavior,
+    marks: [
+      decorative(ruleY([0], { stroke })),
+      decorative(
+        lineY(values, { x: itemIndex, y: 'value', stroke: 'var(--ui-primary)', strokeWidth: 2 }),
+      ),
+      dot(values, {
+        x: itemIndex,
+        y: 'value',
+        key: itemIndex,
+        color: itemIndex,
+        r: Math.min(4, margin),
+      }),
+    ],
+    scales: { x: point, y: linear },
+  });
+}
