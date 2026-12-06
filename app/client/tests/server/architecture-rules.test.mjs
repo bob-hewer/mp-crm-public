@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
@@ -34,7 +34,7 @@ test('platform and optional module boundaries remain explicit', () => {
   );
 });
 
-async function checkFixture(t, files) {
+function createFixture(t, files) {
   const directory = mkdtempSync(join(tmpdir(), 'mp-crm-architecture-'));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   const workspace = join(directory, 'app');
@@ -64,7 +64,11 @@ async function checkFixture(t, files) {
     mkdirSync(dirname(target), { recursive: true });
     writeFileSync(target, contents);
   }
-  return (await checkArchitecture(workspace)).errors;
+  return workspace;
+}
+
+async function checkFixture(t, files) {
+  return (await checkArchitecture(createFixture(t, files))).errors;
 }
 
 test('reads both SFC scripts and applies runtime and type-only boundaries', async (t) => {
@@ -201,4 +205,94 @@ test('continues to enforce independent source and dependency policies', async (t
     2,
   );
   assert.ok(!errors.some((error) => error.includes('unknown Tabler icon bold')));
+});
+
+test('disables the configured Vite watcher for architecture resolution', async (t) => {
+  const workspace = createFixture(t, {
+    'client/src/core/valid.ts': 'export const valid = 1;',
+    'client/vite.config.ts': `
+      import { writeFileSync } from 'node:fs';
+      import { fileURLToPath } from 'node:url';
+      let watchChecks = 0;
+      export default {
+        root: fileURLToPath(new URL('.', import.meta.url)),
+        server: {
+          watch: { usePolling: true, ignored() { watchChecks++; return false; } },
+        },
+        plugins: [{
+          name: 'observe-architecture-watcher',
+          configureServer(server) {
+            server.watcher.add(fileURLToPath(new URL('./src/core/valid.ts', import.meta.url)));
+            writeFileSync(new URL('./watch-inspection.json', import.meta.url), JSON.stringify({
+              disabled: server.config.server.watch === null,
+              watchChecks,
+              watched: server.watcher.getWatched(),
+            }));
+          },
+        }],
+      };
+    `,
+  });
+  assert.deepEqual((await checkArchitecture(workspace)).errors, []);
+  const observation = JSON.parse(
+    readFileSync(join(workspace, 'client/watch-inspection.json'), 'utf8'),
+  );
+  assert.deepEqual(observation, { disabled: true, watchChecks: 0, watched: {} });
+});
+
+test('uses one graph node and the actual import context for an in-workspace source symlink', async (t) => {
+  const workspace = createFixture(t, {
+    'client/src/core/a.ts': `import './link';`,
+    'bridge.ts': `import '@fixture/core/a'; import './resource';`,
+    'resource.ts': 'export const value = 1;',
+  });
+  symlinkSync('../../../bridge.ts', join(workspace, 'client/src/core/link.ts'));
+
+  const { errors } = await checkArchitecture(workspace);
+  assert.deepEqual(errors, ['Runtime import cycle: client/src/core/a.ts, client/src/core/link.ts']);
+});
+
+test('applies boundary rules to symlink entry paths and their real files', async (t) => {
+  const workspace = createFixture(t, {
+    'client/src/core/use.ts': `
+      import '@fixture/platform/one/shortcut';
+      import './server-link';
+      import type { Model } from '../../../modules/example/client/public';
+      import '../shared';
+    `,
+    'client/src/platform/one/private.ts': 'export const value = 1;',
+    'client/src/shared.ts': 'export const value = 1; export type Model = string;',
+    'bridge.ts': `import '@fixture/platform/one/private';`,
+    'server/implementation.ts': 'export const value = 1;',
+  });
+  symlinkSync('../../shared.ts', join(workspace, 'client/src/platform/one/shortcut.ts'));
+  mkdirSync(join(workspace, 'modules/example/client'), { recursive: true });
+  symlinkSync('../../../client/src/shared.ts', join(workspace, 'modules/example/client/public.ts'));
+  symlinkSync(
+    '../../../server/implementation.ts',
+    join(workspace, 'client/src/core/server-link.ts'),
+  );
+  symlinkSync('../../../bridge.ts', join(workspace, 'client/src/core/bridge-link.ts'));
+
+  const { errors } = await checkArchitecture(workspace);
+  assert.deepEqual(errors.toSorted(), [
+    'client/src/core/bridge-link.ts: Generic core cannot import platform or domain implementations: client/src/platform/one/private.ts',
+    'client/src/core/use.ts: Client cannot import a server implementation: server/implementation.ts',
+    'client/src/core/use.ts: Generic core cannot import platform or domain implementations: client/src/platform/one/shortcut.ts',
+    'client/src/core/use.ts: Generic core cannot import platform or domain implementations: modules/example/client/public.ts',
+  ]);
+});
+
+test('rejects source symlinks and imports that leave the workspace', async (t) => {
+  const workspace = createFixture(t, {
+    'client/src/core/use.ts': `import './external-link';`,
+    '../outside.ts': 'export const value = 1;',
+  });
+  symlinkSync('../../../../outside.ts', join(workspace, 'client/src/core/external-link.ts'));
+
+  const { errors } = await checkArchitecture(workspace);
+  assert.deepEqual(errors.toSorted(), [
+    'client/src/core/external-link.ts: source file resolves outside the app workspace',
+    'client/src/core/use.ts: unresolved/outside import ./external-link',
+  ]);
 });

@@ -6,11 +6,18 @@ import { alg, Graph } from '@dagrejs/graphlib';
 import tabler from '@iconify-json/tabler/icons.json' with { type: 'json' };
 import { parse } from '@vue/compiler-sfc';
 import ts from 'typescript';
-import { createServer } from 'vite';
+import { createIdResolver, createServer } from 'vite';
 import { boundaryViolation } from './architecture-rules.mjs';
 
 const workspace = fileURLToPath(new URL('../..', import.meta.url));
 const normalize = (value) => value.split(path.sep).join('/');
+
+function workspacePath(root, file) {
+  const relative = normalize(path.relative(root, file));
+  if (relative === '..' || relative.startsWith('../') || path.isAbsolute(relative))
+    return undefined;
+  return relative;
+}
 
 function sourceFiles(root) {
   return ['client/src', 'modules']
@@ -76,14 +83,16 @@ function inspectSource(file, relative, errors) {
   return imports;
 }
 
-function checkDependencyPolicy(relative, value, errors) {
+function checkDependencyPolicy(relative, source, value, errors) {
   if (value === 'react' || value.startsWith('@core/contracts') || value.includes('@nestjs/')) {
     errors.push(`${relative}: legacy runtime dependency ${value}`);
   }
   if (
     value === 'pinia' &&
-    relative !== 'client/src/core/shell/ui-state.ts' &&
-    !relative.startsWith('client/src/bootstrap/')
+    ![relative, source].every(
+      (entry) =>
+        entry === 'client/src/core/shell/ui-state.ts' || entry.startsWith('client/src/bootstrap/'),
+    )
   ) {
     errors.push(`${relative}: Pinia is reserved for ephemeral shell state`);
   }
@@ -109,12 +118,25 @@ function typeScriptResolver(root) {
       ?.resolvedFileName;
 }
 
-/** Return a workspace file, null for a loaded virtual/external module, or undefined for a failed lookup. */
-async function resolveImport(root, vite, resolveTypeScript, file, { value, typeOnly }) {
+function fileFromId(id) {
+  return id && path.isAbsolute(id) ? id.split(/[?#]/u, 1)[0] : undefined;
+}
+
+/** Return the workspace paths, null for a loaded virtual/external module, or undefined for a failed lookup. */
+async function resolveImport(
+  root,
+  client,
+  resolveEntry,
+  resolveTypeScript,
+  file,
+  { value, typeOnly },
+) {
+  const vite = client.pluginContainer;
   const typeTarget = typeOnly && resolveTypeScript(value, file);
   const resolved = typeTarget ? { id: typeTarget } : await vite.resolveId(value, file);
   if (!resolved) return undefined;
-  if (!path.isAbsolute(resolved.id)) {
+  const filePath = fileFromId(resolved.id);
+  if (!filePath) {
     if (resolved.external) return null;
     // Virtual modules are valid only when a configured plugin can load the resolved ID.
     try {
@@ -123,60 +145,110 @@ async function resolveImport(root, vite, resolveTypeScript, file, { value, typeO
       return undefined;
     }
   }
-  const [filePath] = resolved.id.split(/[?#]/u, 1);
   if (!fs.statSync(filePath, { throwIfNoEntry: false })?.isFile()) return undefined;
-  const target = normalize(path.relative(root, fs.realpathSync(filePath)));
-  if (target === '..' || target.startsWith('../') || path.isAbsolute(target)) return undefined;
-  return target;
+  const realFile = fs.realpathSync(filePath);
+  const target = workspacePath(root, realFile);
+  let entry = workspacePath(root, filePath);
+  if (target === undefined || entry === undefined) return undefined;
+  if (!typeTarget && entry === target) {
+    // Retain a symlink's placement for boundary rules without changing Vite's actual target.
+    const entryFile = fileFromId(await resolveEntry(client, value, file));
+    if (
+      entryFile &&
+      entryFile !== filePath &&
+      fs.statSync(entryFile, { throwIfNoEntry: false })?.isFile() &&
+      fs.realpathSync(entryFile) === realFile
+    ) {
+      entry = workspacePath(root, entryFile);
+      if (entry === undefined) return undefined;
+    }
+  }
+  return { target, entry };
+}
+
+function checkBoundaries(relative, source, { target, entry }, errors) {
+  for (const destination of new Set([entry, target])) {
+    const violation =
+      boundaryViolation(relative, destination) ??
+      (relative === source ? null : boundaryViolation(source, destination));
+    if (violation) {
+      errors.push(`${relative}: ${violation}: ${destination}`);
+      return;
+    }
+  }
 }
 
 export async function checkArchitecture(root = workspace) {
   root = fs.realpathSync(root);
-  const files = sourceFiles(root);
-  const graph = new Graph();
-  for (const file of files) graph.setNode(normalize(path.relative(root, file)));
   const errors = [];
+  const graph = new Graph();
+  const paths = sourceFiles(root);
+  const files = paths.flatMap((file) => {
+    const relative = normalize(path.relative(root, file));
+    const realFile = fs.realpathSync(file);
+    const source = workspacePath(root, realFile);
+    if (source === undefined) {
+      errors.push(`${relative}: source file resolves outside the app workspace`);
+      return [];
+    }
+    if (!graph.hasNode(source) || source === relative) graph.setNode(source, relative);
+    return [{ file, realFile, relative, source }];
+  });
   const resolveTypeScript = typeScriptResolver(root);
   const server = await createServer({
     configFile: path.join(root, 'client/vite.config.ts'),
     configLoader: 'native',
     appType: 'custom',
-    server: { middlewareMode: true, ws: false, watch: null },
+    server: { middlewareMode: true, ws: false },
     plugins: [
       {
         name: 'mp-crm-architecture-check',
         enforce: 'post',
         config(config) {
-          // Inline arrays merge with the app config. Clear its optimizer entries after merging.
+          // Vite ignores null overrides and merges arrays when combining inline and app configs.
+          config.server.watch = null;
           config.optimizeDeps = { ...config.optimizeDeps, noDiscovery: true, include: [] };
         },
       },
     ],
   });
   try {
-    const vite = server.environments.client.pluginContainer;
-    for (const file of files) {
-      const relative = normalize(path.relative(root, file));
-      for (const imported of inspectSource(file, relative, errors)) {
-        checkDependencyPolicy(relative, imported.value, errors);
-        const target = await resolveImport(root, vite, resolveTypeScript, file, imported);
-        if (target === undefined) {
+    const client = server.environments.client;
+    const resolveEntry = createIdResolver(server.config, { preserveSymlinks: true });
+    for (const { file, realFile, relative, source } of files) {
+      const importer = client.config.resolve.preserveSymlinks ? file : realFile;
+      for (const imported of inspectSource(importer, relative, errors)) {
+        checkDependencyPolicy(relative, source, imported.value, errors);
+        const resolved = await resolveImport(
+          root,
+          client,
+          resolveEntry,
+          resolveTypeScript,
+          importer,
+          imported,
+        );
+        if (resolved === undefined) {
           errors.push(`${relative}: unresolved/outside import ${imported.value}`);
           continue;
         }
-        if (target === null) continue;
-        const violation = boundaryViolation(relative, target);
-        if (violation) errors.push(`${relative}: ${violation}: ${target}`);
-        if (!imported.typeOnly && graph.hasNode(target)) graph.setEdge(relative, target);
+        if (resolved === null) continue;
+        checkBoundaries(relative, source, resolved, errors);
+        if (!imported.typeOnly && graph.hasNode(resolved.target))
+          graph.setEdge(source, resolved.target);
       }
     }
   } finally {
     await server.close();
   }
   for (const cycle of alg.findCycles(graph)) {
-    errors.push(`Runtime import cycle: ${cycle.sort().join(', ')}`);
+    errors.push(
+      `Runtime import cycle: ${cycle
+        .map((source) => graph.node(source))
+        .sort()
+        .join(', ')}`,
+    );
   }
-  return { errors, fileCount: files.length };
+  return { errors, fileCount: paths.length };
 }
 
 if (import.meta.main) {
