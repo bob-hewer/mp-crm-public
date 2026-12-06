@@ -58,7 +58,7 @@ export function createAnalyticsChartDefinition(
   const domain = values.map(itemIndex);
   const min = Math.min(0, ...values.map((row) => row.value ?? 0));
   const max = Math.max(0, ...values.map((row) => row.value ?? 0));
-  // Match the existing all-zero baseline at the bottom of a column/line chart.
+  // A nondegenerate domain keeps the baseline and zero marks visible in all-zero plots.
   const extent = [min, max === min ? min + 1 : max];
   const linear = { scale: scaleLinear().domain(extent), axis: false as const };
   const band = {

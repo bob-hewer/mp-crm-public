@@ -123,7 +123,7 @@ function selectPoint(point: ChartPoint<ChartDatum> | null) {
       @blur="blur"
       @click="select(index)"
     />
-    <div v-if="focusedWithoutMark" class="analytics-chart-library__undrawn" role="tooltip">
+    <div v-if="hover && focusedWithoutMark" class="analytics-chart-library__undrawn" role="tooltip">
       <div class="analytics-chart-tooltip__content">
         <span>{{ focusedWithoutMark.label }}</span>
         <strong>{{ focusedWithoutMark.text }}</strong>
@@ -136,10 +136,7 @@ function selectPoint(point: ChartPoint<ChartDatum> | null) {
   position: absolute;
   inset: 0;
   overflow: hidden;
-  --analytics-chart-tooltip-border: 1px solid var(--ui-border);
-  --analytics-chart-tooltip-padding: 4px 8px;
-  --analytics-chart-tooltip-radius: 6px;
-  --analytics-chart-tooltip-font: 12px/1.35 var(--font-sans, sans-serif);
+  container-type: size;
 }
 .analytics-chart-library--interactive :deep(svg) {
   cursor: pointer;
@@ -158,41 +155,40 @@ function selectPoint(point: ChartPoint<ChartDatum> | null) {
   outline: 1px solid var(--ui-primary);
   outline-offset: -1px;
 }
-.analytics-chart-library :deep(.analytics-chart-library-tooltip) {
-  --ts-chart-tooltip-max-width: calc(100% - 16px);
-  --ts-chart-tooltip-padding: var(--analytics-chart-tooltip-padding);
-  --ts-chart-tooltip-border: var(--analytics-chart-tooltip-border);
-  --ts-chart-tooltip-border-radius: var(--analytics-chart-tooltip-radius);
-  --ts-chart-tooltip-background: var(--surface);
-  --ts-chart-tooltip-color: var(--ink);
-  --ts-chart-tooltip-shadow: var(--shadow-sm);
-  --ts-chart-tooltip-font: var(--analytics-chart-tooltip-font);
-  max-height: calc(100% - 16px);
-  overflow: hidden;
-}
 .analytics-chart-library__undrawn {
   position: absolute;
   inset-block-end: 4px;
   inset-inline-start: 4px;
-  max-width: calc(100% - 8px);
-  max-height: calc(100% - 8px);
-  overflow: hidden;
-  padding: var(--analytics-chart-tooltip-padding);
-  border: var(--analytics-chart-tooltip-border);
-  border-radius: var(--analytics-chart-tooltip-radius);
-  background: var(--surface);
-  color: var(--ink);
-  box-shadow: var(--shadow-sm);
-  font: var(--analytics-chart-tooltip-font);
   pointer-events: none;
 }
 .analytics-chart-tooltip__content {
   display: grid;
+  width: max-content;
+  max-width: max(0px, calc(100cqw - 16px));
+  max-height: max(0px, calc(100cqh - 16px));
+  box-sizing: border-box;
+  overflow: hidden;
+  padding: 6px 10px;
+  border: 1px solid var(--ui-border);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: var(--shadow-sm);
+  font-size: 12px;
+  line-height: 1.4;
   pointer-events: none;
 }
 .analytics-chart-tooltip__content > * {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+@container (height < 64px) {
+  .analytics-chart-tooltip__content {
+    grid-template-columns: minmax(0, 1fr) max-content;
+    align-items: baseline;
+    column-gap: 6px;
+    padding-block: 1px;
+  }
 }
 </style>
