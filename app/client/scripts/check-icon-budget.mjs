@@ -45,34 +45,47 @@ for (const [key, partition] of partitions) {
     throw new Error(`Tabler partition must be self-contained and loaded on demand: ${key}`);
 }
 
-async function bytes(entry) {
-  const content = await readFile(resolve(directory, entry.file));
+function filesFor(keys) {
+  return new Set([...keys].map((key) => manifest[key].file));
+}
+
+async function bytes(file) {
+  const content = await readFile(resolve(directory, file));
   return { raw: content.length, gzip: gzipSync(content).length };
 }
 
-const registryBytes = await bytes(registryEntry);
+async function totalBytes(files) {
+  const sizes = await Promise.all([...files].map(bytes));
+  return sizes.reduce(
+    (total, size) => ({ raw: total.raw + size.raw, gzip: total.gzip + size.gzip }),
+    { raw: 0, gzip: 0 },
+  );
+}
+
+const initialFiles = filesFor(initialChunks);
+const coldCatalogue = await totalBytes(filesFor(catalogueChunks).difference(initialFiles));
 const partitionSizes = await Promise.all(
-  partitions.map(async ([key, entry]) => ({ key, ...(await bytes(entry)) })),
+  partitions.map(async ([key, entry]) => ({ key, ...(await bytes(entry.file)) })),
 );
 const largestPartition = partitionSizes.reduce((largest, partition) =>
   partition.gzip > largest.gzip ? partition : largest,
 );
 const catalogueAndLargestPartition = 64_000;
 const firstOptionalIcon = 4_000;
-if (registryBytes.gzip + largestPartition.gzip > catalogueAndLargestPartition)
-  throw new Error('Icon catalogue and largest partition exceed 64 kB gzip');
+const catalogueAndPartitionGzip = coldCatalogue.gzip + largestPartition.gzip;
+if (catalogueAndPartitionGzip > catalogueAndLargestPartition)
+  throw new Error(
+    `Icon catalogue and largest partition exceed 64 kB gzip: ${catalogueAndPartitionGzip} bytes`,
+  );
 if (largestPartition.gzip > firstOptionalIcon)
   throw new Error(`Optional icon partition exceeds 4 kB gzip: ${largestPartition.key}`);
 
-const initialBytes = await Promise.all([...initialChunks].map((key) => bytes(manifest[key])));
 console.log(
   JSON.stringify(
     {
-      initialJavaScript: initialBytes.reduce(
-        (total, size) => ({ raw: total.raw + size.raw, gzip: total.gzip + size.gzip }),
-        { raw: 0, gzip: 0 },
-      ),
-      registry: registryBytes,
+      initialJavaScript: await totalBytes(initialFiles),
+      coldCatalogue,
+      catalogueAndPartitionGzip,
       partitions: partitions.length,
       largestPartition,
       budgetsGzip: { catalogueAndLargestPartition, firstOptionalIcon },

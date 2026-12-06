@@ -92,3 +92,27 @@ it('renders Markdown command glyphs synchronously with the command stroke and fa
     null,
   );
 });
+
+it.each([
+  ['align-justified', 'align-left-justified'],
+  ['box-seam', 'package'],
+  ['discount-check-filled', 'rosette-discount-check-filled'],
+  ['message-circle-2', 'message-circle'],
+  ['message-circle-2-filled', 'message-circle-filled'],
+] as const)('renders %s with its existing %s glyph', async (id, glyph) => {
+  const { mount } = await import('@vue/test-utils');
+  const { default: AppIcon } = await import('@core/ui/AppIcon.vue');
+  const { icons } = await import('@iconify-json/tabler');
+  const expected = [...icons.icons[glyph]!.body.matchAll(/<path[^>]+\sd="([^"]+)"/g)].map(
+    ([, path]) => path,
+  );
+  expect(expected.length).toBeGreaterThan(0);
+
+  const icon = mount(AppIcon, { props: { name: 'i-tabler-' + id } });
+  try {
+    await vi.waitFor(() => expect(icon.find('svg').exists()).toBe(true));
+    expect(icon.findAll('svg path').map((path) => path.attributes('d'))).toEqual(expected);
+  } finally {
+    icon.unmount();
+  }
+});

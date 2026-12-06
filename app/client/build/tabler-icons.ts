@@ -27,10 +27,20 @@ const markdownNames = [
   'square',
 ];
 
+// The previous Tabler Vue exports used these replacements for retired names.
+const legacyGlyphs = new Map([
+  ['align-justified', 'align-left-justified'],
+  ['box-seam', 'package'],
+  ['discount-check-filled', 'rosette-discount-check-filled'],
+  ['message-circle-2', 'message-circle'],
+  ['message-circle-2-filled', 'message-circle-filled'],
+]);
+
 function iconModule(names: readonly string[]) {
   const entries = names.map((name) => {
-    const icon = getIcon(`tabler:${name}`);
-    if (!icon) throw new Error(`The local Tabler collection is missing "${name}"`);
+    const glyphName = legacyGlyphs.get(name) ?? name;
+    const icon = getIcon(`tabler:${glyphName}`);
+    if (!icon) throw new Error(`The local Tabler collection is missing "${glyphName}"`);
     return [
       name,
       {
