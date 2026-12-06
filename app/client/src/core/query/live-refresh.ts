@@ -37,12 +37,14 @@ export async function refreshLiveQueries(
             job.again = false;
             // A removed Query belongs to an obsolete cache/actor generation.
             if (cache.getQueryCache().get(query.queryHash) !== query) return;
-            const exact = { queryKey: query.queryKey, exact: true };
-            await cache.cancelQueries(exact);
+            // The cache already resolved this instance. An exact key filter
+            // hashes the same request again for every cached query it scans.
+            const target: QueryFilters = { predicate: (candidate) => candidate === query };
+            await cache.cancelQueries(target);
             if (cache.getQueryCache().get(query.queryHash) !== query) return;
             for (const prepare of job.before) prepare(query);
             job.before.clear();
-            await cache.invalidateQueries(exact, { cancelRefetch: false });
+            await cache.invalidateQueries(target, { cancelRefetch: false });
           } while (job.again);
         })
         .finally(() => refreshing.delete(query));

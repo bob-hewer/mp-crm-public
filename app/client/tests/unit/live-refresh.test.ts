@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vitest';
-import { QueryClient, QueryObserver } from '@tanstack/vue-query';
+import { hashKey, QueryClient, QueryObserver } from '@tanstack/vue-query';
 import { invalidateRecords } from '@core/query/invalidation';
 
 it('does not serialize unrelated objects and retains a trailing read for the changed object', async () => {
@@ -57,5 +57,24 @@ it('purges configuration refresh projections without rescanning every record que
   expect(cache.getQueryData(['records', 'table', 'Task', 0])).toEqual({
     items: [{ objectKey: 'Task', id: '0', relationPreviews: {} }],
   });
+  cache.clear();
+});
+
+it('refreshes known query instances without rehashing each key against the whole cache', async () => {
+  const hash = vi.fn(hashKey);
+  const cache = new QueryClient({ defaultOptions: { queries: { queryKeyHashFn: hash } } });
+  const keys = Array.from({ length: 12 }, (_, index) => [
+    'records',
+    'Task',
+    'page',
+    { filters: [{ field: 'name', op: 'eq', value: String(index) }] },
+  ]);
+  for (const key of keys) cache.setQueryData(key, { items: [] });
+  hash.mockClear();
+
+  await invalidateRecords(cache, { Task: null });
+
+  expect(hash.mock.calls.length).toBe(0);
+  expect(keys.map((key) => cache.getQueryState(key)?.isInvalidated)).toEqual(keys.map(() => true));
   cache.clear();
 });

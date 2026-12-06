@@ -530,17 +530,18 @@ it('passes known-empty relation scopes without invalidating untouched anchor mem
   cache.setQueryData(['records', 'Task', 'one', 'a'], {});
   socket.frame('records.changed', 1, { Task: ['a'] }, {});
   await vi.advanceTimersByTimeAsync(100);
-  const filters = invalidate.mock.calls.find(
-    ([options]) =>
-      (typeof options === 'function' ? options() : options)?.queryKey?.[0] === 'records',
-  )![0];
-  expect(
-    cache
-      .getQueryCache()
-      .findAll(typeof filters === 'function' ? filters() : filters)
-      .map((query) => query.queryKey),
-  ).toEqual([['records', 'Task', 'one', 'a']]);
+  const recordTargets = invalidate.mock.calls
+    .flatMap(([options]) => matchingQueryKeys(options))
+    .filter(([domain]) => domain === 'records');
+  expect(recordTargets).toEqual([['records', 'Task', 'one', 'a']]);
 });
+function matchingQueryKeys(options: Parameters<QueryClient['invalidateQueries']>[0]) {
+  const filters = typeof options === 'function' ? options() : options;
+  return cache
+    .getQueryCache()
+    .findAll(filters)
+    .map((query) => query.queryKey);
+}
 async function setup() {
   vi.useFakeTimers();
   Socket.instances = [];
@@ -573,12 +574,16 @@ it('coalesces a burst into one cache refresh without sending drafts or polling',
 });
 it('retains one trailing refresh when another change arrives during a read', async () => {
   const { socket, invalidate } = await setup();
-  cache.setQueryData(['records', 'Task', 'page'], {});
+  const key = ['records', 'Task', 'page'];
+  cache.setQueryData(key, {});
+  const [pageKey] = matchingQueryKeys({ queryKey: key, exact: true });
+  expect(pageKey).toEqual(key);
+  const targetsPage = (options: Parameters<QueryClient['invalidateQueries']>[0]) =>
+    matchingQueryKeys(options).some((queryKey) => queryKey === pageKey);
   let finish!: () => void;
   let reads = 0;
   invalidate.mockImplementation((options) => {
-    const filters = typeof options === 'function' ? options() : options;
-    if (filters?.queryKey?.[0] === 'records' && ++reads === 1)
+    if (targetsPage(options) && ++reads === 1)
       return new Promise<void>((resolve) => {
         finish = resolve;
       });
@@ -588,20 +593,10 @@ it('retains one trailing refresh when another change arrives during a read', asy
   await vi.advanceTimersByTimeAsync(100);
   socket.frame('records.changed', 2);
   await vi.advanceTimersByTimeAsync(100);
-  expect(
-    invalidate.mock.calls.filter(
-      ([options]) =>
-        (typeof options === 'function' ? options() : options)?.queryKey?.[0] === 'records',
-    ),
-  ).toHaveLength(1);
+  expect(invalidate.mock.calls.filter(([options]) => targetsPage(options))).toHaveLength(1);
   finish();
   await vi.advanceTimersByTimeAsync(100);
-  expect(
-    invalidate.mock.calls.filter(
-      ([options]) =>
-        (typeof options === 'function' ? options() : options)?.queryKey?.[0] === 'records',
-    ),
-  ).toHaveLength(2);
+  expect(invalidate.mock.calls.filter(([options]) => targetsPage(options))).toHaveLength(2);
 });
 it('accumulates hidden-tab changes and catches up once when visible', async () => {
   const { socket, invalidate } = await setup();
