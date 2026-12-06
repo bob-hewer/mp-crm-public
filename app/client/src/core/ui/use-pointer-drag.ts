@@ -133,14 +133,15 @@ export function usePointerDrag(
       },
       { signal },
     );
-    doc.body.addEventListener(
+    doc.addEventListener(
       'lostpointercapture',
       (event) => {
-        // Touch first captures on the pressed element. Ignore the loss there
-        // when the sensor transfers capture to the body on activation.
-        if (event.target === doc.body && event.pointerId === pointerId) cancel();
+        if (event.pointerId !== pointerId) return;
+        // Touch may capture on a descendant before activation. Its loss is
+        // expected only when the sensor has already transferred capture to body.
+        if (event.target === doc.body || !doc.body.hasPointerCapture(pointerId)) cancel();
       },
-      { signal },
+      { capture: true, signal },
     );
   }
 

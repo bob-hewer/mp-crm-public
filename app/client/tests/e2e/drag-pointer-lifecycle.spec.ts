@@ -48,6 +48,68 @@ test('sidebar accepts a trusted touch move and rejects a later drop outside navi
   expect(await order()).toEqual(accepted);
 });
 
+test('sidebar rejects a pending touch drag when its original capture is lost', async ({ page }) => {
+  const { row, nav, from, to } = await openNavigation(page);
+  const order = () =>
+    nav
+      .locator('[data-navigation-row]')
+      .evaluateAll((nodes) => nodes.map((node) => node.getAttribute('data-navigation-row')));
+  const initial = await order();
+  const pressed = await page.evaluateHandle(({ x, y }) => document.elementFromPoint(x, y), from);
+  await pressed.evaluate((element) => {
+    if (
+      !element ||
+      element.matches('[data-navigation-row]') ||
+      !element.closest('[data-navigation-row]')
+    ) {
+      throw new Error('Expected to start on a descendant of the navigation row');
+    }
+    element.addEventListener(
+      'pointerdown',
+      (event) => {
+        if (event instanceof PointerEvent)
+          element.setAttribute('data-test-pointer', String(event.pointerId));
+      },
+      { once: true },
+    );
+    element.addEventListener('lostpointercapture', (event) => {
+      if (event instanceof PointerEvent && event.isTrusted && event.target === element) {
+        element.setAttribute('data-test-lost-capture', String(event.pointerId));
+      }
+    });
+  });
+  const cdp = await page.context().newCDPSession(page);
+  const touch = (type: 'touchStart' | 'touchMove' | 'touchEnd', point?: { x: number; y: number }) =>
+    cdp.send('Input.dispatchTouchEvent', { type, touchPoints: point ? [point] : [] });
+  await touch('touchStart', from);
+  await touch('touchMove', { x: from.x + 2, y: from.y });
+  const slot = nav.locator('.hierarchical-drop-slot');
+  await expect(slot).toHaveCount(0);
+  const released = await pressed.evaluate((element) => {
+    const id = Number(element?.getAttribute('data-test-pointer'));
+    if (!element?.hasPointerCapture(id)) return null;
+    element.releasePointerCapture(id);
+    return String(id);
+  });
+  expect(released).not.toBeNull();
+  await touch('touchMove', { x: from.x + 3, y: from.y });
+  expect(await pressed.evaluate((element) => element?.getAttribute('data-test-lost-capture'))).toBe(
+    released,
+  );
+  await touch('touchMove', to);
+  const preview = await slot.count();
+  await touch('touchEnd');
+  await expect.poll(order).toEqual(initial);
+  expect(preview).toBe(0);
+  await expect(slot).toHaveCount(0);
+
+  await touch('touchStart', from);
+  await touch('touchMove', to);
+  await expect(row(2)).toHaveAttribute('data-drop-position', 'before');
+  await touch('touchEnd');
+  await expect.poll(order).not.toEqual(initial);
+});
+
 test('a second pointer cannot activate, move or end a pending or active mouse drag', async ({
   page,
 }) => {
@@ -256,17 +318,24 @@ test('table reorders without slot animations when reduced motion is enabled', as
   await page.mouse.move(b.x + b.width / 2 + 20, y);
   await expect.poll(order).toEqual([...initial].reverse());
   const cellAnimations = () =>
-    table
-      .locator('[data-column-key]')
-      .evaluateAll((cells) =>
-        cells
-          .flatMap((cell) => cell.getAnimations())
-          .flatMap(({ effect }) =>
-            effect instanceof KeyframeEffect
-              ? effect.getKeyframes().filter((frame) => frame.transform)
-              : [],
-          ),
-      );
+    table.locator('[data-column-key]').evaluateAll((cells) =>
+      cells
+        .flatMap((cell) => cell.getAnimations())
+        .flatMap((animation) => {
+          const { effect } = animation;
+          if (!(effect instanceof KeyframeEffect)) return [];
+          const { duration } = effect.getComputedTiming();
+          // The global reduced-motion stylesheet shortens CSS transitions to 0.01 ms.
+          if (
+            animation instanceof CSSTransition &&
+            typeof duration === 'number' &&
+            duration <= 0.01
+          ) {
+            return [];
+          }
+          return effect.getKeyframes().filter((frame) => frame.transform);
+        }),
+    );
   expect(await cellAnimations()).toEqual([]);
   await page.mouse.up();
   await expect(table.locator('.table-column-dragging')).toHaveCount(0);
