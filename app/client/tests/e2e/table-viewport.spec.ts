@@ -219,6 +219,34 @@ test('each scrollbar appears only when its axis moves or its track is hovered', 
   }
 });
 
+for (const orientation of ['horizontal', 'vertical'] as const) {
+  test(`${orientation} scrolling hides the perpendicular hovered track until idle`, async ({
+    page,
+  }) => {
+    const { content, horizontal, vertical } = await openTable(page, 100);
+    const movesHorizontally = orientation === 'horizontal';
+    const moving = movesHorizontally ? horizontal : vertical;
+    const hovered = movesHorizontally ? vertical : horizontal;
+    await expect(moving).toBeVisible();
+    await expect(hovered).toBeVisible();
+    const track = (await hovered.boundingBox())!;
+    await page.mouse.move(track.x + track.width / 2, track.y + track.height / 2);
+    await expect(hovered).toHaveCSS('opacity', '1');
+    await expect(moving).toHaveCSS('opacity', '0');
+    if (movesHorizontally) await page.keyboard.down('Shift');
+    await page.mouse.wheel(0, 100);
+    if (movesHorizontally) await page.keyboard.up('Shift');
+
+    await expect
+      .poll(() => position(content))
+      .toEqual(movesHorizontally ? { left: 100, top: 0 } : { left: 0, top: 100 });
+    await expect(moving).toHaveCSS('opacity', '1');
+    expect(await hovered.evaluate((element) => getComputedStyle(element).opacity)).toBe('0');
+    await expect(moving).toHaveCSS('opacity', '0');
+    await expect(hovered).toHaveCSS('opacity', '1');
+  });
+}
+
 test('switching scroll axes hides the previous thumb before the idle delay', async ({ page }) => {
   const { content, horizontal, vertical } = await openTable(page, 100);
   const viewport = (await content.boundingBox())!;

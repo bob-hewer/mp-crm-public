@@ -958,12 +958,13 @@ onScopeDispose(() => {
   visibility: hidden;
 }
 .record-table-scrollbar--active,
-.record-table-scrollbar:is(:hover, :active) {
+.record-table-scrollbar-overlay:not([data-scrolling-axis])
+  .record-table-scrollbar:is(:hover, :active) {
   opacity: 1;
 }
-/* While another axis moves, hide the previous thumb without an overlapping fade. */
+/* While another axis moves, hide the other thumb without an overlapping fade. */
 .record-table-scrollbar-overlay[data-scrolling-axis]
-  .record-table-scrollbar:not(.record-table-scrollbar--active, :hover, :active) {
+  .record-table-scrollbar:not(.record-table-scrollbar--active) {
   transition-duration: 0s;
 }
 .record-table-scrollbar[data-orientation='horizontal'] {
