@@ -62,6 +62,14 @@ export function presentationFilters(paths: readonly string[]): QueryFilters[] | 
           : queryKey[1] === 'object' && kinds?.has('detail') === true;
       },
     });
+  if ([...layouts.values()].some((kinds) => kinds.has('list')))
+    filters.push({
+      queryKey: ['records'],
+      predicate: ({ queryKey: [, object, type] }) =>
+        (type === 'page' || type === 'widget-table') &&
+        typeof object === 'string' &&
+        layouts.get(object)?.has('list') === true,
+    });
   return filters;
 }
 

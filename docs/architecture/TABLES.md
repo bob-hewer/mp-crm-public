@@ -10,4 +10,6 @@ Desktop full, embedded, and expanded tables use one focusable Reka ScrollArea vi
 
 Column reordering uses the [shared pointer adapter](UI_COMPONENTS.md#pointer-drag) with a horizontal threshold. The table retains its measured column slots during the drag and accounts for horizontal scrolling when choosing the destination. It owns reordering with Alt+Left or Alt+Right, header focus, resize and sort controls, reduced-motion handling, and preference updates.
 
+For the default view, the server selects relation previews from the published list layout. Caching that layout leaves the page request key stable so reopening the same filtered view can reuse its result. Personal column selections can request specific relation previews. Publishing a list layout refreshes the affected object’s table pages and record widgets, which also include the layout in their responses.
+
 Inline edits use the common field draft and mutation lifecycle. Bulk commands bind the target set to the authorized selection contract.

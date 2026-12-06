@@ -5,6 +5,7 @@ import { defineComponent, h, ref } from 'vue';
 import { createMemoryHistory, createRouter } from 'vue-router';
 import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query';
 import { useRecordsWorkspace } from '@core/records/use-records-workspace';
+import type { Filter } from '@core/records/contracts';
 import type { ObjectDescriptor } from '@core/metadata/contracts';
 import { initialAppearance } from '@core/preferences/contracts';
 import { preferencesPort, recordsPort } from '@core/runtime/ports';
@@ -35,6 +36,7 @@ async function screen(
   ready: 'preferences' | 'metadata' | 'both',
   descriptor = object(),
   columns?: string[],
+  filters?: Filter[],
 ) {
   const cache = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
@@ -67,7 +69,8 @@ async function screen(
   const api = { page: vi.fn().mockResolvedValue(page) };
   const probe = defineComponent({
     setup() {
-      useRecordsWorkspace('WorkItem', metadata);
+      const workspace = useRecordsWorkspace('WorkItem', metadata);
+      if (filters) workspace.list.applyFilters(filters);
       return () => h('div');
     },
   });
@@ -76,21 +79,33 @@ async function screen(
     routes: [{ path: '/records/WorkItem', component: probe }],
   });
   await router.push('/records/WorkItem');
-  const wrapper = mount(probe, {
-    global: {
-      plugins: [router, [VueQueryPlugin, { queryClient: cache }]],
-      provide: {
-        [recordsPort as symbol]: api,
-        [preferencesPort as symbol]: { get: vi.fn().mockReturnValue(preferences) },
+  const mountScreen = () =>
+    mount(probe, {
+      global: {
+        plugins: [router, [VueQueryPlugin, { queryClient: cache }]],
+        provide: {
+          [recordsPort as symbol]: api,
+          [preferencesPort as symbol]: { get: vi.fn().mockReturnValue(preferences) },
+        },
       },
-    },
-  });
+    });
+  let wrapper = mountScreen();
   cleanup.push(() => {
     wrapper.unmount();
     cache.clear();
   });
   await flushPromises();
-  return { api, metadata, resolvePreferences, cache };
+  return {
+    api,
+    metadata,
+    resolvePreferences,
+    cache,
+    async remount() {
+      wrapper.unmount();
+      wrapper = mountScreen();
+      await flushPromises();
+    },
+  };
 }
 
 it.each(['preferences', 'metadata', 'both'] as const)(
@@ -133,6 +148,17 @@ it('uses table published defaults on the first request without an extra layout H
   expect(api.page).toHaveBeenCalledOnce();
   expect(api.page.mock.calls[0]?.[1].hydrateRelations).toEqual({ limit: 2 });
 });
+it('reuses the filtered page after the published layout is cached', async () => {
+  const filters: Filter[] = [{ field: 'name', op: 'eq', value: 'Demo record' }];
+  const { api, remount } = await screen('both', object(), undefined, filters);
+  expect(api.page).toHaveBeenCalledOnce();
+  expect(api.page.mock.calls[0]?.[1]).toMatchObject({ filters, hydrateRelations: { limit: 2 } });
+
+  await remount();
+
+  expect(api.page).toHaveBeenCalledOnce();
+});
+
 it.each([undefined, ['relation0']] as const)(
   'opt-outs potential >50 relations unless visible preferences are bounded (%s)',
   async (columns) => {

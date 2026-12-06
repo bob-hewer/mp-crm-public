@@ -215,13 +215,10 @@ export function useRecordsWorkspace(
           (!knownLayout || layoutFields(knownLayout).includes(relation.field)),
       )
       .map((relation) => relation.field);
-    const selected =
-      columnKeys.value === undefined
-        ? knownLayout
-          ? candidates
-          : undefined
-        : columnKeys.value.filter((key) => candidates.includes(key));
+    const selected = columnKeys.value?.filter((key) => candidates.includes(key));
     if ((selected ?? candidates).length > 50) return undefined;
+    // The server selects published relation columns for default views. Keep
+    // their request key stable after the layout has entered the cache.
     return { limit: 2, ...(selected ? { fields: [...new Set(selected)] } : {}) };
   });
   const list = useRecordList(
