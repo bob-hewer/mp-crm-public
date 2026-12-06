@@ -13,6 +13,12 @@ import { relationPreviewDisplayOnly } from '@core/records/record-cache';
 class Socket {
   send = vi.fn();
   static instances: Socket[] = [];
+  static readonly CONNECTING = 0;
+  static readonly OPEN = 1;
+  static readonly CLOSED = 3;
+  readyState = Socket.CONNECTING;
+  closeCode?: number;
+  onopen?: () => void;
   onmessage?: (event: { data: string }) => void;
   onclose?: (event: { code: number }) => void;
   constructor() {
@@ -24,9 +30,16 @@ class Socket {
     records?: Record<string, string[] | null>,
     relations?: Record<string, string[] | null>,
   ) {
+    if (this.readyState === Socket.CONNECTING) {
+      this.readyState = Socket.OPEN;
+      this.onopen?.();
+    }
     this.onmessage?.({ data: JSON.stringify({ type, sequence, records, relations }) });
   }
-  close(code = 1000) {
+  close(code = 1005) {
+    if (this.readyState === Socket.CLOSED) return;
+    this.readyState = Socket.CLOSED;
+    this.closeCode = code;
     this.onclose?.({ code });
   }
 }
@@ -638,6 +651,38 @@ it('resynchronizes gaps and reconnects, and stops on expired authorization', asy
   expect(session.expire).toHaveBeenCalledOnce();
   await vi.advanceTimersByTimeAsync(10000);
   expect(Socket.instances).toHaveLength(2);
+});
+
+it('recovers early on online and ignores callbacks from the retired socket', async () => {
+  const { socket, invalidate, session } = await setup();
+  socket.close(1013);
+  socket.frame('metadata.changed', 1);
+  await vi.advanceTimersByTimeAsync(4999);
+  expect(Socket.instances).toHaveLength(1);
+  expect(invalidate).not.toHaveBeenCalled();
+
+  window.dispatchEvent(new Event('online'));
+  expect(Socket.instances).toHaveLength(2);
+  Socket.instances[1]!.frame('connected', 0);
+  await vi.advanceTimersByTimeAsync(100);
+  invalidate.mockClear();
+
+  socket.frame('metadata.changed', 99);
+  socket.onclose?.({ code: 1008 });
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(Socket.instances).toHaveLength(2);
+  expect(session.expire).not.toHaveBeenCalled();
+  expect(invalidate).not.toHaveBeenCalled();
+});
+
+it('closes an open socket without sending a status code or scheduling reconnect', async () => {
+  const { socket, session } = await setup();
+  live.stop();
+  window.dispatchEvent(new Event('online'));
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(socket.closeCode).toBe(1005);
+  expect(Socket.instances).toHaveLength(1);
+  expect(session.expire).not.toHaveBeenCalled();
 });
 
 it('merges scoped websocket frames and ignores an authorized empty scope', async () => {

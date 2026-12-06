@@ -10,6 +10,7 @@ import type { SessionCoordinator } from '@core/auth/session-coordinator';
 import type { FieldEditing } from '@core/fields/field-editing';
 import { parseCommitIds } from '@core/http/commit-receipts';
 import type { ObjectDescriptor } from '@core/metadata/contracts';
+import { createLiveTransport, type LiveTransport } from './live-transport';
 
 interface LiveFrame {
   type: string;
@@ -94,8 +95,7 @@ function parseFrame(parsed: unknown): LiveFrame | undefined {
 
 /** Shares one authenticated socket for committed field projections and cache invalidation. */
 export class LiveUpdates {
-  private socket?: WebSocket;
-  private retryTimer?: number;
+  private transport?: LiveTransport;
   private stopped = true;
   private resyncPending = false;
   private lastSequence = 0;
@@ -207,13 +207,9 @@ export class LiveUpdates {
   private readonly visible = () => {
     if (!document.hidden) this.flush();
   };
-  private readonly online = () => {
-    if (!this.socket && !this.stopped) {
-      window.clearTimeout(this.retryTimer);
-      this.retryTimer = undefined;
-      this.connect();
-    }
-  };
+  private get socket(): WebSocket | undefined {
+    return this.transport?.socket;
+  }
 
   constructor(
     private readonly cache: QueryClient,
@@ -288,7 +284,6 @@ export class LiveUpdates {
     if (!this.stopped) return;
     this.stopped = false;
     document.addEventListener('visibilitychange', this.visible);
-    window.addEventListener('online', this.online);
     this.stopInterests = this.cache.getQueryCache().subscribe(() => this.scheduleInterests());
     this.connect();
   }
@@ -305,7 +300,6 @@ export class LiveUpdates {
     this.sentInterests = undefined;
     this.acknowledgedInterests = undefined;
     document.removeEventListener('visibilitychange', this.visible);
-    window.removeEventListener('online', this.online);
     window.clearTimeout(this.refreshTimer);
     this.refreshTimer = undefined;
     this.pending.clear();
@@ -325,179 +319,170 @@ export class LiveUpdates {
     this.preparationExpired = false;
     for (const finish of this.readyWaiters) finish();
     for (const check of this.coverageWaiters) check();
-    if (this.retryTimer !== undefined) window.clearTimeout(this.retryTimer);
-    this.retryTimer = undefined;
-    const socket = this.socket;
-    this.socket = undefined;
-    socket?.close();
+    this.transport?.close();
+    this.transport = undefined;
   }
 
   private connect(): void {
-    if (this.stopped || this.socket) return;
     const endpoint = new URL('/api/live', window.location.href);
     endpoint.protocol = endpoint.protocol === 'https:' ? 'wss:' : 'ws:';
     endpoint.searchParams.set('fieldRecords', '1');
-    const socket = new WebSocket(endpoint);
-    this.socket = socket;
+    this.transport = createLiveTransport(
+      endpoint.href,
+      (socket, event) => this.receiveFrame(socket, event),
+      (socket, event) => this.onTransportClosed(socket, event),
+    );
+    this.transport.open();
+  }
 
-    socket.onmessage = (event) => {
-      if (this.stopped || this.socket !== socket) return;
-      let payload: unknown;
-      try {
-        payload = JSON.parse(String(event.data));
-      } catch {
-        return;
-      }
-      if (
-        payload &&
-        typeof payload === 'object' &&
-        'type' in payload &&
-        payload.type === 'records.subscribed'
-      ) {
-        this.acknowledgeInterests('objects' in payload ? payload.objects : undefined);
-        return;
-      }
-      if (
-        payload &&
-        typeof payload === 'object' &&
-        'type' in payload &&
-        payload.type === 'field.ack'
-      ) {
-        this.editing?.receive(payload);
-        return;
-      }
-      const message = parseFrame(payload);
-      if (!message) return;
-      this.note('frame', {
-        reason: message.reason ?? message.type,
-        sequence: message.sequence,
-        previousSequence: this.lastSequence,
-      });
-      if (message.type === 'connected') {
-        this.editing?.connected();
-        this.connectedSocket = socket;
-        this.sentInterests = undefined;
-        this.acknowledgedInterests = undefined;
-        this.observedObjects.clear();
-        this.scheduleInterests();
-        if (!this.hasConnected && this.initialPreparation && !this.preparationExpired)
-          void this.reconcileInitialReads(socket);
-        else
-          this.invalidateAll(
-            this.hasConnected
-              ? 'socket-reconnected'
-              : this.preparationExpired
-                ? 'initial-preparation-expired'
-                : 'initial-unprepared',
-          );
-        this.hasConnected = true;
-        this.lastSequence = message.sequence;
-        for (const finish of this.readyWaiters) finish();
-        return;
-      }
-      if (message.sequence <= this.lastSequence) return;
-      if (message.sequence > this.lastSequence + 1) this.invalidateAll('sequence-gap');
-      this.lastSequence = message.sequence;
-      if (message.type === 'records.changed' && message.records)
-        for (const hash of captureRecordQueryDependencies(this.cache, message.records))
-          this.capturedRecords.add(hash);
+  private receiveFrame(socket: WebSocket, event: MessageEvent<unknown>): void {
+    let payload: unknown;
+    try {
+      payload = JSON.parse(String(event.data));
+    } catch {
+      return;
+    }
+    if (
+      payload &&
+      typeof payload === 'object' &&
+      'type' in payload &&
+      payload.type === 'records.subscribed'
+    ) {
+      this.acknowledgeInterests('objects' in payload ? payload.objects : undefined);
+      return;
+    }
+    if (
+      payload &&
+      typeof payload === 'object' &&
+      'type' in payload &&
+      payload.type === 'field.ack'
+    ) {
       this.editing?.receive(payload);
+      return;
+    }
+    const message = parseFrame(payload);
+    if (!message) return;
+    this.note('frame', {
+      reason: message.reason ?? message.type,
+      sequence: message.sequence,
+      previousSequence: this.lastSequence,
+    });
+    if (message.type === 'connected') {
+      this.editing?.connected();
+      this.connectedSocket = socket;
+      this.sentInterests = undefined;
+      this.acknowledgedInterests = undefined;
+      this.observedObjects.clear();
+      this.scheduleInterests();
+      if (!this.hasConnected && this.initialPreparation && !this.preparationExpired)
+        void this.reconcileInitialReads(socket);
+      else
+        this.invalidateAll(
+          this.hasConnected
+            ? 'socket-reconnected'
+            : this.preparationExpired
+              ? 'initial-preparation-expired'
+              : 'initial-unprepared',
+        );
+      this.hasConnected = true;
+      this.lastSequence = message.sequence;
+      for (const finish of this.readyWaiters) finish();
+      return;
+    }
+    if (message.sequence <= this.lastSequence) return;
+    if (message.sequence > this.lastSequence + 1) this.invalidateAll('sequence-gap');
+    this.lastSequence = message.sequence;
+    if (message.type === 'records.changed' && message.records)
+      for (const hash of captureRecordQueryDependencies(this.cache, message.records))
+        this.capturedRecords.add(hash);
+    this.editing?.receive(payload);
 
-      switch (message.type) {
-        case 'records.changed':
-          void this.revalidateDrafts?.(message.records);
-          if (!this.hasRecordNotice) this.commitIds = message.commitIds;
-          else if (this.commitIds?.[0] !== message.commitIds?.[0]) this.commitIds = undefined;
-          this.hasRecordNotice = true;
-          this.records =
-            this.records === undefined || message.records === undefined
-              ? undefined
-              : mergeRecordScopes(this.records, message.records);
-          this.relations =
-            this.relations === undefined || message.relations === undefined
-              ? undefined
-              : mergeRecordScopes(this.relations, message.relations);
-          this.schedule('records');
+    switch (message.type) {
+      case 'records.changed':
+        void this.revalidateDrafts?.(message.records);
+        if (!this.hasRecordNotice) this.commitIds = message.commitIds;
+        else if (this.commitIds?.[0] !== message.commitIds?.[0]) this.commitIds = undefined;
+        this.hasRecordNotice = true;
+        this.records =
+          this.records === undefined || message.records === undefined
+            ? undefined
+            : mergeRecordScopes(this.records, message.records);
+        this.relations =
+          this.relations === undefined || message.relations === undefined
+            ? undefined
+            : mergeRecordScopes(this.relations, message.relations);
+        this.schedule('records');
+        break;
+      case 'preferences.changed':
+        this.preferenceVersion = this.pending.has('preferences')
+          ? this.preferenceVersion !== undefined && message.preferenceVersion !== undefined
+            ? Math.max(this.preferenceVersion, message.preferenceVersion)
+            : undefined
+          : message.preferenceVersion;
+        this.schedule('preferences');
+        break;
+      case 'operations.changed':
+        this.schedule('operations');
+        break;
+      case 'workflows.changed':
+        this.schedule(
+          'workflow-tasks',
+          'workflow-runs',
+          'workflow-history',
+          'workflows',
+          'workflow',
+          'workflow-actions-catalogue',
+          'record-actions',
+        );
+        break;
+      case 'navigation.changed':
+        this.schedule('navigation', 'resources');
+        break;
+      case 'presentation.changed':
+        if (!message.resources || !presentationFilters(message.resources)) {
+          this.invalidateAll('invalid-presentation-resources');
           break;
-        case 'preferences.changed':
-          this.preferenceVersion = this.pending.has('preferences')
-            ? this.preferenceVersion !== undefined && message.preferenceVersion !== undefined
-              ? Math.max(this.preferenceVersion, message.preferenceVersion)
-              : undefined
-            : message.preferenceVersion;
-          this.schedule('preferences');
-          break;
-        case 'operations.changed':
-          this.schedule('operations');
-          break;
-        case 'workflows.changed':
-          this.schedule(
-            'workflow-tasks',
-            'workflow-runs',
-            'workflow-history',
-            'workflows',
-            'workflow',
-            'workflow-actions-catalogue',
-            'record-actions',
-          );
-          break;
-        case 'navigation.changed':
-          this.schedule('navigation', 'resources');
-          break;
-        case 'presentation.changed':
-          if (!message.resources || !presentationFilters(message.resources)) {
-            this.invalidateAll('invalid-presentation-resources');
-            break;
-          }
-          for (const path of message.resources) this.presentationPaths.add(path);
-          if (message.resources.length) this.schedule('presentation-resources');
-          break;
-        case 'metadata.changed':
-          void this.session.refresh?.().catch(() => undefined);
-          void this.revalidateDrafts?.();
-          this.preserveRecordDisplay = false;
-          this.commitIds = undefined;
-          this.hasRecordNotice = true;
-          this.records = undefined;
-          this.relations = undefined;
-          this.schedule(
-            'metadata',
-            'pipelines',
-            'resources',
-            'presentation',
-            'configuration',
-            'identity',
-            'records',
-            'translations',
-            'record-actions',
-          );
-          break;
-        case 'resync':
-          this.invalidateAll(message.reason ?? 'server-resync');
-          break;
-      }
-    };
+        }
+        for (const path of message.resources) this.presentationPaths.add(path);
+        if (message.resources.length) this.schedule('presentation-resources');
+        break;
+      case 'metadata.changed':
+        void this.session.refresh?.().catch(() => undefined);
+        void this.revalidateDrafts?.();
+        this.preserveRecordDisplay = false;
+        this.commitIds = undefined;
+        this.hasRecordNotice = true;
+        this.records = undefined;
+        this.relations = undefined;
+        this.schedule(
+          'metadata',
+          'pipelines',
+          'resources',
+          'presentation',
+          'configuration',
+          'identity',
+          'records',
+          'translations',
+          'record-actions',
+        );
+        break;
+      case 'resync':
+        this.invalidateAll(message.reason ?? 'server-resync');
+        break;
+    }
+  }
 
-    socket.onclose = (event) => {
-      this.note('socket-close', {
-        code: event.code,
-        reason: event.code === 1008 ? 'authorization' : 'transport-close',
-      });
-      if (this.socket !== socket) return;
-      if (this.connectedSocket === socket) this.connectedSocket = undefined;
-      this.editing?.disconnected();
-      if (this.socket === socket) this.socket = undefined;
-      if (this.stopped) return;
-      if (event.code === 1008) {
-        this.session.expire();
-        this.stop();
-        return;
-      }
-      this.retryTimer = window.setTimeout(() => {
-        this.retryTimer = undefined;
-        this.connect();
-      }, 5000);
-    };
+  private onTransportClosed(socket: WebSocket, event: CloseEvent): void {
+    this.note('socket-close', {
+      code: event.code,
+      reason: event.code === 1008 ? 'authorization' : 'transport-close',
+    });
+    if (this.connectedSocket === socket) this.connectedSocket = undefined;
+    this.editing?.disconnected();
+    if (event.code === 1008) {
+      this.session.expire();
+      this.stop();
+    }
   }
 
   private schedule(...keys: string[]): void {
