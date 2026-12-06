@@ -270,3 +270,63 @@ test('removing an active control closes its floating validation message', async 
   await expect(child).toHaveCount(0);
   await expect(tooltip).toHaveCount(0);
 });
+
+test('icon picker centers glyphs, shows scrolling on demand and appends the next page', async ({
+  page,
+}) => {
+  const form = page.locator('[data-settings-create] form');
+  await form.getByRole('button', { name: 'Иконка', exact: true }).click();
+  const picker = page.getByRole('dialog', { name: 'Иконка' });
+  const searchButton = picker.getByRole('button', { name: 'Поиск иконок…' });
+  const search = picker.getByRole('searchbox', { name: 'Поиск иконок…' });
+  await expect(searchButton).toBeFocused();
+  await expect(picker.getByRole('button', { name: '12-hours', exact: true })).toBeVisible();
+  await expect(picker.getByRole('button', { name: 'Ещё', exact: true })).toHaveCount(0);
+
+  const viewport = picker.getByRole('region', { name: 'Иконка' });
+  const entries = viewport.getByRole('button');
+  const scrollbar = picker.locator('[data-orientation="vertical"]');
+  await expect(entries).toHaveCount(196);
+  await expect(entries.nth(6).locator('svg')).toBeVisible();
+  const centerOffsets = await entries.evaluateAll((buttons) =>
+    buttons.slice(0, 7).map((button) => {
+      const tile = button.getBoundingClientRect();
+      const glyph = button.querySelector('svg')!.getBoundingClientRect();
+      return [
+        Math.abs(tile.x + tile.width / 2 - glyph.x - glyph.width / 2),
+        Math.abs(tile.y + tile.height / 2 - glyph.y - glyph.height / 2),
+      ];
+    }),
+  );
+  expect(Math.max(...centerOffsets.flat())).toBeLessThan(1);
+  await expect.poll(() => viewport.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+
+  await viewport.hover({ position: { x: 120, y: 80 } });
+  await expect(scrollbar).toHaveCount(0);
+  await page.mouse.wheel(0, 120);
+  await expect(scrollbar).toBeVisible();
+  await expect(scrollbar).toHaveCount(0);
+  await expect(entries).toHaveCount(196);
+
+  const nearEnd = await viewport.evaluate((el) => {
+    el.scrollTop = el.scrollHeight - el.clientHeight - 55;
+    return el.scrollTop;
+  });
+  await expect(entries).toHaveCount(392);
+  await expect.poll(() => viewport.evaluate((el) => el.scrollTop)).toBe(nearEnd);
+
+  await searchButton.click();
+  await search.fill('air-balloon');
+  await expect(entries).toHaveCount(1);
+  await expect(scrollbar).toHaveCount(0);
+  await search.clear();
+  await expect(entries).toHaveCount(196);
+  await expect.poll(() => viewport.evaluate((el) => el.scrollTop)).toBe(0);
+  await viewport.press('End');
+  await expect(entries).toHaveCount(392);
+  await searchButton.click();
+  await search.fill('air-balloon');
+  await entries.first().click();
+  await expect(search).toHaveCount(0);
+  await expect(form.locator('.icon-picker__trigger .tabler-icon-air-balloon')).toBeVisible();
+});
