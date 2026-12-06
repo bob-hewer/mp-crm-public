@@ -308,11 +308,12 @@ async function focusDeferredColumn(event: FocusEvent, key: string) {
 }
 const virtual = useVirtualContent(scroll, () => displayedRecords.value.map((record) => record.id), {
   estimate: () => (props.rowHeight === 'large' ? 100 : props.rowHeight === 'medium' ? 52 : 36),
-  offset: 36,
+  scrollMargin: () => stickyHeaderHeight.value || 36,
 });
 const virtualRows = computed(() =>
-  displayedRecords.value.map((record) => ({
+  displayedRecords.value.map((record, index) => ({
     record,
+    index,
     visible: virtual.visible.value.has(record.id) || retainedFields.value.has(record.id),
     height: virtual.height(record.id),
   })),
@@ -758,7 +759,7 @@ onScopeDispose(() => {
           <!-- Only parent-owned row inputs belong in this memo. Field editors
                retain their own reactive effects; arbitrary slots bypass it. -->
           <component
-            v-for="{ record, visible, height } in virtualRows"
+            v-for="{ record, index, visible, height } in virtualRows"
             :key="`${metadata.key}:${record.id}`"
             :is="visible ? RecordDraftScope : 'tr'"
             @retained="retainFields(record.id, $event)"
@@ -771,6 +772,7 @@ onScopeDispose(() => {
               visible,
               visible ? undefined : height,
               record,
+              index,
               metadata,
               columns,
               contentColumns,
@@ -790,7 +792,8 @@ onScopeDispose(() => {
           >
             <tr
               v-if="visible"
-              :ref="(element) => virtual.measure(record.id, element as Element | null)"
+              :ref="virtual.measure"
+              :data-virtual-index="index"
               :data-virtual-item="record.id"
               @focusin="focusRow($event, record.id)"
               :style="

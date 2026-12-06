@@ -95,13 +95,25 @@ const tableRecords: RecordEnvelope[] = Array.from({ length: tableCount }, (_, in
         values: { ...record.values, name: `Проверка контекста ${index + 1}` },
       },
 );
+const kanbanCount = Math.min(
+  100,
+  Math.max(3, Number(new URLSearchParams(location.search).get('kanbanRows')) || 3),
+);
 let boardRecords: RecordEnvelope[] = [
   record,
-  ...[2, 3].map((n) => ({
-    ...record,
-    id: `00000000-0000-4000-8000-00000000000${n}`,
-    values: { ...record.values, name: `Карточка ${n}` },
-  })),
+  ...Array.from({ length: kanbanCount - 1 }, (_, offset) => {
+    const index = offset + 2;
+    const name = `Карточка ${index}`;
+    return {
+      ...record,
+      id: `00000000-0000-4000-8000-${String(index).padStart(12, '0')}`,
+      values: {
+        ...record.values,
+        name:
+          kanbanCount > 3 && index % 4 === 0 ? `${name} ${'Длинное название '.repeat(5)}` : name,
+      },
+    };
+  }),
 ];
 installDragFeedback();
 // A held preview makes CSS displacement inspectable without mutating real data.

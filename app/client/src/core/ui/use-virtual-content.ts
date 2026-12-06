@@ -1,35 +1,95 @@
-import { computed, nextTick, onScopeDispose, ref, shallowRef, watch, type Ref } from 'vue';
+import {
+  observeElementOffset,
+  observeElementRect,
+  useVirtualizer,
+  type Virtualizer,
+} from '@tanstack/vue-virtual';
+import { computed, onScopeDispose, ref, watch, type ComponentPublicInstance, type Ref } from 'vue';
 
 /** Keep lightweight size placeholders; mount expensive contents only near the viewport. */
 export function useVirtualContent(
   root: Ref<HTMLElement | undefined>,
   keys: () => readonly string[],
-  options: { estimate: () => number; gap?: number; offset?: number; retainVisited?: boolean },
+  options: {
+    estimate: () => number;
+    gap?: number;
+    scrollMargin?: () => number;
+    retainVisited?: boolean;
+  },
 ) {
-  const top = ref(0);
-  const viewport = ref(0);
-  const sizes = shallowRef(new Map<string, number>());
+  const itemKeys = computed(keys);
   const measuredEstimate = ref<number>();
+  const estimatedSize = computed(() => measuredEstimate.value ?? options.estimate());
   const retained = new Set<string>();
   const pinned = ref<string>();
-  let observer: ResizeObserver | undefined;
-  const elements = new Map<string, HTMLElement>();
-  const offsets = computed(() => {
-    let position = options.offset ?? 0;
-    return keys().map((key) => {
-      const height = sizes.value.get(key) ?? measuredEstimate.value ?? options.estimate();
-      const item = { key, start: position, end: position + height };
-      position = item.end + (options.gap ?? 0);
-      return item;
-    });
-  });
+  let firstMeasurements: Map<string, number> | undefined;
+
+  function measureElement(
+    element: HTMLElement,
+    entry: ResizeObserverEntry | undefined,
+    instance: Virtualizer<HTMLElement, HTMLElement>,
+  ) {
+    const key = instance.options.getItemKey(instance.indexFromElement(element)) as string;
+    const cached = instance.itemSizeCache.get(key);
+    // Ref registration and hidden elements have no settled size. Retain the
+    // estimate until the observer delivers a positive measurement.
+    const height =
+      entry && (entry.borderBoxSize[0]?.blockSize ?? element.getBoundingClientRect().height);
+    if (!height || height < 0) return cached ?? estimatedSize.value;
+    if (measuredEstimate.value === undefined) {
+      if (!firstMeasurements) {
+        const sample = new Map<string, number>();
+        firstMeasurements = sample;
+        queueMicrotask(() => {
+          if (firstMeasurements !== sample) return;
+          firstMeasurements = undefined;
+          const heights = [...sample.values()].sort((a, b) => a - b);
+          // Keep the first measured sizes even when they matched the original estimate.
+          for (const [key, height] of sample) instance.itemSizeCache.set(key, height);
+          measuredEstimate.value = heights[Math.floor(heights.length / 2)];
+        });
+      }
+      firstMeasurements.set(key, height);
+    }
+    return height;
+  }
+
+  const virtual = useVirtualizer<HTMLElement, HTMLElement>(
+    computed(() => {
+      const currentKeys = itemKeys.value;
+      const fallback = estimatedSize.value;
+      return {
+        count: currentKeys.length,
+        getItemKey: (index: number) => currentKeys[index]!,
+        getScrollElement: () => root.value ?? null,
+        estimateSize: () => fallback,
+        initialRect: { width: 0, height: 1 },
+        overscan: 2,
+        gap: options.gap ?? 0,
+        scrollMargin: options.scrollMargin?.() ?? 0,
+        indexAttribute: 'data-virtual-index',
+        measureElement,
+        // Changing a placeholder can expose another card at the same observer depth.
+        useAnimationFrameWithResizeObserver: true,
+        // Physical rows and cards control layout and native scroll anchoring.
+        scrollToFn: () => {},
+        observeElementRect: (instance, notify) =>
+          observeElementRect(instance, ({ width }) =>
+            notify({ width, height: Math.max(1, instance.scrollElement?.clientHeight ?? 0) }),
+          ),
+        observeElementOffset: (instance, notify) => {
+          const dispose = observeElementOffset(instance, notify);
+          notify(instance.scrollElement?.scrollTop ?? 0, false);
+          return dispose;
+        },
+      };
+    }),
+  );
+  const instance = virtual.value;
+  instance.shouldAdjustScrollPositionOnItemSizeChange = () => false;
+
   const visible = computed(() => {
-    const items = offsets.value;
-    let first = items.findIndex((item) => item.end >= top.value);
-    if (first < 0) first = Math.max(0, items.length - 1);
-    let last = first;
-    while (last < items.length && items[last]!.start <= top.value + viewport.value) last++;
-    const result = new Set(items.slice(Math.max(0, first - 2), last + 2).map((item) => item.key));
+    const result = new Set(virtual.value.getVirtualItems().map((item) => item.key as string));
     if (pinned.value) result.add(pinned.value);
     if (options.retainVisited) {
       for (const key of result) retained.add(key);
@@ -37,79 +97,36 @@ export function useVirtualContent(
     }
     return result;
   });
-  function sync() {
-    if (!root.value) return;
-    top.value = root.value.scrollTop;
-    viewport.value = root.value.clientHeight;
-  }
-  function measure(entries: ResizeObserverEntry[]) {
-    let next: Map<string, number> | undefined;
-    for (const entry of entries) {
-      const key = (entry.target as HTMLElement).dataset['virtualItem'];
-      if (!key) {
-        sync();
-        continue;
-      }
-      const height =
-        entry.borderBoxSize[0]?.blockSize ?? entry.target.getBoundingClientRect().height;
-      if (height > 0 && sizes.value.get(key) !== height) {
-        next ??= new Map(sizes.value);
-        next.set(key, height);
-      }
+
+  watch(itemKeys, (current, previous) => {
+    const present = new Set(current);
+    for (const key of previous) {
+      if (present.has(key)) continue;
+      retained.delete(key);
+      firstMeasurements?.delete(key);
+      instance.itemSizeCache.delete(key);
     }
-    if (next) {
-      if (measuredEstimate.value === undefined) {
-        const heights = [...next.values()].sort((a, b) => a - b);
-        measuredEstimate.value = heights[Math.floor(heights.length / 2)];
-      }
-      sizes.value = next;
-    }
-  }
-  watch(
-    root,
-    (element, previous) => {
-      if (previous) {
-        previous.removeEventListener('scroll', sync);
-        observer?.unobserve(previous);
-      }
-      if (!element) return;
-      observer ??= new ResizeObserver(measure);
-      observer.observe(element);
-      for (const node of elements.values()) observer.observe(node);
-      element.addEventListener('scroll', sync, { passive: true });
-      sync();
-    },
-    { flush: 'post' },
-  );
-  watch(keys, (values) => {
-    const present = new Set(values);
-    for (const key of retained) if (!present.has(key)) retained.delete(key);
     if (pinned.value && !present.has(pinned.value)) pinned.value = undefined;
-    void nextTick(sync);
   });
   watch(options.estimate, () => {
-    sizes.value = new Map();
+    firstMeasurements = undefined;
     measuredEstimate.value = undefined;
-    void nextTick(sync);
+    instance.measure();
   });
   onScopeDispose(() => {
-    root.value?.removeEventListener('scroll', sync);
-    observer?.disconnect();
+    firstMeasurements = undefined;
   });
+
   return {
     visible,
-    height: (key: string) => sizes.value.get(key) ?? measuredEstimate.value ?? options.estimate(),
+    height: (key: string) => virtual.value.itemSizeCache.get(key) ?? estimatedSize.value,
     pin: (key: string) => {
       pinned.value = key;
     },
-    measure: (key: string, element: Element | null) => {
-      const previous = elements.get(key);
-      if (previous === element) return;
-      if (previous) observer?.unobserve(previous);
-      if (element instanceof HTMLElement) {
-        elements.set(key, element);
-        observer?.observe(element);
-      } else elements.delete(key);
+    measure: (element: Element | ComponentPublicInstance | null) => {
+      // Function refs run while Vue patches a row, so read the stable instance
+      // without subscribing each row to every virtualizer update.
+      instance.measureElement(element instanceof HTMLElement ? element : null);
     },
   };
 }

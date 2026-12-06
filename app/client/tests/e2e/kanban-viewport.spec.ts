@@ -133,6 +133,57 @@ test('returning from the table shows kanban columns in their final positions imm
   }
 });
 
+test('long kanban columns retain a focused card while moving the content window', async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  await page.setViewportSize({ width: 900, height: 700 });
+  await page.goto(`${fixture}/tests/fixtures/workspace-continuity.html?kanbanRows=80`);
+  await page
+    .locator('.records-workspace-toolbar')
+    .getByRole('button', { name: /^(kanban|канбан|доска)$/i })
+    .click();
+  const lane = page.locator('[data-kanban-option="todo"] .kanban-cards');
+  const cards = lane.locator('.kanban-card');
+  await expect(lane.locator('[data-kanban-record]')).toHaveCount(80);
+  await expect.poll(() => cards.count()).toBeGreaterThan(4);
+  expect(await cards.count()).toBeLessThan(25);
+  expect(
+    await cards.evaluateAll(
+      (elements) => new Set(elements.map((element) => element.getBoundingClientRect().height)).size,
+    ),
+  ).toBeGreaterThan(1);
+
+  const initiallyMounted = await cards.evaluateAll((elements) =>
+    elements.map((element) => element.getAttribute('data-kanban-record')),
+  );
+  const first = cards.first();
+  await first.focus();
+  await expect(first).toBeFocused();
+  await lane.evaluate((element) => (element.scrollTop = 1900));
+  await expect.poll(() => lane.evaluate((element) => element.scrollTop)).toBeGreaterThan(1750);
+  await expect
+    .poll(() =>
+      lane.evaluate((element, initial) => {
+        const viewport = element.getBoundingClientRect();
+        return [...element.querySelectorAll('.kanban-card')].some((card) => {
+          const box = card.getBoundingClientRect();
+          return (
+            !initial.includes(card.getAttribute('data-kanban-record')) &&
+            box.bottom > viewport.top &&
+            box.top < viewport.bottom
+          );
+        });
+      }, initiallyMounted),
+    )
+    .toBe(true);
+  await expect(lane.locator('[data-kanban-record]')).toHaveCount(80);
+  expect(await cards.count()).toBeLessThan(25);
+  await expect(first).toBeFocused();
+  expect(errors).toEqual([]);
+});
+
 test('kanban and calendar share rounded corners and equal side and bottom insets while the overlay scrollbar stays synchronized', async ({
   page,
 }, testInfo) => {

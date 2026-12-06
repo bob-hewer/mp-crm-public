@@ -39,6 +39,7 @@
     "@nuxt/ui": "4.13.1",
     "@tabler/icons-vue": "3.55.0",
     "@tanstack/vue-query": "5.108.4",
+    "@tanstack/vue-virtual": "3.13.58",
     "@tiptap/core": "3.35.1",
     "@tiptap/extension-collaboration": "3.35.1",
     "@tiptap/extension-drag-handle": "3.35.1",

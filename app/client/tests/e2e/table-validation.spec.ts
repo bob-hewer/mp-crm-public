@@ -67,3 +67,44 @@ for (const popup of [false, true]) {
     expect(errors).toEqual([]);
   });
 }
+
+test('scrolling a long table keeps the active inline editor and its unsaved text', async ({
+  page,
+}) => {
+  await page.goto(`${fixture}/tests/fixtures/table-validation.html?rows=60`);
+  const viewport = page.locator('.record-table-content');
+  const mounted = viewport.locator('tr[data-virtual-item]');
+  await expect(viewport.locator('tbody tr')).toHaveCount(60);
+  await expect.poll(() => mounted.count()).toBeGreaterThan(8);
+  expect(await mounted.count()).toBeLessThan(20);
+
+  const first = mounted.first();
+  const field = first.locator('[data-column-key="email"]');
+  const editor = field.locator('input');
+  await field.locator('.record-control').click({ position: { x: 200, y: 12 } });
+  await editor.fill('keep-this-draft@example.com');
+  await expect(editor).toBeFocused();
+  const initialHeight = await viewport.evaluate((element) => element.scrollHeight);
+  await viewport.evaluate((element) => (element.scrollTop = 900));
+
+  await expect(mounted.getByText('Запись 30', { exact: true })).toBeVisible();
+  expect(await mounted.count()).toBeLessThan(20);
+  expect(await viewport.evaluate((element) => element.scrollTop)).toBe(900);
+  expect(await viewport.evaluate((element) => element.scrollHeight)).toBe(initialHeight);
+  await expect(editor).toBeFocused();
+  await expect(editor).toHaveValue('keep-this-draft@example.com');
+
+  await viewport.evaluate((element) => (element.scrollTop = 0));
+  await editor.press('Enter');
+  await expect(page.locator('[data-saved-email]')).toHaveText('keep-this-draft@example.com');
+
+  await page.getByRole('combobox', { name: 'Высота строки' }).selectOption('medium');
+  await expect
+    .poll(() =>
+      viewport
+        .locator('.record-table-placeholder')
+        .last()
+        .evaluate((row) => row.getBoundingClientRect().height),
+    )
+    .toBe(52);
+});
