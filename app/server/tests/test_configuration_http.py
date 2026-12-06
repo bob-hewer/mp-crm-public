@@ -690,6 +690,29 @@ def test_navigation_and_localization_publish_together_but_are_projected_per_user
                 },
             }
         }
+        malformed = bundle | {
+            "navigation": [
+                {
+                    "id": link,
+                    "parentId": None,
+                    "kind": "link",
+                    "label": "Calendar",
+                    "target": {"private": "do not echo the input"},
+                    "icon": None,
+                }
+            ]
+        }
+        rejected = await client.post(
+            ROOT + "/plan", headers=case.admin_headers, json={"bundle": malformed}
+        )
+        assert rejected.status_code == HTTPStatus.UNPROCESSABLE_CONTENT
+        error = rejected.json()["error"]
+        assert error["code"] == "CONFIGURATION_INVALID"
+        assert error["message"] == "Navigation target is invalid"
+        assert error["correlationId"] == rejected.headers["X-Request-ID"]
+        assert "details" not in error
+        assert "do not echo the input" not in rejected.text
+
         result = await _publication(client, bundle, case.admin_headers)
         assert result.status_code == HTTPStatus.OK, result.text
         no_grant = await client.get("/api/ui/navigation", headers=case.member_headers)
