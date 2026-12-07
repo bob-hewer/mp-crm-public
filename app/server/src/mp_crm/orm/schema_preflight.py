@@ -120,8 +120,11 @@ def _validate_table_shape(connection: Connection, change: SchemaChange) -> None:
         fail_definition(
             "An applied entity has an incompatible record identity reference"
         )
+    moving = {item.before.key for item in change.expression_retypes}
+    if any(item.archive.key in actual for item in change.expression_retypes):
+        fail_definition("An unowned column conflicts with the expression archive")
     if any(
-        field.key in actual
+        field.key in actual and field.key not in moving
         for field in change.additions
         if field.type not in RELATION_TYPES
     ):

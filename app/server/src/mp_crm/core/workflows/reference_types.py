@@ -13,7 +13,9 @@ def field_type(decision: RecordDecision, key: str) -> ValueType:
         return ValueType("record_id", ("User",))
     if field.type not in {"relation", "relation_many"}:
         config = (
-            field.result_config if field.type in {"lookup", "rollup"} else field.config
+            field.result_config
+            if field.type in {"lookup", "rollup", "expression"}
+            else field.config
         )
         precision = config.get("precision")
         return ValueType(

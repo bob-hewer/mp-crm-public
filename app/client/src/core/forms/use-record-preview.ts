@@ -1,13 +1,18 @@
 import { computed, onScopeDispose, shallowRef, watch, type InjectionKey, type Ref } from 'vue';
 import type { ObjectDescriptor } from '@core/metadata/contracts';
 import type { RecordEnvelope, RecordValues } from '@core/records/contracts';
+import type { GeneratedDraft } from '@core/records/records-api';
 import { recordsPort } from '@core/runtime/ports';
 import { requireInjection } from '@core/runtime/injection';
 import { useViewActivity } from '@core/runtime/view-activity';
 import { DraftPreviewController, type PreviewState } from './draft-preview-controller';
 import { useLabels } from '@core/i18n/use-labels';
 import { effectiveZone } from '@core/fields/handlers/temporal-handler';
-import { compileExpressionTemplate } from '@core/formulas/expression-template';
+import {
+  compileExpressionTemplate,
+  previewExcelTemplate,
+} from '@core/formulas/expression-template';
+import { loadExcelExpressionEngine } from '@core/formulas/excel-expression';
 
 export const recordPreviewContext = Symbol('Record preview') as InjectionKey<
   Readonly<Ref<PreviewState>>
@@ -25,6 +30,7 @@ export function useRecordPreview(
   draft: () => RecordValues | null,
   inputs: () => readonly DraftPreviewInput[],
   draftRecordId: () => string | undefined = () => undefined,
+  generatedDraft: () => GeneratedDraft | undefined = () => undefined,
 ) {
   const api = requireInjection(recordsPort);
   const labels = useLabels();
@@ -37,11 +43,27 @@ export function useRecordPreview(
   const expressionFields = computed(() =>
     outputs.value.filter((field) => field.type === 'expression'),
   );
+  const fields = computed(() => new Map(metadata().fields.map((field) => [field.key, field])));
+  const excel = shallowRef<Awaited<ReturnType<typeof loadExcelExpressionEngine>>>();
+  watch(
+    () =>
+      active() &&
+      expressionFields.value.some((field) => typeof field.config['source'] === 'string'),
+    async (needed) => {
+      if (needed && !excel.value) {
+        try {
+          excel.value = await loadExcelExpressionEngine();
+        } catch {
+          /* The same expression is evaluated by the preview API. */
+        }
+      }
+    },
+    { immediate: true },
+  );
   const localExpressions = computed(() => {
-    const fields = new Map(metadata().fields.map((field) => [field.key, field]));
     return expressionFields.value.map((field) => ({
       field,
-      render: compileExpressionTemplate(field, fields, Boolean(record())),
+      render: compileExpressionTemplate(field, fields.value, Boolean(record())),
     }));
   });
   const dependencies = computed(() => {
@@ -61,6 +83,7 @@ export function useRecordPreview(
         metadata(),
         record()?.id,
         draftRecordId(),
+        generatedDraft(),
         record()?.version,
         // Virtual dependencies can change the projection without a version bump.
         record()?.values,
@@ -122,23 +145,39 @@ export function useRecordPreview(
     },
     { immediate: true, flush: 'sync' },
   );
+  const draftCreation = shallowRef(new Date().toISOString());
+  watch(draftRecordId, () => {
+    draftCreation.value = new Date().toISOString();
+  });
   onScopeDispose(() => controller.reset());
   return computed<PreviewState>(() => {
     if (state.value.status !== 'pending' || !localExpressions.value.length) return state.value;
     const values = draft();
     if (!values) return state.value;
     const current = record();
-    const inputs = { ...current?.values, ...values };
+    const inputs = { ...current?.values, ...generatedDraft()?.values, ...values };
     const preview = { ...state.value.values };
     for (const { field, render } of localExpressions.value) {
       if (current && !Object.hasOwn(current.expressionNumbers ?? {}, field.key)) continue;
-      const result = render?.(
-        inputs,
-        values,
-        current?.expressionNumbers?.[field.key],
-        current?.expressionCopies?.[field.key] ?? {},
-        current?.createdAt,
-      );
+      const number = current
+        ? current.expressionNumbers?.[field.key]
+        : generatedDraft()?.expressionNumbers[field.key];
+      const copies = current?.expressionCopies?.[field.key] ?? {};
+      const result = render?.(inputs, values, number, copies, current?.createdAt);
+      if (result === undefined && excel.value) {
+        const local = previewExcelTemplate(
+          excel.value,
+          field,
+          fields.value,
+          Boolean(current),
+          inputs,
+          values,
+          number,
+          copies,
+          current?.createdAt ?? draftCreation.value,
+        );
+        if (local !== undefined) preview[field.key] = local;
+      }
       if (result !== undefined) preview[field.key] = result;
     }
     return { ...state.value, values: preview };

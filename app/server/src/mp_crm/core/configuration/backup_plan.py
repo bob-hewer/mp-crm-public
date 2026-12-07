@@ -224,14 +224,15 @@ class RestorePlan:
         }
         if not keys:
             return
+        absent = object()
         for identity, row in incoming.items():
             values = cast("Row", row["values"])
             before = cast("Row", existing.get(identity, {}).get("values", {}))
             self.expression_values.update(
                 (identity, f"{owner}.{key}")
                 for key in keys
-                if values.get(key) is not None
-                and (identity in changed or values[key] == before.get(key))
+                if key in values
+                and (identity in changed or values[key] == before.get(key, absent))
             )
 
     def describe_record_schema(

@@ -56,6 +56,42 @@ class AuthorizedRecordCommands:
         self._deadline_jobs = ports.deadline_jobs
         self._board_transitions = ports.board_transitions
 
+    async def reserve_generated_draft(
+        self, actor_id: UUID, object_key: str, record_id: UUID, model_revision: str
+    ) -> dict[str, object]:
+        async def operation() -> dict[str, object]:
+            decision = await self._authorization.resolve(actor_id, object_key)
+            decision.validate_values({}, "create")
+            require_model_revision(decision, model_revision)
+            values, numbers = await self._writer.reserve_generated_draft(
+                decision.definition, record_id, actor_id
+            )
+            return {
+                "values": {
+                    key: value
+                    for key, value in values.items()
+                    if decision.field_readable(key)
+                },
+                "expressionNumbers": {
+                    key: value
+                    for key, value in numbers.items()
+                    if decision.field_readable(key)
+                },
+            }
+
+        return await self._uow.execute(operation)
+
+    async def discard_generated_draft(
+        self, actor_id: UUID, object_key: str, record_id: UUID
+    ) -> None:
+        async def operation() -> None:
+            decision = await self._authorization.resolve(actor_id, object_key)
+            await self._writer.discard_generated_draft(
+                decision.definition, record_id, actor_id
+            )
+
+        await self._uow.execute(operation)
+
     async def create(
         self,
         actor_id: UUID,

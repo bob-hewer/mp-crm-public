@@ -6,7 +6,7 @@ import { blocksCachedData } from '@core/http/errors';
 import { createCommandKey } from '@core/http/idempotency-key';
 import { useMobileLayout } from '@core/layouts/use-mobile-layout';
 import { recordFieldValues } from '@core/layouts/record-layout';
-import { computed, inject, ref, watch, type Component } from 'vue';
+import { computed, inject, onBeforeUnmount, ref, watch, type Component } from 'vue';
 import { useQuery, useQueryClient } from '@tanstack/vue-query';
 import { useObject, useLayout } from '../use-record-queries';
 import { useCreationTitle } from '../use-creation-title';
@@ -27,6 +27,8 @@ import {
 import { sameValue } from '../value-equality';
 import { recordDetailRoute } from '@core/routing/routes';
 import { routerKey } from 'vue-router';
+import type { GeneratedDraft } from '../records-api';
+import { expressionTags } from '@core/formulas/expression-template';
 import type { ReminderRule } from '../task-reminders';
 import type { Filter, RecordEnvelope, RecordValues } from '../contracts';
 import { invalidateRecords } from '@core/query/invalidation';
@@ -118,7 +120,8 @@ const ready = computed(
     !!descriptor.value &&
     !(props.filters?.length && context.isPending.value) &&
     (!needsLayout.value || !!layout.data.value) &&
-    !(titleNumber.needed.value && titleNumber.isFetching.value),
+    !(titleNumber.needed.value && titleNumber.isFetching.value) &&
+    (!needsGeneratedDraft.value || Boolean(generatedDraft.value)),
 );
 const needsLayout = computed(
   () => !command.value && (!props.formLayout || props.objectKey === 'Task'),
@@ -133,11 +136,70 @@ const favorite = ref(false);
 // effective request, including destination, column and metadata revision.
 let attempt: { signature: string; key: string } | undefined;
 const draftRecordId = ref(crypto.randomUUID());
+const needsGeneratedDraft = computed(
+  () =>
+    descriptor.value?.fields.some(
+      (field) =>
+        field.type === 'uuid' ||
+        field.type === 'auto_number' ||
+        (field.type === 'expression' &&
+          expressionTags
+            .safeParse(field.config['tags'])
+            .data?.some((tag) => tag.kind === 'number')),
+    ) ?? false,
+);
+const generatedDraft = ref<GeneratedDraft>();
+const draftError = ref<unknown>();
+type Reservation = { key: string; id: string; request: Promise<GeneratedDraft> };
+let reservation: Reservation | undefined;
+function releaseDraft(item = reservation) {
+  if (!item) return;
+  if (reservation === item) reservation = undefined;
+  void item.request
+    .then(
+      () => api.discardGeneratedDraft(item.key, item.id),
+      () => undefined,
+    )
+    .catch(() => undefined);
+}
+function prepareDraft() {
+  const model = descriptor.value;
+  draftError.value = undefined;
+  generatedDraft.value = undefined;
+  if (!model || !needsGeneratedDraft.value) return;
+  const id = draftRecordId.value;
+  const item = {
+    key: model.key,
+    id,
+    request: api.reserveGeneratedDraft(model.key, model.modelRevision, id),
+  };
+  reservation = item;
+  void item.request.then(
+    (data) => {
+      if (reservation === item) generatedDraft.value = data;
+    },
+    (error: unknown) => {
+      if (reservation === item) draftError.value = error;
+    },
+  );
+}
 function resetIdentity() {
+  releaseDraft();
   attempt = undefined;
   draftRecordId.value = crypto.randomUUID();
 }
-watch(() => props.objectKey, resetIdentity);
+watch(() => props.objectKey, resetIdentity, { flush: 'sync' });
+watch(
+  () => [
+    descriptor.value?.key,
+    descriptor.value?.modelRevision,
+    draftRecordId.value,
+    needsGeneratedDraft.value,
+  ],
+  prepareDraft,
+  { immediate: true },
+);
+onBeforeUnmount(() => releaseDraft());
 const dirty = ref(false);
 const pipelineId = ref<string>();
 const pipelineValues = ref<Record<string, string>>({});
@@ -352,17 +414,23 @@ async function save(values: RecordValues, notify = true): Promise<boolean> {
           (!metadata.data.value || blocksCachedData(metadata.error.value))) ||
         (props.filters?.length && context.error.value) ||
         (titleNumber.needed.value && titleNumber.error.value) ||
+        draftError ||
         (needsLayout &&
           layout.error.value &&
           (!layout.data.value || blocksCachedData(layout.error.value)))
       "
       :error="
-        metadata.error.value ?? context.error.value ?? titleNumber.error.value ?? layout.error.value
+        metadata.error.value ??
+        context.error.value ??
+        titleNumber.error.value ??
+        draftError ??
+        layout.error.value
       "
       @retry="
         metadata.refetch();
         layout.refetch();
         titleNumber.refetch();
+        if (draftError) prepareDraft();
         if (props.filters?.length) context.refetch();
       "
     />
@@ -401,6 +469,7 @@ async function save(values: RecordValues, notify = true): Promise<boolean> {
         :explicit-save="card"
         :descriptor="descriptor"
         :draft-record-id="draftRecordId"
+        :generated-draft="generatedDraft"
         :form-layout="formLayout"
         :task-crm-object="crmObject"
         :task-board-id="taskPlacement?.boardId"

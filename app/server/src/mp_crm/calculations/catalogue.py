@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 
 from mp_crm.calculations.condition_contract import calculation_conditions
 from mp_crm.calculations.errors import CalculationError, CalculationLimitError
+from mp_crm.calculations.excel import compile_excel
 from mp_crm.calculations.parser import parse
 from mp_crm.calculations.paths import resolve_path
 from mp_crm.calculations.type_checker import check, compatible, kind
@@ -20,6 +21,7 @@ from mp_crm.relations.graph import PreparedRelations, RelationGraph
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
 
+    from mp_crm.calculations.excel import ExcelExpression
     from mp_crm.calculations.expression_template import ExpressionTemplate
     from mp_crm.calculations.paths import CalculationPath, PathStep
     from mp_crm.calculations.specs import CalculationSpec
@@ -48,6 +50,7 @@ class CalculationNode:
     filter_definition: ObjectDefinition | None = None
     filters: tuple[FilterNode, ...] = ()
     tag_programs: tuple[tuple[str, CheckedProgram], ...] = ()
+    excel: ExcelExpression | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -315,9 +318,17 @@ class CalculationCatalogue(PublishedGraph):
         filter_definition: ObjectDefinition | None = None
         filters: tuple[FilterNode, ...] = ()
         tag_programs: dict[str, CheckedProgram] = {}
+        excel = None
         if spec.template is not None:
             tag_programs = _expression_programs(spec.template, reference, paths)
-            result = replace(field, result_type="short_text", result_config={})
+            excel = _compile_excel_template(spec.template, reference, tag_programs)
+            result_type = excel.result if excel is not None else "short_text"
+            result = replace(
+                field,
+                result_type=result_type,
+                result_config={"precision": 12} if result_type == "decimal" else {},
+                query_search=field.query_search and result_type == "short_text",
+            )
         elif spec.kind == "formula":
             program = check(parse(spec.expression), reference)
             if not compatible(program.result, kind(field.type)):
@@ -360,6 +371,7 @@ class CalculationCatalogue(PublishedGraph):
             filter_definition,
             filters,
             tuple(tag_programs.items()),
+            excel,
         )
         return result, node
 
@@ -450,6 +462,26 @@ class CalculationCatalogue(PublishedGraph):
                     result.add(address[0])
                     changed = True
         return frozenset(key for key, _ in self.nodes if key in result)
+
+
+def _compile_excel_template(
+    template: ExpressionTemplate,
+    reference: Callable[[str], str],
+    programs: dict[str, CheckedProgram],
+) -> ExcelExpression | None:
+    if template.source is None:
+        return None
+    tag_types = {
+        tag.id: kind(reference(tag.path))
+        if tag.kind == "field"
+        else programs[tag.id].result
+        if tag.kind == "formula"
+        else "number"
+        if tag.kind == "number"
+        else "string"
+        for tag in template.tags
+    }
+    return compile_excel(template.source, tag_types)
 
 
 def _expression_programs(
@@ -544,7 +576,9 @@ def derived_result(
         raise CalculationError(error_message)
     field_type = source.value_type
     config = dict(
-        source.result_config if source.type in {"lookup", "rollup"} else source.config
+        source.result_config
+        if source.type in {"lookup", "rollup", "expression"}
+        else source.config
     )
     if spec.kind == "lookup":
         return _lookup_result(path, field_type, config)

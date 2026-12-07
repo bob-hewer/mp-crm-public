@@ -99,9 +99,32 @@ export function setEntityField(
       entity.indexes = [...indexes, { key: indexKey, fields: [key], unique: true }];
     }
   }
-  entity.fields[key] = field;
   const locale = (next.translations[localeKey] ??= { common: {}, entities: {} });
   const entry = (locale.entities[entityKey] ??= { fields: {} });
+  const transition = field.config?.['archivePrevious'];
+  if (
+    field.type === 'expression' &&
+    transition &&
+    typeof transition === 'object' &&
+    'key' in transition &&
+    typeof transition.key === 'string' &&
+    'type' in transition &&
+    typeof transition.type === 'string' &&
+    !Object.hasOwn(entity.fields, transition.key)
+  ) {
+    const archive = transition.key;
+    entity.fields[archive] = {
+      type: transition.type,
+      config: transition.type === 'decimal' ? { precision: 12 } : {},
+      archived: !('visible' in transition && transition.visible === true),
+      editability: 'read_only',
+      api: { read: true, write: false },
+      presentation: { inlineEditable: false },
+    };
+    entry.fields[archive] = `${label}_${transition.type}`;
+    field = { ...field, config: { ...field.config, archivePrevious: archive } };
+  }
+  entity.fields[key] = field;
   entry.fields[key] = label;
   return next;
 }

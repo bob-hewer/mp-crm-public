@@ -13,6 +13,7 @@ from uuid import UUID
 from zoneinfo import ZoneInfo
 
 from mp_crm.calculations.errors import CalculationError, CalculationLimitError
+from mp_crm.calculations.excel import evaluate_excel
 from mp_crm.calculations.expression_state import (
     ExpressionCopy,
     ExpressionState,
@@ -20,6 +21,7 @@ from mp_crm.calculations.expression_state import (
     template_revision,
 )
 from mp_crm.calculations.expression_template import DATE_FORMATS
+from mp_crm.calculations.field_value import value_field
 from mp_crm.calculations.interpreter import Budget, evaluate, scalar_order
 from mp_crm.calculations.lookup_state import LookupState
 from mp_crm.calculations.numeric import bounded, rational
@@ -505,26 +507,36 @@ class CalculationEngine:
             rebuilding or reference == self._new_expression_record
         ):
             return record_field_value(row, node.field_key), set()
-        if previous is not None and previous.revision != revision and not rebuilding:
+        if (
+            previous is not None
+            and previous.revision != revision
+            and not rebuilding
+            and not previous.retype_pending
+        ):
             return record_field_value(row, node.field_key), _decode_witnesses(
                 previous.witnesses
             )
         number = (
             previous.number if previous is not None and template.has_number else None
         )
+        if number is None and template.has_number and row.draft_record_id is not None:
+            reserved = row.expression_numbers.get(field.key)
+            if reserved is None:
+                return None, set()
+            number = int(reserved)
         if number is None and template.has_number:
             number = (
                 await self._expression_number(reference, field, rebuilding)
                 if self._expression_number
                 else template.start
             )
-        text, copies, witnesses = await self._expression_tags(
+        result, copies, witnesses = await self._expression_tags(
             row, node, template, number, previous
         )
         state = ExpressionState(revision, number, copies, _encode_witnesses(witnesses))
         if state != previous:
             self.expression_changes[(reference, node.field_key)] = state
-        return text, witnesses
+        return result, witnesses
 
     async def _expression_state_for(
         self, reference: RecordReference, field: FieldDefinition
@@ -542,52 +554,64 @@ class CalculationEngine:
         template: ExpressionTemplate,
         number: int | None,
         previous: ExpressionState | None,
-    ) -> tuple[str, dict[str, ExpressionCopy], set[Witness]]:
+    ) -> tuple[object, dict[str, ExpressionCopy], set[Witness]]:
         reference = RecordReference(row.object_key, row.id)
         paths = dict(node.paths)
         programs = dict(node.tag_programs)
         copies: dict[str, ExpressionCopy] = {}
         witnesses: set[Witness] = set()
-        chunks: list[str] = []
+        texts: dict[str, str] = {}
+        values: dict[str, object] = {}
         for tag in template.tags:
             self.budget.spend()
             if tag.kind == "field":
                 saved = previous.copies.get(tag.id) if previous is not None else None
-                text, used, copy = await self._expression_source(
-                    reference, tag, paths[tag.path], saved
+                path = paths[tag.path]
+                value, used, copy = await self._expression_source(
+                    reference, tag, path, saved, typed=node.excel is not None
                 )
                 if copy is not None:
                     copies[tag.id] = copy
                 witnesses.update(used)
+                text = template_text(value)
             elif tag.kind == "formula":
-                text, used = await self._expression_formula(
+                value, used = await self._expression_formula(
                     reference, programs[tag.id], paths
                 )
                 witnesses.update(used)
+                text = template_text(value)
             elif tag.kind == "number":
+                value = number
                 text = str(number).zfill(tag.digits)
             elif tag.kind == "date":
                 text = row.created_at.astimezone(ZoneInfo(template.time_zone)).strftime(
                     DATE_FORMATS[tag.date]
                 )
+                value = text
             else:
-                text = tag.text
-            chunks.append(text)
-        return "".join(chunks), copies, witnesses
+                value = text = tag.text
+            texts[tag.id] = text
+            values[tag.id] = value
+        result = (
+            evaluate_excel(node.excel, values, texts)
+            if node.excel is not None
+            else "".join(texts.values())
+        )
+        return result, copies, witnesses
 
     async def _expression_formula(
         self,
         reference: RecordReference,
         program: CheckedProgram,
         paths: dict[str, CalculationPath],
-    ) -> tuple[str, set[Witness]]:
+    ) -> tuple[object, set[Witness]]:
         inputs: dict[str, object] = {}
         witnesses: set[Witness] = set()
         for name in program.references:
             value, used = await self.reference_value(reference, paths[name])
             inputs[name] = rational(value) if isinstance(value, Decimal) else value
             witnesses.update(used)
-        return template_text(evaluate(program.program, inputs, self.budget)), witnesses
+        return evaluate(program.program, inputs, self.budget), witnesses
 
     async def _expression_source(
         self,
@@ -595,15 +619,43 @@ class CalculationEngine:
         tag: ExpressionTag,
         path: CalculationPath,
         saved: ExpressionCopy | None,
-    ) -> tuple[str, set[Witness], ExpressionCopy | None]:
+        *,
+        typed: bool,
+    ) -> tuple[object, set[Witness], ExpressionCopy | None]:
+        def saved_value(copy: ExpressionCopy) -> object:
+            if not typed or path.field_key is None:
+                return copy.value
+            field = value_field(self.catalogue.field(path.target_key, path.field_key))
+            if field.type in {
+                "short_text",
+                "long_text",
+                "enum",
+                "url",
+                "email",
+                "phone",
+                "uuid",
+                "auto_number",
+            }:
+                return copy.value
+            if not copy.value:
+                return None
+            wire = (
+                copy.value == "true"
+                if field.type == "boolean"
+                else int(copy.value)
+                if field.type in {"integer", "duration"}
+                else copy.value
+            )
+            return decode(field, wire)
+
         if tag.mode == "sync":
             value, witnesses = await self.reference_value(reference, path)
-            return template_text(value), witnesses, None
+            return value, witnesses, None
         matching = (
             saved is not None and saved.path == tag.path and saved.mode == tag.mode
         )
         if matching and tag.mode == "copy_once" and saved is not None:
-            return saved.value, _decode_witnesses(saved.witnesses), saved
+            return saved_value(saved), _decode_witnesses(saved.witnesses), saved
         targets, _ = await self.targets(reference, path)
         address = (reference, id(path))
         fingerprint = self._path_fingerprints[address]
@@ -619,11 +671,11 @@ class CalculationEngine:
                 else saved.fingerprint == fingerprint
             )
         ):
-            return saved.value, _decode_witnesses(saved.witnesses), saved
+            return saved_value(saved), _decode_witnesses(saved.witnesses), saved
         value, witnesses = await self.reference_value(reference, path)
         text = template_text(value)
         if tag.mode == "copy_once" and not targets:
-            return text, witnesses, None
+            return value, witnesses, None
         copy = ExpressionCopy(
             tag.path,
             tag.mode,
@@ -632,7 +684,7 @@ class CalculationEngine:
             _encode_witnesses(witnesses),
             edges,
         )
-        return text, witnesses, copy
+        return value, witnesses, copy
 
     async def _keep_lookup(
         self,

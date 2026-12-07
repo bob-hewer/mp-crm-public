@@ -149,7 +149,14 @@ export function compileLocalExpression(
     return (read) => read(key);
   }
   parseFormula(source, {
-    functions: { ...formulaFunctions, ref: [1, 1], number: [1, 1], string: [1, 1], array: [1, 1] },
+    functions: {
+      ...formulaFunctions,
+      ...(scope === 'condition' ? { ABS: [1, 1], IF: [3, 3] } : {}),
+      ref: [1, 1],
+      number: [1, 1],
+      string: [1, 1],
+      array: [1, 1],
+    },
     emit({ kind, token, arity }) {
       const args = stack.splice(stack.length - arity, arity);
       const left = args[0]!,
@@ -171,7 +178,9 @@ export function compileLocalExpression(
           break;
         case 'call':
           if (token === 'elapsedSeconds') invalid();
-          if (token === 'ref') stack.push(reference(text(left(invalid))));
+          if (token === 'IF')
+            stack.push((read) => (left(read) === true ? right(read) : args[2]!(read)));
+          else if (token === 'ref') stack.push(reference(text(left(invalid))));
           else if (token === 'coalesce')
             stack.push((read) => {
               for (const arg of args) {
@@ -183,7 +192,7 @@ export function compileLocalExpression(
           else
             stack.push((read) =>
               call(
-                token,
+                token === 'ABS' ? 'abs' : token,
                 args.map((a) => a(read)),
               ),
             );

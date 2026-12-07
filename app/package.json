@@ -62,6 +62,7 @@
     "@vueuse/core": "14.4.0",
     "date-fns": "4.4.0",
     "exceljs-community": "5.2.3",
+    "formualizer": "0.17.0",
     "gridstack": "14.0.0",
     "libphonenumber-js": "1.13.18",
     "papaparse": "^5.7.1",

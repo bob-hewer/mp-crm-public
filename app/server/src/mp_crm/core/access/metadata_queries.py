@@ -116,9 +116,36 @@ class AuthorizedMetadata:
             else frozenset()
         )
         label_keys = schedule_field_label_keys(json.loads(decision.definition.snapshot))
+        retype_blocked: set[str] = (
+            {
+                field_key
+                for object_plan in decision.access_plan.objects.values()
+                for field in object_plan.field_definitions.values()
+                for owner, field_key in field.dependencies
+                if decision.administrator and owner == key and not field.archived
+            }
+            if decision.administrator and decision.access_plan is not None
+            else set()
+        )
         fields = [
             cls._descriptor(decision, field, schedule_part=field.key in grouped_fields)
             | ({"labelKey": label_keys[field.key]} if field.key in label_keys else {})
+            | (
+                {
+                    "expressionRetypeAllowed": (
+                        field.key not in retype_blocked
+                        and field.key
+                        not in {
+                            decision.definition.title_field,
+                            decision.definition.owner_field,
+                            decision.definition.group_field,
+                        }
+                        and decision.definition.persistence == "physical"
+                    )
+                }
+                if decision.administrator and field.type == "expression"
+                else {}
+            )
             for field in readable_fields(decision.definition)
             if decision.field_readable(field.key)
         ]
@@ -270,6 +297,7 @@ class AuthorizedMetadata:
                 field.result_config
                 if field.type in {"lookup", "rollup"}
                 else field.config
+                | (field.result_config if field.type == "expression" else {})
             ),
             **capabilities(field.value_type),
         }

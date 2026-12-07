@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from decimal import Decimal
 from fractions import Fraction
 from functools import lru_cache
 from typing import TYPE_CHECKING
 
 from mp_crm.calculations.ast_nodes import Expression
 from mp_crm.calculations.errors import CalculationError, CalculationLimitError
+from mp_crm.calculations.excel import EXCEL_FUNCTIONS, excel_binding_call
 from mp_crm.calculations.interpreter import Budget, Interpreter, Local
+from mp_crm.calculations.numeric import rational
 from mp_crm.calculations.parser import parse
 from mp_crm.calculations.type_checker import MAX_DEPENDENCIES, TypeChecker, kind
 from mp_crm.core.workflows.expression_conversions import (
@@ -81,6 +84,14 @@ def _adapt(node: Expression) -> Expression:
             message = "ref requires one literal reference path"
             raise CalculationError(message)
         return Expression("reference", validate_path(children[0].value))
+    if (
+        node.kind == "call"
+        and node.value == "IF"
+        and len(children) == EXCEL_FUNCTIONS.binding_arities["IF"][0]
+    ):
+        return Expression("conditional", children=children)
+    if node.kind == "call" and node.value == "ABS":
+        return replace(node, value="abs", children=children)
     if node.kind == "reference":
         validate_path(str(node.value))
     if node.kind == "call" and node.value == "elapsedSeconds":
@@ -289,7 +300,28 @@ def _binary_type(operator: str, args: tuple[ValueType, ...]) -> ValueType:
     )
 
 
+def _excel_call_type(name: str, args: tuple[ValueType, ...]) -> ValueType:
+    minimum, maximum = EXCEL_FUNCTIONS.binding_arities[name]
+    if not minimum <= len(args) <= maximum:
+        message = f"Invalid argument count for {name}"
+        raise CalculationError(message)
+    types = tuple(_scalar(value) for value in args)
+    if name in {"SUM", "ROUND", "PMT"} and set(types) - {"number", "null"}:
+        message = f"{name} requires numeric arguments"
+        raise CalculationError(message)
+    if name == "LEN" and set(types) - {"string", "null"}:
+        message = "LEN requires text"
+        raise CalculationError(message)
+    result = EXCEL_FUNCTIONS.types[name]
+    if result in {"branch", "fallback"}:
+        message = f"Invalid arguments for {name}"
+        raise CalculationError(message)
+    return _result(result)
+
+
 def _call_type(name: str, args: tuple[ValueType, ...]) -> ValueType:
+    if name in EXCEL_FUNCTIONS.binding_arities:
+        return _excel_call_type(name, args)
     if name in CONVERSIONS:
         return conversion_type(name, args)
     if name == "coalesce":
@@ -370,6 +402,10 @@ class WorkflowInterpreter(Interpreter):
                 message = f"{name} requires exactly one argument"
                 raise CalculationError(message)
             return convert(name, self.expression(node.children[0], locals_))
+        if name in EXCEL_FUNCTIONS.binding_arities:
+            values = tuple(self.expression(child, locals_) for child in node.children)
+            result = excel_binding_call(name, values)
+            return rational(result) if isinstance(result, Decimal) else result
         return super()._call(node, locals_)
 
 

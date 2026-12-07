@@ -1,6 +1,7 @@
 import { LocalizedError } from '@core/i18n/localized-error';
 import { publicErrorDescription } from '@core/ui/notification-diagnostics';
 import { formulaFunctions, formulaToken, parseFormula } from '@core/formulas/expression-parser';
+import excelCatalogue from '@resources/calculations/excel-functions.json';
 import { compatible, type ReferenceOption, type ValueType } from './binding-types';
 
 export type WorkflowBinding = { $ref: string } | { $expr: string } | { $template: string };
@@ -9,9 +10,18 @@ const conversions: Readonly<Record<string, ValueType>> = {
   string: { kind: 'text' },
   array: { kind: 'json', many: true },
 };
+const excelArities = Object.fromEntries(
+  Object.entries(excelCatalogue.bindingArities).map(([name, count]) => [
+    name,
+    [count[0]!, count[1]!] as const,
+  ]),
+);
+const bindingFunctions = { ...formulaFunctions, ...excelArities };
+const excelTypes: Readonly<Record<string, string>> = excelCatalogue.types;
 export const workflowExpressionFunctions = [
   ...Object.keys(formulaFunctions).filter((name) => name !== 'elapsedSeconds'),
   ...Object.keys(conversions),
+  ...Object.keys(excelArities),
 ];
 type Analysis = { dependencies: string[]; type?: ValueType };
 type TemplatePart = { text: string } | { expression: string; source: string };
@@ -197,7 +207,7 @@ export function analyzeExpression(
   const syntax = adapted.map((token, index) =>
     Object.hasOwn(conversions, token) && adapted[index + 1] === '(' ? 'abs' : token,
   );
-  const parsed = parseFormula(syntax.join(' '));
+  const parsed = parseFormula(syntax.join(' '), { functions: bindingFunctions, emit() {} });
   if (parsed.some((name) => !refs.has(name)))
     throw new LocalizedError('automationsUseTriggerFieldsInputItemIndexOr');
   const dependencies = [...new Set(parsed.map((name) => refs.get(name)!))];
@@ -293,7 +303,7 @@ function expressionType(
     else if (refs.has(token)) result = sourceType(refs.get(token)!, sources);
     else if (
       parts[cursor] === '(' &&
-      (Object.hasOwn(formulaFunctions, token) || Object.hasOwn(conversions, token))
+      (Object.hasOwn(bindingFunctions, token) || Object.hasOwn(conversions, token))
     ) {
       cursor++;
       const args: (ValueType | undefined)[] = [];
@@ -303,7 +313,21 @@ function expressionType(
         } while (parts[cursor] === ',' && ++cursor);
       cursor++;
       if (Object.hasOwn(conversions, token)) result = conversions[token];
-      else if (['contains', 'startsWith', 'endsWith'].includes(token)) result = { kind: 'boolean' };
+      else if (token === 'IF') {
+        if (args[0] && (args[0].kind !== 'boolean' || args[0].many))
+          throw new LocalizedError('automationsTheResultTypeIsNotCompatibleWith');
+        result = joinType(args[1], args[2]);
+      } else if (Object.hasOwn(excelArities, token)) {
+        if (
+          ['ABS', 'SUM', 'PMT', 'ROUND'].includes(token) &&
+          args.some((arg) => arg && arg.kind !== 'null' && !numeric(arg))
+        )
+          throw new LocalizedError('automationsTheResultTypeIsNotCompatibleWith');
+        if (token === 'LEN' && args[0] && args[0].kind !== 'null' && !text(args[0]))
+          throw new LocalizedError('automationsTheResultTypeIsNotCompatibleWith');
+        result = { kind: excelTypes[token] === 'string' ? 'text' : 'number' };
+      } else if (['contains', 'startsWith', 'endsWith'].includes(token))
+        result = { kind: 'boolean' };
       else if (token === 'length')
         result = { kind: args[0]?.many || args[0]?.kind === 'records' ? 'integer' : 'number' };
       else if (['concat', 'lower', 'upper', 'trim', 'left', 'right'].includes(token))

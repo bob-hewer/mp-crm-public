@@ -1,11 +1,12 @@
 <script setup lang="ts">
-defineProps<{ active?: boolean; label: string }>();
+defineProps<{ active?: boolean; disabled?: boolean; label: string }>();
 </script>
 <template>
   <button
     type="button"
     class="workflow-fx-segment"
     :aria-label="label"
+    :disabled="disabled"
     :aria-pressed="Boolean(active)"
     :title="label"
   >
@@ -27,7 +28,7 @@ defineProps<{ active?: boolean; label: string }>();
   color: var(--ink);
   font: italic 600 13px/1 monospace;
 }
-.workflow-fx-segment:hover {
+.workflow-fx-segment:not(:disabled):hover {
   background: var(--surface-muted);
 }
 .workflow-fx-segment[aria-pressed='true'] {

@@ -3,6 +3,7 @@ import { useUiText } from '@core/i18n/ui-text';
 import { computed } from 'vue';
 import { useQueries } from '@tanstack/vue-query';
 import ExpressionInput from '@core/ui/ExpressionInput.vue';
+import excelCatalogue from '@resources/calculations/excel-functions.json';
 import { formulaFunctions } from '@core/formulas/expression-parser';
 import ExpressionSourceList from '@core/ui/ExpressionSourceList.vue';
 import type { RelationDescriptor, FieldDescriptor } from '@core/metadata/contracts';
@@ -21,9 +22,10 @@ const props = defineProps<{
   value?: DynamicValue;
   sourceFields?: ConditionSourceField[];
   contextOnly?: boolean;
+  fxLabel?: string;
   search?: string;
 }>();
-const emit = defineEmits<{ change: [value: DynamicValue | undefined] }>();
+const emit = defineEmits<{ change: [value: DynamicValue | undefined]; 'toggle-expression': [] }>();
 const labels = useLabels();
 const api = requireInjection(metadataPort);
 
@@ -78,7 +80,10 @@ function compatible(
     membership.value && !object.collections?.includes(field.key),
   );
 }
-const functions = Object.keys(formulaFunctions).filter((name) => name !== 'elapsedSeconds');
+const functions = [
+  ...Object.keys(formulaFunctions).filter((name) => name !== 'elapsedSeconds'),
+  ...excelCatalogue.sqlBindings,
+];
 const catalogue = computed(() => {
   const sources: { label: string; value: string; insertion: string }[] = [];
   const presets: { label: string; value: string; dynamic: DynamicValue }[] = [];
@@ -171,6 +176,8 @@ const expression = computed(() => {
     v-else-if="!contextOnly"
     raw
     tagged
+    :fx-label="fxLabel"
+    @toggle-expression="emit('toggle-expression')"
     :model-value="expression"
     :choices="catalogue.sources"
     :functions="functions"

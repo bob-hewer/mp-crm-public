@@ -42,9 +42,18 @@ the format using the configured start. See [schema publication](SCHEMA.md) for
 number allocation and [jobs](JOBS.md#fill-generated-fields) for filling old
 records from a published field.
 
-An **Expression** is a separate read-only text field. Its ordered tags insert
-text, a sequence number, a formatted part of the record's creation time,
-another field, or the result of a scalar formula. The editor previews the
-template and exposes **Recalculate all** before saving. The action requires the
-published expression and runs as a background job. See [calculations](CALCULATIONS.md#expression-templates)
-for materialization and the meaning of field tag update modes.
+An **Expression** is a separate read-only calculated field. Its result type is
+inferred from the expression. The settings use the same insertion and expression
+control as workflows and filters. Inserted tags can be edited, dragged within
+the source or removed with their clear buttons. **Recalculate all** is available
+in the editor and explains through a tooltip when the current changes need to be
+saved first. See
+[calculation contracts](CALCULATIONS.md#expression-templates).
+
+Opening an interactive creation form assigns the record UUID and reserves any
+published UUID field, Numerator and Expression sequence values. The reservation
+belongs to the authenticated actor, object and draft UUID, separate from saved
+records. A repeated request returns the same allocations. Saving uses and clears
+the reservation in the record transaction. Cancelling removes the draft
+reservation and leaves a gap in its sequences. Imports and clients without a
+reservation allocate in the creation transaction.

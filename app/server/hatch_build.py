@@ -28,7 +28,14 @@ class CustomBuildHook(BuildHookInterface):
         ):
             message = "Required system translations are missing from the build input"
             raise FileNotFoundError(message)
-        resource_dirs = {"system_metadata": source, "system_i18n": translations}
+        calculations = root.parent / "resources" / "client" / "calculations"
+        if not calculations.is_dir():
+            calculations = root / "_packaged_excel_calculations"
+        resource_dirs = {
+            "system_metadata": source,
+            "system_i18n": translations,
+            "excel_calculations": calculations,
+        }
         included = cast("dict[str, str]", build_data.setdefault("force_include", {}))
         for name, directory in resource_dirs.items():
             target = (

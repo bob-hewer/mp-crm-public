@@ -186,11 +186,17 @@ def _runtime_access(name: str) -> str:
     return "SELECT, INSERT, UPDATE, DELETE"
 
 
+_PUBLISHER_SPECIAL_ACCESS = {
+    "mp_push_vapid_key": "SELECT (singleton)",
+    "mp_execution_runtime": "SELECT, INSERT, UPDATE",
+    "mp_calculation_pending": "SELECT, INSERT, DELETE",
+}
+
+
 def _publisher_access(name: str) -> str:
-    if name == "mp_push_vapid_key":
-        return "SELECT (singleton)"
-    if name == "mp_execution_runtime":
-        return "SELECT, INSERT, UPDATE"
+    special = _PUBLISHER_SPECIAL_ACCESS.get(name)
+    if special is not None:
+        return special
     if name in {"mp_factory_schema", "mp_deployment_contract", "mp_deployment_state"}:
         return "SELECT"
     if name in _APPEND_ONLY:

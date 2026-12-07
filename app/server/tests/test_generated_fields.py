@@ -1,10 +1,15 @@
 """Generated metadata defaults to immutable, stored values."""
 
+from typing import cast
+
 import pytest
 
+from mp_crm.calculations.catalogue import CalculationCatalogue
 from mp_crm.fields.json_schema import field_schema
 from mp_crm.records.definitions import parse_definition
 from mp_crm.records.errors import DefinitionError
+from mp_crm.records.schema_plan import prepare_plan
+from mp_crm.records.system_catalogue import SystemCatalogue
 
 
 def definition(field: dict[str, object]) -> dict[str, object]:
@@ -59,3 +64,68 @@ def test_expression_is_a_stored_calculation_with_a_default_number() -> None:
     assert field.calculation.template is not None
     assert field.calculation.template.start == 1
     assert [tag.kind for tag in field.calculation.template.tags] == ["number"]
+
+
+@pytest.mark.parametrize(
+    ("source", "tags", "expected"),
+    [
+        ("([@number]+2)/3", [{"id": "number", "kind": "number"}], "decimal"),
+        ("ROUND(SUM(2;3)/2;2)", [], "decimal"),
+        (
+            "[@prefix]{{ ROUND([@number]/3;2) }}",
+            [
+                {"id": "prefix", "kind": "text", "text": "PRJ-"},
+                {"id": "number", "kind": "number"},
+            ],
+            "short_text",
+        ),
+    ],
+)
+def test_excel_expression_infers_its_storage_type(
+    source: str, tags: list[dict[str, object]], expected: str
+) -> None:
+    record = parse_definition(
+        definition(
+            {
+                "type": "expression",
+                "config": {"source": source, "tags": tags},
+            }
+        )
+    )
+    catalog = CalculationCatalogue((record,))
+    assert catalog.field(record.key, "generated").value_type == expected
+
+
+def test_published_calculation_blocks_retyping_its_expression_source() -> None:
+    applied = definition({"type": "expression"})
+    fields = cast("dict[str, object]", applied["fields"])
+    fields["consumer"] = {
+        "type": "short_text",
+        "formula": {"enabled": True, "expression": "generated"},
+    }
+    candidate = definition(
+        {
+            "type": "expression",
+            "config": {
+                "source": "[@number]*2",
+                "archivePrevious": "generatedShortText",
+            },
+        }
+    )
+    updated = cast("dict[str, object]", candidate["fields"])
+    updated["generatedShortText"] = {
+        "type": "short_text",
+        "editability": "read_only",
+        "api": {"write": False},
+    }
+    # Removing a dependency in the same submission cannot bypass migration review.
+    updated["consumer"] = {"type": "short_text"}
+    with pytest.raises(
+        DefinitionError, match=r"is used by GeneratedValueCase.consumer"
+    ):
+        prepare_plan(
+            (parse_definition(applied),),
+            (parse_definition(candidate),),
+            set(),
+            SystemCatalogue(()),
+        )

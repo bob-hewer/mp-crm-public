@@ -74,6 +74,12 @@ function boundedExchangeBody(body: object) {
   return body;
 }
 
+const generatedDraftSchema = z.object({
+  values: z.record(z.string(), z.string()),
+  expressionNumbers: z.record(z.string(), z.string()),
+});
+export type GeneratedDraft = z.infer<typeof generatedDraftSchema>;
+
 export class RecordsApi {
   constructor(
     private readonly http: IHttpClient,
@@ -186,6 +192,21 @@ export class RecordsApi {
       `/api/records/${segment(key)}/${segment(id)}/changes?since_version=${since}`,
       recordChangesSchema,
       { signal },
+    );
+  }
+
+  reserveGeneratedDraft(key: string, modelRevision: string, recordId: string) {
+    return this.http.request(`/api/records/${segment(key)}/generated-draft`, generatedDraftSchema, {
+      method: 'POST',
+      body: { modelRevision, recordId },
+    });
+  }
+
+  discardGeneratedDraft(key: string, recordId: string) {
+    return this.http.request(
+      `/api/records/${segment(key)}/generated-draft/${segment(recordId)}`,
+      z.void(),
+      { method: 'DELETE' },
     );
   }
 

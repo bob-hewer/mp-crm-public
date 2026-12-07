@@ -59,7 +59,8 @@ async function start(runAutomations = false) {
       :open="recalculateExpression && (showSaveRequired || undefined)"
       :disabled="!recalculateExpression || !saveRequired"
       :text="uiText('expressionSaveBeforeRecalculation')"
-      :content="{ side: 'right' }"
+      :content="{ side: 'top', align: 'start' }"
+      disable-hoverable-content
       :disable-closing-trigger="true"
       @update:open="showSaveRequired = $event"
     >

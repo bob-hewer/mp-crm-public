@@ -14,6 +14,7 @@ from pydantic import (
     model_validator,
 )
 
+from mp_crm.calculations.excel import TAG
 from mp_crm.fields.catalogue import SHORT_TEXT_LIMIT
 from mp_crm.fields.generated import MAX_DIGITS, MAX_SAFE_START
 from mp_crm.records.errors import fail_definition
@@ -58,7 +59,13 @@ class TemplateSource(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     tags: tuple[TagSource, ...] = Field(
-        default=(TagSource(id="number", kind="number"),), min_length=1, max_length=48
+        default=(TagSource(id="number", kind="number"),), max_length=48
+    )
+    source: str | None = Field(
+        default=None, min_length=1, max_length=4096, pattern=r"^[^\x00]*$"
+    )
+    archive_previous: str | None = Field(
+        default=None, alias="archivePrevious", pattern=r"^[a-z][A-Za-z0-9]{0,62}$"
     )
     start: StrictInt = Field(default=1, ge=0, le=MAX_SAFE_START)
     timeZone: str = Field(default="UTC", max_length=64)  # noqa: N815 - source document key
@@ -68,10 +75,16 @@ class TemplateSource(BaseModel):
         if len({tag.id for tag in self.tags}) != len(self.tags):
             msg = "Expression tag IDs must be unique"
             raise ValueError(msg)
+        if self.source is None and not self.tags:
+            msg = "Expression requires at least one tag"
+            raise ValueError(msg)
+        if self.source is not None and not self.source.strip():
+            msg = "Expression source must not be blank"
+            raise ValueError(msg)
         minimum = sum(len(tag.text) for tag in self.tags if tag.kind == "text") + sum(
             tag.digits for tag in self.tags if tag.kind == "number"
         )
-        if minimum > SHORT_TEXT_LIMIT:
+        if self.source is None and minimum > SHORT_TEXT_LIMIT:
             msg = "Expression literals and number widths exceed 500 characters"
             raise ValueError(msg)
         try:
@@ -99,6 +112,7 @@ class ExpressionTemplate:
     tags: tuple[ExpressionTag, ...]
     start: int
     time_zone: str
+    source: str | None = None
 
     @property
     def has_number(self) -> bool:
@@ -110,6 +124,9 @@ def expression_template(config: dict[str, object]) -> ExpressionTemplate:
         source = TemplateSource.model_validate(config)
     except ValidationError as error:
         fail_definition(error.errors(include_input=False)[0]["msg"])
+    used = set(TAG.findall(source.source)) if source.source is not None else None
+    if used is not None and not used <= {tag.id for tag in source.tags}:
+        fail_definition("Expression contains an unknown tag")
     return ExpressionTemplate(
         tuple(
             ExpressionTag(
@@ -123,7 +140,9 @@ def expression_template(config: dict[str, object]) -> ExpressionTemplate:
                 tag.expression,
             )
             for tag in source.tags
+            if used is None or tag.id in used
         ),
         source.start,
         source.timeZone,
+        source.source,
     )

@@ -5,6 +5,7 @@ from functools import lru_cache
 from typing import TYPE_CHECKING
 
 from mp_crm.calculations.errors import CalculationError
+from mp_crm.calculations.excel import EXCEL_FUNCTIONS
 from mp_crm.calculations.interpreter import Budget
 from mp_crm.core.workflows.expressions import (
     dependencies,
@@ -24,10 +25,22 @@ PREFIX = "currentRecord.values."
 MAX_PATH_SEGMENTS = 2
 
 
+def _validate_sql_functions(node: Expression) -> None:
+    if (
+        node.kind == "call"
+        and node.value
+        in EXCEL_FUNCTIONS.binding_arities.keys() - EXCEL_FUNCTIONS.sql_bindings
+    ):
+        fail_value("This Excel function is unavailable in record filter expressions")
+    for child in node.children:
+        _validate_sql_functions(child)
+
+
 @lru_cache(maxsize=256)
 def parsed(source: str) -> Expression:
     try:
         node = expression(source)
+        _validate_sql_functions(node)
         for ref in dependencies(node):
             parts = ref.removeprefix(PREFIX).split(".")
             if (

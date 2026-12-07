@@ -126,19 +126,17 @@ const internalAction = computed(
 </script>
 <template>
   <div class="condition-value min-w-0">
-    <FieldSegments v-if="editableOperand">
-      <DynamicValueMenu
-        :metadata="metadata"
-        :field="field"
-        :operator="row.op"
-        :value="row.dynamic"
-        :source-fields="sourceFields"
-        @change="row.dynamic = $event"
-      />
-      <template #actions-start
-        ><ExpressionToggle active :label="uiText('filtersInsertValue')" @click="toggleExpression"
-      /></template>
-    </FieldSegments>
+    <DynamicValueMenu
+      v-if="editableOperand"
+      :metadata="metadata"
+      :field="field"
+      :operator="row.op"
+      :value="row.dynamic"
+      :source-fields="sourceFields"
+      :fx-label="uiText('filtersInsertValue')"
+      @toggle-expression="toggleExpression"
+      @change="row.dynamic = $event"
+    />
     <RelationFilterInput
       v-else-if="relation"
       :metadata="metadata"

@@ -167,6 +167,14 @@ def evolve_record_table(  # noqa: C901 - ordered DDL transition guard
         old_indexes[physical_index_name(change.before.key, definition.key)].drop(
             connection
         )
+    for retype in change.expression_retypes:
+        preparer = connection.dialect.identifier_preparer
+        table = preparer.format_table(before)
+        old = preparer.quote(retype.before.key)
+        archive = preparer.quote(retype.archive.key)
+        connection.exec_driver_sql(
+            f"ALTER TABLE {table} RENAME COLUMN {old} TO {archive}"
+        )
     for field in change.deletions:
         if field.type in RELATION_TYPES:
             continue
@@ -206,7 +214,11 @@ def evolve_record_table(  # noqa: C901 - ordered DDL transition guard
 def _apply_constraints_and_indexes(
     connection: Connection, after: Table, change: SchemaChange, *, physical: bool
 ) -> None:
-    affected = (*change.additions, *(item.after for item in change.updates))
+    affected = (
+        *change.additions,
+        *(item.after for item in change.updates),
+        *(item.archive for item in change.expression_retypes),
+    )
     for field in affected:
         if field.type not in RELATION_TYPES:
             _replace_field_constraints(

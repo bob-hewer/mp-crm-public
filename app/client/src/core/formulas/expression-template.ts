@@ -2,6 +2,14 @@ import { z } from 'zod';
 import { Temporal } from 'temporal-polyfill';
 import { compileLocalExpression, FormulaDate } from './local-expression';
 import { FormulaNumber } from './formula-number';
+import {
+  compileExcelExpression,
+  excelPreviewValue,
+  expressionTokenIds,
+  inputKind,
+  type ExcelEngine,
+  type ExcelInput,
+} from './excel-expression';
 import type { FieldDescriptor } from '@core/metadata/contracts';
 import type { RecordValues } from '@core/records/contracts';
 
@@ -65,7 +73,7 @@ export function compileExpressionTemplate(
   existing: boolean,
 ) {
   const tags = expressionTags.safeParse(output.config['tags']);
-  if (!tags.success || !tags.data.length) return;
+  if (!tags.success || typeof output.config['source'] === 'string' || !tags.data.length) return;
   const zone = typeof output.config['timeZone'] === 'string' ? output.config['timeZone'] : 'UTC';
   return (
     values: RecordValues,
@@ -79,7 +87,7 @@ export function compileExpressionTemplate(
         .map((part) => {
           if (part.kind === 'text') return part.text ?? '';
           if (part.kind === 'number') {
-            const hint = existing ? number : String(output.config['start'] ?? 1);
+            const hint = number;
             if (hint == null) throw new TypeError('The number is assigned by the server');
             return hint.padStart(part.digits ?? 6, '0');
           }
@@ -132,4 +140,96 @@ function formula(source: string) {
   if (programs.size >= 128) programs.delete(programs.keys().next().value!);
   programs.set(source, compiled);
   return compiled;
+}
+
+function excelFieldValue(raw: unknown, kind: string): ExcelInput {
+  if (raw === null || raw === undefined) return { kind, value: null, text: '' };
+  const text = scalarText(raw);
+  if (kind === 'number' || kind === 'duration') {
+    const value = Number(text);
+    if (!Number.isFinite(value)) throw new TypeError('Expected a numeric input');
+    return { kind, value: text ? value : null, text };
+  }
+  if (kind === 'boolean') return { kind, value: text ? text === 'true' : null, text };
+  if (kind === 'date' || kind === 'datetime') {
+    const value = text ? new Date(text) : null;
+    if (value && !Number.isFinite(value.getTime()))
+      throw new TypeError('Expected a temporal input');
+    return { kind, value, text };
+  }
+  return { kind, value: text, text };
+}
+
+export function previewExcelTemplate(
+  engine: ExcelEngine,
+  output: FieldDescriptor,
+  fields: ReadonlyMap<string, FieldDescriptor>,
+  existing: boolean,
+  values: RecordValues,
+  draft: RecordValues,
+  number: string | null | undefined,
+  copies: Readonly<Record<string, string>>,
+  createdAt: string,
+) {
+  const source = output.config['source'];
+  if (typeof source !== 'string') return;
+  const tags = expressionTags.safeParse(output.config['tags']);
+  if (!tags.success) return;
+  try {
+    const active = new Set(expressionTokenIds(source));
+    const inputs = new Map<string, ExcelInput>();
+    for (const tag of tags.data) {
+      if (!active.has(tag.id)) continue;
+      if (tag.kind === 'number') {
+        const hint = number;
+        if (hint == null) return;
+        inputs.set(tag.id, {
+          kind: 'number',
+          value: Number(hint),
+          text: hint.padStart(tag.digits ?? 6, '0'),
+        });
+      } else if (tag.kind === 'date' || tag.kind === 'text') {
+        const value =
+          tag.kind === 'text'
+            ? (tag.text ?? '')
+            : expressionDate(
+                tag.date ?? 'date',
+                createdAt,
+                String(output.config['timeZone'] ?? 'UTC'),
+              );
+        inputs.set(tag.id, { kind: 'string', value, text: value });
+      } else if (tag.kind === 'field') {
+        const path = tag.path ?? '';
+        const field = fields.get(path);
+        if (!field) return;
+        if (existing && tag.mode !== 'sync') {
+          if (
+            !Object.hasOwn(copies, tag.id) ||
+            (tag.mode === 'copy_on_relation_change' && Object.hasOwn(draft, path.split('.')[0]!))
+          )
+            return;
+          inputs.set(tag.id, excelFieldValue(copies[tag.id], inputKind(field.resultType)));
+        } else {
+          inputs.set(
+            tag.id,
+            excelFieldValue(authoredValue(field, values, existing), inputKind(field.resultType)),
+          );
+        }
+      } else {
+        return;
+      }
+    }
+    const expression = compileExcelExpression(engine, source, inputs);
+    if (expression.type !== output.resultType) return;
+    const value = excelPreviewValue(expression.evaluate(), expression.type);
+    if (
+      expression.type === 'short_text' &&
+      typeof value === 'string' &&
+      (Array.from(value).length > 500 || value.includes('\0'))
+    )
+      return;
+    return value;
+  } catch {
+    return undefined;
+  }
 }

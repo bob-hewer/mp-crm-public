@@ -6,6 +6,7 @@ from sqlalchemy import and_, delete, func, or_, select
 
 from mp_crm.calculations.catalogue import CalculationCatalogue
 from mp_crm.calculations.errors import CalculationError, CalculationLimitError
+from mp_crm.calculations.expression_state import template_revision
 from mp_crm.calculations.i_runtime import ICalculationRuntime
 from mp_crm.core.execution.context import current_context
 from mp_crm.core.execution.errors import ExecutionValidationError
@@ -66,6 +67,34 @@ class CalculationRebuild:
 
         await notify_records(self._uow.session, {object_key: None}, relations={})
 
+    @staticmethod
+    def _check_revision(
+        catalogue: CalculationCatalogue,
+        object_key: str,
+        field_key: str,
+        payload: dict[str, object],
+    ) -> bool:
+        field_identity = payload.get("fieldIdentity")
+        if field_identity is not None:
+            node = catalogue.nodes.get((object_key, field_key))
+            template = node.spec.template if node is not None else None
+            if (
+                template is None
+                or str(catalogue.field(object_key, field_key).id) != field_identity
+                or template_revision(template) != payload.get("templateRevision")
+            ):
+                message = "Expression changed; start a new rebuild"
+                raise CalculationError(message)
+        else:
+            if (object_key, field_key) not in catalogue.nodes:
+                message = "Select an active calculated field"
+                raise CalculationError(message)
+            expected = rebuild_payload(catalogue, object_key, field_key, force=True)
+            if expected["revision"] != payload.get("revision"):
+                message = "Calculation definition changed; start a new rebuild"
+                raise CalculationError(message)
+        return field_identity is not None
+
     async def batch(self, payload: dict[str, object]) -> JobBatchResult:
         object_key, field_key = payload.get("objectKey"), payload.get("fieldKey")
         cursor, processed = payload.get("cursor"), payload.get("processed")
@@ -75,16 +104,14 @@ class CalculationRebuild:
             or type(processed) is not int
         ):
             raise ExecutionValidationError
-        expected = await self.prepare(object_key, field_key)
-        if expected["revision"] != payload.get("revision"):
-            message = "Calculation definition changed; start a new rebuild"
-            raise CalculationError(message)
         catalogue = await self._runtime.catalogue()
+        retype = self._check_revision(catalogue, object_key, field_key, payload)
         definition = catalogue.objects[object_key]
         statement = select(identity_table.c.id).where(
             identity_table.c.object_id == definition.id,
-            identity_table.c.deleted_at.is_(None),
         )
+        if not retype:
+            statement = statement.where(identity_table.c.deleted_at.is_(None))
         if cursor is not None:
             if not isinstance(cursor, str):
                 raise ExecutionValidationError

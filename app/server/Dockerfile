@@ -14,6 +14,7 @@ COPY server/pyproject.toml server/uv.lock server/README.md server/.python-versio
 COPY server/src ./src
 COPY resources/server/metadata/system /build/resources/server/metadata/system
 COPY resources/client/i18n /build/resources/client/i18n
+COPY resources/client/calculations /build/resources/client/calculations
 
 FROM base AS development
 COPY server/tests ./tests

@@ -179,24 +179,29 @@ function literal(raw: unknown) {
 <template>
   <div class="workflow-value min-w-0 space-y-1.5">
     <span v-if="!hideLabel" class="text-xs font-medium">{{ label }}</span>
+    <WorkflowExpression
+      v-if="binding"
+      class="workflow-value-control"
+      :class="{ 'workflow-value-text': textOnly }"
+      :fx-label="uiText('automationsValue1Expression', label)"
+      @toggle-expression="toggleExpression"
+      ref="expressionEditor"
+      :model-value="expressionDraft"
+      :sources="sources"
+      :expected="expected"
+      :label="label"
+      :placeholder="placeholder"
+      :error="visibleError"
+      @update:model-value="changeExpression"
+      ><template #context="{ search }"><slot name="context" :search="search" /></template
+    ></WorkflowExpression>
     <FieldSegments
+      v-else
       class="workflow-value-control"
       :class="{ 'workflow-value-text': textOnly }"
       :aria-label="label"
     >
-      <WorkflowExpression
-        v-if="binding"
-        ref="expressionEditor"
-        :model-value="expressionDraft"
-        :sources="sources"
-        :expected="expected"
-        :label="label"
-        :placeholder="placeholder"
-        :error="visibleError"
-        @update:model-value="changeExpression"
-        ><template #context="{ search }"><slot name="context" :search="search" /></template
-      ></WorkflowExpression>
-      <div v-else-if="slots.literal" class="workflow-value-literal">
+      <div v-if="slots.literal" class="workflow-value-literal">
         <slot name="literal" :value="modelValue" :update="update" />
       </div>
       <UTextarea
@@ -252,7 +257,6 @@ function literal(raw: unknown) {
       />
       <template #actions-start>
         <ExpressionToggle
-          :active="!!binding"
           :label="uiText('automationsValue1Expression', label)"
           @click="toggleExpression"
         />
@@ -280,9 +284,6 @@ function literal(raw: unknown) {
 .workflow-value-text :deep(textarea),
 .workflow-value-text :deep([data-expression-preview]) {
   padding: 5px 9px;
-}
-.workflow-value-text :deep(button[aria-expanded]) {
-  height: var(--workflow-input-height);
 }
 .workflow-value-literal :deep(input:not([type='checkbox']):not([type='radio'])),
 .workflow-value-literal :deep(textarea),

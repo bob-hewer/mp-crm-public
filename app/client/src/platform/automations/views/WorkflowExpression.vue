@@ -19,8 +19,9 @@ const props = defineProps<{
   placeholder?: string;
   error?: string;
   expected?: ValueType;
+  fxLabel?: string;
 }>();
-const emit = defineEmits<{ 'update:modelValue': [value: string] }>();
+const emit = defineEmits<{ 'update:modelValue': [value: string]; 'toggle-expression': [] }>();
 const editor = ref<InstanceType<typeof ExpressionInput>>();
 const choices = computed(() =>
   expressionSources(props.sources, props.expected).map((item) => ({
@@ -39,6 +40,8 @@ defineExpose({ focus: (all?: boolean) => editor.value?.focus(all) });
   <ExpressionInput
     ref="editor"
     tagged
+    :fx-label="fxLabel"
+    @toggle-expression="emit('toggle-expression')"
     :allow-template-text="!expected || compatible({ kind: 'text' }, expected)"
     :model-value="modelValue"
     :choices="choices"

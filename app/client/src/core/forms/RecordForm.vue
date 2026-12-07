@@ -53,6 +53,7 @@ import {
 } from '@core/ui/notification-diagnostics';
 import RecordFieldShell from '@core/ui/RecordFieldShell.vue';
 import FieldErrorTooltip from '@core/ui/FieldErrorTooltip.vue';
+import type { GeneratedDraft } from '@core/records/records-api';
 import { recordPreviewContext, useRecordPreview } from '@core/forms/use-record-preview';
 import LayoutRenderer from '@core/layouts/LayoutRenderer.vue';
 import {
@@ -81,6 +82,7 @@ const props = defineProps<{
   remote?: RecordChanges;
   record?: RecordEnvelope;
   draftRecordId?: string;
+  generatedDraft?: GeneratedDraft;
   layout?: LayoutDocument;
   preset?: RecordValues;
   choices?: CreationChoices;
@@ -331,6 +333,7 @@ provide(
     () => previewDraft.value,
     () => previewInputs.value,
     () => props.draftRecordId,
+    () => props.generatedDraft,
   ),
 );
 const ruleValues = computed<RecordValues>(() => {
@@ -341,6 +344,7 @@ const ruleValues = computed<RecordValues>(() => {
         )
       : props.original),
     ...props.preset,
+    ...props.generatedDraft?.values,
     ...loadedRelations,
   };
   for (const key of Object.keys(entries)) {
@@ -514,6 +518,8 @@ watch(dirty, (value) => emit('dirty', value), {
   flush: 'sync',
 });
 function initialValue(field: FieldDescriptor): unknown {
+  const generated = props.generatedDraft?.values[field.key];
+  if (generated !== undefined) return generated;
   if (field.computed && props.remote) return props.remote.record.values[field.key];
   if (field.storage === 'envelope' || field.key.startsWith('$'))
     return recordFieldValue(field, props.record, props.draftRecordId);

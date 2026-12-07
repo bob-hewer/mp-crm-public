@@ -15,7 +15,11 @@ from mp_crm.orm.record_number_counters import (
     backfill_record_numbers,
     next_record_number,
 )
-from mp_crm.records.storage import expression_revisions, expression_states
+from mp_crm.records.storage import (
+    expression_revisions,
+    expression_states,
+    generated_drafts,
+)
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession
@@ -62,7 +66,16 @@ class ExpressionStates:
             if backfill:
                 (number,) = await backfill_record_numbers(self._executor, field, 1)
             else:
-                number = await next_record_number(self._executor, field)
+                reserved = await self._executor.scalar(
+                    select(
+                        generated_drafts.c.allocations[str(field.id)].as_string()
+                    ).where(generated_drafts.c.id == reference.record_id)
+                )
+                number = (
+                    int(reserved)
+                    if reserved is not None
+                    else await next_record_number(self._executor, field)
+                )
             self._allocated[address] = number
         return self._allocated[address]
 

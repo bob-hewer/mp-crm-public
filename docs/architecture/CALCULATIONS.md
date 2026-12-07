@@ -24,11 +24,24 @@ The field editor offers non-cyclic one-hop sources for direct calculations. A ro
 
 ## Expression templates
 
-The same graph compiles Expression sources and formula tags. Tag order specifies
-concatenation into one stored short text value. Date and time tags format the
-record's creation time in the template's configured time zone. Direct source tags
-can copy once, synchronize with the source, or copy again when the relation
-path changes. A copy belongs to its tag ID, source path and update mode.
+Expression sources use Formualizer's Excel parser and scalar evaluator on the
+server and in the browser. The shared
+[function catalogue](../../app/resources/client/calculations/excel-functions.json)
+declares the supported scalar functions and their result types. Tags bind the
+compiled formula to typed inputs. Workbook ranges, arbitrary cell references and
+volatile spreadsheet functions are outside the record contract. Workflow bindings
+also accept Excel functions in the catalogue's binding profile. SQL filters expose
+the profile's functions that can be compiled into their existing typed SQL.
+Decimal Excel
+results use spreadsheet numeric precision and the ordinary decimal field codec.
+
+With a string tag outside a formula block, the source is a text template. Text
+and punctuation outside blocks are copied verbatim. Each `{{ … }}` block
+evaluates as a scalar formula. Legacy tag arrays retain their original
+concatenation behavior. Date tags format the record's creation time in the
+configured time zone. Direct source tags copy once by default, with options to
+synchronize or to copy again when the relation path changes. A copy belongs to its
+tag ID, source path and update mode.
 
 Publication preserves stored values. Each materialized record retains its
 applied template revision, tag copies and any raw sequence number. The background
@@ -40,13 +53,22 @@ The rebuild writes record values and triggers dependent recalculation only for
 changed results. A change to retained state can commit independently of a
 visible value change in the same transaction.
 
+A change of the inferred result type requires explicit confirmation. A published
+calculation that depends on the field blocks the change. For an eligible
+standalone field on a physical object, publication moves the previous column and
+field identity to a flat field of the previous type. The original key gets a new
+field identity and a typed column. The same transaction schedules a background
+rebuild and preserves the raw sequence, copies and revision needed by that job.
+The archive field may be kept visible in the object's settings.
+
 Portable backups carry the counter in `counters` and the applied templates and
 per-record state in `collaboration`. Select these sections with the expression
 field definition and its records to carry the already assigned numbers and
 copies into the destination.
 
 The client evaluates draft values immediately when it has the necessary
-inputs. Existing rows carry the raw number, or an empty number marker, for the
+inputs and the lazily loaded Formualizer runtime. An interactive new record uses
+the raw number already reserved by its creation draft. Existing rows carry the raw number, or an empty number marker, for the
 current materialized revision. Related and copied inputs use the revision-fenced
 server draft projection. The existing preview controller retains the last
 projection until the current draft response arrives.

@@ -5,16 +5,22 @@ from typing import TYPE_CHECKING, cast
 from uuid import UUID
 
 import pytest
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
 from mp_crm.core.contracts import IUnitOfWork
+from mp_crm.core.execution.context import actor_context
 from mp_crm.orm.configuration.backup_administration import BackupAdministration
+from mp_crm.orm.execution.tables import jobs
+from mp_crm.orm.unit_of_work import SqlAlchemyUnitOfWork
 from mp_crm.records.errors import ValueValidationError
 from mp_crm.records.generated_values import generated_field_fingerprint
 from mp_crm.records.reader import RecordReader
 from mp_crm.records.registry import Registry
 from mp_crm.records.storage import record_table
 from mp_crm.records.writer import RecordWriter
+from mp_crm.workers.host import WorkerHost
+from tests.execution_support import next_job
 from tests.test_calculations_postgres import apply_test_definitions
 from tests.test_generated_fields import definition
 from tests.test_identity_postgres import run_identity_scenario
@@ -259,5 +265,136 @@ def test_uuid_uniqueness_can_be_disabled_and_is_enforced_by_postgres() -> None:
         assert (await reader.get(OBJECT_KEY, second.id)).values[
             "generated"
         ] == first.values["generated"]
+
+    run_identity_scenario(scenario)
+
+
+def test_generated_draft_reserves_values_and_consumes_them_only_on_save() -> None:
+    async def scenario(harness: IdentityHarness) -> None:
+        await harness.install_runtime()
+        admin = await harness.bootstrap()
+        writer = await harness.container.get(RecordWriter)
+        reader = await harness.container.get(RecordReader)
+        registry = await harness.container.get(Registry)
+        uow = await harness.container.get(IUnitOfWork)
+        sql_uow = await harness.container.get(SqlAlchemyUnitOfWork)
+        configured = definition({"type": "auto_number", "config": {"start": 10}})
+        fields = cast("dict[str, object]", configured["fields"])
+        fields.update(
+            {
+                "recordCode": {"type": "uuid"},
+                "serial": {
+                    "type": "expression",
+                    "config": {"source": "ROUND([@number]/3;2)", "start": 40},
+                },
+            }
+        )
+        await apply_test_definitions(harness, [configured])
+        first, second, third = (UUID(int=11), UUID(int=12), UUID(int=13))
+
+        async def reserve(record_id: UUID) -> tuple[dict[str, str], dict[str, str]]:
+            model = await registry.get(sql_uow.session, OBJECT_KEY)
+            return await writer.reserve_generated_draft(model, record_id, admin.id)
+
+        a, b = await asyncio.gather(
+            uow.execute(lambda: reserve(first)), uow.execute(lambda: reserve(second))
+        )
+        assert a == await uow.execute(lambda: reserve(first))
+        assert {a[0]["generated"], b[0]["generated"]} == {"000010", "000011"}
+        assert {a[1]["serial"], b[1]["serial"]} == {"40", "41"}
+        assert a[0]["recordCode"] != b[0]["recordCode"]
+        saved = await writer.create(
+            OBJECT_KEY, {"name": "saved"}, actor_id=admin.id, record_id=second
+        )
+        assert saved.id == second
+        assert saved.values["generated"] == b[0]["generated"]
+        assert saved.values["recordCode"] == b[0]["recordCode"]
+        assert str(saved.values["serial"]).rstrip("0") == (
+            "13.33" if b[1]["serial"] == "40" else "13.67"
+        )
+
+        async def discard() -> None:
+            model = await registry.get(sql_uow.session, OBJECT_KEY)
+            await writer.discard_generated_draft(model, first, admin.id)
+
+        await uow.execute(discard)
+        assert (await reader.get(OBJECT_KEY, second)).id == second
+        c = await uow.execute(lambda: reserve(third))
+        assert c[0]["generated"] == "000012"
+        assert c[1]["serial"] == "42"
+
+    run_identity_scenario(scenario)
+
+
+def test_expression_type_change_archives_values_and_keeps_raw_numbers() -> None:
+    async def scenario(harness: IdentityHarness) -> None:
+        await harness.install_runtime()
+        admin = await harness.bootstrap()
+        writer = await harness.container.get(RecordWriter)
+        reader = await harness.container.get(RecordReader)
+        before = definition(
+            {
+                "type": "expression",
+                "config": {
+                    "tags": [
+                        {"id": "prefix", "kind": "text", "text": "PRJ-"},
+                        {"id": "number", "kind": "number"},
+                    ]
+                },
+            }
+        )
+        await apply_test_definitions(harness, [before])
+        active = await writer.create(OBJECT_KEY, {"name": "already saved"})
+        archived = await writer.create(OBJECT_KEY, {"name": "in the trash"})
+        await writer.delete(OBJECT_KEY, archived.id, archived.version)
+        migrated = definition(
+            {
+                "type": "expression",
+                "config": {
+                    "source": "[@number]*2",
+                    "archivePrevious": "generatedShortText",
+                },
+            }
+        )
+        cast("dict[str, object]", migrated["fields"])["generatedShortText"] = {
+            "type": "short_text",
+            "editability": "read_only",
+            "api": {"write": False},
+        }
+        with actor_context(admin.id):
+            await apply_test_definitions(harness, [migrated])
+        newer = await writer.create(OBJECT_KEY, {"name": "new during rebuild"})
+        assert newer.values["generated"] == 3 * 2
+        host = await harness.container.get(WorkerHost)
+        outcome = await next_job(host.once)
+        if outcome.status != "succeeded":
+            async with harness.database.engine.connect() as connection:
+                failure = (
+                    (
+                        await connection.execute(
+                            select(jobs).where(jobs.c.handler == "calculations.rebuild")
+                        )
+                    )
+                    .mappings()
+                    .one()
+                )
+            pytest.fail(str(failure["failure_code"]))
+        updated = await reader.get(OBJECT_KEY, active.id)
+        assert updated.values["generated"] == 1 * 2
+        assert updated.values["generatedShortText"] == "PRJ-000001"
+        registry = await harness.container.get(Registry)
+        async with harness.database.engine.connect() as connection:
+            table = record_table(await registry.get(connection, OBJECT_KEY))
+            deleted = (
+                (
+                    await connection.execute(
+                        select(table).where(table.c.record_id == archived.id)
+                    )
+                )
+                .mappings()
+                .one()
+            )
+            assert deleted["generated"] == 2 * 2
+            assert deleted["generatedShortText"] == "PRJ-000002"
 
     run_identity_scenario(scenario)

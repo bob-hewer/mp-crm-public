@@ -23,7 +23,9 @@ export interface FieldEditorContext {
   derived: ComputedRef<boolean>;
   computedField: ComputedRef<boolean>;
   formulaAllowed: ComputedRef<boolean>;
-  formulaFields: ComputedRef<readonly { value: string; label: string }[]>;
+  expressionType: Ref<string | undefined>;
+  expressionResultLocked: ComputedRef<string | undefined>;
+  formulaFields: ComputedRef<readonly { value: string; label: string; type?: string }[]>;
   calculationFilterFields: ComputedRef<readonly RollupFilterField[]>;
   calculationFilterValid: Ref<boolean>;
   calculationPaths: ComputedRef<readonly { value: string; label: string }[]>;

@@ -23,6 +23,8 @@ const model = useFieldEditorContext();
       v-if="model.field.value.type === 'expression'"
       :config="model.field.value.config ?? {}"
       :sources="model.formulaFields.value"
+      :locked-result="model.expressionResultLocked.value"
+      @result-type="model.expressionType.value = $event"
       :disabled="!model.canEdit('config')"
       @change="model.field.value.config = $event"
       @validity="model.typeSettingsValid.value = $event"

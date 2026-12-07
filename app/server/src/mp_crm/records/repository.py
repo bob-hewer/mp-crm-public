@@ -216,16 +216,24 @@ class RecordRepository:
         return number
 
     async def generate_values(
-        self, definition: ObjectDefinition, values: dict[str, ScalarValue]
+        self,
+        definition: ObjectDefinition,
+        values: dict[str, ScalarValue],
+        allocations: dict[str, str],
     ) -> None:
         require_scope(self.session, definition.key, write=True)
-        for field in definition.fields:
+        for field in sorted(definition.fields, key=lambda item: item.id):
             if field.archived:
                 continue
+            reserved = allocations.get(str(field.id))
             if field.type == "uuid":
-                values[field.key] = generate_record_uuid(field)
+                values[field.key] = reserved or generate_record_uuid(field)
             elif field.type == "auto_number":
-                number = await next_record_number(self.session, field)
+                number = (
+                    int(reserved)
+                    if reserved is not None
+                    else await next_record_number(self.session, field)
+                )
                 values[field.key] = format_record_number(field, number)
 
     async def generated_fill_page(

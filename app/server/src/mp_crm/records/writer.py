@@ -25,6 +25,13 @@ from mp_crm.orm.contact_field_upgrade import (
     unchanged_contact_issues,
 )
 from mp_crm.orm.crm_wip import entered_pipeline_stage
+from mp_crm.orm.generated_drafts import (
+    discard_draft,
+    draft_allocations,
+    draft_generated_values,
+    lock_draft,
+    reserve_draft,
+)
 from mp_crm.orm.resource_calendar import ResourceStore
 from mp_crm.orm.resource_constraints import protect_booked_target, require_calendar_plan
 from mp_crm.orm.task_dependencies import require_predecessors
@@ -226,6 +233,29 @@ class RecordWriter:
         """Finalize source dates after create-time relation and placement changes."""
         await self._repository.import_timestamps(definition, record_id, timestamps)
 
+    async def reserve_generated_draft(
+        self, definition: ObjectDefinition, record_id: UUID, actor_id: UUID
+    ) -> tuple[dict[str, str], dict[str, str]]:
+        await self._prepare_calculations()
+        return await reserve_draft(
+            self._repository.session, definition, record_id, actor_id
+        )
+
+    async def discard_generated_draft(
+        self, definition: ObjectDefinition, record_id: UUID, actor_id: UUID
+    ) -> None:
+        await discard_draft(
+            self._repository.session, record_id, definition.id, actor_id
+        )
+
+    async def read_generated_draft(
+        self, definition: ObjectDefinition, record_id: UUID, actor_id: UUID
+    ) -> tuple[dict[str, str], dict[str, str]]:
+        allocations = await draft_allocations(
+            self._repository.session, record_id, definition.id, actor_id
+        )
+        return draft_generated_values(definition, allocations)
+
     async def create(  # noqa: PLR0913 - Common create contract and localized default title.
         self,
         object_key: str,
@@ -282,7 +312,13 @@ class RecordWriter:
                 title_locale=title_locale,
                 allocate_title=True,
             )
-            await self._repository.generate_values(definition, normalized)
+            allocations: dict[str, str] = {}
+            if record_id is not None:
+                await lock_draft(self._repository.session, identity)
+                allocations = await draft_allocations(
+                    self._repository.session, identity, definition.id, actor_id
+                )
+            await self._repository.generate_values(definition, normalized, allocations)
             created = await self._repository.create(
                 definition,
                 normalized,
@@ -328,6 +364,10 @@ class RecordWriter:
             completed = await self._finish_calculations(
                 created, initial_empty_schedule=empty_schedule, creating=True
             )
+            if allocations:
+                await discard_draft(
+                    self._repository.session, identity, definition.id, actor_id
+                )
             if self._pipelines:
                 await self._pipelines.saved(
                     definition, None, completed, mutation_author(actor_id)

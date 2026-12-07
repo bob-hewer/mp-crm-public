@@ -36,6 +36,7 @@ if TYPE_CHECKING:
 def test_expression_calculates_instead_of_returning_mapping_json() -> None:
     expected = 101
     assert resolve({"$expr": "100 + 1"}, {}) == expected
+    assert resolve({"$expr": "IF(true, ROUND(SUM(50,50)+1,0), 1/0)"}, {}) == expected
 
 
 def test_template_interpolates_while_plain_text_remains_literal() -> None:

@@ -25,6 +25,10 @@ from mp_crm.orm.calculations.publication import (
     freeze_disabled_virtual,
     stage_frozen_values,
 )
+from mp_crm.orm.calculations.retype import (
+    enqueue_expression_retypes,
+    move_expression_state,
+)
 from mp_crm.orm.collaboration.schema import install_collaboration
 from mp_crm.orm.configuration.phone_defaults import (
     install_phone_defaults,
@@ -917,10 +921,17 @@ class SchemaApplier:
                 change.definition,
                 change.additions,
                 change.deletions,
+                expression_retypes=change.expression_retypes,
             )
+            moved = {item.after.id for item in change.expression_retypes}
             await initialize_number_counters(
-                connection, change.definition, change.additions
+                connection,
+                change.definition,
+                tuple(field for field in change.additions if field.id not in moved),
             )
+            for retype in change.expression_retypes:
+                await move_expression_state(connection, retype)
+
             presence_changes.update(
                 await connection.run_sync(migrate_field_presence, change.definition)
             )
@@ -933,6 +944,7 @@ class SchemaApplier:
         await PresentationSchema.install(connection)
         await apply_layouts(connection, plan.candidates, resource_plan)
         await finish_calculations(connection, plan, frozen_changes | presence_changes)
+        await enqueue_expression_retypes(connection, plan)
         await self._publish_inverse_labels(connection, plan)
         await self._advance_publication_stamp(connection, plan.candidates, stamp)
         changed_keys = [item.key for item in plan.new] + [

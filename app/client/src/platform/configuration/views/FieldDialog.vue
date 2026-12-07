@@ -43,7 +43,8 @@ import { fieldEditorContext } from '../application/field-editor-context';
 import { fieldEditorComposition } from '../application/field-editor-composition';
 import { sourceFieldDescriptor } from '../application/source-field-descriptor';
 import { fieldSettingAllowed, readableSourceFields } from '../application/source-field-catalogue';
-import { fieldsPort } from '@core/runtime/ports';
+import { useQuery } from '@tanstack/vue-query';
+import { fieldsPort, metadataPort } from '@core/runtime/ports';
 import { requireInjection } from '@core/runtime/injection';
 import { draftValue, type ControlDraft, type DraftInput } from '@core/forms/record-draft';
 import { FieldInputError } from '@core/fields/contracts';
@@ -85,6 +86,10 @@ const emit = defineEmits<{
 const labels = useLabels();
 const { t } = labels;
 const fields = requireInjection(fieldsPort);
+const metadata = requireInjection(metadataPort);
+const expressionType = ref<string>();
+const retypeConfirmed = ref(false);
+const keepExpressionArchive = ref(false);
 const tab = ref<'details' | 'access'>('details');
 const key = ref('');
 const label = ref('');
@@ -164,6 +169,32 @@ watch(
 );
 const generated = computed(() => isGeneratedField(field.value.type));
 const expressionField = computed(() => field.value.type === 'expression');
+const entityMetadata = useQuery({
+  queryKey: computed(() => ['metadata', 'object', props.entity.key]),
+  enabled: computed(() => props.open && expressionField.value && !!props.fieldKey),
+  queryFn: ({ signal }) => metadata.object(props.entity.key, signal),
+});
+const publishedExpression = computed(() =>
+  entityMetadata.data.value?.fields.find(
+    (descriptor) => descriptor.key === props.fieldKey && descriptor.type === 'expression',
+  ),
+);
+const expressionRetype = computed(
+  () =>
+    !!publishedExpression.value &&
+    !!expressionType.value &&
+    publishedExpression.value.resultType !== expressionType.value,
+);
+watch(expressionRetype, () => {
+  retypeConfirmed.value = false;
+  keepExpressionArchive.value = false;
+});
+const retypeAllowed = computed(() => publishedExpression.value?.expressionRetypeAllowed === true);
+const retypeReady = computed(
+  () =>
+    (!props.fieldKey || !expressionField.value || !entityMetadata.isPending.value) &&
+    (!expressionRetype.value || (retypeAllowed.value && retypeConfirmed.value)),
+);
 const derived = computed(() => ['lookup', 'rollup'].includes(field.value.type));
 const computedField = computed(
   () => expressionField.value || derived.value || field.value.formula?.enabled === true,
@@ -264,11 +295,18 @@ const formulaFields = computed(() =>
       (choice) =>
         choice.relationHops <= 1 &&
         (!choice.relationHops || choice.targetObject !== props.entity.key) &&
-        choice.type &&
-        (!expressionField.value || scalarExpressionSources.has(choice.type)) &&
+        (choice.type ||
+          entityMetadata.data.value?.fields.some((item) => item.key === choice.value)) &&
+        (!expressionField.value || scalarExpressionSources.has(choice.type ?? '')) &&
         !choice.many,
     )
-    .map((choice) => ({ value: choice.value, label: choice.label })),
+    .map((choice) => ({
+      value: choice.value,
+      label: choice.label,
+      type:
+        entityMetadata.data.value?.fields.find((item) => item.key === choice.value)?.resultType ??
+        choice.type,
+    })),
 );
 const calculationPaths = computed(() => {
   const aggregate = String(calculation.value['aggregate'] ?? 'sum');
@@ -422,7 +460,9 @@ function changedType(type: string) {
   field.value.type = type;
   typeSettingsValid.value = true;
   field.value.config =
-    type === 'expression' ? { timeZone: effectiveZone(labels.timeZone.value) } : {};
+    type === 'expression'
+      ? { source: '[@number]', timeZone: effectiveZone(labels.timeZone.value) }
+      : {};
   delete field.value.formula;
   field.value.storage = 'column';
   unique.value = type === 'email' || type === 'uuid';
@@ -567,7 +607,12 @@ async function save() {
           error instanceof FieldInputError ? t(error.key) : publicErrorDescription(error);
       }
     } else if (canEdit('defaultValue')) delete result.defaultValue;
-    if (!typeSettingsValid.value || Object.keys(inputErrors.value).length || defaultError.value) {
+    if (
+      !typeSettingsValid.value ||
+      !retypeReady.value ||
+      Object.keys(inputErrors.value).length ||
+      defaultError.value
+    ) {
       await focusInvalid();
       return;
     }
@@ -577,6 +622,25 @@ async function save() {
       (!props.fieldKey || unique.value !== originalUnique);
     if (result.type === 'uuid' && changeUniqueness) {
       result.config = { ...result.config, unique: unique.value };
+    }
+    if (expressionRetype.value && publishedExpression.value) {
+      const previous = publishedExpression.value.resultType;
+      const suffix = previous
+        .split('_')
+        .map((part) => part[0]!.toUpperCase() + part.slice(1))
+        .join('');
+      const prefix = key.value.slice(0, 63 - suffix.length - 4) + suffix;
+      let archive = prefix;
+      for (let index = 2; Object.hasOwn(props.entity.fields, archive); index++)
+        archive = prefix + index.toString(36);
+      result.config = {
+        ...result.config,
+        archivePrevious: {
+          key: archive,
+          type: previous,
+          visible: keepExpressionArchive.value,
+        },
+      };
     }
     const parsed = fieldSourceSchema.parse(result);
     saving.value = true;
@@ -629,6 +693,10 @@ provide(fieldEditorContext, {
   computedField,
   formulaAllowed,
   formulaFields,
+  expressionType,
+  expressionResultLocked: computed(() =>
+    retypeAllowed.value ? undefined : publishedExpression.value?.resultType,
+  ),
   calculationFilterFields,
   calculationFilterValid,
   calculationPaths,
@@ -715,6 +783,20 @@ provide(fieldEditorContext, {
           </p>
           <slot name="placement" />
           <component :is="section" v-for="(section, index) in sections" :key="index" />
+          <div
+            v-if="expressionRetype"
+            class="grid gap-2 rounded-md border border-warning p-3 text-sm"
+          >
+            <template v-if="retypeAllowed">
+              <p>{{ t('expressionRetypeWarning') }}</p>
+              <UCheckbox v-model="retypeConfirmed" :label="t('expressionRetypeConfirm')" />
+              <UCheckbox
+                v-model="keepExpressionArchive"
+                :label="t('expressionRetypeKeepArchive')"
+              />
+            </template>
+            <p v-else role="alert">{{ t('expressionRetypeBlocked') }}</p>
+          </div>
           <fieldset :disabled="!canEdit('rules')">
             <FieldRuleSettings
               v-if="!['relation', 'relation_many'].includes(field.type)"
@@ -777,7 +859,7 @@ provide(fieldEditorContext, {
           <FieldErrorTooltip v-slot="{ invalid, describedBy }" :error="saveError">
             <UButton
               :loading="saving"
-              :disabled="tab !== 'details'"
+              :disabled="tab !== 'details' || !retypeReady"
               :aria-invalid="invalid || undefined"
               :aria-describedby="describedBy"
               @click="save"

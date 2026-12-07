@@ -78,6 +78,13 @@ class FieldChange:
 
 
 @dataclass(frozen=True, slots=True)
+class ExpressionRetype:
+    before: FieldDefinition
+    archive: FieldDefinition
+    after: FieldDefinition
+
+
+@dataclass(frozen=True, slots=True)
 class SchemaChange:
     before: ObjectDefinition
     definition: ObjectDefinition
@@ -86,6 +93,7 @@ class SchemaChange:
     updates: tuple[FieldChange, ...]
     added_indexes: tuple[IndexDefinition, ...]
     removed_indexes: tuple[IndexDefinition, ...]
+    expression_retypes: tuple[ExpressionRetype, ...] = ()
 
 
 def _relation_shape(relation: RelationSpec) -> RelationSpec:
@@ -177,6 +185,7 @@ def plan_changes(  # noqa: C901, PLR0913 - explicit native transition authorizat
     archived_relation_fields: frozenset[str] = frozenset(),
     removed_relation_targets: frozenset[str] = frozenset(),
     contact_conversion_ids: frozenset[UUID] = frozenset(),
+    retype_archives: dict[str, str] | None = None,
 ) -> SchemaChange:
     _validate_identity_and_relations(
         applied, candidate, removals, removed_relation_targets
@@ -216,14 +225,23 @@ def plan_changes(  # noqa: C901, PLR0913 - explicit native transition authorizat
             fail_definition("An access-mapping field cannot be deleted")
         if any(field.key in index.fields for index in candidate.indexes):
             fail_definition("Remove field indexes before permanent deletion")
+    retypes = retype_archives or {}
+    archive_ids = {archive: old_fields[key].id for key, archive in retypes.items()}
     fields = tuple(
-        replace(field, id=old_fields[field.key].id)
-        if field.key in old_fields
+        replace(field, id=archive_ids[field.key])
+        if field.key in archive_ids
+        else replace(field, id=old_fields[field.key].id)
+        if field.key in old_fields and field.key not in retypes
         else field
         for field in candidate.fields
     )
     definition = replace(candidate, id=applied.id, fields=fields)
-    additions = tuple(field for field in fields if field.key not in old_fields)
+    additions = tuple(
+        field
+        for field in fields
+        if field.key in retypes
+        or (field.key not in old_fields and field.key not in archive_ids)
+    )
     _validate_additions(
         additions,
         physical=definition.persistence == "physical",
@@ -232,7 +250,7 @@ def plan_changes(  # noqa: C901, PLR0913 - explicit native transition authorizat
     updates: list[FieldChange] = []
     for field in fields:
         before = old_fields.get(field.key)
-        if before is None or before == field:
+        if before is None or before == field or field.key in retypes:
             continue
         conversion = before.id in contact_conversion_ids and is_contact_conversion(
             before, field
@@ -269,6 +287,12 @@ def plan_changes(  # noqa: C901, PLR0913 - explicit native transition authorizat
         tuple(updates),
         added,
         removed,
+        tuple(
+            ExpressionRetype(
+                old_fields[key], definition.field(archive), definition.field(key)
+            )
+            for key, archive in retypes.items()
+        ),
     )
 
 

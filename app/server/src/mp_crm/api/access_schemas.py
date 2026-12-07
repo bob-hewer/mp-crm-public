@@ -48,6 +48,11 @@ class CreateRecordRequest(RecordCreationRequest):
     crm_object: str | None = Field(default=None, alias="crmObject", min_length=1)
 
 
+class GeneratedDraftRequest(CommandModel):
+    record_id: NewRecordId = Field(alias="recordId")
+    model_revision: str = Field(alias="modelRevision", pattern=r"^[a-f0-9]{64}$")
+
+
 class PreviewRequest(ValuesRequest):
     record_id: Annotated[UUID, Field(strict=False)] | None = Field(
         default=None, alias="recordId"

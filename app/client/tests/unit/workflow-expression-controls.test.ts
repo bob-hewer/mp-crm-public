@@ -1,7 +1,8 @@
 // @vitest-environment happy-dom
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { defineComponent, h, ref } from 'vue';
 import { createMemoryHistory, createRouter } from 'vue-router';
+import { EditorView } from '@codemirror/view';
 import { DOMWrapper, flushPromises, mount, type VueWrapper } from '@vue/test-utils';
 import WorkflowValue from '@platform/automations/views/WorkflowValue.vue';
 import { workflowValidationAttemptKey } from '@platform/automations/application/workflow-validation';
@@ -27,12 +28,28 @@ const sources: ReferenceOption[] = [
   },
 ];
 const views: VueWrapper[] = [];
+function ignoreSynchronousSelectionChange(event: Event) {
+  // Happy DOM delivers selection changes synchronously during CodeMirror's update.
+  event.stopImmediatePropagation();
+}
+beforeEach(() => {
+  document.addEventListener('selectionchange', ignoreSynchronousSelectionChange, true);
+});
 afterEach(async () => {
   views.splice(0).forEach((view) => view.unmount());
+  document.removeEventListener('selectionchange', ignoreSynchronousSelectionChange, true);
   await flushPromises();
 });
 
 const rendered = () => new DOMWrapper(document.body);
+const expressionSurface = (view: VueWrapper) => view.get<HTMLElement>('.cm-content');
+const state = (view: VueWrapper) =>
+  EditorView.findFromDOM(view.get<HTMLElement>('.cm-editor').element)!;
+async function editExpression(view: VueWrapper, value: string) {
+  const editor = state(view);
+  editor.dispatch({ changes: { from: 0, to: editor.state.doc.length, insert: value } });
+  await flushPromises();
+}
 
 function editor(initial: unknown, expected?: ValueType) {
   const value = ref(initial);
@@ -78,13 +95,22 @@ it('opens a saved reference in the single fx field without rewriting it or showi
   expect(value.value).toEqual(saved);
   expect(view.findComponent(WorkflowValue).emitted('update:modelValue')).toBeUndefined();
   expect(view.findAll('[role="combobox"]')).toHaveLength(0);
-  expect(view.get('[role="list"]').text()).toContain('Пользователь → Запись');
-  await view.get('textarea').trigger('focus');
-  expect(view.get('textarea').element.value).toBe('{{ ref("steps.read-user.id") }}');
-  expect(view.get('textarea').attributes('rows')).toBe('1');
+  expect(view.get('.expression-inline-tag').text()).toContain('Пользователь → Запись');
+  expect(state(view).state.doc.toString()).toBe('{{ ref("steps.read-user.id") }}');
   expect(
     view.get('.field-segments').find('button[aria-label="Значение: выражение"]').exists(),
   ).toBe(true);
+});
+
+it('removes just the selected tag and returns focus to the expression', async () => {
+  const { view, value } = editor({
+    $template: 'Заказ {{ trigger.name }} на {{ trigger.price }}.',
+  });
+  await view.get('button[aria-label="Удалить тег Триггер → Название"]').trigger('click');
+  expect(value.value).toEqual({ $template: 'Заказ  на {{ trigger.price }}.' });
+  expect(view.findAll('.expression-inline-tag')).toHaveLength(1);
+  expect(rendered().find('[role="dialog"]').exists()).toBe(false);
+  expect(document.activeElement).toBe(expressionSurface(view).element);
 });
 
 it('edits a literal directly without the obsolete value type menu', async () => {
@@ -110,7 +136,7 @@ it('keeps brace text literal until fx is enabled and preserves both drafts when 
   expect(value.value).toBe('Привет, {{ trigger.name }}!');
   await view.get('button[aria-label="Значение: выражение"]').trigger('click');
   expect(value.value).toEqual({ $template: 'Привет, {{ trigger.name }}!' });
-  await view.get('textarea').setValue('{{ trigger.price + 100 }}');
+  await editExpression(view, '{{ trigger.price + 100 }}');
   expect(value.value).toEqual({ $expr: 'trigger.price + 100' });
   await view.get('button[aria-label="Значение: выражение"]').trigger('click');
   expect(value.value).toBe('Привет, {{ trigger.name }}!');
@@ -129,10 +155,9 @@ it('starts a decimal expression from the exact stored digits without converting 
 
 it('inserts a searched source at the saved caret and uses ref for hyphenated step IDs', async () => {
   const { view, value } = editor({ $template: 'Кому:  конец' });
-  const area = view.get('textarea');
+  const area = expressionSurface(view);
   area.element.focus();
-  area.element.setSelectionRange(6, 6);
-  await area.trigger('select');
+  state(view).dispatch({ selection: { anchor: 6 } });
   await view.get('button[aria-label="Значение: вставить поле"]').trigger('click');
   await flushPromises();
   await rendered().get('input[aria-label="Поиск поля или результата"]').setValue('Пользователь');
@@ -143,9 +168,9 @@ it('inserts a searched source at the saved caret and uses ref for hyphenated ste
 
 it('completes a field with the keyboard without replacing the surrounding template', async () => {
   const { view, value, invalid } = editor({ $template: 'Имя: {{ trigger.na }}.' });
-  const area = view.get('textarea');
+  const area = expressionSurface(view);
   area.element.focus();
-  area.element.setSelectionRange(18, 18);
+  state(view).dispatch({ selection: { anchor: 18 } });
   await area.trigger('keydown', { code: 'Space', key: ' ', ctrlKey: true });
   await flushPromises();
   expect(rendered().get('[role="listbox"]').text()).toContain('Название');
@@ -161,17 +186,17 @@ it('counts invalid expressions immediately but displays errors only after Save o
   );
   expect(invalid.value).toBe(true);
   expect(view.find('[role="alert"]').exists()).toBe(false);
-  await view.get('textarea').trigger('blur');
+  await expressionSurface(view).trigger('blur');
   expect(view.find('[role="alert"]').exists()).toBe(false);
   attempted.value = true;
   await flushPromises();
   expect(view.get('[role="alert"]').text()).toContain('Тип результата');
-  await view.get('textarea').setValue('{{ ref("steps.read-user.id") }}');
+  await editExpression(view, '{{ ref("steps.read-user.id") }}');
   expect(invalid.value).toBe(false);
-  await view.get('textarea').setValue('{{ trigger.price + }}');
+  await editExpression(view, '{{ trigger.price + }}');
   expect(invalid.value).toBe(true);
   expect(value.value).toEqual({ $expr: 'trigger.price +' });
-  expect(view.get('textarea').element.value).toBe('{{ trigger.price + }}');
+  expect(state(view).state.doc.toString()).toBe('{{ trigger.price + }}');
 });
 
 it('limits both the source picker and keyboard suggestions to compatible User results', async () => {
@@ -188,9 +213,9 @@ it('limits both the source picker and keyboard suggestions to compatible User re
   await rendered().get('button[data-source="steps.read-user.id"]').trigger('click');
   await flushPromises();
   expect(value.value).toEqual({ $expr: 'ref("steps.read-user.id")' });
-  const area = view.get('textarea');
-  await area.setValue('{{  }}');
-  area.element.setSelectionRange(3, 3);
+  const area = expressionSurface(view);
+  await editExpression(view, '{{  }}');
+  state(view).dispatch({ selection: { anchor: 3 } });
   await area.trigger('keydown', { code: 'Space', key: ' ', ctrlKey: true });
   await flushPromises();
   expect(rendered().get('[role="listbox"]').text()).toContain('Пользователь → Запись');

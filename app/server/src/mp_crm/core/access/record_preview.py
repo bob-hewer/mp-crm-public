@@ -18,6 +18,7 @@ from mp_crm.records.codec import decode
 from mp_crm.records.errors import fail_conflict, fail_value
 from mp_crm.records.models import RecordResult
 from mp_crm.records.projection import RecordProjection
+from mp_crm.records.writer import RecordWriter
 from mp_crm.relations.models import RecordReference, RelationEndpoint
 from mp_crm.relations.replacements import RelationReplacement, replacement_from_value
 
@@ -25,19 +26,21 @@ MAX_PREVIEW_FIELDS = 256
 
 
 class AuthorizedRecordPreview:
-    def __init__(
+    def __init__(  # noqa: PLR0913 - explicit application ports
         self,
         uow: IUnitOfWork,
         authorization: RecordAuthorization,
         scope: RecordScope,
         calculations: ICalculationRuntime,
         visibility: CalculationVisibility,
+        writer: RecordWriter,
     ) -> None:
         self._uow = uow
         self._authorization = authorization
         self._scope = scope
         self._calculations = calculations
         self._visibility = visibility
+        self._writer = writer
 
     async def execute(  # noqa: PLR0913 - explicit revision-fenced draft contract
         self,
@@ -69,7 +72,7 @@ class AuthorizedRecordPreview:
             ):
                 raise AccessDeniedError
             row = await self._row(
-                decision, record_id, expected_version, draft_record_id
+                decision, record_id, expected_version, draft_record_id, actor_id
             )
             calculated = calendar_fields(
                 decision.definition, row.values, values, time_zone
@@ -95,6 +98,7 @@ class AuthorizedRecordPreview:
         record_id: UUID | None,
         expected_version: int | None,
         draft_record_id: UUID | None,
+        actor_id: UUID,
     ) -> RecordResult:
         if record_id is not None:
             # Preview evaluates the draft once. Loading existing virtual outputs
@@ -115,6 +119,13 @@ class AuthorizedRecordPreview:
             if row.version != expected_version:
                 fail_conflict("Record changed; reload before previewing")
             return row
+        values, numbers = (
+            await self._writer.read_generated_draft(
+                decision.definition, draft_record_id, actor_id
+            )
+            if draft_record_id is not None
+            else ({}, {})
+        )
         now = datetime.now(UTC)
         return RecordResult(
             decision.definition.key,
@@ -124,13 +135,17 @@ class AuthorizedRecordPreview:
             now,
             None,
             {
-                field.key: decode(field, field.default)
-                for field in decision.definition.fields
-                if field.has_default
-                and not field.computed
-                and field.type not in {"relation", "relation_many"}
+                **{
+                    field.key: decode(field, field.default)
+                    for field in decision.definition.fields
+                    if field.has_default
+                    and not field.computed
+                    and field.type not in {"relation", "relation_many"}
+                },
+                **values,
             },
             draft_record_id=draft_record_id,
+            expression_numbers={**numbers},
         )
 
     async def _replacements(

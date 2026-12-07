@@ -15,6 +15,7 @@ from mp_crm.api.access_schemas import (
     DeleteRecordsRequest,
     ExplicitRelationHydrationRequest,
     FilterRequest,
+    GeneratedDraftRequest,
     LabelsRequest,
     PageResponse,
     PreviewRequest,
@@ -403,6 +404,40 @@ async def record_authors(
         lambda actor: services.queries.author_labels(actor, object_key, record_id),
         record_objects=frozenset({object_key}),
         read=True,
+    )
+
+
+@router.post("/{object_key}/generated-draft")
+async def reserve_generated_draft(
+    object_key: str,
+    payload: GeneratedDraftRequest,
+    request: Request,
+    services: FromDishka[RecordHttpServices],
+) -> dict[str, object]:
+    return await services.boundary.execute(
+        request,
+        lambda actor: services.commands.reserve_generated_draft(
+            actor, object_key, payload.record_id, payload.model_revision
+        ),
+        record_objects=frozenset({object_key}),
+        mutation=True,
+    )
+
+
+@router.delete("/{object_key}/generated-draft/{record_id}", status_code=204)
+async def discard_generated_draft(
+    object_key: str,
+    record_id: UUID,
+    request: Request,
+    services: FromDishka[RecordHttpServices],
+) -> None:
+    await services.boundary.execute(
+        request,
+        lambda actor: services.commands.discard_generated_draft(
+            actor, object_key, record_id
+        ),
+        record_objects=frozenset({object_key}),
+        mutation=True,
     )
 
 

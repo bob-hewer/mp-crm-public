@@ -31,9 +31,13 @@ class ExpressionState:
     number: int | None
     copies: dict[str, ExpressionCopy]
     witnesses: SavedWitnesses
+    retype_pending: bool = False
 
 
 @lru_cache(maxsize=256)
 def template_revision(template: ExpressionTemplate) -> str:
-    canonical = json.dumps(asdict(template), sort_keys=True, separators=(",", ":"))
+    document = asdict(template)
+    if template.source is None:
+        document.pop("source")
+    canonical = json.dumps(document, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(canonical.encode()).hexdigest()

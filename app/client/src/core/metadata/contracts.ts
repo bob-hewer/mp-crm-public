@@ -96,6 +96,7 @@ export const fieldSchema = z.object({
   sortable: z.boolean(),
   searchable: z.boolean(),
   valueSchema: valueSchemaSchema.optional(),
+  expressionRetypeAllowed: z.boolean().optional(),
 });
 export function isPolymorphicRelation(kind: string): boolean {
   return kind === 'polymorphic_to_one' || kind === 'polymorphic_to_many';

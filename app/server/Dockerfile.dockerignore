@@ -24,6 +24,8 @@
 !resources/client/
 !resources/client/i18n/
 !resources/client/i18n/**
+!resources/client/calculations/
+!resources/client/calculations/**
 !resources/server/
 !resources/server/metadata/
 !resources/server/metadata/system/

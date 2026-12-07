@@ -338,6 +338,9 @@ importers:
       exceljs-community:
         specifier: 5.2.3
         version: 5.2.3(bare-buffer@3.7.4)
+      formualizer:
+        specifier: 0.17.0
+        version: 0.17.0
       gridstack:
         specifier: 14.0.0
         version: 14.0.0
@@ -2385,6 +2388,9 @@ packages:
         optional: true
       vite:
         optional: true
+
+  formualizer@0.17.0:
+    resolution: {integrity: sha512-GroEVTZepsPx6qmKcUx3iVNiwvPS0zKOLg9B/I1BdX95VK7Cq95t/amlCyOEM5rRs3+0+lng3BkpvVcKhKlZsQ==}
 
   framer-motion@14.14.0:
     resolution: {integrity: sha512-fidRX0VzkZdA9OovFiBSzJtt9/jLcJpna78Z+KCqQQZIWoIpN3tOhEXAhhAw/FObUUh+o3Y18yx1F4BP0mVJ8Q==}
@@ -5988,6 +5994,8 @@ snapshots:
       - rollup
       - unloader
       - webpack
+
+  formualizer@0.17.0: {}
 
   framer-motion@14.14.0:
     dependencies:

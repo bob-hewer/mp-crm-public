@@ -83,6 +83,19 @@ record_number_counters = Table(
         name="ck_record_number_range",
     ),
 )
+generated_drafts = Table(
+    "mp_record_generated_draft",
+    SYSTEM_METADATA,
+    Column("id", Uuid[UUID], primary_key=True),
+    Column(
+        "object_id",
+        Uuid[UUID],
+        ForeignKey(objects_table.c.id, ondelete="CASCADE"),
+        nullable=False,
+    ),
+    Column("actor_id", Uuid[UUID], nullable=False),
+    Column("allocations", JSONB, nullable=False),
+)
 identity_table = Table(
     "record_identity",
     SYSTEM_METADATA,
