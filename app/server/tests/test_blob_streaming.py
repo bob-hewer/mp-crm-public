@@ -114,6 +114,8 @@ def test_spool_size_failure_and_cancellation_close_input() -> None:
 
 def test_s3_stream_signs_digest_and_bounds_transfer_memory() -> None:
     async def respond(request: web.Request) -> web.StreamResponse:
+        if request.method == "HEAD":
+            return web.Response()
         if request.method == "PUT":
             assert request.content_length == FILE_BYTES
             digest = hashlib.sha256()
@@ -129,6 +131,8 @@ def test_s3_stream_signs_digest_and_bounds_transfer_memory() -> None:
 
     async def scenario() -> None:
         async with storage_test_server(respond) as (storage, _), blob_spool() as source:
+            # Initialize the SDK transport before measuring the transfer itself.
+            assert await storage.probe()
             await source.fill(content(), FILE_BYTES)
             tracemalloc.start()
             try:
