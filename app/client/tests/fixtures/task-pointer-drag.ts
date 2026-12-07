@@ -19,11 +19,14 @@ import { RecordsApi } from '@core/records/records-api';
 import type { IHttpClient } from '@core/http/i-http-client';
 import type { RecordEnvelope, RecordValues } from '@core/records/contracts';
 import TaskRows from '@core/records/views/TaskRows.vue';
+import TaskGantt from '@platform/tasks/TaskGantt.vue';
 import TasksNavigation from '@core/shell/TasksNavigation.vue';
 import { createRuntime } from '../../src/bootstrap/runtime';
 import { field, object } from '../unit/fixtures';
 
 const runtime = createRuntime();
+const fixture = new URLSearchParams(location.search);
+
 const taskMetadata = { ...object([field()]), key: 'Task' };
 const initialList = '00000000-0000-4000-8000-000000000001';
 const targetList = '00000000-0000-4000-8000-000000000002';
@@ -42,6 +45,17 @@ function row(objectKey: string, id: string, name: string, position: number): Rec
 }
 const folder = row(taskFolderObjectKey, folderId, 'Test folder', 3072);
 const task = row('Task', taskId, 'Drag this task', 0);
+const ganttTask = ref<RecordEnvelope>({
+  ...task,
+  values: {
+    name: 'Timed task',
+    startAt: '2026-11-29T10:00:00Z',
+    scheduledEndAt: '2026-11-29T13:00:00Z',
+    dueAt: '2026-11-30T10:00:00Z',
+    allDay: fixture.has('all-day'),
+  },
+});
+const ganttEditable = ref(!fixture.has('read-only'));
 const entries = ref([
   row(taskListObjectKey, initialList, 'Source list', 1024),
   row(taskListObjectKey, targetList, 'Destination list', 2048),
@@ -72,22 +86,39 @@ const app = createApp({
       {},
       {
         default: () =>
-          h('main', { class: 'flex gap-12 p-5', 'data-task-pointer-fixture': '' }, [
-            h(TasksNavigation, { class: 'w-72' }),
-            h('section', { class: 'w-96' }, [
-              h(TaskRows, {
-                metadata: taskMetadata,
-                records: [task],
-                draggable: true,
-                sourceListId: initialList,
-                onOpen: (id: string) => opened.value.push(id),
-              }),
-              h('div', { 'data-drag-outside': '', style: 'height:160px;width:300px' }),
-              h('output', { 'data-task-moves': '' }, JSON.stringify(moves.value)),
-              h('output', { 'data-list-writes': '' }, JSON.stringify(writes.value)),
-              h('output', { 'data-task-opens': '' }, JSON.stringify(opened.value)),
-            ]),
-          ]),
+          fixture.has('gantt')
+            ? h('main', { class: 'w-[780px] p-5' }, [
+                h(TaskGantt, {
+                  rows: [ganttTask.value],
+                  metadata: {
+                    ...taskMetadata,
+                    actions: { ...taskMetadata.actions, update: ganttEditable.value },
+                  },
+                }),
+                h(
+                  'button',
+                  { onClick: () => (ganttEditable.value = !ganttEditable.value) },
+                  'Toggle chart editing',
+                ),
+                h('div', { 'data-drag-outside': '', style: 'height:160px;width:300px' }),
+                h('output', { 'data-gantt-writes': '' }, JSON.stringify(writes.value)),
+              ])
+            : h('main', { class: 'flex gap-12 p-5', 'data-task-pointer-fixture': '' }, [
+                h(TasksNavigation, { class: 'w-72' }),
+                h('section', { class: 'w-96' }, [
+                  h(TaskRows, {
+                    metadata: taskMetadata,
+                    records: [task],
+                    draggable: true,
+                    sourceListId: initialList,
+                    onOpen: (id: string) => opened.value.push(id),
+                  }),
+                  h('div', { 'data-drag-outside': '', style: 'height:160px;width:300px' }),
+                  h('output', { 'data-task-moves': '' }, JSON.stringify(moves.value)),
+                  h('output', { 'data-list-writes': '' }, JSON.stringify(writes.value)),
+                  h('output', { 'data-task-opens': '' }, JSON.stringify(opened.value)),
+                ]),
+              ]),
       },
     ),
 });
@@ -122,7 +153,10 @@ const http: IHttpClient = {
     const update = /^\/api\/records\/([^/]+)\/([^/]+)$/.exec(path);
     if (update && options?.method === 'PATCH') {
       const [, key, id] = update;
-      const previous = entries.value.find((entry) => entry.id === id && entry.objectKey === key)!;
+      const previous =
+        key === 'Task' && id === ganttTask.value.id
+          ? ganttTask.value
+          : entries.value.find((entry) => entry.id === id && entry.objectKey === key)!;
       const { values, expectedVersion } = options.body as {
         values: RecordValues;
         expectedVersion: number;
@@ -133,6 +167,10 @@ const http: IHttpClient = {
         version: previous.version + 1,
         values: { ...previous.values, ...values },
       };
+      if (key === 'Task') {
+        ganttTask.value = next;
+        return decoder.parse(next);
+      }
       if (Object.hasOwn(values, 'folder')) {
         next.relationPreviews = {
           folder: values.folder
