@@ -45,6 +45,7 @@ import { layoutSchema } from '@core/layouts/contracts';
 import { authoringFixture } from './configuration-authoring';
 import { FieldEditing, fieldEditingPort } from '@core/fields/field-editing';
 import { FieldHighlights, fieldHighlightsPort } from '@core/fields/field-highlight';
+import { dashboardSchema } from '@core/analytics/dashboard-contracts';
 const options = [
   { key: 'todo', label: 'В работе', color: '#0066cc' },
   { key: 'locked', label: 'Недоступно', color: '#888888' },
@@ -153,12 +154,38 @@ const authoring = authoringFixture(
 );
 const log = ref<string[]>([]);
 const failure = ref(false);
+const dashboardGeometry = new URLSearchParams(location.search).has('dashboardGeometry');
+let aggregateCount = 40;
 let preferences = {
   version: 0,
   values: {
     ...initialAppearance,
     ...(new URLSearchParams(location.search).has('viewportWidths')
       ? { records: { WorkItem: { widths: { name: 1100, status: 320 } } } }
+      : {}),
+    ...(dashboardGeometry
+      ? {
+          dashboard: dashboardSchema.parse({
+            tabs: [
+              {
+                id: 'main',
+                title: 'Основное',
+                widgets: ['Первый', 'Второй'].map((title, index) => ({
+                  id: `metric-${index}`,
+                  title,
+                  kind: 'analytics',
+                  x: index * 6,
+                  y: 0,
+                  width: 6,
+                  height: 1.5,
+                  analytics: { objectKey: 'WorkItem', type: 'metric', aggregate: 'count' },
+                })),
+              },
+            ],
+            startTab: 'main',
+            filters: {},
+          }),
+        }
       : {}),
   },
 };
@@ -209,7 +236,16 @@ const http: IHttpClient = {
           version: preferences.version + 1,
           values: { ...preferences.values, ...body?.values },
         };
+      if (dashboardGeometry && request?.method === 'PUT')
+        sessionStorage.setItem('fixture-dashboard', JSON.stringify(preferences.values.dashboard));
       return decoder.parse(preferences);
+    }
+    if (dashboardGeometry && path === '/api/analytics/WorkItem/aggregate') {
+      aggregateCount++;
+      return decoder.parse({
+        items: [{ group: null, value: String(aggregateCount), rows: aggregateCount, nonNull: 0 }],
+        truncated: false,
+      });
     }
     if (path.includes('/changes?')) return decoder.parse({ record, fields: [], authors: [] });
     log.value = [...log.value.slice(-9), path + (body?.search ? ' search=' + body.search : '')];

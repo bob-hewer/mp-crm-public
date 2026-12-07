@@ -338,6 +338,9 @@ importers:
       exceljs-community:
         specifier: 5.2.3
         version: 5.2.3(bare-buffer@3.7.4)
+      gridstack:
+        specifier: 14.0.0
+        version: 14.0.0
       libphonenumber-js:
         specifier: 1.13.18
         version: 1.13.18
@@ -2407,6 +2410,9 @@ packages:
 
   graceful-fs@4.2.11:
     resolution: {integrity: sha512-RbJ5/jmFcNNCcDV5o9eTnBLJ/HszWV0P73bc+Ff4nS/rJj+YaS6IGyiOL0VoBYX+l1Wrl3k63h/KrH+nhJ0XvQ==}
+
+  gridstack@14.0.0:
+    resolution: {integrity: sha512-jkoGugExoCUHNbC3IMQEHUtf3+quii8BI+tTsP8h0bpHjf3Jr3KdCUbHpmqGz3VVHEb5tqciL6foBLum8/32FQ==}
 
   h3@1.15.11:
     resolution: {integrity: sha512-L3THSe2MPeBwgIZVSH5zLdBBU90TOxarvhK9d04IDY2AmVS8j2Jz2LIWtwsGOU3lu2I5jCN7FNvVfY2+XyF+mg==}
@@ -5977,6 +5983,8 @@ snapshots:
   globals@17.15.0: {}
 
   graceful-fs@4.2.11: {}
+
+  gridstack@14.0.0: {}
 
   h3@1.15.11:
     dependencies:

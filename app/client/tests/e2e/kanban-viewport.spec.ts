@@ -25,6 +25,83 @@ test('personal dashboard edits survive route changes and obey the global Save an
   }
 });
 
+test('dashboard placement swaps widgets, snaps resize, and persists only on save', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto(`${fixture}/tests/fixtures/workspace-continuity.html?dashboardGeometry`);
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  await button('Открыть главную').click();
+  const first = page.locator('[data-widget-id="metric-0"]');
+  const second = page.locator('[data-widget-id="metric-1"]');
+  const savedDashboard = () => page.evaluate(() => sessionStorage.getItem('fixture-dashboard'));
+  await expect(first.getByText('41', { exact: true })).toBeVisible();
+  await button('Фоновое обновление').click();
+  await expect(first.getByText('42', { exact: true })).toBeVisible();
+  await expect(first).toHaveCSS('grid-column-start', '1');
+  await expect(second).toHaveCSS('grid-column-start', '7');
+  expect(await savedDashboard()).toBeNull();
+
+  async function dragFirst() {
+    const handle = first.getByRole('button', { name: 'Переместить виджет Первый' });
+    const start = (await handle.boundingBox())!;
+    const firstBox = (await first.boundingBox())!;
+    const secondBox = (await second.boundingBox())!;
+    const x = start.x + start.width / 2;
+    const y = start.y + start.height / 2;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + secondBox.x - firstBox.x, y, { steps: 10 });
+    await expect(first).toHaveCSS('grid-column-start', '7');
+    await expect(second).toHaveCSS('grid-column-start', '1');
+  }
+
+  for (const action of ['Отмена', 'Сохранить']) {
+    await button('Настройки виджетов').click();
+    await page.getByRole('menuitem', { name: 'Настроить виджеты' }).click();
+    if (action === 'Отмена') {
+      await dragFirst();
+      await page.keyboard.press('Escape');
+      await page.mouse.up();
+      await expect(first).toHaveCSS('grid-column-start', '1');
+      await expect(second).toHaveCSS('grid-column-start', '7');
+    }
+    await dragFirst();
+    await page.mouse.up();
+    const heightHandle = first.getByRole('button', { name: 'Изменить высоту виджета' });
+    if (action === 'Отмена') {
+      const box = (await heightHandle.boundingBox())!;
+      const x = box.x + box.width / 2;
+      const y = box.y + box.height / 2;
+      await page.mouse.move(x, y);
+      await page.mouse.down();
+      await page.mouse.move(x, y + 54, { steps: 4 });
+      await page.mouse.up();
+    } else await heightHandle.press('Shift+ArrowDown');
+    await expect(first).toHaveCSS('grid-row-end', 'span 4');
+    await expect(second).toHaveCSS('grid-row-end', 'span 3');
+    expect(await savedDashboard()).toBeNull();
+    await button(action).click();
+    await expect(button('Сохранить')).toHaveCount(0);
+    if (action === 'Отмена') {
+      await expect(first).toHaveCSS('grid-column-start', '1');
+      await expect(first).toHaveCSS('grid-row-end', 'span 3');
+      expect(await savedDashboard()).toBeNull();
+    } else {
+      const saved = JSON.parse((await savedDashboard())!);
+      expect(saved.tabs[0].widgets).toMatchObject([
+        { id: 'metric-1', x: 0, y: 0, width: 6, height: 1.5 },
+        { id: 'metric-0', x: 6, y: 0, width: 6, height: 2 },
+      ]);
+      await button('Открыть таблицу').click();
+      await button('Открыть главную').click();
+      await expect(first).toHaveCSS('grid-column-start', '7');
+      await expect(first).toHaveCSS('grid-row-end', 'span 4');
+    }
+  }
+});
+
 test('client update requires reload even with a dirty open card', async ({ page }) => {
   let revision = 'fixture';
   await page.route('**/client-revision.json', (route) => route.fulfill({ json: { revision } }));

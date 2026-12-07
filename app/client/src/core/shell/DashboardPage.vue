@@ -15,6 +15,7 @@ import {
 } from '@core/analytics/dashboard-contracts';
 import AnalyticsWidget from '@core/analytics/AnalyticsWidget.vue';
 import AnalyticsWidgetSettings from '@core/analytics/AnalyticsWidgetSettings.vue';
+import { placeDashboardWidget } from '@core/analytics/dashboard-placement';
 import type { LayoutWidget } from '@core/layouts/widget-contracts';
 import WidgetLayout from '@core/layouts/WidgetLayout.vue';
 import type { LayoutDocument } from '@core/layouts/contracts';
@@ -140,6 +141,7 @@ function accept(widget: LayoutWidget) {
   settingsOpen.value = false;
 }
 provide(widgetAuthoringControls, {
+  placeWidget: placeDashboardWidget,
   addWidget(region) {
     active.value = region;
     configure();

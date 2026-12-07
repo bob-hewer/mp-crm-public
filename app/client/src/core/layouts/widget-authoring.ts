@@ -2,6 +2,12 @@ import { layoutSchema, type LayoutDocument } from './contracts';
 import { overlaps, orderedWidgets, type LayoutWidget } from './widget-contracts';
 import { projectCardRows, reconcileCardRows, uniqueCardPlacement } from './card-layout';
 
+export type WidgetPlacement = typeof placeWidget;
+
+export function vacatedWidgetPosition(original: LayoutWidget, displaced: LayoutWidget) {
+  return { ...displaced, x: Math.min(original.x, 12 - displaced.width), y: original.y };
+}
+
 /** Only explicit authoring invokes this placement solver. Data changes never do. */
 export function placeWidget(
   source: readonly LayoutWidget[],
@@ -16,7 +22,7 @@ export function placeWidget(
     ...source.filter((item) => item.id !== moved.id && !displaced.includes(item)),
   ];
   for (const [index, item] of displaced.entries()) {
-    const swap = { ...item, x: Math.min(original.x, 12 - item.width), y: original.y };
+    const swap = vacatedWidgetPosition(original, item);
     if (!resizing && index === 0 && !placed.some((other) => overlaps(swap, other))) {
       placed.push(swap);
       continue;
@@ -99,6 +105,7 @@ export function moveWidget(
   region: string,
   position: { x: number; y: number },
   beforeId?: string,
+  placement: WidgetPlacement = placeWidget,
 ): LayoutDocument | undefined {
   const widget = findWidget(layout, id);
   if (!widget || widget.id === layout.main?.id) return;
@@ -116,7 +123,7 @@ export function moveWidget(
   } else {
     const tab = next.tabs?.find((tab) => tab.id === region);
     if (!tab) return;
-    const placed = placeWidget([...tab.widgets, widget], { ...widget, ...position });
+    const placed = placement([...tab.widgets, widget], { ...widget, ...position });
     if (!placed) return;
     tab.widgets = placed;
   }

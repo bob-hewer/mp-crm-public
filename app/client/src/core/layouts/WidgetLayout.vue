@@ -507,7 +507,7 @@ function move(event: PointerEvent) {
               .sort((a, b) => a.box.top - b.box.top)
               .find((area) => event.clientY < area.box.top + area.box.height / 2)?.id
           : undefined;
-      next = moveWidget(source.value, widget.id, region, { x, y }, before);
+      next = moveWidget(source.value, widget.id, region, { x, y }, before, controls?.placeWidget);
     }
   }
   if (JSON.stringify(next) !== JSON.stringify(draft.value)) {

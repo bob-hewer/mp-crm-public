@@ -56,6 +56,7 @@ const emit = defineEmits<{
 }>();
 const fieldDrag = inject(widgetFieldDrag, undefined);
 const controls = inject(widgetAuthoringControls, undefined);
+const placement = controls?.placeWidget ?? placeWidget;
 function inlineWidget(widget: LayoutWidget) {
   return (
     !props.group &&
@@ -382,7 +383,7 @@ function move(event: PointerEvent) {
         x: Math.max(0, Math.min(12 - source.width, source.x + dx)),
         y: Math.max(0, Math.min(9999, Math.round((source.y + dy) * 2) / 2)),
       };
-  const result = placeWidget(props.widgets, moved, Boolean(drag.resize));
+  const result = placement(props.widgets, moved, Boolean(drag.resize));
   invalid.value = !result;
   if (result && JSON.stringify(result) !== JSON.stringify(preview.value)) {
     const before = positions();
@@ -445,7 +446,7 @@ function keydown(event: KeyboardEvent, widget: LayoutWidget) {
         x: Math.max(0, Math.min(12 - widget.width, widget.x + dx)),
         y: Math.max(0, Math.min(9999, widget.y + dy)),
       };
-  const result = placeWidget(props.widgets, moved, event.shiftKey);
+  const result = placement(props.widgets, moved, event.shiftKey);
   if (result) {
     const before = positions();
     emit('change', result);
