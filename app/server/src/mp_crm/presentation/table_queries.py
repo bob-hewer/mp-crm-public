@@ -16,7 +16,11 @@ from mp_crm.presentation.payload_reuse import (
     payload_revision,
 )
 from mp_crm.presentation.record_coloring import RecordColoring
-from mp_crm.presentation.record_projection import display_fields
+from mp_crm.presentation.record_projection import (
+    PresentationRecords,
+    coloring_fields,
+    display_fields,
+)
 from mp_crm.presentation.selection_dependencies import selection_dependencies
 from mp_crm.records.field_catalogue import readable_field, readable_fields
 from mp_crm.records.field_rules import rule_dependencies
@@ -49,19 +53,21 @@ _SUMMARY_FIELDS = {
 
 
 class TableQueries:
-    def __init__(
+    def __init__(  # noqa: PLR0913 - table rows, layouts, access and selected record decoration
         self,
         uow: IUnitOfWork,
         records: AuthorizedRecordQueries,
         layouts: LayoutQueries,
         access: PresentationAccess,
         coloring: RecordColoring,
+        projection: PresentationRecords,
     ) -> None:
         self._uow = uow
         self._records = records
         self._layouts = layouts
         self._access = access
         self._coloring = coloring
+        self._projection = projection
 
     async def page(
         self,
@@ -133,6 +139,34 @@ class TableQueries:
                 "payloadRevision": payload_revision(decision),
                 "layout": layout,
                 "selectionDependencies": dependencies,
+            }
+
+        return await self._uow.execute(operation, read=True)
+
+    async def colors(
+        self, actor_id: UUID, object_key: str, record_ids: tuple[UUID, ...]
+    ) -> dict[str, object]:
+        """Refresh only the authorized decoration of rows already on screen."""
+
+        async def operation() -> dict[str, object]:
+            decision, ui = await self._access.resolve(actor_id, object_key, "table")
+            spec = ui.table_coloring
+            rows = await self._projection.read(
+                decision,
+                tuple(dict.fromkeys(record_ids)),
+                fields=coloring_fields(decision, spec),
+            )
+            colors, live = await self._coloring.decorate(decision, spec, rows)
+            return {
+                "items": [
+                    {
+                        "id": str(row.id),
+                        "version": row.version,
+                        "presentationColor": colors.get(row.id),
+                        "presentationRules": live.get(row.id, []),
+                    }
+                    for row in rows
+                ]
             }
 
         return await self._uow.execute(operation, read=True)

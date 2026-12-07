@@ -24,6 +24,15 @@ def display_fields(
     """Display/clock demand; SQL-only conditions still use identity matching."""
     demanded = {key for key in fields if key is not None}
     demanded.add(decision.definition.title_field)
+    return coloring_fields(decision, coloring) | frozenset(
+        key for key in demanded if decision.field_readable(key)
+    )
+
+
+def coloring_fields(
+    decision: RecordDecision, coloring: ColoringSpec | None
+) -> frozenset[str]:
+    demanded: set[str] = set()
     if coloring is not None:
         if coloring.field:
             demanded.add(coloring.field)
