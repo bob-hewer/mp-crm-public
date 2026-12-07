@@ -76,7 +76,7 @@ export function useTableColumns(
     const measuredWidths = Object.fromEntries(
       geometry.map((column) => [column.key, column.bounds.width]),
     );
-    const neighbours = geometry.filter((column) => column.key !== key);
+    const firstSlotLeft = geometry[0]?.bounds.left ?? source.bounds.left;
     const firstX = event.clientX;
     const sourceCenter = source.bounds.left + source.bounds.width / 2;
     const sourceSlot = initialKeys
@@ -91,8 +91,15 @@ export function useTableColumns(
 
     const targetFor = (clientX: number) => {
       const center = sourceCenter + clientX - firstX + (scroll?.scrollLeft ?? 0) - initialScroll;
-      return neighbours.filter((column) => center > column.bounds.left + column.bounds.width / 2)
-        .length;
+      let slotLeft = firstSlotLeft;
+      let target = 0;
+      // The draft order defines the current slots. Rendered cells may still be animating.
+      for (const column of draft.value ?? initialKeys) {
+        const width = measuredWidths[column] ?? 0;
+        if (column !== key && center > slotLeft + width / 2) target++;
+        slotLeft += width;
+      }
+      return target;
     };
     const place = (target: number) => {
       const updated = initialKeys.filter((column) => column !== key);
@@ -120,8 +127,6 @@ export function useTableColumns(
       dragging.value = key;
       widths.value = measuredWidths;
       draft.value ??= initialKeys;
-      // Thresholds retain their original content coordinates. A neighbour moving
-      // into the released space must not change the target under a still pointer.
       const target = targetFor(move.clientX);
       if (draft.value.indexOf(key) === target) {
         updateOffset();

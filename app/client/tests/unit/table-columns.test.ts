@@ -170,7 +170,11 @@ it('keeps a right edge insertion stable and accounts for horizontal scrolling du
     await flushPromises();
     expect(drag.order.value).toEqual(['first', 'last', 'wide']);
   }
-  wrapper.element.scrollLeft = 100;
+  wrapper.element.scrollLeft = 119;
+  wrapper.element.dispatchEvent(new Event('scroll'));
+  await flushPromises();
+  expect(drag.order.value).toEqual(['first', 'last', 'wide']);
+  wrapper.element.scrollLeft = 120;
   wrapper.element.dispatchEvent(new Event('scroll'));
   await flushPromises();
   expect(drag.order.value).toEqual(['first', 'wide', 'last']);
