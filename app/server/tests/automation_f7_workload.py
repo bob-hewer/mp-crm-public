@@ -31,7 +31,7 @@ DEGRADATION_RATIO = 1.20
 PAGE_SIZE = 50
 UPDATED_VERSION = 2
 WARMUP_SECONDS = 60
-ORDINARY_EMAIL = "f7-ordinary@example.test"
+ORDINARY_EMAIL = "f7-ordinary@example.org"
 ACTION_ID = UUID("f7000002-0000-0000-0000-000000000001")
 # Exactly 35/10/15/35/5 percent in every consecutive twenty requests.
 MIX = (

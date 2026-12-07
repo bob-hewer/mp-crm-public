@@ -35,6 +35,8 @@ const temporalContext = computed(() => ({
 }));
 const startInput = ref('');
 const startError = ref('');
+const startIncomplete = ref(false);
+const validationError = computed(() => (startIncomplete.value ? 'invalidDate' : startError.value));
 const timer = computed<Record<string, unknown>>(() => {
   const value = props.trigger.config['timer'];
   return value && typeof value === 'object' && !Array.isArray(value)
@@ -57,21 +59,19 @@ watch(
       startInput.value = String(value ?? '');
       startError.value = 'invalidDate';
     }
-    emit('invalid', Boolean(startError.value));
   },
   { immediate: true },
 );
+watch(validationError, (value) => emit('invalid', Boolean(value)), { immediate: true });
 onBeforeUnmount(() => emit('invalid', false));
 function changeStart(value: string | boolean) {
   startInput.value = String(value);
   try {
     const instant = handler.fromInput(value, temporalContext.value);
     startError.value = '';
-    emit('invalid', false);
     update('startAt', instant);
   } catch {
     startError.value = value ? 'invalidDate' : 'required';
-    emit('invalid', true);
   }
 }
 function update(key: string, value: unknown) {
@@ -99,7 +99,7 @@ function update(key: string, value: unknown) {
       <div
         role="group"
         :aria-label="uiText('automationsFirstRun')"
-        :aria-invalid="validationAttempted && Boolean(startError)"
+        :aria-invalid="validationAttempted && Boolean(validationError)"
         class="grid gap-1 text-sm"
       >
         <span>{{ uiText('automationsFirstRun') }}</span>
@@ -108,9 +108,10 @@ function update(key: string, value: unknown) {
           :input="startInput"
           :label="uiText('automationsFirstRun')"
           @change="changeStart"
+          @incomplete="startIncomplete = $event"
         />
-        <p v-if="validationAttempted && startError" role="alert" class="text-sm text-error">
-          {{ labels.t(startError) }}
+        <p v-if="validationAttempted && validationError" role="alert" class="text-sm text-error">
+          {{ labels.t(validationError) }}
         </p>
         <span class="text-xs text-muted"
           >{{ uiText('automationsTimeZone') }} {{ effectiveZone(labels.timeZone.value) }}</span

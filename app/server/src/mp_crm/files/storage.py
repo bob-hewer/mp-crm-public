@@ -2,26 +2,144 @@
 
 import asyncio
 import hashlib
-import hmac
+import io
+import os
+import ssl
+import tempfile
 from collections.abc import AsyncGenerator, AsyncIterator
-from datetime import UTC, datetime
+from contextlib import AsyncExitStack, contextmanager
 from functools import partial
+from http import HTTPStatus
 from pathlib import Path
-from urllib.parse import quote, urlsplit
+from typing import TYPE_CHECKING, cast
+from urllib.parse import urlsplit, urlunsplit
 
-import httpx
+from aiobotocore.config import AioConfig
+from aiobotocore.httpxsession import HttpxSession
+from aiobotocore.session import get_session
+from botocore.exceptions import BotoCoreError, ClientError
+from httpx import URL, InvalidURL
 
 from mp_crm.core.config import Settings
 from mp_crm.files.i_storage import StorageError
 from mp_crm.files.streams import CHUNK_BYTES, file_io
 
+if TYPE_CHECKING:
+    from collections.abc import Generator
 
-def _signature(key: bytes, value: str) -> bytes:
-    return hmac.new(key, value.encode(), hashlib.sha256).digest()
+    from aiobotocore.session import ClientCreatorContext
+    from botocore.awsrequest import AWSRequest, AWSResponse
+    from types_aiobotocore_s3.client import S3Client
+
+
+@contextmanager
+def _s3_errors() -> Generator[None]:
+    try:
+        yield
+    except BotoCoreError, ClientError, OSError:
+        raise StorageError from None
+
+
+def _reject_failed_response(
+    response: tuple[AWSResponse, object] | None, **_: object
+) -> None:
+    # The SDK's S3 region redirector can replay a failed request even when
+    # ordinary retries are disabled. Keep the configured endpoint and region.
+    if response is not None and response[0].status_code >= HTTPStatus.MULTIPLE_CHOICES:
+        raise StorageError
+
+
+def _add_endpoint_path(prefix: str, request: AWSRequest, **_: object) -> None:
+    url = request.url
+    if not isinstance(url, str):
+        raise StorageError
+    target = urlsplit(url)
+    request.url = urlunsplit(
+        (
+            target.scheme,
+            target.netloc,
+            prefix + target.path,
+            target.query,
+            target.fragment,
+        )
+    )
+
+
+async def open_s3_client(settings: Settings, resources: AsyncExitStack) -> S3Client:
+    access, secret = settings.s3_access_key, settings.s3_secret_key
+    if access is None or secret is None:
+        raise StorageError
+    token = settings.s3_session_token
+    timeout = 30
+    connector_args: dict[str, float | ssl.SSLContext] = {
+        "write_timeout": timeout,
+        "pool_timeout": timeout,
+    }
+    try:
+        # Keep support for custom CA roots configured through the HTTP transport.
+        cafile = os.environ.get("SSL_CERT_FILE")
+        capath = os.environ.get("SSL_CERT_DIR")
+        if cafile or capath:
+            connector_args["ssl_context"] = await asyncio.to_thread(
+                ssl.create_default_context,
+                cafile=cafile or None,
+                capath=None if cafile else capath,
+            )
+        # The endpoint ruleset collapses slashes and re-encodes custom paths.
+        # Let the SDK address the origin, then restore the prefix before signing.
+        endpoint = URL(settings.s3_endpoint.rstrip("/"))
+        prefix = endpoint.raw_path.decode("ascii").rstrip("/")
+        config = AioConfig(
+            # The SDK's aiohttp transport follows HTTP redirects.
+            # The type stub for this SDK release lists only aiohttp.
+            http_session_cls=HttpxSession,  # pyright: ignore[reportArgumentType]
+            connector_args=connector_args,
+            signature_version="s3v4",
+            connect_timeout=timeout,
+            read_timeout=timeout,
+            max_pool_connections=100,
+            retries={"mode": "standard", "total_max_attempts": 1},
+            s3={"addressing_style": "path", "payload_signing_enabled": True},
+            request_checksum_calculation="when_required",
+            response_checksum_validation="when_required",
+            use_dualstack_endpoint=False,
+            use_fips_endpoint=False,
+        )
+        client_context = cast(
+            "ClientCreatorContext[S3Client]",
+            get_session().create_client(
+                "s3",
+                endpoint_url=str(endpoint.copy_with(raw_path=b"/")),
+                region_name=settings.s3_region,
+                aws_access_key_id=access.get_secret_value(),
+                aws_secret_access_key=secret.get_secret_value(),
+                aws_session_token=(token.get_secret_value() or None) if token else None,
+                verify=True,
+                config=config,
+            ),
+        )
+        client = await resources.enter_async_context(client_context)
+    except BotoCoreError, ClientError, InvalidURL, OSError, ValueError:
+        raise StorageError from None
+
+    if prefix:
+        client.meta.events.register(
+            "before-sign.s3", partial(_add_endpoint_path, prefix)
+        )
+    client.meta.events.register_first("needs-retry.s3", _reject_failed_response)
+    return client
+
+
+class _UploadFile(io.BufferedRandom):
+    """Seekable SDK body with bounded, off-loop reads for async HTTP transfers."""
+
+    async def __aiter__(self) -> AsyncGenerator[bytes]:
+        while chunk := await file_io(partial(self.read, CHUNK_BYTES)):
+            yield chunk
 
 
 class BlobStorage:
-    def __init__(self, settings: Settings, client: httpx.AsyncClient) -> None:
+    def __init__(self, settings: Settings, client: S3Client | None = None) -> None:
         self._settings = settings
         self._client = client
         location = f"{settings.s3_endpoint}/{settings.s3_bucket}"
@@ -30,6 +148,12 @@ class BlobStorage:
             if settings.s3_bucket
             else "local"
         )
+
+    @property
+    def _s3(self) -> S3Client:
+        if self._client is None:
+            raise StorageError
+        return self._client
 
     def status(self) -> dict[str, object]:
         return {
@@ -64,7 +188,10 @@ class BlobStorage:
             except OSError as error:
                 raise StorageError from error
         else:
-            await self._request("PUT", key, content)
+            with _s3_errors():
+                await self._s3.put_object(
+                    Bucket=self._settings.s3_bucket, Key=key, Body=content
+                )
 
     async def get(self, backend: str, key: str) -> bytes:
         if backend == "local":
@@ -74,13 +201,19 @@ class BlobStorage:
                 raise StorageError from error
         if backend != self.backend:
             raise StorageError
-        return await self._request("GET", key)
+        with _s3_errors():
+            response = await self._s3.get_object(
+                Bucket=self._settings.s3_bucket, Key=key
+            )
+            async with response["Body"] as body:
+                return await body.read()
 
     async def delete(self, backend: str, key: str) -> None:
         if backend == "local":
             await asyncio.to_thread(self._path(key).unlink, missing_ok=True)
         elif backend == self.backend:
-            await self._request("DELETE", key)
+            with _s3_errors():
+                await self._s3.delete_object(Bucket=self._settings.s3_bucket, Key=key)
         else:
             raise StorageError
 
@@ -88,15 +221,7 @@ class BlobStorage:
         self, key: str, chunks: AsyncIterator[bytes], size: int, checksum: str
     ) -> None:
         if self.backend != "local":
-            url, headers = self._signed("PUT", key, checksum)
-            headers["content-length"] = str(size)
-            try:
-                async with self._client.stream(
-                    "PUT", url, content=chunks, headers=headers
-                ) as response:
-                    response.raise_for_status()
-            except httpx.HTTPError as error:
-                raise StorageError from error
+            await self._put_s3_stream(key, chunks, size, checksum)
             return
         path = self._path(key)
         try:
@@ -125,86 +250,55 @@ class BlobStorage:
             return
         if backend != self.backend:
             raise StorageError
-        url, headers = self._signed("GET", key, hashlib.sha256(b"").hexdigest())
-        try:
-            async with self._client.stream("GET", url, headers=headers) as response:
-                response.raise_for_status()
-                async for chunk in response.aiter_bytes(CHUNK_BYTES):
+        with _s3_errors():
+            response = await self._s3.get_object(
+                Bucket=self._settings.s3_bucket, Key=key
+            )
+            async with response["Body"] as body:
+                async for chunk in body.iter_chunks(CHUNK_BYTES):
                     yield chunk
-        except httpx.HTTPError as error:
-            raise StorageError from error
 
     async def probe(self) -> bool:
         if self.backend == "local":
             return False
         try:
-            await self._request("HEAD", "")
+            with _s3_errors():
+                await self._s3.head_bucket(Bucket=self._settings.s3_bucket)
         except StorageError:
             return False
         return True
 
-    async def _request(self, method: str, key: str, body: bytes = b"") -> bytes:
-        url, headers = self._signed(method, key, hashlib.sha256(body).hexdigest())
-        try:
-            response = await self._client.request(
-                method, url, content=body, headers=headers
-            )
-            response.raise_for_status()
-        except httpx.HTTPError as error:
-            raise StorageError from error
-        return response.content
-
-    def _signed(self, method: str, key: str, digest: str) -> tuple[str, dict[str, str]]:
-        settings = self._settings
-        access, secret = settings.s3_access_key, settings.s3_secret_key
-        if access is None or secret is None:
+    async def _put_s3_stream(
+        self, key: str, chunks: AsyncIterator[bytes], size: int, checksum: str
+    ) -> None:
+        if not 0 <= size <= self._settings.file_max_bytes:
             raise StorageError
-        now = datetime.now(UTC)
-        timestamp, day = now.strftime("%Y%m%dT%H%M%SZ"), now.strftime("%Y%m%d")
-        url = (
-            settings.s3_endpoint.rstrip("/") + "/" + quote(settings.s3_bucket, safe="")
-        )
-        if key:
-            url += "/" + quote(key, safe="/")
-        parsed = urlsplit(url)
-        headers = {
-            "host": parsed.netloc,
-            "x-amz-content-sha256": digest,
-            "x-amz-date": timestamp,
-        }
-        if (
-            settings.s3_session_token is not None
-            and settings.s3_session_token.get_secret_value()
+        digest = hashlib.sha256()
+        received = 0
+
+        # The SDK signs a seekable binary file. Stage an async iterator on disk
+        # and validate its metadata before sending any bytes to the provider.
+        with (
+            _s3_errors(),
+            tempfile.TemporaryFile(buffering=0) as raw,
+            _UploadFile(cast("io.RawIOBase", raw)) as body,
         ):
-            headers["x-amz-security-token"] = (
-                settings.s3_session_token.get_secret_value()
+            async for chunk in chunks:
+                received += len(chunk)
+                if received > size:
+                    raise StorageError
+
+                def write(data: bytes = chunk) -> None:
+                    body.write(data)
+                    digest.update(data)
+
+                await file_io(write)
+            if received != size or digest.hexdigest() != checksum:
+                raise StorageError
+            await file_io(partial(body.seek, 0))
+            await self._s3.put_object(
+                Bucket=self._settings.s3_bucket,
+                Key=key,
+                Body=body,
+                ContentLength=size,
             )
-        signed = ";".join(sorted(headers))
-        canonical = "\n".join(
-            [
-                method,
-                parsed.path,
-                "",
-                "".join(f"{name}:{headers[name]}\n" for name in sorted(headers)),
-                signed,
-                digest,
-            ]
-        )
-        scope = f"{day}/{settings.s3_region}/s3/aws4_request"
-        string = "\n".join(
-            [
-                "AWS4-HMAC-SHA256",
-                timestamp,
-                scope,
-                hashlib.sha256(canonical.encode()).hexdigest(),
-            ]
-        )
-        signing = _signature(("AWS4" + secret.get_secret_value()).encode(), day)
-        for part in (settings.s3_region, "s3", "aws4_request"):
-            signing = _signature(signing, part)
-        signature = _signature(signing, string).hex()
-        headers["authorization"] = (
-            f"AWS4-HMAC-SHA256 Credential={access.get_secret_value()}/{scope}, "
-            f"SignedHeaders={signed}, Signature={signature}"
-        )
-        return url, headers

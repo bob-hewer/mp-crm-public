@@ -18,7 +18,7 @@ import { recordsAffected } from '@core/query/record-scopes';
 import { useNotifications } from '@core/ui/use-notifications';
 import { useLabels } from '@core/i18n/use-labels';
 import { effectiveZone } from '@core/fields/handlers/temporal-handler';
-import { ApiError } from '@core/http/errors';
+import { ApiError, CommandCancelledError } from '@core/http/errors';
 import { responseCommitIds } from '@core/http/commit-receipts';
 import { committedFields } from '@core/query/selection-refresh';
 import { applyRelationDelta, inverseRelationDelta } from '@core/relations/relation-delta';
@@ -26,6 +26,8 @@ import { applyRelationDelta, inverseRelationDelta } from '@core/relations/relati
 const pendingUpdates = new WeakMap<QueryClient, Map<string, Promise<void>>>();
 interface RecordWriteOptions {
   errorMode?: 'notify' | 'throw';
+  /** A field owner may invalidate a queued payload while it waits for an editing proof. */
+  canDispatch?: () => boolean;
 }
 interface SavedChange {
   record: RecordEnvelope;
@@ -67,13 +69,19 @@ export function useRecordActions(command?: RecordUpdateCommand) {
     let complete!: () => void;
     pending.set(identity, new Promise<void>((resolve) => (complete = resolve)));
     busy.value = true;
+    let dispatchBlocked = false;
+    const canDispatch = () => {
+      dispatchBlocked = options.canDispatch?.() === false;
+      return !dispatchBlocked;
+    };
     // Drafts already render locally. Shared Query state contains only committed data.
     try {
       await editing?.prepare(record, Object.keys(values));
+      if (!canDispatch()) return;
       editing?.saving(record, Object.keys(values), true);
       const writer = adapter?.objectKey === record.objectKey ? adapter : undefined;
-      const write = (version: number) =>
-        api.update(
+      const write = (version: number) => {
+        const args = [
           record.objectKey,
           record.id,
           version,
@@ -81,7 +89,9 @@ export function useRecordActions(command?: RecordUpdateCommand) {
           values,
           effectiveZone(timeZone.value),
           locale.value,
-        );
+        ] as const;
+        return options.canDispatch ? api.update(...args, canDispatch) : api.update(...args);
+      };
       const result = writer
         ? await writer.update(record, values)
         : await write(record.version).catch(async (error: unknown) => {
@@ -93,9 +103,11 @@ export function useRecordActions(command?: RecordUpdateCommand) {
             )
               throw error;
             const fresh = await api.get(record.objectKey, record.id);
+            if (!canDispatch()) return;
             if (fresh.version <= record.version || !unchangedOnConflict(fresh)) throw error;
             return write(fresh.version);
           });
+      if (!result) return;
       editing?.committed(result, Object.keys(values));
       // Restore the last successful read before publishing the committed value.
       // Non-reverting cancellation exposes CancelledError to card observers.
@@ -174,6 +186,7 @@ export function useRecordActions(command?: RecordUpdateCommand) {
       }
       return result;
     } catch (error) {
+      if (dispatchBlocked && error instanceof CommandCancelledError) return;
       editing?.failed(record, Object.keys(values), error);
       // A failed write owns no shared snapshot to restore. Reconcile a possible
       // lost success response without replacing local drafts.

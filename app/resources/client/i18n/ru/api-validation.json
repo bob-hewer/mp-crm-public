@@ -14,6 +14,7 @@
   "apiValidationFiniteDecimal": "Введите конечное десятичное число.",
   "apiValidationCurrency": "Введите точную сумму без знака валюты.",
   "apiValidationArrayText": "Введите список текстовых значений.",
+  "apiValidationAccountEmail": "Введите корректный email для аккаунта.",
   "apiValidationEmail": "Введите адрес электронной почты.",
   "apiValidationPhoneText": "Введите номер телефона.",
   "apiValidationPhone": "Введите действительный номер телефона с кодом страны.",

@@ -7,9 +7,11 @@ from time import perf_counter
 from uuid import uuid4
 
 import pytest
-from pydantic import ValidationError
+from pydantic import SecretStr, ValidationError
+from redis.asyncio.connection import AbstractConnection, Connection, SSLConnection
 
 from mp_crm.bootstrap.container import create_container
+from mp_crm.cache.redis_backend import RedisCacheBackend
 from mp_crm.core.cache import CacheKey, CacheMetrics, SharedCache
 from mp_crm.core.config import Settings
 from tests.prepared_cache_support import wait_for_redis_expiry
@@ -84,6 +86,71 @@ def test_valid_cache_settings_hide_redis_credentials() -> None:
     )
     assert "secret-value" not in repr(settings)
     assert settings.cache_redis_url.get_secret_value().startswith("rediss://")
+
+
+@pytest.mark.parametrize(
+    ("dsn", "expected"),
+    [
+        ("redis://EXAMPLE.test", (Connection, "example.test", 6379, 0, None, None)),
+        ("redis://example.test/", (Connection, "example.test", 6379, 0, None, None)),
+        (
+            "REDISS://us%40er:p%252F%3Ass@[::1]:6380/02",
+            (SSLConnection, "::1", 6380, 2, "us@er", "p%2F:ss"),
+        ),
+        (
+            "re\tdis://[fe80::1%25LAN]/٣",
+            (Connection, "fe80::1%25LAN", 6379, 3, None, None),
+        ),
+        (
+            "redis://example%2Etest/0",
+            (Connection, "example%2Etest", 6379, 0, None, None),
+        ),
+    ],
+)
+def test_cache_url_configures_redis_connection(
+    dsn: str,
+    expected: tuple[type[Connection], str, int, int, str | None, str | None],
+) -> None:
+    class EndpointProbe(RedisCacheBackend):
+        def make_connection(self) -> AbstractConnection:
+            return self._pool.make_connection()
+
+    settings = Settings.model_validate({"cache_redis_url": dsn})
+    connection = EndpointProbe(settings).make_connection()
+    assert isinstance(connection, Connection)
+    assert (
+        type(connection),
+        connection.host,
+        connection.port,
+        connection.db,
+        connection.username,
+        connection.password,
+    ) == expected
+
+
+def test_cache_url_with_unparseable_database_has_a_redacted_error() -> None:
+    # Superscript two satisfies isdigit(), and int() cannot parse it.
+    settings = Settings.model_validate(
+        {"cache_redis_url": "redis://user:secret-value@example.test/²"}
+    )
+    with pytest.raises(
+        ValueError, match="Invalid Redis database in cache URL"
+    ) as caught:
+        RedisCacheBackend(settings)
+    assert "secret-value" not in str(caught.value)
+
+
+def test_cache_pool_rejects_url_options_from_unvalidated_settings() -> None:
+    settings = Settings().model_copy(
+        update={
+            "cache_redis_url": SecretStr(
+                "redis://user:secret-value@example.test/3?db=0#secret-value"
+            ),
+        }
+    )
+    with pytest.raises(ValueError, match="Redis TCP DSN") as caught:
+        RedisCacheBackend(settings)
+    assert "secret-value" not in str(caught.value)
 
 
 def test_real_redis_shares_values_isolates_revisions_and_expires_ttl() -> None:

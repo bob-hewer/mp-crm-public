@@ -2,24 +2,130 @@
 
 from __future__ import annotations
 
+import json
 from fractions import Fraction
+from pathlib import Path
+from typing import NotRequired, TypedDict, cast
 
 import pytest
 
 from mp_crm.calculations.errors import CalculationError, CalculationLimitError
 from mp_crm.calculations.interpreter import Budget, evaluate
+from mp_crm.calculations.numeric import bounded
 from mp_crm.calculations.parser import parse
 from mp_crm.calculations.type_checker import check
+from mp_crm.core.workflows.expressions import evaluate as evaluate_workflow
+from mp_crm.core.workflows.expressions import expression
+
+
+class ExpressionCase(TypedDict):
+    name: str
+    source: str
+    expected: list[str] | None
+    workflowConversion: NotRequired[bool]
+
+
+class ProgramCase(TypedDict):
+    name: str
+    source: str
+    references: list[str]
+
+
+class LimitCase(TypedDict):
+    name: str
+    left: str
+    body: str
+    right: str
+    accept: int
+    reject: int
+    rejectSuffix: NotRequired[str]
+
+
+class NumericBits(TypedDict):
+    accepted: int
+    rejected: int
+
+
+class FormulaCases(TypedDict):
+    expressions: list[ExpressionCase]
+    programs: list[ProgramCase]
+    limits: list[LimitCase]
+    numericBits: NumericBits
+
+
+FORMULA_CASES = cast(
+    "FormulaCases",
+    json.loads(
+        (
+            Path(__file__).parents[2] / "client/tests/fixtures/formula-cases.json"
+        ).read_text(encoding="utf-8")
+    ),
+)
+
+
+def forbidden_reference(_: str) -> str:
+    pytest.fail("A literal-only program must not load fields")
+
+
+@pytest.mark.parametrize(
+    "case",
+    FORMULA_CASES["expressions"],
+    ids=[case["name"] for case in FORMULA_CASES["expressions"]],
+)
+def test_shared_formula_expression(case: ExpressionCase) -> None:
+    source = case["source"]
+    if case.get("workflowConversion"):
+        actual = evaluate_workflow(expression(source), {}, Budget())
+    else:
+        program = check(parse(source), forbidden_reference)
+        actual = evaluate(program.program, {}, Budget())
+    expected = case["expected"]
+    if expected is None:
+        assert actual is None
+    else:
+        assert isinstance(actual, Fraction)
+        assert [str(actual.numerator), str(actual.denominator)] == expected
+
+
+@pytest.mark.parametrize(
+    "case",
+    FORMULA_CASES["programs"],
+    ids=[case["name"] for case in FORMULA_CASES["programs"]],
+)
+def test_shared_formula_program_references(case: ProgramCase) -> None:
+    program = check(parse(case["source"]), lambda _: "short_text")
+    assert list(program.references) == case["references"]
+
+
+@pytest.mark.parametrize(
+    "case",
+    FORMULA_CASES["limits"],
+    ids=[case["name"] for case in FORMULA_CASES["limits"]],
+)
+def test_shared_formula_limits(case: LimitCase) -> None:
+    def source(count: int) -> str:
+        return case["left"] * count + case["body"] + case["right"] * count
+
+    assert parse(source(case["accept"])).statements
+    with pytest.raises(CalculationLimitError):
+        parse(source(case["reject"]) + case.get("rejectSuffix", ""))
+
+
+def test_shared_formula_numeric_bit_limit() -> None:
+    bits = FORMULA_CASES["numericBits"]
+    allowed = 1 << (bits["accepted"] - 1)
+    oversized = 1 << (bits["rejected"] - 1)
+    assert bounded(Fraction(allowed)).numerator == allowed
+    assert bounded(Fraction(1, allowed)).denominator == allowed
+    with pytest.raises(CalculationLimitError):
+        bounded(Fraction(oversized))
+    with pytest.raises(CalculationLimitError):
+        bounded(Fraction(1, oversized))
 
 
 @pytest.mark.parametrize(
     ("source", "expected"),
     [
-        ("0.1 + 0.2", Fraction(3, 10)),
-        ("round(-1.25, 1)", Fraction(-13, 10)),
-        ("round(1.25, 1)", Fraction(13, 10)),
-        ("1 / 0", None),
-        ("1 % 0", None),
         ("false ?? true", False),
         ("0 ?? 42", Fraction(0)),
         ("null ?? 42", Fraction(42)),
@@ -58,9 +164,6 @@ from mp_crm.calculations.type_checker import check
     ],
 )
 def test_language_values(source: str, expected: object) -> None:
-    def forbidden_reference(_: str) -> str:
-        pytest.fail("A literal-only program must not load fields")
-
     program = check(parse(source), forbidden_reference)
     assert evaluate(program.program, {}, Budget()) == expected
 

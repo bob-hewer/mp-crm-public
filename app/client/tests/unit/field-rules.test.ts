@@ -31,7 +31,7 @@ describe('field rule client/server conformance', () => {
       ).toBeUndefined();
     }
   });
-  it('compares calculated fractions and datetime instants without losing precision', () => {
+  it('compares calculated fractions without losing precision', () => {
     expect(
       matchesFieldRule(
         [{ field: 'amount', op: 'lt', value: { $expr: '1 / 3' } }],
@@ -39,33 +39,6 @@ describe('field rule client/server conformance', () => {
         fields,
       ),
     ).toBe(true);
-    expect(
-      matchesFieldRule(
-        [
-          {
-            field: 'flag',
-            op: 'eq',
-            value: {
-              $expr: 'currentRecord.values.time == datetimeValue("2026-10-01T10:00:00.000001Z")',
-            },
-          },
-        ],
-        { flag: true, time: '2026-10-01T13:00:00.000001+03:00' },
-        fields,
-      ),
-    ).toBe(true);
-  });
-  it('joins local strings with dots and validates list versus scalar sources', () => {
-    expect(
-      matchesFieldRule(
-        [{ field: 'text', op: 'eq', value: { $expr: 'currentRecord.values.name . "!"' } }],
-        { name: 'draft', text: 'draft!' },
-        fields,
-      ),
-    ).toBe(true);
-    expect(() =>
-      validateFieldRule([{ field: 'text', op: 'in', value: { $field: 'name' } }], fields),
-    ).toThrow();
   });
   it('keeps values beyond 256 digits exact within the numeric storage range', () => {
     const integral = '9'.repeat(300);
