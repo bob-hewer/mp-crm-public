@@ -31,6 +31,7 @@ const notices = useNotifications();
 const object = ref<string>();
 const id = ref('');
 const runAt = ref('');
+const runAtIncomplete = ref(false);
 const busy = ref(false);
 const failure = ref<unknown>();
 const loaded = shallowRef<{
@@ -66,7 +67,7 @@ async function load() {
   }
 }
 async function enqueue(values: RecordValues) {
-  if (!loaded.value || busy.value) return;
+  if (!loaded.value || busy.value || runAtIncomplete.value) return;
   if (!Object.keys(values).length) {
     notices.error(labels.t('noJobChanges'));
     return;
@@ -124,6 +125,7 @@ async function enqueue(values: RecordValues) {
           :input="runAt"
           :label="labels.t('runAt')"
           @change="runAt = String($event)"
+          @incomplete="runAtIncomplete = $event"
           :disabled="busy"
         />
       </label>
@@ -132,6 +134,7 @@ async function enqueue(values: RecordValues) {
         :descriptor="loaded.descriptor"
         :original="loaded.record.values"
         :busy="busy"
+        :save-disabled="runAtIncomplete"
         @save="enqueue"
         @cancel="emit('cancel')"
       />

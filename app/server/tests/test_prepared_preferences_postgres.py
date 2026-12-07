@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -31,8 +32,11 @@ from tests.test_metadata_publication_postgres import setup
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
+    from uuid import UUID
 
     from mp_crm.core.cache.key import CacheKey
+    from mp_crm.core.cache.publication import PublicationStore
+    from mp_crm.core.cache.shared import SharedCache
     from tests.test_identity_postgres import IdentityHarness
 
 pytestmark = pytest.mark.integration
@@ -107,6 +111,24 @@ def test_dashboard_and_calendar_survive_real_publication_to_a_fresh_sql_free_rea
     run_identity_scenario(scenario)
 
 
+async def publish_with_expired_readiness(
+    owner: PreparedPreferences,
+    cache: SharedCache,
+    store: PublicationStore,
+    user_id: UUID,
+    version: int,
+) -> None:
+    await cache.invalidate(PREFERENCES_READY)
+    await owner.changed(user_id)
+    pointer = await store.read(preference_pointer(user_id))
+    assert pointer is not None
+    assert json.loads(pointer)[:3] == [1, str(user_id), version]
+    assert await store.read(PREFERENCES_READY) is None
+    # This standalone producer has no periodic owner. Advance it after checking
+    # that changed() published the user's revision independently of readiness.
+    await owner.refresh()
+
+
 def test_defaults_changes_rollback_and_zero_sql_observer_renewal() -> None:
     async def scenario(h: IdentityHarness) -> None:
         admin = await h.bootstrap()
@@ -135,7 +157,9 @@ def test_defaults_changes_rollback_and_zero_sql_observer_renewal() -> None:
                     await owner.refresh()
             service = await h.container.get(UserPreferences)
             saved = await service.replace(admin.id, 0, {"theme": "dark"})
-            await owner.changed(admin.id)
+            await publish_with_expired_readiness(
+                owner, cache, store, admin.id, saved.version
+            )
             assert await owner.get(admin.id) == saved
             async with h.database.engine.connect() as connection:
                 transaction = await connection.begin()

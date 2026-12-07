@@ -57,6 +57,7 @@ from mp_crm.core.identity.errors import (
     IdentityNotFoundError,
     IdentitySchemaError,
     IdentityValidationError,
+    InvalidAccountEmailError,
 )
 from mp_crm.core.workflows.validation_errors import WorkflowValidationError
 from mp_crm.files.i_storage import StorageError
@@ -347,31 +348,43 @@ def _infrastructure_error(request: Request, error: Exception) -> JSONResponse:
             details=rule_details,
         )
     if isinstance(error, (IdentityValidationError, RecordError)):
-        validation_details: dict[str, object] | None = None
-        if (
-            isinstance(error, CalculationError)
-            and error.configuration_field is not None
-        ):
-            object_key, field_key, section = error.configuration_field
-            validation_details = {
-                "configurationObjectKey": object_key,
-                "configurationFieldKey": field_key,
-                "configurationFieldSection": section,
-            }
-        elif isinstance(error, WorkflowValidationError) and error.messages:
-            validation_details = {
-                "validationMessages": [
-                    message.message_details()
-                    for message in error.messages[:_MAX_VALIDATION_REASONS]
-                ]
-            }
         return error_response(
-            request, 422, "VALIDATION_FAILED", str(error), details=validation_details
+            request,
+            422,
+            "VALIDATION_FAILED",
+            str(error),
+            details=_validation_details(error),
         )
     logger.error("Unhandled API error: %s", type(error).__name__)
     return error_response(
         request, 500, "INTERNAL_ERROR", "Request could not be completed"
     )
+
+
+def _validation_details(
+    error: IdentityValidationError | RecordError,
+) -> dict[str, object] | None:
+    if isinstance(error, InvalidAccountEmailError):
+        return {
+            "validationMessages": [
+                validation_message("apiValidationAccountEmail", "email")
+            ]
+        }
+    if isinstance(error, CalculationError) and error.configuration_field is not None:
+        object_key, field_key, section = error.configuration_field
+        return {
+            "configurationObjectKey": object_key,
+            "configurationFieldKey": field_key,
+            "configurationFieldSection": section,
+        }
+    if isinstance(error, WorkflowValidationError) and error.messages:
+        return {
+            "validationMessages": [
+                message.message_details()
+                for message in error.messages[:_MAX_VALIDATION_REASONS]
+            ]
+        }
+    return None
 
 
 def _request_validation_error(

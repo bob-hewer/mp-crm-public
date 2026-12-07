@@ -1,10 +1,5 @@
 import { describe, expect, it, vi, afterEach } from 'vitest';
-import {
-  datePattern,
-  formatLocalDate,
-  parseLocalDate,
-  relativeDate,
-} from '@core/fields/temporal-format';
+import { datePattern, formatLocalDate, relativeDate } from '@core/fields/temporal-format';
 import { TemporalHandler } from '@core/fields/handlers/temporal-handler';
 import { DurationHandler } from '@core/fields/handlers/duration-handler';
 import { Temporal } from 'temporal-polyfill';
@@ -15,20 +10,43 @@ afterEach(() => {
   vi.useRealTimers();
 });
 describe('field date presentation', () => {
-  it.each(['dd.mm.yyyy, HH:mm', 'dd mmm yyyy, HH:mm', 'dd mmmm yyyy, HH:mm', 'yyyy-mm-dd HH:mm'])(
-    'round-trips the configured format %s',
-    (pattern) => {
-      const value = '2026-09-20T22:37:00';
-      const text = formatLocalDate(value, pattern, 'ru');
-      expect(parseLocalDate(text, pattern, 'ru', false)).toBe(value);
-    },
-  );
+  it.each([
+    ['dd.mm.yyyy, HH:mm', '20.09.2026, 22:37'],
+    ['dd mmm yyyy, HH:mm', '20 сент. 2026, 22:37'],
+    ['dd mmmm yyyy, HH:mm', '20 сентября 2026, 22:37'],
+    ['yyyy-mm-dd HH:mm', '2026-09-20 22:37'],
+  ])('displays the configured field format %s', (displayFormat, expected) => {
+    const handler = new TemporalHandler('datetime');
+    const context = {
+      field: field('start', 'datetime', { config: { displayFormat } }),
+      timeZone: 'UTC',
+      locale: 'ru',
+    };
+    expect(handler.format('2026-09-20T22:37:00Z', context)).toBe(expected);
+  });
   it('uses minutes, never the month, in the time segment', () => {
     expect(formatLocalDate('2026-09-20T22:37:45', datePattern({}, false), 'ru')).toBe(
       '20.09.2026, 22:37',
     );
     expect(formatLocalDate('2026-09-20', 'dd mmmm yyyy', 'ru')).toBe('20 сентября 2026');
-    expect(() => parseLocalDate('31.02.2026', 'dd.mm.yyyy', 'ru', true)).toThrow();
+  });
+  it('uses the date portion of a configured datetime format for all-day values', () => {
+    const handler = new TemporalHandler('datetime');
+    const context = {
+      field: field('start', 'datetime', { config: { displayFormat: 'yyyy/mmmm/dd - HH.mm' } }),
+      timeZone: 'America/New_York',
+      locale: 'ru',
+      allDay: true,
+    };
+    expect(handler.format('2026-09-20T01:00:00Z', context)).toBe('2026/сентября/19');
+    expect(handler.format('2026-09-20T01:00:00Z', { ...context, allDay: false })).toBe(
+      '2026/сентября/19 - 21.00',
+    );
+  });
+  it('rejects invalid calendar date input', () => {
+    const handler = new TemporalHandler('date');
+    const context = { field: field('date', 'date'), timeZone: 'UTC', locale: 'ru' };
+    expect(() => handler.fromInput('2026-02-31', context)).toThrow('invalidDate');
   });
   it('keeps seconds in the untouched draft and only uses relative text for read mode', () => {
     vi.useFakeTimers();

@@ -1,10 +1,9 @@
 """One lazy async Redis pool, with explicit lifecycle and no automatic retries."""
 
 from collections.abc import Sequence
-from urllib.parse import unquote, urlsplit
 
 from redis.asyncio import BlockingConnectionPool, Redis
-from redis.asyncio.connection import Connection, SSLConnection
+from redis.asyncio.connection import parse_url
 from redis.asyncio.retry import Retry
 from redis.backoff import NoBackoff
 from redis.exceptions import RedisError
@@ -12,6 +11,7 @@ from redis.exceptions import RedisError
 from mp_crm.core.cache.i_backend import CacheBackendError
 from mp_crm.core.cache.publication import validate_publication_ttl
 from mp_crm.core.config import Settings
+from mp_crm.core.config.settings import split_cache_redis_url
 
 _PUBLISH = """
 local current = redis.call('GET', KEYS[1])
@@ -45,19 +45,19 @@ return 1
 
 class RedisCacheBackend:
     def __init__(self, settings: Settings) -> None:
-        url = urlsplit(settings.cache_redis_url.get_secret_value())
-        host = url.hostname
-        if host is None:
-            message = "A Redis backend requires a configured host"
+        url = split_cache_redis_url(settings.cache_redis_url.get_secret_value())
+        endpoint = parse_url(url.geturl())
+        # redis-py omits db when a nonempty path cannot be converted to an integer.
+        if url.path not in {"", "/"} and "db" not in endpoint:
+            message = "Invalid Redis database in cache URL"
             raise ValueError(message)
+        # Preserve the literal host, including any IPv6 scope, through pool creation.
+        host = url.hostname
+        if host and "%" in host:
+            endpoint["host"] = host
         self._pool = BlockingConnectionPool(
-            connection_class=SSLConnection if url.scheme == "rediss" else Connection,
+            **endpoint,
             timeout=settings.cache_timeout_seconds,
-            host=host,
-            port=url.port or 6379,
-            db=int(url.path[1:] or "0"),
-            username=unquote(url.username) if url.username is not None else None,
-            password=unquote(url.password) if url.password is not None else None,
             decode_responses=False,
             socket_connect_timeout=settings.cache_timeout_seconds,
             socket_timeout=settings.cache_timeout_seconds,

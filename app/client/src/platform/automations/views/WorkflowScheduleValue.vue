@@ -144,6 +144,7 @@ function remove(keys: string[]) {
           :value="values[deadline.key]"
           :disabled="false"
           @change="change({ [deadline!.key]: $event })"
+          @invalid="errors['deadline'] = $event"
         />
       </template>
       <UButton

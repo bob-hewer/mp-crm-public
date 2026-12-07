@@ -197,6 +197,34 @@
       "values": { "name": "low", "text": "LOW" },
       "match": true
     },
+    {
+      "name": "expression compares datetime offsets at microsecond precision",
+      "filters": [
+        {
+          "field": "flag",
+          "op": "eq",
+          "value": {
+            "$expr": "currentRecord.values.time == datetimeValue(\"2026-10-01T10:00:00.000001Z\")"
+          }
+        }
+      ],
+      "values": { "flag": true, "time": "2026-10-01T13:00:00.000001+03:00" },
+      "match": true
+    },
+    {
+      "name": "expression joins a local reference and a literal with a dot",
+      "filters": [
+        { "field": "text", "op": "eq", "value": { "$expr": "currentRecord.values.name . \"!\"" } }
+      ],
+      "values": { "name": "draft", "text": "draft!" },
+      "match": true
+    },
+    {
+      "name": "membership rejects a scalar local reference",
+      "filters": [{ "field": "text", "op": "in", "value": { "$field": "name" } }],
+      "values": {},
+      "valid": false
+    },
     { "name": "empty condition is rejected", "filters": [], "values": {}, "valid": false },
     {
       "name": "empty group is rejected",

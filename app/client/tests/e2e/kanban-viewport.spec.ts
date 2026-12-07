@@ -273,9 +273,14 @@ test('switching the dashboard to one column cancels an active desktop placement 
 });
 
 test('client update requires reload even with a dirty open card', async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'onLine', { get: () => false });
+  });
   let revision = 'fixture';
   await page.route('**/client-revision.json', (route) => route.fulfill({ json: { revision } }));
+  const initialCheck = page.waitForResponse('**/client-revision.json');
   await page.goto(`${fixture}/tests/fixtures/workspace-continuity.html?client-update`);
+  expect((await initialCheck).ok()).toBe(true);
   await page
     .locator('.records-workspace-toolbar')
     .getByRole('button', { name: /^(create|создать)$/i })

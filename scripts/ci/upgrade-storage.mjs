@@ -114,7 +114,7 @@ export function verifyUpgradeStorage(
       '-e',
       'MP_CRM_CONFIGURATION_SOURCE_ROOT=/tmp/clean-configuration',
       '-e',
-      'BOOTSTRAP_ADMIN_EMAIL=clean@ci.test',
+      'BOOTSTRAP_ADMIN_EMAIL=clean@ci.example.org',
       '-e',
       `BOOTSTRAP_ADMIN_PASSWORD=${password}`,
       'install',

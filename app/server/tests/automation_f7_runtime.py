@@ -292,7 +292,7 @@ def compose_spec(  # noqa: PLR0913 - explicit artifact, isolated infrastructure 
     services["worker"]["command"] = ["--poll-seconds", "1"]
     cast("dict[str, str]", services["installer"]["environment"]).update(
         {
-            "BOOTSTRAP_ADMIN_EMAIL": "f7-admin@example.test",
+            "BOOTSTRAP_ADMIN_EMAIL": "f7-admin@example.org",
             "BOOTSTRAP_ADMIN_DISPLAY_NAME": "F7 synthetic administrator",
             "BOOTSTRAP_ADMIN_PASSWORD": passwords["administrator"],
         }
