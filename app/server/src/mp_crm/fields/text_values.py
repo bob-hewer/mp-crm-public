@@ -22,7 +22,7 @@ def text(field: FieldDefinition, value: object) -> str:
         fail_rule("must be a string", field=field.key)
     minimum = field.config.get("minLength")
     maximum = field.config.get("maxLength")
-    if field.type == "short_text" and len(value) > SHORT_TEXT_LIMIT:
+    if field.type in {"short_text", "auto_number"} and len(value) > SHORT_TEXT_LIMIT:
         fail_rule("exceeds its native text length", field=field.key)
     if isinstance(minimum, int) and len(value) < minimum:
         fail_rule("is shorter than minLength", field=field.key)

@@ -12,6 +12,7 @@ from mp_crm.orm.access.schema import validate_ownership_changes
 from mp_crm.orm.contact_field_upgrade import grandfathered_value
 from mp_crm.records.codec import decode, encode
 from mp_crm.records.errors import ValueValidationError, fail_definition
+from mp_crm.records.index_definitions import physical_index_name, storage_indexes
 from mp_crm.records.storage import column_type, physical_table_name, record_table
 
 POSTGRES_IDENTIFIER_LIMIT = 63
@@ -190,7 +191,8 @@ def _validate_indexes(connection: Connection, change: SchemaChange) -> None:
         item["name"]: item for item in inspect(connection).get_indexes(table.name)
     }
     old_indexes = {
-        f"ix_{change.before.key}_{item.key}": item for item in change.before.indexes
+        physical_index_name(change.before.key, item.key): item
+        for item in storage_indexes(change.before)
     }
     # One catalog read validates every declared index, including opclass namespace.
     shapes = (
@@ -242,7 +244,7 @@ def _validate_indexes(connection: Connection, change: SchemaChange) -> None:
             )
     additions = {field.key: field for field in change.additions}
     for index in change.added_indexes:
-        name = f"ix_{change.definition.key}_{index.key}"
+        name = physical_index_name(change.definition.key, index.key)
         if name in actual and name not in old_indexes:
             fail_definition(
                 "An unowned index conflicts with the proposed metadata index"

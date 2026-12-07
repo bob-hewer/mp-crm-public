@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from dataclasses import field as dataclass_field
 from typing import TYPE_CHECKING
 
+from mp_crm.fields.catalogue import GENERATED_TYPES
 from mp_crm.records.errors import fail_value
 
 if TYPE_CHECKING:
@@ -100,6 +101,10 @@ class FieldDefinition:
         return self.calculation is not None and self.calculation.enabled
 
     @property
+    def generated(self) -> bool:
+        return self.type in GENERATED_TYPES
+
+    @property
     def virtual(self) -> bool:
         return self.computed and self.storage == "virtual"
 
@@ -109,11 +114,11 @@ class FieldDefinition:
 
     @property
     def effective_editability(self) -> str:
-        return "read_only" if self.computed else self.editability
+        return "read_only" if self.computed or self.generated else self.editability
 
     @property
     def potentially_editable(self) -> bool:
-        return not self.computed and (
+        return not (self.computed or self.generated) and (
             self.editability != "read_only" or "editable" in self.rules
         )
 

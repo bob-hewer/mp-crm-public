@@ -33,7 +33,7 @@ def prepare_create_values(
         if field.archived or field.type in {"relation", "relation_many"}:
             continue
         try:
-            if field.computed or field.key in unresolved:
+            if field.computed or field.generated or field.key in unresolved:
                 normalized[field.key] = None
             elif field.key in values:
                 normalized[field.key] = decode(field, values[field.key])

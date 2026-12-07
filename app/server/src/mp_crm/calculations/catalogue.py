@@ -523,6 +523,8 @@ def _lookup_result(
         return field_type, config
     result = {
         "short_text": "string_array",
+        "uuid": "string_array",
+        "auto_number": "string_array",
         "long_text": "string_array",
         "url": "multi_url",
         "email": "multi_email",

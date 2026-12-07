@@ -22,6 +22,8 @@ _SAMPLES: dict[str, JsonValue] = {
     "boolean": False,
     "short_text": "",
     "long_text": "",
+    "uuid": "00000000-0000-4000-8000-000000000000",
+    "auto_number": "000001",
     "url": "",
     "enum": "",
     "multi_enum": [],

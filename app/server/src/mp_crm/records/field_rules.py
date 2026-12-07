@@ -57,8 +57,8 @@ def validate_field_rules(definition: ObjectDefinition) -> None:
             continue
         if field.type in {"relation", "relation_many"}:
             fail_definition("Relation field rules are not supported")
-        if field.computed and set(field.rules) - {"visible"}:
-            fail_definition("Computed fields support only a visible rule")
+        if (field.computed or field.generated) and set(field.rules) - {"visible"}:
+            fail_definition("Computed and generated fields support only a visible rule")
         for raw in field.rules.values():
             try:
                 _validate_literal_format(raw, definition)

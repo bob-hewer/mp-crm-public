@@ -8,6 +8,7 @@ from mp_crm.calculations.field_value import value_field
 from mp_crm.fields.array_values import array
 from mp_crm.fields.catalogue import ARRAY_TYPES
 from mp_crm.fields.contact_values import email, phone
+from mp_crm.fields.generated import decode_record_uuid
 from mp_crm.fields.image import image_value
 from mp_crm.fields.numeric_values import decimal, duration, integer
 from mp_crm.fields.rich_text import rich_text
@@ -30,6 +31,8 @@ def decode(field: FieldDefinition, value: object) -> ScalarValue:
         return _null(field)
     typed_decoders = {
         "short_text": text,
+        "uuid": decode_record_uuid,
+        "auto_number": text,
         "long_text": text,
         "rich_text": rich_text,
         "image": image_value,

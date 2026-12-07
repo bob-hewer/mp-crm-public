@@ -31,6 +31,7 @@ from mp_crm.core.configuration.backup_feed import (
 )
 from mp_crm.core.configuration.backup_resources import pack_json
 from mp_crm.core.configuration.backup_task_owners import root_binding_issues
+from mp_crm.core.contracts.value_shapes import is_string_object
 from mp_crm.core.execution.context import mutation_context
 from mp_crm.core.execution.i_change_recorder import IChangeRecorder
 from mp_crm.core.workflows.i_execution_repository import IWorkflowExecutionRepository
@@ -41,12 +42,19 @@ from mp_crm.orm.configuration.pipelines import CandidateWorkflowLookup
 from mp_crm.orm.configuration.preference_defaults import preference_baseline
 from mp_crm.orm.database import Database
 from mp_crm.orm.presentation.preference_repository import PreferenceRepository
+from mp_crm.orm.record_number_counters import restore_number_counter
 from mp_crm.presentation.i_preference_repository import IPreferenceRepository
 from mp_crm.presentation.preference_scopes import effective_preferences
 from mp_crm.presentation.preferences import PreferenceState, prepare_preferences
 from mp_crm.records.field_catalogue import readable_fields
+from mp_crm.records.generated_values import NumberCounterState, number_counter_state
 from mp_crm.records.models import ObjectDefinition
-from mp_crm.records.storage import crm_task_roots, objects_table
+from mp_crm.records.storage import (
+    crm_task_roots,
+    fields_table,
+    objects_table,
+    record_number_counters,
+)
 
 # Operational jobs, sessions, API tokens, private keys and release/schema
 # ledgers are installation-local.
@@ -323,10 +331,15 @@ class BackupSupplement:
             statement = select(objects_table.c.key, objects_table.c.untitled_counter)
             if lock:
                 statement = statement.with_for_update()
-            return {
+            counts: dict[str, Row] = {
                 key: {"count": counter}
                 for key, counter in await self.records.uow.session.execute(statement)
             }
+            for key, counters in (
+                await self._record_number_counters(lock=lock)
+            ).items():
+                counts[key]["generated"] = counters
+            return counts
         refs = await self.metadata_refs()
         result: dict[str, Row] = {}
         for table in await self.descriptors(section):
@@ -357,6 +370,32 @@ class BackupSupplement:
                 if table.name == "mp_attachment":
                     row["content"] = await self._attachment_content(row)
                 result[f"{table.name}/{key}"] = row
+        return result
+
+    async def _record_number_counters(
+        self, *, lock: bool
+    ) -> dict[str, dict[str, NumberCounterState]]:
+        table = record_number_counters
+        statement = (
+            select(
+                objects_table.c.key.label("object_key"),
+                fields_table.c.key.label("field_key"),
+                table,
+            )
+            .join_from(table, fields_table, fields_table.c.id == table.c.field_id)
+            .join(objects_table, objects_table.c.id == fields_table.c.object_id)
+            .order_by(objects_table.c.key, fields_table.c.key)
+        )
+        if lock:
+            statement = statement.with_for_update(of=table)
+        result: dict[str, dict[str, NumberCounterState]] = {}
+        for row in (await self.records.uow.session.execute(statement)).mappings():
+            value = number_counter_state(
+                {key: row[key] for key in NumberCounterState.__required_keys__}
+            )
+            if value is None:
+                raise AssertionError
+            result.setdefault(str(row["object_key"]), {})[str(row["field_key"])] = value
         return result
 
     @staticmethod
@@ -534,7 +573,8 @@ class BackupSupplement:
     async def _write_counters(self, rows: Mapping[str, Row]) -> None:
         for key, row in rows.items():
             count = row.get("count")
-            if type(count) is not int or count < 0:
+            generated = row.get("generated", {})
+            if type(count) is not int or count < 0 or not is_string_object(generated):
                 msg = "Invalid object naming counter"
                 raise InvalidBackupError(msg)
             await self.records.uow.session.execute(
@@ -546,6 +586,16 @@ class BackupSupplement:
                     )
                 )
             )
+            if generated:
+                session = self.records.uow.session
+                owner = await self.records.registry.get(session, key)
+                for field_key, raw in generated.items():
+                    field = owner.field(field_key)
+                    state = number_counter_state(raw)
+                    if field.type != "auto_number" or state is None:
+                        msg = "Invalid generated record numbering counter"
+                        raise InvalidBackupError(msg)
+                    await restore_number_counter(session, field, state)
 
     async def _advance_sequences(self, table: Table, values: list[Row]) -> None:
         if values:

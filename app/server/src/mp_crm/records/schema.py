@@ -61,6 +61,7 @@ from mp_crm.orm.presentation.layout_publication import apply_layouts, prepare_la
 from mp_crm.orm.presentation.layout_publication import digest as layout_digest
 from mp_crm.orm.presentation.schema import PresentationSchema
 from mp_crm.orm.push_tables import install_push
+from mp_crm.orm.record_number_counters import initialize_number_counters
 from mp_crm.orm.record_schema_ddl import (
     create_record_table,
     ensure_identity_actor_columns,
@@ -886,6 +887,7 @@ class SchemaApplier:
         for definition in plan.new:
             await self._registry.save(connection, definition)
             await connection.run_sync(create_record_table, definition)
+            await initialize_number_counters(connection, definition, definition.fields)
         await apply_removals(connection, plan)
         presence_changes: set[RecordReference] = set()
         country = (
@@ -915,6 +917,9 @@ class SchemaApplier:
                 change.definition,
                 change.additions,
                 change.deletions,
+            )
+            await initialize_number_counters(
+                connection, change.definition, change.additions
             )
             presence_changes.update(
                 await connection.run_sync(migrate_field_presence, change.definition)

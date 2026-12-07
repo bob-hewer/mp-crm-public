@@ -5,6 +5,8 @@ Extensions register here alongside their codecs and field capabilities.
 
 from dataclasses import dataclass
 
+from mp_crm.fields.catalogue import TEXT_TYPES
+
 
 @dataclass(frozen=True, slots=True)
 class ConditionType:
@@ -39,7 +41,7 @@ class ConditionTypes:
 
 def create_condition_types() -> ConditionTypes:
     registry = ConditionTypes()
-    for key in ("short_text", "long_text", "url", "enum", "email", "phone"):
+    for key in TEXT_TYPES | {"enum"}:
         registry.register(
             key,
             ConditionType(
