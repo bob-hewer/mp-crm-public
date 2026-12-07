@@ -20,6 +20,8 @@ const props = withDefaults(
     value: unknown;
     objectKey?: string;
     control?: boolean;
+    copy?: boolean;
+    displayOnly?: boolean;
     allDay?: boolean;
   }>(),
   { allDay: undefined },
@@ -27,6 +29,11 @@ const props = withDefaults(
 const runtime = requireInjection(fieldsPort);
 const labels = useLabels();
 const registration = computed(() => runtime.resolve(props.field));
+const usesOwnDisplay = computed(() =>
+  ['string_array', 'multi_url', 'multi_email', 'multi_phone', 'rich_text', 'attachments'].includes(
+    props.field.resultType,
+  ),
+);
 const hasBadges = computed(() => ['enum', 'multi_enum'].includes(props.field.resultType));
 const hasPresentation = computed(
   () => hasBadges.value || ['url', 'email'].includes(props.field.resultType),
@@ -59,17 +66,7 @@ const text = computed(() => {
     :object-key="objectKey"
   />
   <component
-    v-else-if="
-      control &&
-      [
-        'string_array',
-        'multi_url',
-        'multi_email',
-        'multi_phone',
-        'rich_text',
-        'attachments',
-      ].includes(field.resultType)
-    "
+    v-else-if="control && usesOwnDisplay"
     :is="registration.read"
     :text="text"
     :value="value"
@@ -78,7 +75,7 @@ const text = computed(() => {
     control
   />
   <BooleanEditor
-    v-else-if="field.resultType === 'boolean' && booleanMode(field) !== 'select'"
+    v-else-if="!displayOnly && field.resultType === 'boolean' && booleanMode(field) !== 'select'"
     :field="field"
     :input="value === true"
     read-only
@@ -89,6 +86,7 @@ const text = computed(() => {
     size="md"
     variant="none"
     readonly
+    disabled
     :autoresize="!preview?.fixedHeight?.value"
     :rows="1"
     class="field-input-control field-textarea-control"
@@ -105,6 +103,7 @@ const text = computed(() => {
     size="md"
     variant="none"
     readonly
+    disabled
     class="field-input-control"
     data-quiet="true"
     :class="{ 'font-mono': numeric }"
@@ -124,6 +123,33 @@ const text = computed(() => {
       <CopyValueButton v-if="field.copyable && value != null" :value="text" />
     </template>
   </UInput>
+  <template v-else-if="displayOnly">
+    <component
+      :is="registration.read"
+      :text="text"
+      :value="value"
+      :field="field"
+      :object-key="objectKey"
+    />
+    <CopyValueButton
+      v-if="copy && field.copyable && value != null && !usesOwnDisplay"
+      :value="text"
+      :always-visible="field.resultType === 'phone'"
+    />
+  </template>
+  <div
+    v-else-if="copy && field.copyable && value != null && !usesOwnDisplay"
+    class="flex min-w-0 items-center justify-between gap-1"
+  >
+    <component
+      :is="registration.read"
+      :text="text"
+      :value="value"
+      :field="field"
+      :object-key="objectKey"
+    />
+    <CopyValueButton :value="text" />
+  </div>
   <component
     v-else
     :is="registration.read"

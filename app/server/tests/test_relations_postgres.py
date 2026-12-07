@@ -13,13 +13,16 @@ from mp_crm.core.access.relation_request import RelationAddress, RelationRequest
 
 if TYPE_CHECKING:
     import httpx
+    from sqlalchemy.engine import Connection
 
     from mp_crm.core.access.models import PermissionScope
     from tests.test_access_postgres import Case
     from tests.test_identity_postgres import IdentityHarness
 
 import pytest
+from sqlalchemy import CheckConstraint, event
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.schema import DropConstraint
 
 from mp_crm.core.access.bindings import AccessBindings
 from mp_crm.core.access.catalogue import AccessCatalogue
@@ -28,6 +31,7 @@ from mp_crm.core.access.relations import AuthorizedRelations
 from mp_crm.core.contracts import IUnitOfWork
 from mp_crm.orm.access.schema import AccessSchema
 from mp_crm.orm.access.tables import ACCESS_SCHEMA_REVISION
+from mp_crm.orm.relations.schema import validate_relation_changes
 from mp_crm.orm.relations.tables import relation_table
 from mp_crm.records.definitions import parse_definition
 from mp_crm.records.errors import DefinitionError
@@ -921,6 +925,51 @@ def test_reapply_metadata_preserves_relations_and_all_ids() -> None:
                 item.key: item.id for item in after.fields
             }
         assert (await _related(client, case, "tags", task)).json()["total"] == 1
+
+    run_http_scenario(scenario)
+
+
+def test_relation_preflight_batches_catalog_reads() -> None:
+    async def scenario(client: httpx.AsyncClient, harness: IdentityHarness) -> None:
+        await prepare_test_records(client, harness)
+        reads = 0
+
+        def count_catalog_reads(
+            _connection: Connection, _cursor: object, statement: str, *_: object
+        ) -> None:
+            nonlocal reads
+            if "pg_catalog." in statement:
+                reads += 1
+
+        registry = await harness.container.get(Registry)
+        async with harness.database.engine.connect() as connection:
+            graph = RelationGraph(await registry.all(connection))
+            sync_connection = connection.sync_connection
+            event.listen(sync_connection, "before_cursor_execute", count_catalog_reads)
+            try:
+                await connection.run_sync(validate_relation_changes, graph, graph)
+            finally:
+                event.remove(
+                    sync_connection, "before_cursor_execute", count_catalog_reads
+                )
+        assert 0 < reads < len(graph.declared())
+
+    run_http_scenario(scenario)
+
+
+def test_relation_preflight_rejects_missing_polymorphic_allowlist() -> None:
+    async def scenario(client: httpx.AsyncClient, harness: IdentityHarness) -> None:
+        await prepare_test_records(client, harness)
+        registry = await harness.container.get(Registry)
+        async with harness.database.engine.connect() as connection:
+            graph = RelationGraph(await registry.all(connection))
+            table = relation_table(graph.get(SOURCE, "parent"))
+            allowlist = next(
+                item for item in table.constraints if isinstance(item, CheckConstraint)
+            )
+            await connection.execute(DropConstraint(allowlist))
+            with pytest.raises(DefinitionError, match="missing its target allowlist"):
+                await connection.run_sync(validate_relation_changes, graph, graph)
 
     run_http_scenario(scenario)
 

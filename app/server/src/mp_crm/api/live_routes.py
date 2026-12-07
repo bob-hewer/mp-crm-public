@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 from typing import TYPE_CHECKING, Annotated, Literal, cast
+from uuid import UUID
 
 from dishka.integrations.fastapi import FromDishka, inject
 from fastapi import APIRouter, WebSocket
@@ -28,13 +29,14 @@ from mp_crm.core.presentation.live_updates import (
     parse_presentation_resources,
     parse_record_scopes,
 )
+from mp_crm.presentation.table_queries import TableQueries
 from mp_crm.records.errors import RecordError
+from mp_crm.records.operation_scope import record_operation
 
 router = APIRouter(tags=["Live updates"])
+TABLE_COLOR_REQUEST_ID_LIMIT = 80
 
 if TYPE_CHECKING:
-    from uuid import UUID
-
     from mp_crm.core.presentation.live_updates import LiveSubscription
 
 
@@ -54,6 +56,41 @@ class ObjectSubscription(BaseModel):
     ) = Field(max_length=128)
 
 
+class TableColorsRead(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    type: Literal["table-colors.read"]
+    request_id: str = Field(
+        alias="requestId", min_length=1, max_length=TABLE_COLOR_REQUEST_ID_LIMIT
+    )
+    object_key: str = Field(alias="objectKey", pattern=r"^[A-Z][A-Za-z0-9]{0,62}$")
+    ids: list[UUID] = Field(min_length=1, max_length=100)
+
+
+async def _table_colors(
+    tables: TableQueries,
+    sessions: SessionAccess,
+    token: str | None,
+    message: dict[str, object],
+) -> dict[str, object]:
+    raw_id = message.get("requestId")
+    error: dict[str, object] = {"type": "table-colors.error"}
+    if isinstance(raw_id, str) and 1 <= len(raw_id) <= TABLE_COLOR_REQUEST_ID_LIMIT:
+        error["requestId"] = raw_id
+    try:
+        command = TableColorsRead.model_validate(message)
+        with record_operation(frozenset({command.object_key})):
+            result = await sessions.execute_actor(
+                token,
+                lambda actor: tables.colors(
+                    actor, command.object_key, tuple(command.ids)
+                ),
+                read=True,
+            )
+    except ValidationError, AccessError, IdentityError, RecordError:
+        return error
+    return {"type": "table-colors.result", "requestId": command.request_id, **result}
+
+
 async def _receive(  # noqa: PLR0913 - authenticated connection and its subscription owners
     websocket: WebSocket,
     fields: FieldEditingLive,
@@ -61,6 +98,7 @@ async def _receive(  # noqa: PLR0913 - authenticated connection and its subscrip
     subscription: LiveSubscription,
     sessions: SessionAccess,
     token: str | None,
+    tables: TableQueries,
 ) -> None:
     if isinstance(data, str):
         if len(data) <= MAX_FRAME_SIZE:
@@ -68,6 +106,13 @@ async def _receive(  # noqa: PLR0913 - authenticated connection and its subscrip
                 message: object = json.loads(data)
             except ValueError:
                 message = None
+            if isinstance(message, dict):
+                command_message = cast("dict[str, object]", message)
+                if command_message.get("type") == "table-colors.read":
+                    await websocket.send_json(
+                        await _table_colors(tables, sessions, token, command_message)
+                    )
+                    return
             if (
                 isinstance(message, dict)
                 and cast("dict[str, object]", message).get("type")
@@ -140,6 +185,7 @@ async def live_updates(  # noqa: PLR0913 - injected websocket dependencies
     hub: FromDishka[LiveUpdateHub],
     records: FromDishka[AuthorizedLiveRecords],
     editing: FromDishka[FieldEditing],
+    tables: FromDishka[TableQueries],
 ) -> None:
     try:
         policy.require_origin(websocket, mutation=True)
@@ -155,7 +201,7 @@ async def live_updates(  # noqa: PLR0913 - injected websocket dependencies
     subscription.watched_objects = lambda: fields.watched_objects
     try:
         await stream_live_updates(
-            websocket, sessions, token, fields, records, subscription
+            websocket, sessions, token, fields, records, subscription, tables
         )
     except AuthenticationRequiredError:
         await websocket.close(code=1008, reason="Authentication required")
@@ -180,6 +226,7 @@ async def stream_live_updates(  # noqa: PLR0913 - one authenticated websocket an
     fields: FieldEditingLive,
     records: AuthorizedLiveRecords,
     subscription: LiveSubscription,
+    tables: TableQueries,
 ) -> None:
     receive_task = asyncio.create_task(websocket.receive())
     update_task: asyncio.Task[dict[str, object]] | None = asyncio.create_task(
@@ -211,6 +258,7 @@ async def stream_live_updates(  # noqa: PLR0913 - one authenticated websocket an
                     subscription,
                     sessions,
                     token,
+                    tables,
                 )
                 receive_task = asyncio.create_task(websocket.receive())
             if update_task is not None and update_task in done:

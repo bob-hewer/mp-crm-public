@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from sqlalchemy import (
@@ -21,7 +22,10 @@ from mp_crm.records.errors import fail_definition
 from mp_crm.records.storage import identity_table, physical_table_name
 
 if TYPE_CHECKING:
-    from sqlalchemy import Connection
+    from collections.abc import Sequence
+
+    from sqlalchemy import Connection, Inspector
+    from sqlalchemy.engine.interfaces import ReflectedForeignKeyConstraint
 
     from mp_crm.records.models import ObjectDefinition
     from mp_crm.relations.graph import RelationGraph
@@ -137,19 +141,53 @@ def ensure_relation_storage(connection: Connection, graph: RelationGraph) -> Non
         expected.create(connection)
 
 
-def _validate_existing(connection: Connection, definition: RelationDefinition) -> None:
-    table = relation_table(definition)
-    inspector = inspect(connection)
-    actual = {item["name"] for item in inspector.get_columns(table.name)}
+@dataclass(frozen=True, slots=True)
+class _RelationShape:
+    columns: set[str]
+    primary_key: list[str]
+    foreign_keys: list[ReflectedForeignKeyConstraint]
+    unique_keys: set[tuple[str, ...]]
+    checks: set[str | None]
+
+
+def _reflect_relation_shapes(
+    inspector: Inspector, installed: Sequence[str], polymorphic: Sequence[str]
+) -> dict[str, _RelationShape]:
+    if not installed:
+        return {}
+    # Reflection stays inside this preflight's connection and never survives DDL.
+    columns = inspector.get_multi_columns(filter_names=installed)
+    primary_keys = inspector.get_multi_pk_constraint(filter_names=installed)
+    foreign_keys = inspector.get_multi_foreign_keys(filter_names=installed)
+    unique_keys = inspector.get_multi_unique_constraints(filter_names=installed)
+    checks = (
+        inspector.get_multi_check_constraints(filter_names=polymorphic)
+        if polymorphic
+        else {}
+    )
+    return {
+        key[1]: _RelationShape(
+            {item["name"] for item in table_columns},
+            primary_keys[key]["constrained_columns"],
+            foreign_keys[key],
+            {tuple(item["column_names"]) for item in unique_keys[key]},
+            {item["name"] for item in checks.get(key, ())},
+        )
+        for key, table_columns in columns.items()
+    }
+
+
+def _validate_existing(
+    table: Table, definition: RelationDefinition, shape: _RelationShape
+) -> None:
+    actual = shape.columns
     expected = set(table.c.keys())
     if actual != expected and not (
         actual < expected and expected - actual <= {"manual_rank", "transition_rules"}
     ):
         fail_definition("Applied relation table has incompatible columns")
-    primary = inspector.get_pk_constraint(table.name)["constrained_columns"]
-    if primary != [column.name for column in table.primary_key]:
+    if shape.primary_key != [column.name for column in table.primary_key]:
         fail_definition("Applied relation table has incompatible primary key")
-    foreign = inspector.get_foreign_keys(table.name)
     for constraint in table.foreign_key_constraints:
         if not any(
             item["constrained_columns"]
@@ -157,47 +195,53 @@ def _validate_existing(connection: Connection, definition: RelationDefinition) -
             and item["referred_columns"]
             == [element.column.name for element in constraint.elements]
             and item["referred_table"] == constraint.elements[0].column.table.name
-            for item in foreign
+            for item in shape.foreign_keys
         ):
             fail_definition("Applied relation table has incompatible typed references")
-    unique = {
-        tuple(item["column_names"])
-        for item in inspector.get_unique_constraints(table.name)
-    }
     expected_unique = {
         tuple(column.name for column in item.columns)
         for item in table.constraints
         if isinstance(item, UniqueConstraint)
     }
-    if not expected_unique <= unique:
+    if not expected_unique <= shape.unique_keys:
         fail_definition("Applied relation is missing cardinality constraints")
-    if definition.spec.polymorphic:
-        names = {item["name"] for item in inspector.get_check_constraints(table.name)}
-        if f"ck_{definition.id.hex}_allowlist" not in names:
-            fail_definition(
-                "Applied relation is missing its target allowlist constraint"
-            )
+    if (
+        definition.spec.polymorphic
+        and f"ck_{definition.id.hex}_allowlist" not in shape.checks
+    ):
+        fail_definition("Applied relation is missing its target allowlist constraint")
 
 
 def validate_relation_changes(
     connection: Connection, before: RelationGraph, after: RelationGraph
 ) -> None:
     """Check active and archived metadata-owned tables without altering data."""
-    names = set(inspect(connection).get_table_names())
+    inspector = inspect(connection)
+    names = set(inspector.get_table_names())
     old = {item.id for item in before.declared()}
-    planned = [relation_table_name(item) for item in after.declared()]
-    if len(set(planned)) != len(planned):
+    planned = [(relation_table_name(item), item) for item in after.declared()]
+    if len({name for name, _ in planned}) != len(planned):
         fail_definition("Relation table naming collision")
-    for definition in after.declared():
-        name = relation_table_name(definition)
+    installed = [
+        (name, definition)
+        for name, definition in planned
+        if definition.id in old and name in names
+    ]
+    shapes = _reflect_relation_shapes(
+        inspector,
+        [name for name, _ in installed],
+        [name for name, definition in installed if definition.spec.polymorphic],
+    )
+    for name, definition in planned:
         if definition.id in old:
-            if name not in names:
+            shape = shapes.get(name)
+            if shape is None:
                 fail_definition(
                     "Applied relation table is missing; explicit repair is required"
                 )
-            _validate_existing(connection, definition)
+            table = relation_table(definition)
+            _validate_existing(table, definition, shape)
             if definition.spec.polymorphic:
-                table = relation_table(definition)
                 incompatible = connection.execute(
                     select(table.c.source_id)
                     .where(
@@ -214,7 +258,7 @@ def validate_relation_changes(
         elif name in names:
             fail_definition("Unknown existing table conflicts with a proposed relation")
     for definition in after.all():
-        _validate_required_endpoint_data(connection, definition)
+        _validate_required_endpoint_data(connection, inspector, definition)
 
 
 def _required_sides(definition: RelationDefinition) -> dict[str, ObjectDefinition]:
@@ -254,12 +298,14 @@ def _missing_required_sql(
 
 
 def _validate_required_endpoint_data(
-    connection: Connection, definition: RelationDefinition
+    connection: Connection, inspector: Inspector, definition: RelationDefinition
 ) -> None:
-    inspector = inspect(connection)
+    required_sides = _required_sides(definition)
+    if not required_sides:
+        return
     relation_exists = inspector.has_table(relation_table_name(definition))
     quote = connection.dialect.identifier_preparer.quote_identifier
-    for side, owner_definition in _required_sides(definition).items():
+    for side, owner_definition in required_sides.items():
         owner_name = physical_table_name(owner_definition)
         if not inspector.has_table(owner_name):
             # A newly declared object has no persisted records to validate yet.

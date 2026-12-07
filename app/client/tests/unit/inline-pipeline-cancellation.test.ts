@@ -20,6 +20,7 @@ import type { IHttpClient } from '@core/http/i-http-client';
 import type { RecordEnvelope } from '@core/records/contracts';
 import { EnumHandler } from '@core/fields/handlers/enum-handler';
 import EnumEditor from '@core/fields/views/EnumEditor.vue';
+import EnumValue from '@core/fields/views/EnumValue.vue';
 import TextEditor from '@core/fields/views/TextEditor.vue';
 import { field, object, runtime } from './fixtures';
 
@@ -168,7 +169,7 @@ async function fixture(networkAbort = false) {
             resolve: (descriptor: Parameters<typeof runtime.resolve>[0]) => ({
               ...runtime.resolve(descriptor),
               ...(descriptor.type === 'enum'
-                ? { handler: new EnumHandler(), edit: EnumEditor }
+                ? { handler: new EnumHandler(), edit: EnumEditor, read: EnumValue }
                 : { edit: TextEditor }),
             }),
           },
@@ -193,8 +194,13 @@ async function fixture(networkAbort = false) {
     for (const requestId of begins.splice(0)) editing.receive({ type: 'field.ack', requestId });
   }
   async function chooseStage(label: string, ack = true) {
-    const trigger = view.get('button[aria-label^="status:"]');
-    (trigger.element as HTMLElement).focus();
+    const preview = view.find<HTMLButtonElement>('button[aria-label="status"]');
+    if (preview.exists()) {
+      preview.element.focus();
+      await flushPromises();
+    }
+    const trigger = view.get<HTMLButtonElement>('button[aria-label^="status:"]');
+    trigger.element.focus();
     await trigger.trigger('click', { button: 0, ctrlKey: false });
     await flushPromises();
     const option = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
@@ -243,7 +249,8 @@ it('cancels one inline pipeline intent once, resets its draft and lets a later u
   expect(test.patches).toHaveLength(1);
   expect(test.inputs.current.value).toBeUndefined();
   expect(document.querySelector('[role="dialog"][data-state="open"]')).toBeNull();
-  expect(test.view.get('button[aria-label^="status:"]').text()).toBe(test.start.label);
+  expect(test.view.get('.table-value-preview__text').text()).toBe(test.start.label);
+  expect(test.view.find('button[aria-label^="status:"]').exists()).toBe(false);
   expect(test.dirty.value).toBe(false);
   expect(test.view.getComponent(RecordDraftScope).vm.snapshot().entries).toEqual({});
   expect(test.row.values).toMatchObject({ name: 'QAinline', status: test.start.key });

@@ -136,6 +136,7 @@ test('inline compact fields and every read-only field reuse native md invisible 
     const input = page.locator(`[data-field-key="${key}"] input`).first();
     await expect(input).toHaveAttribute('readonly', '');
     await expect(input).toHaveCSS('height', '28px');
+    await expect(input).toHaveCSS('opacity', '1');
     await expect(input).toHaveClass(/bg-transparent/);
     await expect(input).not.toHaveClass(/ring-inset/);
   }
@@ -152,6 +153,43 @@ test('inline compact fields and every read-only field reuse native md invisible 
   await expect(input).toHaveClass(/ring-inset/);
   await expect(page.locator('[data-widget-id="geometry-0"]')).toBeVisible();
 });
+
+test('read-only card values stay passive and keep their separate actions', async ({
+  geometryPage: page,
+}) => {
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+  await page.locator('#read-only-fields').click();
+
+  for (const key of ['name', 'total', 'strings', 'notes', 'start']) {
+    const field = page.locator(`[data-field-key="${key}"]`);
+    const value = field.locator('input, textarea').first();
+    await value.click({ force: true, position: { x: 8, y: 12 } });
+    await expect(value, key).not.toBeFocused();
+    await expect(field.locator('[data-edit-session]')).toHaveCount(0);
+  }
+
+  const body = page.locator('[data-field-key="body"]');
+  await body.getByText('Saved note', { exact: true }).click();
+  await expect(body.getByRole('textbox')).toHaveCount(0);
+  await expect(body.locator('[data-edit-session]')).toHaveCount(0);
+
+  const field = page.locator('[data-field-key="name"]');
+  await field.locator('[data-copy-value]').click();
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe('Stable text');
+  await expect(field.locator('[data-edit-session]')).toHaveCount(0);
+
+  await page
+    .context()
+    .route('https://example.com/first', (route) => route.fulfill({ body: 'Link' }));
+  const urls = page.locator('[data-field-key="urls"]');
+  const opened = page.waitForEvent('popup');
+  await urls.getByRole('link', { name: 'https://example.com/first' }).click();
+  const popup = await opened;
+  await expect(popup).toHaveURL('https://example.com/first');
+  await popup.close();
+  await expect(urls.locator('[data-edit-session]')).toHaveCount(0);
+});
+
 test('record fields keep width controls and use their contents for height', async ({
   geometryPage: page,
 }) => {
@@ -398,6 +436,59 @@ test('days suffix follows the typed value inside the same full-width native inpu
   await page.locator('#days-duration-toggle').focus();
   await expect(unit).toHaveCount(0);
 });
+test('legacy section drags reorder before the destination only on an accepted release', async ({
+  page,
+}) => {
+  await page.goto(`${fixture}/tests/fixtures/field-geometry.html?legacy-sections`);
+  await page.locator('#authoring').click();
+  const layout = page.getByLabel('Authoring layout');
+  const order = async () =>
+    (JSON.parse((await layout.textContent())!) as LayoutDocument).tabs?.map((tab) => tab.id);
+  const input = page.locator('[data-card-section="legacy-0"] input');
+  const handle = page.locator('[data-card-section="legacy-2"] [title="Переместить секцию"]');
+  const ghost = page.locator('body > .widget-drag-ghost');
+  const initial = ['legacy-0', 'legacy-1', 'legacy-2'];
+  async function startSectionDrag() {
+    const from = (await handle.boundingBox())!;
+    const x = from.x + from.width / 2;
+    await page.mouse.move(x, from.y + from.height / 2);
+    await page.mouse.down();
+    return x;
+  }
+  async function moveToHeader() {
+    const to = (await input.boundingBox())!;
+    await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 8 });
+    await expect(ghost).toHaveText('Third');
+    expect(await order()).toEqual(initial);
+  }
+  await expect(handle).toBeVisible();
+  await expect(handle).toHaveCSS('cursor', 'grab');
+  await startSectionDrag();
+  await moveToHeader();
+  await page.keyboard.press('Escape');
+  await page.mouse.up();
+  await expect(ghost).toHaveCount(0);
+  expect(await order()).toEqual(initial);
+  await startSectionDrag();
+  await moveToHeader();
+  await page.mouse.move(1, 1);
+  await page.mouse.up();
+  await expect(ghost).toHaveCount(0);
+  expect(await order()).toEqual(initial);
+  await page.setViewportSize({ width: 1440, height: 550 });
+  await page.locator('[data-widget-region="legacy-0"]').evaluate((region) => {
+    (region as HTMLElement).style.minHeight = '650px';
+  });
+  await handle.scrollIntoViewIfNeeded();
+  const x = await startSectionDrag();
+  await page.mouse.move(x, 6, { steps: 12 });
+  await expect(input).toBeInViewport({ ratio: 1 });
+  await moveToHeader();
+  await page.mouse.up();
+  await expect(ghost).toHaveCount(0);
+  expect(await order()).toEqual(['legacy-2', 'legacy-0', 'legacy-1']);
+});
+
 test('main and group label columns resize independently and survive publication', async ({
   geometryPage: page,
 }) => {

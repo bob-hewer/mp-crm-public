@@ -1,5 +1,9 @@
 import type { QueryClient, QueryFilters } from '@tanstack/vue-query';
 
+export function tableColoringObject(path: string): string | undefined {
+  return /^objects\/([A-Z][A-Za-z0-9]*)\/views\/table-coloring$/.exec(path)?.[1];
+}
+
 const cardLayouts = new Set(['detail', 'create', 'compact', 'mobile_create', 'mobile_detail']);
 
 /** Return only dependencies of these published presentation files in the local cache. */
@@ -9,6 +13,7 @@ export function presentationFilters(paths: readonly string[]): QueryFilters[] | 
   let navigation = false;
   let preferences = false;
   for (const path of paths) {
+    if (tableColoringObject(path)) continue;
     if (path === 'settings/preferences.json') {
       preferences = true;
       continue;
@@ -61,6 +66,14 @@ export function presentationFilters(paths: readonly string[]): QueryFilters[] | 
           ? kinds?.has(String(queryKey[3])) === true
           : queryKey[1] === 'object' && kinds?.has('detail') === true;
       },
+    });
+  if ([...layouts.values()].some((kinds) => kinds.has('list')))
+    filters.push({
+      queryKey: ['records'],
+      predicate: ({ queryKey: [, object, type] }) =>
+        (type === 'page' || type === 'widget-table') &&
+        typeof object === 'string' &&
+        layouts.get(object)?.has('list') === true,
     });
   return filters;
 }

@@ -394,6 +394,14 @@ function clearSwipe() {
   window.removeEventListener('blur', cancelSwipe);
   board.value?.removeAttribute('data-swiping');
 }
+// The shared pointer sensor consumes movement and release after a card picks up.
+watch(
+  drag.armed,
+  (armed) => {
+    if (armed) clearSwipe();
+  },
+  { flush: 'sync' },
+);
 function beginSwipe(event: PointerEvent) {
   if (!mobile.value || event.pointerType !== 'touch' || props.active === false) return;
   if (
@@ -643,6 +651,7 @@ function move(option: string, placement: Placement, record: RecordEnvelope | und
       ><KanbanSurface
         ref="columnSurface"
         :columns="projectedColumns"
+        :active="active"
         :can-reorder="canConfigure && !mobile"
         :reorder="reorder"
         v-slot="{ column, index, headerBindings }"

@@ -9,7 +9,7 @@ import {
 } from 'vue';
 import { hashKey, useQueryClient } from '@tanstack/vue-query';
 import type { ObjectDescriptor } from '@core/metadata/contracts';
-import { metadataPort, presentationsPort } from '@core/runtime/ports';
+import { fieldsPort, metadataPort, presentationsPort } from '@core/runtime/ports';
 import { requireInjection } from '@core/runtime/injection';
 import { boardQueryOptions, boardColumnsQueryOptions } from '@core/presentation/kanban/board-query';
 import {
@@ -33,6 +33,7 @@ export function useDungeonMaster(
   const cache = useQueryClient();
   const metadataApi = requireInjection(metadataPort);
   const api = requireInjection(presentationsPort);
+  const fields = requireInjection(fieldsPort);
   const prefetchPresentation = useRecordPresentationPrefetch();
   let manager: DungeonMaster | undefined;
   let warmup: AbortController | undefined;
@@ -89,15 +90,8 @@ export function useDungeonMaster(
   function activeReady(): boolean {
     const keys = activeQueryKey();
     if (!keys) return false;
-    return cache
-      .getQueryCache()
-      .findAll({ queryKey: keys, exact: true })
-      .some(
-        (query) =>
-          query.state.data !== undefined &&
-          !query.state.isInvalidated &&
-          query.state.status === 'success',
-      );
+    const state = cache.getQueryState(keys);
+    return state?.data !== undefined && !state.isInvalidated && state.status === 'success';
   }
 
   async function prepare(current: number) {
@@ -122,8 +116,22 @@ export function useDungeonMaster(
     const presentations: DungeonMasterPresentation[] = [
       {
         key: 'table',
-        prepareStructure: (manager) =>
-          manager.prepare(layoutQueryOptions(metadataApi, objectKey, 'list')),
+        prepareStructure: async (manager) => {
+          const layoutOptions = layoutQueryOptions(metadataApi, objectKey, 'list');
+          await manager.prepare(layoutOptions);
+          const layout = cache.getQueryData<Awaited<ReturnType<typeof layoutOptions.queryFn>>>(
+            layoutOptions.queryKey,
+          );
+          if (current !== generation || !layout || !metadata.actions['update']) return;
+          const visible = new Set(workspace.visibleColumns(layout));
+          const editable = metadata.fields.filter(
+            (field) => visible.has(field.key) && field.uiEditable && field.inlineEditable,
+          );
+          if (editable.length)
+            void Promise.resolve(fields.preload?.(editable, controller.signal)).catch(
+              () => undefined,
+            );
+        },
         prepareData: (manager) => manager.prepare(workspace.list.queryOptions.value),
       },
     ];

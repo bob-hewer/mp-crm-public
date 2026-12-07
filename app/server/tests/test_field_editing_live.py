@@ -21,6 +21,7 @@ from mp_crm.core.access.live_records import AuthorizedLiveRecords
 from mp_crm.core.auth.models import AuthenticatedSession
 from mp_crm.core.auth.session_access import SessionAccess
 from mp_crm.core.presentation.live_updates import LiveUpdateHub
+from mp_crm.presentation.table_queries import TableQueries
 from mp_crm.records.field_editing import FieldAddress
 
 
@@ -164,6 +165,7 @@ def test_edit_command_is_received_while_resync_projection_is_busy() -> None:
                 fields,
                 Mock(spec=AuthorizedLiveRecords),
                 subscription,
+                Mock(spec=TableQueries),
             )
         )
         try:

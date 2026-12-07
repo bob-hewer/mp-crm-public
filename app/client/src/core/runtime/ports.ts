@@ -68,6 +68,9 @@ export const menuPort = Symbol('Navigation contributions') as InjectionKey<
 >;
 
 export const recordViewSettingsPort = Symbol('Record view settings') as InjectionKey<Component>;
+export const tableColoringSettingsPort = Symbol(
+  'Table coloring settings',
+) as InjectionKey<Component>;
 export interface ContextConfigurationRequest {
   layoutField?: boolean;
   kind: 'object' | 'field' | 'relation';

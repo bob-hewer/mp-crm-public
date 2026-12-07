@@ -35,7 +35,12 @@ function tableFixture(initial = ['first', 'wide', 'last']) {
                             drag.dragging.value === key
                               ? { transform: `translateX(${drag.offset.value}px)` }
                               : undefined,
-                          onPointerdown: (event: PointerEvent) => drag.start(event, key),
+                          ...(section === 'thead'
+                            ? {
+                                ref: (element: Parameters<typeof drag.bindPointer>[1]) =>
+                                  drag.bindPointer(key, element),
+                              }
+                            : {}),
                         },
                         key,
                       ),
@@ -72,42 +77,53 @@ function tableFixture(initial = ['first', 'wide', 'last']) {
   return { wrapper, keys, commit, drag };
 }
 
+function pointer(type: string, clientX = 0) {
+  return new PointerEvent(type, {
+    button: 0,
+    isPrimary: true,
+    pointerId: 1,
+    pointerType: 'mouse',
+    bubbles: true,
+    cancelable: true,
+    clientX,
+  });
+}
+
 it('reserves unequal-width edge slots, resists pointer jitter after movement and cancels safely', async () => {
   const { wrapper, keys, commit, drag } = tableFixture();
-  await wrapper
-    .get('th[data-column-key="first"]')
-    .trigger('pointerdown', { button: 0, clientX: 40 });
-  window.dispatchEvent(new PointerEvent('pointermove', { clientX: 279 }));
+  await flushPromises();
+  wrapper.get('th[data-column-key="first"]').element.dispatchEvent(pointer('pointerdown', 40));
+  document.body.dispatchEvent(pointer('pointermove', 279));
   await flushPromises();
   expect(drag.order.value).toEqual(['first', 'wide', 'last']);
-  window.dispatchEvent(new PointerEvent('pointermove', { clientX: 281 }));
+  document.body.dispatchEvent(pointer('pointermove', 281));
   await flushPromises();
   expect(drag.order.value).toEqual(['wide', 'first', 'last']);
   expect(drag.widths.value).toEqual({ first: 80, wide: 400, last: 100 });
   // The wide neighbour has moved from centre 280 to 200. Small leftward
   // pointer motion must keep the new slot, rather than continuously swap back.
   for (const clientX of [305, 304, 303, 304]) {
-    window.dispatchEvent(new PointerEvent('pointermove', { clientX }));
+    document.body.dispatchEvent(pointer('pointermove', clientX));
     await flushPromises();
     expect(drag.order.value).toEqual(['wide', 'first', 'last']);
   }
-  window.dispatchEvent(new PointerEvent('pointermove', { clientX: 531 }));
+  document.body.dispatchEvent(pointer('pointermove', 531));
   await flushPromises();
   expect(drag.order.value).toEqual(['wide', 'last', 'first']);
   for (const clientX of [550, 549, 548, 549]) {
-    window.dispatchEvent(new PointerEvent('pointermove', { clientX }));
+    document.body.dispatchEvent(pointer('pointermove', clientX));
     await flushPromises();
     expect(drag.order.value).toEqual(['wide', 'last', 'first']);
   }
-  window.dispatchEvent(new PointerEvent('pointerup'));
+  document.body.dispatchEvent(pointer('pointerup'));
   expect(commit).toHaveBeenCalledWith(['wide', 'last', 'first']);
-  await wrapper
-    .get('th[data-column-key="first"]')
-    .trigger('pointerdown', { button: 0, clientX: 540 });
-  window.dispatchEvent(new PointerEvent('pointermove', { clientX: 1 }));
+  document.body.dispatchEvent(pointer('pointerup'));
+  await flushPromises();
+  wrapper.get('th[data-column-key="first"]').element.dispatchEvent(pointer('pointerdown', 540));
+  document.body.dispatchEvent(pointer('pointermove', 1));
   await flushPromises();
   expect(drag.order.value).toEqual(['first', 'wide', 'last']);
-  window.dispatchEvent(new PointerEvent('pointercancel'));
+  document.body.dispatchEvent(pointer('pointercancel'));
   expect(keys.value).toEqual(['wide', 'last', 'first']);
   expect(commit).toHaveBeenCalledTimes(1);
   expect(drag.widths.value).toBeUndefined();
@@ -117,15 +133,14 @@ it('reserves unequal-width edge slots, resists pointer jitter after movement and
 
 it('keeps the grabbed column under its pointer and animates headers and data into the freed slot', async () => {
   const { wrapper, drag } = tableFixture();
+  await flushPromises();
   const header = wrapper.get('th[data-column-key="wide"]');
   const value = wrapper.get('td[data-column-key="wide"]');
   const headerAnimation = vi.spyOn(header.element, 'animate');
   const valueAnimation = vi.spyOn(value.element, 'animate');
   // Grabbing near the edge retains the original pointer offset within the column.
-  await wrapper
-    .get('th[data-column-key="first"]')
-    .trigger('pointerdown', { button: 0, clientX: 10 });
-  window.dispatchEvent(new PointerEvent('pointermove', { clientX: 270 }));
+  wrapper.get('th[data-column-key="first"]').element.dispatchEvent(pointer('pointerdown', 10));
+  document.body.dispatchEvent(pointer('pointermove', 270));
   await flushPromises();
   expect(drag.order.value).toEqual(['wide', 'first', 'last']);
   expect(drag.offset.value).toBe(-140);
@@ -136,51 +151,51 @@ it('keeps the grabbed column under its pointer and animates headers and data int
     expect.objectContaining({ duration: 180 }),
   );
   expect(valueAnimation).toHaveBeenCalledTimes(1);
-  window.dispatchEvent(new PointerEvent('pointercancel'));
+  document.body.dispatchEvent(pointer('pointercancel'));
   await flushPromises();
   wrapper.unmount();
 });
 
 it('keeps a right edge insertion stable and accounts for horizontal scrolling during a drag', async () => {
   const { wrapper, drag } = tableFixture();
-  await wrapper
-    .get('th[data-column-key="last"]')
-    .trigger('pointerdown', { button: 0, clientX: 530 });
-  window.dispatchEvent(new PointerEvent('pointermove', { clientX: 270 }));
+  await flushPromises();
+  wrapper.get('th[data-column-key="last"]').element.dispatchEvent(pointer('pointerdown', 530));
+  document.body.dispatchEvent(pointer('pointermove', 270));
   await flushPromises();
   expect(drag.order.value).toEqual(['first', 'last', 'wide']);
   // The displaced wide column now has centre 380; moving right near the
   // original boundary must not send the source back to the right edge.
   for (const clientX of [260, 261, 262, 261]) {
-    window.dispatchEvent(new PointerEvent('pointermove', { clientX }));
+    document.body.dispatchEvent(pointer('pointermove', clientX));
     await flushPromises();
     expect(drag.order.value).toEqual(['first', 'last', 'wide']);
   }
-  wrapper.element.scrollLeft = 100;
+  wrapper.element.scrollLeft = 119;
+  wrapper.element.dispatchEvent(new Event('scroll'));
+  await flushPromises();
+  expect(drag.order.value).toEqual(['first', 'last', 'wide']);
+  wrapper.element.scrollLeft = 120;
   wrapper.element.dispatchEvent(new Event('scroll'));
   await flushPromises();
   expect(drag.order.value).toEqual(['first', 'wide', 'last']);
   expect(wrapper.get('th[data-column-key="last"]').element.getBoundingClientRect().left).toBe(211);
-  window.dispatchEvent(new PointerEvent('pointercancel'));
+  document.body.dispatchEvent(pointer('pointercancel'));
   await flushPromises();
   wrapper.unmount();
 });
 
 it('does not commit a click and commits the last slot when pointerup interrupts an awaiting move', async () => {
   const { wrapper, commit, drag } = tableFixture();
-  await wrapper
-    .get('th[data-column-key="first"]')
-    .trigger('pointerdown', { button: 0, clientX: 40 });
-  window.dispatchEvent(new PointerEvent('pointermove', { clientX: 43 }));
-  window.dispatchEvent(new PointerEvent('pointerup'));
+  await flushPromises();
+  wrapper.get('th[data-column-key="first"]').element.dispatchEvent(pointer('pointerdown', 40));
+  document.body.dispatchEvent(pointer('pointermove', 43));
+  document.body.dispatchEvent(pointer('pointerup'));
   await flushPromises();
   expect(commit).not.toHaveBeenCalled();
-  await wrapper
-    .get('th[data-column-key="first"]')
-    .trigger('pointerdown', { button: 0, clientX: 40 });
-  window.dispatchEvent(new PointerEvent('pointermove', { clientX: 550 }));
-  window.dispatchEvent(new PointerEvent('pointermove', { clientX: 281 }));
-  window.dispatchEvent(new PointerEvent('pointerup'));
+  wrapper.get('th[data-column-key="first"]').element.dispatchEvent(pointer('pointerdown', 40));
+  document.body.dispatchEvent(pointer('pointermove', 550));
+  document.body.dispatchEvent(pointer('pointermove', 281));
+  document.body.dispatchEvent(pointer('pointerup'));
   await flushPromises();
   expect(commit).toHaveBeenCalledWith(['wide', 'first', 'last']);
   expect(drag.dragging.value).toBeUndefined();

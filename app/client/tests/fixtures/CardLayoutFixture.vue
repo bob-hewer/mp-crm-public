@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { nextTick, computed, provide, ref } from 'vue';
+import BoardTabs from '@core/layouts/BoardTabs.vue';
 import UApp from '@nuxt/ui/components/App.vue';
 import UButton from '@nuxt/ui/components/Button.vue';
 import RecordForm from '@core/forms/RecordForm.vue';
@@ -20,6 +21,21 @@ import { invalidateConfiguration } from '@core/query/invalidation';
 import { useQueryClient } from '@tanstack/vue-query';
 import { selectCardVariant, updateCardVariant, type CardVariant } from '@core/layouts/card-layout';
 import { initialLayout, owner, record, relationWidget } from './card-layout-data';
+const boardFixture = new URLSearchParams(location.search).has('boardTabs');
+const boardTabs = ref(['First', 'Second', 'Third']);
+const boardItems = computed(() => boardTabs.value.map((id) => ({ id, label: id })));
+const boardTab = ref('First');
+const boardControls: WidgetAuthoringControls = {
+  addWidget() {},
+  addTab() {},
+  removeWidget() {},
+  reorderTab(id, before) {
+    const next = boardTabs.value.filter((tab) => tab !== id);
+    const index = before === undefined ? -1 : next.indexOf(before);
+    next.splice(index < 0 ? next.length : index, 0, id);
+    boardTabs.value = next;
+  },
+};
 const configuration = requireInjection(configurationPort);
 const workspacePage = new URLSearchParams(location.search).get('variant') !== 'standard';
 const workspaceFixture = new URLSearchParams(location.search).has('workspace');
@@ -119,7 +135,17 @@ async function publish() {
 </script>
 <template>
   <UApp>
-    <main v-if="workspaceFixture" class="p-4" style="width: 1280px; max-width: 100%">
+    <main v-if="boardFixture" class="p-4" data-board-sort-fixture>
+      <BoardTabs
+        v-model="boardTab"
+        :items="boardItems"
+        :editable-ids="boardTabs"
+        :authoring-controls="boardControls"
+        customize
+      />
+      <output>{{ boardTabs.join(',') }}</output>
+    </main>
+    <main v-else-if="workspaceFixture" class="p-4" style="width: 1280px; max-width: 100%">
       <LayoutEditorActions v-if="workspaceEditing" />
       <RecordWorkspace :object-key="owner.key" :record-id="record.id" :page="workspacePage" />
     </main>

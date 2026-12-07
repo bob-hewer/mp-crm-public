@@ -27,6 +27,10 @@
   outline: none;
   line-height: 20px;
 }
+.field-input-control > :is(input, textarea)[readonly]:disabled {
+  opacity: 1;
+  pointer-events: none;
+}
 .field-input-control > [data-slot='leading'],
 .field-input-control > [data-slot='trailing'] {
   position: relative;

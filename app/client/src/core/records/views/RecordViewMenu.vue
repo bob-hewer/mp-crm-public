@@ -16,6 +16,7 @@ import { entitySettingsRoute } from '@core/routing/routes';
 import {
   contextConfigurationDialogPort,
   recordViewSettingsPort,
+  tableColoringSettingsPort,
   type ContextConfigurationRequest,
 } from '@core/runtime/ports';
 import ColumnRuleDialog from '@core/pipelines/ColumnRuleDialog.vue';
@@ -51,9 +52,15 @@ const emit = defineEmits<{
 const { administrator, administrativeAccess } = useSession();
 const labels = useLabels();
 const settingsComponent = inject(recordViewSettingsPort, undefined);
+const tableColoringDialog = inject(tableColoringSettingsPort, undefined);
 const objectDialog = inject(contextConfigurationDialogPort, undefined);
 const objectRequest = ref<ContextConfigurationRequest>();
 const section = ref<'settings' | 'field' | 'conditions' | 'columns' | 'displayFields'>();
+const tableColorMode = computed(() =>
+  props.view === 'table' && (section.value === 'field' || section.value === 'conditions')
+    ? section.value
+    : undefined,
+);
 const boardWip = ref(false);
 const columnPicker = ref(false);
 const columnChoices = computed(() =>
@@ -141,8 +148,8 @@ const items = computed<DropdownMenuItem[][]>(() => {
         boardWip.value = true;
       },
     });
-  if (!props.local && administrator.value && settingsComponent) {
-    if (props.view !== 'table')
+  if (!props.local && administrator.value) {
+    if (props.view !== 'table' && settingsComponent)
       main.push({
         label:
           props.view === 'kanban'
@@ -153,29 +160,30 @@ const items = computed<DropdownMenuItem[][]>(() => {
           section.value = 'settings';
         },
       });
-    main.push({
-      label:
-        props.view === 'table'
-          ? translateUi('recordsColorRows')
-          : props.view === 'kanban'
-            ? translateUi('recordsColorCards')
-            : translateUi('recordsColorEvents'),
-      icon: 'i-tabler-palette',
-      children: [
-        {
-          label: translateUi('field'),
-          onSelect: () => {
-            section.value = 'field';
+    if (props.view === 'table' ? tableColoringDialog : settingsComponent)
+      main.push({
+        label:
+          props.view === 'table'
+            ? translateUi('recordsColorRows')
+            : props.view === 'kanban'
+              ? translateUi('recordsColorCards')
+              : translateUi('recordsColorEvents'),
+        icon: 'i-tabler-palette',
+        children: [
+          {
+            label: translateUi('field'),
+            onSelect: () => {
+              section.value = 'field';
+            },
           },
-        },
-        {
-          label: translateUi('filterOperator'),
-          onSelect: () => {
-            section.value = 'conditions';
+          {
+            label: translateUi('filterOperator'),
+            onSelect: () => {
+              section.value = 'conditions';
+            },
           },
-        },
-      ],
-    });
+        ],
+      });
   }
   return [
     main,
@@ -287,8 +295,16 @@ function rowHeight(value: string) {
     @close="boardWip = false"
   />
   <component
+    :is="tableColoringDialog"
+    v-if="tableColorMode && tableColoringDialog"
+    :key="metadata.key + ':' + tableColorMode"
+    :metadata="metadata"
+    :mode="tableColorMode"
+    @close="section = undefined"
+  />
+  <component
     :is="settingsComponent"
-    v-if="section && settingsComponent"
+    v-else-if="section && settingsComponent"
     :metadata="metadata"
     :view="view"
     :section="section"

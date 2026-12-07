@@ -124,7 +124,7 @@ async function setup() {
   async function move(y: number, option: string | null = 'todo') {
     pointerY = y;
     hit = option ? wrapper.find(`[data-kanban-option="${option}"]`).element : null;
-    window.dispatchEvent(
+    document.dispatchEvent(
       new PointerEvent('pointermove', { pointerId: 1, clientX: 20, clientY: y, cancelable: true }),
     );
     await nextTick();
@@ -132,11 +132,17 @@ async function setup() {
   async function lift(id: string) {
     const node = wrapper.find(`[data-kanban-record="${id}"]`);
     const y = (node.element as HTMLElement).offsetTop + 20;
-    await node.trigger('pointerdown', { button: 0, pointerId: 1, clientX: 20, clientY: y });
+    await node.trigger('pointerdown', {
+      button: 0,
+      isPrimary: true,
+      pointerId: 1,
+      clientX: 20,
+      clientY: y,
+    });
     await move(y + 6, id === 'd' ? 'done' : 'todo');
   }
   async function release() {
-    window.dispatchEvent(
+    document.dispatchEvent(
       new PointerEvent('pointerup', { pointerId: 1, clientX: 20, clientY: pointerY }),
     );
     await flushPromises();

@@ -617,6 +617,7 @@ it('reorders the selected board from the shared kanban header and retains the ot
   const other = { ...board, id: crypto.randomUUID() };
   const { global, api } = setup([board, other]);
   const wrapper = mount(TaskListBoards, {
+    attachTo: document.body,
     props: { listId, metadata: { ...object(), key: 'Task' } },
     global,
   });
@@ -635,13 +636,19 @@ it('reorders the selected board from the shared kanban header and retains the ot
       new DOMRect(index * 200, 0, 200, 500),
     );
   });
-  await lane
-    .get('header')
-    .trigger('pointerdown', { pointerId: 1, clientX: 300, clientY: 10, button: 0 });
-  window.dispatchEvent(
+  await lane.get('header').trigger('pointerdown', {
+    pointerId: 1,
+    isPrimary: true,
+    clientX: 300,
+    clientY: 10,
+    button: 0,
+  });
+  document.dispatchEvent(
     new PointerEvent('pointermove', { pointerId: 1, clientX: 500, clientY: 10 }),
   );
-  window.dispatchEvent(new PointerEvent('pointerup', { pointerId: 1, clientX: 500, clientY: 10 }));
+  document.dispatchEvent(
+    new PointerEvent('pointerup', { pointerId: 1, clientX: 500, clientY: 10 }),
+  );
   await flushPromises();
   const [owner, revision, boards] = api.saveTaskBoards.mock.calls[0]!;
   expect([owner, revision]).toEqual([listId, catalog.revision]);
@@ -804,8 +811,11 @@ it('sends the anchor for a manual move within the same stage without requiring a
     values: { name, boardId: board.id, stageId: first.id, typeId: 'meeting' },
   }));
   const { global, api } = setup([board], rows);
+  const metadata = { ...object(), key: 'Task' };
+  metadata.actions['update'] = true;
   const wrapper = mount(TaskListBoards, {
-    props: { listId, metadata: { ...object(), key: 'Task' } },
+    attachTo: document.body,
+    props: { listId, metadata },
     global,
   });
   await flushPromises();
@@ -817,22 +827,27 @@ it('sends the anchor for a manual move within the same stage without requiring a
   const lane = wrapper
     .findAllComponents(KanbanColumn)
     .find((c) => c.props('column').optionKey === first.id)!;
-  const current = lane.get('[data-kanban-record="' + rows[1]!.id + '"]').element;
+  // Happy DOM does not report horizontal intersections for the virtual column.
+  await lane.trigger('focusin');
+  const current = lane.get('article[data-kanban-record="' + rows[1]!.id + '"]').element;
   const event = new PointerEvent('pointerdown', {
+    bubbles: true,
+    isPrimary: true,
     pointerId: 3,
     button: 0,
     clientX: 10,
     clientY: 60,
   });
-  Object.defineProperty(event, 'currentTarget', { value: current });
   const hit = vi.spyOn(document, 'elementFromPoint').mockReturnValue(lane.element);
   try {
-    lane.vm.$emit('drag', event, rows[1], first.id);
-    window.dispatchEvent(
+    current.dispatchEvent(event);
+    document.dispatchEvent(
       new PointerEvent('pointermove', { pointerId: 3, clientX: 10, clientY: -1 }),
     );
     await nextTick();
-    window.dispatchEvent(new PointerEvent('pointerup', { pointerId: 3, clientX: 10, clientY: -1 }));
+    document.dispatchEvent(
+      new PointerEvent('pointerup', { pointerId: 3, clientX: 10, clientY: -1 }),
+    );
     await flushPromises();
     expect(api.distributeTask).toHaveBeenCalledWith(
       rows[1]!.id,

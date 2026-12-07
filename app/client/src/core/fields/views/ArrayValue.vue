@@ -70,6 +70,7 @@ function formatted(value: string) {
         size="md"
         variant="none"
         readonly
+        disabled
         class="field-input-control"
         data-quiet="true"
         :ui="{ base: linked && href(item) ? 'text-transparent' : undefined }"
@@ -93,6 +94,7 @@ function formatted(value: string) {
       size="md"
       variant="none"
       readonly
+      disabled
       class="field-input-control"
       data-quiet="true"
     />

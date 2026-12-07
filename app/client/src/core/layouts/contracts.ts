@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { coloringSchema } from '@core/presentation/coloring';
 import {
   widgetSchema,
   cardSectionSchema,
@@ -41,6 +42,7 @@ export const layoutSchema = legacyLayoutSchema
   .extend({
     formatVersion: z.union([z.literal(2), z.literal(3), z.literal(4), z.literal(5)]),
     left: z.array(z.string()).max(500).optional(),
+    tableColoring: coloringSchema.nullable().optional(),
     main: widgetSchema.optional(),
     leftWidgets: z.array(widgetSchema).max(500).optional(),
     tabs: z.array(cardSectionSchema).min(1).max(maxCardSections).optional(),
@@ -62,6 +64,8 @@ export const layoutSchema = legacyLayoutSchema
   })
   .strict()
   .superRefine((layout, context) => {
+    if (layout.tableColoring !== undefined && layout.kind !== 'list')
+      context.addIssue({ code: 'custom', message: 'Table coloring requires a list layout' });
     if (layout.formatVersion !== 4 && layout.formatVersion !== 5) {
       if (
         layout.tabs ||

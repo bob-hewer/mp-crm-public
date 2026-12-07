@@ -3,7 +3,13 @@ import {
   recordQueryObjects,
   type RecordScopes,
 } from '@core/query/record-scopes';
-import { presentationFilters, refreshPresentation } from '@core/query/presentation-invalidation';
+import {
+  presentationFilters,
+  refreshPresentation,
+  tableColoringObject,
+} from '@core/query/presentation-invalidation';
+import { refreshTableColors } from '@core/query/table-coloring-refresh';
+import { recordColorsSchema, type RecordColorProjection } from '@core/records/contracts';
 import type { QueryClient } from '@tanstack/vue-query';
 import { captureRecordQueryDependencies, invalidateRecords } from '@core/query/invalidation';
 import type { SessionCoordinator } from '@core/auth/session-coordinator';
@@ -102,6 +108,13 @@ export class LiveUpdates {
   private refreshTimer?: number;
   private pending = new Set<string>();
   private presentationPaths = new Set<string>();
+  private tableColorReads = new Map<
+    string,
+    {
+      resolve: (rows: readonly RecordColorProjection[]) => void;
+      timer: number;
+    }
+  >();
   private preferenceVersion?: number;
   private records: RecordScopes | undefined = {};
   private relations: RecordScopes | undefined = {};
@@ -230,6 +243,34 @@ export class LiveUpdates {
     });
   }
 
+  private readTableColors(objectKey: string, ids: readonly string[]) {
+    const socket = this.socket;
+    if (!socket || this.connectedSocket !== socket || socket.readyState !== WebSocket.OPEN)
+      return Promise.resolve([]);
+    const requestId = crypto.randomUUID();
+    return new Promise<readonly RecordColorProjection[]>((resolve) => {
+      const timer = window.setTimeout(() => this.finishColorRead(requestId, []), 10_000);
+      this.tableColorReads.set(requestId, { resolve, timer });
+      try {
+        socket.send(JSON.stringify({ type: 'table-colors.read', requestId, objectKey, ids }));
+      } catch {
+        this.finishColorRead(requestId, []);
+      }
+    });
+  }
+
+  private finishColorRead(requestId: string, rows: readonly RecordColorProjection[]) {
+    const pending = this.tableColorReads.get(requestId);
+    if (!pending) return;
+    this.tableColorReads.delete(requestId);
+    window.clearTimeout(pending.timer);
+    pending.resolve(rows);
+  }
+
+  private clearColorReads() {
+    for (const id of this.tableColorReads.keys()) this.finishColorRead(id, []);
+  }
+
   private note(event: string, details: Omit<LiveTraceEvent, 'at' | 'event'> = {}): void {
     this.trace?.({ at: Date.now(), event, ...details });
   }
@@ -310,6 +351,7 @@ export class LiveUpdates {
     this.refreshTimer = undefined;
     this.pending.clear();
     this.presentationPaths.clear();
+    this.clearColorReads();
     this.refreshing = new Set();
     this.preserveRecordDisplay = true;
     this.preferenceVersion = undefined;
@@ -364,6 +406,21 @@ export class LiveUpdates {
         payload.type === 'field.ack'
       ) {
         this.editing?.receive(payload);
+        return;
+      }
+      if (
+        payload &&
+        typeof payload === 'object' &&
+        'type' in payload &&
+        (payload.type === 'table-colors.result' || payload.type === 'table-colors.error')
+      ) {
+        if ('requestId' in payload && typeof payload.requestId === 'string') {
+          const parsed =
+            payload.type === 'table-colors.result'
+              ? recordColorsSchema.safeParse(payload)
+              : undefined;
+          this.finishColorRead(payload.requestId, parsed?.success ? parsed.data.items : []);
+        }
         return;
       }
       const message = parseFrame(payload);
@@ -485,6 +542,7 @@ export class LiveUpdates {
       });
       if (this.socket !== socket) return;
       if (this.connectedSocket === socket) this.connectedSocket = undefined;
+      this.clearColorReads();
       this.editing?.disconnected();
       if (this.socket === socket) this.socket = undefined;
       if (this.stopped) return;
@@ -544,12 +602,38 @@ export class LiveUpdates {
       if (key !== 'records') refreshing.add(key);
       void (async () => {
         if (key === 'presentation-resources') {
-          const filters = presentationFilters([...this.presentationPaths]);
+          const paths = [...this.presentationPaths];
           this.presentationPaths.clear();
-          if (filters) {
+          const layoutPaths = paths.filter((path) => !tableColoringObject(path));
+          const filters = presentationFilters(layoutPaths);
+          const colorObjects = paths.flatMap((path) => tableColoringObject(path) ?? []);
+          const isCurrent = () => !this.stopped && refreshing === this.refreshing;
+          const colors = Promise.allSettled(
+            colorObjects.map((object) =>
+              refreshTableColors(
+                this.cache,
+                object,
+                (key, ids) => this.readTableColors(key, ids),
+                isCurrent,
+              ),
+            ),
+          );
+          if (layoutPaths.length && filters) {
             filters.push({ queryKey: ['configuration', 'export'] });
             await refreshPresentation(this.cache, filters);
+          } else if (colorObjects.length) {
+            await this.cache.invalidateQueries({
+              queryKey: ['configuration', 'export'],
+              refetchType: 'none',
+            });
           }
+          if (colorObjects.length)
+            await this.cache.invalidateQueries({
+              queryKey: ['configuration', 'table-coloring'],
+              predicate: ({ queryKey }) => colorObjects.includes(String(queryKey[2])),
+              refetchType: 'none',
+            });
+          await colors;
           return;
         }
         // Cancel HTTP reads begun before subscription: invalidation alone can reuse

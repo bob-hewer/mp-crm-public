@@ -173,12 +173,20 @@ def test_saved_audit_table_columns_reach_the_record_query() -> None:
     ).payload()
     layouts = AsyncMock(spec=LayoutQueries)
     layouts.get.return_value = layout
+    layouts.table_coloring.return_value = None
     row = record()
     records = AsyncMock(spec=AuthorizedRecordQueries)
     records.page.return_value = RecordPage((row,), 1, 1)
     coloring = AsyncMock(spec=RecordColoring)
     coloring.decorate.return_value = ({}, {})
-    table = TableQueries(DirectRead(), records, layouts, access(current), coloring)
+    table = TableQueries(
+        DirectRead(),
+        records,
+        layouts,
+        access(current),
+        coloring,
+        AsyncMock(spec=PresentationRecords),
+    )
 
     result = asyncio.run(table.page(uuid4(), definition.key, RecordQuery()))
 

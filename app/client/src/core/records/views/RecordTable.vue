@@ -9,12 +9,13 @@ import {
   ref,
   shallowRef,
   useSlots,
+  useTemplateRef,
   onScopeDispose,
-  onMounted,
   nextTick,
   watch,
   provide,
 } from 'vue';
+import { ScrollAreaRoot, ScrollAreaScrollbar, ScrollAreaThumb, ScrollAreaViewport } from 'reka-ui';
 import { viewActivity } from '@core/runtime/view-activity';
 import QuietButton from '@core/ui/QuietButton.vue';
 import UCheckbox from '@nuxt/ui/components/Checkbox.vue';
@@ -87,6 +88,12 @@ const emit = defineEmits<{
 const labels = useLabels();
 const mobile = useMobileLayout();
 const displayedRecords = useLiveColorRecords(() => props.records);
+const recordIds = computed<readonly string[]>((previous) => {
+  const ids = props.records.map((record) => record.id);
+  return previous?.length === ids.length && ids.every((id, index) => id === previous[index])
+    ? previous
+    : ids;
+});
 const imageField = computed(() => props.metadata.fields.find((field) => field.type === 'image'));
 const titleKey = computed(() => props.metadata.titleField ?? '__record');
 const scheduleKey = computed(() => scheduleColumn(props.metadata));
@@ -125,7 +132,11 @@ const orderedKeys = computed(() =>
     ...availableKeys.value,
   ].filter((key, index, keys) => keys.indexOf(key) === index && availableKeys.value.includes(key)),
 );
-const drag = useTableColumns(orderedKeys, (keys) => emit('reorder', keys));
+const drag = useTableColumns(
+  orderedKeys,
+  (keys) => emit('reorder', keys),
+  () => props.resizeEnabled,
+);
 const columns = computed<
   Array<{
     key: string;
@@ -185,6 +196,8 @@ const layoutWidths = computed(() =>
 );
 const savedWidths = computed(() => recordTableWidths(props.metadata, props.widths ?? {}));
 const viewportWidth = ref(0);
+const viewportHeight = ref(0);
+const stickyHeaderHeight = ref(0);
 const utilityWidth = computed(() => (props.selected ? 60 : 28));
 
 const configuredWidths = computed(() => {
@@ -226,26 +239,19 @@ const tableWidth = computed(
   () =>
     `${utilityWidth.value + columns.value.reduce((sum, column) => sum + width(column.key), 0)}px`,
 );
-const scroll = ref<HTMLElement>();
+const viewport = useTemplateRef<InstanceType<typeof ScrollAreaViewport>>('viewport');
+const scroll = computed(() => viewport.value?.viewportElement);
 const grid = ref<HTMLTableElement>();
-const horizontalScroll = ref<HTMLElement>();
-const verticalScroll = ref<HTMLElement>();
-const scrollWidth = ref(0);
-const scrollHeight = ref(0);
-const viewportHeight = ref(0);
 const slots = useSlots();
 const mountedColumns = shallowRef<ReadonlySet<string>>(new Set());
 const retainedFields = shallowRef(new Map<string, ReadonlySet<string>>());
 const focusedCell = shallowRef<{ row: string; column?: string }>();
-watch(
-  () => props.records,
-  (records) => {
-    const ids = new Set(records.map((record) => record.id));
-    if ([...retainedFields.value.keys()].some((id) => !ids.has(id)))
-      retainedFields.value = new Map([...retainedFields.value].filter(([id]) => ids.has(id)));
-    if (focusedCell.value && !ids.has(focusedCell.value.row)) focusedCell.value = undefined;
-  },
-);
+watch(recordIds, (records) => {
+  const ids = new Set(records);
+  if ([...retainedFields.value.keys()].some((id) => !ids.has(id)))
+    retainedFields.value = new Map([...retainedFields.value].filter(([id]) => ids.has(id)));
+  if (focusedCell.value && !ids.has(focusedCell.value.row)) focusedCell.value = undefined;
+});
 function retainFields(row: string, keys: string[]) {
   const next = new Map(retainedFields.value);
   if (keys.length) next.set(row, new Set(keys));
@@ -272,12 +278,14 @@ function revealColumns(keys: readonly string[]) {
   if (keys.every((key) => mountedColumns.value.has(key))) return;
   mountedColumns.value = new Set([...mountedColumns.value, ...keys]);
 }
+let measuredScrollLeft: number | undefined;
 function measureColumns() {
   const element = scroll.value;
   if (!element || !grid.value) return;
   if (!element.clientWidth) return;
   const headings = [...grid.value.querySelectorAll<HTMLElement>('thead [data-column-key]')];
   const left = element.scrollLeft;
+  measuredScrollLeft = left;
   const right = left + element.clientWidth;
   const visible = headings
     .map((heading, index) =>
@@ -305,95 +313,102 @@ async function focusDeferredColumn(event: FocusEvent, key: string) {
   const control = reverseTab.value ? controls?.[controls.length - 1] : controls?.[0];
   control?.focus();
 }
-const virtual = useVirtualContent(scroll, () => displayedRecords.value.map((record) => record.id), {
+const virtual = useVirtualContent(scroll, () => recordIds.value, {
   estimate: () => (props.rowHeight === 'large' ? 100 : props.rowHeight === 'medium' ? 52 : 36),
-  offset: 36,
+  scrollMargin: () => stickyHeaderHeight.value || 36,
 });
 const virtualRows = computed(() =>
-  displayedRecords.value.map((record) => ({
+  displayedRecords.value.map((record, index) => ({
     record,
+    index,
     visible: virtual.visible.value.has(record.id) || retainedFields.value.has(record.id),
     height: virtual.height(record.id),
   })),
 );
-const observedHorizontal = new WeakMap<HTMLElement, number>();
-const observedVertical = new WeakMap<HTMLElement, number>();
-let resizeObserver: ResizeObserver | undefined;
-const scrolling = ref(false);
+const scrollbarOrientations = ['horizontal', 'vertical'] as const;
+type ScrollbarOrientation = (typeof scrollbarOrientations)[number];
+const scrollingAxis = ref<ScrollbarOrientation | 'both'>();
+let previousScrollLeft = 0;
+let previousScrollTop = 0;
 let scrollTimer: ReturnType<typeof setTimeout> | undefined;
 
-function showTableScrollbars() {
-  scrolling.value = true;
-  clearTimeout(scrollTimer);
-  scrollTimer = setTimeout(() => {
-    scrolling.value = false;
-  }, 700);
+function onTableScroll(event: Event) {
+  const element = event.currentTarget as HTMLElement;
+  const { scrollLeft, scrollTop } = element;
+  const horizontal = scrollLeft !== previousScrollLeft;
+  const vertical = scrollTop !== previousScrollTop;
+  if (horizontal || vertical) {
+    previousScrollLeft = scrollLeft;
+    previousScrollTop = scrollTop;
+    scrollingAxis.value = horizontal ? (vertical ? 'both' : 'horizontal') : 'vertical';
+    clearTimeout(scrollTimer);
+    scrollTimer = setTimeout(() => {
+      scrollingAxis.value = undefined;
+    }, 700);
+  }
+  if (scrollLeft !== measuredScrollLeft) measureColumns();
 }
 
-function syncAxis(
-  source: HTMLElement,
-  target: HTMLElement | undefined,
-  axis: 'scrollLeft' | 'scrollTop',
-  observed: WeakMap<HTMLElement, number>,
-) {
-  // A vertical-only content event must not overwrite an incoming horizontal
-  // thumb event (or vice versa). Track the last position of each axis separately.
-  const position = observed.get(source);
-  observed.set(source, source[axis]);
-  if (position === source[axis] || !target || target[axis] === source[axis]) return;
-  target[axis] = source[axis];
-  observed.set(target, target[axis]);
-}
-function syncScroll(event: Event) {
-  const source = event.currentTarget;
-  if (!(source instanceof HTMLElement)) return;
-  showTableScrollbars();
-  const horizontalChanged =
-    source !== verticalScroll.value && observedHorizontal.get(source) !== source.scrollLeft;
-  if (source === scroll.value) {
-    syncAxis(source, horizontalScroll.value, 'scrollLeft', observedHorizontal);
-    syncAxis(source, verticalScroll.value, 'scrollTop', observedVertical);
-  } else if (source === horizontalScroll.value) {
-    syncAxis(source, scroll.value, 'scrollLeft', observedHorizontal);
-  } else {
-    syncAxis(source, scroll.value, 'scrollTop', observedVertical);
+const scrollbarDrag = shallowRef<{
+  target: HTMLElement;
+  pointerId: number;
+  orientation: ScrollbarOrientation;
+}>();
+function startScrollbarDrag(event: PointerEvent, orientation: ScrollbarOrientation) {
+  if (event.button !== 0 || !(event.target instanceof HTMLElement)) return;
+  if (!event.isPrimary || scrollbarDrag.value) {
+    event.stopPropagation();
+    return;
   }
-  if (horizontalChanged) measureColumns();
+  scrollbarDrag.value = { target: event.target, pointerId: event.pointerId, orientation };
 }
-function measureScroll() {
-  const source = scroll.value;
-  if (!source) return;
-  scrollWidth.value = source.scrollWidth;
-  scrollHeight.value = source.scrollHeight;
-  viewportWidth.value = source.clientWidth;
-  viewportHeight.value = source.clientHeight;
+function guardScrollbarPointer(event: PointerEvent) {
+  const ownsDrag = scrollbarDrag.value?.pointerId === event.pointerId;
+  if (!ownsDrag) event.stopPropagation();
+  return ownsDrag;
+}
+function finishScrollbarDrag(event?: PointerEvent) {
+  if (event && !guardScrollbarPointer(event)) return;
+  const drag = scrollbarDrag.value;
+  if (!drag) return;
+  if (event?.type === 'pointerup') {
+    scrollbarDrag.value = undefined;
+    return;
+  }
+  // Reka 2.11.0 restores selection and scroll behavior only on pointerup.
+  // Keep the owner until that event passes the capture guard and reaches Reka.
+  drag.target.dispatchEvent(
+    new PointerEvent('pointerup', { bubbles: true, pointerId: drag.pointerId }),
+  );
+}
+
+function measureViewport() {
+  if (!scroll.value) return;
+  viewportWidth.value = scroll.value.clientWidth;
+  viewportHeight.value = scroll.value.clientHeight;
+  stickyHeaderHeight.value = grid.value?.tHead?.getBoundingClientRect().height ?? 0;
   measureColumns();
-  void nextTick(() => {
-    syncAxis(source, horizontalScroll.value, 'scrollLeft', observedHorizontal);
-    syncAxis(source, verticalScroll.value, 'scrollTop', observedVertical);
-  });
 }
-function wheelScrollbar(event: WheelEvent) {
-  const target = scroll.value;
-  if (!target) return;
-  const scale = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? target.clientHeight : 1;
-  if (event.shiftKey && event.deltaX === 0) target.scrollLeft += event.deltaY * scale;
-  else {
-    target.scrollLeft += event.deltaX * scale;
-    target.scrollTop += event.deltaY * scale;
-  }
-}
-onMounted(() => {
-  resizeObserver = new ResizeObserver(measureScroll);
-  if (scroll.value) resizeObserver.observe(scroll.value);
-  if (grid.value) resizeObserver.observe(grid.value);
-  measureScroll();
-});
 watch(
-  [tableWidth, columns, () => props.records, () => props.rowHeight, () => props.active],
-  measureScroll,
+  [scroll, grid],
+  ([element, table], _, onCleanup) => {
+    if (!element || !table) return;
+    const observer = new ResizeObserver(measureViewport);
+    observer.observe(element);
+    observer.observe(table);
+    if (table.tHead) observer.observe(table.tHead);
+    previousScrollLeft = element.scrollLeft;
+    previousScrollTop = element.scrollTop;
+    measureViewport();
+    onCleanup(() => {
+      observer.disconnect();
+      clearTimeout(scrollTimer);
+      scrollingAxis.value = undefined;
+    });
+  },
   { flush: 'post' },
 );
+watch([resolvedWidths, columns, () => props.active], measureViewport, { flush: 'post' });
 function resizeMinimum(key: string) {
   if (key !== columns.value.at(-1)?.key) return minimumWidth(key);
   const preceding = columns.value.slice(0, -1).reduce((sum, column) => sum + width(column.key), 0);
@@ -485,8 +500,6 @@ function resizeByKeyboard(event: KeyboardEvent, key: string, change: number) {
 }
 onScopeDispose(() => {
   stopResize?.();
-  clearTimeout(scrollTimer);
-  resizeObserver?.disconnect();
 });
 </script>
 <template>
@@ -600,25 +613,65 @@ onScopeDispose(() => {
       </article>
     </RecordDraftScope>
   </div>
-  <div
+  <ScrollAreaRoot
     v-else
+    type="auto"
     class="data-surface record-table"
     :class="{
       'data-surface--flush': flush,
       'record-table--dragging': drag.dragging.value,
-      'record-table--scrolling': scrolling,
     }"
     :data-row-height="rowHeight"
   >
-    <div
-      ref="scroll"
+    <ScrollAreaViewport
+      ref="viewport"
       class="record-table-content table-scroll"
       role="region"
       :aria-label="uiText('recordsRecordsTable')"
-      tabindex="0"
-      @scroll="syncScroll"
+      @scroll.passive="onTableScroll"
       @keydown.capture="if ($event.key === 'Tab') reverseTab = $event.shiftKey;"
     >
+      <!-- The sticky anchor keeps the tracks in the native scroll chain without using layout space.
+        Stop Reka's document wheel handler so the browser uses the original deltas.
+        Prevent the track press from moving focus away from an editor. -->
+      <div
+        class="record-table-scrollbar-anchor"
+        aria-hidden="true"
+        @vue:before-unmount="finishScrollbarDrag()"
+      >
+        <div
+          class="record-table-scrollbar-overlay"
+          :data-scrolling-axis="scrollingAxis"
+          :style="{
+            top: stickyHeaderHeight + 'px',
+            width: viewportWidth + 'px',
+            height: Math.max(0, viewportHeight - stickyHeaderHeight) + 'px',
+          }"
+        >
+          <ScrollAreaScrollbar
+            v-for="orientation in scrollbarOrientations"
+            :key="orientation"
+            :orientation="orientation"
+            :force-mount="scrollbarDrag?.orientation === orientation"
+            class="record-table-scrollbar"
+            :class="{
+              'record-table-scrollbar--active':
+                scrollingAxis === orientation ||
+                scrollingAxis === 'both' ||
+                scrollbarDrag?.orientation === orientation,
+            }"
+            @pointerdown.capture="startScrollbarDrag($event, orientation)"
+            @pointermove.capture="guardScrollbarPointer"
+            @pointerup.capture="finishScrollbarDrag"
+            @pointercancel.capture="finishScrollbarDrag"
+            @lostpointercapture.capture="finishScrollbarDrag"
+            @wheel.passive.stop
+            @mousedown.prevent
+          >
+            <ScrollAreaThumb class="record-table-scrollbar-thumb" />
+          </ScrollAreaScrollbar>
+        </div>
+      </div>
       <table ref="grid" class="record-table-grid" :style="{ width: tableWidth }">
         <colgroup>
           <col v-if="selected" style="width: 32px" />
@@ -650,7 +703,7 @@ onScopeDispose(() => {
                 'record-table-first-column': column.key === columns[0]?.key,
                 'record-table-last-column': column.key === columns.at(-1)?.key,
               }"
-              @pointerdown="resizeEnabled && drag.start($event, column.key)"
+              :ref="(element) => drag.bindPointer(column.key, element)"
               @keydown="resizeEnabled && drag.keyboard($event, column.key)"
               tabindex="0"
               :aria-sort="
@@ -713,7 +766,7 @@ onScopeDispose(() => {
           <!-- Only parent-owned row inputs belong in this memo. Field editors
                retain their own reactive effects; arbitrary slots bypass it. -->
           <component
-            v-for="{ record, visible, height } in virtualRows"
+            v-for="{ record, index, visible, height } in virtualRows"
             :key="`${metadata.key}:${record.id}`"
             :is="visible ? RecordDraftScope : 'tr'"
             @retained="retainFields(record.id, $event)"
@@ -726,6 +779,7 @@ onScopeDispose(() => {
               visible,
               visible ? undefined : height,
               record,
+              index,
               metadata,
               columns,
               contentColumns,
@@ -745,7 +799,8 @@ onScopeDispose(() => {
           >
             <tr
               v-if="visible"
-              :ref="(element) => virtual.measure(record.id, element as Element | null)"
+              :ref="virtual.measure"
+              :data-virtual-index="index"
               :data-virtual-item="record.id"
               @focusin="focusRow($event, record.id)"
               :style="
@@ -849,6 +904,7 @@ onScopeDispose(() => {
                       :field-key="column.key"
                       :preview-limit="rowHeight === 'small' ? 1 : rowHeight === 'large' ? 4 : 2"
                       compact
+                      lazy
                     />
                     <TableRecordField
                       v-else
@@ -869,32 +925,8 @@ onScopeDispose(() => {
           </component>
         </tbody>
       </table>
-    </div>
-    <div
-      v-show="scrollWidth > viewportWidth"
-      ref="horizontalScroll"
-      class="record-table-horizontal-scroll"
-      role="region"
-      :aria-label="uiText('recordsScrollTableHorizontally')"
-      tabindex="0"
-      @scroll="syncScroll"
-      @wheel.prevent="wheelScrollbar"
-    >
-      <div :style="{ width: `${scrollWidth}px` }" />
-    </div>
-    <div
-      v-show="scrollHeight > viewportHeight"
-      ref="verticalScroll"
-      class="record-table-vertical-scroll"
-      role="region"
-      :aria-label="uiText('recordsScrollTableVertically')"
-      tabindex="0"
-      @scroll="syncScroll"
-      @wheel.prevent="wheelScrollbar"
-    >
-      <div :style="{ height: `${scrollHeight}px` }" />
-    </div>
-  </div>
+    </ScrollAreaViewport>
+  </ScrollAreaRoot>
 </template>
 <style scoped>
 .record-table {
@@ -909,68 +941,51 @@ onScopeDispose(() => {
 .record-table-content {
   min-height: 0;
   flex: 1;
-  overflow: auto;
-  scrollbar-width: none;
 }
-.record-table-content::-webkit-scrollbar {
-  display: none;
-}
-.record-table-horizontal-scroll,
-.record-table-vertical-scroll {
-  position: absolute;
-  z-index: 8;
-  background: transparent;
-  opacity: 0;
-  transition: opacity 120ms ease;
-  scrollbar-width: thin;
-  scrollbar-color: #9b9b9b transparent;
-}
-.record-table--scrolling > :is(.record-table-horizontal-scroll, .record-table-vertical-scroll),
-:is(.record-table-horizontal-scroll, .record-table-vertical-scroll):is(:hover, :focus-visible) {
-  opacity: 1;
-}
-:is(.record-table-horizontal-scroll, .record-table-vertical-scroll)::-webkit-scrollbar {
-  display: block;
-  width: 8px;
-  height: 8px;
-}
-:is(.record-table-horizontal-scroll, .record-table-vertical-scroll)::-webkit-scrollbar-thumb {
-  background: #9b9b9b;
-  border-radius: 6px;
-}
-:is(.record-table-horizontal-scroll, .record-table-vertical-scroll)::-webkit-scrollbar-track {
-  background: transparent;
-}
-:is(.record-table-horizontal-scroll, .record-table-vertical-scroll)::-webkit-scrollbar-button {
-  display: none;
+.record-table-scrollbar-anchor {
+  position: sticky;
+  top: 0;
+  left: 0;
+  /* Paint above the cell dividers. Start below the header so its edge stays resizable. */
+  z-index: 6;
   width: 0;
   height: 0;
 }
-@supports selector(::-webkit-scrollbar) {
-  :is(.record-table-horizontal-scroll, .record-table-vertical-scroll) {
-    scrollbar-width: auto;
-    scrollbar-color: auto;
-  }
+.record-table-scrollbar-overlay {
+  position: absolute;
+  pointer-events: none;
 }
-.record-table-horizontal-scroll {
-  inset-inline: 0;
-  bottom: 0;
+.record-table-scrollbar {
+  pointer-events: auto;
+  opacity: 0;
+  touch-action: none;
+  user-select: none;
+  transition: opacity 120ms ease;
+}
+.record-table-scrollbar[data-state='hidden'] {
+  visibility: hidden;
+}
+.record-table-scrollbar--active,
+.record-table-scrollbar-overlay:not([data-scrolling-axis])
+  .record-table-scrollbar:is(:hover, :active) {
+  opacity: 1;
+}
+/* While another axis moves, hide the other thumb without an overlapping fade. */
+.record-table-scrollbar-overlay[data-scrolling-axis]
+  .record-table-scrollbar:not(.record-table-scrollbar--active) {
+  transition-duration: 0s;
+}
+.record-table-scrollbar[data-orientation='horizontal'] {
+  --reka-scroll-area-thumb-height: 100%;
   height: 8px;
-  overflow-x: auto;
-  overflow-y: hidden;
 }
-.record-table-horizontal-scroll > div {
-  height: 1px;
-}
-.record-table-vertical-scroll {
-  inset-block: 0;
-  right: 0;
+.record-table-scrollbar[data-orientation='vertical'] {
+  --reka-scroll-area-thumb-width: 100%;
   width: 8px;
-  overflow-x: hidden;
-  overflow-y: auto;
 }
-.record-table-vertical-scroll > div {
-  width: 1px;
+.record-table-scrollbar-thumb {
+  border-radius: 6px;
+  background: #9b9b9b;
 }
 .table-column-placeholder {
   background: color-mix(in srgb, var(--brand) 6%, var(--surface));

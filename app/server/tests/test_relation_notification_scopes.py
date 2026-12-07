@@ -26,6 +26,7 @@ from mp_crm.core.presentation.live_updates import (
     relation_scopes,
 )
 from mp_crm.orm.live_updates import listen_changes, notify_changes, notify_records
+from mp_crm.presentation.table_queries import TableQueries
 from tests.test_live_updates import change
 
 
@@ -105,7 +106,13 @@ def test_both_scope_maps_receive_acl_projection_and_empty_map_survives() -> None
             subscription.queue.put_nowait(update)
             task = asyncio.create_task(
                 stream_live_updates(
-                    socket, sessions, "session", fields, records, subscription
+                    socket,
+                    sessions,
+                    "session",
+                    fields,
+                    records,
+                    subscription,
+                    Mock(spec=TableQueries),
                 )
             )
             try:

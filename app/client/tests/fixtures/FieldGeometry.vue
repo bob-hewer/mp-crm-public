@@ -61,7 +61,22 @@ const metadata = computed(() => ({
         : field;
   }),
 }));
-const current = ref(migrateRecordLayout(props.layout, [], props.metadata.fields));
+const current = ref<LayoutDocument>(
+  new URLSearchParams(location.search).has('legacy-sections')
+    ? {
+        formatVersion: 4,
+        entity: props.metadata.key,
+        kind: 'detail',
+        main: { id: 'legacy-main', kind: 'group', x: 0, y: 0, width: 12, height: 1, children: [] },
+        startTab: 'legacy-0',
+        tabs: ['First', 'Second', 'Third'].map((title, index) => ({
+          id: `legacy-${index}`,
+          title,
+          widgets: [],
+        })),
+      }
+    : migrateRecordLayout(props.layout, [], props.metadata.fields),
+);
 const editing = ref(false);
 const customize = ref(false);
 const authoring = useLayoutEditorMode();

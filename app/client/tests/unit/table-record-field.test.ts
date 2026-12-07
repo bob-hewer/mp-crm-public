@@ -94,33 +94,39 @@ function setup(computed = false) {
   );
   return { update, row };
 }
-it('keeps the same ghost control mounted before focus and after Enter or blur saves', async () => {
+it('mounts an editor on entry and returns to the saved preview after Enter or blur', async () => {
   const { update, row } = setup();
+  const trigger = '.table-value-preview__edit';
+  expect(view.find('input').exists()).toBe(false);
+  expect(view.getComponent(TextValue).text()).toBe('Before');
+  await view.get(trigger).trigger('click');
+  await flushPromises();
   const input = view.get('input');
-  const element = input.element;
-  expect(input.attributes('data-variant')).toBe('ghost');
-  await input.trigger('focusin');
+  expect(document.activeElement).toBe(input.element);
   await input.setValue('Enter value');
   await input.trigger('keydown', { key: 'Enter' });
   await flushPromises();
   expect(row.value.values.value).toBe('Enter value');
-  expect(view.get('input').element).toBe(element);
-  await input.setValue('Blur value');
-  await input.trigger('focusout');
+  expect(view.find('input').exists()).toBe(false);
+  expect(view.getComponent(TextValue).text()).toBe('Enter value');
+
+  (view.get(trigger).element as HTMLButtonElement).focus();
+  await flushPromises();
+  const reopened = view.get('input');
+  expect(document.activeElement).toBe(reopened.element);
+  expect(reopened.element.value).toBe('Enter value');
+  await reopened.setValue('Blur value');
+  reopened.element.blur();
   await flushPromises();
   expect(row.value.values.value).toBe('Blur value');
+  expect(view.find('input').exists()).toBe(false);
+  expect(view.getComponent(TextValue).text()).toBe('Blur value');
   expect(update).toHaveBeenCalledTimes(2);
-  await input.trigger('focusout');
-  await flushPromises();
-  expect(update).toHaveBeenCalledTimes(2);
-  expect(view.get('input').element).toBe(element);
-  expect(view.find('[aria-label="edit"]').exists()).toBe(false);
 });
-it('renders computed values as permanent readonly none controls', () => {
+it('shows a computed value without an edit trigger or input', () => {
   const { update } = setup(true);
-  expect(view.get('input').attributes('data-variant')).toBe('none');
-  expect(view.get('input').attributes('readonly')).toBeDefined();
-  expect(view.get('input').element.value).toBe('Before');
+  expect(view.find('input, .table-value-preview__edit').exists()).toBe(false);
+  expect(view.getComponent(TextValue).text()).toBe('Before');
   expect(update).not.toHaveBeenCalled();
 });
 it('keeps compact previews as plain values when controls are explicitly disabled', () => {

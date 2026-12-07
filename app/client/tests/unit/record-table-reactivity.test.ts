@@ -37,6 +37,7 @@ const props = () => ({
   records: [row('first'), row('second')],
 });
 
+const scrollAreaStubs = { ScrollAreaRoot: false, ScrollAreaViewport: false };
 const draftScopeContract = {
   props: {
     record: { type: Object as PropType<RecordEnvelope>, required: true as const },
@@ -53,7 +54,7 @@ it('forwards the removed row identity from the default action menu', async () =>
     props: initial,
     global: {
       renderStubDefaultSlot: true,
-      stubs: { RecordDraftScope: draftScopeStub },
+      stubs: { ...scrollAreaStubs, RecordDraftScope: draftScopeStub },
     },
   });
   try {
@@ -80,7 +81,7 @@ it('does not rerender rows for container changes, but retains values, selection,
   const rows = reactive(initial.records);
   const view = shallowMount(RecordTable, {
     props: { ...initial, records: rows, selected: new Set<string>() },
-    global: { renderStubDefaultSlot: true, stubs: { RecordDraftScope: Draft } },
+    global: { renderStubDefaultSlot: true, stubs: { ...scrollAreaStubs, RecordDraftScope: Draft } },
   });
   try {
     await nextTick();
@@ -126,7 +127,10 @@ it('retains reactivity of custom cells rather than memoizing external slot conte
   const view = shallowMount(RecordTable, {
     props: props(),
     slots: { 'cell-note': () => h('span', content.value) },
-    global: { renderStubDefaultSlot: true, stubs: { RecordDraftScope: draftScopeStub } },
+    global: {
+      renderStubDefaultSlot: true,
+      stubs: { ...scrollAreaStubs, RecordDraftScope: draftScopeStub },
+    },
   });
   try {
     expect(view.get('tbody').text()).toContain('before');
@@ -158,6 +162,7 @@ it('bounds visited columns while retaining focused editors and keyboard access',
     global: {
       renderStubDefaultSlot: true,
       stubs: {
+        ...scrollAreaStubs,
         RecordDraftScope: draftScopeStub,
         TableRecordField: {
           props: ['field'],
@@ -205,7 +210,10 @@ it('keeps selection over all 100 records while bounding visited rows and retaini
   const records = Array.from({ length: 100 }, (_, index) => row(String(index)));
   const view = shallowMount(RecordTable, {
     props: { ...initial, records, selected: new Set<string>() },
-    global: { renderStubDefaultSlot: true, stubs: { RecordDraftScope: draftScopeStub } },
+    global: {
+      renderStubDefaultSlot: true,
+      stubs: { ...scrollAreaStubs, RecordDraftScope: draftScopeStub },
+    },
   });
   try {
     const scroll = view.get('.record-table-content');
@@ -245,7 +253,7 @@ it('mounts a replacement column even when the total table width is unchanged', a
     },
     global: {
       renderStubDefaultSlot: true,
-      stubs: { RecordDraftScope: draftScopeStub },
+      stubs: { ...scrollAreaStubs, RecordDraftScope: draftScopeStub },
     },
   });
   try {

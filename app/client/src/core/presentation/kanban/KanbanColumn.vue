@@ -239,7 +239,7 @@ const fields = computed(() =>
 const virtual = useVirtualContent(cards, () => rows.value.map((record) => record.id), {
   estimate: () => 48 + fields.value.length * 24,
   gap: 8,
-  offset: 8,
+  scrollMargin: () => 8,
 });
 const visibleRows = computed(() => rows.value.filter((row) => virtual.visible.value.has(row.id)));
 const movable = computed(() => {
@@ -328,14 +328,15 @@ function keydown(event: KeyboardEvent, record: RecordEnvelope) {
       :rows="visibleRows"
       :active="active !== false && renderCards"
     />
-    <template v-for="record in rows" :key="record.id">
+    <template v-for="(record, index) in rows" :key="record.id">
       <div
         v-if="dropSlot?.option === column.optionKey && dropSlot.before === record.id"
         class="kanban-drop-space"
       />
       <article
         v-if="renderCards && dragging?.id !== record.id && virtual.visible.value.has(record.id)"
-        :ref="(element) => virtual.measure(record.id, element as Element | null)"
+        :ref="virtual.measure"
+        :data-virtual-index="index"
         :data-virtual-item="record.id"
         :data-kanban-record="record.id"
         :style="

@@ -158,6 +158,33 @@ test('the same field can swap A to B to A to C and back again in a later drag', 
   await page.screenshot({ path: info.outputPath('field-repeated-swaps.png') });
 });
 
+test('a held field crosses the displaced field at its current midpoint', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const card = await open(page);
+  const row = card.locator('[data-card-row="details-row"]');
+  const name = row.locator('[data-widget-id="name"]');
+  const quantity = row.locator('[data-widget-id="quantity"]');
+  const order = () => ids(row.locator('.card-row-widget'), 'data-widget-id');
+  const original = await order();
+  const canonical = await page.locator('[data-layout-source]').textContent();
+  await start(page, name.locator('.record-field-heading > :first-child'));
+  const initial = (await quantity.boundingBox())!;
+  await page.mouse.move(initial.x + initial.width * 0.8, initial.y + initial.height / 2);
+  await expect.poll(order).toEqual(['quantity', 'name', 'unit']);
+
+  const displaced = (await quantity.boundingBox())!;
+  expect(displaced.x).toBeLessThan(initial.x);
+  await page.mouse.move(displaced.x + displaced.width * 0.75, displaced.y + displaced.height / 2);
+  expect(await order()).toEqual(['quantity', 'name', 'unit']);
+  await page.mouse.move(displaced.x + displaced.width * 0.25, displaced.y + displaced.height / 2);
+  await expect.poll(order).toEqual(original);
+  await page.mouse.up();
+  await expect(page.locator('.card-layout-drag-ghost')).toHaveCount(0);
+  expect(JSON.parse((await page.locator('[data-layout-source]').textContent())!)).toEqual(
+    JSON.parse(canonical!),
+  );
+});
+
 test('grouped fields return to an occupied original slot and cancel restores the complete document', async ({
   page,
 }) => {
@@ -527,3 +554,122 @@ for (const variant of ['standard', 'full']) {
     await expect(rows).toHaveCount(before);
   });
 }
+
+test.describe('card drag pointer ownership', () => {
+  test.use({ hasTouch: true });
+
+  test('a foreign touch cancel keeps the mouse swap, while rejected releases and owned cancels restore the draft', async ({
+    page,
+  }) => {
+    const card = await open(page);
+    const row = card.locator('[data-card-row="details-row"]');
+    const name = row.locator('.card-row-widget[data-widget-id="name"]');
+    const quantity = row.locator('.card-row-widget[data-widget-id="quantity"]');
+    const handle = name.locator('.record-field-heading > :first-child');
+    const input = name.getByRole('textbox', { name: 'name', exact: true });
+    const saved = page.locator('[data-layout-source]');
+    const ghost = page.locator('.card-layout-drag-ghost');
+    const order = () => ids(row.locator('.card-row-widget'), 'data-widget-id');
+    await input.fill('Черновик при отмене переноса');
+    const initial = await saved.textContent();
+    const outside = (await page.locator('[data-layout-drag-cases]').boundingBox())!;
+    const foreign = {
+      x: Math.round(outside.x + outside.width / 2),
+      y: Math.round(outside.y + outside.height / 2),
+    };
+    const cdp = await page.context().newCDPSession(page);
+    const touch = (
+      type: 'touchStart' | 'touchMove' | 'touchCancel',
+      point?: { x: number; y: number },
+    ) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: point ? [point] : [] });
+
+    await start(page, handle);
+    await point(page, quantity);
+    await expect.poll(order).toEqual(['quantity', 'name', 'unit']);
+    await touch('touchStart', foreign);
+    await touch('touchCancel');
+    await expect(ghost).toHaveCount(1);
+    expect(await order()).toEqual(['quantity', 'name', 'unit']);
+    await page.mouse.move(foreign.x, foreign.y);
+    await page.mouse.up();
+    await expect.poll(order).toEqual(['name', 'quantity', 'unit']);
+    expect(await saved.textContent()).toBe(initial);
+
+    await settle(page);
+    const from = (await handle.boundingBox())!;
+    const to = (await quantity.boundingBox())!;
+    await touch('touchStart', {
+      x: Math.round(from.x + from.width / 2),
+      y: Math.round(from.y + from.height / 2),
+    });
+    await touch('touchMove', {
+      x: Math.round(to.x + to.width / 2),
+      y: Math.round(to.y + Math.min(to.height / 2, 18)),
+    });
+    await expect.poll(order).toEqual(['quantity', 'name', 'unit']);
+    await touch('touchCancel');
+    await expect.poll(order).toEqual(['name', 'quantity', 'unit']);
+    await expect(ghost).toHaveCount(0);
+    expect(await saved.textContent()).toBe(initial);
+
+    await settle(page);
+    await start(page, handle);
+    await point(page, quantity);
+    await page.mouse.up();
+    await expect.poll(order).toEqual(['quantity', 'name', 'unit']);
+    await expect(ghost).toHaveCount(0);
+    await expect(input).toHaveValue('Черновик при отмене переноса');
+    expect(await saved.textContent()).not.toBe(initial);
+  });
+});
+
+test('a tall displaced section does not swap back while the pointer continues through its overlap', async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const card = await open(page);
+  const first = card.locator('[data-card-section="details"]');
+  const second = card.locator('[data-card-section="collections"]');
+  const order = () => ids(card.locator('[data-card-section]'), 'data-card-section');
+  const original = await order();
+  await start(page, first.getByRole('button', { name: 'Переместить секцию Поля', exact: true }));
+  const heading = (await second.locator('.card-layout-v5__section-heading').boundingBox())!;
+  const x = heading.x + heading.width / 2;
+  const y = heading.y + 4;
+  await page.mouse.move(x, y);
+  await expect.poll(order).toEqual(['collections', 'details', ...original.slice(2)]);
+  const displaced = (await second.boundingBox())!;
+  expect(displaced.y + displaced.height / 2).toBeGreaterThan(y + 3);
+  await page.mouse.move(x, y + 3);
+  expect(await order()).toEqual(['collections', 'details', ...original.slice(2)]);
+  await page.mouse.move(x, y - 5);
+  await expect.poll(order).toEqual(original);
+  await page.keyboard.press('Escape');
+  await page.mouse.up();
+});
+
+test('dashboard tabs use the shared horizontal drag and keep the selected tab through cancellation', async ({
+  page,
+}) => {
+  await page.goto(`${fixture}/tests/fixtures/card-layout.html?boardTabs`);
+  const board = page.locator('[data-board-sort-fixture]');
+  const tabs = (name: string) => board.getByRole('tab', { name, exact: true });
+  const first = tabs('First');
+  const third = tabs('Third');
+  const destination = (await third.boundingBox())!;
+  const x = destination.x + destination.width - 3;
+  const y = destination.y + destination.height / 2;
+  const output = board.locator('output');
+
+  await start(page, first);
+  await page.mouse.move(x, y, { steps: 10 });
+  await page.keyboard.press('Escape');
+  await page.mouse.up();
+  await expect(output).toHaveText('First,Second,Third');
+
+  await start(page, first);
+  await page.mouse.move(x, y, { steps: 10 });
+  await page.mouse.up();
+  await expect(output).toHaveText('Second,Third,First');
+  await expect(board.getByRole('tab', { name: 'First' })).toHaveAttribute('aria-selected', 'true');
+});

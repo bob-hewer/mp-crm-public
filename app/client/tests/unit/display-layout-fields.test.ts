@@ -2,7 +2,12 @@
 import { mount } from '@vue/test-utils';
 import { ref } from 'vue';
 import { expect, it, vi } from 'vitest';
-import { type LayoutDocument, layoutFields, tableColumnWidths } from '@core/layouts/contracts';
+import {
+  type LayoutDocument,
+  layoutFields,
+  layoutSchema,
+  tableColumnWidths,
+} from '@core/layouts/contracts';
 import DisplayFieldsPicker from '@core/records/views/DisplayFieldsPicker.vue';
 import DisplayLayoutFields from '@platform/configuration/views/DisplayLayoutFields.vue';
 import type { ConfigurationBundle } from '@platform/configuration/application/contracts';
@@ -127,5 +132,30 @@ it('keeps a saved width with its field when the table template selection is reor
   const next = wrapper.emitted<[ConfigurationBundle]>('change')![0]![0].layouts[0]!;
   expect(layoutFields(next)).toEqual(['status', 'name']);
   expect(tableColumnWidths(next)).toEqual({ status: 180, name: 520 });
+  wrapper.unmount();
+});
+
+it('loads default columns for a coloring-only source and keeps the rule when columns are saved', () => {
+  const color = { mode: 'field', field: 'status' };
+  const list = layoutSchema.parse({
+    formatVersion: 3,
+    entity: metadata.key,
+    kind: 'list',
+    tableColoring: color,
+  });
+  const fallback: LayoutDocument = {
+    formatVersion: 3,
+    entity: metadata.key,
+    kind: 'list',
+    fields: ['name', 'status'],
+  };
+  const wrapper = setup({ ...bundle, layouts: [list] }, 'list', fallback);
+  const picker = wrapper.getComponent(DisplayFieldsPicker);
+  expect(picker.props('modelValue')).toEqual(['name', 'status']);
+  picker.vm.$emit('update:modelValue', ['status', 'name', 'newField']);
+  const [next] = wrapper.emitted<[ConfigurationBundle]>('change')![0]!;
+  expect(next.layouts[0]?.tableColoring).toEqual(color);
+  expect(layoutFields(next.layouts[0]!)).toEqual(['status', 'name', 'newField']);
+  expect(layoutSchema.safeParse({ ...list, kind: 'create' }).success).toBe(false);
   wrapper.unmount();
 });

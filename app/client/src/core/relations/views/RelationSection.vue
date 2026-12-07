@@ -42,6 +42,7 @@ const props = defineProps<{
   metadata: ObjectDescriptor;
   relation: RelationDescriptor;
   compact?: boolean;
+  lazy?: boolean;
   previewLimit?: number;
   disabled?: boolean;
   chips?: boolean;
@@ -111,6 +112,10 @@ watch(overlayOpen, (open) => {
 });
 const root = ref<InstanceType<typeof RecordFieldShell>>();
 const expanded = ref(false);
+const lazySingle = computed(
+  () => props.lazy && props.compact && props.relation.cardinality === 'one',
+);
+const passiveSingle = computed(() => lazySingle.value && !editing.value && !expanded.value);
 const panelActivated = computed<boolean>((before) => before || expanded.value);
 const parentPreview = inject(collectionPreviewContext, undefined);
 const collectionExpanded = computed(
@@ -437,7 +442,7 @@ const query = useRelationPage(
     active() &&
     (!writable.value ||
       (props.compact &&
-        props.relation.cardinality === 'many' &&
+        (props.relation.cardinality === 'many' || passiveSingle.value) &&
         !expanded.value &&
         !summary.value)) &&
     !summary.value?.unavailable &&
@@ -497,7 +502,8 @@ const displayPending = computed(() =>
         beginEdit();
     "
     @focusin="
-      if (writable && (!compact || expanded || relation.cardinality !== 'many')) editing = true;
+      if (writable && (!compact || expanded || (relation.cardinality !== 'many' && !passiveSingle)))
+        editing = true;
     "
     @focusout="finishFocus"
   >
@@ -505,9 +511,22 @@ const displayPending = computed(() =>
       <span class="text-sm font-medium" :title="fieldLabel">{{ fieldLabel }}</span>
     </div>
     <div
-      v-if="!triggerOnly && compact && (!writable || expanded || relation.cardinality === 'many')"
+      v-if="
+        !triggerOnly &&
+        compact &&
+        (!writable || expanded || passiveSingle || relation.cardinality === 'many')
+      "
       class="relation-table-field__preview min-w-0 grow"
     >
+      <button
+        v-if="passiveSingle && writable"
+        type="button"
+        class="table-value-preview__edit"
+        :aria-label="fieldLabel"
+        @pointerdown.prevent
+        @focus="beginEdit"
+        @click.stop="beginEdit"
+      />
       <ErrorState
         v-if="summary?.error && (!summary.page || blocksCachedData(summary.error))"
         :error="summary.error"
@@ -525,7 +544,9 @@ const displayPending = computed(() =>
     </div>
     <Teleport :to="modalBody ?? 'body'" :disabled="!expanded || !modalBody">
       <div
-        v-if="!compact || (writable && relation.cardinality !== 'many') || expanded"
+        v-if="
+          !compact || (writable && relation.cardinality !== 'many' && !passiveSingle) || expanded
+        "
         class="min-w-0 grow"
         :class="compact && !expanded ? 'flex items-center gap-1' : 'grid gap-2'"
         @focusin="if (writable) editing = true;"
@@ -659,6 +680,20 @@ const displayPending = computed(() =>
 </template>
 
 <style>
+.relation-table-field__preview:has(> .table-value-preview__edit) {
+  position: relative;
+}
+.relation-table-field__preview:has(> .table-value-preview__edit)
+  :is(.field-link, [data-relation-link]) {
+  position: relative;
+}
+.record-table-cell
+  .relation-table-field:not(.relation-table-field--many)
+  [data-collection-row]
+  .field-input-control
+  > input[data-slot='base'] {
+  font-weight: 600;
+}
 .relation-cell-panel {
   position: fixed;
   translate: none;

@@ -300,7 +300,7 @@ function rowActions(id: string): DropdownMenuItem[] {
 
 const canDrag = computed(() => ready.value && !saving.value);
 const rowsById = computed(() => new Map(entries.value.map((entry) => [entry.id, entry])));
-const { targetId, rootTarget, position, startDrag, endDrag } = useNavigationPointerDrag(
+const { targetId, rootTarget, position, endDrag, bindPointer } = useNavigationPointerDrag(
   () => entries.value,
   () => canDrag.value,
   (id, target) => {
@@ -369,7 +369,7 @@ const { targetId, rootTarget, position, startDrag, endDrag } = useNavigationPoin
           }"
           :data-navigation-row="group.id"
           :data-drop-position="targetId === group.id ? position : undefined"
-          @pointerdown="startDrag($event, group.id)"
+          :ref="(element) => bindPointer(group.id, element)"
           @dragstart.prevent
         >
           <button
@@ -423,7 +423,7 @@ const { targetId, rootTarget, position, startDrag, endDrag } = useNavigationPoin
             :class="{ 'sidebar-navigation__item--active': active(item) }"
             :data-navigation-row="item.id"
             :data-drop-position="targetId === item.id ? position : undefined"
-            @pointerdown="startDrag($event, item.id)"
+            :ref="(element) => bindPointer(item.id, element)"
             @dragstart="canDrag && $event.preventDefault()"
           >
             <UButton

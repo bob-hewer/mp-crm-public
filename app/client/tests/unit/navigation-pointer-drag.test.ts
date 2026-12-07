@@ -17,7 +17,7 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.useRealTimers();
 });
-function setup(id = 'leaf') {
+async function setup(id = 'leaf') {
   vi.useFakeTimers();
   const scope = effectScope();
   const commit = vi.fn();
@@ -42,8 +42,16 @@ function setup(id = 'leaf') {
     new DOMRect(0, 0, 160, 32),
   );
   const pointer = (kind: string, y: number) =>
-    new PointerEvent(kind, { isPrimary: true, pointerId: 1, bubbles: true, clientY: y });
-  row(id).addEventListener('pointerdown', (e) => drag.startDrag(e, id));
+    new PointerEvent(kind, {
+      isPrimary: true,
+      pointerId: 1,
+      pointerType: 'mouse',
+      bubbles: true,
+      cancelable: true,
+      clientY: y,
+    });
+  drag.bindPointer(id, row(id));
+  await Promise.resolve();
   row(id).dispatchEvent(pointer('pointerdown', 0));
   return {
     drag,
@@ -52,15 +60,15 @@ function setup(id = 'leaf') {
     scope,
     move(el: Element, y: number) {
       hit = el;
-      window.dispatchEvent(pointer('pointermove', y));
+      document.body.dispatchEvent(pointer('pointermove', y));
     },
     end(y: number) {
-      window.dispatchEvent(pointer('pointerup', y));
+      document.body.dispatchEvent(pointer('pointerup', y));
     },
   };
 }
-it('holds the measured insertion slot over gaps and restarts nesting delay for each hovered folder', () => {
-  const s = setup();
+it('holds the measured insertion slot over gaps and restarts nesting delay for each hovered folder', async () => {
+  const s = await setup();
   try {
     s.move(s.row('one'), 6);
     const block = s.row('one').parentElement!;
@@ -80,13 +88,15 @@ it('holds the measured insertion slot over gaps and restarts nesting delay for e
     expect(s.drag.position.value).toBe('inside');
     s.end(24);
     expect(s.commit).toHaveBeenCalledWith('leaf', { parentId: 'two', before: undefined });
+    s.end(24);
+    expect(s.commit).toHaveBeenCalledTimes(1);
     expect(slot.isConnected).toBe(false);
   } finally {
     s.scope.stop();
   }
 });
-it('sorts around separators and forbids dragging a section into a folder or beside its children', () => {
-  const s = setup('line');
+it('sorts around separators and forbids dragging a section into a folder or beside its children', async () => {
+  const s = await setup('line');
   try {
     s.move(s.row('one'), 8);
     vi.advanceTimersByTime(600);

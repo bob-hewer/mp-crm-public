@@ -2,18 +2,23 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from http import HTTPStatus
 from typing import TYPE_CHECKING, cast
+from uuid import uuid4
 
+import httpx
 import pytest
 
+from mp_crm.bootstrap import create_app
 from mp_crm.core.access.models import Permission
 from tests.execution_support import history
 from tests.presentation_support import ENTITY, apply, create, document, grant, setup
 from tests.replay_support import replay_key
 from tests.test_access_postgres import assign_test_role, permission_rules
-from tests.test_auth_postgres import run_http_scenario
+from tests.test_auth_postgres import ORIGIN, run_http_scenario
+from tests.test_identity_postgres import run_identity_scenario
 
 HIDDEN_FIELD_VALUE = "hidden"
 
@@ -22,7 +27,7 @@ NINETY_MINUTES_SECONDS = 5400
 
 
 if TYPE_CHECKING:
-    import httpx
+    from starlette.types import ASGIApp, Message, Scope
 
     from tests.test_identity_postgres import IdentityHarness
 
@@ -79,6 +84,146 @@ def test_table_uses_generic_filters_count_and_projected_layout() -> None:
         assert "secret" not in json.dumps(value)
 
     run_http_scenario(scenario)
+
+
+async def _read_live_colors(
+    app: ASGIApp, headers: dict[str, str], command: dict[str, object]
+) -> object:
+    incoming: asyncio.Queue[Message] = asyncio.Queue()
+    outgoing: asyncio.Queue[Message] = asyncio.Queue()
+    scope: Scope = {
+        "type": "websocket",
+        "path": "/api/live",
+        "root_path": "",
+        "scheme": "ws",
+        "query_string": b"",
+        "headers": [
+            (key.lower().encode(), value.encode())
+            for key, value in (headers | {"Origin": ORIGIN}).items()
+        ],
+        "client": ("127.0.0.1", 12345),
+        "server": ("127.0.0.1", 3201),
+        "subprotocols": [],
+    }
+    socket = asyncio.ensure_future(app(scope, incoming.get, outgoing.put))
+    try:
+        await incoming.put({"type": "websocket.connect"})
+        assert (await asyncio.wait_for(outgoing.get(), 5))["type"] == "websocket.accept"
+        greeting = await asyncio.wait_for(outgoing.get(), 5)
+        assert json.loads(greeting["text"])["type"] == "connected"
+        await incoming.put({"type": "websocket.receive", "text": json.dumps(command)})
+        while True:
+            frame = await asyncio.wait_for(outgoing.get(), 5)
+            reply = json.loads(frame["text"])
+            if "sequence" not in reply:
+                return reply
+    finally:
+        await incoming.put({"type": "websocket.disconnect", "code": 1000})
+        await asyncio.wait_for(socket, 5)
+
+
+def test_table_colors_projects_only_requested_visible_rows_and_live_rules() -> None:
+    async def verify(
+        client: httpx.AsyncClient, harness: IdentityHarness, app: ASGIApp
+    ) -> None:
+        case = await setup(client, harness)
+        source = document()
+        views = cast(
+            "dict[str, object]", cast("dict[str, object]", source["ui"])["recordViews"]
+        )
+        views["table"] = {
+            "enabled": True,
+            "coloring": {
+                "mode": "conditions",
+                "rules": [
+                    {
+                        "color": "#654321",
+                        "filters": [{"field": "secret", "op": "eq", "value": "hidden"}],
+                    },
+                    {
+                        "color": "#123456",
+                        "filters": [
+                            {
+                                "field": "start",
+                                "op": "lt",
+                                "value": {"$context": "current_datetime"},
+                            }
+                        ],
+                    },
+                ],
+            },
+        }
+        await apply(harness, source)
+        await grant(harness, case, scope="own", write=True)
+        mine = await create(
+            harness,
+            case.member_id,
+            "Mine",
+            start="2020-01-01T00:00:00Z",
+            secret=HIDDEN_FIELD_VALUE,
+        )
+        plain = await create(harness, case.member_id, "Plain")
+        other = await create(
+            harness, case.admin_id, "Other", start="2020-01-01T00:00:00Z"
+        )
+        await permission_rules(
+            harness,
+            case,
+            Permission(ENTITY, "read", "own"),
+            Permission(ENTITY, "read", "denied", "secret"),
+        )
+        page = await client.post(
+            ROOT + "/table/query", json={}, headers=case.member_headers
+        )
+        assert page.is_success, page.text
+        rows = {item["id"]: item for item in page.json()["items"]}
+        assert rows[str(mine.id)]["presentationColor"] == "#123456"
+
+        request: dict[str, object] = {
+            "type": "table-colors.read",
+            "requestId": "visible-table",
+            "objectKey": ENTITY,
+            "ids": [
+                str(mine.id),
+                str(other.id),
+                str(plain.id),
+                str(uuid4()),
+                str(mine.id),
+            ],
+        }
+        response = await _read_live_colors(app, case.member_headers, request)
+        assert response == {
+            "type": "table-colors.result",
+            "requestId": "visible-table",
+            "items": [
+                {
+                    "id": str(row.id),
+                    "version": row.version,
+                    "presentationColor": rows[str(row.id)].get("presentationColor"),
+                    "presentationRules": rows[str(row.id)].get("presentationRules", []),
+                }
+                for row in (mine, plain)
+            ],
+        }
+        assert "#654321" not in json.dumps(response)
+        assert await _read_live_colors(
+            app, case.member_headers, {**request, "ids": [str(mine.id)] * 101}
+        ) == {"type": "table-colors.error", "requestId": "visible-table"}
+
+    async def scenario(harness: IdentityHarness) -> None:
+        app = create_app(harness.settings)
+        async with (
+            app.router.lifespan_context(app),
+            httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app),
+                base_url=ORIGIN,
+                headers={"Origin": ORIGIN},
+                trust_env=False,
+            ) as client,
+        ):
+            await verify(client, harness, app)
+
+    run_identity_scenario(scenario, baseline="http")
 
 
 def test_kanban_own_counts_and_cards_share_sql_row_restrictions() -> None:

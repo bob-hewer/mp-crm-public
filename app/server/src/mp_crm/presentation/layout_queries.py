@@ -7,6 +7,7 @@ from mp_crm.core.access.decision import RecordDecision
 from mp_crm.core.access.record_scope import RecordScope
 from mp_crm.core.contracts import IUnitOfWork
 from mp_crm.presentation.card_layouts import CARD_LAYOUT_FORMAT_VERSION
+from mp_crm.presentation.coloring import ColoringSpec, parse_coloring
 from mp_crm.presentation.i_layout_repository import ILayoutRepository
 from mp_crm.presentation.layouts import (
     LayoutDocument,
@@ -16,6 +17,7 @@ from mp_crm.presentation.layouts import (
 )
 from mp_crm.presentation.widget_migration import migrate_record_layout
 from mp_crm.records.errors import fail_value
+from mp_crm.records.field_catalogue import readable_fields
 
 
 class LayoutQueries:
@@ -73,6 +75,18 @@ class LayoutQueries:
             return await self.for_decision(decision, kind, template)
 
         return await self._uow.execute(operation, read=True)
+
+    async def table_coloring(
+        self, decision: RecordDecision, legacy: ColoringSpec | None
+    ) -> ColoringSpec | None:
+        document = await self._repository.source(decision.definition.id, "list")
+        if document is not None:
+            source = document.payload()
+            if "tableColoring" in source:
+                return parse_coloring(
+                    source["tableColoring"], readable_fields(decision.definition)
+                )
+        return legacy
 
     async def for_decision(
         self, decision: RecordDecision, kind: str, template: str | None = None

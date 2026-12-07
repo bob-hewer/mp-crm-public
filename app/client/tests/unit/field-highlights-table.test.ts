@@ -46,6 +46,9 @@ it('glows the visible title and collection cell on a committed update without op
         [relationsPort as symbol]: { previews: vi.fn() },
       },
       stubs: {
+        Primitive: false,
+        ScrollAreaRoot: false,
+        ScrollAreaViewport: false,
         RecordFieldShell: false,
         TableRecordField: false,
         RecordDraftScope: { template: '<slot/>' },

@@ -36,8 +36,9 @@ const scopes = computed(() => [
   },
 ]);
 const step = ref<'fields' | 'order'>('fields');
-const drag = useExportColumnOrder(selected);
 const busy = ref(false);
+const orderList = ref<HTMLElement>();
+const drag = useExportColumnOrder(orderList, selected, busy);
 const error = shallowRef<unknown>();
 function title(key: string) {
   return props.fields.find((field) => field.key === key)?.label ?? key;
@@ -128,10 +129,16 @@ async function run() {
           :selected="selected"
           @toggle="toggle"
         />
-        <ol v-if="step === 'order'" :aria-label="uiText('recordsOrderAndNames')" class="grid gap-1">
+        <ol
+          v-if="step === 'order'"
+          ref="orderList"
+          :aria-label="uiText('recordsOrderAndNames')"
+          class="grid gap-1"
+        >
           <li
             v-for="key in selected"
             :key="key"
+            :ref="(element) => drag.bind(key, element)"
             :data-export-column="key"
             class="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] items-center gap-2 bg-default py-1"
           >
@@ -142,7 +149,7 @@ async function run() {
               class="cursor-grab touch-none justify-start"
               :label="title(key)"
               :title="uiText('recordsDragTheFieldOrUseAltAnd')"
-              @pointerdown="drag.start($event, key)"
+              data-sortable-handle
               @keydown="drag.keyboard($event, key)"
             />
             <UInput

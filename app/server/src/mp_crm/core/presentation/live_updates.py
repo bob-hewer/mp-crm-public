@@ -308,8 +308,8 @@ def preference_version(changes: tuple[Change, ...], actor: str) -> int | None:
 
 _PRESENTATION_PATH = re.compile(
     r"navigation/main\.json|settings/preferences\.json|i18n/[a-z]{2,3}(?:-[A-Z]{2})?/common\.json|"
-    r"objects/[A-Z][A-Za-z0-9]{0,62}/(?:layouts/(?:detail|create|list|compact|"
-    r"mobile_create|mobile_detail|kanban)|i18n/[a-z]{2,3}(?:-[A-Z]{2})?)\.json"
+    r"objects/[A-Z][A-Za-z0-9]{0,62}/(?:(?:layouts/(?:detail|create|list|compact|"
+    r"mobile_create|mobile_detail|kanban)|i18n/[a-z]{2,3}(?:-[A-Z]{2})?)\.json|views/table-coloring)"
 )
 
 

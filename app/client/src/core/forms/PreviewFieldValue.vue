@@ -16,6 +16,8 @@ withDefaults(
     objectKey?: string;
     recordId?: string;
     control?: boolean;
+    copy?: boolean;
+    displayOnly?: boolean;
     allDay?: boolean;
   }>(),
   { control: true },
@@ -43,6 +45,8 @@ const preview = inject(recordPreviewContext, undefined);
     v-else
     :field="field"
     :control="control ?? true"
+    :copy="copy"
+    :display-only="displayOnly"
     :all-day="allDay"
     :object-key="objectKey"
     :value="

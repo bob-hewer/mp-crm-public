@@ -43,6 +43,7 @@ import {
   filterBuilderViewPort,
   recordCreationViewPort,
   recordViewSettingsPort,
+  tableColoringSettingsPort,
   taskListTypeSettingsPort,
   recordLayoutAuthoringPort,
   contextConfigurationDialogPort,
@@ -253,6 +254,12 @@ export function createRuntime() {
         recordViewSettingsPort,
         defineAsyncComponent(
           () => import('@platform/configuration/views/RecordViewSettingsDialog.vue'),
+        ),
+      );
+      app.provide(
+        tableColoringSettingsPort,
+        defineAsyncComponent(
+          () => import('@platform/configuration/views/TableColoringSettingsDialog.vue'),
         ),
       );
       app.provide(sessionPort, { coordinator: session, api: auth });

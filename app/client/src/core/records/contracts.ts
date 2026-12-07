@@ -84,6 +84,14 @@ export const hydratedRecordSchema = baseRecordSchema.extend({
     .optional(),
 });
 export const recordSchema = hydratedRecordSchema;
+const recordColorProjectionSchema = recordSchema
+  .pick({ id: true, version: true, presentationColor: true, presentationRules: true })
+  .required({ presentationColor: true })
+  .extend({ presentationColor: recordSchema.shape.presentationColor.unwrap().nullable() });
+export const recordColorsSchema = z.object({
+  items: z.array(recordColorProjectionSchema).max(100),
+});
+export type RecordColorProjection = z.infer<typeof recordColorProjectionSchema>;
 export type RecordEnvelope = z.infer<typeof recordSchema>;
 export type RecordValues = RecordEnvelope['values'];
 export type HydratedRecordEnvelope = z.infer<typeof hydratedRecordSchema>;

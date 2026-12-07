@@ -83,6 +83,9 @@ function placedLayout(keys: string[], source: ConfigurationBundle = props.bundle
           formatVersion: 3,
           entity: props.entity.key,
           kind: 'list',
+          ...(saved.value?.tableColoring !== undefined
+            ? { tableColoring: saved.value.tableColoring }
+            : {}),
           blocks: [
             {
               key: 'list',
@@ -180,10 +183,6 @@ function reset() {
     class="layout-editor border-0 p-0 m-0 min-w-0"
     :aria-label="uiText('settingsLayoutEditor')"
     @pointerdown="drag.pointerdown"
-    @pointermove="drag.pointermove"
-    @pointerup="drag.pointerup"
-    @pointercancel="drag.pointercancel"
-    @lostpointercapture="drag.lostpointercapture"
     @keydown="drag.keydown"
   >
     <span class="sr-only" aria-live="polite" data-layout-drag-status />

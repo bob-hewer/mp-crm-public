@@ -6,6 +6,7 @@ import ui from '@nuxt/ui/vue-plugin';
 import UApp from '@nuxt/ui/components/App.vue';
 import { ApiError } from '@core/http/errors';
 import { createRuntime } from '../../src/bootstrap/runtime';
+import EnumOptionsEditor from '@core/fields/EnumOptionsEditor.vue';
 import RecordExportDialog from '@core/records/views/RecordExportDialog.vue';
 import RecordImportDialog from '@core/records/views/RecordImportDialog.vue';
 import RecordViewMenu from '@core/records/views/RecordViewMenu.vue';
@@ -33,7 +34,31 @@ function setColumns(value: string[]) {
   columns.value = value;
   result.value = JSON.stringify(value);
 }
-const app = createApp({
+const enumConfig = ref<Record<string, unknown>>({
+  options: [
+    { id: '00000000-0000-4000-8000-000000000001', key: 'todo', label: 'To do' },
+    { id: '00000000-0000-4000-8000-000000000002', key: 'doing', label: 'Doing' },
+    { id: '00000000-0000-4000-8000-000000000003', key: 'done', label: 'Done' },
+  ],
+});
+const enumCommits = ref(0);
+const enumFixture = {
+  render: () =>
+    h(UApp, null, {
+      default: () => [
+        h(EnumOptionsEditor, {
+          config: enumConfig.value,
+          onChange: (config) => {
+            enumConfig.value = config;
+            enumCommits.value += 1;
+            result.value = JSON.stringify(config);
+          },
+        }),
+        h('output', { 'data-commits': enumCommits.value }, result.value),
+      ],
+    }),
+};
+const exchangeFixture = {
   render: () =>
     h(UApp, null, {
       default: () => [
@@ -112,7 +137,8 @@ const app = createApp({
         h('output', result.value),
       ],
     }),
-});
+};
+const app = createApp(params.has('enum-options') ? enumFixture : exchangeFixture);
 runtime.install(app);
 app.use(createPinia());
 app.use(VueQueryPlugin, { queryClient: runtime.cache });

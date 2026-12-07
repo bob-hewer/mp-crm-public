@@ -57,6 +57,9 @@ class MemoryLayouts:
         return self.prepared_detail if kind == "detail" else None
 
     async def get(self, object_id: UUID, kind: str) -> LayoutDocument | None:
+        return await self.source(object_id, kind)
+
+    async def source(self, object_id: UUID, kind: str) -> LayoutDocument | None:
         del object_id
         return self.detail if kind == "detail" else None
 

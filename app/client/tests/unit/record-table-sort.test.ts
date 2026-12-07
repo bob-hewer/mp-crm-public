@@ -23,8 +23,11 @@ vi.mock('@core/records/use-record-actions', () => ({
 }));
 vi.mock('@core/relations/use-relation-previews', () => ({ provideRelationPreviews: () => {} }));
 
+const stubs = { Primitive: false, ScrollAreaRoot: false, ScrollAreaViewport: false };
+
 it('enables sortable computed headers by default and respects explicit opt-out', async () => {
   const wrapper = shallowMount(RecordTable, {
+    global: { stubs },
     props: {
       metadata: object([field('total', 'rollup', { computed: true, resultType: 'currency' })]),
       layout: { formatVersion: 3, entity: 'WorkItem', kind: 'list', fields: ['total'] },
@@ -55,6 +58,7 @@ it('enables sortable computed headers by default and respects explicit opt-out',
 
 it('resizes the last column and starts keyboard resizing from the saved template width', async () => {
   const wrapper = shallowMount(RecordTable, {
+    global: { stubs },
     props: {
       metadata: object([field('name'), field('status', 'enum')]),
       layout: {

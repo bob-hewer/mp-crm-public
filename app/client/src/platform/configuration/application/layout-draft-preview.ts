@@ -5,7 +5,7 @@ import type { KanbanColumn } from '@core/presentation/contracts';
 import { sourceFieldDescriptor } from './source-field-descriptor';
 import { entityUiSchema, type ObjectDescriptor } from '@core/metadata/contracts';
 import type { LayoutWidget, MiniTableColumns } from '@core/layouts/widget-contracts';
-import { tableGeometry } from './layout-editing';
+import { hasOnlyTableColoring, tableGeometry } from './layout-editing';
 import { sameConfiguration } from './configuration-snapshot';
 import type { ConfigurationDraftState } from './configuration-draft-state';
 import { layoutDescriptors } from '@core/layouts/record-layout';
@@ -21,7 +21,11 @@ export class LayoutDraftPreview {
     if (!session || !this.state.layoutEditing.value || this.state.busy.value) return;
     const layouts = session.snapshot.layouts;
     const original = layouts.find((item) => item.entity === source.entity && item.kind === 'list');
-    const edited = tableGeometry(original ?? source, keys, size);
+    const geometry =
+      original && hasOnlyTableColoring(original)
+        ? { ...source, tableColoring: original.tableColoring }
+        : (original ?? source);
+    const edited = tableGeometry(geometry, keys, size);
     this.state.change({
       ...session.snapshot,
       layouts: [...layouts.filter((item) => item !== original), edited],
@@ -137,7 +141,11 @@ export class LayoutDraftPreview {
     const matches = (item: LayoutDocument) =>
       item.entity === source.entity && item.kind === source.kind;
     const draft = session.snapshot.layouts.find(matches);
-    if (!draft || (!template && sameConfiguration(draft, session.published.layouts.find(matches))))
+    if (
+      !draft ||
+      hasOnlyTableColoring(draft) ||
+      (!template && sameConfiguration(draft, session.published.layouts.find(matches)))
+    )
       return source;
     const readable = new Set(
       layoutDescriptors(metadata.fields)
@@ -151,7 +159,12 @@ export class LayoutDraftPreview {
       items
         .filter((item) => !item.field || visible(item.field))
         .map((item) => (item.children ? { ...item, children: widgets(item.children) } : item));
-    const { taskListTemplates: _templates, legacyLayouts: _legacy, ...result } = draft;
+    const {
+      taskListTemplates: _templates,
+      legacyLayouts: _legacy,
+      tableColoring: _coloring,
+      ...result
+    } = draft;
     const miniTable = <T extends MiniTableColumns>(item: T): T => ({
       ...item,
       columns: item.columns.filter(visible),

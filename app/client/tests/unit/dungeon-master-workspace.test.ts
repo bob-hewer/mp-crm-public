@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { defineComponent, h, ref } from 'vue';
 import { flushPromises, mount } from '@vue/test-utils';
 import { createMemoryHistory, createRouter } from 'vue-router';
-import { QueryClient, QueryObserver, VueQueryPlugin } from '@tanstack/vue-query';
+import { hashKey, QueryClient, QueryObserver, VueQueryPlugin } from '@tanstack/vue-query';
 import { useRecordsWorkspace } from '@core/records/use-records-workspace';
 import { useDungeonMaster } from '@core/records/use-dungeon-master';
 import { boardQueryOptions } from '@core/presentation/kanban/board-query';
@@ -45,7 +45,11 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-async function screen(view: 'table' | 'kanban' | 'calendar', count = 1) {
+async function screen(
+  view: 'table' | 'kanban' | 'calendar',
+  count = 1,
+  queryKeyHashFn?: typeof hashKey,
+) {
   const metadata = object([
     field('name'),
     field('status', 'enum'),
@@ -83,7 +87,7 @@ async function screen(view: 'table' | 'kanban' | 'calendar', count = 1) {
     modelRevision: metadata.modelRevision,
     payloadRevision: 'payload',
   };
-  const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const cache = new QueryClient({ defaultOptions: { queries: { retry: false, queryKeyHashFn } } });
   configureLiveQueries(cache);
   cache.setQueryData(['session'], { authenticated: true, user: { id: 'actor' } });
   cache.setQueryData(['metadata', 'object', metadata.key], metadata);
@@ -371,6 +375,49 @@ it('requires the selected exact filtered key rather than a previously loaded boa
   expect(s.layout).not.toHaveBeenCalled();
   expect(s.page).not.toHaveBeenCalled();
   expect(s.api.calendar).not.toHaveBeenCalled();
+});
+
+it('checks only the current selection key during unrelated cache activity before first paint', async () => {
+  const hash = vi.fn(hashKey);
+  const s = await screen('kanban', 1, hash);
+  s.workspace.list.applyFilters([{ field: 'name', op: 'eq', value: 'Other' }]);
+  await flushPromises();
+  const selected = boardQueryOptions(
+    s.api,
+    s.metadata.key,
+    s.workspace.list.filters.value,
+    s.workspace.list.search.value,
+    undefined,
+    s.cache,
+  ).queryKey;
+  const selectedHash = hashKey(selected);
+  const unrelated = Array.from({ length: 64 }, (_, index) => ['unrelated', index]);
+  for (const key of unrelated) s.cache.setQueryData(key, 0);
+  hash.mockClear();
+  const notifications = unrelated.slice(0, 8);
+  for (const key of notifications) s.cache.setQueryData(key, 1);
+  expect(
+    hash.mock.calls.filter(([key]) => hashKey(key) === selectedHash).length,
+  ).toBeLessThanOrEqual(notifications.length);
+  await vi.advanceTimersByTimeAsync(64);
+  expect(s.wrapper.get('[data-active-shell]').attributes('data-painted')).toBe('false');
+  expect(s.layout).not.toHaveBeenCalled();
+
+  const board = await s.api.board.mock.results[0]!.value;
+  s.cache.setQueryData(selected, board);
+  await s.cache.invalidateQueries({ queryKey: selected, refetchType: 'none' });
+  await vi.advanceTimersByTimeAsync(64);
+  expect(s.wrapper.get('[data-active-shell]').attributes('data-painted')).toBe('false');
+  expect(s.layout).not.toHaveBeenCalled();
+
+  s.cache.setQueryData(selected, board);
+  await vi.advanceTimersByTimeAsync(16);
+  expect(s.wrapper.get('[data-active-shell]').attributes('data-painted')).toBe('false');
+  await vi.advanceTimersByTimeAsync(16);
+  expect(s.wrapper.get('[data-active-shell]').attributes('data-painted')).toBe('true');
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(s.page).toHaveBeenCalledOnce();
+  expect(s.api.calendar).toHaveBeenCalledOnce();
 });
 
 it.each([true, false])(

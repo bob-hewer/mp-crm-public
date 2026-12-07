@@ -1,5 +1,5 @@
 import '../../src/styles/main.css';
-import { createApp, defineComponent, h, ref, nextTick } from 'vue';
+import { createApp, defineComponent, h, ref } from 'vue';
 import { useLayoutEditorMode } from '@core/shell/use-layout-editor-mode';
 import DashboardPage from '@core/shell/DashboardPage.vue';
 import LayoutEditorActions from '@platform/configuration/views/LayoutEditorActions.vue';
@@ -7,6 +7,7 @@ import SidebarNavigation from '@core/shell/SidebarNavigation.vue';
 import { NavigationAuthoringAdapter } from '@platform/configuration/application/navigation-authoring-adapter';
 import { layoutEditorPort, navigationAuthoringPort } from '@core/runtime/ports';
 import { LayoutDraftPreview } from '@platform/configuration/application/layout-draft-preview';
+import LayoutPlayground from './LayoutPlayground.vue';
 import { UserNotificationsApi, userNotificationsPort } from '@core/ui/user-notifications-api';
 import { createPinia } from 'pinia';
 import { VueQueryPlugin } from '@tanstack/vue-query';
@@ -32,6 +33,9 @@ import type { Placement } from '@core/presentation/contracts';
 import RecordListPage from '@core/records/views/RecordListPage.vue';
 import { preferencesPort } from '@core/runtime/ports';
 import { PreferencesApi } from '@core/preferences/preferences-api';
+import { usePreferences } from '@core/preferences/use-preferences';
+import { useAppearance } from '@core/preferences/use-appearance';
+import { provideMobileLayout } from '@core/layouts/use-mobile-layout';
 import { initialAppearance } from '@core/preferences/contracts';
 import { configurationPort } from '@platform/configuration/ports';
 import RecordLayoutAuthoring from '@platform/configuration/views/RecordLayoutAuthoring.vue';
@@ -44,6 +48,7 @@ import { layoutSchema } from '@core/layouts/contracts';
 import { authoringFixture } from './configuration-authoring';
 import { FieldEditing, fieldEditingPort } from '@core/fields/field-editing';
 import { FieldHighlights, fieldHighlightsPort } from '@core/fields/field-highlight';
+import { dashboardSchema } from '@core/analytics/dashboard-contracts';
 const options = [
   { key: 'todo', label: 'В работе', color: '#0066cc' },
   { key: 'locked', label: 'Недоступно', color: '#888888' },
@@ -95,51 +100,27 @@ const tableRecords: RecordEnvelope[] = Array.from({ length: tableCount }, (_, in
         values: { ...record.values, name: `Проверка контекста ${index + 1}` },
       },
 );
+const kanbanCount = Math.min(
+  100,
+  Math.max(3, Number(new URLSearchParams(location.search).get('kanbanRows')) || 3),
+);
 let boardRecords: RecordEnvelope[] = [
   record,
-  ...[2, 3].map((n) => ({
-    ...record,
-    id: `00000000-0000-4000-8000-00000000000${n}`,
-    values: { ...record.values, name: `Карточка ${n}` },
-  })),
+  ...Array.from({ length: kanbanCount - 1 }, (_, offset) => {
+    const index = offset + 2;
+    const name = `Карточка ${index}`;
+    return {
+      ...record,
+      id: `00000000-0000-4000-8000-${String(index).padStart(12, '0')}`,
+      values: {
+        ...record.values,
+        name:
+          kanbanCount > 3 && index % 4 === 0 ? `${name} ${'Длинное название '.repeat(5)}` : name,
+      },
+    };
+  }),
 ];
 installDragFeedback();
-// A held preview makes CSS displacement inspectable without mutating real data.
-async function previewKanbanGap() {
-  const nodes = document.querySelectorAll<HTMLElement>('.kanban-board [data-kanban-record]');
-  const source = nodes[2];
-  const target = nodes[1];
-  if (!source || !target) return;
-  const from = source.getBoundingClientRect();
-  const to = target.getBoundingClientRect();
-  source.dispatchEvent(
-    new PointerEvent('pointerdown', {
-      bubbles: true,
-      cancelable: true,
-      clientX: from.left + 20,
-      clientY: from.top + 20,
-      pointerId: 1,
-      button: 0,
-      buttons: 1,
-    }),
-  );
-  await nextTick();
-  await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
-  target.dispatchEvent(
-    new PointerEvent('pointermove', {
-      bubbles: true,
-      cancelable: true,
-      clientX: to.left + 20,
-      clientY: to.top + 10,
-      pointerId: 1,
-      button: 0,
-      buttons: 1,
-    }),
-  );
-}
-function cancelKanbanPreview() {
-  window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
-}
 const layout = (kind: string) => ({
   formatVersion: 3,
   entity: 'WorkItem',
@@ -176,6 +157,10 @@ const authoring = authoringFixture(
 );
 const log = ref<string[]>([]);
 const failure = ref(false);
+const dashboardQuery = new URLSearchParams(location.search);
+const dashboardGeometry = dashboardQuery.has('dashboardGeometry');
+const dashboardStack = dashboardQuery.has('dashboardStack');
+let aggregateCount = 40;
 let preferences = {
   version: 0,
   values: {
@@ -183,6 +168,87 @@ let preferences = {
     ...(new URLSearchParams(location.search).has('viewportWidths')
       ? { records: { WorkItem: { widths: { name: 1100, status: 320 } } } }
       : {}),
+    ...(dashboardStack
+      ? {
+          theme: dashboardQuery.has('dark') ? ('dark' as const) : ('light' as const),
+          interfaceMode: dashboardQuery.has('mobile') ? ('mobile' as const) : ('desktop' as const),
+          dashboard: dashboardSchema.parse({
+            tabs: [
+              {
+                id: 'main',
+                title: 'Основное',
+                widgets: [
+                  {
+                    id: 'records',
+                    title: 'Записи',
+                    x: 5,
+                    y: 2,
+                    width: 7,
+                    height: 3,
+                    analytics: { type: 'records', columns: ['name'] },
+                  },
+                  {
+                    id: 'chart',
+                    title: 'График',
+                    x: 6,
+                    y: 0,
+                    width: 6,
+                    height: 2,
+                    analytics: { type: 'chart', chart: 'column', groupBy: 'status' },
+                  },
+                  {
+                    id: 'activity',
+                    title: 'Активность',
+                    x: 0,
+                    y: 2,
+                    width: 5,
+                    height: 2,
+                    analytics: { type: 'activity' },
+                  },
+                  {
+                    id: 'metric',
+                    title: 'Счётчик',
+                    x: 0,
+                    y: 0,
+                    width: 6,
+                    height: 1.5,
+                    analytics: { type: 'metric' },
+                  },
+                ].map((widget) => ({
+                  ...widget,
+                  kind: 'analytics',
+                  analytics: { objectKey: 'WorkItem', aggregate: 'count', ...widget.analytics },
+                })),
+              },
+            ],
+            startTab: 'main',
+            filters: {},
+          }),
+        }
+      : dashboardGeometry
+        ? {
+            dashboard: dashboardSchema.parse({
+              tabs: [
+                {
+                  id: 'main',
+                  title: 'Основное',
+                  widgets: ['Первый', 'Второй'].map((title, index) => ({
+                    id: `metric-${index}`,
+                    title,
+                    kind: 'analytics',
+                    x: index * 6,
+                    y: 0,
+                    width: 6,
+                    height: 1.5,
+                    analytics: { objectKey: 'WorkItem', type: 'metric', aggregate: 'count' },
+                  })),
+                },
+              ],
+              startTab: 'main',
+              filters: {},
+            }),
+          }
+        : {}),
   },
 };
 // All requests, including mutations, stay inside this fixture.
@@ -232,8 +298,29 @@ const http: IHttpClient = {
           version: preferences.version + 1,
           values: { ...preferences.values, ...body?.values },
         };
+      if ((dashboardGeometry || dashboardStack) && request?.method === 'PUT')
+        sessionStorage.setItem('fixture-dashboard', JSON.stringify(preferences.values.dashboard));
       return decoder.parse(preferences);
     }
+    if ((dashboardGeometry || dashboardStack) && path === '/api/analytics/WorkItem/aggregate') {
+      aggregateCount++;
+      return decoder.parse({
+        items: [{ group: null, value: String(aggregateCount), rows: aggregateCount, nonNull: 0 }],
+        truncated: false,
+      });
+    }
+    if (dashboardStack && path === '/api/analytics/WorkItem/activity')
+      return decoder.parse({
+        items: [
+          {
+            id: 'activity',
+            recordId: record.id,
+            createdAt: '2026-09-27T09:00:00Z',
+            eventType: 'updated',
+            fields: ['name'],
+          },
+        ],
+      });
     if (path.includes('/changes?')) return decoder.parse({ record, fields: [], authors: [] });
     log.value = [...log.value.slice(-9), path + (body?.search ? ' search=' + body.search : '')];
     if (failure.value && !path.includes('/metadata/') && !path.includes('/layouts/'))
@@ -378,8 +465,27 @@ runtime.cache.setQueryData(['session'], {
 const router = createRouter({
   history: createMemoryHistory(),
   routes: [
+    {
+      path: '/fixture-layout',
+      component: {
+        render: () => h(LayoutPlayground, { metadata, layout: layoutSchema.parse(layout('list')) }),
+      },
+    },
     { path: '/calendar', name: 'calendar', component: { render: () => null } },
-    { path: '/', name: 'dashboard', component: DashboardPage },
+    {
+      path: '/',
+      name: 'dashboard',
+      component: dashboardStack
+        ? defineComponent({
+            setup() {
+              const { values } = usePreferences();
+              provideMobileLayout(() => values.value.interfaceMode);
+              useAppearance();
+              return () => h(DashboardPage);
+            },
+          })
+        : DashboardPage,
+    },
     { path: '/records/:objectKey', name: 'records', component: RecordListPage },
     { path: '/records/:objectKey/:recordId', name: 'record-detail', component: RecordListPage },
     {
@@ -389,7 +495,13 @@ const router = createRouter({
     },
   ],
 });
-await router.push('/records/WorkItem');
+await router.push(
+  dashboardStack
+    ? '/'
+    : new URLSearchParams(location.search).has('layoutEditor')
+      ? '/fixture-layout'
+      : '/records/WorkItem',
+);
 const app = createApp(
   defineComponent({
     setup: () => () =>
@@ -426,7 +538,9 @@ const app = createApp(
                     ),
                     h(
                       'button',
-                      { onClick: () => runtime.cache.invalidateQueries({ queryKey: ['records'] }) },
+                      {
+                        onClick: () => runtime.cache.invalidateQueries({ queryKey: ['records'] }),
+                      },
                       'Фоновое обновление',
                     ),
                     h(
@@ -444,8 +558,6 @@ const app = createApp(
                       },
                       'Режим редактора',
                     ),
-                    h('button', { onClick: previewKanbanGap }, 'Показать место внутри колонки'),
-                    h('button', { onClick: cancelKanbanPreview }, 'Отменить перенос'),
                   ]),
                   sidebarFixture
                     ? h('aside', { style: 'width:260px' }, [h(SidebarNavigation)])

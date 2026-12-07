@@ -236,19 +236,23 @@ async function board(
   async function pointer(option: string, y = 40) {
     pointerY = y;
     hit = view.get(`[data-kanban-option="${option}"]`).element;
-    window.dispatchEvent(
+    document.dispatchEvent(
       new PointerEvent('pointermove', { pointerId: 1, clientX: 20, clientY: y, cancelable: true }),
     );
     await flushPromises();
   }
   async function lift(id: string, option = 'work') {
-    await view
-      .get(`[data-kanban-record="${id}"]`)
-      .trigger('pointerdown', { button: 0, pointerId: 1, clientX: 20, clientY: 20 });
+    await view.get(`[data-kanban-record="${id}"]`).trigger('pointerdown', {
+      button: 0,
+      isPrimary: true,
+      pointerId: 1,
+      clientX: 20,
+      clientY: 20,
+    });
     await pointer(option);
   }
   async function release() {
-    window.dispatchEvent(
+    document.dispatchEvent(
       new PointerEvent('pointerup', { pointerId: 1, clientX: 20, clientY: pointerY }),
     );
     await flushPromises();

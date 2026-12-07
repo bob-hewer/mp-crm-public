@@ -10,7 +10,7 @@ import { conditionDependenciesAffected } from './record-scopes';
 import { clearRecordRelationPreviews } from '@core/records/record-cache';
 import { invalidateCommitted } from './commit-invalidation';
 import { selectionUnchanged, type CommittedFields } from './selection-refresh';
-import { projectQueryData } from './project-query-data';
+import { projectCachedQuery, projectQueryData } from './project-query-data';
 import { refreshLiveQueries } from './live-refresh';
 
 /** These resources are invalidated by commits/configuration events and reconnect. */
@@ -136,8 +136,8 @@ function refreshRecords(
         conditionDependenciesAffected(query.queryKey, query.state.data, scopes)));
   const purge = preserveDisplay
     ? undefined
-    : () =>
-        projectQueryData(cache, { queryKey: keys.records, predicate: affectedQuery }, (current) => {
+    : (query: Query) =>
+        projectCachedQuery(cache, query, (current) => {
           const next = clearRecordRelationPreviews(current, scopes, relations, false);
           return next === current ? undefined : next;
         });

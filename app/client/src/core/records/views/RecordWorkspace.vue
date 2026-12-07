@@ -2,7 +2,10 @@
 import { translateUi, useUiText } from '@core/i18n/ui-text';
 
 import { sectionHasTitle } from '@core/layouts/widget-layout';
-import { useRelatedDisplayFields } from '@core/relations/related-display-fields';
+import {
+  useRelatedDisplayFields,
+  useRelatedDisplayRecords,
+} from '@core/relations/related-display-fields';
 import CardProjectionField from '@core/relations/views/CardProjectionField.vue';
 import { selectCardVariant } from '@core/layouts/card-layout';
 import { layoutFields } from '@core/layouts/contracts';
@@ -13,9 +16,13 @@ import { useMobileLayout } from '@core/layouts/use-mobile-layout';
 import RecordSectionSummary from './RecordSectionSummary.vue';
 import RecordActionBar from './RecordActionBar.vue';
 import RecordCard from './RecordCard.vue';
-import CardRelatedDisplayFields from '@core/relations/views/CardRelatedDisplayFields.vue';
+import { useRecordPreferences } from '@core/preferences/use-record-preferences';
+import { fieldRuleState } from '@core/filters/field-rules';
+import { recordFieldValues } from '@core/layouts/record-layout';
+import type { FieldDescriptor } from '@core/metadata/contracts';
 import RecordWorkspaceSkeleton from './RecordWorkspaceSkeleton.vue';
 import {
+  placeLegacyRelatedFields,
   recordCardHeaderField,
   schedulePlacementLayout,
   recordCardKind,
@@ -24,6 +31,7 @@ import {
 import { scheduleColumn } from '../record-schedule';
 import { recordCardNotice, recordOpeningView } from '../record-card-view';
 import { recordPanelTarget } from '../record-panel-stack';
+import { sameValue } from '../value-equality';
 import { workflowTaskState } from '../workflow-task-state';
 import { sharedTagRelation } from '../tags';
 import { canAssignUnassignedTask } from '../use-task-boards';
@@ -34,7 +42,11 @@ import {
   type WidgetAuthoringControls,
 } from '@core/layouts/widget-drag-context';
 import { useSession } from '@core/auth/use-session';
-import { cardTitleLayout, migrateRecordLayout } from '@core/layouts/widget-layout';
+import {
+  activeRecordLayoutFields,
+  cardTitleLayout,
+  migrateRecordLayout,
+} from '@core/layouts/widget-layout';
 import type { LayoutDocument } from '@core/layouts/contracts';
 import UButton from '@nuxt/ui/components/Button.vue';
 import type { DropdownMenuItem } from '@nuxt/ui/components/DropdownMenu.vue';
@@ -308,7 +320,7 @@ const presentationLayout = computed(() =>
       )
     : undefined,
 );
-const detailLayout = computed(() => {
+const publishedDetailLayout = computed(() => {
   const original = presentationLayout.value;
   return original && taskCard.value && !customizing.value
     ? recordDetailPresentationLayout(original, taskFixedFields)
@@ -322,6 +334,9 @@ const sectionTitle = computed(() =>
   ),
 );
 const visibleSections = ref<readonly string[]>([]);
+function setVisibleSections(ids: string[]) {
+  if (!sameValue(visibleSections.value, ids)) visibleSections.value = ids;
+}
 const hydrationContext = computed(() =>
   metadata.data.value && resolvedLayout.value
     ? {
@@ -337,25 +352,87 @@ const record = useRecord(
   () => props.recordId,
   hydrationContext,
 );
+const cardVariant = computed(() => (props.page ? 'full' : 'standard'));
+const recordPreferences = useRecordPreferences(() => props.objectKey);
+const legacyRelatedKeys = computed(() =>
+  customizing.value ? [] : (recordPreferences.values.value.cardRelatedFields ?? []),
+);
 const placedRelatedKeys = computed(
   () =>
     new Set(
-      detailLayout.value
-        ? layoutFields(
-            selectCardVariant(detailLayout.value, props.page ? 'full' : 'standard'),
-          ).filter((key) => key.includes('.'))
+      publishedDetailLayout.value
+        ? layoutFields(selectCardVariant(publishedDetailLayout.value, cardVariant.value)).filter(
+            (key) => key.includes('.'),
+          )
         : [],
     ),
 );
 const relatedChoices = useRelatedDisplayFields(() =>
-  placedRelatedKeys.value.size ? metadata.data.value : undefined,
+  placedRelatedKeys.value.size || legacyRelatedKeys.value.length ? metadata.data.value : undefined,
 );
-const cardRelatedFields = computed(() =>
-  relatedChoices.value.filter((field) => placedRelatedKeys.value.has(field.key)),
+const relatedByKey = computed(() => {
+  const legacyKeys = new Set(legacyRelatedKeys.value);
+  return new Map(
+    relatedChoices.value
+      .filter((field) => placedRelatedKeys.value.has(field.key) || legacyKeys.has(field.key))
+      .map((field) => [field.key, field]),
+  );
+});
+const relatedDescriptors = computed(() =>
+  [...relatedByKey.value.values()].map(({ key, field }): FieldDescriptor => ({
+    ...field,
+    key,
+    required: false,
+    rules: undefined,
+    rulesUnavailable: undefined,
+    editability: 'read_only',
+    writable: false,
+    uiEditable: false,
+    inlineEditable: false,
+    api: { ...field.api, write: false },
+  })),
 );
-const relatedByKey = computed(
-  () => new Map(cardRelatedFields.value.map((item) => [item.key, item])),
+const detailLayout = computed(() => {
+  const layout = publishedDetailLayout.value;
+  return (
+    layout &&
+    placeLegacyRelatedFields(
+      layout,
+      cardVariant.value,
+      legacyRelatedKeys.value.filter((key) => relatedByKey.value.has(key)),
+    )
+  );
+});
+const displayedRelatedFields = computed(() => {
+  if (!detailLayout.value) return [];
+  return activeRecordLayoutFields(detailLayout.value, relatedDescriptors.value, {
+    variant: cardVariant.value,
+    visibleSections: visibleSections.value,
+  }).flatMap((key) => {
+    const option = relatedByKey.value.get(key);
+    return option ? [option] : [];
+  });
+});
+const relatedRecords = useRelatedDisplayRecords(
+  () => displayedRelatedFields.value,
+  () => (record.data.value ? [record.data.value] : []),
+  () => true,
 );
+const relatedRecord = (relation: string) => {
+  const anchor = record.data.value;
+  return anchor && relatedRecords.value.get(relation)?.get(anchor.id);
+};
+const concealedRelatedFields = computed(() => {
+  if (customizing.value) return [];
+  return displayedRelatedFields.value.flatMap((option) => {
+    const target = relatedRecord(option.relation.field);
+    if (!target) return [];
+    const fields = option.target.fields;
+    return fieldRuleState(option.field, recordFieldValues(fields, target), fields).visible
+      ? []
+      : [option.key];
+  });
+});
 watch(
   () => record.data.value?.values.boardId,
   (board) => {
@@ -935,7 +1012,7 @@ async function remove() {
             :variant="page ? 'full' : 'standard'"
             :reveal-section="activeSection"
             @section-open="activeSection = $event"
-            @visible-sections="visibleSections = $event"
+            @visible-sections="setVisibleSections"
             :customize="customizing"
             :selected="selectedWidget"
             @layout="customizedLayout = $event"
@@ -967,8 +1044,9 @@ async function remove() {
             <LayoutRenderer
               :key="recordId"
               :collapsible-groups="crmCard"
-              :concealed-fields="
-                metadata.data.value.fields
+              :concealed-fields="[
+                ...concealedRelatedFields,
+                ...metadata.data.value.fields
                   .filter(
                     (field) =>
                       ['status', 'model'].includes(String(field.config['pipelineRole'])) ||
@@ -978,10 +1056,10 @@ async function remove() {
                             Object.values(resourceGrantModes).includes(field.key)))) ||
                       (taskCard && taskFixedFields.has(field.key)),
                   )
-                  .map((field) => field.key)
-              "
+                  .map((field) => field.key),
+              ]"
               :fields="[
-                ...cardRelatedFields.map((option) => ({ ...option.field, key: option.key })),
+                ...relatedDescriptors,
                 ...metadata.data.value.fields.filter(
                   (field) =>
                     field.api.read &&
@@ -1006,7 +1084,7 @@ async function remove() {
               :reveal-section="activeSection"
               :reveal-fields="inlineIssues.map((issue) => issue.field)"
               @section-open="selectReadingSection"
-              @visible-sections="visibleSections = $event"
+              @visible-sections="setVisibleSections"
               :customize="customizing"
               :selected="selectedWidget"
               @change="customizedLayout = $event"
@@ -1179,10 +1257,6 @@ async function remove() {
                 />
               </template>
               <template #main-footer>
-                <CardRelatedDisplayFields
-                  :metadata="metadata.data.value"
-                  :record="record.data.value"
-                />
                 <div
                   v-if="taskCard || (tagRelation && !edit && !record.data.value.deletedAt)"
                   class="grid min-w-0 gap-2 py-2"
@@ -1259,7 +1333,7 @@ async function remove() {
                 <CardProjectionField
                   v-else-if="relatedByKey.has(field.key)"
                   :option="relatedByKey.get(field.key)!"
-                  :anchor="record.data.value"
+                  :record="relatedRecord(relatedByKey.get(field.key)!.relation.field)"
                   :widget="widget"
                 />
                 <TaskCrmOwner

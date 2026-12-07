@@ -97,7 +97,11 @@ test('first and last columns keep a real insertion gap and do not cycle while th
     await page.mouse.move(reverseX + delta, pointerY);
     await expect.poll(() => columnOrder(table, 'thead')).toEqual(initial);
   }
-  await page.evaluate(() => window.dispatchEvent(new PointerEvent('pointercancel')));
+  await page.evaluate(() =>
+    document.body.dispatchEvent(
+      new PointerEvent('pointercancel', { bubbles: true, pointerId: 1, pointerType: 'mouse' }),
+    ),
+  );
   await page.mouse.up();
   await expect(table.locator('.table-column-dragging')).toHaveCount(0);
   await expect.poll(() => columnOrder(table, 'thead')).toEqual([other, key]);
@@ -116,4 +120,31 @@ test('first and last columns keep a real insertion gap and do not cycle while th
   await expect.poll(() => columnOrder(table, 'thead')).toEqual([other, key]);
 
   expect(errors).toEqual([]);
+});
+
+test('a held column crosses the displaced neighbour at its current midpoint', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const table = await openTable(page);
+  const initial = await columnOrder(table, 'thead');
+  const [key, other] = initial as [string, string];
+  const header = (column: string) => table.locator(`th[data-column-key="${column}"]`);
+  const source = (await header(key).boundingBox())!;
+  const neighbour = (await header(other).boundingBox())!;
+  const y = source.y + source.height / 2;
+  await page.mouse.move(source.x + source.width / 2, y);
+  await page.mouse.down();
+  await page.mouse.move(neighbour.x + neighbour.width * 0.75, y);
+  await expect.poll(() => columnOrder(table, 'thead')).toEqual([other, key]);
+
+  const displaced = (await header(other).boundingBox())!;
+  expect(displaced.x).toBeLessThan(neighbour.x);
+  await page.mouse.move(displaced.x + displaced.width * 0.75, y);
+  expect(await columnOrder(table, 'thead')).toEqual([other, key]);
+  expect(await columnOrder(table, 'tbody')).toEqual([other, key]);
+  await page.mouse.move(displaced.x + displaced.width * 0.25, y);
+  await expect.poll(() => columnOrder(table, 'thead')).toEqual(initial);
+  await expect.poll(() => columnOrder(table, 'tbody')).toEqual(initial);
+  await page.mouse.up();
+  await expect(table.locator('.table-column-dragging')).toHaveCount(0);
+  expect(await columnOrder(table, 'thead')).toEqual(initial);
 });

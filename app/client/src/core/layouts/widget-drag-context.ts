@@ -1,4 +1,5 @@
 import type { InjectionKey } from 'vue';
+import type { WidgetPlacement } from './widget-authoring';
 import type { LayoutWidget, RelationView } from './widget-contracts';
 export interface WidgetFieldDrag {
   start(event: PointerEvent, field: LayoutWidget): void;
@@ -9,6 +10,7 @@ export const widgetFieldDrag = Symbol('Widget field drag') as InjectionKey<Widge
 
 export interface WidgetAuthoringControls {
   addWidget(region: string, kind?: 'field' | 'group' | 'relation' | 'analytics'): void;
+  placeWidget?: WidgetPlacement;
   setRelatedView?(id: string, view: RelationView): void;
   chooseSectionFields?(sectionId: string): void;
   addFields?(groupId: string, choose?: boolean): void;

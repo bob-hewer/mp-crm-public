@@ -25,6 +25,15 @@ class IConfigurationRepository(Protocol):
     async def empty_schedule_field_ids(
         self, object_key: str, keys: frozenset[str]
     ) -> frozenset[UUID] | None: ...
+    async def table_coloring(self, object_key: str) -> dict[str, object]: ...
+    async def save_table_coloring(
+        self,
+        object_key: str,
+        expected_revision: str,
+        coloring: object,
+        actor_id: UUID,
+        sources: ISourceArchive,
+    ) -> dict[str, object]: ...
     async def save_presentation_resources(
         self,
         current: ConfigurationBundle,

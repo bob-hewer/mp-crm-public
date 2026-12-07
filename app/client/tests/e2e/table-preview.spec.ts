@@ -1,18 +1,20 @@
 import { test, expect } from '@playwright/test';
 const fixture = process.env['MP_CRM_RECORD_FIXTURE_URL'];
 test.skip(!fixture, 'Requires an explicitly started isolated Vite fixture server');
-test('table read controls fit their clipped previews at every density without shrinking card controls', async ({
+test('table values fit their clipped previews at every density without shrinking card controls', async ({
   page,
 }) => {
   await page.goto(`${fixture}/tests/fixtures/table-preview.html`);
   for (const [density, height] of Object.entries({ small: 36, medium: 52, large: 100 })) {
-    const inputs = page.locator(
-      `.record-table[data-row-height="${density}"] td:is([data-example="amount"], [data-example="start"]) input[readonly]`,
+    const cells = page.locator(
+      `.record-table[data-row-height="${density}"] td:is([data-example="amount"], [data-example="start"])`,
     );
-    await expect(inputs).toHaveCount(2);
-    for (const input of await inputs.all()) {
-      await expect(input).toHaveCSS('height', height + 'px');
-      const geometry = await input.evaluate((element) => {
+    await expect(cells).toHaveCount(2);
+    await expect(cells.locator('input, .inline-field-editor')).toHaveCount(0);
+    for (const value of await cells.locator('.table-value-preview__text').all()) {
+      await expect(value).toHaveCSS('height', height + 'px');
+      await expect(value).not.toBeEmpty();
+      const geometry = await value.evaluate((element) => {
         const input = element.getBoundingClientRect();
         const preview = element.closest('.record-table-cell')!.getBoundingClientRect();
         const cell = element.closest('td')!.getBoundingClientRect();
@@ -28,18 +30,15 @@ test('table read controls fit their clipped previews at every density without sh
   await expect(page.locator('#card-control input')).toHaveCSS('height', '32px');
 });
 
-test('all scalar table controls and boolean modes stay centered and unclipped', async ({
-  page,
-}) => {
+test('all scalar table values and boolean modes stay centered and unclipped', async ({ page }) => {
   await page.goto(`${fixture}/tests/fixtures/table-preview.html`);
   await expect(page.locator('td[data-example]')).toHaveCount(66);
+  await expect(page.locator('td[data-example] .inline-field-editor')).toHaveCount(0);
   const results = await page.locator('td[data-example]').evaluateAll((cells) =>
     cells.map((cell) => {
       const preview = cell.querySelector('.record-table-cell')!.getBoundingClientRect();
       const control = cell
-        .querySelector(
-          '[role="checkbox"], [role="switch"], .option-pill, .array-editor__row, input[readonly], textarea[readonly]',
-        )!
+        .querySelector('.table-value-preview__text, .option-pill, .array-editor__row')!
         .getBoundingClientRect();
       const row = cell.getBoundingClientRect();
       return {

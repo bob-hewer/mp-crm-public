@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { useUiText } from '@core/i18n/ui-text';
+import { useSortableList } from '@core/ui/use-sortable-list';
 import { computed, ref, watch } from 'vue';
 import UButton from '@nuxt/ui/components/Button.vue';
 import UInput from '@nuxt/ui/components/Input.vue';
@@ -24,16 +25,24 @@ const props = withDefaults(
 );
 const emit = defineEmits<{ change: [config: Record<string, unknown>] }>();
 const options = computed(() => enumOptions(props.config));
-const preview = ref<EnumOption[] | null>(null);
-const displayedOptions = computed(() => preview.value ?? options.value);
-const draggedIndex = ref<number>();
 const optionIds = ref<string[]>([]);
-const previewIds = ref<string[] | null>(null);
-const displayedIds = computed(() => previewIds.value ?? optionIds.value);
-const root = ref<HTMLElement>();
-let pointerId: number | undefined;
-let originY = 0;
-const dragActive = ref(false);
+const rows = computed(() =>
+  options.value.map((option, index) => ({ option, id: optionIds.value[index]! })),
+);
+const list = ref<HTMLElement>();
+const sortable = useSortableList({
+  list,
+  order: () => optionIds.value,
+  change: (order) => {
+    const byId = new Map(optionIds.value.map((id, index) => [id, options.value[index]!]));
+    save(
+      order.map((id) => byId.get(id)!),
+      order,
+    );
+  },
+  disabled: () => Boolean(props.readOnly),
+  threshold: 4,
+});
 const draftKey = ref('');
 const draftLabel = ref('');
 const draftColor = ref('#64748b');
@@ -68,10 +77,7 @@ const duplicateKeys = computed(() => {
 
 function save(next: EnumOption[], nextIds = optionIds.value) {
   if (props.readOnly) return;
-  optionIds.value = [...nextIds];
-  preview.value = null;
-  previewIds.value = null;
-  draggedIndex.value = undefined;
+  if (nextIds !== optionIds.value) optionIds.value = [...nextIds];
   emit('change', {
     ...props.config,
     options: next.map((item, order) => ({
@@ -99,82 +105,11 @@ function update(index: number, patch: Partial<EnumOption>) {
   save(options.value.map((item, position) => (position === index ? { ...item, ...patch } : item)));
 }
 
-function move(index: number, target: number) {
-  if (target < 0 || target >= options.value.length || target === index) return;
-  const next = options.value.map((item) => ({ ...item }));
-  const [item] = next.splice(index, 1);
-  if (!item) return;
-  next.splice(target, 0, item);
-  save(next);
-}
-
-function startDrag(index: number, event: PointerEvent) {
-  if (props.readOnly) return;
-  if (event.button !== 0 || !event.isPrimary) return;
-  preview.value = options.value.map((item) => ({ ...item }));
-  previewIds.value = [...optionIds.value];
-  draggedIndex.value = index;
-  pointerId = event.pointerId;
-  originY = event.clientY;
-  dragActive.value = false;
-  root.value?.setPointerCapture(event.pointerId);
-}
-
-function reorderBefore(beforeId?: string) {
-  const source = draggedIndex.value;
-  const next = preview.value;
-  const ids = previewIds.value;
-  if (source === undefined || !next || !ids) return;
-  const sourceId = ids[source];
-  if (!sourceId || sourceId === beforeId) return;
-  const [item] = next.splice(source, 1);
-  const [id] = ids.splice(source, 1);
-  if (!item || !id) return;
-  const target = beforeId ? ids.indexOf(beforeId) : ids.length;
-  const index = target < 0 ? ids.length : target;
-  next.splice(index, 0, item);
-  ids.splice(index, 0, id);
-  draggedIndex.value = index;
-}
-
-function pointermove(event: PointerEvent) {
-  if (pointerId !== event.pointerId || draggedIndex.value === undefined) return;
-  if (!dragActive.value && Math.abs(event.clientY - originY) < 4) return;
-  dragActive.value = true;
-  event.preventDefault();
-  const rows = [...(root.value?.querySelectorAll<HTMLElement>('[data-enum-option-id]') ?? [])];
-  const sourceId = previewIds.value?.[draggedIndex.value];
-  const before = rows
-    .filter((row) => row.dataset.enumOptionId !== sourceId)
-    .find((row) => event.clientY < row.getBoundingClientRect().top + row.offsetHeight / 2)
-    ?.dataset.enumOptionId;
-  reorderBefore(before);
-}
-
-function finishDrag(event: PointerEvent) {
-  if (pointerId !== event.pointerId) return;
-  const next = preview.value;
-  const ids = previewIds.value;
-  const accepted = dragActive.value && next && ids;
-  cancelDrag();
-  if (accepted) save(next, ids);
-}
-
-function cancelDrag() {
-  if (pointerId !== undefined && root.value?.hasPointerCapture(pointerId))
-    root.value.releasePointerCapture(pointerId);
-  preview.value = null;
-  previewIds.value = null;
-  draggedIndex.value = undefined;
-  pointerId = undefined;
-  dragActive.value = false;
-}
-
 function keyboardMove(index: number, event: KeyboardEvent) {
   if (props.readOnly) return;
   if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
   event.preventDefault();
-  move(index, index + (event.key === 'ArrowUp' ? -1 : 1));
+  sortable.move(index, index + (event.key === 'ArrowUp' ? -1 : 1));
 }
 
 function addDraft() {
@@ -195,14 +130,7 @@ function addDraft() {
 </script>
 
 <template>
-  <div
-    ref="root"
-    class="enum-options-editor field-shell"
-    @pointermove="pointermove"
-    @pointerup="finishDrag"
-    @pointercancel="cancelDrag"
-    @lostpointercapture="cancelDrag"
-  >
+  <div class="enum-options-editor field-shell">
     <label>{{ uiText('fieldsOptions') }}</label>
 
     <div class="enum-options-editor__heading" aria-hidden="true">
@@ -214,129 +142,131 @@ function addDraft() {
       <span />
     </div>
 
-    <TransitionGroup name="sortable-list">
-      <div
-        v-for="(option, index) in displayedOptions"
-        :key="displayedIds[index]"
-        class="enum-options-editor__row"
-        :class="{ 'sortable-drag-source': draggedIndex === index && dragActive }"
-        :data-enum-option-id="displayedIds[index]"
-      >
-        <UButton
-          type="button"
-          color="neutral"
-          variant="ghost"
-          size="xs"
-          class="enum-option-handle"
-          :aria-label="uiText('fieldsMoveOptionValue1', index + 1)"
-          :title="uiText('fieldsDragOrUseTheUpAndDown')"
-          :disabled="readOnly"
-          @pointerdown="startDrag(index, $event)"
-          @keydown="keyboardMove(index, $event)"
+    <div v-if="rows.length" ref="list" class="enum-options-editor__list">
+      <TransitionGroup name="sortable-list">
+        <div
+          v-for="({ option, id }, index) in rows"
+          :key="id"
+          :ref="(element) => sortable.bind(id, element)"
+          class="enum-options-editor__row"
+          :data-enum-option-id="id"
         >
-          <AppIcon name="grip-vertical" :size="16" />
-        </UButton>
-
-        <FieldErrorTooltip
-          v-slot="{ invalid, describedBy }"
-          :error="
-            duplicateKeys.has(option.key) ? uiText('fieldsOptionKeysMustBeUnique') : undefined
-          "
-        >
-          <UInput
-            :model-value="option.key"
-            :readonly="stableKeys"
-            :disabled="readOnly"
-            :title="stableKeys ? uiText('fieldsTheKeyStaysTheSameWhenRenamed') : undefined"
-            maxlength="63"
-            :aria-invalid="invalid || undefined"
-            :aria-describedby="describedBy"
-            :aria-label="uiText('fieldsKeyOfOptionValue1', index + 1)"
-            @update:model-value="update(index, { key: String($event) })"
-          />
-        </FieldErrorTooltip>
-        <UInput
-          :model-value="option.label"
-          :disabled="readOnly"
-          maxlength="120"
-          :aria-label="uiText('fieldsValueOfOptionValue1', index + 1)"
-          @update:model-value="update(index, { label: String($event) })"
-        />
-        <ColorPicker
-          :model-value="option.color ?? '#64748b'"
-          :label="uiText('fieldsColorOfOptionValue1', index + 1)"
-          :disabled="readOnly"
-          @update:model-value="update(index, { color: $event })"
-        />
-        <OptionPill
-          :label="option.label || option.key || uiText('fieldsOption')"
-          :color="option.color"
-          :icon="option.icon"
-          :description="option.description"
-          :class="{ 'opacity-50': option.active === false }"
-        />
-        <div class="flex items-center justify-end">
-          <UButton
-            color="neutral"
-            variant="ghost"
-            size="xs"
-            :aria-label="uiText('fieldsSettingsForOptionValue1', index + 1)"
-            :aria-expanded="expanded === option.key"
-            @click="expanded = expanded === option.key ? undefined : option.key"
-          >
-            <AppIcon name="adjustments-horizontal" :size="15" />
-          </UButton>
           <UButton
             type="button"
             color="neutral"
             variant="ghost"
             size="xs"
+            class="enum-option-handle"
+            :aria-label="uiText('fieldsMoveOptionValue1', index + 1)"
+            :title="uiText('fieldsDragOrUseTheUpAndDown')"
             :disabled="readOnly"
-            :aria-label="
-              uiText(
-                option.active === false ? 'activateNamedOption' : 'deactivateNamedOption',
-                index + 1,
-              )
-            "
-            :title="
-              option.active === false
-                ? uiText('fieldsAllowNewSelectionsAgain')
-                : uiText('fieldsKeepInExistingRecordsAndExcludeFrom')
-            "
-            @click="update(index, { active: option.active === false })"
+            data-sortable-handle
+            @keydown="keyboardMove(index, $event)"
           >
-            <AppIcon :name="option.active === false ? 'archive-off' : 'archive'" :size="15" />
+            <AppIcon name="grip-vertical" :size="16" />
           </UButton>
-        </div>
-        <div
-          v-if="expanded === option.key"
-          class="col-span-full grid gap-3 rounded-md bg-muted/30 p-3 sm:grid-cols-[auto_1fr]"
-          :aria-label="uiText('fieldsDetailsForOptionValue1', index + 1)"
-        >
-          <AppearancePicker
-            :icon="option.icon ?? 'tag'"
+
+          <FieldErrorTooltip
+            v-slot="{ invalid, describedBy }"
+            :error="
+              duplicateKeys.has(option.key) ? uiText('fieldsOptionKeysMustBeUnique') : undefined
+            "
+          >
+            <UInput
+              :model-value="option.key"
+              :readonly="stableKeys"
+              :disabled="readOnly"
+              :title="stableKeys ? uiText('fieldsTheKeyStaysTheSameWhenRenamed') : undefined"
+              maxlength="63"
+              :aria-invalid="invalid || undefined"
+              :aria-describedby="describedBy"
+              :aria-label="uiText('fieldsKeyOfOptionValue1', index + 1)"
+              @update:model-value="update(index, { key: String($event) })"
+            />
+          </FieldErrorTooltip>
+          <UInput
+            :model-value="option.label"
+            :disabled="readOnly"
+            maxlength="120"
+            :aria-label="uiText('fieldsValueOfOptionValue1', index + 1)"
+            @update:model-value="update(index, { label: String($event) })"
+          />
+          <ColorPicker
+            :model-value="option.color ?? '#64748b'"
+            :label="uiText('fieldsColorOfOptionValue1', index + 1)"
+            :disabled="readOnly"
+            @update:model-value="update(index, { color: $event })"
+          />
+          <OptionPill
+            :label="option.label || option.key || uiText('fieldsOption')"
             :color="option.color"
-            :disabled="readOnly"
-            @update:icon="update(index, { icon: $event })"
-            @update:color="update(index, { color: $event })"
+            :icon="option.icon"
+            :description="option.description"
+            :class="{ 'opacity-50': option.active === false }"
           />
-          <UTextarea
-            :model-value="option.description ?? ''"
-            :disabled="readOnly"
-            :rows="2"
-            maxlength="1000"
-            :aria-label="uiText('fieldsDescriptionOfOptionValue1', index + 1)"
-            :placeholder="uiText('fieldsOptionDescription')"
-            @update:model-value="update(index, { description: String($event) })"
-          />
-          <span class="col-span-full text-xs text-muted">{{
-            option.active === false
-              ? uiText('fieldsInactiveVisibleInSavedRecordsAndFilters')
-              : uiText('fieldsActiveAvailableForNewSelections')
-          }}</span>
+          <div class="flex items-center justify-end">
+            <UButton
+              color="neutral"
+              variant="ghost"
+              size="xs"
+              :aria-label="uiText('fieldsSettingsForOptionValue1', index + 1)"
+              :aria-expanded="expanded === option.key"
+              @click="expanded = expanded === option.key ? undefined : option.key"
+            >
+              <AppIcon name="adjustments-horizontal" :size="15" />
+            </UButton>
+            <UButton
+              type="button"
+              color="neutral"
+              variant="ghost"
+              size="xs"
+              :disabled="readOnly"
+              :aria-label="
+                uiText(
+                  option.active === false ? 'activateNamedOption' : 'deactivateNamedOption',
+                  index + 1,
+                )
+              "
+              :title="
+                option.active === false
+                  ? uiText('fieldsAllowNewSelectionsAgain')
+                  : uiText('fieldsKeepInExistingRecordsAndExcludeFrom')
+              "
+              @click="update(index, { active: option.active === false })"
+            >
+              <AppIcon :name="option.active === false ? 'archive-off' : 'archive'" :size="15" />
+            </UButton>
+          </div>
+          <div
+            v-if="expanded === option.key"
+            class="col-span-full grid gap-3 rounded-md bg-muted/30 p-3 sm:grid-cols-[auto_1fr]"
+            :aria-label="uiText('fieldsDetailsForOptionValue1', index + 1)"
+          >
+            <AppearancePicker
+              :icon="option.icon ?? 'tag'"
+              :color="option.color"
+              :disabled="readOnly"
+              @update:icon="update(index, { icon: $event })"
+              @update:color="update(index, { color: $event })"
+            />
+            <UTextarea
+              :model-value="option.description ?? ''"
+              :disabled="readOnly"
+              :rows="2"
+              maxlength="1000"
+              :aria-label="uiText('fieldsDescriptionOfOptionValue1', index + 1)"
+              :placeholder="uiText('fieldsOptionDescription')"
+              @update:model-value="update(index, { description: String($event) })"
+            />
+            <span class="col-span-full text-xs text-muted">{{
+              option.active === false
+                ? uiText('fieldsInactiveVisibleInSavedRecordsAndFilters')
+                : uiText('fieldsActiveAvailableForNewSelections')
+            }}</span>
+          </div>
         </div>
-      </div>
-    </TransitionGroup>
+      </TransitionGroup>
+    </div>
 
     <div
       v-if="!readOnly && options.length < 500"
@@ -392,6 +322,11 @@ function addDraft() {
   max-width: 760px;
   min-width: 0;
   gap: 10px;
+}
+.enum-options-editor__list {
+  display: flex;
+  flex-direction: column;
+  gap: inherit;
 }
 .enum-options-editor__row,
 .enum-options-editor__heading {

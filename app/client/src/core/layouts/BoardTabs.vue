@@ -1,6 +1,15 @@
 <script setup lang="ts">
 import { useUiText } from '@core/i18n/ui-text';
-import { computed, inject, nextTick, onBeforeUnmount, ref, watch } from 'vue';
+import {
+  computed,
+  inject,
+  nextTick,
+  onBeforeUnmount,
+  ref,
+  watch,
+  type ComponentPublicInstance,
+} from 'vue';
+import { useSortableList } from '@core/ui/use-sortable-list';
 import { useLabels } from '@core/i18n/use-labels';
 import AppIcon from '@core/ui/AppIcon.vue';
 import { widgetAuthoringControls, type WidgetAuthoringControls } from './widget-drag-context';
@@ -22,7 +31,19 @@ const emit = defineEmits<{ 'update:modelValue': [id: string] }>();
 const { t } = useLabels();
 const root = ref<HTMLElement>();
 const controls = props.authoringControls ?? inject(widgetAuthoringControls, undefined);
-const dragged = ref<string>();
+const sortable = useSortableList({
+  list: root,
+  axis: 'horizontal',
+  order: () => props.editableIds ?? [],
+  disabled: () => !props.customize || !controls || Boolean(props.startDrag),
+  change: (order, moved) => controls?.reorderTab(moved, order[order.indexOf(moved) + 1]),
+});
+function isSortable(id: string) {
+  return !props.startDrag && props.customize && controls && props.editableIds?.includes(id);
+}
+function bindTab(id: string, element: Element | ComponentPublicInstance | null) {
+  sortable.bind(id, isSortable(id) ? element : null);
+}
 const renaming = ref<string>();
 const pendingRename = ref<{ id: string; label: string }>();
 const name = ref('');
@@ -133,6 +154,7 @@ function keyboard(event: KeyboardEvent, index: number, items: readonly { id: str
         :key="item.id"
         class="board-tab group flex shrink-0 items-center"
         :class="{ 'card-layout-drag-placeholder': draggingId === item.id }"
+        :ref="(element) => bindTab(item.id, element)"
         :data-card-tab="item.id"
         :data-selected="modelValue === item.id"
       >
@@ -153,17 +175,8 @@ function keyboard(event: KeyboardEvent, index: number, items: readonly { id: str
           :data-board-tab="item.id"
           :aria-selected="modelValue === item.id"
           :tabindex="modelValue === item.id ? 0 : -1"
-          :draggable="
-            Boolean(!startDrag && customize && controls && editableIds?.includes(item.id))
-          "
+          :data-sortable-handle="isSortable(item.id) ? '' : undefined"
           @pointerdown="startDrag?.($event, item.id)"
-          @dragstart="dragged = item.id"
-          @dragend="dragged = undefined"
-          @dragover="if (customize && editableIds?.includes(item.id)) $event.preventDefault();"
-          @drop.prevent="
-            if (dragged && editableIds?.includes(item.id)) controls?.reorderTab(dragged, item.id);
-            dragged = undefined;
-          "
           @click="select($event, item.id)"
           @keydown="if (!reorder($event, item.id)) keyboard($event, index, items);"
         >

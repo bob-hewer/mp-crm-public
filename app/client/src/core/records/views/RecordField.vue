@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useUiText } from '@core/i18n/ui-text';
-import { recordFieldValue, recordFieldValues } from '@core/layouts/record-layout';
+import { recordFieldValue } from '@core/layouts/record-layout';
 import { computed, inject, ref, useId } from 'vue';
 import type { FieldDescriptor, ObjectDescriptor } from '@core/metadata/contracts';
 import type { RecordEnvelope, RecordValues } from '../contracts';
@@ -16,8 +16,7 @@ import WorkingHoursControl from '@core/resources/WorkingHoursControl.vue';
 import InlineFieldEditor from './InlineFieldEditor.vue';
 import ImageValue from '@core/fields/views/ImageValue.vue';
 import { inlineDraftContext } from '@core/forms/inline-draft-context';
-import { fieldRuleState } from '@core/filters/field-rules';
-import { fieldRuleContext } from '@core/forms/field-rule-context';
+import { useInlineRecordField } from '../use-inline-record-field';
 import {
   isAllDayCalendarField,
   calendarFieldKeys,
@@ -49,21 +48,9 @@ const fieldLabel = computed(
 const actions = useRecordActions();
 const editing = inject(fieldEditingPort, undefined);
 const draft = inject(inlineDraftContext, undefined);
-const ruleContext = inject(fieldRuleContext, undefined);
-const allDay = computed(() =>
-  isAllDayCalendarField(
-    props.metadata,
-    props.field.key,
-    ruleContext?.values.value ?? recordFieldValues(props.metadata.fields, props.record),
-  ),
-);
-const ruleState = computed(() =>
-  fieldRuleState(
-    props.field,
-    ruleContext?.values.value ?? recordFieldValues(props.metadata.fields, props.record),
-    props.metadata.fields,
-  ),
-);
+const emit = defineEmits<{ settled: [] }>();
+const { values, rules: ruleState, editable: hasEditor } = useInlineRecordField(props);
+const allDay = computed(() => isAllDayCalendarField(props.metadata, props.field.key, values.value));
 const effectiveField = computed(() => ({ ...props.field, required: ruleState.value.required }));
 const formId = `inline-field-${useId()}`;
 const editor = ref<InstanceType<typeof InlineFieldEditor>>();
@@ -73,14 +60,6 @@ const value = computed(() => {
     return preview.value.values[props.field.key];
   return recordFieldValue(props.field, props.record);
 });
-const hasEditor = computed(
-  () =>
-    props.metadata.actions['update'] === true &&
-    props.field.uiEditable &&
-    props.field.inlineEditable &&
-    ruleState.value.editable &&
-    !props.field.computed,
-);
 const canEdit = computed(() => hasEditor.value && !props.disabled);
 const canCopy = computed(
   () =>
@@ -185,7 +164,7 @@ async function save(
       :save="async (hours) => !!(await autosave({ workingHours: hours }, value))"
     />
     <InlineFieldEditor
-      v-else-if="hasEditor || field.type === 'rich_text' || control"
+      v-else-if="hasEditor || control"
       ref="editor"
       :metadata="metadata"
       :automatic="automatic"
@@ -205,6 +184,7 @@ async function save(
       external-actions
       @save="save"
       @cancel="cancel"
+      @settled="emit('settled')"
     >
       <template #trailing="{ focused }">
         <CopyValueButton

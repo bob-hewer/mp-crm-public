@@ -19,14 +19,19 @@ import { field, object } from '../unit/fixtures';
 
 const runtime = createRuntime();
 const metadata = object([field(), field('email', 'email')]);
+const query = new URLSearchParams(location.search);
+const rowCount = Math.min(100, Math.max(2, Number(query.get('rows')) || 2));
 const rows = ref<RecordEnvelope[]>(
-  [1, 2].map((index) => ({
-    objectKey: metadata.key,
-    id: `00000000-0000-4000-8000-00000000000${index}`,
-    version: 1,
-    values: { name: `Запись ${index}`, email: `saved${index}@example.com` },
-    deletedAt: null,
-  })),
+  Array.from({ length: rowCount }, (_, offset) => {
+    const index = offset + 1;
+    return {
+      objectKey: metadata.key,
+      id: `00000000-0000-4000-8000-${String(index).padStart(12, '0')}`,
+      version: 1,
+      values: { name: `Запись ${index}`, email: `saved${index}@example.com` },
+      deletedAt: null,
+    };
+  }),
 );
 runtime.cache.setQueryData(['metadata', 'object', metadata.key], metadata);
 runtime.cache.setQueryData(['preferences'], {
@@ -41,7 +46,7 @@ editing.attach((raw) => {
 });
 editing.connected();
 window.addEventListener('pagehide', () => editing.clear());
-const popup = new URLSearchParams(location.search).has('popup');
+const popup = query.has('popup');
 const app = createApp(
   defineComponent({
     setup() {
@@ -67,6 +72,7 @@ const app = createApp(
             metadata,
             records: rows.value,
             rowHeight: density.value,
+            style: rowCount > 2 ? { maxHeight: '320px' } : undefined,
             layout: {
               formatVersion: 3,
               entity: metadata.key,

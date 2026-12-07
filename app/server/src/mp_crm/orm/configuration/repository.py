@@ -13,6 +13,7 @@ from mp_crm.core.configuration.bundle import ConfigurationBundle
 from mp_crm.core.configuration.errors import (
     ConfigurationConflictError,
     ConfigurationInvalidError,
+    ConfigurationUnavailableError,
 )
 from mp_crm.core.configuration.i_source_archive import ISourceArchive
 from mp_crm.core.configuration.json_source import canonical
@@ -55,10 +56,16 @@ from mp_crm.orm.unit_of_work import SqlAlchemyUnitOfWork
 from mp_crm.orm.workflows.restore_publication import workflow_restore_publication
 from mp_crm.orm.workflows.schema_guard import validate_workflow_candidates
 from mp_crm.pipelines.store import PipelineStore
+from mp_crm.presentation.coloring import (
+    coloring_payload,
+    parse_coloring,
+    validate_coloring,
+)
 from mp_crm.presentation.display_paths import LayoutDisplayPaths
 from mp_crm.presentation.entity_ui import entity_ui
 from mp_crm.presentation.layouts import KINDS, LayoutDocument, parse_layout
 from mp_crm.presentation.mini_tables import validate_mini_table_references
+from mp_crm.records.field_catalogue import readable_fields
 from mp_crm.records.models import ObjectDefinition
 from mp_crm.records.publication_options import PublicationOptions
 from mp_crm.records.registry import Registry
@@ -279,6 +286,127 @@ class ConfigurationRepository:
         )
         self.finalize_files_after_commit(sources, candidate)
         await self.mark_source_digest(candidate.digest)
+
+    async def _table_coloring_source(
+        self, object_key: str
+    ) -> tuple[ObjectDefinition, dict[str, object] | None]:
+        definition = await self._registry.get(self._uow.session, object_key)
+        if definition.archived or definition.persistence != "physical":
+            message = "Table coloring requires an active record object"
+            raise ConfigurationInvalidError(message)
+        raw = await self._uow.session.scalar(
+            select(layouts.c.source_json).where(
+                layouts.c.object_id == definition.id, layouts.c.kind == "list"
+            )
+        )
+        return definition, None if raw is None else cast(
+            "dict[str, object]", json.loads(raw)
+        )
+
+    async def table_coloring(self, object_key: str) -> dict[str, object]:
+        definition, layout = await self._table_coloring_source(object_key)
+        revision = await self._uow.session.scalar(select(resources.c.source_digest))
+        if revision is None:
+            raise ConfigurationUnavailableError
+        legacy = coloring_payload(entity_ui(definition).table_coloring)
+        return {
+            "revision": revision,
+            "coloring": legacy
+            if layout is None
+            else layout.get("tableColoring", legacy),
+        }
+
+    async def save_table_coloring(
+        self,
+        object_key: str,
+        expected_revision: str,
+        coloring: object,
+        actor_id: UUID,
+        sources: ISourceArchive,
+    ) -> dict[str, object]:
+        revision = await self._edit_revision()
+        if revision[0] != expected_revision:
+            raise ConfigurationConflictError
+        definition, previous_layout = await self._table_coloring_source(object_key)
+        spec = parse_coloring(coloring, readable_fields(definition))
+        validate_coloring(spec, definition)
+        normalized = coloring_payload(spec)
+        legacy = coloring_payload(entity_ui(definition).table_coloring)
+        previous = (
+            legacy
+            if previous_layout is None
+            else previous_layout.get("tableColoring", legacy)
+        )
+        if previous == normalized:
+            return {
+                "revision": expected_revision,
+                "coloring": normalized,
+                "changed": False,
+                "presentationOnly": True,
+            }
+        current = self._edit_baseline
+        if current is None or current[0] != revision:
+            # The SQL source receipt and journal fence authorize this checkpoint.
+            # It keeps a cold publisher off the operational bundle export path.
+            before = await sources.checkpoint()
+            if before.digest != expected_revision:
+                await sources.recover_pending(expected_revision)
+                before = await sources.checkpoint()
+        else:
+            before = current[1]
+        if before.digest != expected_revision:
+            raise ConfigurationConflictError
+        payload = before.payload()
+        documents = cast("list[dict[str, object]]", payload["layouts"])
+        authored_layout = next(
+            (
+                item
+                for item in documents
+                if item["entity"] == object_key and item["kind"] == "list"
+            ),
+            None,
+        )
+        if authored_layout != previous_layout:
+            raise ConfigurationConflictError
+        edit = {
+            **(
+                previous_layout
+                if previous_layout is not None
+                else {"formatVersion": 3, "entity": object_key, "kind": "list"}
+            ),
+            "tableColoring": normalized,
+        }
+        document = parse_layout(edit, definition)
+        next_layout = document.payload()
+        if authored_layout is not None:
+            documents.remove(authored_layout)
+        documents.append(next_layout)
+        documents.sort(key=lambda item: (str(item["entity"]), str(item["kind"])))
+        candidate = ConfigurationBundle(canonical(payload, aggregate=True))
+        await apply_layouts(
+            await self._uow.session.connection(),
+            (definition,),
+            LayoutPlan((), (document,), (document,), ()),
+        )
+        path = Path("objects", object_key, "layouts", "list.json")
+        await sources.prepare(
+            before, candidate, dirty={path: (authored_layout, next_layout)}
+        )
+        self.finalize_files_after_commit(sources, candidate)
+        await self.mark_source_digest(candidate.digest)
+        result = self._published(
+            candidate,
+            expected_revision,
+            actor_id,
+            changed=True,
+            paths=[f"objects/{object_key}/views/table-coloring"],
+        )
+        return {
+            "revision": result["revision"],
+            "coloring": normalized,
+            "changed": result["changed"],
+            "presentationOnly": True,
+        }
 
     async def save_presentation_resources(
         self,
