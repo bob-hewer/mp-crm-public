@@ -9,16 +9,13 @@ const read = (file) =>
     'utf8',
   );
 
-test('only independent working branches are accepted into main', () => {
-  verifyBranch({
-    target: 'main',
-    source: 'fix/records',
-    mergedDevelopHistory: false,
-  });
+test('main accepts individual and combined working branches without develop history', () => {
+  for (const source of ['fix/records', 'refactor/crm-standardization'])
+    verifyBranch({ target: 'main', source, mergedDevelopHistory: false });
   for (const [source, mergedDevelopHistory] of [
     ['develop', false],
     ['integration/experiment', false],
-    ['feature/plan', true],
+    ['refactor/crm-standardization', true],
   ])
     assert.throws(
       () => verifyBranch({ target: 'main', source, mergedDevelopHistory }),

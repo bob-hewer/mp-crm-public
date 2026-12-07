@@ -78,7 +78,7 @@ Direct commits and pushes to `main` and `develop` are prohibited. Changes to the
 
 ### Working Branches
 
-Development takes place in independent working branches created from the current `main` branch.
+Create every working branch from the current `main` branch. Creating a working branch from another working branch is prohibited.
 
 A working branch should contain logically related changes within the scope of a specific task or an agreed set of changes.
 
@@ -88,16 +88,23 @@ Working branches may be merged into `develop` for integration testing and into `
 
 Merging a working branch into `develop` does not constitute acceptance of its changes into the stable product branch. The working branch must be retained for further development until its changes are accepted into `main` or the work is abandoned.
 
+### Combining Related Working Branches
+
+For a large feature or a development stage with an agreed shared goal, create a working branch from the current `main` to combine its related changes. Merge the smaller working branches into this branch with merge commits. These merges can be done locally. The combined branch provides a single revision for reviewing and testing the changes together.
+
+Before opening the final pull request into `main`, fetch the current `main` and merge any updates into the combined branch. Resolve conflicts there and run the [focused checks](docs/TESTING.md#preflight-before-a-pull-request) on the combined result. One final pull request covers the whole agreed set of changes and follows the usual [review and acceptance](#review-and-acceptance) process.
+
 ### Allowed Merge Directions
 
 The following merge directions are permitted:
 
 - Working branch → `develop` — integration testing.
 - Working branch → `main` — acceptance of completed changes.
+- Working branch → a working branch designated to combine related changes — integration for one final pull request.
 - `main` → `develop` — synchronization of the integration branch with the stable branch.
 - `main` → working branch — keeping the working branch up to date.
 
-Merging `develop` into `main` or into regular working branches is prohibited.
+Merging `develop` into `main` or any working branch is prohibited.
 
 Do not bring experimental changes from `develop` into working branches to resolve conflicts or make them compatible with the integration branch.
 
@@ -109,9 +116,9 @@ If a change depends on another feature that has not yet been accepted, explicitl
 
 Integrating a working branch into `develop` is not a mandatory step in accepting changes. Integration is performed through a pull request when features under development need to be tested together. A pull request may be opened directly from a working branch into `main` without prior integration into `develop`.
 
-After integration, further fixes and changes to a feature must be made in its working branch and merged into `develop` through additional pull requests as needed.
+After a feature is integrated into `develop`, further changes must be made in its working branch and merged into `develop` through additional pull requests as needed.
 
-Final acceptance of a feature requires a separate pull request from its working branch into `main`.
+Final acceptance requires a pull request into `main` from the feature's working branch or from the [combined working branch](#combining-related-working-branches) that includes it.
 
 Before changes are accepted into `main`, their correctness and compatibility with the current stable branch must be verified independently of any testing performed in `develop`.
 
@@ -136,6 +143,8 @@ Rebuilding `develop` is a controlled maintainer operation and is not part of the
 ### Branch Naming
 
 Working branch names should reflect the purpose of their changes.
+
+Combined working branches use the regular naming conventions. The `integration/` prefix is reserved for temporary integration branches targeting `develop`.
 
 Recommended prefixes:
 
@@ -162,7 +171,7 @@ Preserve changes made by other contributors. Do not rewrite another contributor'
 
 Rewriting history is permitted only on your own working branch, provided that other contributors' changes are preserved and no existing integrations depend on the history being rewritten. Use `git push --force-with-lease` when a force push is necessary.
 
-Once a working branch has been merged into `develop`, preserve the history of its integrated commits. Make subsequent changes through new commits.
+Once a working branch has been merged into `develop` or a combined working branch, preserve the history of its integrated commits. Make subsequent changes through new commits.
 
 Rewriting history, force-pushing, and deleting the `main` branch are prohibited.
 
@@ -214,7 +223,7 @@ A pull request should represent a coherent, complete set of related changes.
 
 Run the [focused local checks](docs/TESTING.md#preflight-before-a-pull-request) before opening a pull request. The complete preflight normally runs in hosted CI. Include its result in the pull request description. Draft pull requests may be opened for work in progress.
 
-The target branch depends on the purpose of the pull request: `develop` for integration testing or `main` for final acceptance.
+For pull requests into a primary branch, use `develop` for integration testing and `main` for final acceptance.
 
 Pull request titles must be written in English, follow the Conventional Commits format, and reflect the primary purpose of the changes.
 
