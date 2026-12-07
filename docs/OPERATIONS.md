@@ -26,6 +26,13 @@ PostgreSQL and Redis both run inside the project by default. Their ports stay pr
 
 After the external service settings, choose local attachment storage or external S3-compatible storage. Choosing S3 opens the endpoint, bucket, region and credential prompts. Then enter the first CRM administrator’s email, login and display name. Type and confirm a password of 14–1024 characters, or press Enter to generate one. Review the summary. For production, confirm installation and startup, or cancel. The development installer prepares the configuration without starting application services.
 
+The installer checks that an email has both parts. Application initialization
+validates the first administrator’s address against the
+[account address policy](architecture/IDENTITY.md). If the application rejects the
+address, the installer asks for a replacement and retries with the chosen password.
+For a prepared development checkout, this prompt appears when `pnpm dev` initializes
+the application. A subdomain of `example.org` is suitable for local test accounts.
+
 After confirmation, the installer checks external PostgreSQL and Redis from
 disposable client containers on the selected networks before building the
 application image. PostgreSQL must accept the supplied administrator credentials,

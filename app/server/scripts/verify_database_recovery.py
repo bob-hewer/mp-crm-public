@@ -39,7 +39,7 @@ class DockerCompose:
         self._files = tuple(str(SERVER_ROOT / name) for name in COMPOSE_FILES)
         self._env = {
             **os.environ,
-            "BOOTSTRAP_ADMIN_EMAIL": "recovery@example.test",
+            "BOOTSTRAP_ADMIN_EMAIL": "recovery@example.org",
             "BOOTSTRAP_ADMIN_DISPLAY_NAME": "Recovery test administrator",
             "BOOTSTRAP_ADMIN_PASSWORD": uuid.uuid4().hex + uuid.uuid4().hex,
         }

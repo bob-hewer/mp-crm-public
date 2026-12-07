@@ -9,6 +9,10 @@ class IdentityValidationError(IdentityError):
     """An account command contains an invalid value."""
 
 
+class InvalidAccountEmailError(IdentityValidationError):
+    """The address cannot be assigned to a new human account."""
+
+
 class IdentityConflictError(IdentityError):
     """An account command conflicts with a version or identity invariant."""
 

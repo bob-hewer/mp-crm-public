@@ -47,7 +47,7 @@ const commandKey = () =>
   `v1.${Math.floor(Date.now() / 1000)}.${randomUUID().replaceAll('-', '')}`;
 const databasePassword = 'p@ss:/#?% with space';
 const settings = {
-  BOOTSTRAP_ADMIN_EMAIL: 'admin@ci.test',
+  BOOTSTRAP_ADMIN_EMAIL: 'admin@ci.example.org',
   BOOTSTRAP_ADMIN_DISPLAY_NAME: 'CI Administrator',
   BOOTSTRAP_ADMIN_PASSWORD: password,
   COMPOSE_PROJECT_NAME: project,
@@ -151,7 +151,7 @@ try {
   const login = await fetch(`${origin}/api/auth/login`, {
     method: 'POST',
     headers: { Origin: origin, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ email: 'admin@ci.test', password }),
+    body: JSON.stringify({ email: 'admin@ci.example.org', password }),
   });
   assert.equal(login.status, 200, 'Clean bootstrap login');
   const session = await login.json();
@@ -169,7 +169,7 @@ try {
     method: 'POST',
     headers,
     body: JSON.stringify({
-      email: 'member@ci.test',
+      email: 'member@ci.example.org',
       values: { displayName: 'Persistent user' },
     }),
   });
@@ -232,7 +232,7 @@ try {
   const originalAdmin = await fetch(`${origin}/api/auth/login`, {
     method: 'POST',
     headers: { Origin: origin, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ email: 'admin@ci.test', password }),
+    body: JSON.stringify({ email: 'admin@ci.example.org', password }),
   });
   assert.equal(originalAdmin.status, 200, 'Original admin survives reinstall');
   async function configuration(path, body) {
@@ -450,7 +450,7 @@ try {
   });
   browserStep = 'administrator browser sign-in';
   await page.goto(`${origin}/login`, { timeout: 30000 });
-  await browserLogin(page, 'admin@ci.test');
+  await browserLogin(page, 'admin@ci.example.org');
   await page.locator('#main-content').waitFor();
   await page
     .getByText(`v${version}${mode === 'development' ? '-dev' : ''}`, {
@@ -626,7 +626,7 @@ try {
   const memberLogin = await fetch(`${origin}/api/auth/login`, {
     method: 'POST',
     headers: { Origin: origin, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ email: 'member@ci.test', password }),
+    body: JSON.stringify({ email: 'member@ci.example.org', password }),
   });
   assert.equal(memberLogin.status, 200);
   const memberSession = await memberLogin.json();
@@ -673,7 +673,7 @@ try {
     });
   });
   await memberPage.goto(`${origin}/login`);
-  await browserLogin(memberPage, 'member@ci.test');
+  await browserLogin(memberPage, 'member@ci.example.org');
   await memberPage.goto(`${origin}/records/IconProbe`);
   browserStep = 'open record creation panel';
   await memberPage
@@ -1129,7 +1129,7 @@ try {
   });
   browserStep = 'second member browser sign-in';
   await sourcePage.goto(`${origin}/login`);
-  await browserLogin(sourcePage, 'member@ci.test');
+  await browserLogin(sourcePage, 'member@ci.example.org');
   browserStep = 'verify second browser live connection';
   const initialSource = sourcePage.waitForResponse(
     (response) =>
@@ -1363,7 +1363,7 @@ export default defineConfig(${JSON.stringify({
       stdio: 'inherit',
       env: {
         ...process.env,
-        MP_CRM_BROWSER_EMAIL: 'admin@ci.test',
+        MP_CRM_BROWSER_EMAIL: 'admin@ci.example.org',
         MP_CRM_BROWSER_PASSWORD: password,
       },
     },

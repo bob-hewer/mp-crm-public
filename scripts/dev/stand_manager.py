@@ -146,7 +146,7 @@ def settings(identifier, port):
         "MP_CRM_PUBLISHER_DATABASE_PASSWORD": secrets.token_hex(24),
         "MP_CRM_CACHE_REDIS_URL": "redis://redis:6379/0",
         "MP_CRM_CACHE_NAMESPACE": project,
-        "BOOTSTRAP_ADMIN_EMAIL": "admin@stand.test",
+        "BOOTSTRAP_ADMIN_EMAIL": "admin@stand.example.org",
         "BOOTSTRAP_ADMIN_DISPLAY_NAME": "Test Administrator",
         "BOOTSTRAP_ADMIN_PASSWORD": secrets.token_urlsafe(24),
     }

@@ -20,7 +20,11 @@ from mp_crm.core.configuration.i_source_archive import ISourceArchive
 from mp_crm.core.execution.context import ensure_context
 from mp_crm.core.execution.errors import ExecutionError
 from mp_crm.core.identity.bootstrap_administrator import BootstrapAdministrator
-from mp_crm.core.identity.errors import IdentityError, IdentitySchemaError
+from mp_crm.core.identity.errors import (
+    IdentityError,
+    IdentitySchemaError,
+    InvalidAccountEmailError,
+)
 from mp_crm.core.identity.virtual_identities import VirtualIdentities
 from mp_crm.core.product_version import product_version
 from mp_crm.core.workflows.human import WorkflowHumanTasks
@@ -29,6 +33,9 @@ from mp_crm.orm.deployment import DeploymentSchema
 from mp_crm.orm.identity.schema import IdentitySchema
 from mp_crm.records.errors import DefinitionError, RecordError
 from mp_crm.records.registry import Registry
+
+# The host installer can prompt again for this input without repeating setup.
+INVALID_ADMIN_EMAIL_EXIT = 65
 
 
 class AdministratorSettings(BaseSettings):
@@ -139,6 +146,9 @@ def main() -> None:
                     refresh_local_factory=arguments.refresh_local_factory,
                 )
             )
+    except InvalidAccountEmailError as error:
+        sys.stderr.write(f"Invalid initial administrator email: {error}\n")
+        raise SystemExit(INVALID_ADMIN_EMAIL_EXIT) from None
     except (IdentitySchemaError, DefinitionError, ConfigurationError) as error:
         # These owner errors name schema keys/contracts, never environment secrets
         # or database driver parameters. Operators need the conflicting resource.
