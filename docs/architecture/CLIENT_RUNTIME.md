@@ -4,7 +4,7 @@ The [client entry point](../../app/client/src/bootstrap/main.ts) mounts Vue with
 
 Vue Query owns remote data and its cancellation, retry and invalidation policy. Pinia owns selected UI state, and feature composables own transient editing state. The session coordinator retires old request epochs and closes live subscriptions on expiry, keeping responses and saved drafts tied to the correct session.
 
-The [deployed-client check](../../app/client/src/core/ui/use-client-update.ts) shares one Vue Query observer per application runtime. It polls while the page is visible and connected. The application keeps a confirmed update prompt through session cache clearing, and its reload action uses the draft unload guard.
+The [deployed-client check](../../app/client/src/core/ui/use-client-update.ts) shares one Vue Query observer per application runtime. It polls while the page is visible and connected. The application keeps a confirmed update prompt through session cache clearing, and its reload action uses the draft unload guard. [Revision stamping](../../app/client/build/client-revision.ts) runs in production builds and in Vite development sessions with hot module replacement disabled. When hot module replacement is enabled, Vite owns page updates and reloads.
 
 Extend an existing port and its typed adapter when adding behavior that spans features. Route composition and guards are described in [navigation](NAVIGATION.md), and invalidation in [live updates](LIVE_UPDATES.md).
 

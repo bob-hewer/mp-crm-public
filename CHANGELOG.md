@@ -2,9 +2,23 @@
 
 ## Unreleased
 
+### Changed
+
+- Show dashboard widgets in one full-width column on mobile and in narrow windows while preserving the saved desktop layout.
+- Apply row color changes to open tables without reloading their records.
+- Load more icons as users scroll through the icon picker.
+- Show password requirements when accepting an invitation or resetting a password.
+- Validate email addresses for new accounts while preserving existing sign-in credentials.
+
 ### Fixed
 
-- Show monthly task charts at their intended height and keep chart tooltips within compact widgets.
+- Show monthly task charts at their intended height and keep tooltip labels and values readable in compact widgets.
+- Use the configured date format in both display and editing. Keep table values aligned and preserve the row background while editing.
+- Reverse a column or card layout drag using the displaced item's current position.
+- Show related-record fields in normal card layouts and keep them read-only.
+- Keep task lists visible when opening the mobile task workspace.
+- Recover from transient database sampling failures during authentication startup.
+- Let Vite hot updates apply without showing a second reload prompt.
 
 ## 0.1.0-alpha.1
 
