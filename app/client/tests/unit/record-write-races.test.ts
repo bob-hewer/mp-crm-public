@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { expect, it, vi } from 'vitest';
-import { defineComponent, h, ref } from 'vue';
+import { defineComponent, h, onBeforeUnmount, ref } from 'vue';
 import { flushPromises, mount } from '@vue/test-utils';
 import { Time } from '@internationalized/date';
 import { QueryClient, QueryObserver, VueQueryPlugin } from '@tanstack/vue-query';
@@ -379,7 +379,7 @@ it('undo inverts explicit relation deltas and leaves unseen links untouched', as
   cache.clear();
 });
 
-it('waits for a complete date before sending a coordinated queued schedule write', async () => {
+function scheduleWriteRace() {
   const cache = new QueryClient();
   const metadata = object([field(), field('startAt', 'datetime'), field('endAt', 'datetime')]);
   const spec = {
@@ -422,27 +422,50 @@ it('waits for a complete date before sending a coordinated queued schedule write
             committed: vi.fn(),
           },
         },
-        stubs: { DateEditor: true, UInputTime: true, UPopover: true },
+        stubs: {
+          DateEditor: defineComponent({
+            name: 'DateEditor',
+            emits: ['incomplete'],
+            setup(_, { emit }) {
+              onBeforeUnmount(() => emit('incomplete', false));
+              return () => h('div');
+            },
+          }),
+          UInputTime: true,
+          UPopover: true,
+        },
       },
     },
   );
+  return {
+    cache,
+    wrapper,
+    update,
+    release,
+    initial,
+    actions,
+    endTime: wrapper.findAllComponents({ name: 'UInputTime' })[1]!,
+    startDate: wrapper.getComponent({ name: 'DateEditor' }),
+  };
+}
+
+it('waits for a complete date before sending a coordinated queued schedule write', async () => {
+  const { cache, wrapper, update, release, initial, actions, startDate, endTime } =
+    scheduleWriteRace();
   try {
     const saving = actions.update(initial, { name: 'First write' }, 'model');
     await flushPromises();
     expect(update).toHaveBeenCalledTimes(1);
-    wrapper
-      .findAllComponents({ name: 'UInputTime' })[1]!
-      .vm.$emit('update:modelValue', new Time(11));
+    endTime.vm.$emit('update:modelValue', new Time(11));
     await flushPromises();
-    const date = wrapper.getComponent({ name: 'DateEditor' });
-    date.vm.$emit('incomplete', true);
+    startDate.vm.$emit('incomplete', true);
     await flushPromises();
     release({ ...initial, version: 2, values: { ...initial.values, name: 'First write' } });
     await saving;
     await flushPromises();
     expect(update).toHaveBeenCalledTimes(1);
 
-    date.vm.$emit('incomplete', false);
+    startDate.vm.$emit('incomplete', false);
     await flushPromises();
     expect(update).toHaveBeenCalledTimes(2);
     expect(update.mock.calls[1]![2]).toBe(2);
@@ -455,3 +478,38 @@ it('waits for a complete date before sending a coordinated queued schedule write
     cache.clear();
   }
 });
+
+it.each([true, false])(
+  'closes the schedule while a request is in flight (date incomplete: %s)',
+  async (incomplete) => {
+    const { cache, wrapper, update, release, initial, startDate, endTime } = scheduleWriteRace();
+    try {
+      endTime.vm.$emit('update:modelValue', new Time(11));
+      await flushPromises();
+      expect(update).toHaveBeenCalledTimes(1);
+      expect(update.mock.calls[0]![4]).toEqual({
+        startAt: '2026-03-20T09:00:00Z',
+        endAt: '2026-03-20T11:00:00Z',
+      });
+      if (incomplete) startDate.vm.$emit('incomplete', true);
+      endTime.vm.$emit('update:modelValue', new Time(12));
+      await flushPromises();
+      wrapper.unmount();
+      release({
+        ...initial,
+        version: 2,
+        values: { ...initial.values, endAt: '2026-03-20T11:00:00Z' },
+      });
+      await flushPromises();
+      expect(update).toHaveBeenCalledTimes(incomplete ? 1 : 2);
+      if (!incomplete) {
+        expect(update.mock.calls[1]![4]).toEqual({
+          startAt: '2026-03-20T09:00:00Z',
+          endAt: '2026-03-20T12:00:00Z',
+        });
+      }
+    } finally {
+      cache.clear();
+    }
+  },
+);

@@ -654,6 +654,10 @@ for (const dateOnly of [true, false]) {
   }) => {
     await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' });
     await page.goto(`${fixture}/tests/fixtures/table-cell-geometry.html?controls&${format}`);
+    await page.evaluate(() => {
+      document.documentElement.classList.add('dark');
+      document.documentElement.dataset['theme'] = 'dark';
+    });
     await page.addStyleTag({
       content: `.record-table-grid tbody tr:first-child {
         background-color: rgb(66, 27, 38);

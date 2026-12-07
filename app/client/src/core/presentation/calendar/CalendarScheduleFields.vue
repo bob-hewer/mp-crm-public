@@ -144,6 +144,7 @@ const validationError = computed(() =>
 watch(validationError, (reason) => emit('invalid', Boolean(reason)));
 onBeforeUnmount(() => {
   disposed = true;
+  if (dateIncomplete.value) pending = false;
   emit('invalid', false);
 });
 watch(
