@@ -136,6 +136,7 @@ test('inline compact fields and every read-only field reuse native md invisible 
     const input = page.locator(`[data-field-key="${key}"] input`).first();
     await expect(input).toHaveAttribute('readonly', '');
     await expect(input).toHaveCSS('height', '28px');
+    await expect(input).toHaveCSS('opacity', '1');
     await expect(input).toHaveClass(/bg-transparent/);
     await expect(input).not.toHaveClass(/ring-inset/);
   }
@@ -152,6 +153,43 @@ test('inline compact fields and every read-only field reuse native md invisible 
   await expect(input).toHaveClass(/ring-inset/);
   await expect(page.locator('[data-widget-id="geometry-0"]')).toBeVisible();
 });
+
+test('read-only card values stay passive and keep their separate actions', async ({
+  geometryPage: page,
+}) => {
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+  await page.locator('#read-only-fields').click();
+
+  for (const key of ['name', 'total', 'strings', 'notes', 'start']) {
+    const field = page.locator(`[data-field-key="${key}"]`);
+    const value = field.locator('input, textarea').first();
+    await value.click({ force: true, position: { x: 8, y: 12 } });
+    await expect(value, key).not.toBeFocused();
+    await expect(field.locator('[data-edit-session]')).toHaveCount(0);
+  }
+
+  const body = page.locator('[data-field-key="body"]');
+  await body.getByText('Saved note', { exact: true }).click();
+  await expect(body.getByRole('textbox')).toHaveCount(0);
+  await expect(body.locator('[data-edit-session]')).toHaveCount(0);
+
+  const field = page.locator('[data-field-key="name"]');
+  await field.locator('[data-copy-value]').click();
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe('Stable text');
+  await expect(field.locator('[data-edit-session]')).toHaveCount(0);
+
+  await page
+    .context()
+    .route('https://example.com/first', (route) => route.fulfill({ body: 'Link' }));
+  const urls = page.locator('[data-field-key="urls"]');
+  const opened = page.waitForEvent('popup');
+  await urls.getByRole('link', { name: 'https://example.com/first' }).click();
+  const popup = await opened;
+  await expect(popup).toHaveURL('https://example.com/first');
+  await popup.close();
+  await expect(urls.locator('[data-edit-session]')).toHaveCount(0);
+});
+
 test('record fields keep width controls and use their contents for height', async ({
   geometryPage: page,
 }) => {

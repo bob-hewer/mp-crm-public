@@ -89,6 +89,7 @@ const text = computed(() => {
     size="md"
     variant="none"
     readonly
+    disabled
     :autoresize="!preview?.fixedHeight?.value"
     :rows="1"
     class="field-input-control field-textarea-control"
@@ -105,6 +106,7 @@ const text = computed(() => {
     size="md"
     variant="none"
     readonly
+    disabled
     class="field-input-control"
     data-quiet="true"
     :class="{ 'font-mono': numeric }"

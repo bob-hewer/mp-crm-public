@@ -185,7 +185,7 @@ async function save(
       :save="async (hours) => !!(await autosave({ workingHours: hours }, value))"
     />
     <InlineFieldEditor
-      v-else-if="hasEditor || field.type === 'rich_text' || control"
+      v-else-if="hasEditor || control"
       ref="editor"
       :metadata="metadata"
       :automatic="automatic"

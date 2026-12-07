@@ -114,6 +114,7 @@ const titleNumber =
 const placeholder = computed(() => untitledTitle(titleNumber?.data.value));
 
 async function activate() {
+  if (props.readOnly) return;
   if (session.value) return session.value;
   requested.value = true;
   await nextTick();
@@ -220,7 +221,11 @@ watch(
       class="inline-field-editor__row"
       :class="{ 'inline-field-editor__row--full': externalActions }"
     >
-      <div class="record-control" :data-field-type="field.resultType" @click="focusFieldControl">
+      <div
+        class="record-control"
+        :data-field-type="field.resultType"
+        @click="!readOnly && focusFieldControl($event)"
+      >
         <FieldErrorTooltip
           interactive
           :error="(error || incompatible) && !itemError ? errorMessage : undefined"
