@@ -269,14 +269,24 @@ test('both scrollbar thumbs paint over table dividers while the sticky header st
   const verticalThumb = vertical.locator('.record-table-scrollbar-thumb');
   const header = table.locator('thead');
 
-  await content.evaluate((viewport) => {
+  // Keep the post-scroll visibility deadline independent of screenshot latency.
+  const clockStart = Date.now();
+  await page.clock.install({ time: clockStart });
+  await page.clock.pauseAt(clockStart + 10_000);
+
+  await content.evaluate(async (viewport) => {
     const row = viewport.querySelector('tbody tr:nth-child(20)')!.getBoundingClientRect();
     // Put the separator immediately above this row's bottom at the horizontal thumb center.
+    const scrolled = new Promise<void>((resolve) => {
+      viewport.addEventListener('scroll', () => resolve(), { once: true });
+    });
     viewport.scrollTo(
       viewport.scrollWidth,
       row.bottom - viewport.getBoundingClientRect().bottom + 3,
     );
+    await scrolled;
   });
+  await page.clock.runFor(150);
   await expect(horizontal).toHaveCSS('opacity', '1');
   await expect(vertical).toHaveCSS('opacity', '1');
   const horizontalBox = (await horizontalThumb.boundingBox())!;
@@ -287,6 +297,7 @@ test('both scrollbar thumbs paint over table dividers while the sticky header st
     path: testInfo.outputPath('table-overlays.png'),
     scale: 'css',
   });
+  await page.clock.resume();
   const defects = await page.evaluate(
     async ({ png, horizontal, vertical }) => {
       const bitmap = await createImageBitmap(
