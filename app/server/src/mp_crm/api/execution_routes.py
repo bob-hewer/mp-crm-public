@@ -10,9 +10,11 @@ from mp_crm.api.execution_schemas import (
     AuditQueryParameters,
     CalculationRebuildRequest,
     CancelJobRequest,
+    GeneratedFieldFillRequest,
     RecordUpdateJobRequest,
 )
 from mp_crm.api.execution_services import ExecutionHttpServices
+from mp_crm.records.operation_scope import record_operation
 
 router = APIRouter(
     prefix="/api/operations", tags=["Execution and audit"], route_class=DishkaRoute
@@ -36,6 +38,26 @@ async def enqueue_calculation(
         ),
         mutation=True,
     )
+    return {"created": result.created, "job": result.job.public()}
+
+
+@router.post("/jobs/generated-field-fills")
+async def enqueue_generated_field_fill(
+    payload: GeneratedFieldFillRequest,
+    request: Request,
+    services: FromDishka[ExecutionHttpServices],
+) -> dict[str, object]:
+    with record_operation(frozenset({payload.object_key})):
+        result = await services.boundary.execute(
+            request,
+            lambda actor: services.generated_fields.enqueue(
+                actor,
+                payload.object_key,
+                payload.field_key,
+                idempotency_key=payload.idempotency_key,
+            ),
+            mutation=True,
+        )
     return {"created": result.created, "job": result.job.public()}
 
 
