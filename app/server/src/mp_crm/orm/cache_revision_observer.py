@@ -64,19 +64,25 @@ class CacheRevisionObserver:
             while self._snapshot is None or self._snapshot[0] < committed:
                 await self._next_sample.wait()
 
-    async def current(self) -> Mapping[CacheDomain, int]:
+    async def current(
+        self, *, wait_for_recovery: bool = False
+    ) -> Mapping[CacheDomain, int]:
         snapshot = self._snapshot
         if snapshot is not None and time.monotonic() - snapshot[0] <= _MAX_AGE_SECONDS:
             return snapshot[1]
 
-        if snapshot is None or self._worker is None or self._failed:
+        if (
+            snapshot is None
+            or self._worker is None
+            or (self._failed and not wait_for_recovery)
+        ):
             raise ConfigurationUnavailableError
 
         # A healthy owner may still be obtaining a connection. Wait for its
         # next fresh sample without issuing SQL or accepting an expired proof.
         try:
             async with asyncio.timeout(_WAIT_FOR_FRESH_SECONDS):
-                while not self._failed:
+                while wait_for_recovery or not self._failed:
                     snapshot = self._snapshot
                     if snapshot is None:
                         break
