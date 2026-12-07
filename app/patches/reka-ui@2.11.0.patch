@@ -204,46 +204,52 @@ index 6c98cfa63f5a86f86e5036ffbfb8836c951ef4c3..9d65cab4055d184afaab538e46b264c6
  function getThumbOffsetFromScroll(scrollPos, sizes, dir = "ltr") {
  	const thumbSizePx = getThumbSize(sizes);
 diff --git a/src/ScrollArea/ScrollAreaThumb.vue b/src/ScrollArea/ScrollAreaThumb.vue
-index 24381a3e1605122b84d857b2eb596cf8fb7dc6c0..5cbf8efcf197955d68b0b97138e0e351b4043e84 100644
+index 24381a3e1605122b84d857b2eb596cf8fb7dc6c0..f8cec24f6fa629509be21cb9529ef97edbe9799a 100644
 --- a/src/ScrollArea/ScrollAreaThumb.vue
 +++ b/src/ScrollArea/ScrollAreaThumb.vue
-@@ -7,7 +7,35 @@ export interface ScrollAreaThumbProps extends PrimitiveProps {}
- 
- <script setup lang="ts">
- import { watchOnce } from '@vueuse/core'
+@@ -10 +10 @@
 -import { computed, onUnmounted, ref } from 'vue'
 +import { computed, watch } from 'vue'
-+import { Primitive } from '@/Primitive'
-+import { injectScrollAreaRootContext } from './ScrollAreaRoot.vue'
-+import { injectScrollAreaScrollbarVisibleContext } from './ScrollAreaScrollbarVisible.vue'
-+import { addUnlinkedScrollListener } from './utils'
+@@ -34 +33,0 @@
+-const removeUnlinkedScrollListenerRef = ref<() => void>()
+@@ -37,10 +36,9 @@
+-function handleScroll() {
+-  if (!removeUnlinkedScrollListenerRef.value) {
+-    const listener = addUnlinkedScrollListener(
+-      viewport.value!,
+-      scrollbarContextVisible.onThumbPositionChange,
+-    )
+-    removeUnlinkedScrollListenerRef.value = listener
+-    scrollbarContextVisible.onThumbPositionChange()
+-  }
+-}
++watch(viewport, (element, _, onCleanup) => {
++  if (!element)
++    return
 +
-+const props = defineProps<ScrollAreaThumbProps>()
-+
-+const rootContext = injectScrollAreaRootContext()
-+const scrollbarContextVisible = injectScrollAreaScrollbarVisibleContext()
-+
-+function handlePointerDown(event: MouseEvent) {
-+  const thumb = event.target as HTMLElement
-+  const thumbRect = thumb.getBoundingClientRect()
-+  const x = event.clientX - thumbRect.left
-+  const y = event.clientY - thumbRect.top
-+  scrollbarContextVisible.handleThumbDown(event, { x, y })
-+}
-+
-+function handlePointerUp(event: MouseEvent) {
-+  scrollbarContextVisible.handleThumbUp(event)
-+}
-+
-+const { forwardRef, currentElement: thumbElement } = useForwardExpose()
-+</script>
-+
-+<script setup lang="ts">
-+import { watchOnce } from '@vueuse/core'
-+import { computed, watch } from 'vue'
- import { Primitive } from '@/Primitive'
- import { injectScrollAreaRootContext } from './ScrollAreaRoot.vue'
- import { injectScrollAreaScrollbarVisibleContext } from './ScrollAreaScrollbarVisible.vue'
++  // Native events start the loop; position changes keep it alive during momentum scrolling.
++  const cleanup = addUnlinkedScrollListener(element, scrollbarContextVisible.onThumbPositionChange)
++  scrollbarContextVisible.onThumbPositionChange()
++  onCleanup(cleanup)
++}, { immediate: true, flush: 'post' })
+@@ -52,16 +50 @@
+-  if (viewport.value) {
+-    /**
+-     * We only bind to native scroll event so we know when scroll starts and ends.
+-     * When scroll starts we start a requestAnimationFrame loop that checks for
+-     * changes to scroll position. That rAF loop triggers our thumb position change
+-     * when relevant to avoid scroll-linked effects. We cancel the loop when scroll ends.
+-     * https://developer.mozilla.org/en-US/docs/Mozilla/Performance/Scroll-linked_effects
+-     */
+-    scrollbarContextVisible.onThumbPositionChange()
+-    viewport.value.addEventListener('scroll', handleScroll)
+-  }
+-})
+-
+-onUnmounted(() => {
+-  viewport.value?.removeEventListener('scroll', handleScroll)
+-  removeUnlinkedScrollListenerRef.value?.()
++  scrollbarContextVisible.onThumbPositionChange()
 diff --git a/src/ScrollArea/utils.ts b/src/ScrollArea/utils.ts
 index 74110a93ec995f1fddd7a2edc073dc85e2a44372..4865e95917e9f19fc83fdbfec93ca5c74ab9eae7 100644
 --- a/src/ScrollArea/utils.ts
