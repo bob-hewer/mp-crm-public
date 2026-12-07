@@ -60,10 +60,15 @@ export class IdentityApi {
       body: { email, displayName, password },
     });
   }
-  createInvitation(email: string, values: RecordValues, titleLocale?: string) {
+  createInvitation(email: string, values: RecordValues, titleLocale?: string, recordId?: string) {
     return this.http.request('/api/iam/invitations', invitationGrantSchema, {
       method: 'POST',
-      body: { email, values, ...(titleLocale ? { titleLocale } : {}) },
+      body: {
+        email,
+        values,
+        ...(titleLocale ? { titleLocale } : {}),
+        ...(recordId ? { recordId } : {}),
+      },
     });
   }
   invitation(id: string, signal?: AbortSignal) {
@@ -77,10 +82,10 @@ export class IdentityApi {
       body: { expectedVersion },
     });
   }
-  create(kind: 'groups' | 'roles', values: RecordValues) {
+  create(kind: 'groups' | 'roles', values: RecordValues, recordId?: string) {
     return this.http.request(`/api/iam/${kind}`, recordSchema, {
       method: 'POST',
-      body: { values },
+      body: { values, ...(recordId ? { recordId } : {}) },
     });
   }
   update(

@@ -109,6 +109,7 @@ class Invitations:
         values: dict[str, object],
         *,
         title_locale: str = "en",
+        record_id: UUID | None = None,
     ) -> InvitationGrant:
         email = normalize_email(email)
 
@@ -125,6 +126,7 @@ class Invitations:
                 actor_id=actor,
                 required_fields=frozenset({"email"}),
                 title_locale=title_locale,
+                record_id=record_id,
             )
             now, token = self._clock.now(), create_token()
             invitation = Invitation(

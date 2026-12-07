@@ -96,7 +96,11 @@ export const recordCreationViewPort = Symbol('Record creation view') as Injectio
         descriptor: ObjectDescriptor;
         layout?: LayoutDocument;
         ordinaryFields?: boolean;
-        execute(values: RecordValues, titleLocale?: string): Promise<RecordEnvelope>;
+        execute(
+          values: RecordValues,
+          titleLocale?: string,
+          recordId?: string,
+        ): Promise<RecordEnvelope>;
         result?: Readonly<
           Ref<{ component: Component; props: Record<string, unknown> } | undefined>
         >;

@@ -49,7 +49,13 @@ const labelsState = sharedQueryState((generation) => {
       factory.value.entities[objectKey]?.fields[fieldKey] ??
       factory.value.entities[objectKey]?.fields[canonical] ??
       (labelKey ? t(labelKey) : undefined) ??
-      (audit ? t(audit) : fieldKey.startsWith('$') ? t(fieldKey.slice(1)) : fieldKey)
+      (audit
+        ? t(audit)
+        : fieldKey === 'recordId'
+          ? t(fieldKey)
+          : fieldKey.startsWith('$')
+            ? t(fieldKey.slice(1))
+            : fieldKey)
     );
   };
   const enumLabel = (

@@ -6,9 +6,9 @@ from pydantic import Field, JsonValue, model_validator
 
 from mp_crm.api.access_schemas import (
     PlacementRequest,
+    RecordCreationRequest,
     SearchRequest,
     TaskWorkspaceRequest,
-    ValuesRequest,
     VersionRequest,
 )
 from mp_crm.api.auth_schemas import CommandModel
@@ -54,7 +54,7 @@ class KanbanMoveRequest(VersionRequest):
     placement: PlacementRequest = Field(default_factory=PlacementRequest)
 
 
-class KanbanCreateRequest(ValuesRequest):
+class KanbanCreateRequest(RecordCreationRequest):
     option: str = Field(alias="optionKey", pattern=r"^[a-z][a-z0-9_]{0,62}$")
 
 

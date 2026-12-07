@@ -32,6 +32,7 @@ export type AvailableOptions = z.infer<typeof availableOptionsSchema>;
 export interface OptionResolveRequest {
   modelRevision: string;
   recordId?: string;
+  draftRecordId?: string;
   expectedVersion?: number;
   values?: RecordValues;
   purpose?: 'select' | 'suggest' | 'filter';

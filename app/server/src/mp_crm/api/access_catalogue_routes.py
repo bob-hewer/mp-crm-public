@@ -67,6 +67,7 @@ def catalogue_router(prefix: str, entity: AccessEntity) -> APIRouter:
                 actor,
                 entity,
                 dict(payload.values),
+                record_id=payload.record_id,
             ),
             mutation=True,
         )

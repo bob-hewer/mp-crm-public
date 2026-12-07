@@ -195,6 +195,7 @@ export class RecordsApi {
       modelRevision: string;
       values: RecordValues;
       recordId?: string;
+      draftRecordId?: string;
       expectedVersion?: number;
       timeZone?: string;
     },
@@ -360,12 +361,14 @@ export class RecordsApi {
     titleLocale?: string,
     crmObject?: string,
     taskReminders?: ReminderRule[],
+    recordId?: string,
   ) {
     return this.http.request(`/api/records/${segment(key)}`, recordSchema, {
       method: 'POST',
       body: {
         modelRevision,
         values,
+        ...(recordId ? { recordId } : {}),
         ...(crmObject ? { crmObject } : {}),
         ...(taskReminders?.length ? { taskReminders } : {}),
         ...(timeZone ? { timeZone } : {}),

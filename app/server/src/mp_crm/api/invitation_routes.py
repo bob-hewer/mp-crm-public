@@ -7,7 +7,7 @@ from fastapi import APIRouter, Request
 from pydantic import Field, JsonValue, SecretStr
 
 from mp_crm.api.auth_policy import AuthHttpPolicy
-from mp_crm.api.auth_schemas import CommandModel, RecordResponse
+from mp_crm.api.auth_schemas import CommandModel, NewRecordId, RecordResponse
 from mp_crm.api.session_boundary import SessionHttpBoundary
 from mp_crm.core.identity.invitations import Invitations
 from mp_crm.core.identity.password_reset import PasswordReset
@@ -16,6 +16,7 @@ router = APIRouter(tags=["Invitations"], route_class=DishkaRoute)
 
 
 class CreateInvitationRequest(CommandModel):
+    record_id: NewRecordId | None = Field(default=None, alias="recordId")
     email: str = Field(min_length=1, max_length=254)
     values: dict[str, JsonValue] = Field(default_factory=dict[str, JsonValue])
     title_locale: str = Field(
@@ -65,6 +66,7 @@ async def create_invitation(
             payload.email,
             dict(payload.values),
             title_locale=payload.title_locale,
+            record_id=payload.record_id,
         ),
         mutation=True,
     )

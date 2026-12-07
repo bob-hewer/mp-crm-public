@@ -21,8 +21,10 @@ from mp_crm.records.models import FieldDefinition
 if TYPE_CHECKING:
     from mp_crm.records.models import ObjectDefinition, RecordResult, ScalarValue
 
-ENVELOPE_KEYS = ("createdAt", "createdBy", "updatedAt", "updatedBy")
+RECORD_ID_FIELD = "recordId"
+ENVELOPE_KEYS = (RECORD_ID_FIELD, "createdAt", "createdBy", "updatedAt", "updatedBy")
 AUTHOR_KEYS = frozenset({"createdBy", "updatedBy"})
+UUID_ENVELOPE_KEYS = AUTHOR_KEYS | {RECORD_ID_FIELD}
 AUTHOR_FILTER_OPERATORS = ("eq", "ne", "in", "not_in", "is_null", "is_not_null")
 _PRESENTATION = (
     "create",
@@ -47,7 +49,7 @@ def envelope_field_sources() -> dict[str, dict[str, object]]:
     """Canonical authoring defaults; omission in an installed source means these."""
     return {
         key: {
-            "type": "short_text" if key in AUTHOR_KEYS else "datetime",
+            "type": "short_text" if key in UUID_ENVELOPE_KEYS else "datetime",
             "required": False,
             "storage": "envelope",
             "editability": "read_only",
@@ -184,14 +186,15 @@ def readable_field(definition: ObjectDefinition, key: str) -> FieldDefinition:
 def record_envelope_value(record: RecordResult, key: str) -> ScalarValue:
     if key in record.hidden_envelope_fields:
         return None
+    if key == RECORD_ID_FIELD:
+        return str(record.draft_record_id or record.id)
     if key == "createdAt":
         return record.created_at
     if key == "updatedAt":
         return record.updated_at
-    if key == "createdBy":
-        return None if record.created_by is None else str(record.created_by)
-    if key == "updatedBy":
-        return None if record.updated_by is None else str(record.updated_by)
+    if key in AUTHOR_KEYS:
+        author = record.created_by if key == "createdBy" else record.updated_by
+        return None if author is None else str(author)
     return None
 
 

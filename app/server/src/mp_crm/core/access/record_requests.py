@@ -15,6 +15,7 @@ class RecordCreate:
     title_locale: str = "en"
     crm_object: str | None = None
     task_reminders: ReminderRules = ()
+    record_id: UUID | None = None
 
 
 @dataclass(frozen=True, slots=True)

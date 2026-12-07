@@ -16,6 +16,7 @@ from mp_crm.records.dynamic_values import DynamicOperand
 from mp_crm.records.errors import fail_value
 from mp_crm.records.field_catalogue import (
     ENVELOPE_KEYS,
+    RECORD_ID_FIELD,
     readable_field,
     record_field_value,
     record_field_values,
@@ -54,6 +55,8 @@ def record_candidate(
                 if field.has_default and not field.computed
             }
         )
+        if RECORD_ID_FIELD in draft:
+            values[RECORD_ID_FIELD] = draft[RECORD_ID_FIELD]
     declared = {field.key for field in definition.fields}
     return values | {
         key: value

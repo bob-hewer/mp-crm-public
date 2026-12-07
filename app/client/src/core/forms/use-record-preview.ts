@@ -23,6 +23,7 @@ export function useRecordPreview(
   record: () => RecordEnvelope | undefined,
   draft: () => RecordValues | null,
   inputs: () => readonly DraftPreviewInput[],
+  draftRecordId: () => string | undefined = () => undefined,
 ) {
   const api = requireInjection(recordsPort);
   const labels = useLabels();
@@ -48,6 +49,7 @@ export function useRecordPreview(
         active(),
         metadata(),
         record()?.id,
+        draftRecordId(),
         record()?.version,
         // Virtual dependencies can change the projection without a version bump.
         record()?.values,
@@ -63,13 +65,17 @@ export function useRecordPreview(
       )
         return;
       previous = signature;
-      const nextIdentity = `${metadata().key}:${record()?.id}:${metadata().modelRevision}:${metadata().policyRevision}`;
+      const nextIdentity = `${metadata().key}:${record()?.id ?? draftRecordId()}:${metadata().modelRevision}:${metadata().policyRevision}`;
       if (identity !== nextIdentity) {
         controller.reset();
         identity = nextIdentity;
       }
       const entries = inputs();
-      if (!active() || !outputs.value.length || !entries.length) {
+      const previewIdentity =
+        !record() &&
+        !!draftRecordId() &&
+        (dependencies.value === null || dependencies.value.has('recordId'));
+      if (!active() || !outputs.value.length || (!entries.length && !previewIdentity)) {
         controller.reset();
         return;
       }
@@ -86,6 +92,7 @@ export function useRecordPreview(
       const body = {
         modelRevision: metadata().modelRevision,
         recordId: record()?.id,
+        draftRecordId: record() ? undefined : draftRecordId(),
         expectedVersion: record()?.version,
         timeZone: effectiveZone(labels.timeZone.value),
       };
@@ -93,7 +100,7 @@ export function useRecordPreview(
         // Compilation/copies happen only for the last draft after the quiet window.
         const values = draft();
         if (values === null) return null;
-        if (!Object.keys(values).length) {
+        if (!Object.keys(values).length && !previewIdentity) {
           controller.reset();
           return null;
         }

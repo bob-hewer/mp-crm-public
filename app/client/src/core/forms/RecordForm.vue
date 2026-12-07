@@ -80,6 +80,7 @@ const props = defineProps<{
   original?: RecordValues;
   remote?: RecordChanges;
   record?: RecordEnvelope;
+  draftRecordId?: string;
   layout?: LayoutDocument;
   preset?: RecordValues;
   choices?: CreationChoices;
@@ -329,6 +330,7 @@ provide(
     () => props.remote?.record ?? props.record,
     () => previewDraft.value,
     () => previewInputs.value,
+    () => props.draftRecordId,
   ),
 );
 const ruleValues = computed<RecordValues>(() => {
@@ -345,7 +347,7 @@ const ruleValues = computed<RecordValues>(() => {
     if (!fieldsByKey.value.has(key)) continue;
     values[key] = parsedEntry(key).value;
   }
-  return recordFieldValues(props.descriptor.fields, props.record, values);
+  return recordFieldValues(props.descriptor.fields, props.record, values, props.draftRecordId);
 });
 const formValues = computed(() =>
   Object.fromEntries(
@@ -390,6 +392,7 @@ provide(fieldRuleContext, {
   ),
   metadata: computed(() => props.descriptor),
   record: computed(() => props.record),
+  draftRecordId: computed(() => props.draftRecordId),
 });
 function state(field: FieldDescriptor) {
   const values = ruleValues.value;
@@ -513,7 +516,7 @@ watch(dirty, (value) => emit('dirty', value), {
 function initialValue(field: FieldDescriptor): unknown {
   if (field.computed && props.remote) return props.remote.record.values[field.key];
   if (field.storage === 'envelope' || field.key.startsWith('$'))
-    return recordFieldValue(field, props.record);
+    return recordFieldValue(field, props.record, props.draftRecordId);
   return props.original === undefined ? field.valueSchema?.default : props.original[field.key];
 }
 function entry(field: FieldDescriptor): DraftEntry {

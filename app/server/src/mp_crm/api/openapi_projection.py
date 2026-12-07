@@ -10,8 +10,8 @@ from typing import cast
 
 from mp_crm.api.access_schemas import (
     CreateRecordRequest,
+    RecordCreationRequest,
     UpdateValuesRequest,
-    ValuesRequest,
 )
 from mp_crm.api.error_contract import document_errors
 from mp_crm.api.openapi_values import query_schema, record_schema
@@ -51,7 +51,7 @@ def _schemas(item: dict[str, object]) -> dict[str, object]:
     key = str(item["key"])
     prefix = "MpEntity_" + key + "_"
     values = cast("dict[str, dict[str, object]]", item["valuesSchemas"])
-    create_model = CreateRecordRequest if key == "Task" else ValuesRequest
+    create_model = CreateRecordRequest if key == "Task" else RecordCreationRequest
     create = create_model.model_json_schema(by_alias=True)
     patch = UpdateValuesRequest.model_json_schema(by_alias=True)
     for operation, mode in ((create, "create"), (patch, "patch")):

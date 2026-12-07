@@ -41,6 +41,7 @@
   "create": "Create",
   "createInOptions": "Allow creation in columns",
   "createLayout": "Createlayout",
+  "recordId": "UUID",
   "createdAt": "Created at",
   "createdBy": "Created by",
   "crmWorkspace": "CRM",

@@ -95,6 +95,7 @@ export class PresentationsApi {
     idempotencyKey: string,
     timeZone?: string,
     titleLocale?: string,
+    recordId?: string,
   ) {
     return this.http.request(`/api/views/${segment(key)}/kanban/create`, recordSchema, {
       method: 'POST',
@@ -102,6 +103,7 @@ export class PresentationsApi {
         modelRevision,
         optionKey,
         values,
+        ...(recordId ? { recordId } : {}),
         ...(timeZone ? { timeZone } : {}),
         ...(titleLocale ? { titleLocale } : {}),
       },

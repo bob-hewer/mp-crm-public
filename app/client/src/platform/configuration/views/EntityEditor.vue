@@ -113,7 +113,7 @@ const systemFields = computed(() => [
     type:
       source.config?.['referenceTarget'] === 'User'
         ? labels.t('user')
-        : labels.t('fieldType_datetime'),
+        : labels.t(`fieldType_${source.type}`),
   })),
 ]);
 const activeFields = computed(() =>

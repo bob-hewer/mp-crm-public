@@ -68,6 +68,8 @@ class OptionQueries:
         record_id: UUID | None = None,
         expected_version: int | None = None,
         purpose: OptionPurpose = "select",
+        *,
+        draft_record_id: UUID | None = None,
     ) -> dict[str, object]:
         async def operation() -> dict[str, object]:
             if len(values) > MAX_DRAFT_FIELDS:
@@ -92,7 +94,12 @@ class OptionQueries:
             if purpose == "filter":
                 if not field.query_filter:
                     raise AccessDeniedError
-                if values or record_id is not None or expected_version is not None:
+                if (
+                    values
+                    or record_id is not None
+                    or expected_version is not None
+                    or draft_record_id is not None
+                ):
                     fail_value("Filter options do not accept a record draft")
                 current = None
                 draft: dict[str, object] = {}
@@ -104,7 +111,7 @@ class OptionQueries:
                 current = await self._row(decision, record_id, expected_version)
                 draft = typed_draft(decision, values)
                 if current is None:
-                    draft = creation_candidate(decision, draft, actor)
+                    draft = creation_candidate(decision, draft, actor, draft_record_id)
             result = await self.availability.resolve(
                 decision, field, current, draft, purpose
             )

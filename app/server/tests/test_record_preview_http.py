@@ -6,6 +6,7 @@ from decimal import Decimal
 from http import HTTPStatus
 from typing import TYPE_CHECKING, cast
 from unittest.mock import AsyncMock, patch
+from uuid import uuid4
 
 import pytest
 from sqlalchemy import func, select
@@ -17,6 +18,7 @@ from mp_crm.records.writer import RecordWriter
 from tests.test_access_postgres import (
     assign_test_role,
     permission_rules,
+    replay_key,
     setup_access_scenario,
 )
 from tests.test_auth_postgres import run_http_scenario
@@ -114,6 +116,84 @@ def test_scalar_preview_exact_create_update_and_revision_fences(storage: str) ->
         assert await execution_counts(harness) == before
         # The ordinary GET is observed and itself adds record.read to the journal.
         assert (await client.get(url)).json() == saved
+
+    run_http_scenario(scenario)
+
+
+def test_draft_record_uuid_is_used_in_preview_create_query_and_retry() -> None:
+    async def scenario(client: httpx.AsyncClient, harness: IdentityHarness) -> None:
+        case = await setup_access_scenario(client, harness)
+        source = scalar_document()
+        fields = cast("dict[str, dict[str, object]]", source["fields"])
+        fields["identityCopy"] = {
+            "type": "short_text",
+            "storage": "virtual",
+            "formula": {"enabled": True, "expression": "recordId"},
+        }
+        await apply_test_definitions(harness, [source])
+        url = "/api/records/CalcScalar"
+        metadata = await client.get("/api/metadata/objects/CalcScalar")
+        assert metadata.status_code == HTTPStatus.OK, metadata.text
+        draft_id = str(uuid4())
+        payload = {
+            "modelRevision": metadata.json()["modelRevision"],
+            "values": {"name": "Draft UUID"},
+        }
+        before = await execution_counts(harness)
+        preview = await client.post(
+            f"{url}/preview",
+            headers=case.admin_headers,
+            json={**payload, "draftRecordId": draft_id},
+        )
+        assert preview.status_code == HTTPStatus.OK, preview.text
+        assert preview.json()["values"]["identityCopy"] == draft_id
+        assert await execution_counts(harness) == before
+
+        mixed = await client.post(
+            f"{url}/preview",
+            headers=case.admin_headers,
+            json={**payload, "draftRecordId": draft_id, "recordId": draft_id},
+        )
+        assert mixed.status_code == HTTPStatus.UNPROCESSABLE_ENTITY, mixed.text
+
+        headers = case.admin_headers | {"Idempotency-Key": replay_key("draft-identity")}
+        create = {**payload, "recordId": draft_id}
+        response = await client.post(url, headers=headers, json=create)
+        assert response.status_code == HTTPStatus.CREATED, response.text
+        row = response.json()
+        assert row["id"] == draft_id
+        assert row["recordId"] == draft_id
+        assert row["values"]["identityCopy"] == draft_id
+        assert "recordId" not in row["values"]
+
+        replay = await client.post(url, headers=headers, json=create)
+        assert replay.status_code == HTTPStatus.CREATED, replay.text
+        assert replay.json()["id"] == draft_id
+        changed = await client.post(
+            url, headers=headers, json={**create, "recordId": str(uuid4())}
+        )
+        assert changed.status_code == HTTPStatus.CONFLICT, changed.text
+        duplicate = await client.post(url, headers=case.admin_headers, json=create)
+        assert duplicate.status_code == HTTPStatus.CONFLICT, duplicate.text
+
+        patch_response = await client.patch(
+            f"{url}/{draft_id}",
+            headers=case.admin_headers,
+            json={
+                **payload,
+                "expectedVersion": row["version"],
+                "values": {"recordId": str(uuid4())},
+            },
+        )
+        assert patch_response.status_code == HTTPStatus.FORBIDDEN, patch_response.text
+
+        filtered = await client.post(
+            f"{url}/query",
+            headers=case.admin_headers,
+            json={"filters": [{"field": "recordId", "op": "eq", "value": draft_id}]},
+        )
+        assert filtered.status_code == HTTPStatus.OK, filtered.text
+        assert [item["recordId"] for item in filtered.json()["items"]] == [draft_id]
 
     run_http_scenario(scenario)
 
