@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Fixed
+
+- Show monthly task charts at their intended height and keep chart tooltips within compact widgets.
+
 ## 0.1.0-alpha.1
 
 Initial public experimental release of MP CRM.

@@ -7,16 +7,18 @@ import hashlib
 import logging
 import time
 import tracemalloc
+from contextlib import aclosing
 from typing import TYPE_CHECKING
 
-import httpx
 import pytest
+from aiohttp import web
 
+from mp_crm.bootstrap.collaboration_provider import blob_storage
 from mp_crm.core.config import Settings
 from mp_crm.files.i_storage import StorageError
-from mp_crm.files.storage import BlobStorage
 from mp_crm.files.streams import CHUNK_BYTES, blob_spool
 from mp_crm.records.errors import ValueValidationError
+from tests.test_blob_storage import storage_test_server
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
@@ -35,8 +37,10 @@ def test_concurrent_near_limit_files_have_bounded_memory(
     tmp_path: Path, concurrency: int
 ) -> None:
     async def scenario() -> None:
-        async with httpx.AsyncClient() as client:
-            storage = BlobStorage(Settings(file_storage_root=tmp_path), client)
+        async with aclosing(
+            blob_storage(Settings(file_storage_root=tmp_path))
+        ) as provider:
+            storage = await anext(provider)
             stop = asyncio.Event()
             gaps: list[float] = []
 
@@ -108,38 +112,26 @@ def test_spool_size_failure_and_cancellation_close_input() -> None:
     asyncio.run(scenario())
 
 
-def test_s3_stream_signs_digest_and_does_not_buffer_download() -> None:
-    class Chunks(httpx.AsyncByteStream):
-        async def __aiter__(self) -> AsyncGenerator[bytes]:
-            async for chunk in content():
-                yield chunk
+def test_s3_stream_signs_digest_and_bounds_transfer_memory() -> None:
+    async def respond(request: web.Request) -> web.StreamResponse:
+        if request.method == "PUT":
+            assert request.content_length == FILE_BYTES
+            digest = hashlib.sha256()
+            async for chunk in request.content.iter_chunked(CHUNK_BYTES):
+                digest.update(chunk)
+            assert request.headers["x-amz-content-sha256"] == digest.hexdigest()
+            return web.Response()
+        response = web.StreamResponse(headers={"Content-Length": str(FILE_BYTES)})
+        await response.prepare(request)
+        async for chunk in content():
+            await response.write(chunk)
+        return response
 
     async def scenario() -> None:
-        async def respond(request: httpx.Request) -> httpx.Response:
-            if request.method == "PUT":
-                assert request.headers["content-length"] == str(FILE_BYTES)
-                digest = hashlib.sha256()
-                assert isinstance(request.stream, httpx.AsyncByteStream)
-                async for chunk in request.stream:
-                    digest.update(chunk)
-                assert request.headers["x-amz-content-sha256"] == digest.hexdigest()
-                return httpx.Response(200)
-            return httpx.Response(200, stream=Chunks())
-
-        async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
-            storage = BlobStorage(
-                Settings.model_validate(
-                    {
-                        "s3_endpoint": "https://storage.test",
-                        "s3_bucket": "test",
-                        "s3_access_key": "test",
-                        "s3_secret_key": "test",
-                    }
-                ),
-                client,
-            )
-            async with blob_spool() as source:
-                await source.fill(content(), FILE_BYTES)
+        async with storage_test_server(respond) as (storage, _), blob_spool() as source:
+            await source.fill(content(), FILE_BYTES)
+            tracemalloc.start()
+            try:
                 await storage.put_stream(
                     "ab/ab", source.chunks(), source.size, source.checksum
                 )
@@ -148,6 +140,10 @@ def test_s3_stream_signs_digest_and_does_not_buffer_download() -> None:
                         storage.stream(storage.backend, "ab/ab"), FILE_BYTES
                     )
                     assert target.checksum == source.checksum
+                _, peak = tracemalloc.get_traced_memory()
+            finally:
+                tracemalloc.stop()
+            assert peak < FILE_BYTES // 2
 
     asyncio.run(scenario())
 
@@ -155,43 +151,45 @@ def test_s3_stream_signs_digest_and_does_not_buffer_download() -> None:
 @pytest.mark.parametrize("cancel", [False, True])
 def test_slow_or_failed_s3_read_closes_response(*, cancel: bool) -> None:
     async def scenario() -> None:
-        entered, closed = asyncio.Event(), asyncio.Event()
+        release = asyncio.Event()
+        connections: list[asyncio.Transport] = []
 
-        class Held(httpx.AsyncByteStream):
-            async def __aiter__(self) -> AsyncGenerator[bytes]:
-                yield b"x" * CHUNK_BYTES
-                entered.set()
-                if cancel:
-                    await asyncio.Event().wait()
-                message = "storage interrupted"
-                raise httpx.ReadError(message)
+        async def respond(request: web.Request) -> web.StreamResponse:
+            peer = request.transport
+            assert peer is not None
+            connections.append(peer)
+            response = web.StreamResponse(headers={"Content-Length": str(FILE_BYTES)})
+            await response.prepare(request)
+            await response.write(b"x" * CHUNK_BYTES)
+            await release.wait()
+            peer.abort()
+            return response
 
-            async def aclose(self) -> None:
-                closed.set()
-
-        async with httpx.AsyncClient(
-            transport=httpx.MockTransport(lambda _: httpx.Response(200, stream=Held()))
-        ) as client:
-            storage = BlobStorage(
-                Settings.model_validate(
-                    {
-                        "s3_endpoint": "https://storage.test",
-                        "s3_bucket": "test",
-                        "s3_access_key": "test",
-                        "s3_secret_key": "test",
-                    }
-                ),
-                client,
-            )
-            async with blob_spool() as spool:
-                task = asyncio.create_task(
-                    spool.fill(storage.stream(storage.backend, "ab/ab"), FILE_BYTES)
-                )
-                await entered.wait()
-                if cancel:
-                    task.cancel()
-                with pytest.raises(asyncio.CancelledError if cancel else StorageError):
-                    await task
-            assert closed.is_set()
+        async with storage_test_server(respond) as (storage, _):
+            try:
+                async with aclosing(storage.stream(storage.backend, "ab/ab")) as stream:
+                    received = 0
+                    while received < CHUNK_BYTES:
+                        received += len(await anext(stream))
+                    task = asyncio.create_task(_next_chunk(stream))
+                    await asyncio.sleep(0)
+                    assert not task.done()
+                    if cancel:
+                        task.cancel()
+                    else:
+                        release.set()
+                    with pytest.raises(
+                        asyncio.CancelledError if cancel else StorageError
+                    ):
+                        await task
+                async with asyncio.timeout(5):
+                    while not connections[0].is_closing():  # noqa: ASYNC110 - Observe the remote socket closing.
+                        await asyncio.sleep(0.01)
+            finally:
+                release.set()
 
     asyncio.run(scenario())
+
+
+async def _next_chunk(stream: AsyncGenerator[bytes]) -> bytes:
+    return await anext(stream)

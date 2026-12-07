@@ -20,7 +20,7 @@ const instance = mkdtempSync(join(tmpdir(), 'mp-crm-release-smoke-'));
 // Keep internal service aliases within the 63-character DNS label limit.
 const project = 'mp-crm-release-' + randomUUID().slice(0, 8);
 const origin = `https://localhost:${await loopbackPort()}`;
-const email = 'admin@ci.test';
+const email = 'admin@ci.example.org';
 const password = randomUUID();
 const bundle = join(instance, '.runtime', 'releases', evidence.version);
 const crm = join(instance, 'deploy/crm.sh');

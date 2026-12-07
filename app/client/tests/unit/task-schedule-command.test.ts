@@ -92,3 +92,39 @@ it('requires separate confirmation for each successor reduced to a milestone', a
   await expect(saved).rejects.toMatchObject({ name: 'AbortError' });
   expect(sent.every((call) => call.path.endsWith('/preview'))).toBe(true);
 });
+
+it('checks the field owner again before applying a schedule after preview', async () => {
+  const id = '49919b81-0cc2-4127-8cb8-7eb1f0b7b9ad';
+  const record = {
+    objectKey: 'Task',
+    id,
+    version: 5,
+    values: {},
+    createdAt: '',
+    updatedAt: '',
+    deletedAt: null,
+    createdBy: null,
+    updatedBy: null,
+  };
+  let release!: () => void;
+  const wait = new Promise<void>((resolve) => (release = resolve));
+  const requests: string[] = [];
+  const http: IHttpClient = {
+    async request(path, decoder) {
+      requests.push(path);
+      if (path.endsWith('/preview')) {
+        await wait;
+        return decoder.parse({ ...preview, changes: [] });
+      }
+      return decoder.parse({ ...preview, changes: [], record });
+    },
+  };
+  let complete = true;
+  const schedules = new TaskSchedules(http, vi.fn());
+  const saving = schedules.update(id, input, () => complete);
+  expect(requests.map((path) => path.split('/').pop())).toEqual(['preview']);
+  complete = false;
+  release();
+  await expect(saving).rejects.toMatchObject({ name: 'AbortError' });
+  expect(requests.map((path) => path.split('/').pop())).toEqual(['preview']);
+});

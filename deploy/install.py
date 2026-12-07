@@ -29,6 +29,7 @@ from install_i18n import tr
 TOOLS = Path(__file__).resolve().parent
 REPO = "https://github.com/bob-hewer/mp-crm-public.git"
 PROJECT = re.compile(r"[a-z0-9][a-z0-9_-]{0,47}")
+INVALID_BOOTSTRAP_EMAIL = 65  # mp-crm-install rejected a new administrator email.
 TTY = None
 ANSWERS = None
 
@@ -138,19 +139,6 @@ def valid_domain(value):
         and "." in domain
         and not domain.endswith(".localhost")
         and domain.rsplit(".", 1)[1][0].isalpha()
-    )
-
-
-def valid_email(value):
-    local, separator, domain = value.strip().lower().partition("@")
-    atom = r"[a-z0-9!#$%&'*+/=?^_`{|}~-]+"
-    return bool(
-        separator
-        and len(value.strip()) <= 254
-        and re.fullmatch(rf"{atom}(?:\.{atom})*", local)
-        and valid_host(domain)
-        and "." in domain
-        and re.fullmatch(r"[a-z]{2,63}", domain.rsplit(".", 1)[1])
     )
 
 
@@ -525,8 +513,16 @@ class Administrator:
     generated: bool
 
 
+def ask_administrator_email():
+    def has_mailbox_parts(value):
+        local, _, domain = value.strip().partition("@")
+        return bool(local and domain)
+
+    return ask("Administrator email", valid=has_mailbox_parts).strip().lower()
+
+
 def account():
-    email = ask("Administrator email", valid=valid_email).strip().lower()
+    email = ask_administrator_email()
     username = ask(
         "Login (at least 8 letters, digits, dots or underscores)",
         "administrator",
@@ -1089,7 +1085,7 @@ def start(root, state, credentials=None, *, database_admin=None):
     pending = pending_password(root)
     password = None
     if state["phase"] == "initialize":
-        arguments = [state.get("email") or ask("Administrator email", valid=bool)]
+        arguments = [state.get("email") or ask_administrator_email()]
         if "username" in state:
             arguments.extend([state["username"], state["display_name"]])
         if credentials:
@@ -1102,7 +1098,18 @@ def start(root, state, credentials=None, *, database_admin=None):
                 secret=True,
                 valid=lambda x: 14 <= len(x) <= 1024,
             )
-        run(crm + ["initialize", *arguments], cwd=root, data=password + "\n")
+        while True:
+            try:
+                run(crm + ["initialize", *arguments], cwd=root, data=password + "\n")
+                break
+            except subprocess.CalledProcessError as error:
+                if error.returncode != INVALID_BOOTSTRAP_EMAIL:
+                    raise
+            say("The application rejected the administrator email. Enter a different address.")
+            arguments[0] = state["email"] = ask_administrator_email()
+            # Service startup can fail after bootstrap commits. Resume must use
+            # the address from the latest attempt that could create the account.
+            store_state(root, state)
         state["phase"] = "verify"
         store_state(root, state)
     else:

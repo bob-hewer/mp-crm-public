@@ -6,6 +6,8 @@ export function clientRevision(): Plugin {
   let revision = randomUUID();
   return {
     name: 'mp-crm-client-revision',
+    // Vite already updates or reloads the page when HMR is enabled.
+    apply: (config, { command }) => command === 'build' || config.server?.hmr === false,
     transformIndexHtml() {
       return [
         { tag: 'meta', attrs: { name: 'mp-crm-revision', content: revision }, injectTo: 'head' },

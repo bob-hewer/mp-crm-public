@@ -1,5 +1,8 @@
 import { parseFormula } from '@core/formulas/expression-parser';
-import { expect, it } from 'vitest';
+import { FormulaNumber } from '@core/formulas/formula-number';
+import { compileLocalExpression } from '@core/formulas/local-expression';
+import { describe, expect, it } from 'vitest';
+import formulaCases from '../fixtures/formula-cases.json';
 import {
   analyzeExpression,
   bindingAnalysis,
@@ -212,4 +215,43 @@ it('extracts real references only and excludes plain strings and quoted path-lik
   ).toThrow();
   expect(() => bindingAnalysis({ $template: '{{ 1 }}'.repeat(33) })).toThrow();
   expect(() => bindingAnalysis({ $template: 'text {{ "unfinished }}' })).toThrow();
+});
+
+describe('shared formula conformance', () => {
+  it.each(formulaCases.expressions)('$name', ({ source, expected }) => {
+    const actual = compileLocalExpression(source).evaluate((reference) => {
+      throw new Error(`Unexpected local reference: ${reference}`);
+    });
+    if (expected === null) {
+      expect(actual).toBeNull();
+      return;
+    }
+    expect(actual).toBeInstanceOf(FormulaNumber);
+    const number = actual as FormulaNumber;
+    expect([String(number.numerator), String(number.denominator)]).toEqual(expected);
+  });
+
+  it.each(formulaCases.programs)('$name', ({ source, references }) => {
+    expect([...parseFormula(source)].sort()).toEqual(references);
+  });
+
+  it.each(formulaCases.limits)(
+    '$name',
+    ({ left, body, right, accept, reject, rejectSuffix, clientError }) => {
+      expect(parseFormula(left.repeat(accept) + body + right.repeat(accept))).toEqual([]);
+      expect(() =>
+        parseFormula(left.repeat(reject) + body + right.repeat(reject) + (rejectSuffix ?? '')),
+      ).toThrow(expect.objectContaining({ labelKey: clientError }));
+    },
+  );
+
+  it('bounds normalized numeric bit widths', () => {
+    const { accepted, rejected } = formulaCases.numericBits;
+    const allowed = 1n << BigInt(accepted - 1);
+    const oversized = 1n << BigInt(rejected - 1);
+    expect(new FormulaNumber(allowed, 1n).numerator).toBe(allowed);
+    expect(new FormulaNumber(1n, allowed).denominator).toBe(allowed);
+    expect(() => new FormulaNumber(oversized, 1n)).toThrow(RangeError);
+    expect(() => new FormulaNumber(1n, oversized)).toThrow(RangeError);
+  });
 });

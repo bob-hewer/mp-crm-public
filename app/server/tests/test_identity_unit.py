@@ -31,6 +31,7 @@ from mp_crm.core.identity.user_state import account_email, is_administrator
 from mp_crm.core.identity.validation import (
     normalize_display_name,
     normalize_email,
+    normalize_identifier,
     validate_password,
     validate_version,
 )
@@ -211,6 +212,10 @@ def _services() -> tuple[
 
 def test_identity_normalization_preserves_password() -> None:
     assert normalize_email("  Admin@Example.COM  ") == "admin@example.com"
+    assert (
+        normalize_email(" USER@XN--BCHER-KVA.Example.COM ")
+        == "user@xn--bcher-kva.example.com"
+    )
     assert normalize_display_name("  Дмитрий  ") == "Дмитрий"
     validate_password(password_value())
     assert password_value().startswith("  ")
@@ -231,6 +236,28 @@ def test_identity_normalization_preserves_password() -> None:
 def test_identity_invalid_email(value: str) -> None:
     with pytest.raises(IdentityValidationError):
         normalize_email(value)
+
+
+def test_new_email_keeps_the_254_character_address_limit() -> None:
+    address = "a" * 242 + "@example.com"
+    assert normalize_email(address) == address
+    with pytest.raises(IdentityValidationError):
+        normalize_email("a" + address)
+
+
+@pytest.mark.parametrize(
+    "address",
+    [
+        "user@example.test",
+        "user@example.local",
+        "user@xn--a.example.com",
+        "user@ab--cd.example.com",
+    ],
+)
+def test_new_email_policy_does_not_change_legacy_lookup(address: str) -> None:
+    with pytest.raises(IdentityValidationError):
+        normalize_email(address)
+    assert normalize_identifier(f" {address.upper()} ") == address
 
 
 @pytest.mark.parametrize("value", ["", "short", "x" * 1025, "\ud800" * 14])

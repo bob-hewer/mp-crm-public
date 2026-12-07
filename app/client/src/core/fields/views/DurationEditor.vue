@@ -12,7 +12,7 @@ import { useLabels } from '@core/i18n/use-labels';
 import type { ControlProps } from './control-props';
 const uiText = useUiText();
 const props = defineProps<ControlProps>();
-const control = useDormantControl(() => props.dormant);
+const { bind: control } = useDormantControl(() => props.dormant);
 const emit = defineEmits<{ change: [value: string | boolean] }>();
 const labels = useLabels();
 const controls = useControlFocus(

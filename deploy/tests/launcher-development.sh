@@ -20,6 +20,20 @@ set -euo pipefail
 if [[ $1 == build ]]; then exit 0; fi
 args=("$@")
 for index in "${!args[@]}"; do
+  if [[ ${args[index]} == run && -n ${CRM_TEST_INSTALL_STATUS:-} ]]; then
+    IFS= read -r input
+    if [[ " ${args[*]:index+1} " == *' db-tools psql '* ]]; then
+      printf 't\n'
+      if [[ $input == *pg_try_advisory_lock* ]]; then
+        IFS= read -r release
+        [[ $release == '\q' ]]
+        printf 'released\n' > "$CRM_TEST_CLAIM"
+        exit "${CRM_TEST_CLAIM_STATUS:-0}"
+      fi
+      exit
+    fi
+    exit "$CRM_TEST_INSTALL_STATUS"
+  fi
   if [[ ${args[index]} == up ]]; then
     "${CRM_TEST_DOCKER:?}" "${args[@]:0:index}" config --format json |
       python3 -c '
@@ -40,7 +54,7 @@ export PATH="$temporary:$PATH"
 
 project="launcher-contract-${temporary##*.}"
 project=${project,,}
-trap 'rm -f -- "$root/.runtime/compose-$project.lock"; rm -rf -- "$temporary"' EXIT
+trap 'rm -f -- "$root/.runtime/compose-$project.lock" "$root/.runtime/initialize-$project"; rm -rf -- "$temporary"' EXIT
 launcher=(bash "$root/deploy/crm.sh" --env-file "$temporary/.env" --project-name "$project" --development)
 standard=$("${launcher[@]}" start)
 [[ $standard == *'api-private'* && $standard != *'api-published'* ]]
@@ -54,6 +68,24 @@ fi
 
 diagnostic=$("${launcher[@]}" --override "$root/compose.local.yaml" start)
 [[ $diagnostic == *'api-published'* && $diagnostic != *'api-private'* ]]
+
+# The next attempt must see a released external claim. Launcher failures must
+# stay distinguishable from the installer status reserved for a rejected email.
+for install_status in 65 1 0; do
+  rm -f -- "$temporary/claim"
+  status=0
+  result=$(CRM_TEST_INSTALL_STATUS="$install_status" CRM_TEST_CLAIM="$temporary/claim" \
+    MP_CRM_DATABASE_HOST=external-pg.example.org "${launcher[@]}" --external-postgres \
+    initialize admin@example.org <<< disposable-only) || status=$?
+  [[ $status == "$install_status" && -f $temporary/claim ]]
+  if (( install_status == 0 )); then [[ $result == *'start '* ]]; else [[ -z $result ]]; fi
+done
+status=0
+CRM_TEST_INSTALL_STATUS=65 CRM_TEST_CLAIM="$temporary/claim" CRM_TEST_CLAIM_STATUS=65 \
+  MP_CRM_DATABASE_HOST=external-pg.example.org "${launcher[@]}" --external-postgres \
+  initialize admin@example.org <<< disposable-only 2>"$temporary/claim-error" || status=$?
+[[ $status == 2 && $(<"$temporary/claim-error") == *'Cannot release the external database installation lock'* ]]
+
 # Resolve a relocated, source-free bundle through the same public launcher path
 # used after an atomic update. An ambient image override cannot replace its pin.
 instance="$temporary/new-instance"

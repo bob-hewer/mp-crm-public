@@ -205,6 +205,45 @@ test('schedule settings preserve the first execution time and recurring interval
   await expect(timeZone).toHaveText(zone);
   await expect(segments).toHaveText(start);
 });
+test('an unfinished workflow timer blocks saving and publication until the same date is restored', async ({
+  page,
+}) => {
+  await page.clock.setFixedTime(new Date('2026-03-20T14:30:00Z'));
+  await page.goto(`${fixture}/tests/fixtures/workflow-editor.html`);
+  await choose(page, 'Триггер', 'Расписание');
+  const firstRun = page
+    .getByRole('group', { name: 'Первый запуск', exact: true })
+    .and(page.locator(':not([data-slot])'));
+  const month = firstRun.locator('[data-segment="month"]');
+  const save = page.getByRole('button', { name: 'Сохранить черновик', exact: true });
+  const publish = page.getByRole('button', { name: 'Опубликовать', exact: true });
+  await page
+    .getByLabel('Повторять каждые N минут (пусто — один запуск)', { exact: true })
+    .fill('30');
+  await expect(month).toHaveText('03');
+  await save.click();
+  await expect(page.getByText('Сохранено · редакция 2')).toBeVisible();
+  const readSnapshot = () => page.evaluate(() => Reflect.get(window, 'workflowFixtureSnapshot')());
+  const saved = await readSnapshot();
+
+  await month.press('Backspace');
+  await expect(month).toHaveAttribute('data-placeholder', '');
+  await save.click();
+  await expect(firstRun).toHaveAttribute('aria-invalid', 'true');
+  await expect(page.getByText('Сохранено · редакция 2')).toBeVisible();
+  await publish.click();
+  await expect(firstRun).toHaveAttribute('aria-invalid', 'true');
+  await expect(page.getByText('Сохранено · редакция 2')).toBeVisible();
+  expect(await readSnapshot()).toEqual(saved);
+
+  await month.press('0');
+  await month.press('3');
+  await expect(month).toHaveText('03');
+  await expect(firstRun).toHaveAttribute('aria-invalid', 'false');
+  await publish.click();
+  await expect(page.getByText('Сохранено · редакция 4')).toBeVisible();
+  expect(await readSnapshot()).toEqual(saved);
+});
 test('action settings survive draft reopen and action buttons respect position', async ({
   page,
 }) => {
