@@ -47,7 +47,16 @@ def merge(left: str, right: str) -> str:
 def kind(field_type: str) -> str:
     if field_type in {"integer", "decimal", "currency"}:
         return "number"
-    if field_type in {"short_text", "long_text", "enum", "url", "email", "phone"}:
+    if field_type in {
+        "short_text",
+        "long_text",
+        "enum",
+        "url",
+        "email",
+        "phone",
+        "uuid",
+        "auto_number",
+    }:
         return "string"
     if field_type in {
         "string_array",

@@ -22,7 +22,7 @@ class RecordWriteAccess:
     system_commands: frozenset[str] = frozenset()
     workflow_tasks: bool = False
 
-    def check(
+    def check(  # noqa: C901 - ordered gates for ordinary and trusted writes
         self,
         definition: ObjectDefinition,
         action: str,
@@ -42,6 +42,8 @@ class RecordWriteAccess:
             check_placement_values(values, placement)
         for key in values:
             field = definition.field(key)
+            if field.generated:
+                fail_rule("is generated and cannot be supplied", field=key)
             if field.computed:
                 fail_rule("is calculated and cannot be supplied", field=key)
             if field.archived:

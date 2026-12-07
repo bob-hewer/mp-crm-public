@@ -14,6 +14,7 @@ from mp_crm.core.configuration.backup_archive import (
 from mp_crm.core.configuration.backup_plan import RestorePlan
 from mp_crm.core.configuration.backup_projection import Row
 from mp_crm.orm.configuration.backup_records import BackupRecordTable
+from mp_crm.records.index_definitions import storage_indexes
 
 if TYPE_CHECKING:
     from uuid import UUID
@@ -27,7 +28,9 @@ async def unique_record_issues(
         descriptor = tables.get(owner)
         if not descriptor or not changed:
             continue
-        indexes = [index for index in descriptor.definition.indexes if index.unique]
+        indexes = [
+            index for index in storage_indexes(descriptor.definition) if index.unique
+        ]
         if not indexes:
             continue
         resulting = plan.installed_records.get(owner, {}) | changed

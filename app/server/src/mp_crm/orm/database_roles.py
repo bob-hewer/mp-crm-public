@@ -131,6 +131,7 @@ _PUBLISHER_WRITE = frozenset(
         "mp_runtime_cache_revision",
         "mp_durable_job",
         "mp_crm_task_root_backfill",
+        "mp_record_number_counter",
         "mp_blob_deletion",
         "mp_kanban_position",
         "mp_kanban_board",
@@ -160,7 +161,7 @@ def _runtime_access(name: str) -> str:
         "mp_workflow_action",
     }:
         return "SELECT"
-    if name == "mp_phone_defaults":
+    if name in {"mp_phone_defaults", "mp_record_number_counter"}:
         return "SELECT, UPDATE"
     if name == "mp_execution_runtime":
         return "SELECT, INSERT, UPDATE"

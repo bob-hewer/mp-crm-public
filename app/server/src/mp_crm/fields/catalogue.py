@@ -1,29 +1,33 @@
 """Supported value families and bounded native representation limits."""
 
-SCALAR_TYPES = frozenset(
-    {
-        "short_text",
-        "long_text",
-        "rich_text",
-        "image",
-        "attachments",
-        "integer",
-        "decimal",
-        "currency",
-        "boolean",
-        "date",
-        "datetime",
-        "duration",
-        "enum",
-        "multi_enum",
-        "url",
-        "email",
-        "phone",
-        "multi_email",
-        "multi_phone",
-        "multi_url",
-        "string_array",
-    }
+GENERATED_TYPES = frozenset({"uuid", "auto_number"})
+SCALAR_TYPES = (
+    frozenset(
+        {
+            "short_text",
+            "long_text",
+            "rich_text",
+            "image",
+            "attachments",
+            "integer",
+            "decimal",
+            "currency",
+            "boolean",
+            "date",
+            "datetime",
+            "duration",
+            "enum",
+            "multi_enum",
+            "url",
+            "email",
+            "phone",
+            "multi_email",
+            "multi_phone",
+            "multi_url",
+            "string_array",
+        }
+    )
+    | GENERATED_TYPES
 )
 ARRAY_TYPES = frozenset(
     {
@@ -36,7 +40,9 @@ ARRAY_TYPES = frozenset(
     }
 )
 RELATION_TYPES = frozenset({"relation", "relation_many"})
-TEXT_TYPES = frozenset({"short_text", "long_text", "url", "email", "phone"})
+TEXT_TYPES = (
+    frozenset({"short_text", "long_text", "url", "email", "phone"}) | GENERATED_TYPES
+)
 CONTACT_TYPES = frozenset({"email", "phone", "multi_email", "multi_phone"})
 ALL_TYPES = SCALAR_TYPES | RELATION_TYPES
 SHORT_TEXT_LIMIT = 500  # Preserve the already-applied Python VARCHAR(500) contract.

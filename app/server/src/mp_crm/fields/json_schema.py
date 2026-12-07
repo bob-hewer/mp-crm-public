@@ -73,6 +73,8 @@ def _text_schema(field: FieldDefinition) -> dict[str, object]:
     schema: dict[str, object] = {"type": "string"}
     if field.type in {"date", "datetime"}:
         schema["format"] = "date" if field.type == "date" else "date-time"
+    elif field.type == "uuid":
+        schema["format"] = "uuid"
     elif field.type == "enum":
         schema["enum"] = list(option_keys(field.config))
     elif field.type == "url":
@@ -81,7 +83,7 @@ def _text_schema(field: FieldDefinition) -> dict[str, object]:
         schema["format"] = "email"
     elif field.type == "phone":
         schema["pattern"] = PHONE_PATTERN
-    if field.type == "short_text":
+    if field.type in {"short_text", "auto_number"}:
         schema["maxLength"] = SHORT_TEXT_LIMIT
     for key in ("minLength", "maxLength"):
         if key in field.config:

@@ -33,6 +33,7 @@ from sqlalchemy.sql.sqltypes import TypeEngine
 from mp_crm.fields.catalogue import RELATION_TYPES
 from mp_crm.orm.field_constraints import field_constraint
 from mp_crm.records.errors import fail_definition
+from mp_crm.records.index_definitions import physical_index_name, storage_indexes
 from mp_crm.records.models import ObjectDefinition
 from mp_crm.records.naming import physical_table_name
 
@@ -61,6 +62,24 @@ fields_table = Table(
     Column("required", Boolean, nullable=False),
     Column("has_default", Boolean, nullable=False),
     Column("default_value", JSON, nullable=True),
+)
+record_number_counters = Table(
+    "mp_record_number_counter",
+    SYSTEM_METADATA,
+    Column(
+        "field_id",
+        Uuid[UUID],
+        ForeignKey(fields_table.c.id, ondelete="CASCADE"),
+        primary_key=True,
+    ),
+    Column("last_value", BigInteger, nullable=False),
+    Column("reserved_end", BigInteger, nullable=False),
+    Column("last_backfill_value", BigInteger, nullable=False),
+    CheckConstraint(
+        "-1 <= last_backfill_value AND last_backfill_value <= reserved_end "
+        "AND reserved_end <= last_value",
+        name="ck_record_number_range",
+    ),
 )
 identity_table = Table(
     "record_identity",
@@ -373,6 +392,8 @@ def ensure_publication_storage(connection: Connection) -> None:
 # factories rather than preconstructing every unused type for each column.
 _COLUMN_TYPE_FACTORIES: dict[str, Callable[[], object]] = {
     "short_text": lambda: String(500),
+    "uuid": lambda: String(36),
+    "auto_number": lambda: String(500),
     "long_text": Text,
     "rich_text": JSONB,
     "image": JSONB,
@@ -430,8 +451,8 @@ def record_table(
             constraint = field_constraint(table, field)
             if constraint is not None:
                 table.append_constraint(constraint)
-    for index in definition.indexes:
-        name = f"ix_{definition.key}_{index.key}"
+    for index in storage_indexes(definition):
+        name = physical_index_name(definition.key, index.key)
         if len(name.encode("utf-8")) > POSTGRES_IDENTIFIER_MAX_BYTES:
             fail_definition("Physical index name exceeds PostgreSQL identifier length")
         indexed_columns = tuple(table.c[key] for key in index.fields)

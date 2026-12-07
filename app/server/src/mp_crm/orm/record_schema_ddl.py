@@ -15,6 +15,7 @@ from mp_crm.orm.system_publication import (
 )
 from mp_crm.records.codec import decode
 from mp_crm.records.errors import fail_definition
+from mp_crm.records.index_definitions import physical_index_name
 from mp_crm.records.storage import (
     POSTGRES_IDENTIFIER_MAX_BYTES,
     active_identity_order_index,
@@ -161,7 +162,9 @@ def evolve_record_table(  # noqa: C901 - ordered DDL transition guard
     after = record_table(change.definition)
     old_indexes = {str(index.name): index for index in before.indexes}
     for definition in change.removed_indexes:
-        old_indexes[f"ix_{change.before.key}_{definition.key}"].drop(connection)
+        old_indexes[physical_index_name(change.before.key, definition.key)].drop(
+            connection
+        )
     for field in change.deletions:
         if field.type in RELATION_TYPES:
             continue
@@ -212,7 +215,9 @@ def _apply_constraints_and_indexes(
             )
     new_indexes = {str(index.name): index for index in after.indexes}
     for definition in change.added_indexes:
-        new_indexes[f"ix_{change.definition.key}_{definition.key}"].create(connection)
+        new_indexes[physical_index_name(change.definition.key, definition.key)].create(
+            connection
+        )
 
 
 def _normalize_two_state_columns(

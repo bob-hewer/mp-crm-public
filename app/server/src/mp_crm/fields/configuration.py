@@ -16,6 +16,7 @@ from mp_crm.fields.catalogue import (
     BIGINT_MAX,
     BIGINT_MIN,
     DURATION_MAX_SECONDS,
+    GENERATED_TYPES,
     MAX_ARRAY_ITEMS,
     MAX_ENUM_OPTIONS,
     MAX_LENGTH_CONFIG,
@@ -25,6 +26,7 @@ from mp_crm.fields.catalogue import (
     PHONE_FORMATS,
     SHORT_TEXT_LIMIT,
 )
+from mp_crm.fields.generated import normalize_generated_config
 from mp_crm.options.rules import normalize_option_rules
 from mp_crm.options.sources import normalize_source, resolve_source
 from mp_crm.records.errors import fail_definition
@@ -300,11 +302,13 @@ def _configure_options(
     return shared
 
 
-def normalize_config(
+def normalize_config(  # noqa: C901 - closed scalar configuration dispatch
     kind: str, raw: object, *, option_catalogs: tuple[Catalog, ...] = ()
 ) -> dict[str, object]:
     if not is_string_object(raw):
         fail_definition("Field config must be a JSON object")
+    if kind in GENERATED_TYPES:
+        return normalize_generated_config(kind, raw)
     config = deepcopy(raw)
     allowed = _allowed_configuration(kind) | {"pipelineRole", "pipelinePolicyRevision"}
     if set(config) - allowed:

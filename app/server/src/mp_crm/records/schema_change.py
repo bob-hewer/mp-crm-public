@@ -9,6 +9,7 @@ from mp_crm.fields.catalogue import RELATION_TYPES
 from mp_crm.fields.configuration import option_keys
 from mp_crm.fields.contact_migration import is_contact_conversion, is_contact_projection
 from mp_crm.records.errors import fail_definition
+from mp_crm.records.index_definitions import storage_indexes
 from mp_crm.records.removals import NO_REMOVALS, SchemaRemovals
 from mp_crm.relations.models import relation_identity
 
@@ -252,8 +253,8 @@ def plan_changes(  # noqa: C901, PLR0913 - explicit native transition authorizat
                 contact_projection=projection,
             )
         )
-    old_indexes = {index.key: index for index in applied.indexes}
-    new_indexes = {index.key: index for index in candidate.indexes}
+    old_indexes = {index.key: index for index in storage_indexes(applied)}
+    new_indexes = {index.key: index for index in storage_indexes(definition)}
     removed = tuple(
         index for key, index in old_indexes.items() if new_indexes.get(key) != index
     )

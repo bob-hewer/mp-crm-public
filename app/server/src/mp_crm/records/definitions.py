@@ -13,7 +13,7 @@ from mp_crm.core.contracts.value_shapes import (
     is_string_object,
     is_text,
 )
-from mp_crm.fields.catalogue import ALL_TYPES
+from mp_crm.fields.catalogue import ALL_TYPES, GENERATED_TYPES, TEXT_TYPES
 from mp_crm.fields.configuration import normalize_config
 from mp_crm.options.models import Catalog
 from mp_crm.options.rule_conditions import validate_option_rules
@@ -87,50 +87,56 @@ _PRESENTATION_PROPERTIES = frozenset(
         "inlineEditable",
     }
 )
-_FILTERABLE_TYPES = frozenset(
-    {
-        "relation",
-        "relation_many",
-        "lookup",
-        "rollup",
-        "short_text",
-        "long_text",
-        "integer",
-        "decimal",
-        "currency",
-        "boolean",
-        "date",
-        "datetime",
-        "duration",
-        "enum",
-        "multi_enum",
-        "url",
-        "email",
-        "phone",
-        "multi_email",
-        "multi_phone",
-    }
+_FILTERABLE_TYPES = (
+    frozenset(
+        {
+            "relation",
+            "relation_many",
+            "lookup",
+            "rollup",
+            "short_text",
+            "long_text",
+            "integer",
+            "decimal",
+            "currency",
+            "boolean",
+            "date",
+            "datetime",
+            "duration",
+            "enum",
+            "multi_enum",
+            "url",
+            "email",
+            "phone",
+            "multi_email",
+            "multi_phone",
+        }
+    )
+    | GENERATED_TYPES
 )
-_SORTABLE_TYPES = frozenset(
-    {
-        "lookup",
-        "rollup",
-        "short_text",
-        "long_text",
-        "integer",
-        "decimal",
-        "currency",
-        "boolean",
-        "date",
-        "datetime",
-        "duration",
-        "enum",
-        "url",
-        "email",
-        "phone",
-    }
+_SORTABLE_TYPES = (
+    frozenset(
+        {
+            "lookup",
+            "rollup",
+            "short_text",
+            "long_text",
+            "integer",
+            "decimal",
+            "currency",
+            "boolean",
+            "date",
+            "datetime",
+            "duration",
+            "enum",
+            "url",
+            "email",
+            "phone",
+        }
+    )
+    | GENERATED_TYPES
 )
-_SEARCHABLE_TYPES = frozenset({"short_text", "long_text", "url", "email", "phone"})
+_SEARCHABLE_TYPES = TEXT_TYPES
 
 
 def parse_definition(
@@ -307,7 +313,7 @@ def _field_modes(
     return required, str(editability), archived, actual_storage
 
 
-def _parse_field(
+def _parse_field(  # noqa: C901 - metadata flags and type contracts share validation
     key: str, raw: object, option_catalogs: tuple[Catalog, ...], object_key: str
 ) -> FieldDefinition:
     field = _field_document(key, raw)
@@ -323,6 +329,11 @@ def _parse_field(
         fail_definition("Field config must be an object")
     calculation = calculation_spec(field_type, field.get("formula"), raw_config)
     computed = calculation is not None and calculation.enabled
+    generated = field_type in GENERATED_TYPES
+    if generated and (required or "defaultValue" in field or calculation is not None):
+        fail_definition(
+            "Generated fields must be optional and without defaults or formulas"
+        )
     if actual_storage == "virtual" and not computed:
         fail_definition("Only enabled calculations can use virtual storage")
     if computed and (required or "defaultValue" in field):
@@ -372,13 +383,13 @@ def _parse_field(
         required,
         "defaultValue" in field,
         field.get("defaultValue"),
-        str(editability),
+        "read_only" if generated else editability,
         config,
         archived,
         str(actual_storage),
         calculation,
         api_read=api["read"],
-        api_write=api["write"],
+        api_write=api["write"] and not generated,
         query_filter=query["filter"],
         query_sort=query["sort"],
         query_search=query["search"],
@@ -388,7 +399,7 @@ def _parse_field(
         presentation_list=presentation["list"] and field_type != "rich_text",
         presentation_layout_editor=presentation["layoutEditor"],
         copyable=presentation["copyable"],
-        inline_editable=presentation["inlineEditable"],
+        inline_editable=presentation["inlineEditable"] and not generated,
         show_in_feed=bool(field.get("showInFeed", False)),
         rules=parse_field_rules(field["rules"]) if "rules" in field else {},
         hidden=bool(field.get("hidden", False)),

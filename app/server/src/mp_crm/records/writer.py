@@ -42,6 +42,11 @@ from mp_crm.records.field_catalogue import record_field_values
 from mp_crm.records.field_editing import RecordEditGate
 from mp_crm.records.field_rules import validate_rule_values
 from mp_crm.records.filter_matcher import ConditionContext
+from mp_crm.records.generated_values import (
+    MAX_GENERATED_FILL_SIZE,
+    GeneratedFieldFillBatch,
+    generated_field_fingerprint,
+)
 from mp_crm.records.lifecycle import (
     TRASH_EDGE_BATCH,
     TRASH_RETENTION,
@@ -271,6 +276,7 @@ class RecordWriter:
                 title_locale=title_locale,
                 allocate_title=True,
             )
+            await self._repository.generate_values(definition, normalized)
             created = await self._repository.create(
                 definition,
                 normalized,
@@ -324,6 +330,68 @@ class RecordWriter:
                     self, definition, None, completed, actor_id
                 )
             return completed
+
+        with record_operation(frozenset({object_key})):
+            return await self._unit_of_work.execute(operation)
+
+    async def fill_generated_field_batch(  # noqa: PLR0913 - explicit job fence and cursor
+        self,
+        object_key: str,
+        field_id: UUID,
+        *,
+        actor_id: UUID,
+        expected_fingerprint: str,
+        limit: int,
+        after: tuple[datetime, UUID] | None = None,
+    ) -> GeneratedFieldFillBatch:
+        """Fill one page with identity version updates and effects in its UoW."""
+        if not 1 <= limit <= MAX_GENERATED_FILL_SIZE:
+            fail_value("Generated field fill page size must be from 1 to 100")
+
+        async def operation() -> GeneratedFieldFillBatch:
+            await self._prepare_calculations()
+            definition = await self._registry.get(self._repository.session, object_key)
+            field = next(
+                (item for item in definition.fields if item.id == field_id), None
+            )
+            if (
+                definition.archived
+                or field is None
+                or field.archived
+                or not field.generated
+                or generated_field_fingerprint(field) != expected_fingerprint
+            ):
+                fail_conflict(
+                    "Published generated field changed after fill was requested"
+                )
+            rows, done = await self._repository.generated_fill_page(
+                definition, field, after=after, limit=limit
+            )
+            references: set[RecordReference] = set()
+            for record, value in rows:
+                await self._repository.update_values(
+                    definition,
+                    record.id,
+                    {field.key: value},
+                    record.version + 1,
+                    record.deleted_at,
+                    actor_id=mutation_author(actor_id),
+                )
+                references.add(RecordReference(object_key, record.id))
+            if self._calculations is not None and references:
+                changed = frozenset(references)
+                changed_fields = frozenset({field.key, "updatedAt", "updatedBy"})
+                await self._calculations.changed(
+                    changed,
+                    changed,
+                    changed_fields=dict.fromkeys(changed, changed_fields),
+                )
+            if rows:
+                last = rows[-1][0]
+                return GeneratedFieldFillBatch(
+                    len(rows), (last.created_at, last.id), done
+                )
+            return GeneratedFieldFillBatch(0, after, done)
 
         with record_operation(frozenset({object_key})):
             return await self._unit_of_work.execute(operation)
@@ -937,6 +1005,9 @@ class RecordWriter:
         definition: ObjectDefinition, values: dict[str, object]
     ) -> dict[str, ScalarValue]:
         RecordWriter._check_keys(definition, values)
+        for key in values:
+            if definition.field(key).generated:
+                fail_value(f"Generated field {key!r} cannot be changed")
         return {
             key: decode(definition.field(key), value) for key, value in values.items()
         }
