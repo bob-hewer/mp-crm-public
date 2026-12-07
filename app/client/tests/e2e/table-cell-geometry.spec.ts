@@ -721,6 +721,9 @@ test('the persisted date pattern matches table display and editing without chang
   await expect(page.locator('[data-date-view]').getByRole('textbox')).toHaveValue(
     '2026/ноября/30 - 10.00',
   );
+  await expect(cell.locator('.table-value-preview__text')).toHaveText('2026/ноября/30 - 10.00');
+  await expect(segments).toHaveCount(0);
+  await cell.locator('.table-value-preview__edit').click();
   await expect.poll(contents).toBe('2026/ноября/30 - 10.00');
   await cell.locator('[data-segment="minute"]').click();
   await expect.poll(contents).toBe('2026/ноября/30 - 10.00');
@@ -738,6 +741,7 @@ test('the persisted date pattern updates the named month from keyboard editing',
     .locator('[data-column-key="start"]');
   const month = cell.locator('[data-segment="month"]');
   const outside = page.getByRole('heading', { name: 'Геометрия ячеек' });
+  await cell.locator('.table-value-preview__edit').click();
   await month.click();
   await month.press('ArrowUp');
   await expect(month).toHaveText('декабря');
@@ -746,6 +750,7 @@ test('the persisted date pattern updates the named month from keyboard editing',
   await expect(page.locator('[data-date-view]').getByRole('textbox')).toHaveValue(
     '2026/декабря/30 - 10.00',
   );
+  await cell.locator('.table-value-preview__edit').click();
   await month.click();
   await month.press('0');
   await month.press('1');
@@ -768,7 +773,10 @@ test('the persisted date pattern keeps a partial time as a draft until explicitl
     .locator('[data-column-key="start"]');
   const minute = cell.locator('[data-segment="minute"]');
   const outside = page.getByRole('heading', { name: 'Геометрия ячеек' });
-  await expect(empty.locator('[data-segment="month"]')).toBeEmpty();
+  await expect(empty.locator('.table-value-preview__text')).toBeEmpty();
+  await empty.locator('.table-value-preview__edit').click();
+  await expect(empty.locator('[data-segment="month"]')).toHaveAttribute('data-placeholder', '');
+  await cell.locator('.table-value-preview__edit').click();
   await minute.click();
   await minute.press('Backspace');
   await expect(minute).toHaveAttribute('data-placeholder', '');
@@ -779,7 +787,9 @@ test('the persisted date pattern keeps a partial time as a draft until explicitl
   await cell.locator('[data-clear-value]').click();
   await outside.click();
   await expect(page.locator('[data-saved-date]')).toHaveText('null');
-  await expect(cell.locator('[data-segment="month"]')).toBeEmpty();
+  await expect(cell.locator('.table-value-preview__text')).toBeEmpty();
+  await cell.locator('.table-value-preview__edit').click();
+  await expect(cell.locator('[data-segment="month"]')).toHaveAttribute('data-placeholder', '');
 });
 
 test('the persisted date pattern does not save an incomplete new date', async ({ page }) => {
@@ -789,7 +799,9 @@ test('the persisted date pattern does not save an incomplete new date', async ({
     .filter({ hasText: 'Запись 2' })
     .locator('[data-column-key="start"]');
   const year = cell.locator('[data-segment="year"]');
-  await expect(year).toBeEmpty();
+  await expect(cell.locator('.table-value-preview__text')).toBeEmpty();
+  await cell.locator('.table-value-preview__edit').click();
+  await expect(year).toHaveAttribute('data-placeholder', '');
   await year.click();
   await year.press('2');
   await expect(year).toHaveText('0002');
