@@ -329,36 +329,26 @@ for (const variant of ['standard', 'full']) {
       'href',
       'mailto:service1@example.com',
     );
-    await expect(projected.getByRole('textbox')).toHaveAttribute('readonly', '');
+    await expect(projected.locator('input, textarea, [contenteditable="true"]')).toHaveCount(0);
+    await expect(native.getByRole('link')).toHaveAttribute('href', 'mailto:order@example.com');
     const geometry = (row: typeof native) =>
       row.evaluate((shell) => {
         const label = shell.querySelector('.record-field-heading')!;
         const value = label.nextElementSibling!;
         const rect = shell.getBoundingClientRect();
+        const control = shell.querySelector('.record-control')!;
+        const text = document.createRange();
+        text.selectNodeContents(shell.querySelector('a.field-link')!);
         return [
           rect.height,
           label.firstElementChild!.getBoundingClientRect().left - rect.left,
           value.getBoundingClientRect().left - rect.left,
-
+          text.getBoundingClientRect().left - control.getBoundingClientRect().left,
           label.firstElementChild!.getBoundingClientRect().top - rect.top,
           getComputedStyle(label.firstElementChild!).fontSize,
         ];
       });
     expect(await geometry(projected)).toEqual(await geometry(native));
-    const inset = await projected.evaluate((shell) => {
-      const input = shell.querySelector('input')!;
-      const style = getComputedStyle(input);
-      const text = document.createRange();
-      text.selectNodeContents(shell.querySelector('a')!);
-      return {
-        text: text.getBoundingClientRect().left,
-        input:
-          input.getBoundingClientRect().left +
-          parseFloat(style.borderLeftWidth) +
-          parseFloat(style.paddingLeft),
-      };
-    });
-    expect(inset.text).toBe(inset.input);
   });
 }
 

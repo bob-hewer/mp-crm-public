@@ -11,6 +11,8 @@ import { sameValue } from '@core/records/value-equality';
 import RecordDraftScope from '@core/forms/RecordDraftScope.vue';
 import FieldEditingNotice from '@core/fields/FieldEditingNotice.vue';
 import { RichTextHandler } from '@core/fields/handlers/rich-text-handler';
+import RichTextValue from '@core/fields/views/RichTextValue.vue';
+import { richTextBlocksPort } from '@core/fields/rich-text-blocks';
 import { fieldsPort, recordsPort } from '@core/runtime/ports';
 import { useRecordActions } from '@core/records/use-record-actions';
 import { FieldHighlights } from '@core/fields/field-highlight';
@@ -167,8 +169,9 @@ function setup(
               }
             : {}),
           ...(options.editing ? { [fieldEditingPort as symbol]: options.editing } : {}),
+          [richTextBlocksPort as symbol]: { extensions: [], suggestions: [] },
           [fieldsPort as symbol]: {
-            resolve: () => ({ handler: new RichTextHandler(), edit: input, read: {} }),
+            resolve: () => ({ handler: new RichTextHandler(), edit: input, read: RichTextValue }),
           },
           [recordsPort as symbol]: {
             get: async () => row.value,
@@ -233,18 +236,33 @@ it.each([
   expect(scope.vm.snapshot().entries).toEqual({});
 });
 
-it.each([false, true])(
-  'retains the readonly rich editor in card=%s without writing',
-  async (card) => {
-    const test = setup({ readonly: true, card });
-    await flushPromises();
-    expect(test.wrapper.findAll('textarea')).toHaveLength(2);
-    expect(test.wrapper.get('textarea[data-field="body"]').attributes('disabled')).toBeDefined();
-    expect(test.wrapper.find('[aria-label="edit"]').exists()).toBe(false);
-    await vi.advanceTimersByTimeAsync(1600);
-    expect(test.update).not.toHaveBeenCalled();
-  },
-);
+it('retains the disabled rich editor outside cards without writing', async () => {
+  const test = setup({ readonly: true });
+  await flushPromises();
+  expect(test.wrapper.findAll('textarea')).toHaveLength(2);
+  expect(test.wrapper.get('textarea[data-field="body"]').attributes('disabled')).toBeDefined();
+  expect(test.wrapper.find('[aria-label="edit"]').exists()).toBe(false);
+  await vi.advanceTimersByTimeAsync(1600);
+  expect(test.update).not.toHaveBeenCalled();
+});
+
+it('renders readonly rich text in a card without an editor or writes', async () => {
+  const test = setup({ readonly: true, card: true });
+  await flushPromises();
+  const field = test.wrapper.get('[data-field-key="body"]');
+  const document = field.get('.rich-text-document--read');
+  expect(document.get('h1').text()).toBe('Heading');
+  expect(document.get('strong').text()).toBe('Bold');
+  expect(field.find('textarea, [contenteditable="true"], [aria-label="edit"]').exists()).toBe(
+    false,
+  );
+  expect(test.wrapper.get('textarea[data-field="second"]').attributes('disabled')).toBeUndefined();
+  await document.trigger('click');
+  await vi.advanceTimersByTimeAsync(1600);
+  expect(test.update).not.toHaveBeenCalled();
+  expect(test.row.value.values.body).toEqual(serverDocument);
+});
+
 it('card rich text cancels on Escape and commits on Enter without automatic writes', async () => {
   const test = setup({ card: true });
   const field = test.wrapper.get('[data-field-key="body"]');

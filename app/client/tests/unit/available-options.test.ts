@@ -10,6 +10,7 @@ import RecordForm from '@core/forms/RecordForm.vue';
 import RecordDraftScope from '@core/forms/RecordDraftScope.vue';
 import TableRecordField from '@core/records/views/TableRecordField.vue';
 import EnumEditor from '@core/fields/views/EnumEditor.vue';
+import EnumValue from '@core/fields/views/EnumValue.vue';
 import MultiEnumEditor from '@core/fields/views/MultiEnumEditor.vue';
 import OptionPill from '@core/ui/OptionPill.vue';
 import TextEditor from '@core/fields/views/TextEditor.vue';
@@ -131,7 +132,7 @@ function fixture(
     resolve: (descriptor: ReturnType<typeof field>) => ({
       ...runtime.resolve(descriptor),
       ...(descriptor.resultType === 'enum'
-        ? { handler: new EnumHandler(), edit: EnumEditor }
+        ? { handler: new EnumHandler(), edit: EnumEditor, read: EnumValue }
         : descriptor.resultType === 'multi_enum'
           ? { handler: new ArrayHandler(), edit: MultiEnumEditor }
           : descriptor.resultType === 'string_array'
@@ -429,8 +430,10 @@ describe('shared available options in real controls', () => {
     closers.push(() => view.unmount());
     await flushPromises();
     expect(setup.calls).toHaveLength(0);
-    await view.get('button[aria-label^="choice:"]').trigger('focusin');
+    view.get<HTMLButtonElement>('button[aria-label="choice"]').element.focus();
     await flushPromises();
+    const editor = view.get<HTMLButtonElement>('button[aria-label^="choice:"]');
+    expect(document.activeElement).toBe(editor.element);
     expect(setup.calls.at(-1)).toMatchObject({ recordId: record.id, expectedVersion: 7 });
     expect(view.emitted('dirty')?.at(-1)).toEqual([false]);
   });
