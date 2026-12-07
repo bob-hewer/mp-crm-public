@@ -12,7 +12,7 @@ Column reordering uses the [shared pointer adapter](UI_COMPONENTS.md#pointer-dra
 
 For the default view, the server selects relation previews from the published list layout. Caching that layout leaves the page request key stable so reopening the same filtered view can reuse its result. Personal column selections can request specific relation previews. Publishing a list layout refreshes the affected object’s table pages and record widgets, which also include the layout in their responses.
 
-Inline edits use the common field draft and mutation lifecycle. Bulk commands bind the target set to the authorized selection contract.
+Desktop table cells display field values until the user enters editing with pointer or keyboard. The inline editor is then mounted with the common field draft and mutation lifecycle. A focused editor or unresolved draft stays mounted across viewport changes. Dungeon Master warms registered editor modules for the visible editable columns after the first result paints. Bulk commands bind the target set to the authorized selection contract.
 
 ## Global row coloring
 

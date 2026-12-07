@@ -13,8 +13,9 @@ test('first relation focus resumes editing after the baseline finishes loading',
   const row = page.locator('tr[data-virtual-item]').first();
   const cell = row.locator('[data-column-key="owner"]');
   const input = cell.locator('input');
-  await expect(input).toHaveValue('Анна Смирнова');
-  await input.focus();
+  await expect(cell.getByText('Анна Смирнова', { exact: true })).toBeVisible();
+  await expect(input).toHaveCount(0);
+  await cell.locator('.table-value-preview__edit').click({ position: { x: 190, y: 12 } });
   await expect(page.locator('html')).toHaveAttribute(
     'data-pending-owner-snapshot',
     (await row.getAttribute('data-virtual-item'))!,
@@ -40,7 +41,8 @@ for (const mode of ['ordinary', 'popup', 'mini']) {
     const row = rows.first();
     const cell = row.locator('[data-column-key="owner"]');
     const input = cell.locator('input');
-    await expect(input).toHaveValue('Анна Смирнова');
+    await expect(cell.getByText('Анна Смирнова', { exact: true })).toBeVisible();
+    await expect(input).toHaveCount(0);
     if (mode === 'popup')
       await page
         .getByRole('dialog')
@@ -56,10 +58,14 @@ for (const mode of ['ordinary', 'popup', 'mini']) {
       next: await rows.nth(1).boundingBox(),
       cell: await cell.boundingBox(),
     };
-    await input.focus();
+    await cell.locator('.table-value-preview__edit').focus();
+    await expect(input).toBeFocused();
     await expect(input).not.toHaveAttribute('readonly');
     await cell.locator('[data-clear-value]').click();
-    await rows.nth(1).locator('[data-column-key="code"] input').focus();
+    await rows
+      .nth(1)
+      .locator('[data-column-key="code"] .record-control')
+      .click({ position: { x: 80, y: 12 } });
     await expect(cell.locator('input')).toHaveAttribute('aria-invalid', 'true');
     await cell.locator('input').focus();
     await expect(cell.locator('input')).toHaveAttribute('aria-invalid', 'true');
@@ -75,7 +81,10 @@ for (const mode of ['ordinary', 'popup', 'mini']) {
     expect(
       await page.locator('[data-field-error-tooltip]').evaluate((element) => element.closest('td')),
     ).toBeNull();
-    await rows.nth(1).locator('[data-column-key="code"] input').focus();
+    await rows
+      .nth(1)
+      .locator('[data-column-key="code"] .record-control')
+      .click({ position: { x: 80, y: 12 } });
     await cell.locator('input').hover();
     await expect(page.locator('[data-field-error-tooltip]')).toContainText(
       'Проверьте введённые значения и повторите попытку.',
@@ -85,7 +94,7 @@ for (const mode of ['ordinary', 'popup', 'mini']) {
     await page.keyboard.press('Escape');
     await expect(cell.locator('input')).toHaveAttribute('aria-expanded', 'false');
     await page.keyboard.press('Escape');
-    await expect(cell.locator('input')).toHaveValue('Анна Смирнова');
-    await expect(cell.locator('input')).not.toHaveAttribute('aria-invalid', 'true');
+    await expect(cell.locator('input')).toHaveCount(0);
+    await expect(cell.getByText('Анна Смирнова', { exact: true })).toBeVisible();
   });
 }

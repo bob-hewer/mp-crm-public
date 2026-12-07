@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useUiText } from '@core/i18n/ui-text';
-import { computed, provide, ref, watch } from 'vue';
+import { computed, inject, nextTick, onScopeDispose, provide, ref, watch } from 'vue';
 import QuietButton from '@core/ui/QuietButton.vue';
 import UModal from '@nuxt/ui/components/Modal.vue';
 import type { FieldDescriptor, ObjectDescriptor } from '@core/metadata/contracts';
@@ -11,6 +11,12 @@ import RecordField from './RecordField.vue';
 import FieldValue from '@core/fields/FieldValue.vue';
 import RecordFieldShell from '@core/ui/RecordFieldShell.vue';
 import AppIcon from '@core/ui/AppIcon.vue';
+import { inlineDraftContext } from '@core/forms/inline-draft-context';
+import PreviewFieldValue from '@core/forms/PreviewFieldValue.vue';
+import { recordFieldValue } from '@core/layouts/record-layout';
+import { isAllDayCalendarField } from '@core/presentation/calendar/event-projection';
+import { editableFieldControl } from '@core/ui/focus-field-control';
+import { useInlineRecordField } from '../use-inline-record-field';
 const uiText = useUiText();
 const props = defineProps<{
   field: FieldDescriptor;
@@ -19,6 +25,86 @@ const props = defineProps<{
   previewLimit?: number;
 }>();
 const labels = useLabels();
+const { values, editable } = useInlineRecordField(props);
+const draft = inject(inlineDraftContext, undefined);
+const root = ref<HTMLElement>();
+const trigger = ref<HTMLButtonElement>();
+const editing = ref(false);
+const handingOffFocus = ref(false);
+const hasDraft = computed(() => Boolean(draft?.get?.(props.field.key)));
+const workingHours = computed(
+  () =>
+    props.field.key === 'workingHours' &&
+    ['PlanningResource', 'Performer'].includes(props.metadata.key),
+);
+const allDay = computed(() => isAllDayCalendarField(props.metadata, props.field.key, values.value));
+const value = computed(() => recordFieldValue(props.field, props.record));
+const copy = computed(
+  () =>
+    props.field.copyable &&
+    !Array.isArray(value.value) &&
+    !['enum', 'multi_enum'].includes(props.field.resultType),
+);
+let pendingFocus: MutationObserver | undefined;
+let restoreFocus = false;
+let restoringFocus = false;
+function clearPendingFocus() {
+  pendingFocus?.disconnect();
+  pendingFocus = undefined;
+  handingOffFocus.value = false;
+}
+onScopeDispose(clearPendingFocus);
+async function startEdit(openControl: boolean) {
+  if (!editable.value || editing.value || restoringFocus) return;
+  const element = root.value;
+  if (!element) return;
+  const previous = element.ownerDocument.activeElement;
+  // Keep the focused trigger attached until its replacement can receive focus.
+  // Dialog focus scopes otherwise restore focus outside the cell on removal.
+  handingOffFocus.value = true;
+  editing.value = true;
+  await nextTick();
+  if (root.value !== element || !editing.value) return;
+  const focusEditor = () => {
+    const active = element.ownerDocument.activeElement;
+    if (
+      active &&
+      active !== previous &&
+      active !== element.ownerDocument.body &&
+      !element.contains(active)
+    ) {
+      finishEdit();
+      return true;
+    }
+    const control = editableFieldControl(element);
+    if (!control) return false;
+    clearPendingFocus();
+    control.focus({ preventScroll: true });
+    if (openControl && control.matches('button, input[type="checkbox"], input[type="radio"]'))
+      control.click();
+    return true;
+  };
+  // Async field registrations can finish loading after the first Vue patch.
+  if (!focusEditor()) {
+    pendingFocus = new MutationObserver(focusEditor);
+    pendingFocus.observe(element, { childList: true, subtree: true, attributes: true });
+  }
+}
+function clickPreview(event: MouseEvent) {
+  if (event.target instanceof Element && event.target.closest('a, [data-copy-value]')) return;
+  void startEdit(true);
+}
+function finishEdit() {
+  clearPendingFocus();
+  editing.value = false;
+  if (!restoreFocus) return;
+  restoreFocus = false;
+  void nextTick(() => {
+    restoringFocus = true;
+    trigger.value?.focus({ preventScroll: true });
+    restoringFocus = false;
+  });
+}
 const expanded = ref(false);
 const activated = ref(false);
 watch(
@@ -60,6 +146,12 @@ const collection = computed(
 const previewed = computed(
   () => collection.value || ['rich_text', 'image'].includes(props.field.resultType),
 );
+const showEditor = computed(
+  () =>
+    expanded.value ||
+    workingHours.value ||
+    (!previewed.value ? editing.value || hasDraft.value : activated.value && hasDraft.value),
+);
 const previewValue = computed(() => {
   const value = props.record.values[props.field.key];
   return Array.isArray(value) ? value.slice(0, props.previewLimit ?? 2) : value;
@@ -71,7 +163,11 @@ provide(collectionPreviewContext, {
 });
 </script>
 <template>
-  <div class="table-record-field min-w-0" :class="{ 'table-record-field--expandable': expandable }">
+  <div
+    ref="root"
+    class="table-record-field min-w-0"
+    :class="{ 'table-record-field--expandable': expandable }"
+  >
     <span
       v-if="record.pendingCalculations?.includes(field.key)"
       role="status"
@@ -91,14 +187,55 @@ provide(collectionPreviewContext, {
     >
       <FieldValue :field="field" :value="previewValue" :object-key="metadata.key" />
     </RecordFieldShell>
+    <RecordFieldShell
+      v-if="!previewed && (!showEditor || handingOffFocus)"
+      compact
+      :address="{ objectKey: metadata.key, recordId: record.id, fieldKey: field.key }"
+      :data-field-key="field.key"
+      class="table-value-preview min-w-0 grow"
+      :class="{ 'table-value-preview--focus-transfer': handingOffFocus }"
+    >
+      <div
+        class="record-control table-value-preview__surface"
+        :data-field-type="field.resultType"
+        @click="clickPreview"
+      >
+        <button
+          v-if="editable"
+          ref="trigger"
+          type="button"
+          class="table-value-preview__edit"
+          :aria-label="labels.field(metadata.key, field.key)"
+          @pointerdown.prevent
+          @focus="startEdit(false)"
+          @keydown.esc="if (handingOffFocus) finishEdit();"
+        />
+        <div
+          class="table-value-preview__text"
+          :class="{ 'table-value-preview__text--editable': editable }"
+        >
+          <PreviewFieldValue
+            :field="field"
+            :value="value"
+            :object-key="metadata.key"
+            :record-id="record.id"
+            :all-day="allDay"
+            :copy="copy"
+            :control="false"
+            display-only
+          />
+        </div>
+      </div>
+    </RecordFieldShell>
     <Teleport :to="destination ?? 'body'" :disabled="!expanded || !destination">
       <div
-        v-if="!previewed || activated"
+        v-if="showEditor"
         v-show="!previewed || expanded"
         class="table-record-field__body min-w-0 grow"
+        @keydown.esc.capture="if (!expanded) restoreFocus = true;"
         :class="{ 'table-record-field__body--expanded': expanded }"
       >
-        <RecordField :field="field" :metadata="metadata" :record="record" />
+        <RecordField :field="field" :metadata="metadata" :record="record" @settled="finishEdit" />
       </div>
     </Teleport>
     <QuietButton
@@ -123,6 +260,54 @@ provide(collectionPreviewContext, {
   </div>
 </template>
 <style>
+.table-value-preview--focus-transfer {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+}
+.table-value-preview__surface {
+  position: relative;
+  width: 100%;
+  height: 100%;
+}
+.table-value-preview__edit {
+  position: absolute;
+  inset: 0;
+  cursor: text;
+}
+.table-value-preview__text {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  height: 100%;
+  min-width: 0;
+  width: 100%;
+  overflow: clip;
+  padding-inline: var(--record-field-inset, 0.625rem);
+}
+.table-value-preview__text > [data-copy-value] {
+  margin-inline-start: auto;
+  flex-shrink: 0;
+}
+.table-value-preview__surface[data-field-type='long_text']
+  .table-value-preview__text
+  > span:first-child {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: var(--table-lines);
+  overflow: hidden;
+  line-height: 20px;
+}
+.record-field-shell .table-value-preview__surface:hover [data-copy-value] {
+  opacity: 1;
+}
+.table-value-preview__text--editable {
+  pointer-events: none;
+}
+.table-value-preview__text--editable :is(a, button) {
+  pointer-events: auto;
+}
 .table-record-field__body:not(.table-record-field__body--expanded) {
   height: 100%;
   width: 100%;

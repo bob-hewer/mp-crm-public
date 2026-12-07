@@ -21,6 +21,7 @@ const props = withDefaults(
     objectKey?: string;
     control?: boolean;
     copy?: boolean;
+    displayOnly?: boolean;
     allDay?: boolean;
   }>(),
   { allDay: undefined },
@@ -74,7 +75,7 @@ const text = computed(() => {
     control
   />
   <BooleanEditor
-    v-else-if="field.resultType === 'boolean' && booleanMode(field) !== 'select'"
+    v-else-if="!displayOnly && field.resultType === 'boolean' && booleanMode(field) !== 'select'"
     :field="field"
     :input="value === true"
     read-only
@@ -133,7 +134,7 @@ const text = computed(() => {
       :field="field"
       :object-key="objectKey"
     />
-    <CopyValueButton :value="text" />
+    <CopyValueButton :value="text" :always-visible="displayOnly && field.resultType === 'phone'" />
   </div>
   <component
     v-else

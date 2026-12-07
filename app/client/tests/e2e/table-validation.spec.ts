@@ -108,3 +108,36 @@ test('scrolling a long table keeps the active inline editor and its unsaved text
     )
     .toBe(52);
 });
+
+test('table shows committed values before mounting an editor and returns to preview after saving', async ({
+  page,
+}) => {
+  await page.goto(`${fixture}/tests/fixtures/table-validation.html`);
+  const rows = page.locator('tr[data-virtual-item]');
+  await expect(rows).toHaveCount(2);
+  const first = rows.first().locator('[data-column-key="email"]');
+  const second = rows.last().locator('[data-column-key="email"]');
+  await expect(rows.locator('.inline-field-editor')).toHaveCount(0);
+  await expect(first.getByText('saved1@example.com', { exact: true })).toBeVisible();
+  await expect(second.getByText('saved2@example.com', { exact: true })).toBeVisible();
+
+  await first.locator('.record-control').click({ position: { x: 200, y: 12 } });
+  const input = first.locator('input');
+  await page.keyboard.press('ControlOrMeta+A');
+  await page.keyboard.type('saved-lazily@example.com');
+  await expect(input).toBeFocused();
+  await expect(input).toHaveValue('saved-lazily@example.com');
+  await expect(rows.locator('.inline-field-editor')).toHaveCount(1);
+  await input.press('Enter');
+  await expect(first.getByText('saved-lazily@example.com', { exact: true })).toBeVisible();
+  await expect(rows.locator('.inline-field-editor')).toHaveCount(0);
+
+  await rows.first().getByRole('button', { name: 'Запись 1' }).focus();
+  await page.keyboard.press('Tab');
+  await expect(input).toBeFocused();
+  await expect(input).toHaveValue('saved-lazily@example.com');
+  await input.press('Escape');
+  await expect(rows.locator('.inline-field-editor')).toHaveCount(0);
+  await expect(first.getByRole('button', { name: 'email', exact: true })).toBeFocused();
+  await expect(second.getByText('saved2@example.com', { exact: true })).toBeVisible();
+});

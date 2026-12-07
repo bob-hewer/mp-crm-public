@@ -27,6 +27,7 @@ const emit = defineEmits<{
     finished?: (error?: unknown) => void,
   ];
   cancel: [];
+  settled: [];
 }>();
 const root = ref<HTMLFormElement>();
 const session = shallowRef<InstanceType<typeof InlineFieldSession>>();
@@ -165,6 +166,7 @@ function settled() {
   if (props.quiet && !props.automatic && !draft?.get?.(props.field.key)) {
     initialFocus.value = undefined;
     requested.value = false;
+    emit('settled');
   }
 }
 function cancelled() {

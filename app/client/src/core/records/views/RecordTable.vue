@@ -904,6 +904,7 @@ onScopeDispose(() => {
                       :field-key="column.key"
                       :preview-limit="rowHeight === 'small' ? 1 : rowHeight === 'large' ? 4 : 2"
                       compact
+                      lazy
                     />
                     <TableRecordField
                       v-else

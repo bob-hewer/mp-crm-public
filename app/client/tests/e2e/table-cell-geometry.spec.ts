@@ -8,17 +8,19 @@ async function cellGeometry(row: Locator) {
   return row.locator('td[data-column-key]').evaluateAll((cells) =>
     cells.map((cell) => {
       const key = cell.getAttribute('data-column-key');
-      const surface = cell.querySelector(
-        key === 'name'
-          ? '.record-table-link'
-          : key === 'phone'
-            ? '.phone-control'
-            : key === 'items'
-              ? '.table-collection-preview'
-              : key === 'members'
-                ? '.relation-table-field'
-                : '.field-suggestion-control, .field-input-control, .field-temporal-control, .boolean-control, .pill-menu-trigger, input, textarea, [role="combobox"]',
-      );
+      const surface =
+        cell.querySelector('.table-value-preview__surface') ??
+        cell.querySelector(
+          key === 'name'
+            ? '.record-table-link'
+            : key === 'phone'
+              ? '.phone-control'
+              : key === 'items'
+                ? '.table-collection-preview'
+                : key === 'members' || key === 'owner'
+                  ? '.relation-table-field__preview, .relation-table-field .record-control'
+                  : '.field-suggestion-control, .field-input-control, .field-temporal-control, .boolean-control, .pill-menu-trigger, input, textarea, [role="combobox"]',
+        );
       if (!surface) throw new Error(`No control surface for ${key}`);
       const box = cell.getBoundingClientRect();
       const control = surface.getBoundingClientRect();
@@ -126,7 +128,7 @@ for (const mode of ['ordinary', 'popup']) {
     await page.goto(`${fixture}/tests/fixtures/table-cell-geometry.html?mode=${mode}&suggestions`);
     const row = page.locator('tr[data-virtual-item]').first();
     await expect(page.locator('tr[data-virtual-item]')).toHaveCount(2);
-    await expect(row.locator('[data-column-key="owner"] input')).toBeVisible();
+    await expect(row.locator('[data-column-key="owner"]').getByText('Анна Смирнова')).toBeVisible();
     if (mode === 'popup')
       await page.getByRole('dialog').evaluate(async (dialog) => {
         await Promise.all(dialog.getAnimations().map((animation) => animation.finished));
@@ -144,7 +146,8 @@ for (const mode of ['ordinary', 'popup']) {
       const email = row.locator('[data-column-key="email"]');
       await email.hover();
       await expectCellBounds(row, height);
-      await email.locator('input').focus();
+      await email.locator('.table-value-preview__edit').focus();
+      await expect(email.locator('input')).toBeFocused();
       await expectCellBounds(row, height);
       await expectInsetFocus(email.locator('.field-input-control'));
       await email.locator('input').fill('taken@example.com');
@@ -159,15 +162,18 @@ for (const mode of ['ordinary', 'popup']) {
       await expect(page.locator('[data-saved-email]')).toHaveText(`valid-${density}@example.com`);
       const after = await expectCellBounds(row, height);
       expect(after.map((field) => field.cell)).toEqual(before.map((field) => field.cell));
-      await row.locator('[data-column-key="owner"] input').focus();
+      await row.locator('[data-column-key="owner"] .table-value-preview__edit').focus();
+      await expect(row.locator('[data-column-key="owner"] input')).toBeFocused();
       await expectCellBounds(row, height);
       await page.keyboard.press('Escape');
       const phone = row.locator('[data-column-key="phone"] input[type="tel"]');
       const country = row.locator('[data-column-key="phone"] .phone-control__country');
-      await expect(phone).toHaveValue('+1 (202) 555-0123');
+      const phoneCell = row.locator('[data-column-key="phone"]');
+      await expect(phoneCell.getByText('+1 (202) 555-0123', { exact: true })).toBeVisible();
+      await expect(phone).toHaveCount(0);
       await expect(country).toHaveCount(0);
-      expect(await phone.getAttribute('placeholder')).toBeNull();
-      await phone.focus();
+      await phoneCell.locator('.table-value-preview__edit').focus();
+      await expect(phone).toBeFocused();
       await expect(country).toBeVisible();
       await expectCellBounds(row, height);
       await expectInsetFocus(row.locator('[data-column-key="phone"] .phone-control'));
@@ -203,9 +209,10 @@ test('the real mini table and its expanded popup use the same minimum row geomet
   const mini = page.locator('.related-view-widget--mini');
   const row = mini.locator('tr[data-virtual-item]').first();
   await expect(mini.locator('tr[data-virtual-item]')).toHaveCount(2);
-  await expect(row.locator('[data-column-key="owner"] input')).toBeVisible();
+  await expect(row.locator('[data-column-key="owner"]').getByText('Анна Смирнова')).toBeVisible();
   await expectCellBounds(row, 36);
-  await row.locator('[data-column-key="email"] input').focus();
+  await row.locator('[data-column-key="email"] .table-value-preview__edit').focus();
+  await expect(row.locator('[data-column-key="email"] input')).toBeFocused();
   await expectCellBounds(row, 36);
   await page.setViewportSize({ width: 1500, height: 1000 });
   await expectCellBounds(row, 36);
@@ -234,7 +241,9 @@ test('numeric, temporal, boolean and choice controls keep the same cell frame ac
   await page.goto(`${fixture}/tests/fixtures/table-cell-geometry.html?controls`);
   const row = page.locator('tr[data-virtual-item]').first();
   await expect(page.locator('tr[data-virtual-item]')).toHaveCount(2);
-  await expect(row.locator('[data-column-key="start"] .field-temporal-control')).toBeVisible();
+  await expect(
+    row.locator('[data-column-key="start"] .table-value-preview__surface'),
+  ).toBeVisible();
   for (const [density, height] of [
     ['small', 36],
     ['medium', 52],
@@ -242,15 +251,18 @@ test('numeric, temporal, boolean and choice controls keep the same cell frame ac
   ] as const) {
     await page.getByRole('combobox', { name: 'Высота строки' }).selectOption(density);
     await expectCellBounds(row, height, 8);
-    await row.locator('[data-column-key="amount"] input').focus();
+    await row.locator('[data-column-key="amount"] .table-value-preview__edit').focus();
+    await expect(row.locator('[data-column-key="amount"] input')).toBeFocused();
     await expectCellBounds(row, height, 8);
     await page.getByRole('heading', { name: 'Геометрия ячеек' }).click();
     const status = row.locator('[data-column-key="status"] .pill-menu-trigger');
-    await status.focus();
+    await row.locator('[data-column-key="status"] .table-value-preview__edit').focus();
+    await expect(status).toBeFocused();
     await expectCellBounds(row, height, 8);
     await expectNativeInsetFocus(status);
     const enabled = row.locator('[data-column-key="enabled"] [role="combobox"]');
-    await enabled.focus();
+    await row.locator('[data-column-key="enabled"] .table-value-preview__edit').focus();
+    await expect(enabled).toBeFocused();
     await expectCellBounds(row, height, 8);
     await expectNativeInsetFocus(enabled);
     await page.getByRole('heading', { name: 'Геометрия ячеек' }).click();
@@ -419,11 +431,34 @@ test('rich-text previews and read-only images fit the cell while full text remai
   }
   const expand = rich.getByRole('button', { name: 'Раскрыть rich', exact: true });
   await expand.focus();
+  await expand.evaluate((button) => {
+    button.addEventListener(
+      'keydown',
+      () => {
+        performance.mark('rich-field-open');
+        const observer = new MutationObserver(() => {
+          if (!document.querySelector('[role="dialog"] .tiptap[contenteditable="true"]')) return;
+          performance.measure('rich-field-editor-ready', 'rich-field-open');
+          observer.disconnect();
+        });
+        observer.observe(document.body, { childList: true, subtree: true, attributes: true });
+      },
+      { once: true },
+    );
+  });
   await expand.press('Enter');
   const dialog = page.getByRole('dialog');
   await expect(dialog.getByRole('button', { name: 'Полужирный', exact: true })).toBeVisible();
   await expect(dialog.locator('.tiptap')).toHaveAttribute('contenteditable', 'true');
   await expect(dialog.locator('.tiptap')).toContainText('Четвёртая строка');
+  const editorReady = await page.evaluate(
+    () => performance.getEntriesByName('rich-field-editor-ready')[0]?.duration,
+  );
+  expect(editorReady).toBeDefined();
+  await info.attach('rich-editor-ready-ms', {
+    body: String(editorReady),
+    contentType: 'text/plain',
+  });
 });
 
 test('table phone copy matches the displayed value and row hover preserves the divider', async ({
@@ -434,10 +469,11 @@ test('table phone copy matches the displayed value and row hover preserves the d
   await page.goto(`${fixture}/tests/fixtures/table-cell-geometry.html?suggestions`);
   const row = page.locator('tr[data-virtual-item]').first();
   const cell = row.locator('[data-column-key="phone"]');
-  const input = cell.locator('input[type="tel"]');
-  await expect(input).toHaveValue('+1 (202) 555-0123');
-  const displayed = await input.inputValue();
-  const surface = cell.locator('.phone-control');
+  const value = cell.getByText('+1 (202) 555-0123', { exact: true });
+  await expect(value).toBeVisible();
+  await expect(cell.locator('input[type="tel"]')).toHaveCount(0);
+  const displayed = await value.textContent();
+  const surface = cell.locator('.table-value-preview__surface');
   await cell.hover();
   await expect(surface).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
   expect(await cell.evaluate((element) => getComputedStyle(element, '::after').height)).toBe('1px');
@@ -553,4 +589,24 @@ test('holding the rightmost resize handle at the viewport edge grows and scrolls
   );
   expect(await width()).toBe(finalWidth);
   expect(await position()).toBe(finalScroll);
+});
+
+test('choice and long text cells open their actual editor with one click', async ({ page }) => {
+  await page.goto(`${fixture}/tests/fixtures/table-cell-geometry.html?controls`);
+  const row = page.locator('tr[data-virtual-item]').first();
+  const choice = row.locator('[data-column-key="status"]');
+  await expect(choice.getByText('В работе', { exact: true })).toBeVisible();
+  await expect(choice.locator('.inline-field-editor')).toHaveCount(0);
+  await choice.locator('.table-value-preview__edit').click();
+  await expect(page.getByRole('menu').getByText('В работе', { exact: true })).toBeVisible();
+  await page.keyboard.press('Escape');
+  const note = row.locator('[data-column-key="note"]');
+  await expect(note.locator('textarea')).toHaveCount(0);
+  await note.locator('.table-value-preview__edit').click();
+  await page.keyboard.press('ControlOrMeta+A');
+  await page.keyboard.type('Полный текст');
+  await expect(note.locator('textarea')).toBeFocused();
+  await expect(note.locator('textarea')).toHaveValue('Полный текст');
+  await page.keyboard.press('Escape');
+  await expect(note.locator('textarea')).toHaveCount(0);
 });

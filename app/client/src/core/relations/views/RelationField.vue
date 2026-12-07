@@ -9,6 +9,7 @@ const props = defineProps<{
   metadata: ObjectDescriptor;
   fieldKey: string;
   compact?: boolean;
+  lazy?: boolean;
   previewLimit?: number;
   disabled?: boolean;
   chips?: boolean;
@@ -26,6 +27,7 @@ const relation = computed(() =>
     :metadata="metadata"
     :relation="relation"
     :compact="compact"
+    :lazy="lazy"
     :chips="chips"
     :preview-limit="previewLimit"
     :disabled="disabled"
