@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Annotated, cast
+from typing import Annotated, Literal, cast, get_args
 from urllib.parse import unquote, urlsplit
 from uuid import UUID
 
@@ -19,6 +20,7 @@ from pydantic import (
     ValidatorFunctionWrapHandler,
     field_validator,
 )
+from pydantic_core import ErrorDetails
 
 from mp_crm.core.configuration.errors import ConfigurationInvalidError
 from mp_crm.core.configuration.json_source import object_value
@@ -129,61 +131,68 @@ def _folder_color(value: object) -> str:
     return value.lower()
 
 
-class _FolderNavigation(_ResourceObject):
-    icon: Annotated[str, BeforeValidator(_folder_icon)] = "folder"
-    color: Annotated[str, BeforeValidator(_folder_color)] = "#71717a"
+class _NavigationValueError(ValueError):
+    """Carry a resource diagnostic through Pydantic's field errors."""
 
 
-class _SectionNavigation(_ResourceObject):
+def _navigation_value(validate: Callable[[object], str]) -> BeforeValidator:
+    def parse(value: object) -> str:
+        try:
+            return validate(value)
+        except ConfigurationInvalidError as error:
+            raise _NavigationValueError(str(error)) from None
+
+    return BeforeValidator(parse)
+
+
+type _NavigationIdentifier = Annotated[str, _navigation_value(_identifier)]
+
+
+class _NavigationEntry[Kind: str](_ResourceObject):
+    id: _NavigationIdentifier
+    kind: Kind
+    label: Annotated[str, _navigation_value(label)]
+    parent_id: _NavigationIdentifier | None = Field(alias="parentId")
+
+
+class _FolderNavigation(_NavigationEntry[Literal["folder"]]):
+    icon: Annotated[str, _navigation_value(_folder_icon)] = "folder"
+    color: Annotated[str, _navigation_value(_folder_color)] = "#71717a"
+
+
+class _SectionNavigation(_NavigationEntry[Literal["section"]]):
     pass
 
 
-class _ObjectNavigation(_ResourceObject):
+class _ObjectNavigation(_NavigationEntry[Literal["object"]]):
     object_key: str = Field(alias="objectKey")
 
     @field_validator("object_key")
     @classmethod
     def _check_object(cls, value: str, info: ValidationInfo) -> str:
-        # Resolve the reference before reporting any disallowed appearance fields.
         if value not in cast("set[str]", info.context):
             message = "Navigation references an unknown entity"
-            raise ConfigurationInvalidError(message)
+            raise _NavigationValueError(message)
         return value
 
 
-class _LinkNavigation(_ResourceObject):
-    target: Annotated[str, BeforeValidator(safe_target)]
+class _LinkNavigation(_NavigationEntry[Literal["link"]]):
+    target: Annotated[str, _navigation_value(safe_target)]
 
 
-_NAVIGATION_VARIANTS: dict[str, type[_ResourceObject]] = {
-    "folder": _FolderNavigation,
-    "section": _SectionNavigation,
-    "object": _ObjectNavigation,
-    "link": _LinkNavigation,
-}
-
-
-def _navigation_kind(value: object) -> str:
-    if not isinstance(value, str) or value not in _NAVIGATION_VARIANTS:
-        message = "Unknown navigation kind"
-        raise ConfigurationInvalidError(message)
-    return value
-
-
-type _NavigationIdentifier = Annotated[str, BeforeValidator(_identifier)]
-type _Label = Annotated[str, BeforeValidator(label)]
-
-
-class _NavigationHeader(_ResourceObject):
-    id: _NavigationIdentifier
-    kind: Annotated[str, BeforeValidator(_navigation_kind)]
-    label: _Label
-    parent_id: _NavigationIdentifier | None = Field(alias="parentId")
-
-
-_NAVIGATION_HEADER_KEYS = _NavigationHeader.input_keys()
-_NAVIGATION_KEYS = _NAVIGATION_HEADER_KEYS.union(
-    *(model.input_keys() for model in _NAVIGATION_VARIANTS.values())
+_Navigation = (
+    _FolderNavigation | _SectionNavigation | _ObjectNavigation | _LinkNavigation
+)
+_NAVIGATION_ENTRY = TypeAdapter(
+    Annotated[_Navigation, Field(discriminator="kind")],
+    config=ConfigDict(hide_input_in_errors=True),
+)
+_NAVIGATION_COMMON = _NavigationEntry.input_keys(required_only=True)
+_NAVIGATION_KEYS = set[str]().union(
+    *(
+        model.input_keys()
+        for model in cast("tuple[type[_ResourceObject], ...]", get_args(_Navigation))
+    )
 )
 _NAVIGATION_ARRAY = TypeAdapter(
     Annotated[list[object], Field(max_length=MAX_NAVIGATION)],
@@ -191,53 +200,78 @@ _NAVIGATION_ARRAY = TypeAdapter(
 )
 
 
-def _navigation_details(
-    kind: str, raw: dict[str, object], entity_keys: set[str]
-) -> _ResourceObject:
-    # Conflicting references have their own diagnostic, ahead of variant field errors.
-    if kind in {"folder", "section"} and ("objectKey" in raw or "target" in raw):
-        message = "Navigation groups cannot reference objects or links"
-        raise ConfigurationInvalidError(message)
-    if kind == "object" and "target" in raw:
-        message = "Navigation references an unknown entity"
-        raise ConfigurationInvalidError(message)
-    if kind == "link" and "objectKey" in raw:
-        raise ConfigurationInvalidError
+def _navigation_kind_error(identifier: object) -> ConfigurationInvalidError:
     try:
-        return _NAVIGATION_VARIANTS[kind].model_validate(raw, context=entity_keys)
-    except ValidationError as error:
-        # Only known navigation keys reach the variant, and the remaining extra keys
-        # are folder appearance. Never expose a Pydantic error or its input values.
-        invalid_fields = {issue["loc"] for issue in error.errors(include_input=False)}
-        if ("objectKey",) in invalid_fields:
-            message = "Navigation references an unknown entity"
-        elif ("target",) in invalid_fields:
-            message = "Navigation target is invalid"
-        else:
-            message = "Only folders support icon and color"
-        raise ConfigurationInvalidError(message) from None
+        _identifier(identifier)
+    except ConfigurationInvalidError as error:
+        return error
+    return ConfigurationInvalidError("Unknown navigation kind")
+
+
+def _navigation_field_error(issue: ErrorDetails) -> ConfigurationInvalidError:
+    cause = issue.get("ctx", {}).get("error")
+    if isinstance(cause, _NavigationValueError):
+        return ConfigurationInvalidError(str(cause))
+    match issue["loc"][1]:
+        case "objectKey":
+            return ConfigurationInvalidError("Navigation references an unknown entity")
+        case "target":
+            return ConfigurationInvalidError("Navigation target is invalid")
+        case _:
+            return ConfigurationInvalidError()
+
+
+def _navigation_reference_error(
+    kind: object, forbidden: set[str | int]
+) -> ConfigurationInvalidError | None:
+    if not forbidden & {"objectKey", "target"}:
+        return None
+    if kind in ("folder", "section"):
+        message = "Navigation groups cannot reference objects or links"
+        return ConfigurationInvalidError(message)
+    if "target" in forbidden:
+        return ConfigurationInvalidError("Navigation references an unknown entity")
+    return ConfigurationInvalidError()
+
+
+def _navigation_error(
+    raw: dict[str, object], error: ValidationError
+) -> ConfigurationInvalidError:
+    # Preserve the public diagnostic order after Pydantic rejects the entry.
+    if not _NAVIGATION_COMMON <= raw.keys() <= _NAVIGATION_KEYS:
+        return ConfigurationInvalidError()
+    issues = error.errors(include_input=False, include_url=False)
+    if issues[0]["type"] == "union_tag_invalid":
+        return _navigation_kind_error(raw["id"])
+
+    # Pydantic reports field failures in declaration order, with common fields first.
+    first_field = next(
+        (issue for issue in issues if issue["type"] != "extra_forbidden"), None
+    )
+    if first_field is not None and first_field["loc"][1] in _NAVIGATION_COMMON:
+        return _navigation_field_error(first_field)
+
+    forbidden = {
+        issue["loc"][1] for issue in issues if issue["type"] == "extra_forbidden"
+    }
+    reference_error = _navigation_reference_error(raw["kind"], forbidden)
+    if reference_error is not None:
+        return reference_error
+    if first_field is not None:
+        return _navigation_field_error(first_field)
+    return ConfigurationInvalidError("Only folders support icon and color")
 
 
 def _navigation_entry(
     raw: object, entity_keys: set[str]
 ) -> tuple[str, dict[str, object]]:
-    item = object_value(
-        raw, _NAVIGATION_KEYS, _NavigationHeader.input_keys(required_only=True)
-    )
+    if not is_string_object(raw):
+        raise ConfigurationInvalidError
     try:
-        header = _NavigationHeader.model_validate(
-            {name: item[name] for name in item.keys() & _NAVIGATION_HEADER_KEYS}
-        )
-    except ValidationError:
-        raise ConfigurationInvalidError from None
-    details = _navigation_details(
-        header.kind,
-        {name: item[name] for name in item.keys() - _NAVIGATION_HEADER_KEYS},
-        entity_keys,
-    )
-    return header.id, header.model_dump(by_alias=True) | details.model_dump(
-        by_alias=True
-    )
+        entry = _NAVIGATION_ENTRY.validate_python(raw, context=entity_keys)
+    except ValidationError as error:
+        raise _navigation_error(raw, error) from None
+    return entry.id, entry.model_dump(by_alias=True)
 
 
 def flatten_legacy_sections(

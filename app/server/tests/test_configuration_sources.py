@@ -192,7 +192,15 @@ _FOLDER = {"id": _FOLDER_ID, "kind": "folder", "label": " Records ", "parentId":
         ({"id": 1, "extra": "private"}, "Invalid configuration bundle"),
         ({"id": 1, "kind": "other"}, "Navigation identifier must be a UUID"),
         ({"kind": [], "label": 1}, "Unknown navigation kind"),
-        ({"icon": None}, "Folder icon is invalid"),
+        (
+            {"label": "a\tb", "parentId": 1, "target": None},
+            "Resource label contains control characters",
+        ),
+        (
+            {"parentId": 1, "target": None, "icon": None},
+            "Navigation identifier must be a UUID",
+        ),
+        ({"icon": None, "color": 10}, "Folder icon is invalid"),
         ({"color": 10}, "Folder color is invalid"),
         (
             {"target": None, "icon": None},
@@ -200,6 +208,10 @@ _FOLDER = {"id": _FOLDER_ID, "kind": "folder", "label": " Records ", "parentId":
         ),
         ({"kind": "section", "color": None}, "Only folders support icon and color"),
         ({"kind": "object", "objectKey": 1}, "Navigation references an unknown entity"),
+        (
+            {"kind": "object", "objectKey": "Missing", "color": None},
+            "Navigation references an unknown entity",
+        ),
         (
             {"kind": "object", "objectKey": "Example", "icon": None},
             "Only folders support icon and color",
@@ -209,6 +221,10 @@ _FOLDER = {"id": _FOLDER_ID, "kind": "folder", "label": " Records ", "parentId":
             "Invalid configuration bundle",
         ),
         ({"kind": "link", "icon": None}, "Navigation target is invalid"),
+        (
+            {"kind": "link", "target": "example.com", "icon": None},
+            "Navigation requires an allowed link scheme",
+        ),
     ],
 )
 def test_navigation_resource_reports_safe_errors_in_validation_order(
@@ -217,6 +233,14 @@ def test_navigation_resource_reports_safe_errors_in_validation_order(
     with pytest.raises(ConfigurationInvalidError) as error:
         navigation([_FOLDER | raw], {"Example"})
     assert str(error.value) == message
+
+
+def test_navigation_rejects_missing_common_fields_before_validating_values() -> None:
+    raw = {"id": 1, "kind": "unsupported", "label": None}
+    with pytest.raises(
+        ConfigurationInvalidError, match=r"^Invalid configuration bundle$"
+    ):
+        navigation([raw], {"Example"})
 
 
 @pytest.mark.parametrize(
