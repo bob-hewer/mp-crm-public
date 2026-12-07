@@ -8,8 +8,10 @@ Workers cover calculation rebuilding, retained-data cleanup, notifications and a
 
 ## Fill generated fields
 
-The field editor offers **Apply to all** for a published UUID or Numerator field
-with the saved settings open. `POST /api/operations/jobs/generated-field-fills`
+The field editor shows **Apply to all** when creating or editing a UUID or
+Numerator field. Clicking it with unsaved settings explains that the field must
+be saved first. The action submits work only for saved, published settings.
+`POST /api/operations/jobs/generated-field-fills`
 accepts `objectKey`, `fieldKey` and `idempotencyKey`. Submission resolves the
 published field and binds the job to its registry ID and generator fingerprint.
 

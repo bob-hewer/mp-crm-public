@@ -432,20 +432,31 @@ test('legacy polymorphic incoming configuration adds missing endpoints without r
   });
 });
 
-test('generated field settings publish read-only fields before offering a fill job', async ({
-  page,
-}) => {
+test('generated field settings explain when a fill job requires saving first', async ({ page }) => {
   await open(page);
   await page.getByRole('tab', { name: 'Поля', exact: true }).click();
   const dialog = page.getByRole('dialog');
   const fill = dialog.getByRole('button', { name: 'Применить для всех', exact: true });
+  const reason = dialog.getByRole('status').filter({ hasText: 'Сначала сохраните поле' });
+  const jobPath = '**/api/operations/jobs/generated-field-fills';
+  const jobs: string[] = [];
+  page.on('request', (request) => {
+    if (new URL(request.url()).pathname === '/api/operations/jobs/generated-field-fills')
+      jobs.push(request.method());
+  });
+  const blocked = async () => {
+    await expect(fill).toBeVisible();
+    await fill.click();
+    await expect(reason).toBeVisible();
+    expect(jobs).toHaveLength(0);
+  };
   const create = async (label: string, key: string, type: string) => {
     await page.getByRole('button', { name: 'Добавить поле', exact: true }).click();
     await dialog.getByRole('textbox', { name: 'Название', exact: true }).fill(label);
     await dialog.getByRole('textbox', { name: 'Ключ', exact: true }).fill(key);
     await choose(page, dialog.getByRole('combobox', { name: 'Тип', exact: true }), type);
     await expect(dialog.getByText('Редактирование', { exact: true })).toHaveCount(0);
-    await expect(fill).toHaveCount(0);
+    await blocked();
   };
   const save = async () => {
     await dialog.getByRole('button', { name: 'Сохранить', exact: true }).click();
@@ -481,11 +492,11 @@ test('generated field settings publish read-only fields before offering a fill j
   await expect(fill).toBeVisible();
   const prefix = dialog.getByRole('textbox', { name: 'Префикс', exact: true });
   await prefix.fill('NEW-');
-  await expect(fill).toHaveCount(0);
+  await blocked();
   await prefix.fill('CRM-');
   await expect(fill).toBeVisible();
+  await expect(reason).toBeHidden();
 
-  const jobPath = '**/api/operations/jobs/generated-field-fills';
   await page.route(jobPath, (route) =>
     route.fulfill({
       status: 201,

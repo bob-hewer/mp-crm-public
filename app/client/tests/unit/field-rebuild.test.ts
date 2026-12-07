@@ -95,3 +95,28 @@ it('queues the fill action for a generated field without an automation choice', 
     wrapper.unmount();
   }
 });
+
+it('explains why an unsaved generated field cannot enqueue a job', async () => {
+  const fillGenerated = vi.fn().mockResolvedValue(undefined);
+  const wrapper = mount(FieldRebuildButton, {
+    props: {
+      objectKey: 'Invoice',
+      fieldKey: 'reference',
+      label: 'Номер',
+      fillGenerated: true,
+      saveRequired: true,
+    },
+    global: { provide: { [fieldRebuildPort as symbol]: { fillGenerated } } },
+  });
+  try {
+    await wrapper.get('button').trigger('click');
+    expect(wrapper.get('[role="status"]').text()).toBe(
+      'Сначала сохраните поле. Затем можно заполнить пустые значения в существующих записях.',
+    );
+    expect(fillGenerated).not.toHaveBeenCalled();
+    await wrapper.setProps({ saveRequired: false });
+    expect(wrapper.find('[role="status"]').exists()).toBe(false);
+  } finally {
+    wrapper.unmount();
+  }
+});

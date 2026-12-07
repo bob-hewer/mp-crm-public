@@ -22,6 +22,7 @@
   "fieldConfig_precision": "Знаков после запятой",
   "fieldConfig_prefix": "Префикс",
   "fieldConfig_preview": "Предпросмотр",
+  "fieldConfig_saveBeforeApplyingToAll": "Сначала сохраните поле. Затем можно заполнить пустые значения в существующих записях.",
   "fieldConfig_start": "Начальное число",
   "fieldConfig_startError": "Введите целое число от 0 до 9007199254740991.",
   "fieldConfig_suffix": "Постфикс",

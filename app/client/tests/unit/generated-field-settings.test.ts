@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { flushPromises, mount } from '@vue/test-utils';
 import { ref } from 'vue';
 import FieldDialog from '@platform/configuration/views/FieldDialog.vue';
+import FieldRebuildButton from '@platform/configuration/views/FieldRebuildButton.vue';
 import { fieldsPort } from '@core/runtime/ports';
 import type { FieldSource } from '@platform/configuration/application/contracts';
 import { bundle, runtime } from './fixtures';
@@ -86,7 +87,7 @@ describe('generated field settings', () => {
     expect(view.text()).not.toContain('editability');
     expect(view.text()).not.toContain('inlineEditable');
     expect(view.text()).not.toContain('hasDefault');
-    expect(view.find('field-rebuild-button-stub').exists()).toBe(false);
+    expect(view.getComponent(FieldRebuildButton).props('saveRequired')).toBe(true);
     const save = view.findAll('button').find((button) => button.text() === 'save')!;
     await save.trigger('click');
     await flushPromises();
@@ -117,19 +118,19 @@ describe('generated field settings', () => {
     );
   });
 
-  it('offers bulk fill only while the published number field is unchanged', async () => {
+  it('keeps bulk fill visible while requiring changes to be saved first', async () => {
     const { view } = dialog('serialNumber', {
       type: 'auto_number',
       editability: 'read_only',
       config: { prefix: 'INV-' },
     });
-    const action = () => view.find('field-rebuild-button-stub');
-    expect(action().exists()).toBe(true);
+    const saveRequired = () => view.getComponent(FieldRebuildButton).props('saveRequired');
+    expect(saveRequired()).toBe(false);
     const prefix = view.findAll('label').find((label) => label.text() === 'fieldConfig_prefix')!;
     await prefix.get('input').setValue('NEW-');
-    expect(action().exists()).toBe(false);
+    expect(saveRequired()).toBe(true);
     await prefix.get('input').setValue('INV-');
-    expect(action().exists()).toBe(true);
+    expect(saveRequired()).toBe(false);
   });
 
   it('does not expose bulk fill for the envelope UUID', () => {

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useUiText } from '@core/i18n/ui-text';
-import { ref } from 'vue';
+import { ref, watch } from 'vue';
 import { useQueryClient } from '@tanstack/vue-query';
 import UButton from '@nuxt/ui/components/Button.vue';
 import UModal from '@nuxt/ui/components/Modal.vue';
@@ -15,6 +15,7 @@ const props = defineProps<{
   label: string;
   disabled?: boolean;
   fillGenerated?: boolean;
+  saveRequired?: boolean;
 }>();
 const api = requireInjection(fieldRebuildPort);
 const notices = useNotifications();
@@ -22,8 +23,17 @@ const cache = useQueryClient();
 let submission = new JobSubmission();
 const open = ref(false);
 const busy = ref(false);
+const showSaveRequired = ref(false);
+watch(
+  () => props.saveRequired,
+  () => (showSaveRequired.value = false),
+);
 async function start(runAutomations = false) {
   if (busy.value) return;
+  if (props.fillGenerated && props.saveRequired) {
+    showSaveRequired.value = true;
+    return;
+  }
   busy.value = true;
   try {
     const command = { objectKey: props.objectKey, fieldKey: props.fieldKey };
@@ -41,18 +51,23 @@ async function start(runAutomations = false) {
 }
 </script>
 <template>
-  <UButton
-    color="neutral"
-    variant="outline"
-    icon="i-tabler-refresh"
-    :disabled="disabled || busy"
-    :aria-label="fillGenerated ? undefined : uiText('settingsRecalculateValue1', label)"
-    :title="fillGenerated ? undefined : uiText('settingsRecalculateValue1ForAllRecords', label)"
-    :loading="fillGenerated && busy"
-    @click="fillGenerated ? start() : (open = true)"
-  >
-    {{ uiText(fillGenerated ? 'fieldConfig_applyGeneratedToAll' : 'settingsRecalculateField') }}
-  </UButton>
+  <div class="space-y-1">
+    <UButton
+      color="neutral"
+      variant="outline"
+      icon="i-tabler-refresh"
+      :disabled="disabled || busy"
+      :aria-label="fillGenerated ? undefined : uiText('settingsRecalculateValue1', label)"
+      :title="fillGenerated ? undefined : uiText('settingsRecalculateValue1ForAllRecords', label)"
+      :loading="fillGenerated && busy"
+      @click="fillGenerated ? start() : (open = true)"
+    >
+      {{ uiText(fillGenerated ? 'fieldConfig_applyGeneratedToAll' : 'settingsRecalculateField') }}
+    </UButton>
+    <p v-if="showSaveRequired" role="status" class="text-sm text-muted">
+      {{ uiText('fieldConfig_saveBeforeApplyingToAll') }}
+    </p>
+  </div>
   <UModal
     v-if="!fillGenerated"
     v-model:open="open"

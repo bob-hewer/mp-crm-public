@@ -181,19 +181,29 @@ const uniqueAvailable = computed(
     ].includes(field.value.type),
 );
 const pipelineManaged = computed(() => Boolean(field.value.config?.['pipelineRole']));
+const showFillGenerated = computed(
+  () =>
+    props.open &&
+    generated.value &&
+    props.fieldKey !== 'recordId' &&
+    field.value.storage !== 'envelope' &&
+    !props.entity.archived &&
+    !props.entity.deleted &&
+    !field.value.archived &&
+    !field.value.deleted &&
+    tab.value === 'details' &&
+    canEdit('config'),
+);
 const canFillGenerated = computed(() => {
   const fieldKey = props.fieldKey;
-  if (!props.open || !fieldKey || fieldKey === 'recordId' || !canEdit('config')) return false;
+  if (!showFillGenerated.value || !fieldKey) return false;
   const published = props.entity.fields[fieldKey];
   return (
     !!published &&
     isGeneratedField(published.type) &&
     published.storage !== 'envelope' &&
-    !props.entity.archived &&
-    !props.entity.deleted &&
     !published.archived &&
     !published.deleted &&
-    tab.value === 'details' &&
     typeSettingsValid.value &&
     label.value === (props.fieldLabel ?? fieldKey) &&
     unique.value === originalUnique &&
@@ -718,17 +728,18 @@ provide(fieldEditorContext, {
       <template #footer>
         <FieldRebuildButton
           v-if="
-            fieldKey &&
-            (canFillGenerated ||
-              (!entity.fields[fieldKey]?.archived &&
-                (entity.fields[fieldKey]?.formula?.enabled ||
-                  ['lookup', 'rollup'].includes(entity.fields[fieldKey]?.type ?? ''))))
+            showFillGenerated ||
+            (fieldKey &&
+              !entity.fields[fieldKey]?.archived &&
+              (entity.fields[fieldKey]?.formula?.enabled ||
+                ['lookup', 'rollup'].includes(entity.fields[fieldKey]?.type ?? '')))
           "
           :object-key="entity.key"
-          :field-key="fieldKey"
-          :label="fieldLabel ?? fieldKey"
+          :field-key="fieldKey ?? key"
+          :label="fieldLabel ?? fieldKey ?? label"
           :disabled="saving"
-          :fill-generated="canFillGenerated"
+          :fill-generated="showFillGenerated"
+          :save-required="showFillGenerated && !canFillGenerated"
         />
         <div class="ml-auto flex gap-2">
           <UButton
