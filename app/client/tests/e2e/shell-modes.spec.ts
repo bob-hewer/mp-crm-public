@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { devices, test, expect } from '@playwright/test';
 
 const fixture = process.env['MP_CRM_SHELL_FIXTURE_URL'];
 test.skip(!fixture, 'Requires an isolated Vite fixture server');
@@ -68,4 +68,65 @@ test('four application modes share a gapless plate, use distinct colors and keep
     .toBe(true);
   await page.screenshot({ path: info.outputPath('trash-navigation-narrow.png'), fullPage: true });
   expect(errors).toEqual([]);
+});
+
+for (const viewport of [
+  { width: 350, height: 696 },
+  { width: 712, height: 400 },
+]) {
+  test.describe(`task workspace on a ${viewport.width}px phone`, () => {
+    const { userAgent, isMobile, hasTouch } = devices['Pixel 7'];
+    test.use({ userAgent, isMobile, hasTouch, viewport });
+
+    test('opens an inbox task and switches task sections through mobile navigation', async ({
+      page,
+    }) => {
+      await page.goto(`${fixture}/tests/fixtures/shell-modes.html?taskWorkspace`);
+      await expect(page.locator('html')).toHaveAttribute('data-interface', 'mobile');
+      const modes = page.locator('.app-mobile-modes');
+      await modes.getByRole('link', { name: 'Задачи', exact: true }).click();
+      const task = page.getByRole('link', { name: 'Проверить входящие задачи' });
+      await expect(task).toBeVisible();
+      await task.click();
+      await expect(page.locator('.record-workspace')).toBeVisible();
+      await expect(page.locator('.record-workspace input').first()).toHaveValue(
+        'Проверить входящие задачи',
+      );
+      await page.getByRole('button', { name: 'Открыть меню' }).click();
+      const navigation = page
+        .locator('.app-sidebar')
+        .getByRole('link', { name: 'Все', exact: true });
+      await navigation.click();
+      await expect(modes.getByRole('link', { name: 'Задачи', exact: true })).toHaveAttribute(
+        'aria-current',
+        'page',
+      );
+      await expect(task).toBeVisible();
+      await expect(page.locator('.record-workspace')).toHaveCount(0);
+      await expect(page.locator('.records-split > .docked-record-pane--empty')).toHaveCount(0);
+      await page.getByRole('button', { name: 'Открыть меню' }).click();
+      const taskMenu = page.locator('.app-sidebar');
+      await taskMenu.getByRole('link', { name: 'Календарь', exact: true }).click();
+      await expect(page.locator('.crm-calendar')).toBeVisible();
+      await page.getByRole('button', { name: 'Открыть меню' }).click();
+      await taskMenu.getByRole('link', { name: 'Входящие', exact: true }).click();
+      await expect(task).toBeVisible();
+    });
+  });
+}
+
+test('keeps the task list and split card available on desktop', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 840 });
+  await page.goto(`${fixture}/tests/fixtures/shell-modes.html?taskWorkspace`);
+  await expect(page.locator('html')).toHaveAttribute('data-interface', 'desktop');
+  await page
+    .getByRole('navigation', { name: 'Режимы приложения' })
+    .getByRole('link', { name: 'Задачи', exact: true })
+    .click();
+  const task = page.getByRole('link', { name: 'Проверить входящие задачи' });
+  await expect(task).toBeVisible();
+  await expect(page.locator('.records-split > .docked-record-pane--empty')).toBeVisible();
+  await task.click();
+  await expect(page.locator('.record-workspace')).toBeVisible();
+  await expect(task).toBeVisible();
 });

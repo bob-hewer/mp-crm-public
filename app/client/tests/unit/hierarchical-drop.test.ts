@@ -24,6 +24,7 @@ function setup(nested = false) {
       bubbles: true,
       isPrimary: true,
       pointerId: 1,
+      pointerType: 'mouse',
       clientY: y,
     });
   source!.addEventListener('pointerdown', (event) =>
@@ -62,8 +63,8 @@ function setup(nested = false) {
     children: children!,
     anchor: anchor!,
     descendants: descendants!,
-    move: (y: number) => window.dispatchEvent(pointer('pointermove', y)),
-    end: (y: number) => window.dispatchEvent(pointer('pointerup', y)),
+    move: (y: number) => document.body.dispatchEvent(pointer('pointermove', y)),
+    end: (y: number) => document.body.dispatchEvent(pointer('pointerup', y)),
     hit: (element: Element) => {
       hit = element;
     },
@@ -226,6 +227,21 @@ it('requires uninterrupted CRM root dwell and forbids sorting across parents', (
     expect(s.drag.target.value).toBeUndefined();
     vi.advanceTimersByTime(1);
     expect(s.drag.target.value).toMatchObject({ kind: 'root' });
+  } finally {
+    s.close();
+  }
+});
+
+it('keeps the active task drag when a second pointer is canceled', () => {
+  const s = setup();
+  try {
+    s.move(12);
+    document.body.dispatchEvent(new PointerEvent('pointercancel', { bubbles: true, pointerId: 2 }));
+    expect(s.drag.dragging.value).toBe('a');
+    s.hit(document.querySelector('aside')!);
+    s.move(40);
+    s.end(40);
+    expect(s.drag.dropped.value?.target).toEqual({ kind: 'list', id: 'list2' });
   } finally {
     s.close();
   }

@@ -66,7 +66,7 @@ const acceptsChild = (record: RecordEnvelope) =>
   canParent.value && record.values.completed !== true && record.values.taskOutcome !== 'failure';
 const canDrag = (record: RecordEnvelope) =>
   props.draggable && !!props.metadata.actions['update'] && !workflowTaskState(record);
-let ownDrag: string | undefined;
+let ownDrag: HTMLElement | undefined;
 const completion = computed(() => props.metadata.fields.find((field) => field.key === 'completed'));
 const canComplete = computed(() => props.metadata.actions['update'] && completion.value?.api.write);
 const tagRelation = computed(() => sharedTagRelation(props.metadata));
@@ -104,14 +104,22 @@ function startDrag(event: PointerEvent, record: RecordEnvelope) {
     event.target instanceof Element &&
     event.target.closest('a, button, input, [role="checkbox"], [contenteditable]');
   if (control && !control.hasAttribute('data-task-title')) return;
-  ownDrag = record.id;
-  drag.start(event, {
-    record,
-    treeParent: props.parentRecord,
-    sourceListId: props.sourceListId,
-    sourceBoardOwnerId: props.sourceBoardOwnerId,
-    modelRevision: props.metadata.modelRevision,
-  });
+  const owner = event.currentTarget;
+  if (!(owner instanceof HTMLElement)) return;
+  if (
+    drag.start(
+      event,
+      {
+        record,
+        treeParent: props.parentRecord,
+        sourceListId: props.sourceListId,
+        sourceBoardOwnerId: props.sourceBoardOwnerId,
+        modelRevision: props.metadata.modelRevision,
+      },
+      () => rows.value.some((current) => current.id === record.id && canDrag(current)),
+    )
+  )
+    ownDrag = owner;
 }
 
 onBeforeUnmount(() => {

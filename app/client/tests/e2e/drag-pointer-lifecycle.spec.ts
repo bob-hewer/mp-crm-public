@@ -636,3 +636,250 @@ test('enum options undo a touch reorder outside the editor and retain a changed 
     ],
   });
 });
+
+async function openTaskPointerFixture(page: Page) {
+  await page.goto(`${fixture}/tests/fixtures/task-pointer-drag.html`);
+  const task = page.getByRole('button', { name: 'Drag this task', exact: true });
+  const source = page.getByRole('link', { name: 'Source list', exact: true });
+  const destination = page.getByRole('link', { name: 'Destination list', exact: true });
+  const folder = page.getByRole('button', { name: 'Test folder', exact: true });
+  await expect(task).toBeVisible();
+  await expect(source).toBeVisible();
+  const point = async (target: typeof task) => {
+    const box = (await target.boundingBox())!;
+    return { x: Math.round(box.x + 24), y: Math.round(box.y + box.height / 2) };
+  };
+  return { task, source, destination, folder, point };
+}
+
+test('task row transfer retains the owning pointer and rejects an outside release', async ({
+  page,
+}) => {
+  const { task, destination, point } = await openTaskPointerFixture(page);
+  const from = await point(task);
+  const to = await point(destination);
+  const outside = await point(page.locator('[data-drag-outside]'));
+  const moves = page.locator('[data-task-moves]');
+  const ghost = page.locator('.drag-ghost');
+  const cdp = await page.context().newCDPSession(page);
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(from.x + 2, from.y);
+  await expect(ghost).toHaveCount(0);
+  await page.mouse.move(to.x, to.y);
+  await expect(ghost).toBeVisible();
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [outside] });
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchCancel', touchPoints: [] });
+  await expect(ghost).toBeVisible();
+  await page.mouse.move(outside.x, outside.y);
+  await page.mouse.up();
+  await expect(ghost).toHaveCount(0);
+  await expect(moves).toHaveText('[]');
+
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(to.x, to.y);
+  await page.mouse.up();
+  await expect
+    .poll(async () => JSON.parse((await moves.textContent())!))
+    .toEqual([
+      {
+        id: '00000000-0000-4000-8000-000000000004',
+        sourceListId: '00000000-0000-4000-8000-000000000001',
+        targetListId: '00000000-0000-4000-8000-000000000002',
+        expectedVersion: 1,
+      },
+    ]);
+  await expect(page.locator('[data-task-opens]')).toHaveText('[]');
+  await task.click();
+  await expect(page.locator('[data-task-opens]')).toHaveText(
+    '["00000000-0000-4000-8000-000000000004"]',
+  );
+});
+
+test('task list reorder accepts a touch folder drop and rejects cancellation and outside drops', async ({
+  page,
+}) => {
+  const { source, folder, point } = await openTaskPointerFixture(page);
+  const from = await point(source);
+  const to = await point(folder);
+  const outside = await point(page.locator('[data-drag-outside]'));
+  const writes = page.locator('[data-list-writes]');
+  const cdp = await page.context().newCDPSession(page);
+  const touch = (
+    type: 'touchStart' | 'touchMove' | 'touchEnd' | 'touchCancel',
+    point?: { x: number; y: number },
+  ) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: point ? [point] : [] });
+  await touch('touchStart', from);
+  await touch('touchMove', { x: from.x, y: from.y + 2 });
+  await expect(page.locator('.drag-ghost')).toHaveCount(0);
+  await touch('touchMove', to);
+  await touch('touchCancel');
+  await expect(writes).toHaveText('[]');
+  await touch('touchStart', from);
+  await touch('touchMove', to);
+  await touch('touchMove', outside);
+  await touch('touchEnd');
+  await expect(writes).toHaveText('[]');
+
+  await touch('touchStart', from);
+  await touch('touchMove', to);
+  await touch('touchEnd');
+  await expect
+    .poll(async () => JSON.parse((await writes.textContent())!))
+    .toEqual([
+      {
+        id: '00000000-0000-4000-8000-000000000001',
+        values: { position: 0, folder: '00000000-0000-4000-8000-000000000003' },
+        expectedVersion: 1,
+      },
+    ]);
+  await expect
+    .poll(async () => (await source.boundingBox())!.y - (await folder.boundingBox())!.y)
+    .toBeGreaterThan(0);
+  await expect(source.locator('..')).toHaveClass(/pl-5/);
+  await expect(page.locator('[data-task-moves]')).toHaveText('[]');
+
+  const acceptedWrites = await writes.textContent();
+  await touch('touchStart', await point(folder));
+  await touch('touchMove', await point(source));
+  await touch('touchEnd');
+  await expect(writes).toHaveText(acceptedWrites!);
+});
+
+async function openGanttPointerFixture(page: Page, options = '') {
+  await page.goto(`${fixture}/tests/fixtures/task-pointer-drag.html?gantt${options}`);
+  const marker = page.locator('button.deadline');
+  await expect(marker).toBeVisible();
+  const viewport = page.locator('.gantt');
+  const scroll = () => viewport.evaluate((el) => ({ left: el.scrollLeft, top: el.scrollTop }));
+  const left = () => marker.evaluate((el: HTMLButtonElement) => parseFloat(el.style.left));
+  const point = async () => {
+    const box = (await marker.boundingBox())!;
+    return { x: Math.round(box.x + 6), y: Math.round(box.y + box.height / 2) };
+  };
+  const writes = page.locator('[data-gantt-writes]');
+  return { marker, point, scroll, left, writes };
+}
+
+for (const cancellation of [
+  'Escape',
+  'outside release',
+  'touch cancellation',
+  'edit lock',
+] as const) {
+  test(`Gantt deadline rejects ${cancellation} and accepts the next move`, async ({ page }) => {
+    const { marker, point, scroll, left, writes } = await openGanttPointerFixture(page);
+    const from = await point();
+    const savedLeft = await left();
+    const savedScroll = await scroll();
+    const start = async () => {
+      await page.mouse.move(from.x, from.y);
+      await page.mouse.down();
+      await page.mouse.move(from.x + 12, from.y);
+      await expect.poll(left).toBeCloseTo(savedLeft + 12);
+    };
+    if (cancellation === 'touch cancellation') {
+      const cdp = await page.context().newCDPSession(page);
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [from] });
+      await cdp.send('Input.dispatchTouchEvent', {
+        type: 'touchMove',
+        touchPoints: [{ x: from.x + 12, y: from.y }],
+      });
+      await expect.poll(left).toBeCloseTo(savedLeft + 12);
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchCancel', touchPoints: [] });
+    } else {
+      await start();
+      if (cancellation === 'Escape') {
+        await page.keyboard.press('Escape');
+        await expect.poll(left).toBeCloseTo(savedLeft);
+      } else if (cancellation === 'edit lock') {
+        await page.getByRole('button', { name: 'Toggle chart editing' }).press('Enter');
+        await expect(marker).toBeDisabled();
+        await expect.poll(left).toBeCloseTo(savedLeft);
+      } else {
+        const outside = (await page.locator('[data-drag-outside]').boundingBox())!;
+        await page.mouse.move(from.x + 12, outside.y + 40);
+      }
+      await page.mouse.up();
+    }
+    await expect.poll(left).toBeCloseTo(savedLeft);
+    await expect(writes).toHaveText('[]');
+    if (cancellation === 'edit lock') {
+      await page.getByRole('button', { name: 'Toggle chart editing' }).press('Enter');
+      await expect(marker).toBeEnabled();
+    }
+
+    await start();
+    await page.mouse.up();
+    await expect
+      .poll(async () => JSON.parse((await writes.textContent())!))
+      .toEqual([
+        {
+          id: '00000000-0000-4000-8000-000000000004',
+          values: { dueAt: '2026-11-30T16:00:00Z' },
+          expectedVersion: 1,
+        },
+      ]);
+    expect(await scroll()).toEqual(savedScroll);
+  });
+}
+
+test('Gantt deadline keeps minute movement, keyboard shifts, all-day snapping and read-only state', async ({
+  page,
+}) => {
+  const timed = await openGanttPointerFixture(page);
+  const from = await timed.point();
+  const before = await timed.left();
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(from.x + 1, from.y);
+  await expect.poll(timed.left).toBeCloseTo(before + 1);
+  await page.mouse.up();
+  await expect(timed.writes).toContainText('2026-11-30T10:30:00Z');
+  await expect(timed.marker).toBeEnabled();
+  await timed.marker.press('ArrowLeft');
+  await expect(timed.writes).toContainText('2026-11-30T09:30:00Z');
+
+  const allDay = await openGanttPointerFixture(page, '&all-day');
+  const start = await allDay.point();
+  await page.mouse.move(start.x, start.y);
+  await page.mouse.down();
+  await page.mouse.move(start.x + 12, start.y);
+  await page.mouse.up();
+  await expect(allDay.writes).toHaveText('[]');
+  await page.mouse.move(start.x, start.y);
+  await page.mouse.down();
+  await page.mouse.move(start.x + 36, start.y);
+  await page.mouse.up();
+  await expect(allDay.writes).toContainText('2026-12-01T10:00:00Z');
+
+  const readOnly = await openGanttPointerFixture(page, '&read-only');
+  await expect(readOnly.marker).toBeDisabled();
+  const locked = await readOnly.point();
+  const lockedLeft = await readOnly.left();
+  await page.mouse.move(locked.x, locked.y);
+  await page.mouse.down();
+  await page.mouse.move(locked.x + 48, locked.y);
+  await page.mouse.up();
+  await expect.poll(readOnly.left).toBeCloseTo(lockedLeft);
+  await expect(readOnly.writes).toHaveText('[]');
+});
+
+test('Gantt deadline includes the viewport scroll in the time delta', async ({ page }) => {
+  const { point, left, scroll, writes } = await openGanttPointerFixture(page);
+  const initialLeft = await left();
+  const initialScroll = await scroll();
+  const from = await point();
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(from.x + 4, from.y);
+  await expect.poll(left).toBeCloseTo(initialLeft + 4);
+  await page.mouse.wheel(8, 0);
+  await expect.poll(scroll).toEqual({ left: initialScroll.left + 8, top: initialScroll.top });
+  await page.mouse.move(from.x + 5, from.y);
+  await expect.poll(left).toBeCloseTo(initialLeft + 13);
+  await page.mouse.up();
+  await expect(writes).toContainText('2026-11-30T16:30:00Z');
+  expect(await scroll()).toEqual({ left: initialScroll.left + 8, top: initialScroll.top });
+});
