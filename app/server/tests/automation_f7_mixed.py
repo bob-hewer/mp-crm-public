@@ -314,7 +314,7 @@ def measure_phase(
     raw_url = runtime.raw_database_url()
     origin = f"http://127.0.0.1:{runtime.port}"
     with client_for(origin) as admin, client_for(origin) as ordinary:
-        login(admin, "f7-admin@example.test", runtime.passwords["administrator"])
+        login(admin, "f7-admin@example.org", runtime.passwords["administrator"])
         user = login(ordinary, ORDINARY_EMAIL, ordinary_password)
         preflight = ordinary_preflight(ordinary)
         revision = str(preflight["model_revision"])
@@ -441,7 +441,7 @@ def main() -> None:
         runtime.start()
         runtime.command("up", "-d", "publisher")
         with client_for(f"http://127.0.0.1:{runtime.port}") as admin:
-            login(admin, "f7-admin@example.test", runtime.passwords["administrator"])
+            login(admin, "f7-admin@example.org", runtime.passwords["administrator"])
             publication = publish_documents(admin)
             acl = prepare_acl(admin, ordinary_password)
         seed_trace: list[dict[str, object]] = []

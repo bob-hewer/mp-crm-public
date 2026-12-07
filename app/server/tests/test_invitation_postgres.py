@@ -7,6 +7,7 @@ from datetime import UTC, datetime, timedelta
 from http import HTTPStatus
 from typing import TYPE_CHECKING
 from urllib.parse import parse_qs, urlsplit
+from uuid import UUID
 
 import pytest
 from sqlalchemy import select, update
@@ -22,7 +23,7 @@ from tests.test_auth_postgres import (
     login_client,
     run_http_scenario,
 )
-from tests.test_identity_postgres import password_value
+from tests.test_identity_postgres import password_value, set_legacy_email
 
 if TYPE_CHECKING:
     import httpx
@@ -130,6 +131,73 @@ def test_invite_prefills_readonly_email_and_activates_once(*, prefill: bool) -> 
         assert user.values["displayName"] == "Completed"
         _, by_username = await login_client(client, "INVITED.USER")
         assert by_username.id == user.id
+
+    run_http_scenario(scenario)
+
+
+def test_new_accounts_reject_legacy_addresses_and_pending_invites_still_activate() -> (
+    None
+):
+    async def scenario(client: httpx.AsyncClient, harness: IdentityHarness) -> None:
+        csrf, _ = await login_client(client)
+        headers = {"X-CSRF-Token": csrf}
+        rejected_user = await client.post(
+            "/api/iam/users",
+            headers=headers,
+            json={
+                "email": "new@example.local",
+                "displayName": "Rejected",
+                "password": password_value(),
+            },
+        )
+        assert rejected_user.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
+        rejected_invite = await client.post(
+            "/api/iam/invitations",
+            headers=headers,
+            json={"email": "new@xn--a.example.com", "values": {}},
+        )
+        assert rejected_invite.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
+        assert await harness.counts() == (1, 1)
+
+        result = await client.post(
+            "/api/iam/invitations",
+            headers=headers,
+            json={"email": " PENDING@XN--BCHER-KVA.Example.COM ", "values": {}},
+        )
+        assert result.status_code == HTTPStatus.CREATED, result.text
+        invited = result.json()["user"]
+        assert invited["values"]["email"] == "pending@xn--bcher-kva.example.com"
+        legacy = "pending@example.test"
+        user_id = UUID(invited["id"])
+        await set_legacy_email(harness, user_id, legacy)
+        token = invite_token(result.json()["url"])
+        accepted = await client.post(
+            "/api/auth/invitations/accept",
+            json={
+                "token": token,
+                "expectedVersion": invited["version"],
+                "values": {"displayName": "Accepted", "username": "legacy.invite"},
+                "password": password_value(),
+                "passwordConfirmation": password_value(),
+            },
+        )
+        assert accepted.status_code == HTTPStatus.NO_CONTENT, accepted.text
+        _, user = await login_client(client, f" {legacy.upper()} ")
+        assert user.id == str(user_id)
+        assert user.values["email"] == legacy
+        admin_csrf, _ = await login_client(client)
+        updated = await client.patch(
+            f"/api/iam/users/{user_id}",
+            headers={"X-CSRF-Token": admin_csrf},
+            json={
+                "expectedVersion": user.version,
+                "values": {"displayName": "Renamed"},
+            },
+        )
+        assert updated.status_code == HTTPStatus.OK, updated.text
+        assert updated.json()["values"]["displayName"] == "Renamed"
+        assert updated.json()["values"]["email"] == legacy
+        assert await harness.counts() == (2, 2)
 
     run_http_scenario(scenario)
 

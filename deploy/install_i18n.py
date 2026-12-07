@@ -139,6 +139,7 @@ RU = {
     "S3 secret key": "Секретный ключ S3",
     "S3 session token (optional)": "Токен сессии S3 (необязательно)",
     "Administrator email": "Электронная почта администратора",
+    "The application rejected the administrator email. Enter a different address.": "Приложение отклонило адрес администратора. Укажите другой адрес.",
     "Ready at {origin}\nInstance directory: {root}": "Приложение готово: {origin}\nКаталог установки: {root}",
     "Run bash deploy/crm.sh status from that directory. Use stop or start to control the instance.": "В этом каталоге выполните bash deploy/crm.sh status для проверки состояния. Для остановки и запуска используйте stop и start.",
     "Directory: {root}\n{revision}\nBrowser address: {origin}\nPostgreSQL: {db}, Redis: {cache}, files: {files}\nAdministrator: {email} ({username}, {display_name})": "Каталог: {root}\n{revision}\nАдрес в браузере: {origin}\nPostgreSQL: {db}, Redis: {cache}, файлы: {files}\nАдминистратор: {email} ({username}, {display_name})",

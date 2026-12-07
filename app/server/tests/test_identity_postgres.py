@@ -54,6 +54,7 @@ from tests.identity_database import owned_database
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Awaitable, Callable, Generator
+    from uuid import UUID
 
     from dishka import AsyncContainer
 
@@ -208,6 +209,111 @@ def run_identity_scenario(
     else:
         with owned_database(raw_url, template=templates.template(baseline)) as url:
             asyncio.run(execute(url, templates.namespace, initialize=False))
+
+
+async def set_legacy_email(harness: IdentityHarness, user_id: UUID, email: str) -> None:
+    # Simulate the persisted key written by a previously installed release.
+    registry = await harness.container.get(Registry)
+    async with harness.database.engine.begin() as connection:
+        users = record_table(await registry.get(connection, "User"))
+        await connection.execute(
+            users.update().where(users.c.record_id == user_id).values(email=email)
+        )
+
+
+def test_bootstrap_rejects_new_reserved_address_but_keeps_legacy_administrator() -> (
+    None
+):
+    async def scenario(harness: IdentityHarness) -> None:
+        bootstrap = await harness.container.get(BootstrapAdministrator)
+        legacy = "admin@example.test"
+        with pytest.raises(IdentityValidationError):
+            await bootstrap.execute(
+                email=legacy,
+                display_name="Owner",
+                password=password_value(),
+                only_if_absent=True,
+            )
+        assert await harness.counts() == (0, 0)
+        admin = await harness.bootstrap()
+        await set_legacy_email(harness, admin.id, legacy)
+
+        explicit = await bootstrap.execute(
+            email=f" {legacy.upper()} ",
+            display_name="Ignored",
+            password=password_value() + "replacement",
+        )
+        reinstall = await bootstrap.execute(
+            email="", display_name="", password="", only_if_absent=True
+        )
+        assert not explicit.created
+        assert not reinstall.created
+        assert explicit.user == reinstall.user
+        assert account_email(explicit.user) == legacy
+        assert await harness.counts() == (1, 1)
+        verifier = await harness.container.get(CredentialVerifier)
+        assert (
+            await verifier.verify(f" {legacy.upper()} ", password_value())
+            == explicit.user
+        )
+        assert await verifier.verify(legacy, password_value() + "replacement") is None
+
+    run_identity_scenario(scenario)
+
+
+def test_install_cli_reports_only_new_email_as_correctable() -> None:
+    async def scenario(harness: IdentityHarness) -> None:
+        environment = os.environ | {
+            "MP_CRM_ENV": "test",
+            "MP_CRM_DATABASE_URL": harness.settings.database_url.get_secret_value(),
+            "MP_CRM_FILE_STORAGE_ROOT": str(harness.settings.file_storage_root),
+            "BOOTSTRAP_ADMIN_USERNAME": "",
+        }
+        command = [
+            sys.executable,
+            "-c",
+            "from mp_crm.bootstrap.install_cli import main; main()",
+        ]
+
+        def invoke(email: str, password: str) -> subprocess.CompletedProcess[str]:
+            return subprocess.run(  # noqa: S603 -- fixed local module, disposable DB.
+                command,
+                env=environment
+                | {
+                    "BOOTSTRAP_ADMIN_EMAIL": email,
+                    "BOOTSTRAP_ADMIN_PASSWORD": password,
+                },
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=20,
+            )
+
+        invalid_email_exit = 65
+        invalid = "rejected@example.test"
+        rejected = await asyncio.to_thread(invoke, invalid, password_value())
+        assert rejected.returncode == invalid_email_exit, rejected.stderr
+        assert "Invalid initial administrator email" in rejected.stderr
+        assert invalid not in rejected.stderr + rejected.stdout
+        assert password_value() not in rejected.stderr + rejected.stdout
+        other_failure = await asyncio.to_thread(
+            invoke, "admin@stand.example.org", "short"
+        )
+        assert other_failure.returncode == 1, other_failure.stderr
+        corrected = await asyncio.to_thread(
+            invoke, "admin@stand.example.org", password_value()
+        )
+        assert corrected.returncode == 0, corrected.stderr
+        assert json.loads(corrected.stdout)["administratorCreated"] is True
+        repeated = await asyncio.to_thread(invoke, invalid, "short")
+        assert repeated.returncode == 0, repeated.stderr
+        assert json.loads(repeated.stdout)["administratorCreated"] is False
+        verifier = await harness.container.get(CredentialVerifier)
+        admin = await verifier.verify("admin@stand.example.org", password_value())
+        assert admin is not None
+        assert is_administrator(admin)
+
+    run_identity_scenario(scenario)
 
 
 def test_identity_schema_and_bootstrap_are_idempotent() -> None:
