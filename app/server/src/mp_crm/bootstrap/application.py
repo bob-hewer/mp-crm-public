@@ -181,7 +181,7 @@ def create_app(
     app.add_middleware(FieldEditingContextMiddleware)
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=[settings.auth_web_origin],
+        allow_origins=settings.auth_web_origins,
         allow_credentials=True,
         allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
         allow_headers=[

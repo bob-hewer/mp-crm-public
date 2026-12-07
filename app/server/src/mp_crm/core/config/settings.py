@@ -222,6 +222,19 @@ class Settings(BaseSettings):
     ) -> dict[str, SecretStr]:
         return {normalized_origin(origin): token for origin, token in value.items()}
 
+    @property
+    def auth_web_origins(self) -> tuple[str, ...]:
+        configured = self.auth_web_origin
+        origin = urlsplit(configured)
+        if self.env is not Environment.DEVELOPMENT or origin.scheme != "http":
+            return (configured,)
+        aliases = {"localhost": "127.0.0.1", "127.0.0.1": "localhost"}
+        alias = aliases.get(origin.hostname or "")
+        if alias is None:
+            return (configured,)
+        port = f":{origin.port}" if origin.port is not None else ""
+        return (configured, f"http://{alias}{port}")
+
     @field_validator("auth_web_origin")
     @classmethod
     def validate_auth_origin(cls, value: str) -> str:

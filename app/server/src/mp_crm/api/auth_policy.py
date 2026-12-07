@@ -17,6 +17,7 @@ class AuthHttpPolicy:
     origin: str
     cookie_name: str
     secure_cookie: bool
+    origin_aliases: tuple[str, ...] = ()
 
     def token(self, connection: HTTPConnection) -> str | None:
         return connection.cookies.get(self.cookie_name)
@@ -48,7 +49,7 @@ class AuthHttpPolicy:
             actual = normalized_origin(source)
         except ValueError:
             raise CsrfRejectedError from None
-        if actual != self.origin:
+        if actual != self.origin and actual not in self.origin_aliases:
             raise CsrfRejectedError
 
     def set_cookie(self, response: Response, grant: SessionGrant) -> None:
