@@ -30,6 +30,19 @@ describe('field date presentation', () => {
     );
     expect(formatLocalDate('2026-09-20', 'dd mmmm yyyy', 'ru')).toBe('20 сентября 2026');
   });
+  it('uses the date portion of a configured datetime format for all-day values', () => {
+    const handler = new TemporalHandler('datetime');
+    const context = {
+      field: field('start', 'datetime', { config: { displayFormat: 'yyyy/mmmm/dd - HH.mm' } }),
+      timeZone: 'America/New_York',
+      locale: 'ru',
+      allDay: true,
+    };
+    expect(handler.format('2026-09-20T01:00:00Z', context)).toBe('2026/сентября/19');
+    expect(handler.format('2026-09-20T01:00:00Z', { ...context, allDay: false })).toBe(
+      '2026/сентября/19 - 21.00',
+    );
+  });
   it('rejects invalid calendar date input', () => {
     const handler = new TemporalHandler('date');
     const context = { field: field('date', 'date'), timeZone: 'UTC', locale: 'ru' };

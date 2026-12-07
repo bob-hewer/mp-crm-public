@@ -554,3 +554,95 @@ test('holding the rightmost resize handle at the viewport edge grows and scrolls
   expect(await width()).toBe(finalWidth);
   expect(await position()).toBe(finalScroll);
 });
+
+test('the persisted date pattern matches table display and editing without changing seconds', async ({
+  page,
+}) => {
+  await page.goto(`${fixture}/tests/fixtures/table-cell-geometry.html?controls&date-format`);
+  const cell = page
+    .locator('tbody tr')
+    .filter({ hasText: 'Запись 1' })
+    .locator('[data-column-key="start"]');
+  const segments = cell.locator('[data-segment]');
+  const contents = () =>
+    segments.evaluateAll((nodes) => nodes.map((node) => node.textContent).join(''));
+  await expect(page.locator('[data-date-view]').getByRole('textbox')).toHaveValue(
+    '2026/ноября/30 - 10.00',
+  );
+  await expect.poll(contents).toBe('2026/ноября/30 - 10.00');
+  await cell.locator('[data-segment="minute"]').click();
+  await expect.poll(contents).toBe('2026/ноября/30 - 10.00');
+  await page.getByRole('heading', { name: 'Геометрия ячеек' }).click();
+  await expect(page.locator('[data-saved-date]')).toHaveText('2026-11-30T10:00:43Z');
+});
+
+test('the persisted date pattern updates the named month from keyboard editing', async ({
+  page,
+}) => {
+  await page.goto(`${fixture}/tests/fixtures/table-cell-geometry.html?controls&date-format`);
+  const cell = page
+    .locator('tbody tr')
+    .filter({ hasText: 'Запись 1' })
+    .locator('[data-column-key="start"]');
+  const month = cell.locator('[data-segment="month"]');
+  const outside = page.getByRole('heading', { name: 'Геометрия ячеек' });
+  await month.click();
+  await month.press('ArrowUp');
+  await expect(month).toHaveText('декабря');
+  await outside.click();
+  await expect(page.locator('[data-saved-date]')).toHaveText('2026-12-30T10:00:43Z');
+  await expect(page.locator('[data-date-view]').getByRole('textbox')).toHaveValue(
+    '2026/декабря/30 - 10.00',
+  );
+  await month.click();
+  await month.press('0');
+  await month.press('1');
+  await expect(month).toHaveText('января');
+  await outside.click();
+  await expect(page.locator('[data-saved-date]')).toHaveText('2026-01-30T10:00:43Z');
+});
+
+test('the persisted date pattern keeps a partial time as a draft until explicitly cleared', async ({
+  page,
+}) => {
+  await page.goto(`${fixture}/tests/fixtures/table-cell-geometry.html?controls&date-format`);
+  const cell = page
+    .locator('tbody tr')
+    .filter({ hasText: 'Запись 1' })
+    .locator('[data-column-key="start"]');
+  const empty = page
+    .locator('tbody tr')
+    .filter({ hasText: 'Запись 2' })
+    .locator('[data-column-key="start"]');
+  const minute = cell.locator('[data-segment="minute"]');
+  const outside = page.getByRole('heading', { name: 'Геометрия ячеек' });
+  await expect(empty.locator('[data-segment="month"]')).toBeEmpty();
+  await minute.click();
+  await minute.press('Backspace');
+  await expect(minute).toHaveAttribute('data-placeholder', '');
+  await outside.click();
+  await expect(cell.locator('[data-slot="base"][aria-invalid="true"]')).toBeVisible();
+  await expect(page.locator('[data-saved-date]')).toHaveText('2026-11-30T10:00:43Z');
+  await minute.click();
+  await cell.locator('[data-clear-value]').click();
+  await outside.click();
+  await expect(page.locator('[data-saved-date]')).toHaveText('null');
+  await expect(cell.locator('[data-segment="month"]')).toBeEmpty();
+});
+
+test('the persisted date pattern does not save an incomplete new date', async ({ page }) => {
+  await page.goto(`${fixture}/tests/fixtures/table-cell-geometry.html?controls&date-format`);
+  const cell = page
+    .locator('tbody tr')
+    .filter({ hasText: 'Запись 2' })
+    .locator('[data-column-key="start"]');
+  const year = cell.locator('[data-segment="year"]');
+  await expect(year).toBeEmpty();
+  await year.click();
+  await year.press('2');
+  await expect(year).toHaveText('0002');
+  await page.getByRole('heading', { name: 'Геометрия ячеек' }).click();
+  await expect(year).toHaveText('0002');
+  await expect(cell.locator('[data-slot=base][aria-invalid=true]')).toBeVisible();
+  await expect(page.locator('[data-empty-date]')).toHaveText('null');
+});

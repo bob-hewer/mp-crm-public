@@ -6,7 +6,7 @@ import ClockPicker from './ClockPicker.vue';
 import DormantTemporalInput from './DormantTemporalInput.vue';
 import { useDormantControl } from '../use-dormant-control';
 import UInput from '@nuxt/ui/components/Input.vue';
-import UInputDate from '@nuxt/ui/components/InputDate.vue';
+import FormattedDateInput from './FormattedDateInput.vue';
 import UInputTime, { type InputTimeProps } from '@nuxt/ui/components/InputTime.vue';
 import UCalendar from '@nuxt/ui/components/Calendar.vue';
 import UPopover from '@nuxt/ui/components/Popover.vue';
@@ -26,10 +26,17 @@ import { Temporal } from 'temporal-polyfill';
 import type { ControlProps } from './control-props';
 import { useLabels } from '@core/i18n/use-labels';
 import { effectiveZone } from '../handlers/temporal-handler';
+import { datePattern } from '../temporal-format';
+import type { ControlDraft } from '@core/forms/record-draft';
 const uiText = useUiText();
 const props = defineProps<ControlProps & { pickerOnFieldOnly?: boolean }>();
-const emit = defineEmits<{ change: [value: string | boolean]; activate: []; commit: [] }>();
-const control = useDormantControl(() => props.dormant);
+const emit = defineEmits<{
+  change: [value: string | boolean];
+  pending: [draft: ControlDraft];
+  activate: [];
+  commit: [];
+}>();
+const { bind: control, root: controlRoot } = useDormantControl(() => props.dormant);
 const calendarOpen = ref(false);
 const segmentKind = ref<'both' | 'date' | 'time'>('both');
 const anchor = ref<HTMLElement>();
@@ -61,7 +68,13 @@ function confirmEnter(event: KeyboardEvent) {
   if (!event.isComposing) setTimeout(() => void apply(), 0);
 }
 const labels = useLabels();
-const dateOnly = computed(() => props.field.resultType === 'date' || props.allDay);
+const dateOnly = computed(() => props.field.resultType === 'date' || props.allDay === true);
+const pattern = computed(() => datePattern(props.field.config, dateOnly.value));
+const segmentReset = ref(0);
+const segmentIncomplete = ref(false);
+watch([() => props.input, () => props.resetKey, pattern, dateOnly], () => {
+  segmentIncomplete.value = false;
+});
 const controls = useControlFocus(
   () => Boolean(props.quiet),
   () => props.variant,
@@ -79,21 +92,49 @@ const value = computed<DateValue | undefined>(() => {
 const time = computed(() =>
   value.value instanceof CalendarDateTime ? toTime(value.value) : undefined,
 );
-function update(next: DateValue | null | undefined) {
-  emit(
-    'change',
-    next
-      ? `${next}${props.allDay && props.field.resultType === 'datetime' ? 'T00:00:00' : ''}`
-      : '',
-  );
+function incomplete() {
+  segmentIncomplete.value = true;
+  emit('pending', { input: props.input, invalid: true });
+}
+function update(next: DateValue | undefined, picker = false) {
+  // Reka also emits undefined when just one segment is unfinished.
+  if (!next) return incomplete();
+  const unchanged = value.value?.compare(next) === 0;
+  if (picker && unchanged && segmentIncomplete.value) segmentReset.value++;
+  segmentIncomplete.value = false;
+  if (unchanged && !props.controlDraft) return;
+  const input = `${next}${props.allDay && props.field.resultType === 'datetime' ? 'T00:00:00' : ''}`;
+  emit('change', input);
+}
+function clear() {
+  const root = controlRoot();
+  const doc = root?.ownerDocument;
+  const focused = doc?.activeElement;
+  const segment = root?.contains(focused ?? null)
+    ? focused?.getAttribute('data-segment')
+    : undefined;
+  segmentIncomplete.value = false;
+  segmentReset.value++;
+  emit('change', '');
+  if (!doc || segment === undefined) return;
+  // Recreate Reka's segment state and return focus to the cleared field.
+  void nextTick(() => {
+    if (doc.activeElement !== doc.body) return;
+    const inputs = controlRoot()?.querySelectorAll<HTMLElement>(
+      '[role="spinbutton"]:not([aria-disabled="true"])',
+    );
+    const target = Array.from(inputs ?? []).find((input) => input.dataset['segment'] === segment);
+    (target ?? inputs?.[0])?.focus();
+  });
 }
 function choose(next: DateValue | undefined) {
   if (!next) {
+    if (segmentIncomplete.value && value.value) update(value.value, true);
     if (dateOnly.value) void apply();
     return;
   }
   if (dateOnly.value) {
-    update(toCalendarDate(next));
+    update(toCalendarDate(next), true);
     void apply();
     return;
   }
@@ -108,6 +149,7 @@ function choose(next: DateValue | undefined) {
       current?.second ?? 0,
       current?.millisecond ?? 0,
     ),
+    true,
   );
 }
 function chooseTime(next: InputTimeProps<false>['modelValue']) {
@@ -127,6 +169,7 @@ function chooseTime(next: InputTimeProps<false>['modelValue']) {
       next.second,
       next.millisecond,
     ),
+    true,
   );
 }
 function focus(event: FocusEvent) {
@@ -145,13 +188,8 @@ function focus(event: FocusEvent) {
 }
 function today() {
   const now = Temporal.Now.zonedDateTimeISO(effectiveZone(labels.timeZone.value));
-  emit(
-    'change',
-    dateOnly.value
-      ? `${now.toPlainDate()}${props.field.resultType === 'datetime' ? 'T00:00:00' : ''}`
-      : now.toPlainDateTime().toString({ smallestUnit: 'minute' }),
-  );
-  if (dateOnly.value) void apply();
+  if (dateOnly.value) choose(parseDate(now.toPlainDate().toString()));
+  else update(parseDateTime(now.toPlainDateTime().toString({ smallestUnit: 'minute' })), true);
 }
 </script>
 <template>
@@ -164,32 +202,31 @@ function today() {
     :data-quiet="quiet ? 'true' : undefined"
   />
   <component
-    :is="dormant ? DormantTemporalInput : UInputDate"
+    :is="dormant ? DormantTemporalInput : FormattedDateInput"
     :ref="control"
     v-else
-    :key="resetKey"
+    :key="`${resetKey}:${pattern}:${dateOnly}:${segmentReset}`"
     :id="id"
     size="md"
     class="field-temporal-control group/date-field w-full min-w-0"
     :data-quiet="quiet ? 'true' : undefined"
-    :aria-invalid="invalid || undefined"
+    :aria-invalid="invalid || segmentIncomplete || controlDraft?.invalid || undefined"
     :aria-describedby="describedBy"
     :variant="controls.variant('date')"
     :ui="{
       base: pickerOnFieldOnly
         ? 'gap-0 px-2'
         : `gap-0 ${$slots['actions-start'] ? 'pe-24' : 'pe-16'}`,
-      segment: `px-0 min-w-[2ch] w-auto data-[segment=day]:w-auto data-[segment=month]:w-auto data-[segment=year]:w-auto data-[segment=year]:min-w-[4ch] data-[segment=literal]:min-w-0 ${!value && !controls.isActive('date') ? 'opacity-0' : ''}`,
+      segment: `px-0 min-w-[2ch] w-auto data-[segment=day]:w-auto data-[segment=month]:w-auto data-[segment=year]:w-auto data-[segment=year]:min-w-[4ch] data-[segment=literal]:min-w-0 ${!value && !segmentIncomplete && !controlDraft?.invalid && !controls.isActive('date') ? 'opacity-0' : ''}`,
     }"
     :model-value="value"
-    :range="false"
     :locale="labels.locale.value"
+    :pattern="pattern"
     :granularity="dateOnly ? 'day' : 'minute'"
-    :hour-cycle="24"
-    hide-time-zone
     :disabled="disabled"
     :aria-label="label ?? field.key"
     @update:model-value="update"
+    @incomplete="incomplete"
     @pointerdown="focusTemporalPadding"
     @focusin="focus"
     @focusout="controls.blur('date', $event)"
@@ -203,7 +240,7 @@ function today() {
         :disabled="disabled"
         :label="uiText('fieldsClearDate')"
         @blur="controls.blur('date', $event)"
-        @clear="emit('change', '')"
+        @clear="clear"
       />
       <QuietButton
         v-if="dormant && !pickerOnFieldOnly"
