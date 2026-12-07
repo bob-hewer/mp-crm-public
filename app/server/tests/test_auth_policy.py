@@ -1,5 +1,6 @@
 """Pure token, browser-origin and command-contract tests; no PostgreSQL."""
 
+import asyncio
 from dataclasses import replace
 from datetime import timedelta
 from http import HTTPStatus
@@ -16,7 +17,7 @@ from mp_crm.api.auth_schemas import (
     ResetPasswordRequest,
 )
 from mp_crm.bootstrap import create_app
-from mp_crm.bootstrap.auth_provider import _http_policy
+from mp_crm.bootstrap.container import create_container
 from mp_crm.core.auth.errors import CsrfRejectedError
 from mp_crm.core.auth.origin import normalized_origin
 from mp_crm.core.auth.policy import AuthenticationPolicy
@@ -42,6 +43,14 @@ def _request(headers: dict[str, str]) -> Request:
             ],
         }
     )
+
+
+async def _configured_http_policy(settings: Settings) -> AuthHttpPolicy:
+    container = create_container(settings)
+    try:
+        return await container.get(AuthHttpPolicy)
+    finally:
+        await container.close()
 
 
 def test_opaque_tokens_and_domain_separated_hashes() -> None:
@@ -84,7 +93,7 @@ def test_development_loopback_aliases_share_cors_and_auth_origin_checks(
     settings = Settings.model_validate(
         {"env": "development", "auth_web_origin": origin}
     )
-    policy = _http_policy(settings)
+    policy = asyncio.run(_configured_http_policy(settings))
     client = TestClient(create_app(settings))
     assert policy.origin == origin
     for allowed in ("http://localhost:3200", "http://127.0.0.1:3200"):
@@ -110,7 +119,7 @@ def test_production_does_not_expand_a_configured_loopback_origin() -> None:
     settings = Settings.model_validate(
         {"env": "production", "auth_web_origin": "https://localhost:3200"}
     )
-    policy = _http_policy(settings)
+    policy = asyncio.run(_configured_http_policy(settings))
     with pytest.raises(CsrfRejectedError):
         policy.require_origin(_request({"Origin": "https://127.0.0.1:3200"}))
 
