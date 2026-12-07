@@ -17,7 +17,6 @@ import { taskNodePresets, taskPresetConfig } from '../application/task-node-pres
 import {
   availableSources,
   emptyGraph,
-  type nodeKinds,
   nodeLabels,
   nodeIcons,
   type WorkflowGraph,
@@ -188,7 +187,7 @@ interface PaletteItem {
   icon: string;
   preset?: (typeof taskNodePresets)[number];
 }
-const ordinary = (kinds: (typeof nodeKinds)[number][]): PaletteItem[] =>
+const ordinary = (kinds: Exclude<NodeKind, 'trigger'>[]): PaletteItem[] =>
   kinds.map((kind) => ({ id: kind, kind, label: nodeLabels[kind], icon: nodeIcons[kind] }));
 const palette = [
   {
@@ -231,7 +230,7 @@ const palette = [
     get label() {
       return translateUi('automationsUtilities');
     },
-    items: ordinary(['http']),
+    items: ordinary(['http', 'end']),
   },
 ];
 function add(item: PaletteItem, position?: WorkflowNode['position']) {

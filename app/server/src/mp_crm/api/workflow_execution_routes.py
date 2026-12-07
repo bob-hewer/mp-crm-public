@@ -17,6 +17,9 @@ class InvokeWorkflow(BaseModel):
     model_config = ConfigDict(extra="forbid")
     idempotency_key: str = Field(alias="idempotencyKey", min_length=1, max_length=128)
     inputs: dict[str, JsonValue] = Field(default_factory=dict)
+    input_bindings: dict[str, JsonValue] = Field(
+        default_factory=dict, alias="inputBindings"
+    )
 
 
 class ControlWorkflow(BaseModel):
@@ -40,7 +43,11 @@ async def invoke(
     run = await boundary.execute(
         request,
         lambda actor: service.invoke(
-            actor, workflow_id, payload.idempotency_key, payload.inputs
+            actor,
+            workflow_id,
+            payload.idempotency_key,
+            payload.inputs,
+            input_bindings=payload.input_bindings,
         ),
         mutation=True,
     )

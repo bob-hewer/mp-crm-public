@@ -221,7 +221,9 @@ const task = {
             {
               key: 'record',
               label: 'Связанная запись',
-              kind: 'relation',
+              kind: new URLSearchParams(location.search).has('multiple-relation')
+                ? 'relation_many'
+                : 'relation',
               required: true,
               allowedObjects: ['WorkItem'],
             },
@@ -324,7 +326,12 @@ const http: IHttpClient = {
             : {};
         if (new URLSearchParams(location.search).has('typed')) {
           const reply = task.response as Record<string, unknown>;
-          if (reply['quantity'] !== 3 || reply['record'] !== id)
+          const record = new URLSearchParams(location.search).has('multiple-relation')
+            ? Array.isArray(reply['record']) &&
+              reply['record'].length === 1 &&
+              reply['record'][0] === id
+            : reply['record'] === id;
+          if (reply['quantity'] !== 3 || !record)
             throw new Error('Typed response was not preserved');
         }
         task.completedAt = new Date().toISOString();
@@ -335,6 +342,22 @@ const http: IHttpClient = {
       });
     }
     if (path.includes('/runs')) return decoder.parse({ items: [] });
+    if (path.endsWith('/invoke') && options?.method === 'POST') {
+      Object.assign(window, { workflowFixtureInvocation: () => options.body });
+      return decoder.parse({
+        id,
+        workflowId: id,
+        versionId: id,
+        actorId: id,
+        revision: 1,
+        status: 'queued',
+        transitions: 0,
+        jobId: id,
+        result: null,
+        createdAt: new Date().toISOString(),
+        finishedAt: null,
+      });
+    }
     if (path.endsWith('/publish')) {
       if (publicationFailure)
         throw new ApiError(

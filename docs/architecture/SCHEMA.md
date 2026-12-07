@@ -6,6 +6,11 @@ Publication builds a [schema plan](../../app/server/src/mp_crm/records/schema_pl
 
 The [authored type guard](../../app/server/src/mp_crm/records/source_types.py) rejects arbitrary changes to installed field type tokens. Supported evolution uses explicit plans. Configuration-backed field retirement evaluates retained values and any requested disposition before removing storage.
 
+Archiving a field through the lifecycle command removes declared indexes that
+reference it, including multi-column indexes. The physical indexes are dropped
+in the same publication, and field values remain available on restoration.
+Generated UUID uniqueness follows the field's own `unique` setting.
+
 The [deployment layer](../../app/server/src/mp_crm/orm/deployment.py) owns installation-wide schema readiness. User metadata publication remains the mechanism for evolving custom objects and fields after installation. Use [release migration policy](../RELEASING.md#migrations-and-version-compatibility) for the application-version boundary and [configuration](CONFIGURATION.md) for authorship.
 
 When publication adds a Numerator, it reserves numbers for existing record

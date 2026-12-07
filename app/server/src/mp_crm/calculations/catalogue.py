@@ -245,7 +245,14 @@ class CalculationCatalogue(PublishedGraph):
         self._visiting.add(address)
         result, node = self._compile_field(object_key, field)
         expanded = set(node.dependencies)
-        clock_dependent = ("elapsedSeconds" in node.spec.expression) or any(
+        formula_source = node.spec.authored_expression
+        # Older publications inferred clock dependence from their source spelling.
+        has_clock_call = (
+            node.program is not None and node.program.clock_dependent
+            if formula_source.strict_arithmetic
+            else "elapsedSeconds" in formula_source.source
+        )
+        clock_dependent = has_clock_call or any(
             isinstance(item, DynamicFilter)
             and item.operand.context
             in {"current_date", "current_datetime", "current_year"}
@@ -330,7 +337,7 @@ class CalculationCatalogue(PublishedGraph):
                 query_search=field.query_search and result_type == "short_text",
             )
         elif spec.kind == "formula":
-            program = check(parse(spec.expression), reference)
+            program = check(parse(spec.authored_expression.program_source), reference)
             if not compatible(program.result, kind(field.type)):
                 error_message = "Formula result type differs from the field type"
                 raise CalculationError(error_message)

@@ -190,9 +190,6 @@ class RecordResult:
     expression_numbers: dict[str, str | None] = dataclass_field(
         default_factory=dict[str, str | None]
     )
-    expression_copies: dict[str, dict[str, str]] = dataclass_field(
-        default_factory=dict[str, dict[str, str]]
-    )
 
 
 @dataclass(frozen=True, slots=True)

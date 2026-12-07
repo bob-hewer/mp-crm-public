@@ -6,6 +6,7 @@ import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query';
 import USelect from '@nuxt/ui/components/Select.vue';
 import CalendarSettingsEditor from '@core/presentation/calendar/CalendarSettingsEditor.vue';
 import CalendarMappingEditor from '@core/presentation/calendar/CalendarMappingEditor.vue';
+import AggregatePicker from '@core/presentation/AggregatePicker.vue';
 import ViewSettingsEditor from '@platform/configuration/views/ViewSettingsEditor.vue';
 import type { CalendarSpec } from '@core/metadata/contracts';
 import type {
@@ -13,7 +14,8 @@ import type {
   ConfigurationBundle,
 } from '@platform/configuration/application/contracts';
 import { configurationPort } from '@platform/configuration/ports';
-import { field, object } from './fixtures';
+import { metadataPort } from '@core/runtime/ports';
+import { field, fieldEditorEnvironment, object } from './fixtures';
 
 const notificationError = vi.hoisted(() => vi.fn());
 vi.mock('@core/ui/use-notifications', () => ({
@@ -67,6 +69,7 @@ it('reports an enabled kanban without enum fields while preserving its configura
     global: {
       plugins: [[VueQueryPlugin, { queryClient: cache }]],
       provide: {
+        [metadataPort as symbol]: { object: async () => object() },
         [configurationPort as symbol]: {
           api: { viewFields: async () => ({ kanban: { statusField: [] } }) },
         },
@@ -88,6 +91,52 @@ it('reports an enabled kanban without enum fields while preserving its configura
   expect(view.props('entity')).toEqual(entity);
   expect(view.emitted('change')).toBeUndefined();
 });
+
+it('uses the published expression result type for a kanban column sum', async () => {
+  const entity: EntitySource = {
+    formatVersion: 2,
+    key: 'WorkItem',
+    fields: {
+      name: { type: 'short_text' },
+      status: { type: 'enum', config: { options: ['new'] } },
+      cost: { type: 'expression', config: { source: '7 / 2' } },
+    },
+    titleField: 'name',
+    ui: { recordViews: { kanban: { enabled: true, statusField: 'status' } } },
+  };
+  const bundle: ConfigurationBundle = {
+    formatVersion: 2,
+    entities: [entity],
+    layouts: [],
+    navigation: null,
+    translations: {},
+    catalogs: [],
+  };
+  const environment = fieldEditorEnvironment(async () =>
+    object([field('cost', 'expression', { resultType: 'decimal' })]),
+  );
+  const view = mount(ViewSettingsEditor, {
+    props: { entity, bundle, view: 'kanban' },
+    global: {
+      ...environment,
+      provide: {
+        ...environment.provide,
+        [configurationPort as symbol]: {
+          api: { viewFields: async () => ({ kanban: { statusField: ['status'] } }) },
+        },
+      },
+    },
+  });
+  cleanup.push(() => view.unmount());
+  await flushPromises();
+  const picker = view.getComponent(AggregatePicker);
+  expect(picker.props('fields')).toEqual([{ value: 'cost', label: 'Field cost' }]);
+  picker.vm.$emit('update:modelValue', { operation: 'sum', field: 'cost' });
+  expect(view.emitted('change')?.at(-1)?.[0]).toMatchObject({
+    ui: { recordViews: { kanban: { aggregate: { operation: 'sum', field: 'cost' } } } },
+  });
+});
+
 const spec: CalendarSpec = {
   enabled: true,
   defaultView: 'week',
@@ -163,7 +212,10 @@ it('object exposes calendar switches while global mapping retains its field cont
     props: { entity, bundle, view: 'calendar' },
     global: {
       plugins: [[VueQueryPlugin, { queryClient: cache }]],
-      provide: { [configurationPort as symbol]: { api: { viewFields } } },
+      provide: {
+        [configurationPort as symbol]: { api: { viewFields } },
+        [metadataPort as symbol]: { object: async () => object() },
+      },
     },
   });
   cleanup.push(() => {

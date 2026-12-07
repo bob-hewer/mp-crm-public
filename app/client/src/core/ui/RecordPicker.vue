@@ -12,6 +12,8 @@ import { useObject } from '@core/records/use-record-queries';
 import type { Filter, RecordEnvelope, RecordQuery } from '@core/records/contracts';
 import AppIcon from './AppIcon.vue';
 import ErrorState from './ErrorState.vue';
+import FieldSegments from './FieldSegments.vue';
+import FieldSegmentButton from './FieldSegmentButton.vue';
 import type { RecordPickerValue } from './record-picker';
 const uiText = useUiText();
 
@@ -21,6 +23,7 @@ const props = withDefaults(
     modelValue?: RecordPickerValue | RecordPickerValue[];
     multiple?: boolean;
     disabled?: boolean;
+    invalid?: boolean;
     placeholder?: string;
     scope?: 'active' | 'trash';
     filters?: Filter[];
@@ -37,6 +40,7 @@ const emit = defineEmits<{
 }>();
 const api = requireInjection(recordsPort);
 const open = ref(false);
+const control = ref<InstanceType<typeof FieldSegments>>();
 const query = ref('');
 const delayedQuery = ref('');
 const objectKey = computed(() => props.objectKey);
@@ -100,6 +104,11 @@ const options = computed(() => (candidates.data.value?.items ?? []).map(value));
 function clear() {
   emit('update:modelValue', undefined);
 }
+function openMultiple() {
+  const input = control.value?.element?.querySelector<HTMLInputElement>('input[role="combobox"]');
+  input?.focus();
+  open.value = true;
+}
 </script>
 
 <template>
@@ -108,8 +117,9 @@ function clear() {
     :class="{ 'relation-tag-picker': multiple }"
     :style="multiple ? { '--relation-color': metadata.data.value?.ui.color } : undefined"
   >
-    <template v-if="multiple">
+    <FieldSegments ref="control" :input="Boolean($slots.fx)" :invalid="invalid">
       <UInputMenu
+        v-if="multiple"
         v-model:open="open"
         v-model:search-term="query"
         :model-value="selected"
@@ -123,7 +133,10 @@ function clear() {
         :placeholder="placeholder"
         :aria-label="placeholder"
         :disabled="disabled"
-        :loading="open && candidates.isFetching.value"
+        :aria-invalid="invalid || undefined"
+        :aria-busy="open && candidates.isFetching.value"
+        :trailing="false"
+        variant="none"
         class="w-full min-w-0"
         :ui="{
           tagsItem: 'relation-token',
@@ -131,80 +144,92 @@ function clear() {
           tagsInput: 'min-w-12 outline-none ring-0 focus-visible:outline-none focus-visible:ring-0',
         }"
         @update:model-value="emit('update:modelValue', $event)"
-      />
-      <ErrorState
-        v-if="candidates.error.value"
-        :error="candidates.error.value"
-        @retry="candidates.refetch()"
-      />
-    </template>
-    <UPopover
-      v-else
-      v-model:open="open"
-      :content="{ align: 'start', side: 'bottom', sideOffset: 5 }"
-    >
-      <UButton
-        type="button"
-        color="neutral"
-        variant="outline"
-        class="w-full justify-between"
-        :disabled="disabled"
       >
-        <span class="truncate">
-          {{ selected[0]?.label ?? placeholder }}
-        </span>
-        <AppIcon name="selector" :size="16" />
-      </UButton>
-
-      <template #content>
-        <div class="w-80 p-2">
-          <LocalSearch
-            v-model="query"
-            class="mb-2"
-            :placeholder="uiText('uiSearchRecords')"
-            autofocus
-          />
-          <div class="max-h-72 overflow-y-auto">
-            <p
-              v-if="metadata.isPending.value || candidates.isPending.value"
-              class="px-2 py-3 text-sm text-muted"
-            >
-              {{ uiText('loading') }}
-            </p>
-            <ErrorState
-              v-else-if="candidates.error.value"
-              :error="candidates.error.value"
-              @retry="candidates.refetch()"
-            />
-            <template v-else>
-              <UButton
-                v-for="record in candidates.data.value?.items ?? []"
-                :key="record.id"
-                type="button"
-                color="neutral"
-                variant="ghost"
-                class="w-full justify-start"
-                :disabled="selectedIds.has(record.id)"
-                @click="select(record)"
-              >
-                <span class="min-w-0 flex-1 truncate text-left">{{ label(record) }}</span>
-                <AppIcon v-if="selectedIds.has(record.id)" name="check" :size="15" />
-              </UButton>
-              <p
-                v-if="!(candidates.data.value?.items.length ?? 0)"
-                class="px-2 py-3 text-sm text-muted"
-              >
-                {{ uiText('noSearchResults') }}
-              </p>
-            </template>
-          </div>
-          <div v-if="selected.length" class="mt-2 border-t border-default pt-2">
-            <UButton type="button" color="neutral" variant="ghost" size="sm" @click="clear">
-              {{ uiText('uiClearSelection') }}
-            </UButton>
-          </div>
-        </div>
+        <template #empty>
+          {{ uiText(candidates.isFetching.value ? 'loading' : 'noSearchResults') }}
+        </template>
+      </UInputMenu>
+      <span
+        v-else
+        class="block truncate px-2.5 py-[5px] text-sm leading-5"
+        :class="disabled ? 'opacity-75' : 'cursor-pointer'"
+        @click="if (!disabled) open = true;"
+      >
+        {{ selected[0]?.label ?? placeholder }}
+      </span>
+      <template #actions>
+        <FieldSegmentButton
+          v-if="multiple"
+          :label="placeholder"
+          :disabled="disabled"
+          aria-haspopup="listbox"
+          :aria-expanded="open"
+          @click="openMultiple"
+        />
+        <UPopover
+          v-else
+          v-model:open="open"
+          :reference="control?.element"
+          :content="{ align: 'start', side: 'bottom', sideOffset: 5 }"
+        >
+          <FieldSegmentButton :label="selected[0]?.label ?? placeholder" :disabled="disabled" />
+          <template #content>
+            <div class="w-80 p-2">
+              <LocalSearch
+                v-model="query"
+                class="mb-2"
+                :placeholder="uiText('uiSearchRecords')"
+                autofocus
+              />
+              <div class="max-h-72 overflow-y-auto">
+                <p
+                  v-if="metadata.isPending.value || candidates.isPending.value"
+                  class="px-2 py-3 text-sm text-muted"
+                >
+                  {{ uiText('loading') }}
+                </p>
+                <ErrorState
+                  v-else-if="candidates.error.value"
+                  :error="candidates.error.value"
+                  @retry="candidates.refetch()"
+                />
+                <template v-else>
+                  <UButton
+                    v-for="record in candidates.data.value?.items ?? []"
+                    :key="record.id"
+                    type="button"
+                    color="neutral"
+                    variant="ghost"
+                    class="w-full justify-start"
+                    :disabled="selectedIds.has(record.id)"
+                    @click="select(record)"
+                  >
+                    <span class="min-w-0 flex-1 truncate text-left">{{ label(record) }}</span>
+                    <AppIcon v-if="selectedIds.has(record.id)" name="check" :size="15" />
+                  </UButton>
+                  <p
+                    v-if="!(candidates.data.value?.items.length ?? 0)"
+                    class="px-2 py-3 text-sm text-muted"
+                  >
+                    {{ uiText('noSearchResults') }}
+                  </p>
+                </template>
+              </div>
+              <div v-if="selected.length" class="mt-2 border-t border-default pt-2">
+                <UButton type="button" color="neutral" variant="ghost" size="sm" @click="clear">
+                  {{ uiText('uiClearSelection') }}
+                </UButton>
+              </div>
+            </div>
+          </template>
+        </UPopover>
       </template>
-    </UPopover>
+      <template #fx><slot name="fx" /></template>
+    </FieldSegments>
+    <ErrorState
+      v-if="multiple && candidates.error.value"
+      :error="candidates.error.value"
+      @retry="candidates.refetch()"
+    />
   </div>
 </template>

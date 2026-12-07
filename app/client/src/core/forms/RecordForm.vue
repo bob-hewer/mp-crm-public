@@ -82,6 +82,7 @@ const props = defineProps<{
   remote?: RecordChanges;
   record?: RecordEnvelope;
   draftRecordId?: string;
+  draftPending?: boolean;
   generatedDraft?: GeneratedDraft;
   layout?: LayoutDocument;
   preset?: RecordValues;
@@ -334,6 +335,7 @@ provide(
     () => previewInputs.value,
     () => props.draftRecordId,
     () => props.generatedDraft,
+    () => !props.draftPending,
   ),
 );
 const ruleValues = computed<RecordValues>(() => {
@@ -397,6 +399,7 @@ provide(fieldRuleContext, {
   metadata: computed(() => props.descriptor),
   record: computed(() => props.record),
   draftRecordId: computed(() => props.draftRecordId),
+  draftReady: computed(() => !props.draftPending),
 });
 function state(field: FieldDescriptor) {
   const values = ruleValues.value;

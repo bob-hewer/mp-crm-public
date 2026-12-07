@@ -79,6 +79,36 @@ test('workflow ui: activation is shared by the editor and table without publishi
   expect(errors).toEqual([]);
 });
 
+test('manual workflow invocation sends fx values as explicit input bindings', async ({ page }) => {
+  await page.goto(`${fixture}/tests/fixtures/workflow-editor.html`);
+  await page.getByRole('button', { name: 'Опубликовать', exact: true }).click();
+  await page.getByRole('button', { name: 'Запустить', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Запустить опубликованную версию' });
+  for (const [key, value] of [
+    ['title', 'Обычный текст'],
+    ['count', '{{ SUM(3, 5) }}'],
+  ] as const) {
+    await dialog.getByRole('button', { name: 'Добавить параметр', exact: true }).click();
+    await dialog.getByRole('textbox', { name: 'Имя параметра', exact: true }).last().fill(key);
+    if (key === 'title') {
+      await dialog.getByRole('textbox', { name: 'Значение', exact: true }).last().fill(value);
+    } else {
+      await dialog.getByRole('button', { name: 'Значение: выражение', exact: true }).last().click();
+      await dialog
+        .getByRole('textbox', { name: 'Значение: текст выражения', exact: true })
+        .fill(value);
+    }
+  }
+  await dialog.getByRole('button', { name: 'Запустить', exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(
+    await page.evaluate(() => Reflect.get(window, 'workflowFixtureInvocation')()),
+  ).toMatchObject({
+    inputs: { title: 'Обычный текст' },
+    inputBindings: { count: { $expr: { source: 'SUM(3, 5)', version: 2 } } },
+  });
+});
+
 test('record actions fit between interaction and settings at every card width', async ({
   page,
 }) => {
@@ -307,6 +337,31 @@ test('assigned approval opens a modal and leaves the inbox after answering', asy
   await expect(page.getByText('Нет заданий, ожидающих вашего ответа')).toBeVisible();
 });
 
+test('adds an end node from Utilities and publishes an explicit result', async ({ page }) => {
+  await page.goto(`${fixture}/tests/fixtures/workflow-editor.html`);
+  const end = page
+    .locator('.workflow-palette')
+    .getByRole('button', { name: 'Завершение', exact: true });
+  await expect(end.locator('xpath=preceding-sibling::h4[1]')).toHaveText('Вспомогательное');
+  await end.click();
+
+  const node = page.locator('.workflow-node--end');
+  await expect(node.locator('.source')).toHaveCount(0);
+  await page.getByRole('textbox', { name: 'Результат', exact: true }).fill('Готово');
+  await page.getByRole('button', { name: 'Закрыть настройки', exact: true }).click();
+  await page.locator('.workflow-node--trigger .source').dragTo(node.locator('.target'));
+  await expect(page.locator('.vue-flow__edge')).toHaveCount(1);
+  await page.getByRole('button', { name: 'Опубликовать', exact: true }).click();
+  await expect(page.getByText('Сохранено · редакция 3')).toBeVisible();
+  const saved = await page.evaluate(() => Reflect.get(window, 'workflowFixtureSnapshot')());
+  expect(saved).toMatchObject({
+    graph: {
+      nodes: [{ kind: 'trigger' }, { kind: 'end', config: { result: 'Готово' } }],
+      edges: [{ source: 'trigger', port: 'next' }],
+    },
+  });
+});
+
 test('connects ports, publishes a valid graph and preserves dragged positions', async ({
   page,
 }) => {
@@ -412,6 +467,17 @@ test('record nodes hide versions and use a picker for relation fields', async ({
   await choose(page, 'Объект шага', 'WorkItem');
   await expect(page.getByText('Версия записи', { exact: true })).toHaveCount(0);
   await choose(page, 'Добавить поле шага', 'parent');
+  const field = page.locator('.field-segments').filter({
+    has: page.getByRole('combobox', { name: 'parent', exact: true }),
+  });
+  const actions = field.locator(':scope > button');
+  await expect(actions.nth(0).locator('.tabler-icon-list-search')).toBeVisible();
+  await expect(actions.nth(1)).toHaveAccessibleName('parent: выражение');
+  await actions.nth(0).click();
+  const picker = page.getByRole('dialog', { name: /^Выбрать:/ });
+  await expect(picker.getByRole('button', { name: 'Запись для выбора' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(picker).toBeHidden();
   await page.getByRole('combobox', { name: 'parent', exact: true }).fill('Запись');
   await page.getByRole('option', { name: 'Запись для выбора', exact: true }).click();
   await expect(page.getByRole('textbox', { name: 'parent 1', exact: true })).toHaveValue(
@@ -435,18 +501,27 @@ test('approval config offers standard field types and relation targets', async (
   await expect(page.getByText('Сохранено · редакция 2')).toBeVisible();
 });
 
-test('approval modal submits standard numeric values and a selected relation', async ({ page }) => {
-  const errors: string[] = [];
-  page.on('pageerror', (error) => errors.push(error.message));
-  await page.goto(`${fixture}/tests/fixtures/workflow-editor.html?tasks&typed`);
-  await page.getByRole('button', { name: /Согласовать тестовый запрос/ }).click();
-  await page.getByLabel('Количество', { exact: false }).fill('3');
-  await page.getByRole('button', { name: 'Выбрать запись…', exact: true }).click();
-  await page.getByRole('button', { name: 'Запись для выбора', exact: true }).click();
-  await page.getByRole('button', { name: 'Согласовать', exact: true }).click();
-  await expect(page.getByRole('dialog')).toHaveCount(0);
-  expect(errors).toEqual([]);
-});
+for (const multiple of [false, true]) {
+  test(`approval modal submits standard numeric values and a selected ${multiple ? 'multi-' : ''}relation`, async ({
+    page,
+  }) => {
+    const errors: string[] = [];
+    page.on('pageerror', (error) => errors.push(error.message));
+    const query = multiple ? 'tasks&typed&multiple-relation' : 'tasks&typed';
+    await page.goto(`${fixture}/tests/fixtures/workflow-editor.html?${query}`);
+    await page.getByRole('button', { name: /Согласовать тестовый запрос/ }).click();
+    await page.getByLabel('Количество', { exact: false }).fill('3');
+    const picker = page.getByRole('button', { name: 'Выбрать запись…', exact: true });
+    await expect(picker.locator('.tabler-icon-list-search')).toBeVisible();
+    await picker.click();
+    await page
+      .getByRole(multiple ? 'option' : 'button', { name: 'Запись для выбора', exact: true })
+      .click();
+    await page.getByRole('button', { name: 'Согласовать', exact: true }).click();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    expect(errors).toEqual([]);
+  });
+}
 
 test('numeric mappings offer only compatible predecessor results', async ({ page }) => {
   await page.goto(`${fixture}/tests/fixtures/workflow-editor.html`);
@@ -467,16 +542,16 @@ test('numeric mappings offer only compatible predecessor results', async ({ page
   await choose(page, 'Добавить поле шага', 'quantity');
   await page.getByRole('button', { name: 'quantity: выражение', exact: true }).click();
   await page.getByRole('button', { name: 'quantity: вставить поле', exact: true }).click();
-  const available = page.getByRole('region', { name: 'Доступные поля', exact: true });
-  await available.getByRole('textbox').fill('Создать запись');
-  await expect(available.locator('button[data-source]')).toHaveText([
+  const available = page.getByRole('menu', { name: 'quantity: вставить поле', exact: true });
+  await available.getByRole('searchbox').fill('Создать запись');
+  await expect(available.locator('[data-source]')).toHaveText([
     'Создать запись → Служебные поля → Версия записи',
     'Создать запись → quantity',
   ]);
-  await available.getByRole('button', { name: 'Создать запись → quantity', exact: true }).click();
+  await available.getByRole('menuitem', { name: 'Создать запись → quantity', exact: true }).click();
   await expect(
     page.getByRole('textbox', { name: 'quantity: текст выражения', exact: true }),
-  ).not.toHaveValue('null');
+  ).toContainText('quantity');
   await expect(page.getByRole('textbox', { name: /путь к значению/ })).toHaveCount(0);
 });
 

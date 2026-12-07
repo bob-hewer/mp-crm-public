@@ -9,6 +9,30 @@ import {
 } from '../../src/platform/automations/application/reference-options';
 import { object, field } from './fixtures';
 describe('workflow authoring contracts', () => {
+  it('keeps form result types for static keys with calculated labels', () => {
+    const options = referenceOptions(
+      [
+        {
+          id: 'form',
+          kind: 'form',
+          label: 'Form',
+          position: { x: 0, y: 0 },
+          config: {
+            fields: [
+              { key: 'amount', label: { $template: 'Amount {{ trigger.name }}' }, kind: 'decimal' },
+              { key: { $ref: 'trigger.name' }, label: 'Variable', kind: 'short_text' },
+            ],
+          },
+        },
+      ],
+      [],
+      false,
+    );
+    expect(options.filter(({ value }) => value.startsWith('steps.form.'))).toEqual([
+      { value: 'steps.form.amount', label: 'Form → amount', type: { kind: 'decimal' } },
+    ]);
+  });
+
   it('exposes restored record IDs and readable fields with their ordinary record types', () => {
     const options = referenceOptions(
       [

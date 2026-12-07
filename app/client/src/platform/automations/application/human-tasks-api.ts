@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { IHttpClient } from '@core/http/i-http-client';
 import { queryString, segment } from '@core/http/paths';
+import { workflowBinding, type WorkflowBinding } from './workflow-expression';
 
 const scalarFieldSchema = z.object({
   key: z.string(),
@@ -48,6 +49,22 @@ export const humanFieldSchema = scalarFieldSchema.extend({
 export const approvalChoiceSchema = z.object({
   approved: z.boolean(),
   label: z.string().default(''),
+});
+const authoredText = z.union([
+  z.string(),
+  z.custom<WorkflowBinding>((value) => workflowBinding(value) !== undefined),
+]);
+const authoredScalarFieldSchema = scalarFieldSchema.extend({
+  key: authoredText,
+  label: authoredText,
+});
+export const authoredHumanFieldSchema = humanFieldSchema.extend({
+  ...authoredScalarFieldSchema.pick({ key: true, label: true }).shape,
+  columns: z.array(authoredScalarFieldSchema).max(4).optional(),
+});
+export type AuthoredHumanField = z.infer<typeof authoredHumanFieldSchema>;
+export const authoredApprovalChoiceSchema = approvalChoiceSchema.extend({
+  label: authoredText.default(''),
 });
 export const defaultApprovalChoices = [
   { approved: false, label: '' },

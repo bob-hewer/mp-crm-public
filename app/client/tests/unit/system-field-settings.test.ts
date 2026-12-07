@@ -5,9 +5,8 @@ import { ref } from 'vue';
 import FieldDialog from '@platform/configuration/views/FieldDialog.vue';
 import EntityEditor from '@platform/configuration/views/EntityEditor.vue';
 import { ApiError } from '@core/http/errors';
-import { fieldsPort } from '@core/runtime/ports';
 import type { FieldSource } from '@platform/configuration/application/contracts';
-import { bundle, runtime } from './fixtures';
+import { bundle, fieldEditorEnvironment } from './fixtures';
 
 vi.mock('@core/i18n/use-labels', () => ({
   useLabels: () => ({
@@ -128,7 +127,7 @@ function render(key: string, source?: FieldSource, error?: Error) {
       settingsPolicy: { allowedPaths: ['showInFeed', 'presentation.copyable'] },
     },
     global: {
-      provide: { [fieldsPort as symbol]: runtime },
+      ...fieldEditorEnvironment(),
       stubs: {
         FieldTypeSettings: true,
         FieldDefaultSettings: true,
@@ -167,7 +166,7 @@ describe('selective settings for protected fields', () => {
           types: [{ key: 'short_text', formula: true }],
         },
         global: {
-          provide: { [fieldsPort as symbol]: runtime },
+          ...fieldEditorEnvironment(),
           stubs: {
             AppearancePicker: true,
             ViewSettingsEditor: true,
@@ -227,7 +226,7 @@ describe('selective settings for protected fields', () => {
           types: [{ key: 'datetime', formula: true }],
         },
         global: {
-          provide: { [fieldsPort as symbol]: runtime },
+          ...fieldEditorEnvironment(),
           stubs: {
             AppearancePicker: true,
             ViewSettingsEditor: true,

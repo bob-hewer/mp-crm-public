@@ -21,6 +21,7 @@ from mp_crm.orm.task_wip import shared_capacity_allowed
 from mp_crm.records.codec import decode, encode
 from mp_crm.records.errors import BoardAdmissionError, fail_conflict, fail_value
 from mp_crm.records.models import RecordResult
+from mp_crm.records.writer import RecordWriter
 
 MAX_DRAFT_FIELDS = 256
 
@@ -42,15 +43,17 @@ def typed_draft(
 
 
 class OptionQueries:
-    def __init__(
+    def __init__(  # noqa: PLR0913 - explicit option query dependencies
         self,
         uow: IUnitOfWork,
         authorization: RecordAuthorization,
         scope: RecordScope,
         availability: OptionAvailability,
         resources: ResourceStore,
+        writer: RecordWriter,
     ) -> None:
         self.resources = resources
+        self.writer = writer
         self.uow, self.authorization, self.scope, self.availability = (
             uow,
             authorization,
@@ -111,7 +114,9 @@ class OptionQueries:
                 current = await self._row(decision, record_id, expected_version)
                 draft = typed_draft(decision, values)
                 if current is None:
-                    draft = creation_candidate(decision, draft, actor, draft_record_id)
+                    draft = await self._creation_candidate(
+                        decision, draft, actor, draft_record_id
+                    )
             result = await self.availability.resolve(
                 decision, field, current, draft, purpose
             )
@@ -145,6 +150,21 @@ class OptionQueries:
             return cast("dict[str, object]", json.loads(json.dumps(payload)))
 
         return await self.uow.execute(operation, read=True)
+
+    async def _creation_candidate(
+        self,
+        decision: RecordDecision,
+        values: dict[str, object],
+        actor: UUID,
+        draft_record_id: UUID | None,
+    ) -> dict[str, object]:
+        draft = creation_candidate(decision, values, actor, draft_record_id)
+        if draft_record_id is not None:
+            reserved, _ = await self.writer.read_generated_draft(
+                decision.definition, draft_record_id, actor
+            )
+            draft.update(reserved)
+        return draft
 
     async def _stage_capacity(
         self,

@@ -9,6 +9,7 @@ import UInput from '@nuxt/ui/components/Input.vue';
 import UTextarea from '@nuxt/ui/components/Textarea.vue';
 import ExpressionToggle from '@core/ui/ExpressionToggle.vue';
 import FieldSegments from '@core/ui/FieldSegments.vue';
+import type { ExpressionMenuItem } from '@core/ui/expression-menu';
 import type { ReferenceOption, ValueType } from '../application/reference-options';
 import { workflowValidationAttemptKey } from '../application/workflow-validation';
 import {
@@ -16,6 +17,7 @@ import {
   bindingText,
   expressionBinding,
   workflowBinding,
+  workflowBindingVersion,
   type WorkflowBinding,
 } from '../application/workflow-expression';
 import WorkflowExpression from './WorkflowExpression.vue';
@@ -30,6 +32,7 @@ const props = defineProps<{
   structured?: boolean;
   expected?: ValueType;
   literalDefault?: unknown;
+  menuItems?: ExpressionMenuItem[];
 }>();
 const emit = defineEmits<{ 'update:modelValue': [unknown]; invalid: [boolean] }>();
 const slots = useSlots();
@@ -39,6 +42,7 @@ const expected = computed(
     (props.textOnly ? { kind: 'text' } : props.structured ? { kind: 'json' } : undefined),
 );
 const attempted = inject(workflowValidationAttemptKey, ref(false));
+const valueControl = ref<HTMLElement>();
 const expressionEditor = ref<InstanceType<typeof WorkflowExpression>>();
 const binding = computed(() => workflowBinding(props.modelValue));
 type LiteralMode = 'text' | 'number' | 'boolean' | 'json';
@@ -78,21 +82,26 @@ function update(value: unknown) {
 async function toggleExpression() {
   if (binding.value) {
     update(literalDraft.value);
+    await nextTick();
+    valueControl.value?.querySelector<HTMLButtonElement>('.workflow-fx-segment')?.focus();
     return;
   }
   if (!dynamicDraft.value) {
     dynamicDraft.value =
       typeof props.modelValue === 'string' && props.modelValue.includes('{{')
-        ? expressionBinding(props.modelValue)
+        ? expressionBinding(props.modelValue, 2)
         : {
-            $expr:
-              typeof props.modelValue === 'string' &&
-              ['decimal', 'currency'].includes(expected.value?.kind ?? '') &&
-              /^-?\d+(?:\.\d+)?$/.test(props.modelValue)
-                ? props.modelValue
-                : props.modelValue !== null && typeof props.modelValue === 'object'
-                  ? 'null'
-                  : (JSON.stringify(props.modelValue) ?? 'null'),
+            $expr: {
+              source:
+                typeof props.modelValue === 'string' &&
+                ['decimal', 'currency'].includes(expected.value?.kind ?? '') &&
+                /^-?\d+(?:\.\d+)?$/.test(props.modelValue)
+                  ? props.modelValue
+                  : props.modelValue !== null && typeof props.modelValue === 'object'
+                    ? 'null'
+                    : (JSON.stringify(props.modelValue) ?? 'null'),
+              version: 2,
+            },
           };
     expressionDraft.value = bindingText(dynamicDraft.value);
   }
@@ -103,7 +112,8 @@ async function toggleExpression() {
 }
 function changeExpression(value: string) {
   expressionDraft.value = value;
-  const next = expressionBinding(value);
+  const next = expressionBinding(value, workflowBindingVersion(dynamicDraft.value));
+  dynamicDraft.value = next;
   lastExpression = JSON.stringify(next);
   update(next);
 }
@@ -177,33 +187,33 @@ function literal(raw: unknown) {
 }
 </script>
 <template>
-  <div class="workflow-value min-w-0 space-y-1.5">
+  <div ref="valueControl" class="workflow-value min-w-0 space-y-1.5">
     <span v-if="!hideLabel" class="text-xs font-medium">{{ label }}</span>
     <WorkflowExpression
       v-if="binding"
-      class="workflow-value-control"
-      :class="{ 'workflow-value-text': textOnly }"
       :fx-label="uiText('automationsValue1Expression', label)"
       @toggle-expression="toggleExpression"
       ref="expressionEditor"
       :model-value="expressionDraft"
       :sources="sources"
+      :menu-items="menuItems"
       :expected="expected"
       :label="label"
       :placeholder="placeholder"
       :error="visibleError"
       @update:model-value="changeExpression"
-      ><template #context="{ search }"><slot name="context" :search="search" /></template
-    ></WorkflowExpression>
-    <FieldSegments
-      v-else
-      class="workflow-value-control"
-      :class="{ 'workflow-value-text': textOnly }"
-      :aria-label="label"
-    >
-      <div v-if="slots.literal" class="workflow-value-literal">
-        <slot name="literal" :value="modelValue" :update="update" />
-      </div>
+    />
+    <slot
+      v-else-if="slots['segmented-literal']"
+      name="segmented-literal"
+      :value="modelValue"
+      :update="update"
+      :fx-label="uiText('automationsValue1Expression', label)"
+      :toggle-expression="toggleExpression"
+      :invalid="Boolean(visibleError)"
+    />
+    <FieldSegments v-else input :aria-label="label" :invalid="Boolean(visibleError)">
+      <slot v-if="slots.literal" name="literal" :value="modelValue" :update="update" />
       <UTextarea
         v-else-if="mode === 'json'"
         :model-value="json"
@@ -213,7 +223,7 @@ function literal(raw: unknown) {
         class="w-full resize-none font-mono"
         :rows="1"
         autoresize
-        size="sm"
+        size="md"
         @update:model-value="changeJson"
       />
       <USelect
@@ -227,7 +237,7 @@ function literal(raw: unknown) {
         ]"
         class="w-full"
         variant="none"
-        size="sm"
+        size="md"
         @update:model-value="literal"
         @keydown.delete.prevent="update(null)"
       />
@@ -240,7 +250,7 @@ function literal(raw: unknown) {
         :model-value="String(modelValue ?? '')"
         class="w-full"
         variant="none"
-        size="sm"
+        size="md"
         @update:model-value="literal"
       />
       <UTextarea
@@ -255,7 +265,7 @@ function literal(raw: unknown) {
         size="md"
         @update:model-value="literal"
       />
-      <template #actions-start>
+      <template #fx>
         <ExpressionToggle
           :label="uiText('automationsValue1Expression', label)"
           @click="toggleExpression"
@@ -265,32 +275,3 @@ function literal(raw: unknown) {
     <p v-if="visibleError" role="alert" class="text-sm text-error">{{ visibleError }}</p>
   </div>
 </template>
-
-<style scoped>
-.workflow-value-control :deep(.field-segments__value > [data-slot='root']) {
-  display: flex;
-  min-height: var(--workflow-input-height, 32px);
-  height: 100%;
-}
-.workflow-value-control :deep(.field-segments__value > [data-slot='root'] > :is(input, textarea)) {
-  min-height: var(--workflow-input-height, 32px);
-  border-radius: 0;
-  outline: none;
-  box-shadow: none;
-}
-.workflow-value-text {
-  --workflow-input-height: 30px;
-}
-.workflow-value-text :deep(textarea),
-.workflow-value-text :deep([data-expression-preview]) {
-  padding: 5px 9px;
-}
-.workflow-value-literal :deep(input:not([type='checkbox']):not([type='radio'])),
-.workflow-value-literal :deep(textarea),
-.workflow-value-literal :deep(button[role='combobox']) {
-  border: 0;
-  border-radius: 0;
-  box-shadow: none;
-  outline: none;
-}
-</style>

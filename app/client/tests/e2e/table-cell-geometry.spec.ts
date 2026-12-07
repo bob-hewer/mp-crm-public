@@ -54,18 +54,21 @@ async function expectCellBounds(row: Locator, height: number, fields = 7) {
 async function expectInsetFocus(surface: Locator) {
   const frame = await surface.evaluate((element) => {
     const style = getComputedStyle(element);
-    const ring = getComputedStyle(element, '::after');
+    const segmented = element.classList.contains('field-segments');
+    const ring = segmented ? style : getComputedStyle(element, '::after');
     const box = element.getBoundingClientRect();
     return {
       radius: style.borderRadius,
-      ring: {
-        top: ring.top,
-        right: ring.right,
-        bottom: ring.bottom,
-        left: ring.left,
-        border: ring.borderTopWidth,
-        color: ring.borderTopColor,
-      },
+      ring: segmented
+        ? { inset: ring.outlineOffset, border: ring.outlineWidth, color: ring.outlineColor }
+        : {
+            top: ring.top,
+            right: ring.right,
+            bottom: ring.bottom,
+            left: ring.left,
+            border: ring.borderTopWidth,
+            color: ring.borderTopColor,
+          },
       segmentsInside: [...element.querySelectorAll('input, button')].every((child) => {
         const rect = child.getBoundingClientRect();
         return (
@@ -78,13 +81,15 @@ async function expectInsetFocus(surface: Locator) {
     };
   });
   expect(frame.radius).toBe('0px');
-  expect(frame.ring).toMatchObject({
-    top: '0px',
-    right: '0px',
-    bottom: '0px',
-    left: '0px',
-    border: '2px',
-  });
+  if ('inset' in frame.ring) expect(frame.ring).toMatchObject({ inset: '-2px', border: '2px' });
+  else
+    expect(frame.ring).toMatchObject({
+      top: '0px',
+      right: '0px',
+      bottom: '0px',
+      left: '0px',
+      border: '2px',
+    });
   expect(frame.ring.color).not.toBe('rgba(0, 0, 0, 0)');
   expect(frame.segmentsInside).toBe(true);
 }
@@ -682,7 +687,7 @@ test('inline values keep their table geometry and typography when editing a pain
       expect.soft(active.font, key).toEqual(before.font);
       const frame = cell
         .locator(
-          '.field-input-control, .field-suggestion-control, .phone-control, .pill-menu-trigger',
+          '.field-segments, .field-input-control, .field-suggestion-control, .phone-control, .pill-menu-trigger',
         )
         .first();
       await expect(frame).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');

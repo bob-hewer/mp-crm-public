@@ -62,7 +62,11 @@ const parentId = '30000000-0000-4000-8000-000000000003';
 const context = { objectKey: 'Project', recordId: '40000000-0000-4000-8000-000000000004' };
 const placement = { boardId: 'board', stageId: 'stage', typeId: 'task-type' };
 
-async function creation(surface: 'sidebar' | 'calendar' | 'quick-add', objectKey = 'Task') {
+async function creation(
+  surface: 'sidebar' | 'calendar' | 'quick-add',
+  objectKey = 'Task',
+  reserve?: (body: { modelRevision: string; recordId: string }) => Promise<unknown>,
+) {
   const canonicalField = field('canonicalValue');
   canonicalField.presentation.create = false;
   const metadata = object([
@@ -80,6 +84,7 @@ async function creation(surface: 'sidebar' | 'calendar' | 'quick-add', objectKey
     field('contexts', 'relation_many'),
     field('parent', 'relation'),
     field('startAt', 'datetime'),
+    ...(reserve ? [field('serial', 'auto_number', { writable: false, uiEditable: false })] : []),
   ]);
   metadata.key = objectKey;
   const layout: LayoutDocument = {
@@ -127,6 +132,14 @@ async function creation(surface: 'sidebar' | 'calendar' | 'quick-add', objectKey
       if (path === `/api/layouts/${objectKey}/detail?${new URLSearchParams({ template })}`)
         return decoder.parse(layout);
       if (path.endsWith('/creation-title-number')) return decoder.parse({ number: 1 });
+      if (reserve && path === `/api/records/${objectKey}/generated-draft`)
+        return decoder.parse(
+          await reserve(
+            z.object({ modelRevision: z.string(), recordId: z.string() }).parse(options?.body),
+          ),
+        );
+      if (path.includes('/generated-draft/') && options?.method === 'DELETE')
+        return decoder.parse(undefined);
       if (path === `/api/records/${objectKey}` && options?.method === 'POST') {
         writes.push({ path, options });
         const body = z
@@ -210,7 +223,7 @@ async function creation(surface: 'sidebar' | 'calendar' | 'quick-add', objectKey
     await flushPromises();
   }
   await flushPromises();
-  return { host, paths, writes, layout, template };
+  return { host, paths, writes, layout, template, cache, metadata };
 }
 
 it.each(['sidebar', 'calendar'] as const)(
@@ -272,6 +285,47 @@ it('starts the next creation with a new UUID after cancellation without a write'
   expect(after).not.toBe(before);
   expect(card.emitted('cancel')).toHaveLength(1);
   expect(writes).toEqual([]);
+});
+
+it('retains the open form and its generated draft across metadata publication', async () => {
+  const reservations: { modelRevision: string; recordId: string }[] = [];
+  const issued = { values: { serial: '000001' }, expressionNumbers: {} };
+  let finishRefresh!: (value: typeof issued) => void;
+  const refresh = new Promise<typeof issued>((resolve) => {
+    finishRefresh = resolve;
+  });
+  const { host, writes, cache, metadata } = await creation('sidebar', 'WorkItem', async (body) => {
+    reservations.push(body);
+    return reservations.length === 1 ? issued : refresh;
+  });
+  const card = host.getComponent(RecordCreate);
+  const form = card.getComponent(RecordForm);
+  const draftId = form.props('draftRecordId');
+  const inputSelector = '[data-field-key="canonicalValue"] input';
+  await form.get(inputSelector).setValue('Unsaved text');
+  cache.setQueryData(['metadata', 'object', 'WorkItem'], {
+    ...metadata,
+    modelRevision: 'next-model',
+  });
+  await flushPromises();
+  expect(reservations.map(({ recordId }) => recordId)).toEqual([draftId, draftId]);
+  expect(card.findComponent(RecordForm).exists()).toBe(true);
+  await card.get('button[aria-label="save"]').trigger('click');
+  expect(writes).toEqual([]);
+  finishRefresh(issued);
+  await flushPromises();
+
+  const active = card.getComponent(RecordForm);
+  expect(active.props('draftRecordId')).toBe(draftId);
+  expect(active.props('generatedDraft')).toEqual(issued);
+  expect(active.get<HTMLInputElement>(inputSelector).element.value).toBe('Unsaved text');
+  await card.get('button[aria-label="save"]').trigger('click');
+  await flushPromises();
+  expect(writes[0]?.options.body).toMatchObject({
+    modelRevision: 'next-model',
+    recordId: draftId,
+    values: { canonicalValue: 'Unsaved text' },
+  });
 });
 
 it('creates a quick task immediately even when its detail layout has scoped fields', async () => {

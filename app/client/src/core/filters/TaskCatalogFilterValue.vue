@@ -75,6 +75,7 @@ const selected = computed(() =>
     :multiple="multiple"
     :model-value="selected"
     :placeholder="uiText('choose')"
+    variant="none"
     class="w-full"
     @update:model-value="input = multiple ? JSON.stringify($event) : String($event)"
   />

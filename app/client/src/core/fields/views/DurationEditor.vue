@@ -87,7 +87,7 @@ function focus(event: FocusEvent) {
     :min="0"
     :step="1"
     :variant="controls.variant('duration')"
-    :ui="{ base: $slots['actions-start'] ? 'pe-16' : 'pe-9' }"
+    :ui="{ base: 'pe-9' }"
     :model-value="days === undefined ? '' : String(days)"
     :disabled="disabled"
     :aria-label="uiText('fieldsDurationInDays', label ?? field.key)"
@@ -113,7 +113,6 @@ function focus(event: FocusEvent) {
       </span>
     </template>
     <template #trailing>
-      <slot name="actions-start" />
       <slot v-if="!controls.isActive('duration')" name="trailing" />
       <ClearValueButton
         v-else
@@ -139,7 +138,7 @@ function focus(event: FocusEvent) {
     :aria-describedby="describedBy"
     :variant="controls.variant('duration')"
     :ui="{
-      base: `gap-0 ${$slots['actions-start'] ? 'pe-16' : 'pe-9'}`,
+      base: 'gap-0 pe-9',
       segment: `px-0 min-w-[2ch] not-data-[segment=literal]:w-auto data-[segment=literal]:min-w-0 ${!time && !controls.isActive('duration') ? 'opacity-0' : ''}`,
     }"
     :model-value="time"
@@ -154,7 +153,6 @@ function focus(event: FocusEvent) {
     @update:model-value="updateTime"
   >
     <template #trailing>
-      <slot name="actions-start" />
       <slot v-if="!controls.isActive('duration')" name="trailing" />
       <ClearValueButton
         v-else

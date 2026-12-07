@@ -532,6 +532,38 @@ test('generated field settings explain when a fill job requires saving first', a
   await expect(page.getByText('Задание поставлено в очередь', { exact: true })).toBeVisible();
 });
 
+test('a rollup selects a related decimal expression for its average', async ({ page }) => {
+  await page.goto(`${fixture}/tests/fixtures/object-relations.html?expression-rollup`);
+  await page.getByLabel('Объект', { exact: true }).selectOption('Order');
+  await page.getByRole('tab', { name: 'Поля', exact: true }).click();
+  await page.getByRole('button', { name: 'Добавить поле', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  await choose(
+    page,
+    dialog.getByRole('combobox', { name: 'Тип', exact: true }),
+    'Агрегация по связи',
+  );
+  await dialog.getByRole('textbox', { name: 'Название', exact: true }).fill('Средняя цена');
+  await dialog.getByRole('textbox', { name: 'Ключ', exact: true }).fill('meanPrice');
+  await choose(
+    page,
+    dialog.getByRole('combobox', { name: 'Операция агрегации', exact: true }),
+    'Среднее',
+  );
+  await dialog.getByRole('button', { name: 'Выберите связь или поле', exact: true }).click();
+  const menu = page.getByRole('menu', { name: 'Выберите связь или поле', exact: true });
+  await menu.getByRole('searchbox').fill('Работы по заказу');
+  await expect(menu.getByRole('menuitem')).toHaveCount(1);
+  await menu.getByRole('menuitem', { name: 'Работы по заказу → Цена без налога' }).click();
+  await expect(dialog.getByText('Тип результата: Дробное число')).toBeVisible();
+  await dialog.getByRole('button', { name: 'Сохранить', exact: true }).click();
+  await expect(dialog).toBeHidden();
+  expect(
+    (await snapshot(page)).entities.find((entity) => entity.key === 'Order')!.fields['meanPrice']
+      ?.config?.['calculation'],
+  ).toMatchObject({ aggregate: 'avg', path: 'serviceItems.netPrice' });
+});
+
 test('an unpublished expression explains background recalculation without moving the buttons', async ({
   page,
 }) => {
@@ -553,4 +585,250 @@ test('an unpublished expression explains background recalculation without moving
   await expect(dialog.locator('p[role="status"]')).toHaveCount(0);
   expect(await save.boundingBox()).toEqual(before);
   expect(requests).toEqual([]);
+});
+
+for (const width of [1440, 390]) {
+  test(`expression text and inline tags align with an ordinary admin input at ${width}px`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await open(page);
+    await page.getByRole('tab', { name: 'Поля', exact: true }).click();
+    await page.getByRole('button', { name: 'Добавить поле', exact: true }).click();
+    const dialog = page.getByRole('dialog');
+    await choose(page, dialog.getByRole('combobox', { name: 'Тип', exact: true }), 'Выражение');
+    await page.evaluate(() => (document.documentElement.dataset['theme'] = 'dark'));
+
+    const text = 'ФМВФМВФМВ';
+    const ordinary = dialog.getByRole('textbox', { name: 'Название', exact: true });
+    const frame = dialog.getByRole('group', { name: 'Выражение', exact: true });
+    const editor = frame.getByRole('textbox');
+    const tag = editor.getByRole('button', { name: 'Номер', exact: true });
+    await ordinary.fill(text);
+    await editor.press('End');
+    await page.keyboard.insertText(text);
+    await expect(tag).toBeVisible();
+    await expect(editor).toContainText(text);
+
+    const inputStyle = await ordinary.evaluate((input) => {
+      const style = getComputedStyle(input);
+      return {
+        family: style.fontFamily,
+        size: style.fontSize,
+        weight: style.fontWeight,
+        lineHeight: style.lineHeight,
+        textInset: parseFloat(style.paddingTop),
+        height: input.getBoundingClientRect().height,
+      };
+    });
+    expect(
+      await editor.evaluate((input) => {
+        const style = getComputedStyle(input);
+        const frame = input.closest('.field-segments')!.getBoundingClientRect();
+        const line = input.querySelector('.cm-line')!.getBoundingClientRect();
+        return {
+          family: style.fontFamily,
+          size: style.fontSize,
+          weight: style.fontWeight,
+          lineHeight: style.lineHeight,
+          textInset: line.top - frame.top,
+          height: frame.height,
+        };
+      }),
+    ).toEqual(inputStyle);
+
+    const position = await editor.locator('.cm-line').evaluate((line) => {
+      const range = document.createRange();
+      range.selectNodeContents(line.querySelector('.expression-inline-tag button')!);
+      const tagTop = range.getBoundingClientRect().top;
+      const adjacent = [...line.childNodes].find((node) => node.nodeType === Node.TEXT_NODE)!;
+      range.selectNodeContents(adjacent);
+      return { tagTop, textTop: range.getBoundingClientRect().top };
+    });
+    expect(Math.abs(position.tagTop - position.textTop)).toBeLessThanOrEqual(1);
+
+    await editor.fill(text.repeat(60));
+    expect((await frame.boundingBox())!.height).toBeGreaterThan(inputStyle.height);
+  });
+}
+
+test('a single expression block previews numeric and date values', async ({ page }) => {
+  await open(page);
+  await page.getByRole('tab', { name: 'Поля', exact: true }).click();
+  await page.getByRole('button', { name: 'Добавить поле', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  await choose(page, dialog.getByRole('combobox', { name: 'Тип', exact: true }), 'Выражение');
+  const editor = dialog.locator('.cm-content');
+  const control = dialog.getByRole('group', { name: 'Выражение', exact: true });
+  const fx = control.getByRole('button', { name: 'Режим выражения всегда включён' });
+  await page.evaluate(() => (document.documentElement.dataset['theme'] = 'dark'));
+  const tag = editor.locator('.expression-inline-tag');
+  await expect(tag.getByRole('button')).toHaveCount(1);
+  await expect(tag.getByRole('button', { name: 'Номер', exact: true })).toBeVisible();
+  await editor.press('End');
+  await editor.press('Backspace');
+  await expect(tag).toHaveCount(0);
+  await editor.fill('{{ 2 + 3 }}');
+  await expect(dialog.locator('output')).toHaveText('5.000000000000');
+  await expect(editor).toHaveCSS(
+    'caret-color',
+    await editor.evaluate((el) => getComputedStyle(el).color),
+  );
+  const focusedColor = await control.evaluate((el) => getComputedStyle(el).outlineColor);
+  await editor.fill('2 +');
+  await expect(editor).toHaveAttribute('aria-invalid', 'true');
+  await expect(editor).toHaveCSS('box-shadow', 'none');
+  const errorColor = await control.evaluate((el) => getComputedStyle(el).outlineColor);
+  expect(errorColor).not.toBe(focusedColor);
+  await expect(fx).toHaveCSS('color', errorColor);
+  await editor.blur();
+  await expect(control).toHaveCSS('outline-color', errorColor);
+  await expect(control).toHaveCSS('outline-width', '2px');
+  await editor.fill('{{ DATE(2024;1;2) }}');
+  await expect(dialog.locator('output')).toHaveText('2024-01-02');
+  await expect(control).toHaveCSS('outline-color', focusedColor);
+  await editor.fill('{{ 2 / 0 }}');
+  await expect(dialog.getByRole('alert')).toHaveText(
+    'Не удалось вычислить выражение на значениях предпросмотра.',
+  );
+});
+
+test('the expression picker opens side menus for relations, function categories, and dates', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await open(page, 'Order');
+  await page.getByRole('tab', { name: 'Поля', exact: true }).click();
+  await page.getByRole('button', { name: 'Добавить поле', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  await choose(page, dialog.getByRole('combobox', { name: 'Тип', exact: true }), 'Выражение');
+  const insert = dialog.getByRole('button', { name: 'Выражение: вставить поле', exact: true });
+  const menu = page.getByRole('menu', { name: 'Выражение: вставить поле', exact: true });
+  const search = menu.getByRole('searchbox', { name: 'Поиск поля или результата', exact: true });
+  await insert.click();
+  await expect(menu).toHaveCSS('opacity', '1');
+  const triggerBounds = (await insert.boundingBox())!;
+  const menuBounds = (await menu.boundingBox())!;
+  expect(
+    Math.abs(menuBounds.x + menuBounds.width - triggerBounds.x - triggerBounds.width),
+  ).toBeLessThan(2);
+  await page.getByRole('menuitem', { name: 'Функции', exact: true }).hover();
+  await page.getByRole('menuitem', { name: 'Математические', exact: true }).hover();
+  await expect(page.getByRole('menuitem', { name: 'ROUND(…)', exact: true })).toBeVisible();
+  await expect(search).toBeVisible();
+  const mathMenu = page.getByRole('menu', { name: 'Математические', exact: true });
+  await expect(mathMenu).toHaveCSS('opacity', '1');
+  expect(
+    await mathMenu.evaluate((menu) => {
+      const header = document.querySelector<HTMLElement>('.fields-surface thead')!;
+      const table = header.getBoundingClientRect();
+      const panel = menu.getBoundingClientRect();
+      const x = (Math.max(panel.left, table.left) + Math.min(panel.right, table.right)) / 2;
+      const y = table.top + table.height / 2;
+      // Include the sticky header in the hit test while the dialog blocks outside input.
+      const pointerEvents = header.style.pointerEvents;
+      header.style.pointerEvents = 'auto';
+      const top = document.elementFromPoint(x, y);
+      header.style.pointerEvents = pointerEvents;
+      return menu.contains(top);
+    }),
+  ).toBe(true);
+  const viewport = mathMenu.locator('[data-slot="viewport"]');
+  const scrollbar = mathMenu.locator('[data-menu-scrollbar]');
+  await expect(viewport).toHaveCSS('scrollbar-width', 'none');
+  await expect(scrollbar).toBeHidden();
+  await viewport.evaluate((element) => (element.scrollTop = 100));
+  await expect(scrollbar).toBeVisible();
+  expect(
+    await viewport.evaluate(
+      (element) => element instanceof HTMLElement && element.offsetWidth === element.clientWidth,
+    ),
+  ).toBe(true);
+  await expect(scrollbar).toBeHidden();
+
+  const date = menu.getByRole('menuitem', { name: 'Дата и время', exact: true });
+  await date.locator('[data-slot="itemLabel"]').hover();
+  await expect(page.getByRole('menuitem', { name: 'Год', exact: true })).toBeVisible();
+  await expect(page.getByRole('menuitem', { name: 'ROUND(…)', exact: true })).toHaveCount(0);
+
+  const fields = page.getByRole('menuitem', { name: 'Поля записи', exact: true });
+  const fieldRow = (await fields.boundingBox())!;
+  await page.mouse.move(fieldRow.x + 12, fieldRow.y + fieldRow.height / 2, {
+    steps: 8,
+  });
+  const relation = page.getByRole('menuitem', { name: 'Ответственный', exact: true });
+  await relation.hover();
+  const name = page.getByRole('menuitem', { name: 'Имя', exact: true });
+  await expect(name).toBeVisible();
+  for (const [parent, child] of [
+    [fields, relation],
+    [relation, name],
+  ] as const) {
+    const parentMenu = await parent.locator('xpath=ancestor::*[@role="menu"][1]').boundingBox();
+    const childMenu = await child.locator('xpath=ancestor::*[@role="menu"][1]').boundingBox();
+    expect(childMenu!.x).toBeGreaterThanOrEqual(parentMenu!.x + parentMenu!.width - 2);
+  }
+  await name.click();
+  const fieldTag = dialog
+    .locator('.expression-inline-tag')
+    .getByRole('button', { name: 'Имя', exact: true });
+  await expect(fieldTag).toHaveAttribute('title', 'Ответственный → Имя');
+  await expect(search).toBeHidden();
+
+  await insert.click();
+  await search.fill('Ответственный → Имя');
+  await expect(
+    page.getByRole('menuitem', { name: 'Поля записи → Ответственный → Имя', exact: true }),
+  ).toBeVisible();
+  await search.press('Escape');
+
+  const tagSettings = page.getByRole('dialog', { name: 'Настроить тег' });
+  await fieldTag.click();
+  await expect(tagSettings.getByRole('combobox', { name: 'Поле', exact: true })).toHaveText(
+    'Ответственный → Имя',
+  );
+  const mode = tagSettings.getByRole('combobox', { name: 'Режим Lookup', exact: true });
+  await choose(page, mode, 'Копировать при смене связи');
+  await tagSettings.getByRole('button', { name: 'Сохранить', exact: true }).click();
+  await fieldTag.click();
+  await expect(mode).toHaveText('Копировать при смене связи');
+});
+
+test('a field rule can explicitly select and retain the new calculation rules', async ({
+  page,
+}) => {
+  await open(page);
+  await page.getByRole('tab', { name: 'Поля', exact: true }).click();
+  await page.getByRole('button', { name: 'Добавить поле', exact: true }).click();
+  const fieldDialog = page.getByRole('dialog');
+  await fieldDialog.getByRole('textbox', { name: 'Название', exact: true }).fill('Видимость');
+  await fieldDialog.getByRole('textbox', { name: 'Ключ', exact: true }).fill('visibilityCheck');
+  await fieldDialog.getByRole('button', { name: 'Скрыть, если', exact: true }).click();
+  const rule = page.getByRole('dialog', { name: 'Скрыть, если', exact: true });
+  await rule.getByRole('button', { name: 'Добавить условие', exact: true }).click();
+  await rule.getByRole('button', { name: 'Подставить значение', exact: true }).click();
+  const picker = rule.getByRole('button', { name: '{{ выражение }}: вставить поле', exact: true });
+  await picker.click();
+  await page.getByRole('menuitem', { name: 'Использовать новые правила вычисления' }).click();
+  const expression = rule.getByRole('textbox', {
+    name: '{{ выражение }}: текст выражения',
+    exact: true,
+  });
+  const source = 'concat("prefix", null)';
+  await expression.fill(source);
+  await rule.getByRole('button', { name: 'Применить', exact: true }).click();
+  await fieldDialog.getByRole('button', { name: /^Скрыть, если/ }).click();
+  await expect(expression).toHaveText(source);
+  await picker.click();
+  await expect(
+    page.getByRole('menuitem', { name: 'Использовать прежние правила вычисления' }),
+  ).toBeVisible();
+  await picker.press('Escape');
+  await rule.getByRole('button', { name: 'Применить', exact: true }).click();
+  await fieldDialog.getByRole('button', { name: 'Сохранить', exact: true }).click();
+  await expect(fieldDialog).toBeHidden();
+  const contact = (await snapshot(page)).entities.find((entity) => entity.key === 'Contact');
+  expect(contact?.fields['visibilityCheck']?.rules?.visible).toEqual([
+    { field: 'name', op: 'eq', value: { $expr: { source, version: 2 } } },
+  ]);
 });

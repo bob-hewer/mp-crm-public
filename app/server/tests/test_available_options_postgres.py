@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from http import HTTPStatus
 from typing import TYPE_CHECKING, cast
+from uuid import uuid4
 
 import pytest
 from sqlalchemy import func, select
@@ -64,6 +65,59 @@ async def effects(harness: IdentityHarness) -> tuple[int, ...]:
                 for table in (audit, events, jobs)
             ]
         )
+
+
+def test_option_rules_use_the_server_reserved_draft_on_resolve_and_save() -> None:
+    async def scenario(client: httpx.AsyncClient, harness: IdentityHarness) -> None:
+        case = await setup_access_scenario(client, harness)
+        source = document()
+        fields = cast("dict[str, dict[str, object]]", source["fields"])
+        fields["serial"] = {
+            "type": "auto_number",
+            "config": {"start": 10, "digits": 3},
+        }
+        cast("dict[str, object]", fields["choice"]["config"])["optionRules"] = [
+            {
+                "conditions": [{"field": "serial", "op": "eq", "value": "010"}],
+                "optionKeys": ["a"],
+            },
+            {"conditions": [], "optionKeys": ["b"]},
+        ]
+        await apply_test_definitions(harness, [source])
+        model = await revision(harness, case.admin_id)
+        record_id = str(uuid4())
+        url = f"/api/records/{OBJECT}"
+        reserved = await client.post(
+            f"{url}/generated-draft",
+            headers=case.admin_headers,
+            json={"modelRevision": model, "recordId": record_id},
+        )
+        assert reserved.status_code == HTTPStatus.OK, reserved.text
+        assert reserved.json()["values"]["serial"] == "010"
+        resolve_url = f"/api/options/{OBJECT}/choice/resolve"
+        body = {"modelRevision": model, "draftRecordId": record_id}
+        options = await client.post(resolve_url, headers=case.admin_headers, json=body)
+        assert options.status_code == HTTPStatus.OK, options.text
+        assert [item["key"] for item in options.json()["items"]] == ["a"]
+        forged = await client.post(
+            resolve_url,
+            headers=case.admin_headers,
+            json={**body, "values": {"serial": "999"}},
+        )
+        assert forged.status_code == HTTPStatus.FORBIDDEN, forged.text
+        saved = await client.post(
+            url,
+            headers=case.admin_headers,
+            json={
+                "modelRevision": model,
+                "recordId": record_id,
+                "values": {"name": "Reserved", "choice": "a"},
+            },
+        )
+        assert saved.status_code == HTTPStatus.CREATED, saved.text
+        assert saved.json()["values"]["serial"] == "010"
+
+    run_http_scenario(scenario)
 
 
 def test_writer_retains_unavailable_echo_and_rejects_new_assignments() -> None:

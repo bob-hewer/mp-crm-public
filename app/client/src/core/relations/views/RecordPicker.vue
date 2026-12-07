@@ -13,6 +13,8 @@ import { useLabels } from '@core/i18n/use-labels';
 import { recordTitle } from '@core/records/record-title';
 import type { Filter } from '@core/records/contracts';
 import AppIcon from '@core/ui/AppIcon.vue';
+import FieldSegments from '@core/ui/FieldSegments.vue';
+import FieldSegmentButton from '@core/ui/FieldSegmentButton.vue';
 import LoadingState from '@core/ui/LoadingState.vue';
 import ErrorState from '@core/ui/ErrorState.vue';
 import EmptyState from '@core/ui/EmptyState.vue';
@@ -100,100 +102,97 @@ function applySearch() {
 </script>
 
 <template>
-  <UPopover
-    :open="open"
-    :content="{ align: 'start', side: 'bottom', sideOffset: 5 }"
-    @update:open="emit('update:open', $event)"
-  >
-    <UButton
-      v-if="addLabel"
-      type="button"
-      size="xs"
-      color="neutral"
-      variant="outline"
-      icon="i-tabler-plus"
-      :aria-label="addLabel"
-      :disabled="busy"
-      @click="emit('update:open', true)"
-    />
-    <UButton
-      v-else
-      type="button"
-      color="neutral"
-      variant="outline"
-      class="w-full justify-between"
-      :disabled="busy"
-      @click="emit('update:open', true)"
-    >
-      <span class="truncate">{{ labels.t('choose') }}</span>
-      <AppIcon name="selector" :size="16" />
-    </UButton>
-    <template #content>
-      <div
-        class="w-96 max-w-[var(--reka-popper-available-width)] max-h-[var(--reka-popper-available-height)] space-y-3 overflow-auto p-3"
+  <FieldSegments class="relation-picker" :class="{ 'relation-picker--compact': addLabel }">
+    <span v-if="!addLabel" class="block truncate px-2.5 py-[5px] text-sm leading-5">
+      {{ labels.t('choose') }}
+    </span>
+    <template #actions>
+      <UPopover
+        :open="open"
+        :content="{ align: 'start', side: 'bottom', sideOffset: 5 }"
+        @update:open="emit('update:open', $event)"
       >
-        <USelect
-          v-if="address.descriptor.relatedObjects.length > 1"
-          v-model="target"
-          :items="
-            address.descriptor.relatedObjects.map((value) => ({
-              value,
-              label: labels.entity(value),
-            }))
-          "
-          class="w-full"
-        />
-        <form v-if="titleField" class="flex gap-2" @submit.prevent="applySearch">
-          <LocalSearch
-            v-model="text"
-            :placeholder="uiText('relationsSearchByName')"
-            :applied="Boolean(search)"
-            @clear="applySearch"
+        <FieldSegmentButton :label="addLabel ?? labels.t('choose')" :disabled="busy" />
+        <template #content>
+          <div
+            class="w-96 max-w-[var(--reka-popper-available-width)] max-h-[var(--reka-popper-available-height)] space-y-3 overflow-auto p-3"
           >
-            <UButton type="submit" :aria-label="labels.t('searchExact')">
-              <AppIcon name="search" :size="16" />
-            </UButton>
-          </LocalSearch>
-        </form>
-        <ErrorState
-          v-if="page.error.value || definition.error.value"
-          :error="page.error.value ?? definition.error.value"
-          @retry="
-            definition.refetch();
-            page.refetch();
-          "
-        />
-        <LoadingState v-else-if="page.isPending.value || definition.isPending.value" />
-        <template v-else-if="page.data.value">
-          <EmptyState v-if="!page.data.value.items.length" />
-          <ul class="divide-y divide-default">
-            <li v-for="record in page.data.value.items" :key="record.id">
-              <button
-                type="button"
-                :disabled="busy"
-                class="w-full rounded-md p-3 text-left hover:bg-elevated disabled:opacity-50"
-                @click="
-                  emit('choose', {
-                    objectKey: record.objectKey,
-                    recordId: record.id,
-                  })
-                "
+            <USelect
+              v-if="address.descriptor.relatedObjects.length > 1"
+              v-model="target"
+              :items="
+                address.descriptor.relatedObjects.map((value) => ({
+                  value,
+                  label: labels.entity(value),
+                }))
+              "
+              class="w-full"
+            />
+            <form v-if="titleField" class="flex gap-2" @submit.prevent="applySearch">
+              <LocalSearch
+                v-model="text"
+                :placeholder="uiText('relationsSearchByName')"
+                :applied="Boolean(search)"
+                @clear="applySearch"
               >
-                <span class="block font-medium">{{
-                  recordTitle(record, definition.data.value?.titleField)
-                }}</span>
-              </button>
-            </li>
-          </ul>
-          <PaginationBar
-            :offset="offset"
-            :limit="50"
-            :total="page.data.value.total"
-            :busy="page.isFetching.value || busy"
-            @change="offset = $event"
-          />
+                <UButton type="submit" :aria-label="labels.t('searchExact')">
+                  <AppIcon name="search" :size="16" />
+                </UButton>
+              </LocalSearch>
+            </form>
+            <ErrorState
+              v-if="page.error.value || definition.error.value"
+              :error="page.error.value ?? definition.error.value"
+              @retry="
+                definition.refetch();
+                page.refetch();
+              "
+            />
+            <LoadingState v-else-if="page.isPending.value || definition.isPending.value" />
+            <template v-else-if="page.data.value">
+              <EmptyState v-if="!page.data.value.items.length" />
+              <ul class="divide-y divide-default">
+                <li v-for="record in page.data.value.items" :key="record.id">
+                  <button
+                    type="button"
+                    :disabled="busy"
+                    class="w-full rounded-md p-3 text-left hover:bg-elevated disabled:opacity-50"
+                    @click="
+                      emit('choose', {
+                        objectKey: record.objectKey,
+                        recordId: record.id,
+                      })
+                    "
+                  >
+                    <span class="block font-medium">{{
+                      recordTitle(record, definition.data.value?.titleField)
+                    }}</span>
+                  </button>
+                </li>
+              </ul>
+              <PaginationBar
+                :offset="offset"
+                :limit="50"
+                :total="page.data.value.total"
+                :busy="page.isFetching.value || busy"
+                @change="offset = $event"
+              />
+            </template>
+          </div>
         </template>
-      </div>
+      </UPopover>
     </template>
-  </UPopover>
+  </FieldSegments>
 </template>
+
+<style scoped>
+.relation-picker--compact {
+  --field-segments-action-width: 24px;
+  --field-segments-action-height: 22px;
+  width: auto;
+  border-radius: var(--radius-sm);
+}
+.relation-picker--compact :deep(.field-segments__value) {
+  display: none;
+}
+</style>

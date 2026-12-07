@@ -1,9 +1,12 @@
 import type * as Formualizer from 'formualizer';
 import type { ASTNodeData } from 'formualizer';
+import { Temporal } from 'temporal-polyfill';
 import functions from '@resources/calculations/excel-functions.json';
+import { FormulaDate } from './local-expression';
+import { FormulaNumber } from './formula-number';
 
 export type ExcelEngine = Pick<typeof Formualizer, 'Parser' | 'FormulaDialect' | 'Workbook'>;
-type Value = string | number | boolean | Date | null;
+type Value = string | number | boolean | Date | FormulaDate | FormulaNumber | null;
 export type ExcelInput = { kind: string; value: Value; text: string };
 type ManagedFormula = { source: string; ids: string[]; kind: string; identity?: string };
 type Part = { literal: string } | { tag: string } | { formula: ManagedFormula };
@@ -17,10 +20,14 @@ const types: Readonly<Record<string, string>> = {
   datetime: 'datetime',
   duration: 'duration',
 };
-const tagOrBlock = /\{\{((?:"(?:[^"]|"")*"|\}(?!\})|[^"\}])*)\}\}|\[@([A-Za-z0-9_-]{1,64})\]/g;
+const block = /\{\{((?:"(?:[^"]|"")*"|\}(?!\})|[^"\}])*)\}\}/;
+const tagOrBlock = new RegExp(block.source + '|\\[@([A-Za-z0-9_-]{1,64})\\]', 'g');
+const soleBlock = new RegExp('^' + block.source + '$');
 const literalOrTag = /"(?:[^"]|"")*"|\[@([A-Za-z0-9_-]{1,64})\]/g;
 export function expressionTokenIds(source: string) {
-  return Array.from(source.matchAll(/\[@([A-Za-z0-9_-]{1,64})\]/g), (match) => match[1]!);
+  return [...source.matchAll(tagOrBlock)].flatMap((match) =>
+    match[2] ? [match[2]] : [...match[1]!.matchAll(literalOrTag)].flatMap((item) => item[1] ?? []),
+  );
 }
 export function inputKind(type?: string) {
   if (['integer', 'decimal', 'currency'].includes(type ?? '')) return 'number';
@@ -141,19 +148,28 @@ function evaluate(
   const sheet = 'Expression';
   try {
     book.addSheet(sheet);
-    formula.ids.forEach((id, index) => book.setValue(sheet, index + 1, 1, inputs.get(id)!.value));
+    formula.ids.forEach((id, index) => {
+      let value = inputs.get(id)!.value;
+      if (value instanceof FormulaNumber) {
+        value = Number(value.toString());
+        if (!Number.isFinite(value)) throw new TypeError('Numeric input exceeds the Excel range');
+      } else if (value instanceof FormulaDate) value = new Date(value.raw);
+      book.setValue(sheet, index + 1, 1, value);
+    });
     book.setFormula(sheet, 1, 2, formula.source);
     const result: unknown = book.evaluateCell(sheet, 1, 2);
-    if (
-      typeof result === 'string' &&
-      /^#(?:ERROR!|N\/A|NUM!|NAME\?|VALUE!|REF!|DIV\/0!|SPILL!|NULL!|CALC!)$/.test(result)
-    )
-      throw new TypeError('Excel evaluation error');
+    if (typeof result === 'string' && result.startsWith('#')) {
+      // evaluateCell projects errors as strings, including spellings that can also be text.
+      const { value } = book.inspectCell({ sheet, row: 1, column: 2 }).cell;
+      if (value && typeof value === 'object' && 'kind' in value && value.kind === 'error')
+        throw new TypeError('Excel evaluation error');
+    }
+    if (formula.kind === 'date' && typeof result === 'number') return serialDate(result);
     if (
       result === null ||
       typeof result === 'string' ||
       typeof result === 'boolean' ||
-      typeof result === 'number' ||
+      (typeof result === 'number' && Number.isFinite(result)) ||
       result instanceof Date
     )
       return result;
@@ -163,12 +179,34 @@ function evaluate(
   }
 }
 
+function serialDate(value: number) {
+  // Date-returning functions may expose a 1900-system serial, including Excel's
+  // fictitious leap day, which has no corresponding CRM date.
+  if (!Number.isInteger(value) || value < 0 || value > 2_958_465 || value === 60)
+    throw new TypeError('Excel formula returned an invalid date');
+  const date = Temporal.PlainDate.from('1899-12-31').add({ days: value - Number(value > 60) });
+  return new FormulaDate(date.toString(), 'date');
+}
+
+function dateTimeText(value: string) {
+  return Temporal.Instant.from(value)
+    .toString({ fractionalSecondDigits: 6 })
+    .replace(/\.000000Z$/, 'Z');
+}
+
 function literalText(value: Value, kind?: string) {
   if (value === null) return '';
-  if (typeof value === 'number') return String(Number(value.toFixed(12)));
+  if (value instanceof FormulaNumber) return value.toString();
+  if (typeof value === 'number') return FormulaNumber.parse(value).toString();
+  if (value instanceof FormulaDate)
+    return value.kind === 'date' ? value.raw : dateTimeText(value.raw);
   if (value instanceof Date)
-    return kind === 'date' ? value.toISOString().slice(0, 10) : value.toISOString();
+    return kind === 'date' ? value.toISOString().slice(0, 10) : dateTimeText(value.toISOString());
   return String(value);
+}
+
+function scalarBlock(source: string) {
+  return soleBlock.exec(source.trim().replace(/^=/, '').trim())?.[1];
 }
 
 export function stringTemplate(source: string, inputs: ReadonlyMap<string, { kind: string }>) {
@@ -183,8 +221,9 @@ export function compileExcelExpression(
   inputs: ReadonlyMap<string, ExcelInput>,
 ) {
   if (!source.trim()) throw new TypeError('An expression is required');
-  if (!stringTemplate(source, inputs)) {
-    const formula = compileFormula(engine, source, inputs);
+  const scalar = scalarBlock(source);
+  if (scalar !== undefined || !stringTemplate(source, inputs)) {
+    const formula = compileFormula(engine, scalar ?? source, inputs);
     return {
       type: types[formula.kind] ?? 'short_text',
       evaluate: () => evaluate(engine, formula, inputs),
@@ -216,8 +255,10 @@ export function compileExcelExpression(
 }
 
 export function excelPreviewValue(value: Value, type: string): string | number | boolean | null {
-  if (value instanceof Date)
-    return type === 'date' ? value.toISOString().slice(0, 10) : value.toISOString();
-  if (typeof value === 'number' && type === 'decimal') return value.toFixed(12);
+  if (value instanceof Date || value instanceof FormulaDate) return literalText(value, type);
+  if (value instanceof FormulaNumber)
+    return type === 'decimal' ? value.toFixed(12) : Number(value.toString());
+  if (typeof value === 'number' && type === 'decimal')
+    return FormulaNumber.parse(value).toFixed(12);
   return value;
 }

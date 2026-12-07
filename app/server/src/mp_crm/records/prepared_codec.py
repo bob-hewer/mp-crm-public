@@ -124,7 +124,7 @@ _NAMESPACE: dict[str, object] = {
     "RelationKind": RelationKind,
 }
 _HINTS: dict[int, dict[str, object]] = {}
-_FORMAT = 10
+_FORMAT = 11
 _MAX_NODES = 2_000_000
 _MAX_DEPTH = 128
 _MAX_BYTES = 128 * 1024 * 1024

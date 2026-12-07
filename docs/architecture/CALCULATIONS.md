@@ -24,24 +24,47 @@ The field editor offers non-cyclic one-hop sources for direct calculations. A ro
 
 ## Expression templates
 
-Expression sources use Formualizer's Excel parser and scalar evaluator on the
-server and in the browser. The shared
+A stored Expression with a `source` uses Formualizer's Excel parser and scalar
+evaluator in Python and browser WASM. The shared
 [function catalogue](../../app/resources/client/calculations/excel-functions.json)
-declares the supported scalar functions and their result types. Tags bind the
-compiled formula to typed inputs. Workbook ranges, arbitrary cell references and
-volatile spreadsheet functions are outside the record contract. Workflow bindings
-also accept Excel functions in the catalogue's binding profile. SQL filters expose
-the profile's functions that can be compiled into their existing typed SQL.
-Decimal Excel
-results use spreadsheet numeric precision and the ordinary decimal field codec.
+declares the scalar function profiles. Typed tags bind to adapter-managed cells.
+The adapter rejects authored grid references and ranges. The supported functions
+exclude volatile workbook functions.
 
-With a string tag outside a formula block, the source is a text template. Text
-and punctuation outside blocks are copied verbatim. Each `{{ … }}` block
-evaluates as a scalar formula. Legacy tag arrays retain their original
-concatenation behavior. Date tags format the record's creation time in the
-configured time zone. Direct source tags copy once by default, with options to
-synchronize or to copy again when the relation path changes. A copy belongs to its
-tag ID, source path and update mode.
+A string tag outside a formula block makes the Expression a text template.
+The template copies text and punctuation verbatim, interpolates tags and
+evaluates each `{{ … }}` as a scalar. An Expression can also be one scalar
+formula, with or without a surrounding pair of braces. A lone block keeps the
+inferred type of its result, including when it refers to a string tag inside
+the block. Excel string literals inside blocks can contain braces and tag
+spellings. Text outside blocks and multiple blocks belong to the template form
+with an outer string tag. A direct numeric tag in a template uses its configured
+display width. A numeric result from a formula block uses the calculation
+decimal precision, with trailing fractional zeros removed.
+
+The scalar runtime treats blank inputs as zero in arithmetic and empty text in
+concatenation. A standalone tag preserves its value, including null. Evaluation
+failures, including division by blank or zero, surface as calculation errors.
+A formula can explicitly handle a spreadsheet error with `IFERROR`. Date tags
+format the creation time in their configured time zone. Typed datetime inputs
+enter the spreadsheet engine in UTC.
+
+Calculated spreadsheet numbers use IEEE-754 binary64, then pass through the
+ordinary decimal codec. This can round away significant digits before output
+conversion. For example, adding one to `9007199254740993` through the spreadsheet
+engine yields `9007199254740992`. A standalone numeric tag bypasses spreadsheet
+conversion and keeps its exact field value. Date outputs use canonical ISO
+spelling, including date functions that return an Excel serial. Browser workbook
+calculations accept JavaScript Date inputs with
+millisecond resolution, while the Python workbook accepts microseconds. The
+server draft projection and the stored record are authoritative for calculations
+that exceed browser value fidelity.
+
+Direct source tags copy once by default, with options to synchronize or to copy
+again when the relation path changes. A copy belongs to its tag ID, source path
+and update mode. Copy contents are internal calculation state. The API exposes
+the authorized output, and a stored result is independent of the reader's
+permissions.
 
 Publication preserves stored values. Each materialized record retains its
 applied template revision, tag copies and any raw sequence number. The background
@@ -66,9 +89,70 @@ per-record state in `collaboration`. Select these sections with the expression
 field definition and its records to carry the already assigned numbers and
 copies into the destination.
 
-The client evaluates draft values immediately when it has the necessary
-inputs and the lazily loaded Formualizer runtime. An interactive new record uses
-the raw number already reserved by its creation draft. Existing rows carry the raw number, or an empty number marker, for the
-current materialized revision. Related and copied inputs use the revision-fenced
-server draft projection. The existing preview controller retains the last
-projection until the current draft response arrives.
+The client evaluates a draft locally when it has readable direct inputs and
+the lazily loaded runtime. An interactive new record uses the number already
+reserved by its creation draft. Existing rows carry the raw number or an empty
+number marker for the materialized revision. Related values, stored copies and
+creation time for a new record use the revision-fenced server draft projection.
+Pending requests can display the last projection until the current response
+arrives.
+
+## Consumers and compatibility
+
+The shared expression input and source picker serve several persisted
+contracts. Each context controls available references, allowed operations and
+when evaluation runs.
+
+The bounded CRM language supports versioned sources. A plain string retains
+the original semantics. The explicit object `{"source":"quantity + 5","version":2}`
+selects the second version. It occupies the existing source slot in a Formula,
+an expression operand or a workflow binding. The source and its version persist
+through configuration revisions and backups. Opening or editing an existing
+expression preserves its version. The field editor uses version 2 for newly
+enabled Formula settings.
+
+Version 2 uses exact, bounded arithmetic in the CRM interpreter. Arithmetic
+operators coerce null to zero, concatenation uses empty text for null, and
+division or remainder with a null or zero divisor raises a calculation error.
+One surrounding pair of `{{ … }}` delimiters in a scalar source keeps the
+result type. Legacy stored Expressions with Excel sources continue using the
+spreadsheet runtime and its numeric format.
+
+| Consumer | Evaluation and boundary |
+| --- | --- |
+| Published Formula fields | The bounded CRM language supports typed references, exact rational arithmetic and statements with local variables. Pipeline stage duration uses a virtual Formula with `elapsedSeconds` and clock-driven reads. Version 2 discovers clock calls from the checked expression and shares the read time across these virtual values. Clock-dependent results remain virtual. |
+| Older Expression tag arrays | The array is rendered by concatenating its tags. A formula tag uses the bounded CRM interpreter. Saved formula tags keep their grammar in a modern source as well. |
+| [Workflow bindings](WORKFLOWS.md) | The bounded CRM expression grammar exposes typed input, trigger, step and item references. The binding profile bridges selected Excel functions to the workbook runtime. The published graph preserves the version of each binding. Manual invocation evaluates explicit input bindings with an empty source context using the arithmetic and concatenation rules above. |
+| [Query filters](QUERIES.md) | The CRM expression parser validates the RHS against current-record and one-hop related sources. A typed SQL compiler evaluates database predicates, with a restricted version 2 profile. The client parses dependencies for live invalidation. It retains a broad subscription for a related expression whose target object has yet to be resolved, even when the query returned no rows. |
+| [Field rules](FIELD_RULES.md), option rules and presentation predicates | These use the condition language. Server predicates execute on authorized values and field visibility, requiredness and editability also have local browser evaluation with a restricted set of sources and functions. Version 1 preserves its null propagation and row-local failure handling. |
+| [Relation candidate filters](RELATIONS.md) | The browser substitutes a form-scoped `$field` with a literal draft value or a typed relation reference before querying candidates. An explicit record-scoped operand stays relative to the candidate row. |
+| [Pipeline transition effects](PIPELINES.md) | The transition handler implements typed set, clear, timestamp and actor assignments. It validates the destination and persists through the ordinary record and relation writers. These assignments have their own execution context and are separate from the virtual duration formula. |
+
+Version 1 propagates null for arithmetic and concatenation and returns null on
+division by zero. SQL numeric operators evaluate over PostgreSQL numeric
+columns, including PostgreSQL division scale. Each new SQL operation requires
+parity with server and browser behavior for its allowed types. Existing Formula
+publication applies any explicit version change through its normal validation
+and recalculation transaction. Previously published source and workflow
+revisions keep their profile until an explicit publication replaces them.
+Formula.js provides JavaScript implementations of spreadsheet functions. The
+parser, typing, server execution, SQL compilation and invalidation still require
+their own contracts.
+
+## Aggregates as expression inputs
+
+An Expression can already use one or more published scalar Rollup fields as
+sources. A synchronized tag follows the Rollup's materialized value. Rollup
+compilation validates its relation path, aggregate and optional terminal filter.
+The reverse dependency index follows terminal values and relation membership, so
+moving a related record recalculates both old and new parents and their
+dependent Expressions. Copy tags continue to follow their configured update
+mode.
+
+An inline Rollup tag would require an aggregate definition per tag and a
+collection path across relations. Such a definition would need to reuse Rollup's
+validation, traversal limits, filter evaluation, aggregation and invalidation
+witnesses. Each aggregate would declare its own dependencies, including all
+relation edges and filter inputs, before the enclosing expression could be
+published. It would also require a decision about copy and synchronization
+modes, since membership can change while the scalar result stays the same.

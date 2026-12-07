@@ -281,6 +281,13 @@ class RecordWriter:
             await self._prepare_calculations()
             definition = await self._registry.get(self._repository.session, object_key)
             self._check_create_access(definition, values, pipeline_preparation)
+            allocations: dict[str, str] = {}
+            if record_id is not None:
+                await lock_draft(self._repository.session, identity)
+                allocations = await draft_allocations(
+                    self._repository.session, identity, definition.id, actor_id
+                )
+            generated, _ = draft_generated_values(definition, allocations)
             pipeline = await self._pipeline_values(
                 definition,
                 values,
@@ -307,17 +314,12 @@ class RecordWriter:
                 draft={
                     **candidate,
                     **(pipeline.values if pipeline else {}),
+                    **generated,
                 },
                 root_initial=root_initial,
                 title_locale=title_locale,
                 allocate_title=True,
             )
-            allocations: dict[str, str] = {}
-            if record_id is not None:
-                await lock_draft(self._repository.session, identity)
-                allocations = await draft_allocations(
-                    self._repository.session, identity, definition.id, actor_id
-                )
             await self._repository.generate_values(definition, normalized, allocations)
             created = await self._repository.create(
                 definition,
@@ -517,10 +519,15 @@ class RecordWriter:
             normalized["isCrmRoot"] = True
         self._require_option_runtime(definition, None, normalized)
         if self._options:
+            # Generated placeholders do not override the draft's issued values.
             await self._options.validate(
                 definition,
                 None,
-                {key: encode(value) for key, value in normalized.items()},
+                {
+                    key: encode(value)
+                    for key, value in normalized.items()
+                    if not definition.field(key).generated
+                },
                 actor_id,
                 draft=draft,
             )

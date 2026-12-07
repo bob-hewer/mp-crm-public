@@ -15,8 +15,7 @@ import type {
   ConfigurationBundle,
   FieldSource,
 } from '@platform/configuration/application/contracts';
-import { fieldsPort } from '@core/runtime/ports';
-import { field, object, runtime } from './fixtures';
+import { field, fieldEditorEnvironment, object } from './fixtures';
 
 const { useObject } = vi.hoisted(() => ({ useObject: vi.fn() }));
 vi.mock('@core/records/use-record-queries', () => ({ useObject }));
@@ -109,7 +108,7 @@ function dialog(bundle: ConfigurationBundle, objectKey: string, value: FieldSour
         FieldDefaultSettings: true,
         FieldRebuildButton: true,
       },
-      provide: { [fieldsPort as symbol]: runtime },
+      ...fieldEditorEnvironment(),
     },
   });
   views.push(view);

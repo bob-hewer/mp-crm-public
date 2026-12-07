@@ -10,6 +10,7 @@ import { fieldsPort, recordsPort, metadataPort } from '@core/runtime/ports';
 import { useLabels } from '@core/i18n/use-labels';
 import { compileDraft, draftValue, inputEntry, type DraftEntry } from '@core/forms/record-draft';
 import { fieldRuleContext } from '@core/forms/field-rule-context';
+import { expressionSourceText } from '@core/formulas/expression-source';
 import { invalidRuleValue } from '@core/filters/field-rules';
 import type { RecordValues } from '@core/records/contracts';
 import FieldEditor from '@core/fields/FieldEditor.vue';
@@ -60,7 +61,7 @@ function describe(filter: Filter): string {
   if (!('value' in filter)) return `${name}: ${operator}`;
   const display = (value: unknown): string => {
     const dynamic = readDynamicValue(value);
-    if (dynamic && '$expr' in dynamic) return dynamic.$expr;
+    if (dynamic && '$expr' in dynamic) return expressionSourceText(dynamic.$expr);
     if (dynamic)
       return '$context' in dynamic
         ? contextLabels[dynamic.$context]

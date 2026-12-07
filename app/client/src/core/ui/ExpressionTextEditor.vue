@@ -16,10 +16,8 @@ import {
   keymap,
   placeholder as editorPlaceholder,
 } from '@codemirror/view';
-import { useUiText } from '@core/i18n/ui-text';
 import type { ExpressionToken } from './expression-token';
 
-const uiText = useUiText();
 const props = defineProps<{
   value: string;
   tokens: (source: string) => readonly ExpressionToken[];
@@ -29,7 +27,7 @@ const props = defineProps<{
   disabled?: boolean;
   completionId?: string;
   activeOption?: string;
-  maxLength?: number;
+  maxLength: number;
 }>();
 const emit = defineEmits<{
   input: [value: string];
@@ -45,7 +43,6 @@ class TagWidget extends WidgetType {
   constructor(
     readonly token: ExpressionToken,
     readonly disabled: boolean,
-    readonly removeLabel: string,
   ) {
     super();
   }
@@ -54,9 +51,10 @@ class TagWidget extends WidgetType {
       this.token.from === other.token.from &&
       this.token.to === other.token.to &&
       this.token.label === other.token.label &&
+      this.token.title === other.token.title &&
       this.token.source === other.token.source &&
-      this.disabled === other.disabled &&
-      this.removeLabel === other.removeLabel
+      this.token.value === other.token.value &&
+      this.disabled === other.disabled
     );
   }
   override ignoreEvent(event: Event) {
@@ -70,15 +68,15 @@ class TagWidget extends WidgetType {
     button.type = 'button';
     button.className = 'expression-inline-tag__label';
     button.textContent = this.token.label;
-    button.title = this.token.label;
+    button.title = this.token.title ?? this.token.label;
     button.draggable = !this.disabled;
     button.disabled = this.disabled;
+    if (!this.disabled) button.setAttribute('aria-keyshortcuts', 'Backspace Delete');
     button.addEventListener('click', () => emit('tag', this.token));
-    const removeTag = () => replace(this.token.from, this.token.to, '', this.token.from);
     button.addEventListener('keydown', (event) => {
       if (event.key !== 'Delete' && event.key !== 'Backspace') return;
       event.preventDefault();
-      removeTag();
+      replace(this.token.from, this.token.to, '', this.token.from);
     });
     button.addEventListener('dragstart', (event) => {
       if (!event.dataTransfer) return;
@@ -90,19 +88,6 @@ class TagWidget extends WidgetType {
       dragged = undefined;
     });
     chip.append(button);
-    if (!this.disabled) {
-      const remove = document.createElement('button');
-      remove.type = 'button';
-      remove.className = 'expression-inline-tag__remove';
-      remove.setAttribute('aria-label', this.removeLabel);
-      remove.title = this.removeLabel;
-      remove.addEventListener('pointerdown', (event) => event.preventDefault());
-      remove.addEventListener('click', (event) => {
-        event.stopPropagation();
-        removeTag();
-      });
-      chip.append(remove);
-    }
     return chip;
   }
 }
@@ -112,11 +97,7 @@ function render(state: EditorState) {
   return RangeSet.of(
     props.tokens(state.doc.toString()).map((token) =>
       Decoration.replace({
-        widget: new TagWidget(
-          token,
-          Boolean(props.disabled),
-          uiText('expressionRemoveTag1', token.label),
-        ),
+        widget: new TagWidget(token, Boolean(props.disabled)),
       }).range(token.from, token.to),
     ),
   );
@@ -187,8 +168,7 @@ onMounted(() => {
       EditorState.changeFilter.of(
         (transaction) =>
           !transaction.docChanged ||
-          transaction.newDoc.length <=
-            Math.max(transaction.startState.doc.length, props.maxLength ?? 16000),
+          transaction.newDoc.length <= Math.max(transaction.startState.doc.length, props.maxLength),
       ),
       keymap.of([...defaultKeymap, ...historyKeymap]),
       Prec.highest(
@@ -273,10 +253,12 @@ defineExpose({ focus, selection, replace, element: () => editor?.contentDOM });
   outline: none;
 }
 .expression-text-editor :deep(.cm-content) {
-  min-height: var(--workflow-input-height, 32px);
-  padding: 5px 9px;
+  min-height: var(--expression-content-height);
+  min-inline-size: 0;
+  padding: var(--expression-content-padding);
   color: var(--ink);
-  font: 400 14px/20px monospace;
+  caret-color: var(--ink);
+  font: inherit;
 }
 .expression-text-editor :deep(.cm-line) {
   padding: 0;
@@ -286,19 +268,24 @@ defineExpose({ focus, selection, replace, element: () => editor?.contentDOM });
   overflow: visible;
   font: inherit;
 }
+.expression-text-editor :deep(.cm-widgetBuffer) {
+  /* Keep the zero-width caret buffers within the text line at regular input sizes. */
+  vertical-align: text-bottom;
+}
 .expression-text-editor :deep(.expression-inline-tag) {
   display: inline-flex;
-  align-items: center;
+  align-items: baseline;
   background: color-mix(in srgb, var(--brand) 16%, var(--surface));
   color: var(--ink);
-  max-width: 100%;
+  max-inline-size: calc(100% - 4px);
   margin-inline: 2px;
-  vertical-align: bottom;
+  vertical-align: baseline;
   border-radius: var(--radius-sm);
   line-height: inherit;
 }
 .expression-text-editor :deep(.expression-inline-tag__label) {
-  min-width: 0;
+  min-inline-size: 0;
+  max-inline-size: 100%;
   border: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -311,22 +298,6 @@ defineExpose({ focus, selection, replace, element: () => editor?.contentDOM });
 }
 .expression-text-editor :deep(.expression-inline-tag__label:active:not(:disabled)) {
   cursor: grabbing;
-}
-.expression-text-editor :deep(.expression-inline-tag__remove) {
-  flex: 0 0 18px;
-  align-self: stretch;
-  padding: 0;
-  border-radius: var(--radius-sm);
-  font:
-    16px/1 system-ui,
-    sans-serif;
-  cursor: pointer;
-}
-.expression-text-editor :deep(.expression-inline-tag__remove::after) {
-  content: '×';
-}
-.expression-text-editor :deep(.expression-inline-tag__remove:hover) {
-  background: color-mix(in srgb, var(--brand) 18%, transparent);
 }
 .expression-text-editor :deep(.expression-inline-tag button:focus-visible) {
   outline: 1px solid var(--ui-accent);

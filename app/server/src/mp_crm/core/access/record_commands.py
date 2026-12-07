@@ -701,8 +701,5 @@ class AuthorizedRecordCommands:
             expression_numbers=cast(
                 "dict[str, str | None]", payload.get("expressionNumbers", {})
             ),
-            expression_copies=cast(
-                "dict[str, dict[str, str]]", payload.get("expressionCopies", {})
-            ),
         )
         return decision.public_record(result)

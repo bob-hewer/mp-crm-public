@@ -18,7 +18,7 @@ import FieldErrorTooltip from '@core/ui/FieldErrorTooltip.vue';
 import { publicErrorDescription } from '@core/ui/notification-diagnostics';
 const uiText = useUiText();
 
-const props = defineProps<ControlProps>();
+const props = defineProps<ControlProps & { segmented?: boolean }>();
 const controls = useControlFocus(
   () => Boolean(props.quiet),
   () => props.variant,
@@ -127,8 +127,19 @@ async function addCustom() {
           @remove="remove(option.key)"
         />
       </div>
-      <FieldSegments class="w-full" :class="{ 'field-segments--plain': !$slots['actions-start'] }">
-        <UInput v-if="substitutionLabel" :model-value="substitutionLabel" disabled class="w-full" />
+      <FieldSegments
+        class="w-full"
+        :input="segmented"
+        :class="{ 'field-segments--plain': !segmented }"
+        :invalid="segmented && invalid"
+      >
+        <UInput
+          v-if="substitutionLabel"
+          :model-value="substitutionLabel"
+          :variant="segmented ? 'none' : undefined"
+          disabled
+          class="w-full"
+        />
         <USelect
           size="md"
           :variant="controls.variant('selection')"
@@ -153,7 +164,7 @@ async function addCustom() {
               :icon="item.icon"
               :description="item.description" /></template
         ></USelect>
-        <template #actions-start><slot name="actions-start" /></template>
+        <template v-if="$slots.fx" #fx><slot name="fx" /></template>
       </FieldSegments>
     </template>
     <p

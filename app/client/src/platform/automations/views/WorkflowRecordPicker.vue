@@ -10,6 +10,8 @@ import { requireInjection } from '@core/runtime/injection';
 import RecordPicker from '@core/ui/RecordPicker.vue';
 import type { RecordPickerValue } from '@core/ui/record-picker';
 import ErrorState from '@core/ui/ErrorState.vue';
+import ExpressionToggle from '@core/ui/ExpressionToggle.vue';
+import FieldSegments from '@core/ui/FieldSegments.vue';
 import { useObject } from '@core/records/use-record-queries';
 import { useLabels } from '@core/i18n/use-labels';
 const uiText = useUiText();
@@ -18,9 +20,11 @@ const props = defineProps<{
   objects: string[];
   multiple?: boolean;
   disabled?: boolean;
+  invalid?: boolean;
+  fxLabel?: string;
   scope?: 'active' | 'trash';
 }>();
-const emit = defineEmits<{ 'update:modelValue': [unknown] }>();
+const emit = defineEmits<{ 'update:modelValue': [unknown]; 'toggle-expression': [] }>();
 const labels = useLabels();
 const api = requireInjection(recordsPort);
 const names = ref<Record<string, string>>({});
@@ -167,8 +171,29 @@ function change(value: RecordPickerValue | RecordPickerValue[] | undefined) {
       :multiple="multiple"
       :scope="scope"
       :disabled="disabled"
+      :invalid="invalid"
       @update:model-value="change"
-    />
+    >
+      <template v-if="fxLabel" #fx>
+        <ExpressionToggle
+          :label="fxLabel"
+          :disabled="disabled"
+          @click="emit('toggle-expression')"
+        />
+      </template>
+    </RecordPicker>
+    <FieldSegments v-else-if="fxLabel" input :invalid="invalid">
+      <p class="px-2.5 py-[5px] text-sm leading-5 text-muted">
+        {{ uiText('automationsSelectAnObjectFirst') }}
+      </p>
+      <template #fx>
+        <ExpressionToggle
+          :label="fxLabel"
+          :disabled="disabled"
+          @click="emit('toggle-expression')"
+        />
+      </template>
+    </FieldSegments>
     <p v-else class="text-sm text-muted">{{ uiText('automationsSelectAnObjectFirst') }}</p>
     <ErrorState v-if="titles.error.value" :error="titles.error.value" @retry="titles.refetch()" />
   </div>

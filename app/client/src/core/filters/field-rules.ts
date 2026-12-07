@@ -1,9 +1,11 @@
 import { compileLocalExpression, FormulaDate } from '@core/formulas/local-expression';
 import { FormulaNumber } from '@core/formulas/formula-number';
+import { expressionProgramText, versionedExpressionSource } from '@core/formulas/expression-source';
 import { translateUi } from '@core/i18n/ui-text';
 import { z } from 'zod';
 import type { Filter } from '@core/records/contracts';
 import { bindingError } from '@core/formulas/binding-expression';
+import { supportsVersionedCondition, versionedConditionTypes } from './dynamic-value';
 import { conditionTypes, isTextConditionOperator } from './condition-types';
 import program from './predicate-program.json';
 import { compileValuePredicate, evaluateGroup } from './value-predicate';
@@ -34,7 +36,7 @@ const field = z.string().regex(/^[a-z][A-Za-z0-9]{0,62}$/);
 const literal = z.union([z.string(), z.number().finite(), z.boolean()]);
 const dynamic = z.union([
   z.object({ $field: field }).strict(),
-  z.object({ $expr: z.string().min(1).max(4096) }).strict(),
+  z.object({ $expr: z.union([z.string().min(1).max(4096), versionedExpressionSource]) }).strict(),
 ]);
 const nodeSchema: z.ZodType<Filter> = z.lazy(() =>
   z.union([
@@ -189,11 +191,20 @@ function dynamicRule(
   const operand = dynamic.safeParse(value);
   if (!operand.success) return;
   const raw = operand.data;
-  const expression = compileLocalExpression(
-    '$expr' in raw ? raw.$expr : 'currentRecord.values.' + raw.$field,
-  );
+  const source =
+    '$expr' in raw ? expressionProgramText(raw.$expr) : 'currentRecord.values.' + raw.$field;
+  const strict = '$expr' in raw && typeof raw.$expr !== 'string';
+  const expression = compileLocalExpression(source, 'condition', strict);
   const sources = new Map(fields.filter(fieldRuleSource).map((field) => [field.key, field]));
   const membership = ['in', 'not_in'].includes(operator);
+  if (
+    strict &&
+    (!supportsVersionedCondition(target.type, operator) ||
+      [...expression.keys].some(
+        (key) => !versionedConditionTypes.has(sources.get(key)?.type ?? ''),
+      ))
+  )
+    throw new Error(translateUi('filtersVersionedOperationUnavailable'));
   if ('$field' in raw) {
     const source = sources.get(raw.$field);
     if (

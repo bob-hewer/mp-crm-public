@@ -11,7 +11,8 @@ import {
 } from '@core/presentation/aggregate';
 import UCheckbox from '@nuxt/ui/components/Checkbox.vue';
 import USelect from '@nuxt/ui/components/Select.vue';
-import { calculationPathChoices } from '../application/calculation-paths';
+import { useObjectDefinitions } from '@core/metadata/use-object-definitions';
+import { calculationPathChoices, expressionSourceObjects } from '../application/calculation-paths';
 import {
   cloneJson,
   type ConfigurationBundle,
@@ -131,20 +132,31 @@ function setCreateOption(key: string, enabled: boolean) {
   setView('kanban', { createInOptions: [...current] });
 }
 
+const authoredBundle = computed(() => ({
+  ...props.bundle,
+  entities: props.bundle.entities.map((entity) =>
+    entity.key === props.entity.key ? props.entity : entity,
+  ),
+}));
+const needsSourceDefinitions = () =>
+  enabledKanban.value && (!props.view || props.view === 'kanban');
+const sourceDefinitions = useObjectDefinitions(
+  () =>
+    needsSourceDefinitions() ? expressionSourceObjects(authoredBundle.value, props.entity) : [],
+  needsSourceDefinitions,
+);
 const aggregateCandidates = computed(() => {
-  const bundle = {
-    ...props.bundle,
-    entities: props.bundle.entities.map((entity) =>
-      entity.key === props.entity.key ? props.entity : entity,
-    ),
-  };
   const fields = readableSourceFields(props.entity, props.envelopeFields);
-  return calculationPathChoices(bundle, props.entity, fieldLabel, props.envelopeFields).filter(
-    (choice) => {
-      const field = fields[choice.value];
-      return field && field.storage !== 'virtual' && choice.type;
-    },
-  );
+  return calculationPathChoices(
+    authoredBundle.value,
+    props.entity,
+    fieldLabel,
+    props.envelopeFields,
+    sourceDefinitions.value,
+  ).filter((choice) => {
+    const field = fields[choice.value];
+    return field && field.storage !== 'virtual' && choice.type;
+  });
 });
 const aggregateFields = computed(() =>
   aggregateCandidates.value

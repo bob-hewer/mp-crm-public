@@ -10,8 +10,8 @@ import RollupFilterEditor from '@platform/configuration/views/field-editor/Rollu
 import FieldGeneralSettings from '@platform/configuration/views/field-editor/FieldGeneralSettings.vue';
 import FieldDialog from '@platform/configuration/views/FieldDialog.vue';
 import { fieldEditorContext } from '@platform/configuration/application/field-editor-context';
-import { fieldsPort } from '@core/runtime/ports';
-import { bundle, runtime } from './fixtures';
+import ExpressionSourcePicker from '@core/ui/ExpressionSourcePicker.vue';
+import { bundle, field, fieldEditorEnvironment, object } from './fixtures';
 import type { FieldSource } from '@platform/configuration/application/contracts';
 import { ApiError } from '@core/http/errors';
 
@@ -38,9 +38,13 @@ vi.mock('@nuxt/ui/components/Checkbox.vue', () => ({
 vi.mock('@nuxt/ui/components/Modal.vue', () => ({
   default: { name: 'UModal', template: '<div><slot name="body" /><slot name="footer" /></div>' },
 }));
-vi.mock('@platform/configuration/application/field-editor-composition', () => ({
-  fieldEditorComposition: () => [],
-}));
+vi.mock('@platform/configuration/application/field-editor-composition', async () => {
+  const { default: FieldCalculationSettings } =
+    await import('@platform/configuration/views/field-editor/FieldCalculationSettings.vue');
+  return {
+    fieldEditorComposition: (type: string) => (type === 'rollup' ? [FieldCalculationSettings] : []),
+  };
+});
 vi.mock('@core/i18n/use-labels', () => ({
   useLabels: () => ({
     t: (key: string) => key,
@@ -70,6 +74,56 @@ const Modal = defineComponent({
   },
 });
 const stubs = { UButton: Button, UCheckbox: Checkbox, UModal: Modal, USelect: true, UInput: true };
+it.each(['sum', 'avg'])('offers related numeric expressions as paths for %s', async (aggregate) => {
+  const workItem = {
+    ...bundle.entities[0]!,
+    fields: {
+      entries: { type: 'relation_many' },
+      total: { type: 'rollup', config: { calculation: { path: 'entries.amount', aggregate } } },
+    },
+    relations: {
+      entries: { kind: 'one_to_many' as const, sourceField: 'entries', target: 'Entry' },
+    },
+  };
+  const entry = {
+    ...bundle.entities[0]!,
+    key: 'Entry',
+    fields: {
+      amount: { type: 'expression', config: { source: '1 / 2' } },
+      description: { type: 'expression', config: { source: '"text"' } },
+    },
+  };
+  const fields = [
+    field('amount', 'expression', { resultType: 'decimal', config: { precision: 12 } }),
+    field('description', 'expression', { resultType: 'short_text' }),
+  ];
+  const view = mount(FieldDialog, {
+    props: {
+      open: true,
+      entity: workItem,
+      bundle: { ...bundle, entities: [workItem, entry] },
+      fieldKey: 'total',
+      fieldLabel: 'Total',
+      types: [],
+      persist: vi.fn(),
+    },
+    global: {
+      ...fieldEditorEnvironment(async (key) => ({ ...object(key === 'Entry' ? fields : []), key })),
+      stubs: {
+        ...stubs,
+        FieldRuleSettings: true,
+        FieldRebuildButton: true,
+        ExpressionSourcePicker: true,
+      },
+    },
+  });
+  await flushPromises();
+  expect(view.getComponent(ExpressionSourcePicker).props('items')).toEqual([
+    { value: 'entries.amount', label: 'entries → amount' },
+  ]);
+  expect(view.text()).toContain('fieldType_decimal');
+  view.unmount();
+});
 
 describe('rollup condition blocks', () => {
   it('adapts historical OR and exact decimals to the shared builder contract', () => {
@@ -191,6 +245,7 @@ describe('computed field presentation', () => {
         persist,
       },
       global: {
+        ...fieldEditorEnvironment(),
         stubs: {
           ...stubs,
           FieldGeneralSettings: true,
@@ -200,7 +255,6 @@ describe('computed field presentation', () => {
           FieldDefaultSettings: true,
           FieldRebuildButton: true,
         },
-        provide: { [fieldsPort as symbol]: runtime },
       },
     });
     await nextTick();
@@ -228,8 +282,8 @@ describe('field settings submission', () => {
         persist,
       },
       global: {
+        ...fieldEditorEnvironment(),
         stubs: { ...stubs, FieldRebuildButton: true },
-        provide: { [fieldsPort as symbol]: runtime },
       },
     });
     const button = (name: string) => view.findAll('button').find((item) => item.text() === name)!;

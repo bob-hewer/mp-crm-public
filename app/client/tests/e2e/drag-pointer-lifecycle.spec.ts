@@ -637,8 +637,8 @@ test('enum options undo a touch reorder outside the editor and retain a changed 
   });
 });
 
-async function openTaskPointerFixture(page: Page) {
-  await page.goto(`${fixture}/tests/fixtures/task-pointer-drag.html`);
+async function openTaskPointerFixture(page: Page, scenario = '') {
+  await page.goto(`${fixture}/tests/fixtures/task-pointer-drag.html${scenario}`);
   const task = page.getByRole('button', { name: 'Drag this task', exact: true });
   const source = page.getByRole('link', { name: 'Source list', exact: true });
   const destination = page.getByRole('link', { name: 'Destination list', exact: true });
@@ -695,6 +695,50 @@ test('task row transfer retains the owning pointer and rejects an outside releas
   await expect(page.locator('[data-task-opens]')).toHaveText(
     '["00000000-0000-4000-8000-000000000004"]',
   );
+});
+
+test('ordinary task rows can transfer to another list by touch', async ({ page }) => {
+  const { task, destination, point } = await openTaskPointerFixture(page);
+  const from = await point(task);
+  const to = await point(destination);
+  const cdp = await page.context().newCDPSession(page);
+  const ghost = page.locator('.drag-ghost');
+  const moves = page.locator('[data-task-moves]');
+  async function begin() {
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [from] });
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [to] });
+    await expect(ghost).toBeVisible();
+  }
+  await begin();
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchCancel', touchPoints: [] });
+  await expect(ghost).toHaveCount(0);
+  await expect(moves).toHaveText('[]');
+  await begin();
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await expect(moves).toHaveText(/"targetListId":"00000000-0000-4000-8000-000000000002"/);
+  await expect(page.locator('[data-task-opens]')).toHaveText('[]');
+});
+
+test('ordinary task rows can reorder vertically in a scrolling list on touch', async ({ page }) => {
+  const { task, point } = await openTaskPointerFixture(page, '?touch-reorder');
+  const viewport = page.locator('[data-task-row-viewport]');
+  await expect
+    .poll(() => viewport.evaluate((el) => el.scrollHeight - el.clientHeight))
+    .toBeGreaterThan(30);
+  await viewport.evaluate((el) => {
+    el.scrollTop = 30;
+  });
+  const from = await point(task);
+  const to = await point(page.getByRole('button', { name: 'Reorder below' }));
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [from] });
+  await cdp.send('Input.dispatchTouchEvent', {
+    type: 'touchMove',
+    touchPoints: [{ ...to, y: to.y + 13 }],
+  });
+  await expect(page.locator('.drag-ghost')).toBeVisible({ timeout: 5000 });
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await expect(page.locator('[data-task-order]')).toHaveText('["after"]');
 });
 
 test('task list reorder accepts a touch folder drop and rejects cancellation and outside drops', async ({

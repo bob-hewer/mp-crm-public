@@ -190,6 +190,7 @@ _PUBLISHER_SPECIAL_ACCESS = {
     "mp_push_vapid_key": "SELECT (singleton)",
     "mp_execution_runtime": "SELECT, INSERT, UPDATE",
     "mp_calculation_pending": "SELECT, INSERT, DELETE",
+    "mp_record_generated_draft": "SELECT, UPDATE (allocations), REFERENCES",
 }
 
 

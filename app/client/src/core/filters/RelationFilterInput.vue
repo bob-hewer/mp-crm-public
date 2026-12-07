@@ -12,6 +12,7 @@ const props = defineProps<{
   operator: string;
   modelValue: string | boolean;
   disabled?: boolean;
+  invalid?: boolean;
   substitutionLabel?: string;
 }>();
 const emit = defineEmits<{ 'update:modelValue': [value: string] }>();
@@ -39,6 +40,11 @@ const pickerRelation = computed<RelationDescriptor>(() => ({
   ...props.relation,
   cardinality: ['in', 'not_in'].includes(props.operator) ? 'many' : 'one',
 }));
+const showChips = computed(
+  () =>
+    !props.substitutionLabel &&
+    (props.relation.cardinality === 'many' || pickerRelation.value.cardinality === 'many'),
+);
 function change(value: unknown) {
   if (!scalarReference.value) {
     emit('update:modelValue', JSON.stringify(value));
@@ -61,11 +67,15 @@ function change(value: unknown) {
     :relation="pickerRelation"
     :model-value="selection"
     :disabled="disabled"
+    :invalid="invalid"
     :substitution-label="substitutionLabel"
+    :compact="showChips"
+    :chips="showChips"
+    inline-picker
     selection-only
     :candidate-source="scalarReference ? 'labels' : metadata.referenceCandidates?.[field.key]"
     @update:model-value="change"
   >
-    <template #actions-start><slot name="actions-start" /></template>
+    <template v-if="$slots.fx" #fx><slot name="fx" /></template>
   </RelationInput>
 </template>

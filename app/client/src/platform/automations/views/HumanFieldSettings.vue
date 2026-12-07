@@ -7,19 +7,29 @@ import UTextarea from '@nuxt/ui/components/Textarea.vue';
 import UButton from '@nuxt/ui/components/Button.vue';
 import UCheckbox from '@nuxt/ui/components/Checkbox.vue';
 import EnumOptionsEditor from '@core/fields/EnumOptionsEditor.vue';
+import { onBeforeUnmount, reactive, watch } from 'vue';
 import { useLabels } from '@core/i18n/use-labels';
 import type { ObjectDescriptor } from '@core/metadata/contracts';
-import type { HumanField } from '../application/human-tasks-api';
+import type { AuthoredHumanField } from '../application/human-tasks-api';
 import { humanKinds } from '../application/human-field';
+import type { ReferenceOption } from '../application/reference-options';
+import WorkflowValue from './WorkflowValue.vue';
 const uiText = useUiText();
 const props = defineProps<{
-  field: HumanField;
+  field: AuthoredHumanField;
   index: number;
   objects: ObjectDescriptor[];
+  sources: ReferenceOption[];
   allowCollection?: boolean;
 }>();
-const emit = defineEmits<{ change: [HumanField]; remove: [] }>();
+const emit = defineEmits<{ change: [AuthoredHumanField]; remove: []; invalid: [boolean] }>();
 const labels = useLabels();
+const errors = reactive<Record<string, boolean>>({});
+watch(
+  () => Object.values(errors).some(Boolean),
+  (invalid) => emit('invalid', invalid),
+);
+onBeforeUnmount(() => emit('invalid', false));
 function change(key: string, value: unknown) {
   emit('change', { ...props.field, [key]: value });
 }
@@ -40,7 +50,7 @@ function addColumn() {
   while (columns.some((col) => col.key === 'column_' + i)) i++;
   change('columns', [...columns, newColumn(i)]);
 }
-function changeKind(value: HumanField['kind']) {
+function changeKind(value: AuthoredHumanField['kind']) {
   emit('change', {
     ...props.field,
     kind: value,
@@ -54,14 +64,27 @@ function changeKind(value: HumanField['kind']) {
 <template>
   <fieldset class="human-field-settings min-w-0 rounded border border-default p-3">
     <div class="human-setting-fields">
-      <label
-        >{{ uiText('fieldKey')
-        }}<UInput :model-value="field.key" @update:model-value="change('key', String($event))"
-      /></label>
-      <label
-        >{{ uiText('automationsLabel')
-        }}<UInput :model-value="field.label" @update:model-value="change('label', String($event))"
-      /></label>
+      <WorkflowValue
+        v-for="(label, name) in { key: uiText('fieldKey'), label: uiText('automationsLabel') }"
+        :key="name"
+        :model-value="field[name]"
+        :sources="sources"
+        :label="label"
+        literal-default=""
+        text-only
+        @update:model-value="change(name, $event)"
+        @invalid="errors[name] = $event"
+      >
+        <template #literal="{ value, update }">
+          <UInput
+            :aria-label="label"
+            :model-value="String(value ?? '')"
+            variant="none"
+            class="w-full"
+            @update:model-value="update(String($event))"
+          />
+        </template>
+      </WorkflowValue>
       <label
         >{{ uiText('type')
         }}<USelect
@@ -115,6 +138,8 @@ function changeKind(value: HumanField['kind']) {
         :field="column"
         :index="i"
         :objects="objects"
+        :sources="sources"
+        @invalid="errors[`column:${i}`] = $event"
         @change="
           change(
             'columns',

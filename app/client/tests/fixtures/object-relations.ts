@@ -111,7 +111,8 @@ const initial: ConfigurationBundle = {
     },
   },
 };
-if (new URLSearchParams(location.search).has('legacy-polymorphic')) {
+const scenario = new URLSearchParams(location.search);
+if (scenario.has('legacy-polymorphic')) {
   const service = initial.entities.find((entity) => entity.key === 'ServiceItem')!;
   service.fields['context'] = { type: 'relation', storage: 'relation' };
   service.relations = {
@@ -121,6 +122,21 @@ if (new URLSearchParams(location.search).has('legacy-polymorphic')) {
       allowedTargets: ['Order', 'Project'],
     },
   };
+}
+if (scenario.has('expression-rollup')) {
+  const order = initial.entities.find((entity) => entity.key === 'Order')!;
+  const service = initial.entities.find((entity) => entity.key === 'ServiceItem')!;
+  order.fields['serviceItems'] = { type: 'relation_many', storage: 'relation' };
+  order.relations!['serviceItems'] = {
+    kind: 'one_to_many',
+    sourceField: 'serviceItems',
+    target: 'ServiceItem',
+  };
+  service.fields['netPrice'] = { type: 'expression', config: { source: '7 / 2' } };
+  service.fields['code'] = { type: 'expression', config: { source: '"service"' } };
+  initial.translations['ru']!.entities.Order!.fields['serviceItems'] = 'Работы по заказу';
+  initial.translations['ru']!.entities.ServiceItem!.fields['netPrice'] = 'Цена без налога';
+  initial.translations['ru']!.entities.ServiceItem!.fields['code'] = 'Код услуги';
 }
 const stored = sessionStorage.getItem(storageKey);
 let current = stored ? exportSchema.parse(JSON.parse(stored)) : { revision: '1', bundle: initial };
@@ -138,6 +154,7 @@ const http: IHttpClient = {
           { key: 'uuid', formula: false },
           { key: 'auto_number', formula: false },
           { key: 'expression', formula: false },
+          { key: 'rollup', formula: false },
           { key: 'relation', formula: false },
           { key: 'relation_many', formula: false },
         ],
@@ -178,9 +195,17 @@ const http: IHttpClient = {
       if (!entity) throw new Error(`Unknown fixture object ${key}`);
       return decoder.parse({
         ...object(
-          Object.entries(entity.fields).map(([key, source]) =>
-            field(key, source.type, { config: source.config ?? {} }),
-          ),
+          Object.entries(entity.fields).map(([fieldKey, source]) => {
+            const numericExpression = key === 'ServiceItem' && fieldKey === 'netPrice';
+            return field(fieldKey, source.type, {
+              resultType: numericExpression
+                ? 'decimal'
+                : source.type === 'expression'
+                  ? 'short_text'
+                  : source.type,
+              config: { ...source.config, ...(numericExpression ? { precision: 12 } : {}) },
+            });
+          }),
         ),
         key,
         titleField: entity.titleField,

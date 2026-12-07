@@ -145,13 +145,14 @@ class LifecycleTransform:
         if self.command.operation == "hard":
             del fields[key]
             self.removed_fields.setdefault(owner_key, set()).add(key)
+        else:
+            _state(_mapping(field), self.command)
+        if self.command.operation != "restore" and "indexes" in owner:
             owner["indexes"] = [
                 item
                 for item in cast("list[dict[str, object]]", owner.get("indexes", []))
                 if key not in cast("list[str]", item["fields"])
             ]
-        else:
-            _state(_mapping(field), self.command)
 
     def relation_state(
         self, source_key: str, key: str, relation: dict[str, object]

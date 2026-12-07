@@ -54,7 +54,7 @@ def dynamic_value(
     operand = item.operand
     if operand.expression is not None:
         return compile_expression(
-            parsed(operand.expression),
+            parsed(operand.expression, strict_arithmetic=operand.strict_arithmetic),
             lambda path: _field_value(
                 replace(item, operand=DynamicOperand(path=path)),
                 table,
@@ -62,6 +62,7 @@ def dynamic_value(
                 tables=tables,
                 expression_input=True,
             ),
+            strict_arithmetic=operand.strict_arithmetic,
         )
     if operand.context == "current_datetime":
         return func.date_trunc("second", func.statement_timestamp())

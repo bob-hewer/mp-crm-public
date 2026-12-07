@@ -38,6 +38,10 @@ afterEach(() => {
   error.mockClear();
 });
 const metadata = object([field('name'), field('amount', 'integer'), field('active', 'boolean')]);
+const filterValueGlobals = {
+  provide: { [fieldsPort as symbol]: runtime },
+  stubs: { DynamicValueMenu: { template: '<slot :items="[]" />' } },
+};
 
 async function editor(filters: Filter<WorkflowBinding>[]) {
   const view = mount(FilterBuilderEditor, {
@@ -116,7 +120,7 @@ it.each([
       modelValue: row,
       sources: [],
     },
-    global: { provide: { [fieldsPort as symbol]: runtime } },
+    global: filterValueGlobals,
   });
   mounted.push(view);
   expect(view.getComponent(WorkflowValue).props('modelValue')).toBe(value);
@@ -159,11 +163,11 @@ it.each(['eq', 'has', 'in', 'not_in'] as const)(
           field: 'owners',
           op,
           input: '',
-          binding: { $expr: 'trigger.owner' },
+          binding: { $expr: { source: 'trigger.owner', version: 2 } },
         },
         sources: [],
       },
-      global: { provide: { [fieldsPort as symbol]: runtime } },
+      global: filterValueGlobals,
     });
     mounted.push(view);
     expect(view.getComponent(WorkflowValue).props('expected')).toEqual({

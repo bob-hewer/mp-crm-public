@@ -110,6 +110,8 @@ export default defineConfig(({ command }) => ({
   },
   optimizeDeps: {
     include: ['@dizzy_yakov/vue-gantt', 'date-fns/locale/ru'],
+    // The prebundle can separate wasm-bindgen's initializer from its imported glue.
+    exclude: ['formualizer'],
   },
   server: {
     host: '0.0.0.0',

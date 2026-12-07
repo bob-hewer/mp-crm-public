@@ -2,6 +2,7 @@ import { z } from 'zod';
 import type { IHttpClient } from '@core/http/i-http-client';
 import { segment, queryString } from '@core/http/paths';
 import { nodeKinds, type WorkflowGraph } from './graph';
+import type { WorkflowBinding } from './workflow-expression';
 
 export const graphSchema: z.ZodType<WorkflowGraph> = z.lazy(() =>
   z.object({
@@ -144,10 +145,15 @@ export class WorkflowsApi {
       body: { expected_revision: revision, active },
     });
   }
-  invoke(id: string, idempotencyKey: string, inputs: Record<string, unknown>) {
+  invoke(
+    id: string,
+    idempotencyKey: string,
+    inputs: Record<string, unknown>,
+    inputBindings: Record<string, WorkflowBinding> = {},
+  ) {
     return this.http.request(`/api/workflows/${segment(id)}/invoke`, runSchema, {
       method: 'POST',
-      body: { idempotencyKey, inputs },
+      body: { idempotencyKey, inputs, inputBindings },
     });
   }
   runs(id: string, offset: number, signal?: AbortSignal) {

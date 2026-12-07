@@ -245,15 +245,6 @@
   width: auto !important;
   max-width: 100%;
 }
-.condition-substitution {
-  flex-shrink: 0;
-  height: 32px;
-  min-width: 32px;
-  justify-content: center;
-  font-style: italic;
-  font-weight: 600;
-}
-
 .kanban-card__field .boolean-control {
   height: 20px;
   padding-inline: 0;

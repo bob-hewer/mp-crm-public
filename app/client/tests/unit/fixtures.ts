@@ -1,10 +1,10 @@
-import type { QueryClient } from '@tanstack/vue-query';
+import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query';
 import { AuthApi } from '@core/auth/auth-api';
 import { SessionCoordinator } from '@core/auth/session-coordinator';
 import type { IHttpClient } from '@core/http/i-http-client';
 import { RequestEpoch } from '@core/http/request-epoch';
 import { PreferencesApi } from '@core/preferences/preferences-api';
-import { preferencesPort, sessionPort } from '@core/runtime/ports';
+import { fieldsPort, metadataPort, preferencesPort, sessionPort } from '@core/runtime/ports';
 import type { ObjectDescriptor, FieldDescriptor } from '@core/metadata/contracts';
 import type { FieldRuntime } from '@core/fields/contracts';
 import { TextHandler } from '@core/fields/handlers/text-handler';
@@ -103,6 +103,19 @@ export const bundle: ConfigurationBundle = {
   navigation: null,
   translations: {},
 };
+
+export function fieldEditorEnvironment(readObject = async (key: string) => ({ ...object(), key })) {
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+  return {
+    plugins: [[VueQueryPlugin, { queryClient }]] satisfies [
+      [typeof VueQueryPlugin, { queryClient: QueryClient }],
+    ],
+    provide: {
+      [fieldsPort as symbol]: runtime,
+      [metadataPort as symbol]: { object: readObject },
+    },
+  };
+}
 
 // Mount record views with the read-only, signed-out application context.
 // Network requests remain unexpected for this fixture.

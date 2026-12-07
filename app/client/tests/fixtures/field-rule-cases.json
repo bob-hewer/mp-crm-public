@@ -26,6 +26,38 @@
       "match": true
     },
     {
+      "name": "legacy arithmetic propagates an empty operand",
+      "filters": [
+        { "field": "count", "op": "eq", "value": { "$expr": "currentRecord.values.count + 1" } }
+      ],
+      "values": { "count": null },
+      "match": false
+    },
+    {
+      "name": "versioned arithmetic treats null as zero",
+      "filters": [
+        {
+          "field": "count",
+          "op": "eq",
+          "value": { "$expr": { "source": "null + 2", "version": 2 } }
+        }
+      ],
+      "values": { "count": 2 },
+      "match": true
+    },
+    {
+      "name": "versioned text concatenation treats null as empty",
+      "filters": [
+        {
+          "field": "text",
+          "op": "eq",
+          "value": { "$expr": { "source": "null . \"left\"", "version": 2 } }
+        }
+      ],
+      "values": { "text": "left" },
+      "match": true
+    },
+    {
       "name": "preserved empty long text is present",
       "filters": [{ "field": "memo", "op": "is_not_null" }],
       "values": { "memo": "" },

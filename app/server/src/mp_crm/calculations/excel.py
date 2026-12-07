@@ -4,28 +4,32 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from fractions import Fraction
 from importlib.metadata import distribution
+from math import isfinite
 from typing import TYPE_CHECKING
 
 from formualizer import CellRef, FormulaDialect, ParserError, Workbook, parse
 from pydantic import BaseModel, Field
 
 from mp_crm.calculations.errors import CalculationError
+from mp_crm.calculations.numeric import rational
 from mp_crm.calculations.type_checker import compatible, merge
 from mp_crm.calculations.value_codec import template_text
 
 if TYPE_CHECKING:
     from formualizer import ASTNode
 
-TAG = re.compile(r"\[@([A-Za-z0-9_-]{1,64})\]")
 SOURCE_PART = re.compile(r'"(?:[^"]|"")*"|\[@([A-Za-z0-9_-]{1,64})\]')
 BLOCK_OR_TAG = re.compile(
     r'\{\{((?:"(?:[^"]|"")*"|\}(?!\})|[^"\}])*)\}\}|\[@([A-Za-z0-9_-]{1,64})\]'
 )
 MAX_NODES = 256
+EXCEL_DATE_EPOCH = date(1899, 12, 31)
+EXCEL_1900_LEAP_DAY = 60
+MAX_EXCEL_DATE = (date.max - EXCEL_DATE_EPOCH).days + 1
 RESULT_TYPES = {
     "number": "decimal",
     "string": "short_text",
@@ -60,12 +64,27 @@ class ExcelPart:
     kind: str
     value: str
     tags: tuple[str, ...] = ()
+    result: str = "string"
 
 
 @dataclass(frozen=True, slots=True)
 class ExcelExpression:
     parts: tuple[ExcelPart, ...]
     result: str
+
+
+def expression_tag_ids(source: str) -> set[str]:
+    tags: set[str] = set()
+    for item in BLOCK_OR_TAG.finditer(source):
+        if item[2] is not None:
+            tags.add(item[2])
+        else:
+            tags.update(
+                match[1]
+                for match in SOURCE_PART.finditer(item[1])
+                if match[1] is not None
+            )
+    return tags
 
 
 def _reference_type(node: ASTNode, inputs: tuple[str, ...]) -> str:
@@ -140,7 +159,8 @@ def _node_type(node: ASTNode, inputs: tuple[str, ...], budget: list[int]) -> str
     raise CalculationError(message)
 
 
-def _formula(source: str, types: dict[str, str]) -> tuple[ExcelPart, str]:
+def _formula(source: str, types: dict[str, str]) -> ExcelPart:
+    source = source.strip().removeprefix("=")
     tags: list[str] = []
 
     def substitute(match: re.Match[str]) -> str:
@@ -170,28 +190,31 @@ def _formula(source: str, types: dict[str, str]) -> tuple[ExcelPart, str]:
         message = "Expression contains an unknown tag"
         raise CalculationError(message)
     result = _node_type(ast, tuple(types[tag] for tag in tags), [MAX_NODES])
-    return ExcelPart("formula", ast.to_formula(), tuple(tags)), result
+    return ExcelPart("formula", ast.to_formula(), tuple(tags), result)
 
 
 def compile_excel(source: str, types: dict[str, str]) -> ExcelExpression:
-    body = source.strip().removeprefix("=")
-    items = tuple(BLOCK_OR_TAG.finditer(body))
+    body = source.strip().removeprefix("=").strip()
+    block = BLOCK_OR_TAG.fullmatch(body)
+    if block is not None and block[1] is not None:
+        part = _formula(block[1], types)
+        return ExcelExpression((part,), RESULT_TYPES.get(part.result, "short_text"))
+    items = tuple(BLOCK_OR_TAG.finditer(source))
     text = any(
         match[2] is not None and types.get(match[2]) == "string" for match in items
     )
     if not text:
-        part, result = _formula(body, types)
-        return ExcelExpression((part,), RESULT_TYPES.get(result, "short_text"))
+        part = _formula(source, types)
+        return ExcelExpression((part,), RESULT_TYPES.get(part.result, "short_text"))
     parts: list[ExcelPart] = []
     end = 0
-    for match in BLOCK_OR_TAG.finditer(source):
+    for match in items:
         if match.start() > end:
             parts.append(ExcelPart("text", source[end : match.start()]))
         if match[2] is not None:
             parts.append(ExcelPart("tag", match[2]))
         else:
-            part, _ = _formula(match[1], types)
-            parts.append(part)
+            parts.append(_formula(match[1], types))
         end = match.end()
     if end < len(source):
         parts.append(ExcelPart("text", source[end:]))
@@ -203,35 +226,70 @@ def _run(part: ExcelPart, values: dict[str, object]) -> object:
     sheet = book.sheet("Expression")
     for row, tag in enumerate(part.tags, start=1):
         value = values[tag]
-        sheet.set_value(
-            row, 1, float(value) if isinstance(value, (Decimal, Fraction)) else value
-        )
+        if isinstance(value, datetime):
+            value = value.astimezone(UTC).replace(tzinfo=None)
+        elif isinstance(value, (Decimal, Fraction)):
+            try:
+                value = float(value)
+            except OverflowError as error:
+                message = "Numeric input exceeds the Excel range"
+                raise CalculationError(message) from error
+            if not isfinite(value):
+                message = "Numeric input exceeds the Excel range"
+                raise CalculationError(message)
+        sheet.set_value(row, 1, value)
     sheet.set_formula(1, 2, part.value)
-    result = book.evaluate_cell("Expression", 1, 2)
-    if isinstance(result, float):
+    result: object = book.evaluate_cell("Expression", 1, 2)
+    if isinstance(result, float) and isfinite(result):
         return Decimal(str(result))
+    if isinstance(result, datetime):
+        return result.replace(tzinfo=UTC)
     if result is None or isinstance(result, (str, bool, int, date)):
         return result
-    message = "Excel formula did not return a scalar value"
+    message = "Excel formula evaluation failed"
     raise CalculationError(message)
+
+
+def _evaluate_part(part: ExcelPart, values: dict[str, object]) -> object:
+    # A standalone chip is an identity, including CRM null.
+    if len(part.tags) == 1 and part.value == "=A1":
+        return values[part.tags[0]]
+    result = _run(part, values)
+    if part.result == "date":
+        if isinstance(result, datetime):
+            return result.date()
+        if isinstance(result, (Decimal, int)) and not isinstance(result, bool):
+            return _serial_date(result)
+    return result
+
+
+def _serial_date(value: Decimal | int) -> date:
+    # Date-returning functions may expose a number in the workbook's 1900 system.
+    # Excel's fictitious 1900-02-29 has no corresponding CRM date.
+    if (
+        not 0 <= value <= MAX_EXCEL_DATE
+        or value != int(value)
+        or value == EXCEL_1900_LEAP_DAY
+    ):
+        message = "Excel formula returned an invalid date"
+        raise CalculationError(message)
+    return EXCEL_DATE_EPOCH + timedelta(days=int(value) - (value > EXCEL_1900_LEAP_DAY))
+
+
+def _block_text(part: ExcelPart, values: dict[str, object]) -> str:
+    value = _evaluate_part(part, values)
+    return template_text(rational(value) if isinstance(value, Decimal) else value)
 
 
 def evaluate_excel(
     expression: ExcelExpression, values: dict[str, object], text_values: dict[str, str]
 ) -> object:
     if len(expression.parts) == 1 and expression.parts[0].kind == "formula":
-        part = expression.parts[0]
-        # A standalone chip is an identity, including CRM null.
-        if len(part.tags) == 1 and part.value == "=A1":
-            return values[part.tags[0]]
-        result = _run(part, values)
-        if expression.result == "date" and isinstance(result, datetime):
-            return result.date()
-        return result
+        return _evaluate_part(expression.parts[0], values)
     return "".join(
         text_values[part.value]
         if part.kind == "tag"
-        else template_text(_run(part, values))
+        else _block_text(part, values)
         if part.kind == "formula"
         else part.value
         for part in expression.parts

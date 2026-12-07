@@ -143,6 +143,38 @@ describe('field rule client/server conformance', () => {
     );
     expect(fieldRuleState({ ...field, required: true }, {}, fields).required).toBe(true);
   });
+  it('evaluates versioned arithmetic and concatenation with the previous rule beside it', () => {
+    const values = { count: 2, spare: null, text: 'prefix' };
+    const numeric = {
+      field: 'count',
+      op: 'eq',
+      value: { $expr: 'currentRecord.values.spare + 2' },
+    };
+    const text = { field: 'text', op: 'eq', value: { $expr: 'concat("prefix", null)' } };
+    const definition = [
+      ...fields,
+      { key: 'text', type: 'short_text' },
+      { key: 'spare', type: 'integer' },
+    ];
+    for (const condition of [numeric, text]) {
+      expect(matchesFieldRule([condition], values, definition)).toBe(false);
+      expect(
+        matchesFieldRule(
+          [{ ...condition, value: { $expr: { source: condition.value.$expr, version: 2 } } }],
+          values,
+          definition,
+        ),
+      ).toBe(true);
+    }
+  });
+  it('rejects division in the versioned SQL-compatible rule subset', () => {
+    expect(() =>
+      validateFieldRule(
+        [{ field: 'count', op: 'eq', value: { $expr: { source: '4 / 2', version: 2 } } }],
+        fields,
+      ),
+    ).toThrow('filtersVersionedOperationUnavailable');
+  });
   it('preserves microsecond datetime precision', () => {
     expect(
       matchesFieldRule(

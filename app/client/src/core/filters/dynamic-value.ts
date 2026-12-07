@@ -1,7 +1,8 @@
 import { translateUi } from '@core/i18n/ui-text';
+import { versionedExpressionSource } from '@core/formulas/expression-source';
 import { z } from 'zod';
 export const dynamicValueSchema = z.union([
-  z.object({ $expr: z.string().max(16000) }).strict(),
+  z.object({ $expr: z.union([z.string().max(16000), versionedExpressionSource]) }).strict(),
   z
     .object({
       $context: z.enum([
@@ -23,6 +24,14 @@ export const dynamicValueSchema = z.union([
     .strict(),
 ]);
 export type DynamicValue = z.infer<typeof dynamicValueSchema>;
+export const versionedConditionTypes = new Set(['integer', 'short_text', 'boolean']);
+export function supportsVersionedCondition(type: string, operator: string): boolean {
+  return (
+    versionedConditionTypes.has(type) &&
+    (['eq', 'ne'].includes(operator) ||
+      (type === 'integer' && ['lt', 'lte', 'gt', 'gte'].includes(operator)))
+  );
+}
 export function readDynamicValue(value: unknown): DynamicValue | undefined {
   const parsed = dynamicValueSchema.safeParse(value);
   return parsed.success ? parsed.data : undefined;

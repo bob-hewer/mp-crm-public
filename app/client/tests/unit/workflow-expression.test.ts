@@ -1,6 +1,13 @@
 import { parseFormula } from '@core/formulas/expression-parser';
 import { FormulaNumber } from '@core/formulas/formula-number';
 import { compileLocalExpression } from '@core/formulas/local-expression';
+import {
+  compileExcelExpression,
+  excelPreviewValue,
+  expressionTokenIds,
+  loadExcelExpressionEngine,
+  type ExcelInput,
+} from '@core/formulas/excel-expression';
 import { describe, expect, it } from 'vitest';
 import formulaCases from '../fixtures/formula-cases.json';
 import {
@@ -34,6 +41,47 @@ const sources: ReferenceOption[] = [
     type: { kind: 'record_id', objects: ['Company'] },
   },
 ];
+
+it('evaluates scalar blocks and templates consistently with the server', async () => {
+  const engine = await loadExcelExpressionEngine();
+  const inputs = new Map<string, ExcelInput>([
+    ['number', { kind: 'number', value: null, text: '' }],
+    ['prefix', { kind: 'string', value: 'P', text: 'P' }],
+  ]);
+  const cases = [
+    [' {{ 2+3 }} ', 'decimal', '5.000000000000'],
+    ['={{ 2 > 3 }}', 'boolean', false],
+    ['{{ DATE(2024;1;2) }}', 'date', '2024-01-02'],
+    ['{{ EDATE(DATE(2024;1;2);1) }}', 'date', '2024-02-02'],
+    ['[@prefix] {{ WORKDAY(DATE(2024;1;2);1) }}', 'short_text', 'P 2024-01-03'],
+    ['{{ "}}" & "#DIV/0!" }}', 'short_text', '}}#DIV/0!'],
+    ['{{ [@number] + 5 }}', 'decimal', '5.000000000000'],
+    ['{{ [@number] }}', 'decimal', null],
+    ['{{ [@number] & "X" }}', 'short_text', 'X'],
+    ['x [@prefix] {{ [@number] }} / {{0.1+0.2}}', 'short_text', 'x P  / 0.3'],
+    ['"#DIV/0!"', 'short_text', '#DIV/0!'],
+  ] as const;
+  for (const [source, type, value] of cases) {
+    const program = compileExcelExpression(engine, source, inputs);
+    expect(program.type, source).toBe(type);
+    expect(excelPreviewValue(program.evaluate(), type), source).toBe(value);
+  }
+  for (const source of ['{{ 2 / [@number] }}', '[@prefix]{{ 2 / [@number] }}', '{{ 2 / 0 }}'])
+    expect(() => compileExcelExpression(engine, source, inputs).evaluate(), source).toThrow(
+      'Excel evaluation error',
+    );
+  expect(expressionTokenIds('[@prefix]{{ "[@quoted]" & [@number] }}')).toEqual([
+    'prefix',
+    'number',
+  ]);
+  inputs.set('number', {
+    kind: 'number',
+    value: FormulaNumber.parse('1000000000000.000000000001'),
+    text: '1000000000000.000000000001',
+  });
+  const identity = compileExcelExpression(engine, '{{ [@number] }}', inputs);
+  expect(excelPreviewValue(identity.evaluate(), identity.type)).toBe('1000000000000.000000000001');
+});
 
 it('displays localized reference names and keeps quoted text literal', () => {
   expect(expressionPreview('Текст {{ ref("steps.user-one.id") + "trigger.price" }}', sources)).toBe(

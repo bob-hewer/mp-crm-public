@@ -267,6 +267,18 @@ test('relation list widgets cap five records and expand the native collection wi
   await expect(
     list.getByRole('button', { name: 'Развернуть: services', exact: true }),
   ).toBeVisible();
+  const chips = list.locator('.relation-chip-input');
+  const picker = chips.getByRole('button', { name: 'Выбрать', exact: true });
+  await expect(picker.locator('.tabler-icon-list-search')).toBeVisible();
+  const frame = await chips.boundingBox();
+  const action = await picker.boundingBox();
+  expect(action!.x + action!.width).toBeCloseTo(frame!.x + frame!.width - 1, 0);
+  expect(action!.height).toBeCloseTo(frame!.height - 2, 0);
+  await picker.click();
+  const pickerDialog = page.getByRole('dialog', { name: /^Выбрать:/ });
+  await expect(pickerDialog.getByRole('button', { name: 'Свободная услуга' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(pickerDialog).toBeHidden();
   await page.screenshot({ path: info.outputPath('relation-list-collection.png') });
   expect(errors).toEqual([]);
 });

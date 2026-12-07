@@ -17,11 +17,13 @@ import type { FieldDescriptor } from '@core/metadata/contracts';
 import type { ControlProps } from './control-props';
 import TextSuggestions from './TextSuggestions.vue';
 import FieldErrorTooltip from '@core/ui/FieldErrorTooltip.vue';
+import FieldSegments from '@core/ui/FieldSegments.vue';
 
 import { fieldPlacementContext } from '@core/layouts/field-placement-context';
 const uiText = useUiText();
 const placement = inject(fieldPlacementContext, undefined);
-const props = defineProps<ControlProps & { elementField?: FieldDescriptor }>();
+const props = defineProps<ControlProps & { elementField?: FieldDescriptor; segmented?: boolean }>();
+const rowControl = computed(() => (props.segmented ? FieldSegments : 'div'));
 const suggestions = computed(
   () =>
     props.field.resultType === 'string_array' &&
@@ -59,9 +61,6 @@ function input(value: unknown): string | boolean {
 function encodeInput(value: string | boolean): unknown {
   return element.value ? element.value.handler.fromInput(value, context.value) : value;
 }
-const temporal = computed(() =>
-  ['date', 'datetime', 'duration'].includes(itemField.value?.resultType ?? ''),
-);
 const draft = ref<DraftInput>(props.controlDraft?.addition ?? '');
 const rows = ref<Record<string, DraftInput>>({ ...props.controlDraft?.rows });
 watch(
@@ -216,19 +215,26 @@ function addOnEnter(event: KeyboardEvent) {
     :data-collection-wrap="placement?.collectionStyle === 'chips' ? '' : undefined"
     :data-quiet="quiet"
   >
-    <div v-if="substitutionLabel" class="collection-editor__row">
+    <component
+      :is="rowControl"
+      v-if="substitutionLabel"
+      class="collection-editor__row"
+      v-bind="segmented ? { input: true, invalid } : {}"
+    >
       <UInput :model-value="substitutionLabel" disabled class="min-w-0 grow" />
-      <slot name="actions-start" />
       <UButton type="button" color="neutral" variant="link" disabled :aria-label="t('add')"
         ><AppIcon name="plus" :size="16"
       /></UButton>
-    </div>
+      <template v-if="$slots.fx" #fx><slot name="fx" /></template>
+    </component>
     <template v-else>
-      <div
+      <component
+        :is="rowControl"
         v-for="(value, index) in values"
         :key="controlKey(index)"
         class="collection-editor__row"
         data-collection-row
+        v-bind="segmented ? { input: true } : {}"
         v-show="preview?.limit.value === undefined || index < preview.limit.value"
       >
         <FieldErrorTooltip
@@ -267,9 +273,6 @@ function addOnEnter(event: KeyboardEvent) {
                     ? element!.handler.format(value, context)
                     : String(value)
                 "
-            /></template>
-            <template v-if="index === 0 && temporal" #actions-start
-              ><slot name="actions-start"
             /></template>
           </component>
           <TextSuggestions
@@ -313,7 +316,6 @@ function addOnEnter(event: KeyboardEvent) {
               /> </template
           ></UInput>
         </FieldErrorTooltip>
-        <slot v-if="index === 0 && !temporal" name="actions-start" />
         <UButton
           v-if="!quiet || placement?.collectionStyle === 'chips'"
           type="button"
@@ -325,9 +327,16 @@ function addOnEnter(event: KeyboardEvent) {
         >
           <AppIcon name="x" :size="16" />
         </UButton>
-      </div>
+        <template v-if="index === 0 && $slots.fx" #fx><slot name="fx" /></template>
+      </component>
 
-      <div class="collection-editor__row" data-collection-addition @keydown.enter="addOnEnter">
+      <component
+        :is="rowControl"
+        class="collection-editor__row"
+        data-collection-addition
+        v-bind="segmented ? { input: true } : {}"
+        @keydown.enter="addOnEnter"
+      >
         <FieldErrorTooltip
           v-slot="{ invalid: itemInvalid, describedBy: itemDescription }"
           :error="additionError || (!hasItemErrors ? error : undefined)"
@@ -349,9 +358,6 @@ function addOnEnter(event: KeyboardEvent) {
             @focusout="controls.blur('addition')"
             @change="addition"
           >
-            <template v-if="!values.length && temporal" #actions-start
-              ><slot name="actions-start"
-            /></template>
           </component>
           <TextSuggestions
             v-else-if="suggestions"
@@ -389,7 +395,6 @@ function addOnEnter(event: KeyboardEvent) {
                 @clear="addition('')" /></template
           ></UInput>
         </FieldErrorTooltip>
-        <slot v-if="!values.length && !temporal" name="actions-start" />
         <UButton
           type="button"
           color="neutral"
@@ -400,7 +405,20 @@ function addOnEnter(event: KeyboardEvent) {
         >
           <AppIcon name="plus" :size="16" />
         </UButton>
-      </div>
+        <template v-if="!values.length && $slots.fx" #fx><slot name="fx" /></template>
+      </component>
     </template>
   </div>
 </template>
+
+<style scoped>
+.collection-editor__row.field-segments {
+  gap: 0;
+  align-items: stretch;
+}
+.collection-editor__row.field-segments :deep(.field-segments__value) {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+</style>

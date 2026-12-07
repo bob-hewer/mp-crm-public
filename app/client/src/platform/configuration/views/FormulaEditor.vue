@@ -4,6 +4,11 @@ import { computed, nextTick, ref, useId } from 'vue';
 import ExpressionSourcePicker from '@core/ui/ExpressionSourcePicker.vue';
 import { useLabels } from '@core/i18n/use-labels';
 import { formulaFunctions, parseFormula } from '@core/formulas/expression-parser';
+import {
+  expressionProgramText,
+  expressionSourceText,
+  type ExpressionSource,
+} from '@core/formulas/expression-source';
 import FieldErrorTooltip from '@core/ui/FieldErrorTooltip.vue';
 import { publicErrorDescription } from '@core/ui/notification-diagnostics';
 const uiText = useUiText();
@@ -22,7 +27,7 @@ const suggestionKindLabels: Record<Suggestion['kind'], string> = {
 };
 
 const props = defineProps<{
-  modelValue: string;
+  modelValue: ExpressionSource;
   fields: readonly FieldChoice[];
   error?: string;
 }>();
@@ -30,6 +35,7 @@ const emit = defineEmits<{
   'update:modelValue': [value: string];
 }>();
 const { t } = useLabels();
+const source = computed(() => expressionSourceText(props.modelValue));
 const expressionId = useId();
 const statusId = useId();
 const textarea = ref<HTMLTextAreaElement>();
@@ -97,7 +103,7 @@ const suggestions = computed<Suggestion[]>(() => {
 const errorMessage = computed(() => {
   if (props.error) return props.error;
   try {
-    parseFormula(props.modelValue);
+    parseFormula(expressionProgramText(props.modelValue));
     return undefined;
   } catch (error) {
     return publicErrorDescription(error);
@@ -105,13 +111,13 @@ const errorMessage = computed(() => {
 });
 
 function currentCursor(): number {
-  return textarea.value?.selectionStart ?? props.modelValue.length;
+  return textarea.value?.selectionStart ?? source.value.length;
 }
 
 async function insertAtCursor(value: string, replaceToken = false, caretBack = 0) {
   const position = currentCursor();
   const start = replaceToken ? tokenStart.value : position;
-  const next = props.modelValue.slice(0, start) + value + props.modelValue.slice(position);
+  const next = source.value.slice(0, start) + value + source.value.slice(position);
   emit('update:modelValue', next);
   suggestionsOpen.value = false;
   selected.value = 0;
@@ -136,7 +142,7 @@ async function insertFunction(value: unknown) {
 
 function refreshSuggestions() {
   const position = currentCursor();
-  const match = props.modelValue.slice(0, position).match(/[A-Za-z_][A-Za-z0-9_.]*$/);
+  const match = source.value.slice(0, position).match(/[A-Za-z_][A-Za-z0-9_.]*$/);
   token.value = match?.[0] ?? '';
   tokenStart.value = position - token.value.length;
   suggestionsOpen.value = Boolean(token.value && suggestions.value.length);
@@ -205,7 +211,7 @@ function keydown(event: KeyboardEvent) {
         <textarea
           ref="textarea"
           :id="expressionId"
-          :value="modelValue"
+          :value="source"
           rows="6"
           maxlength="4096"
           spellcheck="false"

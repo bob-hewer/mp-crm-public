@@ -287,7 +287,7 @@ describe('real record draft scope', () => {
     wrapper.unmount();
   });
 
-  it('renders the current expression from draft values before the network response', async () => {
+  it('uses the server preview for saved copies without transferring the private inputs', async () => {
     vi.useFakeTimers();
     const metadata = object([
       field('price', 'decimal'),
@@ -313,7 +313,6 @@ describe('real record draft scope', () => {
       deletedAt: null,
       values: { price: '1.05', code: 'Copied-007-2.1' },
       expressionNumbers: { code: '7' },
-      expressionCopies: { code: { label: 'Copied' } },
     });
     const price = ref('2.45');
     const preview = vi.fn(async () => ({ values: { code: 'Copied-007-4.9' } }));
@@ -329,7 +328,7 @@ describe('real record draft scope', () => {
       },
     });
     const view = mount(probe, { global: { provide: { [recordsPort as symbol]: { preview } } } });
-    expect(view.get('output').text()).toBe('Copied-007-4.9');
+    expect(view.get('output').text()).toBe('');
     expect(preview).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(80);
     expect(preview).toHaveBeenCalledTimes(1);

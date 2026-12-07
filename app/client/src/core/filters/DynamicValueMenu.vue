@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { useUiText } from '@core/i18n/ui-text';
-import { computed } from 'vue';
+import { computed, ref } from 'vue';
 import { useQueries } from '@tanstack/vue-query';
 import ExpressionInput from '@core/ui/ExpressionInput.vue';
 import excelCatalogue from '@resources/calculations/excel-functions.json';
 import { formulaFunctions } from '@core/formulas/expression-parser';
-import ExpressionSourceList from '@core/ui/ExpressionSourceList.vue';
+import { versionedConditionFunctions } from '@core/formulas/local-expression';
+import { sourceMenuItems } from '@core/ui/expression-menu';
 import type { RelationDescriptor, FieldDescriptor } from '@core/metadata/contracts';
 import { fieldReferenceTarget } from '@core/metadata/field-reference';
 import type { ConditionMetadata, ConditionSourceField } from './condition-types';
@@ -13,7 +14,13 @@ import { metadataPort } from '@core/runtime/ports';
 import { requireInjection } from '@core/runtime/injection';
 import { useLabels } from '@core/i18n/use-labels';
 import { conditionRelation, conditionTypes } from './condition-types';
-import { contextLabels, type DynamicValue } from './dynamic-value';
+import {
+  contextLabels,
+  supportsVersionedCondition,
+  versionedConditionTypes,
+  type DynamicValue,
+} from './dynamic-value';
+import { expressionSourceText } from '@core/formulas/expression-source';
 const uiText = useUiText();
 const props = defineProps<{
   metadata: ConditionMetadata;
@@ -23,11 +30,15 @@ const props = defineProps<{
   sourceFields?: ConditionSourceField[];
   contextOnly?: boolean;
   fxLabel?: string;
-  search?: string;
 }>();
 const emit = defineEmits<{ change: [value: DynamicValue | undefined]; 'toggle-expression': [] }>();
+const editor = ref<InstanceType<typeof ExpressionInput>>();
+defineExpose({ focus: () => editor.value?.focus() });
 const labels = useLabels();
 const api = requireInjection(metadataPort);
+const versioned = computed(
+  () => props.value && '$expr' in props.value && typeof props.value.$expr === 'object',
+);
 
 const membership = computed(() => ['in', 'not_in'].includes(props.operator));
 const targets = computed(() => [
@@ -56,6 +67,7 @@ function compatible(
   via?: RelationDescriptor,
 ): boolean {
   if (!field.api.read || field.storage === 'virtual') return false;
+  if (versioned.value && !versionedConditionTypes.has(field.resultType)) return false;
   if (Boolean(fieldReferenceTarget(field)) !== Boolean(fieldReferenceTarget(props.field)))
     return false;
   const sourceRelation = conditionRelation(object, field);
@@ -159,37 +171,55 @@ const catalogue = computed(() => {
 });
 const expression = computed(() => {
   if (!props.value) return '';
-  if ('$expr' in props.value) return props.value.$expr;
+  if ('$expr' in props.value) return expressionSourceText(props.value.$expr);
   return '$field' in props.value
     ? 'ref(' + JSON.stringify('currentRecord.values.' + props.value.$field) + ')'
     : '';
 });
+function updateExpression(source: string) {
+  const current = props.value;
+  const previous = current && '$expr' in current ? current.$expr : undefined;
+  emit('change', {
+    $expr: typeof previous === 'object' ? { ...previous, source } : source,
+  });
+}
+const menu = computed(() => {
+  const items = sourceMenuItems(catalogue.value.presets, ({ dynamic }) => emit('change', dynamic));
+  if (
+    !props.contextOnly &&
+    props.metadata.filterCapabilities?.versionedExpressions &&
+    (versioned.value || supportsVersionedCondition(props.field.resultType, props.operator))
+  ) {
+    items.push({
+      label: uiText(versioned.value ? 'filtersUseLegacyRules' : 'filtersUseVersionedRules'),
+      onSelect: () =>
+        emit('change', {
+          $expr: versioned.value ? expression.value : { source: expression.value, version: 2 },
+        }),
+    });
+  }
+  return items;
+});
 </script>
 <template>
-  <ExpressionSourceList
-    v-if="contextOnly && catalogue.presets.length"
-    :items="catalogue.presets"
-    :search="search"
-    @select="emit('change', $event.dynamic)"
-  />
+  <slot v-if="contextOnly" :items="menu" />
   <ExpressionInput
-    v-else-if="!contextOnly"
+    v-else
+    ref="editor"
     raw
     tagged
+    :allow-template-text="
+      !membership &&
+      !conditionRelation(metadata, field) &&
+      conditionTypes.get(field.resultType)?.family === 'text'
+    "
     :fx-label="fxLabel"
     @toggle-expression="emit('toggle-expression')"
     :model-value="expression"
     :choices="catalogue.sources"
-    :functions="functions"
+    :menu-items="menu"
+    :functions="versioned ? versionedConditionFunctions : functions"
     :label="uiText('automationsExpression')"
-    @update:model-value="emit('change', { $expr: $event })"
-  >
-    <template #context="{ search }"
-      ><ExpressionSourceList
-        v-if="catalogue.presets.length"
-        :items="catalogue.presets"
-        :search="search"
-        @select="emit('change', $event.dynamic)"
-    /></template>
-  </ExpressionInput>
+    @update:model-value="updateExpression"
+  />
 </template>

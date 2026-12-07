@@ -256,6 +256,7 @@ async function publish() {
             id: 'services-list',
             miniTable: { display: 'list' },
             collectionStyle: relationChips ? 'chips' : undefined,
+            view: { ...relationWidget.view, views: ['table'], allowAdd: relationChips },
           }"
           variant="standard"
         />

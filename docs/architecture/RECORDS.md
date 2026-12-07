@@ -19,3 +19,12 @@ no writes. Creation inserts the displayed identity and returns HTTP 409 if that
 UUID is already in use. The UUID is included in the idempotency request
 fingerprint. When a client omits it, the server allocates one. A subsequent write
 command checks the current record and model independently from the preview.
+
+The form reserves generated UUID field values, Numerators and Expression number
+tags against the draft identity before preview. The reservation belongs to the
+object and authenticated actor. Preview and available-option queries reuse it
+without allocating values. Creation consumes it within the record transaction,
+and discarding the draft releases the reservation without reusing issued numbers.
+A metadata refresh retains the form input and draft identity while refreshing
+the permitted generated values. An Expression result-type publication carries
+the reserved number to the replacement field identity.

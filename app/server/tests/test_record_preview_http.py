@@ -198,6 +198,70 @@ def test_draft_record_uuid_is_used_in_preview_create_query_and_retry() -> None:
     run_http_scenario(scenario)
 
 
+def test_saved_expression_exposes_the_result_without_its_copied_inputs() -> None:
+    async def scenario(client: httpx.AsyncClient, harness: IdentityHarness) -> None:
+        case = await setup_access_scenario(client, harness)
+        source = scalar_document()
+        fields = cast("dict[str, dict[str, object]]", source["fields"])
+        fields["secret"] = {"type": "integer"}
+        fields["statusCode"] = {
+            "type": "expression",
+            "config": {
+                "source": "IF([@secret]>0;[@quantity];0)",
+                "tags": [
+                    {"id": "secret", "kind": "field", "path": "secret"},
+                    {
+                        "id": "quantity",
+                        "kind": "field",
+                        "path": "quantity",
+                        "mode": "sync",
+                    },
+                ],
+            },
+        }
+        await apply_test_definitions(harness, [source])
+        writer = await harness.container.get(RecordWriter)
+        quantity, changed = 3, 8
+        record = await writer.create(
+            "CalcScalar", {"name": "A", "secret": 9876543, "quantity": quantity}
+        )
+        await permission_rules(
+            harness,
+            case,
+            Permission("CalcScalar", "read", "all"),
+            Permission("CalcScalar", "update", "all"),
+            Permission("CalcScalar", "read", "denied", "secret"),
+        )
+        await assign_test_role(harness, case)
+        url = f"/api/records/CalcScalar/{record.id}"
+        admin = await client.get(url, headers=case.admin_headers)
+        member = await client.get(url, headers=case.member_headers)
+        assert admin.status_code == member.status_code == HTTPStatus.OK
+        assert (
+            admin.json()["values"]["statusCode"]
+            == member.json()["values"]["statusCode"]
+        )
+        assert Decimal(member.json()["values"]["statusCode"]) == quantity
+        assert "secret" not in member.json()["values"]
+        assert "expressionCopies" not in member.json()
+        assert "9876543" not in member.text
+        preview = await client.post(
+            "/api/records/CalcScalar/preview",
+            headers=case.member_headers,
+            json={
+                "recordId": str(record.id),
+                "expectedVersion": record.version,
+                "modelRevision": member.json()["modelRevision"],
+                "values": {"quantity": changed},
+            },
+        )
+        assert preview.status_code == HTTPStatus.OK, preview.text
+        assert Decimal(preview.json()["values"]["statusCode"]) == changed
+        assert "9876543" not in preview.text
+
+    run_http_scenario(scenario)
+
+
 def test_relation_preview_is_readonly_and_authorizes_results_independently() -> None:
     async def scenario(client: httpx.AsyncClient, harness: IdentityHarness) -> None:
         case = await setup_access_scenario(client, harness)

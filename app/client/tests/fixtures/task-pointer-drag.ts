@@ -45,6 +45,8 @@ function row(objectKey: string, id: string, name: string, position: number): Rec
 }
 const folder = row(taskFolderObjectKey, folderId, 'Test folder', 3072);
 const task = row('Task', taskId, 'Drag this task', 0);
+const reorder = fixture.has('touch-reorder');
+const secondTask = row('Task', '00000000-0000-4000-8000-000000000005', 'Reorder below', 1);
 const ganttTask = ref<RecordEnvelope>({
   ...task,
   values: {
@@ -66,6 +68,7 @@ const moves = ref<
 >([]);
 const writes = ref<{ id: string; values: RecordValues; expectedVersion: number }[]>([]);
 const opened = ref<string[]>([]);
+const reorderPlacements = ref<string[]>([]);
 for (const metadata of [taskMetadata, listMetadata, folderMetadata]) {
   runtime.cache.setQueryData(['metadata', 'object', metadata.key], metadata);
 }
@@ -105,19 +108,35 @@ const app = createApp({
               ])
             : h('main', { class: 'flex gap-12 p-5', 'data-task-pointer-fixture': '' }, [
                 h(TasksNavigation, { class: 'w-72' }),
-                h('section', { class: 'w-96' }, [
-                  h(TaskRows, {
-                    metadata: taskMetadata,
-                    records: [task],
-                    draggable: true,
-                    sourceListId: initialList,
-                    onOpen: (id: string) => opened.value.push(id),
-                  }),
-                  h('div', { 'data-drag-outside': '', style: 'height:160px;width:300px' }),
-                  h('output', { 'data-task-moves': '' }, JSON.stringify(moves.value)),
-                  h('output', { 'data-list-writes': '' }, JSON.stringify(writes.value)),
-                  h('output', { 'data-task-opens': '' }, JSON.stringify(opened.value)),
-                ]),
+                h(
+                  'section',
+                  {
+                    class: ['w-96', reorder && 'h-40 overflow-y-auto'],
+                    'data-task-row-viewport': '',
+                  },
+                  [
+                    reorder && h('div', { style: 'height:60px' }),
+                    h(TaskRows, {
+                      metadata: taskMetadata,
+                      records: reorder ? [task, secondTask] : [task],
+                      draggable: true,
+                      sourceListId: initialList,
+                      manualOrder: reorder,
+                      persistMove: reorder
+                        ? async ({ placement }) => {
+                            reorderPlacements.value.push(placement);
+                            return true;
+                          }
+                        : undefined,
+                      onOpen: (id: string) => opened.value.push(id),
+                    }),
+                    h('div', { 'data-drag-outside': '', style: 'height:160px;width:300px' }),
+                    h('output', { 'data-task-moves': '' }, JSON.stringify(moves.value)),
+                    h('output', { 'data-list-writes': '' }, JSON.stringify(writes.value)),
+                    h('output', { 'data-task-opens': '' }, JSON.stringify(opened.value)),
+                    h('output', { 'data-task-order': '' }, JSON.stringify(reorderPlacements.value)),
+                  ],
+                ),
               ]),
       },
     ),

@@ -5,6 +5,7 @@ import type { ConditionMetadata } from './condition-types';
 import type { Filter } from '@core/records/contracts';
 import { z } from 'zod';
 import type { DynamicValue } from './dynamic-value';
+import { expressionProgramText } from '@core/formulas/expression-source';
 import type { FieldDescriptor } from '@core/metadata/contracts';
 
 export interface FilterDraft<TBinding = never> {
@@ -80,7 +81,7 @@ export function compileFilters<TBinding = never>(
       return { field: row.field, op: row.op, value: binding };
     }
     if (row.dynamic) {
-      if ('$expr' in row.dynamic && !row.dynamic.$expr.trim())
+      if ('$expr' in row.dynamic && !expressionProgramText(row.dynamic.$expr).trim())
         throw new LocalizedError('filtersInvalidSubstitutionInCondition');
       return { field: row.field, op: row.op, value: row.dynamic };
     }

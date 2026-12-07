@@ -2,11 +2,50 @@ import { expect, it, vi } from 'vitest';
 import { QueryClient, QueryObserver } from '@tanstack/vue-query';
 import { invalidateRecords } from '@core/query/invalidation';
 import {
+  conditionDependenciesAffected,
   recordsAffected,
   recordQueryObjects,
   queryObjectsAffected,
   recordQueryOwnedBy,
 } from '@core/query/record-scopes';
+
+it.each([
+  'upper(ref("currentRecord.values.contact\\u002ename"))',
+  { source: '{{ coalesce(ref("currentRecord.values.contact\\u002ename"), "none") }}', version: 2 },
+])(
+  'invalidates an empty filtered page when a related expression source changes (%j)',
+  async (source) => {
+    const cache = new QueryClient();
+    const queryKey = [
+      'records',
+      'Task',
+      'page',
+      {
+        filters: [
+          {
+            field: 'name',
+            op: 'eq',
+            value: { $expr: source },
+          },
+        ],
+      },
+    ];
+    const queryFn = vi.fn(async () => ({ items: [] }));
+    const query = new QueryObserver(cache, { queryKey, queryFn, staleTime: Infinity });
+    const unwatch = query.subscribe(() => {});
+    try {
+      await query.refetch();
+      queryFn.mockClear();
+      await invalidateRecords(cache, { Contact: ['new-name'] }, {});
+      expect(queryFn).toHaveBeenCalledOnce();
+      const literal = ['records', 'Task', 'page', { $expr: '"currentRecord.values.contact.name"' }];
+      expect(conditionDependenciesAffected(literal, undefined, { Contact: null })).toBe(false);
+    } finally {
+      unwatch();
+      cache.clear();
+    }
+  },
+);
 
 it('distinguishes source-owned reads from lists and external relation dependencies', () => {
   const source = { objectKey: 'Task', recordId: 'removed' };

@@ -2,7 +2,7 @@
 
 import asyncio
 from typing import TYPE_CHECKING, cast
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
 from sqlalchemy import select
@@ -347,6 +347,17 @@ def test_expression_type_change_archives_values_and_keeps_raw_numbers() -> None:
         active = await writer.create(OBJECT_KEY, {"name": "already saved"})
         archived = await writer.create(OBJECT_KEY, {"name": "in the trash"})
         await writer.delete(OBJECT_KEY, archived.id, archived.version)
+        registry = await harness.container.get(Registry)
+        uow = await harness.container.get(IUnitOfWork)
+        sql_uow = await harness.container.get(SqlAlchemyUnitOfWork)
+        draft_id = uuid4()
+
+        async def reserve() -> tuple[dict[str, str], dict[str, str]]:
+            model = await registry.get(sql_uow.session, OBJECT_KEY)
+            return await writer.reserve_generated_draft(model, draft_id, admin.id)
+
+        draft = await uow.execute(reserve)
+        assert draft[1] == {"generated": "3"}
         migrated = definition(
             {
                 "type": "expression",
@@ -363,8 +374,16 @@ def test_expression_type_change_archives_values_and_keeps_raw_numbers() -> None:
         }
         with actor_context(admin.id):
             await apply_test_definitions(harness, [migrated])
+        assert await uow.execute(reserve) == draft
+        saved_draft = await writer.create(
+            OBJECT_KEY,
+            {"name": "open at publication"},
+            actor_id=admin.id,
+            record_id=draft_id,
+        )
+        assert saved_draft.values["generated"] == 3 * 2
         newer = await writer.create(OBJECT_KEY, {"name": "new during rebuild"})
-        assert newer.values["generated"] == 3 * 2
+        assert newer.values["generated"] == 4 * 2
         host = await harness.container.get(WorkerHost)
         outcome = await next_job(host.once)
         if outcome.status != "succeeded":
@@ -382,7 +401,6 @@ def test_expression_type_change_archives_values_and_keeps_raw_numbers() -> None:
         updated = await reader.get(OBJECT_KEY, active.id)
         assert updated.values["generated"] == 1 * 2
         assert updated.values["generatedShortText"] == "PRJ-000001"
-        registry = await harness.container.get(Registry)
         async with harness.database.engine.connect() as connection:
             table = record_table(await registry.get(connection, OBJECT_KEY))
             deleted = (

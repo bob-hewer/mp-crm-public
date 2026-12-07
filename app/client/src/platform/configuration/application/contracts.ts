@@ -3,6 +3,7 @@ import { recordOpeningSchema } from '@core/records/record-opening';
 import { z } from 'zod';
 import { layoutSchema } from '@core/layouts/contracts';
 import { fieldRulesSchema } from '@core/filters/field-rules';
+import { expressionSource } from '@core/formulas/expression-source';
 import { catalogSchema } from './catalogs';
 import { pipelineConfigurationSchema } from '@core/pipelines/pipelines-api';
 
@@ -21,7 +22,7 @@ export const fieldSourceSchema = z
     source: z.literal('user').optional(),
     defaultValue: z.unknown().optional(),
     config: z.record(z.string(), z.unknown()).optional(),
-    formula: z.object({ enabled: z.boolean(), expression: z.string() }).optional(),
+    formula: z.object({ enabled: z.boolean(), expression: expressionSource }).optional(),
   })
   .passthrough();
 

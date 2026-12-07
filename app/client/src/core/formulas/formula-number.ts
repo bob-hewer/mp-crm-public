@@ -67,13 +67,15 @@ export class FormulaNumber {
       (2n * (absolute % this.denominator) >= this.denominator ? 1n : 0n);
     return new FormulaNumber(signed < 0n ? -rounded : rounded, scale);
   }
+  toFixed(places: number) {
+    const rounded = this.round(places);
+    const scaled = (rounded.numerator * 10n ** BigInt(places)) / rounded.denominator;
+    if (places === 0) return scaled.toString();
+    const sign = scaled < 0n ? '-' : '';
+    const digits = (scaled < 0n ? -scaled : scaled).toString().padStart(places + 1, '0');
+    return sign + digits.slice(0, -places) + '.' + digits.slice(-places);
+  }
   toString() {
-    const rounded = this.round(12);
-    const scaled = (rounded.numerator * 1000000000000n) / rounded.denominator;
-    const digits = (scaled < 0n ? -scaled : scaled).toString().padStart(13, '0');
-    return (
-      (scaled < 0n ? '-' : '') +
-      (digits.slice(0, -12) + '.' + digits.slice(-12)).replace(/0+$/, '').replace(/\.$/, '')
-    );
+    return this.toFixed(12).replace(/0+$/, '').replace(/\.$/, '');
   }
 }

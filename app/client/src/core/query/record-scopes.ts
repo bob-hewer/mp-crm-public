@@ -1,6 +1,22 @@
 import type { Query, QueryKey } from '@tanstack/vue-query';
+import { analyzeExpression } from '@core/formulas/binding-expression';
+import { expressionProgramText, expressionSource } from '@core/formulas/expression-source';
 
 export type RecordScopes = Record<string, readonly string[] | null>;
+
+function relatedExpression(source: unknown): boolean {
+  const parsed = expressionSource.safeParse(source);
+  if (!parsed.success) return false;
+  const root = 'currentRecord.values.';
+  try {
+    return analyzeExpression(expressionProgramText(parsed.data)).dependencies.some(
+      (path) => path.startsWith(root) && path.slice(root.length).includes('.'),
+    );
+  } catch {
+    // Until the server resolves a query we have no proof of its scope.
+    return true;
+  }
+}
 
 /** Reads addressed to one source record, distinct from collection dependencies. */
 export function recordQueryOwnedBy(key: QueryKey, objectKey: string, recordId: string): boolean {
@@ -62,6 +78,7 @@ export function recordQueryObjects(key: QueryKey, data: unknown): Set<string> | 
       if (row['$object'] === undefined) broad = true;
       else add(row['$object']);
     }
+    if (relatedExpression(row['$expr'])) broad = true;
     Object.values(row).forEach(operands);
   }
   function projected(value: unknown): void {
@@ -195,11 +212,7 @@ export function conditionDependenciesAffected(
     if (Array.isArray(value)) return (value as unknown[]).some(operand);
     if (!value || typeof value !== 'object') return false;
     const row = value as Record<string, unknown>;
-    if (
-      typeof row['$expr'] === 'string' &&
-      /currentRecord\.values\.[A-Za-z_][A-Za-z0-9_]*\./.test(row['$expr'])
-    )
-      return Object.keys(scopes).length > 0;
+    if (relatedExpression(row['$expr'])) return Object.keys(scopes).length > 0;
     if (typeof row['$field'] === 'string' && row['$field'].includes('.'))
       return row['$object'] === undefined
         ? Object.keys(scopes).length > 0

@@ -12,14 +12,8 @@ def record_payload(record: RecordResult) -> dict[str, object]:
         for key, number in record.expression_numbers.items()
         if key in record.values and key not in service
     }
-    expression_copies = {
-        key: copies
-        for key, copies in record.expression_copies.items()
-        if key in expression_numbers
-    }
     return {
         **({"expressionNumbers": expression_numbers} if expression_numbers else {}),
-        **({"expressionCopies": expression_copies} if expression_copies else {}),
         **(
             {
                 "pendingCalculations": [

@@ -6,6 +6,7 @@ import hashlib
 import json
 from copy import deepcopy
 from dataclasses import dataclass, replace
+from datetime import UTC, datetime
 from decimal import Decimal
 from fractions import Fraction
 from typing import TYPE_CHECKING, cast
@@ -81,6 +82,7 @@ class EvaluationOptions:
     ) = None
     batch_roots: tuple[RecordReference, ...] = ()
     new_expression_record: RecordReference | None = None
+    evaluation_time: datetime | None = None
 
 
 class CalculationEngine:
@@ -115,6 +117,7 @@ class CalculationEngine:
         self._expression_state = options.expression_state
         self._expression_number = options.expression_number
         self._new_expression_record = options.new_expression_record
+        self._evaluation_time = options.evaluation_time
         self.expression_changes: dict[tuple[RecordReference, str], ExpressionState] = {}
         self.lookup_changes: dict[tuple[RecordReference, UUID], LookupState] = {}
         self._path_fingerprints: dict[tuple[RecordReference, int], str] = {}
@@ -452,14 +455,7 @@ class CalculationEngine:
         if node.spec.template is not None:
             return await self._render_expression(reference, node)
         if node.program is not None:
-            inputs: dict[str, object] = {}
-            # Resolve ALL declared dependencies, including lazy branch references.
-            # Branch laziness affects arithmetic, never access-control visibility.
-            for name, path in node.paths:
-                value, used = await self.reference_value(reference, path)
-                inputs[name] = rational(value) if isinstance(value, Decimal) else value
-                witnesses.update(used)
-            return evaluate(node.program.program, inputs, self.budget), witnesses
+            return await self._formula_value(reference, node, node.program)
         path = node.path
         if path is None:
             error_message = "Calculation has no source path"
@@ -491,6 +487,32 @@ class CalculationEngine:
         return aggregate_value(
             node.spec.aggregate, tuple(selected), budget=self.budget
         ), witnesses
+
+    async def _formula_value(
+        self, reference: RecordReference, node: CalculationNode, program: CheckedProgram
+    ) -> tuple[object, set[Witness]]:
+        inputs: dict[str, object] = {}
+        witnesses: set[Witness] = set()
+        # Resolve all declared dependencies, including lazy branch references.
+        # Branch laziness affects arithmetic, never access-control visibility.
+        for name, path in node.paths:
+            value, used = await self.reference_value(reference, path)
+            inputs[name] = rational(value) if isinstance(value, Decimal) else value
+            witnesses.update(used)
+        strict = node.spec.authored_expression.strict_arithmetic
+        evaluation_time = None
+        if strict and program.clock_dependent:
+            # All clock-dependent values in one read share its time.
+            self._evaluation_time = self._evaluation_time or datetime.now(UTC)
+            evaluation_time = self._evaluation_time
+        result = evaluate(
+            program.program,
+            inputs,
+            self.budget,
+            strict_arithmetic=strict,
+            evaluation_time=evaluation_time,
+        )
+        return result, witnesses
 
     async def _render_expression(
         self, reference: RecordReference, node: CalculationNode

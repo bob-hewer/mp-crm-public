@@ -362,7 +362,6 @@ async def _expression_preview_values(
 ) -> RecordResult:
     reference = RecordReference(row.object_key, row.id)
     numbers: dict[str, str | None] = {}
-    copies: dict[str, dict[str, str]] = {}
     for field in catalogue.objects[row.object_key].fields:
         if field.key not in row.values:
             continue
@@ -376,11 +375,7 @@ async def _expression_preview_values(
         state = await expressions.load(reference, field)
         if state is not None and state.revision == template_revision(spec.template):
             numbers[field.key] = str(state.number) if state.number is not None else None
-            if state.copies:
-                copies[field.key] = {
-                    key: copy.value for key, copy in state.copies.items()
-                }
-    return replace(row, expression_numbers=numbers, expression_copies=copies)
+    return replace(row, expression_numbers=numbers)
 
 
 async def _initialize_expressions(

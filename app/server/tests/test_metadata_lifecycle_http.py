@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 import pytest
 from sqlalchemy import inspect
 
+from mp_crm.records.index_definitions import physical_index_name
 from tests.test_auth_postgres import run_http_scenario
 from tests.test_relations_postgres import (
     SOURCE,
@@ -19,6 +20,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     import httpx
+    from sqlalchemy import Connection
 
     from tests.test_identity_postgres import IdentityHarness
 
@@ -100,6 +102,40 @@ def test_field_soft_recreation_retains_data_and_hard_removal_drops_column(
                 lambda sync: inspect(sync).get_columns("record_" + SOURCE)
             )
         assert "secret" not in {column["name"] for column in columns}
+
+    run_http_scenario(scenario)
+
+
+def test_archiving_field_removes_only_its_declared_indexes(tmp_path: Path) -> None:
+    async def scenario(client: httpx.AsyncClient, harness: IdentityHarness) -> None:
+        harness.settings.configuration_source_root = tmp_path
+        case = await prepare_test_records(client, harness)
+        bundle = (await client.get(ROOT + "/export")).json()["bundle"]
+        entity = next(item for item in bundle["entities"] if item["key"] == SOURCE)
+        entity["indexes"] = [
+            {"key": "secretName", "fields": ["secret", "name"]},
+            {"key": "keepName", "fields": ["name"]},
+        ]
+        published = await publication(client, bundle, case.admin_headers)
+        assert published.status_code == HTTPStatus.OK, published.text
+
+        def indexes(sync: Connection) -> dict[tuple[str | None, ...], str | None]:
+            return {
+                tuple(index["column_names"]): index["name"]
+                for index in inspect(sync).get_indexes("record_" + SOURCE)
+            }
+
+        async with harness.database.engine.connect() as connection:
+            before = await connection.run_sync(indexes)
+        assert before[("secret", "name")] == physical_index_name(SOURCE, "secretName")
+        archived = await lifecycle(
+            client, case.admin_headers, "field", "secret", "archive"
+        )
+        assert archived.status_code == HTTPStatus.OK, archived.text
+        async with harness.database.engine.connect() as connection:
+            after = await connection.run_sync(indexes)
+        assert ("secret", "name") not in after
+        assert after[("name",)] == before[("name",)]
 
     run_http_scenario(scenario)
 

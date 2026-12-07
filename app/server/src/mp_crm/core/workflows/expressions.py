@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING
 from mp_crm.calculations.ast_nodes import Expression
 from mp_crm.calculations.errors import CalculationError, CalculationLimitError
 from mp_crm.calculations.excel import EXCEL_FUNCTIONS, excel_binding_call
+from mp_crm.calculations.expression_source import parse_expression_source
 from mp_crm.calculations.interpreter import Budget, Interpreter, Local
 from mp_crm.calculations.numeric import rational
 from mp_crm.calculations.parser import parse
@@ -27,6 +28,8 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
 
     from pydantic import JsonValue
+
+    from mp_crm.calculations.expression_source import ExpressionSource
 
 ROOTS = frozenset(
     {"input", "steps", "trigger", "item", "index", "parent", "currentRecord"}
@@ -53,12 +56,16 @@ def mapping_kind(value: JsonValue) -> str | None:
     return None
 
 
-def mapping_source(value: JsonValue) -> str:
+def mapping_source(value: JsonValue) -> ExpressionSource:
     key = mapping_kind(value)
-    if key is None or not isinstance(value, dict) or not isinstance(value[key], str):
+    if key is None or not isinstance(value, dict):
         message = "Workflow mapping requires a string source"
         raise CalculationError(message)
-    return str(value[key])
+    source = value[key]
+    if key == "$ref" and not isinstance(source, str):
+        message = "Workflow mapping requires a string source"
+        raise CalculationError(message)
+    return parse_expression_source(source)
 
 
 def validate_path(path: str) -> str:
@@ -175,14 +182,14 @@ def mapping_references(value: JsonValue) -> tuple[str, ...]:
         return ()
     source = mapping_source(value)
     if tag == "$ref":
-        return (validate_path(source),)
+        return (validate_path(source.source),)
     if tag == "$expr":
-        return dependencies(expression(source))
+        return dependencies(expression(source.program_source))
     return tuple(
         sorted(
             {
                 path
-                for chunk in template(source)
+                for chunk in template(source.source)
                 if isinstance(chunk, Expression)
                 for path in dependencies(chunk)
             }
@@ -345,12 +352,12 @@ def mapping_type(value: JsonValue, sources: Mapping[str, ValueType]) -> ValueTyp
     tag = mapping_kind(value)
     source = mapping_source(value)
     if tag == "$ref":
-        return infer(Expression("reference", source), sources)
+        return infer(Expression("reference", source.source), sources)
     if tag == "$expr":
-        node = expression(source)
+        node = expression(source.program_source)
         dependencies(node)
         return infer(node, sources)
-    for chunk in template(source):
+    for chunk in template(source.source):
         if isinstance(chunk, Expression):
             result = infer(chunk, sources)
             if (
@@ -410,6 +417,12 @@ class WorkflowInterpreter(Interpreter):
 
 
 def evaluate(
-    node: Expression, references: Mapping[str, object], budget: Budget
+    node: Expression,
+    references: Mapping[str, object],
+    budget: Budget,
+    *,
+    strict_arithmetic: bool = False,
 ) -> object:
-    return WorkflowInterpreter(references, budget).expression(node, {})
+    return WorkflowInterpreter(
+        references, budget, strict_arithmetic=strict_arithmetic
+    ).expression(node, {})

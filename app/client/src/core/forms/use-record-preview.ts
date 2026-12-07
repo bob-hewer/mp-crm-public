@@ -31,6 +31,7 @@ export function useRecordPreview(
   inputs: () => readonly DraftPreviewInput[],
   draftRecordId: () => string | undefined = () => undefined,
   generatedDraft: () => GeneratedDraft | undefined = () => undefined,
+  draftIsReady: () => boolean = () => true,
 ) {
   const api = requireInjection(recordsPort);
   const labels = useLabels();
@@ -84,6 +85,7 @@ export function useRecordPreview(
         record()?.id,
         draftRecordId(),
         generatedDraft(),
+        draftIsReady(),
         record()?.version,
         // Virtual dependencies can change the projection without a version bump.
         record()?.values,
@@ -111,7 +113,12 @@ export function useRecordPreview(
         (expressionFields.value.length > 0 ||
           dependencies.value === null ||
           dependencies.value.has('recordId'));
-      if (!active() || !outputs.value.length || (!entries.length && !previewIdentity)) {
+      if (
+        !active() ||
+        !draftIsReady() ||
+        !outputs.value.length ||
+        (!entries.length && !previewIdentity)
+      ) {
         controller.reset();
         return;
       }
@@ -145,10 +152,6 @@ export function useRecordPreview(
     },
     { immediate: true, flush: 'sync' },
   );
-  const draftCreation = shallowRef(new Date().toISOString());
-  watch(draftRecordId, () => {
-    draftCreation.value = new Date().toISOString();
-  });
   onScopeDispose(() => controller.reset());
   return computed<PreviewState>(() => {
     if (state.value.status !== 'pending' || !localExpressions.value.length) return state.value;
@@ -162,8 +165,7 @@ export function useRecordPreview(
       const number = current
         ? current.expressionNumbers?.[field.key]
         : generatedDraft()?.expressionNumbers[field.key];
-      const copies = current?.expressionCopies?.[field.key] ?? {};
-      const result = render?.(inputs, values, number, copies, current?.createdAt);
+      const result = render?.(inputs, number, current?.createdAt);
       if (result === undefined && excel.value) {
         const local = previewExcelTemplate(
           excel.value,
@@ -171,10 +173,8 @@ export function useRecordPreview(
           fields.value,
           Boolean(current),
           inputs,
-          values,
           number,
-          copies,
-          current?.createdAt ?? draftCreation.value,
+          current?.createdAt,
         );
         if (local !== undefined) preview[field.key] = local;
       }

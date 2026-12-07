@@ -95,22 +95,71 @@ it('opens a saved reference in the single fx field without rewriting it or showi
   expect(value.value).toEqual(saved);
   expect(view.findComponent(WorkflowValue).emitted('update:modelValue')).toBeUndefined();
   expect(view.findAll('[role="combobox"]')).toHaveLength(0);
-  expect(view.get('.expression-inline-tag').text()).toContain('Пользователь → Запись');
+  const tag = view.get('.expression-inline-tag button');
+  expect(tag.text()).toBe('Запись');
+  expect(tag.attributes('title')).toBe('Пользователь → Запись');
   expect(state(view).state.doc.toString()).toBe('{{ ref("steps.read-user.id") }}');
   expect(
     view.get('.field-segments').find('button[aria-label="Значение: выражение"]').exists(),
   ).toBe(true);
 });
 
-it('removes just the selected tag and returns focus to the expression', async () => {
+it('retains the saved expression version during edits and uses version 2 for newly enabled fx', async () => {
+  const legacy = editor({ $expr: '1 / null' });
+  const modern = editor({ $expr: { source: '{{ 1 / null }}', version: 2 } });
+  const fresh = editor('Untouched literal');
+  await flushPromises();
+  expect(state(modern.view).state.doc.toString()).toBe('{{ 1 / null }}');
+  expect(modern.view.findComponent(WorkflowValue).emitted('update:modelValue')).toBeUndefined();
+  expect(legacy.view.findComponent(WorkflowValue).emitted('update:modelValue')).toBeUndefined();
+  await editExpression(legacy.view, '{{ 2 + null }}');
+  await editExpression(modern.view, 'Updated {{ 2 + null }}');
+  expect(legacy.value.value).toEqual({ $expr: '2 + null' });
+  expect(modern.value.value).toEqual({
+    $template: { source: 'Updated {{ 2 + null }}', version: 2 },
+  });
+  await fresh.view.get('button[aria-label="Значение: выражение"]').trigger('click');
+  await editExpression(fresh.view, '{{ 2 + null }}');
+  expect(fresh.value.value).toEqual({ $expr: { source: '2 + null', version: 2 } });
+});
+
+it('allows typed null operands in version 2 numeric operations', async () => {
+  const { view, invalid } = editor(
+    { $expr: { source: 'null + 2', version: 2 } },
+    { kind: 'integer' },
+  );
+  await flushPromises();
+  expect(invalid.value).toBe(false);
+  await editExpression(view, '{{ -null + null - 1 }}');
+  expect(invalid.value).toBe(false);
+  await editExpression(view, '{{ true + null }}');
+  expect(invalid.value).toBe(true);
+});
+
+it('removes just the focused tag with Backspace and returns focus to the expression', async () => {
   const { view, value } = editor({
     $template: 'Заказ {{ trigger.name }} на {{ trigger.price }}.',
   });
-  await view.get('button[aria-label="Удалить тег Триггер → Название"]').trigger('click');
+  const tag = view.get('.expression-inline-tag');
+  expect(tag.findAll('button')).toHaveLength(1);
+  const label = tag.get('button');
+  expect(label.text()).toBe('Название');
+  await label.trigger('keydown', { key: 'Backspace' });
   expect(value.value).toEqual({ $template: 'Заказ  на {{ trigger.price }}.' });
   expect(view.findAll('.expression-inline-tag')).toHaveLength(1);
   expect(rendered().find('[role="dialog"]').exists()).toBe(false);
   expect(document.activeElement).toBe(expressionSurface(view).element);
+});
+
+it('shows a completed text block as one tag without changing the saved literal or delimiters', async () => {
+  const saved = { $template: { source: 'Текст {{ "закрыть }}" }}!', version: 2 } };
+  const { view, value } = editor(saved);
+  await flushPromises();
+  const tag = view.get('.expression-inline-tag button');
+  expect(tag.text()).toBe('"закрыть }}"');
+  expect(expressionSurface(view).text()).toBe('Текст "закрыть }}"!');
+  expect(state(view).state.doc.toString()).toBe(saved.$template.source);
+  expect(value.value).toEqual(saved);
 });
 
 it('edits a literal directly without the obsolete value type menu', async () => {
@@ -135,19 +184,19 @@ it('keeps brace text literal until fx is enabled and preserves both drafts when 
   const { view, value } = editor('Привет, {{ trigger.name }}!');
   expect(value.value).toBe('Привет, {{ trigger.name }}!');
   await view.get('button[aria-label="Значение: выражение"]').trigger('click');
-  expect(value.value).toEqual({ $template: 'Привет, {{ trigger.name }}!' });
+  expect(value.value).toEqual({ $template: { source: 'Привет, {{ trigger.name }}!', version: 2 } });
   await editExpression(view, '{{ trigger.price + 100 }}');
-  expect(value.value).toEqual({ $expr: 'trigger.price + 100' });
+  expect(value.value).toEqual({ $expr: { source: 'trigger.price + 100', version: 2 } });
   await view.get('button[aria-label="Значение: выражение"]').trigger('click');
   expect(value.value).toBe('Привет, {{ trigger.name }}!');
   await view.get('button[aria-label="Значение: выражение"]').trigger('click');
-  expect(value.value).toEqual({ $expr: 'trigger.price + 100' });
+  expect(value.value).toEqual({ $expr: { source: 'trigger.price + 100', version: 2 } });
 });
 
 it('starts a decimal expression from the exact stored digits without converting them to a JavaScript number', async () => {
   const { view, value, invalid } = editor('12345678901234567890.10', { kind: 'decimal' });
   await view.get('button[aria-label="Значение: выражение"]').trigger('click');
-  expect(value.value).toEqual({ $expr: '12345678901234567890.10' });
+  expect(value.value).toEqual({ $expr: { source: '12345678901234567890.10', version: 2 } });
   expect(invalid.value).toBe(false);
   await view.get('button[aria-label="Значение: выражение"]').trigger('click');
   expect(value.value).toBe('12345678901234567890.10');
@@ -158,10 +207,12 @@ it('inserts a searched source at the saved caret and uses ref for hyphenated ste
   const area = expressionSurface(view);
   area.element.focus();
   state(view).dispatch({ selection: { anchor: 6 } });
-  await view.get('button[aria-label="Значение: вставить поле"]').trigger('click');
+  await view
+    .get('button[aria-label="Значение: вставить поле"]')
+    .trigger('keydown', { key: 'Enter' });
   await flushPromises();
   await rendered().get('input[aria-label="Поиск поля или результата"]').setValue('Пользователь');
-  await rendered().get('button[data-source="steps.read-user.id"]').trigger('click');
+  await rendered().get('[data-source="steps.read-user.id"]').trigger('click');
   expect(value.value).toEqual({ $template: 'Кому: {{ ref("steps.read-user.id") }} конец' });
   expect(document.activeElement).toBe(area.element);
 });
@@ -202,17 +253,19 @@ it('counts invalid expressions immediately but displays errors only after Save o
 it('limits both the source picker and keyboard suggestions to compatible User results', async () => {
   const { view, value } = editor(null, { kind: 'record_id', objects: ['User'] });
   await view.get('button[aria-label="Значение: выражение"]').trigger('click');
-  await view.get('button[aria-label="Значение: вставить поле"]').trigger('click');
+  await view
+    .get('button[aria-label="Значение: вставить поле"]')
+    .trigger('keydown', { key: 'Enter' });
   await flushPromises();
-  expect(rendered().find('button[data-source="steps.read-company.id"]').exists()).toBe(false);
-  expect(rendered().find('button[data-source="trigger.price"]').exists()).toBe(false);
+  expect(rendered().find('[data-source="steps.read-company.id"]').exists()).toBe(false);
+  expect(rendered().find('[data-source="trigger.price"]').exists()).toBe(false);
   await rendered()
-    .findAll('button')
+    .findAll('[role="menuitem"]')
     .find((button) => button.text() === 'Пользователь')!
     .trigger('click');
-  await rendered().get('button[data-source="steps.read-user.id"]').trigger('click');
+  await rendered().get('[data-source="steps.read-user.id"]').trigger('click');
   await flushPromises();
-  expect(value.value).toEqual({ $expr: 'ref("steps.read-user.id")' });
+  expect(value.value).toEqual({ $expr: { source: 'ref("steps.read-user.id")', version: 2 } });
   const area = expressionSurface(view);
   await editExpression(view, '{{  }}');
   state(view).dispatch({ selection: { anchor: 3 } });

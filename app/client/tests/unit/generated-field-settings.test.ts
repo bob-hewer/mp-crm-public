@@ -4,9 +4,8 @@ import { flushPromises, mount } from '@vue/test-utils';
 import { ref } from 'vue';
 import FieldDialog from '@platform/configuration/views/FieldDialog.vue';
 import FieldRebuildButton from '@platform/configuration/views/FieldRebuildButton.vue';
-import { fieldsPort } from '@core/runtime/ports';
 import type { FieldSource } from '@platform/configuration/application/contracts';
-import { bundle, runtime } from './fixtures';
+import { bundle, fieldEditorEnvironment } from './fixtures';
 
 vi.mock('@core/i18n/use-labels', () => ({
   useLabels: () => ({
@@ -70,7 +69,7 @@ function dialog(fieldKey?: string, source?: FieldSource) {
       ...(fieldKey ? { fieldKey, fieldLabel: fieldKey } : {}),
     },
     global: {
-      provide: { [fieldsPort as symbol]: runtime },
+      ...fieldEditorEnvironment(),
       stubs: { FieldRebuildButton: true, FieldRuleSettings: true },
     },
   });

@@ -1,9 +1,6 @@
 <script setup lang="ts">
 import { computed, shallowRef, ref, watch } from 'vue';
-import UButton from '@nuxt/ui/components/Button.vue';
 import UInput from '@nuxt/ui/components/Input.vue';
-import UModal from '@nuxt/ui/components/Modal.vue';
-import USelect from '@nuxt/ui/components/Select.vue';
 import { useUiText } from '@core/i18n/ui-text';
 import {
   compileExcelExpression,
@@ -19,14 +16,15 @@ import { formulaFunctions, parseFormula } from '@core/formulas/expression-parser
 import {
   expressionKind as kind,
   expressionDatePart as parts,
-  expressionMode as mode,
   expressionTags,
   expressionDate,
   type ExpressionTag as Tag,
 } from '@core/formulas/expression-template';
 import { compileLocalExpression } from '@core/formulas/local-expression';
 import ExpressionInput from '@core/ui/ExpressionInput.vue';
-import type { ExpressionToken } from '@core/ui/expression-token';
+import ExpressionTagSettings from '@core/ui/ExpressionTagSettings.vue';
+import type { ExpressionMenuItem } from '@core/ui/expression-menu';
+import { expressionFieldLabel, type ExpressionToken } from '@core/ui/expression-token';
 
 const t = useUiText();
 const props = defineProps<{
@@ -65,9 +63,7 @@ const count = computed(() => tags.value.some((tag) => tag.kind === 'number'));
 const maxTags = 48;
 const maxDigits = 19;
 const types = computed(() =>
-  kind.options
-    .filter((value) => value !== 'formula' || editing.value?.kind === 'formula')
-    .map((value) => ({ value, label: t(`expressionTag_${value}`) })),
+  kind.options.filter((value) => value !== 'formula' || editing.value?.kind === 'formula'),
 );
 const dates = parts.options.map((value) => ({ value, label: t(`expressionDate_${value}`) }));
 const exampleTime = new Date().toISOString();
@@ -108,7 +104,8 @@ const tokens = computed(() => {
               from: match.index,
               to: match.index + match[0].length,
               source: match[0],
-              label: label(tag),
+              label: tag.kind === 'field' ? expressionFieldLabel(label(tag)) : label(tag),
+              title: tag.kind === 'field' ? label(tag) : undefined,
               value: tag.id,
             },
           ]
@@ -198,7 +195,8 @@ const preview = computed(() => {
     const expression = compiled.value;
     if (expression) return String(excelPreviewValue(expression.evaluate(), expression.type) ?? '');
   } catch {
-    /* Errors that depend on record values are reported during preview. */
+    if (!tags.value.some((tag) => tag.kind === 'field' || tag.kind === 'formula')) return null;
+    // Sample placeholders do not determine whether the actual record can be evaluated.
   }
   return '';
 });
@@ -232,14 +230,7 @@ function editToken(token: ExpressionToken) {
   const tag = registry.value.get(token.value ?? '');
   if (tag) open(tag);
 }
-function changeKind(value: unknown) {
-  const parsed = kind.safeParse(value);
-  if (editing.value && parsed.success) editing.value = { id: editing.value.id, kind: parsed.data };
-}
-function updateEditing(part: Partial<Tag>) {
-  if (editing.value) editing.value = { ...editing.value, ...part };
-}
-function valid(tag: Tag) {
+function valid(tag: Omit<Tag, 'id'>) {
   if (tag.kind === 'text')
     return (
       typeof tag.text === 'string' && !tag.text.includes('\0') && Array.from(tag.text).length <= 500
@@ -262,23 +253,43 @@ function valid(tag: Tag) {
     return false;
   }
 }
-function save() {
-  const tag = editing.value;
-  if (!tag || !valid(tag)) return;
+function save(draft: Omit<Tag, 'id'>) {
+  if (!editing.value || !valid(draft)) return;
+  const tag = { ...draft, id: editing.value.id };
   remember(tag);
   if (!present.value) editor.value?.insertText(placeholder(tag.id));
   else if (modern.value) changeSource(source.value);
   else emit('change', { ...props.config, tags: tags.value });
   editing.value = undefined;
 }
-function showMenuItem(label: string, search: string) {
-  return !search.trim() || label.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase());
-}
-const modes = computed(() => [
-  { value: 'copy_once', label: t('settingsCopyOnce') },
-  { value: 'sync', label: t('settingsSynchronize') },
-  ...((editing.value?.path?.includes('.') ?? false)
-    ? [{ value: 'copy_on_relation_change', label: t('settingsCopyWhenTheRelationChanges') }]
+const menu = computed<ExpressionMenuItem[]>(() => [
+  ...(acceptsText.value
+    ? [{ label: t('expressionTag_text'), icon: 'i-tabler-typography', onSelect: openText }]
+    : []),
+  {
+    label: t('expressionTag_number'),
+    icon: 'i-tabler-hash',
+    onSelect: () => insertTag({ kind: 'number', digits: 6 }),
+  },
+  ...(acceptsText.value
+    ? [
+        {
+          label: t('expressionTag_date'),
+          children: dates.map(({ label, value }) => ({
+            label,
+            onSelect: () => insertTag({ kind: 'date', date: value }),
+          })),
+        },
+      ]
+    : []),
+  ...(textMode.value
+    ? [
+        {
+          label: t('expressionFormulaBlock'),
+          icon: 'i-tabler-braces',
+          onSelect: () => editor.value?.insertText('{{  }}', 3),
+        },
+      ]
     : []),
 ]);
 const sourceError = computed(() =>
@@ -311,6 +322,7 @@ watch(
       :label="t('expression')"
       :model-value="source"
       :choices="editorChoices"
+      :menu-items="menu"
       :functions="functions"
       :custom-tokens="tokens"
       :source-insertion="sourceInsertion"
@@ -319,53 +331,7 @@ watch(
       :error="sourceError"
       @update:model-value="changeSource"
       @edit-tag="editToken"
-    >
-      <template #context="{ search, close }">
-        <UButton
-          v-if="acceptsText && showMenuItem(t('expressionTag_text'), search)"
-          color="neutral"
-          variant="ghost"
-          icon="i-tabler-typography"
-          @click="
-            close();
-            openText();
-          "
-          >{{ t('expressionTag_text') }}</UButton
-        >
-        <UButton
-          v-if="showMenuItem(t('expressionTag_number'), search)"
-          color="neutral"
-          variant="ghost"
-          icon="i-tabler-hash"
-          @click="insertTag({ kind: 'number', digits: 6 })"
-          >{{ t('expressionTag_number') }}</UButton
-        >
-        <details
-          v-if="acceptsText && (!search || dates.some(({ label }) => showMenuItem(label, search)))"
-          class="text-sm"
-        >
-          <summary class="cursor-pointer rounded p-2 hover:bg-elevated">
-            {{ t('expressionTag_date') }}
-          </summary>
-          <UButton
-            v-for="{ label: date, value } in dates"
-            :key="value"
-            color="neutral"
-            variant="ghost"
-            @click="insertTag({ kind: 'date', date: value })"
-            >{{ date }}</UButton
-          >
-        </details>
-        <UButton
-          v-if="textMode && showMenuItem(t('expressionFormulaBlock'), search)"
-          color="neutral"
-          variant="ghost"
-          icon="i-tabler-braces"
-          @click="editor?.insertText('{{  }}', 3)"
-          >{{ t('expressionFormulaBlock') }}</UButton
-        >
-      </template>
-    </ExpressionInput>
+    />
     <label v-if="count" class="grid gap-1 text-sm">
       <span>{{ t('fieldConfig_start') }}</span>
       <UInput
@@ -378,84 +344,30 @@ watch(
     </label>
     <label class="grid gap-1 text-sm">
       <span class="text-muted">{{ t('fieldConfig_preview') }}</span>
-      <output class="whitespace-pre-wrap break-words">{{ preview }}</output>
+      <output v-if="preview !== null" class="whitespace-pre-wrap break-words">{{ preview }}</output>
+      <span v-else class="text-error" role="alert">{{ t('expressionPreviewFailed') }}</span>
     </label>
     <p v-if="sourceError" class="text-sm text-error" role="alert">{{ sourceError }}</p>
-    <UModal
-      :open="Boolean(editing)"
-      :title="t('expressionEditTag')"
-      @update:open="
-        (value) => {
-          if (!value) editing = undefined;
-        }
-      "
+    <ExpressionTagSettings
+      v-if="editing"
+      copy-modes
+      :tag="editing"
+      :kinds="types"
+      :sources="sources"
+      :valid="valid"
+      @close="editing = undefined"
+      @save="save"
     >
-      <template #body>
-        <div v-if="editing" class="grid gap-3">
-          <label class="grid gap-1 text-sm"
-            ><span>{{ t('type') }}</span>
-            <USelect :items="types" :model-value="editing.kind" @update:model-value="changeKind" />
-          </label>
-          <label v-if="editing.kind === 'text'" class="grid gap-1 text-sm"
-            ><span>{{ t('expressionTag_text') }}</span>
-            <UInput
-              :model-value="editing.text ?? ''"
-              @update:model-value="updateEditing({ text: String($event) })"
-            />
-          </label>
-          <label v-else-if="editing.kind === 'number'" class="grid gap-1 text-sm"
-            ><span>{{ t('fieldConfig_digits') }}</span>
-            <UInput
-              type="number"
-              min="1"
-              :max="maxDigits"
-              :model-value="editing.digits ?? 6"
-              @update:model-value="updateEditing({ digits: Number($event) })"
-            />
-          </label>
-          <label v-else-if="editing.kind === 'date'" class="grid gap-1 text-sm"
-            ><span>{{ t('fieldConfig_format') }}</span>
-            <USelect
-              :items="dates"
-              :model-value="editing.date ?? 'date'"
-              @update:model-value="updateEditing({ date: parts.parse($event) })"
-            />
-          </label>
-          <template v-else-if="editing.kind === 'field'">
-            <label class="grid gap-1 text-sm"
-              ><span>{{ t('field') }}</span>
-              <USelect
-                :items="sources.map(({ value, label }) => ({ value, label }))"
-                :model-value="editing.path"
-                @update:model-value="updateEditing({ path: String($event), mode: 'copy_once' })"
-              />
-            </label>
-            <label class="grid gap-1 text-sm"
-              ><span>{{ t('settingsLookupMode') }}</span>
-              <USelect
-                :items="modes"
-                :model-value="editing.mode ?? 'copy_once'"
-                @update:model-value="updateEditing({ mode: mode.parse($event) })"
-              />
-            </label>
-          </template>
-          <ExpressionInput
-            v-else
-            raw
-            :model-value="editing.expression ?? ''"
-            :choices="sources"
-            :functions="Object.keys(formulaFunctions).filter((name) => name !== 'elapsedSeconds')"
-            :label="t('expressionTag_formula')"
-            @update:model-value="updateEditing({ expression: $event })"
-          />
-        </div>
+      <template #formula="{ value, update }">
+        <ExpressionInput
+          raw
+          :model-value="value"
+          :choices="sources"
+          :functions="Object.keys(formulaFunctions).filter((name) => name !== 'elapsedSeconds')"
+          :label="t('expressionTag_formula')"
+          @update:model-value="update"
+        />
       </template>
-      <template #footer>
-        <UButton color="neutral" variant="outline" @click="editing = undefined">{{
-          t('cancel')
-        }}</UButton>
-        <UButton :disabled="!editing || !valid(editing)" @click="save">{{ t('save') }}</UButton>
-      </template>
-    </UModal>
+    </ExpressionTagSettings>
   </div>
 </template>

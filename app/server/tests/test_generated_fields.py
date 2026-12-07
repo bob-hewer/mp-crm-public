@@ -1,10 +1,15 @@
 """Generated metadata defaults to immutable, stored values."""
 
+from datetime import date
+from decimal import Decimal
 from typing import cast
 
 import pytest
 
 from mp_crm.calculations.catalogue import CalculationCatalogue
+from mp_crm.calculations.errors import CalculationError
+from mp_crm.calculations.excel import compile_excel, evaluate_excel
+from mp_crm.calculations.expression_template import expression_template
 from mp_crm.fields.json_schema import field_schema
 from mp_crm.records.definitions import parse_definition
 from mp_crm.records.errors import DefinitionError
@@ -94,6 +99,52 @@ def test_excel_expression_infers_its_storage_type(
     )
     catalog = CalculationCatalogue((record,))
     assert catalog.field(record.key, "generated").value_type == expected
+
+
+@pytest.mark.parametrize(
+    ("source", "expected_type", "expected"),
+    [
+        (" {{ 2+3 }} ", "decimal", Decimal(5)),
+        ("={{ 2 > 3 }}", "boolean", False),
+        ("{{ DATE(2024;1;2) }}", "date", date(2024, 1, 2)),
+        ("{{ EDATE(DATE(2024;1;2);1) }}", "date", date(2024, 2, 2)),
+        ("[@prefix] {{ WORKDAY(DATE(2024;1;2);1) }}", "short_text", "P 2024-01-03"),
+        ('{{ "}}" & "#DIV/0!" }}', "short_text", "}}#DIV/0!"),
+        ("{{ [@number] + 5 }}", "decimal", Decimal(5)),
+        ("{{ [@number] }}", "decimal", None),
+        ('{{ [@number] & "X" }}', "short_text", "X"),
+        ("x [@prefix] {{ [@number] }} / {{0.1+0.2}}", "short_text", "x P  / 0.3"),
+    ],
+)
+def test_excel_blocks_keep_scalar_types_and_template_coercion(
+    source: str, expected_type: str, expected: object
+) -> None:
+    program = compile_excel(source, {"number": "number", "prefix": "string"})
+    assert program.result == expected_type
+    assert (
+        evaluate_excel(
+            program, {"number": None, "prefix": "P"}, {"number": "", "prefix": "P"}
+        )
+        == expected
+    )
+
+
+@pytest.mark.parametrize(
+    "source", ["{{ 2 / [@number] }}", "[@prefix]{{ 2 / [@number] }}", "{{ 2 / 0 }}"]
+)
+def test_excel_division_does_not_render_an_empty_block(source: str) -> None:
+    program = compile_excel(source, {"number": "number", "prefix": "string"})
+    with pytest.raises(CalculationError, match="Excel"):
+        evaluate_excel(
+            program, {"number": None, "prefix": "P"}, {"number": "", "prefix": "P"}
+        )
+
+
+def test_quoted_tag_spelling_in_a_block_is_text_and_has_no_dependency() -> None:
+    source = '{{ "[@missing]" }}'
+    assert expression_template({"source": source, "tags": []}).tags == ()
+    program = compile_excel(source, {})
+    assert evaluate_excel(program, {}, {}) == "[@missing]"
 
 
 def test_published_calculation_blocks_retyping_its_expression_source() -> None:

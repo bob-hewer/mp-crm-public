@@ -165,6 +165,24 @@ const http: IHttpClient = {
         policyRevision: 1,
       });
     }
+    if (path === '/api/field-values/snapshot')
+      return decoder.parse({
+        ...(options?.body as object),
+        atVersion: record.version,
+        value: relatedRows.map((item) => item.id),
+      });
+    if (path === '/api/relations/Order/services/candidates')
+      return decoder.parse({
+        items: [
+          {
+            ...relatedRows[0],
+            id: '00000000-0000-4000-8000-000000000020',
+            values: { name: 'Свободная услуга' },
+          },
+        ],
+        total: 1,
+        policyRevision: 1,
+      });
     if (path.endsWith('/preview'))
       return decoder.parse({ values: record.values, pendingCalculations: [] });
     if (path.endsWith('/actions')) return decoder.parse({ actions: [] });

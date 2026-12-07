@@ -115,13 +115,15 @@ const cardKind = computed(() =>
     : undefined,
 );
 const projection = computed(() => (mobile.value ? 'mobile' : (props.presentation ?? 'compact')));
+// The form owns its input, so keep it mounted while the current draft refreshes.
+const shownDraftId = ref<string>();
 const ready = computed(
   () =>
     !!descriptor.value &&
     !(props.filters?.length && context.isPending.value) &&
     (!needsLayout.value || !!layout.data.value) &&
     !(titleNumber.needed.value && titleNumber.isFetching.value) &&
-    (!needsGeneratedDraft.value || Boolean(generatedDraft.value)),
+    (!needsGeneratedDraft.value || (Boolean(generatedDraft.value) && !draftPending.value)),
 );
 const needsLayout = computed(
   () => !command.value && (!props.formLayout || props.objectKey === 'Task'),
@@ -149,52 +151,80 @@ const needsGeneratedDraft = computed(
     ) ?? false,
 );
 const generatedDraft = ref<GeneratedDraft>();
+const draftPending = ref(false);
 const draftError = ref<unknown>();
+const blockingError = computed(
+  () =>
+    (metadata.error.value && (!metadata.data.value || blocksCachedData(metadata.error.value))
+      ? metadata.error.value
+      : undefined) ??
+    (props.filters?.length ? context.error.value : undefined) ??
+    (titleNumber.needed.value ? titleNumber.error.value : undefined) ??
+    draftError.value ??
+    (needsLayout.value &&
+    layout.error.value &&
+    (!layout.data.value || blocksCachedData(layout.error.value))
+      ? layout.error.value
+      : undefined),
+);
+const readyToSave = computed(() => ready.value && !blockingError.value);
 type Reservation = { key: string; id: string; request: Promise<GeneratedDraft> };
 let reservation: Reservation | undefined;
-function releaseDraft(item = reservation) {
+function releaseDraft() {
+  const item = reservation;
   if (!item) return;
-  if (reservation === item) reservation = undefined;
+  reservation = undefined;
   void item.request
-    .then(
-      () => api.discardGeneratedDraft(item.key, item.id),
-      () => undefined,
-    )
+    .catch(() => undefined)
+    .then(() => api.discardGeneratedDraft(item.key, item.id))
     .catch(() => undefined);
 }
 function prepareDraft() {
   const model = descriptor.value;
   draftError.value = undefined;
-  generatedDraft.value = undefined;
-  if (!model || !needsGeneratedDraft.value) return;
+  if (!model || !needsGeneratedDraft.value) {
+    draftPending.value = false;
+    generatedDraft.value = undefined;
+    return;
+  }
+  draftPending.value = true;
   const id = draftRecordId.value;
+  const reserve = () => api.reserveGeneratedDraft(model.key, model.modelRevision, id);
+  // Cleanup waits for the last refresh, which in turn waits for earlier writes.
+  const previous = reservation?.id === id ? reservation.request : undefined;
   const item = {
     key: model.key,
     id,
-    request: api.reserveGeneratedDraft(model.key, model.modelRevision, id),
+    request: previous ? previous.then(reserve, reserve) : reserve(),
   };
   reservation = item;
   void item.request.then(
     (data) => {
-      if (reservation === item) generatedDraft.value = data;
+      if (reservation !== item) return;
+      draftPending.value = false;
+      generatedDraft.value = data;
     },
     (error: unknown) => {
-      if (reservation === item) draftError.value = error;
+      if (reservation !== item) return;
+      draftPending.value = false;
+      draftError.value = error;
     },
   );
 }
 function resetIdentity() {
   releaseDraft();
   attempt = undefined;
+  generatedDraft.value = undefined;
   draftRecordId.value = crypto.randomUUID();
 }
 watch(() => props.objectKey, resetIdentity, { flush: 'sync' });
 watch(
-  () => [
-    descriptor.value?.key,
-    descriptor.value?.modelRevision,
-    draftRecordId.value,
-    needsGeneratedDraft.value,
+  [
+    () => descriptor.value?.key,
+    () => descriptor.value?.modelRevision,
+    () => descriptor.value?.policyRevision,
+    draftRecordId,
+    needsGeneratedDraft,
   ],
   prepareDraft,
   { immediate: true },
@@ -271,13 +301,27 @@ const layout = useLayout(
   template,
 );
 const layoutPending = computed(() => cardKind.value === 'task' && layout.isPlaceholderData.value);
+watch(
+  [readyToSave, draftRecordId],
+  ([ready, id]) => {
+    if (ready) shownDraftId.value = id;
+  },
+  { immediate: true },
+);
 function changed(value: boolean) {
   dirty.value = value;
   emit('dirty', value);
 }
 async function save(values: RecordValues, notify = true): Promise<boolean> {
   const descriptor = metadata.data.value;
-  if (busy.value || pipelinePending.value || layoutPending.value || !descriptor) return false;
+  if (
+    busy.value ||
+    pipelinePending.value ||
+    layoutPending.value ||
+    !readyToSave.value ||
+    !descriptor
+  )
+    return false;
   if (!command.value) values = { ...values, ...pipelineValues.value };
   if (props.objectKey === 'Task' && props.taskPlacement)
     values = { ...values, ...props.taskPlacement };
@@ -389,12 +433,13 @@ async function save(values: RecordValues, notify = true): Promise<boolean> {
             back: mobile,
             onBack: cancel,
             closeLabel: uiText('recordsCancelCreation'),
-            metadata: cardKind && ready ? descriptor : undefined,
-            draftValues: cardKind && ready ? (form?.values ?? preset ?? {}) : undefined,
+            metadata: cardKind && readyToSave ? descriptor : undefined,
+            draftValues: cardKind && readyToSave ? (form?.values ?? preset ?? {}) : undefined,
             controlsDisabled: busy || !form,
             commit: !command?.result?.value,
             saving: busy,
-            saveDisabled: !form || form.scheduleInvalid || pipelinePending || layoutPending,
+            saveDisabled:
+              !form || form.scheduleInvalid || pipelinePending || layoutPending || !readyToSave,
             saveLabel: labels.t('save'),
             cancelLabel: labels.t('cancel'),
             favorite,
@@ -409,23 +454,8 @@ async function save(values: RecordValues, notify = true): Promise<boolean> {
     "
   >
     <ErrorState
-      v-if="
-        (metadata.error.value &&
-          (!metadata.data.value || blocksCachedData(metadata.error.value))) ||
-        (props.filters?.length && context.error.value) ||
-        (titleNumber.needed.value && titleNumber.error.value) ||
-        draftError ||
-        (needsLayout &&
-          layout.error.value &&
-          (!layout.data.value || blocksCachedData(layout.error.value)))
-      "
-      :error="
-        metadata.error.value ??
-        context.error.value ??
-        titleNumber.error.value ??
-        draftError ??
-        layout.error.value
-      "
+      v-if="blockingError"
+      :error="blockingError"
       @retry="
         metadata.refetch();
         layout.refetch();
@@ -435,8 +465,12 @@ async function save(values: RecordValues, notify = true): Promise<boolean> {
       "
     />
     <LoadingState v-else-if="!ready || !descriptor" />
-    <template v-else>
-      <Teleport v-if="!card && actionsTarget && !command?.result?.value" :to="actionsTarget" defer>
+    <template v-if="descriptor && (readyToSave || shownDraftId === draftRecordId)">
+      <Teleport
+        v-if="readyToSave && !card && actionsTarget && !command?.result?.value"
+        :to="actionsTarget"
+        defer
+      >
         <UButton
           icon="i-tabler-check"
           :aria-label="labels.t('save')"
@@ -446,7 +480,7 @@ async function save(values: RecordValues, notify = true): Promise<boolean> {
         />
       </Teleport>
       <ErrorState
-        v-if="metadata.error.value || (needsLayout && layout.error.value)"
+        v-if="readyToSave && (metadata.error.value || (needsLayout && layout.error.value))"
         :error="metadata.error.value ?? layout.error.value"
         @retry="
           metadata.refetch();
@@ -460,6 +494,7 @@ async function save(values: RecordValues, notify = true): Promise<boolean> {
       />
       <RecordForm
         v-else
+        v-show="readyToSave"
         ref="form"
         :quiet="!formLayout"
         :dirty-save="false"
@@ -470,6 +505,7 @@ async function save(values: RecordValues, notify = true): Promise<boolean> {
         :descriptor="descriptor"
         :draft-record-id="draftRecordId"
         :generated-draft="generatedDraft"
+        :draft-pending="!readyToSave"
         :form-layout="formLayout"
         :task-crm-object="crmObject"
         :task-board-id="taskPlacement?.boardId"
@@ -479,7 +515,7 @@ async function save(values: RecordValues, notify = true): Promise<boolean> {
         :preset="preset"
         :choices="choices"
         :busy="busy"
-        :save-disabled="pipelinePending || layoutPending"
+        :save-disabled="pipelinePending || layoutPending || !readyToSave"
         :presentation="projection"
         :variant="props.presentation === 'full' ? 'full' : 'standard'"
         @save="save"
@@ -501,7 +537,7 @@ async function save(values: RecordValues, notify = true): Promise<boolean> {
         </template>
       </RecordForm>
       <TaskCreationLayoutSettings
-        v-if="objectKey === 'Task' && editor?.editing?.()"
+        v-if="readyToSave && objectKey === 'Task' && editor?.editing?.()"
         :metadata="descriptor"
         :list="form ? form.taskList : taskCreationList(preset?.lists, crmObject)"
         :board="form?.taskBoard ?? taskPlacement?.boardId"

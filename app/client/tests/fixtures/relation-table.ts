@@ -11,7 +11,8 @@ import { RelationsApi } from '@core/relations/relations-api';
 import { MetadataApi } from '@core/metadata/metadata-api';
 import { recordsPort, relationsPort, metadataPort } from '@core/runtime/ports';
 import RecordTable from '@core/records/views/RecordTable.vue';
-import type { RecordEnvelope } from '@core/records/contracts';
+import FilterBuilderEditor from '@core/filters/FilterBuilderEditor.vue';
+import type { Filter, RecordEnvelope } from '@core/records/contracts';
 import type { IHttpClient } from '@core/http/i-http-client';
 import { field, object } from '../unit/fixtures';
 
@@ -32,8 +33,22 @@ const rows = ref([row(1, 'Первая запись'), row(2, 'Пустая за
 const targets = Array.from({ length: 8 }, (_, index) =>
   row(index + 10, `Связанная запись ${index + 1}`),
 );
+const filterMode = new URLSearchParams(location.search).has('filters');
+const reference = (target: RecordEnvelope) => ({
+  objectKey: target.objectKey,
+  recordId: target.id,
+});
+const filters = ref<Filter[]>([
+  { field: 'single', op: 'eq', value: reference(targets[0]!) },
+  { field: 'single', op: 'in', value: targets.slice(0, 2).map(reference) },
+  { field: 'many', op: 'has', value: reference(targets[1]!) },
+]);
 let selected = targets.map((item) => item.id);
-const metadata = object([field(), field('single', 'relation'), field('many', 'relation_many')]);
+const metadata = object([
+  field(),
+  field('single', 'relation'),
+  field('many', 'relation_many', { filterOperators: ['has', 'not_has', 'is_null'] }),
+]);
 metadata.relations = ['single', 'many'].map((key) => ({
   sourceObject: 'WorkItem',
   key,
@@ -53,6 +68,7 @@ const http: IHttpClient = {
           anchor?: { recordId: string };
           ids?: string[];
           values?: Record<string, unknown>;
+          query?: { search?: string };
         }
       | undefined;
     const related = (recordId?: string) =>
@@ -74,6 +90,12 @@ const http: IHttpClient = {
       );
     }
     if (path.endsWith('/query')) return decoder.parse(page(related(body?.anchor?.recordId)));
+    if (path === '/api/relations/filter-candidates')
+      return decoder.parse(
+        page(
+          targets.filter((item) => String(item.values['name']).includes(body?.query?.search ?? '')),
+        ),
+      );
     if (path.endsWith('/candidates'))
       return decoder.parse(page(targets.filter((item) => !selected.includes(item.id))));
     if (path.endsWith('/labels'))
@@ -105,18 +127,24 @@ const app = createApp(
           default: () =>
             h('main', { class: 'page', style: 'max-width:1000px' }, [
               h('h1', 'Связи в таблице'),
-              h(RecordTable, {
-                metadata,
-                records: rows.value,
-                layout: {
-                  formatVersion: 3,
-                  entity: 'WorkItem',
-                  kind: 'list',
-                  fields: ['single', 'many'],
-                },
-              }),
+              filterMode
+                ? h(FilterBuilderEditor<never>, {
+                    metadata,
+                    modelValue: filters.value,
+                    'onUpdate:modelValue': (value) => (filters.value = value),
+                  })
+                : h(RecordTable, {
+                    metadata,
+                    records: rows.value,
+                    layout: {
+                      formatVersion: 3,
+                      entity: 'WorkItem',
+                      kind: 'list',
+                      fields: ['single', 'many'],
+                    },
+                  }),
               h('p', `Пакетных запросов: ${requests.value}`),
-              h('output', saved.value),
+              h('output', filterMode ? JSON.stringify(filters.value) : saved.value),
             ]),
         },
       ),

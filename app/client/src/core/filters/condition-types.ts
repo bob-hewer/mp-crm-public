@@ -20,6 +20,7 @@ export interface ConditionMetadata {
     maxDepth?: number;
     dynamicValues?: boolean;
     localFieldsOnly?: boolean;
+    versionedExpressions?: boolean;
   };
 }
 /** A query must be able to find an invalid legacy value without rewriting its literal. */

@@ -14,7 +14,7 @@ from pydantic import (
     model_validator,
 )
 
-from mp_crm.calculations.excel import TAG
+from mp_crm.calculations.excel import expression_tag_ids
 from mp_crm.fields.catalogue import SHORT_TEXT_LIMIT
 from mp_crm.fields.generated import MAX_DIGITS, MAX_SAFE_START
 from mp_crm.records.errors import fail_definition
@@ -124,7 +124,7 @@ def expression_template(config: dict[str, object]) -> ExpressionTemplate:
         source = TemplateSource.model_validate(config)
     except ValidationError as error:
         fail_definition(error.errors(include_input=False)[0]["msg"])
-    used = set(TAG.findall(source.source)) if source.source is not None else None
+    used = expression_tag_ids(source.source) if source.source is not None else None
     if used is not None and not used <= {tag.id for tag in source.tags}:
         fail_definition("Expression contains an unknown tag")
     return ExpressionTemplate(

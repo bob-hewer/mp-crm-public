@@ -75,13 +75,7 @@ export function compileExpressionTemplate(
   const tags = expressionTags.safeParse(output.config['tags']);
   if (!tags.success || typeof output.config['source'] === 'string' || !tags.data.length) return;
   const zone = typeof output.config['timeZone'] === 'string' ? output.config['timeZone'] : 'UTC';
-  return (
-    values: RecordValues,
-    draft: RecordValues,
-    number: string | null | undefined,
-    copies: Readonly<Record<string, string>>,
-    createdAt?: string,
-  ) => {
+  return (values: RecordValues, number: string | null | undefined, createdAt?: string) => {
     try {
       const text = tags.data
         .map((part) => {
@@ -97,16 +91,8 @@ export function compileExpressionTemplate(
           }
           if (part.kind === 'field') {
             const path = part.path ?? '';
-            if (existing && part.mode !== 'sync') {
-              const copied = Object.hasOwn(copies, part.id) ? copies[part.id] : undefined;
-              if (
-                copied === undefined ||
-                (part.mode === 'copy_on_relation_change' &&
-                  Object.hasOwn(draft, path.split('.')[0]!))
-              )
-                throw new TypeError('The copied value requires the server');
-              return copied;
-            }
+            if (existing && part.mode !== 'sync')
+              throw new TypeError('The copied value requires the server');
             return scalarText(authoredValue(fields.get(path), values, existing));
           }
           return scalarText(
@@ -146,16 +132,11 @@ function excelFieldValue(raw: unknown, kind: string): ExcelInput {
   if (raw === null || raw === undefined) return { kind, value: null, text: '' };
   const text = scalarText(raw);
   if (kind === 'number' || kind === 'duration') {
-    const value = Number(text);
-    if (!Number.isFinite(value)) throw new TypeError('Expected a numeric input');
-    return { kind, value: text ? value : null, text };
+    return { kind, value: text ? FormulaNumber.parse(text) : null, text };
   }
   if (kind === 'boolean') return { kind, value: text ? text === 'true' : null, text };
   if (kind === 'date' || kind === 'datetime') {
-    const value = text ? new Date(text) : null;
-    if (value && !Number.isFinite(value.getTime()))
-      throw new TypeError('Expected a temporal input');
-    return { kind, value, text };
+    return { kind, value: text ? new FormulaDate(text, kind) : null, text };
   }
   return { kind, value: text, text };
 }
@@ -166,10 +147,8 @@ export function previewExcelTemplate(
   fields: ReadonlyMap<string, FieldDescriptor>,
   existing: boolean,
   values: RecordValues,
-  draft: RecordValues,
   number: string | null | undefined,
-  copies: Readonly<Record<string, string>>,
-  createdAt: string,
+  createdAt?: string,
 ) {
   const source = output.config['source'];
   if (typeof source !== 'string') return;
@@ -185,36 +164,28 @@ export function previewExcelTemplate(
         if (hint == null) return;
         inputs.set(tag.id, {
           kind: 'number',
-          value: Number(hint),
+          value: FormulaNumber.parse(hint),
           text: hint.padStart(tag.digits ?? 6, '0'),
         });
       } else if (tag.kind === 'date' || tag.kind === 'text') {
-        const value =
-          tag.kind === 'text'
-            ? (tag.text ?? '')
-            : expressionDate(
-                tag.date ?? 'date',
-                createdAt,
-                String(output.config['timeZone'] ?? 'UTC'),
-              );
+        let value = tag.text ?? '';
+        if (tag.kind === 'date') {
+          if (!createdAt) return;
+          value = expressionDate(
+            tag.date ?? 'date',
+            createdAt,
+            String(output.config['timeZone'] ?? 'UTC'),
+          );
+        }
         inputs.set(tag.id, { kind: 'string', value, text: value });
       } else if (tag.kind === 'field') {
         const path = tag.path ?? '';
         const field = fields.get(path);
-        if (!field) return;
-        if (existing && tag.mode !== 'sync') {
-          if (
-            !Object.hasOwn(copies, tag.id) ||
-            (tag.mode === 'copy_on_relation_change' && Object.hasOwn(draft, path.split('.')[0]!))
-          )
-            return;
-          inputs.set(tag.id, excelFieldValue(copies[tag.id], inputKind(field.resultType)));
-        } else {
-          inputs.set(
-            tag.id,
-            excelFieldValue(authoredValue(field, values, existing), inputKind(field.resultType)),
-          );
-        }
+        if (!field || (existing && tag.mode !== 'sync')) return;
+        inputs.set(
+          tag.id,
+          excelFieldValue(authoredValue(field, values, existing), inputKind(field.resultType)),
+        );
       } else {
         return;
       }

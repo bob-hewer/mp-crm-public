@@ -335,6 +335,42 @@ def test_filter_expression_shared_snapshot_contract() -> None:
 
 
 @pytest.mark.parametrize(
+    ("field", "source", "values"),
+    [
+        ("amount", "currentRecord.values.other + 1", {"amount": 1}),
+        ("name", 'concat("prefix", null)', {"name": "prefix"}),
+        ("name", 'null . "suffix"', {"name": "suffix"}),
+    ],
+)
+def test_versioned_condition_snapshot_preserves_the_legacy_contract(
+    field: str, source: str, values: dict[str, object]
+) -> None:
+    model = definition()
+    legacy = {"field": field, "op": "eq", "value": {"$expr": source}}
+    strict = {
+        **legacy,
+        "value": {"$expr": {"source": "{{ " + source + " }}", "version": 2}},
+    }
+    assert not matches_filters(parse_filters([legacy], model), values, model)
+    assert matches_filters(parse_filters([strict], model), values, model)
+
+
+@pytest.mark.parametrize("source", ["2 / 3", "2 % 0", 'number("1")', "1.5 + 2"])
+def test_versioned_condition_rejects_unverified_sql_operations(source: str) -> None:
+    with pytest.raises(ValueValidationError):
+        parse_filters(
+            [
+                {
+                    "field": "amount",
+                    "op": "eq",
+                    "value": {"$expr": {"source": source, "version": 2}},
+                }
+            ],
+            definition(),
+        )
+
+
+@pytest.mark.parametrize(
     ("stamp", "matches"),
     [
         ("2026-12-31T20:59:59Z", False),

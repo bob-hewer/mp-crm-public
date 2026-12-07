@@ -1057,7 +1057,7 @@
     margin-inline: 0 !important;
   }
 
-  .collection-editor .collection-editor__row > button {
+  .collection-editor .collection-editor__row > button:not(.field-segment-button) {
     flex: none;
     width: var(--collection-control-size);
     min-width: var(--collection-control-size);
@@ -1836,55 +1836,108 @@
   flex: 1;
   min-width: 0;
 }
-.field-segments__value input:not([data-slot='base']),
-.field-segments__value textarea:not([data-slot='base']),
-.field-segments__value button[role='combobox']:not([data-slot='base']) {
+.field-segments--input {
+  --field-segments-content-height: calc(var(--spacing) * 8);
+  --field-segments-action-height: var(--field-segments-content-height);
+  min-height: var(--field-segments-content-height);
+  border: 0;
+  background: var(--ui-bg);
+}
+.field-segments--input > .field-segments__value {
+  align-content: center;
+}
+.field-segments--input > .field-segments__value > [data-slot='root'] {
+  width: 100%;
+}
+.field-segments--input
+  > .field-segments__value
+  :is(
+    input,
+    textarea,
+    select,
+    button[role='combobox'],
+    .field-input-control,
+    .field-temporal-control
+  ) {
+  background: transparent;
+}
+.field-segments:not(.field-segments--plain)
+  > .field-segments__value
+  :is(
+    input:not([type='checkbox'], [type='radio'], [type='range']),
+    textarea,
+    select,
+    button[role='combobox'],
+    .field-temporal-control,
+    .field-temporal-control > [data-slot='base']
+  ) {
   border: 0 !important;
   border-radius: 0 !important;
   box-shadow: none !important;
   outline: none;
 }
-.field-segments:not(.field-segments--plain):focus-within {
-  outline: 2px solid var(--ui-accent);
+.field-segments:not(.field-segments--plain) > .field-segments__value [contenteditable='true'] {
+  box-shadow: none;
+}
+.field-segments:not(.field-segments--plain)
+  > .field-segments__value
+  :is(.field-input-control, .field-suggestion-control, .phone-control, .rich-text-editor)::after {
+  content: none;
+}
+.field-segments:is(
+  [data-field-segments-invalid],
+  [aria-invalid='true'],
+  :has(> .field-segments__value .field-temporal-control[aria-invalid='true'])
+),
+.field-error-control[data-field-invalid='true'] .field-segments:not(.field-segments--plain) {
+  --field-segments-accent: var(--ui-error);
+}
+.field-segments:not(.field-segments--plain):is(
+    :focus-within,
+    [data-field-segments-invalid],
+    [aria-invalid='true'],
+    :has(> .field-segments__value .field-temporal-control[aria-invalid='true'])
+  ),
+.field-error-control[data-field-invalid='true'] .field-segments:not(.field-segments--plain) {
+  outline: 2px solid var(--field-segments-accent, var(--ui-accent));
   outline-offset: -2px;
+  box-shadow: none;
 }
 .field-segments--plain {
   border: 0;
   overflow: visible;
 }
-.condition-value .condition-substitution {
+.field-segment-button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  flex: 0 0 32px;
-  width: 32px;
-  min-width: 32px;
-  height: auto;
-  min-height: 32px;
+  align-self: stretch;
+  flex: 0 0 var(--field-segments-action-width, 32px);
+  min-height: var(--field-segments-action-height, 30px);
   padding: 0;
-  margin: 0;
   border: 0;
-  border-left: 1px solid var(--line) !important;
-  border-radius: 0 !important;
-  box-shadow: none;
+  border-radius: 0;
   background: transparent;
   color: var(--ink);
 }
-.condition-value .condition-substitution:hover {
+.field-segment-button:not(:disabled):is(:hover, :focus-visible) {
   background: var(--surface-muted);
 }
-.condition-value .condition-substitution[aria-pressed='true'] {
-  color: var(--brand);
-  background: color-mix(in srgb, var(--brand) 14%, var(--surface));
+.field-segment-button:focus-visible {
+  outline: 2px solid var(--field-segments-accent, var(--ui-accent));
+  outline-offset: -2px;
+}
+.field-segments:not(.field-segments--plain) > .field-segment-button:focus-visible {
+  outline: none;
+}
+.field-segment-button:disabled {
+  cursor: default;
 }
 .collection-editor__row .date-control,
 .collection-editor__row .duration-control {
   border: 0;
   border-radius: 0;
   box-shadow: none;
-}
-.condition-value .collection-editor__row > .condition-substitution {
-  border-left: 1px solid var(--line) !important;
 }
 
 /* Read and edit share the control text origin and baseline. */
@@ -3090,8 +3143,7 @@ span > .user-reference-avatar {
   align-items: baseline;
   gap: 8px;
 }
-.record-field--relation-chips .record-control > .collection-chips,
-.record-field--relation-chips .relation-chip-input {
+.record-field--relation-chips .record-control > .collection-chips {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -3101,9 +3153,6 @@ span > .user-reference-avatar {
   padding: 3px 5px;
   border: 1px solid var(--ui-border);
   border-radius: 5px;
-}
-.relation-chip-input:focus-within {
-  border-color: var(--ui-primary);
 }
 .relation-chip-input .relation-inline-items.collection-chips {
   display: contents;

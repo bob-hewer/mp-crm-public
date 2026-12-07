@@ -220,7 +220,6 @@
 .field-error-control[data-field-invalid='true']
   :is(
     .field-temporal-control,
-    .field-segments,
     .pill-menu-trigger,
     .boolean-control,
     .rich-text-editor,

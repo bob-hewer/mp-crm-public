@@ -13,6 +13,8 @@ const preview = inject(collectionPreviewContext, undefined);
 const creationPanel = inject(recordCreationPanel, undefined);
 import ClearValueButton from '@core/ui/ClearValueButton.vue';
 import CopyValueButton from '@core/ui/CopyValueButton.vue';
+import FieldSegmentButton from '@core/ui/FieldSegmentButton.vue';
+import FieldSegments from '@core/ui/FieldSegments.vue';
 import { useRelationBaseline } from '@core/relations/use-relation-baseline';
 import {
   useSelectedRelationLabels,
@@ -82,6 +84,7 @@ const props = defineProps<{
   compact?: boolean;
   chips?: boolean;
   singleLine?: boolean;
+  inlinePicker?: boolean;
   selectionOnly?: boolean;
   candidateSource?: 'labels';
   substitutionLabel?: string;
@@ -115,7 +118,7 @@ const notices = useNotifications();
 const createPreset = ref<RecordValues>({});
 const target = ref(
   props.controlDraft?.target ??
-    (props.chips && props.relation.relatedObjects.length > 1
+    (props.chips && !props.inlinePicker && props.relation.relatedObjects.length > 1
       ? ''
       : props.relation.relatedObjects[0]) ??
     '',
@@ -129,6 +132,14 @@ const canAppend = computed(
       : (props.currentPreview?.page?.total ?? selected.value.length)),
 );
 const mobile = useMobileLayout();
+const showTarget = computed(
+  () =>
+    props.relation.relatedObjects.length > 1 &&
+    (props.relation.cardinality === 'many' || !selected.value.length),
+);
+const targetOptions = computed(() =>
+  props.relation.relatedObjects.map((value) => ({ value, label: labels.entity(value) })),
+);
 const names = ref<Record<string, string>>({});
 const selectedImages = ref<Record<string, unknown>>({});
 const open = ref(false);
@@ -151,6 +162,22 @@ const editingRow = ref(props.controlDraft?.relationRow);
 const queryEdited = ref(Boolean(props.controlDraft?.search));
 const suggestionHost = ref<HTMLElement>();
 const suggestionRoot = ref<HTMLElement>();
+const suggestionTrigger = ref<HTMLButtonElement>();
+function focusSuggestionSearch() {
+  suggestionRoot.value?.querySelector<HTMLInputElement>('input[type="search"]')?.focus();
+}
+function closeSuggestions(restoreFocus = false) {
+  open.value = false;
+  const trigger = suggestionTrigger.value;
+  suggestionTrigger.value = undefined;
+  if (!restoreFocus || !trigger) return;
+  void nextTick(() => {
+    const button = trigger.isConnected
+      ? trigger
+      : rootElement.value?.querySelector<HTMLButtonElement>('button[aria-haspopup="listbox"]');
+    button?.focus();
+  });
+}
 function suggestionOutside(event: CustomEvent<{ originalEvent: Event }>) {
   const target = event.detail.originalEvent.target;
   if (target instanceof Node && suggestionHost.value?.contains(target)) event.preventDefault();
@@ -172,6 +199,7 @@ function activate(item: RecordReference | undefined, event: FocusEvent) {
     return;
   }
   if (!item && !canAppend.value) return;
+  suggestionTrigger.value = undefined;
   if (editingRow.value !== (item ? rowKey(item) : undefined) && !text.value)
     queryEdited.value = false;
   editingRow.value = item ? rowKey(item) : undefined;
@@ -187,12 +215,24 @@ function editReference(item: RecordReference, value: string) {
   queryEdited.value = value !== label(item);
   text.value = queryEdited.value ? value : '';
 }
-function pick(item?: RecordReference) {
-  if (busy.value) return;
+function pick(event: MouseEvent, item?: RecordReference) {
+  if (pickerDisabled.value) return;
   editingRow.value = item ? rowKey(item) : undefined;
   if (item) target.value = item.objectKey;
-  open.value = false;
   offset.value = 0;
+  if (props.inlinePicker && event.currentTarget instanceof HTMLButtonElement) {
+    const trigger = event.currentTarget;
+    if (open.value && suggestionTrigger.value === trigger) {
+      closeSuggestions(true);
+      return;
+    }
+    suggestionTrigger.value = trigger;
+    suggestionHost.value = trigger.closest<HTMLElement>('.collection-editor__row') ?? trigger;
+    open.value = true;
+    void nextTick(focusSuggestionSearch);
+    return;
+  }
+  closeSuggestions();
   pickerOpen.value = true;
 }
 const search = ref('');
@@ -208,7 +248,7 @@ watch(
   () => {
     text.value = '';
     search.value = '';
-    open.value = false;
+    closeSuggestions();
     pickerOpen.value = false;
     changed.value = false;
     selectedOffset.value = 0;
@@ -230,7 +270,7 @@ function blur(event: FocusEvent) {
     (!rootElement.value?.contains(event.relatedTarget) &&
       !suggestionRoot.value?.contains(event.relatedTarget))
   )
-    open.value = false;
+    closeSuggestions();
 }
 let timer: ReturnType<typeof setTimeout> | undefined;
 watch([text, editingRow], ([value]) => {
@@ -506,6 +546,7 @@ const candidateQuery = computed(() => ({
 const candidateIds = computed(() =>
   selected.value.filter((item) => item.objectKey === target.value).map((item) => item.recordId),
 );
+const inlineMultiple = computed(() => props.inlinePicker && props.relation.cardinality === 'many');
 const candidates = useQuery({
   queryKey: computed(() => [
     'records',
@@ -607,19 +648,18 @@ function keydown(event: KeyboardEvent) {
   if (event.key === 'Escape' && open.value) {
     event.preventDefault();
     event.stopPropagation();
-    open.value = false;
-  } else if (event.key === 'Enter' && open.value) {
+    closeSuggestions(true);
+  } else if (event.key === 'Enter' && open.value && event.target instanceof HTMLInputElement) {
     event.preventDefault();
     event.stopPropagation();
     chooseHighlighted();
   }
 }
 
+const pickerDisabled = computed(() => props.disabled || Boolean(currentError.value));
+// A click on the picker can itself start a membership read when the field gains focus.
 const busy = computed(
-  () =>
-    props.disabled ||
-    Boolean(currentError.value) ||
-    (requireFull.value && !membershipComplete.value),
+  () => pickerDisabled.value || (requireFull.value && !membershipComplete.value),
 );
 watch(
   busy,
@@ -710,7 +750,7 @@ function choose(record: ReferenceCandidate) {
   queryEdited.value = false;
   if (props.relation.cardinality === 'one') {
     pickerOpen.value = false;
-    open.value = false;
+    closeSuggestions(true);
   }
   creating.value = false;
 }
@@ -788,7 +828,7 @@ async function create() {
   <div
     ref="rootElement"
     class="min-w-0 gap-2"
-    :class="chips ? 'relation-chip-input' : compact ? 'flex items-center' : 'grid'"
+    :class="compact ? 'flex items-center' : 'grid'"
     @focusout="blur"
     @keydown="keydown"
   >
@@ -798,19 +838,17 @@ async function create() {
       @retry="retryCurrent"
     />
     <USelect
+      v-if="showTarget && !inlinePicker && !(compact && chips)"
       size="md"
       :variant="disabled ? 'none' : controls.variant('target')"
       @focusin="controls.focus('target')"
       @focusout="controls.blur('target')"
-      v-if="
-        relation.relatedObjects.length > 1 && (relation.cardinality === 'many' || !selected.length)
-      "
       v-model="target"
       :placeholder="labels.t('chooseRecordType')"
-      :items="relation.relatedObjects.map((value) => ({ value, label: labels.entity(value) }))"
+      :items="targetOptions"
       :aria-invalid="invalid || undefined"
       :aria-describedby="describedBy"
-      :class="chips ? 'relation-chip-type' : 'w-full'"
+      class="w-full"
     />
     <LocalSearch
       v-if="
@@ -823,54 +861,96 @@ async function create() {
       :placeholder="labels.t('search')"
       :aria-label="uiText('relationsSearchRelatedRecords')"
     />
-    <div v-if="compact" :class="chips ? 'contents' : 'flex min-w-0 grow items-center gap-1'">
+    <FieldSegments
+      v-if="compact"
+      :input="inlinePicker || Boolean($slots.fx)"
+      class="relation-input__row collection-editor__row min-w-0 grow"
+      :class="{ 'relation-chip-input': chips && !inlinePicker }"
+      :data-quiet="quiet"
+      :invalid="invalid"
+    >
       <div
-        :class="{ 'collection-chips': chips }"
+        :class="{
+          'collection-chips': chips && !inlinePicker,
+          'relation-filter-chips': inlinePicker,
+        }"
         class="relation-inline-items flex min-w-0 items-center gap-3 overflow-x-auto whitespace-nowrap"
         :data-collection-preview="chips ? '' : undefined"
         :data-collection-total="previewCount"
         :data-collection-wrap="chips ? '' : undefined"
       >
-        <span
-          v-for="(item, index) in displaySelected"
-          :key="`${item.objectKey}:${item.recordId}`"
-          class="inline-flex shrink-0 items-center gap-1"
-          :class="{ 'relation-token': chips }"
-          :data-collection-row="chips ? '' : undefined"
-          v-show="!chips || preview?.limit.value === undefined || index < preview.limit.value"
-          :style="chips ? { '--relation-color': definitions[item.objectKey]?.ui.color } : undefined"
-        >
-          <ImageValue
-            v-if="!chips && hasImage(item)"
-            :object-key="item.objectKey"
-            :value="imageValue(item)"
-            :title="label(item)"
+        <template v-for="(item, index) in displaySelected" :key="rowKey(item)">
+          <OptionPill
+            v-if="inlinePicker && chips"
+            class="relation-token max-w-full shrink-0"
+            :label="label(item)"
+            :description="label(item)"
+            :remove-label="
+              !disabled && presentationRow(item)?.referenceReadable !== false
+                ? `${labels.t('unlink')}: ${label(item)}`
+                : undefined
+            "
+            :remove-disabled="busy"
+            @remove="commit(selected.filter((value) => rowKey(value) !== rowKey(item)))"
           />
-          <RouterLink
-            v-if="referenceRoute(item)"
-            :to="referenceRoute(item)!"
-            class="field-link font-semibold text-primary"
-            >{{ label(item) }}</RouterLink
+          <span
+            v-else
+            v-show="!chips || preview?.limit.value === undefined || index < preview.limit.value"
+            class="inline-flex shrink-0 items-center gap-1"
+            :class="{ 'relation-token': chips }"
+            :data-collection-row="chips ? '' : undefined"
+            :style="
+              chips ? { '--relation-color': definitions[item.objectKey]?.ui.color } : undefined
+            "
           >
-          <span v-else class="font-semibold">{{ label(item) }}</span>
-          <UButton
-            v-if="!disabled && presentationRow(item)?.referenceReadable !== false"
-            color="neutral"
-            variant="link"
-            size="xs"
-            icon="i-tabler-x"
-            :disabled="busy"
-            :aria-label="`${labels.t('unlink')}: ${label(item)}`"
-            @click="commit(selected.filter((value) => rowKey(value) !== rowKey(item)))"
-          />
-        </span>
+            <ImageValue
+              v-if="!chips && hasImage(item)"
+              :object-key="item.objectKey"
+              :value="imageValue(item)"
+              :title="label(item)"
+            />
+            <RouterLink
+              v-if="referenceRoute(item)"
+              :to="referenceRoute(item)!"
+              class="field-link font-semibold text-primary"
+              >{{ label(item) }}</RouterLink
+            >
+            <span v-else class="font-semibold" :class="{ truncate: chips }">{{ label(item) }}</span>
+            <UButton
+              v-if="!disabled && presentationRow(item)?.referenceReadable !== false"
+              color="neutral"
+              variant="link"
+              size="xs"
+              icon="i-tabler-x"
+              :disabled="busy"
+              :aria-label="`${labels.t('unlink')}: ${label(item)}`"
+              @click="commit(selected.filter((value) => rowKey(value) !== rowKey(item)))"
+            />
+          </span>
+        </template>
+        <div v-if="inlinePicker && !displaySelected.length" class="text-muted">
+          {{ labels.t('choose') }}
+        </div>
       </div>
+      <USelect
+        v-if="chips && showTarget && !inlinePicker"
+        size="md"
+        :variant="disabled ? 'none' : controls.variant('target')"
+        @focusin="controls.focus('target')"
+        @focusout="controls.blur('target')"
+        v-model="target"
+        :placeholder="labels.t('chooseRecordType')"
+        :items="targetOptions"
+        :aria-invalid="invalid || undefined"
+        :aria-describedby="describedBy"
+        class="relation-chip-type"
+      />
       <div
-        v-if="chips && !disabled && canAppend && target"
-        class="collection-editor__row relation-chip-search"
+        v-if="chips && !inlinePicker && !disabled && canAppend && target"
+        class="relation-chip-search"
       >
         <UInput
-          class="field-input-control"
+          class="field-input-control field-input-control--embedded"
           :ui="{ base: 'outline-none ring-0 focus-visible:outline-none focus-visible:ring-0' }"
           :data-quiet="quiet ? 'true' : undefined"
           v-model="text"
@@ -889,20 +969,20 @@ async function create() {
           @keydown.up.prevent="navigate(-1)"
         />
       </div>
-      <UButton
-        v-if="!chips && canAppend"
-        class="shrink-0"
-        color="neutral"
-        variant="link"
-        size="xs"
-        icon="i-tabler-plus"
-        :disabled="busy"
-        :aria-label="labels.t('choose')"
-        :aria-invalid="invalid || undefined"
-        :aria-describedby="describedBy"
-        @click="pickerOpen = true"
-      />
-    </div>
+      <template #actions>
+        <FieldSegmentButton
+          v-if="canAppend || selected.length > 0"
+          :label="labels.t('choose')"
+          :disabled="pickerDisabled"
+          :aria-haspopup="inlinePicker ? 'listbox' : 'dialog'"
+          :aria-expanded="inlinePicker ? open : pickerOpen"
+          :aria-controls="inlinePicker && open ? listId : undefined"
+          :aria-describedby="describedBy"
+          @click="pick($event, relation.cardinality === 'one' ? selected[0] : undefined)"
+        />
+      </template>
+      <template #fx><slot name="fx" /></template>
+    </FieldSegments>
     <div
       v-else
       class="collection-editor"
@@ -910,38 +990,40 @@ async function create() {
       :data-collection-total="previewCount"
       :data-quiet="quiet"
     >
-      <div v-if="substitutionLabel" class="collection-editor__row">
+      <FieldSegments
+        v-if="substitutionLabel"
+        :input="inlinePicker || Boolean($slots.fx)"
+        class="relation-input__row collection-editor__row"
+        :data-quiet="quiet"
+        :invalid="invalid"
+      >
         <UInput
           size="md"
           :variant="quiet ? 'ghost' : undefined"
           :model-value="substitutionLabel"
           disabled
-          class="field-input-control min-w-0 grow"
+          class="field-input-control field-input-control--embedded min-w-0 grow"
           :data-quiet="quiet ? 'true' : undefined"
         />
-        <slot name="actions-start" />
-        <UButton
-          color="neutral"
-          variant="link"
-          icon="i-tabler-x"
-          disabled
-          :aria-label="labels.t('unlink')"
-        />
-        <UButton
-          color="neutral"
-          variant="link"
-          icon="i-tabler-chevron-down"
-          disabled
-          :aria-label="labels.t('choose')"
-        />
-      </div>
+        <template #actions>
+          <FieldSegmentButton
+            :label="labels.t('choose')"
+            disabled
+            :aria-haspopup="inlinePicker ? 'listbox' : 'dialog'"
+          />
+        </template>
+        <template #fx><slot name="fx" /></template>
+      </FieldSegments>
       <template v-else>
-        <div
+        <FieldSegments
           v-for="(item, index) in displaySelected"
           :key="`${item.objectKey}:${item.recordId}`"
+          :input="inlinePicker || Boolean($slots.fx)"
           data-collection-row
           v-show="preview?.limit.value === undefined || index < preview.limit.value"
-          class="relative w-full collection-editor__row"
+          class="relation-input__row collection-editor__row"
+          :data-quiet="quiet"
+          :invalid="invalid"
         >
           <UInput
             size="md"
@@ -952,11 +1034,9 @@ async function create() {
               base:
                 !controls.isActive(rowKey(item)) && !(editingRow === rowKey(item) && text)
                   ? 'text-transparent'
-                  : relation.cardinality === 'one'
-                    ? 'pe-14'
-                    : undefined,
+                  : undefined,
             }"
-            class="field-input-control min-w-0 grow"
+            class="field-input-control field-input-control--embedded min-w-0 grow"
             :readonly="busy || !canEditSelected"
             :aria-busy="busy"
             :aria-label="`${fieldLabel} ${index + 1}`"
@@ -1018,37 +1098,41 @@ async function create() {
                   commit(selected.filter((value) => rowKey(value) !== rowKey(item)));
                 "
               />
-              <UButton
-                v-if="
-                  singleLine && relation.cardinality === 'many' && controls.isActive(rowKey(item))
-                "
-                type="button"
-                color="neutral"
-                variant="link"
-                size="xs"
-                icon="i-tabler-plus"
-                :disabled="busy"
-                :aria-label="labels.t('choose')"
-                :data-control-action="rowKey(item)"
-                @click="
-                  editingRow = undefined;
-                  pickerOpen = true;
-                "
-              />
               <slot v-if="index === 0" name="trailing" :active="controls.isActive(rowKey(item))" />
             </template>
           </UInput>
-          <slot v-if="index === 0" name="actions-start" />
-        </div>
+          <template #actions>
+            <FieldSegmentButton
+              v-if="relation.cardinality === 'one' || (index === 0 && (singleLine || $slots.fx))"
+              :label="labels.t('choose')"
+              :disabled="pickerDisabled"
+              :aria-haspopup="inlinePicker ? 'listbox' : 'dialog'"
+              :aria-expanded="inlinePicker ? open : pickerOpen"
+              :aria-controls="inlinePicker && open ? listId : undefined"
+              :aria-describedby="describedBy"
+              :data-control-action="rowKey(item)"
+              @blur="controls.blur(rowKey(item), $event)"
+              @click="pick($event, relation.cardinality === 'one' ? item : undefined)"
+            />
+          </template>
+          <template v-if="index === 0" #fx>
+            <slot name="fx" />
+          </template>
+        </FieldSegments>
         <div v-if="canAppend" class="relative" data-collection-addition>
-          <div class="relative w-full collection-editor__row">
+          <FieldSegments
+            class="relation-input__row collection-editor__row"
+            :input="inlinePicker || Boolean($slots.fx)"
+            :data-quiet="quiet"
+            :invalid="invalid"
+          >
             <UInput
               size="md"
               :variant="disabled ? 'none' : controls.variant('search')"
               :data-quiet="quiet ? 'true' : undefined"
               :model-value="editingRow ? '' : text"
               @update:model-value="text = String($event)"
-              class="field-input-control min-w-0 grow"
+              class="field-input-control field-input-control--embedded min-w-0 grow"
               :readonly="busy"
               :aria-busy="busy"
               :placeholder="labels.t('choose')"
@@ -1082,44 +1166,37 @@ async function create() {
                   data-control-action="search"
                   @click="create"
                 />
-                <UButton
-                  v-if="singleLine && controls.isActive('search')"
-                  color="neutral"
-                  variant="link"
-                  size="xs"
-                  icon="i-tabler-chevron-down"
-                  :disabled="busy"
-                  :aria-label="labels.t('choose')"
-                  data-control-action="search"
-                  @click="pickerOpen = true"
-                />
                 <slot
                   v-if="!selected.length"
                   name="trailing"
                   :active="controls.isActive('search')"
                 /> </template
             ></UInput>
-            <slot v-if="!selected.length" name="actions-start" />
-            <UButton
-              v-if="canCreate && !singleLine"
-              color="neutral"
-              variant="link"
-              icon="i-tabler-plus"
-              :disabled="busy"
-              :aria-label="labels.t('create')"
-              @click="create"
-            />
-            <UButton
-              v-if="!singleLine"
-              color="neutral"
-              variant="link"
-              icon="i-tabler-chevron-down"
-              :disabled="busy"
-              :aria-label="labels.t('choose')"
-              :aria-expanded="pickerOpen"
-              @click="pick()"
-            />
-          </div>
+            <template #actions>
+              <FieldSegmentButton
+                v-if="canCreate && !singleLine"
+                icon="plus"
+                :label="labels.t('create')"
+                :disabled="busy"
+                @click="create"
+              />
+              <FieldSegmentButton
+                v-if="!$slots.fx || !displaySelected.length"
+                :label="labels.t('choose')"
+                :disabled="pickerDisabled"
+                :aria-haspopup="inlinePicker ? 'listbox' : 'dialog'"
+                :aria-expanded="inlinePicker ? open : pickerOpen"
+                :aria-controls="inlinePicker && open ? listId : undefined"
+                :aria-describedby="describedBy"
+                data-control-action="search"
+                @blur="controls.blur('search', $event)"
+                @click="pick"
+              />
+            </template>
+            <template v-if="!displaySelected.length" #fx>
+              <slot name="fx" />
+            </template>
+          </FieldSegments>
         </div>
       </template>
     </div>
@@ -1130,51 +1207,97 @@ async function create() {
       :content="{
         align: 'start',
         sideOffset: 4,
-        onOpenAutoFocus: (event: Event) => event.preventDefault(),
+        onOpenAutoFocus: (event: Event) => {
+          event.preventDefault();
+          if (suggestionTrigger) focusSuggestionSearch();
+        },
         onCloseAutoFocus: (event: Event) => event.preventDefault(),
         onInteractOutside: suggestionOutside,
       }"
-      :ui="{ content: 'w-[var(--reka-popper-anchor-width)] z-50' }"
-      @update:open="open = $event"
+      :ui="{
+        content: inlinePicker
+          ? 'w-[var(--reka-popper-anchor-width)] max-w-[calc(100vw-1rem)] z-50'
+          : 'w-[var(--reka-popper-anchor-width)] z-50',
+      }"
+      @update:open="$event ? (open = true) : closeSuggestions()"
     >
       <template #content>
         <div
           v-if="open && !pickerOpen && suggestionHost"
           ref="suggestionRoot"
           @focusout="blur"
-          :id="listId"
-          class="grid max-h-72 gap-1 overflow-auto p-2"
-          role="listbox"
+          @keydown="keydown"
+          class="grid gap-1 p-2"
+          :class="{ 'max-h-72 overflow-auto': !inlinePicker }"
         >
-          <UButton
-            v-if="canCreate"
-            color="neutral"
-            variant="ghost"
-            icon="i-tabler-plus"
-            @click="create"
-            >{{ labels.t('create') }}</UButton
-          >
-          <p v-if="candidates.isPending.value" class="p-2 text-sm text-muted">
-            {{ labels.t('loading') }}
-          </p>
-          <ErrorState
-            v-else-if="candidates.error.value"
-            :error="candidates.error.value"
-            @retry="candidates.refetch()"
+          <USelect
+            v-if="inlinePicker && relation.relatedObjects.length > 1"
+            v-model="target"
+            size="sm"
+            :items="targetOptions"
+            :portal="false"
+            :aria-label="labels.t('object')"
           />
-          <UButton
-            v-for="(item, index) in candidates.data.value?.items ?? []"
-            :key="item.id"
-            :id="`${listId}-${index}`"
-            role="option"
-            :aria-selected="index === highlighted"
-            :class="{ 'bg-elevated': index === highlighted }"
-            color="neutral"
-            variant="ghost"
-            class="justify-start"
-            @click="choose(item)"
-            >{{ candidateTitle(item) }}</UButton
+          <UInput
+            v-if="suggestionTrigger"
+            v-model="text"
+            type="search"
+            icon="i-tabler-search"
+            size="sm"
+            role="combobox"
+            aria-expanded="true"
+            :aria-controls="listId"
+            :aria-activedescendant="highlighted < 0 ? undefined : `${listId}-${highlighted}`"
+            :aria-label="uiText('relationsSearchRecords')"
+            :placeholder="labels.t('search')"
+            @keydown.down.prevent="navigate(1)"
+            @keydown.up.prevent="navigate(-1)"
+          />
+          <div
+            :id="listId"
+            class="grid gap-1"
+            :class="{ 'max-h-52 overflow-auto': inlinePicker }"
+            :aria-multiselectable="inlineMultiple || undefined"
+            role="listbox"
           >
+            <UButton
+              v-if="canCreate"
+              color="neutral"
+              variant="ghost"
+              icon="i-tabler-plus"
+              @click="create"
+              >{{ labels.t('create') }}</UButton
+            >
+            <p v-if="candidates.isPending.value" class="p-2 text-sm text-muted">
+              {{ labels.t('loading') }}
+            </p>
+            <ErrorState
+              v-else-if="candidates.error.value"
+              :error="candidates.error.value"
+              @retry="candidates.refetch()"
+            />
+            <UButton
+              v-for="(item, index) in candidates.data.value?.items ?? []"
+              :key="item.id"
+              :id="`${listId}-${index}`"
+              role="option"
+              :aria-selected="
+                inlineMultiple ? candidateIds.includes(item.id) : index === highlighted
+              "
+              :class="{ 'bg-elevated': index === highlighted }"
+              color="neutral"
+              variant="ghost"
+              class="justify-start"
+              @click="choose(item)"
+              >{{ candidateTitle(item) }}</UButton
+            >
+            <p
+              v-if="inlinePicker && candidates.data.value?.total === 0"
+              class="p-2 text-sm text-muted"
+            >
+              {{ uiText('collaborationNoAvailableRecords') }}
+            </p>
+          </div>
           <div class="flex justify-between">
             <UButton
               v-if="offset"
@@ -1192,7 +1315,7 @@ async function create() {
               icon="i-tabler-arrow-right"
               :aria-label="uiText('relationsNextPage')"
             />
-            <UButton color="neutral" variant="ghost" @click="open = false">{{
+            <UButton color="neutral" variant="ghost" @click="closeSuggestions(true)">{{
               labels.t('close')
             }}</UButton>
           </div>
@@ -1225,9 +1348,7 @@ async function create() {
               v-if="relation.relatedObjects.length > 1"
               v-model="target"
               :placeholder="labels.t('chooseRecordType')"
-              :items="
-                relation.relatedObjects.map((value) => ({ value, label: labels.entity(value) }))
-              "
+              :items="targetOptions"
               :aria-label="labels.t('object')"
             />
             <LocalSearch
@@ -1245,11 +1366,12 @@ async function create() {
                 offset = 0;
               "
             />
-            <UButton v-if="canCreate" icon="i-tabler-plus" @click="create">{{
+            <UButton v-if="canCreate" icon="i-tabler-plus" :disabled="busy" @click="create">{{
               labels.t('create')
             }}</UButton>
           </div>
-          <p v-if="candidates.isPending.value" class="text-muted">{{ labels.t('loading') }}</p>
+          <ErrorState v-if="currentError" :error="currentError" @retry="retryCurrent" />
+          <p v-else-if="candidates.isPending.value" class="text-muted">{{ labels.t('loading') }}</p>
           <ErrorState
             v-else-if="candidates.error.value"
             :error="candidates.error.value"
@@ -1265,6 +1387,7 @@ async function create() {
               color="neutral"
               variant="ghost"
               class="justify-start"
+              :disabled="busy"
               @click="choose(item)"
             >
               {{ candidateTitle(item) }}
@@ -1303,3 +1426,64 @@ async function create() {
     />
   </div>
 </template>
+
+<style scoped>
+.relation-input__row {
+  --field-segments-action-height: var(
+    --field-segments-content-height,
+    calc(var(--field-control-height, 32px) - 2px)
+  );
+}
+.relation-filter-chips {
+  width: 100%;
+  padding: 3px 9px;
+  line-height: 20px;
+  flex-wrap: wrap;
+  gap: var(--spacing);
+}
+.relation-input__row :deep(.field-segments__value) {
+  display: flex;
+  align-items: stretch;
+}
+.relation-input__row :deep(.field-input-control) {
+  border-radius: 0;
+  background: transparent;
+  min-height: var(--field-segments-action-height);
+}
+.relation-input__row :deep(.field-input-control > input[data-slot='base']) {
+  height: var(--field-segments-action-height);
+}
+.relation-input__row[data-quiet='true'] {
+  --field-segments-action-height: var(--field-control-height, 32px);
+  border: 0;
+  background: transparent;
+  border-radius: var(--radius-sm);
+}
+.relation-input__row[data-quiet='true']:is(:focus-within, :hover) {
+  background: var(--field-hover-background, var(--surface));
+}
+.record-table-cell .relation-input__row {
+  --field-segments-action-height: var(--table-row-height);
+  border: 0;
+  border-radius: 0;
+}
+.relation-input__row.relation-chip-input {
+  --field-segments-action-height: 26px;
+  --field-segments-action-width: 28px;
+  border: 1px solid var(--ui-border);
+  border-radius: 5px;
+  min-height: 28px;
+}
+.relation-chip-input :deep(.field-segments__value) {
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 3px;
+  padding: 3px 5px;
+}
+.relation-chip-input :deep(.field-input-control) {
+  min-height: 0;
+}
+.relation-chip-input :deep(.field-input-control > input[data-slot='base']) {
+  height: 20px;
+}
+</style>

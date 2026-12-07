@@ -37,8 +37,10 @@ import {
 } from '../application/contracts';
 import { useLabels } from '@core/i18n/use-labels';
 import { parseFormula } from '@core/formulas/expression-parser';
+import { expressionProgramText } from '@core/formulas/expression-source';
 import { ApiError } from '@core/http/errors';
-import { calculationPathChoices } from '../application/calculation-paths';
+import { useObjectDefinitions } from '@core/metadata/use-object-definitions';
+import { calculationPathChoices, expressionSourceObjects } from '../application/calculation-paths';
 import { fieldEditorContext } from '../application/field-editor-context';
 import { fieldEditorComposition } from '../application/field-editor-composition';
 import { sourceFieldDescriptor } from '../application/source-field-descriptor';
@@ -267,10 +269,23 @@ const formulaAllowed = computed(
   () =>
     !generated.value && props.types.find((type) => type.key === field.value.type)?.formula === true,
 );
+const needsSourceDefinitions = () =>
+  props.open && (derived.value || expressionField.value || formulaAllowed.value);
+const sourceDefinitions = useObjectDefinitions(
+  () => (needsSourceDefinitions() ? expressionSourceObjects(props.bundle, props.entity) : []),
+  needsSourceDefinitions,
+);
+function pathsFor(entity: EntitySource) {
+  return calculationPathChoices(
+    props.bundle,
+    entity,
+    labels.field,
+    props.envelopeFields,
+    sourceDefinitions.value,
+  );
+}
 const pathChoices = computed(() =>
-  calculationPathChoices(props.bundle, props.entity, labels.field, props.envelopeFields).filter(
-    (choice) => choice.value !== key.value,
-  ),
+  pathsFor(props.entity).filter((choice) => choice.value !== key.value),
 );
 const scalarExpressionSources = new Set([
   'short_text',
@@ -295,17 +310,14 @@ const formulaFields = computed(() =>
       (choice) =>
         choice.relationHops <= 1 &&
         (!choice.relationHops || choice.targetObject !== props.entity.key) &&
-        (choice.type ||
-          entityMetadata.data.value?.fields.some((item) => item.key === choice.value)) &&
-        (!expressionField.value || scalarExpressionSources.has(choice.type ?? '')) &&
+        choice.type &&
+        (!expressionField.value || scalarExpressionSources.has(choice.type)) &&
         !choice.many,
     )
     .map((choice) => ({
       value: choice.value,
       label: choice.label,
-      type:
-        entityMetadata.data.value?.fields.find((item) => item.key === choice.value)?.resultType ??
-        choice.type,
+      type: choice.type,
     })),
 );
 const calculationPaths = computed(() => {
@@ -339,7 +351,7 @@ const calculationPaths = computed(() => {
         );
       }
       if (!choice.many) return false;
-      if (aggregate === 'count') return !choice.type;
+      if (aggregate === 'count') return choice.fieldKey === undefined;
       if (!choice.type) return false;
       if (aggregate === 'count_distinct')
         return ![
@@ -365,7 +377,7 @@ const calculationFilterFields = computed(() => {
   );
   const terminal = props.bundle.entities.find((entity) => entity.key === selected?.targetObject);
   if (!terminal) return [];
-  return calculationPathChoices(props.bundle, terminal, labels.field, props.envelopeFields)
+  return pathsFor(terminal)
     .filter(
       (choice) =>
         choice.type &&
@@ -445,7 +457,10 @@ function setCalculation(name: string, value: unknown) {
 }
 function formula(enabled: boolean) {
   if (!canEdit('formula')) return;
-  field.value.formula = { enabled, expression: field.value.formula?.expression ?? '' };
+  field.value.formula = {
+    enabled,
+    expression: field.value.formula?.expression ?? { source: '', version: 2 },
+  };
   if (enabled) {
     field.value.required = false;
     hasDefault.value = false;
@@ -583,7 +598,7 @@ async function save() {
     const formula = field.value.formula;
     if (formula?.enabled) {
       try {
-        parseFormula(formula.expression);
+        parseFormula(expressionProgramText(formula.expression));
       } catch (error) {
         inputErrors.value.formula = publicErrorDescription(error);
       }
@@ -669,9 +684,10 @@ function editability(value: unknown) {
 function expression(value: string) {
   if (!canEdit('formula.expression')) return;
   delete inputErrors.value.formula;
+  const previous = field.value.formula?.expression;
   field.value.formula = {
     enabled: field.value.formula?.enabled ?? true,
-    expression: value,
+    expression: typeof previous === 'string' ? value : { source: value, version: 2 },
   };
 }
 provide(fieldEditorContext, {

@@ -9,6 +9,7 @@ import { inputEntry, draftValue, type DraftEntry } from '@core/forms/record-draf
 import type { FieldDescriptor, ObjectDescriptor } from '@core/metadata/contracts';
 import type { ReferenceOption } from '../application/reference-options';
 import RelationInput from '@core/relations/views/RelationInput.vue';
+import ExpressionToggle from '@core/ui/ExpressionToggle.vue';
 import { fieldType } from '../application/reference-options';
 import WorkflowValue from './WorkflowValue.vue';
 import { workflowValidationAttemptKey } from '../application/workflow-validation';
@@ -76,17 +77,25 @@ function change(value: DraftEntry) {
     @update:model-value="emit('update:modelValue', $event)"
     @invalid="invalid"
   >
-    <template #literal="{ value, update }">
+    <template
+      v-if="relation"
+      #segmented-literal="{ value, update, fxLabel, toggleExpression, invalid: relationInvalid }"
+    >
       <RelationInput
-        v-if="relation"
         :metadata="object"
         :relation="relation"
         :field="field"
         :model-value="value"
+        :invalid="relationInvalid"
         @update:model-value="update"
-      />
+      >
+        <template #fx>
+          <ExpressionToggle :label="fxLabel" @click="toggleExpression" />
+        </template>
+      </RelationInput>
+    </template>
+    <template v-else #literal>
       <FieldEditor
-        v-else
         options-purpose="authoring"
         :field="field"
         :label="labels.field(object.key, field.key, field.labelKey)"

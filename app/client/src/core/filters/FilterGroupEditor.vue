@@ -60,7 +60,7 @@ function block(logic: 'and' | 'or') {
           <slot name="value" v-bind="slotProps" />
         </template>
       </FilterGroupEditor>
-      <div v-else class="grid min-w-0 grow gap-2 sm:grid-cols-[1fr_1fr_2fr]">
+      <div v-else class="grid min-w-0 grow items-start gap-2 sm:grid-cols-[1fr_1fr_2fr]">
         <FilterConditionEditor
           :model-value="child"
           :metadata="metadata"

@@ -369,6 +369,12 @@ def test_publisher_creates_runtime_usable_tables_and_owner_can_upgrade() -> None
             await applier.apply_definitions(
                 connection, [parse_definition(business_definition())]
             )
+            await connection.execute(
+                text("UPDATE mp_record_generated_draft SET allocations=allocations")
+            )
+        await denied(
+            case.publisher, "UPDATE mp_record_generated_draft SET actor_id=actor_id"
+        )
         async with case.runtime.engine.begin() as connection:
             assert (
                 await connection.scalar(

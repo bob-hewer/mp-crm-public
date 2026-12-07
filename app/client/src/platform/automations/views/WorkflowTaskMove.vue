@@ -122,10 +122,14 @@ function board(value: unknown) {
           @update:model-value="change({ listId: $event, boardId: undefined, stageId: undefined })"
           @invalid="errors['listId'] = $event"
         >
-          <template #literal="{ value: current, update }"
+          <template
+            #segmented-literal="{ value: current, update, fxLabel, toggleExpression, invalid }"
             ><WorkflowRecordPicker
               :model-value="current"
               :objects="['TaskList']"
+              :invalid="invalid"
+              :fx-label="fxLabel"
+              @toggle-expression="toggleExpression"
               @update:model-value="update"
           /></template>
         </WorkflowValue>

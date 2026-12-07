@@ -6,7 +6,7 @@ import hashlib
 from typing import TYPE_CHECKING
 
 from pydantic import TypeAdapter
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.dialects.postgresql import insert
 
 from mp_crm.fields.generated import format_record_number, generate_record_uuid
@@ -17,7 +17,7 @@ from mp_crm.records.storage import generated_drafts, identity_table
 if TYPE_CHECKING:
     from uuid import UUID
 
-    from sqlalchemy.ext.asyncio import AsyncSession
+    from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession
 
     from mp_crm.records.models import ObjectDefinition
 
@@ -124,5 +124,22 @@ async def discard_draft(
             generated_drafts.c.id == draft_id,
             generated_drafts.c.actor_id == actor_id,
             generated_drafts.c.object_id == object_id,
+        )
+    )
+
+
+async def move_draft_allocation(
+    connection: AsyncConnection, object_id: UUID, old_field_id: UUID, new_field_id: UUID
+) -> None:
+    """Keep the original reservation when publication replaces an expression field."""
+    previous = str(old_field_id)
+    allocations = generated_drafts.c.allocations
+    await connection.execute(
+        update(generated_drafts)
+        .where(generated_drafts.c.object_id == object_id, allocations.has_key(previous))
+        .values(
+            allocations=allocations.op("-")(previous).concat(
+                func.jsonb_build_object(str(new_field_id), allocations[previous])
+            )
         )
     )

@@ -41,7 +41,12 @@ const metadata = computed<ConditionMetadata>(() => ({
   labels: Object.fromEntries(
     Object.keys(sourceFields.value).map((key) => [key, labels.field(props.entity.key, key)]),
   ),
-  filterCapabilities: { localFieldsOnly: true, maxDepth: 4, logicalOperators: ['and', 'or'] },
+  filterCapabilities: {
+    localFieldsOnly: true,
+    maxDepth: 4,
+    logicalOperators: ['and', 'or'],
+    versionedExpressions: true,
+  },
 }));
 const choices = computed<{ key: FieldRuleKey; label: string }[]>(() => [
   {

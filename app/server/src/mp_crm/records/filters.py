@@ -472,12 +472,24 @@ def _validate_expression(
     source_expression: str,
     field_definition: FieldDefinition,
     operator: FilterOp,
+    *,
+    strict_arithmetic: bool = False,
 ) -> None:
     if field_definition.type in {"relation", "relation_many"} or operator in {
         "has",
         "not_has",
     }:
         fail_value("Relation comparisons require a typed record reference")
+    if (
+        strict_arithmetic
+        and field_definition.value_type == "short_text"
+        and operator
+        not in {
+            "eq",
+            "ne",
+        }
+    ):
+        fail_value("Version 2 text filters only support equality and inequality")
     source_types: dict[str, str] = {}
     for path in filter_expression.paths(source_expression):
         if "." in path and not any(
@@ -494,6 +506,7 @@ def _validate_expression(
             source_types,
             field_definition.value_type,
             membership=operator in {"in", "not_in"},
+            strict_arithmetic=strict_arithmetic,
         )
 
 
@@ -531,7 +544,13 @@ def _parse_dynamic_filter(  # noqa: C901 - shared typed operand dispatch
         }:
             fail_value("Current year supports eq/ne for dates and datetimes")
     elif operand.expression is not None:
-        _validate_expression(definition, operand.expression, field_definition, operator)
+        _validate_expression(
+            definition,
+            operand.expression,
+            field_definition,
+            operator,
+            strict_arithmetic=operand.strict_arithmetic,
+        )
     elif field_definition.type in {"relation", "relation_many"}:
         if operator not in (
             {"eq", "ne", "in", "not_in", "has", "not_has"}

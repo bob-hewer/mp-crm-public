@@ -219,9 +219,7 @@ function today() {
     :aria-describedby="describedBy"
     :variant="controls.variant('date')"
     :ui="{
-      base: pickerOnFieldOnly
-        ? 'gap-0 px-2'
-        : `gap-0 ${$slots['actions-start'] ? 'pe-24' : 'pe-16'}`,
+      base: pickerOnFieldOnly ? 'gap-0 px-2' : 'gap-0 pe-16',
       segment: `px-0 min-w-[2ch] w-auto data-[segment=day]:w-auto data-[segment=month]:w-auto data-[segment=year]:w-auto data-[segment=year]:min-w-[4ch] data-[segment=literal]:min-w-0 ${!value && !segmentIncomplete && !controlDraft?.invalid && !controls.isActive('date') ? 'opacity-0' : ''}`,
     }"
     :model-value="value"
@@ -237,7 +235,6 @@ function today() {
     @focusout="controls.blur('date', $event)"
   >
     <template #trailing>
-      <slot name="actions-start" />
       <slot v-if="!controls.isActive('date')" name="trailing" />
       <ClearValueButton
         v-else

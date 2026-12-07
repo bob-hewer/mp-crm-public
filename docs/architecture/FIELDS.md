@@ -45,7 +45,7 @@ records from a published field.
 An **Expression** is a separate read-only calculated field. Its result type is
 inferred from the expression. The settings use the same insertion and expression
 control as workflows and filters. Inserted tags can be edited, dragged within
-the source or removed with their clear buttons. **Recalculate all** is available
+the source or removed with Backspace or Delete. **Recalculate all** is available
 in the editor and explains through a tooltip when the current changes need to be
 saved first. See
 [calculation contracts](CALCULATIONS.md#expression-templates).

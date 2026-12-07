@@ -1,46 +1,56 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, useId } from 'vue';
-import UButton from '@nuxt/ui/components/Button.vue';
-import UInput from '@nuxt/ui/components/Input.vue';
-import UModal from '@nuxt/ui/components/Modal.vue';
 import UPopover from '@nuxt/ui/components/Popover.vue';
-import UTextarea from '@nuxt/ui/components/Textarea.vue';
 import { useUiText } from '@core/i18n/ui-text';
-import { templateParts } from '@core/formulas/binding-expression';
-import ExpressionSourceList from './ExpressionSourceList.vue';
+import { decodeFormulaString, templateParts } from '@core/formulas/binding-expression';
+import type { ExpressionTag } from '@core/formulas/expression-template';
+import ExpressionInsertMenu from './ExpressionInsertMenu.vue';
+import ExpressionTagSettings from './ExpressionTagSettings.vue';
 import ExpressionTextEditor from './ExpressionTextEditor.vue';
+import FieldSegmentButton from './FieldSegmentButton.vue';
 import FieldSegments from './FieldSegments.vue';
 import ExpressionToggle from './ExpressionToggle.vue';
-import type { ExpressionToken } from './expression-token';
+import { expressionFieldLabel, type ExpressionToken } from './expression-token';
+import {
+  functionLabel,
+  functionMenuItems,
+  sourceMenuItems,
+  type ExpressionMenuItem,
+} from './expression-menu';
 
 type EditorSource = { value: string; label: string; insertion?: string };
+type Tag = Omit<ExpressionTag, 'id'>;
 const uiText = useUiText();
-const props = defineProps<{
-  modelValue: string;
-  choices: readonly EditorSource[];
-  functions?: readonly string[];
-  raw?: boolean;
-  tagged?: boolean;
-  allowTemplateText?: boolean;
-  customTokens?: (source: string) => readonly ExpressionToken[];
-  sourceInsertion?: (choice: EditorSource) => string;
-  textTemplate?: boolean;
-  fxLabel?: string;
-  fixedFx?: boolean;
-  preview?: string;
-  maxLength?: number;
-  disabled?: boolean;
-  label: string;
-  placeholder?: string;
-  error?: string;
-}>();
+const props = withDefaults(
+  defineProps<{
+    modelValue: string;
+    choices: readonly EditorSource[];
+    menuItems?: ExpressionMenuItem[];
+    functions?: readonly string[];
+    raw?: boolean;
+    tagged?: boolean;
+    allowTemplateText?: boolean;
+    customTokens?: (source: string) => readonly ExpressionToken[];
+    sourceInsertion?: (choice: EditorSource) => string;
+    textTemplate?: boolean;
+    fxLabel?: string;
+    fixedFx?: boolean;
+    preview?: string;
+    maxLength?: number;
+    disabled?: boolean;
+    label: string;
+    placeholder?: string;
+    error?: string;
+  }>(),
+  { maxLength: 16000 },
+);
 const emit = defineEmits<{
   'update:modelValue': [string];
   'edit-tag': [token: ExpressionToken];
   'toggle-expression': [];
 }>();
 const surface = ref<InstanceType<typeof ExpressionTextEditor>>();
-const frame = ref<HTMLElement>();
+const frame = ref<InstanceType<typeof FieldSegments>>();
 const focused = ref(false);
 const showPreview = computed(
   () =>
@@ -51,20 +61,25 @@ const showPreview = computed(
 );
 const id = useId();
 const sourceOpen = ref(false);
+let closingFromTrigger = false;
 const completionOpen = ref(false);
-const opened = computed(() => sourceOpen.value || completionOpen.value);
-const search = ref('');
 const query = ref('');
 const selected = ref(0);
 const tokenStart = ref(0);
-let caret = { start: props.raw ? props.modelValue.length : 0, end: props.modelValue.length };
-const editing = ref<{ token?: ExpressionToken; text: string; literal: boolean }>();
+const caret = ref({ start: props.raw ? props.modelValue.length : 0, end: props.modelValue.length });
+const editing = ref<{ token?: ExpressionToken; tag: Tag }>();
+const tagKinds = computed<Tag['kind'][]>(() => [
+  ...(props.allowTemplateText || editing.value?.tag.kind === 'text' ? (['text'] as const) : []),
+  ...(props.choices.length ? (['field'] as const) : []),
+  'formula',
+]);
+const quotedStringPattern = /^(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')$/;
+const referencePattern = /^ref\(\s*("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')\s*\)$/;
 
 const tokens = computed(() => {
   if (props.customTokens) return props.customTokens;
-  const choices = new Map(props.choices.map((choice) => [choice.value, choice.label]));
-  for (const choice of props.choices)
-    if (choice.insertion) choices.set(choice.insertion, choice.label);
+  const choices = new Map(props.choices.map((choice) => [choice.value, choice]));
+  for (const choice of props.choices) if (choice.insertion) choices.set(choice.insertion, choice);
   return (source: string): ExpressionToken[] => {
     if (!props.tagged) return [];
     if (props.raw) return lexicalTokens(source, 0, choices);
@@ -77,11 +92,8 @@ const tokens = computed(() => {
         }
         const offset = from;
         from += part.source.length;
-        const direct = choices.get(referenceValue(part.expression));
-        if (direct)
-          return [
-            { from: offset, to: from, label: direct, source: part.source, value: part.expression },
-          ];
+        const direct = tokenContent(part.expression, choices);
+        if (direct) return [{ ...direct, from: offset, to: from, source: part.source }];
         return lexicalTokens(part.source.slice(2, -2), offset + 2, choices);
       });
     } catch {
@@ -89,13 +101,28 @@ const tokens = computed(() => {
     }
   };
 });
-function referenceValue(source: string) {
-  return /^ref\(\s*(["'])([^"']+)\1\s*\)$/.exec(source)?.[2] ?? source;
+function tokenContent(
+  value: string,
+  choices: ReadonlyMap<string, EditorSource>,
+): Pick<ExpressionToken, 'label' | 'title' | 'tag' | 'value'> | undefined {
+  const quotedPath = referencePattern.exec(value)?.[1];
+  const choice = choices.get(quotedPath ? decodeFormulaString(quotedPath) : value);
+  if (choice)
+    return {
+      label: expressionFieldLabel(choice.label),
+      title: choice.label,
+      tag: { kind: 'field', path: choice.value },
+      value,
+    };
+  if (quotedStringPattern.test(value)) {
+    const text = decodeFormulaString(value);
+    return { label: JSON.stringify(text), tag: { kind: 'text', text }, value };
+  }
 }
 function lexicalTokens(
   source: string,
   offset: number,
-  labels: ReadonlyMap<string, string>,
+  choices: ReadonlyMap<string, EditorSource>,
 ): ExpressionToken[] {
   return Array.from(
     source.matchAll(
@@ -103,48 +130,46 @@ function lexicalTokens(
     ),
   ).flatMap((match) => {
     const value = match[0];
-    const label = labels.get(referenceValue(value)) ?? (/^["']/.test(value) ? value : undefined);
+    const content = tokenContent(value, choices);
     const from = match.index + offset;
-    return label === undefined
-      ? []
-      : [{ from, to: from + value.length, label, source: value, value }];
+    return content ? [{ ...content, from, to: from + value.length, source: value }] : [];
   });
 }
 function saveCaret() {
-  caret = surface.value?.selection() ?? caret;
+  caret.value = surface.value?.selection() ?? caret.value;
 }
 function focus(all = false) {
   surface.value?.focus(all);
   saveCaret();
 }
 defineExpose({ focus, insertText });
-function close(open: boolean) {
-  if (open) return;
+function close() {
   sourceOpen.value = false;
   completionOpen.value = false;
 }
-function openSources() {
-  if (document.activeElement === surface.value?.element()) saveCaret();
-  else if (!completionOpen.value && !sourceOpen.value && props.allowTemplateText)
-    caret = { start: props.modelValue.length, end: props.modelValue.length };
-  const closing = sourceOpen.value;
-  sourceOpen.value = !closing;
-  completionOpen.value = false;
-  search.value = '';
-  if (closing) void nextTick(() => focus());
+function setSourceOpen(open: boolean) {
+  if (open) {
+    if (document.activeElement === surface.value?.element()) saveCaret();
+    else if (!completionOpen.value && props.allowTemplateText)
+      caret.value = { start: props.modelValue.length, end: props.modelValue.length };
+    completionOpen.value = false;
+  }
+  sourceOpen.value = open;
+  if (!open && closingFromTrigger) restoreEditorFocus();
+  closingFromTrigger = false;
+}
+function restoreEditorFocus() {
+  void nextTick(() => focus());
 }
 const content = {
   align: 'start' as const,
   sideOffset: 5,
-  onOpenAutoFocus: (event: Event) => {
-    if (completionOpen.value) event.preventDefault();
-  },
+  onOpenAutoFocus: (event: Event) => event.preventDefault(),
   onCloseAutoFocus: (event: Event) => event.preventDefault(),
-  onEscapeKeyDown: () => {
-    void nextTick(() => focus());
-  },
+  onEscapeKeyDown: restoreEditorFocus,
   onInteractOutside: (event: Event) => {
-    if (event.target instanceof Node && frame.value?.contains(event.target)) event.preventDefault();
+    if (event.target instanceof Node && frame.value?.element?.contains(event.target))
+      event.preventDefault();
   },
 };
 function insideExpression(position: number) {
@@ -152,30 +177,45 @@ function insideExpression(position: number) {
   return (props.raw && !props.textTemplate) || before.lastIndexOf('{{') > before.lastIndexOf('}}');
 }
 function insert(value: string, start: number, end: number, back = 0) {
-  close(false);
+  close();
   surface.value?.replace(start, end, value, start + value.length - back);
   saveCaret();
 }
 function insertText(value: string, back = 0) {
-  insert(value, caret.start, caret.end, back);
+  insert(value, caret.value.start, caret.value.end, back);
 }
 function insertSource(source: EditorSource) {
   const expression = props.sourceInsertion
     ? props.sourceInsertion(source)
     : (source.insertion ?? source.value);
   if (!expression) return;
-  insertText(props.raw || insideExpression(caret.start) ? expression : `{{ ${expression} }}`);
+  insertText(props.raw || insideExpression(caret.value.start) ? expression : `{{ ${expression} }}`);
 }
-function insertFunction(name: string, start = caret.start) {
+function insertFunction(name: string, start = caret.value.start) {
   const expression = `${name}()`;
   const direct = insideExpression(start);
-  insert(direct ? expression : `{{ ${expression} }}`, start, caret.end, direct ? 1 : 4);
+  insert(direct ? expression : `{{ ${expression} }}`, start, caret.value.end, direct ? 1 : 4);
 }
+const menu = computed<ExpressionMenuItem[]>(() => [
+  ...(props.menuItems ?? []),
+  ...(props.tagged && props.allowTemplateText && !props.customTokens
+    ? [{ label: uiText('expressionTag_text'), icon: 'i-tabler-typography', onSelect: editText }]
+    : []),
+  ...sourceMenuItems(props.choices, insertSource),
+  ...(props.functions?.length && (!props.textTemplate || insideExpression(caret.value.start))
+    ? [
+        {
+          label: uiText('expressionFunctions'),
+          children: functionMenuItems(props.functions, uiText, insertFunction),
+        },
+      ]
+    : []),
+]);
 const suggestions = computed(() =>
   [
     ...props.choices.map((source) => ({ label: source.label, value: source.value, source })),
     ...(props.functions ?? []).map((name) => ({
-      label: `${name}(…)`,
+      label: functionLabel(name),
       value: name,
       source: undefined,
     })),
@@ -187,11 +227,13 @@ const suggestions = computed(() =>
 );
 function refreshCompletion(source: string, explicit = false) {
   saveCaret();
-  query.value = source.slice(0, caret.start).match(/[A-Za-z_][A-Za-z0-9_.]*$/)?.[0] ?? '';
-  tokenStart.value = caret.start - query.value.length;
+  query.value = source.slice(0, caret.value.start).match(/[A-Za-z_][A-Za-z0-9_.]*$/)?.[0] ?? '';
+  tokenStart.value = caret.value.start - query.value.length;
   selected.value = 0;
   completionOpen.value =
-    insideExpression(caret.start) && (explicit || !!query.value) && suggestions.value.length > 0;
+    insideExpression(caret.value.start) &&
+    (explicit || !!query.value) &&
+    suggestions.value.length > 0;
 }
 function editorInput(source: string) {
   sourceOpen.value = false;
@@ -207,7 +249,7 @@ function choose(index: number) {
     const expression = props.sourceInsertion
       ? props.sourceInsertion(item)
       : (item.insertion ?? item.value);
-    if (expression) insert(expression, tokenStart.value, caret.end);
+    if (expression) insert(expression, tokenStart.value, caret.value.end);
   }
 }
 function keydown(event: KeyboardEvent) {
@@ -232,34 +274,76 @@ function edit(token: ExpressionToken) {
     emit('edit-tag', token);
     return;
   }
-  saveCaret();
-  const value = token.value ?? token.source;
-  editing.value = { token, text: value, literal: false };
+  if (token.tag) {
+    close();
+    saveCaret();
+    editing.value = { token, tag: token.tag };
+  }
 }
 function editText() {
-  close(false);
-  editing.value = { text: '', literal: true };
+  close();
+  editing.value = { tag: { kind: 'text', text: '' } };
 }
-function saveTag() {
+function tagExpression(tag: Tag) {
+  if (tag.kind === 'text')
+    return tag.text?.includes('\0') ? undefined : JSON.stringify(tag.text ?? '');
+  if (tag.kind === 'field') {
+    const field = props.choices.find(({ value }) => tag.path === value);
+    return field?.insertion ?? field?.value;
+  }
+  if (tag.kind === 'formula' && tag.expression?.trim()) return tag.expression;
+}
+function tagChange(tag: Tag) {
   const current = editing.value;
-  if (!current) return;
-  if (current.token) {
-    const { token } = current;
-    const value = token.source.startsWith('{{') ? `{{ ${current.text} }}` : current.text;
-    insert(value, token.from, token.to);
-  } else insertText(`{{ ${JSON.stringify(current.text)} }}`);
+  const expression = tagExpression(tag);
+  if (!current || expression === undefined) return;
+  const token = current.token;
+  const start = token?.from ?? caret.value.start;
+  const end = token?.to ?? caret.value.end;
+  if (token && props.modelValue.slice(start, end) !== token.source) return;
+  if (
+    token &&
+    ((tag.kind === 'field' && current.tag.kind === 'field' && tag.path === current.tag.path) ||
+      (tag.kind === 'text' && current.tag.kind === 'text' && (tag.text ?? '') === current.tag.text))
+  )
+    return { start, end, value: token.source };
+
+  const standalone = token ? !props.raw && token.source.startsWith('{{') : !insideExpression(start);
+  let value = expression;
+  if (standalone) value = `{{ ${expression} }}`;
+  // Replacing an operand with a calculation must preserve its precedence within the outer formula.
+  else if (tag.kind === 'formula' && (start !== 0 || end !== props.modelValue.length))
+    value = `(${expression})`;
+  const limit = Math.max(props.modelValue.length, props.maxLength);
+  if (props.modelValue.length - (end - start) + value.length > limit) return;
+  return { start, end, value };
+}
+function validTag(tag: Tag) {
+  return Boolean(tagChange(tag));
+}
+function saveTag(tag: Tag) {
+  const change = tagChange(tag);
+  if (!change) return;
   editing.value = undefined;
+  const { start, end, value } = change;
+  if (props.modelValue.slice(start, end) === value) restoreEditorFocus();
+  else insert(value, start, end);
 }
 </script>
 
 <template>
-  <component :is="fxLabel ? FieldSegments : 'div'" :aria-label="fxLabel ? label : undefined">
-    <div ref="frame" class="workflow-expression h-full min-w-0">
+  <FieldSegments
+    ref="frame"
+    :aria-label="label"
+    class="expression-input font-sans text-base/5 font-normal md:text-sm/5"
+    input
+    :invalid="Boolean(error)"
+  >
+    <div class="workflow-expression h-full min-w-0">
       <UPopover
-        :open="opened"
+        v-model:open="completionOpen"
         :content="content"
         :ui="{ content: 'w-96 max-w-[calc(100vw-2rem)]' }"
-        @update:open="close"
       >
         <template #anchor>
           <div class="flex h-full min-w-0 items-stretch">
@@ -268,7 +352,7 @@ function saveTag() {
                 v-if="showPreview"
                 data-expression-preview
                 aria-hidden="true"
-                class="pointer-events-none absolute inset-0 overflow-hidden whitespace-pre-wrap break-words px-[9px] py-[5px] text-sm leading-5 text-highlighted"
+                class="expression-input__preview pointer-events-none absolute inset-0 overflow-hidden whitespace-pre-wrap break-words text-highlighted"
                 >{{ preview }}</span
               >
               <ExpressionTextEditor
@@ -289,74 +373,11 @@ function saveTag() {
                 @tag="edit"
               />
             </div>
-            <UButton
-              type="button"
-              size="xs"
-              color="neutral"
-              variant="ghost"
-              icon="i-tabler-list-search"
-              class="min-h-(--workflow-input-height,32px) w-8 shrink-0 justify-center self-stretch rounded-none p-0"
-              :disabled="disabled"
-              :aria-label="uiText('automationsValue1InsertField', label)"
-              :aria-expanded="sourceOpen"
-              :title="uiText('automationsInsertFieldCtrlSpace')"
-              @mousedown.prevent
-              @click="openSources"
-            />
           </div>
         </template>
         <template #content>
-          <section
-            v-if="sourceOpen"
-            class="grid gap-2 p-2"
-            :aria-label="uiText('automationsAvailableFields')"
-          >
-            <UInput
-              v-model="search"
-              :aria-label="uiText('automationsSearchFieldsOrResults')"
-              :placeholder="uiText('automationsFindAFieldOrStep')"
-              icon="i-tabler-search"
-              class="w-full"
-            />
-            <slot
-              name="context"
-              :search="search"
-              :insert="insertText"
-              :close="() => close(false)"
-            />
-            <UButton
-              v-if="tagged && allowTemplateText && !customTokens && !raw"
-              color="neutral"
-              variant="ghost"
-              icon="i-tabler-typography"
-              @click="editText"
-            >
-              {{ uiText('expressionTag_text') }}
-            </UButton>
-            <ExpressionSourceList :items="choices" :search="search" @select="insertSource" />
-            <details
-              v-if="functions?.length && (!textTemplate || insideExpression(caret.start))"
-              class="text-sm"
-            >
-              <summary class="cursor-pointer rounded p-2 hover:bg-elevated">
-                {{ uiText('expressionFunctions') }}
-              </summary>
-              <UButton
-                v-for="name in functions"
-                :key="name"
-                color="neutral"
-                variant="ghost"
-                size="xs"
-                @click="insertFunction(name)"
-                >{{ name }}(…)</UButton
-              >
-            </details>
-            <p class="border-t border-default pt-2 text-xs text-muted">
-              {{ uiText('automationsPressCtrlSpaceForExpressionSuggestions') }}
-            </p>
-          </section>
           <div
-            v-else-if="completionOpen"
+            v-if="completionOpen"
             :id="`${id}-suggestions`"
             role="listbox"
             :aria-label="uiText('automationsExpressionSuggestions')"
@@ -380,33 +401,46 @@ function saveTag() {
           </div>
         </template>
       </UPopover>
-      <UModal
-        v-if="tagged && !customTokens"
-        :open="Boolean(editing)"
-        :title="uiText('expressionEditTag')"
-        @update:open="
-          (value) => {
-            if (!value) editing = undefined;
-          }
-        "
+      <ExpressionTagSettings
+        v-if="editing"
+        :tag="editing.tag"
+        :kinds="tagKinds"
+        :sources="choices"
+        :valid="validTag"
+        @close="editing = undefined"
+        @save="saveTag"
       >
-        <template #body>
-          <UTextarea
-            v-if="editing"
-            v-model="editing.text"
-            :aria-label="uiText(editing.literal ? 'expressionTag_text' : 'expression')"
-            class="w-full"
+        <template #formula="{ value, update }">
+          <ExpressionInput
+            raw
+            :model-value="value"
+            :choices="choices"
+            :functions="functions"
+            :label="uiText('expressionTag_formula')"
+            @update:model-value="update"
           />
         </template>
-        <template #footer>
-          <UButton color="neutral" variant="outline" @click="editing = undefined">{{
-            uiText('cancel')
-          }}</UButton>
-          <UButton @click="saveTag">{{ uiText('save') }}</UButton>
-        </template>
-      </UModal>
+      </ExpressionTagSettings>
     </div>
-    <template v-if="fxLabel" #actions-start>
+    <template #actions>
+      <ExpressionInsertMenu
+        editor
+        :open="sourceOpen"
+        :items="menu"
+        :disabled="disabled"
+        @update:open="setSourceOpen"
+        @escape-key-down="restoreEditorFocus"
+      >
+        <FieldSegmentButton
+          :disabled="disabled"
+          :label="uiText('automationsValue1InsertField', label)"
+          :title="uiText('automationsInsertFieldCtrlSpace')"
+          @mousedown.prevent
+          @click.capture="closingFromTrigger = sourceOpen"
+        />
+      </ExpressionInsertMenu>
+    </template>
+    <template v-if="fxLabel" #fx>
       <ExpressionToggle
         active
         :disabled="fixedFx || disabled"
@@ -414,10 +448,17 @@ function saveTag() {
         @click="emit('toggle-expression')"
       />
     </template>
-  </component>
+  </FieldSegments>
 </template>
 
 <style scoped>
+.expression-input {
+  --expression-content-height: var(--field-segments-content-height);
+  --expression-content-padding: calc(var(--spacing) * 1.5) calc(var(--spacing) * 2.5);
+}
+.expression-input__preview {
+  padding: var(--expression-content-padding);
+}
 .expression-preview-shown :deep(.cm-content) {
   color: transparent;
 }

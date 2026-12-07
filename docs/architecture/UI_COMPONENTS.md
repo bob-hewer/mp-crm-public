@@ -6,6 +6,14 @@ Record editors render through field handlers in [client fields](../../app/client
 
 New views should reuse the application components and theme values and localize user-visible strings. Browser scenarios verify keyboard and pointer interactions, responsive presentation and editing geometry. See [testing](../TESTING.md#user-interface-testing).
 
+## Expression insertion menus
+
+The [shared insertion menu](../../app/client/src/core/ui/ExpressionInsertMenu.vue) opens below its trigger and aligns to its trailing edge when the viewport allows. Sources reached through relations and functions grouped by category use Nuxt UI submenus. Each panel handles viewport collisions at its own anchor. Long lists use a Reka UI scrollbar that overlays the menu viewport and appears during scrolling. This keeps menu items the same width when the scrollbar appears.
+
+The [shared segmented field](../../app/client/src/core/ui/FieldSegments.vue) uses Nuxt UI's FieldGroup and standard Input theme for both literal operands and expressions. The group draws the outline around the value and actions. The final segment is Fx wherever expression mode is available. The [shared picker button](../../app/client/src/core/ui/FieldSegmentButton.vue) opens the insertion menu in expression mode and record selection in a literal relation field. Cards, admin forms and inline table editors set their own control geometry. Validation errors use the error accent for the outline and Fx segment. An underline identifies keyboard focus on Fx.
+
+The [expression editor](../../app/client/src/core/ui/ExpressionInput.vue) uses the ordinary input's typography for editing and preview. Tags align with the adjacent text baseline and use compact labels. Backspace and Delete remove a tag, and activating its button opens the common tag settings with the sources and tag types available in that context. The text editor uses the theme's foreground color for its caret.
+
 ## Local icons
 
 Use [AppIcon](../../app/client/src/core/ui/AppIcon.vue) for application icons, including identifiers read from stored records, navigation and actions. Its catalogue preserves application aliases, legacy `i-tabler-` and `i-lucide-` prefixes and picker spellings such as `align-left2`. Retired Tabler names such as `align-justified` retain the glyph used by their former Tabler Vue aliases. Unknown identifiers use the object glyph. The picker includes outline icons, provides translated labels and search terms for curated entries, and stores the selected ID. Existing filled identifiers still render. The picker adds the next page near the bottom of the scroll area and shows the scrollbar while scrolling.

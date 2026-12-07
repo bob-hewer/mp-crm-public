@@ -147,10 +147,13 @@ function setList(value: unknown) {
         @update:model-value="set('lists', $event)"
         @invalid="errors['lists'] = $event"
       >
-        <template #literal="{ value }"
+        <template #segmented-literal="{ value, fxLabel, toggleExpression, invalid }"
           ><WorkflowRecordPicker
             :model-value="Array.isArray(value) ? value[0] : undefined"
             :objects="['TaskList']"
+            :invalid="invalid"
+            :fx-label="fxLabel"
+            @toggle-expression="toggleExpression"
             @update:model-value="setList"
         /></template>
       </WorkflowValue>

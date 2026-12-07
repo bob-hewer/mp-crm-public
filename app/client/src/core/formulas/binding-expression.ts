@@ -3,8 +3,15 @@ import { publicErrorDescription } from '@core/ui/notification-diagnostics';
 import { formulaFunctions, formulaToken, parseFormula } from '@core/formulas/expression-parser';
 import excelCatalogue from '@resources/calculations/excel-functions.json';
 import { compatible, type ReferenceOption, type ValueType } from './binding-types';
+import {
+  expressionProgramText,
+  expressionSource,
+  expressionSourceText,
+  type ExpressionSource,
+} from './expression-source';
 
-export type WorkflowBinding = { $ref: string } | { $expr: string } | { $template: string };
+export type WorkflowBinding =
+  { $ref: string } | { $expr: ExpressionSource } | { $template: ExpressionSource };
 const conversions: Readonly<Record<string, ValueType>> = {
   number: { kind: 'number' },
   string: { kind: 'text' },
@@ -37,10 +44,18 @@ export function workflowBinding(value: unknown): WorkflowBinding | undefined {
     Object.keys(value).length !== 1
   )
     return undefined;
-  for (const key of ['$ref', '$expr', '$template'] as const)
-    if (key in value && typeof (value as Record<string, unknown>)[key] === 'string')
-      return value as WorkflowBinding;
+  if ('$ref' in value && typeof value.$ref === 'string') return value as WorkflowBinding;
+  if ('$expr' in value && expressionSource.safeParse(value.$expr).success)
+    return value as WorkflowBinding;
+  if ('$template' in value && expressionSource.safeParse(value.$template).success)
+    return value as WorkflowBinding;
   return undefined;
+}
+
+export function workflowBindingVersion(value: WorkflowBinding | undefined): 1 | 2 {
+  if (!value || '$ref' in value) return 1;
+  const source = '$expr' in value ? value.$expr : value.$template;
+  return typeof source === 'string' ? 1 : source.version;
 }
 
 export function referenceExpression(path: string): string {
@@ -60,7 +75,7 @@ export function expressionPreview(source: string, options: readonly ReferenceOpt
         const readable = part.expression.replace(
           /ref\(("(?:[^"\\]|\\.)*")\)|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[A-Za-z_][\w]*(?:\.[A-Za-z_][\w]*)+/g,
           (token: string, quoted?: string) => {
-            const label = labels.get(quoted ? stringToken(quoted) : token);
+            const label = labels.get(quoted ? decodeFormulaString(quoted) : token);
             return label ? `«${label}»` : token;
           },
         );
@@ -73,9 +88,10 @@ export function expressionPreview(source: string, options: readonly ReferenceOpt
 }
 
 export function bindingText(value: WorkflowBinding): string {
-  return '$template' in value
-    ? value.$template
-    : `{{ ${'$expr' in value ? value.$expr : referenceExpression(value.$ref)} }}`;
+  if ('$template' in value) return expressionSourceText(value.$template);
+  const expression =
+    '$expr' in value ? expressionProgramText(value.$expr) : referenceExpression(value.$ref);
+  return `{{ ${expression} }}`;
 }
 
 export function templateParts(source: string): TemplatePart[] {
@@ -112,14 +128,17 @@ export function templateParts(source: string): TemplatePart[] {
 }
 
 /** Called only in explicit fx mode: ordinary strings never acquire expression semantics. */
-export function expressionBinding(source: string): WorkflowBinding {
+export function expressionBinding(source: string, version: 1 | 2 = 1): WorkflowBinding {
   try {
     const parts = templateParts(source.trim());
-    if (parts.length === 1 && 'expression' in parts[0]!) return { $expr: parts[0].expression };
+    if (parts.length === 1 && 'expression' in parts[0]!) {
+      const expression = parts[0].expression;
+      return { $expr: version === 1 ? expression : { source: expression, version } };
+    }
   } catch {
     /* Keep an incomplete template editable; validation reports the error. */
   }
-  return { $template: source };
+  return { $template: version === 1 ? source : { source, version } };
 }
 
 function tokens(source: string): string[] {
@@ -139,7 +158,7 @@ function tokens(source: string): string[] {
   return result;
 }
 
-function stringToken(token: string): string {
+export function decodeFormulaString(token: string): string {
   return token.slice(1, -1).replace(/\\(u[\da-fA-F]{4}|.)/g, (_match, escape: string) => {
     if (escape.startsWith('u')) return String.fromCharCode(Number.parseInt(escape.slice(1), 16));
     return (
@@ -162,6 +181,7 @@ function referencePath(path: string): string {
 export function analyzeExpression(
   source: string,
   sources: readonly ReferenceOption[] = [],
+  version: 1 | 2 = 1,
 ): Analysis {
   if (!source.trim() || source.length > 4096)
     throw new LocalizedError('automationsAnExpressionMustContain1To4');
@@ -188,7 +208,7 @@ export function analyzeExpression(
         throw new LocalizedError('automationsRefTakesASingleQuotedPath');
       // String escape validation remains owned by the canonical parser.
       parseFormula(argument);
-      add(stringToken(argument));
+      add(decodeFormulaString(argument));
       index += 3;
     } else if (roots.has(token)) {
       let path = token;
@@ -213,7 +233,7 @@ export function analyzeExpression(
   const dependencies = [...new Set(parsed.map((name) => refs.get(name)!))];
   if (dependencies.length > 16)
     throw new LocalizedError('automationsAnExpressionCanReferenceUpTo16');
-  return { dependencies, type: expressionType(adapted, refs, sources) };
+  return { dependencies, type: expressionType(adapted, refs, sources, version) };
 }
 
 const numeric = (type?: ValueType) =>
@@ -256,6 +276,7 @@ function expressionType(
   parts: string[],
   refs: Map<string, string>,
   sources: readonly ReferenceOption[],
+  version: 1 | 2,
 ): ValueType | undefined {
   const priority: Record<string, number> = {
     '??': 1,
@@ -274,6 +295,7 @@ function expressionType(
     '/': 7,
     '%': 7,
   };
+  const empty = (type?: ValueType) => version === 2 && type?.kind === 'null' && !type.many;
   let cursor = 0;
   const parse = (minimum = 0): ValueType | undefined => {
     const token = parts[cursor++]!;
@@ -283,8 +305,8 @@ function expressionType(
       cursor++;
     } else if (['!', '+', '-'].includes(token)) {
       const operand = parse(8);
-      result =
-        token === '!' ? { kind: 'boolean' } : numeric(operand) ? { kind: 'number' } : undefined;
+      if (token === '!') result = { kind: 'boolean' };
+      else if (numeric(operand) || empty(operand)) result = { kind: 'number' };
     } else if (token === '[') {
       const items: (ValueType | undefined)[] = [];
       if (parts[cursor] !== ']')
@@ -354,8 +376,10 @@ function expressionType(
       } else if (operator === '??') result = joinType(result, right);
       else if (['||', '&&', '==', '!=', '<', '<=', '>', '>='].includes(operator))
         result = { kind: 'boolean' };
-      else if (numeric(result) && numeric(right)) result = { kind: 'number' };
-      else if (operator === '+' && text(result) && text(right)) result = { kind: 'text' };
+      else if ((numeric(result) || empty(result)) && (numeric(right) || empty(right)))
+        result = { kind: 'number' };
+      else if (operator === '+' && (text(result) || empty(result)) && (text(right) || empty(right)))
+        result = { kind: 'text' };
       else if (result && right)
         throw new LocalizedError('automationsArithmeticRequiresNumericValues');
       else result = undefined;
@@ -380,9 +404,11 @@ export function bindingAnalysis(
       dependencies: [referencePath(value.$ref)],
       type: sourceType(value.$ref, sources),
     };
-  if ('$expr' in value) return analyzeExpression(value.$expr, sources);
-  const analyses = templateParts(value.$template).flatMap((part) =>
-    'expression' in part ? [analyzeExpression(part.expression, sources)] : [],
+  const version = workflowBindingVersion(value);
+  if ('$expr' in value)
+    return analyzeExpression(expressionProgramText(value.$expr), sources, version);
+  const analyses = templateParts(expressionSourceText(value.$template)).flatMap((part) =>
+    'expression' in part ? [analyzeExpression(part.expression, sources, version)] : [],
   );
   if (
     analyses.some(

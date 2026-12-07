@@ -12,4 +12,5 @@ export const fieldRuleContext: InjectionKey<{
   metadata?: ComputedRef<ObjectDescriptor | undefined>;
   record?: ComputedRef<RecordEnvelope | undefined>;
   draftRecordId?: ComputedRef<string | undefined>;
+  draftReady?: ComputedRef<boolean>;
 }> = Symbol('field rule values');

@@ -140,13 +140,17 @@ def _expression_value(
     values: Mapping[str, object],
     definition: ObjectDefinition,
     context: ConditionContext,
+    *,
+    strict_arithmetic: bool = False,
 ) -> object:
     sources = dict(values)
     for path in filter_expression.paths(source_expression):
         if path in values and "." not in path and values[path] is not None:
             sources[path] = decode(readable_field(definition, path), values[path])
     sources.update(context.sources or {})
-    return filter_expression.result(source_expression, sources)
+    return filter_expression.result(
+        source_expression, sources, strict_arithmetic=strict_arithmetic
+    )
 
 
 def _dynamic_matches(  # noqa: C901, PLR0911 - shared typed operand dispatch
@@ -189,7 +193,13 @@ def _dynamic_matches(  # noqa: C901, PLR0911 - shared typed operand dispatch
             now.astimezone(zone).year,
         )
     if operand.expression is not None:
-        right = _expression_value(operand.expression, values, definition, context)
+        right = _expression_value(
+            operand.expression,
+            values,
+            definition,
+            context,
+            strict_arithmetic=operand.strict_arithmetic,
+        )
     elif operand.context == "current_date":
         right = now.astimezone(ZoneInfo(operand.time_zone)).date()
     elif operand.context == "current_datetime":

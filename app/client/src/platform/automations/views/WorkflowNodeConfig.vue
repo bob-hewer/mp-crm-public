@@ -16,9 +16,10 @@ import type { ReferenceOption, ValueType } from '../application/reference-option
 import WorkflowActorPicker from './WorkflowActorPicker.vue';
 import { referenceOptions } from '../application/reference-options';
 import {
-  approvalChoiceSchema,
+  authoredApprovalChoiceSchema,
+  authoredHumanFieldSchema,
   defaultApprovalChoices,
-  humanFieldSchema,
+  type AuthoredHumanField,
 } from '../application/human-tasks-api';
 import WorkflowTaskFields from './WorkflowTaskFields.vue';
 import WorkflowScheduleValue from './WorkflowScheduleValue.vue';
@@ -130,12 +131,32 @@ const otherValues = computed(() =>
     Object.entries(values.value).filter(([key]) => !specializedKeys.value.has(key)),
   ),
 );
-const fields = computed(() => {
-  const parsed = humanFieldSchema.array().safeParse(props.node.config['fields'] ?? []);
-  return parsed.success ? parsed.data : [];
+const rawFields = computed((): unknown[] => {
+  const fields = props.node.config['fields'];
+  return Array.isArray(fields) ? fields : [];
 });
+const fields = computed(() =>
+  rawFields.value.flatMap((field, index) => {
+    const parsed = authoredHumanFieldSchema.safeParse(field);
+    return parsed.success ? [{ field: parsed.data, index }] : [];
+  }),
+);
+function changeField(index: number, field: AuthoredHumanField) {
+  set(
+    'fields',
+    rawFields.value.map((item, i) => (i === index ? field : item)),
+  );
+}
+function removeField(index: number) {
+  set(
+    'fields',
+    rawFields.value.filter((_, i) => i !== index),
+  );
+}
 const approvalChoices = computed(() => {
-  const parsed = approvalChoiceSchema.array().safeParse(props.node.config['approvalChoices']);
+  const parsed = authoredApprovalChoiceSchema
+    .array()
+    .safeParse(props.node.config['approvalChoices']);
   return parsed.success && parsed.data.length ? parsed.data : defaultApprovalChoices;
 });
 function approvalChoice(approved: boolean) {
@@ -149,7 +170,7 @@ function allowApproval(approved: boolean, allowed: boolean) {
       : approvalChoices.value.filter((choice) => choice.approved !== approved),
   );
 }
-function setApprovalLabel(approved: boolean, label: string) {
+function setApprovalLabel(approved: boolean, label: unknown) {
   set(
     'approvalChoices',
     approvalChoices.value.map((choice) =>
@@ -507,18 +528,37 @@ function addField(key: string) {
             :label="approved ? uiText('approve') : uiText('reject')"
             @update:model-value="allowApproval(approved, $event === true)"
           />
-          <UInput
+          <WorkflowValue
             v-if="approvalChoice(approved)"
             :model-value="approvalChoice(approved)?.label"
-            :aria-label="
+            :sources="references"
+            :label="
               approved
                 ? uiText('automationsApproveButtonText')
                 : uiText('automationsRejectButtonText')
             "
-            :placeholder="uiText('automationsButtonLabel')"
-            maxlength="120"
-            @update:model-value="setApprovalLabel(approved, String($event))"
-          />
+            literal-default=""
+            text-only
+            hide-label
+            @update:model-value="setApprovalLabel(approved, $event)"
+            @invalid="invalidFields[`config:approval:${approved}`] = $event"
+          >
+            <template #literal="{ value, update }">
+              <UInput
+                :aria-label="
+                  approved
+                    ? uiText('automationsApproveButtonText')
+                    : uiText('automationsRejectButtonText')
+                "
+                :model-value="String(value ?? '')"
+                :placeholder="uiText('automationsButtonLabel')"
+                maxlength="120"
+                variant="none"
+                class="w-full"
+                @update:model-value="update(String($event))"
+              />
+            </template>
+          </WorkflowValue>
         </div>
       </fieldset>
       <WorkflowValue
@@ -556,34 +596,27 @@ function addField(key: string) {
       </WorkflowValue>
       <div class="space-y-3">
         <HumanFieldSettings
-          v-for="(field, index) in fields"
+          v-for="{ field, index } in fields"
           :key="index"
           :field="field"
           :index="index"
           :objects="objects"
+          :sources="references"
           :allow-collection="node.kind === 'form'"
-          @change="
-            set(
-              'fields',
-              fields.map((item, i) => (i === index ? $event : item)),
-            )
-          "
-          @remove="
-            set(
-              'fields',
-              fields.filter((_, i) => i !== index),
-            )
-          "
+          @change="changeField(index, $event)"
+          @remove="removeField(index)"
+          @invalid="invalidFields[`config:human:${index}`] = $event"
         />
         <UButton
+          v-if="!workflowBinding(node.config['fields'])"
           variant="outline"
           color="neutral"
           size="sm"
           @click="
             set('fields', [
-              ...fields,
+              ...rawFields,
               {
-                key: `field_${fields.length + 1}`,
+                key: `field_${rawFields.length + 1}`,
                 label: uiText('importNewField'),
                 kind: 'short_text',
                 required: true,

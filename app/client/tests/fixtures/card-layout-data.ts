@@ -49,6 +49,7 @@ export const owner: ObjectDescriptor = {
   ]),
   key: 'Order',
   titleField: 'title',
+  modelRevision: 'a'.repeat(64),
   relations: [
     {
       sourceObject: 'Order',

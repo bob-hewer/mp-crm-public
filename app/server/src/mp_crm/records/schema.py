@@ -59,6 +59,7 @@ from mp_crm.orm.factory_schema import (
     store_factory_baseline,
 )
 from mp_crm.orm.field_editing import install_field_editing
+from mp_crm.orm.generated_drafts import move_draft_allocation
 from mp_crm.orm.integrations.schema import IntegrationEventSchema
 from mp_crm.orm.pipelines import install_pipelines
 from mp_crm.orm.presentation.layout_publication import apply_layouts, prepare_layouts
@@ -931,6 +932,9 @@ class SchemaApplier:
             )
             for retype in change.expression_retypes:
                 await move_expression_state(connection, retype)
+                await move_draft_allocation(
+                    connection, change.definition.id, retype.before.id, retype.after.id
+                )
 
             presence_changes.update(
                 await connection.run_sync(migrate_field_presence, change.definition)

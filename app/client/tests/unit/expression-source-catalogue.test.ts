@@ -77,13 +77,11 @@ describe('condition and analytics source catalogues', () => {
   });
   it('offers the current year for equality and suppresses session context in field rules', async () => {
     const view = await editor(source, 1, 'eq');
-    // Mount the contextual slot by opening the field list.
-    await view.get('button[aria-expanded]').trigger('click');
-    await flushPromises();
     const context = () =>
-      [...document.querySelectorAll<HTMLButtonElement>('button[data-source]')].map(
-        (button) => button.dataset.source ?? '',
-      );
+      view
+        .getComponent(ExpressionInput)
+        .props('menuItems')
+        ?.flatMap((item) => item.source ?? '') ?? [];
     expect(context().some((item) => item.includes('current_year'))).toBe(true);
     await view.setProps({ operator: 'lt' });
     expect(context().some((item) => item.includes('current_year'))).toBe(false);

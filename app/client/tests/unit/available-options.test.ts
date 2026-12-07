@@ -315,6 +315,36 @@ describe('shared available options in real controls', () => {
     expect(view.emitted('save')).toBeUndefined();
   });
 
+  it('passes the draft identity without echoing reserved generated values as writable fields', async () => {
+    const setup = fixture();
+    const option = choice();
+    option.config['optionRules'] = [
+      { conditions: [{ field: 'serial', op: 'eq', value: '000001' }], optionKeys: ['a'] },
+    ];
+    const model = object([
+      field('serial', 'auto_number', { writable: false, uiEditable: false }),
+      option,
+    ]);
+    const draftRecordId = crypto.randomUUID();
+    const view = mount(RecordForm, {
+      global: setup.global,
+      props: {
+        descriptor: model,
+        draftRecordId,
+        generatedDraft: { values: { serial: '000001' }, expressionNumbers: {} },
+        draftPending: true,
+      },
+    });
+    closers.push(() => view.unmount());
+    await flushPromises();
+    expect(setup.calls).toEqual([]);
+    await view.setProps({ draftPending: false });
+    await flushPromises();
+    expect(setup.calls).toHaveLength(1);
+    expect(setup.calls[0]?.draftRecordId).toBe(draftRecordId);
+    expect(setup.calls[0]?.values).not.toHaveProperty('serial');
+  });
+
   it('deduplicates identical mounted choices and refreshes only declared related dependencies', async () => {
     const setup = fixture(async () => result(['a'], ['old'], ['Company']));
     const metadata = object([field('country'), choice()]);

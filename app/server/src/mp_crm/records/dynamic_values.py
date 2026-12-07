@@ -4,9 +4,14 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from mp_crm.calculations.errors import CalculationError
+from mp_crm.calculations.expression_source import (
+    STRICT_EXPRESSION_VERSION,
+    parse_expression_source,
+)
 from mp_crm.core.contracts.value_shapes import is_string_object
 from mp_crm.records.condition_types import condition_types
 from mp_crm.records.errors import fail_value
@@ -32,6 +37,11 @@ class DynamicOperand:
     object_key: str | None = None
     time_zone: str = "UTC"
     expression: str | None = None
+    expression_version: Literal[1, 2] = 1
+
+    @property
+    def strict_arithmetic(self) -> bool:
+        return self.expression_version == STRICT_EXPRESSION_VERSION
 
     @property
     def paths(self) -> tuple[str, ...]:
@@ -47,14 +57,18 @@ class DynamicOperand:
 
 
 def _expression_operand(raw: dict[str, object]) -> DynamicOperand:
-    source = raw["$expr"]
-    if set(raw) != {"$expr"} or not isinstance(source, str):
+    if set(raw) != {"$expr"}:
         fail_value("Invalid filter expression")
+    try:
+        payload = parse_expression_source(raw["$expr"])
+    except CalculationError as error:
+        fail_value(str(error))
 
-    node = parsed(source)
-    if node.kind == "reference":
+    source = payload.program_source
+    node = parsed(source, strict_arithmetic=payload.strict_arithmetic)
+    if node.kind == "reference" and not payload.strict_arithmetic:
         return DynamicOperand(path=str(node.value).removeprefix(PREFIX))
-    return DynamicOperand(expression=source)
+    return DynamicOperand(expression=source, expression_version=payload.version)
 
 
 def dynamic_operand(raw: object) -> DynamicOperand | None:
