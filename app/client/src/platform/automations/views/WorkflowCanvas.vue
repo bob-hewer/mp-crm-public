@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { translateUi, useUiText } from '@core/i18n/ui-text';
-import { computed, ref, shallowRef, watch } from 'vue';
+import { computed, ref, shallowRef, watch, type ComponentPublicInstance } from 'vue';
+import { Feedback } from '@dnd-kit/dom';
 import { VueFlow, useVueFlow, MarkerType, type Connection, type Edge } from '@vue-flow/core';
 import { Background } from '@vue-flow/background';
 import { Controls } from '@vue-flow/controls';
@@ -8,6 +9,7 @@ import UButton from '@nuxt/ui/components/Button.vue';
 import UInput from '@nuxt/ui/components/Input.vue';
 import USelect from '@nuxt/ui/components/Select.vue';
 import AppIcon from '@core/ui/AppIcon.vue';
+import { usePointerDrag } from '@core/ui/use-pointer-drag';
 import { cloneJson } from '@core/value/clone-json';
 import WorkflowConnection from './WorkflowConnection.vue';
 import WorkflowNodeView from './WorkflowNode.vue';
@@ -284,13 +286,27 @@ function add(item: PaletteItem, position?: WorkflowNode['position']) {
     insertion.value = undefined;
   }
 }
-function drop(event: DragEvent) {
-  const id = event.dataTransfer?.getData('application/workflow-node');
-  const item = palette.flatMap((group) => group.items).find((entry) => entry.id === id);
-  if (item) add(item, screenToFlowCoordinate({ x: event.clientX, y: event.clientY }));
-}
-function drag(event: DragEvent, id: string) {
-  event.dataTransfer?.setData('application/workflow-node', id);
+const canvas = ref<HTMLElement>();
+const paletteDrag = usePointerDrag(
+  (_event, id) => {
+    const target = canvas.value;
+    const item = palette.flatMap((group) => group.items).find((entry) => entry.id === id);
+    if (!target || !item) return;
+    return {
+      accepts(event) {
+        const hit = target.ownerDocument.elementFromPoint(event.clientX, event.clientY);
+        return target.contains(hit);
+      },
+      finish(release) {
+        if (release) add(item, screenToFlowCoordinate({ x: release.clientX, y: release.clientY }));
+      },
+    };
+  },
+  'any',
+  { plugins: [Feedback.configure({ feedback: 'clone', dropAnimation: null })] },
+);
+function bindPaletteItem(id: string, value: Element | ComponentPublicInstance | null) {
+  paletteDrag.bind(id, value instanceof Element ? value : (value?.$el ?? null));
 }
 function remove() {
   if (selectedId.value) apply(removeWorkflowNode(current.value, selectedId.value));
@@ -335,19 +351,18 @@ function arrange() {
         <UButton
           v-for="item in group.items"
           :key="item.id"
-          draggable="true"
+          :ref="(element) => bindPaletteItem(item.id, element)"
           color="neutral"
           variant="ghost"
           size="sm"
           class="workflow-palette-item"
-          @dragstart="drag($event, item.id)"
           @click="add(item)"
         >
           <AppIcon :name="item.icon" :size="15" /><span>{{ item.label }}</span>
         </UButton>
       </template>
     </aside>
-    <div class="workflow-canvas" @drop.prevent="drop" @dragover.prevent>
+    <div ref="canvas" class="workflow-canvas">
       <VueFlow
         v-model:nodes="nodes"
         v-model:edges="edges"
@@ -493,6 +508,7 @@ function arrange() {
   justify-content: flex-start;
   gap: 8px;
   cursor: grab;
+  touch-action: none;
   text-align: left;
   white-space: nowrap;
 }

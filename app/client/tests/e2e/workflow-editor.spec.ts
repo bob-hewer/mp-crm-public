@@ -440,3 +440,58 @@ test('numeric mappings offer only compatible predecessor results', async ({ page
   ).not.toHaveValue('null');
   await expect(page.getByRole('textbox', { name: /путь к значению/ })).toHaveCount(0);
 });
+
+test('workflow palette applies one accepted touch drag and preserves click to add', async ({
+  browser,
+}) => {
+  const page = await browser.newPage({ hasTouch: true, viewport: { width: 1400, height: 900 } });
+  try {
+    await page.goto(`${fixture}/tests/fixtures/workflow-editor.html`);
+    const palette = page.locator('.workflow-palette');
+    const source = palette.getByRole('button', { name: 'HTTP-запрос', exact: true });
+    const pane = page.locator('.vue-flow__pane');
+    const graph = page.locator('.vue-flow__node');
+    await expect(graph).toHaveCount(1);
+    const original = await graph.count();
+    await source.scrollIntoViewIfNeeded();
+    const from = (await source.boundingBox())!;
+    const to = (await pane.boundingBox())!;
+    const session = await page.context().newCDPSession(page);
+    const start = { x: from.x + from.width / 2, y: from.y + from.height / 2 };
+    const end = { x: to.x + to.width * 0.4, y: to.y + to.height * 0.4 };
+    expect(
+      await source.evaluate(
+        (element, center) => element.contains(document.elementFromPoint(center.x, center.y)),
+        start,
+      ),
+    ).toBe(true);
+    expect(
+      await page.evaluate(
+        (center) =>
+          Boolean(document.elementFromPoint(center.x, center.y)?.closest('.workflow-canvas')),
+        end,
+      ),
+    ).toBe(true);
+    async function touch(
+      type: 'touchStart' | 'touchMove' | 'touchEnd' | 'touchCancel',
+      point?: { x: number; y: number },
+    ) {
+      await session.send('Input.dispatchTouchEvent', {
+        type,
+        touchPoints: point ? [{ ...point, id: 1 }] : [],
+      });
+    }
+    await touch('touchStart', start);
+    await touch('touchMove', end);
+    await touch('touchCancel');
+    await expect(graph).toHaveCount(original);
+    await touch('touchStart', start);
+    await touch('touchMove', end);
+    await touch('touchEnd');
+    await expect(graph).toHaveCount(original + 1);
+    await palette.getByRole('button', { name: 'HTTP-запрос', exact: true }).click();
+    await expect(graph).toHaveCount(original + 2);
+  } finally {
+    await page.close();
+  }
+});
