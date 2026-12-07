@@ -92,6 +92,7 @@ export class TaskSchedules {
       values: RecordValues;
       timeZone?: string;
     },
+    canDispatch?: () => boolean,
   ) {
     const path = '/api/records/Task/' + segment(id) + '/schedule/';
     let selected: 'move' | 'shorten' | undefined;
@@ -108,11 +109,13 @@ export class TaskSchedules {
       ...(Object.keys(bookingChoices).length ? { bookingChoices } : {}),
       ...(parents.size ? { confirmParentDeadlines: [...parents] } : {}),
     });
-    const preview = () =>
-      this.http.request(path + 'preview', previewSchema, {
+    const preview = () => {
+      if (canDispatch?.() === false) throw new CommandCancelledError();
+      return this.http.request(path + 'preview', previewSchema, {
         method: 'POST',
         body: parameters(),
       });
+    };
     let plan = await preview();
     while (plan.conflicts.length) {
       const conflict = plan.conflicts[0]!;
@@ -137,6 +140,7 @@ export class TaskSchedules {
       plan = await preview();
     }
     if (plan.changes.some((change) => change.id !== id)) await this.ask(plan);
+    if (canDispatch?.() === false) throw new CommandCancelledError();
     const result = await this.http.request(path + 'apply', appliedSchema, {
       method: 'POST',
       body: { ...parameters(), expectedVersions: plan.expectedVersions },

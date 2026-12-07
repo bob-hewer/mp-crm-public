@@ -1,5 +1,15 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, watch, ref, shallowRef, useId } from 'vue';
+import {
+  computed,
+  nextTick,
+  onBeforeUnmount,
+  onMounted,
+  reactive,
+  watch,
+  ref,
+  shallowRef,
+  useId,
+} from 'vue';
 import { Temporal } from 'temporal-polyfill';
 import UButton from '@nuxt/ui/components/Button.vue';
 import UInput from '@nuxt/ui/components/Input.vue';
@@ -40,6 +50,7 @@ const errorMessage = computed(() =>
 const zone = ref('UTC');
 const draft = defineModel<ReminderDraft[]>('draft');
 const rows = ref<ReminderDraft[]>(draft.value ?? []);
+const incompleteRows = reactive(new Set<number>());
 watch(
   rows,
   (value) => {
@@ -77,7 +88,12 @@ const rules = computed<ReminderRule[] | undefined>(() => {
   return result;
 });
 
+function setIncomplete(id: number, value: boolean) {
+  if (value) incompleteRows.add(id);
+  else incompleteRows.delete(id);
+}
 function parse(row: ReminderDraft) {
+  if (row.kind === 'at_time' && incompleteRows.has(row.id)) return;
   try {
     const rule =
       row.kind !== 'at_time'
@@ -196,9 +212,19 @@ function add() {
   rows.value.push(row);
 }
 onMounted(edit);
-watch(rules, () => {
-  if (!props.record) emit('rules', rules.value);
-  else if (dirty.value && rules.value) void save();
+watch(
+  rules,
+  () => {
+    if (!props.record) emit('rules', rules.value);
+    else if (dirty.value && rules.value) void save();
+  },
+  { immediate: true },
+);
+
+onBeforeUnmount(() => {
+  if (props.record || !incompleteRows.size) return;
+  incompleteRows.clear();
+  emit('rules', rules.value);
 });
 
 async function save() {
@@ -328,6 +354,7 @@ async function save() {
           :label="t('taskReminderAtTime')"
           :invalid="invalid || Boolean(errorMessage)"
           :described-by="describedBy ?? (errorMessage ? errorId : undefined)"
+          @incomplete="setIncomplete(row.id, $event)"
           @change="
             row.at = String($event);
             dirty = true;

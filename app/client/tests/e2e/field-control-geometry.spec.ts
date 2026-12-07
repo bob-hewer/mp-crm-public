@@ -293,3 +293,39 @@ test('autocomplete reserves space for both its picker and copy control', async (
   await input.focus();
   await expect(input).toHaveAttribute('aria-expanded', 'true');
 });
+
+test('card editors use the persisted date pattern for order, literals and month names', async ({
+  page,
+}) => {
+  await page.goto(`${fixture}/tests/fixtures/card-geometry.html?date-format`);
+  await page.locator('[data-open-standard]').click();
+  const segments = (key: string) =>
+    page.locator(`.record-field-shell[data-field-key="${key}"] [data-segment]`);
+  const contents = (key: string) =>
+    segments(key).evaluateAll((nodes) => nodes.map((node) => node.textContent).join(''));
+  await expect.poll(() => contents('start')).toBe('2028/02/29');
+  await expect.poll(() => contents('deadline')).toBe('2026/нояб./30, 11-30');
+  const month = segments('deadline').and(page.locator('[data-segment="month"]'));
+  await month.click();
+  const day = segments('deadline').and(page.locator('[data-segment="day"]'));
+  await month.press('ArrowRight');
+  await expect(day).toBeFocused();
+  await expect.poll(() => contents('deadline')).toBe('2026/нояб./30, 11-30');
+});
+
+test('selecting today repairs a partially edited date in the card', async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2028-02-29T12:00:00Z'));
+  await page.goto(`${fixture}/tests/fixtures/card-geometry.html?date-format`);
+  await page.locator('[data-open-standard]').click();
+  const date = page.locator('.record-field-shell[data-field-key="start"] .field-temporal-control');
+  const month = date.locator('[data-segment="month"]');
+  await month.focus();
+  await expect(month).toBeFocused();
+  const today = page.getByRole('button', { name: /^(Сегодня|Today)$/ });
+  await expect(today).toBeVisible();
+  await month.press('Backspace');
+  await expect(month).toHaveAttribute('data-placeholder', '');
+  await today.click();
+  await expect(month).toHaveText('02');
+  await expect(date).not.toHaveAttribute('aria-invalid', 'true');
+});

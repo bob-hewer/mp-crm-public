@@ -15,6 +15,7 @@ import type { RecordEnvelope } from '@core/records/contracts';
 import type { RelationDescriptor } from '@core/metadata/contracts';
 import { field, object } from '../unit/fixtures';
 const preferences = usePreferences();
+const formattedDates = new URLSearchParams(location.search).has('date-format');
 const mobile = useMobileLayout();
 const opened = ref(false);
 const full = ref(false);
@@ -34,8 +35,12 @@ const allFields = [
   field('email', 'email'),
   field('url', 'url'),
   field('amount', 'currency', { config: { currency: 'RUB' } }),
-  field('start', 'date'),
-  field('deadline', 'datetime'),
+  field('start', 'date', formattedDates ? { config: { displayFormat: 'yyyy/mm/dd' } } : {}),
+  field(
+    'deadline',
+    'datetime',
+    formattedDates ? { config: { displayFormat: 'yyyy/mmm/dd, HH-mm' } } : {},
+  ),
   field('duration', 'duration'),
   field('createdByUser', 'relation', { computed: true, writable: false, uiEditable: false }),
   field('createdBy', 'short_text', {
@@ -101,7 +106,7 @@ const record: RecordEnvelope = {
     email: 'alexey@example.com',
     url: 'https://example.com/record',
     amount: '15000',
-    start: '2026-11-30',
+    start: formattedDates ? '2028-02-29' : '2026-11-30',
     deadline: '2026-11-30T14:30:00+03:00',
     duration: '3600',
     done: false,
