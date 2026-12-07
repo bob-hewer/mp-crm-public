@@ -1,5 +1,6 @@
 import { icons as tabler } from '@iconify-json/tabler';
 import { addCollection, getIcon } from '@iconify/vue';
+import ts from 'typescript';
 import type { Plugin } from 'vite';
 import { curatedIcons } from '../src/core/ui/curated-icons.ts';
 import supportedNames from './tabler-icon-names.json' with { type: 'json' };
@@ -53,6 +54,57 @@ function iconModule(names: readonly string[]) {
   return `export const icons = ${JSON.stringify(Object.fromEntries(entries))};`;
 }
 
+function catalogueModule(sources: ReadonlyMap<string, readonly string[]>) {
+  const { factory } = ts;
+  const importKeyword = factory.createToken(ts.SyntaxKind.ImportKeyword);
+  if (!ts.isExpression(importKeyword))
+    throw new Error('Unable to create a Tabler import expression');
+  // Vite needs a string literal in each import so the partitions remain lazy.
+  const partitions = Array.from(sources, ([key, names]) =>
+    factory.createObjectLiteralExpression([
+      factory.createPropertyAssignment(
+        'names',
+        factory.createArrayLiteralExpression(
+          names.map((name) => factory.createStringLiteral(name)),
+        ),
+      ),
+      factory.createPropertyAssignment(
+        'load',
+        factory.createArrowFunction(
+          undefined,
+          undefined,
+          [],
+          undefined,
+          undefined,
+          factory.createCallExpression(importKeyword, undefined, [
+            factory.createStringLiteral(namespace + key),
+          ]),
+        ),
+      ),
+    ]),
+  );
+  const declaration = factory.createVariableStatement(
+    [factory.createModifier(ts.SyntaxKind.ExportKeyword)],
+    factory.createVariableDeclarationList(
+      [
+        factory.createVariableDeclaration(
+          'partitions',
+          undefined,
+          undefined,
+          factory.createArrayLiteralExpression(partitions, true),
+        ),
+      ],
+      ts.NodeFlags.Const,
+    ),
+  );
+  const file = factory.createSourceFile(
+    [declaration],
+    factory.createToken(ts.SyntaxKind.EndOfFileToken),
+    ts.NodeFlags.None,
+  );
+  return ts.createPrinter().printFile(file);
+}
+
 export function tablerIcons(): Plugin {
   const eager = new Set<string>(eagerNames);
   const optional = supportedNames.filter((name) => !eager.has(name));
@@ -65,10 +117,7 @@ export function tablerIcons(): Plugin {
     sources.set(`partition/${names[0]}`, names);
   }
 
-  const catalogue = [...sources].map(
-    ([key, names]) =>
-      `{names:${JSON.stringify(names)},load:()=>import(${JSON.stringify(namespace + key)})}`,
-  );
+  const catalogue = catalogueModule(sources);
   sources.set('eager', eagerNames);
   sources.set('markdown', markdownNames);
 
@@ -83,7 +132,7 @@ export function tablerIcons(): Plugin {
     load(id) {
       if (!id.startsWith(`\0${namespace}`)) return;
       const key = id.slice(namespace.length + 1);
-      if (key === 'catalogue') return `export const partitions = [${catalogue.join(',')}];`;
+      if (key === 'catalogue') return catalogue;
       const names = sources.get(key);
       if (!names) this.error(`Unknown local Tabler module "${key}"`);
       return iconModule(names);
