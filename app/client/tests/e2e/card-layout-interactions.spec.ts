@@ -158,6 +158,33 @@ test('the same field can swap A to B to A to C and back again in a later drag', 
   await page.screenshot({ path: info.outputPath('field-repeated-swaps.png') });
 });
 
+test('a held field crosses the displaced field at its current midpoint', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const card = await open(page);
+  const row = card.locator('[data-card-row="details-row"]');
+  const name = row.locator('[data-widget-id="name"]');
+  const quantity = row.locator('[data-widget-id="quantity"]');
+  const order = () => ids(row.locator('.card-row-widget'), 'data-widget-id');
+  const original = await order();
+  const canonical = await page.locator('[data-layout-source]').textContent();
+  await start(page, name.locator('.record-field-heading > :first-child'));
+  const initial = (await quantity.boundingBox())!;
+  await page.mouse.move(initial.x + initial.width * 0.8, initial.y + initial.height / 2);
+  await expect.poll(order).toEqual(['quantity', 'name', 'unit']);
+
+  const displaced = (await quantity.boundingBox())!;
+  expect(displaced.x).toBeLessThan(initial.x);
+  await page.mouse.move(displaced.x + displaced.width * 0.75, displaced.y + displaced.height / 2);
+  expect(await order()).toEqual(['quantity', 'name', 'unit']);
+  await page.mouse.move(displaced.x + displaced.width * 0.25, displaced.y + displaced.height / 2);
+  await expect.poll(order).toEqual(original);
+  await page.mouse.up();
+  await expect(page.locator('.card-layout-drag-ghost')).toHaveCount(0);
+  expect(JSON.parse((await page.locator('[data-layout-source]').textContent())!)).toEqual(
+    JSON.parse(canonical!),
+  );
+});
+
 test('grouped fields return to an occupied original slot and cancel restores the complete document', async ({
   page,
 }) => {
@@ -594,4 +621,29 @@ test.describe('card drag pointer ownership', () => {
     await expect(input).toHaveValue('Черновик при отмене переноса');
     expect(await saved.textContent()).not.toBe(initial);
   });
+});
+
+test('a tall displaced section does not swap back while the pointer continues through its overlap', async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const card = await open(page);
+  const first = card.locator('[data-card-section="details"]');
+  const second = card.locator('[data-card-section="collections"]');
+  const order = () => ids(card.locator('[data-card-section]'), 'data-card-section');
+  const original = await order();
+  await start(page, first.getByRole('button', { name: 'Переместить секцию Поля', exact: true }));
+  const heading = (await second.locator('.card-layout-v5__section-heading').boundingBox())!;
+  const x = heading.x + heading.width / 2;
+  const y = heading.y + 4;
+  await page.mouse.move(x, y);
+  await expect.poll(order).toEqual(['collections', 'details', ...original.slice(2)]);
+  const displaced = (await second.boundingBox())!;
+  expect(displaced.y + displaced.height / 2).toBeGreaterThan(y + 3);
+  await page.mouse.move(x, y + 3);
+  expect(await order()).toEqual(['collections', 'details', ...original.slice(2)]);
+  await page.mouse.move(x, y - 5);
+  await expect.poll(order).toEqual(original);
+  await page.keyboard.press('Escape');
+  await page.mouse.up();
 });

@@ -631,6 +631,9 @@ function configureField(event: MouseEvent, widget: LayoutWidget) {
 function swapIds(items: readonly string[], from: string, to: string) {
   return items.map((id) => (id === from ? to : id === to ? from : id));
 }
+function containsPoint(box: DOMRect, x: number, y: number) {
+  return x >= box.left && x <= box.right && y >= box.top && y <= box.bottom;
+}
 function dropTarget(selector: string, x: number, y: number) {
   const candidates = Array.from(root.value?.querySelectorAll<HTMLElement>(selector) ?? []);
   return (
@@ -658,15 +661,7 @@ function dropTarget(selector: string, x: number, y: number) {
         }
         return { element, box: new DOMRect(box.x - dx, box.y - dy, box.width, box.height) };
       })
-      .filter(
-        ({ box }) =>
-          box.width &&
-          box.height &&
-          x >= box.left &&
-          x <= box.right &&
-          y >= box.top &&
-          y <= box.bottom,
-      )
+      .filter(({ box }) => box.width && box.height && containsPoint(box, x, y))
       .sort((a, b) => a.box.width * a.box.height - b.box.width * b.box.height)[0]
   );
 }
@@ -706,15 +701,24 @@ function moveDrag(event: PointerEvent) {
     return;
   }
   if (target && current.target && current.target.key === key) {
-    // A tall displaced section can still cover the pointer's old destination.
-    // Re-enter its new slot before exchanging it again; FLIP transforms must
-    // never turn the same continuing pointer movement into an inverse swap.
-    const dx = target.box.x - current.target.box.x;
-    const dy = target.box.y - current.target.box.y;
+    const { box } = target;
+    const previous = current.target;
+    const dx = box.x - previous.box.x;
+    const dy = box.y - previous.box.y;
+    const horizontal = Math.abs(dx) >= Math.abs(dy);
+    const displacement = horizontal ? dx : dy;
+    const direction = Math.sign(displacement);
+    const midpoint = horizontal ? box.x + box.width / 2 : box.y + box.height / 2;
+    const pointer = horizontal ? event.clientX : event.clientY;
+    const previousPointer = horizontal ? previous.x : previous.y;
+    // A tall item can cover the previous hit even beyond its new midpoint.
+    // Continuing through that overlap must not reverse the swap.
+    const previousHitPassedMidpoint =
+      containsPoint(box, previous.x, previous.y) && direction * (previousPointer - midpoint) >= 0;
     if (
-      dx * (event.clientX - current.target.x) + dy * (event.clientY - current.target.y) <
-        (dx * dx + dy * dy) / 2 ||
-      (!dx && !dy)
+      Math.abs(displacement) < 0.5 ||
+      direction * (pointer - midpoint) < -0.5 ||
+      (previousHitPassedMidpoint && direction * (pointer - previousPointer) <= 0.5)
     ) {
       current.valid = true;
       document.documentElement.dataset['dragCursor'] = 'grabbing';
