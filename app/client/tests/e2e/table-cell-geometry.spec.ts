@@ -658,7 +658,7 @@ test('inline values keep their table geometry and typography when editing a pain
     ['ratio', '.table-value-preview__text > span', 'input[inputmode=decimal]'],
     ['code', '.table-value-preview__text > span', '.field-suggestion-control input'],
     ['phone', '.table-value-preview__text > span', 'input[type=tel]'],
-  ]) {
+  ] as const) {
     await test.step(key, async () => {
       const cell = row.locator(`[data-column-key="${key}"]`);
       const preview = cell.locator(previewSelector);
