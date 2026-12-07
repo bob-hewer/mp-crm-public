@@ -448,27 +448,42 @@ test('legacy section drags reorder before the destination only on an accepted re
   const handle = page.locator('[data-card-section="legacy-2"] [title="Переместить секцию"]');
   const ghost = page.locator('body > .widget-drag-ghost');
   const initial = ['legacy-0', 'legacy-1', 'legacy-2'];
-  async function dragSection() {
+  async function startSectionDrag() {
     const from = (await handle.boundingBox())!;
-    const to = (await input.boundingBox())!;
-    await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+    const x = from.x + from.width / 2;
+    await page.mouse.move(x, from.y + from.height / 2);
     await page.mouse.down();
+    return x;
+  }
+  async function moveToHeader() {
+    const to = (await input.boundingBox())!;
     await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 8 });
     await expect(ghost).toHaveText('Third');
     expect(await order()).toEqual(initial);
   }
   await expect(handle).toBeVisible();
-  await dragSection();
+  await expect(handle).toHaveCSS('cursor', 'grab');
+  await startSectionDrag();
+  await moveToHeader();
   await page.keyboard.press('Escape');
   await page.mouse.up();
   await expect(ghost).toHaveCount(0);
   expect(await order()).toEqual(initial);
-  await dragSection();
+  await startSectionDrag();
+  await moveToHeader();
   await page.mouse.move(1, 1);
   await page.mouse.up();
   await expect(ghost).toHaveCount(0);
   expect(await order()).toEqual(initial);
-  await dragSection();
+  await page.setViewportSize({ width: 1440, height: 550 });
+  await page.locator('[data-widget-region="legacy-0"]').evaluate((region) => {
+    (region as HTMLElement).style.minHeight = '650px';
+  });
+  await handle.scrollIntoViewIfNeeded();
+  const x = await startSectionDrag();
+  await page.mouse.move(x, 6, { steps: 12 });
+  await expect(input).toBeInViewport({ ratio: 1 });
+  await moveToHeader();
   await page.mouse.up();
   await expect(ghost).toHaveCount(0);
   expect(await order()).toEqual(['legacy-2', 'legacy-0', 'legacy-1']);

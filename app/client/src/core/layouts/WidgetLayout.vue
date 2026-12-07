@@ -1,9 +1,11 @@
 <script setup lang="ts">
+import { AutoScroller } from '@dnd-kit/dom';
 import { translateUi, useUiText } from '@core/i18n/ui-text';
 
 import RecordSectionSummary from '@core/records/views/RecordSectionSummary.vue';
 import {
   computed,
+  getCurrentScope,
   nextTick,
   provide,
   ref,
@@ -87,6 +89,8 @@ const boardTab = ref('');
 const visited = ref(new Set<string>());
 const controls = inject(widgetAuthoringControls, undefined);
 const pointerDrag = usePointerDrag();
+const layoutScope = getCurrentScope();
+let sectionDrag: ReturnType<typeof usePointerDrag> | undefined;
 const editingSections = computed(() => Boolean(props.customize && !props.board));
 const sectionPrefix = useId();
 const expanded = ref(new Set<string>());
@@ -548,7 +552,12 @@ function beginSection(event: PointerEvent, tab: LayoutTab, index: number) {
   if (!surface || !controls || !editingSections.value || !(handle instanceof HTMLElement)) return;
   const list = handle.closest('[data-card-section]')?.parentElement;
   if (!list) return;
-  pointerDrag.start(event, surface, () => {
+  sectionDrag ??= layoutScope?.run(() =>
+    usePointerDrag(undefined, 'any', {
+      plugins: [AutoScroller.configure({ threshold: { x: 0, y: 0.05 } })],
+    }),
+  );
+  sectionDrag?.start(event, surface, () => {
     event.preventDefault();
     event.stopPropagation();
     const label = sectionTitle(tab, index);
@@ -667,7 +676,7 @@ provide(widgetFieldDrag, {
           >
             <button
               type="button"
-              class="cursor-grab touch-none text-muted"
+              class="cursor-grab! touch-none text-muted"
               :title="uiText('layoutsMoveSection')"
               :aria-label="uiText('layoutsMoveSectionValue1', sectionTitle(tab, index))"
               @pointerdown="beginSection($event, tab, index)"
