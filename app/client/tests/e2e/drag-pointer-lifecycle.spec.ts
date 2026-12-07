@@ -567,7 +567,9 @@ test('enum options undo a touch reorder outside the editor and retain a changed 
   await row('doing').getByRole('textbox', { name: 'Значение варианта 2' }).fill('In progress');
   const order = () =>
     editor
-      .locator('input[aria-label^="Ключ варианта"]')
+      .locator(
+        '.enum-options-editor__row:not([data-dnd-placeholder]) input[aria-label^="Ключ варианта"]',
+      )
       .evaluateAll((nodes) => nodes.map((node) => (node as HTMLInputElement).value));
   const output = page.locator('output');
   const touch = await page.context().newCDPSession(page);
@@ -584,22 +586,42 @@ test('enum options undo a touch reorder outside the editor and retain a changed 
         { x: Math.round(from.x + from.width / 2), y: Math.round(from.y + from.height / 2) },
       ],
     });
+    const target = { x: Math.round(to.x + to.width / 2), y: Math.round(to.y + to.height / 2) };
     await touch.send('Input.dispatchTouchEvent', {
       type: 'touchMove',
-      touchPoints: [{ x: Math.round(to.x + to.width / 2), y: Math.round(to.y + to.height / 2) }],
+      touchPoints: [target],
     });
+    await expect.poll(order).toEqual(['doing', 'todo', 'done']);
+    await expect(output).toHaveAttribute('data-commits', '1');
+    // Wait until the temporary row fills the drop position after its transition.
+    await expect
+      .poll(() =>
+        editor.locator('[data-dnd-placeholder]').evaluateAll(
+          (elements, point) =>
+            elements.some((element) => {
+              const { left, right, top, bottom } = element.getBoundingClientRect();
+              return point.x >= left && point.x < right && point.y >= top && point.y < bottom;
+            }),
+          target,
+        ),
+      )
+      .toBe(true);
   }
-  await pickUp();
-  await touch.send('Input.dispatchTouchEvent', {
-    type: 'touchMove',
-    touchPoints: [{ x: 25, y: 680 }],
-  });
-  await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-  await expect.poll(order).toEqual(['todo', 'doing', 'done']);
-  await expect(output).toHaveAttribute('data-commits', '1');
-  await expect(row('doing').getByRole('textbox', { name: 'Значение варианта 2' })).toHaveValue(
-    'In progress',
-  );
+  const draft = (await editor.locator('.enum-options-editor__draft').boundingBox())!;
+  for (const point of [
+    { x: 25, y: 680 },
+    { x: Math.round(draft.x + draft.width / 2), y: Math.round(draft.y + draft.height / 2) },
+  ]) {
+    await pickUp();
+    await touch.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [point] });
+    await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await expect(editor.locator('[data-dnd-dragging]')).toHaveCount(0);
+    await expect.poll(order).toEqual(['todo', 'doing', 'done']);
+    await expect(output).toHaveAttribute('data-commits', '1');
+    await expect(row('doing').getByRole('textbox', { name: 'Значение варианта 2' })).toHaveValue(
+      'In progress',
+    );
+  }
 
   await pickUp();
   await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
