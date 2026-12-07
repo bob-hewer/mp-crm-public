@@ -155,7 +155,7 @@ async function drill(index: number) {
     >
       {{ uiText('loading') }}
     </p>
-    <div v-else-if="flow && chart.length" class="h-52">
+    <div v-else-if="flow && chart.length" class="flex h-52">
       <AnalyticsChart :items="chart" chart="column" legend="below" interactive @select="drill" />
     </div>
     <UButton v-else-if="chart[0]" class="justify-self-start" variant="link" @click="drill(0)"
