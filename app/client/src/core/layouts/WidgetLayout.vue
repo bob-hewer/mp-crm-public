@@ -130,6 +130,9 @@ function toggleSection(id: string) {
   }
 }
 const projection = computed(() => props.presentation !== 'full');
+watch(projection, (stacked) => {
+  if (props.board && stacked) pointerDrag.cancel();
+});
 const inlineFields = computed(
   () =>
     new Set(

@@ -61,6 +61,10 @@ const controls = inject(widgetAuthoringControls, undefined);
 const canvasScope = getCurrentScope();
 let geometryDrag: ReturnType<typeof usePointerDrag> | undefined;
 const placement = controls?.placeWidget ?? placeWidget;
+const stackedBoard = computed(() => props.board && props.projection);
+watch(stackedBoard, (stacked) => {
+  if (stacked) geometryDrag?.cancel();
+});
 function inlineWidget(widget: LayoutWidget) {
   return (
     !props.group &&
@@ -327,7 +331,14 @@ async function animate(before: ReturnType<typeof positions>) {
 }
 function start(event: PointerEvent, widget: LayoutWidget, resize?: 'both' | 'right' | 'bottom') {
   const canvas = root.value;
-  if (!props.customize || event.button !== 0 || !canvas || widget.id === props.fixedId) return;
+  if (
+    !props.customize ||
+    stackedBoard.value ||
+    event.button !== 0 ||
+    !canvas ||
+    widget.id === props.fixedId
+  )
+    return;
   emit('select', widget.id);
   if ((props.group || props.fieldGroup) && widget.kind === 'field') {
     fieldDrag?.start(event, widget);
@@ -435,7 +446,7 @@ function escapeLabelWidth(event: KeyboardEvent) {
   }
 }
 function keydown(event: KeyboardEvent, widget: LayoutWidget) {
-  if (!props.customize || widget.id === props.fixedId) return;
+  if (!props.customize || stackedBoard.value || widget.id === props.fixedId) return;
   if (props.group || props.fieldGroup) {
     fieldDrag?.keyboard(event, widget, (props.group ?? props.fieldGroup)!);
     return;
@@ -699,7 +710,9 @@ onBeforeUnmount(() => {
         />
       </UDropdownMenu>
       <button
-        v-if="customize && !card && widget.kind !== 'field' && widget.id !== fixedId"
+        v-if="
+          customize && !stackedBoard && !card && widget.kind !== 'field' && widget.id !== fixedId
+        "
         type="button"
         :class="group ? 'field-move-handle' : 'widget-move-handle'"
         :aria-label="
@@ -782,6 +795,7 @@ onBeforeUnmount(() => {
       <template
         v-if="
           customize &&
+          !stackedBoard &&
           !group &&
           !fieldGroup &&
           widget.id !== fixedId &&

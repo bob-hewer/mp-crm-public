@@ -1,6 +1,15 @@
 <script setup lang="ts">
 import { useUiText } from '@core/i18n/ui-text';
-import { computed, inject, provide, ref, watch } from 'vue';
+import {
+  computed,
+  inject,
+  onBeforeUnmount,
+  onMounted,
+  provide,
+  ref,
+  useTemplateRef,
+  watch,
+} from 'vue';
 import { layoutEditorPort } from '@core/runtime/ports';
 import type { Preferences } from '@core/preferences/contracts';
 import UButton from '@nuxt/ui/components/Button.vue';
@@ -18,6 +27,7 @@ import AnalyticsWidgetSettings from '@core/analytics/AnalyticsWidgetSettings.vue
 import { placeDashboardWidget } from '@core/analytics/dashboard-placement';
 import type { LayoutWidget } from '@core/layouts/widget-contracts';
 import WidgetLayout from '@core/layouts/WidgetLayout.vue';
+import { useMobileLayout } from '@core/layouts/use-mobile-layout';
 import type { LayoutDocument } from '@core/layouts/contracts';
 import { widgetAuthoringControls } from '@core/layouts/widget-drag-context';
 import PageHeader from '@core/ui/PageHeader.vue';
@@ -25,6 +35,32 @@ import ErrorState from '@core/ui/ErrorState.vue';
 import { useUnsavedChanges } from '@core/forms/use-unsaved-changes';
 import UnsavedChangesDialog from '@core/forms/UnsavedChangesDialog.vue';
 const uiText = useUiText();
+const narrowWidth = 720;
+const mobile = useMobileLayout();
+const widgets = useTemplateRef<HTMLElement>('widgets');
+const narrow = ref(false);
+const presentation = computed(() => (mobile.value ? 'mobile' : narrow.value ? 'compact' : 'full'));
+let sizeObserver: ResizeObserver | undefined;
+let resizeFrame = 0;
+onMounted(() => {
+  const element = widgets.value;
+  if (!element) return;
+  narrow.value = element.clientWidth <= narrowWidth;
+  sizeObserver = new ResizeObserver(([entry]) => {
+    if (!entry) return;
+    const stacked = entry.contentRect.width <= narrowWidth;
+    cancelAnimationFrame(resizeFrame);
+    // Changing the projection changes the observed area's height.
+    if (stacked !== narrow.value)
+      resizeFrame = requestAnimationFrame(() => (narrow.value = stacked));
+  });
+  sizeObserver.observe(element);
+});
+onBeforeUnmount(() => {
+  sizeObserver?.disconnect();
+  cancelAnimationFrame(resizeFrame);
+});
+
 const preferences = usePreferences();
 const labels = useLabels();
 const localDraft = ref<DashboardDocument>();
@@ -193,6 +229,7 @@ provide(widgetAuthoringControls, {
       @retry="preferences.refetch()"
     />
     <section
+      ref="widgets"
       :aria-label="uiText('shellHomePageWidgets')"
       class="dashboard-widgets"
       :inert="globalEditing && editor?.busy()"
@@ -202,6 +239,7 @@ provide(widgetAuthoringControls, {
         :fields="[]"
         object-key="Dashboard"
         board
+        :presentation="presentation"
         :active-tab="tab.id"
         :customize="customizing"
         :selected="selected"

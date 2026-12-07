@@ -8,6 +8,8 @@ The [client layout runtime](../../app/client/src/core/layouts) distinguishes ren
 
 Dashboard authoring uses the [GridStack geometry adapter](../../app/client/src/core/analytics/dashboard-placement.ts) for flat grids. Cards keep their existing [placement solver](../../app/client/src/core/layouts/widget-authoring.ts) and [row projection](../../app/client/src/core/layouts/card-layout.ts). The shared `WidgetPlacement` contract lets a grid canvas accept another solver through [`WidgetAuthoringControls.placeWidget`](../../app/client/src/core/layouts/widget-drag-context.ts).
 
+The mobile interface and dashboard areas at most 720 CSS pixels wide show one full-width widget per row in ascending `y`, then `x` order. This projection keeps the saved grid coordinates and widget heights. Widget settings remain available in the projection. The wide grid provides position and size controls. Switching to one column cancels a placement gesture in progress.
+
 | Layout contract | Dashboard authoring | Card authoring |
 | --- | --- | --- |
 | Collisions, swaps and displacement | GridStack finds space below occupied cells. The adapter locks unaffected widgets and disables packing. It uses GridStack's swap for equal slots and preserves the CRM rule that the first displaced widget can take the vacated position. | The existing solver applies the same vacated-position and downward-displacement rules within the grid canvas. Card rows and sections retain their own placement operations. |

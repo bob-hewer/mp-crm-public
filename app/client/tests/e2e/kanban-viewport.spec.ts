@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, type Locator } from '@playwright/test';
 
 const fixture = process.env['MP_CRM_RECORD_FIXTURE_URL'];
 test.skip(!fixture, 'Requires an explicitly started isolated Vite fixture server');
@@ -142,6 +142,134 @@ test('dashboard placement swaps widgets, snaps resize, and persists only on save
       await expect(first).toHaveCSS('grid-row-end', 'span 4');
     }
   }
+});
+
+async function dashboardWidgetBounds(canvas: Locator) {
+  return canvas.evaluate((element) => {
+    const area = element.getBoundingClientRect();
+    return [...element.querySelectorAll<HTMLElement>(':scope > [data-widget-id]')].map((widget) => {
+      const box = widget.getBoundingClientRect();
+      return {
+        id: widget.dataset.widgetId,
+        left: box.left - area.left,
+        top: box.top - area.top,
+        bottom: box.bottom - area.top,
+        width: box.width,
+        available: area.width,
+      };
+    });
+  });
+}
+
+async function expectStackedDashboard(canvas: Locator) {
+  await expect
+    .poll(async () => (await dashboardWidgetBounds(canvas)).map(({ id }) => id))
+    .toEqual(['metric', 'chart', 'activity', 'records']);
+  await expect
+    .poll(async () => {
+      const bounds = await dashboardWidgetBounds(canvas);
+      return bounds.every(
+        ({ left, top, width, available }, index) =>
+          Math.abs(left) < 0.5 &&
+          Math.abs(width - available) < 0.5 &&
+          (index === 0 || top > bounds[index - 1]!.bottom),
+      );
+    })
+    .toBe(true);
+}
+
+for (const theme of ['light', 'dark']) {
+  test(`dashboard stacks each widget across a narrow desktop window in ${theme} mode`, async ({
+    page,
+  }) => {
+    const errors: string[] = [];
+    page.on('pageerror', (error) => errors.push(error.message));
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(`${fixture}/tests/fixtures/workspace-continuity.html?dashboardStack&${theme}`);
+    await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+    const dashboard = page.locator('.page--dashboard');
+    const canvas = dashboard.locator('.board-tab-panel > .widget-canvas');
+    const metric = canvas.locator('[data-widget-id="metric"]');
+    await expect(metric.locator('.analytics-widget__metric')).toBeVisible();
+    await expect(
+      canvas.locator('[data-widget-id="chart"] .analytics-chart__plot svg'),
+    ).toBeVisible();
+    await expect(canvas.locator('[data-widget-id="activity"] .analytics-activity')).toBeVisible();
+    await expect(
+      canvas.locator('[data-widget-id="records"]').getByText('Проверка контекста'),
+    ).toBeVisible();
+    const wide = await dashboardWidgetBounds(canvas);
+    const positioned = new Map(wide.map((item) => [item.id, item]));
+    expect(positioned.get('metric')!.top).toBe(positioned.get('chart')!.top);
+    expect(positioned.get('metric')!.left).toBeLessThan(positioned.get('chart')!.left);
+    expect(positioned.get('activity')!.top).toBe(positioned.get('records')!.top);
+    expect(positioned.get('activity')!.left).toBeLessThan(positioned.get('records')!.left);
+
+    await dashboard.getByRole('button', { name: 'Настройки виджетов' }).click();
+    await page.getByRole('menuitem', { name: 'Настроить виджеты' }).click();
+    const grip = metric.locator('.widget-move-handle');
+    await expect(grip).toBeVisible();
+    await page.setViewportSize({ width: 650, height: 900 });
+    await expectStackedDashboard(canvas);
+    await expect(grip).toHaveCount(0);
+    await expect(metric.locator('.widget-menu-trigger')).toBeVisible();
+
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await expect(grip).toBeVisible();
+    await expect.poll(() => dashboardWidgetBounds(canvas)).toEqual(wide);
+    await dashboard.getByRole('button', { name: 'Отмена', exact: true }).click();
+    expect(await page.evaluate(() => sessionStorage.getItem('fixture-dashboard'))).toBeNull();
+    expect(errors).toEqual([]);
+  });
+}
+
+test('dashboard stacks at a wide viewport in the mobile interface', async ({ page }) => {
+  await page.setViewportSize({ width: 1200, height: 900 });
+  await page.goto(`${fixture}/tests/fixtures/workspace-continuity.html?dashboardStack&dark&mobile`);
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+  const canvas = page.locator('.page--dashboard .board-tab-panel > .widget-canvas');
+  await expect(canvas.locator(':scope > [data-widget-id]')).toHaveCount(4);
+  expect((await canvas.boundingBox())!.width).toBeGreaterThan(720);
+  await expectStackedDashboard(canvas);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expectStackedDashboard(canvas);
+  const phone = (await canvas.boundingBox())!;
+  expect(phone.x + phone.width).toBeLessThanOrEqual(390);
+});
+
+test('switching the dashboard to one column cancels an active desktop placement preview', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto(`${fixture}/tests/fixtures/workspace-continuity.html?dashboardGeometry`);
+  await page.getByRole('button', { name: 'Открыть главную' }).click();
+  await page.getByRole('button', { name: 'Настройки виджетов' }).click();
+  await page.getByRole('menuitem', { name: 'Настроить виджеты' }).click();
+  const first = page.locator('[data-widget-id="metric-0"]');
+  const second = page.locator('[data-widget-id="metric-1"]');
+  const handle = first.getByRole('button', { name: 'Переместить виджет Первый' });
+  const start = (await handle.boundingBox())!;
+  const shift = (await second.boundingBox())!.x - (await first.boundingBox())!.x;
+  const x = start.x + start.width / 2;
+  const y = start.y + start.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + shift, y, { steps: 10 });
+  await expect(first).toHaveCSS('grid-column-start', '7');
+  await expect(page.locator('.widget-drag-ghost')).toBeVisible();
+
+  await page.setViewportSize({ width: 650, height: 900 });
+  await expect(page.locator('.page--dashboard .widget-layout')).toHaveAttribute(
+    'data-presentation',
+    'compact',
+  );
+  await expect(page.locator('.widget-drag-ghost')).toHaveCount(0);
+  await page.mouse.up();
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await expect(first).toHaveCSS('grid-column-start', '1');
+  await expect(second).toHaveCSS('grid-column-start', '7');
+  expect(await page.evaluate(() => sessionStorage.getItem('fixture-dashboard'))).toBeNull();
 });
 
 test('client update requires reload even with a dirty open card', async ({ page }) => {

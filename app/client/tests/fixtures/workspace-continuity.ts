@@ -33,6 +33,9 @@ import type { Placement } from '@core/presentation/contracts';
 import RecordListPage from '@core/records/views/RecordListPage.vue';
 import { preferencesPort } from '@core/runtime/ports';
 import { PreferencesApi } from '@core/preferences/preferences-api';
+import { usePreferences } from '@core/preferences/use-preferences';
+import { useAppearance } from '@core/preferences/use-appearance';
+import { provideMobileLayout } from '@core/layouts/use-mobile-layout';
 import { initialAppearance } from '@core/preferences/contracts';
 import { configurationPort } from '@platform/configuration/ports';
 import RecordLayoutAuthoring from '@platform/configuration/views/RecordLayoutAuthoring.vue';
@@ -154,7 +157,9 @@ const authoring = authoringFixture(
 );
 const log = ref<string[]>([]);
 const failure = ref(false);
-const dashboardGeometry = new URLSearchParams(location.search).has('dashboardGeometry');
+const dashboardQuery = new URLSearchParams(location.search);
+const dashboardGeometry = dashboardQuery.has('dashboardGeometry');
+const dashboardStack = dashboardQuery.has('dashboardStack');
 let aggregateCount = 40;
 let preferences = {
   version: 0,
@@ -163,22 +168,56 @@ let preferences = {
     ...(new URLSearchParams(location.search).has('viewportWidths')
       ? { records: { WorkItem: { widths: { name: 1100, status: 320 } } } }
       : {}),
-    ...(dashboardGeometry
+    ...(dashboardStack
       ? {
+          theme: dashboardQuery.has('dark') ? ('dark' as const) : ('light' as const),
+          interfaceMode: dashboardQuery.has('mobile') ? ('mobile' as const) : ('desktop' as const),
           dashboard: dashboardSchema.parse({
             tabs: [
               {
                 id: 'main',
                 title: 'Основное',
-                widgets: ['Первый', 'Второй'].map((title, index) => ({
-                  id: `metric-${index}`,
-                  title,
+                widgets: [
+                  {
+                    id: 'records',
+                    title: 'Записи',
+                    x: 5,
+                    y: 2,
+                    width: 7,
+                    height: 3,
+                    analytics: { type: 'records', columns: ['name'] },
+                  },
+                  {
+                    id: 'chart',
+                    title: 'График',
+                    x: 6,
+                    y: 0,
+                    width: 6,
+                    height: 2,
+                    analytics: { type: 'chart', chart: 'column', groupBy: 'status' },
+                  },
+                  {
+                    id: 'activity',
+                    title: 'Активность',
+                    x: 0,
+                    y: 2,
+                    width: 5,
+                    height: 2,
+                    analytics: { type: 'activity' },
+                  },
+                  {
+                    id: 'metric',
+                    title: 'Счётчик',
+                    x: 0,
+                    y: 0,
+                    width: 6,
+                    height: 1.5,
+                    analytics: { type: 'metric' },
+                  },
+                ].map((widget) => ({
+                  ...widget,
                   kind: 'analytics',
-                  x: index * 6,
-                  y: 0,
-                  width: 6,
-                  height: 1.5,
-                  analytics: { objectKey: 'WorkItem', type: 'metric', aggregate: 'count' },
+                  analytics: { objectKey: 'WorkItem', aggregate: 'count', ...widget.analytics },
                 })),
               },
             ],
@@ -186,7 +225,30 @@ let preferences = {
             filters: {},
           }),
         }
-      : {}),
+      : dashboardGeometry
+        ? {
+            dashboard: dashboardSchema.parse({
+              tabs: [
+                {
+                  id: 'main',
+                  title: 'Основное',
+                  widgets: ['Первый', 'Второй'].map((title, index) => ({
+                    id: `metric-${index}`,
+                    title,
+                    kind: 'analytics',
+                    x: index * 6,
+                    y: 0,
+                    width: 6,
+                    height: 1.5,
+                    analytics: { objectKey: 'WorkItem', type: 'metric', aggregate: 'count' },
+                  })),
+                },
+              ],
+              startTab: 'main',
+              filters: {},
+            }),
+          }
+        : {}),
   },
 };
 // All requests, including mutations, stay inside this fixture.
@@ -236,17 +298,29 @@ const http: IHttpClient = {
           version: preferences.version + 1,
           values: { ...preferences.values, ...body?.values },
         };
-      if (dashboardGeometry && request?.method === 'PUT')
+      if ((dashboardGeometry || dashboardStack) && request?.method === 'PUT')
         sessionStorage.setItem('fixture-dashboard', JSON.stringify(preferences.values.dashboard));
       return decoder.parse(preferences);
     }
-    if (dashboardGeometry && path === '/api/analytics/WorkItem/aggregate') {
+    if ((dashboardGeometry || dashboardStack) && path === '/api/analytics/WorkItem/aggregate') {
       aggregateCount++;
       return decoder.parse({
         items: [{ group: null, value: String(aggregateCount), rows: aggregateCount, nonNull: 0 }],
         truncated: false,
       });
     }
+    if (dashboardStack && path === '/api/analytics/WorkItem/activity')
+      return decoder.parse({
+        items: [
+          {
+            id: 'activity',
+            recordId: record.id,
+            createdAt: '2026-09-27T09:00:00Z',
+            eventType: 'updated',
+            fields: ['name'],
+          },
+        ],
+      });
     if (path.includes('/changes?')) return decoder.parse({ record, fields: [], authors: [] });
     log.value = [...log.value.slice(-9), path + (body?.search ? ' search=' + body.search : '')];
     if (failure.value && !path.includes('/metadata/') && !path.includes('/layouts/'))
@@ -398,7 +472,20 @@ const router = createRouter({
       },
     },
     { path: '/calendar', name: 'calendar', component: { render: () => null } },
-    { path: '/', name: 'dashboard', component: DashboardPage },
+    {
+      path: '/',
+      name: 'dashboard',
+      component: dashboardStack
+        ? defineComponent({
+            setup() {
+              const { values } = usePreferences();
+              provideMobileLayout(() => values.value.interfaceMode);
+              useAppearance();
+              return () => h(DashboardPage);
+            },
+          })
+        : DashboardPage,
+    },
     { path: '/records/:objectKey', name: 'records', component: RecordListPage },
     { path: '/records/:objectKey/:recordId', name: 'record-detail', component: RecordListPage },
     {
@@ -409,9 +496,11 @@ const router = createRouter({
   ],
 });
 await router.push(
-  new URLSearchParams(location.search).has('layoutEditor')
-    ? '/fixture-layout'
-    : '/records/WorkItem',
+  dashboardStack
+    ? '/'
+    : new URLSearchParams(location.search).has('layoutEditor')
+      ? '/fixture-layout'
+      : '/records/WorkItem',
 );
 const app = createApp(
   defineComponent({
