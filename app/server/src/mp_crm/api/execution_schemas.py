@@ -13,6 +13,14 @@ class CalculationRebuildRequest(BaseModel):
     idempotency_key: str = Field(alias="idempotencyKey", min_length=1, max_length=128)
 
 
+class GeneratedFieldFillRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+
+    object_key: str = Field(alias="objectKey", min_length=1, max_length=63)
+    field_key: str = Field(alias="fieldKey", min_length=1, max_length=63)
+    idempotency_key: str = Field(alias="idempotencyKey", min_length=1, max_length=128)
+
+
 class RecordUpdateJobRequest(BaseModel):
     model_config = ConfigDict(
         extra="forbid", hide_input_in_errors=True, populate_by_name=False

@@ -75,7 +75,11 @@ class WorkerHost:
                     frozenset({root})
                     if (
                         claim.job.handler.name
-                        in {"records.update", "calculations.rebuild"}
+                        in {
+                            "records.update",
+                            "calculations.rebuild",
+                            "records.fill-generated-field",
+                        }
                         and isinstance(root, str)
                     )
                     else None

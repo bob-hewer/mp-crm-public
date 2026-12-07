@@ -17,8 +17,17 @@ from sqlalchemy import func, select
 from mp_crm.core.execution.durable_jobs import DurableJobs
 from mp_crm.core.execution.models import HandlerKey, JobRequest
 from mp_crm.orm.execution.tables import jobs
+from mp_crm.records.definitions import parse_definition
+from mp_crm.records.schema import SchemaApplier
 from mp_crm.workers.host import WorkerHost
-from tests.execution_support import context, next_job, request, setup, update_payload
+from tests.execution_support import (
+    context,
+    document,
+    next_job,
+    request,
+    setup,
+    update_payload,
+)
 from tests.test_access_postgres import (
     BUSINESS,
     assign_test_role,
@@ -104,6 +113,130 @@ def test_selected_field_rebuild_http_contract_and_retry() -> None:
                 headers={"X-CSRF-Token": member_csrf},
             )
         ).status_code == HTTPStatus.FORBIDDEN
+
+    run_http_scenario(scenario)
+
+
+def test_generated_field_fill_accepts_only_published_generated_fields() -> None:
+    async def scenario(client: httpx.AsyncClient, harness: IdentityHarness) -> None:
+        csrf, _ = await login_client(client)
+        _, item = await setup(harness)
+        path = "/api/operations/jobs/generated-field-fills"
+        body = {
+            "objectKey": item.object_key,
+            "fieldKey": "name",
+            "idempotencyKey": "fill-name",
+        }
+        assert (await client.post(path, json=body)).status_code == HTTPStatus.FORBIDDEN
+        headers = {"X-CSRF-Token": csrf}
+        injected = await client.post(path, headers=headers, json=body | {"force": True})
+        assert injected.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
+        ordinary = await client.post(path, headers=headers, json=body)
+        assert ordinary.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
+        missing = await client.post(
+            path, headers=headers, json=body | {"fieldKey": "pending"}
+        )
+        assert missing.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
+        await create_test_user(client, csrf)
+        member_csrf, _ = await login_client(client, "member@example.com")
+        denied = await client.post(
+            path, headers={"X-CSRF-Token": member_csrf}, json=body
+        )
+        assert denied.status_code == HTTPStatus.FORBIDDEN
+        async with harness.database.engine.connect() as connection:
+            assert await connection.scalar(select(func.count()).select_from(jobs)) == 0
+
+    run_http_scenario(scenario)
+
+
+def test_generated_field_fill_keeps_creation_order_and_existing_values(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    uuid_version = 7
+    monkeypatch.setattr("mp_crm.workers.generated_field_fill.BATCH_SIZE", 1)
+
+    async def scenario(client: httpx.AsyncClient, harness: IdentityHarness) -> None:
+        csrf, _ = await login_client(client)
+        _, oldest = await setup(harness)
+        records_path = f"/api/records/{oldest.object_key}"
+        headers = {"X-CSRF-Token": csrf}
+        second = await client.post(
+            records_path,
+            headers=headers,
+            json={"modelRevision": oldest.model_revision, "values": {"name": "Second"}},
+        )
+        assert second.status_code == HTTPStatus.CREATED, second.text
+        fields = document()["fields"]
+        assert isinstance(fields, dict)
+        fields |= {
+            "sequence": {
+                "type": "auto_number",
+                "config": {
+                    "prefix": "PRJ-",
+                    "digits": 6,
+                    "start": 84,
+                    "suffix": "-Test",
+                },
+            },
+            "externalId": {"type": "uuid", "config": {"version": uuid_version}},
+        }
+        definition = parse_definition(document() | {"fields": fields})
+        applier = await harness.container.get(SchemaApplier)
+        async with harness.database.engine.begin() as connection:
+            await applier.apply_definitions(connection, [definition])
+
+        metadata = await client.get(f"/api/metadata/objects/{oldest.object_key}")
+        assert metadata.status_code == HTTPStatus.OK, metadata.text
+        current = await client.post(
+            records_path,
+            headers=headers,
+            json={
+                "modelRevision": metadata.json()["modelRevision"],
+                "values": {"name": "New"},
+            },
+        )
+        assert current.status_code == HTTPStatus.CREATED, current.text
+        newest_values = current.json()["values"]
+        assert newest_values["sequence"] == "PRJ-000086-Test"
+        assert UUID(newest_values["externalId"]).version == uuid_version
+
+        async def values(record_id: UUID | str) -> dict[str, object]:
+            result = await client.get(f"{records_path}/{record_id}")
+            assert result.status_code == HTTPStatus.OK, result.text
+            payload = result.json()["values"]
+            assert isinstance(payload, dict)
+            return payload
+
+        assert (await values(oldest.id)).get("sequence") is None
+        worker = await harness.container.get(WorkerHost)
+        job_path = "/api/operations/jobs/generated-field-fills"
+        for field in ("sequence", "externalId", "sequence"):
+            body = {
+                "objectKey": oldest.object_key,
+                "fieldKey": field,
+                "idempotencyKey": str(uuid4()),
+            }
+            response = await client.post(job_path, headers=headers, json=body)
+            assert response.status_code == HTTPStatus.OK, response.text
+            job_id = response.json()["job"]["id"]
+            repeated = await client.post(job_path, headers=headers, json=body)
+            assert repeated.json()["created"] is False
+            assert repeated.json()["job"]["id"] == job_id
+            while (result := await next_job(worker.once)).status == "queued":
+                assert str(result.job_id) == job_id
+            assert (result.status, str(result.job_id)) == ("succeeded", job_id)
+
+        first_values = await values(oldest.id)
+        second_values = await values(second.json()["id"])
+        assert first_values["sequence"] == "PRJ-000084-Test"
+        assert second_values["sequence"] == "PRJ-000085-Test"
+        issued = [
+            UUID(str(entry["externalId"]))
+            for entry in (first_values, second_values, newest_values)
+        ]
+        assert len(set(issued)) == len(issued)
+        assert {item.version for item in issued} == {uuid_version}
+        assert await values(current.json()["id"]) == newest_values
 
     run_http_scenario(scenario)
 

@@ -41,10 +41,12 @@ from mp_crm.orm.task_recurrence import TaskRepeatRepository
 from mp_crm.orm.task_reminders import TaskReminderRepository
 from mp_crm.orm.unit_of_work import SqlAlchemyUnitOfWork
 from mp_crm.orm.user_notifications import UserNotificationRepository
+from mp_crm.records.generated_field_fill import GeneratedFieldFillActions
 from mp_crm.records.task_recurrence import ITaskRepeatRepository
 from mp_crm.records.task_reminders import ITaskReminderRepository
 from mp_crm.workers.calculation_rebuild import CalculationRebuildHandler
 from mp_crm.workers.command_replay_cleanup import CommandReplayCleanupWorker
+from mp_crm.workers.generated_field_fill import GeneratedFieldFillHandler
 from mp_crm.workers.history_cleanup import ExecutionHistoryCleanupWorker
 from mp_crm.workers.host import WorkerHost
 from mp_crm.workers.ports import WorkerPorts
@@ -70,6 +72,7 @@ def _handlers(  # noqa: PLR0913 - statically registered internal owners
     events: WorkflowEventHandler,
     timers: WorkflowTimerHandler,
     calculations: CalculationRebuildHandler,
+    generated_fields: GeneratedFieldFillHandler,
     trash: RecordTrashPurgeHandler,
     repeats: TaskRepeatHandler,
     notifications: TaskNotificationHandler,
@@ -82,6 +85,7 @@ def _handlers(  # noqa: PLR0913 - statically registered internal owners
             events,
             timers,
             calculations,
+            generated_fields,
             trash,
             repeats,
             notifications,
@@ -110,6 +114,8 @@ def create_execution_provider() -> Provider:
     provider = Provider(scope=Scope.APP)
     provider.provide(CalculationRebuild, provides=ICalculationRebuild)
     provider.provide(CalculationRebuildHandler)
+    provider.provide(GeneratedFieldFillActions)
+    provider.provide(GeneratedFieldFillHandler)
     provider.provide(calculation_rebuild_actions, provides=CalculationRebuildActions)
     provider.provide(_subscriptions, provides=SubscriptionRegistry)
     provider.provide(JobRepository, provides=IJobRepository)
