@@ -106,6 +106,9 @@ def test_workflow_execution_calculation_fence(method: Method) -> None:
         operation = operations[method]
         previous = await operation(actor.id) if method not in WRITES else None
 
+        async def execute() -> object:
+            return await operation(actor.id)
+
         started = perf_counter()
         blocked = False
         async with (
@@ -113,7 +116,7 @@ def test_workflow_execution_calculation_fence(method: Method) -> None:
             harness.database.engine.begin() as holder,
         ):
             await lock_calculations(holder, shared=True)
-            task = tasks.create_task(operation(actor.id))
+            task = tasks.create_task(execute())
             # A slow operation can still complete while the shared fence is held.
             async with asyncio.timeout(10):
                 while not task.done():
