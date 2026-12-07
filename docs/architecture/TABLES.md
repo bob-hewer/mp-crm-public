@@ -13,3 +13,13 @@ Column reordering uses the [shared pointer adapter](UI_COMPONENTS.md#pointer-dra
 For the default view, the server selects relation previews from the published list layout. Caching that layout leaves the page request key stable so reopening the same filtered view can reuse its result. Personal column selections can request specific relation previews. Publishing a list layout refreshes the affected object’s table pages and record widgets, which also include the layout in their responses.
 
 Inline edits use the common field draft and mutation lifecycle. Bulk commands bind the target set to the authorized selection contract.
+
+## Global row coloring
+
+The authored list layout under `objects/<key>/layouts/list.json` can carry `tableColoring`. When the property is absent, older definitions supply rules from `ui.recordViews.table.coloring`. An explicit `null` clears those rules. A list document that contains only the appearance setting uses the object's current default columns. Public layout projections omit the authored rules.
+
+The settings endpoint compares the committed configuration revision and publishes the owning list resource through the [configuration archive](CONFIGURATION.md). It updates the UI revision. The record model revision and record versions keep their existing meaning. Both HTTP table pages and live color requests read the committed setting, which lets them use the new color while a prepared UI cache catches up.
+
+The existing [live connection](LIVE_UPDATES.md) signals the affected object. The client can request decorations for up to 100 loaded record IDs. The server applies the current row permissions and field visibility, then returns record IDs, versions, colors and the existing authorized time-dependent decorations. The client updates a decoration only while its record version matches.
+
+A previous binary with a strict list layout parser requires compatible data and configuration from the pre-change backup. Follow the [release rollback policy](../RELEASING.md#migrations-and-version-compatibility) and [backup and recovery procedures](../OPERATIONS.md#backup-and-recovery).

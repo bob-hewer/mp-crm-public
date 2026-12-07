@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
+import json
 from decimal import Decimal
+from http import HTTPStatus
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 from unittest.mock import AsyncMock, patch
@@ -16,8 +19,12 @@ from mp_crm.core.access.models import Permission
 from mp_crm.core.configuration.resource_documents import payload_files
 from mp_crm.core.contracts import IUnitOfWork
 from mp_crm.orm.calculations import publication as calculation_publication
+from mp_crm.orm.configuration import repository as configuration_repository
+from mp_crm.orm.configuration.repository import ConfigurationRepository
 from mp_crm.orm.execution.cache_revisions import read_revisions
+from mp_crm.orm.presentation.layout_repository import LayoutRepository
 from mp_crm.presentation.coloring import ColoringSpec, ColorRule
+from mp_crm.presentation.layouts import default_layout
 from mp_crm.presentation.live_coloring import ColorProjector
 from mp_crm.presentation.record_coloring import RecordColoring
 from mp_crm.presentation.record_projection import PresentationRecords
@@ -25,6 +32,7 @@ from mp_crm.records.filters import parse_filters
 from mp_crm.records.naming import physical_table_name
 from mp_crm.records.reader import RecordReader
 from mp_crm.records.registry import Registry
+from mp_crm.records.schema import SchemaApplier
 from mp_crm.records.storage import record_table
 from mp_crm.records.writer import RecordWriter
 from tests.presentation_support import ENTITY, apply, create, document, layout, setup
@@ -106,6 +114,7 @@ async def _save_table_coloring(
     color: str,
     *,
     expression: str | None = None,
+    condition: dict[str, object] | None = None,
 ) -> None:
     current = await client.get("/api/admin/configuration/export", headers=headers)
     assert current.is_success, current.text
@@ -124,7 +133,8 @@ async def _save_table_coloring(
                     {
                         "color": color,
                         "filters": [
-                            {"field": "doubleQuantity", "op": "gt", "value": 7}
+                            condition
+                            or {"field": "doubleQuantity", "op": "gt", "value": 7}
                         ],
                     }
                 ],
@@ -149,6 +159,138 @@ async def _save_table_coloring(
     result = cast("dict[str, object]", saved.json())
     assert result["changed"] is True
     assert result["revision"] != exported["revision"]
+
+
+async def _assert_coloring_source_conflict(
+    client: httpx.AsyncClient,
+    headers: dict[str, str],
+    url: str,
+    revision: str,
+    layout_path: Path,
+) -> None:
+    committed_source = await asyncio.to_thread(layout_path.read_bytes)
+    local_edit = b'{"localEdit":true}'
+    await asyncio.to_thread(layout_path.write_bytes, local_edit)
+    try:
+        rejected = await client.put(
+            url,
+            headers=headers,
+            json={
+                "expectedRevision": revision,
+                "coloring": {"mode": "field", "field": "status"},
+            },
+        )
+        assert rejected.status_code == HTTPStatus.CONFLICT, rejected.text
+        durable = await client.get(url, headers=headers)
+        assert durable.json() == {"revision": revision, "coloring": None}
+        assert await asyncio.to_thread(layout_path.read_bytes) == local_edit
+    finally:
+        await asyncio.to_thread(layout_path.write_bytes, committed_source)
+
+
+def test_table_coloring_setting_publishes_only_portable_list_resource() -> None:
+    async def scenario(client: httpx.AsyncClient, harness: IdentityHarness) -> None:
+        case = await setup_access_scenario(client, harness)
+        await apply(harness, document())
+        first = await create(harness, case.admin_id, "First", amount="10.00")
+        # Seed the existing source archive and a legacy authored color.
+        await _save_table_coloring(
+            client,
+            case.admin_headers,
+            "#123456",
+            condition={"field": "amount", "op": "gt", "value": "7.00"},
+        )
+        url = f"/api/admin/configuration/objects/{ENTITY}/table-coloring"
+        old_model, old_items = await _table_snapshot(client, case.admin_headers)
+        assert old_items[str(first.id)]["presentationColor"] == "#123456"
+
+        with (
+            patch.object(
+                ConfigurationRepository,
+                "export",
+                side_effect=AssertionError("full export"),
+            ),
+            patch.object(
+                configuration_repository,
+                "_changed_layouts",
+                side_effect=AssertionError("full layout validation"),
+            ),
+            patch.object(
+                SchemaApplier,
+                "preview_definitions",
+                side_effect=AssertionError("schema preview"),
+            ),
+            patch.object(
+                SchemaApplier,
+                "apply_definitions",
+                side_effect=AssertionError("schema publication"),
+            ),
+        ):
+            baseline = await client.get(url, headers=case.admin_headers)
+            assert baseline.status_code == HTTPStatus.OK, baseline.text
+            assert (
+                await client.get(url, headers=case.member_headers)
+            ).status_code == HTTPStatus.FORBIDDEN
+            assert baseline.json()["coloring"]["rules"][0]["color"] == "#123456"
+            transition = {
+                "expectedRevision": baseline.json()["revision"],
+                "coloring": None,
+            }
+            cleared = await client.put(url, headers=case.admin_headers, json=transition)
+            assert cleared.status_code == HTTPStatus.OK, cleared.text
+            assert cleared.json()["changed"] is True
+            assert cleared.json()["coloring"] is None
+            assert cleared.json()["revision"] != transition["expectedRevision"]
+            stale = await client.put(url, headers=case.admin_headers, json=transition)
+            assert stale.status_code == HTTPStatus.CONFLICT, stale.text
+            malformed = await client.put(
+                url,
+                headers=case.admin_headers,
+                json={
+                    "expectedRevision": cleared.json()["revision"],
+                    "coloring": {"mode": "field", "field": "missing"},
+                },
+            )
+            assert malformed.status_code == HTTPStatus.UNPROCESSABLE_ENTITY, (
+                malformed.text
+            )
+        registry = await harness.container.get(Registry)
+        async with harness.database.engine.connect() as connection:
+            definition = await registry.get(connection, ENTITY)
+        # NOTIFY may have reached the browser before shared UI readiness has renewed.
+        with patch.object(
+            LayoutRepository,
+            "prepared",
+            AsyncMock(return_value=default_layout(definition, "list")),
+        ):
+            new_model, new_items = await _table_snapshot(client, case.admin_headers)
+        assert new_model == old_model
+        assert new_items[str(first.id)]["values"] == old_items[str(first.id)]["values"]
+        assert "presentationColor" not in new_items[str(first.id)]
+
+        root = harness.settings.configuration_source_root
+        assert root is not None
+        layout_path = root / "metadata" / "objects" / ENTITY / "layouts" / "list.json"
+        assert json.loads(layout_path.read_text()) == {
+            "formatVersion": 3,
+            "entity": ENTITY,
+            "kind": "list",
+            "tableColoring": None,
+        }
+        assert not (root / ".publication.json").exists()
+
+        await _assert_coloring_source_conflict(
+            client, case.admin_headers, url, cleared.json()["revision"], layout_path
+        )
+        assert not (root / ".publication.json").exists()
+        projected = await client.get(
+            f"/api/layouts/{ENTITY}/list", headers=case.admin_headers
+        )
+        assert projected.is_success, projected.text
+        assert projected.json()["blocks"]
+        assert "tableColoring" not in projected.json()
+
+    run_http_scenario(scenario)
 
 
 def test_table_coloring_only_preserves_stored_calculations() -> None:

@@ -19,6 +19,11 @@ from mp_crm.presentation.card_layouts import (
     project_card_rows,
     validate_card_structure,
 )
+from mp_crm.presentation.coloring import (
+    coloring_payload,
+    parse_coloring,
+    validate_coloring,
+)
 from mp_crm.presentation.display_paths import (
     LayoutDisplayPaths,
     display_key,
@@ -609,6 +614,30 @@ class _LayoutValidator:
                 self.block(block)
 
 
+def list_appearance_only(value: dict[str, object]) -> bool:
+    return (
+        value.get("kind") == "list"
+        and value.get("formatVersion") in {2, 3}
+        and set(value) == {"formatVersion", "entity", "kind", "tableColoring"}
+    )
+
+
+def _validate_table_appearance(
+    value: dict[str, object], definition: ObjectDefinition, kind: str
+) -> bool:
+    if "tableColoring" not in value:
+        return False
+    if kind != "list":
+        fail_definition("Table coloring requires a list layout")
+    appearance_only = list_appearance_only(value)
+    if "blocks" not in value and not appearance_only:
+        fail_definition("A list appearance source cannot contain layout placements")
+    spec = parse_coloring(value["tableColoring"], readable_fields(definition))
+    validate_coloring(spec, definition)
+    value["tableColoring"] = coloring_payload(spec)
+    return appearance_only
+
+
 def parse_layout(
     raw: object,
     definition: ObjectDefinition,
@@ -638,6 +667,7 @@ def parse_layout(
             "fullLayout",
             "miniTableDefaults",
             "miniTablePresets",
+            "tableColoring",
         },
         "layout",
     )
@@ -658,12 +688,14 @@ def parse_layout(
     if kind not in KINDS:
         fail_definition("Unsupported layout kind")
     value = normalize_layout(value)
+    appearance_only = _validate_table_appearance(value, definition, kind)
     validator = _LayoutValidator(definition, kind, snapshot=snapshot, paths=paths)
     widgets = value.get("formatVersion") in (
         WIDGET_LAYOUT_FORMAT_VERSION,
         CARD_LAYOUT_FORMAT_VERSION,
     )
-    validator.document(value)
+    if not appearance_only:
+        validator.document(value)
     if value.get("formatVersion") == CARD_LAYOUT_FORMAT_VERSION:
         synchronize_card_fields(value)
     if not snapshot and kind in CARD_KINDS | MOBILE_KINDS:
@@ -1012,10 +1044,20 @@ def _project_card_variant(
         project_card_rows(section)
 
 
+def _projected_layout_source(
+    document: LayoutDocument, definition: ObjectDefinition
+) -> dict[str, object]:
+    result = document.payload()
+    if list_appearance_only(result):
+        return default_layout(definition, "list").payload()
+    result.pop("tableColoring", None)
+    return result
+
+
 def project_layout(
     document: LayoutDocument, decision: RecordDecision, template: str | None = None
 ) -> dict[str, object]:
-    result = deepcopy(document.payload())
+    result = _projected_layout_source(document, decision.definition)
 
     def visible(key: str) -> bool:
         if "." in key:

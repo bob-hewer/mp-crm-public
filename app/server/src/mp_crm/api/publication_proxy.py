@@ -29,11 +29,17 @@ _FORWARDED_HEADERS = frozenset(
     }
 )
 STARTUP_PATH = "/_internal/metadata/startup"
+_TABLE_COLORING_PATH = re.compile(
+    r"/api/admin/configuration/objects/[A-Z][A-Za-z0-9]{0,62}/table-coloring"
+)
 _MAX_BODY_BYTES = 16 * 1024 * 1024
 
 
 def is_publication(method: str, path: str) -> bool:
-    if method == "PUT" and re.fullmatch(r"/api/pipelines/[A-Z][A-Za-z0-9]{0,62}", path):
+    if method == "PUT" and (
+        _TABLE_COLORING_PATH.fullmatch(path)
+        or re.fullmatch(r"/api/pipelines/[A-Z][A-Za-z0-9]{0,62}", path)
+    ):
         return True
     return method == "POST" and (
         path
@@ -141,7 +147,10 @@ class PublicationProxy:
                 # schema publications also reconcile local identities and roots.
                 presentation_only = (
                     result.is_success
-                    and scope["path"] == "/api/admin/configuration/resources"
+                    and (
+                        scope["path"] == "/api/admin/configuration/resources"
+                        or _TABLE_COLORING_PATH.fullmatch(scope["path"])
+                    )
                     and json.loads(result.content).get("presentationOnly") is True
                 )
                 if (

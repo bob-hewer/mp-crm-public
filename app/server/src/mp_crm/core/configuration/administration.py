@@ -283,6 +283,26 @@ class ConfigurationAdministration:
         with record_operation(frozenset()):
             return await self._uow.execute(operation, read=True)
 
+    async def table_coloring(
+        self, actor_id: UUID, object_key: str
+    ) -> dict[str, object]:
+        async def operation() -> dict[str, object]:
+            await self._authorize(actor_id)
+            return await self._repository.table_coloring(object_key)
+
+        return await self._uow.execute(operation, read=True)
+
+    async def save_table_coloring(
+        self, actor_id: UUID, object_key: str, expected_revision: str, coloring: object
+    ) -> dict[str, object]:
+        async def operation() -> dict[str, object]:
+            await self._authorize(actor_id, mutation=True)
+            return await self._repository.save_table_coloring(
+                object_key, expected_revision, coloring, actor_id, self._sources
+            )
+
+        return await self._uow.execute(operation)
+
     async def save_resources(
         self,
         actor_id: UUID,

@@ -172,7 +172,9 @@ def test_presentation_notice_exposes_only_readable_layout_resources() -> None:
     paths = [
         "objects/Company/layouts/detail.json",
         "objects/Company/layouts/create.json",
+        "objects/Company/views/table-coloring",
         "objects/Secret/layouts/list.json",
+        "objects/Secret/views/table-coloring",
         "navigation/main.json",
     ]
     publication = replace(
@@ -198,7 +200,11 @@ def test_presentation_notice_exposes_only_readable_layout_resources() -> None:
             uuid4(), tuple(paths)
         )
     )
-    assert projected == ["objects/Company/layouts/detail.json", "navigation/main.json"]
+    assert projected == [
+        "objects/Company/layouts/detail.json",
+        "objects/Company/views/table-coloring",
+        "navigation/main.json",
+    ]
     assert [call.args[1] for call in authorization.resolve.await_args_list] == [
         "Company",
         "Secret",

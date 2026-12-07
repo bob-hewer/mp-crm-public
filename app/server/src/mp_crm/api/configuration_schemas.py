@@ -29,6 +29,11 @@ class BundleRequest(CommandModel):
         )
 
 
+class TableColoringRequest(CommandModel):
+    expected_revision: str = Field(alias="expectedRevision", pattern=r"^[a-f0-9]{64}$")
+    coloring: JsonValue
+
+
 class ResourceChangesRequest(CommandModel):
     expected_revision: str = Field(alias="expectedRevision", pattern=r"^[a-f0-9]{64}$")
     changes: dict[str, JsonValue] = Field(min_length=1)

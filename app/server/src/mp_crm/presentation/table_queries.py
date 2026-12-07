@@ -81,13 +81,14 @@ class TableQueries:
         async def operation() -> dict[str, object]:
             layout = await self._layouts.get(actor_id, object_key, "list")
             decision, ui = await self._access.resolve(actor_id, object_key, "table")
+            spec = await self._layouts.table_coloring(decision, ui.table_coloring)
             relation_fields = (
                 self._relation_columns(layout, decision, hydration.fields or ())
                 if hydration is not None
                 else ()
             )
             dependencies = selection_dependencies(
-                decision, query, ui.table_coloring, relation_fields
+                decision, query, spec, relation_fields
             )
             fields = display_fields(
                 decision,
@@ -96,7 +97,7 @@ class TableQueries:
                     *(ui.schedule_fields if ui.schedule or ui.calendar else ()),
                     *(dependencies or ()),
                 ),
-                ui.table_coloring,
+                spec,
             )
             options = hydration
             if options is not None:
@@ -112,9 +113,7 @@ class TableQueries:
                 hydration=options,
                 fields=tuple(sorted(fields)),
             )
-            colors, live = await self._coloring.decorate(
-                decision, ui.table_coloring, page.items
-            )
+            colors, live = await self._coloring.decorate(decision, spec, page.items)
             reuse = PayloadReuse(decision, known_records)
             return {
                 "items": [
@@ -150,7 +149,7 @@ class TableQueries:
 
         async def operation() -> dict[str, object]:
             decision, ui = await self._access.resolve(actor_id, object_key, "table")
-            spec = ui.table_coloring
+            spec = await self._layouts.table_coloring(decision, ui.table_coloring)
             rows = await self._projection.read(
                 decision,
                 tuple(dict.fromkeys(record_ids)),

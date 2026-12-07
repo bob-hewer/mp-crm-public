@@ -34,6 +34,10 @@ class LayoutRepository:
     async def get(self, object_id: UUID, kind: str) -> LayoutDocument | None:
         if self._publication is not None and is_read_operation(self._uow.session):
             return await self.prepared(object_id, kind)
+        return await self.source(object_id, kind)
+
+    async def source(self, object_id: UUID, kind: str) -> LayoutDocument | None:
+        """Read the committed document even while a prepared UI cache catches up."""
         row = (
             await self._uow.session.execute(
                 select(layouts.c.kind, layouts.c.source_json, objects_table.c.key)

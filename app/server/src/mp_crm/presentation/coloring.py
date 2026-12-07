@@ -27,6 +27,19 @@ class ColoringSpec:
     rules: tuple[ColorRule, ...] = ()
 
 
+def coloring_payload(spec: ColoringSpec | None) -> dict[str, object] | None:
+    if spec is None:
+        return None
+    if spec.field is not None:
+        return {"mode": "field", "field": spec.field}
+    return {
+        "mode": "conditions",
+        "rules": [
+            {"color": rule.color, "filters": rule.filters} for rule in spec.rules
+        ],
+    }
+
+
 def parse_coloring(
     raw: object, fields: Sequence[FieldDefinition]
 ) -> ColoringSpec | None:

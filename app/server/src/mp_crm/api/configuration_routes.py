@@ -10,6 +10,7 @@ from mp_crm.api.configuration_schemas import (
     LifecycleRequest,
     PublishBundleRequest,
     ResourceChangesRequest,
+    TableColoringRequest,
     ViewFieldOptionsRequest,
     ViewFieldOptionsResponse,
 )
@@ -69,6 +70,37 @@ async def publish(
             expected_source_digest=payload.expected_source_digest,
             added_fields=payload.added_fields,
             confirmed_field_ids=frozenset(payload.confirmed_field_ids),
+        ),
+        mutation=True,
+    )
+
+
+@router.get("/objects/{object_key}/table-coloring")
+async def table_coloring(
+    object_key: str,
+    request: Request,
+    boundary: FromDishka[SessionHttpBoundary],
+    administration: FromDishka[ConfigurationAdministration],
+) -> dict[str, object]:
+    return await boundary.execute(
+        request,
+        lambda actor: administration.table_coloring(actor, object_key),
+        record_objects=frozenset(),
+    )
+
+
+@router.put("/objects/{object_key}/table-coloring")
+async def save_table_coloring(
+    object_key: str,
+    payload: TableColoringRequest,
+    request: Request,
+    boundary: FromDishka[SessionHttpBoundary],
+    administration: FromDishka[ConfigurationAdministration],
+) -> dict[str, object]:
+    return await boundary.execute(
+        request,
+        lambda actor: administration.save_table_coloring(
+            actor, object_key, payload.expected_revision, payload.coloring
         ),
         mutation=True,
     )
