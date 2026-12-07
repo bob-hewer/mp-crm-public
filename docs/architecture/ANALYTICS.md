@@ -12,9 +12,12 @@ index. Analytics widgets and task metrics use that index with their existing
 query and drill-down context.
 
 The chart loads its TanStack Charts SVG renderer when a plot mounts. The renderer
-owns the scales, marks, hit testing, and placement of plotted tooltips. The CRM
-retains the localized labels, legend, and keyboard controls for the source items,
-including groups without a drawn mark. A null measure breaks a line and has no
+owns the scales, marks, hit testing, and placement of plotted tooltips. Tooltip
+labels and values wrap inside a fully visible plot when they fit. TanStack's
+viewport portal keeps oversized tooltips and tooltips for partially visible
+plots readable while the mark remains selectable. The CRM retains the localized
+labels, legend, and keyboard controls for the source items, including groups
+without a drawn mark. A null measure breaks a line and has no
 bar or column. A zero measure uses a baseline tick in bar and column charts.
 Doughnut segments use positive measures, while the analytics widget displays its
 existing values list when the result contains negative measures.

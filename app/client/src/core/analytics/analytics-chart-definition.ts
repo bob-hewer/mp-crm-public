@@ -18,10 +18,93 @@ import { scalePoint } from '@tanstack/charts/scales/point';
 import { scaleLinear } from '@tanstack/charts/scales/linear';
 import { scaleOrdinal } from '@tanstack/charts/scales/ordinal';
 import { tooltip } from '@tanstack/charts/tooltip';
+import { resolveChartTooltipPlacement } from '@tanstack/charts/tooltip/model';
+import {
+  portal,
+  type ChartTooltipPortalExtension,
+  type ChartTooltipPortalExtensionInstance,
+} from '@tanstack/charts/tooltip/portal';
 import { color, type ChartType, type ChartItem } from './analytics-chart-data';
 
 export type ChartDatum = ChartItem & { itemIndex: number };
 const itemIndex = (row: ChartDatum) => row.itemIndex;
+
+const tooltipPortal: ChartTooltipPortalExtension = {
+  id: 'analytics-tooltip-portal',
+  create(host, options) {
+    const { container, element } = host;
+    let floating: ChartTooltipPortalExtensionInstance | undefined;
+    let floatingContent: { width: number; height: number; text: string | null } | undefined;
+    let fullyVisible = true;
+    const visibility = new IntersectionObserver(
+      ([entry]) => {
+        const visible = entry?.intersectionRatio === 1;
+        if (visible === fullyVisible) return;
+        fullyVisible = visible;
+        host.schedulePosition();
+      },
+      { threshold: 1 },
+    );
+    visibility.observe(container);
+    function returnToChart() {
+      if (!floating) return;
+      floating.destroy();
+      floating = undefined;
+      if (element.parentNode !== container) container.append(element);
+      element.style.position = 'absolute';
+      element.style.zIndex = '1';
+    }
+    return {
+      update: (next) => floating?.update(next),
+      hide: returnToChart,
+      destroy() {
+        visibility.disconnect();
+        floating?.destroy();
+      },
+      position(context) {
+        const { scene, anchor, offset, placement } = context;
+        // TanStack requires an 8px inset on each edge of its placement bounds.
+        const width = Math.max(0, scene.width - 16);
+        const height = Math.max(0, scene.height - 16);
+        const text = element.textContent;
+        if (
+          floating &&
+          (!fullyVisible ||
+            (floatingContent?.width === width &&
+              floatingContent.height === height &&
+              floatingContent.text === text))
+        ) {
+          return floating.position(context);
+        }
+        if (fullyVisible) {
+          // Measure in the normal chart layout even if the previous popover is closed.
+          returnToChart();
+          element.hidden = false;
+          element.style.setProperty('--analytics-tooltip-width', `${width}px`);
+          element.toggleAttribute('data-analytics-tooltip-compact', scene.height < 64);
+          const tooltipSize = { width: element.offsetWidth, height: element.offsetHeight };
+          if (tooltipSize.width <= width && tooltipSize.height <= height) {
+            const { left, top } = resolveChartTooltipPlacement(
+              anchor,
+              tooltipSize,
+              { left: 0, top: 0, right: scene.width, bottom: scene.height },
+              placement,
+              offset,
+            );
+            element.style.left = `${left}px`;
+            element.style.top = `${top}px`;
+            return true;
+          }
+        }
+        element.style.removeProperty('--analytics-tooltip-width');
+        element.removeAttribute('data-analytics-tooltip-compact');
+        floatingContent = fullyVisible ? { width, height, text } : undefined;
+        floating = portal.create(host, options);
+        return floating.position(context);
+      },
+    };
+  },
+};
 
 function selectableZeroTick(
   mark: ChartMark<ChartDatum, number, number>,
@@ -85,6 +168,8 @@ export function createAnalyticsChartDefinition(
     tooltip: hover
       ? {
           use: tooltip,
+          portal: tooltipPortal,
+          anchor: 'pointer' as const,
           sticky: false,
           offset: 12,
           className: 'analytics-chart-library-tooltip',

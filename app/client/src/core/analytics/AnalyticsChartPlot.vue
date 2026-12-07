@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, onMounted, onBeforeUnmount, shallowRef, useTemplateRef, ref } from 'vue';
+import { computed, onMounted, onBeforeUnmount, shallowRef, useTemplateRef } from 'vue';
+import UTooltip from '@nuxt/ui/components/Tooltip.vue';
 import { useUiText } from '@core/i18n/ui-text';
 import type { ChartRenderContext } from '@tanstack/charts';
 import { Chart, type ChartPoint } from '@tanstack/charts/vue';
@@ -58,26 +59,27 @@ const definition = computed(() => {
 });
 
 const points = shallowRef<ReadonlyMap<number, ChartPoint<ChartDatum>>>(new Map());
-const focusedIndex = ref<number>();
+const focused = shallowRef<{ index: number; target: HTMLElement }>();
 let interaction: ChartRenderContext<ChartDatum>['interaction'] | undefined;
 const focusedWithoutMark = computed(() => {
-  const index = focusedIndex.value;
+  const index = focused.value?.index;
   return index !== undefined && !points.value.has(index) ? props.items[index] : undefined;
 });
 function chartRendered(context: ChartRenderContext<ChartDatum>) {
   interaction = context.interaction;
   points.value = new Map(context.scene.points.map((point) => [point.datum.itemIndex, point]));
-  if (focusedIndex.value !== undefined) {
-    interaction.setControlledFocus(points.value.get(focusedIndex.value) ?? null);
+  if (focused.value) {
+    interaction.setControlledFocus(points.value.get(focused.value.index) ?? null);
   }
 }
 function focus(event: FocusEvent, index: number) {
-  if (!(event.currentTarget as HTMLElement).matches(':focus-visible')) return;
-  focusedIndex.value = index;
+  const target = event.currentTarget;
+  if (!(target instanceof HTMLElement) || !target.matches(':focus-visible')) return;
+  focused.value = { index, target };
   interaction?.setControlledFocus(points.value.get(index) ?? null);
 }
 function blur() {
-  focusedIndex.value = undefined;
+  focused.value = undefined;
   interaction?.setControlledFocus(null);
 }
 function select(index: number) {
@@ -123,12 +125,24 @@ function selectPoint(point: ChartPoint<ChartDatum> | null) {
       @blur="blur"
       @click="select(index)"
     />
-    <div v-if="hover && focusedWithoutMark" class="analytics-chart-library__undrawn" role="tooltip">
-      <div class="analytics-chart-tooltip__content">
-        <span>{{ focusedWithoutMark.label }}</span>
-        <strong>{{ focusedWithoutMark.text }}</strong>
-      </div>
-    </div>
+    <UTooltip
+      v-if="hover && focusedWithoutMark && focused"
+      :reference="focused.target"
+      open
+      :content="{
+        side: 'top',
+        ariaLabel: `${focusedWithoutMark.label}: ${focusedWithoutMark.text}`,
+      }"
+      :ui="{ content: 'h-auto p-0 bg-transparent ring-0 shadow-none' }"
+      @update:open="if (!$event) blur();"
+    >
+      <template #content>
+        <div class="analytics-chart-tooltip__content">
+          <span>{{ focusedWithoutMark.label }}</span>
+          <strong>{{ focusedWithoutMark.text }}</strong>
+        </div>
+      </template>
+    </UTooltip>
   </div>
 </template>
 <style scoped>
@@ -136,7 +150,6 @@ function selectPoint(point: ChartPoint<ChartDatum> | null) {
   position: absolute;
   inset: 0;
   overflow: hidden;
-  container-type: size;
 }
 .analytics-chart-library--interactive :deep(svg) {
   cursor: pointer;
@@ -155,19 +168,12 @@ function selectPoint(point: ChartPoint<ChartDatum> | null) {
   outline: 1px solid var(--ui-primary);
   outline-offset: -1px;
 }
-.analytics-chart-library__undrawn {
-  position: absolute;
-  inset-block-end: 4px;
-  inset-inline-start: 4px;
-  pointer-events: none;
-}
 .analytics-chart-tooltip__content {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   width: max-content;
-  max-width: max(0px, calc(100cqw - 16px));
-  max-height: max(0px, calc(100cqh - 16px));
+  max-width: min(24rem, calc(100dvw - 16px), var(--analytics-tooltip-width, 24rem));
   box-sizing: border-box;
-  overflow: hidden;
   padding: 6px 10px;
   border: 1px solid var(--ui-border);
   border-radius: 6px;
@@ -176,19 +182,19 @@ function selectPoint(point: ChartPoint<ChartDatum> | null) {
   box-shadow: var(--shadow-sm);
   font-size: 12px;
   line-height: 1.4;
+  white-space: normal;
+  overflow-wrap: anywhere;
   pointer-events: none;
 }
-.analytics-chart-tooltip__content > * {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+</style>
+<style>
+.analytics-chart-library-tooltip {
+  width: max-content;
 }
-@container (height < 64px) {
-  .analytics-chart-tooltip__content {
-    grid-template-columns: minmax(0, 1fr) max-content;
-    align-items: baseline;
-    column-gap: 6px;
-    padding-block: 1px;
-  }
+[data-analytics-tooltip-compact] .analytics-chart-tooltip__content {
+  grid-template-columns: repeat(2, minmax(0, max-content));
+  align-items: baseline;
+  column-gap: 6px;
+  padding-block: 1px;
 }
 </style>
