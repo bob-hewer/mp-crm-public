@@ -270,6 +270,7 @@ test('scrollbar thumbs stop reading scroll position when idle and resume on the 
   const initialOffset = await thumbOffset();
   await content.evaluate((element) => element.scrollTo(0, 100));
   await expect.poll(thumbOffset).not.toBe(initialOffset);
+  await expect(vertical).toHaveCSS('opacity', '1');
   await expect(vertical).toHaveCSS('opacity', '0');
 
   const positionReads = await content.evaluate(async (element) => {
