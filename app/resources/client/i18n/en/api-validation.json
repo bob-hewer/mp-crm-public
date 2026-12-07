@@ -14,6 +14,7 @@
   "apiValidationFiniteDecimal": "Enter a finite decimal number.",
   "apiValidationCurrency": "Enter an exact currency amount without a symbol.",
   "apiValidationArrayText": "Enter a list of text values.",
+  "apiValidationAccountEmail": "Enter a valid email address for the account.",
   "apiValidationEmail": "Enter an email address.",
   "apiValidationPhoneText": "Enter a phone number.",
   "apiValidationPhone": "Enter a valid phone number with country code.",

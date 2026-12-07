@@ -165,7 +165,7 @@ it.each(['cross', 'cancel'])(
   async (action) => {
     const { wrapper } = await editor();
     const form = wrapper.getComponent(RecordCreate);
-    await form.get('input').setValue('draft@example.test');
+    await form.get('input').setValue('draft@example.org');
     if (action === 'cross') await wrapper.get('[data-close]').trigger('click');
     else
       await form
@@ -177,7 +177,7 @@ it.each(['cross', 'cancel'])(
     expect(dialog.props('open')).toBe(true);
     dialog.vm.$emit('cancel');
     await flushPromises();
-    expect(form.get<HTMLInputElement>('input').element.value).toBe('draft@example.test');
+    expect(form.get<HTMLInputElement>('input').element.value).toBe('draft@example.org');
     await wrapper.get('[data-close]').trigger('click');
     await flushPromises();
     dialog.vm.$emit('discard');
@@ -199,7 +199,7 @@ it('keeps invalid and failed user drafts open, and blocks dismissal during savin
   await flushPromises();
   expect(createUser).not.toHaveBeenCalled();
   expect(wrapper.findComponent(RecordCreate).exists()).toBe(true);
-  await form.get('input').setValue('draft@example.test');
+  await form.get('input').setValue('draft@example.org');
   let rejectSave: (error: Error) => void = () => {};
   createUser.mockImplementation(
     () =>
@@ -211,14 +211,14 @@ it('keeps invalid and failed user drafts open, and blocks dismissal during savin
   expect(await form.vm.requestLeave()).toBe(false);
   rejectSave(new Error('Save failed'));
   await flushPromises();
-  expect(form.get<HTMLInputElement>('input').element.value).toBe('draft@example.test');
+  expect(form.get<HTMLInputElement>('input').element.value).toBe('draft@example.org');
   expect(wrapper.findComponent(RecordCreate).exists()).toBe(true);
 });
 
 it('saves the Settings invitation through the departure prompt and waits for Done', async () => {
   const { wrapper, createUser } = await editor();
   const form = wrapper.getComponent(RecordCreate);
-  await form.get('input').setValue('draft@example.test');
+  await form.get('input').setValue('draft@example.org');
   await form.get('textarea').setValue('Draft user');
   createUser.mockResolvedValue({
     objectKey: 'User',

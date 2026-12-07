@@ -9,6 +9,8 @@ import { createRuntime } from '../../src/bootstrap/runtime';
 import { field, object } from '../unit/fixtures';
 import { metadataPort, recordCreationViewPort } from '@core/runtime/ports';
 import { MetadataApi } from '@core/metadata/metadata-api';
+import { HttpClient } from '@core/http/http-client';
+import { RequestEpoch } from '@core/http/request-epoch';
 import type { IHttpClient } from '@core/http/i-http-client';
 import RelationInput from '@core/relations/views/RelationInput.vue';
 import RecordCreate from '@core/records/views/RecordCreate.vue';
@@ -16,6 +18,7 @@ import { userCreation } from '@platform/identity/application/user-creation';
 import { identityPort } from '@platform/identity/ports';
 import { IdentityApi } from '@platform/identity/application/identity-api';
 import { AccessApi } from '@platform/identity/application/access-api';
+import CreateUserDialog from '@platform/identity/views/CreateUserDialog.vue';
 
 const owner = field('owner', 'relation');
 const metadata = object([owner]);
@@ -29,9 +32,13 @@ const relation = {
   cardinality: 'one' as const,
 };
 metadata.relations = [relation];
-// Only metadata is available. This fixture never creates a user or a CRM record.
+const invitationHttp = new HttpClient(fetch.bind(globalThis), new RequestEpoch(), {
+  csrfToken: () => 'fixture-csrf-token',
+  expired: () => {},
+});
+// Only metadata is synthetic here. Playwright intercepts the invitation command.
 const http: IHttpClient = {
-  async request(path, decoder) {
+  async request(path, decoder, options) {
     if (path.includes('/metadata/objects/'))
       return decoder.parse({
         ...object([
@@ -39,7 +46,9 @@ const http: IHttpClient = {
           field('displayName'),
         ]),
         key: 'User',
+        titleField: 'displayName',
       });
+    if (path === '/api/iam/invitations') return invitationHttp.request(path, decoder, options);
     throw new Error(`Unexpected fixture request: ${path}`);
   },
 };
@@ -52,6 +61,7 @@ const app = createApp(
   defineComponent({
     setup() {
       const draft = ref('Контакт: несохранённый черновик');
+      const invitationOpen = ref(new URLSearchParams(location.search).has('invitation'));
       return () =>
         h(
           UApp,
@@ -69,6 +79,12 @@ const app = createApp(
                   },
                 }),
                 h(RelationInput, { metadata, relation, field: owner, modelValue: null }),
+                h(CreateUserDialog, {
+                  open: invitationOpen.value,
+                  'onUpdate:open': (value: boolean) => {
+                    invitationOpen.value = value;
+                  },
+                }),
               ]),
           },
         );

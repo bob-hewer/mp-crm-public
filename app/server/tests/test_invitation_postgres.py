@@ -157,6 +157,17 @@ def test_new_accounts_reject_legacy_addresses_and_pending_invites_still_activate
             json={"email": "new@xn--a.example.com", "values": {}},
         )
         assert rejected_invite.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
+        for rejected in (rejected_user, rejected_invite):
+            error = rejected.json()["error"]
+            assert error["code"] == "VALIDATION_FAILED"
+            assert error["details"]["validationMessages"] == [
+                {
+                    "field": "email",
+                    "key": "apiValidationAccountEmail",
+                    "values": [],
+                    "row": None,
+                }
+            ]
         assert await harness.counts() == (1, 1)
 
         result = await client.post(

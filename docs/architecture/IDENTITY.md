@@ -11,5 +11,8 @@ The validator rejects special-use domains such as `.test`, reserved domain label
 and invalid IDNA. It also checks the length of the decoded IDNA form. Login and
 credential verification accept the syntax used by existing accounts. Profile edits
 and acceptance of a pending invitation keep the stored address.
+The browser checks basic mailbox shape locally. On submission of a new invitation,
+the create command returns failures from the account policy as a localized error
+on the email field and the browser keeps the draft for correction.
 
 Virtual identities are also represented as User records. The system actor has a stable application identity. An integration identity has its own role and group assignments and API-key lifecycle, which remain separate from browser password and session management. See [authentication](AUTHENTICATION.md) and [authorization](ACL.md).
