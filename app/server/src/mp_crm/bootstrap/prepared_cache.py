@@ -104,10 +104,14 @@ async def _start_authentication(
         await container.get(RecordAuthorization),
     )
     runtime.configure_revision_reader(
-        observer.current, observe_commit=observer.after_commit
+        partial(observer.current, wait_for_recovery=True),
+        observe_commit=observer.after_commit,
     )
     cleanup.push_async_callback(runtime.close)
     await runtime.start()
+    runtime.configure_revision_reader(
+        observer.current, observe_commit=observer.after_commit
+    )
     await _bind_authentication(container, runtime)
     return runtime
 

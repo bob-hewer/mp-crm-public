@@ -11,3 +11,7 @@ SQL sampling and fresh-sample waiting budgets. Revision freshness is
 measured from the beginning of the SQL sample, not from connection
 checkout. Waiting for the observer never authorizes expired revision
 proofs; consumers fail closed when no fresh sample is available.
+
+During initial authentication publication, the observer can recover from a
+failed sample within the existing fresh-sample budget. Requests keep the
+ordinary fail-closed behavior.
