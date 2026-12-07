@@ -62,9 +62,62 @@ async function visibleMarkPoint(plot: Locator, color: string) {
     .locator(`svg :is(rect, path, circle, line):is([fill="${color}"], [stroke="${color}"])`)
     .first();
   await expect(mark).toBeAttached();
-  const box = await mark.boundingBox();
-  expect(box).toBeTruthy();
-  return { x: box!.x + box!.width / 2, y: box!.y + box!.height / 2 };
+  return mark.evaluate((element) => {
+    const box = element.getBoundingClientRect();
+    const viewport = document.documentElement;
+    const left = Math.max(0, box.left);
+    const right = Math.min(viewport.clientWidth, box.right);
+    const top = Math.max(0, box.top);
+    const bottom = Math.min(viewport.clientHeight, box.bottom);
+    if (left >= right || top >= bottom) throw new Error('Chart mark is outside the viewport');
+    return { x: (left + right) / 2, y: (top + bottom) / 2 };
+  });
+}
+
+async function expectTextFullyVisible(text: Locator, message: string) {
+  await expect.soft
+    .poll(
+      () =>
+        text.evaluate((element) => {
+          const range = document.createRange();
+          range.selectNodeContents(element);
+          const textRects = Array.from(range.getClientRects());
+          const viewport = document.documentElement;
+          const card = element
+            .closest('.analytics-chart-tooltip__content')!
+            .getBoundingClientRect();
+          let left = Math.max(0, card.left);
+          let top = Math.max(0, card.top);
+          let right = Math.min(viewport.clientWidth, card.right);
+          let bottom = Math.min(viewport.clientHeight, card.bottom);
+          for (let parent: Element | null = element; parent; parent = parent.parentElement) {
+            const style = getComputedStyle(parent);
+            const box = parent.getBoundingClientRect();
+            if (style.overflowX !== 'visible') {
+              left = Math.max(left, box.left);
+              right = Math.min(right, box.right);
+            }
+            if (style.overflowY !== 'visible') {
+              top = Math.max(top, box.top);
+              bottom = Math.min(bottom, box.bottom);
+            }
+            // A native popover paints in the top layer, outside its DOM ancestors' clips.
+            if (parent.matches(':popover-open')) break;
+          }
+          return (
+            textRects.length > 0 &&
+            textRects.every(
+              (rect) =>
+                rect.left >= left - 0.5 &&
+                rect.top >= top - 0.5 &&
+                rect.right <= right + 0.5 &&
+                rect.bottom <= bottom + 0.5,
+            )
+          );
+        }),
+      { message },
+    )
+    .toBe(true);
 }
 
 for (const kind of ['bar', 'column', 'line', 'donut']) {
@@ -103,15 +156,15 @@ test('selects a zero measure across the visible baseline tick', async ({ page })
 test('resizes a column chart and keeps the formatted tooltip inside a compact plot', async ({
   page,
 }) => {
-  await load(page, 'chart=column&data=long');
+  await load(page, 'chart=column&data=compact');
   await page.locator('#before').click();
   const plot = page.locator('.analytics-chart__plot');
   await expect(plot.locator('svg')).toHaveAttribute('viewBox', '0 0 104 65');
   const { x, y } = await visibleMarkPoint(plot, '#6366f1');
   await page.mouse.move(x, y);
   const tooltip = plot.locator('.analytics-chart-library-tooltip');
-  await expect(tooltip).toContainText('Очень длинная подпись категории для узкого виджета');
-  await expect(tooltip).toContainText('10,00 EUR');
+  await expect(tooltip).toContainText('Итог');
+  await expect(tooltip).toContainText('1,00 EUR');
   const card = tooltip.locator('.analytics-chart-tooltip__content');
   await expect(card).toHaveCSS('background-color', 'rgb(255, 255, 255)');
   await expect(card).toHaveCSS('border-top-width', '1px');
@@ -119,6 +172,8 @@ test('resizes a column chart and keeps the formatted tooltip inside a compact pl
   await expect(card).toHaveCSS('padding', '6px 10px');
   await expect(card).toHaveCSS('font-size', '12px');
   await expect(card).toHaveCSS('max-width', '88px');
+  await expectTextFullyVisible(card.locator('span'), 'the compact label is visible');
+  await expectTextFullyVisible(card.locator('strong'), 'the compact amount is visible');
   await expect
     .poll(async () => {
       const [frame, box] = await Promise.all([plot.boundingBox(), card.boundingBox()]);
@@ -135,14 +190,14 @@ test('resizes a column chart and keeps the formatted tooltip inside a compact pl
 });
 
 test('keeps the complete formatted value visible in a half-height chart', async ({ page }) => {
-  await load(page, 'chart=column&data=long&width=160&height=38');
+  await load(page, 'chart=column&data=compact&width=160&height=38');
   const plot = page.locator('.analytics-chart__plot');
   await expect(plot.locator('svg')).toHaveAttribute('viewBox', '0 0 160 38');
   const { x, y } = await visibleMarkPoint(plot, '#6366f1');
   await page.mouse.move(x, y);
   const card = plot.locator('.analytics-chart-library-tooltip .analytics-chart-tooltip__content');
   const value = card.locator('strong');
-  await expect(value).toHaveText('10,00 EUR');
+  await expect(value).toHaveText('1,00 EUR');
   await expect
     .poll(async () =>
       value.evaluate((element) => {
@@ -161,6 +216,58 @@ test('keeps the complete formatted value visible in a half-height chart', async 
       }),
     )
     .toBe(true);
+});
+
+for (const [width, height, data, value] of [
+  [320, 160, 'currency', '1\u00a0234\u00a0567\u00a0890\u00a0123,45\u00a0EUR'],
+  [104, 65, 'currency', '1\u00a0234\u00a0567\u00a0890\u00a0123,45\u00a0EUR'],
+  [160, 38, 'duration', '114311 д, 20 ч, 13 м'],
+] as const) {
+  test(`shows the complete label and ${data} tooltip in a ${width}×${height} chart`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 340, height: 190 });
+    await load(page, `chart=column&data=${data}&width=${width}&height=${height}`);
+    await page.addStyleTag({ content: '#chart-frame { margin-inline-start: auto; }' });
+    const plot = page.locator('.analytics-chart__plot');
+    await expect(plot.locator('svg')).toHaveAttribute('viewBox', `0 0 ${width} ${height}`);
+    const { x, y } = await visibleMarkPoint(plot, '#6366f1');
+    await page.mouse.move(x, y);
+    const tooltip = page.locator('.analytics-chart-library-tooltip');
+    const card = tooltip.locator('.analytics-chart-tooltip__content');
+    const label = card.locator('span');
+    const amount = card.locator('strong');
+    await expect(label).toHaveText('Очень длинная подпись категории для узкого виджета');
+    await expect(amount).toHaveText(value);
+    await expect(tooltip).toHaveCSS('position', width === 320 ? 'absolute' : 'fixed');
+    await expectTextFullyVisible(label, 'the complete label is visible');
+    await expectTextFullyVisible(amount, 'the complete formatted value is visible');
+    await page.mouse.click(x, y);
+    await expect(page.locator('#events')).toHaveText('[0]');
+    await page.locator('#after').hover();
+    await expect(tooltip).toBeHidden();
+  });
+}
+
+test('shows complete tooltip text when the plot extends past the viewport', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 190 });
+  await load(page, 'chart=bar&data=currency&width=320&height=160');
+  await page.addStyleTag({
+    content: 'html { overflow-x: clip; } #chart-frame { transform: translateX(230px); }',
+  });
+  const plot = page.locator('.analytics-chart__plot');
+  const { x, y } = await visibleMarkPoint(plot, '#6366f1');
+  await page.mouse.move(x, y);
+  const tooltip = page.locator('.analytics-chart-library-tooltip');
+  const label = tooltip.locator('.analytics-chart-tooltip__content > span');
+  const value = tooltip.locator('.analytics-chart-tooltip__content > strong');
+  await expect(label).toHaveText('Очень длинная подпись категории для узкого виджета');
+  await expect(value).toHaveText('1\u00a0234\u00a0567\u00a0890\u00a0123,45\u00a0EUR');
+  await expect(tooltip).toHaveCSS('position', 'fixed');
+  await expectTextFullyVisible(label, 'the complete label is inside the viewport');
+  await expectTextFullyVisible(value, 'the complete amount is inside the viewport');
+  await page.mouse.click(x, y);
+  await expect(page.locator('#events')).toHaveText('[0]');
 });
 
 test('allows Enter and Space for groups with no drawable mark', async ({ page }) => {

@@ -35,7 +35,23 @@ const datasets = {
   empty: [],
   nonpositive: items.slice(2, 5),
   zero: [items[3]!],
-  long: [{ ...items[0]!, label: 'Очень длинная подпись категории для узкого виджета' }, items[3]!],
+  compact: [{ label: 'Итог', value: 1, text: '1,00 EUR' }, items[3]!],
+  currency: [
+    {
+      label: 'Очень длинная подпись категории для узкого виджета',
+      value: 1234567890123.45,
+      text: '1\u00a0234\u00a0567\u00a0890\u00a0123,45\u00a0EUR',
+    },
+    { label: 'Итог', value: 0, text: '0,00 EUR' },
+  ],
+  duration: [
+    {
+      label: 'Очень длинная подпись категории для узкого виджета',
+      value: 9876543210,
+      text: '114311 д, 20 ч, 13 м',
+    },
+    items[3]!,
+  ],
 };
 const changes = ref<number[]>([]);
 const opened = ref(0);
