@@ -8,7 +8,12 @@ import type { RelatedDisplayField } from '../related-display-fields';
 const TaskCardSchedule = defineAsyncComponent(
   () => import('@core/records/views/TaskCardSchedule.vue'),
 );
-defineProps<{ option: RelatedDisplayField; record?: RecordEnvelope; control?: boolean }>();
+defineProps<{
+  option: RelatedDisplayField;
+  record?: RecordEnvelope;
+  control?: boolean;
+  copy?: boolean;
+}>();
 </script>
 <template>
   <TaskCardSchedule
@@ -22,6 +27,7 @@ defineProps<{ option: RelatedDisplayField; record?: RecordEnvelope; control?: bo
   <FieldValue
     v-else-if="record"
     :control="control"
+    :copy="copy"
     :field="option.field"
     :object-key="option.target.key"
     :value="recordFieldValue(option.field, record)"

@@ -8,6 +8,7 @@ import UApp from '@nuxt/ui/components/App.vue';
 import UModal from '@nuxt/ui/components/Modal.vue';
 import OptionPill from '@core/ui/OptionPill.vue';
 import { createRuntime } from '../../src/bootstrap/runtime';
+import { sessionKey, sessionSchema } from '@core/auth/contracts';
 import { FieldEditing, fieldEditingPort } from '@core/fields/field-editing';
 import { FieldHighlights } from '@core/fields/field-highlight';
 import { ApiError } from '@core/http/errors';
@@ -15,7 +16,7 @@ import type { IHttpClient } from '@core/http/i-http-client';
 import { recordUpdateCommand } from '@core/records/record-update-command';
 import RecordTable from '@core/records/views/RecordTable.vue';
 import RelatedCardSection from '@core/relations/views/RelatedCardSection.vue';
-import CardRelatedDisplayFields from '@core/relations/views/CardRelatedDisplayFields.vue';
+import RecordWorkspace from '@core/records/views/RecordWorkspace.vue';
 import {
   useRelatedDisplayFields,
   useRelatedDisplayRecords,
@@ -24,21 +25,32 @@ import { invalidateRecords } from '@core/query/invalidation';
 import { MetadataApi } from '@core/metadata/metadata-api';
 import { RecordsApi } from '@core/records/records-api';
 import { RelationsApi } from '@core/relations/relations-api';
-import { metadataPort, recordsPort, relationsPort, resourcesPort } from '@core/runtime/ports';
+import {
+  metadataPort,
+  recordLayoutAuthoringPort,
+  recordsPort,
+  relationsPort,
+  resourcesPort,
+} from '@core/runtime/ports';
 import { ResourcesApi } from '@core/resources/resources-api';
 import { recordActionsPort } from '@core/records/action-port';
 import type { RecordEnvelope } from '@core/records/contracts';
 import type { RelationDescriptor } from '@core/metadata/contracts';
 import type { LayoutWidget } from '@core/layouts/widget-contracts';
+import type { LayoutDocument } from '@core/layouts/contracts';
 import { initialAppearance } from '@core/preferences/contracts';
 import { PreferencesApi } from '@core/preferences/preferences-api';
 import { preferencesPort } from '@core/runtime/ports';
 import { PhoneDefaultsApi, phoneDefaultsPort } from '@core/fields/phone-defaults';
 import { CollaborationApi, collaborationPort } from '@core/collaboration/api';
+import { configurationPort } from '@platform/configuration/ports';
+import RecordLayoutAuthoring from '@platform/configuration/views/RecordLayoutAuthoring.vue';
 import { field, object } from '../unit/fixtures';
+import { authoringFixture } from './configuration-authoring';
 
 const runtime = createRuntime();
 const params = new URLSearchParams(location.search);
+const configureRelated = params.has('configureRelated');
 const keys = params.has('extended')
   ? ['name', 'start', 'choices', 'rich', 'files', 'picture', 'note']
   : params.has('controls')
@@ -71,6 +83,42 @@ const ownerRelation: RelationDescriptor = {
   cardinality: 'one',
   relatedObjects: ['Person'],
 };
+const detailLayout: LayoutDocument = params.has('publishedRelated')
+  ? {
+      formatVersion: 4,
+      entity: 'WorkItem',
+      kind: 'detail',
+      left: ['code'],
+      tabs: [
+        {
+          id: 'related',
+          title: 'Связанные сведения',
+          widgets: [
+            {
+              id: 'projected-owner',
+              kind: 'field',
+              field: 'owner.name',
+              x: 0,
+              y: 0,
+              width: 12,
+              height: 1,
+            },
+          ],
+        },
+      ],
+      startTab: 'related',
+    }
+  : {
+      formatVersion: 3,
+      entity: 'WorkItem',
+      kind: 'detail',
+      fields: keys,
+      ...(params.get('mode') === 'projection'
+        ? {}
+        : {
+            miniTablePresets: { cells: { name: 'Cell geometry', columns: keys, widths: columns } },
+          }),
+    };
 const metadata = {
   ...object([
     field(),
@@ -91,6 +139,7 @@ const metadata = {
     field('email', 'email'),
     field('phone', 'phone', { config: { defaultCountry: 'RU' } }),
     field('owner', 'relation'),
+    ...(params.has('relatedRule') ? [field('hideOwnerName', 'boolean')] : []),
     field('members', 'relation_many'),
     field('items', 'string_array'),
     field('note', 'long_text'),
@@ -124,13 +173,7 @@ const metadata = {
       cardinality: 'many' as const,
     },
   ],
-  detailLayout: {
-    formatVersion: 3 as const,
-    entity: 'WorkItem',
-    kind: 'detail' as const,
-    fields: keys,
-    miniTablePresets: { cells: { name: 'Cell geometry', columns: keys, widths: columns } },
-  },
+  detailLayout,
 };
 if (params.has('extended')) {
   metadata.fields.find((item) => item.key === 'start')!.schedulePart = true;
@@ -140,10 +183,22 @@ const person: RecordEnvelope = {
   objectKey: 'Person',
   id: '00000000-0000-4000-8000-000000000010',
   version: 1,
-  values: { name: 'Анна Смирнова' },
+  values: { name: 'Анна Смирнова', hideOwnerName: false },
   deletedAt: null,
 };
-const people = { ...object(), key: 'Person' };
+const people = {
+  ...object(
+    params.has('relatedRule')
+      ? [
+          field('name', 'short_text', {
+            rules: { visible: [{ field: 'hideOwnerName', op: 'eq', value: true }] },
+          }),
+          field('hideOwnerName', 'boolean'),
+        ]
+      : undefined,
+  ),
+  key: 'Person',
+};
 const members: RecordEnvelope[] = Array.from({ length: 5 }, (_, index) => ({
   ...person,
   id: `00000000-0000-4000-8000-${String(index + 11).padStart(12, '0')}`,
@@ -160,6 +215,7 @@ const rows = ref<RecordEnvelope[]>(
       email: `saved${index}@example.com`,
       phone: '+12025550123',
       owner: { objectKey: person.objectKey, recordId: person.id },
+      hideOwnerName: true,
       members: members.map((item) => ({ objectKey: item.objectKey, recordId: item.id })),
       items: [
         'Первая строка',
@@ -271,6 +327,7 @@ const http: IHttpClient = {
         detectedCountry: 'RU',
         timeZone: 'Europe/Moscow',
       });
+    if (path === '/api/layouts/WorkItem/detail') return decoder.parse(metadata.detailLayout);
     if (path === '/api/metadata/objects')
       return decoder.parse({
         objects: [{ ...metadata, detailLayout: undefined }, parent, people],
@@ -307,7 +364,8 @@ const http: IHttpClient = {
     if (path.includes('/records/')) {
       if (path.endsWith('/query'))
         return decoder.parse({ items: [person], total: 1, policyRevision: 1 });
-      const current = rows.value.find((row) => path.endsWith(`/${row.id}`));
+      const requestPath = path.split('?')[0]!;
+      const current = rows.value.find((row) => requestPath.endsWith(`/${row.id}`));
       if (current && options?.method !== 'PATCH') return decoder.parse(current);
     }
     throw new Error(`Unexpected table geometry request: ${path}`);
@@ -316,7 +374,19 @@ const http: IHttpClient = {
 for (const item of [metadata, parent, people])
   runtime.cache.setQueryData(['metadata', 'object', item.key], item);
 if (params.get('mode') === 'projection') {
-  runtime.cache.setQueryData(['session'], { authenticated: true, user: { id: person.id } });
+  runtime.cache.setQueryData(
+    sessionKey,
+    sessionSchema.parse({
+      authenticated: true,
+      csrfToken: 'fixture-only',
+      expiresAt: '2099-01-01',
+      user: {
+        ...person,
+        objectKey: 'User',
+        values: { isSystemAdministrator: configureRelated },
+      },
+    }),
+  );
   runtime.cache.setQueryData(['translations', 'ru'], {
     common: {},
     entities: { WorkItem: { fields: { owner: 'Контакт' } }, Person: { fields: { name: 'Имя' } } },
@@ -355,11 +425,12 @@ const app = createApp(
       const content = () => [
         ...(mode === 'projection'
           ? [
-              h(CardRelatedDisplayFields, {
-                metadata,
-                record: rows.value[0]!,
-                'data-projection-card': '',
-              }),
+              h('div', { 'data-projection-card': '' }, [
+                h(RecordWorkspace, {
+                  objectKey: metadata.key,
+                  recordId: rows.value[0]!.id,
+                }),
+              ]),
               h(
                 'button',
                 {
@@ -370,6 +441,20 @@ const app = createApp(
                 },
                 'Изменить связанную запись',
               ),
+              ...(params.has('relatedRule')
+                ? [
+                    h(
+                      'button',
+                      {
+                        onClick: () => {
+                          person.values.hideOwnerName = true;
+                          void invalidateRecords(runtime.cache, { Person: [person.id] });
+                        },
+                      },
+                      'Скрыть имя связанной записи',
+                    ),
+                  ]
+                : []),
             ]
           : []),
         h('h2', { tabindex: -1 }, 'Геометрия ячеек'),
@@ -463,6 +548,10 @@ const app = createApp(
 runtime.install(app);
 app.provide(metadataPort, new MetadataApi(http));
 if (mode === 'projection') app.provide(preferencesPort, new PreferencesApi(http));
+if (configureRelated) {
+  app.provide(configurationPort, authoringFixture(metadata, metadata.detailLayout).ports);
+  app.provide(recordLayoutAuthoringPort, RecordLayoutAuthoring);
+}
 app.provide(recordsPort, new RecordsApi(http));
 app.provide(relationsPort, new RelationsApi(http));
 app.provide(resourcesPort, new ResourcesApi(http));

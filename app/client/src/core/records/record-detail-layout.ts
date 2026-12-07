@@ -1,6 +1,6 @@
-import type { LayoutDocument } from '@core/layouts/contracts';
-import { projectCardRows } from '@core/layouts/card-layout';
-import type { LayoutWidget } from '@core/layouts/widget-contracts';
+import { layoutFields, type LayoutDocument } from '@core/layouts/contracts';
+import { projectCardRows, selectCardVariant, type CardVariant } from '@core/layouts/card-layout';
+import { uniqueWidgetId, widgetLayoutIds, type LayoutWidget } from '@core/layouts/widget-contracts';
 import type { FieldDescriptor, ObjectDescriptor } from '@core/metadata/contracts';
 import { groupedScheduleField, scheduleColumn } from './record-schedule';
 
@@ -38,6 +38,40 @@ export function recordDetailPresentationLayout(
     !!omitted,
     true,
   );
+}
+
+/** Legacy personal selections appear in the fixed group until the layout places them. */
+export function placeLegacyRelatedFields(
+  layout: LayoutDocument,
+  selected: CardVariant,
+  keys: readonly string[],
+): LayoutDocument {
+  const active = selectCardVariant(layout, selected);
+  if (!active.main || !keys.length) return layout;
+  const placed = new Set(layoutFields(active));
+  const fields = [...new Set(keys)].filter((key) => !placed.has(key));
+  if (!fields.length) return layout;
+  const children = active.main.children ?? [];
+  const used = widgetLayoutIds(active);
+  const y = Math.max(0, ...children.map((child) => child.y + child.height));
+  const main = {
+    ...active.main,
+    children: [
+      ...children,
+      ...fields.map((field, index): LayoutWidget => ({
+        id: uniqueWidgetId(used, `legacy-field-${field.replaceAll('.', '-')}`),
+        kind: 'field',
+        field,
+        x: 0,
+        y: y + index,
+        width: 12,
+        height: 1,
+      })),
+    ],
+  };
+  return selected === 'full' && layout.fullLayout
+    ? { ...layout, fullLayout: { ...layout.fullLayout, main } }
+    : { ...layout, main };
 }
 
 export function schedulePlacementLayout(
