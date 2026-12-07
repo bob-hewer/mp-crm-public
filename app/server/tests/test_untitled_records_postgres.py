@@ -313,7 +313,7 @@ def test_http_preview_acl_localized_create_and_idempotent_retry() -> None:
         invited = await client.post(
             "/api/iam/invitations",
             headers=case.admin_headers,
-            json={"email": "unnamed@example.test", "values": {}, "titleLocale": "ru"},
+            json={"email": "unnamed@example.org", "values": {}, "titleLocale": "ru"},
         )
         assert invited.status_code == HTTPStatus.CREATED, invited.text
         assert invited.json()["user"]["values"]["displayName"] == "Без имени-01"

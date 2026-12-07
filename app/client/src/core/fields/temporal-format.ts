@@ -1,7 +1,23 @@
 import { Temporal } from 'temporal-polyfill';
 import { fieldTextForLocale } from '@core/i18n/ui-text';
 
-const tokenPattern = /(?:yyyy|mmmm|mmm|mm|dd|HH)/g;
+const dateTokens = {
+  yyyy: 'year',
+  dd: 'day',
+  mm: 'month',
+  mmm: 'month',
+  mmmm: 'month',
+  HH: 'hour',
+} as const;
+const tokenPattern = /yyyy|mmmm|mmm|mm|dd|HH/g;
+
+type DateToken = keyof typeof dateTokens;
+type DateSegment = (typeof dateTokens)[DateToken] | 'minute';
+type DateFields = { year: number; month: number; day: number; hour?: number; minute?: number };
+export type DatePatternPart =
+  | { readonly part: 'literal'; readonly value: string }
+  | { readonly part: DateSegment; readonly token: DateToken };
+const patterns = new Map<string, readonly DatePatternPart[]>();
 const months = new Map<string, string[]>();
 const relativeFormats = new Map<
   string,
@@ -12,12 +28,33 @@ const relativeFormats = new Map<
   }
 >();
 export function datePattern(config: Record<string, unknown>, dateOnly: boolean): string {
-  return typeof config['displayFormat'] === 'string'
-    ? config['displayFormat']
-    : dateOnly
-      ? 'dd.mm.yyyy'
-      : 'dd.mm.yyyy, HH:mm';
+  const configured = config['displayFormat'];
+  if (typeof configured !== 'string') return dateOnly ? 'dd.mm.yyyy' : 'dd.mm.yyyy, HH:mm';
+  const time = configured.indexOf('HH');
+  return dateOnly && time !== -1 ? configured.slice(0, time).replace(/[ .,:/-]+$/, '') : configured;
 }
+
+export function datePatternParts(pattern: string): readonly DatePatternPart[] {
+  const cached = patterns.get(pattern);
+  if (cached) return cached;
+  const parts: DatePatternPart[] = [];
+  let position = 0;
+  let time = false;
+  for (const match of pattern.matchAll(tokenPattern)) {
+    const token = match[0] as DateToken;
+    if (match.index > position)
+      parts.push({ part: 'literal', value: pattern.slice(position, match.index) });
+    const part = token === 'mm' && time ? 'minute' : dateTokens[token];
+    parts.push({ part, token });
+    if (part === 'hour') time = true;
+    position = match.index + token.length;
+  }
+  if (position < pattern.length) parts.push({ part: 'literal', value: pattern.slice(position) });
+  if (patterns.size >= 64) patterns.delete(patterns.keys().next().value!);
+  patterns.set(pattern, parts);
+  return parts;
+}
+
 function monthNames(locale: string, short: boolean): string[] {
   const key = `${locale}:${short}`;
   const cached = months.get(key);
@@ -38,70 +75,36 @@ function monthNames(locale: string, short: boolean): string[] {
   months.set(key, names);
   return names;
 }
+export function formatDateSegment(
+  segment: Exclude<DatePatternPart, { part: 'literal' }>,
+  value: number,
+  locale: string,
+): string {
+  if (segment.token === 'mmm' || segment.token === 'mmmm')
+    return monthNames(locale, segment.token === 'mmm')[value - 1] ?? '';
+  return String(value).padStart(segment.part === 'year' ? 4 : 2, '0');
+}
+
+function datePartText(part: DatePatternPart, value: DateFields | undefined, locale: string) {
+  if (part.part === 'literal') return part.value;
+  return value ? formatDateSegment(part, value[part.part] ?? 0, locale) : '';
+}
+
+export function dateValueParts(value: DateFields | undefined, pattern: string, locale: string) {
+  return datePatternParts(pattern).map((part) => ({
+    part: part.part,
+    value: datePartText(part, value, locale),
+  }));
+}
+
 export function formatLocalDate(value: string, pattern: string, locale: string): string {
   const date = value.includes('T')
     ? Temporal.PlainDateTime.from(value)
     : Temporal.PlainDate.from(value);
-  return pattern.replace(tokenPattern, (token: string, index: number) => {
-    switch (token) {
-      case 'yyyy':
-        return String(date.year).padStart(4, '0');
-      case 'dd':
-        return String(date.day).padStart(2, '0');
-      case 'mmmm':
-        return monthNames(locale, false)[date.month - 1] ?? '';
-      case 'mmm':
-        return monthNames(locale, true)[date.month - 1] ?? '';
-      case 'HH':
-        return String('hour' in date ? date.hour : 0).padStart(2, '0');
-      default:
-        return String(
-          pattern.slice(0, index).includes('HH') && 'minute' in date ? date.minute : date.month,
-        ).padStart(2, '0');
-    }
-  });
+  return datePatternParts(pattern)
+    .map((part) => datePartText(part, date, locale))
+    .join('');
 }
-export function parseLocalDate(
-  text: string,
-  pattern: string,
-  locale: string,
-  dateOnly: boolean,
-): string {
-  const tokens: { token: string; minute: boolean }[] = [];
-  let cursor = 0;
-  let expression = '^';
-  const escape = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  for (const match of pattern.matchAll(tokenPattern)) {
-    expression += escape(pattern.slice(cursor, match.index));
-    const token = match[0];
-    tokens.push({ token, minute: pattern.slice(0, match.index).includes('HH') });
-    expression +=
-      token === 'mmm' || token === 'mmmm' ? '(.+?)' : token === 'yyyy' ? '(\\d{4})' : '(\\d{1,2})';
-    cursor = match.index + token.length;
-  }
-  const match = new RegExp(expression + escape(pattern.slice(cursor)) + '$', 'iu').exec(
-    text.trim(),
-  );
-  if (!match) throw new Error('Invalid date');
-  const parts = { year: 0, month: 0, day: 0, hour: 0, minute: 0 };
-  tokens.forEach(({ token, minute }, index) => {
-    const value = match[index + 1] ?? '';
-    if (token === 'yyyy') parts.year = Number(value);
-    else if (token === 'dd') parts.day = Number(value);
-    else if (token === 'HH') parts.hour = Number(value);
-    else if (token === 'mmm' || token === 'mmmm')
-      parts.month =
-        monthNames(locale, token === 'mmm').findIndex(
-          (name) => name.toLocaleLowerCase(locale) === value.toLocaleLowerCase(locale),
-        ) + 1;
-    else if (minute) parts.minute = Number(value);
-    else parts.month = Number(value);
-  });
-  return dateOnly
-    ? Temporal.PlainDate.from(parts, { overflow: 'reject' }).toString()
-    : Temporal.PlainDateTime.from(parts, { overflow: 'reject' }).toString();
-}
-
 export function relativeDate(
   value: string,
   dateOnly: boolean,

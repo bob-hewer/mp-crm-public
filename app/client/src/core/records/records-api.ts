@@ -17,6 +17,7 @@ import {
   type PipelineMetricRequest,
 } from '@core/analytics/pipeline-metric-contracts';
 import { segment } from '@core/http/paths';
+import { CommandCancelledError } from '@core/http/errors';
 import {
   payloadRequest,
   restorePayload,
@@ -382,17 +383,23 @@ export class RecordsApi {
     values: RecordValues,
     timeZone?: string,
     titleLocale?: string,
+    canDispatch?: () => boolean,
   ) {
     if (this.schedules && isTaskScheduleEdit(key, values)) {
-      return this.schedules.update(id, {
-        expectedVersion,
-        modelRevision,
-        values,
-        ...(timeZone ? { timeZone } : {}),
-      });
+      return this.schedules.update(
+        id,
+        {
+          expectedVersion,
+          modelRevision,
+          values,
+          ...(timeZone ? { timeZone } : {}),
+        },
+        canDispatch,
+      );
     }
-    const write = (inputs: RecordValues, release: boolean) =>
-      this.http.request(`/api/records/${segment(key)}/${segment(id)}`, recordSchema, {
+    const write = (inputs: RecordValues, release: boolean) => {
+      if (canDispatch?.() === false) throw new CommandCancelledError();
+      return this.http.request(`/api/records/${segment(key)}/${segment(id)}`, recordSchema, {
         method: 'PATCH',
         body: {
           ...(release ? { releaseFutureReservations: true } : {}),
@@ -403,6 +410,7 @@ export class RecordsApi {
           ...(titleLocale ? { titleLocale } : {}),
         },
       });
+    };
     const operation = (inputs: RecordValues) =>
       key === 'Task' && this.release
         ? this.release.execute((release) => write(inputs, release))

@@ -488,6 +488,7 @@ restore() {
 }
 initialize() {
   local email=$1 username=${2:-} display_name=${3:-} password install_args=() fingerprint marker empty lock_result db_input db_output db_pid
+  local install_status=0 release_status=0
   local pg_options=(-X -qAt -v ON_ERROR_STOP=1)
   IFS= read -r password || fail 'Expected a password line on stdin'
   [[ -n $password ]] || fail 'Empty administrator password'
@@ -540,12 +541,15 @@ SQL
     if [ -n "$3" ]; then export BOOTSTRAP_ADMIN_DISPLAY_NAME="$3"; fi
     shift 3
     exec "$@"
-  ' sh "$email" "$username" "$display_name" "${install_args[@]}"
+  ' sh "$email" "$username" "$display_name" "${install_args[@]}" || install_status=$?
   unset password
   if $external_postgres; then
-    printf '\\q\n' >&"$db_input"
-    wait "$db_pid"
+    # Finish releasing the claim before a wizard can retry a rejected email.
+    printf '\\q\n' >&"$db_input" || release_status=$?
+    wait "$db_pid" || release_status=$?
+    (( release_status == 0 )) || fail 'Cannot release the external database installation lock'
   fi
+  (( install_status == 0 )) || return "$install_status"
   start_application
 }
 upgrade_release() (

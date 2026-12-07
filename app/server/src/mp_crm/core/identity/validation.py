@@ -2,7 +2,12 @@
 
 import re
 
-from mp_crm.core.identity.errors import IdentityValidationError
+from email_validator import EmailNotValidError, validate_email
+
+from mp_crm.core.identity.errors import (
+    IdentityValidationError,
+    InvalidAccountEmailError,
+)
 
 MIN_PASSWORD_LENGTH = 14
 MAX_PASSWORD_LENGTH = 1024
@@ -10,22 +15,56 @@ MAX_EMAIL_LENGTH = 254
 MAX_DISPLAY_NAME_LENGTH = 200
 MAX_USERNAME_LENGTH = 254
 _USERNAME = re.compile(r"[a-z][a-z0-9._]{7,253}")
-_EMAIL = re.compile(
+_EMAIL_SUFFIX = re.compile(r"[a-z]{2,63}")
+_INVALID_EMAIL = "email must be a valid mailbox address of at most 254 characters"
+_LEGACY_EMAIL = re.compile(
     r"^[a-z0-9!#$%&'*+/=?^_`{|}~-]+"
     r"(?:\.[a-z0-9!#$%&'*+/=?^_`{|}~-]+)*@"
     r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$"
 )
 
 
-def normalize_email(value: object) -> str:
-    """Trim and lowercase ordinary ASCII mailbox addresses, without DNS lookup."""
+def _normalized_email_input(value: object) -> str:
     if not isinstance(value, str):
         message = "email must be a string"
         raise IdentityValidationError(message)
-    normalized = value.strip().lower()
-    if len(normalized) > MAX_EMAIL_LENGTH or not _EMAIL.fullmatch(normalized):
-        message = "email must be a valid mailbox address of at most 254 characters"
-        raise IdentityValidationError(message)
+    return value.strip().lower()
+
+
+def normalize_email(value: object) -> str:
+    """Validate a new human account address and keep its ASCII identity key."""
+    normalized = _normalized_email_input(value)
+    domain = normalized.rpartition("@")[2]
+    suffix = domain.rpartition(".")[2]
+    if (
+        len(normalized) > MAX_EMAIL_LENGTH
+        or not normalized.isascii()
+        or "." not in domain
+        or not _EMAIL_SUFFIX.fullmatch(suffix)
+    ):
+        raise InvalidAccountEmailError(_INVALID_EMAIL)
+    try:
+        validate_email(
+            normalized,
+            allow_smtputf8=False,
+            allow_quoted_local=False,
+            allow_domain_literal=False,
+            allow_display_name=False,
+            check_deliverability=False,
+            strict=False,
+            test_environment=False,
+        )
+    except EmailNotValidError:
+        raise InvalidAccountEmailError(_INVALID_EMAIL) from None
+    # The library's normalized form may convert Punycode domains to Unicode.
+    return normalized
+
+
+def normalize_email_for_lookup(value: object) -> str:
+    """Preserve the accepted identifiers of accounts written before this policy."""
+    normalized = _normalized_email_input(value)
+    if len(normalized) > MAX_EMAIL_LENGTH or not _LEGACY_EMAIL.fullmatch(normalized):
+        raise IdentityValidationError(_INVALID_EMAIL)
     return normalized
 
 
@@ -42,7 +81,7 @@ def normalize_username(value: object) -> str:
 
 def normalize_identifier(value: object) -> str:
     if isinstance(value, str) and "@" in value:
-        return normalize_email(value)
+        return normalize_email_for_lookup(value)
     return normalize_username(value)
 
 

@@ -18,6 +18,7 @@ const surfaces = {
 <script setup lang="ts">
 import { computed } from 'vue';
 import type { DateValue, Time } from '@internationalized/date';
+import { dateValueParts } from '../temporal-format';
 
 /** The quiet segmented surface uses the same Nuxt theme, without Reka's editing tree. */
 const props = defineProps<{
@@ -27,6 +28,7 @@ const props = defineProps<{
   disabled?: boolean;
   id?: string;
   timeOnly?: boolean;
+  pattern?: string;
   ui?: { base?: string; segment?: string };
   variant?: 'ghost' | 'outline';
   size?: 'md';
@@ -38,6 +40,13 @@ const style = computed(() => surfaces[props.timeOnly ? 'time' : 'date'][props.va
 const segmentClass = computed(() => style.value.segment({ class: props.ui?.segment }));
 const parts = computed(() => {
   const value = props.modelValue;
+  if (props.pattern !== undefined) {
+    return dateValueParts(
+      value && 'year' in value ? value : undefined,
+      props.pattern,
+      props.locale ?? 'en',
+    );
+  }
   const date = value && 'year' in value ? value.toDate('UTC') : new Date(Date.UTC(2000, 0, 1));
   if (value && !('year' in value)) date.setUTCHours(value.hour, value.minute, value.second);
   const options: Intl.DateTimeFormatOptions = {
@@ -76,7 +85,10 @@ const parts = computed(() => {
       :key="index"
       data-slot="segment"
       :data-segment="part.part"
-      :class="segmentClass"
+      :class="[
+        segmentClass,
+        props.pattern !== undefined && part.part === 'literal' && 'whitespace-pre',
+      ]"
       :role="part.part === 'literal' ? undefined : 'spinbutton'"
       :tabindex="part.part === 'literal' || disabled ? undefined : 0"
       :contenteditable="part.part === 'literal' || disabled ? undefined : 'true'"

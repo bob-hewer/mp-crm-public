@@ -187,6 +187,22 @@ test('a deadline in a daylight-saving gap retains its clock and fixed layout unt
   await expect(page.locator('[data-task-notifications]')).toHaveText('0');
 });
 
+test('a task deadline clears every date segment after a partial edit', async ({ page }) => {
+  const date = page.locator('[data-task-deadline] .field-temporal-control');
+  const month = date.locator('[data-segment="month"]');
+  await month.click();
+  await month.press('Backspace');
+  await expect(month).toHaveAttribute('data-placeholder', '');
+  await expect(date).toHaveAttribute('aria-invalid', 'true');
+  await expect(page.locator('[data-saved-deadline]')).toHaveText('2026-03-08T06:30:00Z');
+
+  await date.locator('[data-clear-value]').click();
+  await expect(page.locator('[data-saved-deadline]')).toBeEmpty();
+  await expect(date.locator('[role="spinbutton"][data-placeholder]')).toHaveCount(3);
+  await expect(date).not.toHaveAttribute('aria-invalid', 'true');
+  await expect(month).toBeFocused();
+});
+
 test('a rejected priority keeps its selection and fixed layout and retries from the tooltip', async ({
   page,
 }) => {

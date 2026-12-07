@@ -35,6 +35,7 @@ import { PreferencesApi } from '@core/preferences/preferences-api';
 import { preferencesPort } from '@core/runtime/ports';
 import { PhoneDefaultsApi, phoneDefaultsPort } from '@core/fields/phone-defaults';
 import { CollaborationApi, collaborationPort } from '@core/collaboration/api';
+import PreviewFieldValue from '@core/forms/PreviewFieldValue.vue';
 import { field, object } from '../unit/fixtures';
 
 const runtime = createRuntime();
@@ -95,7 +96,11 @@ const metadata = {
     field('items', 'string_array'),
     field('note', 'long_text'),
     field('amount', 'currency', { config: { currency: 'RUB', precision: 2 } }),
-    field('start', 'datetime'),
+    field(
+      'start',
+      params.has('date-only') ? 'date' : 'datetime',
+      params.has('date-format') ? { config: { displayFormat: 'yyyy/mmmm/dd - HH.mm' } } : {},
+    ),
     field('duration', 'duration'),
     field('status', 'enum', {
       config: { options: [{ key: 'active', label: 'В работе', color: '#22c55e' }] },
@@ -170,7 +175,15 @@ const rows = ref<RecordEnvelope[]>(
       ],
       note: 'Первая строка текста\nВторая строка текста\nТретья строка текста\nЧетвёртая строка текста',
       amount: '1234.50',
-      start: '2026-11-30T10:00:00Z',
+      start: params.has('date-only')
+        ? index === 1
+          ? '2026-12-11'
+          : null
+        : params.has('date-format')
+          ? index === 1
+            ? '2026-11-30T10:00:43Z'
+            : null
+          : '2026-11-30T10:00:00Z',
       duration: 3600,
       status: 'active',
       done: true,
@@ -419,6 +432,18 @@ const app = createApp(
           },
         ),
         h('output', { 'data-saved-email': '' }, String(rows.value[0]!.values['email'])),
+        ...(params.has('date-format')
+          ? [
+              h('output', { 'data-date-view': '' }, [
+                h(PreviewFieldValue, {
+                  field: metadata.fields.find((item) => item.key === 'start')!,
+                  value: rows.value[0]!.values['start'],
+                }),
+              ]),
+              h('output', { 'data-saved-date': '' }, String(rows.value[0]!.values['start'])),
+              h('output', { 'data-empty-date': '' }, String(rows.value[1]!.values['start'])),
+            ]
+          : []),
       ];
       return () =>
         h(

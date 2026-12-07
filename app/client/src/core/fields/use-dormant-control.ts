@@ -39,7 +39,10 @@ export function useDormantControl(dormant: () => boolean | undefined) {
     },
     { flush: 'pre' },
   );
-  return (value: Element | ComponentPublicInstance | null) => {
-    control.value = value && '$el' in value ? value : undefined;
+  return {
+    root,
+    bind(value: Element | ComponentPublicInstance | null) {
+      control.value = value && '$el' in value ? value : undefined;
+    },
   };
 }

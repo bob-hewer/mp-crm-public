@@ -995,7 +995,82 @@ esac
             self.assertEqual(output, "")
             self.assertEqual(error, "")
 
-    def test_domain_and_administrator_email(self):
+    def test_rejected_bootstrap_email_can_be_corrected_after_a_failed_start(self):
+        import json
+        from unittest.mock import patch
+
+        for mode in ("prod", "dev"):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                state = {
+                    "phase": "initialize",
+                    "mode": mode,
+                    "email": "admin@ci.test",
+                    "username": "administrator",
+                    "display_name": "Administrator",
+                }
+                installer.store_state(root, state)
+                password = "disposable-passphrase"
+                credentials = installer.Administrator(
+                    state["email"], state["username"], state["display_name"], password, False
+                )
+                if mode == "dev":
+                    installer.pending_password(root).write_text(password)
+                attempts = []
+                prompts = []
+
+                def answer(label, **_kwargs):
+                    prompts.append(label)
+                    if label == "Administrator email":
+                        return "  Operator@Example.ORG "
+                    if label == "CRM administrator password chosen during setup":
+                        return password
+                    raise AssertionError(f"Unexpected prompt {label}")
+
+                def command(args, *, cwd, data=None):
+                    self.assertEqual(root, cwd)
+                    if args[2] != "initialize":
+                        self.assertEqual(args[2:], ["check-services"])
+                        return
+                    email = args[3]
+                    attempts.append(email)
+                    self.assertEqual(args[4:], [state["username"], state["display_name"]])
+                    self.assertEqual(data, password + "\n")
+                    persisted = json.loads(installer.state_file(root).read_text())
+                    self.assertEqual((persisted["phase"], persisted["email"]), ("initialize", email))
+                    if email == "admin@ci.test":
+                        raise subprocess.CalledProcessError(65, args)
+                    if len(attempts) == 2:
+                        # The corrected account was created, but the application did not start.
+                        raise subprocess.CalledProcessError(1, args)
+
+                with (
+                    patch.object(installer, "ask", side_effect=answer),
+                    patch.object(installer, "say"),
+                    patch.object(installer, "run", side_effect=command),
+                    patch.object(installer, "installed_settings", return_value=("project", "https://crm.example.org", "cookie")),
+                    patch.object(installer, "caddy_trust"),
+                    patch.object(installer, "ready"),
+                    patch.object(installer, "show_access") as access,
+                ):
+                    with self.assertRaises(subprocess.CalledProcessError) as stopped:
+                        installer.start(root, state, credentials if mode == "prod" else None)
+                    self.assertEqual(stopped.exception.returncode, 1)
+                    self.assertEqual(prompts, ["Administrator email"])
+                    access.assert_not_called()
+                    state = json.loads(installer.state_file(root).read_text())
+                    installer.start(root, state)
+                    access.assert_called_once_with(root, "https://crm.example.org", state, password)
+                self.assertEqual(
+                    attempts, ["admin@ci.test", "operator@example.org", "operator@example.org"]
+                )
+                if mode == "prod":
+                    self.assertEqual(prompts[1:], ["CRM administrator password chosen during setup"])
+                else:
+                    self.assertEqual(prompts[1:], [])
+                self.assertEqual((state["phase"], state["email"]), ("ready", "operator@example.org"))
+
+    def test_domain(self):
         for domain in ("LocalHost", "crm.example.org"):
             self.assertTrue(installer.valid_domain(domain))
         for domain in (
@@ -1005,11 +1080,15 @@ esac
             "https://example.org",
         ):
             self.assertFalse(installer.valid_domain(domain))
-        self.assertTrue(installer.valid_email("User.Name+crm@example.org"))
-        for mailbox in ("two..dots@example.org", "user@-host.org", "юзер@example.org"):
-            self.assertFalse(installer.valid_email(mailbox))
+    def test_administrator_email_prompt_requires_mailbox_parts(self):
+        from io import StringIO
+        from unittest.mock import patch
 
-
+        output = StringIO()
+        answers = StringIO("missing-at\n@missing-local.org\nuser@\n  Operator@CI.Test  \n")
+        with patch.object(installer, "TTY", output), patch.object(installer, "ANSWERS", answers):
+            self.assertEqual(installer.ask_administrator_email(), "operator@ci.test")
+        self.assertEqual(output.getvalue().count("Invalid value. Please try again."), 3)
 
     def test_external_proxy_verification_can_finish_later_and_resume(self):
         import io
