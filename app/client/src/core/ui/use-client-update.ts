@@ -11,7 +11,8 @@ export const useClientUpdate = sharedQueryState(() => {
   if (!initial) return updateRequired;
 
   const visible = ref(!document.hidden);
-  const online = ref(navigator.onLine && onlineManager.isOnline());
+  // The browser's initial hint can be false while a local application is reachable.
+  const online = ref(onlineManager.isOnline());
   const enabled = computed(() => visible.value && online.value && !updateRequired.value);
   const { data, refetch } = useQuery({
     queryKey: ['client-revision', initial],
@@ -52,25 +53,19 @@ export const useClientUpdate = sharedQueryState(() => {
     online.value = connected;
   });
 
-  // The manager assumes connectivity until its first event. A page mounted
-  // offline must also wake on the first native online event.
-  const syncOnline = () => {
-    online.value = onlineManager.isOnline();
-  };
-
-  // Vue Query detects document visibility; window focus and pageshow also need a check.
+  // The first online event can arrive while the manager already assumes connectivity.
   const check = () => {
     syncVisibility();
     if (enabled.value) void refetch({ cancelRefetch: false });
   };
   document.addEventListener('visibilitychange', syncVisibility);
-  window.addEventListener('online', syncOnline);
+  window.addEventListener('online', check);
   window.addEventListener('focus', check);
   window.addEventListener('pageshow', check);
   onScopeDispose(() => {
     stopOnline();
     document.removeEventListener('visibilitychange', syncVisibility);
-    window.removeEventListener('online', syncOnline);
+    window.removeEventListener('online', check);
     window.removeEventListener('focus', check);
     window.removeEventListener('pageshow', check);
   });

@@ -201,18 +201,32 @@ it('waits for connectivity and rechecks on reconnection without a retry loop', a
   expect(fetch).toHaveBeenCalledTimes(2);
 });
 
-it('checks on reconnect if the page was already offline when mounted', async () => {
+it('checks on reconnect if the shared online manager was offline on mount', async () => {
   setRevisionMeta('installed');
-  const connection = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+  onlineManager.setOnline(false);
   const fetch = stubFetch();
   mountUpdate();
+  window.dispatchEvent(new Event('focus'));
   await flushPromises();
   expect(fetch).not.toHaveBeenCalled();
 
-  connection.mockReturnValue(true);
   window.dispatchEvent(new Event('online'));
   await flushPromises();
   expect(fetch).toHaveBeenCalledOnce();
+});
+
+it('checks a reachable origin despite an initially false browser network hint', async () => {
+  setRevisionMeta('installed');
+  const connection = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+  const fetch = stubFetch().mockResolvedValueOnce(Response.json({ revision: 'new' }));
+  try {
+    const { wrapper } = mountUpdate();
+    await flushPromises();
+    expect(fetch).toHaveBeenCalledOnce();
+    expect(wrapper.get('button').text()).toBe('Перезагрузить');
+  } finally {
+    connection.mockRestore();
+  }
 });
 
 it('aborts on unmount and starts a fresh check on remount using the same client', async () => {
