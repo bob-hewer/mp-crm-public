@@ -1,4 +1,6 @@
 import { z } from 'zod';
+import { segment } from '@core/http/paths';
+import { coloringSchema, type Coloring } from '@core/presentation/coloring';
 import { changedResources } from './changed-resources';
 import { FieldRetirementsApi } from './field-retirements-api';
 import type { IHttpClient } from '@core/http/i-http-client';
@@ -17,6 +19,12 @@ import {
 } from './contracts';
 export type LayoutField = [objectKey: string, fieldKey: string];
 
+const tableColoringSchema = z.object({
+  revision: z.string(),
+  coloring: coloringSchema.nullable(),
+});
+const savedTableColoringSchema = tableColoringSchema.extend({ changed: z.boolean() });
+
 function layoutAdditions(single?: LayoutField, batch?: LayoutField[]) {
   const fields = batch ?? (single ? [single] : []);
   return fields.length
@@ -28,6 +36,20 @@ export class ConfigurationApi {
   constructor(private readonly http: IHttpClient) {}
   get retirements() {
     return new FieldRetirementsApi(this.http);
+  }
+  tableColoring(objectKey: string, signal?: AbortSignal) {
+    return this.http.request(
+      `/api/admin/configuration/objects/${segment(objectKey)}/table-coloring`,
+      tableColoringSchema,
+      { signal },
+    );
+  }
+  saveTableColoring(objectKey: string, expectedRevision: string, coloring: Coloring | null) {
+    return this.http.request(
+      `/api/admin/configuration/objects/${segment(objectKey)}/table-coloring`,
+      savedTableColoringSchema,
+      { method: 'PUT', body: { expectedRevision, coloring } },
+    );
   }
   applyFiles(operation: 'reload' | 'rebuild') {
     return this.http.request(

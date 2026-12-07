@@ -11,6 +11,8 @@ import type { RecordEnvelope } from '@core/records/contracts';
 import { relationPreviewDisplayOnly } from '@core/records/record-cache';
 
 class Socket {
+  static OPEN = 1;
+  readyState = Socket.OPEN;
   send = vi.fn();
   static instances: Socket[] = [];
   onmessage?: (event: { data: string }) => void;
@@ -558,6 +560,90 @@ async function setup() {
   invalidate.mockClear();
   return { socket, invalidate, session };
 }
+it('refreshes only colors for cached pages after a table coloring announcement', async () => {
+  const id = '00000000-0000-4000-8000-000000000001';
+  const changedId = '00000000-0000-4000-8000-000000000002';
+  const clearedId = '00000000-0000-4000-8000-000000000003';
+  const row = {
+    objectKey: 'Task',
+    id,
+    version: 3,
+    values: { name: 'Current' },
+    presentationColor: '#aaaaaa',
+  };
+  const newer = { ...row, id: changedId, version: 5 };
+  const cleared = {
+    ...row,
+    id: clearedId,
+    presentationRules: [{ color: '#aaaaaa', condition: true }],
+  };
+  const { socket, invalidate } = await setup();
+  const key = ['records', 'Task', 'page'];
+  const layout = { columns: ['name'] };
+  cache.setQueryData(key, {
+    items: [row, newer, cleared],
+    layout,
+    total: 40,
+    selectionDependencies: ['name'],
+  });
+  cache.setQueryData(['records', 'Task', 'widget-table'], { items: [row] });
+  const unrelated = ['records', 'Contact', 'page'];
+  cache.setQueryData(unrelated, { items: [{ ...row, objectKey: 'Contact' }] });
+  const existing = cache.getQueryData<{
+    items: (typeof cleared)[];
+    layout: typeof layout;
+    selectionDependencies: string[] | null;
+  }>(key)!;
+  const unrelatedPage = cache.getQueryData(unrelated);
+
+  const event = JSON.stringify({
+    type: 'presentation.changed',
+    sequence: 1,
+    resources: ['objects/Task/views/table-coloring'],
+  });
+  socket.onmessage?.({ data: event });
+  socket.onmessage?.({ data: event.replace('"sequence":1', '"sequence":2') });
+  await vi.advanceTimersByTimeAsync(100);
+
+  const outbound = socket.send.mock.calls.map(([message]) => JSON.parse(message));
+  const requests = outbound.filter((frame) => frame.type === 'table-colors.read');
+  expect(requests).toEqual([
+    {
+      type: 'table-colors.read',
+      requestId: expect.any(String),
+      objectKey: 'Task',
+      ids: [id, changedId, clearedId],
+    },
+  ]);
+  socket.onmessage?.({
+    data: JSON.stringify({
+      type: 'table-colors.result',
+      requestId: requests[0].requestId,
+      items: [
+        { id, version: 3, presentationColor: '#112233' },
+        { id: changedId, version: 4, presentationColor: null },
+        { id: clearedId, version: 3, presentationColor: null, presentationRules: [] },
+      ],
+    }),
+  });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(invalidate.mock.calls.map(([filter]) => filter)).toEqual([
+    { queryKey: ['configuration', 'export'], refetchType: 'none' },
+    expect.objectContaining({ queryKey: ['configuration', 'table-coloring'], refetchType: 'none' }),
+  ]);
+  const updated = cache.getQueryData<typeof existing>(key)!;
+  expect(updated.items[0]?.presentationColor).toBe('#112233');
+  expect(updated.items[0]?.values).toBe(existing.items[0]?.values);
+  expect(updated.items[1]).toBe(existing.items[1]);
+  expect(updated.items[2]?.presentationColor).toBeUndefined();
+  expect(updated.items[2]?.presentationRules).toBeUndefined();
+  expect(updated.selectionDependencies).toBeNull();
+  expect(updated.layout).toBe(existing.layout);
+  expect(cache.getQueryData(unrelated)).toBe(unrelatedPage);
+  expect(cache.getQueryData(['records', 'Task', 'widget-table'])).toMatchObject({
+    items: [{ id, presentationColor: '#112233' }],
+  });
+});
 it('coalesces a burst into one cache refresh without sending drafts or polling', async () => {
   const { socket, invalidate } = await setup();
   for (let sequence = 1; sequence <= 30; sequence++) socket.frame('records.changed', sequence);

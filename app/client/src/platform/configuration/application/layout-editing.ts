@@ -100,6 +100,15 @@ export function moveLayoutNode(
   return copy;
 }
 
+export function hasOnlyTableColoring(layout: LayoutDocument): boolean {
+  return (
+    layout.kind === 'list' &&
+    layout.tableColoring !== undefined &&
+    layout.fields === undefined &&
+    layout.blocks === undefined
+  );
+}
+
 /** Keep row/column identities and widths while replacing their ordered field selection. */
 export function displayFieldLayout(source: LayoutDocument, keys: string[]): LayoutDocument {
   const layout = cloneJson(source);

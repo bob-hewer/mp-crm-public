@@ -83,6 +83,9 @@ function placedLayout(keys: string[], source: ConfigurationBundle = props.bundle
           formatVersion: 3,
           entity: props.entity.key,
           kind: 'list',
+          ...(saved.value?.tableColoring !== undefined
+            ? { tableColoring: saved.value.tableColoring }
+            : {}),
           blocks: [
             {
               key: 'list',

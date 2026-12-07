@@ -7,11 +7,9 @@ import ColorPicker from '@core/ui/ColorPicker.vue';
 import FilterBuilder from '@core/filters/FilterBuilder.vue';
 import type { ObjectDescriptor } from '@core/metadata/contracts';
 import type { Filter } from '@core/records/contracts';
+import type { Coloring } from './coloring';
 import { useLabels } from '@core/i18n/use-labels';
 const uiText = useUiText();
-export type Coloring =
-  | { mode: 'field'; field: string }
-  | { mode: 'conditions'; rules: { color: string; filters: Filter[] }[] };
 const props = defineProps<{
   metadata: ObjectDescriptor;
   modelValue?: Coloring;

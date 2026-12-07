@@ -88,6 +88,12 @@ const emit = defineEmits<{
 const labels = useLabels();
 const mobile = useMobileLayout();
 const displayedRecords = useLiveColorRecords(() => props.records);
+const recordIds = computed<readonly string[]>((previous) => {
+  const ids = props.records.map((record) => record.id);
+  return previous?.length === ids.length && ids.every((id, index) => id === previous[index])
+    ? previous
+    : ids;
+});
 const imageField = computed(() => props.metadata.fields.find((field) => field.type === 'image'));
 const titleKey = computed(() => props.metadata.titleField ?? '__record');
 const scheduleKey = computed(() => scheduleColumn(props.metadata));
@@ -240,15 +246,12 @@ const slots = useSlots();
 const mountedColumns = shallowRef<ReadonlySet<string>>(new Set());
 const retainedFields = shallowRef(new Map<string, ReadonlySet<string>>());
 const focusedCell = shallowRef<{ row: string; column?: string }>();
-watch(
-  () => props.records,
-  (records) => {
-    const ids = new Set(records.map((record) => record.id));
-    if ([...retainedFields.value.keys()].some((id) => !ids.has(id)))
-      retainedFields.value = new Map([...retainedFields.value].filter(([id]) => ids.has(id)));
-    if (focusedCell.value && !ids.has(focusedCell.value.row)) focusedCell.value = undefined;
-  },
-);
+watch(recordIds, (records) => {
+  const ids = new Set(records);
+  if ([...retainedFields.value.keys()].some((id) => !ids.has(id)))
+    retainedFields.value = new Map([...retainedFields.value].filter(([id]) => ids.has(id)));
+  if (focusedCell.value && !ids.has(focusedCell.value.row)) focusedCell.value = undefined;
+});
 function retainFields(row: string, keys: string[]) {
   const next = new Map(retainedFields.value);
   if (keys.length) next.set(row, new Set(keys));
@@ -310,7 +313,7 @@ async function focusDeferredColumn(event: FocusEvent, key: string) {
   const control = reverseTab.value ? controls?.[controls.length - 1] : controls?.[0];
   control?.focus();
 }
-const virtual = useVirtualContent(scroll, () => displayedRecords.value.map((record) => record.id), {
+const virtual = useVirtualContent(scroll, () => recordIds.value, {
   estimate: () => (props.rowHeight === 'large' ? 100 : props.rowHeight === 'medium' ? 52 : 36),
   scrollMargin: () => stickyHeaderHeight.value || 36,
 });

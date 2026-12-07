@@ -8,7 +8,7 @@ import { configuredTableColumns } from '@core/records/record-schedule';
 import ErrorState from '@core/ui/ErrorState.vue';
 import LoadingState from '@core/ui/LoadingState.vue';
 import type { ConfigurationBundle } from '../application/contracts';
-import { displayFieldLayout } from '../application/layout-editing';
+import { displayFieldLayout, hasOnlyTableColoring } from '../application/layout-editing';
 
 const props = defineProps<{
   metadata: ObjectDescriptor;
@@ -21,12 +21,17 @@ const saved = computed(() =>
     (layout) => layout.entity === props.metadata.key && layout.kind === props.kind,
   ),
 );
+const usesDefault = computed(() => !saved.value || hasOnlyTableColoring(saved.value));
 const fallback = useLayout(
   () => props.metadata.key,
   () => props.kind,
-  () => !saved.value,
+  usesDefault,
 );
-const source = computed(() => saved.value ?? fallback.data.value);
+const source = computed(() => {
+  if (!usesDefault.value) return saved.value;
+  const layout = fallback.data.value;
+  return layout && saved.value ? { ...layout, tableColoring: saved.value.tableColoring } : layout;
+});
 const selected = computed<string[]>({
   get() {
     const keys = source.value ? layoutFields(source.value) : [];
@@ -51,7 +56,7 @@ const selected = computed<string[]>({
 </script>
 <template>
   <ErrorState
-    v-if="!saved && fallback.error.value"
+    v-if="usesDefault && fallback.error.value"
     :error="fallback.error.value"
     @retry="fallback.refetch()"
   />
