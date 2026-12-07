@@ -20,6 +20,7 @@ from mp_crm.records.storage import (
     POSTGRES_IDENTIFIER_MAX_BYTES,
     active_identity_order_index,
     column_type,
+    generated_fill_identity_order_index,
     identity_table,
     objects_table,
     physical_table_name,
@@ -108,6 +109,7 @@ def ensure_identity_query_index(connection: Connection) -> None:
     # Ordinary CREATE INDEX keeps the publication atomic and takes a table SHARE
     # lock until commit. It is an explicit additive upgrade, never a read-path DDL.
     active_identity_order_index.create(connection, checkfirst=True)
+    generated_fill_identity_order_index.create(connection, checkfirst=True)
     trash_identity_expiry_index.create(connection, checkfirst=True)
 
 

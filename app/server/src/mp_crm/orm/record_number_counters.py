@@ -7,6 +7,11 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession
 
 from mp_crm.fields.catalogue import BIGINT_MAX
 from mp_crm.records.errors import fail_definition, fail_rule
+from mp_crm.records.generated_values import (
+    NumberCounterState,
+    merge_number_counter_state,
+    number_counter_state,
+)
 from mp_crm.records.models import FieldDefinition, ObjectDefinition
 from mp_crm.records.storage import identity_table, record_number_counters
 
@@ -21,13 +26,13 @@ async def initialize_number_counters(
         return
     # The publication gate drains record writers before this count and retains
     # exclusivity until the typed column and the reserved range are committed.
-    legacy_count = int(
-        await connection.scalar(
+    legacy_count = (
+        await connection.execute(
             select(func.count())
             .select_from(identity_table)
             .where(identity_table.c.object_id == definition.id)
         )
-    )
+    ).scalar_one()
     values: list[dict[str, object]] = []
     for field in fields:
         before_start = cast("int", field.config["start"]) - 1
@@ -38,6 +43,7 @@ async def initialize_number_counters(
             {
                 "field_id": field.id,
                 "last_value": reserved_end,
+                "reserved_floor": before_start,
                 "reserved_end": reserved_end,
                 "last_backfill_value": before_start,
             }
@@ -87,3 +93,23 @@ async def backfill_record_numbers(
         *range(reserved_start, reserved_start + reserved_count),
         *range(live + 1, live + live_count + 1),
     )
+
+
+async def restore_number_counter(
+    session: AsyncSession, field: FieldDefinition, incoming: NumberCounterState
+) -> None:
+    table = record_number_counters
+    match = table.c.field_id == field.id
+    row = (
+        (await session.execute(select(table).where(match).with_for_update()))
+        .mappings()
+        .one()
+    )
+    existing = number_counter_state(
+        {key: row[key] for key in NumberCounterState.__required_keys__}
+    )
+    if existing is None:
+        raise AssertionError
+    state = merge_number_counter_state(incoming, existing)
+    if state != existing:
+        await session.execute(update(table).where(match).values(**state))

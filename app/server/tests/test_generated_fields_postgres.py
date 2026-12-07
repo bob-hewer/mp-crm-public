@@ -5,12 +5,15 @@ from typing import TYPE_CHECKING, cast
 from uuid import UUID
 
 import pytest
+from sqlalchemy.exc import IntegrityError
 
 from mp_crm.core.contracts import IUnitOfWork
+from mp_crm.orm.configuration.backup_administration import BackupAdministration
 from mp_crm.records.errors import ValueValidationError
 from mp_crm.records.generated_values import generated_field_fingerprint
 from mp_crm.records.reader import RecordReader
 from mp_crm.records.registry import Registry
+from mp_crm.records.storage import record_table
 from mp_crm.records.writer import RecordWriter
 from tests.test_calculations_postgres import apply_test_definitions
 from tests.test_generated_fields import definition
@@ -97,7 +100,7 @@ def test_oldest_rows_get_reserved_numbers_across_new_records_and_retries() -> No
             writer.create(OBJECT_KEY, {"name": "one"}),
             writer.create(OBJECT_KEY, {"name": "two"}),
         )
-        assert {one.values["generated"], two.values["generated"]} == {
+        assert {str(one.values["generated"]), str(two.values["generated"])} == {
             "INV-010-A",
             "INV-011-A",
         }
@@ -135,5 +138,87 @@ def test_oldest_rows_get_reserved_numbers_across_new_records_and_retries() -> No
             await uow.execute(rollback_create)
         after = await writer.create(OBJECT_KEY, {"name": "after"})
         assert after.values["generated"] == "INV-012-A"
+
+    run_identity_scenario(scenario)
+
+
+def test_backup_restores_numerator_progress_across_installations() -> None:
+    archive = b""
+    selection = [f"entity:{OBJECT_KEY}", f"records:{OBJECT_KEY}", "counters"]
+    model = definition(
+        {"type": "auto_number", "config": {"prefix": "INV-", "digits": 3}}
+    )
+
+    async def source(harness: IdentityHarness) -> None:
+        nonlocal archive
+        await harness.install_runtime()
+        admin = await harness.bootstrap()
+        await apply_test_definitions(harness, [model])
+        writer = await harness.container.get(RecordWriter)
+        first = await writer.create(OBJECT_KEY, {"name": "first"})
+        retired = await writer.create(OBJECT_KEY, {"name": "retired"})
+        assert first.values["generated"] == "INV-001"
+        await writer.delete(OBJECT_KEY, retired.id, retired.version)
+        backup = await harness.container.get(BackupAdministration)
+        uow = await harness.container.get(IUnitOfWork)
+        archive = await uow.execute(
+            lambda: backup.export(admin.id, selection), read=True
+        )
+
+    async def target(harness: IdentityHarness) -> None:
+        await harness.install_runtime()
+        admin = await harness.bootstrap()
+        backup = await harness.container.get(BackupAdministration)
+        uow = await harness.container.get(IUnitOfWork)
+        partial = await uow.execute(
+            lambda: backup.process(admin.id, archive, selection[:-1], {}, apply=False)
+        )
+        assert any(
+            row["expected"] == "numberCounter"
+            for row in cast("list[dict[str, object]]", partial["issues"])
+        )
+        preview = await uow.execute(
+            lambda: backup.process(admin.id, archive, selection, {}, apply=False)
+        )
+        conflicts = cast("list[dict[str, str]]", preview["conflicts"])
+        approved = {row["token"]: row["revision"] for row in conflicts}
+        await uow.execute(
+            lambda: backup.process(admin.id, archive, selection, approved, apply=True)
+        )
+        writer = await harness.container.get(RecordWriter)
+        created = await writer.create(OBJECT_KEY, {"name": "after restore"})
+        assert created.values["generated"] == "INV-003"
+
+    run_identity_scenario(source)
+    run_identity_scenario(target)
+
+
+def test_uuid_uniqueness_can_be_disabled_and_is_enforced_by_postgres() -> None:
+    async def scenario(harness: IdentityHarness) -> None:
+        await apply_test_definitions(harness, [definition({"type": "uuid"})])
+        writer = await harness.container.get(RecordWriter)
+        registry = await harness.container.get(Registry)
+        first = await writer.create(OBJECT_KEY, {"name": "first"})
+        second = await writer.create(OBJECT_KEY, {"name": "second"})
+        async with harness.database.engine.begin() as connection:
+            table = record_table(await registry.get(connection, OBJECT_KEY))
+            statement = (
+                table.update()
+                .where(table.c.record_id == second.id)
+                .values(generated=first.values["generated"])
+            )
+            with pytest.raises(IntegrityError):
+                async with connection.begin_nested():
+                    await connection.execute(statement)
+
+        await apply_test_definitions(
+            harness, [definition({"type": "uuid", "config": {"unique": False}})]
+        )
+        async with harness.database.engine.begin() as connection:
+            await connection.execute(statement)
+        reader = await harness.container.get(RecordReader)
+        assert (await reader.get(OBJECT_KEY, second.id)).values[
+            "generated"
+        ] == first.values["generated"]
 
     run_identity_scenario(scenario)

@@ -18,7 +18,7 @@ from mp_crm.core.workflows.expression_conversions import (
     convert,
 )
 from mp_crm.core.workflows.value_types import ValueType, compatible
-from mp_crm.fields.catalogue import ARRAY_TYPES
+from mp_crm.fields.catalogue import ARRAY_TYPES, GENERATED_TYPES
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -252,7 +252,7 @@ def _array_type(args: tuple[ValueType, ...]) -> ValueType:
             message = "Nested workflow arrays are unsupported"
             raise CalculationError(message)
         result = merge(result, value)
-    if result.kind in {"short_text", "long_text"}:
+    if result.kind in GENERATED_TYPES | {"short_text", "long_text"}:
         return ValueType("string_array")
     if result.kind in {"email", "phone", "url"}:
         return ValueType("multi_" + result.kind)

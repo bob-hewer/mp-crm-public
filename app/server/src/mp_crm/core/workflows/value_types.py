@@ -5,6 +5,7 @@ from dataclasses import dataclass, replace
 from pydantic import JsonValue
 
 from mp_crm.calculations.numeric import MAX_PRECISION
+from mp_crm.fields.catalogue import TEXT_TYPES
 from mp_crm.records.errors import fail_value
 
 
@@ -42,11 +43,7 @@ def compatible(source: ValueType, target: ValueType) -> bool:
             and set(source.objects) <= set(target.objects)
         )
     aliases = {
-        "short_text": "text",
-        "long_text": "text",
-        "url": "text",
-        "email": "text",
-        "phone": "text",
+        **dict.fromkeys(TEXT_TYPES, "text"),
         "string_array": "text_array",
         "multi_url": "text_array",
         "multi_email": "text_array",

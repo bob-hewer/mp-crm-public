@@ -73,10 +73,12 @@ record_number_counters = Table(
         primary_key=True,
     ),
     Column("last_value", BigInteger, nullable=False),
+    Column("reserved_floor", BigInteger, nullable=False),
     Column("reserved_end", BigInteger, nullable=False),
     Column("last_backfill_value", BigInteger, nullable=False),
     CheckConstraint(
-        "-1 <= last_backfill_value AND last_backfill_value <= reserved_end "
+        "-1 <= reserved_floor AND reserved_floor <= last_backfill_value "
+        "AND last_backfill_value <= reserved_end "
         "AND reserved_end <= last_value",
         name="ck_record_number_range",
     ),
@@ -102,6 +104,12 @@ active_identity_order_index = Index(
     identity_table.c.created_at,
     identity_table.c.id,
     postgresql_where=identity_table.c.deleted_at.is_(None),
+)
+generated_fill_identity_order_index = Index(
+    "ix_record_identity_generated_fill_order",
+    identity_table.c.object_id,
+    identity_table.c.created_at,
+    identity_table.c.id,
 )
 trash_identity_expiry_index = Index(
     "ix_record_identity_trash_expiry",

@@ -82,7 +82,7 @@ for the same destination account block the selected restore.
 | Access and personal settings                   | Role memberships have typed endpoint pairs. Grants belong to a role, object, field and action. Preferences belong to the matched user. Presets reference metadata and a user, favorites reference the user and preset or typed record.                                                                                                         |
 | Tasks and boards                               | A record-owned list belongs to a TaskList record. A CRM-owned list belongs to an object definition. Board graphs carry board, stage and transition identities. List locations, workspace order, reminders and assignment receipts resolve through the task.                                                                                    |
 | Resources and reservations                     | Factory section IDs are derived from the section kind. User sections and resources are ordinary records. Booking and occupancy edges identify their resources and CRM context. The task-to-managed-booking association follows both target records so later edits can maintain the booking.                                                    |
-| Collaboration and counters                     | Comments, replies and attachments retain their contribution IDs and resolve their typed parent and author. Feed pagination sequences are local. Field history uses the field identity in effect when the event occurred. Pipeline history belongs to its record and authored pipeline. Naming counters belong to object keys and only advance. |
+| Collaboration and counters                     | Comments, replies and attachments retain their contribution IDs and resolve their typed parent and author. Feed pagination sequences are local. Field history uses the field identity in effect when the event occurred. Pipeline history belongs to its record and authored pipeline. Naming counters belong to object keys and only advance. Numerator counters belong to object and field keys. |
 
 The operation reserves fresh record and board identities before inserting rows.
 The record matcher compares scalar values within the same object and tests
@@ -98,6 +98,11 @@ leaving its contents unchanged. A source row that merely reserves a new ID
 cannot satisfy a dependency unless the row will actually be created.
 
 ## Selection and validation
+
+Restoring a record with a new or changed Numerator value requires the
+corresponding state in the `counters` section. The live counter advances
+past both installed and archived allocations. A restore into a fresh field
+preserves reserved numbers for records that still need values.
 
 The first preview validates the archive structure and discovers sections and
 replacement conflicts. An explicit selection preview resolves dependencies and
