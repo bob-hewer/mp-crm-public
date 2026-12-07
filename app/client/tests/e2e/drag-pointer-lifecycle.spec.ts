@@ -614,3 +614,113 @@ test('enum options undo a touch reorder outside the editor and retain a changed 
     ],
   });
 });
+
+async function openTaskPointerFixture(page: Page) {
+  await page.goto(`${fixture}/tests/fixtures/task-pointer-drag.html`);
+  const task = page.getByRole('button', { name: 'Drag this task', exact: true });
+  const source = page.getByRole('link', { name: 'Source list', exact: true });
+  const destination = page.getByRole('link', { name: 'Destination list', exact: true });
+  const folder = page.getByRole('button', { name: 'Test folder', exact: true });
+  await expect(task).toBeVisible();
+  await expect(source).toBeVisible();
+  const point = async (target: typeof task) => {
+    const box = (await target.boundingBox())!;
+    return { x: Math.round(box.x + 24), y: Math.round(box.y + box.height / 2) };
+  };
+  return { task, source, destination, folder, point };
+}
+
+test('task row transfer retains the owning pointer and rejects an outside release', async ({
+  page,
+}) => {
+  const { task, destination, point } = await openTaskPointerFixture(page);
+  const from = await point(task);
+  const to = await point(destination);
+  const outside = await point(page.locator('[data-drag-outside]'));
+  const moves = page.locator('[data-task-moves]');
+  const ghost = page.locator('.drag-ghost');
+  const cdp = await page.context().newCDPSession(page);
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(from.x + 2, from.y);
+  await expect(ghost).toHaveCount(0);
+  await page.mouse.move(to.x, to.y);
+  await expect(ghost).toBeVisible();
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [outside] });
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchCancel', touchPoints: [] });
+  await expect(ghost).toBeVisible();
+  await page.mouse.move(outside.x, outside.y);
+  await page.mouse.up();
+  await expect(ghost).toHaveCount(0);
+  await expect(moves).toHaveText('[]');
+
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(to.x, to.y);
+  await page.mouse.up();
+  await expect
+    .poll(async () => JSON.parse((await moves.textContent())!))
+    .toEqual([
+      {
+        id: '00000000-0000-4000-8000-000000000004',
+        sourceListId: '00000000-0000-4000-8000-000000000001',
+        targetListId: '00000000-0000-4000-8000-000000000002',
+        expectedVersion: 1,
+      },
+    ]);
+  await expect(page.locator('[data-task-opens]')).toHaveText('[]');
+  await task.click();
+  await expect(page.locator('[data-task-opens]')).toHaveText(
+    '["00000000-0000-4000-8000-000000000004"]',
+  );
+});
+
+test('task list reorder accepts a touch folder drop and rejects cancellation and outside drops', async ({
+  page,
+}) => {
+  const { source, folder, point } = await openTaskPointerFixture(page);
+  const from = await point(source);
+  const to = await point(folder);
+  const outside = await point(page.locator('[data-drag-outside]'));
+  const writes = page.locator('[data-list-writes]');
+  const cdp = await page.context().newCDPSession(page);
+  const touch = (
+    type: 'touchStart' | 'touchMove' | 'touchEnd' | 'touchCancel',
+    point?: { x: number; y: number },
+  ) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: point ? [point] : [] });
+  await touch('touchStart', from);
+  await touch('touchMove', { x: from.x, y: from.y + 2 });
+  await expect(page.locator('.drag-ghost')).toHaveCount(0);
+  await touch('touchMove', to);
+  await touch('touchCancel');
+  await expect(writes).toHaveText('[]');
+  await touch('touchStart', from);
+  await touch('touchMove', to);
+  await touch('touchMove', outside);
+  await touch('touchEnd');
+  await expect(writes).toHaveText('[]');
+
+  await touch('touchStart', from);
+  await touch('touchMove', to);
+  await touch('touchEnd');
+  await expect
+    .poll(async () => JSON.parse((await writes.textContent())!))
+    .toEqual([
+      {
+        id: '00000000-0000-4000-8000-000000000001',
+        values: { position: 0, folder: '00000000-0000-4000-8000-000000000003' },
+        expectedVersion: 1,
+      },
+    ]);
+  await expect
+    .poll(async () => (await source.boundingBox())!.y - (await folder.boundingBox())!.y)
+    .toBeGreaterThan(0);
+  await expect(source.locator('..')).toHaveClass(/pl-5/);
+  await expect(page.locator('[data-task-moves]')).toHaveText('[]');
+
+  const acceptedWrites = await writes.textContent();
+  await touch('touchStart', await point(folder));
+  await touch('touchMove', await point(source));
+  await touch('touchEnd');
+  await expect(writes).toHaveText(acceptedWrites!);
+});

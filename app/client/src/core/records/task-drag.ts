@@ -1,7 +1,9 @@
-import { onScopeDispose, shallowRef } from 'vue';
+import { shallowRef } from 'vue';
 import type { RecordEnvelope } from './contracts';
 import { createHierarchicalDrop } from '@core/ui/hierarchical-drop';
 import { createDragPreview } from '@core/ui/drag-preview';
+import { usePointerDrag, type DragGesture } from '@core/ui/use-pointer-drag';
+import { AutoScroller } from '@dnd-kit/dom';
 
 export interface DraggedTask {
   treeParent?: RecordEnvelope;
@@ -64,28 +66,75 @@ export function createTaskDragState() {
   const dragging = shallowRef<string>();
   const sourceTask = shallowRef<DraggedTask>();
   const dropped = shallowRef<{ source: DraggedTask; target: TaskDropTarget }>();
-  let active: { id: string; cancel: () => void } | undefined;
+  const pointer = usePointerDrag(undefined, 'any', { plugins: [AutoScroller] });
+  let owner: HTMLElement | undefined;
 
-  function cancel(id?: string) {
-    if (!id || active?.id === id) active?.cancel();
+  function cancel(element: HTMLElement) {
+    if (owner === element) pointer.cancel();
   }
 
-  function start(event: PointerEvent, source: DraggedTask) {
-    if (!(event.currentTarget instanceof HTMLElement) || !event.isPrimary || event.button !== 0)
-      return;
-    const row: HTMLElement = event.currentTarget;
-    cancel();
-    dropped.value = undefined;
+  function startPointer(
+    event: PointerEvent,
+    element: HTMLElement,
+    prepare: () => DragGesture | undefined,
+  ) {
+    let accepted = false;
+    pointer.start(event, element, () => {
+      const view = element.ownerDocument.defaultView;
+      if (!view) return;
+      const gesture = prepare();
+      if (!gesture) return;
+      accepted = true;
+      owner = element;
+      let moved = false;
+      function suppressClick(click: MouseEvent) {
+        click.preventDefault();
+        click.stopPropagation();
+      }
+      return {
+        ...gesture,
+        move(move) {
+          if (!moved) {
+            moved = true;
+            view.addEventListener('click', suppressClick, true);
+          }
+          gesture.move?.(move);
+        },
+        finish(release) {
+          owner = undefined;
+          if (moved)
+            view.setTimeout(() => view.removeEventListener('click', suppressClick, true), 0);
+          gesture.finish(release);
+        },
+      };
+    });
+    return accepted;
+  }
+
+  function start(event: PointerEvent, source: DraggedTask, allowed: () => boolean = () => true) {
+    const row = event.currentTarget;
+    if (!(row instanceof HTMLElement)) return false;
+    return startPointer(event, row, () => {
+      if (!allowed()) return;
+      dropped.value = undefined;
+      return prepareTask(event, row, source, allowed);
+    });
+  }
+
+  function prepareTask(
+    event: PointerEvent,
+    row: HTMLElement,
+    source: DraggedTask,
+    allowed: () => boolean,
+  ): DragGesture | undefined {
     const document = row.ownerDocument;
     if (!document.defaultView) return;
     const view: Window = document.defaultView;
-    const { pointerId, clientX, clientY } = event;
+    const { clientX, clientY } = event;
     const origin = row.getBoundingClientRect();
     let preview: HTMLElement | undefined;
 
     let hierarchy: ReturnType<typeof createHierarchicalDrop> | undefined;
-    let lastX: number | undefined;
-    let lastY: number | undefined;
     let rootTimer: number | undefined;
     let rootAnchor: HTMLElement | undefined;
     function cancelRoot() {
@@ -147,9 +196,7 @@ export function createTaskDragState() {
       }
     }
     function move(event: PointerEvent) {
-      if (event.pointerId !== pointerId) return;
       if (!preview) {
-        if (Math.hypot(event.clientX - clientX, event.clientY - clientY) < 5) return;
         preview = createDragPreview(row, origin, 'data-task-drop');
         hierarchy = createHierarchicalDrop(
           row,
@@ -162,19 +209,18 @@ export function createTaskDragState() {
         );
         dragging.value = source.record.id;
         sourceTask.value = source;
-        view.addEventListener('click', suppressClick, true);
       }
-      event.preventDefault();
       preview.style.transform = `translate3d(${event.clientX - clientX}px,${event.clientY - clientY}px,0)`;
       locate(event);
-      lastX = event.clientX;
-      lastY = event.clientY;
     }
-    function end(event: PointerEvent) {
-      if (event.pointerId !== pointerId) return;
-      if (preview && (lastX !== event.clientX || lastY !== event.clientY)) locate(event);
-      const destination = target.value;
-      if (preview?.animate && !view.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    function finish(release?: PointerEvent) {
+      if (release && preview) locate(release);
+      const destination = release && preview && allowed() ? target.value : undefined;
+      if (
+        release &&
+        preview?.animate &&
+        !view.matchMedia('(prefers-reduced-motion: reduce)').matches
+      ) {
         const ghost = preview;
         preview = undefined;
         const animation = ghost.animate([{ opacity: 1 }, { opacity: 0 }], {
@@ -188,40 +234,18 @@ export function createTaskDragState() {
       clean();
       if (destination) dropped.value = { source, target: destination };
     }
-    function suppressClick(event: MouseEvent) {
-      event.preventDefault();
-      event.stopPropagation();
-    }
-    function escape(event: KeyboardEvent) {
-      if (event.key === 'Escape') clean();
-    }
     function clean() {
       cancelRoot();
       hierarchy?.dispose();
-      active = undefined;
-      const moved = dragging.value !== undefined;
+      if (preview || dragging.value !== undefined)
+        delete document.documentElement.dataset['dragCursor'];
       dragging.value = undefined;
       sourceTask.value = undefined;
       target.value = undefined;
       preview?.remove();
-      view.removeEventListener('pointermove', move);
-      view.removeEventListener('pointerup', end);
-      view.removeEventListener('pointercancel', clean);
-      view.removeEventListener('blur', clean);
-      view.removeEventListener('keydown', escape);
-      if (moved) {
-        delete document.documentElement.dataset['dragCursor'];
-        view.setTimeout(() => view.removeEventListener('click', suppressClick, true), 0);
-      }
     }
-    active = { id: source.record.id, cancel: clean };
-    view.addEventListener('pointermove', move, { passive: false });
-    view.addEventListener('pointerup', end);
-    view.addEventListener('pointercancel', clean);
-    view.addEventListener('blur', clean);
-    view.addEventListener('keydown', escape);
+    return { move, finish };
   }
 
-  onScopeDispose(() => cancel());
-  return { target, dragging, sourceTask, dropped, start, cancel };
+  return { target, dragging, sourceTask, dropped, start, startPointer, cancel };
 }
