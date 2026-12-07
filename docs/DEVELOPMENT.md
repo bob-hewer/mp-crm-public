@@ -84,8 +84,9 @@ The browser connects to `http://127.0.0.1:3200` through Caddy. Match
 port. Caddy routes API requests to the internal backend and other requests
 to Vite, including its HMR WebSocket. Vite reads the mounted client source and
 resources. Backend Python, dependencies and factory metadata come from the
-built image. Set `MP_CRM_VITE_HMR=0` to use the application's client revision
-prompt for source edits. For local API diagnostics, explicitly add
+built image. With HMR enabled, Vite handles source updates and reloads after
+its server restarts. Set `MP_CRM_VITE_HMR=0` to use the application's client
+revision prompt for source edits. For local API diagnostics, explicitly add
 `--override compose.local.yaml` on each launcher invocation to publish
 `API_PORT` on loopback.
 

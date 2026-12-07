@@ -4,8 +4,10 @@ import asyncio
 import logging
 import math
 from collections.abc import Awaitable, Callable
+from contextlib import suppress
 
 _LOGGER = logging.getLogger(__name__)
+_DRAIN_SECONDS = 0.25
 
 
 class PreparedRefreshLoop:
@@ -31,6 +33,8 @@ class PreparedRefreshLoop:
         self._worker: asyncio.Task[None] | None = None
         self._changes: set[asyncio.Task[None]] = set()
         self._closed = False
+        self._idle = asyncio.Event()
+        self._idle.set()
 
     async def start(self) -> None:
         if self._closed or self._worker is not None:
@@ -41,7 +45,13 @@ class PreparedRefreshLoop:
 
     async def _serialized_refresh(self) -> None:
         async with self._lock:
-            await self._refresh()
+            if self._closed:
+                raise asyncio.CancelledError
+            self._idle.clear()
+            try:
+                await self._refresh()
+            finally:
+                self._idle.set()
 
     async def request_refresh(self) -> None:
         """Called by a committed change, never by a cache reader.
@@ -96,11 +106,23 @@ class PreparedRefreshLoop:
 
     async def close(self) -> None:
         self._closed = True
-        tasks = tuple(self._changes)
-        if self._worker is not None:
-            tasks += (self._worker,)
-        for task in tasks:
-            task.cancel()
-        await asyncio.gather(*tasks, return_exceptions=True)
-        self._changes.clear()
-        self._worker = None
+        # Let an active refresh release its connection normally. An immediate
+        # cancellation can race PostgreSQL starting the first statement.
+        try:
+            with suppress(TimeoutError):
+                async with asyncio.timeout(_DRAIN_SECONDS):
+                    await self._idle.wait()
+        finally:
+            tasks = tuple(self._changes)
+            if self._worker is not None:
+                tasks += (self._worker,)
+            for task in tasks:
+                task.cancel()
+            joined = asyncio.gather(*tasks, return_exceptions=True)
+            try:
+                await asyncio.shield(joined)
+            finally:
+                # The pool owner may dispose it as soon as close returns.
+                await joined
+                self._changes.clear()
+                self._worker = None

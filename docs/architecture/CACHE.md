@@ -17,3 +17,7 @@ SQL sampling and fresh-sample waiting budgets. Revision freshness is
 measured from the beginning of the SQL sample, not from connection
 checkout. Waiting for the observer never authorizes expired revision
 proofs; consumers fail closed when no fresh sample is available.
+
+Publication refresh owners stop accepting work as soon as shutdown begins.
+An active refresh has a brief window to finish and release its connection;
+shutdown then cancels and joins any remaining work before closing the pool.
