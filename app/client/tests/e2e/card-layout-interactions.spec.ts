@@ -647,3 +647,29 @@ test('a tall displaced section does not swap back while the pointer continues th
   await page.keyboard.press('Escape');
   await page.mouse.up();
 });
+
+test('dashboard tabs use the shared horizontal drag and keep the selected tab through cancellation', async ({
+  page,
+}) => {
+  await page.goto(`${fixture}/tests/fixtures/card-layout.html?boardTabs`);
+  const board = page.locator('[data-board-sort-fixture]');
+  const tabs = (name: string) => board.getByRole('tab', { name, exact: true });
+  const first = tabs('First');
+  const third = tabs('Third');
+  const destination = (await third.boundingBox())!;
+  const x = destination.x + destination.width - 3;
+  const y = destination.y + destination.height / 2;
+  const output = board.locator('output');
+
+  await start(page, first);
+  await page.mouse.move(x, y, { steps: 10 });
+  await page.keyboard.press('Escape');
+  await page.mouse.up();
+  await expect(output).toHaveText('First,Second,Third');
+
+  await start(page, first);
+  await page.mouse.move(x, y, { steps: 10 });
+  await page.mouse.up();
+  await expect(output).toHaveText('Second,Third,First');
+  await expect(board.getByRole('tab', { name: 'First' })).toHaveAttribute('aria-selected', 'true');
+});

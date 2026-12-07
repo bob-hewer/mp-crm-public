@@ -6,7 +6,8 @@ import { usePointerDrag } from './use-pointer-drag';
 export function useSortableList(options: {
   list: Ref<HTMLElement | undefined>;
   order: () => readonly string[];
-  change: (order: string[]) => void;
+  change: (order: string[], movedId: string) => void;
+  axis?: 'horizontal' | 'vertical';
   disabled: () => boolean;
   threshold?: number;
 }) {
@@ -26,7 +27,7 @@ export function useSortableList(options: {
         },
       };
     },
-    'vertical',
+    options.axis ?? 'vertical',
     {
       threshold: options.threshold,
       plugins: [AutoScroller, Feedback],
@@ -44,7 +45,7 @@ export function useSortableList(options: {
     const next = [...order];
     next.splice(from, 1);
     next.splice(to, 0, id);
-    options.change(next);
+    options.change(next, id);
     if (restoreFocus) {
       void nextTick(() => {
         if (handle.isConnected && handle.ownerDocument.activeElement === handle.ownerDocument.body)
@@ -56,13 +57,13 @@ export function useSortableList(options: {
   function bind(id: string, value: Element | ComponentPublicInstance | null) {
     const element = value instanceof HTMLElement ? value : undefined;
     const previous = rows.get(id);
-    if (previous?.element === element) return;
+    const handle = element?.querySelector<HTMLElement>('[data-sortable-handle]');
+    if (previous?.element === element && previous?.draggable.handle === handle) return;
     if (previous) {
       cancel();
       previous.destroy();
       rows.delete(id);
     }
-    const handle = element?.querySelector<HTMLElement>('[data-sortable-handle]');
     if (!element || !handle) return;
     rows.set(
       id,
