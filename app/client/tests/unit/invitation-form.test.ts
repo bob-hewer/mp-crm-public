@@ -18,14 +18,17 @@ import { ApiError } from '@core/http/errors';
 import { fieldsPort, recordsPort, sessionPort } from '@core/runtime/ports';
 import { field, object, runtime } from './fixtures';
 beforeEach(() => setActivePinia(createPinia()));
-vi.mock('@core/i18n/use-labels', () => ({
-  useLabels: () => ({
-    t: (key: string) => key,
-    field: (_object: string, key: string) => key,
-    timeZone: ref('UTC'),
-    locale: ref('en'),
-  }),
-}));
+vi.mock('@core/i18n/use-labels', async () => {
+  const { factoryUiText } = await import('@core/i18n/message-runtime');
+  return {
+    useLabels: () => ({
+      t: (key: string) => factoryUiText('ru', key),
+      field: (_object: string, key: string) => key,
+      timeZone: ref('UTC'),
+      locale: ref('ru'),
+    }),
+  };
+});
 vi.mock('@nuxt/ui/components/Modal.vue', () => ({
   default: {
     props: ['open'],
@@ -242,4 +245,38 @@ it('recovery prefills the editable username, confirms the new password and clear
   expect(router.currentRoute.value.hash).toBe('');
   expect(preview).not.toHaveBeenCalled();
   expect(cache.getQueryCache().getAll()).toHaveLength(0);
+});
+
+it('explains a password length violation using Unicode code points in the recovery form', async () => {
+  const { wrapper, accept } = await setup(true);
+  const password = wrapper.get('input[name="password"]');
+  const confirmation = wrapper.get('input[name="passwordConfirmation"]');
+  const input = '🔑'.repeat(7);
+  await password.setValue(input);
+  await confirmation.setValue(input);
+  await wrapper.get('form').trigger('submit');
+  await flushPromises();
+  expect(accept).not.toHaveBeenCalled();
+  expect(useNotificationHistory().entries.at(0)?.description).toContain('Не менее 14 символов');
+
+  const atMaximum = ' ' + '🔑'.repeat(1022) + ' ';
+  await password.setValue(atMaximum);
+  await confirmation.setValue(atMaximum);
+  await wrapper.get('form').trigger('submit');
+  await flushPromises();
+  expect(accept).toHaveBeenCalledWith(
+    expect.objectContaining({ password: atMaximum, passwordConfirmation: atMaximum }),
+  );
+});
+
+it('rejects invalid Unicode before submitting a matching password pair', async () => {
+  const { wrapper, accept } = await setup(true);
+  const value = 'a'.repeat(13) + '\ud800';
+  await wrapper.get('input[name="password"]').setValue(value);
+  await wrapper.get('input[name="passwordConfirmation"]').setValue(value);
+  expect(wrapper.get('[data-slot="help"]').text()).toMatch(/введите пароль заново/i);
+  await wrapper.get('form').trigger('submit');
+  await flushPromises();
+  expect(accept).not.toHaveBeenCalled();
+  expect(useNotificationHistory().entries.at(0)?.description).toMatch(/введите пароль заново/i);
 });

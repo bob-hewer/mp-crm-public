@@ -1,24 +1,14 @@
 import { inject, onScopeDispose, provide, shallowRef, type InjectionKey } from 'vue';
-import { factoryLabels } from './factory-labels';
+import { factoryUiText, type TranslateUi } from './message-runtime';
 
-type Translate = (key: string) => string;
-type Format = (key: string, ...values: unknown[]) => string;
-const factory: Translate = (key) => factoryLabels.ru.common[key] ?? key;
-const active = shallowRef<Translate>(factory);
-let currentLocale: (() => string) | undefined;
-const textPort: InjectionKey<Format> = Symbol('uiText');
-
-function format(translate: Translate, key: string, values: readonly unknown[]): string {
-  const pattern = translate(key);
-  if (!values.length) return pattern;
-  return pattern.replace(/\{value([1-9]\d*)\}/g, (original: string, index: string) => {
-    const position = Number(index) - 1;
-    return position < values.length ? String(values[position]) : original;
-  });
-}
+type UiTextProvider = { translate: TranslateUi; locale?: () => string };
+const providers: UiTextProvider[] = [];
+const active = shallowRef<UiTextProvider>();
+const textPort: InjectionKey<TranslateUi> = Symbol('uiText');
 
 /** Resolve UI labels in non-component formatters and validation messages. */
-export const translateUi: Format = (key, ...values) => format(active.value, key, values);
+export const translateUi: TranslateUi = (key, ...values) =>
+  active.value?.translate(key, ...values) ?? factoryUiText('ru', key, ...values);
 
 const executionStatusKeys: Readonly<Record<string, string>> = {
   queued: 'queue.queued',
@@ -43,23 +33,21 @@ export function executionStatusLabel(status: string): string {
 
 export function fieldTextForLocale(locale: string, key: string, ...values: unknown[]): string {
   const language = locale.split('-')[0];
-  if (language === currentLocale?.().split('-')[0]) return translateUi(key, ...values);
-  const common = (language === 'ru' ? factoryLabels.ru : factoryLabels.en).common;
-  return format((key) => common[key] ?? key, key, values);
+  if (language === active.value?.locale?.().split('-')[0]) return translateUi(key, ...values);
+  return factoryUiText(language ?? 'en', key, ...values);
 }
 
-export function provideUiText(translate: Translate, locale?: () => string) {
-  currentLocale = locale;
-  active.value = translate;
-  provide(textPort, (key, ...values) => format(translate, key, values));
+export function provideUiText(translate: TranslateUi, locale?: () => string) {
+  const provider = { translate, locale };
+  providers.push(provider);
+  active.value = provider;
+  provide(textPort, translate);
   onScopeDispose(() => {
-    if (active.value === translate) {
-      active.value = factory;
-      currentLocale = undefined;
-    }
+    providers.splice(providers.indexOf(provider), 1);
+    if (active.value === provider) active.value = providers.at(-1);
   });
 }
 
-export function useUiText(): Format {
+export function useUiText(): TranslateUi {
   return inject(textPort, translateUi);
 }
