@@ -73,3 +73,25 @@ describe('selected field rebuild', () => {
     wrapper.unmount();
   });
 });
+
+it('queues the fill action for a generated field without an automation choice', async () => {
+  const fillGenerated = vi.fn().mockResolvedValue(undefined);
+  const wrapper = mount(FieldRebuildButton, {
+    props: { objectKey: 'Invoice', fieldKey: 'reference', label: 'Номер', fillGenerated: true },
+    global: { provide: { [fieldRebuildPort as symbol]: { fillGenerated } } },
+  });
+  try {
+    const button = wrapper.get('button');
+    expect(button.text()).toBe('Применить для всех');
+    await button.trigger('click');
+    await flushPromises();
+    expect(fillGenerated).toHaveBeenCalledWith({
+      objectKey: 'Invoice',
+      fieldKey: 'reference',
+      idempotencyKey: expect.any(String),
+    });
+    expect(wrapper.find('h2').exists()).toBe(false);
+  } finally {
+    wrapper.unmount();
+  }
+});

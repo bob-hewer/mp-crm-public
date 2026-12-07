@@ -208,7 +208,17 @@ const numeric = (type?: ValueType) =>
 const text = (type?: ValueType) =>
   !!type &&
   !type.many &&
-  ['text', 'short_text', 'long_text', 'url', 'email', 'phone', 'enum'].includes(type.kind);
+  [
+    'text',
+    'short_text',
+    'long_text',
+    'url',
+    'email',
+    'phone',
+    'enum',
+    'uuid',
+    'auto_number',
+  ].includes(type.kind);
 function joinType(left?: ValueType, right?: ValueType): ValueType | undefined {
   if (left?.kind === 'null' && (!left.many || right?.many)) return right;
   if (right?.kind === 'null' && (!right.many || left?.many)) return left;

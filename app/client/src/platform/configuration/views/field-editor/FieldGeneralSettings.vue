@@ -3,16 +3,20 @@ import FieldIdentityInputs from '@core/fields/FieldIdentityInputs.vue';
 import USelect from '@nuxt/ui/components/Select.vue';
 import UCheckbox from '@nuxt/ui/components/Checkbox.vue';
 import { computed } from 'vue';
+import { isGeneratedField } from '@core/fields/generated-field';
 
 import { useFieldEditorContext } from '../../application/field-editor-context';
 import { booleanNullable } from '@core/fields/handlers/boolean-handler';
 
 const model = useFieldEditorContext();
+const generated = computed(() => isGeneratedField(model.field.value.type));
 const typeOrder = [
   'short_text',
   'string_array',
   'long_text',
   'rich_text',
+  'uuid',
+  'auto_number',
   'url',
   'multi_url',
   'email',
@@ -59,12 +63,9 @@ const typeChoices = computed(() =>
       :locked="Boolean(model.fieldKey.value)"
       :types="typeChoices"
       :errors="model.inputErrors.value"
-      @update:type="
-        model.field.value.type = $event;
-        model.changedType();
-      "
+      @update:type="model.changedType"
     />
-    <label class="grid gap-1.5 text-sm">
+    <label v-if="!generated" class="grid gap-1.5 text-sm">
       <span class="font-medium">{{ model.t('editability') }}</span>
       <USelect
         :model-value="
@@ -90,6 +91,7 @@ const typeChoices = computed(() =>
       />
     </label>
     <UCheckbox
+      v-if="!generated"
       v-model="model.field.value.required"
       :disabled="
         model.computedField.value ||
@@ -112,7 +114,7 @@ const typeChoices = computed(() =>
       @update:model-value="model.setFormula($event === true)"
     />
     <UCheckbox
-      v-if="!model.computedField.value"
+      v-if="!model.computedField.value && !generated"
       :model-value="model.presentation.value['inlineEditable'] !== false"
       :disabled="
         model.computedField.value ||

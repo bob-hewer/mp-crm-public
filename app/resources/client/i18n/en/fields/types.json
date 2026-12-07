@@ -1,5 +1,6 @@
 {
   "fieldType_attachments": "Attachments",
+  "fieldType_auto_number": "Auto number",
   "fieldType_boolean": "Boolean",
   "fieldType_currency": "Currency",
   "fieldType_date": "Date",
@@ -25,5 +26,6 @@
   "fieldType_short_text": "Text",
   "fieldType_string_array": "Text array",
   "fieldType_unsupported": "Unsupported type",
-  "fieldType_url": "URL"
+  "fieldType_url": "URL",
+  "fieldType_uuid": "UUID"
 }

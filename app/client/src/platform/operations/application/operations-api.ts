@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { IHttpClient } from '@core/http/i-http-client';
 import { queryString, segment } from '@core/http/paths';
+import type { FieldJobCommand, FieldRebuildCommand } from '@core/fields/rebuild-port';
 import type { RecordValues } from '@core/records/contracts';
 import { jobDiagnosticsSchema } from './job-diagnostics';
 export const jobSchema = z.object({
@@ -25,6 +26,7 @@ export const jobSchema = z.object({
     .optional(),
 });
 export type JobRecord = z.infer<typeof jobSchema>;
+const jobSubmissionSchema = z.object({ created: z.boolean(), job: jobSchema });
 export const attemptSchema = z.object({
   epoch: z.number().int().positive(),
   workerId: z.string().uuid(),
@@ -90,23 +92,22 @@ export class OperationsApi {
       body: { expectedVersion },
     });
   }
-  rebuild(body: {
-    objectKey: string;
-    fieldKey: string;
-    runAutomations: boolean;
-    idempotencyKey: string;
-  }) {
-    return this.http.request(
-      '/api/operations/jobs/calculation-rebuilds',
-      z.object({ created: z.boolean(), job: jobSchema }),
-      { method: 'POST', body },
-    );
+  rebuild(body: FieldRebuildCommand) {
+    return this.http.request('/api/operations/jobs/calculation-rebuilds', jobSubmissionSchema, {
+      method: 'POST',
+      body,
+    });
+  }
+  fillGenerated(body: FieldJobCommand) {
+    return this.http.request('/api/operations/jobs/generated-field-fills', jobSubmissionSchema, {
+      method: 'POST',
+      body,
+    });
   }
   enqueue(body: UpdateJob) {
-    return this.http.request(
-      '/api/operations/jobs/record-updates',
-      z.object({ created: z.boolean(), job: jobSchema }),
-      { method: 'POST', body },
-    );
+    return this.http.request('/api/operations/jobs/record-updates', jobSubmissionSchema, {
+      method: 'POST',
+      body,
+    });
   }
 }

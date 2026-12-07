@@ -32,7 +32,7 @@ export interface FieldEditorContext {
   presentation: ComputedRef<Record<string, unknown>>;
   t: (key: string) => string;
   canEdit: (path: string) => boolean;
-  changedType: () => void;
+  changedType: (type: string) => void;
   resetDefaultInput: () => void;
   setEditability: (value: unknown) => void;
   setFormula: (enabled: boolean) => void;

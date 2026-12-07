@@ -8,6 +8,7 @@ import ui from '@nuxt/ui/vue-plugin';
 import UApp from '@nuxt/ui/components/App.vue';
 import EntityEditor from '@platform/configuration/views/EntityEditor.vue';
 import ConfigurationSaveStatus from '@platform/configuration/views/ConfigurationSaveStatus.vue';
+import NotificationHost from '@core/ui/NotificationHost.vue';
 import { createRuntime } from '../../src/bootstrap/runtime';
 import { field, object } from '../unit/fixtures';
 import type { IHttpClient } from '@core/http/i-http-client';
@@ -134,6 +135,8 @@ const http: IHttpClient = {
         fieldSettingsPolicy: {},
         types: [
           { key: 'short_text', formula: false },
+          { key: 'uuid', formula: false },
+          { key: 'auto_number', formula: false },
           { key: 'relation', formula: false },
           { key: 'relation_many', formula: false },
         ],
@@ -298,7 +301,9 @@ runtime.cache.setQueryData(sessionKey, {
     values: { displayName: 'Проверка редактора', isSystemAdministrator: true },
   },
 });
-const app = createApp({ render: () => h(UApp, {}, { default: () => h(Harness) }) });
+const app = createApp({
+  render: () => h(UApp, {}, { default: () => h(NotificationHost, {}, () => h(Harness)) }),
+});
 app.use(createPinia());
 app.use(VueQueryPlugin, { queryClient: runtime.cache });
 runtime.install(app);

@@ -431,3 +431,92 @@ test('legacy polymorphic incoming configuration adds missing endpoints without r
     fullPage: true,
   });
 });
+
+test('generated field settings publish read-only fields before offering a fill job', async ({
+  page,
+}) => {
+  await open(page);
+  await page.getByRole('tab', { name: 'Поля', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  const fill = dialog.getByRole('button', { name: 'Применить для всех', exact: true });
+  const create = async (label: string, key: string, type: string) => {
+    await page.getByRole('button', { name: 'Добавить поле', exact: true }).click();
+    await dialog.getByRole('textbox', { name: 'Название', exact: true }).fill(label);
+    await dialog.getByRole('textbox', { name: 'Ключ', exact: true }).fill(key);
+    await choose(page, dialog.getByRole('combobox', { name: 'Тип', exact: true }), type);
+    await expect(dialog.getByText('Редактирование', { exact: true })).toHaveCount(0);
+    await expect(fill).toHaveCount(0);
+  };
+  const save = async () => {
+    await dialog.getByRole('button', { name: 'Сохранить', exact: true }).click();
+    await expect(dialog).toBeHidden();
+  };
+
+  await create('Внешний идентификатор', 'externalUuid', 'UUID');
+  const version = dialog.getByRole('combobox', { name: 'Версия UUID' });
+  await expect(version).toHaveText('4');
+  await choose(page, version, '7');
+  await expect(dialog.getByRole('checkbox', { name: 'Уникальный', exact: true })).toBeChecked();
+  await save();
+  const savedUuidEntity = (await snapshot(page)).entities.find(
+    (entity) => entity.key === 'Contact',
+  );
+  expect(savedUuidEntity?.fields['externalUuid']).toMatchObject({
+    type: 'uuid',
+    editability: 'read_only',
+    config: { version: 7 },
+  });
+  expect(savedUuidEntity?.indexes).toContainEqual(
+    expect.objectContaining({ fields: ['externalUuid'], unique: true }),
+  );
+
+  await create('Порядковый номер', 'serialNumber', 'Нумератор');
+  await dialog.getByRole('textbox', { name: 'Префикс', exact: true }).fill('CRM-');
+  await dialog.getByRole('textbox', { name: 'Постфикс', exact: true }).fill('-26');
+  await dialog.getByRole('spinbutton', { name: 'Минимальное число цифр', exact: true }).fill('4');
+  await dialog.getByRole('spinbutton', { name: 'Начальное число', exact: true }).fill('42');
+  await expect(dialog.locator('output')).toHaveText('CRM-0042-26');
+  await save();
+  await page.getByRole('button', { name: 'Порядковый номер', exact: true }).click();
+  await expect(fill).toBeVisible();
+  const prefix = dialog.getByRole('textbox', { name: 'Префикс', exact: true });
+  await prefix.fill('NEW-');
+  await expect(fill).toHaveCount(0);
+  await prefix.fill('CRM-');
+  await expect(fill).toBeVisible();
+
+  const jobPath = '**/api/operations/jobs/generated-field-fills';
+  await page.route(jobPath, (route) =>
+    route.fulfill({
+      status: 201,
+      json: {
+        created: true,
+        job: {
+          id: '00000000-0000-4000-8000-000000000003',
+          handler: 'records.fill-generated-field',
+          handlerVersion: 1,
+          status: 'queued',
+          version: 1,
+          attempts: 0,
+          maxAttempts: 3,
+          runAt: '2026-01-01T00:00:00Z',
+          createdAt: '2026-01-01T00:00:00Z',
+          finishedAt: null,
+          failureCode: null,
+          effectiveUserId: '00000000-0000-4000-8000-000000000002',
+          correlationId: '00000000-0000-4000-8000-000000000004',
+        },
+      },
+    }),
+  );
+  const submitted = page.waitForRequest(jobPath);
+  await fill.click();
+  const request = await submitted;
+  expect(request.method()).toBe('POST');
+  expect(request.postDataJSON()).toEqual({
+    objectKey: 'Contact',
+    fieldKey: 'serialNumber',
+    idempotencyKey: expect.any(String),
+  });
+  await expect(page.getByText('Задание поставлено в очередь', { exact: true })).toBeVisible();
+});
