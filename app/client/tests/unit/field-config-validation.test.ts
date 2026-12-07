@@ -66,3 +66,55 @@ it.each([
     await flushPromises();
   }
 });
+
+it('previews padded generated numbers with the exact prefix and suffix', async () => {
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [{ path: '/', component: { template: '<div />' } }],
+  });
+  await router.push('/');
+  const view = mount(FieldConfigEditor, {
+    props: {
+      type: 'auto_number',
+      config: { prefix: 'INV ', suffix: ' / EU', digits: 3, start: 17 },
+    },
+    global: { plugins: [router] },
+  });
+  try {
+    expect(view.get('output').text()).toBe('INV 017 / EU');
+    await view.setProps({ config: { digits: 2, start: 100 } });
+    expect(view.get('output').text()).toBe('100');
+    await view.setProps({ config: {} });
+    expect(view.get('output').text()).toBe('000001');
+    await view.setProps({ config: { digits: 2, start: 0 } });
+    expect(view.get('output').text()).toBe('00');
+  } finally {
+    view.unmount();
+    router.options.history.destroy();
+  }
+});
+
+it('blocks saving a generated number when its padding is out of range', async () => {
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [{ path: '/', component: { template: '<div />' } }],
+  });
+  await router.push('/');
+  const view = mount(FieldConfigEditor, {
+    props: { type: 'auto_number', config: {} },
+    global: { plugins: [router] },
+  });
+  try {
+    const digits = view.findAll('label').find((label) => label.text() === 'fieldConfig_digits')!;
+    const input = digits.get('input');
+    await input.setValue('20');
+    expect(input.attributes('aria-invalid')).toBe('true');
+    expect(view.emitted('validity')).toEqual([[true], [false]]);
+    await input.setValue('1');
+    expect(view.emitted('validity')).toEqual([[true], [false], [true]]);
+    expect(view.emitted('change')).toEqual([[{ digits: 1 }]]);
+  } finally {
+    view.unmount();
+    router.options.history.destroy();
+  }
+});

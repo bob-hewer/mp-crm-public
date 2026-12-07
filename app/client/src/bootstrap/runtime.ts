@@ -343,6 +343,9 @@ export function createRuntime() {
         async rebuild(command) {
           await operations.rebuild(command);
         },
+        async fillGenerated(command) {
+          await operations.fillGenerated(command);
+        },
       });
       app.provide(humanTasksPort, new HumanTasksApi(http));
       const workflows = new WorkflowsApi(http);

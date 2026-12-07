@@ -14,6 +14,7 @@ const props = defineProps<{
   fieldKey: string;
   label: string;
   disabled?: boolean;
+  fillGenerated?: boolean;
 }>();
 const api = requireInjection(fieldRebuildPort);
 const notices = useNotifications();
@@ -21,13 +22,13 @@ const cache = useQueryClient();
 let submission = new JobSubmission();
 const open = ref(false);
 const busy = ref(false);
-async function start(runAutomations: boolean) {
+async function start(runAutomations = false) {
   if (busy.value) return;
   busy.value = true;
   try {
-    await api.rebuild(
-      submission.prepare({ objectKey: props.objectKey, fieldKey: props.fieldKey, runAutomations }),
-    );
+    const command = { objectKey: props.objectKey, fieldKey: props.fieldKey };
+    if (props.fillGenerated) await api.fillGenerated(submission.prepare(command));
+    else await api.rebuild(submission.prepare({ ...command, runAutomations }));
     submission = new JobSubmission();
     open.value = false;
     await cache.invalidateQueries({ queryKey: ['operations'] });
@@ -45,12 +46,19 @@ async function start(runAutomations: boolean) {
     variant="outline"
     icon="i-tabler-refresh"
     :disabled="disabled || busy"
-    :aria-label="uiText('settingsRecalculateValue1', label)"
-    :title="uiText('settingsRecalculateValue1ForAllRecords', label)"
-    @click="open = true"
-    >{{ uiText('settingsRecalculateField') }}</UButton
+    :aria-label="fillGenerated ? undefined : uiText('settingsRecalculateValue1', label)"
+    :title="fillGenerated ? undefined : uiText('settingsRecalculateValue1ForAllRecords', label)"
+    :loading="fillGenerated && busy"
+    @click="fillGenerated ? start() : (open = true)"
   >
-  <UModal v-model:open="open" :title="uiText('settingsRunAutomations')" :dismissible="!busy">
+    {{ uiText(fillGenerated ? 'fieldConfig_applyGeneratedToAll' : 'settingsRecalculateField') }}
+  </UButton>
+  <UModal
+    v-if="!fillGenerated"
+    v-model:open="open"
+    :title="uiText('settingsRunAutomations')"
+    :dismissible="!busy"
+  >
     <template #body>
       <p>
         {{ uiText('settingsField') }}{{ label

@@ -26,6 +26,8 @@ export interface ConditionMetadata {
 export function conditionValueField(field: FieldDescriptor): FieldDescriptor {
   const type = (
     {
+      uuid: 'short_text',
+      auto_number: 'short_text',
       email: 'short_text',
       phone: 'short_text',
       multi_email: 'string_array',

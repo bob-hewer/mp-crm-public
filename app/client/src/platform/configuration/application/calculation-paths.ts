@@ -131,6 +131,8 @@ function derivedType(
     return {
       short_text: 'string_array',
       long_text: 'string_array',
+      uuid: 'string_array',
+      auto_number: 'string_array',
       url: 'multi_url',
       email: 'multi_email',
       phone: 'multi_phone',

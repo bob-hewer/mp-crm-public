@@ -1,5 +1,6 @@
 {
   "fieldType_attachments": "Вложения",
+  "fieldType_auto_number": "Нумератор",
   "fieldType_boolean": "Логическое значение",
   "fieldType_currency": "Денежная сумма",
   "fieldType_date": "Дата",
@@ -25,5 +26,6 @@
   "fieldType_short_text": "Строка",
   "fieldType_string_array": "Массив строк",
   "fieldType_unsupported": "Неподдерживаемый тип",
-  "fieldType_url": "Ссылка"
+  "fieldType_url": "Ссылка",
+  "fieldType_uuid": "UUID"
 }

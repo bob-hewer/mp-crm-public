@@ -47,6 +47,8 @@ import { fieldsPort } from '@core/runtime/ports';
 import { requireInjection } from '@core/runtime/injection';
 import { draftValue, type ControlDraft, type DraftInput } from '@core/forms/record-draft';
 import { FieldInputError } from '@core/fields/contracts';
+import { isGeneratedField } from '@core/fields/generated-field';
+import { sameConfiguration } from '../application/configuration-snapshot';
 import { booleanNullable } from '@core/fields/handlers/boolean-handler';
 const uiText = useUiText();
 const props = defineProps<{
@@ -155,6 +157,7 @@ watch(
   },
   { immediate: true },
 );
+const generated = computed(() => isGeneratedField(field.value.type));
 const derived = computed(() => ['lookup', 'rollup'].includes(field.value.type));
 const computedField = computed(() => derived.value || field.value.formula?.enabled === true);
 const uniqueAvailable = computed(
@@ -174,6 +177,25 @@ const uniqueAvailable = computed(
     ].includes(field.value.type),
 );
 const pipelineManaged = computed(() => Boolean(field.value.config?.['pipelineRole']));
+const canFillGenerated = computed(() => {
+  const fieldKey = props.fieldKey;
+  if (!props.open || !fieldKey || fieldKey === 'recordId' || !canEdit('config')) return false;
+  const published = props.entity.fields[fieldKey];
+  return (
+    !!published &&
+    isGeneratedField(published.type) &&
+    published.storage !== 'envelope' &&
+    !props.entity.archived &&
+    !props.entity.deleted &&
+    !published.archived &&
+    !published.deleted &&
+    tab.value === 'details' &&
+    typeSettingsValid.value &&
+    label.value === (props.fieldLabel ?? fieldKey) &&
+    unique.value === originalUnique &&
+    sameConfiguration(field.value, published)
+  );
+});
 watch(
   () => [field.value.type, field.value.config, computedField.value] as const,
   ([type, config, computed], previous) => {
@@ -193,7 +215,8 @@ watch(
   },
 );
 const formulaAllowed = computed(
-  () => props.types.find((type) => type.key === field.value.type)?.formula === true,
+  () =>
+    !generated.value && props.types.find((type) => type.key === field.value.type)?.formula === true,
 );
 const pathChoices = computed(() =>
   calculationPathChoices(props.bundle, props.entity, labels.field, props.envelopeFields).filter(
@@ -227,6 +250,8 @@ const calculationPaths = computed(() => {
           [
             'short_text',
             'long_text',
+            'uuid',
+            'auto_number',
             'url',
             'email',
             'phone',
@@ -293,6 +318,8 @@ const calculationResultType = computed(() => {
       {
         short_text: 'string_array',
         long_text: 'string_array',
+        uuid: 'string_array',
+        auto_number: 'string_array',
         url: 'multi_url',
         email: 'multi_email',
         phone: 'multi_phone',
@@ -354,12 +381,23 @@ function formula(enabled: boolean) {
     field.value.storage = 'column';
   }
 }
-function changedType() {
+function changedType(type: string) {
+  const wasGenerated = generated.value;
+  field.value.type = type;
   typeSettingsValid.value = true;
   field.value.config = {};
   delete field.value.formula;
   field.value.storage = 'column';
-  unique.value = field.value.type === 'email';
+  unique.value = type === 'email' || type === 'uuid';
+  if (generated.value) {
+    field.value.editability = 'read_only';
+    delete field.value.required;
+    hasDefault.value = false;
+    if (field.value.rules)
+      field.value.rules = field.value.rules.visible ? { visible: field.value.rules.visible } : {};
+  } else if (wasGenerated) {
+    field.value.editability = 'editable';
+  }
   if (derived.value) {
     field.value.required = false;
     hasDefault.value = false;
@@ -474,10 +512,10 @@ async function save() {
       }
     }
     const result = cloneJson(field.value);
-    if (computedField.value && canEdit('presentation.inlineEditable')) {
+    if ((computedField.value || generated.value) && canEdit('presentation.inlineEditable')) {
       result.presentation = { ...presentation.value, inlineEditable: false };
     }
-    if (canEdit('defaultValue') && hasDefault.value && !computedField.value) {
+    if (canEdit('defaultValue') && hasDefault.value && !computedField.value && !generated.value) {
       const descriptor = defaultDescriptor();
       try {
         result.defaultValue = draftValue(
@@ -515,7 +553,7 @@ async function save() {
   }
 }
 function editability(value: unknown) {
-  if (!canEdit('editability')) return;
+  if (generated.value || !canEdit('editability')) return;
   if (
     value === 'editable' ||
     value === 'read_only' ||
@@ -642,7 +680,7 @@ provide(fieldEditorContext, {
               v-if="!['relation', 'relation_many'].includes(field.type)"
               :entity="entity"
               :field="field"
-              :computed-field="computedField"
+              :computed-field="computedField || generated"
               :envelope-fields="envelopeFields"
               @change="field.rules = $event"
             />
@@ -674,14 +712,16 @@ provide(fieldEditorContext, {
         <FieldRebuildButton
           v-if="
             fieldKey &&
-            !entity.fields[fieldKey]?.archived &&
-            (entity.fields[fieldKey]?.formula?.enabled ||
-              ['lookup', 'rollup'].includes(entity.fields[fieldKey]?.type ?? ''))
+            (canFillGenerated ||
+              (!entity.fields[fieldKey]?.archived &&
+                (entity.fields[fieldKey]?.formula?.enabled ||
+                  ['lookup', 'rollup'].includes(entity.fields[fieldKey]?.type ?? ''))))
           "
           :object-key="entity.key"
           :field-key="fieldKey"
           :label="fieldLabel ?? fieldKey"
           :disabled="saving"
+          :fill-generated="canFillGenerated"
         />
         <div class="ml-auto flex gap-2">
           <UButton

@@ -84,7 +84,7 @@ export function expressionSources(
 ): ReferenceOption[] {
   if (!expected || expected.kind === 'json') return [...sources];
   const numeric = ['number', 'integer', 'decimal', 'currency'];
-  const text = ['text', 'short_text', 'long_text', 'url', 'email', 'phone'];
+  const text = ['text', 'short_text', 'long_text', 'url', 'email', 'phone', 'uuid', 'auto_number'];
   const collections = [
     'record',
     'records',

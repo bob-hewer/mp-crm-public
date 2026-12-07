@@ -7,6 +7,7 @@ import UCheckbox from '@nuxt/ui/components/Checkbox.vue';
 import UInput from '@nuxt/ui/components/Input.vue';
 import USelect from '@nuxt/ui/components/Select.vue';
 import RecordOpeningSettings from './RecordOpeningSettings.vue';
+import { isGeneratedField } from '@core/fields/generated-field';
 import type { RecordOpeningPolicy } from '@core/records/record-opening';
 import UTabs from '@nuxt/ui/components/Tabs.vue';
 import { cloneJson } from '../application/contracts';
@@ -113,7 +114,7 @@ const systemFields = computed(() => [
     type:
       source.config?.['referenceTarget'] === 'User'
         ? labels.t('user')
-        : labels.t('fieldType_datetime'),
+        : labels.t(`fieldType_${source.type}`),
   })),
 ]);
 const activeFields = computed(() =>
@@ -267,7 +268,7 @@ function toggleRequired(key: string, value: boolean) {
   const bundle = copyEntities(props.bundle, props.entity.key);
   const entity = bundle.entities.find((item) => item.key === props.entity.key);
   const field = entity?.fields[key];
-  if (!field) return;
+  if (!field || isGeneratedField(field.type)) return;
   field.required = value;
   emit('save', bundle);
 }
@@ -276,7 +277,13 @@ function toggleInlineEditable(key: string, value: boolean) {
   const bundle = copyEntities(props.bundle, props.entity.key);
   const entity = bundle.entities.find((item) => item.key === props.entity.key);
   const field = entity?.fields[key];
-  if (!field || field.formula?.enabled || ['lookup', 'rollup'].includes(field.type)) return;
+  if (
+    !field ||
+    field.formula?.enabled ||
+    ['lookup', 'rollup'].includes(field.type) ||
+    isGeneratedField(field.type)
+  )
+    return;
   const current = field['presentation'];
   const presentation =
     current && typeof current === 'object' && !Array.isArray(current)
@@ -535,6 +542,7 @@ function inlineEditable(field: FieldSource): boolean {
               <td>{{ fieldType(String(key), field) }}</td>
               <td>
                 <UCheckbox
+                  v-if="!isGeneratedField(field.type)"
                   :model-value="field.required ?? false"
                   :disabled="
                     saving ||
@@ -552,7 +560,11 @@ function inlineEditable(field: FieldSource): boolean {
               </td>
               <td>
                 <UCheckbox
-                  v-if="!field.formula?.enabled && !['lookup', 'rollup'].includes(field.type)"
+                  v-if="
+                    !field.formula?.enabled &&
+                    !['lookup', 'rollup'].includes(field.type) &&
+                    !isGeneratedField(field.type)
+                  "
                   :model-value="
                     !field.formula?.enabled &&
                     !['lookup', 'rollup'].includes(field.type) &&
@@ -581,7 +593,9 @@ function inlineEditable(field: FieldSource): boolean {
                   v-else-if="field.formula?.enabled || ['lookup', 'rollup'].includes(field.type)"
                   >{{ t('formula') }}</span
                 >
-                <span v-else>{{ t(field.editability ?? 'editable') }}</span>
+                <span v-else>{{
+                  t(isGeneratedField(field.type) ? 'read_only' : (field.editability ?? 'editable'))
+                }}</span>
               </td>
               <td class="table-action">
                 <div class="row-actions">
