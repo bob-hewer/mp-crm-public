@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { flushPromises, mount } from '@vue/test-utils';
 import { ref } from 'vue';
+import { Time } from '@internationalized/date';
 import { expect, it, vi } from 'vitest';
 import CalendarScheduleFields from '@core/presentation/calendar/CalendarScheduleFields.vue';
 import { field, object } from './fixtures';
@@ -10,7 +11,7 @@ vi.mock('@core/i18n/use-labels', () => ({
 }));
 vi.mock('@core/records/use-record-actions', () => ({ useRecordActions: () => ({}) }));
 
-it('changes the visible end and emits the same range when the duration is edited', async () => {
+it('keeps schedule changes pending until an incomplete date is restored', async () => {
   const metadata = object([
     field('startAt', 'datetime'),
     field('endAt', 'datetime'),
@@ -41,14 +42,60 @@ it('changes the visible end and emits the same range when the duration is edited
       },
     },
   });
-  const duration = editor.getComponent({ name: 'DurationEditor' });
-  duration.vm.$emit('change', '7200');
+  const date = editor.getComponent({ name: 'DateEditor' });
+  const finish = editor.findAllComponents({ name: 'UInputTime' })[1]!;
+  date.vm.$emit('incomplete', true);
+  finish.vm.$emit('update:modelValue', new Time(11));
   await flushPromises();
-  const finish = editor.findAllComponents({ name: 'UInputTime' })[1];
-  expect(finish?.props('modelValue').hour).toBe(11);
-  expect(duration.props('input')).toBe('7200');
+  expect(editor.emitted('invalid')).toEqual([[true]]);
+  expect(editor.emitted('change')).toBeUndefined();
+  date.vm.$emit('incomplete', false);
+  await flushPromises();
+  expect(editor.emitted('invalid')).toEqual([[true], [false]]);
   expect(editor.emitted('change')).toEqual([
     [{ startAt: start, endAt: '2026-11-28T11:00:00Z', duration: 7200 }],
   ]);
+  const duration = editor.getComponent({ name: 'DurationEditor' });
+  duration.vm.$emit('change', '10800');
+  await flushPromises();
+  expect(finish.props('modelValue').hour).toBe(12);
+  expect(duration.props('input')).toBe('10800');
+  expect(editor.emitted('change')).toEqual([
+    [{ startAt: start, endAt: '2026-11-28T11:00:00Z', duration: 7200 }],
+    [{ startAt: start, endAt: '2026-11-28T12:00:00Z', duration: 10800 }],
+  ]);
   editor.unmount();
+});
+
+it('keeps an incomplete end date visible when the start date changes', async () => {
+  const metadata = object([field('startAt', 'date'), field('endAt', 'date')]);
+  const spec = {
+    enabled: true,
+    defaultView: 'week',
+    startField: 'startAt',
+    endField: 'endAt',
+  } as const;
+  const editor = mount(CalendarScheduleFields, {
+    props: {
+      metadata,
+      spec,
+      initialValues: { startAt: '2026-03-20', endAt: '2026-03-22' },
+      disabled: false,
+    },
+    global: { stubs: { DateEditor: true, UPopover: true } },
+  });
+  try {
+    const [start, end] = editor.findAllComponents({ name: 'DateEditor' });
+    expect(end!.props('input')).toBe('2026-03-22');
+    end!.vm.$emit('incomplete', true);
+    start!.vm.$emit('change', '2026-03-21');
+    await flushPromises();
+    expect(end!.props('input')).toBe('2026-03-22');
+    expect(editor.emitted('change')).toBeUndefined();
+    end!.vm.$emit('incomplete', false);
+    await flushPromises();
+    expect(editor.emitted('change')).toEqual([[{ startAt: '2026-03-21', endAt: '2026-03-22' }]]);
+  } finally {
+    editor.unmount();
+  }
 });

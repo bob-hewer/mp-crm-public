@@ -1,9 +1,12 @@
 // @vitest-environment happy-dom
 import { expect, it, vi } from 'vitest';
 import { defineComponent, h, ref } from 'vue';
-import { mount } from '@vue/test-utils';
+import { flushPromises, mount } from '@vue/test-utils';
+import { Time } from '@internationalized/date';
 import { QueryClient, QueryObserver, VueQueryPlugin } from '@tanstack/vue-query';
 import { useRecordActions } from '@core/records/use-record-actions';
+import CalendarScheduleFields from '@core/presentation/calendar/CalendarScheduleFields.vue';
+import { fieldEditingPort } from '@core/fields/field-editing';
 import { recordsPort } from '@core/runtime/ports';
 import type { RecordEnvelope } from '@core/records/contracts';
 import { field, object } from './fixtures';
@@ -374,4 +377,81 @@ it('undo inverts explicit relation deltas and leaves unseen links untouched', as
   ]);
   wrapper.unmount();
   cache.clear();
+});
+
+it('waits for a complete date before sending a coordinated queued schedule write', async () => {
+  const cache = new QueryClient();
+  const metadata = object([field(), field('startAt', 'datetime'), field('endAt', 'datetime')]);
+  const spec = {
+    enabled: true,
+    defaultView: 'week',
+    startField: 'startAt',
+    endField: 'endAt',
+  } as const;
+  const initial: RecordEnvelope = {
+    ...row('scheduled'),
+    objectKey: metadata.key,
+    values: { name: 'Before', startAt: '2026-03-20T09:00:00Z', endAt: '2026-03-20T10:00:00Z' },
+  };
+  let release!: (saved: RecordEnvelope) => void;
+  const first = new Promise<RecordEnvelope>((resolve) => (release = resolve));
+  const update = vi
+    .fn(async (_object, _id, _version, _revision, values: Record<string, unknown>) => ({
+      ...initial,
+      version: 3,
+      values: { ...initial.values, ...values },
+    }))
+    .mockImplementationOnce(() => first);
+  let actions!: ReturnType<typeof useRecordActions>;
+  const wrapper = mount(
+    defineComponent({
+      setup() {
+        actions = useRecordActions();
+        return () =>
+          h(CalendarScheduleFields, { metadata, spec, record: initial, disabled: false });
+      },
+    }),
+    {
+      global: {
+        plugins: [[VueQueryPlugin, { queryClient: cache }]],
+        provide: {
+          [recordsPort as symbol]: { update },
+          [fieldEditingPort as symbol]: {
+            prepare: async () => true,
+            saving: vi.fn(),
+            committed: vi.fn(),
+          },
+        },
+        stubs: { DateEditor: true, UInputTime: true, UPopover: true },
+      },
+    },
+  );
+  try {
+    const saving = actions.update(initial, { name: 'First write' }, 'model');
+    await flushPromises();
+    expect(update).toHaveBeenCalledTimes(1);
+    wrapper
+      .findAllComponents({ name: 'UInputTime' })[1]!
+      .vm.$emit('update:modelValue', new Time(11));
+    await flushPromises();
+    const date = wrapper.getComponent({ name: 'DateEditor' });
+    date.vm.$emit('incomplete', true);
+    await flushPromises();
+    release({ ...initial, version: 2, values: { ...initial.values, name: 'First write' } });
+    await saving;
+    await flushPromises();
+    expect(update).toHaveBeenCalledTimes(1);
+
+    date.vm.$emit('incomplete', false);
+    await flushPromises();
+    expect(update).toHaveBeenCalledTimes(2);
+    expect(update.mock.calls[1]![2]).toBe(2);
+    expect(update.mock.calls[1]![4]).toEqual({
+      startAt: '2026-03-20T09:00:00Z',
+      endAt: '2026-03-20T11:00:00Z',
+    });
+  } finally {
+    wrapper.unmount();
+    cache.clear();
+  }
 });

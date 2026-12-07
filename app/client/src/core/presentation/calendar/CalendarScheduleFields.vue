@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, shallowRef, useId, watch } from 'vue';
+import { computed, onBeforeUnmount, ref, shallowRef, useId, watch } from 'vue';
 import { Temporal } from 'temporal-polyfill';
 import { focusTemporalPadding, keepTemporalAnchor } from '@core/fields/views/temporal-field-focus';
 import ClockPicker from '@core/fields/views/ClockPicker.vue';
@@ -128,25 +128,50 @@ let pending = false;
 const saving = ref(false);
 let committed = props.record;
 const error = ref('');
+let disposed = false;
+let dateRevision = 0;
+const startIncomplete = ref(false);
+const endDraftInput = ref<string>();
+const endIncomplete = computed(() => endDraftInput.value !== undefined);
+const endInput = computed(() => endDraftInput.value ?? (last.value || date.value));
+function setEndIncomplete(value: boolean) {
+  endDraftInput.value = value ? endInput.value : undefined;
+}
+const dateIncomplete = computed(() => startIncomplete.value || endIncomplete.value);
+const validationError = computed(() =>
+  dateIncomplete.value ? labels.t('invalidDate') : error.value,
+);
+watch(validationError, (reason) => emit('invalid', Boolean(reason)));
+onBeforeUnmount(() => {
+  disposed = true;
+  emit('invalid', false);
+});
+watch(
+  dateIncomplete,
+  (value) => {
+    if (value) dateRevision++;
+  },
+  { flush: 'sync' },
+);
 const root = ref<HTMLFormElement>();
 const errorId = useId();
 const failedValues = shallowRef<RecordValues>();
 function changeDate(value: string) {
   const carryEstimate = !date.value && value && estimate.value;
-  if (last.value && date.value && value) {
+  if (!endIncomplete.value && last.value && date.value && value) {
     const days = Temporal.PlainDate.from(date.value).until(
       Temporal.PlainDate.from(last.value),
     ).days;
     last.value = Temporal.PlainDate.from(value).add({ days }).toString();
   }
   date.value = value;
-  if (carryEstimate) resizeRange(carryEstimate);
+  if (carryEstimate && !endIncomplete.value) resizeRange(carryEstimate);
 }
 async function flushChanges() {
-  if (saving.value) return;
+  if (saving.value || dateIncomplete.value) return;
   saving.value = true;
   try {
-    while (pending) {
+    while (pending && !dateIncomplete.value) {
       pending = false;
       await save();
     }
@@ -154,6 +179,9 @@ async function flushChanges() {
     saving.value = false;
   }
 }
+watch(dateIncomplete, () => {
+  if (pending) void flushChanges();
+});
 watch([date, last, time, finish, allDay], () => {
   durationDraft.value = undefined;
   pending = true;
@@ -167,14 +195,27 @@ async function persist(values: RecordValues) {
   const previous = props.record.version > committed.version ? props.record : committed;
   if (Object.entries(values).every(([key, value]) => previous.values[key] === value)) return;
   failedValues.value = values;
+  const revision = dateRevision;
+  let superseded = false;
   const saved = await actions.updateQueued(
     () => previous,
     values,
     props.metadata.modelRevision,
     (latest) => Object.keys(values).every((key) => latest.values[key] === previous.values[key]),
     undefined,
-    { errorMode: 'throw' },
+    {
+      errorMode: 'throw',
+      canDispatch: () => {
+        superseded = dateRevision !== revision || dateIncomplete.value;
+        return !superseded;
+      },
+    },
   );
+  if (superseded) {
+    failedValues.value = undefined;
+    if (!disposed) pending = true;
+    return;
+  }
   if (!saved) throw new LocalizedError('inlineSaveFailed');
   committed = saved;
   failedValues.value = undefined;
@@ -182,14 +223,12 @@ async function persist(values: RecordValues) {
 function reportError(reason: unknown) {
   error.value =
     reason instanceof RangeError ? labels.t('invalidDate') : publicErrorDescription(reason);
-  emit('invalid', true);
 }
 async function retry() {
-  if (saving.value || !failedValues.value || !writable.value) return;
+  if (saving.value || !failedValues.value || !writable.value || dateIncomplete.value) return;
   const values = failedValues.value;
   saving.value = true;
   error.value = '';
-  emit('invalid', false);
   try {
     await persist(values);
   } catch (reason) {
@@ -214,15 +253,14 @@ function resizeRange(seconds: number) {
   }
 }
 async function changeDuration(input: string | boolean) {
-  if (!writable.value || !durationField.value || typeof input !== 'string') return;
+  if (!writable.value || !durationField.value || dateIncomplete.value || typeof input !== 'string')
+    return;
   const seconds = input.trim() ? Number(input) : null;
   error.value = '';
   failedValues.value = undefined;
-  emit('invalid', false);
   if (seconds !== null && (!Number.isSafeInteger(seconds) || seconds <= 0)) {
     durationDraft.value = input;
     error.value = labels.t('invalidValue');
-    emit('invalid', true);
     return;
   }
   durationDraft.value = undefined;
@@ -238,10 +276,9 @@ async function changeDuration(input: string | boolean) {
   }
 }
 async function save() {
-  if (!writable.value) return;
+  if (!writable.value || dateIncomplete.value) return;
   error.value = '';
   failedValues.value = undefined;
-  emit('invalid', false);
   try {
     if (!date.value) {
       estimate.value = null;
@@ -272,7 +309,7 @@ async function save() {
 </script>
 <template>
   <form ref="root" class="grid gap-2" novalidate @submit.prevent>
-    <FieldErrorTooltip :error="error" :error-id="errorId" :target="root" interactive>
+    <FieldErrorTooltip :error="validationError" :error-id="errorId" :target="root" interactive>
       <template #actions>
         <UButton
           v-if="failedValues"
@@ -281,7 +318,7 @@ async function save() {
           variant="link"
           size="xs"
           class="p-0 text-white underline hover:text-white"
-          :disabled="saving || !writable"
+          :disabled="saving || !writable || dateIncomplete"
           data-retry-schedule
           @click="retry"
           >{{ labels.t('retry') }}</UButton
@@ -308,18 +345,20 @@ async function save() {
         :described-by="error ? errorId : undefined"
         :label="labels.t('scheduleStartDate')"
         @change="changeDate(String($event).slice(0, 10))"
+        @incomplete="startIncomplete = $event"
       />
       <DateEditor
         picker-on-field-only
         v-if="allDay"
         :field="endField"
-        :input="last || date"
+        :input="endInput"
         all-day
         :disabled="!writable"
         :invalid="Boolean(error)"
         :described-by="error ? errorId : undefined"
         :label="labels.t('scheduleEndDate')"
         @change="last = String($event).slice(0, 10)"
+        @incomplete="setEndIncomplete"
       />
       <div
         v-else
@@ -361,16 +400,17 @@ async function save() {
       </div>
       <DateEditor
         picker-on-field-only
-        v-if="!allDay && last && last !== date"
+        v-if="!allDay && last && (last !== date || endIncomplete)"
         class="col-start-2"
         :field="endField"
-        :input="last"
+        :input="endInput"
         all-day
         :disabled="!writable"
         :invalid="Boolean(error)"
         :described-by="error ? errorId : undefined"
         :label="labels.t('scheduleEndDate')"
         @change="last = String($event).slice(0, 10)"
+        @incomplete="setEndIncomplete"
       />
     </div>
     <UPopover
@@ -405,7 +445,7 @@ async function save() {
       v-if="spec.allDayField"
       v-model="allDay"
       :label="labels.t('allDayField')"
-      :disabled="!writable"
+      :disabled="!writable || dateIncomplete"
       :aria-invalid="error ? true : undefined"
       :aria-describedby="error ? errorId : undefined"
     />
@@ -416,7 +456,7 @@ async function save() {
         :label="labels.t('durationField')"
         :input="durationInput"
         :all-day="allDay"
-        :disabled="!writable"
+        :disabled="!writable || dateIncomplete"
         :invalid="Boolean(error)"
         :described-by="error ? errorId : undefined"
         @change="changeDuration"

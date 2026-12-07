@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, shallowRef } from 'vue';
+import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
 import UButton from '@nuxt/ui/components/Button.vue';
 import UPopover from '@nuxt/ui/components/Popover.vue';
 import UTooltip from '@nuxt/ui/components/Tooltip.vue';
@@ -27,6 +27,18 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{ change: [values: RecordValues]; invalid: [value: boolean] }>();
 const labels = useLabels();
+const scheduleInvalid = ref(false);
+const deadlineInvalid = ref(false);
+let deadlineRevision = 0;
+watch(
+  () => scheduleInvalid.value || deadlineInvalid.value,
+  (value) => emit('invalid', value),
+);
+onBeforeUnmount(() => emit('invalid', false));
+function setDeadlineInvalid(value: boolean) {
+  if (value) deadlineRevision++;
+  deadlineInvalid.value = value;
+}
 const actions = useRecordActions();
 const calendar = computed(
   () => props.metadata.ui.schedule ?? props.metadata.ui.recordViews.calendar,
@@ -43,11 +55,14 @@ function setDeadline(value: string | null) {
   if (!record) emit('change', values);
   else {
     const before = record.values[field.key];
+    const revision = deadlineRevision;
     void actions.updateQueued(
       () => props.record ?? record,
       values,
       props.metadata.modelRevision,
       (latest) => latest.values[field.key] === before,
+      undefined,
+      { canDispatch: () => !deadlineInvalid.value && deadlineRevision === revision },
     );
   }
 }
@@ -94,7 +109,7 @@ function setDeadline(value: string | null) {
         :disabled="disabled"
         :mode="mode"
         @change="emit('change', $event)"
-        @invalid="emit('invalid', $event)"
+        @invalid="scheduleInvalid = $event"
       />
       <slot name="controls" />
       <div
@@ -119,6 +134,7 @@ function setDeadline(value: string | null) {
                 !isEditableField(metadata, deadline, 'patch')))
           "
           @change="setDeadline"
+          @invalid="setDeadlineInvalid"
         />
         <slot name="details" />
       </div>

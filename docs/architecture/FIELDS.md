@@ -19,4 +19,6 @@ Calendar dates are independent of the time zone. Datetime input resolves local
 time in the selected time zone and rejects ambiguous or nonexistent times.
 Focusing or leaving an unchanged date preserves its stored precision. An
 incomplete edit is retained as a draft. The clear action explicitly empties the
-field.
+field. Editors embedded directly in other forms report incomplete input to the
+owner, which blocks submission or automatic persistence until the date is
+complete, cleared or reset.

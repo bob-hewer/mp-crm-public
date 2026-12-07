@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { useUiText } from '@core/i18n/ui-text';
 import { focusTemporalPadding, keepTemporalAnchor } from './temporal-field-focus';
-import { computed, nextTick, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import ClockPicker from './ClockPicker.vue';
 import DormantTemporalInput from './DormantTemporalInput.vue';
 import { useDormantControl } from '../use-dormant-control';
@@ -33,6 +33,7 @@ const props = defineProps<ControlProps & { pickerOnFieldOnly?: boolean }>();
 const emit = defineEmits<{
   change: [value: string | boolean];
   pending: [draft: ControlDraft];
+  incomplete: [value: boolean];
   activate: [];
   commit: [];
 }>();
@@ -72,6 +73,10 @@ const dateOnly = computed(() => props.field.resultType === 'date' || props.allDa
 const pattern = computed(() => datePattern(props.field.config, dateOnly.value));
 const segmentReset = ref(0);
 const segmentIncomplete = ref(false);
+watch(segmentIncomplete, (value) => emit('incomplete', value), { flush: 'sync' });
+onBeforeUnmount(() => {
+  if (segmentIncomplete.value) emit('incomplete', false);
+});
 watch([() => props.input, () => props.resetKey, pattern, dateOnly], () => {
   segmentIncomplete.value = false;
 });

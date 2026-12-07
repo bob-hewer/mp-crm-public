@@ -190,6 +190,18 @@ it('uses the existing date editor in profile timezone and blocks nonexistent loc
   const inputs = view.findAllComponents(DateEditor);
   expect(inputs).toHaveLength(2);
   expect(inputs[0]!.props('input')).toBe('2026-10-15T03:00:00');
+  const apply = view.findAll('button').find((button) => button.text() === 'Применить')!;
+  expect(apply.attributes('disabled')).toBeUndefined();
+  await inputs[0]!.vm.$emit('incomplete', true);
+  await inputs[1]!.vm.$emit('incomplete', true);
+  await flushPromises();
+  expect(apply.attributes('disabled')).toBeDefined();
+  await inputs[0]!.vm.$emit('incomplete', false);
+  await flushPromises();
+  expect(apply.attributes('disabled')).toBeDefined();
+  await inputs[1]!.vm.$emit('incomplete', false);
+  await flushPromises();
+  expect(apply.attributes('disabled')).toBeUndefined();
   zone.value = 'Europe/Berlin';
   await flushPromises();
   inputs[0]!.vm.$emit('change', '2026-03-29T02:30:00');
