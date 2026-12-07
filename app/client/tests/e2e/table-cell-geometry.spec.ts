@@ -646,3 +646,55 @@ test('the persisted date pattern does not save an incomplete new date', async ({
   await expect(cell.locator('[data-slot=base][aria-invalid=true]')).toBeVisible();
   await expect(page.locator('[data-empty-date]')).toHaveText('null');
 });
+
+test('inline date keeps its text origin and the painted row when focused', async ({ page }) => {
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await page.goto(`${fixture}/tests/fixtures/table-cell-geometry.html?controls&date-format`);
+  await page.addStyleTag({
+    content: '.record-table-grid tbody tr:first-child { background-color: rgb(66, 27, 38); }',
+  });
+  const row = page.locator('tbody tr').filter({ hasText: 'Запись 1' });
+  const cell = row.locator('[data-column-key="start"]');
+  const preview = cell.locator('.table-value-preview__text > span, [data-segment="year"]');
+  const textOrigin = (value: Locator) =>
+    value.evaluate((element) => {
+      const rect = element.closest('td')!.getBoundingClientRect();
+      const range = document.createRange();
+      range.selectNodeContents(element);
+      const text = range.getBoundingClientRect();
+      return { x: text.left - rect.left, y: text.top - rect.top };
+    });
+  const paintedPixel = async () => {
+    const png = await cell.screenshot({ scale: 'css', animations: 'disabled' });
+    return page.evaluate(async (encoded) => {
+      const bytes = Uint8Array.from(atob(encoded), (character) => character.charCodeAt(0));
+      const bitmap = await createImageBitmap(new Blob([bytes], { type: 'image/png' }));
+      const context = new OffscreenCanvas(bitmap.width, bitmap.height).getContext('2d')!;
+      context.drawImage(bitmap, 0, 0);
+      return [...context.getImageData(Math.floor(bitmap.width * 0.75), 4, 1, 1).data];
+    }, png.toString('base64'));
+  };
+  await expect(preview).toContainText('2026');
+  const before = await textOrigin(preview);
+  const expectedInset = await page
+    .locator('html')
+    .evaluate((element) => parseFloat(getComputedStyle(element).fontSize) * 0.625);
+  const beforeBounds = await cell.boundingBox();
+  expect(await paintedPixel()).toEqual([66, 27, 38, 255]);
+
+  await cell.click({ position: { x: 14, y: Math.round(beforeBounds!.height / 2) } });
+  const editor = cell.locator('.field-temporal-control:has([data-reka-date-field-segment])');
+  const year = editor.locator('[data-segment="year"]');
+  await expect(year).toBeFocused();
+  await expect(year).toHaveText('2026');
+  const focused = await textOrigin(year);
+  expect.soft(before.x).toBeCloseTo(expectedInset, 2);
+  expect.soft(focused).toEqual(before);
+  await expect.soft(editor).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  await expect.soft(year).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  expect.soft(await paintedPixel()).toEqual([66, 27, 38, 255]);
+  expect(await editor.boundingBox()).toEqual(beforeBounds);
+  await expectNativeInsetFocus(editor);
+  await expect(editor.locator('[data-clear-value]')).toBeVisible();
+  await expect(editor.getByRole('button', { name: 'Календарь', exact: true })).toBeVisible();
+});

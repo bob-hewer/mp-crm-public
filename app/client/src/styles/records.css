@@ -1493,6 +1493,16 @@
 .record-table-cell :is(.record-control, .record-value) {
   align-items: center;
 }
+/* Date editors share the table preview inset and let the row paint through. */
+.record-table-cell
+  .record-control:is([data-field-type='date'], [data-field-type='datetime'])
+  .field-temporal-control {
+  padding-inline-start: var(--record-field-inset, 0.625rem);
+  background-color: var(--field-hover-background);
+  > [data-slot='segment'] {
+    background-color: inherit;
+  }
+}
 .record-table-cell > .record-table-projection {
   display: flex;
   align-items: center;
