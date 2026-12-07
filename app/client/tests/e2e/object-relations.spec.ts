@@ -531,3 +531,26 @@ test('generated field settings explain when a fill job requires saving first', a
   });
   await expect(page.getByText('Задание поставлено в очередь', { exact: true })).toBeVisible();
 });
+
+test('an unpublished expression explains background recalculation without moving the buttons', async ({
+  page,
+}) => {
+  await open(page);
+  await page.getByRole('tab', { name: 'Поля', exact: true }).click();
+  await page.getByRole('button', { name: 'Добавить поле', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  await choose(page, dialog.getByRole('combobox', { name: 'Тип', exact: true }), 'Выражение');
+  const rebuild = dialog.getByRole('button', { name: 'Пересчитать все', exact: true });
+  const save = dialog.getByRole('button', { name: 'Сохранить', exact: true });
+  const before = await save.boundingBox();
+  const requests: string[] = [];
+  page.on('request', (request) => {
+    if (new URL(request.url()).pathname === '/api/operations/jobs/calculation-rebuilds')
+      requests.push(request.method());
+  });
+  await rebuild.click();
+  await expect(page.getByRole('tooltip')).toContainText('Сохраните поле с текущим выражением');
+  await expect(dialog.locator('p[role="status"]')).toHaveCount(0);
+  expect(await save.boundingBox()).toEqual(before);
+  expect(requests).toEqual([]);
+});

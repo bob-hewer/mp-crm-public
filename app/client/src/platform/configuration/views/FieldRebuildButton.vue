@@ -4,6 +4,7 @@ import { computed, ref, watch } from 'vue';
 import { useQueryClient } from '@tanstack/vue-query';
 import UButton from '@nuxt/ui/components/Button.vue';
 import UModal from '@nuxt/ui/components/Modal.vue';
+import UTooltip from '@nuxt/ui/components/Tooltip.vue';
 import { requireInjection } from '@core/runtime/injection';
 import { useNotifications } from '@core/ui/use-notifications';
 import { fieldRebuildPort } from '@core/fields/rebuild-port';
@@ -54,34 +55,37 @@ async function start(runAutomations = false) {
 </script>
 <template>
   <div class="space-y-1">
-    <UButton
-      color="neutral"
-      variant="outline"
-      icon="i-tabler-refresh"
-      :disabled="disabled || busy"
-      :aria-label="immediate ? undefined : uiText('settingsRecalculateValue1', label)"
-      :title="immediate ? undefined : uiText('settingsRecalculateValue1ForAllRecords', label)"
-      :loading="immediate && busy"
-      @click="immediate ? start() : (open = true)"
+    <UTooltip
+      :open="recalculateExpression && (showSaveRequired || undefined)"
+      :disabled="!recalculateExpression || !saveRequired"
+      :text="uiText('expressionSaveBeforeRecalculation')"
+      :content="{ side: 'right' }"
+      :disable-closing-trigger="true"
+      @update:open="showSaveRequired = $event"
     >
-      {{
-        uiText(
-          fillGenerated
-            ? 'fieldConfig_applyGeneratedToAll'
-            : recalculateExpression
-              ? 'expressionRecalculateAll'
-              : 'settingsRecalculateField',
-        )
-      }}
-    </UButton>
-    <p v-if="showSaveRequired" role="status" class="text-sm text-muted">
-      {{
-        uiText(
-          recalculateExpression
-            ? 'expressionSaveBeforeRecalculation'
-            : 'fieldConfig_saveBeforeApplyingToAll',
-        )
-      }}
+      <UButton
+        color="neutral"
+        variant="outline"
+        icon="i-tabler-refresh"
+        :disabled="disabled || busy"
+        :aria-label="immediate ? undefined : uiText('settingsRecalculateValue1', label)"
+        :title="immediate ? undefined : uiText('settingsRecalculateValue1ForAllRecords', label)"
+        :loading="immediate && busy"
+        @click="immediate ? start() : (open = true)"
+      >
+        {{
+          uiText(
+            fillGenerated
+              ? 'fieldConfig_applyGeneratedToAll'
+              : recalculateExpression
+                ? 'expressionRecalculateAll'
+                : 'settingsRecalculateField',
+          )
+        }}
+      </UButton>
+    </UTooltip>
+    <p v-if="showSaveRequired && !recalculateExpression" role="status" class="text-sm text-muted">
+      {{ uiText('fieldConfig_saveBeforeApplyingToAll') }}
     </p>
   </div>
   <UModal

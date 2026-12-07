@@ -20,6 +20,12 @@ vi.mock('@nuxt/ui/components/Modal.vue', () => ({
       '<section v-if="open"><h2>{{ title }}</h2><slot name="body" /><slot name="footer" /></section>',
   },
 }));
+vi.mock('@nuxt/ui/components/Tooltip.vue', () => ({
+  default: {
+    props: ['open', 'text'],
+    template: '<slot /><span v-if="open" role="tooltip">{{ text }}</span>',
+  },
+}));
 
 describe('selected field rebuild', () => {
   it.each([
@@ -116,6 +122,28 @@ it('explains why an unsaved generated field cannot enqueue a job', async () => {
     expect(fillGenerated).not.toHaveBeenCalled();
     await wrapper.setProps({ saveRequired: false });
     expect(wrapper.find('[role="status"]').exists()).toBe(false);
+  } finally {
+    wrapper.unmount();
+  }
+});
+
+it('explains an unsaved expression in a tooltip without adding a status row', async () => {
+  const rebuild = vi.fn();
+  const wrapper = mount(FieldRebuildButton, {
+    props: {
+      objectKey: 'Invoice',
+      fieldKey: 'reference',
+      label: 'Код',
+      recalculateExpression: true,
+      saveRequired: true,
+    },
+    global: { provide: { [fieldRebuildPort as symbol]: { rebuild } } },
+  });
+  try {
+    await wrapper.get('button').trigger('click');
+    expect(wrapper.find('[role="status"]').exists()).toBe(false);
+    expect(wrapper.get('[role="tooltip"]').text()).toContain('Сохраните поле');
+    expect(rebuild).not.toHaveBeenCalled();
   } finally {
     wrapper.unmount();
   }

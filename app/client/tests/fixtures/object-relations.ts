@@ -137,6 +137,7 @@ const http: IHttpClient = {
           { key: 'short_text', formula: false },
           { key: 'uuid', formula: false },
           { key: 'auto_number', formula: false },
+          { key: 'expression', formula: false },
           { key: 'relation', formula: false },
           { key: 'relation_many', formula: false },
         ],
