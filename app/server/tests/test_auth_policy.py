@@ -2,9 +2,11 @@
 
 from dataclasses import replace
 from datetime import timedelta
+from http import HTTPStatus
 
 import pytest
 from fastapi import Request
+from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
 from mp_crm.api.auth_policy import AuthHttpPolicy
@@ -13,6 +15,8 @@ from mp_crm.api.auth_schemas import (
     LoginRequest,
     ResetPasswordRequest,
 )
+from mp_crm.bootstrap import create_app
+from mp_crm.bootstrap.auth_provider import _http_policy
 from mp_crm.core.auth.errors import CsrfRejectedError
 from mp_crm.core.auth.origin import normalized_origin
 from mp_crm.core.auth.policy import AuthenticationPolicy
@@ -70,6 +74,45 @@ def test_origin_accepts_only_exact_configured_site() -> None:
     ):
         with pytest.raises(CsrfRejectedError):
             policy.require_origin(_request(headers))
+
+
+@pytest.mark.parametrize("configured_host", ["localhost", "127.0.0.1"])
+def test_development_loopback_aliases_share_cors_and_auth_origin_checks(
+    configured_host: str,
+) -> None:
+    origin = f"http://{configured_host}:3200"
+    settings = Settings.model_validate(
+        {"env": "development", "auth_web_origin": origin}
+    )
+    policy = _http_policy(settings)
+    client = TestClient(create_app(settings))
+    assert policy.origin == origin
+    for allowed in ("http://localhost:3200", "http://127.0.0.1:3200"):
+        policy.require_origin(_request({"Origin": allowed}))
+        preflight = client.options(
+            "/api/auth/login",
+            headers={"Origin": allowed, "Access-Control-Request-Method": "POST"},
+        )
+        assert preflight.status_code == HTTPStatus.OK
+        assert preflight.headers["Access-Control-Allow-Origin"] == allowed
+
+    for rejected in ("http://127.0.0.1:3300", "http://localhost.example.com:3200"):
+        with pytest.raises(CsrfRejectedError):
+            policy.require_origin(_request({"Origin": rejected}))
+        preflight = client.options(
+            "/api/auth/login",
+            headers={"Origin": rejected, "Access-Control-Request-Method": "POST"},
+        )
+        assert "Access-Control-Allow-Origin" not in preflight.headers
+
+
+def test_production_does_not_expand_a_configured_loopback_origin() -> None:
+    settings = Settings.model_validate(
+        {"env": "production", "auth_web_origin": "https://localhost:3200"}
+    )
+    policy = _http_policy(settings)
+    with pytest.raises(CsrfRejectedError):
+        policy.require_origin(_request({"Origin": "https://127.0.0.1:3200"}))
 
 
 def test_origin_config_rejects_paths_wildcards_and_credentials() -> None:

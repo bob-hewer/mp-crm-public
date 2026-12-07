@@ -34,6 +34,7 @@ def _http_policy(settings: Settings) -> AuthHttpPolicy:
     return AuthHttpPolicy(
         origin=settings.auth_web_origin,
         cookie_name=settings.auth_cookie_name,
+        origin_aliases=settings.auth_web_origins[1:],
         secure_cookie=settings.env is Environment.PRODUCTION
         or settings.auth_web_origin.startswith("https://"),
     )

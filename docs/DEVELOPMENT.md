@@ -79,9 +79,12 @@ bash deploy/crm.sh --development status
 pnpm dev:down
 ```
 
-The browser connects to `http://127.0.0.1:3200` through Caddy. Match
-`MP_CRM_AUTH_WEB_ORIGIN` to the exact URL you open, including the hostname and
-port. Caddy routes API requests to the internal backend and other requests
+Use `http://localhost:3200` or `http://127.0.0.1:3200` through Caddy.
+For a development HTTP origin configured with either hostname, the server
+accepts both hostnames on the configured port for API and WebSocket requests.
+The configured origin remains the base of invitation and password reset links.
+Browser sessions are scoped to each hostname. Caddy routes API requests to the
+internal backend and other requests
 to Vite, including its HMR WebSocket. Vite reads the mounted client source and
 resources. Backend Python, dependencies and factory metadata come from the
 built image. With HMR enabled, Vite handles source updates and reloads after
