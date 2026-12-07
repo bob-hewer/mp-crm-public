@@ -62,6 +62,72 @@ def test_cancelled_writer_does_not_cancel_committed_publication() -> None:
     asyncio.run(scenario())
 
 
+def test_close_lets_an_active_refresh_finish_before_releasing_its_owner() -> None:
+    async def scenario() -> None:
+        entered, release, completed = asyncio.Event(), asyncio.Event(), asyncio.Event()
+        calls = 0
+        active_call = 2
+
+        async def refresh() -> None:
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                return
+            entered.set()
+            await release.wait()
+            completed.set()
+
+        owner = PreparedRefreshLoop(refresh, interval_seconds=0.001)
+        await owner.start()
+        await asyncio.wait_for(entered.wait(), 1)
+        queued = asyncio.create_task(owner.request_refresh())
+        await asyncio.sleep(0)
+        close = asyncio.create_task(owner.close())
+        await asyncio.sleep(0)
+        release.set()
+        await asyncio.wait_for(close, 1)
+        assert completed.is_set()
+        assert calls == active_call
+        with pytest.raises(asyncio.CancelledError):
+            await queued
+
+    asyncio.run(scenario())
+
+
+def test_cancelling_close_during_drain_still_joins_the_refresh() -> None:
+    async def scenario() -> None:
+        entered, release, cleaned = asyncio.Event(), asyncio.Event(), asyncio.Event()
+        started = False
+
+        async def refresh() -> None:
+            nonlocal started
+            if not started:
+                started = True
+                return
+            entered.set()
+            try:
+                await release.wait()
+            finally:
+                await asyncio.sleep(0)
+                cleaned.set()
+
+        owner = PreparedRefreshLoop(refresh, interval_seconds=0.001)
+        await owner.start()
+        await asyncio.wait_for(entered.wait(), 1)
+        close = asyncio.create_task(owner.close())
+        await asyncio.sleep(0)
+        close.cancel()
+        try:
+            with pytest.raises(asyncio.CancelledError):
+                await close
+            assert cleaned.is_set()
+        finally:
+            release.set()
+            await owner.close()
+
+    asyncio.run(scenario())
+
+
 def test_background_recovers_without_a_reader_and_close_cancels_work() -> None:
     async def scenario() -> None:
         recovered, blocked, cancelled = (
