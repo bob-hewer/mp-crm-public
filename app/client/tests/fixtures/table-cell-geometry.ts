@@ -51,13 +51,16 @@ import { authoringFixture } from './configuration-authoring';
 const runtime = createRuntime();
 const params = new URLSearchParams(location.search);
 const configureRelated = params.has('configureRelated');
-const keys = params.has('extended')
-  ? ['name', 'start', 'choices', 'rich', 'files', 'picture', 'note']
-  : params.has('controls')
-    ? ['name', 'amount', 'start', 'duration', 'status', 'done', 'enabled', 'note']
-    : params.has('relations')
-      ? ['name', 'code', 'email', 'owner', 'members', 'items', 'note']
-      : ['name', 'code', 'email', 'phone', 'owner', 'items', 'note'];
+const inlineAlignment = params.has('inlineAlignment');
+const keys = inlineAlignment
+  ? ['name', 'amount', 'status', 'owner', 'count', 'ratio', 'code', 'phone']
+  : params.has('extended')
+    ? ['name', 'start', 'choices', 'rich', 'files', 'picture', 'note']
+    : params.has('controls')
+      ? ['name', 'amount', 'start', 'duration', 'status', 'done', 'enabled', 'note']
+      : params.has('relations')
+        ? ['name', 'code', 'email', 'owner', 'members', 'items', 'note']
+        : ['name', 'code', 'email', 'phone', 'owner', 'items', 'note'];
 const columns: Record<string, number> = {
   name: 180,
   code: 180,
@@ -67,6 +70,8 @@ const columns: Record<string, number> = {
   items: 220,
   note: 220,
   amount: 180,
+  count: 100,
+  ratio: 110,
   start: 260,
   duration: 220,
   status: 220,
@@ -144,6 +149,7 @@ const metadata = {
     field('items', 'string_array'),
     field('note', 'long_text'),
     field('amount', 'currency', { config: { currency: 'RUB', precision: 2 } }),
+    ...(inlineAlignment ? [field('count', 'integer'), field('ratio', 'decimal')] : []),
     field('start', 'datetime'),
     field('duration', 'duration'),
     field('status', 'enum', {
@@ -226,6 +232,7 @@ const rows = ref<RecordEnvelope[]>(
       ],
       note: 'Первая строка текста\nВторая строка текста\nТретья строка текста\nЧетвёртая строка текста',
       amount: '1234.50',
+      ...(inlineAlignment ? { count: 42, ratio: '51.30' } : {}),
       start: '2026-11-30T10:00:00Z',
       duration: 3600,
       status: 'active',
@@ -244,6 +251,7 @@ const rows = ref<RecordEnvelope[]>(
       picture: null,
     },
     deletedAt: null,
+    ...(inlineAlignment && index === 1 ? { presentationColor: '#ac355f' } : {}),
   })),
 );
 const parent = {

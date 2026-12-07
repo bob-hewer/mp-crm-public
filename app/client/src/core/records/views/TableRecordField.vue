@@ -260,6 +260,9 @@ provide(collectionPreviewContext, {
   </div>
 </template>
 <style>
+.table-record-field {
+  --table-value-inset: var(--record-field-inset, 0.625rem);
+}
 .table-value-preview--focus-transfer {
   position: absolute;
   inset: 0;
@@ -284,7 +287,7 @@ provide(collectionPreviewContext, {
   min-width: 0;
   width: 100%;
   overflow: clip;
-  padding-inline: var(--record-field-inset, 0.625rem);
+  padding-inline: var(--table-value-inset);
 }
 .table-value-preview__text > [data-copy-value] {
   margin-inline-start: auto;
@@ -319,6 +322,33 @@ provide(collectionPreviewContext, {
 .table-record-field__body:not(.table-record-field__body--expanded) .record-field-shell {
   padding: 0;
   display: block;
+}
+.record-table-cell
+  .table-record-field__body:not(.table-record-field__body--expanded)
+  :is(.field-input-control > input[data-slot='base'], .pill-menu-trigger, .phone-control__number) {
+  padding-inline-start: var(--table-value-inset);
+}
+.record-table-cell
+  .table-record-field__body:not(.table-record-field__body--expanded)
+  .field-input-control.font-mono {
+  font-family: inherit;
+}
+.record-table-cell
+  .table-record-field__body:not(.table-record-field__body--expanded)
+  .phone-control {
+  grid-template-columns: minmax(0, 1fr) auto auto;
+}
+.record-table-cell
+  .table-record-field__body:not(.table-record-field__body--expanded)
+  .phone-control__number {
+  grid-area: 1 / 1;
+  font-variant-numeric: inherit;
+}
+.record-table-cell
+  .table-record-field__body:not(.table-record-field__body--expanded)
+  .phone-control__country {
+  grid-area: 1 / 2;
+  border-inline-width: 1px 0;
 }
 .record-table-cell .table-record-field__body:not(.table-record-field__body--expanded) textarea {
   /* The frame fills the cell; its centered text block shows only complete lines. */

@@ -610,3 +610,99 @@ test('choice and long text cells open their actual editor with one click', async
   await page.keyboard.press('Escape');
   await expect(note.locator('textarea')).toHaveCount(0);
 });
+
+test('inline values keep their table geometry and typography when editing a painted row', async ({
+  page,
+}) => {
+  await page.goto(`${fixture}/tests/fixtures/table-cell-geometry.html?inlineAlignment&suggestions`);
+  await page.evaluate(() => document.fonts.ready);
+  const row = page.locator('tr[data-virtual-item]').first();
+  const background = await row.evaluate((element) => getComputedStyle(element).backgroundColor);
+  expect(background).not.toBe('rgba(0, 0, 0, 0)');
+  const outside = page.getByRole('heading', { name: 'Геометрия ячеек' });
+  const metrics = (value: Locator) =>
+    value.evaluate((element) => {
+      const cell = element.closest('td')!.getBoundingClientRect();
+      const bounds = element.getBoundingClientRect();
+      const style = getComputedStyle(element);
+      const range = document.createRange();
+      range.selectNodeContents(element);
+      const x =
+        element instanceof HTMLInputElement
+          ? bounds.left + parseFloat(style.paddingLeft) + parseFloat(style.borderLeftWidth)
+          : range.getBoundingClientRect().left;
+      return {
+        origin: [
+          x - cell.left,
+          bounds.top + (bounds.height - parseFloat(style.lineHeight)) / 2 - cell.top,
+        ],
+        font: [
+          style.fontFamily,
+          style.fontSize,
+          style.fontWeight,
+          style.fontVariantNumeric,
+          style.lineHeight,
+        ],
+      };
+    });
+
+  for (const [key, previewSelector, editorSelector] of [
+    ['amount', '.field-currency', 'input[inputmode=decimal]'],
+    [
+      'status',
+      '.table-value-preview__text .option-pill > span',
+      '.pill-menu-trigger .option-pill > span',
+    ],
+    ['owner', '[data-relation-link] a', 'input[role=combobox]'],
+    ['count', '.table-value-preview__text > span', 'input[inputmode=decimal]'],
+    ['ratio', '.table-value-preview__text > span', 'input[inputmode=decimal]'],
+    ['code', '.table-value-preview__text > span', '.field-suggestion-control input'],
+    ['phone', '.table-value-preview__text > span', 'input[type=tel]'],
+  ]) {
+    await test.step(key, async () => {
+      const cell = row.locator(`[data-column-key="${key}"]`);
+      const preview = cell.locator(previewSelector);
+      await expect(preview).toBeVisible();
+      const text = await preview.textContent();
+      const before = await metrics(preview);
+      const copy = cell.locator('[data-copy-value]');
+      if (key !== 'status' && key !== 'owner') await expect(copy).toHaveCount(1);
+      await cell.locator('.table-value-preview__edit').focus();
+      if (key === 'status') {
+        const trigger = cell.locator('.pill-menu-trigger');
+        await expect(trigger).toBeFocused();
+        await expectNativeInsetFocus(trigger);
+        await trigger.click();
+        await expect(page.getByRole('menu')).toBeVisible();
+      }
+      const editor = cell.locator(editorSelector);
+      await expect(editor).toBeVisible();
+      const active = await metrics(editor);
+      expect.soft(active.origin, key).toEqual(before.origin);
+      expect.soft(active.font, key).toEqual(before.font);
+      const frame = cell
+        .locator(
+          '.field-input-control, .field-suggestion-control, .phone-control, .pill-menu-trigger',
+        )
+        .first();
+      await expect(frame).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+      expect(await frame.boundingBox()).toEqual(await cell.boundingBox());
+      if (key !== 'status') {
+        await expect(editor).toBeFocused();
+        await expectInsetFocus(frame);
+      }
+      if (key === 'phone') {
+        const country = cell.locator('.phone-control__country');
+        await country.click();
+        await expect(page.getByRole('listbox')).toBeVisible();
+      }
+      await page.keyboard.press('Escape');
+      await outside.click();
+      await expect(preview).toHaveText(text!);
+      if (key !== 'status' && key !== 'owner') await expect(copy).toHaveCount(1);
+      expect(await row.evaluate((element) => getComputedStyle(element).backgroundColor)).toBe(
+        background,
+      );
+    });
+  }
+});

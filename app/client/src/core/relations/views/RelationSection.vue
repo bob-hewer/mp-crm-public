@@ -687,6 +687,13 @@ const displayPending = computed(() =>
   :is(.field-link, [data-relation-link]) {
   position: relative;
 }
+.record-table-cell
+  .relation-table-field:not(.relation-table-field--many)
+  [data-collection-row]
+  .field-input-control
+  > input[data-slot='base'] {
+  font-weight: 600;
+}
 .relation-cell-panel {
   position: fixed;
   translate: none;
