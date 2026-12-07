@@ -100,22 +100,32 @@ class CalculationRebuild:
         source = CalculationDataSource(
             self._uow.session, catalogue, registry=self._registry
         )
-        selected = await _materialize_batch(
+        selected, changed = await _materialize_batch(
             source,
             catalogue,
             (object_key, field_key),
             selected,
             force=payload.get("force") is True,
         )
-        references = frozenset(RecordReference(object_key, item) for item in selected)
+        affected = (
+            tuple(
+                item
+                for item in selected
+                if RecordReference(object_key, item) in changed
+            )
+            if catalogue.nodes[(object_key, field_key)].spec.template is not None
+            else selected
+        )
+        references = frozenset(RecordReference(object_key, item) for item in affected)
         fields = {reference: frozenset({field_key}) for reference in references}
         # Descendants evaluate through the canonical owner, preserving lookup modes.
-        await self._runtime.changed(references, references, changed_fields=fields)
-        await notify_records(
-            self._uow.session,
-            {object_key: [str(item) for item in selected]},
-            relations={},
-        )
+        if references:
+            await self._runtime.changed(references, references, changed_fields=fields)
+            await notify_records(
+                self._uow.session,
+                {object_key: [str(item) for item in affected]},
+                relations={},
+            )
         completed = processed + len(selected)
         total = payload.get("total")
         if total is None:
@@ -179,28 +189,28 @@ async def _materialize_batch(
     selected: tuple[UUID, ...],
     *,
     force: bool,
-) -> tuple[UUID, ...]:
+) -> tuple[tuple[UUID, ...], frozenset[RecordReference]]:
     object_key, field_key = field
     while True:
         references = frozenset(RecordReference(object_key, item) for item in selected)
         fields = {reference: frozenset({field_key}) for reference in references}
         try:
-            # Materialization evaluates all roots before any derived writes.
-            # Shrink only aggregate work; a single over-budget root still fails.
-            await materialize(
-                source,
-                catalogue,
-                MaterializationPlan(
-                    references=references,
-                    fields=fields,
-                    force_fields=frozenset({(object_key, field_key)})
-                    if force
-                    else frozenset(),
-                ),
-            )
+            # Shrinking an over-budget batch must also discard number allocations.
+            async with source.executor.begin_nested():
+                changed = await materialize(
+                    source,
+                    catalogue,
+                    MaterializationPlan(
+                        references=references,
+                        fields=fields,
+                        force_fields=frozenset({(object_key, field_key)})
+                        if force
+                        else frozenset(),
+                    ),
+                )
         except CalculationLimitError:
             if len(selected) <= 1:
                 raise
             selected = selected[: len(selected) // 2]
         else:
-            return selected
+            return selected, changed

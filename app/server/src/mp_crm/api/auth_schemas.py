@@ -90,6 +90,12 @@ class RecordResponse(BaseModel):
     created_by: str | None = Field(default=None, alias="createdBy")
     updated_by: str | None = Field(default=None, alias="updatedBy")
     values: dict[str, JsonValue]
+    expression_numbers: dict[str, str | None] | None = Field(
+        default=None, alias="expressionNumbers"
+    )
+    expression_copies: dict[str, dict[str, str]] | None = Field(
+        default=None, alias="expressionCopies"
+    )
     subtask_counts: SubtaskCountsResponse | None = Field(
         default=None, alias="subtaskCounts"
     )
@@ -116,6 +122,10 @@ class RecordResponse(BaseModel):
                 result.pop(name, None)
                 result.pop(alias, None)
         for key in (
+            "expressionNumbers",
+            "expression_numbers",
+            "expressionCopies",
+            "expression_copies",
             "referencePresentation",
             "reference_presentation",
             "subtaskCounts",

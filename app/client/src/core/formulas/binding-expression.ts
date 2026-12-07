@@ -14,7 +14,7 @@ export const workflowExpressionFunctions = [
   ...Object.keys(conversions),
 ];
 type Analysis = { dependencies: string[]; type?: ValueType };
-type TemplatePart = { text: string } | { expression: string };
+type TemplatePart = { text: string } | { expression: string; source: string };
 const roots = new Set(['input', 'trigger', 'steps', 'item', 'index', 'parent', 'currentRecord']);
 const tokenPattern =
   /\s+|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\d+(?:\.\d+)?|[A-Za-z_][A-Za-z0-9_]*|\?\?|&&|\|\||==|!=|<=|>=|[+*/%<>!?:(),[\]{};=.-]/gy;
@@ -92,7 +92,10 @@ export function templateParts(source: string): TemplatePart[] {
     }
     if (end >= source.length) throw new LocalizedError('automationsCloseTheExpressionWith');
     if (++count > 32) throw new LocalizedError('automationsATemplateCanContainUpTo32');
-    parts.push({ expression: source.slice(start + 2, end).trim() });
+    parts.push({
+      expression: source.slice(start + 2, end).trim(),
+      source: source.slice(start, end + 2),
+    });
     position = end + 2;
   }
   return parts;

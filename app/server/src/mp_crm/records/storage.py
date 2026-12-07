@@ -98,6 +98,35 @@ identity_table = Table(
     Column("updated_by_user_id", Uuid[UUID]),
     UniqueConstraint("object_id", "id", name="uq_record_identity_object_id_id"),
 )
+expression_revisions = Table(
+    "mp_record_expression_revision",
+    SYSTEM_METADATA,
+    Column(
+        "field_id",
+        Uuid[UUID],
+        ForeignKey(fields_table.c.id, ondelete="CASCADE"),
+        primary_key=True,
+    ),
+    Column("revision", String(64), primary_key=True),
+    Column("template", JSONB, nullable=False),
+)
+expression_states = Table(
+    "mp_record_expression_state",
+    SYSTEM_METADATA,
+    Column(
+        "record_id",
+        Uuid[UUID],
+        ForeignKey(identity_table.c.id, ondelete="CASCADE"),
+        primary_key=True,
+    ),
+    Column(
+        "field_id",
+        Uuid[UUID],
+        ForeignKey(fields_table.c.id, ondelete="CASCADE"),
+        primary_key=True,
+    ),
+    Column("state", JSONB, nullable=False),
+)
 active_identity_order_index = Index(
     "ix_record_identity_active_order",
     identity_table.c.object_id,
@@ -402,6 +431,7 @@ _COLUMN_TYPE_FACTORIES: dict[str, Callable[[], object]] = {
     "short_text": lambda: String(500),
     "uuid": lambda: String(36),
     "auto_number": lambda: String(500),
+    "expression": lambda: String(500),
     "long_text": Text,
     "rich_text": JSONB,
     "image": JSONB,

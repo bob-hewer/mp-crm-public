@@ -1,6 +1,7 @@
 {
   "fieldType_attachments": "Attachments",
   "fieldType_auto_number": "Auto number",
+  "fieldType_expression": "Expression",
   "fieldType_boolean": "Boolean",
   "fieldType_currency": "Currency",
   "fieldType_date": "Date",

@@ -10,11 +10,13 @@ from sqlalchemy import select
 from mp_crm.calculations.draft_source import DraftCalculationSource
 from mp_crm.calculations.engine import MAX_RECORDS, CalculationEngine, EvaluationOptions
 from mp_crm.calculations.errors import CalculationError, CalculationLimitError
+from mp_crm.calculations.expression_state import template_revision
 from mp_crm.calculations.interpreter import Budget
 from mp_crm.calculations.preview import CalculationPreview
 from mp_crm.core.execution.profiling import measured
 from mp_crm.orm.calculations.data_source import CalculationDataSource
 from mp_crm.orm.calculations.deferred import defer_fields, pending_calculations
+from mp_crm.orm.calculations.expression_state import ExpressionStates
 from mp_crm.orm.calculations.invalidation import affected_outputs, invalidated_records
 from mp_crm.orm.calculations.locking import lock_calculations
 from mp_crm.orm.calculations.lookup_state import LookupStates
@@ -33,6 +35,8 @@ from mp_crm.relations.models import RecordReference
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
     from uuid import UUID
+
+    from sqlalchemy.ext.asyncio import AsyncSession
 
     from mp_crm.calculations.catalogue import CalculationCatalogue
     from mp_crm.calculations.engine import Witness
@@ -95,12 +99,13 @@ class CalculationRuntime:
         pending: dict[str, set[str]] = {}
         for state in states:
             pending.setdefault(state["key"], set()).add(state["field_key"])
-        return tuple(
+        rows = tuple(
             replace(
                 row, pending_calculations=tuple(sorted(pending.get(row.object_key, ())))
             )
             for row in rows
         )
+        return await _with_expression_previews(catalogue, self._uow.session, rows)
 
     @measured("calculation")
     async def read(
@@ -128,7 +133,8 @@ class CalculationRuntime:
             self._budget(),
             raw_roots=rows if raw_definition is not None else (),
             options=EvaluationOptions(
-                lookup_state=LookupStates(self._uow.session).load, targets=frozenset()
+                lookup_state=LookupStates(self._uow.session).load,
+                targets=frozenset(),
             ),
         )
         await engine.prefetch(
@@ -169,7 +175,7 @@ class CalculationRuntime:
         )
         return TaskScheduleSnapshot(*await schedule_rows(source, (task,), lock=lock))
 
-    async def changed(
+    async def changed(  # noqa: PLR0913 - mirrors the runtime mutation protocol.
         self,
         sources: frozenset[RecordReference],
         preserve: frozenset[RecordReference],
@@ -177,6 +183,7 @@ class CalculationRuntime:
         changed_fields: Mapping[RecordReference, frozenset[str]] | None = None,
         schedule_origin: ScheduleOrigin | None = None,
         initial_empty_schedule: bool = False,
+        new_record: RecordReference | None = None,
     ) -> None:
         catalogue = await self.catalogue()
         source = CalculationDataSource(
@@ -216,18 +223,24 @@ class CalculationRuntime:
             affected = await invalidated_records(
                 source, catalogue, sources, budget, changed_fields=changed_fields
             )
-            await materialize(
-                source,
-                catalogue,
-                MaterializationPlan(
-                    preserve=preserve, references=frozenset(affected), fields=affected
-                ),
-                budget=budget,
-            )
+            async with self._uow.session.begin_nested():
+                await materialize(
+                    source,
+                    catalogue,
+                    MaterializationPlan(
+                        preserve=preserve,
+                        references=frozenset(affected),
+                        fields=affected,
+                        new_expression_record=new_record,
+                    ),
+                    budget=budget,
+                )
         except CalculationLimitError:
             outputs = affected_outputs(catalogue, sources, changed_fields)
             if not outputs:
                 raise
+            if new_record is not None:
+                await _initialize_expressions(catalogue, source, new_record)
             await defer_fields(self._uow.session, catalogue, outputs)
             await notify_records(
                 self._uow.session, {key: None for key, _ in outputs}, relations={}
@@ -267,6 +280,10 @@ class CalculationRuntime:
             self._budget(),
             options=EvaluationOptions(
                 lookup_state=LookupStates(self._uow.session).load,
+                expression_state=ExpressionStates(self._uow.session).load,
+                new_expression_record=RecordReference(row.object_key, row.id)
+                if row.id.int == 0
+                else None,
                 copy_targets=frozenset(
                     (RecordReference(row.object_key, row.id), key)
                     for object_key, key in catalogue.nodes
@@ -293,7 +310,9 @@ class CalculationRuntime:
             ),
             self._budget(),
             options=EvaluationOptions(
-                lookup_state=LookupStates(self._uow.session).load, targets=frozenset()
+                lookup_state=LookupStates(self._uow.session).load,
+                targets=frozenset(),
+                expression_state=ExpressionStates(self._uow.session).load,
             ),
         )
         return await engine.witnesses(RecordReference(row.object_key, row.id), field)
@@ -305,3 +324,84 @@ class CalculationRuntime:
         return await CalculationDataSource(
             self._uow.session, catalogue, registry=self._registry
         ).visible(reference, selection)
+
+
+async def _with_expression_previews(
+    catalogue: CalculationCatalogue,
+    session: AsyncSession,
+    rows: tuple[RecordResult, ...],
+) -> tuple[RecordResult, ...]:
+    fields = {
+        (owner, key)
+        for (owner, key), node in catalogue.nodes.items()
+        if node.spec.template is not None
+    }
+    candidates = frozenset(
+        RecordReference(row.object_key, row.id)
+        for row in rows
+        if any((row.object_key, key) in fields for key in row.values)
+    )
+    if not candidates:
+        return rows
+    states = ExpressionStates(session)
+    await states.prime(candidates)
+    return tuple(
+        [
+            await _expression_preview_values(catalogue, states, row)
+            if RecordReference(row.object_key, row.id) in candidates
+            else row
+            for row in rows
+        ]
+    )
+
+
+async def _expression_preview_values(
+    catalogue: CalculationCatalogue,
+    expressions: ExpressionStates,
+    row: RecordResult,
+) -> RecordResult:
+    reference = RecordReference(row.object_key, row.id)
+    numbers: dict[str, str | None] = {}
+    copies: dict[str, dict[str, str]] = {}
+    for field in catalogue.objects[row.object_key].fields:
+        if field.key not in row.values:
+            continue
+        spec = field.calculation
+        if (
+            spec is None
+            or spec.template is None
+            or field.key in row.pending_calculations
+        ):
+            continue
+        state = await expressions.load(reference, field)
+        if state is not None and state.revision == template_revision(spec.template):
+            numbers[field.key] = str(state.number) if state.number is not None else None
+            if state.copies:
+                copies[field.key] = {
+                    key: copy.value for key, copy in state.copies.items()
+                }
+    return replace(row, expression_numbers=numbers, expression_copies=copies)
+
+
+async def _initialize_expressions(
+    catalogue: CalculationCatalogue,
+    source: CalculationDataSource,
+    record: RecordReference,
+) -> None:
+    keys = frozenset(
+        key
+        for (object_key, key), node in catalogue.nodes.items()
+        if object_key == record.object_key and node.spec.template is not None
+    )
+    if not keys:
+        return
+    await materialize(
+        source,
+        catalogue,
+        MaterializationPlan(
+            references=frozenset({record}),
+            preserve=frozenset({record}),
+            fields={record: keys},
+            new_expression_record=record,
+        ),
+    )

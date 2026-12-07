@@ -133,11 +133,17 @@ function literal(token: string): Value {
         : ({ r: '\r', n: '\n', t: '\t', b: '\b', f: '\f' }[c] ?? c),
     );
 }
-export function compileLocalExpression(source: string) {
+export function compileLocalExpression(
+  source: string,
+  scope: 'condition' | 'record' = 'condition',
+) {
   const stack: Resolve[] = [];
   const keys = new Set<string>();
   function reference(path: string): Resolve {
-    const key = /^currentRecord\.values\.([a-z][A-Za-z0-9]{0,62})$/.exec(path)?.[1];
+    const key =
+      scope === 'record'
+        ? /^[a-z][A-Za-z0-9]{0,62}$/.exec(path)?.[0]
+        : /^currentRecord\.values\.([a-z][A-Za-z0-9]{0,62})$/.exec(path)?.[1];
     if (!key) return invalid();
     keys.add(key);
     return (read) => read(key);

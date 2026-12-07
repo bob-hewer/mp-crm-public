@@ -132,6 +132,7 @@ class CalculationProbe:
             changed_fields: Mapping[RecordReference, frozenset[str]] | None = None,
             schedule_origin: ScheduleOrigin | None = None,
             initial_empty_schedule: bool = False,
+            new_record: RecordReference | None = None,
         ) -> None:
             await self.in_phase(
                 "invalidation/materialization",
@@ -142,6 +143,7 @@ class CalculationProbe:
                     changed_fields=changed_fields,
                     schedule_origin=schedule_origin,
                     initial_empty_schedule=initial_empty_schedule,
+                    new_record=new_record,
                 ),
             )
 

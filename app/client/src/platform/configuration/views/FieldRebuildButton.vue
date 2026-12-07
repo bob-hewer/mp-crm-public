@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useUiText } from '@core/i18n/ui-text';
-import { ref, watch } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { useQueryClient } from '@tanstack/vue-query';
 import UButton from '@nuxt/ui/components/Button.vue';
 import UModal from '@nuxt/ui/components/Modal.vue';
@@ -15,6 +15,7 @@ const props = defineProps<{
   label: string;
   disabled?: boolean;
   fillGenerated?: boolean;
+  recalculateExpression?: boolean;
   saveRequired?: boolean;
 }>();
 const api = requireInjection(fieldRebuildPort);
@@ -24,13 +25,14 @@ let submission = new JobSubmission();
 const open = ref(false);
 const busy = ref(false);
 const showSaveRequired = ref(false);
+const immediate = computed(() => props.fillGenerated || props.recalculateExpression);
 watch(
   () => props.saveRequired,
   () => (showSaveRequired.value = false),
 );
 async function start(runAutomations = false) {
   if (busy.value) return;
-  if (props.fillGenerated && props.saveRequired) {
+  if (immediate.value && props.saveRequired) {
     showSaveRequired.value = true;
     return;
   }
@@ -57,19 +59,33 @@ async function start(runAutomations = false) {
       variant="outline"
       icon="i-tabler-refresh"
       :disabled="disabled || busy"
-      :aria-label="fillGenerated ? undefined : uiText('settingsRecalculateValue1', label)"
-      :title="fillGenerated ? undefined : uiText('settingsRecalculateValue1ForAllRecords', label)"
-      :loading="fillGenerated && busy"
-      @click="fillGenerated ? start() : (open = true)"
+      :aria-label="immediate ? undefined : uiText('settingsRecalculateValue1', label)"
+      :title="immediate ? undefined : uiText('settingsRecalculateValue1ForAllRecords', label)"
+      :loading="immediate && busy"
+      @click="immediate ? start() : (open = true)"
     >
-      {{ uiText(fillGenerated ? 'fieldConfig_applyGeneratedToAll' : 'settingsRecalculateField') }}
+      {{
+        uiText(
+          fillGenerated
+            ? 'fieldConfig_applyGeneratedToAll'
+            : recalculateExpression
+              ? 'expressionRecalculateAll'
+              : 'settingsRecalculateField',
+        )
+      }}
     </UButton>
     <p v-if="showSaveRequired" role="status" class="text-sm text-muted">
-      {{ uiText('fieldConfig_saveBeforeApplyingToAll') }}
+      {{
+        uiText(
+          recalculateExpression
+            ? 'expressionSaveBeforeRecalculation'
+            : 'fieldConfig_saveBeforeApplyingToAll',
+        )
+      }}
     </p>
   </div>
   <UModal
-    v-if="!fillGenerated"
+    v-if="!immediate"
     v-model:open="open"
     :title="uiText('settingsRunAutomations')"
     :dismissible="!busy"

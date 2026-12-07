@@ -337,11 +337,15 @@ class RecordRepository:
         *,
         actor_id: UUID | None = None,
         record_id: UUID | None = None,
+        imported_timestamps: tuple[datetime | None, datetime | None] | None = None,
     ) -> RecordResult:
         """Insert the identity and typed row atomically in the active transaction."""
         require_scope(self.session, definition.key, write=True)
         require_structural_scope(self.session)
         record_id, now = record_id or uuid4(), datetime.now(UTC)
+        created, updated = imported_timestamps or (None, None)
+        created_at = created or min(now, updated or now)
+        updated_at = updated or max(now, created or now)
         session = self._unit_of_work.session
         table = await self._registry.table(session, definition)
         identity = (
@@ -350,8 +354,8 @@ class RecordRepository:
                 id=record_id,
                 object_id=definition.id,
                 version=1,
-                created_at=now,
-                updated_at=now,
+                created_at=created_at,
+                updated_at=updated_at,
                 deleted_at=None,
                 created_by_user_id=actor_id,
                 updated_by_user_id=actor_id,
@@ -375,8 +379,8 @@ class RecordRepository:
             definition.key,
             record_id,
             1,
-            now,
-            now,
+            created_at,
+            updated_at,
             None,
             values,
             created_by=actor_id,

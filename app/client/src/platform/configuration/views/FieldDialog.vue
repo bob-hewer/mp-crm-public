@@ -50,6 +50,7 @@ import { FieldInputError } from '@core/fields/contracts';
 import { isGeneratedField } from '@core/fields/generated-field';
 import { sameConfiguration } from '../application/configuration-snapshot';
 import { booleanNullable } from '@core/fields/handlers/boolean-handler';
+import { effectiveZone } from '@core/fields/handlers/temporal-handler';
 const uiText = useUiText();
 const props = defineProps<{
   open: boolean;
@@ -162,8 +163,11 @@ watch(
   { immediate: true },
 );
 const generated = computed(() => isGeneratedField(field.value.type));
+const expressionField = computed(() => field.value.type === 'expression');
 const derived = computed(() => ['lookup', 'rollup'].includes(field.value.type));
-const computedField = computed(() => derived.value || field.value.formula?.enabled === true);
+const computedField = computed(
+  () => expressionField.value || derived.value || field.value.formula?.enabled === true,
+);
 const uniqueAvailable = computed(
   () =>
     !computedField.value &&
@@ -200,7 +204,7 @@ const canFillGenerated = computed(() => {
   const published = props.entity.fields[fieldKey];
   return (
     !!published &&
-    isGeneratedField(published.type) &&
+    published.type === field.value.type &&
     published.storage !== 'envelope' &&
     !published.archived &&
     !published.deleted &&
@@ -237,6 +241,23 @@ const pathChoices = computed(() =>
     (choice) => choice.value !== key.value,
   ),
 );
+const scalarExpressionSources = new Set([
+  'short_text',
+  'long_text',
+  'integer',
+  'decimal',
+  'currency',
+  'boolean',
+  'date',
+  'datetime',
+  'duration',
+  'uuid',
+  'auto_number',
+  'enum',
+  'url',
+  'email',
+  'phone',
+]);
 const formulaFields = computed(() =>
   pathChoices.value
     .filter(
@@ -244,6 +265,7 @@ const formulaFields = computed(() =>
         choice.relationHops <= 1 &&
         (!choice.relationHops || choice.targetObject !== props.entity.key) &&
         choice.type &&
+        (!expressionField.value || scalarExpressionSources.has(choice.type)) &&
         !choice.many,
     )
     .map((choice) => ({ value: choice.value, label: choice.label })),
@@ -399,7 +421,8 @@ function changedType(type: string) {
   const wasGenerated = generated.value;
   field.value.type = type;
   typeSettingsValid.value = true;
-  field.value.config = {};
+  field.value.config =
+    type === 'expression' ? { timeZone: effectiveZone(labels.timeZone.value) } : {};
   delete field.value.formula;
   field.value.storage = 'column';
   unique.value = type === 'email' || type === 'uuid';
@@ -738,7 +761,8 @@ provide(fieldEditorContext, {
           :field-key="fieldKey ?? key"
           :label="fieldLabel ?? fieldKey ?? label"
           :disabled="saving"
-          :fill-generated="showFillGenerated"
+          :fill-generated="showFillGenerated && !expressionField"
+          :recalculate-expression="showFillGenerated && expressionField"
           :save-required="showFillGenerated && !canFillGenerated"
         />
         <div class="ml-auto flex gap-2">

@@ -187,6 +187,12 @@ class RecordResult:
     hidden_envelope_fields: tuple[str, ...] = ()
     # A new preview uses a synthetic root for storage reads.
     draft_record_id: UUID | None = None
+    expression_numbers: dict[str, str | None] = dataclass_field(
+        default_factory=dict[str, str | None]
+    )
+    expression_copies: dict[str, dict[str, str]] = dataclass_field(
+        default_factory=dict[str, dict[str, str]]
+    )
 
 
 @dataclass(frozen=True, slots=True)

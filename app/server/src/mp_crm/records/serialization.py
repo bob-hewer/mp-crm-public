@@ -7,7 +7,19 @@ from mp_crm.records.models import RecordResult
 
 def record_payload(record: RecordResult) -> dict[str, object]:
     service = set(record.external_service_fields)
+    expression_numbers = {
+        key: number
+        for key, number in record.expression_numbers.items()
+        if key in record.values and key not in service
+    }
+    expression_copies = {
+        key: copies
+        for key, copies in record.expression_copies.items()
+        if key in expression_numbers
+    }
     return {
+        **({"expressionNumbers": expression_numbers} if expression_numbers else {}),
+        **({"expressionCopies": expression_copies} if expression_copies else {}),
         **(
             {
                 "pendingCalculations": [

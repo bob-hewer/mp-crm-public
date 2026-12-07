@@ -85,6 +85,9 @@ class RestorePlan:
     records: dict[str, dict[str, Row]] = field(
         default_factory=dict[str, dict[str, Row]]
     )
+    expression_values: set[tuple[str, str]] = field(
+        default_factory=set[tuple[str, str]]
+    )
 
     def accept(self, section: str, item: str, old: bytes | None, new: bytes) -> bool:
         if old is None:
@@ -183,7 +186,11 @@ class RestorePlan:
             self.issues.extend(_changed_contribution_owners(changed, existing))
         conflicts = self.conflicts[first_conflict:]
         if section.startswith("records:"):
-            self.records[section[8:]] = changed
+            owner = section[8:]
+            self.records[owner] = changed
+            self._select_expression_values(
+                owner, incoming, existing, changed, field_defs, selected
+            )
             self._record_conflicts(conflicts, incoming, existing, changed, title_field)
         else:
             self.extras[section] = changed
@@ -199,6 +206,33 @@ class RestorePlan:
                 "required": sorted(required),
             }
         )
+
+    def _select_expression_values(  # noqa: PLR0913 - explicit restore value selection.
+        self,
+        owner: str,
+        incoming: dict[str, Row],
+        existing: dict[str, Row],
+        changed: dict[str, Row],
+        fields: dict[str, Row],
+        selected: list[str] | None,
+    ) -> None:
+        keys = {
+            key
+            for key, spec in fields.items()
+            if spec.get("type") == "expression"
+            and (selected is None or key in selected)
+        }
+        if not keys:
+            return
+        for identity, row in incoming.items():
+            values = cast("Row", row["values"])
+            before = cast("Row", existing.get(identity, {}).get("values", {}))
+            self.expression_values.update(
+                (identity, f"{owner}.{key}")
+                for key in keys
+                if values.get(key) is not None
+                and (identity in changed or values[key] == before.get(key))
+            )
 
     def describe_record_schema(
         self, owner: str, schema: Row, offered: bytes | None, dependencies: list[str]

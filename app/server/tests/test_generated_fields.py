@@ -49,3 +49,13 @@ def test_generated_metadata_is_read_only(kind: str, config: dict[str, object]) -
 def test_generated_metadata_rejects_invalid_settings(field: dict[str, object]) -> None:
     with pytest.raises(DefinitionError):
         parse_definition(definition(field))
+
+
+def test_expression_is_a_stored_calculation_with_a_default_number() -> None:
+    field = parse_definition(definition({"type": "expression"})).field("generated")
+    assert field.computed
+    assert not field.virtual
+    assert field.calculation is not None
+    assert field.calculation.template is not None
+    assert field.calculation.template.start == 1
+    assert [tag.kind for tag in field.calculation.template.tags] == ["number"]

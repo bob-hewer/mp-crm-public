@@ -17,6 +17,7 @@ const typeOrder = [
   'rich_text',
   'uuid',
   'auto_number',
+  'expression',
   'url',
   'multi_url',
   'email',

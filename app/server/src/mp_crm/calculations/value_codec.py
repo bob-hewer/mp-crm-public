@@ -18,12 +18,31 @@ if TYPE_CHECKING:
     from mp_crm.records.models import FieldDefinition, ScalarValue
 
 
+def template_text(value: object) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, Fraction):
+        return (
+            str(value.numerator)
+            if value.denominator == 1
+            else decimal_text(value, 12).rstrip("0").rstrip(".")
+        )
+    if isinstance(value, (date, datetime, Decimal)):
+        return str(encode(value))
+    if isinstance(value, (str, int, float)):
+        return str(value)
+    message = "Template expressions require scalar values"
+    raise CalculationError(message)
+
+
 def output(field: FieldDefinition, value: object) -> ScalarValue:
     target = replace(
         field,
         type=field.value_type,
         config=field.result_config
-        if field.type in {"lookup", "rollup"}
+        if field.type in {"lookup", "rollup", "expression"}
         else field.config,
         calculation=None,
         storage="column",

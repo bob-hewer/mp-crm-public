@@ -41,3 +41,10 @@ empty strings. `digits` sets a minimum width from 1 to 19 and defaults to 6.
 the format using the configured start. See [schema publication](SCHEMA.md) for
 number allocation and [jobs](JOBS.md#fill-generated-fields) for filling old
 records from a published field.
+
+An **Expression** is a separate read-only text field. Its ordered tags insert
+text, a sequence number, a formatted part of the record's creation time,
+another field, or the result of a scalar formula. The editor previews the
+template and exposes **Recalculate all** before saving. The action requires the
+published expression and runs as a background job. See [calculations](CALCULATIONS.md#expression-templates)
+for materialization and the meaning of field tag update modes.

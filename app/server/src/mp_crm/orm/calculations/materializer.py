@@ -11,6 +11,7 @@ from sqlalchemy import values as sql_values
 
 from mp_crm.calculations.engine import MAX_RECORDS, CalculationEngine, EvaluationOptions
 from mp_crm.calculations.errors import CalculationLimitError
+from mp_crm.orm.calculations.expression_state import ExpressionStates
 from mp_crm.orm.calculations.lookup_state import LookupStates
 from mp_crm.orm.execution.observer import record_change
 from mp_crm.records.storage import identity_table
@@ -33,6 +34,7 @@ class MaterializationPlan:
     fields: Mapping[RecordReference, frozenset[str] | None] | None = None
     force_fields: frozenset[tuple[str, str]] = frozenset()
     freeze_fields: frozenset[tuple[str, str]] = frozenset()
+    new_expression_record: RecordReference | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -47,8 +49,9 @@ async def materialize(
     plan: MaterializationPlan,
     *,
     budget: Budget | None = None,
-) -> None:
+) -> frozenset[RecordReference]:
     states = LookupStates(source.executor)
+    expressions = ExpressionStates(source.executor)
     targets = await _targets(source, catalogue, plan)
     if targets:
         # Native mutations with no derived dependents need no calculation fence.
@@ -72,10 +75,36 @@ async def materialize(
         plan.freeze_fields,
         copy_targets,
         copy_targets,
+        expression_state=expressions.load,
+        expression_number=lambda reference, field, backfill: expressions.number(
+            reference, field, backfill=backfill
+        ),
+        batch_roots=tuple(sorted(targets)),
+        new_expression_record=plan.new_expression_record,
     )
     engine = CalculationEngine(catalogue, source, budget, options=options)
     if any(node.spec.mode != "sync" for node in catalogue.nodes.values()):
         await states.prime(frozenset(targets))
+    expression_targets = frozenset(
+        reference
+        for reference, field in copy_targets
+        if catalogue.nodes[(reference.object_key, field)].spec.template is not None
+    )
+    await expressions.prime(expression_targets)
+    for object_key, field_key in sorted(plan.force_fields):
+        template = catalogue.nodes[(object_key, field_key)].spec.template
+        if template is not None and template.has_number:
+            await expressions.reserve(
+                catalogue.field(object_key, field_key),
+                tuple(
+                    sorted(
+                        reference
+                        for reference in expression_targets
+                        if (reference, field_key) in copy_targets
+                        and reference.object_key == object_key
+                    )
+                ),
+            )
     writes = await _evaluate(engine, catalogue, targets, plan.fields)
     now = datetime.now(UTC)
     originals: dict[RecordReference, RecordResult] = {}
@@ -107,6 +136,8 @@ async def materialize(
     # Evaluation finishes before result writes; failure rolls back the source.
     await persist_materialized(source, catalogue, writes, plan.preserve, now=now)
     await states.save(engine.lookup_changes)
+    await expressions.save(catalogue, engine.expression_changes)
+    return frozenset(writes)
 
 
 async def lock_materialized_records(

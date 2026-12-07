@@ -142,12 +142,31 @@ def test_oldest_rows_get_reserved_numbers_across_new_records_and_retries() -> No
     run_identity_scenario(scenario)
 
 
-def test_backup_restores_numerator_progress_across_installations() -> None:
+@pytest.mark.parametrize(
+    "field_source",
+    [
+        {"type": "auto_number", "config": {"prefix": "INV-", "digits": 3}},
+        {
+            "type": "expression",
+            "config": {
+                "tags": [
+                    {"id": "prefix", "kind": "text", "text": "INV-"},
+                    {"id": "number", "kind": "number", "digits": 3},
+                ],
+            },
+        },
+    ],
+)
+def test_backup_restores_numbering_progress_across_installations(
+    field_source: dict[str, object],
+) -> None:
     archive = b""
-    selection = [f"entity:{OBJECT_KEY}", f"records:{OBJECT_KEY}", "counters"]
-    model = definition(
-        {"type": "auto_number", "config": {"prefix": "INV-", "digits": 3}}
-    )
+    has_template = field_source["type"] == "expression"
+    selection = [f"entity:{OBJECT_KEY}", f"records:{OBJECT_KEY}"]
+    if has_template:
+        selection.append("collaboration")
+    selection.append("counters")
+    model = definition(field_source)
 
     async def source(harness: IdentityHarness) -> None:
         nonlocal archive
@@ -177,15 +196,35 @@ def test_backup_restores_numerator_progress_across_installations() -> None:
             row["expected"] == "numberCounter"
             for row in cast("list[dict[str, object]]", partial["issues"])
         )
+        if has_template:
+            without_copies = await uow.execute(
+                lambda: backup.process(
+                    admin.id,
+                    archive,
+                    [key for key in selection if key != "collaboration"],
+                    {},
+                    apply=False,
+                )
+            )
+            assert any(
+                row["expected"] == "expressionState"
+                for row in cast("list[dict[str, object]]", without_copies["issues"])
+            )
         preview = await uow.execute(
             lambda: backup.process(admin.id, archive, selection, {}, apply=False)
         )
+        assert preview["issues"] == []
         conflicts = cast("list[dict[str, str]]", preview["conflicts"])
         approved = {row["token"]: row["revision"] for row in conflicts}
         await uow.execute(
             lambda: backup.process(admin.id, archive, selection, approved, apply=True)
         )
         writer = await harness.container.get(RecordWriter)
+        if has_template:
+            reader = await harness.container.get(RecordReader)
+            (restored,) = await reader.list(OBJECT_KEY, 10, 0)
+            assert restored.values["generated"] == "INV-001"
+            assert restored.expression_numbers == {"generated": "1"}
         created = await writer.create(OBJECT_KEY, {"name": "after restore"})
         assert created.values["generated"] == "INV-003"
 

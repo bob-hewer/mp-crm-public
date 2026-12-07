@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import ExpressionInput from '@core/ui/ExpressionInput.vue';
+import { compatible } from '@core/formulas/binding-types';
 import {
   referenceExpression,
   expressionPreview,
@@ -37,6 +38,8 @@ defineExpose({ focus: (all?: boolean) => editor.value?.focus(all) });
 <template>
   <ExpressionInput
     ref="editor"
+    tagged
+    :allow-template-text="!expected || compatible({ kind: 'text' }, expected)"
     :model-value="modelValue"
     :choices="choices"
     :preview="expressionPreview(modelValue, sources)"

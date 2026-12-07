@@ -238,6 +238,7 @@ class RecordWriter:
         title_locale: str = "en",
         candidate_values: dict[str, object] | None = None,
         pipeline_preparation: PipelinePreparation | None = None,
+        imported_timestamps: tuple[datetime | None, datetime | None] | None = None,
     ) -> RecordResult:
         """Create an active record at version one."""
         identity = record_id or uuid4()
@@ -287,6 +288,7 @@ class RecordWriter:
                 normalized,
                 actor_id=mutation_author(actor_id),
                 record_id=identity,
+                imported_timestamps=imported_timestamps,
             )
             if entered_pipeline_stage(definition, None, normalized) or (
                 object_key == "Task" and normalized.get("boardId")
@@ -324,7 +326,7 @@ class RecordWriter:
                 )
             )
             completed = await self._finish_calculations(
-                created, initial_empty_schedule=empty_schedule
+                created, initial_empty_schedule=empty_schedule, creating=True
             )
             if self._pipelines:
                 await self._pipelines.saved(
@@ -967,6 +969,7 @@ class RecordWriter:
         changed_fields: frozenset[str] | None = None,
         schedule_origin: ScheduleOrigin | None = None,
         initial_empty_schedule: bool = False,
+        creating: bool = False,
     ) -> RecordResult:
         if self._calculations is None:
             return record
@@ -976,6 +979,7 @@ class RecordWriter:
             frozenset({reference}),
             schedule_origin=schedule_origin,
             initial_empty_schedule=initial_empty_schedule,
+            new_record=reference if creating else None,
             changed_fields=None
             if changed_fields is None
             else {reference: changed_fields | {"updatedAt", "updatedBy"}},

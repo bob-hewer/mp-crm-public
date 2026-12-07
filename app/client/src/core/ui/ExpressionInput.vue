@@ -5,7 +5,13 @@ import UButton from '@nuxt/ui/components/Button.vue';
 import ExpressionSourceList from '@core/ui/ExpressionSourceList.vue';
 import UInput from '@nuxt/ui/components/Input.vue';
 import UPopover from '@nuxt/ui/components/Popover.vue';
+import UModal from '@nuxt/ui/components/Modal.vue';
+import USelect from '@nuxt/ui/components/Select.vue';
+import UTextarea from '@nuxt/ui/components/Textarea.vue';
+import ExpressionTagList from './ExpressionTagList.vue';
+import { templateParts } from '@core/formulas/binding-expression';
 type EditorSource = { value: string; label: string; insertion?: string };
+type BindingTag = { id: string; kind: 'text' | 'formula'; value: string; source: string };
 const uiText = useUiText();
 const props = defineProps<{
   modelValue: string;
@@ -13,6 +19,8 @@ const props = defineProps<{
   functions?: readonly string[];
   preview?: string;
   raw?: boolean;
+  tagged?: boolean;
+  allowTemplateText?: boolean;
   label: string;
   placeholder?: string;
   error?: string;
@@ -31,14 +39,73 @@ const tokenStart = ref(0);
 const selected = ref(0);
 const id = useId();
 const opened = computed(() => sourceOpen.value || completionOpen.value);
+const tags = computed<BindingTag[]>(() => {
+  if (!props.tagged || !props.modelValue) return [];
+  if (props.raw)
+    return [{ id: '0', kind: 'formula', value: props.modelValue, source: props.modelValue }];
+  try {
+    return templateParts(props.modelValue).map((part, index) => {
+      const id = String(index);
+      if ('text' in part) return { id, kind: 'text', value: part.text, source: part.text };
+      const text = props.allowTemplateText ? stringLiteral(part.expression) : undefined;
+      return text === undefined
+        ? { id, kind: 'formula', value: part.expression, source: part.source }
+        : { id, kind: 'text', value: text, source: part.source };
+    });
+  } catch {
+    return [];
+  }
+});
+const showTags = computed(() => !focused.value && tags.value.length > 0);
+const editing = ref<BindingTag>();
+const tagKinds = computed(() => [
+  { value: 'text', label: uiText('expressionTag_text') },
+  { value: 'formula', label: uiText('expressionTag_formula') },
+]);
+
+function tagLabel(tag: BindingTag) {
+  const choice = props.choices.find((item) => (item.insertion ?? item.value) === tag.value);
+  return choice?.label ?? (tag.value || uiText('expressionTag_formula'));
+}
+function stringLiteral(expression: string): string | undefined {
+  if (!expression.startsWith('"')) return;
+  try {
+    const literal: unknown = JSON.parse(expression);
+    return typeof literal === 'string' ? literal : undefined;
+  } catch {
+    return;
+  }
+}
+function writeTags(items: BindingTag[]) {
+  emit('update:modelValue', items.map((tag) => tag.source).join(''));
+}
+function reorderTags(ids: string[]) {
+  const byId = new Map(tags.value.map((tag) => [tag.id, tag]));
+  writeTags(ids.flatMap((id) => byId.get(id) ?? []));
+}
+function editTag(tag?: BindingTag) {
+  close(false);
+  editing.value = tag ? { ...tag } : { id: 'new', kind: 'text', value: '', source: '' };
+}
+function saveTag() {
+  const tag = editing.value;
+  if (!tag) return;
+  const expression = tag.kind === 'text' ? JSON.stringify(tag.value) : tag.value;
+  const source = props.raw ? expression : `{{ ${expression} }}`;
+  if (tag.id === 'new') writeTags([...tags.value, { ...tag, source }]);
+  else writeTags(tags.value.map((item) => (item.id === tag.id ? { ...tag, source } : item)));
+  editing.value = undefined;
+}
 let observer: ResizeObserver | undefined;
 let resizeFrame = 0;
 function resize() {
   if (!area.value) return;
   area.value.style.height = 'auto';
-  area.value.style.height = `${Math.max(area.value.scrollHeight, previewLabel.value?.scrollHeight ?? 0)}px`;
+  area.value.style.height = showTags.value
+    ? ''
+    : `${Math.max(area.value.scrollHeight, previewLabel.value?.scrollHeight ?? 0)}px`;
 }
-watch([() => props.modelValue, focused, preview], () => void nextTick(resize));
+watch([() => props.modelValue, focused, preview, showTags], () => void nextTick(resize));
 onMounted(() => {
   resize();
   if (typeof ResizeObserver === 'undefined' || !area.value) return;
@@ -95,6 +162,8 @@ function close(open: boolean) {
 }
 function openSources() {
   if (document.activeElement === area.value) saveCaret();
+  else if (showTags.value && props.allowTemplateText)
+    caret.value = { start: props.modelValue.length, end: props.modelValue.length };
   const closing = sourceOpen.value;
   sourceOpen.value = !sourceOpen.value;
   completionOpen.value = false;
@@ -202,10 +271,28 @@ function keydown(event: KeyboardEvent) {
       <template #anchor>
         <div class="flex min-w-0 items-start">
           <div class="relative min-w-0 grow">
+            <div v-if="showTags" class="flex items-start gap-1 px-2 py-1">
+              <ExpressionTagList
+                class="grow"
+                :tags="tags"
+                :label="tagLabel"
+                @edit="editTag"
+                @remove="writeTags(tags.filter((tag) => tag.id !== $event.id))"
+                @reorder="reorderTags"
+              />
+              <UButton
+                size="xs"
+                color="neutral"
+                variant="ghost"
+                icon="i-tabler-pencil"
+                :aria-label="uiText('expressionEditSource')"
+                @click="focus()"
+              />
+            </div>
             <span
               ref="previewLabel"
               data-expression-preview
-              v-if="!focused && preview !== modelValue"
+              v-if="!showTags && !focused && preview !== modelValue"
               aria-hidden="true"
               class="pointer-events-none absolute inset-0 overflow-hidden whitespace-pre-wrap break-words px-2.5 py-1.5 text-sm leading-5 text-highlighted"
               >{{ preview }}</span
@@ -213,7 +300,10 @@ function keydown(event: KeyboardEvent) {
             <textarea
               ref="area"
               :value="modelValue"
-              :class="{ 'text-transparent!': !focused && preview !== modelValue }"
+              :class="{
+                'text-transparent!': !focused && preview !== modelValue,
+                'pointer-events-none absolute inset-0 opacity-0': showTags,
+              }"
               @focus="focused = true"
               @blur="focused = false"
               :placeholder="placeholder"
@@ -266,6 +356,14 @@ function keydown(event: KeyboardEvent) {
             class="w-full"
           />
           <slot name="context" :search="search" />
+          <UButton
+            v-if="tagged && allowTemplateText && !raw"
+            color="neutral"
+            variant="ghost"
+            icon="i-tabler-typography"
+            @click="editTag()"
+            >{{ uiText('expressionTag_text') }}</UButton
+          >
           <ExpressionSourceList :items="choices" :search="search" @select="insertSource" />
           <p class="border-t border-default pt-2 text-xs text-muted">
             {{ uiText('automationsPressCtrlSpaceForExpressionSuggestions') }}
@@ -296,6 +394,44 @@ function keydown(event: KeyboardEvent) {
         </div>
       </template>
     </UPopover>
+    <UModal
+      v-if="tagged"
+      :open="Boolean(editing)"
+      :title="uiText('expressionEditTag')"
+      @update:open="
+        (value) => {
+          if (!value) editing = undefined;
+        }
+      "
+    >
+      <template #body>
+        <div v-if="editing" class="grid gap-3">
+          <label v-if="allowTemplateText && !raw" class="grid gap-1 text-sm">
+            {{ uiText('type') }}
+            <USelect v-model="editing.kind" :items="tagKinds" />
+          </label>
+          <UTextarea
+            v-if="editing.kind === 'text'"
+            v-model="editing.value"
+            :aria-label="uiText('expressionTag_text')"
+          />
+          <ExpressionInput
+            v-else
+            v-model="editing.value"
+            raw
+            :choices="choices"
+            :functions="functions"
+            :label="label"
+          />
+        </div>
+      </template>
+      <template #footer>
+        <UButton color="neutral" variant="outline" @click="editing = undefined">{{
+          uiText('cancel')
+        }}</UButton>
+        <UButton @click="saveTag">{{ uiText('save') }}</UButton>
+      </template>
+    </UModal>
     <span :id="`${id}-hint`" class="sr-only">
       <code>{{ uiText('automationsExpression') }}</code>
       {{ uiText('automationsPreservesTheResultTypeAddingSurroundingText') }}

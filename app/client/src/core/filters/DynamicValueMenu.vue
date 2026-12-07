@@ -170,6 +170,7 @@ const expression = computed(() => {
   <ExpressionInput
     v-else-if="!contextOnly"
     raw
+    tagged
     :model-value="expression"
     :choices="catalogue.sources"
     :functions="functions"

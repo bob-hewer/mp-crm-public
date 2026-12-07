@@ -37,7 +37,7 @@ class ICalculationRuntime(Protocol):
     async def task_schedule_snapshot(
         self, task: UUID, *, lock: bool
     ) -> TaskScheduleSnapshot: ...
-    async def changed(
+    async def changed(  # noqa: PLR0913 - explicit mutation and initial-expression inputs.
         self,
         sources: frozenset[RecordReference],
         preserve: frozenset[RecordReference],
@@ -45,6 +45,7 @@ class ICalculationRuntime(Protocol):
         changed_fields: Mapping[RecordReference, frozenset[str]] | None = None,
         schedule_origin: ScheduleOrigin | None = None,
         initial_empty_schedule: bool = False,
+        new_record: RecordReference | None = None,
     ) -> None: ...
     async def witnesses(self, row: RecordResult, field: str) -> frozenset[Witness]: ...
     async def visible(

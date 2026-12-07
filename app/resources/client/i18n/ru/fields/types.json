@@ -1,6 +1,7 @@
 {
   "fieldType_attachments": "Вложения",
   "fieldType_auto_number": "Нумератор",
+  "fieldType_expression": "Выражение",
   "fieldType_boolean": "Логическое значение",
   "fieldType_currency": "Денежная сумма",
   "fieldType_date": "Дата",

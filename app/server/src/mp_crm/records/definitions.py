@@ -94,6 +94,7 @@ _FILTERABLE_TYPES = (
             "relation_many",
             "lookup",
             "rollup",
+            "expression",
             "short_text",
             "long_text",
             "integer",
@@ -119,6 +120,7 @@ _SORTABLE_TYPES = (
         {
             "lookup",
             "rollup",
+            "expression",
             "short_text",
             "long_text",
             "integer",
@@ -334,13 +336,15 @@ def _parse_field(  # noqa: C901 - metadata flags and type contracts share valida
         fail_definition(
             "Generated fields must be optional and without defaults or formulas"
         )
+    if actual_storage == "virtual" and field_type == "expression":
+        fail_definition("Expression fields require stored column storage")
     if actual_storage == "virtual" and not computed:
         fail_definition("Only enabled calculations can use virtual storage")
     if computed and (required or "defaultValue" in field):
         fail_definition("Computed fields must be optional and without defaults")
     config = (
         dict(raw_config)
-        if field_type in DERIVED_TYPES
+        if field_type in DERIVED_TYPES | {"expression"}
         else normalize_config(field_type, raw_config, option_catalogs=option_catalogs)
     )
     api = _boolean_settings(
@@ -383,13 +387,13 @@ def _parse_field(  # noqa: C901 - metadata flags and type contracts share valida
         required,
         "defaultValue" in field,
         field.get("defaultValue"),
-        "read_only" if generated else editability,
+        "read_only" if generated or field_type == "expression" else editability,
         config,
         archived,
         str(actual_storage),
         calculation,
         api_read=api["read"],
-        api_write=api["write"] and not generated,
+        api_write=api["write"] and not generated and field_type != "expression",
         query_filter=query["filter"],
         query_sort=query["sort"],
         query_search=query["search"],
@@ -399,7 +403,9 @@ def _parse_field(  # noqa: C901 - metadata flags and type contracts share valida
         presentation_list=presentation["list"] and field_type != "rich_text",
         presentation_layout_editor=presentation["layoutEditor"],
         copyable=presentation["copyable"],
-        inline_editable=presentation["inlineEditable"] and not generated,
+        inline_editable=presentation["inlineEditable"]
+        and not generated
+        and field_type != "expression",
         show_in_feed=bool(field.get("showInFeed", False)),
         rules=parse_field_rules(field["rules"]) if "rules" in field else {},
         hidden=bool(field.get("hidden", False)),

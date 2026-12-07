@@ -162,6 +162,59 @@ def test_local_recalculation_and_noop_increment_once() -> None:
     run_identity_scenario(scenario)
 
 
+@pytest.mark.parametrize(
+    ("mode", "after_rename", "after_relink"),
+    [
+        ("copy_once", "First", "First"),
+        ("copy_on_relation_change", "First", "Second"),
+        ("sync", "Renamed", "Second"),
+    ],
+)
+def test_expression_field_tags_follow_their_update_mode(
+    mode: str, after_rename: str, after_relink: str
+) -> None:
+    async def scenario(harness: IdentityHarness) -> None:
+        admin = await harness.bootstrap()
+        documents = relation_documents()
+        _fields(documents[1])["code"] = {
+            "type": "expression",
+            "config": {
+                "tags": [
+                    {
+                        "id": "project",
+                        "kind": "field",
+                        "path": "project.name",
+                        "mode": mode,
+                    },
+                    {"id": "dash", "kind": "text", "text": "-"},
+                    {"id": "total", "kind": "formula", "expression": "amount * 2"},
+                ]
+            },
+        }
+        await apply_test_definitions(harness, documents)
+        writer = await harness.container.get(RecordWriter)
+        reader = await harness.container.get(RecordReader)
+        first = await writer.create("CalcProject", {"name": "First"})
+        second = await writer.create("CalcProject", {"name": "Second"})
+        row = await writer.create("CalcItem", {"name": "Item", "amount": "7.25"})
+        await set_test_project(harness, admin.id, row, first)
+        assert (await reader.get("CalcItem", row.id)).values["code"] == "First-14.5"
+
+        updated = await reader.get("CalcProject", first.id)
+        await writer.update(
+            "CalcProject", first.id, updated.version, {"name": "Renamed"}
+        )
+        assert (await reader.get("CalcItem", row.id)).values[
+            "code"
+        ] == f"{after_rename}-14.5"
+        await set_test_project(harness, admin.id, row, second)
+        assert (await reader.get("CalcItem", row.id)).values[
+            "code"
+        ] == f"{after_relink}-14.5"
+
+    run_identity_scenario(scenario)
+
+
 def test_calculated_fields_cannot_be_supplied_to_record_commands() -> None:
     async def scenario(harness: IdentityHarness) -> None:
         await apply_test_definitions(

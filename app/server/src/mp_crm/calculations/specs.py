@@ -2,6 +2,10 @@
 
 from dataclasses import dataclass
 
+from mp_crm.calculations.expression_template import (
+    ExpressionTemplate,
+    expression_template,
+)
 from mp_crm.calculations.legacy_conditions import legacy_conditions
 from mp_crm.core.contracts.value_shapes import is_object_array, is_string_object
 from mp_crm.records.errors import fail_definition
@@ -39,6 +43,7 @@ class CalculationSpec:
     aggregate: str = ""
     filters: tuple[object, ...] = ()
     mode: str = "sync"
+    template: ExpressionTemplate | None = None
 
 
 MAX_EXPRESSION_LENGTH = 4096
@@ -93,6 +98,10 @@ def calculation_spec(
     formula: object,
     config: dict[str, object],
 ) -> CalculationSpec | None:
+    if field_type == "expression":
+        if formula is not None:
+            fail_definition("Expression fields cannot also declare a formula")
+        return CalculationSpec("expression", template=expression_template(config))
     if field_type in DERIVED_TYPES:
         if formula is not None:
             fail_definition("Lookup/Rollup cannot also declare a formula")

@@ -132,6 +132,8 @@ _PUBLISHER_WRITE = frozenset(
         "mp_durable_job",
         "mp_crm_task_root_backfill",
         "mp_record_number_counter",
+        "mp_record_expression_state",
+        "mp_record_expression_revision",
         "mp_blob_deletion",
         "mp_kanban_position",
         "mp_kanban_board",

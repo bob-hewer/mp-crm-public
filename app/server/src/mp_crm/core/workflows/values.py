@@ -13,7 +13,7 @@ from mp_crm.calculations.ast_nodes import Expression
 from mp_crm.calculations.errors import CalculationError
 from mp_crm.calculations.interpreter import Budget
 from mp_crm.calculations.numeric import decimal_text
-from mp_crm.calculations.value_codec import output
+from mp_crm.calculations.value_codec import output, template_text
 from mp_crm.core.workflows.errors import invalid
 from mp_crm.core.workflows.expressions import (
     evaluate,
@@ -155,19 +155,10 @@ def _mapping(
     for chunk in template(source):
         if isinstance(chunk, Expression):
             item = _wire(evaluate(chunk, decoded, budget), infer(chunk, types))
-            chunks.append(_template_text(item))
+            chunks.append(template_text(item))
         else:
             chunks.append(chunk)
     return "".join(chunks)
-
-
-def _template_text(value: JsonValue) -> str:
-    if isinstance(value, (dict, list)):
-        message = "Template expressions require scalar values"
-        raise CalculationError(message)
-    if value is None:
-        return ""
-    return str(value).lower() if isinstance(value, bool) else str(value)
 
 
 def _runtime_type(value: JsonValue) -> ValueType:

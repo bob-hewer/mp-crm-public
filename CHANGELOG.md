@@ -6,6 +6,7 @@
 
 - Show the system UUID in field settings and make it available in tables, cards, filters and expressions, including before a new record is saved.
 - Add read-only UUID and Numerator fields with configurable generation and an action to fill empty values in existing records. Backups preserve Numerator counters.
+- Add Expression fields with editable tags, draft previews and background recalculation that retains assigned numbers.
 
 ### Changed
 

@@ -18,6 +18,8 @@ const baseRecordSchema = z.object({
   deletedAt: z.string().nullable(),
   values: z.record(z.string(), z.unknown()),
   pendingCalculations: z.array(z.string()).optional(),
+  expressionNumbers: z.record(z.string(), z.string().regex(/^\d+$/).nullable()).optional(),
+  expressionCopies: z.record(z.string(), z.record(z.string(), z.string())).optional(),
   presentationRules: z.array(liveColorRuleSchema).max(16).optional(),
   presentationColor: z
     .string()

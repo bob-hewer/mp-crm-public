@@ -18,8 +18,9 @@ from mp_crm.relations.active_targets import active_targets
 from mp_crm.relations.graph import PreparedRelations, RelationGraph
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Callable, Sequence
 
+    from mp_crm.calculations.expression_template import ExpressionTemplate
     from mp_crm.calculations.paths import CalculationPath, PathStep
     from mp_crm.calculations.specs import CalculationSpec
     from mp_crm.calculations.type_checker import CheckedProgram
@@ -46,6 +47,7 @@ class CalculationNode:
     dependencies: frozenset[tuple[str, str]]
     filter_definition: ObjectDefinition | None = None
     filters: tuple[FilterNode, ...] = ()
+    tag_programs: tuple[tuple[str, CheckedProgram], ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -312,7 +314,11 @@ class CalculationCatalogue(PublishedGraph):
         path: CalculationPath | None = None
         filter_definition: ObjectDefinition | None = None
         filters: tuple[FilterNode, ...] = ()
-        if spec.kind == "formula":
+        tag_programs: dict[str, CheckedProgram] = {}
+        if spec.template is not None:
+            tag_programs = _expression_programs(spec.template, reference, paths)
+            result = replace(field, result_type="short_text", result_config={})
+        elif spec.kind == "formula":
             program = check(parse(spec.expression), reference)
             if not compatible(program.result, kind(field.type)):
                 error_message = "Formula result type differs from the field type"
@@ -353,6 +359,7 @@ class CalculationCatalogue(PublishedGraph):
             frozenset(dependencies),
             filter_definition,
             filters,
+            tuple(tag_programs.items()),
         )
         return result, node
 
@@ -443,6 +450,34 @@ class CalculationCatalogue(PublishedGraph):
                     result.add(address[0])
                     changed = True
         return frozenset(key for key, _ in self.nodes if key in result)
+
+
+def _expression_programs(
+    template: ExpressionTemplate,
+    reference: Callable[[str], str],
+    paths: dict[str, CalculationPath],
+) -> dict[str, CheckedProgram]:
+    programs: dict[str, CheckedProgram] = {}
+    for tag in template.tags:
+        if tag.kind == "date":
+            reference("createdAt")
+        elif tag.kind == "field":
+            if kind(reference(tag.path)) == "array":
+                message = "Expression tags require scalar values"
+                raise CalculationError(message)
+            if tag.mode == "copy_on_relation_change" and not paths[tag.path].steps:
+                message = "A relation-change tag requires a relation path"
+                raise CalculationError(message)
+        elif tag.kind == "formula":
+            if "elapsedSeconds" in tag.expression:
+                message = "A stored expression cannot use elapsedSeconds"
+                raise CalculationError(message)
+            program = check(parse(tag.expression), reference)
+            if program.result == "array":
+                message = "Expression tags require scalar values"
+                raise CalculationError(message)
+            programs[tag.id] = program
+    return programs
 
 
 def _index_dependents(

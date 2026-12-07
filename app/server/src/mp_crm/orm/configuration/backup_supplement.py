@@ -51,6 +51,8 @@ from mp_crm.records.generated_values import NumberCounterState, number_counter_s
 from mp_crm.records.models import ObjectDefinition
 from mp_crm.records.storage import (
     crm_task_roots,
+    expression_revisions,
+    expression_states,
     fields_table,
     objects_table,
     record_number_counters,
@@ -87,6 +89,8 @@ SECTIONS = {
         "mp_user_notification",
     ),
     "collaboration": (
+        expression_revisions.name,
+        expression_states.name,
         "mp_attachment",
         "mp_record_comment",
         "mp_record_feed",
@@ -403,11 +407,15 @@ class BackupSupplement:
         record_list = row.get("crm_owner") is None
         if table == "mp_task_board":
             row.pop("crm_owner")
-        for column in _METADATA_COLUMNS + _TASK_METADATA_COLUMNS.get(table, ()):
+        for column in _metadata_columns(table):
             source = row.get(column)
             if source is None or (column == "list_id" and record_list):
                 continue
-            mapping = refs.fields if column == "status_field_id" else refs.objects
+            mapping = (
+                refs.fields
+                if column in {"status_field_id", "field_id"}
+                else refs.objects
+            )
             if not isinstance(source, str) or source not in mapping:
                 msg = f"Cannot export unresolved schema reference {table}.{column}"
                 raise InvalidBackupError(msg)
@@ -559,7 +567,7 @@ class BackupSupplement:
 
     @staticmethod
     def _resolve_metadata(row: Row, ids: dict[str, str], table: str) -> None:
-        for col in _METADATA_COLUMNS + _TASK_METADATA_COLUMNS.get(table, ()):
+        for col in _metadata_columns(table):
             if col in row and row[col] is not None:
                 mapped = ids.get(str(row[col]))
                 if mapped is None:
@@ -592,7 +600,7 @@ class BackupSupplement:
                 for field_key, raw in generated.items():
                     field = owner.field(field_key)
                     state = number_counter_state(raw)
-                    if field.type != "auto_number" or state is None:
+                    if field.type not in {"auto_number", "expression"} or state is None:
                         msg = "Invalid generated record numbering counter"
                         raise InvalidBackupError(msg)
                     await restore_number_counter(session, field, state)
@@ -656,6 +664,12 @@ class BackupSupplement:
             )
         )
         row.update(backend=self.blobs.backend, blob_key=key)
+
+
+def _metadata_columns(table: str) -> tuple[str, ...]:
+    if table in {expression_revisions.name, expression_states.name}:
+        return ("field_id",)
+    return _METADATA_COLUMNS + _TASK_METADATA_COLUMNS.get(table, ())
 
 
 def attachment_bytes(row: Row) -> bytes:

@@ -21,7 +21,9 @@ async def initialize_number_counters(
     definition: ObjectDefinition,
     additions: tuple[FieldDefinition, ...],
 ) -> None:
-    fields = [field for field in additions if field.type == "auto_number"]
+    fields = [
+        field for field in additions if field.type in {"auto_number", "expression"}
+    ]
     if not fields:
         return
     # The publication gate drains record writers before this count and retains
@@ -35,8 +37,11 @@ async def initialize_number_counters(
     ).scalar_one()
     values: list[dict[str, object]] = []
     for field in fields:
-        before_start = cast("int", field.config["start"]) - 1
-        reserved_end = before_start + legacy_count
+        before_start = number_start(field) - 1
+        template = field.calculation.template if field.calculation is not None else None
+        reserved_end = before_start + (
+            legacy_count if template is None or template.has_number else 0
+        )
         if reserved_end > BIGINT_MAX:
             fail_definition("Numerator reservation exceeds the supported range")
         values.append(
@@ -51,9 +56,18 @@ async def initialize_number_counters(
     await connection.execute(record_number_counters.insert(), values)
 
 
-async def next_record_number(session: AsyncSession, field: FieldDefinition) -> int:
+def number_start(field: FieldDefinition) -> int:
+    template = field.calculation.template if field.calculation else None
+    return (
+        template.start if template is not None else cast("int", field.config["start"])
+    )
+
+
+async def next_record_number(
+    session: AsyncConnection | AsyncSession, field: FieldDefinition
+) -> int:
     table = record_number_counters
-    floor = cast("int", field.config["start"]) - 1
+    floor = number_start(field) - 1
     number = await session.scalar(
         update(table)
         .where(table.c.field_id == field.id, table.c.last_value < BIGINT_MAX)
@@ -66,7 +80,7 @@ async def next_record_number(session: AsyncSession, field: FieldDefinition) -> i
 
 
 async def backfill_record_numbers(
-    session: AsyncSession, field: FieldDefinition, count: int
+    session: AsyncConnection | AsyncSession, field: FieldDefinition, count: int
 ) -> tuple[int, ...]:
     table = record_number_counters
     match = table.c.field_id == field.id
@@ -78,7 +92,7 @@ async def backfill_record_numbers(
     live = int(counter.last_value)
     live_count = count - reserved_count
     if live_count:
-        live = max(live, cast("int", field.config["start"]) - 1)
+        live = max(live, number_start(field) - 1)
     if live + live_count > BIGINT_MAX:
         fail_rule("has no available numbers", field=field.key)
     await session.execute(
@@ -96,7 +110,9 @@ async def backfill_record_numbers(
 
 
 async def restore_number_counter(
-    session: AsyncSession, field: FieldDefinition, incoming: NumberCounterState
+    session: AsyncConnection | AsyncSession,
+    field: FieldDefinition,
+    incoming: NumberCounterState,
 ) -> None:
     table = record_number_counters
     match = table.c.field_id == field.id

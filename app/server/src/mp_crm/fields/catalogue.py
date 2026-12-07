@@ -5,6 +5,7 @@ SCALAR_TYPES = (
     frozenset(
         {
             "short_text",
+            "expression",
             "long_text",
             "rich_text",
             "image",
@@ -41,7 +42,8 @@ ARRAY_TYPES = frozenset(
 )
 RELATION_TYPES = frozenset({"relation", "relation_many"})
 TEXT_TYPES = (
-    frozenset({"short_text", "long_text", "url", "email", "phone"}) | GENERATED_TYPES
+    frozenset({"short_text", "long_text", "url", "email", "phone", "expression"})
+    | GENERATED_TYPES
 )
 CONTACT_TYPES = frozenset({"email", "phone", "multi_email", "multi_phone"})
 ALL_TYPES = SCALAR_TYPES | RELATION_TYPES

@@ -61,6 +61,8 @@ class AuthorizedRecordCommands:
         actor_id: UUID,
         object_key: str,
         command: RecordCreate,
+        *,
+        imported_timestamps: tuple[datetime | None, datetime | None] | None = None,
     ) -> RecordResult:
         async def operation() -> RecordResult:
             decision = await self._authorization.resolve(actor_id, object_key)
@@ -73,7 +75,7 @@ class AuthorizedRecordCommands:
                 initial_values.pop(owner, None)
             decision.validate_values(initial_values, "create")
             replay_key = self._idempotency_key(command.idempotency_key)
-            request_hash = self._create_hash(decision, command)
+            request_hash = self._create_hash(decision, command, imported_timestamps)
             if replay_key is not None:
                 await self._replays.lock(actor_id, "record.create", replay_key)
                 replay = await self._replays.get(actor_id, "record.create", replay_key)
@@ -103,6 +105,7 @@ class AuthorizedRecordCommands:
                 record_id=record_id,
                 pipeline_preparation=pipeline,
                 required_fields=self._required_create_fields(decision),
+                imported_timestamps=imported_timestamps,
             )
             if decision.definition.owner_field not in values.relations:
                 record = await self._relations.initialize_owner(actor_id, record)
@@ -217,7 +220,9 @@ class AuthorizedRecordCommands:
         dates: tuple[datetime | None, datetime | None],
     ) -> None:
         async def operation() -> None:
-            row = await self.create(actor_id, object_key, command)
+            row = await self.create(
+                actor_id, object_key, command, imported_timestamps=dates
+            )
             if any(dates):
                 decision = await self._authorization.resolve(actor_id, object_key)
                 await self._writer.import_timestamps(decision.definition, row.id, dates)
@@ -596,7 +601,11 @@ class AuthorizedRecordCommands:
         return key
 
     @staticmethod
-    def _create_hash(decision: RecordDecision, command: RecordCreate) -> str:
+    def _create_hash(
+        decision: RecordDecision,
+        command: RecordCreate,
+        timestamps: tuple[datetime | None, datetime | None] | None = None,
+    ) -> str:
         request: dict[str, object] = {
             "objectKey": decision.definition.key,
             "modelRevision": command.model_revision,
@@ -617,6 +626,10 @@ class AuthorizedRecordCommands:
             request["timeZone"] = command.time_zone
         if command.title_locale != "en":
             request["titleLocale"] = command.title_locale
+        if timestamps is not None and any(timestamps):
+            request["importedTimestamps"] = [
+                value.isoformat() if value is not None else None for value in timestamps
+            ]
         encoded = record_json(request)
         return hashlib.sha256(encoded.encode()).hexdigest()
 
@@ -649,5 +662,11 @@ class AuthorizedRecordCommands:
             None
             if payload.get("updatedBy") is None
             else UUID(str(payload["updatedBy"])),
+            expression_numbers=cast(
+                "dict[str, str | None]", payload.get("expressionNumbers", {})
+            ),
+            expression_copies=cast(
+                "dict[str, dict[str, str]]", payload.get("expressionCopies", {})
+            ),
         )
         return decision.public_record(result)

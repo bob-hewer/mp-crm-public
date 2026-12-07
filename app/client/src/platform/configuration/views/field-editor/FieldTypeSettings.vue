@@ -2,6 +2,7 @@
 import { useFieldEditorContext } from '../../application/field-editor-context';
 import FieldConfigEditor from '../FieldConfigEditor.vue';
 import FieldOptionSourceSettings from './FieldOptionSourceSettings.vue';
+import ExpressionFieldSettings from './ExpressionFieldSettings.vue';
 const model = useFieldEditorContext();
 </script>
 <template>
@@ -18,8 +19,16 @@ const model = useFieldEditorContext();
       :type="model.field.value.type"
       @change="model.field.value.config = $event"
     />
+    <ExpressionFieldSettings
+      v-if="model.field.value.type === 'expression'"
+      :config="model.field.value.config ?? {}"
+      :sources="model.formulaFields.value"
+      :disabled="!model.canEdit('config')"
+      @change="model.field.value.config = $event"
+      @validity="model.typeSettingsValid.value = $event"
+    />
     <FieldConfigEditor
-      v-if="!model.derived.value"
+      v-else-if="!model.derived.value"
       :key="model.field.value.type"
       :type="model.field.value.type"
       :config="model.field.value.config ?? {}"

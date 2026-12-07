@@ -7,6 +7,7 @@ import { useViewActivity } from '@core/runtime/view-activity';
 import { DraftPreviewController, type PreviewState } from './draft-preview-controller';
 import { useLabels } from '@core/i18n/use-labels';
 import { effectiveZone } from '@core/fields/handlers/temporal-handler';
+import { compileExpressionTemplate } from '@core/formulas/expression-template';
 
 export const recordPreviewContext = Symbol('Record preview') as InjectionKey<
   Readonly<Ref<PreviewState>>
@@ -33,6 +34,16 @@ export function useRecordPreview(
     state.value = value;
   });
   const outputs = computed(() => metadata().fields.filter((field) => field.computed));
+  const expressionFields = computed(() =>
+    outputs.value.filter((field) => field.type === 'expression'),
+  );
+  const localExpressions = computed(() => {
+    const fields = new Map(metadata().fields.map((field) => [field.key, field]));
+    return expressionFields.value.map((field) => ({
+      field,
+      render: compileExpressionTemplate(field, fields, Boolean(record())),
+    }));
+  });
   const dependencies = computed(() => {
     if (outputs.value.some((field) => field.previewInputs === null)) return null;
     return new Set(outputs.value.flatMap((field) => field.previewInputs ?? []));
@@ -74,7 +85,9 @@ export function useRecordPreview(
       const previewIdentity =
         !record() &&
         !!draftRecordId() &&
-        (dependencies.value === null || dependencies.value.has('recordId'));
+        (expressionFields.value.length > 0 ||
+          dependencies.value === null ||
+          dependencies.value.has('recordId'));
       if (!active() || !outputs.value.length || (!entries.length && !previewIdentity)) {
         controller.reset();
         return;
@@ -110,5 +123,24 @@ export function useRecordPreview(
     { immediate: true, flush: 'sync' },
   );
   onScopeDispose(() => controller.reset());
-  return state;
+  return computed<PreviewState>(() => {
+    if (state.value.status !== 'pending' || !localExpressions.value.length) return state.value;
+    const values = draft();
+    if (!values) return state.value;
+    const current = record();
+    const inputs = { ...current?.values, ...values };
+    const preview = { ...state.value.values };
+    for (const { field, render } of localExpressions.value) {
+      if (current && !Object.hasOwn(current.expressionNumbers ?? {}, field.key)) continue;
+      const result = render?.(
+        inputs,
+        values,
+        current?.expressionNumbers?.[field.key],
+        current?.expressionCopies?.[field.key] ?? {},
+        current?.createdAt,
+      );
+      if (result !== undefined) preview[field.key] = result;
+    }
+    return { ...state.value, values: preview };
+  });
 }

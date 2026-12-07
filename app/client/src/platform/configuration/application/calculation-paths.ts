@@ -106,6 +106,7 @@ function derivedType(
   if (seen.has(identity)) return undefined;
   const field = readableSourceFields(entity, envelopeFields)[fieldKey];
   if (!field) return undefined;
+  if (field.type === 'expression') return 'short_text';
   if (field.type !== 'lookup' && field.type !== 'rollup') return field.type;
   const calculation = field.config?.['calculation'];
   if (!calculation || typeof calculation !== 'object' || Array.isArray(calculation))

@@ -78,7 +78,7 @@ it('opens a saved reference in the single fx field without rewriting it or showi
   expect(value.value).toEqual(saved);
   expect(view.findComponent(WorkflowValue).emitted('update:modelValue')).toBeUndefined();
   expect(view.findAll('[role="combobox"]')).toHaveLength(0);
-  expect(view.text()).toContain('{{ «Пользователь → Запись» }}');
+  expect(view.get('[role="list"]').text()).toContain('Пользователь → Запись');
   await view.get('textarea').trigger('focus');
   expect(view.get('textarea').element.value).toBe('{{ ref("steps.read-user.id") }}');
   expect(view.get('textarea').attributes('rows')).toBe('1');

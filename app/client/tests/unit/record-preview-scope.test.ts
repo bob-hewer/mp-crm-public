@@ -286,6 +286,60 @@ describe('real record draft scope', () => {
     expect(wrapper.get('output').text()).toBe('{"status":"idle","values":{}}');
     wrapper.unmount();
   });
+
+  it('renders the current expression from draft values before the network response', async () => {
+    vi.useFakeTimers();
+    const metadata = object([
+      field('price', 'decimal'),
+      field('code', 'expression', {
+        computed: true,
+        previewInputs: ['price'],
+        resultType: 'short_text',
+        config: {
+          tags: [
+            { id: 'label', kind: 'field', path: 'company.name' },
+            { id: 'separator', kind: 'text', text: '-' },
+            { id: 'number', kind: 'number', digits: 3 },
+            { id: 'suffix', kind: 'text', text: '-' },
+            { id: 'total', kind: 'formula', expression: 'price * 2' },
+          ],
+        },
+      }),
+    ]);
+    const record = ref<RecordEnvelope>({
+      objectKey: 'WorkItem',
+      id: 'row',
+      version: 1,
+      deletedAt: null,
+      values: { price: '1.05', code: 'Copied-007-2.1' },
+      expressionNumbers: { code: '7' },
+      expressionCopies: { code: { label: 'Copied' } },
+    });
+    const price = ref('2.45');
+    const preview = vi.fn(async () => ({ values: { code: 'Copied-007-4.9' } }));
+    const probe = defineComponent({
+      setup() {
+        const state = useRecordPreview(
+          () => metadata,
+          () => record.value,
+          () => ({ price: price.value }),
+          () => [{ key: 'price', valid: true, revision: price.value }],
+        );
+        return () => h('output', String(state.value.values['code'] ?? ''));
+      },
+    });
+    const view = mount(probe, { global: { provide: { [recordsPort as symbol]: { preview } } } });
+    expect(view.get('output').text()).toBe('Copied-007-4.9');
+    expect(preview).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(80);
+    expect(preview).toHaveBeenCalledTimes(1);
+    expect(view.get('output').text()).toBe('Copied-007-4.9');
+    record.value = { ...record.value, expressionNumbers: {} };
+    price.value = '10';
+    await nextTick();
+    expect(view.get('output').text()).toBe('Copied-007-4.9');
+    view.unmount();
+  });
   it('retains relation input and its baseline when transferring the inline draft', async () => {
     const original = { objectKey: 'Contact', recordId: 'old' };
     const selected = { objectKey: 'Contact', recordId: 'new' };
