@@ -13,6 +13,7 @@ import UButton from '@nuxt/ui/components/Button.vue';
 import UDropdownMenu, { type DropdownMenuItem } from '@nuxt/ui/components/DropdownMenu.vue';
 import { blocksCachedData } from '@core/http/errors';
 import { useLabels } from '@core/i18n/use-labels';
+import { useMobileLayout } from '@core/layouts/use-mobile-layout';
 import { effectiveZone } from '@core/fields/handlers/temporal-handler';
 import { useObject } from '@core/records/use-record-queries';
 import { useRecordList } from '@core/records/use-record-list';
@@ -75,6 +76,7 @@ const TasksCalendar = defineAsyncComponent(() => import('./TasksCalendar.vue'));
 const TaskTagsCatalogue = defineAsyncComponent(() => import('./TaskTagsCatalogue.vue'));
 
 const route = useRoute();
+const mobile = useMobileLayout();
 watch(
   () => route.path,
   () => {
@@ -440,7 +442,9 @@ function listMenu(record: RecordEnvelope): DropdownMenuItem[] {
 }
 
 const closePanel = () => router.replace(selectionRoute());
-const taskListSplit = computed(() => !calendarActive.value && !boardView.value && !ganttView.value);
+const taskListSplit = computed(
+  () => !mobile.value && !calendarActive.value && !boardView.value && !ganttView.value,
+);
 </script>
 
 <template>
