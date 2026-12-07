@@ -90,6 +90,7 @@ const label = ref('');
 const field = ref<FieldSource>({ type: 'short_text' });
 const unique = ref(false);
 let originalUnique = false;
+let originalUniqueIndex = false;
 const hasDefault = ref(false);
 const defaultInput = ref<DraftInput>('');
 const defaultControls = ref<ControlDraft>();
@@ -145,12 +146,15 @@ watch(
           })
         : { type: 'short_text', editability: 'editable' },
     );
-    originalUnique = Boolean(
+    originalUniqueIndex = Boolean(
       props.fieldKey &&
       props.entity.indexes?.some(
         (index) => index.unique && index.fields.length === 1 && index.fields[0] === props.fieldKey,
       ),
     );
+    originalUnique =
+      originalUniqueIndex ||
+      (field.value.type === 'uuid' && field.value.config?.['unique'] !== false);
     unique.value = originalUnique;
     hasDefault.value = Object.hasOwn(field.value, 'defaultValue');
     resetDefaultInput();
@@ -534,13 +538,16 @@ async function save() {
       await focusInvalid();
       return;
     }
-    const parsed = fieldSourceSchema.parse(result);
-    saving.value = true;
-    if (
+    const changeUniqueness =
       uniqueAvailable.value &&
       canEdit('unique') &&
-      (!props.fieldKey || unique.value !== originalUnique)
-    )
+      (!props.fieldKey || unique.value !== originalUnique);
+    if (result.type === 'uuid' && changeUniqueness) {
+      result.config = { ...result.config, unique: unique.value };
+    }
+    const parsed = fieldSourceSchema.parse(result);
+    saving.value = true;
+    if (changeUniqueness && (result.type !== 'uuid' || (originalUniqueIndex && !unique.value)))
       await props.persist(key.value, parsed, normalizedLabel, { unique: unique.value });
     else await props.persist(key.value, parsed, normalizedLabel);
     emit('update:open', false);

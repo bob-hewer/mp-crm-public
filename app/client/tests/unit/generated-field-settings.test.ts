@@ -92,9 +92,28 @@ describe('generated field settings', () => {
     await flushPromises();
     expect(persist).toHaveBeenCalledWith(
       'externalUuid',
-      expect.objectContaining({ type: 'uuid', editability: 'read_only' }),
+      expect.objectContaining({ type: 'uuid', editability: 'read_only', config: { unique: true } }),
       'External UUID',
-      { unique: true },
+    );
+  });
+
+  it('reflects and updates the published UUID uniqueness setting', async () => {
+    const { view, persist } = dialog('externalUuid', {
+      type: 'uuid',
+      editability: 'read_only',
+      config: { version: 7 },
+    });
+    const label = view.findAll('label').find((item) => item.text() === 'unique')!;
+    const checkbox = label.get('input');
+    expect(checkbox.element.checked).toBe(true);
+    await checkbox.setValue(false);
+    const save = view.findAll('button').find((button) => button.text() === 'save')!;
+    await save.trigger('click');
+    await flushPromises();
+    expect(persist).toHaveBeenCalledWith(
+      'externalUuid',
+      expect.objectContaining({ config: { version: 7, unique: false } }),
+      'externalUuid',
     );
   });
 

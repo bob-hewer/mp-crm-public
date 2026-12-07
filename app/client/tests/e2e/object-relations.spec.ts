@@ -464,9 +464,9 @@ test('generated field settings publish read-only fields before offering a fill j
   expect(savedUuidEntity?.fields['externalUuid']).toMatchObject({
     type: 'uuid',
     editability: 'read_only',
-    config: { version: 7 },
+    config: { version: 7, unique: true },
   });
-  expect(savedUuidEntity?.indexes).toContainEqual(
+  expect(savedUuidEntity?.indexes ?? []).not.toContainEqual(
     expect.objectContaining({ fields: ['externalUuid'], unique: true }),
   );
 
