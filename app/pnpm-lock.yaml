@@ -269,9 +269,6 @@ importers:
       '@nuxt/ui':
         specifier: 4.13.1
         version: 4.13.1(b41ed51fa0d25474036871cc58e04870)
-      '@tabler/icons-vue':
-        specifier: 3.55.0
-        version: 3.55.0(vue@3.5.47(typescript@6.0.3))
       '@tanstack/charts':
         specifier: 1.5.0
         version: 1.5.0(preact@10.29.8)(vue@3.5.47(typescript@6.0.3))
@@ -372,6 +369,9 @@ importers:
         specifier: 4.6.7
         version: 4.6.7
     devDependencies:
+      '@dagrejs/graphlib':
+        specifier: 4.0.8
+        version: 4.0.8
       '@iconify-json/tabler':
         specifier: 1.2.49
         version: 1.2.49
@@ -518,6 +518,9 @@ packages:
 
   '@codemirror/view@6.44.2':
     resolution: {integrity: sha512-7yxTh7+iCbxIV9QCJAVlkYjWV/TCHD0zmLIaIR3NOb47YpCWwVUuFUnHwkRC3z+8cXNgeJzrCy4QtlR3fVt5kg==}
+
+  '@dagrejs/graphlib@4.0.8':
+    resolution: {integrity: sha512-B3G85dH8UebW+r2leKKmYp+YwzJnjCqT1eqDq04BtAbRa5ULgCQuVfsqEQsw+s4dvC01QEw9PE2QX1g7KWDATQ==}
 
   '@dizzy_yakov/vue-gantt@1.10.0':
     resolution: {integrity: sha512-x7KSanyWxVui9DoRhQXQs9LqTRPrtSl9W6EYb1xETvlne7y/qG27762n2DOwb98yR7ZvLvb+WMmtKy1+uyt7MQ==}
@@ -985,14 +988,6 @@ packages:
 
   '@swc/helpers@0.5.23':
     resolution: {integrity: sha512-5lSsMOTXURePglDfvuAQUqkGek9Hg2kksOYay2m0+XR++b2NWYL/4sWyuvVBIs8oKnJaxkdi9whaL/sqN13afw==}
-
-  '@tabler/icons-vue@3.55.0':
-    resolution: {integrity: sha512-mLsTSckG/eCOHvwfraE+J/R6iG70TXizFUljNulHkXcWyN/4hg45ncu+9qdvl+fXqa+O3r+1HbiLm5XGWZI/Pg==}
-    peerDependencies:
-      vue: '>=3.0.1'
-
-  '@tabler/icons@3.55.0':
-    resolution: {integrity: sha512-ngGMQcduaI9os/6YY7tcWaJamGBNSwZXdpPtfuqw+zV42//tb1JFMZNqJoFeXnLQU9EwHqX9UfR9vxUodNKZkg==}
 
   '@tailwindcss/node@4.3.5':
     resolution: {integrity: sha512-yT53FzV4ke0cr/BguDxhWMpm5MJu1O2muzk+tKw6lKHjODAsYArBbWwFbJiaksfzFv1tpkO9QHGzmfs1hJT66g==}
@@ -3941,6 +3936,8 @@ snapshots:
       style-mod: 4.1.5
       w3c-keyname: 2.2.8
 
+  '@dagrejs/graphlib@4.0.8': {}
+
   '@dizzy_yakov/vue-gantt@1.10.0(vue@3.5.47(typescript@6.0.3))':
     dependencies:
       date-fns: 4.4.0
@@ -4560,13 +4557,6 @@ snapshots:
   '@swc/helpers@0.5.23':
     dependencies:
       tslib: 2.8.1
-
-  '@tabler/icons-vue@3.55.0(vue@3.5.47(typescript@6.0.3))':
-    dependencies:
-      '@tabler/icons': 3.55.0
-      vue: 3.5.47(typescript@6.0.3)
-
-  '@tabler/icons@3.55.0': {}
 
   '@tailwindcss/node@4.3.5':
     dependencies:
