@@ -4,7 +4,7 @@ from enum import StrEnum
 from ipaddress import IPv4Address, IPv6Address, ip_network
 from pathlib import Path
 from typing import cast
-from urllib.parse import urlsplit
+from urllib.parse import SplitResult, urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import (
@@ -25,6 +25,27 @@ from pydantic_settings import (
 from sqlalchemy.engine import URL
 
 from mp_crm.core.auth.origin import normalized_origin
+
+
+def split_cache_redis_url(raw: str) -> SplitResult:
+    """Apply the application's Redis TCP URL policy before transport parsing."""
+    message = "Cache URL must be a Redis TCP DSN without query options"
+    try:
+        url = urlsplit(raw)
+        allowed = (
+            raw == raw.strip()
+            and url.scheme in {"redis", "rediss"}
+            and bool(url.hostname)
+            and url.port != 0
+            and not url.query
+            and not url.fragment
+            and (url.path in {"", "/"} or url.path[1:].isdigit())
+        )
+    except ValueError:
+        raise ValueError(message) from None
+    if not allowed:
+        raise ValueError(message)
+    return url
 
 
 class Environment(StrEnum):
@@ -142,24 +163,8 @@ class Settings(BaseSettings):
     @classmethod
     def validate_cache_url(cls, value: SecretStr) -> SecretStr:
         raw = value.get_secret_value()
-        if not raw:
-            return value
-        try:
-            url = urlsplit(raw)
-            valid = (
-                raw == raw.strip()
-                and url.scheme in {"redis", "rediss"}
-                and bool(url.hostname)
-                and url.port != 0
-                and not url.query
-                and not url.fragment
-                and (url.path in {"", "/"} or url.path[1:].isdigit())
-            )
-        except ValueError:
-            valid = False
-        if not valid:
-            message = "Cache URL must be a Redis TCP DSN without query options"
-            raise ValueError(message)
+        if raw:
+            split_cache_redis_url(raw)
         return value
 
     auth_web_origin: str = "http://127.0.0.1:3201"
