@@ -9,6 +9,7 @@ from mp_crm.core.identity.user_state import account_email, blocked_at
 from mp_crm.core.identity.validation import (
     normalize_display_name,
     normalize_email,
+    normalize_email_for_lookup,
     normalize_username,
     validate_password,
 )
@@ -32,18 +33,20 @@ class BootstrapAdministrator:
         only_if_absent: bool = False,
     ) -> BootstrapResult:
         async def operation() -> BootstrapResult:
-            if only_if_absent:
-                await self._accounts.lock_administration()
-                existing = await self._accounts.get_administrators()
-                if existing:
-                    return BootstrapResult(user=existing[0], created=False)
-            normalized_email = normalize_email(email)
+            # Under the administration lock, distinguish a new address from an
+            # identifier used to find the administrator already on disk.
+            await self._accounts.lock_administration()
+            administrators = await self._accounts.get_administrators()
+            if only_if_absent and administrators:
+                return BootstrapResult(user=administrators[0], created=False)
+            normalized_email = (
+                normalize_email_for_lookup(email)
+                if administrators
+                else normalize_email(email)
+            )
             normalized_name = normalize_display_name(display_name)
             login = normalize_username(username) if username is not None else None
             validate_password(password)
-            encoded_hash = await self._passwords.hash(password)
-            await self._accounts.lock_administration()
-            administrators = await self._accounts.get_administrators()
             if administrators:
                 for user in administrators:
                     if (
@@ -53,6 +56,7 @@ class BootstrapAdministrator:
                         return BootstrapResult(user=user, created=False)
                 message = "An administrator already exists; bootstrap made no changes"
                 raise IdentityConflictError(message)
+            encoded_hash = await self._passwords.hash(password)
             user = await self._accounts.create(
                 normalized_email,
                 normalized_name,

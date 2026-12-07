@@ -1373,33 +1373,6 @@
   background: transparent;
   box-shadow: none;
 }
-.date-segments {
-  display: flex;
-  align-items: center;
-  min-width: 0;
-  padding: 0 8px;
-  height: 32px;
-  overflow-x: auto;
-  scrollbar-width: none;
-  font-variant-numeric: tabular-nums;
-}
-.date-segments input:not([data-slot='base']) {
-  flex: 0 0 auto;
-  min-width: 2ch;
-  height: 32px !important;
-  padding: 0;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  color: var(--ink);
-  text-align: right;
-  box-shadow: none;
-}
-.date-segments__literal {
-  flex: 0 0 auto;
-  white-space: pre;
-  color: var(--muted);
-}
 .inline-field-editor [role='alert'] {
   max-width: 320px;
   min-width: 0;
@@ -1412,10 +1385,6 @@
 }
 .duration-control > button:first-of-type {
   margin-left: auto;
-}
-.date-segments input::placeholder {
-  font-family: monospace;
-  font-size: inherit;
 }
 
 .record-value .array-editor__row {
@@ -1523,6 +1492,22 @@
 }
 .record-table-cell :is(.record-control, .record-value) {
   align-items: center;
+}
+/* Date editors share the table preview inset and let the row paint through. */
+.record-table-cell
+  .record-control:is([data-field-type='date'], [data-field-type='datetime'])
+  .field-temporal-control {
+  padding-inline-start: var(--record-field-inset, 0.625rem);
+  background-color: var(--field-hover-background);
+  > [data-slot='segment'] {
+    background-color: inherit;
+  }
+  > [data-slot='segment']:not([data-placeholder]) {
+    min-width: max-content;
+  }
+  > [data-slot='segment']:focus {
+    background-color: color-mix(in srgb, var(--primary) 22%, transparent);
+  }
 }
 .record-table-cell > .record-table-projection {
   display: flex;
@@ -2125,9 +2110,6 @@ span:has(> .user-reference-avatar) {
 span > .user-reference-avatar {
   margin-right: 0;
   flex-shrink: 0;
-}
-.record-layout .date-segments {
-  padding-inline: 9px;
 }
 
 /* Application chrome owns the viewport; page scrolling stays below its header. */

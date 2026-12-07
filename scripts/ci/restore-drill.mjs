@@ -164,7 +164,7 @@ async function request(
   );
   return text ? JSON.parse(text) : undefined;
 }
-async function login(email = 'admin@restoreqa.test') {
+async function login(email = 'admin@restoreqa.example.org') {
   const response = await fetch(origin + '/api/auth/login', {
     method: 'POST',
     headers: {
@@ -234,7 +234,7 @@ try {
     MP_CRM_RUNTIME_DATABASE_PASSWORD: 'runtime_disposable_only',
     MP_CRM_PUBLISHER_DATABASE_PASSWORD: 'publisher_disposable_only',
     MP_CRM_AUTH_WEB_ORIGIN: origin,
-    BOOTSTRAP_ADMIN_EMAIL: 'admin@restoreqa.test',
+    BOOTSTRAP_ADMIN_EMAIL: 'admin@restoreqa.example.org',
     BOOTSTRAP_ADMIN_PASSWORD: password,
     BOOTSTRAP_ADMIN_DISPLAY_NAME: 'Restore QA administrator',
     MP_CRM_AUTH_COOKIE_NAME: `mp_crm_${project.slice(-8)}`,
@@ -457,7 +457,7 @@ try {
     headers,
     status: 201,
     body: {
-      email: 'member@restoreqa.test',
+      email: 'member@restoreqa.example.org',
       values: { displayName: 'Restored member' },
     },
   });
@@ -483,7 +483,7 @@ try {
     headers,
     status: 201,
     body: {
-      email: 'pending@restoreqa.test',
+      email: 'pending@restoreqa.example.org',
       values: { displayName: 'Pending secret proof' },
     },
   });
@@ -550,7 +550,7 @@ try {
     () => request(runPath, { headers }),
     (value) => value.status === 'waiting',
   );
-  const memberBefore = await login('member@restoreqa.test');
+  const memberBefore = await login('member@restoreqa.example.org');
   const inbox = await request('/api/workflow-tasks', {
     headers: memberBefore.headers,
   });
@@ -676,7 +676,7 @@ try {
     linked.items.map((record) => record.id),
     [parent.id],
   );
-  const restoredMember = await login('member@restoreqa.test');
+  const restoredMember = await login('member@restoreqa.example.org');
   assert.equal(
     restoredMember.user.id,
     member.id,
@@ -751,7 +751,7 @@ try {
       item.values,
       'Record and attachment references survive the upgrade',
     );
-    const upgradedMember = await login('member@restoreqa.test');
+    const upgradedMember = await login('member@restoreqa.example.org');
     assert.equal(upgradedMember.user.id, member.id);
     const attachmentAfterUpgrade = await request(
       `/api/collaboration/RestoreItem/attachments/${attachment.id}`,

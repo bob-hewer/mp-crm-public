@@ -61,7 +61,6 @@ if TYPE_CHECKING:
 
 pytestmark = pytest.mark.integration
 _TWO_BASE_INPUT_READS = 2
-_OUTAGE_SAFETY_BOUND_MS = 500
 _REDIS_URL = os.environ.get("MP_CRM_TEST_REDIS_URL")
 
 
@@ -73,7 +72,8 @@ class CacheProbe:
         self.uow = uow
         self.gets: list[str] = []
         self.puts: list[tuple[str, bytes]] = []
-        self.delay = 0.0
+        self.block_get = False
+        self.cancelled_gets = 0
         self.fail_get = False
         self.fail_put = False
         self.pause_next_put = False
@@ -82,8 +82,13 @@ class CacheProbe:
 
     async def get(self, key: str, /) -> bytes | None:
         self.gets.append(key)
-        if self.delay:
-            await asyncio.sleep(self.delay)
+        if self.block_get:
+            # Release the simulated stalled request only via its real cancellation.
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                self.cancelled_gets += 1
+                raise
         if self.fail_get:
             raise CacheBackendError
         return await self.backend.get(key)
@@ -375,14 +380,14 @@ def test_outage_is_pg_fallback_with_one_total_budget(fault: str) -> None:
             fixture.probe.fail_put = fault == "put"
             if fault == "put":
                 await fixture.warm()
-            fixture.probe.delay = 1 if fault == "timeout" else 0
-            decision, statements, elapsed = await measure_resolve(fixture)
+            fixture.probe.block_get = fault == "timeout"
+            decision, statements, _elapsed = await measure_resolve(fixture)
             assert decision.field_writable("name", "update")
             assert any("access_role_permission" in sql for sql in statements)
             assert len(fixture.probe.gets) == 1
             if fault == "timeout":
                 assert fixture.probe.puts == []
-                assert elapsed < _OUTAGE_SAFETY_BOUND_MS
+                assert fixture.probe.cancelled_gets == 1
             else:
                 assert fixture.cache.metrics().errors >= 1
 
@@ -462,7 +467,7 @@ def test_two_actors_share_one_deadline_and_exhaustion_skips_further_io() -> None
     async def scenario(client: httpx.AsyncClient, harness: IdentityHarness) -> None:
         async with cache_fixture(client, harness, io_budget=0.04) as fixture:
             other = await create_second_actor(fixture)
-            fixture.probe.delay = 1
+            fixture.probe.block_get = True
 
             async def operation() -> None:
                 first = await fixture.authorization.resolve(
@@ -472,14 +477,14 @@ def test_two_actors_share_one_deadline_and_exhaustion_skips_further_io() -> None
                 assert first.field_writable("name", "update")
                 assert second.field_writable("name", "update")
 
-            _result, statements, elapsed = await measure_operation(fixture, operation)
+            _result, statements, _elapsed = await measure_operation(fixture, operation)
             assert len(fixture.probe.gets) == 1
             assert fixture.probe.puts == []
             assert (
                 len([sql for sql in statements if "access_role_permission" in sql])
                 == _TWO_BASE_INPUT_READS
             )
-            assert elapsed < _OUTAGE_SAFETY_BOUND_MS
+            assert fixture.probe.cancelled_gets == 1
 
     run_http_scenario(scenario)
 

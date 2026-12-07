@@ -6,8 +6,10 @@ export class TextHandler implements FieldHandler {
   }
   fromInput(value: string | boolean, context: FieldContext): string {
     if (typeof value !== 'string') throw new FieldInputError('invalidText');
-    if (context.field.config['inputType'] === 'email' && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value))
-      throw new FieldInputError('invalidValue');
+    if (context.field.config['inputType'] === 'email') {
+      value = value.trim();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) throw new FieldInputError('invalidEmail');
+    }
     const min = context.field.config['minLength'];
     const max = context.field.config['maxLength'];
     if (context.field.config['inputType'] === 'password') {

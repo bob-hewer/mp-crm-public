@@ -554,3 +554,199 @@ test('holding the rightmost resize handle at the viewport edge grows and scrolls
   expect(await width()).toBe(finalWidth);
   expect(await position()).toBe(finalScroll);
 });
+
+test('the persisted date pattern matches table display and editing without changing seconds', async ({
+  page,
+}) => {
+  await page.goto(`${fixture}/tests/fixtures/table-cell-geometry.html?controls&date-format`);
+  const cell = page
+    .locator('tbody tr')
+    .filter({ hasText: 'Запись 1' })
+    .locator('[data-column-key="start"]');
+  const segments = cell.locator('[data-segment]');
+  const contents = () =>
+    segments.evaluateAll((nodes) => nodes.map((node) => node.textContent).join(''));
+  await expect(page.locator('[data-date-view]').getByRole('textbox')).toHaveValue(
+    '2026/ноября/30 - 10.00',
+  );
+  await expect.poll(contents).toBe('2026/ноября/30 - 10.00');
+  await cell.locator('[data-segment="minute"]').click();
+  await expect.poll(contents).toBe('2026/ноября/30 - 10.00');
+  await page.getByRole('heading', { name: 'Геометрия ячеек' }).click();
+  await expect(page.locator('[data-saved-date]')).toHaveText('2026-11-30T10:00:43Z');
+});
+
+test('the persisted date pattern updates the named month from keyboard editing', async ({
+  page,
+}) => {
+  await page.goto(`${fixture}/tests/fixtures/table-cell-geometry.html?controls&date-format`);
+  const cell = page
+    .locator('tbody tr')
+    .filter({ hasText: 'Запись 1' })
+    .locator('[data-column-key="start"]');
+  const month = cell.locator('[data-segment="month"]');
+  const outside = page.getByRole('heading', { name: 'Геометрия ячеек' });
+  await month.click();
+  await month.press('ArrowUp');
+  await expect(month).toHaveText('декабря');
+  await outside.click();
+  await expect(page.locator('[data-saved-date]')).toHaveText('2026-12-30T10:00:43Z');
+  await expect(page.locator('[data-date-view]').getByRole('textbox')).toHaveValue(
+    '2026/декабря/30 - 10.00',
+  );
+  await month.click();
+  await month.press('0');
+  await month.press('1');
+  await expect(month).toHaveText('января');
+  await outside.click();
+  await expect(page.locator('[data-saved-date]')).toHaveText('2026-01-30T10:00:43Z');
+});
+
+test('the persisted date pattern keeps a partial time as a draft until explicitly cleared', async ({
+  page,
+}) => {
+  await page.goto(`${fixture}/tests/fixtures/table-cell-geometry.html?controls&date-format`);
+  const cell = page
+    .locator('tbody tr')
+    .filter({ hasText: 'Запись 1' })
+    .locator('[data-column-key="start"]');
+  const empty = page
+    .locator('tbody tr')
+    .filter({ hasText: 'Запись 2' })
+    .locator('[data-column-key="start"]');
+  const minute = cell.locator('[data-segment="minute"]');
+  const outside = page.getByRole('heading', { name: 'Геометрия ячеек' });
+  await expect(empty.locator('[data-segment="month"]')).toBeEmpty();
+  await minute.click();
+  await minute.press('Backspace');
+  await expect(minute).toHaveAttribute('data-placeholder', '');
+  await outside.click();
+  await expect(cell.locator('[data-slot="base"][aria-invalid="true"]')).toBeVisible();
+  await expect(page.locator('[data-saved-date]')).toHaveText('2026-11-30T10:00:43Z');
+  await minute.click();
+  await cell.locator('[data-clear-value]').click();
+  await outside.click();
+  await expect(page.locator('[data-saved-date]')).toHaveText('null');
+  await expect(cell.locator('[data-segment="month"]')).toBeEmpty();
+});
+
+test('the persisted date pattern does not save an incomplete new date', async ({ page }) => {
+  await page.goto(`${fixture}/tests/fixtures/table-cell-geometry.html?controls&date-format`);
+  const cell = page
+    .locator('tbody tr')
+    .filter({ hasText: 'Запись 2' })
+    .locator('[data-column-key="start"]');
+  const year = cell.locator('[data-segment="year"]');
+  await expect(year).toBeEmpty();
+  await year.click();
+  await year.press('2');
+  await expect(year).toHaveText('0002');
+  await page.getByRole('heading', { name: 'Геометрия ячеек' }).click();
+  await expect(year).toHaveText('0002');
+  await expect(cell.locator('[data-slot=base][aria-invalid=true]')).toBeVisible();
+  await expect(page.locator('[data-empty-date]')).toHaveText('null');
+});
+
+for (const dateOnly of [true, false]) {
+  const format = dateOnly ? 'date-only' : 'date-format';
+  test(`inline date keeps its text spacing and highlights the active segment (${format})`, async ({
+    page,
+  }) => {
+    await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' });
+    await page.goto(`${fixture}/tests/fixtures/table-cell-geometry.html?controls&${format}`);
+    await page.evaluate(() => {
+      document.documentElement.classList.add('dark');
+      document.documentElement.dataset['theme'] = 'dark';
+    });
+    await page.addStyleTag({
+      content: `.record-table-grid tbody tr:first-child {
+        background-color: rgb(66, 27, 38);
+        font-family: Ubuntu Sans, Ubuntu, sans-serif;
+        font-variant-numeric: proportional-nums;
+      }`,
+    });
+    await page.evaluate(() => document.fonts.ready);
+    const row = page.locator('tbody tr').filter({ hasText: 'Запись 1' });
+    const cell = row.locator('[data-column-key="start"]');
+    const preview = cell.locator('.table-value-preview__text > span, .field-temporal-control');
+    const characterPositions = (value: Locator) =>
+      value.evaluate((element) => {
+        const cell = element.closest('td')!.getBoundingClientRect();
+        const parts = [...element.querySelectorAll(':scope > [data-segment]')];
+        const range = document.createRange();
+        return (parts.length ? parts : [element]).flatMap((part) => {
+          const text = document.createTreeWalker(part, NodeFilter.SHOW_TEXT);
+          const positions = [];
+          for (let node = text.nextNode(); node; node = text.nextNode()) {
+            let offset = 0;
+            for (const character of node.textContent ?? '') {
+              range.setStart(node, offset);
+              offset += character.length;
+              range.setEnd(node, offset);
+              const { x, y } = range.getBoundingClientRect();
+              positions.push({ character, x: x - cell.x, y: y - cell.y });
+            }
+          }
+          return positions;
+        });
+      });
+    const paintedPixels = async (active?: Locator) => {
+      const target = await active?.boundingBox();
+      const cellBox = (await cell.boundingBox())!;
+      const points = [
+        [Math.floor(cellBox.width * 0.75), 4],
+        ...(target
+          ? [
+              [
+                Math.floor(target.x - cellBox.x + target.width / 2),
+                Math.floor(target.y - cellBox.y + 1),
+              ],
+            ]
+          : []),
+      ];
+      const png = await cell.screenshot({ scale: 'css', animations: 'disabled' });
+      return page.evaluate(
+        async ({ encoded, points }) => {
+          const bytes = Uint8Array.from(atob(encoded), (character) => character.charCodeAt(0));
+          const bitmap = await createImageBitmap(new Blob([bytes], { type: 'image/png' }));
+          const context = new OffscreenCanvas(bitmap.width, bitmap.height).getContext('2d')!;
+          context.drawImage(bitmap, 0, 0);
+          return points.map(([x, y]) => [...context.getImageData(x!, y!, 1, 1).data]);
+        },
+        { encoded: png.toString('base64'), points },
+      );
+    };
+    await expect(preview).toContainText(dateOnly ? '11.12.2026' : '2026/ноября/30 - 10.00');
+    const before = await characterPositions(preview);
+    const beforeBounds = (await cell.boundingBox())!;
+    const rowColor = [66, 27, 38, 255];
+    expect(await paintedPixels()).toEqual([rowColor]);
+    await cell.click({ position: { x: 14, y: Math.round(beforeBounds.height / 2) } });
+    const editor = cell.locator('.field-temporal-control:has([data-reka-date-field-segment])');
+    const active = editor.locator(`[data-segment="${dateOnly ? 'day' : 'year'}"]`);
+    const month = editor.locator('[data-segment="month"]');
+    await expect(active).toBeFocused();
+    const focused = await characterPositions(editor);
+    expect(focused.map(({ character }) => character)).toEqual(
+      before.map(({ character }) => character),
+    );
+    for (const [index, position] of focused.entries()) {
+      expect
+        .soft(position.x, `horizontal position of character ${index}`)
+        .toBeCloseTo(before[index]!.x, 0);
+      expect
+        .soft(position.y, `vertical position of character ${index}`)
+        .toBeCloseTo(before[index]!.y, 0);
+    }
+    await expect.soft(active).toHaveCSS('min-width', 'max-content');
+    await expect.soft(editor).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+    await expect.soft(month).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+    const [paintedRow, paintedSegment] = await paintedPixels(active);
+    expect.soft(paintedRow).toEqual(rowColor);
+    expect.soft(paintedSegment).not.toEqual(rowColor);
+    expect(await editor.boundingBox()).toEqual(beforeBounds);
+    await expectNativeInsetFocus(editor);
+    await expect(editor.locator('[data-clear-value]')).toBeVisible();
+    await expect(editor.getByRole('button', { name: 'Календарь', exact: true })).toBeVisible();
+  });
+}

@@ -67,6 +67,7 @@ const periodContext = computed(() => ({
 }));
 const periodInput = reactive({ from: '', to: '' });
 const periodError = reactive({ from: '', to: '' });
+const periodIncomplete = reactive({ from: false, to: false });
 watch(
   () => [config.value.pipelineMetric?.from, config.value.pipelineMetric?.to, labels.timeZone.value],
   () => {
@@ -169,6 +170,8 @@ const valid = computed(
   () =>
     !periodError.from &&
     !periodError.to &&
+    !periodIncomplete.from &&
+    !periodIncomplete.to &&
     metadata.value &&
     (!props.scopeObject ||
       props.scopeObject === config.value.objectKey ||
@@ -332,6 +335,7 @@ function save() {
               :field="periodField"
               :input="periodInput[name]"
               @change="bound(name, $event)"
+              @incomplete="periodIncomplete[name] = $event"
             />
             <ErrorState v-if="periodError[name]" :error="periodError[name]" />
           </div>

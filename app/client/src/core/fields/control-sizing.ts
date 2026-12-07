@@ -1,5 +1,5 @@
 import type { FieldDescriptor } from '@core/metadata/contracts';
-import { datePattern } from './temporal-format';
+import { datePattern, datePatternParts } from './temporal-format';
 
 export function dateSegmentCharacters(token: string): number {
   if (token === 'yyyy') return 4;
@@ -8,9 +8,12 @@ export function dateSegmentCharacters(token: string): number {
   return 2;
 }
 export function dateControlWidth(pattern: string, required: boolean): string {
-  const tokens = [...pattern.matchAll(/yyyy|mmmm|mmm|mm|dd|HH/g)];
-  const characters = tokens.reduce((sum, token) => sum + dateSegmentCharacters(token[0]), 0);
-  const literals = pattern.replace(/yyyy|mmmm|mmm|mm|dd|HH/g, '').length;
+  let characters = 0;
+  let literals = 0;
+  for (const part of datePatternParts(pattern)) {
+    if (part.part === 'literal') literals += part.value.length;
+    else characters += dateSegmentCharacters(part.token);
+  }
   return `calc(${characters}ch + ${literals * 5 + 18 + 32 + (required ? 0 : 32)}px)`;
 }
 export function knownControlWidth(field: FieldDescriptor): string | undefined {
