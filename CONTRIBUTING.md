@@ -92,7 +92,9 @@ Merging a working branch into `develop` does not constitute acceptance of its ch
 
 For a large feature or a development stage with an agreed shared goal, create a working branch from the current `main` to combine its related changes. Merge the smaller working branches into this branch with merge commits. These merges can be done locally. The combined branch provides a single revision for reviewing and testing the changes together.
 
-Before opening the final pull request into `main`, fetch the current `main` and merge any updates into the combined branch. Resolve conflicts there and run the [focused checks](docs/TESTING.md#preflight-before-a-pull-request) on the combined result. One final pull request covers the whole agreed set of changes and follows the usual [review and acceptance](#review-and-acceptance) process.
+Before opening the final pull request into `main`, fetch the current `main` and check for commits missing from the combined branch. With the combined branch checked out, `git rev-list --count HEAD..origin/main` gives that count. Merge `main` only when the count is nonzero and resolve conflicts in the combined branch.
+
+Run the [focused checks](docs/TESTING.md#preflight-before-a-pull-request) on the combined result. One final pull request covers the whole agreed set of changes and follows the usual [review and acceptance](#review-and-acceptance) process.
 
 ### Allowed Merge Directions
 
