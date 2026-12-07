@@ -61,47 +61,6 @@ export function formatLocalDate(value: string, pattern: string, locale: string):
     }
   });
 }
-export function parseLocalDate(
-  text: string,
-  pattern: string,
-  locale: string,
-  dateOnly: boolean,
-): string {
-  const tokens: { token: string; minute: boolean }[] = [];
-  let cursor = 0;
-  let expression = '^';
-  const escape = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  for (const match of pattern.matchAll(tokenPattern)) {
-    expression += escape(pattern.slice(cursor, match.index));
-    const token = match[0];
-    tokens.push({ token, minute: pattern.slice(0, match.index).includes('HH') });
-    expression +=
-      token === 'mmm' || token === 'mmmm' ? '(.+?)' : token === 'yyyy' ? '(\\d{4})' : '(\\d{1,2})';
-    cursor = match.index + token.length;
-  }
-  const match = new RegExp(expression + escape(pattern.slice(cursor)) + '$', 'iu').exec(
-    text.trim(),
-  );
-  if (!match) throw new Error('Invalid date');
-  const parts = { year: 0, month: 0, day: 0, hour: 0, minute: 0 };
-  tokens.forEach(({ token, minute }, index) => {
-    const value = match[index + 1] ?? '';
-    if (token === 'yyyy') parts.year = Number(value);
-    else if (token === 'dd') parts.day = Number(value);
-    else if (token === 'HH') parts.hour = Number(value);
-    else if (token === 'mmm' || token === 'mmmm')
-      parts.month =
-        monthNames(locale, token === 'mmm').findIndex(
-          (name) => name.toLocaleLowerCase(locale) === value.toLocaleLowerCase(locale),
-        ) + 1;
-    else if (minute) parts.minute = Number(value);
-    else parts.month = Number(value);
-  });
-  return dateOnly
-    ? Temporal.PlainDate.from(parts, { overflow: 'reject' }).toString()
-    : Temporal.PlainDateTime.from(parts, { overflow: 'reject' }).toString();
-}
-
 export function relativeDate(
   value: string,
   dateOnly: boolean,

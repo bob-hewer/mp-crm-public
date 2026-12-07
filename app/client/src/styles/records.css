@@ -1373,33 +1373,6 @@
   background: transparent;
   box-shadow: none;
 }
-.date-segments {
-  display: flex;
-  align-items: center;
-  min-width: 0;
-  padding: 0 8px;
-  height: 32px;
-  overflow-x: auto;
-  scrollbar-width: none;
-  font-variant-numeric: tabular-nums;
-}
-.date-segments input:not([data-slot='base']) {
-  flex: 0 0 auto;
-  min-width: 2ch;
-  height: 32px !important;
-  padding: 0;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  color: var(--ink);
-  text-align: right;
-  box-shadow: none;
-}
-.date-segments__literal {
-  flex: 0 0 auto;
-  white-space: pre;
-  color: var(--muted);
-}
 .inline-field-editor [role='alert'] {
   max-width: 320px;
   min-width: 0;
@@ -1412,10 +1385,6 @@
 }
 .duration-control > button:first-of-type {
   margin-left: auto;
-}
-.date-segments input::placeholder {
-  font-family: monospace;
-  font-size: inherit;
 }
 
 .record-value .array-editor__row {
@@ -2125,9 +2094,6 @@ span:has(> .user-reference-avatar) {
 span > .user-reference-avatar {
   margin-right: 0;
   flex-shrink: 0;
-}
-.record-layout .date-segments {
-  padding-inline: 9px;
 }
 
 /* Application chrome owns the viewport; page scrolling stays below its header. */
