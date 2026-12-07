@@ -103,6 +103,9 @@ Restoring a record with a new or changed Numerator value requires the
 corresponding state in the `counters` section. The live counter advances
 past both installed and archived allocations. A restore into a fresh field
 preserves reserved numbers for records that still need values.
+When both sides have the same reserved range, the restore keeps the highest
+used position in that range. Divergent reservations can overlap assigned values,
+so the restore exhausts the remaining reservations and allocates above both sides.
 
 The first preview validates the archive structure and discovers sections and
 replacement conflicts. An explicit selection preview resolves dependencies and

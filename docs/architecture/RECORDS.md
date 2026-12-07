@@ -5,13 +5,17 @@ A record has a UUID, object identity, version and lifecycle state. A [record com
 The active and trash paths are distinct. [Record routes](../../app/server/src/mp_crm/api/record_routes.py) expose single and bulk writes, trash queries and restoration. Deletion retains a tombstone until retention processing. [Retention workers](../../app/server/src/mp_crm/workers/record_trash_cleanup.py) identify expired trash for purge. Dependent relations and attachments must follow lifecycle rules, and special record types may add domain constraints.
 
 The built-in **UUID** field exposes the record identity through the read-only
-`recordId` envelope property. It can participate in layouts, filters and
-expressions. Its descriptor follows metadata protection and field read access.
+`recordId` envelope property. It can appear in layouts, sort orders, filters with
+text operators, and expressions and their field suggestions.
+Its descriptor follows metadata protection and field read access. The record
+envelope's `id` and the workflow record reference `.id` retain their existing
+identity contracts.
 
-The creation form uses a new UUIDv4 throughout a draft. It sends `draftRecordId`
-for create previews and `recordId` for creation, separate from ordinary field
-values. Preview does no persistence. Creation inserts a new identity and returns
-a conflict if it is already in use. The UUID is included in the idempotency
-request fingerprint. When a client omits the UUID, the server allocates one.
-A subsequent write command checks the current record and model independently
-from any draft preview.
+The creation form uses a UUIDv4 throughout the draft. It sends `draftRecordId`
+for create previews and option queries and `recordId` for creation, separate
+from ordinary field values. Conditions and calculations can use this UUID before
+the record exists. The preview keeps a separate internal identity and performs
+no writes. Creation inserts the displayed identity and returns HTTP 409 if that
+UUID is already in use. The UUID is included in the idempotency request
+fingerprint. When a client omits it, the server allocates one. A subsequent write
+command checks the current record and model independently from the preview.

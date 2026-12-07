@@ -149,6 +149,9 @@ docker compose -f compose.yaml -f compose.database-port.yaml port db 5432
 
 ### Parallel Development
 
+Reuse an assigned Git worktree when it is idle and has no pending changes.
+Create new branches on the base specified by the [branching model](../CONTRIBUTING.md#branching-model).
+
 Use a separate checkout and environment file for each concurrent stack. Set a
 unique `COMPOSE_PROJECT_NAME`, `WEB_PORT`, and
 `MP_CRM_AUTH_COOKIE_NAME`, and adjust `MP_CRM_AUTH_WEB_ORIGIN` to match the web

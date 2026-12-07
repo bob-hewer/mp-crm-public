@@ -22,3 +22,22 @@ incomplete edit is retained as a draft. The clear action explicitly empties the
 field. Editors embedded directly in other forms report incomplete input to the
 owner, which blocks submission or automatic persistence until the date is
 complete, cleared or reset.
+
+## Generated values
+
+Stored UUID and Numerator fields are read-only. The record writer generates
+values for new records and preserves them on ordinary updates. A change to the
+generator settings affects future values. The [system UUID](RECORDS.md) is a
+projection of record identity with its own contract.
+
+A UUID field stores a canonical string and accepts generator versions 1, 4 and
+7. Version 4 is the default. Version 1 uses a random multicast node identifier.
+The field's **Unique** setting enables a database uniqueness constraint and is
+on by default.
+
+A Numerator stores the formatted string. The prefix and suffix default to
+empty strings. `digits` sets a minimum width from 1 to 19 and defaults to 6.
+`start` is a nonnegative JSON safe integer and defaults to 1. The editor previews
+the format using the configured start. See [schema publication](SCHEMA.md) for
+number allocation and [jobs](JOBS.md#fill-generated-fields) for filling old
+records from a published field.

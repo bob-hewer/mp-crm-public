@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Added
+
+- Show the system UUID in field settings and make it available in tables, cards, filters and expressions, including before a new record is saved.
+- Add read-only UUID and Numerator fields with configurable generation and an action to fill empty values in existing records. Backups preserve Numerator counters.
+
 ### Changed
 
 - Show dashboard widgets in one full-width column on mobile and in narrow windows while preserving the saved desktop layout.
