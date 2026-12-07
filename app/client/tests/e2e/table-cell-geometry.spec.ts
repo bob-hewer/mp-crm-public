@@ -647,54 +647,102 @@ test('the persisted date pattern does not save an incomplete new date', async ({
   await expect(page.locator('[data-empty-date]')).toHaveText('null');
 });
 
-test('inline date keeps its text origin and the painted row when focused', async ({ page }) => {
-  await page.emulateMedia({ colorScheme: 'dark' });
-  await page.goto(`${fixture}/tests/fixtures/table-cell-geometry.html?controls&date-format`);
-  await page.addStyleTag({
-    content: '.record-table-grid tbody tr:first-child { background-color: rgb(66, 27, 38); }',
-  });
-  const row = page.locator('tbody tr').filter({ hasText: 'Запись 1' });
-  const cell = row.locator('[data-column-key="start"]');
-  const preview = cell.locator('.table-value-preview__text > span, [data-segment="year"]');
-  const textOrigin = (value: Locator) =>
-    value.evaluate((element) => {
-      const rect = element.closest('td')!.getBoundingClientRect();
-      const range = document.createRange();
-      range.selectNodeContents(element);
-      const text = range.getBoundingClientRect();
-      return { x: text.left - rect.left, y: text.top - rect.top };
+for (const dateOnly of [true, false]) {
+  const format = dateOnly ? 'date-only' : 'date-format';
+  test(`inline date keeps its text spacing and highlights the active segment (${format})`, async ({
+    page,
+  }) => {
+    await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' });
+    await page.goto(`${fixture}/tests/fixtures/table-cell-geometry.html?controls&${format}`);
+    await page.addStyleTag({
+      content: `.record-table-grid tbody tr:first-child {
+        background-color: rgb(66, 27, 38);
+        font-family: Ubuntu Sans, Ubuntu, sans-serif;
+        font-variant-numeric: proportional-nums;
+      }`,
     });
-  const paintedPixel = async () => {
-    const png = await cell.screenshot({ scale: 'css', animations: 'disabled' });
-    return page.evaluate(async (encoded) => {
-      const bytes = Uint8Array.from(atob(encoded), (character) => character.charCodeAt(0));
-      const bitmap = await createImageBitmap(new Blob([bytes], { type: 'image/png' }));
-      const context = new OffscreenCanvas(bitmap.width, bitmap.height).getContext('2d')!;
-      context.drawImage(bitmap, 0, 0);
-      return [...context.getImageData(Math.floor(bitmap.width * 0.75), 4, 1, 1).data];
-    }, png.toString('base64'));
-  };
-  await expect(preview).toContainText('2026');
-  const before = await textOrigin(preview);
-  const expectedInset = await page
-    .locator('html')
-    .evaluate((element) => parseFloat(getComputedStyle(element).fontSize) * 0.625);
-  const beforeBounds = await cell.boundingBox();
-  expect(await paintedPixel()).toEqual([66, 27, 38, 255]);
-
-  await cell.click({ position: { x: 14, y: Math.round(beforeBounds!.height / 2) } });
-  const editor = cell.locator('.field-temporal-control:has([data-reka-date-field-segment])');
-  const year = editor.locator('[data-segment="year"]');
-  await expect(year).toBeFocused();
-  await expect(year).toHaveText('2026');
-  const focused = await textOrigin(year);
-  expect.soft(before.x).toBeCloseTo(expectedInset, 2);
-  expect.soft(focused).toEqual(before);
-  await expect.soft(editor).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
-  await expect.soft(year).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
-  expect.soft(await paintedPixel()).toEqual([66, 27, 38, 255]);
-  expect(await editor.boundingBox()).toEqual(beforeBounds);
-  await expectNativeInsetFocus(editor);
-  await expect(editor.locator('[data-clear-value]')).toBeVisible();
-  await expect(editor.getByRole('button', { name: 'Календарь', exact: true })).toBeVisible();
-});
+    await page.evaluate(() => document.fonts.ready);
+    const row = page.locator('tbody tr').filter({ hasText: 'Запись 1' });
+    const cell = row.locator('[data-column-key="start"]');
+    const preview = cell.locator('.table-value-preview__text > span, .field-temporal-control');
+    const characterPositions = (value: Locator) =>
+      value.evaluate((element) => {
+        const cell = element.closest('td')!.getBoundingClientRect();
+        const parts = [...element.querySelectorAll(':scope > [data-segment]')];
+        const range = document.createRange();
+        return (parts.length ? parts : [element]).flatMap((part) => {
+          const text = document.createTreeWalker(part, NodeFilter.SHOW_TEXT);
+          const positions = [];
+          for (let node = text.nextNode(); node; node = text.nextNode()) {
+            let offset = 0;
+            for (const character of node.textContent ?? '') {
+              range.setStart(node, offset);
+              offset += character.length;
+              range.setEnd(node, offset);
+              const { x, y } = range.getBoundingClientRect();
+              positions.push({ character, x: x - cell.x, y: y - cell.y });
+            }
+          }
+          return positions;
+        });
+      });
+    const paintedPixels = async (active?: Locator) => {
+      const target = await active?.boundingBox();
+      const cellBox = (await cell.boundingBox())!;
+      const points = [
+        [Math.floor(cellBox.width * 0.75), 4],
+        ...(target
+          ? [
+              [
+                Math.floor(target.x - cellBox.x + target.width / 2),
+                Math.floor(target.y - cellBox.y + 1),
+              ],
+            ]
+          : []),
+      ];
+      const png = await cell.screenshot({ scale: 'css', animations: 'disabled' });
+      return page.evaluate(
+        async ({ encoded, points }) => {
+          const bytes = Uint8Array.from(atob(encoded), (character) => character.charCodeAt(0));
+          const bitmap = await createImageBitmap(new Blob([bytes], { type: 'image/png' }));
+          const context = new OffscreenCanvas(bitmap.width, bitmap.height).getContext('2d')!;
+          context.drawImage(bitmap, 0, 0);
+          return points.map(([x, y]) => [...context.getImageData(x!, y!, 1, 1).data]);
+        },
+        { encoded: png.toString('base64'), points },
+      );
+    };
+    await expect(preview).toContainText(dateOnly ? '11.12.2026' : '2026/ноября/30 - 10.00');
+    const before = await characterPositions(preview);
+    const beforeBounds = (await cell.boundingBox())!;
+    const rowColor = [66, 27, 38, 255];
+    expect(await paintedPixels()).toEqual([rowColor]);
+    await cell.click({ position: { x: 14, y: Math.round(beforeBounds.height / 2) } });
+    const editor = cell.locator('.field-temporal-control:has([data-reka-date-field-segment])');
+    const active = editor.locator(`[data-segment="${dateOnly ? 'day' : 'year'}"]`);
+    const month = editor.locator('[data-segment="month"]');
+    await expect(active).toBeFocused();
+    const focused = await characterPositions(editor);
+    expect(focused.map(({ character }) => character)).toEqual(
+      before.map(({ character }) => character),
+    );
+    for (const [index, position] of focused.entries()) {
+      expect
+        .soft(position.x, `horizontal position of character ${index}`)
+        .toBeCloseTo(before[index]!.x, 0);
+      expect
+        .soft(position.y, `vertical position of character ${index}`)
+        .toBeCloseTo(before[index]!.y, 0);
+    }
+    await expect.soft(active).toHaveCSS('min-width', 'max-content');
+    await expect.soft(editor).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+    await expect.soft(month).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+    const [paintedRow, paintedSegment] = await paintedPixels(active);
+    expect.soft(paintedRow).toEqual(rowColor);
+    expect.soft(paintedSegment).not.toEqual(rowColor);
+    expect(await editor.boundingBox()).toEqual(beforeBounds);
+    await expectNativeInsetFocus(editor);
+    await expect(editor.locator('[data-clear-value]')).toBeVisible();
+    await expect(editor.getByRole('button', { name: 'Календарь', exact: true })).toBeVisible();
+  });
+}

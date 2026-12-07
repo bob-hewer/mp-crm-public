@@ -1502,6 +1502,12 @@
   > [data-slot='segment'] {
     background-color: inherit;
   }
+  > [data-slot='segment']:not([data-placeholder]) {
+    min-width: max-content;
+  }
+  > [data-slot='segment']:focus {
+    background-color: color-mix(in srgb, var(--primary) 22%, transparent);
+  }
 }
 .record-table-cell > .record-table-projection {
   display: flex;

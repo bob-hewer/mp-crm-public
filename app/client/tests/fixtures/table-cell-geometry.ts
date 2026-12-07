@@ -98,7 +98,7 @@ const metadata = {
     field('amount', 'currency', { config: { currency: 'RUB', precision: 2 } }),
     field(
       'start',
-      'datetime',
+      params.has('date-only') ? 'date' : 'datetime',
       params.has('date-format') ? { config: { displayFormat: 'yyyy/mmmm/dd - HH.mm' } } : {},
     ),
     field('duration', 'duration'),
@@ -175,11 +175,15 @@ const rows = ref<RecordEnvelope[]>(
       ],
       note: 'Первая строка текста\nВторая строка текста\nТретья строка текста\nЧетвёртая строка текста',
       amount: '1234.50',
-      start: params.has('date-format')
+      start: params.has('date-only')
         ? index === 1
-          ? '2026-11-30T10:00:43Z'
+          ? '2026-12-11'
           : null
-        : '2026-11-30T10:00:00Z',
+        : params.has('date-format')
+          ? index === 1
+            ? '2026-11-30T10:00:43Z'
+            : null
+          : '2026-11-30T10:00:00Z',
       duration: 3600,
       status: 'active',
       done: true,
