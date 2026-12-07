@@ -142,7 +142,7 @@ function addDraft() {
       <span />
     </div>
 
-    <div ref="list" class="contents">
+    <div v-if="rows.length" ref="list" class="enum-options-editor__list">
       <TransitionGroup name="sortable-list">
         <div
           v-for="({ option, id }, index) in rows"
@@ -322,6 +322,11 @@ function addDraft() {
   max-width: 760px;
   min-width: 0;
   gap: 10px;
+}
+.enum-options-editor__list {
+  display: flex;
+  flex-direction: column;
+  gap: inherit;
 }
 .enum-options-editor__row,
 .enum-options-editor__heading {
