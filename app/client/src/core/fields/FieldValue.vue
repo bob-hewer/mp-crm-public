@@ -123,6 +123,20 @@ const text = computed(() => {
       <CopyValueButton v-if="field.copyable && value != null" :value="text" />
     </template>
   </UInput>
+  <template v-else-if="displayOnly">
+    <component
+      :is="registration.read"
+      :text="text"
+      :value="value"
+      :field="field"
+      :object-key="objectKey"
+    />
+    <CopyValueButton
+      v-if="copy && field.copyable && value != null && !usesOwnDisplay"
+      :value="text"
+      :always-visible="field.resultType === 'phone'"
+    />
+  </template>
   <div
     v-else-if="copy && field.copyable && value != null && !usesOwnDisplay"
     class="flex min-w-0 items-center justify-between gap-1"
@@ -134,7 +148,7 @@ const text = computed(() => {
       :field="field"
       :object-key="objectKey"
     />
-    <CopyValueButton :value="text" :always-visible="displayOnly && field.resultType === 'phone'" />
+    <CopyValueButton :value="text" />
   </div>
   <component
     v-else
