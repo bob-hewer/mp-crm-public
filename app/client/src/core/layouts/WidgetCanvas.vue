@@ -2,8 +2,9 @@
 import { translateUi, useUiText } from '@core/i18n/ui-text';
 import { useLabels } from '@core/i18n/use-labels';
 import RecordSectionSummary from '@core/records/views/RecordSectionSummary.vue';
-import { computed, inject, nextTick, onBeforeUnmount, ref, watch } from 'vue';
+import { computed, getCurrentScope, inject, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import AppIcon from '@core/ui/AppIcon.vue';
+import { usePointerDrag } from '@core/ui/use-pointer-drag';
 import type { LayoutWidget } from './widget-contracts';
 import { orderedWidgets, widgetFields } from './widget-contracts';
 import { widgetStyle } from './widget-layout';
@@ -32,6 +33,7 @@ const props = defineProps<{
   widgets: readonly LayoutWidget[];
   projection?: boolean;
   naturalRows?: boolean;
+  board?: boolean;
   card?: boolean;
   inlineFields?: ReadonlySet<string>;
   customize?: boolean;
@@ -56,6 +58,8 @@ const emit = defineEmits<{
 }>();
 const fieldDrag = inject(widgetFieldDrag, undefined);
 const controls = inject(widgetAuthoringControls, undefined);
+const canvasScope = getCurrentScope();
+let geometryDrag: ReturnType<typeof usePointerDrag> | undefined;
 const placement = controls?.placeWidget ?? placeWidget;
 function inlineWidget(widget: LayoutWidget) {
   return (
@@ -182,8 +186,6 @@ function sizeStyle(widget: LayoutWidget) {
 }
 let drag:
   | {
-      pointer: number;
-      element: HTMLElement;
       source: LayoutWidget;
       x: number;
       y: number;
@@ -225,7 +227,7 @@ function startLabelWidth(event: PointerEvent, widget: LayoutWidget) {
   };
   ghost.value = { x: event.clientX + 16, y: event.clientY + 16, label: `${labelDrag.width} px` };
   element.setPointerCapture(event.pointerId);
-  window.addEventListener('keydown', escape, true);
+  window.addEventListener('keydown', escapeLabelWidth, true);
   window.addEventListener('blur', cancelLabelWidth);
 }
 function moveLabelWidth(event: PointerEvent) {
@@ -246,7 +248,7 @@ function endLabelWidth(commit: boolean) {
   ghost.value = undefined;
   if (current.element.hasPointerCapture(current.pointer))
     current.element.releasePointerCapture(current.pointer);
-  window.removeEventListener('keydown', escape, true);
+  window.removeEventListener('keydown', escapeLabelWidth, true);
   window.removeEventListener('blur', cancelLabelWidth);
 }
 function cancelLabelWidth() {
@@ -324,7 +326,8 @@ async function animate(before: ReturnType<typeof positions>) {
   }
 }
 function start(event: PointerEvent, widget: LayoutWidget, resize?: 'both' | 'right' | 'bottom') {
-  if (!props.customize || event.button !== 0 || !root.value || widget.id === props.fixedId) return;
+  const canvas = root.value;
+  if (!props.customize || event.button !== 0 || !canvas || widget.id === props.fixedId) return;
   emit('select', widget.id);
   if ((props.group || props.fieldGroup) && widget.kind === 'field') {
     fieldDrag?.start(event, widget);
@@ -334,35 +337,50 @@ function start(event: PointerEvent, widget: LayoutWidget, resize?: 'both' | 'rig
     fieldDrag.startFlow(event, widget);
     return;
   }
-  const element = event.currentTarget;
-  if (!(element instanceof HTMLElement)) return;
-  event.preventDefault();
-  event.stopPropagation();
-  const styles = getComputedStyle(root.value),
-    gap = parseFloat(styles.columnGap) || 0;
-  drag = {
-    pointer: event.pointerId,
-    element,
-    source: widget,
-    x: event.clientX,
-    y: event.clientY,
-    column: (root.value.clientWidth + gap) / 12,
-    row: 108,
-    resize,
-  };
-  movingId.value = widget.id;
-  ghost.value = {
-    x: event.clientX + 16,
-    y: event.clientY + 16,
-    label: resize
-      ? translateUi('layoutsResize')
-      : widget.title || widget.field || translateUi('analyticsWidget'),
-  };
-  element.setPointerCapture(event.pointerId);
-  window.addEventListener('keydown', escape, true);
+  // Read-only and nested canvases can render without ever starting a geometry drag.
+  geometryDrag ??= canvasScope?.run(() => usePointerDrag(undefined, 'any', { threshold: 0 }));
+  geometryDrag?.start(event, canvas, () => {
+    event.preventDefault();
+    event.stopPropagation();
+    const gap = parseFloat(getComputedStyle(canvas).columnGap) || 0;
+    drag = {
+      source: widget,
+      x: event.clientX,
+      y: event.clientY,
+      column: (canvas.clientWidth + gap) / 12,
+      row: 108,
+      resize,
+    };
+    movingId.value = widget.id;
+    ghost.value = {
+      x: event.clientX + 16,
+      y: event.clientY + 16,
+      label: resize
+        ? translateUi('layoutsResize')
+        : widget.title || widget.field || translateUi('analyticsWidget'),
+    };
+    return {
+      move,
+      accepts: props.board
+        ? (release) => {
+            const { clientX: x, clientY: y } = release;
+            const hit = canvas.ownerDocument.elementFromPoint(x, y);
+            if (canvas.contains(hit)) return true;
+            if (!hit || !drag || resize === 'right') return false;
+            // A rounded height can leave the pointer up to half a grid track below the last row.
+            const box = canvas.getBoundingClientRect();
+            return (
+              x >= box.left && x < box.right && y >= box.bottom && y < box.bottom + drag.row / 4
+            );
+          }
+        : undefined,
+      finish: (release) => end(Boolean(release)),
+      stopEscapePropagation: true,
+    };
+  });
 }
 function move(event: PointerEvent) {
-  if (!drag || event.pointerId !== drag.pointer) return;
+  if (!drag) return;
   const dx = Math.round((event.clientX - drag.x) / drag.column),
     dy = (event.clientY - drag.y) / drag.row,
     source = drag.source;
@@ -402,23 +420,18 @@ function move(event: PointerEvent) {
 function end(commit: boolean) {
   const before = positions();
   if (commit && preview.value && !invalid.value) emit('change', preview.value);
-  const current = drag;
   drag = undefined;
   preview.value = undefined;
   invalid.value = false;
   movingId.value = undefined;
   ghost.value = undefined;
-  if (current?.element.hasPointerCapture(current.pointer))
-    current.element.releasePointerCapture(current.pointer);
-  window.removeEventListener('keydown', escape, true);
   void animate(before);
 }
-function escape(event: KeyboardEvent) {
+function escapeLabelWidth(event: KeyboardEvent) {
   if (event.key === 'Escape') {
     event.preventDefault();
     event.stopPropagation();
-    if (labelDrag) endLabelWidth(false);
-    else end(false);
+    endLabelWidth(false);
   }
 }
 function keydown(event: KeyboardEvent, widget: LayoutWidget) {
@@ -457,7 +470,6 @@ onBeforeUnmount(() => {
   mainSize?.disconnect();
   labelSize?.disconnect();
   endLabelWidth(false);
-  end(false);
 });
 </script>
 <template>
@@ -698,10 +710,6 @@ onBeforeUnmount(() => {
         "
         @click="emit('select', widget.id)"
         @pointerdown="start($event, widget)"
-        @pointermove="move"
-        @pointerup="end(true)"
-        @pointercancel="end(false)"
-        @lostpointercapture="end(false)"
         @keydown="keydown($event, widget)"
       >
         <AppIcon name="grip-vertical" :size="14" class="size-3.5 shrink-0" />
@@ -798,9 +806,6 @@ onBeforeUnmount(() => {
           class="widget-resize-edge widget-resize-edge--right"
           :aria-label="uiText('layoutsChangeWidgetWidth')"
           @pointerdown="start($event, widget, 'right')"
-          @pointermove="move"
-          @pointerup="end(true)"
-          @pointercancel="end(false)"
           @keydown="keydown($event, widget)"
         />
         <button
@@ -809,9 +814,6 @@ onBeforeUnmount(() => {
           class="widget-resize-edge widget-resize-edge--bottom"
           :aria-label="uiText('layoutsChangeWidgetHeight')"
           @pointerdown="start($event, widget, 'bottom')"
-          @pointermove="move"
-          @pointerup="end(true)"
-          @pointercancel="end(false)"
           @keydown="keydown($event, widget)"
         />
         <button
@@ -820,9 +822,6 @@ onBeforeUnmount(() => {
           class="widget-resize-handle"
           :aria-label="uiText('layoutsResizeWidget')"
           @pointerdown="start($event, widget, 'both')"
-          @pointermove="move"
-          @pointerup="end(true)"
-          @pointercancel="end(false)"
           @keydown="keydown($event, widget)"
         />
       </template>

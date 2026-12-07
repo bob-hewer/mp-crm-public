@@ -436,6 +436,44 @@ test('days suffix follows the typed value inside the same full-width native inpu
   await page.locator('#days-duration-toggle').focus();
   await expect(unit).toHaveCount(0);
 });
+test('legacy section drags reorder before the destination only on an accepted release', async ({
+  page,
+}) => {
+  await page.goto(`${fixture}/tests/fixtures/field-geometry.html?legacy-sections`);
+  await page.locator('#authoring').click();
+  const layout = page.getByLabel('Authoring layout');
+  const order = async () =>
+    (JSON.parse((await layout.textContent())!) as LayoutDocument).tabs?.map((tab) => tab.id);
+  const input = page.locator('[data-card-section="legacy-0"] input');
+  const handle = page.locator('[data-card-section="legacy-2"] [title="Переместить секцию"]');
+  const ghost = page.locator('body > .widget-drag-ghost');
+  const initial = ['legacy-0', 'legacy-1', 'legacy-2'];
+  async function dragSection() {
+    const from = (await handle.boundingBox())!;
+    const to = (await input.boundingBox())!;
+    await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 8 });
+    await expect(ghost).toHaveText('Third');
+    expect(await order()).toEqual(initial);
+  }
+  await expect(handle).toBeVisible();
+  await dragSection();
+  await page.keyboard.press('Escape');
+  await page.mouse.up();
+  await expect(ghost).toHaveCount(0);
+  expect(await order()).toEqual(initial);
+  await dragSection();
+  await page.mouse.move(1, 1);
+  await page.mouse.up();
+  await expect(ghost).toHaveCount(0);
+  expect(await order()).toEqual(initial);
+  await dragSection();
+  await page.mouse.up();
+  await expect(ghost).toHaveCount(0);
+  expect(await order()).toEqual(['legacy-2', 'legacy-0', 'legacy-1']);
+});
+
 test('main and group label columns resize independently and survive publication', async ({
   geometryPage: page,
 }) => {

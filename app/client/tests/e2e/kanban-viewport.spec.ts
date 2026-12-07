@@ -35,6 +35,7 @@ test('dashboard placement swaps widgets, snaps resize, and persists only on save
   await button('Открыть главную').click();
   const first = page.locator('[data-widget-id="metric-0"]');
   const second = page.locator('[data-widget-id="metric-1"]');
+  const cdp = await page.context().newCDPSession(page);
   const savedDashboard = () => page.evaluate(() => sessionStorage.getItem('fixture-dashboard'));
   await expect(first.getByText('41', { exact: true })).toBeVisible();
   await button('Фоновое обновление').click();
@@ -57,13 +58,50 @@ test('dashboard placement swaps widgets, snaps resize, and persists only on save
     await expect(second).toHaveCSS('grid-column-start', '1');
   }
 
+  async function foreignCancel() {
+    await page.evaluate(() =>
+      document.body.dispatchEvent(
+        new PointerEvent('pointercancel', { bubbles: true, pointerId: 99, pointerType: 'touch' }),
+      ),
+    );
+  }
+
+  async function releaseOutside() {
+    // Release outside without a preceding move that would clear the last valid preview.
+    await cdp.send('Input.dispatchMouseEvent', {
+      type: 'mouseReleased',
+      button: 'left',
+      x: 1,
+      y: 1,
+      clickCount: 1,
+    });
+    await page.mouse.up();
+  }
+
+  async function resizeFirst() {
+    const handle = first.getByRole('button', { name: 'Изменить высоту виджета' });
+    const box = (await handle.boundingBox())!;
+    const x = box.x + box.width / 2;
+    const y = box.y + box.height / 2;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x, y + 72, { steps: 4 });
+    await expect(first).toHaveCSS('grid-row-end', 'span 4');
+  }
+
   for (const action of ['Отмена', 'Сохранить']) {
     await button('Настройки виджетов').click();
     await page.getByRole('menuitem', { name: 'Настроить виджеты' }).click();
     if (action === 'Отмена') {
       await dragFirst();
+      await foreignCancel();
+      await expect(first).toHaveCSS('grid-column-start', '7');
       await page.keyboard.press('Escape');
       await page.mouse.up();
+      await expect(first).toHaveCSS('grid-column-start', '1');
+      await expect(second).toHaveCSS('grid-column-start', '7');
+      await dragFirst();
+      await releaseOutside();
       await expect(first).toHaveCSS('grid-column-start', '1');
       await expect(second).toHaveCSS('grid-column-start', '7');
     }
@@ -71,12 +109,16 @@ test('dashboard placement swaps widgets, snaps resize, and persists only on save
     await page.mouse.up();
     const heightHandle = first.getByRole('button', { name: 'Изменить высоту виджета' });
     if (action === 'Отмена') {
-      const box = (await heightHandle.boundingBox())!;
-      const x = box.x + box.width / 2;
-      const y = box.y + box.height / 2;
-      await page.mouse.move(x, y);
-      await page.mouse.down();
-      await page.mouse.move(x, y + 54, { steps: 4 });
+      await resizeFirst();
+      await foreignCancel();
+      await expect(first).toHaveCSS('grid-row-end', 'span 4');
+      await page.keyboard.press('Escape');
+      await page.mouse.up();
+      await expect(first).toHaveCSS('grid-row-end', 'span 3');
+      await resizeFirst();
+      await releaseOutside();
+      await expect(first).toHaveCSS('grid-row-end', 'span 3');
+      await resizeFirst();
       await page.mouse.up();
     } else await heightHandle.press('Shift+ArrowDown');
     await expect(first).toHaveCSS('grid-row-end', 'span 4');

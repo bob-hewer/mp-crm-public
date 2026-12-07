@@ -5,7 +5,6 @@ import RecordSectionSummary from '@core/records/views/RecordSectionSummary.vue';
 import {
   computed,
   nextTick,
-  onBeforeUnmount,
   provide,
   ref,
   shallowReactive,
@@ -23,6 +22,7 @@ import { widgetFieldDrag } from './widget-drag-context';
 import WidgetCanvas from './WidgetCanvas.vue';
 import FieldPlacementScope from './FieldPlacementScope.vue';
 import AppIcon from '@core/ui/AppIcon.vue';
+import { usePointerDrag } from '@core/ui/use-pointer-drag';
 import UButton from '@nuxt/ui/components/Button.vue';
 import UInput from '@nuxt/ui/components/Input.vue';
 import UDropdownMenu from '@nuxt/ui/components/DropdownMenu.vue';
@@ -86,7 +86,7 @@ const tabs = computed(() => visible.value.tabs ?? []);
 const boardTab = ref('');
 const visited = ref(new Set<string>());
 const controls = inject(widgetAuthoringControls, undefined);
-const draggedSection = ref<string>();
+const pointerDrag = usePointerDrag();
 const editingSections = computed(() => Boolean(props.customize && !props.board));
 const sectionPrefix = useId();
 const expanded = ref(new Set<string>());
@@ -291,7 +291,6 @@ function containsGroup(area: DropArea, x: number, y: number) {
 }
 let dragging:
   | {
-      pointer: number;
       id: string;
       flow: boolean;
       region?: string;
@@ -302,6 +301,7 @@ let dragging:
       offsetX: number;
       offsetY: number;
       boardTab?: string;
+      previewTab?: string;
       activated: boolean;
     }
   | undefined;
@@ -337,38 +337,51 @@ async function animate(before: ReturnType<typeof positions>) {
   }
 }
 function begin(event: PointerEvent, widget: LayoutWidget, flow = false) {
-  if (!props.customize || event.button !== 0 || dragging) return;
-  event.preventDefault();
-  event.stopPropagation();
-  for (const animation of animations) animation.cancel();
-  animations = [];
-  emit('select', widget.id);
+  const surface = root.value;
   const element = event.currentTarget;
-  if (!(element instanceof HTMLElement)) return;
-  const region = element.closest<HTMLElement>('[data-widget-region]');
-  const canvas = region?.querySelector<HTMLElement>(':scope > .widget-canvas');
-  const styles = canvas && getComputedStyle(canvas);
-  const gap = parseFloat(styles?.columnGap ?? '') || 0;
-  const box = element.closest<HTMLElement>('[data-widget-id]')?.getBoundingClientRect();
-  dragging = {
-    pointer: event.pointerId,
-    id: widget.id,
-    flow,
-    region: region?.dataset.widgetRegion,
-    x: event.clientX,
-    y: event.clientY,
-    column: ((canvas?.clientWidth ?? 12) + gap) / 12,
-    row: 108,
-    offsetX: box ? (event.clientX - box.left) / Math.max(1, box.width) : 0,
-    offsetY: box ? event.clientY - box.top : 0,
-    boardTab: props.board ? boardTab.value : undefined,
-    activated: false,
-  };
-  window.addEventListener('pointermove', move, true);
-  window.addEventListener('pointerup', drop, true);
-  window.addEventListener('pointercancel', cancel, true);
-  window.addEventListener('keydown', escape, true);
-  window.addEventListener('blur', cancel);
+  if (!props.customize || !surface || !(element instanceof HTMLElement)) return;
+  pointerDrag.start(event, surface, () => {
+    event.preventDefault();
+    event.stopPropagation();
+    for (const animation of animations) animation.cancel();
+    animations = [];
+    emit('select', widget.id);
+    const region = element.closest<HTMLElement>('[data-widget-region]');
+    const canvas = region?.querySelector<HTMLElement>(':scope > .widget-canvas');
+    const styles = canvas && getComputedStyle(canvas);
+    const gap = parseFloat(styles?.columnGap ?? '') || 0;
+    const box = element.closest<HTMLElement>('[data-widget-id]')?.getBoundingClientRect();
+    dragging = {
+      id: widget.id,
+      flow,
+      region: region?.dataset.widgetRegion,
+      x: event.clientX,
+      y: event.clientY,
+      column: ((canvas?.clientWidth ?? 12) + gap) / 12,
+      row: 108,
+      offsetX: box ? (event.clientX - box.left) / Math.max(1, box.width) : 0,
+      offsetY: box ? event.clientY - box.top : 0,
+      boardTab: props.board ? boardTab.value : undefined,
+      activated: false,
+    };
+    return {
+      move,
+      accepts: props.board
+        ? (release) => {
+            const target = surface.ownerDocument.elementFromPoint(release.clientX, release.clientY);
+            return Boolean(
+              draft.value &&
+              dragging?.previewTab === boardTab.value &&
+              surface.contains(target) &&
+              target?.closest<HTMLElement>('[data-widget-region]')?.dataset.widgetRegion ===
+                boardTab.value,
+            );
+          }
+        : undefined,
+      finish: (release) => finish(Boolean(release)),
+      stopEscapePropagation: true,
+    };
+  });
 }
 function activate(widget: LayoutWidget) {
   if (!dragging) return;
@@ -392,14 +405,10 @@ function activate(widget: LayoutWidget) {
   };
 }
 function move(event: PointerEvent) {
-  if (!dragging || event.pointerId !== dragging.pointer) return;
+  if (!dragging) return;
   const widget = findWidget(source.value, dragging.id);
   if (!widget) return;
-  if (!dragging.activated) {
-    if (Math.hypot(event.clientX - dragging.x, event.clientY - dragging.y) < 5) return;
-    activate(widget);
-  }
-  event.preventDefault();
+  if (!dragging.activated) activate(widget);
   const target = document.elementFromPoint(event.clientX, event.clientY);
   if (!target) return;
   if (ghost.value) ghost.value = { ...ghost.value, x: event.clientX + 16, y: event.clientY + 16 };
@@ -411,6 +420,7 @@ function move(event: PointerEvent) {
     hoveredTab !== boardTab.value &&
     tabs.value.some((tab) => tab.id === hoveredTab)
   ) {
+    dragging.previewTab = undefined;
     boardTab.value = hoveredTab;
     visited.value = new Set([...visited.value, hoveredTab]);
     emit('update:activeTab', hoveredTab);
@@ -508,6 +518,7 @@ function move(event: PointerEvent) {
               .find((area) => event.clientY < area.box.top + area.box.height / 2)?.id
           : undefined;
       next = moveWidget(source.value, widget.id, region, { x, y }, before, controls?.placeWidget);
+      if (next && props.board) dragging.previewTab = region;
     }
   }
   if (JSON.stringify(next) !== JSON.stringify(draft.value)) {
@@ -529,25 +540,38 @@ function finish(commit: boolean) {
   groupAreas = [];
   widgetAreas = [];
   fieldSlot = undefined;
-  window.removeEventListener('pointermove', move, true);
-  window.removeEventListener('pointerup', drop, true);
-  window.removeEventListener('pointercancel', cancel, true);
-  window.removeEventListener('keydown', escape, true);
-  window.removeEventListener('blur', cancel);
   void animate(before);
 }
-function drop(event: PointerEvent) {
-  if (dragging?.pointer === event.pointerId) finish(true);
-}
-function cancel() {
-  finish(false);
-}
-function escape(event: KeyboardEvent) {
-  if (event.key === 'Escape') {
+function beginSection(event: PointerEvent, tab: LayoutTab, index: number) {
+  const surface = root.value;
+  const handle = event.currentTarget;
+  if (!surface || !controls || !editingSections.value || !(handle instanceof HTMLElement)) return;
+  const list = handle.closest('[data-card-section]')?.parentElement;
+  if (!list) return;
+  pointerDrag.start(event, surface, () => {
     event.preventDefault();
     event.stopPropagation();
-    finish(false);
-  }
+    const label = sectionTitle(tab, index);
+    let destination: string | undefined;
+    return {
+      move(event) {
+        ghost.value = { x: event.clientX + 16, y: event.clientY + 16, label };
+      },
+      accepts(event) {
+        const header = surface.ownerDocument
+          .elementFromPoint(event.clientX, event.clientY)
+          ?.closest<HTMLElement>('[data-card-section]');
+        destination = header?.parentElement === list ? header.dataset.cardSection : undefined;
+        return Boolean(destination && editingSections.value);
+      },
+      finish(release) {
+        ghost.value = undefined;
+        if (release && destination && destination !== tab.id)
+          controls.reorderTab(tab.id, destination);
+      },
+      stopEscapePropagation: true,
+    };
+  });
 }
 provide(widgetFieldDrag, {
   start: (event, field) => begin(event, field),
@@ -565,7 +589,6 @@ provide(widgetFieldDrag, {
     if (next) emit('change', next);
   },
 });
-onBeforeUnmount(cancel);
 </script>
 <template>
   <div
@@ -641,24 +664,16 @@ onBeforeUnmount(cancel);
             v-if="editingSections"
             class="flex items-center gap-2 border-t border-default py-2"
             :data-card-section="tab.id"
-            @dragover="if (draggedSection) $event.preventDefault();"
-            @drop.prevent="
-              if (draggedSection) controls?.reorderTab(draggedSection, tab.id);
-              draggedSection = undefined;
-            "
           >
-            <span
-              draggable="true"
-              class="cursor-grab text-muted"
+            <button
+              type="button"
+              class="cursor-grab touch-none text-muted"
               :title="uiText('layoutsMoveSection')"
-              @dragstart="
-                draggedSection = tab.id;
-                $event.dataTransfer?.setData('text/plain', tab.id);
-              "
-              @dragend="draggedSection = undefined"
+              :aria-label="uiText('layoutsMoveSectionValue1', sectionTitle(tab, index))"
+              @pointerdown="beginSection($event, tab, index)"
             >
               <AppIcon name="grip-vertical" :size="16" />
-            </span>
+            </button>
             <UInput
               :key="sectionTitle(tab, index)"
               :default-value="sectionTitle(tab, index)"
@@ -752,6 +767,7 @@ onBeforeUnmount(cancel);
             <WidgetCanvas
               :collapsible-groups="collapsibleGroups"
               v-else
+              :board="board"
               :natural-rows="!board"
               :widgets="tab.widgets.filter((widget) => !widget.field || fields.has(widget.field))"
               :projection="projection"
