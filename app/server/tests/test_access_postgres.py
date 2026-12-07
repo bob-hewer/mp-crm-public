@@ -505,6 +505,7 @@ def test_field_redaction_and_query_oracles_are_denied() -> None:
             permit_test_user(),
             permit_test_user("update"),
             permit_test_user(scope="denied", field="secret"),
+            permit_test_user(scope="denied", field="recordId"),
         )
         await assign_test_role(harness, case)
         response = await _query(client, case)
@@ -517,6 +518,16 @@ def test_field_redaction_and_query_oracles_are_denied() -> None:
         )
         assert single.status_code == HTTPStatus.OK
         assert "secret" not in single.json()["values"]
+        assert single.json()["id"] == record_id
+        assert "recordId" not in single.json()
+        assert "recordId" not in response.json()["items"][0]
+        assert (
+            await _query(
+                client,
+                case,
+                {"filters": [{"field": "recordId", "op": "eq", "value": record_id}]},
+            )
+        ).status_code == HTTPStatus.FORBIDDEN
         filters = [{"field": "secret", "op": "eq", "value": "probe"}]
         assert (
             await _query(client, case, {"filters": filters})

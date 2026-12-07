@@ -2,7 +2,7 @@
 
 from dataclasses import replace
 from datetime import datetime
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from mp_crm.calculations.i_runtime import ICalculationRuntime
 from mp_crm.calculations.record_hook import require_runtime
@@ -38,7 +38,7 @@ from mp_crm.records.errors import (
     fail_not_found,
     fail_value,
 )
-from mp_crm.records.field_catalogue import record_field_values
+from mp_crm.records.field_catalogue import RECORD_ID_FIELD, record_field_values
 from mp_crm.records.field_editing import RecordEditGate
 from mp_crm.records.field_rules import validate_rule_values
 from mp_crm.records.filter_matcher import ConditionContext
@@ -240,6 +240,11 @@ class RecordWriter:
         pipeline_preparation: PipelinePreparation | None = None,
     ) -> RecordResult:
         """Create an active record at version one."""
+        identity = record_id or uuid4()
+        candidate = {
+            **(candidate_values if candidate_values is not None else values),
+            RECORD_ID_FIELD: str(identity),
+        }
 
         async def operation() -> RecordResult:
             await self._prepare_calculations()
@@ -250,7 +255,7 @@ class RecordWriter:
                 values,
                 None,
                 actor_id,
-                candidate_values,
+                candidate,
                 pipeline_preparation,
             )
             prepared = (
@@ -269,7 +274,7 @@ class RecordWriter:
                 actor_id=actor_id,
                 required_fields=required_fields,
                 draft={
-                    **(candidate_values or {}),
+                    **candidate,
                     **(pipeline.values if pipeline else {}),
                 },
                 root_initial=root_initial,
@@ -281,7 +286,7 @@ class RecordWriter:
                 definition,
                 normalized,
                 actor_id=mutation_author(actor_id),
-                record_id=record_id,
+                record_id=identity,
             )
             if entered_pipeline_stage(definition, None, normalized) or (
                 object_key == "Task" and normalized.get("boardId")
@@ -477,9 +482,14 @@ class RecordWriter:
                 actor_id,
                 draft=draft,
             )
+        envelope = (
+            {RECORD_ID_FIELD: str(draft[RECORD_ID_FIELD])}
+            if RECORD_ID_FIELD in draft
+            else {}
+        )
         validate_rule_values(
             definition,
-            normalized,
+            {**normalized, **envelope},
             {key: normalized[key] for key in supplied},
             required_fields=required,
         )
@@ -488,7 +498,7 @@ class RecordWriter:
         ):
             validate_rule_values(
                 definition,
-                normalized,
+                {**normalized, **envelope},
                 {key: normalized[key] for key in supplied},
                 required_fields=required,
             )

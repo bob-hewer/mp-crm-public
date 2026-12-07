@@ -40,6 +40,7 @@ const invalidate = useIdentityInvalidation();
 const busy = ref(false);
 const password = ref(false);
 const current = shallowRef(props.record);
+const draftRecordId = ref(props.record ? undefined : crypto.randomUUID());
 watch(
   () => props.record,
   (record) => {
@@ -50,6 +51,7 @@ watch(
       record.version >= current.value.version
     )
       current.value = record;
+    draftRecordId.value = record ? undefined : crypto.randomUUID();
   },
 );
 const sectionPrefix = useId();
@@ -109,9 +111,11 @@ async function savePending(values?: RecordValues) {
           submitted,
           labels.locale.value,
         );
-      else if (props.kind !== 'users') saved = await api.create(props.kind, submitted);
+      else if (props.kind !== 'users')
+        saved = await api.create(props.kind, submitted, draftRecordId.value);
       else throw new Error('User creation requires its credential command');
       current.value = saved;
+      draftRecordId.value = undefined;
       await nextTick();
       form.value?.reset();
       formDirty.value = false;
@@ -211,6 +215,7 @@ async function toggle() {
       v-else
       ref="form"
       :descriptor="source"
+      :draft-record-id="draftRecordId"
       :creation-number="titleNumber.data.value"
       :layout="kind === 'users' ? userCardLayout(source) : undefined"
       :original="current?.values"

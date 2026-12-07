@@ -78,11 +78,15 @@ class AccessCatalogue:
         actor_id: UUID,
         entity: AccessEntity,
         values: dict[str, object],
+        *,
+        record_id: UUID | None = None,
     ) -> RecordResult:
         async def operation() -> RecordResult:
             await self._authorize(actor_id, entity, "create")
             self._ordinary(values)
-            record = await self._writer.create(entity, values, actor_id=actor_id)
+            record = await self._writer.create(
+                entity, values, actor_id=actor_id, record_id=record_id
+            )
             await self._repository.advance_revision()
             return record
 

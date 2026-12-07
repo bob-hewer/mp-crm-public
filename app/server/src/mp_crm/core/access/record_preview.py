@@ -48,6 +48,8 @@ class AuthorizedRecordPreview:
         record_id: UUID | None = None,
         expected_version: int | None = None,
         time_zone: str = "UTC",
+        *,
+        draft_record_id: UUID | None = None,
     ) -> dict[str, object]:
         async def operation() -> dict[str, object]:
             if len(values) > MAX_PREVIEW_FIELDS:
@@ -66,7 +68,9 @@ class AuthorizedRecordPreview:
                 for key in values
             ):
                 raise AccessDeniedError
-            row = await self._row(decision, record_id, expected_version)
+            row = await self._row(
+                decision, record_id, expected_version, draft_record_id
+            )
             calculated = calendar_fields(
                 decision.definition, row.values, values, time_zone
             )
@@ -90,6 +94,7 @@ class AuthorizedRecordPreview:
         decision: RecordDecision,
         record_id: UUID | None,
         expected_version: int | None,
+        draft_record_id: UUID | None,
     ) -> RecordResult:
         if record_id is not None:
             # Preview evaluates the draft once. Loading existing virtual outputs
@@ -125,6 +130,7 @@ class AuthorizedRecordPreview:
                 and not field.computed
                 and field.type not in {"relation", "relation_many"}
             },
+            draft_record_id=draft_record_id,
         )
 
     async def _replacements(

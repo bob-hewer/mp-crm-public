@@ -5,6 +5,7 @@ import UButton from '@nuxt/ui/components/Button.vue';
 import { blocksCachedData } from '@core/http/errors';
 import { createCommandKey } from '@core/http/idempotency-key';
 import { useMobileLayout } from '@core/layouts/use-mobile-layout';
+import { recordFieldValues } from '@core/layouts/record-layout';
 import { computed, inject, ref, watch, type Component } from 'vue';
 import { useQuery, useQueryClient } from '@tanstack/vue-query';
 import { useObject, useLayout } from '../use-record-queries';
@@ -131,6 +132,12 @@ const favorite = ref(false);
 // Lifetime is the open creation form. Retries reuse a key only for the same
 // effective request, including destination, column and metadata revision.
 let attempt: { signature: string; key: string } | undefined;
+const draftRecordId = ref(crypto.randomUUID());
+function resetIdentity() {
+  attempt = undefined;
+  draftRecordId.value = crypto.randomUUID();
+}
+watch(() => props.objectKey, resetIdentity);
 const dirty = ref(false);
 const pipelineId = ref<string>();
 const pipelineValues = ref<Record<string, string>>({});
@@ -161,6 +168,7 @@ defineExpose({ requestLeave: leaving.requestLeave, cancel });
 async function cancel() {
   if (busy.value) return;
   if (props.card || props.discardOnCancel || (await leaving.requestLeave())) {
+    resetIdentity();
     changed(false);
     emit('cancel');
   }
@@ -225,7 +233,7 @@ async function save(values: RecordValues, notify = true): Promise<boolean> {
       throw new Error(translateUi('recordsTheSelectedValuesDoNotMeetThe'));
     let record: RecordEnvelope;
     if (command.value) {
-      record = await command.value.execute(values, labels.locale.value);
+      record = await command.value.execute(values, labels.locale.value, draftRecordId.value);
     } else {
       const spec = metadata.data.value?.ui.recordViews.kanban;
       const option = props.optionKey && spec?.enabled ? props.optionKey : undefined;
@@ -235,6 +243,7 @@ async function save(values: RecordValues, notify = true): Promise<boolean> {
         {
           objectKey: props.objectKey,
           modelRevision: descriptor.modelRevision,
+          recordId: draftRecordId.value,
           option,
           crmObject: props.crmObject,
           taskReminders: props.taskReminders,
@@ -257,6 +266,7 @@ async function save(values: RecordValues, notify = true): Promise<boolean> {
           attempt.key,
           effectiveZone(labels.timeZone.value),
           labels.locale.value,
+          draftRecordId.value,
         );
       } else
         record = await api.create(
@@ -268,13 +278,20 @@ async function save(values: RecordValues, notify = true): Promise<boolean> {
           labels.locale.value,
           props.crmObject,
           props.taskReminders?.length ? props.taskReminders : undefined,
+          draftRecordId.value,
         );
     }
-    if (props.filters?.length && outsideTextFilter(props.filters, { ...values, ...record.values }))
+    if (
+      props.filters?.length &&
+      outsideTextFilter(
+        props.filters,
+        recordFieldValues(descriptor.fields, record, { ...values, ...record.values }),
+      )
+    )
       notices.createdOutsideFilter(() =>
         router?.push(recordDetailRoute(props.objectKey, record.id)),
       );
-    attempt = undefined;
+    resetIdentity();
     if (favorite.value && favorites) {
       favorite.value = false;
       void favorites.favorite(record.objectKey, record.id, true).then(
@@ -383,6 +400,7 @@ async function save(values: RecordValues, notify = true): Promise<boolean> {
         :header-fields="!!cardKind"
         :explicit-save="card"
         :descriptor="descriptor"
+        :draft-record-id="draftRecordId"
         :form-layout="formLayout"
         :task-crm-object="crmObject"
         :task-board-id="taskPlacement?.boardId"

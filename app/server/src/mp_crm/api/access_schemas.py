@@ -1,12 +1,12 @@
 """Typed operation contracts; Group and Role fields remain generic values."""
 
 from dataclasses import replace
-from typing import Annotated, Literal
+from typing import Annotated, Literal, Self
 from uuid import UUID
 
 from pydantic import BaseModel, Field, JsonValue, model_validator
 
-from mp_crm.api.auth_schemas import CommandModel, HydratedRecordResponse
+from mp_crm.api.auth_schemas import CommandModel, HydratedRecordResponse, NewRecordId
 from mp_crm.api.payload_reuse_schemas import KnownRecordsRequest
 from mp_crm.core.access.models import (
     BindingState,
@@ -37,7 +37,11 @@ class ValuesRequest(CommandModel):
     )
 
 
-class CreateRecordRequest(ValuesRequest):
+class RecordCreationRequest(ValuesRequest):
+    record_id: NewRecordId | None = Field(default=None, alias="recordId")
+
+
+class CreateRecordRequest(RecordCreationRequest):
     task_reminders: ReminderRules = Field(
         default=(), alias="taskReminders", strict=False
     )
@@ -49,6 +53,16 @@ class PreviewRequest(ValuesRequest):
         default=None, alias="recordId"
     )
     expected_version: int | None = Field(default=None, alias="expectedVersion", gt=0)
+    draft_record_id: NewRecordId | None = Field(default=None, alias="draftRecordId")
+
+    @model_validator(mode="after")
+    def validate_draft_identity(self) -> Self:
+        if self.draft_record_id is not None and (
+            self.record_id is not None or self.expected_version is not None
+        ):
+            message = "A draftRecordId requires a create preview"
+            raise ValueError(message)
+        return self
 
 
 class VersionRequest(CommandModel):
@@ -156,6 +170,7 @@ class UpdateValuesRequest(VersionRequest):
 
 class CatalogueValuesRequest(CommandModel):
     values: dict[str, JsonValue]
+    record_id: NewRecordId | None = Field(default=None, alias="recordId")
 
 
 class CatalogueUpdateValuesRequest(CommandModel):

@@ -4,7 +4,7 @@ import hashlib
 from dataclasses import replace
 from datetime import datetime
 from typing import Literal, cast
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from mp_crm.calculations.calendar_fields import calendar_fields
 from mp_crm.core.access.decision import RecordDecision
@@ -85,8 +85,9 @@ class AuthorizedRecordCommands:
                     replay_record = self._record_from_payload(decision, replay[1])
                     await self._scope.require(decision, replay_record.id, "create")
                     return replay_record
+            record_id = command.record_id or uuid4()
             initial_values, pipeline, placement_fields = await self._creation_input(
-                decision, initial_values, actor_id, command.time_zone
+                decision, initial_values, actor_id, command.time_zone, record_id
             )
             values = split_record_values(
                 decision.definition, initial_values, creating=True
@@ -96,7 +97,10 @@ class AuthorizedRecordCommands:
                 values.scalars,
                 actor_id=actor_id,
                 title_locale=command.title_locale,
-                candidate_values=creation_candidate(decision, initial_values, actor_id),
+                candidate_values=creation_candidate(
+                    decision, initial_values, actor_id, record_id
+                ),
+                record_id=record_id,
                 pipeline_preparation=pipeline,
                 required_fields=self._required_create_fields(decision),
             )
@@ -147,8 +151,9 @@ class AuthorizedRecordCommands:
         """Validate already-mapped fields before publishing any new import fields."""
         require_model_revision(decision, command.model_revision)
         decision.validate_values(command.values, "create")
+        record_id = command.record_id or uuid4()
         values, pipeline, _ = await self._creation_input(
-            decision, command.values, actor_id, command.time_zone
+            decision, command.values, actor_id, command.time_zone, record_id
         )
         scalars = split_record_values(
             decision.definition, values, creating=True
@@ -159,7 +164,7 @@ class AuthorizedRecordCommands:
             actor_id=actor_id,
             title_locale=command.title_locale,
             required_fields=self._required_create_fields(decision),
-            draft=creation_candidate(decision, values, actor_id),
+            draft=creation_candidate(decision, values, actor_id, record_id),
             pipeline=pipeline,
         )
 
@@ -169,6 +174,7 @@ class AuthorizedRecordCommands:
         values: dict[str, object],
         actor_id: UUID,
         time_zone: str,
+        record_id: UUID,
     ) -> tuple[dict[str, object], PipelinePreparation | None, dict[str, object]]:
         definition = decision.definition
         values = dict(values)
@@ -186,7 +192,7 @@ class AuthorizedRecordCommands:
             None,
             values,
             time_zone,
-            creation_candidate(decision, values, actor_id),
+            creation_candidate(decision, values, actor_id, record_id),
         )
         return (
             (pipeline.values if pipeline is not None else values),
@@ -603,6 +609,8 @@ class AuthorizedRecordCommands:
                 rule.model_dump(mode="json", by_alias=True)
                 for rule in command.task_reminders
             ]
+        if command.record_id is not None:
+            request["recordId"] = str(command.record_id)
         if command.crm_object is not None:
             request["crmObject"] = command.crm_object
         if command.time_zone != "UTC":

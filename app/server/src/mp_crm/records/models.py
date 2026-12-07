@@ -185,6 +185,8 @@ class RecordResult:
     external_service_fields: tuple[str, ...] = ()
     subtask_counts: SubtaskCounts | None = None
     hidden_envelope_fields: tuple[str, ...] = ()
+    # A new preview uses a synthetic root for storage reads.
+    draft_record_id: UUID | None = None
 
 
 @dataclass(frozen=True, slots=True)

@@ -41,6 +41,7 @@
   "create": "Создать",
   "createInOptions": "Разрешить создание в колонках",
   "createLayout": "Создание",
+  "recordId": "UUID",
   "createdAt": "Дата создания",
   "createdBy": "Создал",
   "crmWorkspace": "CRM",

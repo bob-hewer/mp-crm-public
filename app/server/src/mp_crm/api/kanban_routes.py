@@ -128,6 +128,7 @@ async def create(
                 idempotency_key,
                 payload.time_zone,
                 payload.title_locale,
+                record_id=payload.record_id,
             ),
         ),
         record_objects=frozenset({object_key}),

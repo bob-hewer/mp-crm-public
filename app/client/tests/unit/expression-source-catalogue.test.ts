@@ -32,6 +32,7 @@ const source = object([
   field('day', 'date'),
   field('contact', 'relation'),
   field('projects', 'relation_many'),
+  field('recordId', 'short_text', { storage: 'envelope' }),
 ]);
 const contact = {
   ...object([field('amount', 'integer'), field('email', 'email')]),
@@ -118,6 +119,12 @@ describe('condition and analytics source catalogues', () => {
     expect(
       expressionSources(refs, { kind: 'short_text', many: true }).map((item) => item.value),
     ).toContain(emails);
+    expect(refs.find((item) => item.value === 'steps.read.recordId')?.type).toMatchObject({
+      kind: 'short_text',
+    });
+    expect(refs.find((item) => item.value === 'steps.read.id')?.type).toMatchObject({
+      kind: 'record_id',
+    });
     expect(refs.find((item) => item.value === 'steps.read.values.contact.id')?.type).toMatchObject({
       kind: 'record_id',
       objects: ['Contact'],

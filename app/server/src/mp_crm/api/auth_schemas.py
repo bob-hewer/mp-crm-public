@@ -1,8 +1,9 @@
 """HTTP command DTOs and generic record envelopes; NOT a duplicate User entity."""
 
-from typing import Literal, Self, cast
+from typing import Annotated, Literal, Self, cast
 
 from pydantic import (
+    UUID4,
     BaseModel,
     ConfigDict,
     Field,
@@ -14,6 +15,8 @@ from pydantic import (
 
 from mp_crm.records.models import RecordResult
 from mp_crm.records.serialization import record_payload
+
+NewRecordId = Annotated[UUID4, Field(strict=False)]
 
 
 class CommandModel(BaseModel):
@@ -78,6 +81,7 @@ class RecordResponse(BaseModel):
 
     object_key: str = Field(alias="objectKey")
     id: str
+    record_id: str | None = Field(default=None, alias="recordId")
     version: int
     model_revision: str = Field(alias="modelRevision")
     created_at: str | None = Field(default=None, alias="createdAt")
@@ -102,6 +106,7 @@ class RecordResponse(BaseModel):
     def serialize(self, handler: SerializerFunctionWrapHandler) -> dict[str, object]:
         result = cast("dict[str, object]", handler(self))
         for name, alias in (
+            ("record_id", "recordId"),
             ("created_at", "createdAt"),
             ("updated_at", "updatedAt"),
             ("created_by", "createdBy"),

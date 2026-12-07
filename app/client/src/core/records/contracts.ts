@@ -9,6 +9,7 @@ const baseRecordSchema = z.object({
   referenceReadable: z.boolean().optional(),
   objectKey: z.string(),
   id: z.string().uuid(),
+  recordId: z.string().uuid().optional(),
   version: z.number().int().positive(),
   createdBy: z.string().uuid().nullable().optional(),
   updatedBy: z.string().uuid().nullable().optional(),

@@ -8,6 +8,7 @@ from uuid import UUID
 
 from mp_crm.fields.value_presence import is_empty_value
 from mp_crm.records.errors import fail_value
+from mp_crm.records.field_catalogue import RECORD_ID_FIELD
 
 if TYPE_CHECKING:
     from uuid import UUID
@@ -17,15 +18,19 @@ if TYPE_CHECKING:
 
 
 def creation_candidate(
-    decision: RecordDecision, values: dict[str, object], actor: UUID
+    decision: RecordDecision,
+    values: dict[str, object],
+    actor: UUID,
+    record_id: UUID | None = None,
 ) -> dict[str, object]:
     """Preview the same internal self-owner initialization as record creation."""
     owner = decision.definition.owner_field
-    return (
-        values | {owner: str(actor)}
-        if owner and values.get(owner) is None
-        else dict(values)
-    )
+    candidate = dict(values)
+    if owner and values.get(owner) is None:
+        candidate[owner] = str(actor)
+    if record_id is not None:
+        candidate[RECORD_ID_FIELD] = str(record_id)
+    return candidate
 
 
 @dataclass(frozen=True, slots=True)

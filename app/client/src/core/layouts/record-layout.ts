@@ -27,7 +27,13 @@ export function auditProperty(
       return undefined;
   }
 }
-export function recordFieldValue(field: FieldDescriptor, record?: RecordEnvelope): unknown {
+export function recordFieldValue(
+  field: FieldDescriptor,
+  record?: RecordEnvelope,
+  draftRecordId?: string,
+): unknown {
+  if (field.storage === 'envelope' && field.key === 'recordId')
+    return (record ? record.recordId : draftRecordId) ?? null;
   const property =
     field.storage === 'envelope' || field.key.startsWith('$')
       ? auditProperty(field.key)
@@ -39,13 +45,14 @@ export function recordFieldValues(
   fields: readonly FieldDescriptor[],
   record?: RecordEnvelope,
   values: RecordValues = record?.values ?? {},
+  draftRecordId?: string,
 ): RecordValues {
   return {
     ...values,
     ...Object.fromEntries(
       fields
         .filter((field) => field.storage === 'envelope' && field.api.read)
-        .map((field) => [field.key, recordFieldValue(field, record)]),
+        .map((field) => [field.key, recordFieldValue(field, record, draftRecordId)]),
     ),
   };
 }
