@@ -348,9 +348,7 @@ test('task metrics renders a real column and opens the returned month filter', a
   await page.getByRole('combobox').click();
   await page.getByRole('option', { name: 'Поступившие задачи' }).click();
   const plot = page.locator('.analytics-chart__plot');
-  const { x, y } = await visibleMarkPoint(plot, '#6366f1');
-  await expect(plot).toBeVisible();
-  await page.mouse.click(x, y);
+  await plot.locator('svg rect[fill="#6366f1"]').first().click();
   await expect(page.locator('#opened')).toHaveText('1');
   await expect
     .poll(async () => JSON.parse((await page.locator('#route').innerText()) || '{}'))
