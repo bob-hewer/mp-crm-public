@@ -8,7 +8,7 @@ import os
 import subprocess
 import sys
 from http import HTTPStatus
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 from uuid import UUID, uuid4
 
 import pytest
@@ -166,8 +166,7 @@ def test_generated_field_fill_keeps_creation_order_and_existing_values(
             json={"modelRevision": oldest.model_revision, "values": {"name": "Second"}},
         )
         assert second.status_code == HTTPStatus.CREATED, second.text
-        fields = document()["fields"]
-        assert isinstance(fields, dict)
+        fields = cast("dict[str, object]", document()["fields"])
         fields |= {
             "sequence": {
                 "type": "auto_number",
@@ -205,7 +204,7 @@ def test_generated_field_fill_keeps_creation_order_and_existing_values(
             assert result.status_code == HTTPStatus.OK, result.text
             payload = result.json()["values"]
             assert isinstance(payload, dict)
-            return payload
+            return cast("dict[str, object]", payload)
 
         assert (await values(oldest.id)).get("sequence") is None
         worker = await harness.container.get(WorkerHost)
