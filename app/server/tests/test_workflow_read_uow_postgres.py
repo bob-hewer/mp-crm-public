@@ -9,13 +9,14 @@ from typing import TYPE_CHECKING, Literal
 from uuid import UUID, uuid4
 
 import pytest
+from sqlalchemy import text
 
 from mp_crm.core.execution.audit_reader import AuditReader
 from mp_crm.core.execution.job_administration import JobAdministration
 from mp_crm.core.identity.errors import IdentityAccessDeniedError
 from mp_crm.core.workflows.administration import WorkflowAdministration
 from mp_crm.core.workflows.executions import WorkflowExecutions
-from mp_crm.orm.calculations.locking import lock_calculations
+from mp_crm.orm.calculations.locking import CALCULATION_LOCK, lock_calculations
 from tests.execution_support import setup
 from tests.test_identity_postgres import run_identity_scenario
 from tests.test_workflow_runtime_postgres import definition, publish
@@ -42,6 +43,13 @@ Method = Literal[
     "workflow_save",
 ]
 WRITES = {"invoke", "control", "job_cancel", "workflow_save"}
+WAITING_ON_CALCULATION_FENCE = text(
+    "SELECT EXISTS (SELECT 1 FROM pg_locks waiter "
+    "WHERE waiter.locktype = 'advisory' AND NOT waiter.granted "
+    "AND waiter.classid = :class_id AND waiter.objid = :object_id "
+    "AND waiter.objsubid = 1 "
+    "AND pg_backend_pid() = ANY(pg_blocking_pids(waiter.pid)))"
+)
 
 
 @pytest.mark.parametrize(
@@ -100,14 +108,26 @@ def test_workflow_execution_calculation_fence(method: Method) -> None:
 
         started = perf_counter()
         blocked = False
-        async with harness.database.engine.begin() as holder:
+        async with (
+            asyncio.TaskGroup() as tasks,
+            harness.database.engine.begin() as holder,
+        ):
             await lock_calculations(holder, shared=True)
-            task = asyncio.ensure_future(operation(actor.id))
-            try:
-                await asyncio.wait_for(asyncio.shield(task), timeout=0.5)
-            except TimeoutError:
-                blocked = True
-        result = await task
+            task = tasks.create_task(operation(actor.id))
+            # A slow operation can still complete while the shared fence is held.
+            async with asyncio.timeout(10):
+                while not task.done():
+                    if await holder.scalar(
+                        WAITING_ON_CALCULATION_FENCE,
+                        {
+                            "class_id": CALCULATION_LOCK >> 32,
+                            "object_id": CALCULATION_LOCK & 0xFFFFFFFF,
+                        },
+                    ):
+                        blocked = True
+                        break
+                    await asyncio.sleep(0.01)
+        result = task.result()
         print(  # noqa: T201 - focused lock-contention baseline for DB-10
             json.dumps(
                 {
