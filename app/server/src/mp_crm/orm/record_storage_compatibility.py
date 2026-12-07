@@ -1,4 +1,4 @@
-"""Exact record-owner proof for the additive trash expiry index on reinstall."""
+"""Exact record-owner proofs for compatible storage changes on reinstall."""
 
 from __future__ import annotations
 
@@ -99,33 +99,38 @@ _TRASH_INDEX: dict[str, ContractValue] = {
         "postgresql_include": [],
     },
 }
-_CURRENT: IdentityContract = (
-    _LEGACY[0],
-    _LEGACY[1],
-    _LEGACY[2],
-    _LEGACY[3],
-    _LEGACY[4],
-    [
-        _LEGACY[5][0],
-        _TRASH_INDEX,
-        _LEGACY[5][1],
-    ],
-)
+_GENERATED_FILL_INDEX: dict[str, ContractValue] = {
+    "name": "ix_record_identity_generated_fill_order",
+    "unique": False,
+    "column_names": ["object_id", "created_at", "id"],
+    "include_columns": [],
+    "dialect_options": {"postgresql_include": []},
+}
+_WITH_TRASH_INDEXES: list[ContractValue] = [_LEGACY[5][0], _TRASH_INDEX, _LEGACY[5][1]]
+_CURRENT_INDEXES: list[ContractValue] = [
+    _LEGACY[5][0],
+    _GENERATED_FILL_INDEX,
+    _TRASH_INDEX,
+    _LEGACY[5][1],
+]
+_WITH_TRASH: IdentityContract = (*_LEGACY[:5], _WITH_TRASH_INDEXES)
+_CURRENT: IdentityContract = (*_LEGACY[:5], _CURRENT_INDEXES)
 
 
-def _trash_index_changes(
+def _record_identity_index_changes(
     expected: Mapping[str, str], current: Mapping[str, str]
 ) -> tuple[CompatibleServiceChange, ...]:
-    """Allow only the exact known index addition, retaining immutable receipts."""
+    """Allow only the known additive index changes, retaining immutable receipts."""
     before, after = expected.get("record_identity"), current.get("record_identity")
     if before is None or after is None:
         return ()
     try:
-        valid = (
-            ast.literal_eval(before) == _LEGACY and ast.literal_eval(after) == _CURRENT
-        )
+        installed, upgraded = ast.literal_eval(before), ast.literal_eval(after)
     except ValueError, SyntaxError:
         return ()
+    valid = (installed == _LEGACY and upgraded == _WITH_TRASH) or (
+        installed in (_LEGACY, _WITH_TRASH) and upgraded == _CURRENT
+    )
     return (CompatibleServiceChange("record_identity", before, after),) if valid else ()
 
 
@@ -179,6 +184,6 @@ def compatible_record_storage_changes(
     expected: Mapping[str, str], current: Mapping[str, str]
 ) -> tuple[CompatibleServiceChange, ...]:
     return (
-        *_trash_index_changes(expected, current),
+        *_record_identity_index_changes(expected, current),
         *_board_defaults_change(expected, current),
     )
