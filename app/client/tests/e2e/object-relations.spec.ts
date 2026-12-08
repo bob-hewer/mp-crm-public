@@ -58,7 +58,9 @@ test('unique sets combine a relation and a scalar in the general object settings
   await expect(page.getByRole('dialog')).toBeVisible();
 });
 
-async function expectInvalidSelector(control: Locator) {
+async function expectInvalidSelector(region: Locator, control: Locator) {
+  // The select can restore focus to its trigger after closing the popup.
+  await region.getByRole('heading', { name: 'Уникальные наборы полей' }).click();
   await expect(control).not.toBeFocused();
   await expect(control).toHaveAttribute('aria-invalid', 'true');
   const errorColor = await control.evaluate((trigger) => {
@@ -92,7 +94,7 @@ test('a rejected unique set stays selected until the corrected set is saved', as
   await expect(alert.locator('[data-slot="description"]')).toContainText('Название, Ответственный');
   await expect(alert).not.toContainText(/422|Проверьте конфигурацию|\{[^}]+\}/);
   await expect(alert.getByRole('button')).toHaveCount(0);
-  await expectInvalidSelector(control);
+  await expectInvalidSelector(region, control);
   await expect(control).toContainText('Название');
   await expect(control).toContainText('Ответственный');
   await expect(saved).toHaveCount(0);
@@ -122,7 +124,7 @@ test('a rejected unique set stays selected until the corrected set is saved', as
 
   await expect(alert.getByText('Ошибка валидации', { exact: true })).toBeVisible();
   await expect(alert).toHaveCount(0, { timeout: 8000 });
-  await expectInvalidSelector(control);
+  await expectInvalidSelector(region, control);
   await expect(control).toContainText('Название');
   await expect(region.getByText('Ответственный, Код', { exact: true })).toBeVisible();
   await page.reload();
@@ -764,6 +766,8 @@ test('an unpublished expression explains background recalculation without moving
   await choose(page, dialog.getByRole('combobox', { name: 'Тип', exact: true }), 'Выражение');
   const rebuild = dialog.getByRole('button', { name: 'Пересчитать все', exact: true });
   const save = dialog.getByRole('button', { name: 'Сохранить', exact: true });
+  // The preview adds a line to the centered dialog independently of the tooltip.
+  await expect(dialog.locator('output')).toHaveText(/\d/);
   const before = await save.boundingBox();
   const requests: string[] = [];
   page.on('request', (request) => {
