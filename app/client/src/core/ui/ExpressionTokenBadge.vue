@@ -1,8 +1,6 @@
 <script setup lang="ts">
 import { NodeViewWrapper, nodeViewProps } from '@tiptap/vue-3';
-import UBadge from '@nuxt/ui/components/Badge.vue';
-import { FieldGroupReset } from '@nuxt/ui/composables/useFieldGroup';
-import { fieldFocusClasses } from '@core/fields/field-theme';
+import ExpressionInlineTag from './ExpressionInlineTag.vue';
 
 const props = defineProps(nodeViewProps);
 
@@ -22,27 +20,16 @@ function remove(event: KeyboardEvent) {
 <template>
   <NodeViewWrapper
     as="span"
-    class="expression-inline-tag inline-flex max-w-full select-none align-baseline"
+    class="expression-inline-tag inline-flex max-w-full select-none align-middle"
     data-type="expressionToken"
     contenteditable="false"
   >
-    <FieldGroupReset>
-      <UBadge
-        as="button"
-        type="button"
-        color="primary"
-        variant="subtle"
-        :size="extension.options['badgeSize']()"
-        :label="String(node.attrs['label'])"
-        :title="node.attrs['title'] ?? node.attrs['label']"
-        :class="['min-w-0 max-w-full cursor-grab rounded-full py-0', fieldFocusClasses.button]"
-        :ui="{ label: 'truncate' }"
-        aria-keyshortcuts="Backspace Delete"
-        draggable="true"
-        data-drag-handle
-        @click="edit"
-        @keydown="remove"
-      />
-    </FieldGroupReset>
+    <ExpressionInlineTag
+      editable
+      :label="String(node.attrs['label'])"
+      :title="node.attrs['title']"
+      @click="edit"
+      @keydown="remove"
+    />
   </NodeViewWrapper>
 </template>

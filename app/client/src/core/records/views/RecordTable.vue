@@ -16,6 +16,7 @@ import {
   provide,
 } from 'vue';
 import { ScrollAreaRoot, ScrollAreaScrollbar, ScrollAreaThumb, ScrollAreaViewport } from 'reka-ui';
+import { scrollbarHideDelay } from '@core/ui/scrollbar';
 import { viewActivity } from '@core/runtime/view-activity';
 import QuietButton from '@core/ui/QuietButton.vue';
 import UCheckbox from '@nuxt/ui/components/Checkbox.vue';
@@ -344,7 +345,7 @@ function onTableScroll(event: Event) {
     clearTimeout(scrollTimer);
     scrollTimer = setTimeout(() => {
       scrollingAxis.value = undefined;
-    }, 700);
+    }, scrollbarHideDelay);
   }
   if (scrollLeft !== measuredScrollLeft) measureColumns();
 }
@@ -653,9 +654,9 @@ onScopeDispose(() => {
             :key="orientation"
             :orientation="orientation"
             :force-mount="scrollbarDrag?.orientation === orientation"
-            class="record-table-scrollbar"
+            class="record-table-scrollbar app-scrollbar-track"
             :class="{
-              'record-table-scrollbar--active':
+              'app-scrollbar-track--active':
                 scrollingAxis === orientation ||
                 scrollingAxis === 'both' ||
                 scrollbarDrag?.orientation === orientation,
@@ -668,7 +669,7 @@ onScopeDispose(() => {
             @wheel.passive.stop
             @mousedown.prevent
           >
-            <ScrollAreaThumb class="record-table-scrollbar-thumb" />
+            <ScrollAreaThumb class="record-table-scrollbar-thumb app-scrollbar-thumb" />
           </ScrollAreaScrollbar>
         </div>
       </div>
@@ -954,38 +955,6 @@ onScopeDispose(() => {
 .record-table-scrollbar-overlay {
   position: absolute;
   pointer-events: none;
-}
-.record-table-scrollbar {
-  pointer-events: auto;
-  opacity: 0;
-  touch-action: none;
-  user-select: none;
-  transition: opacity 120ms ease;
-}
-.record-table-scrollbar[data-state='hidden'] {
-  visibility: hidden;
-}
-.record-table-scrollbar--active,
-.record-table-scrollbar-overlay:not([data-scrolling-axis])
-  .record-table-scrollbar:is(:hover, :active) {
-  opacity: 1;
-}
-/* While another axis moves, hide the other thumb without an overlapping fade. */
-.record-table-scrollbar-overlay[data-scrolling-axis]
-  .record-table-scrollbar:not(.record-table-scrollbar--active) {
-  transition-duration: 0s;
-}
-.record-table-scrollbar[data-orientation='horizontal'] {
-  --reka-scroll-area-thumb-height: 100%;
-  height: 8px;
-}
-.record-table-scrollbar[data-orientation='vertical'] {
-  --reka-scroll-area-thumb-width: 100%;
-  width: 8px;
-}
-.record-table-scrollbar-thumb {
-  border-radius: 6px;
-  background: #9b9b9b;
 }
 .table-column-placeholder {
   background: color-mix(in srgb, var(--brand) 6%, var(--surface));

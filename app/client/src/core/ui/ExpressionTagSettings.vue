@@ -6,7 +6,7 @@ import type { FieldSize } from '@core/fields/field-theme';
 import UInput from '@nuxt/ui/components/Input.vue';
 import UModal from '@nuxt/ui/components/Modal.vue';
 import NumericInput from '@core/fields/views/NumericInput.vue';
-import USelectMenu from '@nuxt/ui/components/SelectMenu.vue';
+import ExpressionSourcePicker from './ExpressionSourcePicker.vue';
 import USelect from '@nuxt/ui/components/Select.vue';
 import {
   expressionDatePart,
@@ -98,11 +98,11 @@ function setFormula(value: string) {
         </UFormField>
         <template v-else-if="editing.kind === 'field'">
           <UFormField :label="t('field')" :size="size">
-            <USelectMenu
-              value-key="value"
-              :items="[...sources]"
+            <ExpressionSourcePicker
+              :items="sources"
+              :placeholder="t('field')"
               :model-value="editing.path"
-              @update:model-value="setField(String($event))"
+              @update:model-value="setField"
             />
           </UFormField>
           <UFormField v-if="copyModes" :label="t('settingsLookupMode')" :size="size">

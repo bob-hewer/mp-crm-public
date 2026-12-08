@@ -2,14 +2,16 @@
 import { translateUi } from '@core/i18n/ui-text';
 
 import { initialFilterOperator, newFilterRow } from './filter-draft';
-import { computed } from 'vue';
+import { computed, ref } from 'vue';
 import ExpressionInput from '@core/ui/ExpressionInput.vue';
+import type { ExpressionMenuItem } from '@core/ui/expression-menu';
 import { expressionSourceText } from '@core/formulas/expression-source';
 import { versionedConditionFunctions } from '@core/formulas/local-expression';
 import { newConditionExpression } from './dynamic-value';
 import { formulaFunctions } from '@core/formulas/expression-parser';
 import ExpressionSourcePicker from '@core/ui/ExpressionSourcePicker.vue';
 import USelect from '@nuxt/ui/components/Select.vue';
+import UModal from '@nuxt/ui/components/Modal.vue';
 import type { ConditionMetadata, ConditionSourceField } from './condition-types';
 import { useLabels } from '@core/i18n/use-labels';
 import type { FilterDraft, FilterValueSlot } from './filter-draft';
@@ -58,24 +60,35 @@ function reference(key: string) {
 const subjectSource = computed(() =>
   row.value.left ? expressionSourceText(row.value.left.$expr) : reference(row.value.field),
 );
-const subjectChoices = computed(() => {
-  const picker = props.metadata.subjectPicker;
-  if (!picker) return [];
-  // In reference mode any scope can be selected. A formula runs within its chosen record.
-  const allowed =
-    row.value.left && subjectSource.value.trim()
-      ? picker.choices.filter((item) => item.scope === picker.scope)
-      : picker.choices;
-  return [
-    ...allowed.filter((item) => item !== selectedSubject.value),
-    ...(selectedSubject.value ? [selectedSubject.value] : []),
-  ].map((item) => ({
-    value: item.value,
-    insertion: reference(item.field.key),
-    label: item.label,
-    tokenLabel: item.tokenLabel,
-  }));
+const subjectOptions = computed(() => props.metadata.subjectPicker?.choices ?? options.value);
+const subjectEditorOpen = ref(false);
+const subjectActions = computed<ExpressionMenuItem[]>(() => {
+  if (!props.metadata.subjectPicker) return [];
+  const actions: ExpressionMenuItem[] = [
+    {
+      label: labels.t('expressionEditSource'),
+      icon: 'i-tabler-math-function',
+      onSelect: () => (subjectEditorOpen.value = true),
+    },
+  ];
+  if (row.value.left) {
+    actions.push({
+      label: labels.t('filtersUseFieldValue'),
+      onSelect: () => (row.value.left = undefined),
+    });
+  }
+  return actions;
 });
+const subjectChoices = computed(() =>
+  (props.metadata.subjectPicker?.choices ?? [])
+    .filter((item) => item.scope === props.metadata.subjectPicker?.scope)
+    .map((item) => ({
+      value: item.value,
+      insertion: reference(item.field.key),
+      label: item.label,
+      tokenLabel: item.tokenLabel,
+    })),
+);
 const subjectFunctions = computed(() => {
   if (['relation', 'relation_many'].includes(descriptor(row.value.field).resultType)) return [];
   return typeof (
@@ -110,11 +123,7 @@ const unfinished = new Map<string, FilterDraft<TBinding>>();
 function changeSubject(value: string) {
   const choice = props.metadata.subjectPicker?.choices.find((item) => item.value === value);
   const previous = selectedSubject.value;
-  if (!choice) return;
-  if (choice.value === previous?.value) {
-    row.value.left = undefined;
-    return;
-  }
+  if (!choice || choice.value === previous?.value) return;
   if (previous) unfinished.set(previous.value, { ...row.value });
   row.value = { ...(unfinished.get(value) ?? newFilterRow(choice.field)), id: row.value.id };
   emit('subjectScope', choice.scope);
@@ -151,28 +160,33 @@ function updateRow(value: FilterDraft<TBinding>) {
 }
 </script>
 <template>
-  <ExpressionInput
-    v-if="metadata.subjectPicker"
-    fixed-fx
-    raw
-    tagged
-    size="md"
-    :label="labels.t('field')"
-    :accessible-label="labels.t('field')"
-    :model-value="subjectSource"
-    :choices="subjectChoices"
-    :functions="subjectFunctions"
-    :pick-reference="row.left && subjectSource.trim() ? undefined : changeSubject"
-    :fx-label="labels.t('field')"
-    @update:model-value="setSubjectSource"
-  />
   <ExpressionSourcePicker
-    v-else
     :placeholder="labels.t('field')"
-    :items="options"
-    :model-value="row.field"
-    @update:model-value="changedField(row, $event)"
+    :items="subjectOptions"
+    :model-value="metadata.subjectPicker ? selectedSubject?.value : row.field"
+    :actions="subjectActions"
+    :icon="row.left ? 'i-tabler-math-function' : undefined"
+    @update:model-value="metadata.subjectPicker ? changeSubject($event) : changedField(row, $event)"
   />
+  <UModal
+    v-if="metadata.subjectPicker"
+    v-model:open="subjectEditorOpen"
+    :title="labels.t('expressionEditSource')"
+  >
+    <template #body>
+      <ExpressionInput
+        raw
+        tagged
+        size="md"
+        :label="labels.t('field')"
+        :accessible-label="labels.t('field')"
+        :model-value="subjectSource"
+        :choices="subjectChoices"
+        :functions="subjectFunctions"
+        @update:model-value="setSubjectSource"
+      />
+    </template>
+  </UModal>
   <USelect
     :items="operators(row.field)"
     :model-value="row.op"

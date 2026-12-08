@@ -48,6 +48,7 @@
   "filtersThisFilterDoesNotSupportTheSelected": "This filter does not support the selected grouping.",
   "filtersThisFilterSupportsExplicitlySelectedValuesOnly": "This filter supports explicitly selected values only.",
   "filtersUnavailableRelatedRecordType": "Unavailable related record type",
+  "filtersUseFieldValue": "Use field value",
   "filtersUseLegacyRules": "Use previous calculation rules",
   "filtersUseVersionedRules": "Use new calculation rules",
   "filtersUsesResource": "Uses resource",

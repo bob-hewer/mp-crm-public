@@ -250,23 +250,6 @@ watch(layoutEditorAllowed, (available) => {
   if (!available) ui.layoutEditorMode = false;
 });
 
-const scrollTimers = new Map<HTMLElement, ReturnType<typeof setTimeout>>();
-function showScrollbar(event: Event) {
-  if (!(event.target instanceof HTMLElement)) return;
-  const element = event.target;
-  clearTimeout(scrollTimers.get(element));
-  element.classList.add('is-scrolling');
-  scrollTimers.set(
-    element,
-    setTimeout(() => {
-      element.classList.remove('is-scrolling');
-      scrollTimers.delete(element);
-    }, 700),
-  );
-}
-onBeforeUnmount(() => {
-  for (const timer of scrollTimers.values()) clearTimeout(timer);
-});
 watch(
   () => [route.params['recordId'], route.query['record']],
   () => {
@@ -426,7 +409,7 @@ watch(
         :layout-editor-available="layoutEditorAvailable"
         @chat="ui.chatOpen = !ui.chatOpen"
       />
-      <div class="app-body" @scroll.capture="showScrollbar">
+      <div class="app-body">
         <div class="app-content">
           <component :is="settingsActive ? SettingsShell : 'div'">
             <RouterView v-slot="{ Component, route: currentRoute }">

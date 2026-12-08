@@ -222,7 +222,8 @@ test('workflow tags use the shared settings to change kind and keep long labels 
   );
   await fieldTag.click();
   await settings.getByRole('button', { name: 'Поле', exact: true }).click();
-  await page.getByRole('option', { name: 'Триггер → price', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Триггер', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'price', exact: true }).click();
   await settings.getByRole('button', { name: 'Сохранить', exact: true }).click();
   const priceTag = fieldLabel.getByRole('button', { name: 'price', exact: true });
   await expect(priceTag).toHaveAttribute('title', 'Триггер → price');
@@ -245,8 +246,7 @@ test('workflow tags use the shared settings to change kind and keep long labels 
         const editor = tag.closest('[contenteditable=true]')!;
         return (
           tag.getBoundingClientRect().right <= editor.getBoundingClientRect().right &&
-          tag.querySelector<HTMLElement>('[data-slot="label"]')!.scrollWidth >
-            tag.querySelector<HTMLElement>('[data-slot="label"]')!.clientWidth
+          tag.scrollWidth > tag.clientWidth
         );
       }),
     )
@@ -298,7 +298,7 @@ test('human assignment keeps typed User results, templates, keyboard completion 
   await page
     .getByRole('button', { name: 'Кому отправить задание: вставить поле', exact: true })
     .click();
-  await page.getByRole('treeitem', { name: 'Найти пользователя', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Найти пользователя', exact: true }).click();
   await page.locator('[data-source="steps.read-user.id"]').click();
   expect((await config(page))['assigneeId']).toEqual({
     $expr: versioned('ref("steps.read-user.id")'),
@@ -350,9 +350,9 @@ test('human assignment keeps typed User results, templates, keyboard completion 
     joined.getByRole('button', { name: 'Заголовок задания: выражение', exact: true }),
   );
   await page.getByRole('button', { name: 'Заголовок задания: вставить поле', exact: true }).click();
-  await page.getByRole('treeitem', { name: 'Триггер', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Триггер', exact: true }).click();
   await expect(page.locator('[data-source="trigger.price"]')).toBeVisible();
-  await page.getByRole('treeitem', { name: 'price', exact: true }).press('Escape');
+  await page.getByRole('menuitem', { name: 'price', exact: true }).press('Escape');
   await expect(title).toBeFocused();
   await page.screenshot({ path: info.outputPath('human-expression.png'), fullPage: true });
   expect(errors).toEqual([]);
@@ -466,9 +466,9 @@ test('the expression insertion menu opens under its button near the right edge',
   expect(Math.abs(frame.x - popup.x)).toBeLessThan(2);
   expect(popup.y - frame.y - frame.height).toBeCloseTo(5, 0);
 
-  await menu.getByRole('treeitem', { name: 'Функции', exact: true }).click();
-  await page.getByRole('treeitem', { name: 'Математические', exact: true }).click();
-  await page.getByRole('treeitem', { name: 'FLOOR(…)', exact: true }).click();
+  await menu.getByRole('menuitem', { name: 'Функции', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Математические', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'FLOOR(…)', exact: true }).click();
   await expect(field.getByRole('textbox')).toContainText('floor()');
   await expect(menu).toBeHidden();
 });
@@ -556,7 +556,7 @@ test('workflow filter Fx clears a context preset and restores the literal draft'
   const fx = page.getByRole('button', { name: 'startsAt: выражение', exact: true });
   await fx.click();
   await page.getByRole('button', { name: 'startsAt: вставить поле', exact: true }).click();
-  await page.getByRole('treeitem', { name: 'Текущие дата и время', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Текущие дата и время', exact: true }).click();
   await expect(fx).toHaveAttribute('aria-pressed', 'true');
   await expect(page.getByRole('spinbutton')).toHaveCount(0);
   await fx.click();
@@ -591,10 +591,14 @@ test('filter literals and expressions use one outline with Fx after the other ac
   await expect(textFx).toHaveAttribute('aria-pressed', 'true');
   await expect(text!.getByRole('textbox')).toBeFocused();
   await expectRightmostFx(textFrame, textFx);
-  await text!.getByRole('button', { name: /вставить поле/ }).click();
-  await page.getByRole('treeitem', { name: 'Функции', exact: true }).click();
-  await page.getByRole('treeitem', { name: 'Текстовые', exact: true }).click();
-  await page.getByRole('treeitem', { name: 'CONCAT(…)', exact: true }).click();
+  const picker = text!.getByRole('button', { name: /вставить поле/ });
+  await textOperator.focus();
+  await expect(picker).toHaveCSS('box-shadow', (await inputGeometry(textOperator)).stroke);
+  await expect(textFx).toHaveCSS('box-shadow', (await inputGeometry(textOperator)).stroke);
+  await picker.click();
+  await page.getByRole('menuitem', { name: 'Функции', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Текстовые', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'CONCAT(…)', exact: true }).click();
   await expect(text!.getByRole('textbox')).toHaveText('concat()');
   await textOperator.focus();
   await expect(textFrame).toHaveCSS('box-shadow', 'none');

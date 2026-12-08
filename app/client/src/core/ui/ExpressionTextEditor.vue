@@ -5,7 +5,6 @@ import { Plugin, PluginKey } from '@tiptap/pm/state';
 import { closeHistory } from '@tiptap/pm/history';
 import { VueNodeViewRenderer, type Editor as VueEditor } from '@tiptap/vue-3';
 import { exitSuggestion } from '@tiptap/suggestion';
-import UBadge from '@nuxt/ui/components/Badge.vue';
 import UEditor from '@nuxt/ui/components/Editor.vue';
 import UEditorSuggestionMenu, {
   type EditorSuggestionMenuProps,
@@ -26,6 +25,7 @@ import {
   updateExpressionDocument,
 } from './expression-document';
 import type { ExpressionToken } from './expression-token';
+import ExpressionInlineTag from './ExpressionInlineTag.vue';
 import ExpressionTokenBadge from './ExpressionTokenBadge.vue';
 
 export interface ExpressionCompletion {
@@ -75,7 +75,6 @@ const {
   emitFormBlur,
 } = useFormField<{ size?: FieldSize }>(props);
 const resolvedSize = computed(() => ((groupSize.value ?? formSize.value) === 'sm' ? 'sm' : 'md'));
-const badgeSize = () => (resolvedSize.value === 'sm' ? 'xs' : 'sm');
 const initialDocument = expressionDocument(props.value, props.tokens);
 const readonlyContent = computed(
   () => expressionDocument(props.value, props.tokens).content?.[0]?.content,
@@ -167,7 +166,7 @@ const token = Node.create({
   group: 'inline',
   atom: true,
   draggable: true,
-  addOptions: () => ({ badgeSize, onEdit: editTag }),
+  addOptions: () => ({ onEdit: editTag }),
   addAttributes: () => ({
     source: { default: '' },
     label: { default: '' },
@@ -391,14 +390,10 @@ defineExpose({ focus, focusRange, selection, replace, element: () => editor.valu
   <div v-if="formDisabled" :class="rootClass" :aria-label="label" aria-disabled="true">
     <div class="w-full min-w-0 whitespace-pre-wrap wrap-anywhere">
       <template v-for="(node, index) in readonlyContent" :key="index">
-        <UBadge
+        <ExpressionInlineTag
           v-if="node.type === tokenType"
-          :size="badgeSize()"
-          color="primary"
-          variant="subtle"
-          class="max-w-full rounded-full py-0"
           :label="String(node.attrs?.['label'])"
-          :ui="{ label: 'truncate' }"
+          :title="node.attrs?.['title']"
         />
         <br v-else-if="node.type === breakType" />
         <template v-else>{{ node.text }}</template>

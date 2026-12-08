@@ -2,6 +2,86 @@ html {
   scrollbar-gutter: auto;
 }
 
+:root {
+  --app-scrollbar-size: 8px;
+  --app-scrollbar-radius: 6px;
+  --app-scrollbar-color: #9b9b9b;
+}
+.app-scrollbar-track {
+  pointer-events: auto;
+  opacity: 0;
+  touch-action: none;
+  user-select: none;
+  transition: opacity 120ms ease;
+}
+.app-scrollbar-track[data-state='hidden'] {
+  visibility: hidden;
+}
+.app-scrollbar-track--active,
+:not([data-scrolling-axis]) > .app-scrollbar-track:is(:hover, :active) {
+  opacity: 1;
+}
+[data-scrolling-axis] > .app-scrollbar-track:not(.app-scrollbar-track--active) {
+  transition-duration: 0s;
+}
+.app-scrollbar-track[data-orientation='horizontal'] {
+  --reka-scroll-area-thumb-height: 100%;
+  height: var(--app-scrollbar-size);
+}
+.app-scrollbar-track[data-orientation='vertical'] {
+  --reka-scroll-area-thumb-width: 100%;
+  width: var(--app-scrollbar-size);
+}
+.app-scrollbar-thumb {
+  border-radius: var(--app-scrollbar-radius);
+  background: var(--app-scrollbar-color);
+}
+.menu-overlay-viewport {
+  scrollbar-width: none !important;
+}
+.menu-overlay-viewport::-webkit-scrollbar {
+  display: none;
+}
+
+.app-menu-viewport {
+  --app-native-scrollbar-size: var(--app-scrollbar-size);
+}
+:is(.app-body *, .app-menu-viewport) {
+  scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
+}
+:is(.app-body *, .app-menu-viewport).is-scrolling {
+  scrollbar-color: var(--app-scrollbar-color) transparent;
+}
+:is(.app-body *, .app-menu-viewport)::-webkit-scrollbar {
+  width: var(--app-native-scrollbar-size, 6px);
+  height: var(--app-native-scrollbar-size, 6px);
+}
+:is(.app-body *, .app-menu-viewport)::-webkit-scrollbar-thumb {
+  background: transparent;
+  border-radius: var(--app-scrollbar-radius);
+}
+:is(.app-body *, .app-menu-viewport).is-scrolling::-webkit-scrollbar-thumb {
+  background: var(--app-scrollbar-color);
+}
+:is(.app-body *, .app-menu-viewport)::-webkit-scrollbar-track,
+:is(.app-body *, .app-menu-viewport)::-webkit-scrollbar-corner {
+  background: transparent;
+}
+:is(.app-body *, .app-menu-viewport)::-webkit-scrollbar-button {
+  display: none;
+  width: 0;
+  height: 0;
+}
+/* Chromium's standard scrollbar properties override its custom thumb and buttons. */
+@supports selector(::-webkit-scrollbar) {
+  :is(.app-body *, .app-menu-viewport),
+  :is(.app-body *, .app-menu-viewport).is-scrolling {
+    scrollbar-width: auto;
+    scrollbar-color: auto;
+  }
+}
+
 /* Field chrome is clickable; text selection belongs to the focused editor. */
 :is(
   .record-field-heading,

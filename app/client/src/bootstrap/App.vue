@@ -8,6 +8,7 @@ import ApplicationUpdate from '@core/ui/ApplicationUpdate.vue';
 import PageMessageHost from '@core/ui/PageMessageHost.vue';
 import NotificationHost from '@core/ui/NotificationHost.vue';
 import NotificationCenter from '@core/ui/NotificationCenter.vue';
+import { useApplicationScrollbars } from '@core/ui/scrollbar';
 import { useNotifications } from '@core/ui/use-notifications';
 import { ru, en } from '@nuxt/ui/locale';
 import { useLabels } from '@core/i18n/use-labels';
@@ -18,6 +19,7 @@ const props = defineProps<{
   startup: StartupState;
 }>();
 const labels = useLabels();
+useApplicationScrollbars();
 provideUiText(labels.t, () => labels.locale.value);
 const nuxtLabelGroups = [
   'alert',

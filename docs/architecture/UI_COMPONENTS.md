@@ -11,6 +11,7 @@ This is the field design reference for MP CRM. Field layout, state and actions a
 - [Documents and media](#documents-and-media)
 - [Generated and calculated fields](#generated-and-calculated-fields)
 - [Expression fields](#expression-fields)
+- [Filter fields and dropdown menus](#filter-fields-and-dropdown-menus)
 - [Field configuration and specialized forms](#field-configuration-and-specialized-forms)
 - [Local icons](#local-icons) and [pointer drag](#pointer-drag)
 
@@ -60,7 +61,7 @@ Use the [registered control](../../app/client/src/core/fields/FieldControl.vue) 
 | Open, call, email or clear a scalar | Internal trailing `UButton variant="link"` controls. A menu input uses its native clear action. Required values have no action to clear the last value. On a password input, trailing holds the show/hide toggle. |
 | Remove a collection value | Native deletion for editable tags. A list row has a delete button as a separate `UFieldGroup` segment. Adding and removing a row act on one value and preserve the other rows and their drafts. |
 | Reference actions | After the selected value, place open target, expanded selection, unlink (×) and then Fx when offered. Omit actions the context disallows. Whenever selection and × coexist, selection immediately precedes ×. References have no copy button. |
-| Fx | Always the last segment, supplied via [FieldSegments](../../app/client/src/core/ui/FieldSegments.vue). The source picker, clear or other field actions precede it. Its pressed state survives blur and remains distinguishable by color with the ordinary contour visible. |
+| Fx | Always the last segment, supplied via [FieldSegments](../../app/client/src/core/ui/FieldSegments.vue). The source picker, clear or other field actions precede it. Its pressed state survives blur and uses the accent on the icon and fill. The picker and Fx retain the value's neutral outline. The group uses the error outline when invalid. |
 | Save feedback | The editing session exposes in-flight and successful saves. The field host can display status next to its label or use the control's loading state. Action buttons have localized accessible names. Copy, expand and navigation do not themselves write the value. |
 
 `UFieldGroup` joins its children's edges. The value grows within the available width. Icon-only action segments are square in a single-line field. In a wrapping group the segments stretch vertically with the content. The group supplies placement only. Its children own the outline and joined corners. The invalid color applies to the whole segmented control, including Fx. A nested leading selector uses `FieldGroupReset` when needed to keep the outer group's edge rules from leaking into it.
@@ -150,15 +151,21 @@ Generation and calculation have their own [reservation](FIELDS.md#generated-valu
 
 ## Expression fields
 
-The [expression field](../../app/client/src/core/ui/ExpressionInput.vue) serves calculated-field and Formula authoring, filter and rule operands, and workflow mappings. It supplies `UEditor` with a plain-text schema and atomic inline Tiptap nodes. This allows editable text and a caret **between** tags. Ordinary value arrays use InputTags, whose text input follows the selected items.
+The [expression field](../../app/client/src/core/ui/ExpressionInput.vue) serves calculated-field and Formula authoring, filter and rule operands, and workflow mappings. It supplies `UEditor` with a plain-text schema and atomic inline Tiptap nodes. Text and the caret can sit between tags. Inline tags use the same Reka item primitives and Nuxt UI item theme as InputTags. They keep the library's rectangular shape and align with the surrounding text. Backspace and Delete remove a tag at the caret. The expression tag has no separate remove button. Ordinary value arrays use `UInputTags` with a text input after the selected items.
 
-- **Appearance.** The adapter resolves the installed InputTags theme for the actual group, size, variant, error and color. It supplies the result to the editor and removes document prose spacing. An atom displays its short label in a `UBadge`. A disabled source renders static text and badges without contenteditable. The caret uses the foreground color in either color scheme.
+- **Appearance.** The adapter resolves the installed InputTags theme for the actual group, size, variant, error and color. It supplies the result to the editor and removes document prose spacing. A disabled source renders static text and the same InputTags items without contenteditable. The caret uses the foreground color in either color scheme.
 - **Editing.** The document adapter maps source offsets to editor positions. It retains source spelling, whitespace, escapes, delimiters and incomplete input. Text selection, IME, undo/redo, paste, token dragging and atomic Backspace/Delete work across text and tokens. A token has no delete cross. Selecting it opens shared settings for its kind and allowed parameters. A nested formula uses the same expression field.
-- **Finding a source.** `UEditorSuggestionMenu` completes the text at the active caret. The separate picker opens a searchable `UTree` below the whole field for grouped functions and data sources. Choosing a leaf restores focus and inserts at the saved selection. Each consumer supplies allowed sources, operations and result types.
+- **Finding a source.** `UEditorSuggestionMenu` completes the text at the active caret. The separate picker opens a searchable `UDropdownMenu` below the whole field. A group of functions or sources opens a separate submenu at each level. Search includes nested leaves and shows their full paths. Choosing a leaf restores focus and inserts at the saved selection. Each consumer supplies allowed sources, operations and result types.
 - **Persistence.** The edit document is an internal representation. The value passed to the runtime is the original source with its version or binding envelope. Preserve both drafts when switching literal/Fx. In particular a decimal literal can contain significant digits and trailing zeros that would be lost through numeric conversion.
 - **Result type.** A string tag outside a calculation block makes an Expression a template. A lone `{{ … }}` block retains the inferred scalar type. Arithmetic null, concatenation null and division errors follow the applicable published evaluation profile. See the [calculation contracts](CALCULATIONS.md#expression-templates) for the precise syntax, permissions and engine differences.
 
 [Editor](../../app/client/src/core/ui/ExpressionTextEditor.vue) · [Document and positions](../../app/client/src/core/ui/expression-document.ts) · [Tag settings](../../app/client/src/core/ui/ExpressionTagSettings.vue) · [Source picker](../../app/client/src/core/ui/ExpressionInsertMenu.vue)
+
+## Filter fields and dropdown menus
+
+Every condition uses the same searchable field dropdown for its left operand. Relation values, linked fields and any further levels available in the context open through Nuxt UI submenus. A rule that accepts an expression as its left operand offers **Edit expression source** in that same dropdown. An Fx icon marks an expression. **Use field value** replaces it with the selected field. Selecting the same field preserves the expression, and switching between subjects retains each subject's draft while the rule is open. The right operand keeps its type-specific input and uses the shared insertion menu wherever expressions are available.
+
+Dropdowns keep search and actions visible while their items scroll. The application uses the record table's scrollbar color, dimensions and 700 ms hide delay. It hides the track and arrow buttons. The table and expression menus use Reka overlay tracks, including inside submenus. Other Nuxt UI dropdowns keep the widget's scroll viewport and apply the same scrollbar appearance and timing through the shared theme. The browser controls the gutter on those native viewports. [Filter condition](../../app/client/src/core/filters/FilterConditionEditor.vue) · [Scrollbar styles](../../app/client/src/styles/foundation.css)
 
 ## Field configuration and specialized forms
 

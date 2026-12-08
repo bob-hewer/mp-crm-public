@@ -10,6 +10,7 @@ import { displayVersion } from './build/app-version.ts';
 
 const root = fileURLToPath(new URL('.', import.meta.url));
 const workspace = fileURLToPath(new URL('..', import.meta.url));
+const scrollableMenu = { slots: { viewport: 'app-menu-viewport' } };
 
 function bundledFontNotice(): Plugin {
   return {
@@ -96,7 +97,15 @@ export default defineConfig(({ command }) => ({
           },
         },
       },
-      ui: { colors: { primary: 'neutral', neutral: 'zinc' }, icons: uiIcons },
+      ui: {
+        colors: { primary: 'neutral', neutral: 'zinc' },
+        icons: uiIcons,
+        dropdownMenu: scrollableMenu,
+        contextMenu: scrollableMenu,
+        select: scrollableMenu,
+        selectMenu: scrollableMenu,
+        inputMenu: scrollableMenu,
+      },
     }),
   ],
   resolve: {

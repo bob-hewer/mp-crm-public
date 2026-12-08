@@ -2445,42 +2445,6 @@ span > .user-reference-avatar {
   width: 100%;
   resize: none;
 }
-.app-body * {
-  scrollbar-width: thin;
-  scrollbar-color: transparent transparent;
-}
-.app-body .is-scrolling {
-  scrollbar-color: #9b9b9b transparent;
-}
-.app-body *::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
-}
-.app-body *::-webkit-scrollbar-thumb {
-  background: transparent;
-  border-radius: 6px;
-}
-.app-body .is-scrolling::-webkit-scrollbar-thumb {
-  background: #9b9b9b;
-}
-.app-body *::-webkit-scrollbar-track,
-.app-body *::-webkit-scrollbar-corner {
-  background: transparent;
-}
-.app-body *::-webkit-scrollbar-button {
-  display: none;
-  width: 0;
-  height: 0;
-}
-/* Chromium's standard scrollbar properties override its custom thumb and buttons. */
-@supports selector(::-webkit-scrollbar) {
-  .app-body *,
-  .app-body .is-scrolling {
-    scrollbar-width: auto;
-    scrollbar-color: auto;
-  }
-}
-
 .docked-record-pane .record-comments-chat__composer {
   max-height: none;
   overflow: visible;

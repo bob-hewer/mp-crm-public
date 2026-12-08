@@ -48,6 +48,7 @@
   "filtersThisFilterDoesNotSupportTheSelected": "Этот фильтр не поддерживает выбранную группировку условий.",
   "filtersThisFilterSupportsExplicitlySelectedValuesOnly": "Этот фильтр поддерживает только явно выбранные значения.",
   "filtersUnavailableRelatedRecordType": "Недоступный тип связанной записи",
+  "filtersUseFieldValue": "Использовать значение поля",
   "filtersUseLegacyRules": "Использовать прежние правила вычисления",
   "filtersUseVersionedRules": "Использовать новые правила вычисления",
   "filtersUsesResource": "Использует ресурс",

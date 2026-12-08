@@ -612,7 +612,7 @@ test('numeric mappings offer only compatible predecessor results', async ({ page
     'Создать запись → Служебные поля → Версия записи',
     'Создать запись → quantity',
   ]);
-  await available.getByRole('treeitem', { name: 'Создать запись → quantity', exact: true }).click();
+  await available.getByRole('menuitem', { name: 'Создать запись → quantity', exact: true }).click();
   await expect(
     page.getByRole('textbox', { name: 'quantity: текст выражения', exact: true }),
   ).toContainText('quantity');

@@ -153,8 +153,9 @@ it('removes just the focused tag with Backspace and returns focus to the express
   await flushPromises();
   const tag = view.get('.expression-inline-tag');
   expect(tag.findAll('button')).toHaveLength(1);
-  const label = tag.get('button');
-  expect(label.text()).toBe('Название');
+  expect(tag.find('input, [data-slot="itemDelete"]').exists()).toBe(false);
+  const label = tag.get('[data-slot="item"] > button');
+  expect(label.get('[data-slot="itemText"]').text()).toBe('Название');
   await label.trigger('keydown', { key: 'Backspace' });
   expect(value.value).toEqual({ $template: 'Заказ  на {{ trigger.price }}.' });
   expect(view.findAll('.expression-inline-tag')).toHaveLength(1);

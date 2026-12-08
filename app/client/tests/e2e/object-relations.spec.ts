@@ -912,7 +912,7 @@ test('a single expression block previews numeric and date values', async ({ page
   );
 });
 
-test('the expression catalog opens a searchable tree under the field', async ({ page }) => {
+test('the expression catalog opens searchable submenus under the field', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 1000 });
   await open(page, 'Order');
   await page.getByRole('tab', { name: 'Поля', exact: true }).click();
@@ -930,22 +930,31 @@ test('the expression catalog opens a searchable tree under the field', async ({ 
   expect(Math.abs(popup.x - bounds.x)).toBeLessThan(2);
   expect(popup.y - bounds.y - bounds.height).toBeCloseTo(5, 0);
 
-  const tree = catalog.getByRole('tree');
-  await tree.getByRole('treeitem', { name: 'Функции', exact: true }).click();
-  await tree.getByRole('treeitem', { name: 'Математические', exact: true }).click();
-  await expect(tree.getByRole('treeitem', { name: 'ROUND(…)', exact: true })).toBeVisible();
+  const functions = catalog.getByRole('menuitem', { name: 'Функции', exact: true });
+  await functions.focus();
+  await functions.press('ArrowRight');
+  const math = page.getByRole('menuitem', { name: 'Математические', exact: true });
+  await math.focus();
+  await math.press('ArrowRight');
+  const round = page.getByRole('menuitem', { name: 'ROUND(…)', exact: true });
+  await expect(round).toBeVisible();
+  await expect(catalog.getByRole('menuitem', { name: 'ROUND(…)', exact: true })).toHaveCount(0);
   await expect(search).toBeVisible();
-  await tree.getByRole('treeitem', { name: 'Математические', exact: true }).click();
-  await expect(tree.getByRole('treeitem', { name: 'ROUND(…)', exact: true })).toHaveCount(0);
+  const mathMenu = page.getByRole('menu', { name: 'Математические', exact: true });
+  const viewport = mathMenu.locator('[data-slot="viewport"]');
+  const scrollbar = mathMenu.locator('[data-menu-scrollbar]');
+  await expect(viewport).toHaveCSS('scrollbar-width', 'none');
+  await viewport.evaluate((element) => {
+    element.scrollTop += 120;
+  });
+  await expect(scrollbar).toHaveCSS('opacity', '1');
+  await expect(scrollbar).toHaveCSS('opacity', '0');
 
-  await tree
-    .getByRole('treeitem', { name: 'Дата и время', exact: true })
-    .and(tree.locator('[aria-level="1"]'))
-    .click();
-  await expect(tree.getByRole('treeitem', { name: 'Год', exact: true })).toBeVisible();
-  await tree.getByRole('treeitem', { name: 'Поля записи', exact: true }).click();
-  await tree.getByRole('treeitem', { name: 'Ответственный', exact: true }).click();
-  const name = tree.getByRole('treeitem', { name: 'Имя', exact: true });
+  await catalog.getByRole('menuitem', { name: 'Дата и время', exact: true }).click();
+  await expect(page.getByRole('menuitem', { name: 'Год', exact: true })).toBeVisible();
+  await catalog.getByRole('menuitem', { name: 'Поля записи', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Ответственный', exact: true }).click();
+  const name = page.getByRole('menuitem', { name: 'Имя', exact: true });
   await expect(name).toBeVisible();
   await name.click();
   const fieldTag = dialog
@@ -957,7 +966,7 @@ test('the expression catalog opens a searchable tree under the field', async ({ 
   await insert.click();
   await search.fill('Ответственный → Имя');
   await expect(
-    tree.getByRole('treeitem', { name: 'Поля записи → Ответственный → Имя', exact: true }),
+    catalog.getByRole('menuitem', { name: 'Поля записи → Ответственный → Имя', exact: true }),
   ).toBeVisible();
   await search.press('Escape');
 
@@ -988,7 +997,7 @@ test('a field rule can explicitly select and retain the new calculation rules', 
   await rule.getByRole('button', { name: 'Подставить значение', exact: true }).click();
   const picker = rule.getByRole('button', { name: '{{ выражение }}: вставить поле', exact: true });
   await picker.click();
-  await page.getByRole('treeitem', { name: 'Использовать новые правила вычисления' }).click();
+  await page.getByRole('menuitem', { name: 'Использовать новые правила вычисления' }).click();
   const expression = rule.getByRole('textbox', {
     name: '{{ выражение }}: текст выражения',
     exact: true,
@@ -1000,7 +1009,7 @@ test('a field rule can explicitly select and retain the new calculation rules', 
   await expect(expression).toHaveText(source);
   await picker.click();
   await expect(
-    page.getByRole('treeitem', { name: 'Использовать прежние правила вычисления' }),
+    page.getByRole('menuitem', { name: 'Использовать прежние правила вычисления' }),
   ).toBeVisible();
   await picker.press('Escape');
   await rule.getByRole('button', { name: 'Применить', exact: true }).click();
@@ -1049,9 +1058,11 @@ for (const example of [
     await fieldDialog.getByRole('button', { name: 'Некорректно, если', exact: true }).click();
     const rule = page.getByRole('dialog', { name: 'Некорректно, если', exact: true });
     await rule.getByRole('button', { name: 'Подставить значение', exact: true }).click();
-    await rule.getByRole('button', { name: '{{ выражение }}: вставить поле', exact: true }).click();
-    for (const [depth, name] of example.menu.entries())
-      await page.getByRole('treeitem', { name, exact: true, level: depth + 1 }).click();
+    await chooseMenuPath(
+      page,
+      rule.getByRole('button', { name: '{{ выражение }}: вставить поле', exact: true }),
+      ...example.menu,
+    );
     await rule.getByRole('button', { name: 'Применить', exact: true }).click();
     await fieldDialog.getByRole('button', { name: 'Сохранить', exact: true }).click();
     const message = fieldDialog.getByRole('textbox', { name: 'Сообщение при отказе' });
@@ -1111,18 +1122,13 @@ test('invalid-if groups keep the owner field fixed and create versioned expressi
   await invalidIf.click();
   const rule = page.getByRole('dialog', { name: 'Некорректно, если', exact: true });
   await choose(page, rule.getByRole('combobox').first(), 'ИЛИ — любое условие');
-  const subject = rule.getByRole('textbox', { name: 'Поле', exact: true });
-  await expect(subject).toContainText('Проверяемое поле');
-  await rule.getByRole('button', { name: 'Поле', exact: true }).click();
-  await expect(subject).toBeFocused();
-  await expect(rule.getByRole('button', { name: 'Поле', exact: true })).toHaveAttribute(
-    'aria-pressed',
-    'true',
+  await expect(rule.getByRole('button', { name: 'Поле', exact: true })).toHaveText(
+    'Проверяемое поле',
   );
-  await rule.getByRole('button', { name: 'Подставить значение', exact: true }).click();
   const leftSource =
     'concat(ref("currentRecord.values.candidate"), "currentRecord.values.candidate")';
-  await subject.fill(leftSource);
+  await editSubjectExpression(page, rule, leftSource);
+  await rule.getByRole('button', { name: 'Подставить значение', exact: true }).click();
   const source = 'concat("prefix", null)';
   await rule
     .getByRole('textbox', { name: '{{ выражение }}: текст выражения', exact: true })
@@ -1156,12 +1162,32 @@ test('invalid-if groups keep the owner field fixed and create versioned expressi
   });
 });
 
+async function chooseMenuPath(page: Page, trigger: Locator, ...path: string[]) {
+  let menuTrigger = trigger;
+  for (const name of path) {
+    await menuTrigger.click();
+    const id = await menuTrigger.getAttribute('aria-controls');
+    menuTrigger = page.locator(`[id="${id}"]`).getByRole('menuitem', { name, exact: true });
+  }
+  await menuTrigger.click();
+}
 async function chooseSubject(page: Page, rule: Locator, ...path: string[]) {
-  await rule.getByRole('button', { name: 'Поле: вставить поле', exact: true }).first().click();
-  const search = page.getByPlaceholder('Найти поле или шаг', { exact: true });
-  await search.fill(path.join(' → '));
-  await page.getByRole('treeitem', { name: path.join(' → '), exact: true }).click();
-  await expect(search).toBeHidden();
+  const trigger = rule.getByRole('button', { name: 'Поле', exact: true });
+  await chooseMenuPath(page, trigger, ...path);
+  await expect(trigger).toHaveText(path.join(' → '));
+}
+
+async function subjectExpression(page: Page, rule: Locator) {
+  const caption = 'Редактировать исходный текст выражения';
+  await chooseMenuPath(page, rule.getByRole('button', { name: 'Поле', exact: true }), caption);
+  return page.getByRole('dialog', { name: caption, exact: true });
+}
+
+async function editSubjectExpression(page: Page, rule: Locator, source: string) {
+  const expression = await subjectExpression(page, rule);
+  await expression.getByRole('textbox', { name: 'Поле', exact: true }).fill(source);
+  await expression.getByRole('button', { name: 'Close', exact: true }).click();
+  await expect(expression).toBeHidden();
 }
 
 test('relation validation offers typed record operands for the relation being edited', async ({
@@ -1179,13 +1205,18 @@ test('relation validation offers typed record operands for the relation being ed
   }
   await dialog.getByRole('button', { name: 'Некорректно, если', exact: true }).click();
   const rule = page.getByRole('dialog', { name: 'Некорректно, если', exact: true });
-  const left = rule.getByRole('textbox', { name: 'Поле', exact: true });
-  await expect(left.getByTitle('Ответственный → Значение связи')).toHaveText('Ответственный');
+  const left = rule.getByRole('button', { name: 'Поле', exact: true });
+  await expect(left.getByTitle('Ответственный → Значение связи')).toHaveText(
+    'Ответственный → Значение связи',
+  );
   await chooseSubject(page, rule, 'Ответственный', 'Имя');
   await expect(left.getByTitle('Ответственный → Имя')).toBeVisible();
   await chooseSubject(page, rule, 'Ответственный', 'Значение связи');
-  await rule.getByRole('button', { name: 'Подставить значение', exact: true }).click();
-  await page.getByRole('treeitem', { name: 'Ответственный', level: 1, exact: true }).click();
+  await chooseMenuPath(
+    page,
+    rule.getByRole('button', { name: 'Подставить значение', exact: true }),
+    'Ответственный',
+  );
   await rule.getByRole('button', { name: 'Применить', exact: true }).click();
   await dialog.getByRole('textbox', { name: 'Сообщение при отказе' }).fill('Проверьте назначение.');
   await dialog.getByRole('button', { name: 'Сохранить', exact: true }).click();
@@ -1237,7 +1268,7 @@ for (const example of [
     const openRule = () => field.getByRole('button', { name: /^Некорректно, если/ }).click();
     await openRule();
     const rule = page.getByRole('dialog', { name: 'Некорректно, если', exact: true });
-    const left = rule.getByRole('textbox', { name: 'Поле', exact: true });
+    const left = rule.getByRole('button', { name: 'Поле', exact: true });
     await expect(left.getByTitle(example.field + ' → Значение связи')).toBeVisible();
     await chooseSubject(page, rule, example.field, example.left);
     if (example.object === 'Payment') {
@@ -1259,7 +1290,7 @@ for (const example of [
     );
     await rule.getByRole('button', { name: 'Подставить значение', exact: true }).click();
     const expressions = rule.locator('.settings-filter-columns .expression-input');
-    await expect(expressions).toHaveCount(2);
+    await expect(expressions).toHaveCount(1);
     for (const control of await expressions.all()) {
       await expect(control.locator('.workflow-fx-segment')).toHaveAttribute('aria-pressed', 'true');
       await expect(control.getByRole('textbox')).toBeVisible();
@@ -1270,9 +1301,11 @@ for (const example of [
         Math.abs(last - (await control.boundingBox())!.x - (await control.boundingBox())!.width),
       ).toBeLessThan(3);
     }
-    await rule.getByRole('button', { name: '{{ выражение }}: вставить поле', exact: true }).click();
-    for (const [level, name] of example.tree.entries())
-      await page.getByRole('treeitem', { name, level: level + 1, exact: true }).click();
+    await chooseMenuPath(
+      page,
+      rule.getByRole('button', { name: '{{ выражение }}: вставить поле', exact: true }),
+      ...example.tree,
+    );
     await rule.getByRole('button', { name: 'Применить', exact: true }).click();
     const message = field.getByRole('textbox', { name: 'Сообщение при отказе' });
     await message.fill('Проверьте сумму');
@@ -1319,7 +1352,7 @@ test('polymorphic validation keeps separate condition drafts per target', async 
   await chooseSubject(page, rule, 'context', 'Project', 'Название');
   await expect(value).toHaveValue('reserved');
   const formula = 'concat(ref("currentRecord.values.name"), "x")';
-  await rule.getByRole('textbox', { name: 'Поле', exact: true }).fill(formula);
+  await editSubjectExpression(page, rule, formula);
   await rule.getByRole('button', { name: 'Применить' }).click();
   await field
     .getByRole('textbox', { name: 'Сообщение при отказе' })
@@ -1342,7 +1375,21 @@ test('polymorphic validation keeps separate condition drafts per target', async 
   });
   await page.getByRole('button', { name: 'context', exact: true }).click();
   await field.getByRole('button', { name: /^Некорректно, если/ }).click();
-  await expect(rule.getByRole('textbox', { name: 'Поле', exact: true })).toContainText('concat(');
+  await chooseSubject(page, rule, 'context', 'Project', 'Название');
+  const savedExpression = await subjectExpression(page, rule);
+  await expect(savedExpression.getByRole('textbox', { name: 'Поле', exact: true })).toContainText(
+    'concat(',
+  );
+  await savedExpression.getByRole('button', { name: 'Close', exact: true }).click();
+  await chooseMenuPath(
+    page,
+    rule.getByRole('button', { name: 'Поле', exact: true }),
+    'Использовать значение поля',
+  );
+  const fieldValue = await subjectExpression(page, rule);
+  await expect(fieldValue.getByRole('textbox', { name: 'Поле', exact: true })).toHaveText(
+    'Название',
+  );
 });
 
 test('filter operands and removal share one desktop row in field settings', async ({ page }) => {

@@ -40,8 +40,6 @@ const props = withDefaults(
     textTemplate?: boolean;
     fxLabel?: string;
     fixedFx?: boolean;
-    /** A single-reference operand replaces its source until the user enables formula editing. */
-    pickReference?: (value: string) => void;
     preview?: string;
     maxLength?: number;
     disabled?: boolean;
@@ -183,11 +181,6 @@ function insertText(value: string, back = 0) {
   insert(value, caret.value.start, caret.value.end, back);
 }
 function insertSource(source: EditorSource) {
-  if (props.pickReference) {
-    close();
-    props.pickReference(source.value);
-    return;
-  }
   const expression = props.sourceInsertion
     ? props.sourceInsertion(source)
     : (source.insertion ?? source.value);
@@ -299,11 +292,6 @@ function saveTag(tag: Tag) {
   const change = tagChange(tag);
   if (!change) return;
   editing.value = undefined;
-  if (props.pickReference && tag.kind === 'field' && tag.path) {
-    props.pickReference(tag.path);
-    restoreEditorFocus();
-    return;
-  }
   const { start, end, value } = change;
   if (props.modelValue.slice(start, end) === value) restoreEditorFocus();
   else insert(value, start, end);
