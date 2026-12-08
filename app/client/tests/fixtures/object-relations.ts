@@ -8,9 +8,11 @@ import ui from '@nuxt/ui/vue-plugin';
 import UApp from '@nuxt/ui/components/App.vue';
 import EntityEditor from '@platform/configuration/views/EntityEditor.vue';
 import ConfigurationSaveStatus from '@platform/configuration/views/ConfigurationSaveStatus.vue';
+import PageMessageHost from '@core/ui/PageMessageHost.vue';
 import NotificationHost from '@core/ui/NotificationHost.vue';
 import { createRuntime } from '../../src/bootstrap/runtime';
 import { field, object } from '../unit/fixtures';
+import { ApiError } from '@core/http/errors';
 import type { IHttpClient } from '@core/http/i-http-client';
 import { metadataPort, preferencesPort, resourcesPort } from '@core/runtime/ports';
 import { MetadataApi } from '@core/metadata/metadata-api';
@@ -112,6 +114,11 @@ const initial: ConfigurationBundle = {
   },
 };
 const scenario = new URLSearchParams(location.search);
+if (scenario.has('duplicate-set')) {
+  const order = initial.entities.find((entity) => entity.key === 'Order')!;
+  order.fields['code'] = { type: 'short_text' };
+  initial.translations['ru']!.entities.Order!.fields['code'] = 'Код';
+}
 if (scenario.has('legacy-formula')) {
   const contact = initial.entities.find((entity) => entity.key === 'Contact')!;
   contact.fields['duration'] = {
@@ -235,6 +242,34 @@ const http: IHttpClient = {
     const body = options?.body;
     if (path.endsWith('/configuration/resources')) {
       const bundle = applyFixtureResources(current, body);
+      if (
+        scenario.has('duplicate-set') &&
+        bundle.entities
+          .find((entity) => entity.key === 'Order')
+          ?.indexes?.some(
+            (index) =>
+              index.unique &&
+              index.fields.length === 2 &&
+              index.fields.includes('name') &&
+              index.fields.includes('assignee'),
+          )
+      ) {
+        throw new ApiError(
+          422,
+          'UNIQUE_SET_DUPLICATE',
+          'Existing records have the same combination of values for name, assignee.',
+          undefined,
+          {
+            fields: ['name', 'assignee'],
+            validationMessage: {
+              field: 'indexes',
+              row: null,
+              key: 'uniqueSetDuplicateValues',
+              values: ['name, assignee'],
+            },
+          },
+        );
+      }
       current = { revision: String(Number(current.revision) + 1), bundle: cloneJson(bundle) };
       sessionStorage.setItem(storageKey, JSON.stringify(current));
       return decoder.parse({
@@ -337,7 +372,8 @@ runtime.cache.setQueryData(sessionKey, {
   },
 });
 const app = createApp({
-  render: () => h(UApp, {}, { default: () => h(NotificationHost, {}, () => h(Harness)) }),
+  render: () =>
+    h(UApp, {}, { default: () => h(NotificationHost, {}, () => [h(Harness), h(PageMessageHost)]) }),
 });
 app.use(createPinia());
 app.use(VueQueryPlugin, { queryClient: runtime.cache });

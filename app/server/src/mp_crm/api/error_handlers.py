@@ -74,6 +74,8 @@ from mp_crm.records.errors import (
     FutureReservationsError,
     IdempotencyKeyExpiredError,
     IncompleteSubtasksError,
+    IndexStorageConflictError,
+    LocalizedDefinitionError,
     LocalizedValidationError,
     ModelVersionConflictError,
     ObjectNotFoundError,
@@ -84,6 +86,9 @@ from mp_crm.records.errors import (
     TaskHierarchyCycleError,
     TaskParentCompletedError,
     TrashRetentionExpiredError,
+    UniqueSetDefinitionError,
+    UniqueSetDuplicateError,
+    UniqueSetProtectedError,
     ValidationRuleError,
     VersionConflictError,
 )
@@ -125,6 +130,10 @@ _ERROR_POLICIES: tuple[
     (ConfigurationInvalidError, 422, "CONFIGURATION_INVALID", None),
     (ConfigurationConflictError, 409, "CONFIGURATION_CONFLICT", None),
     (ConfigurationUnavailableError, 503, "CONFIGURATION_UNAVAILABLE", None),
+    (IndexStorageConflictError, 409, "INDEX_STORAGE_CONFLICT", None),
+    (UniqueSetDuplicateError, 422, "UNIQUE_SET_DUPLICATE", None),
+    (UniqueSetProtectedError, 422, "UNIQUE_SET_PROTECTED", None),
+    (UniqueSetDefinitionError, 422, "UNIQUE_SET_INVALID", None),
     (DefinitionError, 422, "CONFIGURATION_INVALID", None),
     (ExecutionConflictError, 409, "EXECUTION_CONFLICT", None),
     (ExecutionNotFoundError, 404, "NOT_FOUND", None),
@@ -285,6 +294,11 @@ async def expected_error(
             details: dict[str, object] | None = (
                 {"issues": error.issues[:_MAX_VALIDATION_REASONS]}
                 if isinstance(error, BackupDependencyError)
+                else {
+                    "fields": list(error.fields),
+                    "validationMessage": error.message_details(),
+                }
+                if isinstance(error, LocalizedDefinitionError)
                 else None
             )
             return error_response(

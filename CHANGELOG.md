@@ -4,6 +4,10 @@
 
 ### Added
 
+- Administrators can permanently delete a single record from the trash or empty the selected object’s trash. Unique field set validation identifies duplicates in the trash.
+
+- Configure unique combinations of scalar fields and single-valued relations on an object. Concurrent writes and changes from the inverse relation obey the same constraint.
+
 - Show the system UUID in field settings and make it available in tables, cards, filters and expressions, including before a new record is saved.
 - Add read-only UUID and Numerator fields with configurable generation and an action to fill empty values in existing records. Backups preserve Numerator counters.
 - Add Expression fields with Excel-style arithmetic and functions, editable tags, draft previews and background recalculation that retains assigned numbers.
@@ -22,6 +26,10 @@
 
 ### Fixed
 
+- Preserve the selection when a unique field set is rejected. Object settings highlight the field and show the server’s reason below the page header.
+
+- Bound expression-block parsing time on the client and server when an unfinished expression contains quoted text.
+- Keep card fields and working-hours controls in place when showing validation errors. Contact links use the saved value after editing.
 - Show monthly task charts at their intended height and keep tooltip labels and values readable in compact widgets.
 - Use the configured date format in both display and editing. Keep table values aligned and preserve the row background while editing.
 - Reverse a column or card layout drag using the displaced item's current position.

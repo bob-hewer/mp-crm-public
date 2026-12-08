@@ -23,9 +23,7 @@ if TYPE_CHECKING:
     from formualizer import ASTNode
 
 SOURCE_PART = re.compile(r'"(?:[^"]|"")*"|\[@([A-Za-z0-9_-]{1,64})\]')
-BLOCK_OR_TAG = re.compile(
-    r'\{\{((?:"(?:[^"]|"")*"|\}(?!\})|[^"\}])*)\}\}|\[@([A-Za-z0-9_-]{1,64})\]'
-)
+OPENING = re.compile(r"\{\{|\[@([A-Za-z0-9_-]{1,64})\]")
 MAX_NODES = 256
 EXCEL_DATE_EPOCH = date(1899, 12, 31)
 EXCEL_1900_LEAP_DAY = 60
@@ -73,15 +71,50 @@ class ExcelExpression:
     result: str
 
 
+@dataclass(frozen=True, slots=True)
+class _SourceToken:
+    start: int
+    end: int
+    kind: str
+    value: str
+
+
+def _source_tokens(source: str) -> list[_SourceToken]:
+    # The nearest closing delimiter depends on whether we start inside a string.
+    # Each quote swaps the two states; an escaped double quote swaps them twice.
+    ends: dict[int, int] = {}
+    outside: int | None = None
+    inside: int | None = None
+    for i in reversed(range(len(source))):
+        if source[i] == '"':
+            outside, inside = inside, outside
+        elif source.startswith("}}", i):
+            outside = i + 2
+        elif outside is not None and source.startswith("{{", i):
+            ends[i] = outside
+    tokens: list[_SourceToken] = []
+    pos = 0
+    while match := OPENING.search(source, pos):
+        start, pos = match.span()
+        if match[1]:
+            tokens.append(_SourceToken(start, pos, "tag", match[1]))
+        elif start in ends:
+            pos = ends[start]
+            tokens.append(
+                _SourceToken(start, pos, "block", source[start + 2 : pos - 2])
+            )
+    return tokens
+
+
 def expression_tag_ids(source: str) -> set[str]:
     tags: set[str] = set()
-    for item in BLOCK_OR_TAG.finditer(source):
-        if item[2] is not None:
-            tags.add(item[2])
+    for token in _source_tokens(source):
+        if token.kind == "tag":
+            tags.add(token.value)
         else:
             tags.update(
                 match[1]
-                for match in SOURCE_PART.finditer(item[1])
+                for match in SOURCE_PART.finditer(token.value)
                 if match[1] is not None
             )
     return tags
@@ -194,28 +227,31 @@ def _formula(source: str, types: dict[str, str]) -> ExcelPart:
 
 
 def compile_excel(source: str, types: dict[str, str]) -> ExcelExpression:
-    body = source.strip().removeprefix("=").strip()
-    block = BLOCK_OR_TAG.fullmatch(body)
-    if block is not None and block[1] is not None:
-        part = _formula(block[1], types)
-        return ExcelExpression((part,), RESULT_TYPES.get(part.result, "short_text"))
-    items = tuple(BLOCK_OR_TAG.finditer(source))
+    items = _source_tokens(source)
+    if items and items[0].kind == "block":
+        first = items[0]
+        if (
+            source[: first.start].strip() in {"", "="}
+            and not source[first.end :].strip()
+        ):
+            part = _formula(first.value, types)
+            return ExcelExpression((part,), RESULT_TYPES.get(part.result, "short_text"))
     text = any(
-        match[2] is not None and types.get(match[2]) == "string" for match in items
+        item.kind == "tag" and types.get(item.value) == "string" for item in items
     )
     if not text:
         part = _formula(source, types)
         return ExcelExpression((part,), RESULT_TYPES.get(part.result, "short_text"))
     parts: list[ExcelPart] = []
     end = 0
-    for match in items:
-        if match.start() > end:
-            parts.append(ExcelPart("text", source[end : match.start()]))
-        if match[2] is not None:
-            parts.append(ExcelPart("tag", match[2]))
+    for item in items:
+        if item.start > end:
+            parts.append(ExcelPart("text", source[end : item.start]))
+        if item.kind == "tag":
+            parts.append(ExcelPart("tag", item.value))
         else:
-            parts.append(_formula(match[1], types))
-        end = match.end()
+            parts.append(_formula(item.value, types))
+        end = item.end
     if end < len(source):
         parts.append(ExcelPart("text", source[end:]))
     return ExcelExpression(tuple(parts), "short_text")

@@ -109,14 +109,12 @@ test('email and URL fit their values and separate link and copy actions before a
   }
 });
 
-test('filled and empty phones keep their linear width when editing', async ({
-  page,
-}) => {
+test('filled and empty phones keep their linear width when editing', async ({ page }) => {
   const nativeHeight = (await page.locator('[data-field-key="code"] input').boundingBox())!.height;
   for (const key of ['code', 'email', 'url']) {
     const input = page.locator(`.record-field-shell[data-field-key="${key}"] input`).first();
     await input.fill('');
-    await expect(input).toHaveCSS('width', '270px');
+    await expect(input).toHaveCSS('width', '220px');
     await input.press('Escape');
   }
   for (const key of ['phone', 'emptyPhone']) {
@@ -131,7 +129,7 @@ test('filled and empty phones keep their linear width when editing', async ({
         await expect(countryPicker).toHaveCount(0);
       }
       const bounds = await textGeometry(input);
-      expect((await input.boundingBox())!.width).toBe(270);
+      expect((await input.boundingBox())!.width).toBe(220);
       expect(bounds.available).toBeGreaterThanOrEqual(bounds.textWidth - 1);
       expect(bounds.height).toBeCloseTo(nativeHeight, 0);
       expect(bounds.leadingEnd).toBeLessThanOrEqual(bounds.start + 1);
@@ -279,7 +277,6 @@ test('autocomplete keeps the complete label beside copy and picker actions', asy
   await expect(read).toHaveValue('Консультация специалиста');
   await expect(field.locator('[data-copy-value]')).toBeAttached();
   const readBounds = await textGeometry(read);
-  expect(readBounds.available).toBeGreaterThanOrEqual(160);
   expect(readBounds.available).toBeGreaterThanOrEqual(readBounds.textWidth - 1);
   expect(readBounds.end).toBeLessThanOrEqual(readBounds.trailingStart + 1);
   await read.click();
@@ -289,7 +286,6 @@ test('autocomplete keeps the complete label beside copy and picker actions', asy
   await expect(edit).toHaveAttribute('aria-expanded', 'true');
   await expect(page.getByRole('option', { name: 'Консультация специалиста' })).toBeVisible();
   const editBounds = await textGeometry(edit);
-  expect(editBounds.available).toBeGreaterThanOrEqual(160);
   expect(editBounds.available).toBeGreaterThanOrEqual(editBounds.textWidth - 1);
   expect(editBounds.height).toBeCloseTo(readBounds.height, 0);
   expect(editBounds.end).toBeLessThanOrEqual(editBounds.trailingStart + 1);

@@ -35,6 +35,7 @@ from tests.test_identity_postgres import run_identity_scenario
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable, Mapping, Sequence
+    from datetime import datetime
 
     from sqlalchemy.engine import Connection, ExecutionContext
 
@@ -162,10 +163,21 @@ class CalculationProbe:
             )
 
         def formula(
-            program: Program, inputs: Mapping[str, object], budget: Budget
+            program: Program,
+            inputs: Mapping[str, object],
+            budget: Budget,
+            *,
+            strict_arithmetic: bool = False,
+            evaluation_time: datetime | None = None,
         ) -> object:
             self.phase_formulas[self.phase] += 1
-            return evaluate(program, inputs, budget)
+            return evaluate(
+                program,
+                inputs,
+                budget,
+                strict_arithmetic=strict_arithmetic,
+                evaluation_time=evaluation_time,
+            )
 
         engine = self.harness.database.engine.sync_engine
         event.listen(engine, "before_cursor_execute", self.observe)

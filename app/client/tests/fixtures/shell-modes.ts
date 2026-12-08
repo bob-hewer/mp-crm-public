@@ -6,6 +6,7 @@ import { createMemoryHistory, createRouter, RouterView } from 'vue-router';
 import ui from '@nuxt/ui/vue-plugin';
 import UApp from '@nuxt/ui/components/App.vue';
 import AppShell from '@core/shell/AppShell.vue';
+import PageMessageHost from '@core/ui/PageMessageHost.vue';
 import PageHeader from '@core/ui/PageHeader.vue';
 import { routeNames, routePaths, namedRoute } from '@core/routing/routes';
 import {
@@ -71,8 +72,17 @@ runtime.cache.setQueryData(sessionKey, {
   },
 });
 runtime.cache.setQueryData(['preferences'], preferences);
+const trashObject = { ...object(), actions: { read: true, restore: true, delete: true } };
+let trashRows = ['First sample', 'Second sample', 'Filtered out'].map((name, index) => ({
+  ...task,
+  objectKey: trashObject.key,
+  id: `00000000-0000-4000-8000-00000000000${index + 2}`,
+  deletedAt: '2026-07-01T00:00:00Z',
+  purgeAt: '2026-10-09T00:00:00Z',
+  values: { name },
+}));
 const http: IHttpClient = {
-  async request(path, decoder) {
+  async request(path, decoder, options) {
     if (path.startsWith('/api/ui/translations/'))
       return decoder.parse({ locale: 'ru', common: {}, entities: {} });
     if (path === '/api/ui/navigation')
@@ -80,6 +90,29 @@ const http: IHttpClient = {
     if (path.startsWith('/api/notifications'))
       return decoder.parse({ items: [], unreadCount: 0, nextOffset: null });
     if (path === '/api/ui/preferences') return decoder.parse(preferences);
+    if (path === '/api/metadata/objects')
+      return decoder.parse({ administrator: true, policyRevision: 1, objects: [trashObject] });
+    if (path === '/api/records/WorkItem/trash/query') {
+      const search = (options?.body as { search?: string }).search ?? '';
+      const items = trashRows.filter((item) => item.values.name.includes(search));
+      return decoder.parse({ items, total: items.length, policyRevision: 1 });
+    }
+    if (path.startsWith('/api/records/WorkItem/trash/') && options?.method === 'POST') {
+      const body = options.body as { modelRevision: string; expectedVersion?: number };
+      if (body.modelRevision !== trashObject.modelRevision)
+        throw new Error('Missing model revision');
+      if (path.endsWith('/empty')) {
+        const purged = trashRows.length;
+        trashRows = [];
+        return decoder.parse({ purged });
+      }
+      const record = trashRows.find((r) => path === `/api/records/WorkItem/trash/${r.id}/purge`);
+      if (record && body.expectedVersion === record.version) {
+        trashRows = trashRows.filter((r) => r !== record);
+        return decoder.parse({ purged: 1 });
+      }
+      throw new Error('Unexpected purge or missing record version');
+    }
     if (taskWorkspace) {
       if (path === '/api/metadata/objects/Task')
         return decoder.parse({ ...object([field(), field('dueAt', 'datetime')]), key: 'Task' });
@@ -123,29 +156,27 @@ const router = createRouter({
         path: routePaths[key],
         meta: { admin: ['entityManager', 'workflows', 'roles'].includes(key) },
         component:
-          taskWorkspace && key === 'tasks'
-            ? () => import('@platform/tasks/TaskWorkspaceRoute.vue')
-            : {
-                render: () =>
-                  h('section', { class: 'page' }, [
-                    h(PageHeader, {
-                      title:
-                        key === 'settings'
-                          ? 'Настройки'
-                          : key === 'tasks'
-                            ? 'Задачи'
-                            : key === 'trash'
-                              ? 'Корзина'
-                              : 'CRM',
-                    }),
-                  ]),
-              },
+          key === 'trash'
+            ? () => import('@core/records/views/TrashPage.vue')
+            : taskWorkspace && key === 'tasks'
+              ? () => import('@platform/tasks/TaskWorkspaceRoute.vue')
+              : {
+                  render: () =>
+                    h('section', { class: 'page' }, [
+                      h(PageHeader, {
+                        title:
+                          key === 'settings' ? 'Настройки' : key === 'tasks' ? 'Задачи' : 'CRM',
+                      }),
+                    ]),
+                },
       })),
     },
   ],
 });
 await router.push('/');
-const app = createApp({ render: () => h(UApp, null, { default: () => h(RouterView) }) });
+const app = createApp({
+  render: () => h(UApp, null, { default: () => [h(RouterView), h(PageMessageHost)] }),
+});
 runtime.install(app);
 app.provide(resourcesPort, new ResourcesApi(http));
 app.provide(preferencesPort, new PreferencesApi(http));

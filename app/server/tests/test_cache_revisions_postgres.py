@@ -232,6 +232,37 @@ def test_revision_sampling_does_not_hold_a_database_transaction() -> None:
 
 
 @pytest.mark.integration
+def test_observer_shutdown_drains_an_active_database_read() -> None:
+    async def scenario(harness: IdentityHarness) -> None:
+        owner = CacheRevisionObserver(harness.database.engine)
+        entered, resume = asyncio.Event(), asyncio.Event()
+        completed = False
+
+        async def read(connection: AsyncConnection) -> dict[CacheDomain, int]:
+            nonlocal completed
+            entered.set()
+            await resume.wait()
+            result = await read_revisions(connection)
+            completed = True
+            return result
+
+        await owner.start()
+        try:
+            with patch("mp_crm.orm.cache_revision_observer.read_revisions", read):
+                await asyncio.wait_for(entered.wait(), timeout=3)
+                shutdown = asyncio.create_task(owner.close())
+                await asyncio.sleep(0)
+                resume.set()
+                await shutdown
+                assert completed
+        finally:
+            resume.set()
+            await owner.close()
+
+    run_identity_scenario(scenario)
+
+
+@pytest.mark.integration
 def test_delayed_healthy_owner_serves_fresh_revision_to_waiting_requests() -> None:
     async def scenario(harness: IdentityHarness) -> None:
         owner = CacheRevisionObserver(harness.database.engine, capacity=3)

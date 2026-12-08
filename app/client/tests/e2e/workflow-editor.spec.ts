@@ -303,7 +303,7 @@ test('action settings survive draft reopen and action buttons respect position',
   await page.getByLabel('Ключ экшена', { exact: true }).fill('approve');
   await page.getByLabel('Текст кнопки', { exact: true }).fill('Согласовать');
   await choose(page, 'Область действия', 'Объект');
-  await page.getByRole('spinbutton', { name: 'Положение', exact: true }).fill('-25');
+  await page.getByLabel('Положение', { exact: true }).fill('-25');
   await page.getByRole('button', { name: 'Сохранить экшен', exact: true }).click();
   await expect(page.getByRole('combobox', { name: 'Экшен триггера', exact: true })).toContainText(
     'Согласовать',
@@ -315,7 +315,7 @@ test('action settings survive draft reopen and action buttons respect position',
   await expect(page.getByRole('combobox', { name: 'Область действия', exact: true })).toHaveText(
     'Объект',
   );
-  await expect(page.getByRole('spinbutton', { name: 'Положение', exact: true })).toHaveValue('-25');
+  await expect(page.getByLabel('Положение', { exact: true })).toHaveValue('-25');
   await page.goto(`${fixture}/tests/fixtures/workflow-editor.html?actions`);
   await expect(page.getByRole('button')).toHaveText(['До создания', 'Создать', 'После создания']);
   await page.getByRole('button', { name: 'До создания', exact: true }).click();
@@ -533,20 +533,20 @@ test('record nodes hide versions and use a picker for relation fields', async ({
   await choose(page, 'Объект шага', 'WorkItem');
   await expect(page.getByText('Версия записи', { exact: true })).toHaveCount(0);
   await choose(page, 'Добавить поле шага', 'parent');
-  const field = page.locator('.field-segments').filter({
+  const field = page.locator('[data-relation-row]').filter({
     has: page.getByRole('combobox', { name: 'parent', exact: true }),
   });
-  const actions = field.locator(':scope > button');
-  await expect(actions.nth(0).locator('.tabler-icon-list-search')).toBeVisible();
+  const actions = field.getByRole('button');
+  await expect(actions.nth(0)).toHaveAccessibleName(/Выбрать/);
   await expect(actions.nth(1)).toHaveAccessibleName('parent: выражение');
   await actions.nth(0).click();
   const picker = page.getByRole('dialog', { name: /^Выбрать:/ });
-  await expect(picker.getByRole('button', { name: 'Запись для выбора' })).toBeVisible();
+  await expect(picker.getByRole('option', { name: 'Запись для выбора' })).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(picker).toBeHidden();
   await page.getByRole('combobox', { name: 'parent', exact: true }).fill('Запись');
   await page.getByRole('option', { name: 'Запись для выбора', exact: true }).click();
-  await expect(page.getByRole('textbox', { name: 'parent 1', exact: true })).toHaveValue(
+  await expect(page.getByRole('combobox', { name: 'parent', exact: true })).toHaveValue(
     'Запись для выбора',
   );
   await expect(page.getByRole('textbox', { name: 'Путь к результату', exact: true })).toHaveCount(
@@ -578,11 +578,9 @@ for (const multiple of [false, true]) {
     await page.getByRole('button', { name: /Согласовать тестовый запрос/ }).click();
     await page.getByLabel('Количество', { exact: false }).fill('3');
     const picker = page.getByRole('button', { name: 'Выбрать запись…', exact: true });
-    await expect(picker.locator('.tabler-icon-list-search')).toBeVisible();
+    await expect(picker).toBeVisible();
     await picker.click();
-    await page
-      .getByRole(multiple ? 'option' : 'button', { name: 'Запись для выбора', exact: true })
-      .click();
+    await page.getByRole('option', { name: 'Запись для выбора', exact: true }).click();
     await page.getByRole('button', { name: 'Согласовать', exact: true }).click();
     await expect(page.getByRole('dialog')).toHaveCount(0);
     expect(errors).toEqual([]);
@@ -633,12 +631,13 @@ test('workflow palette applies one accepted touch drag and preserves click to ad
     const graph = page.locator('.vue-flow__node');
     await expect(graph).toHaveCount(1);
     const original = await graph.count();
+    await page.getByRole('button', { name: 'Закрыть настройки', exact: true }).click();
     await source.scrollIntoViewIfNeeded();
     const from = (await source.boundingBox())!;
     const to = (await pane.boundingBox())!;
     const session = await page.context().newCDPSession(page);
     const start = { x: from.x + from.width / 2, y: from.y + from.height / 2 };
-    const end = { x: to.x + to.width * 0.4, y: to.y + to.height * 0.4 };
+    const end = { x: to.x + to.width / 2, y: to.y + to.height / 2 };
     expect(
       await source.evaluate(
         (element, center) => element.contains(document.elementFromPoint(center.x, center.y)),

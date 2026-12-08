@@ -6,7 +6,6 @@ import UModal from '@nuxt/ui/components/Modal.vue';
 import USelect from '@nuxt/ui/components/Select.vue';
 import UInputTime from '@nuxt/ui/components/InputTime.vue';
 import UFieldGroup from '@nuxt/ui/components/FieldGroup.vue';
-import UFormField from '@nuxt/ui/components/FormField.vue';
 import UBadge from '@nuxt/ui/components/Badge.vue';
 import { parseTime } from '@internationalized/date';
 import { fieldFocusClasses } from '@core/fields/field-theme';
@@ -193,11 +192,17 @@ async function apply() {
                 }}</span>
                 <div v-for="(range, index) in ranges" :key="index" class="flex items-center gap-1">
                   <span v-if="disabled" class="text-sm">{{ format([range]) }}</span>
-                  <UFormField v-else :error="rangeError(range)" size="sm" class="min-w-0">
+                  <FieldErrorTooltip
+                    v-else
+                    v-slot="{ invalid: rangeInvalid, describedBy }"
+                    :error="rangeError(range)"
+                  >
                     <UFieldGroup size="sm" class="items-stretch">
                       <UInputTime
                         :model-value="parseClock(range.start)"
                         :aria-label="uiText('resourcesIntervalStart')"
+                        :aria-invalid="rangeInvalid || undefined"
+                        :aria-describedby="describedBy"
                         :hour-cycle="24"
                         granularity="minute"
                         :ui="{ base: fieldFocusClasses.composite, segment: 'w-auto px-0' }"
@@ -207,6 +212,8 @@ async function apply() {
                       <UInputTime
                         :model-value="parseClock(range.end)"
                         :aria-label="uiText('resourcesIntervalEnd')"
+                        :aria-invalid="rangeInvalid || undefined"
+                        :aria-describedby="describedBy"
                         :hour-cycle="24"
                         granularity="minute"
                         :ui="{ base: fieldFocusClasses.composite, segment: 'w-auto px-0' }"
@@ -223,7 +230,7 @@ async function apply() {
                         @click="ranges.splice(index, 1)"
                       />
                     </UFieldGroup>
-                  </UFormField>
+                  </FieldErrorTooltip>
                   <UBadge
                     v-if="range.end && range.end <= range.start"
                     color="neutral"

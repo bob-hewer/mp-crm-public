@@ -129,7 +129,7 @@ function paste(event: ClipboardEvent) {
           @click.stop="showPassword = !showPassword"
         />
         <UButton
-          v-if="link"
+          v-if="link && !hideValueLink"
           type="button"
           :to="link"
           :target="email ? undefined : '_blank'"

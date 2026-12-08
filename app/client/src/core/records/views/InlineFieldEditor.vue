@@ -252,6 +252,9 @@ watch(
               :invalid="Boolean(error) && !itemError"
               :described-by="error && !itemError ? errorId : undefined"
               :dormant="dormant"
+              :hide-value-link="
+                touched || Boolean(automatic && focused) || autosaving?.saving.value
+              "
               :heading="heading"
               :placeholder="placeholder"
               :all-day="allDay"

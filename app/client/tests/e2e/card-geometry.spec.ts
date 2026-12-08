@@ -100,9 +100,7 @@ test('card title copy is immediately to the right of the field and copies its cu
   await expect(heading.locator('[data-edit-session]')).toHaveCount(0);
 });
 
-test('linear relation fits its avatar and name before the open action', async ({
-  page,
-}) => {
+test('linear relation fits its avatar and name before the open action', async ({ page }) => {
   await page.goto(`${fixture}/tests/fixtures/card-geometry.html`);
   await page.locator('[data-open-standard]').click();
   const owner = page.locator('[data-owner-field]');

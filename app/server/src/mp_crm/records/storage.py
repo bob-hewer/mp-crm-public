@@ -33,7 +33,12 @@ from sqlalchemy.sql.sqltypes import TypeEngine
 from mp_crm.fields.catalogue import RELATION_TYPES
 from mp_crm.orm.field_constraints import field_constraint
 from mp_crm.records.errors import fail_definition
-from mp_crm.records.index_definitions import physical_index_name, storage_indexes
+from mp_crm.records.index_definitions import (
+    fail_index,
+    has_relation_member,
+    physical_index_name,
+    storage_indexes,
+)
 from mp_crm.records.models import ObjectDefinition
 from mp_crm.records.naming import physical_table_name
 
@@ -505,7 +510,14 @@ def record_table(
     for index in storage_indexes(definition):
         name = physical_index_name(definition.key, index.key)
         if len(name.encode("utf-8")) > POSTGRES_IDENTIFIER_MAX_BYTES:
-            fail_definition("Physical index name exceeds PostgreSQL identifier length")
+            fail_index(
+                "indexPhysicalNameLength",
+                "The object and index keys for {0} exceed the combined PostgreSQL "
+                "identifier limit of 63 bytes.",
+                index.fields,
+            )
+        if has_relation_member(definition, index):
+            continue
         indexed_columns = tuple(table.c[key] for key in index.fields)
         if index.method == "gin_trgm":
             Index(

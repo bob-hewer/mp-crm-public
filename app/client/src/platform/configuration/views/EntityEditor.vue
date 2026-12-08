@@ -17,6 +17,7 @@ import type { ConfigurationBundle, EntitySource, FieldSource } from '../applicat
 import { setEntity, setEntityImage, type ImageMode } from '../application/source-operations';
 import FieldDialog from './FieldDialog.vue';
 import MetadataLifecycleActions from './MetadataLifecycleActions.vue';
+import IndexesEditor from './IndexesEditor.vue';
 import RelationsEditor from './RelationsEditor.vue';
 import ViewSettingsEditor from './ViewSettingsEditor.vue';
 import PipelineSettings from './PipelineSettings.vue';
@@ -434,6 +435,13 @@ function inlineEditable(field: FieldSource): boolean {
           </template>
         </div>
 
+        <IndexesEditor
+          v-if="entity.persistence !== 'system' && objectSettingAllowed('indexes')"
+          :entity="entity"
+          :field-label="fieldLabel"
+          :saving="saving"
+          :persist="(next: EntitySource) => draft.saveIndexes(entity, next)"
+        />
         <fieldset :disabled="!objectSettingAllowed('ui.recordOpening')">
           <RecordOpeningSettings
             class="mt-4"
@@ -476,12 +484,12 @@ function inlineEditable(field: FieldSource): boolean {
         <table>
           <thead>
             <tr>
-              <th>{{ labels.t('label') }}</th>
+              <th class="w-1/4">{{ labels.t('label') }}</th>
               <th>{{ t('key') }}</th>
               <th>{{ t('type') }}</th>
               <th>{{ labels.t('requiredField') }}</th>
               <th>{{ labels.t('inlineEditing') }}</th>
-              <th>{{ t('state') }}</th>
+              <th class="w-24">{{ t('state') }}</th>
               <th />
             </tr>
           </thead>
@@ -600,20 +608,6 @@ function inlineEditable(field: FieldSource): boolean {
               </td>
               <td class="table-action">
                 <div class="row-actions">
-                  <UButton
-                    v-if="!field.archived && settingsPolicy(String(key))?.editor !== false"
-                    color="neutral"
-                    variant="ghost"
-                    class="more-button"
-                    :aria-label="
-                      labels
-                        .t('configureNamedResource')
-                        .replace('{name}', () => fieldLabel(String(key)))
-                    "
-                    @click="editField(String(key))"
-                  >
-                    <AppIcon name="pencil" :size="16" />
-                  </UButton>
                   <MetadataLifecycleActions
                     :target="{ kind: 'field', objectKey: entity.key, key: String(key) }"
                     :archived="field.archived"

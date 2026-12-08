@@ -41,7 +41,6 @@ if TYPE_CHECKING:
     from tests.test_identity_postgres import IdentityHarness
 
 pytestmark = pytest.mark.integration
-PREPARED_FORMAT = 8
 
 
 async def publish(
@@ -202,7 +201,9 @@ def test_obsolete_prepared_format_rebuilds_inverse_key_from_applied_source() -> 
             regenerated = await cache.get(current_key)
             assert regenerated is not None
             assert regenerated != old_payload
-            assert mapping(json.loads(regenerated))["format"] == PREPARED_FORMAT
+            assert mapping(json.loads(regenerated))["format"] == int(
+                current_key.revision.split(":", 1)[0]
+            )
             assert await cache.get(old_key) == old_payload
             with (
                 patch.object(

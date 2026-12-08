@@ -125,7 +125,7 @@ class FieldDefinition:
 
 @dataclass(frozen=True, slots=True)
 class IndexDefinition:
-    """One declared scalar index, independent of persistence implementation."""
+    """One metadata-declared index or unique field set."""
 
     key: str
     fields: tuple[str, ...]

@@ -38,19 +38,25 @@ class CacheRevisionObserver:
         self._next_sample = asyncio.Event()
         self._sample_requested = asyncio.Event()
         self._failed = False
+        self._stopping = False
         self._worker: asyncio.Task[None] | None = None
 
     async def start(self) -> None:
         if self._worker is not None:
             message = "Cache revision observer is already running"
             raise RuntimeError(message)
+        self._stopping = False
+        self._sample_requested.clear()
         await self._sample()
         self._worker = asyncio.create_task(self._run())
 
     async def close(self) -> None:
         if self._worker is not None:
-            self._worker.cancel()
-            await asyncio.gather(self._worker, return_exceptions=True)
+            # Let the bounded checkout/read and its connection cleanup finish
+            # before the engine owner disposes the pool.
+            self._stopping = True
+            self._sample_requested.set()
+            await self._worker
             self._worker = None
         self._snapshot = None
         self._next_sample.set()
@@ -125,6 +131,8 @@ class CacheRevisionObserver:
                         await self._sample_requested.wait()
                 except TimeoutError:
                     pass
+                if self._stopping:
+                    return
                 self._sample_requested.clear()
                 try:
                     if self._reserve_connection and connection is None:

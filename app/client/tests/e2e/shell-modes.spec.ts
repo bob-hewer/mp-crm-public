@@ -157,3 +157,54 @@ test('keeps the task list and split card available on desktop', async ({ page })
   await expect(page.locator('.record-workspace')).toBeVisible();
   await expect(task).toBeVisible();
 });
+
+test('trash confirms permanent deletion of one row and of the selected object across search results', async ({
+  page,
+}) => {
+  await page.goto(`${fixture}/tests/fixtures/shell-modes.html`);
+  await page
+    .getByRole('navigation', { name: 'Режимы приложения' })
+    .getByRole('link', { name: 'Корзина' })
+    .click();
+  const select = page.getByRole('combobox', { name: 'Объект в корзине' });
+  await select.click();
+  await page.getByRole('option', { name: 'WorkItem' }).click();
+  const empty = page.getByRole('button', { name: 'Очистить корзину', exact: true });
+  const search = page.getByRole('button', { name: 'Поиск', exact: true });
+  const refresh = page.getByRole('button', { name: 'Обновить', exact: true });
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    const bounds = await select.boundingBox();
+    for (const control of [search, refresh, empty]) {
+      const button = await control.boundingBox();
+      if (button!.y < bounds!.y + bounds!.height) {
+        expect(
+          Math.abs(button!.y + button!.height / 2 - bounds!.y - bounds!.height / 2),
+        ).toBeLessThan(1.5);
+      }
+    }
+  }
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const row = page.getByRole('row', { name: /First sample/ });
+  await row.getByRole('button', { name: 'Удалить окончательно' }).click();
+  let dialog = page.getByRole('dialog', { name: 'Удалить «First sample» окончательно?' });
+  await dialog.getByRole('button', { name: 'Отмена' }).click();
+  await expect(row).toBeVisible();
+  await row.getByRole('button', { name: 'Удалить окончательно' }).click();
+  await dialog.getByRole('button', { name: 'Удалить окончательно' }).click();
+  await expect(row).toHaveCount(0);
+  await expect(page.getByRole('row', { name: /Second sample/ })).toBeVisible();
+
+  await search.click();
+  await page.getByRole('searchbox', { name: 'Поиск' }).fill('Second');
+  await page.getByRole('searchbox', { name: 'Поиск' }).press('Enter');
+  await expect(page.getByRole('row', { name: /Filtered out/ })).toHaveCount(0);
+  await empty.click();
+  dialog = page.getByRole('dialog', { name: 'Очистить корзину объекта «WorkItem»?' });
+  await expect(dialog).toContainText('за пределами текущего поиска');
+  await dialog.getByRole('button', { name: 'Удалить окончательно' }).click();
+  await expect(
+    page.getByRole('status').filter({ hasText: 'Окончательно удалено записей: 2' }),
+  ).toBeVisible();
+  await expect(page.getByText('В корзине нет записей', { exact: true })).toBeVisible();
+});

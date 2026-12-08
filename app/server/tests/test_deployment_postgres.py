@@ -28,7 +28,6 @@ from mp_crm.records.storage import (
     generated_fill_identity_order_index,
     objects_table,
     record_table,
-    trash_identity_expiry_index,
 )
 from tests.presentation_support import apply, create, document, layout
 from tests.test_identity_postgres import password_value, run_identity_scenario
@@ -249,18 +248,13 @@ def test_additive_board_defaults_upgrade_keeps_receipt_and_rejects_drift(
     run_identity_scenario(scenario, timeout=90)
 
 
-@pytest.mark.parametrize("has_trash_index", [True, False])
-def test_additive_generated_fill_index_keeps_receipt_and_rejects_drift(
-    *, has_trash_index: bool
-) -> None:
+def test_additive_generated_fill_index_keeps_receipt_and_rejects_drift() -> None:
     async def scenario(harness: IdentityHarness) -> None:
-        version = "1.5.1"
+        version = "0.1.0-alpha.1"
         migration = await migrator(harness)
         await migration.migrate(version)
         async with harness.database.engine.begin() as connection:
             await connection.run_sync(generated_fill_identity_order_index.drop)
-            if not has_trash_index:
-                await connection.run_sync(trash_identity_expiry_index.drop)
             legacy = owner_service_contract(await connection.run_sync(storage_contract))
             await connection.execute(
                 update(CONTRACTS)

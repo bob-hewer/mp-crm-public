@@ -16,7 +16,7 @@
 .card-layout-v5 {
   --field-text-min-width: 160px;
   --field-default-width: 200px;
-  --linear-entry-width: 270px;
+  --linear-entry-width: 220px;
 }
 .card-layout-v5 .record-field-shell :is(.record-control, .record-value) {
   overflow-wrap: normal;

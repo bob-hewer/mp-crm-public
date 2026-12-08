@@ -11,6 +11,34 @@ reference it, including multi-column indexes. The physical indexes are dropped
 in the same publication, and field values remain available on restoration.
 Generated UUID uniqueness follows the field's own `unique` setting.
 
+### Unique field sets
+
+In the object editor, the General tab can declare a unique combination of two
+or more fields. For example, a payment allocation can use `payment` and
+`serviceItem`. Two allocations may refer to the same order line in different
+payments. A second allocation of that line in the same payment conflicts.
+A set with a missing member follows PostgreSQL's NULL-distinct semantics.
+Trashed records retain their values and take part in the same constraint.
+When a proposed set conflicts with existing data, the server identifies whether
+the duplicate groups contain active records, trashed records, or both. An
+administrator can inspect the object's trash and permanently remove selected
+records before retrying. [Trash lifecycle](RECORDS.md#emptying-the-trash).
+
+Metadata uses the existing `indexes` array with `unique: true`. Scalar sets
+use native storage indexes. A set containing a single-valued relation spans
+tables. Publication creates a derived table keyed by record UUID, with one
+typed column per member. Triggers on the scalar and relation storage maintain
+the tuple through writes from either end. A deferred unique constraint checks
+the final tuple when the transaction commits. Publication checks existing rows
+for conflicts before enabling the set. Existing duplicate tuples block publication.
+The administrator resolves the conflicting records or revises the proposed set
+and retries. A rejected publication preserves all records and the active schema. The publication role must be allowed to
+install triggers on the affected tables.
+
+Archives carry the declared index and authoritative values and edges. The
+restore preview reconstructs the tuple from those values and the selected
+changes. Derived tables are rebuilt from the stored data.
+
 The [deployment layer](../../app/server/src/mp_crm/orm/deployment.py) owns installation-wide schema readiness. User metadata publication remains the mechanism for evolving custom objects and fields after installation. Use [release migration policy](../RELEASING.md#migrations-and-version-compatibility) for the application-version boundary and [configuration](CONFIGURATION.md) for authorship.
 
 When publication adds a Numerator, it reserves numbers for existing record
@@ -26,6 +54,6 @@ The first public release creates the current service tables and factory definiti
 
 The owner installer holds advisory locks across the schema transaction. Its plan runs the same schema reconciliation and rolls it back. API, worker, and publication startup validate the active receipt and factory digest before processing application work. Reverting to an installed release requires a compatible service contract and factory projection. For restore procedures that also recover durable data, see [operations](../OPERATIONS.md#backup-and-recovery).
 
-For `record_identity`, the installer recognizes the known additive indexes for
-trash expiry and ordered generated-field filling. It verifies the complete table
+For `record_identity`, the first public release already includes the trash-expiry index.
+The installer recognizes the addition of the ordered generated-field fill index to that baseline. It verifies the complete table
 shape against the supported transition and retains the original service receipt.

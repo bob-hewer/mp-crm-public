@@ -2019,12 +2019,15 @@ span > .user-reference-avatar {
 }
 
 /* Application chrome owns the viewport; page scrolling stays below its header. */
+:root:has(.app-header) {
+  --app-header-height: 40px;
+}
 .app-main {
   height: 100dvh;
   overflow: hidden;
 }
 .app-header {
-  height: 40px;
+  height: var(--app-header-height);
   display: flex;
   align-items: center;
   gap: 8px;
@@ -2040,7 +2043,7 @@ span > .user-reference-avatar {
 }
 .app-body {
   display: flex;
-  height: calc(100dvh - 40px);
+  height: calc(100dvh - var(--app-header-height, 0px));
   min-width: 0;
   overflow: hidden;
 }

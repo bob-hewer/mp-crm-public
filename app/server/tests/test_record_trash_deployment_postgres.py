@@ -1,4 +1,4 @@
-"""The real deployment gate accepts only the exact additive record trash index."""
+"""Public index migrations preserve archived records and reject schema drift."""
 
 from __future__ import annotations
 
@@ -28,10 +28,10 @@ if TYPE_CHECKING:
     from tests.test_identity_postgres import IdentityHarness
 
 pytestmark = pytest.mark.integration
-VERSION = "1.5.1"
+VERSION = "0.1.0-alpha.1"
 
 
-async def legacy_install(
+async def public_install(
     harness: IdentityHarness,
 ) -> tuple[DeploymentSchema, dict[str, str]]:
     migration = await migrator(harness)
@@ -39,7 +39,9 @@ async def legacy_install(
     _, row = await setup(harness)
     await set_trash_date(harness, row.id, OLD_ARCHIVE_DATE)
     async with harness.database.engine.begin() as connection:
-        await connection.execute(text("DROP INDEX ix_record_identity_trash_expiry"))
+        await connection.execute(
+            text("DROP INDEX ix_record_identity_generated_fill_order")
+        )
         original = await connection.run_sync(storage_contract)
         await connection.execute(
             update(CONTRACTS)
@@ -49,15 +51,14 @@ async def legacy_install(
     return migration, original
 
 
-@pytest.mark.parametrize("target", [VERSION, "1.5.2"])
-def test_real_owner_upgrade_plan_reinstall_and_legacy_timestamps(target: str) -> None:
+def test_index_reconciliation_preserves_archive_timestamp() -> None:
     async def scenario(harness: IdentityHarness) -> None:
-        migration, original = await legacy_install(harness)
-        plan = await migration.plan(target)
+        migration, original = await public_install(harness)
+        plan = await migration.plan(VERSION)
         assert plan.changed_tables == ("record_identity",)
         async with harness.database.engine.connect() as connection:
             assert await connection.run_sync(storage_contract) == original
-        assert await migration.migrate(target) is (target != VERSION)
+        assert await migration.migrate(VERSION) is False
         async with harness.database.engine.connect() as connection:
             upgraded = await connection.run_sync(storage_contract)
             assert upgraded["record_identity"] != original["record_identity"]
@@ -74,8 +75,8 @@ def test_real_owner_upgrade_plan_reinstall_and_legacy_timestamps(target: str) ->
                 await release_contract(connection, VERSION)
             ).service_contract == owner_service_contract(original)
         for _ in range(2):
-            assert not (await migration.plan(target)).changed_tables
-            assert await migration.migrate(target) is False
+            assert not (await migration.plan(VERSION)).changed_tables
+            assert await migration.migrate(VERSION) is False
         with pytest.raises(IdentitySchemaError, match="service tables"):
             await migration.rollback(VERSION, plan=True)
         async with harness.database.engine.connect() as connection:
@@ -99,7 +100,7 @@ def test_unknown_record_owner_drift_rejects_full_upgrade_without_receipt_changes
     drift: str,
 ) -> None:
     async def scenario(harness: IdentityHarness) -> None:
-        migration, original = await legacy_install(harness)
+        migration, original = await public_install(harness)
         async with harness.database.engine.begin() as connection:
             await connection.execute(text(drift))
             unknown = await connection.run_sync(storage_contract)
@@ -117,7 +118,7 @@ def test_unknown_record_owner_drift_rejects_full_upgrade_without_receipt_changes
 
 def test_failure_after_index_creation_rolls_back_real_installer_transaction() -> None:
     async def scenario(harness: IdentityHarness) -> None:
-        migration, original = await legacy_install(harness)
+        migration, original = await public_install(harness)
 
         def fail_after_index(
             _connection: Connection,
@@ -127,7 +128,9 @@ def test_failure_after_index_creation_rolls_back_real_installer_transaction() ->
             _context: ExecutionContext,
             _executemany: object,
         ) -> None:
-            if statement.startswith("CREATE INDEX ix_record_identity_trash_expiry"):
+            if statement.startswith(
+                "CREATE INDEX ix_record_identity_generated_fill_order"
+            ):
                 raise ExpectedRollbackError
 
         event.listen(

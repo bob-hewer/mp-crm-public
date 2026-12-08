@@ -19,6 +19,7 @@ from mp_crm.core.contracts.value_shapes import is_object_array, is_string_object
 from mp_crm.core.execution.subscriptions import SubscriptionRegistry
 from mp_crm.fields.contact_migration import contact_upgrade
 from mp_crm.options.sources import catalog_payload
+from mp_crm.orm import relation_unique_sets
 from mp_crm.orm.calculations.locking import lock_calculations
 from mp_crm.orm.calculations.publication import (
     finish_calculations,
@@ -881,6 +882,10 @@ class SchemaApplier:
         publication: PublicationOptions,
         resource_plan: LayoutPlan,
     ) -> None:
+        previous_sets = relation_unique_sets.definitions(plan.existing)
+        candidate_sets = relation_unique_sets.definitions(plan.candidates)
+        for obsolete in relation_unique_sets.changes(candidate_sets, previous_sets):
+            await connection.run_sync(relation_unique_sets.remove, obsolete)
         frozen = await freeze_disabled_virtual(connection, plan)
         await self._prepare(connection)
         stamp = await self._ensure_publication_stamp(connection, plan.existing)
@@ -945,6 +950,8 @@ class SchemaApplier:
             RelationGraph(plan.existing),
             RelationGraph(plan.candidates),
         )
+        for added in relation_unique_sets.changes(previous_sets, candidate_sets):
+            await connection.run_sync(relation_unique_sets.install, added)
         await PresentationSchema.install(connection)
         await apply_layouts(connection, plan.candidates, resource_plan)
         await finish_calculations(connection, plan, frozen_changes | presence_changes)

@@ -73,7 +73,7 @@ Use the [registered control](../../app/client/src/core/fields/FieldControl.vue) 
 | `long_text` | Preserve newlines. A compact card placement can expand in place with `UCollapsible`. Expanding a table value opens its modal editor. | `UTextarea` with rows and autoresize appropriate to the placement. A title starts at one row and grows to two. With suggestions, a separate `USelectMenu` supplies text while the textarea retains its multiline draft. A disclosure retains the same editor so collapse cannot discard edits. |
 | `url` | A safe URL can be followed using `ULink`. Text that cannot be opened remains readable. | `UInput type="url"`, trailing open and optional clear. Opening an external destination is independent of value editing. |
 | `email` | A valid address can be used as a mail link. | `UInput type="email"`, trailing mail and optional clear. Pasting invalid text cannot silently concatenate two addresses into a different address. |
-| `phone` | One formatted `UInput`, `ghost` at rest or disabled `none` for immutable text. In a linear card row the phone has a 270 px width, capped by the available column. Empty, filled, resting and editing states use this same width. | One `UInput type="tel"` owns the border. In edit mode its leading slot contains a searchable `USelectMenu variant="none"` for the calling code. The country menu and number share an active field. The typing mask comes from Maska and number recognition from libphonenumber-js. |
+| `phone` | One formatted `UInput`, `ghost` at rest or disabled `none` for immutable text. In a linear card row the phone has a 220 px width, capped by the available column. Empty, filled, resting and editing states use this same width. | One `UInput type="tel"` owns the border. In edit mode its leading slot contains a searchable `USelectMenu variant="none"` for the calling code. The country menu and number share an active field. The typing mask comes from Maska and number recognition from libphonenumber-js. |
 
 Empty single-line text, email, URL, suggestion and numeric inputs in linear card rows use the same preferred width as the phone. Filled text can size to its contents. The phone editor currently omits the handset action. To restore it, place a link-style phone icon in the trailing slot in view mode and use a validated, normalized international number for its `tel:` destination.
 
@@ -195,3 +195,23 @@ The client CI build uses Vite's production manifest to check that the catalogue 
 Export columns, enum options and dashboard tabs use [dnd-kit's sortable lists](../../app/client/src/core/ui/use-sortable-list.ts) with the same pointer sensor. Sortable handles collisions, in-drag ordering, feedback and autoscroll. The application stores the new order after an accepted release inside the list. Cancellation restores the original order, and the editor keeps aliases and option drafts associated with their row identifiers. The sortable list accepts horizontal or vertical activation. Dashboard tabs inherit horizontal activation and use the moved tab identifier to persist order while preserving active selection. Keyboard movement uses the same order update as a pointer drop.
 
 The Gantt deadline marker belongs to CRM and only saves a shift released within the timeline plot. VueGantt owns the chart's bar, resize and dependency gestures. FullCalendar owns its event and resource interactions. Native file drops remain at the browser boundary.
+
+## Page messages
+
+The application mounts one [page message host](../../app/client/src/core/ui/PageMessageHost.vue)
+for the current view. An operation uses
+[usePageMessage](../../app/client/src/core/ui/page-messages.ts) to show a Nuxt UI
+Alert with a localized title and optional description. The stack is centered in
+the viewport below the application header and fits narrow screens up to a
+maximum width of 640 px. Messages slide down on arrival and respect the user's
+reduced-motion preference. The shared duration settings in `page-messages.ts`
+give errors and warnings five seconds and successes one second. Information
+stays visible until dismissed with its close button. A replacement gets a new
+deadline, and leaving the owning view clears its message.
+
+The first consumer is the unique field set editor. A validation rejection marks
+the multiselect invalid through FormField and keeps its selection available for
+correction. The alert names the affected fields and explains the server's
+reason. Only confirmed changes enter the saved list. Transport and permission
+failures use the same host without marking valid input invalid. Other consumers
+still use their existing feedback paths during migration.

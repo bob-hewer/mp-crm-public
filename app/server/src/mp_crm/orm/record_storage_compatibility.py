@@ -28,7 +28,7 @@ type IdentityContract = tuple[
     list[ContractValue],
 ]
 
-_LEGACY: IdentityContract = (
+_PUBLIC_BASELINE: IdentityContract = (
     [
         ("id", "UUID", False, None),
         ("object_id", "UUID", False, None),
@@ -80,6 +80,16 @@ _LEGACY: IdentityContract = (
             },
         },
         {
+            "name": "ix_record_identity_trash_expiry",
+            "unique": False,
+            "column_names": ["deleted_at", "id"],
+            "include_columns": [],
+            "dialect_options": {
+                "postgresql_where": "(deleted_at IS NOT NULL)",
+                "postgresql_include": [],
+            },
+        },
+        {
             "name": "uq_record_identity_object_id_id",
             "unique": True,
             "column_names": ["object_id", "id"],
@@ -89,16 +99,6 @@ _LEGACY: IdentityContract = (
         },
     ],
 )
-_TRASH_INDEX: dict[str, ContractValue] = {
-    "name": "ix_record_identity_trash_expiry",
-    "unique": False,
-    "column_names": ["deleted_at", "id"],
-    "include_columns": [],
-    "dialect_options": {
-        "postgresql_where": "(deleted_at IS NOT NULL)",
-        "postgresql_include": [],
-    },
-}
 _GENERATED_FILL_INDEX: dict[str, ContractValue] = {
     "name": "ix_record_identity_generated_fill_order",
     "unique": False,
@@ -106,15 +106,10 @@ _GENERATED_FILL_INDEX: dict[str, ContractValue] = {
     "include_columns": [],
     "dialect_options": {"postgresql_include": []},
 }
-_WITH_TRASH_INDEXES: list[ContractValue] = [_LEGACY[5][0], _TRASH_INDEX, _LEGACY[5][1]]
-_CURRENT_INDEXES: list[ContractValue] = [
-    _LEGACY[5][0],
-    _GENERATED_FILL_INDEX,
-    _TRASH_INDEX,
-    _LEGACY[5][1],
-]
-_WITH_TRASH: IdentityContract = (*_LEGACY[:5], _WITH_TRASH_INDEXES)
-_CURRENT: IdentityContract = (*_LEGACY[:5], _CURRENT_INDEXES)
+_CURRENT: IdentityContract = (
+    *_PUBLIC_BASELINE[:5],
+    [_PUBLIC_BASELINE[5][0], _GENERATED_FILL_INDEX, *_PUBLIC_BASELINE[5][1:]],
+)
 
 
 def _record_identity_index_changes(
@@ -128,9 +123,7 @@ def _record_identity_index_changes(
         installed, upgraded = ast.literal_eval(before), ast.literal_eval(after)
     except ValueError, SyntaxError:
         return ()
-    valid = (installed == _LEGACY and upgraded == _WITH_TRASH) or (
-        installed in (_LEGACY, _WITH_TRASH) and upgraded == _CURRENT
-    )
+    valid = installed == _PUBLIC_BASELINE and upgraded == _CURRENT
     return (CompatibleServiceChange("record_identity", before, after),) if valid else ()
 
 
@@ -148,7 +141,7 @@ def _board_defaults_change(
     if not isinstance(raw, tuple):
         return ()
     parts = cast("tuple[object, ...]", raw)
-    if len(parts) != len(_LEGACY) or not isinstance(parts[0], list):
+    if len(parts) != len(_PUBLIC_BASELINE) or not isinstance(parts[0], list):
         return ()
     columns = cast("list[object]", parts[0])
     expected_columns: list[tuple[str, str, bool, str | None]] = [

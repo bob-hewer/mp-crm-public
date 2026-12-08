@@ -10,6 +10,7 @@ class PublicError:
     title: str
     description: str
     severity: Literal["warning", "error"] = "warning"
+    describe_with_reason: bool = False
 
 
 ERROR_REGISTRY: dict[str, PublicError] = {
@@ -38,6 +39,34 @@ ERROR_REGISTRY: dict[str, PublicError] = {
         "W210",
         "Archive dependency unresolved",
         "Review the affected archive references and the selected sections.",
+    ),
+    "UNIQUE_SET_DUPLICATE": PublicError(
+        "E211",
+        "Validation error",
+        "Existing records share this combination of values.",
+        "error",
+        describe_with_reason=True,
+    ),
+    "UNIQUE_SET_PROTECTED": PublicError(
+        "E212",
+        "Validation error",
+        "Protected storage prevents enforcing this constraint.",
+        "error",
+        describe_with_reason=True,
+    ),
+    "UNIQUE_SET_INVALID": PublicError(
+        "E213",
+        "Validation error",
+        "The declaration of the field set is invalid.",
+        "error",
+        describe_with_reason=True,
+    ),
+    "INDEX_STORAGE_CONFLICT": PublicError(
+        "E214",
+        "Index storage conflict",
+        "Installed index storage differs from its published definition.",
+        "error",
+        describe_with_reason=True,
     ),
     "OPTION_UNAVAILABLE": PublicError(
         "W203", "Option unavailable", "Refresh the available options and select again."
@@ -185,7 +214,9 @@ def classified_error(
         "correlationId": correlation,
         "humanCode": classification.human_code,
         "title": classification.title,
-        "description": classification.description,
+        "description": message
+        if classification.describe_with_reason
+        else classification.description,
         "severity": classification.severity,
         **({"details": details} if details is not None else {}),
     }

@@ -4,11 +4,19 @@ from typing import Self
 
 from pydantic import BaseModel, Field
 
-from mp_crm.api.auth_schemas import RecordResponse
+from mp_crm.api.auth_schemas import CommandModel, RecordResponse
 from mp_crm.core.access.models import RecordPage
 from mp_crm.records.lifecycle import TRASH_RETENTION
 from mp_crm.records.models import RecordResult
 from mp_crm.records.serialization import record_payload
+
+
+class EmptyTrashRequest(CommandModel):
+    model_revision: str = Field(alias="modelRevision", pattern=r"^[a-f0-9]{64}$")
+
+
+class TrashPurgeResponse(BaseModel):
+    purged: int
 
 
 class TrashRecordResponse(RecordResponse):

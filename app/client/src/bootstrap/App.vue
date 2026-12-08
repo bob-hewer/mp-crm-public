@@ -5,6 +5,7 @@ import UApp from '@nuxt/ui/components/App.vue';
 import UButton from '@nuxt/ui/components/Button.vue';
 import InlineWorkflowForms from '@platform/automations/views/InlineWorkflowForms.vue';
 import ApplicationUpdate from '@core/ui/ApplicationUpdate.vue';
+import PageMessageHost from '@core/ui/PageMessageHost.vue';
 import NotificationHost from '@core/ui/NotificationHost.vue';
 import NotificationCenter from '@core/ui/NotificationCenter.vue';
 import { useNotifications } from '@core/ui/use-notifications';
@@ -136,6 +137,7 @@ async function copyFailure() {
       </div>
       <template v-else><RouterView /><InlineWorkflowForms /></template>
     </NotificationHost>
+    <PageMessageHost />
     <ApplicationUpdate />
   </UApp>
 </template>

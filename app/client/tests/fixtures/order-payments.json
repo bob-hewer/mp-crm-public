@@ -1,0 +1,331 @@
+[
+  {
+    "formatVersion": 2,
+    "key": "Service",
+    "titleField": "name",
+    "fields": {
+      "name": {
+        "type": "short_text",
+        "required": true
+      },
+      "price": {
+        "type": "currency",
+        "required": true,
+        "config": {
+          "currency": "RUB",
+          "precision": 2,
+          "min": "0"
+        }
+      },
+      "serviceItems": {
+        "type": "relation_many"
+      }
+    }
+  },
+  {
+    "formatVersion": 2,
+    "key": "Order",
+    "titleField": "name",
+    "fields": {
+      "name": {
+        "type": "short_text",
+        "required": true
+      },
+      "payments": {
+        "type": "relation_many"
+      },
+      "serviceItems": {
+        "type": "relation_many"
+      },
+      "amount": {
+        "type": "rollup",
+        "config": {
+          "calculation": {
+            "aggregate": "sum",
+            "path": "serviceItems.amount"
+          }
+        }
+      },
+      "paidAmount": {
+        "type": "rollup",
+        "config": {
+          "calculation": {
+            "aggregate": "sum",
+            "path": "serviceItems.paidAmount"
+          }
+        }
+      },
+      "dueAmount": {
+        "type": "rollup",
+        "config": {
+          "calculation": {
+            "aggregate": "sum",
+            "path": "serviceItems.dueAmount"
+          }
+        }
+      }
+    }
+  },
+  {
+    "formatVersion": 2,
+    "key": "ServiceItem",
+    "titleField": "name",
+    "fields": {
+      "name": {
+        "type": "short_text",
+        "required": true
+      },
+      "order": {
+        "type": "relation",
+        "required": true
+      },
+      "service": {
+        "type": "relation",
+        "required": true,
+        "editability": "read_only_after_create"
+      },
+      "paymentItems": {
+        "type": "relation_many"
+      },
+      "quantity": {
+        "type": "integer",
+        "required": true,
+        "config": {
+          "min": 1
+        }
+      },
+      "unitPrice": {
+        "type": "lookup",
+        "config": {
+          "calculation": {
+            "path": "service.price",
+            "mode": "copy_once"
+          }
+        }
+      },
+      "amount": {
+        "type": "expression",
+        "config": {
+          "source": "{{ [@quantity] * [@unitPrice] }}",
+          "tags": [
+            {
+              "id": "quantity",
+              "kind": "field",
+              "path": "quantity",
+              "mode": "sync"
+            },
+            {
+              "id": "unitPrice",
+              "kind": "field",
+              "path": "unitPrice",
+              "mode": "sync"
+            }
+          ]
+        }
+      },
+      "paidAmount": {
+        "type": "rollup",
+        "config": {
+          "calculation": {
+            "aggregate": "sum",
+            "path": "paymentItems.amount",
+            "filter": [
+              {
+                "field": "payment.status",
+                "op": "eq",
+                "value": "completed"
+              }
+            ]
+          }
+        }
+      },
+      "dueAmount": {
+        "type": "expression",
+        "config": {
+          "source": "{{ [@amount] - [@paidAmount] }}",
+          "tags": [
+            {
+              "id": "amount",
+              "kind": "field",
+              "path": "amount",
+              "mode": "sync"
+            },
+            {
+              "id": "paidAmount",
+              "kind": "field",
+              "path": "paidAmount",
+              "mode": "sync"
+            }
+          ]
+        }
+      }
+    },
+    "relations": {
+      "order": {
+        "kind": "many_to_one",
+        "sourceField": "order",
+        "target": "Order",
+        "targetField": "serviceItems"
+      },
+      "service": {
+        "kind": "many_to_one",
+        "sourceField": "service",
+        "target": "Service",
+        "targetField": "serviceItems"
+      }
+    }
+  },
+  {
+    "formatVersion": 2,
+    "key": "Payment",
+    "titleField": "name",
+    "fields": {
+      "name": {
+        "type": "short_text"
+      },
+      "number": {
+        "type": "expression",
+        "config": {
+          "source": "[@serial][@separator][@year]",
+          "tags": [
+            {
+              "id": "serial",
+              "kind": "number",
+              "digits": 6
+            },
+            {
+              "id": "separator",
+              "kind": "text",
+              "text": "-"
+            },
+            {
+              "id": "year",
+              "kind": "date",
+              "date": "year"
+            }
+          ]
+        }
+      },
+      "order": {
+        "type": "relation",
+        "required": true
+      },
+      "paymentItems": {
+        "type": "relation_many"
+      },
+      "amount": {
+        "type": "rollup",
+        "config": {
+          "calculation": {
+            "aggregate": "sum",
+            "path": "paymentItems.amount"
+          }
+        }
+      },
+      "status": {
+        "type": "enum",
+        "required": true,
+        "defaultValue": "draft",
+        "config": {
+          "options": [
+            {
+              "key": "draft",
+              "label": "DRAFT"
+            },
+            {
+              "key": "pending",
+              "label": "PENDING"
+            },
+            {
+              "key": "completed",
+              "label": "COMPLETED"
+            }
+          ]
+        }
+      }
+    },
+    "relations": {
+      "order": {
+        "kind": "many_to_one",
+        "sourceField": "order",
+        "target": "Order",
+        "targetField": "payments"
+      }
+    }
+  },
+  {
+    "formatVersion": 2,
+    "key": "PaymentItem",
+    "titleField": "name",
+    "indexes": [
+      {
+        "key": "paymentLine",
+        "fields": ["payment", "serviceItem"],
+        "unique": true
+      }
+    ],
+    "fields": {
+      "name": {
+        "type": "short_text"
+      },
+      "payment": {
+        "type": "relation",
+        "required": true
+      },
+      "serviceItem": {
+        "type": "relation",
+        "required": true,
+        "config": {
+          "filters": {
+            "ServiceItem": [
+              {
+                "field": "order",
+                "op": "has",
+                "value": {
+                  "$field": "payment.order"
+                }
+              },
+              {
+                "field": "dueAmount",
+                "op": "gt",
+                "value": "0"
+              }
+            ]
+          }
+        }
+      },
+      "serviceItemDue": {
+        "type": "lookup",
+        "config": {
+          "calculation": {
+            "path": "serviceItem.dueAmount",
+            "mode": "copy_once"
+          }
+        }
+      },
+      "amount": {
+        "type": "currency",
+        "required": true,
+        "config": {
+          "currency": "RUB",
+          "precision": 2,
+          "min": "0.01"
+        }
+      }
+    },
+    "relations": {
+      "payment": {
+        "kind": "many_to_one",
+        "sourceField": "payment",
+        "target": "Payment",
+        "targetField": "paymentItems"
+      },
+      "serviceItem": {
+        "kind": "many_to_one",
+        "sourceField": "serviceItem",
+        "target": "ServiceItem",
+        "targetField": "paymentItems"
+      }
+    }
+  }
+]

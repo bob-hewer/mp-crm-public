@@ -141,6 +141,26 @@ class RecordRepository:
         )
         return bool(await self.session.scalar(select(predicate)))
 
+    async def lock_trash_ids(
+        self, definition: ObjectDefinition, selection: RecordSelection
+    ) -> tuple[UUID, ...]:
+        """Freeze authorized trash membership before unlinking the first row."""
+        statement = (
+            select(identity_table.c.id)
+            .where(
+                identity_table.c.object_id == definition.id,
+                identity_table.c.deleted_at.is_not(None),
+                selection_predicate(
+                    definition,
+                    selection,
+                    tables=self._registry.query_tables(self.session),
+                ),
+            )
+            .order_by(identity_table.c.id)
+            .with_for_update(of=identity_table)
+        )
+        return tuple(await self.session.scalars(statement))
+
     async def expired_trash(
         self, definitions: tuple[ObjectDefinition, ...], *, limit: int
     ) -> tuple[ExpiredTrash, ...]:

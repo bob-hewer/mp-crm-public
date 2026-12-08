@@ -200,7 +200,10 @@ watch(
         onOpenAutoFocus: keepFocus,
         onCloseAutoFocus: keepFocus,
       }"
-      :ui="{ content: 'field-error-tooltip', text: 'whitespace-pre-line' }"
+      :ui="{
+        content: 'field-error-tooltip h-auto',
+        text: 'whitespace-pre-line',
+      }"
     >
       <div
         ref="root"

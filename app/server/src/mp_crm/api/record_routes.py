@@ -33,7 +33,12 @@ from mp_crm.api.access_schemas import (
 )
 from mp_crm.api.auth_schemas import HydratedRecordResponse, RecordResponse
 from mp_crm.api.record_services import RecordHttpServices
-from mp_crm.api.trash_schemas import TrashPageResponse, TrashRecordResponse
+from mp_crm.api.trash_schemas import (
+    EmptyTrashRequest,
+    TrashPageResponse,
+    TrashPurgeResponse,
+    TrashRecordResponse,
+)
 from mp_crm.core.access.record_changes import AuthorizedRecordChanges
 from mp_crm.core.access.record_preview import AuthorizedRecordPreview
 from mp_crm.core.access.record_requests import (
@@ -589,6 +594,46 @@ async def query_trash(
         read=True,
     )
     return TrashPageResponse.from_page(page)
+
+
+@router.post("/{object_key}/trash/empty")
+async def empty_trash(
+    object_key: str,
+    payload: EmptyTrashRequest,
+    request: Request,
+    services: FromDishka[RecordHttpServices],
+) -> TrashPurgeResponse:
+    count = await services.boundary.execute(
+        request,
+        lambda actor: services.commands.purge_trash(
+            actor, object_key, payload.model_revision
+        ),
+        record_objects=None if object_key == "Tag" else frozenset({object_key}),
+        mutation=True,
+    )
+    return TrashPurgeResponse(purged=count)
+
+
+@router.post("/{object_key}/trash/{record_id}/purge")
+async def purge_trashed_record(
+    object_key: str,
+    record_id: UUID,
+    payload: VersionRequest,
+    request: Request,
+    services: FromDishka[RecordHttpServices],
+) -> TrashPurgeResponse:
+    count = await services.boundary.execute(
+        request,
+        lambda actor: services.commands.purge_trash(
+            actor,
+            object_key,
+            payload.model_revision,
+            target=(record_id, payload.expected_version),
+        ),
+        record_objects=None if object_key == "Tag" else frozenset({object_key}),
+        mutation=True,
+    )
+    return TrashPurgeResponse(purged=count)
 
 
 @router.get("/{object_key}/trash/{record_id}")

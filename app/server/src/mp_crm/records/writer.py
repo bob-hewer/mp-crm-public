@@ -64,6 +64,7 @@ from mp_crm.records.models import ObjectDefinition, RecordResult, ScalarValue
 from mp_crm.records.operation_scope import record_operation, record_target
 from mp_crm.records.registry import Registry
 from mp_crm.records.repository import RecordRepository
+from mp_crm.records.selection import RecordSelection
 from mp_crm.records.task_completion import (
     PENDING_WORKFLOW_TASK_STATES,
     apply_task_completion,
@@ -836,6 +837,37 @@ class RecordWriter:
             actor_id=actor_id,
             action="delete",
         )
+
+    async def purge_trash(
+        self,
+        definition: ObjectDefinition,
+        selection: RecordSelection,
+        target: tuple[UUID, int] | None,
+    ) -> int:
+        """Permanently remove selected trash in the authorized command transaction."""
+        if definition.persistence != "physical":
+            fail_value("Trash is only available for ordinary records")
+        await self._prepare_calculations()
+        if target is not None:
+            selection = replace(selection, record_ids=(target[0],))
+        record_ids = await self._repository.lock_trash_ids(definition, selection)
+        if target is not None and not record_ids:
+            fail_not_found("Record not found in trash")
+        graph = RelationGraph(await self._registry.all(self._repository.session))
+        for record_id in record_ids:
+            current = await self._repository.get(
+                definition, record_id, include_archived=True, lock=True
+            )
+            if current is None or current.deleted_at is None:
+                fail_not_found("Record not found in trash")
+            if target is not None:
+                self._assert_version(current, target[1])
+            while await self._repository.drain_edges(
+                definition, current, graph, TRASH_EDGE_BATCH
+            ):
+                continue
+            await self._repository.delete(definition, current)
+        return len(record_ids)
 
     async def purge_expired(self, object_key: str, record_id: UUID) -> bool:
         """Compatibility entry point for one bounded retention transaction."""

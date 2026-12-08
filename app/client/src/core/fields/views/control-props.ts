@@ -6,6 +6,7 @@ export interface ControlProps {
   field: FieldDescriptor;
   disabled?: boolean;
   readOnly?: boolean;
+  hideValueLink?: boolean;
   invalid?: boolean;
   describedBy?: string;
   quiet?: boolean;

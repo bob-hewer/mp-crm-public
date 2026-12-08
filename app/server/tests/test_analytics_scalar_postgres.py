@@ -39,6 +39,9 @@ def test_every_published_field_type_and_widget_aggregate_pair() -> None:
         fields = cast("dict[str, dict[str, object]]", source["fields"])
         for key, kind in {
             "number": "integer",
+            "identifier": "uuid",
+            "sequence": "auto_number",
+            "computedText": "expression",
             "exact": "decimal",
             "body": "long_text",
             "website": "url",
@@ -55,6 +58,9 @@ def test_every_published_field_type_and_widget_aggregate_pair() -> None:
             "people": "relation_many",
         }.items():
             fields[key] = {"type": kind}
+        fields["computedText"]["config"] = {
+            "tags": [{"id": "prefix", "kind": "text", "text": "INV-"}],
+        }
         fields["choices"]["config"] = {"options": ["a", "b"]}
         fields["recordImage"]["config"] = {"mode": "avatar"}
         cast("dict[str, object]", source["relations"])["people"] = {
@@ -75,6 +81,8 @@ def test_every_published_field_type_and_widget_aggregate_pair() -> None:
             "date",
             "datetime",
         }
+        # Expression publishes the inferred type of its text template.
+        ordered.add("expression")
         representatives = {
             str(definition["type"]): key for key, definition in fields.items()
         }

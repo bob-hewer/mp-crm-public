@@ -22,6 +22,8 @@ def integrity_message(error: IntegrityError) -> str:
             r"uq_[a-f0-9]{32}_(?:source|target)", constraint
         ):
             return "A unique relation endpoint is already occupied"
+        if re.fullmatch(r"rel_unique_[0-9a-f]{32}", table):
+            return "A record with these unique values already exists"
         if table.startswith("record_") and constraint.startswith(
             "ix_" + table.removeprefix("record_") + "_"
         ):

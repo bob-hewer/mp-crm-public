@@ -417,17 +417,18 @@ provide(collectionPreviewContext, {
 .table-collection-preview [data-copy-value] {
   display: none;
 }
-.table-collection-preview[data-field-type='multi_enum'] .pill-list,
+.table-collection-preview[data-field-type='multi_enum'] > [data-collection-preview],
 .table-collection-preview[data-field-type='attachments'] > div {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   grid-auto-rows: 24px;
+  align-content: center;
   gap: 0;
   width: 100%;
   min-width: 0;
   padding: 0 28px 0 5px;
 }
-.table-collection-preview[data-field-type='multi_enum'] .option-pill {
+.table-collection-preview[data-field-type='multi_enum'] [data-collection-row] {
   align-self: center;
   justify-self: start;
   height: 22px;

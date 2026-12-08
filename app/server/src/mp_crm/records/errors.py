@@ -11,6 +11,70 @@ class DefinitionError(RecordError):
     """Metadata source is invalid or unsupported."""
 
 
+class LocalizedDefinitionError(DefinitionError):
+    """Field validation at publication, with a safe diagnostic and localized copy."""
+
+    def __init__(
+        self,
+        key: str,
+        diagnostic: str,
+        *,
+        field: str,
+        fields: tuple[str, ...] = (),
+    ) -> None:
+        self.key = key
+        self.field = field
+        self.fields = fields
+        # The input values from the conflicting records must never be disclosed.
+        self.values = [", ".join(fields)] if fields else []
+        super().__init__(diagnostic.format(*self.values))
+
+    def message_details(self) -> dict[str, object]:
+        return {
+            "key": self.key,
+            "values": self.values,
+            "field": self.field,
+            "row": None,
+        }
+
+
+class IndexStorageConflictError(DefinitionError):
+    """The installed index storage disagrees with the published metadata."""
+
+
+class UniqueSetDefinitionError(LocalizedDefinitionError):
+    def __init__(self, key: str, diagnostic: str, fields: tuple[str, ...] = ()) -> None:
+        super().__init__(key, diagnostic, field="indexes", fields=fields)
+
+
+class UniqueSetDuplicateError(UniqueSetDefinitionError):
+    def __init__(
+        self, fields: tuple[str, ...], *, active: bool = True, trashed: bool = False
+    ) -> None:
+        if active and trashed:
+            key = "uniqueSetDuplicateActiveAndTrash"
+            reason = (
+                "Records with duplicate values for {0} include both active records "
+                "and records in the trash."
+            )
+        elif trashed:
+            key = "uniqueSetDuplicateTrash"
+            reason = "The records with duplicate values for {0} are all in the trash."
+        else:
+            key = "uniqueSetDuplicateValues"
+            reason = "Existing records have the same combination of values for {0}."
+        super().__init__(key, reason, fields)
+
+
+class UniqueSetProtectedError(UniqueSetDefinitionError):
+    def __init__(self, fields: tuple[str, ...]) -> None:
+        super().__init__(
+            "uniqueSetProtectedFields",
+            "Protected storage prevents enforcing uniqueness for {0}.",
+            fields,
+        )
+
+
 class ObjectNotFoundError(RecordError):
     """An applied object key does not exist."""
 

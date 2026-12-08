@@ -268,6 +268,17 @@ Install the necessary Playwright browsers with `pnpm --dir app exec playwright i
 
 The `workflow-editor.html` fixture exercises nested navigation, editor connections, publishing, and human tasks through an in-memory adapter. Use `?publication-error` to check the published error contract and draft recovery. `field-geometry.html` and the card fixtures cover stable field bounds, focus and keyboard behavior, and editor and view controls with synthetic data. These fixtures have no live CRM dependency. The separate `node scripts/ci/lifecycle.mjs runtime <image>` drill checks the real browser and API against a disposable Compose deployment.
 
+The [order and payment integration suite](../app/server/tests/test_order_payments_postgres.py)
+publishes five related objects, writes records through HTTP, and checks their stored
+totals against an independent calculation in integer cents. It exercises both ways
+to aggregate completed payments, captured catalogue prices, and draft payment numbers.
+The [unique field set tests](../app/server/tests/test_unique_field_sets_postgres.py)
+exercise racing creates, inverse-side updates and publication over existing data.
+The backup HTTP suite checks preview and rejection of an imported duplicate.
+The [live allocation picker](../app/client/tests/e2e/payment-allocation.spec.ts)
+uses the same [public metadata fixture](../app/client/tests/fixtures/order-payments.json)
+in the disposable lifecycle installation to exercise selection from the parent form.
+
 User interface changes must be verified in the running application, either directly or through browser tests.
 
 Successful builds, static analysis, and isolated component tests are not sufficient evidence of correct user interaction.

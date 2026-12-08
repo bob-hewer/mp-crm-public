@@ -55,7 +55,7 @@ test('invitation email validation preserves the draft and allows correction', as
   await page.goto(`${fixture}/tests/fixtures/user-create-close.html?invitation`);
   const dialog = page.getByRole('dialog');
   const email = dialog.locator('input[type=email]');
-  const name = dialog.locator('textarea');
+  const name = dialog.getByRole('textbox', { name: /^(Имя|Name)$/ });
   const submit = dialog.getByRole('button', { name: /^(Создать|Create)$/ });
   await name.fill('Draft name');
   await email.fill('draft@');

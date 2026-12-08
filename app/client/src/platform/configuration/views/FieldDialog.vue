@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { uniqueFieldAllowed } from '../application/source-operations';
 import { translateUi, useUiText } from '@core/i18n/ui-text';
 import { useDraftUnloadGuard } from '@core/forms/use-draft-unload-guard';
 import {
@@ -202,22 +203,7 @@ const derived = computed(() => ['lookup', 'rollup'].includes(field.value.type));
 const computedField = computed(
   () => expressionField.value || derived.value || field.value.formula?.enabled === true,
 );
-const uniqueAvailable = computed(
-  () =>
-    !computedField.value &&
-    field.value.storage !== 'envelope' &&
-    ![
-      'string_array',
-      'multi_url',
-      'multi_email',
-      'multi_phone',
-      'multi_enum',
-      'attachments',
-      'relation',
-      'relation_many',
-      'parent',
-    ].includes(field.value.type),
-);
+const uniqueAvailable = computed(() => uniqueFieldAllowed(field.value));
 const pipelineManaged = computed(() => Boolean(field.value.config?.['pipelineRole']));
 const showFillGenerated = computed(
   () =>

@@ -113,7 +113,9 @@ def test_unique_trigram_index_is_rejected() -> None:
     raw = document()
     indexes = cast("list[dict[str, object]]", raw["indexes"])
     indexes[0]["unique"] = True
-    with pytest.raises(DefinitionError, match="non-unique"):
+    with pytest.raises(
+        DefinitionError, match="cannot enforce uniqueness for name, notes, website"
+    ):
         parse_definition(raw)
 
 

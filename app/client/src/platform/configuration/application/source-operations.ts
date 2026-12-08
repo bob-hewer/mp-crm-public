@@ -55,6 +55,39 @@ export function copyEntityTranslation(
   };
 }
 
+export function uniqueFieldAllowed(field: FieldSource, composite = false): boolean {
+  return (
+    !field.formula?.enabled &&
+    field.storage !== 'envelope' &&
+    (composite || field.type !== 'relation') &&
+    ![
+      'string_array',
+      'multi_url',
+      'multi_email',
+      'multi_phone',
+      'multi_enum',
+      'attachments',
+      'relation_many',
+      'parent',
+      'expression',
+      'lookup',
+      'rollup',
+    ].includes(field.type)
+  );
+}
+
+export function nextUniqueIndexKey(entity: EntitySource, stem: string): string {
+  const maxLength = 63 - `ix_${entity.key}_`.length;
+  const prefix = `${stem}Unique`.slice(0, maxLength);
+  let indexKey = prefix;
+  for (let suffix = 2; entity.indexes?.some((index) => index.key === indexKey); suffix++) {
+    const disambiguator = suffix.toString(36);
+    if (disambiguator.length >= maxLength) throw new LocalizedError('metadataNoIndexKey');
+    indexKey = `${prefix.slice(0, maxLength - disambiguator.length)}${disambiguator}`;
+  }
+  return indexKey;
+}
+
 export function setEntityField(
   bundle: ConfigurationBundle,
   entityKey: string,
@@ -88,14 +121,7 @@ export function setEntityField(
         index === existing ? { ...index, unique: true } : index,
       );
     } else {
-      const maxLength = 63 - `ix_${entityKey}_`.length;
-      const prefix = `${key}Unique`.slice(0, maxLength);
-      let indexKey = prefix;
-      for (let suffix = 2; indexes.some((index) => index.key === indexKey); suffix++) {
-        const disambiguator = suffix.toString(36);
-        if (disambiguator.length >= maxLength) throw new LocalizedError('metadataNoIndexKey');
-        indexKey = `${prefix.slice(0, maxLength - disambiguator.length)}${disambiguator}`;
-      }
+      const indexKey = nextUniqueIndexKey(entity, key);
       entity.indexes = [...indexes, { key: indexKey, fields: [key], unique: true }];
     }
   }

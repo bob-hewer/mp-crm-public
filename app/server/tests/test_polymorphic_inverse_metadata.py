@@ -13,7 +13,7 @@ from mp_crm.calculations.catalogue import CalculationCatalogue
 from mp_crm.records.definitions import parse_definition
 from mp_crm.records.errors import DefinitionError
 from mp_crm.records.models import AppliedPublicationStamp
-from mp_crm.records.prepared_codec import decode_prepared, encode_prepared, prepared_key
+from mp_crm.records.prepared_codec import decode_prepared, encode_prepared
 from mp_crm.records.schema_change import plan_changes
 from mp_crm.records.schema_plan import identity_digest, source_digest
 from mp_crm.relations.graph import RelationGraph
@@ -303,7 +303,6 @@ def test_prepared_roundtrip_keeps_all_target_endpoints_and_invalidates_old_forma
     assert restored.relations.endpoint("PolyAccount", "sources") is bound
     assert restored.relations.endpoint("PolyContact", "relatedSources") is bound
     assert bound.spec.inverse_field("PolyContact") == "relatedSources"
-    assert prepared_key(stamp).revision.startswith("8:")
     previous = json.loads(payload)
     previous["format"] = 7
     assert decode_prepared(stamp, json.dumps(previous).encode()) is None

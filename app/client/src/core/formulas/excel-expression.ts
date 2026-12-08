@@ -20,13 +20,41 @@ const types: Readonly<Record<string, string>> = {
   datetime: 'datetime',
   duration: 'duration',
 };
-const block = /\{\{((?:"(?:[^"]|"")*"|\}(?!\})|[^"\}])*)\}\}/;
-const tagOrBlock = new RegExp(block.source + '|\\[@([A-Za-z0-9_-]{1,64})\\]', 'g');
-const soleBlock = new RegExp('^' + block.source + '$');
+type SourceToken = { start: number; end: number; kind: 'block' | 'tag'; value: string };
 const literalOrTag = /"(?:[^"]|"")*"|\[@([A-Za-z0-9_-]{1,64})\]/g;
+
+function sourceTokens(source: string): SourceToken[] {
+  // For each opening, find the nearest closing delimiter outside Excel strings.
+  // Scanning backwards also lets an unmatched opening remain literal without rescanning.
+  const ends = new Map<number, number>();
+  let outside: number | undefined;
+  let inside: number | undefined;
+  for (let i = source.length - 1; i >= 0; i--) {
+    if (source[i] === '"') [outside, inside] = [inside, outside];
+    else if (source.startsWith('}}', i)) outside = i + 2;
+    else if (outside !== undefined && source.startsWith('{{', i)) ends.set(i, outside);
+  }
+  const tokens: SourceToken[] = [];
+  const opening = /\{\{|\[@([A-Za-z0-9_-]{1,64})\]/g;
+  let match: RegExpExecArray | null;
+  while ((match = opening.exec(source)) !== null) {
+    const start = match.index;
+    if (match[1]) tokens.push({ start, end: opening.lastIndex, kind: 'tag', value: match[1] });
+    else {
+      const end = ends.get(start);
+      if (end === undefined) continue;
+      tokens.push({ start, end, kind: 'block', value: source.slice(start + 2, end - 2) });
+      opening.lastIndex = end;
+    }
+  }
+  return tokens;
+}
+
 export function expressionTokenIds(source: string) {
-  return [...source.matchAll(tagOrBlock)].flatMap((match) =>
-    match[2] ? [match[2]] : [...match[1]!.matchAll(literalOrTag)].flatMap((item) => item[1] ?? []),
+  return sourceTokens(source).flatMap((token) =>
+    token.kind === 'tag'
+      ? [token.value]
+      : [...token.value.matchAll(literalOrTag)].flatMap((item) => item[1] ?? []),
   );
 }
 export function inputKind(type?: string) {
@@ -205,14 +233,12 @@ function literalText(value: Value, kind?: string) {
   return String(value);
 }
 
-function scalarBlock(source: string) {
-  return soleBlock.exec(source.trim().replace(/^=/, '').trim())?.[1];
+function hasStringTag(tokens: SourceToken[], inputs: ReadonlyMap<string, { kind: string }>) {
+  return tokens.some((token) => token.kind === 'tag' && inputs.get(token.value)?.kind === 'string');
 }
 
 export function stringTemplate(source: string, inputs: ReadonlyMap<string, { kind: string }>) {
-  return [...source.matchAll(tagOrBlock)].some(
-    (item) => item[2] && inputs.get(item[2])?.kind === 'string',
-  );
+  return hasStringTag(sourceTokens(source), inputs);
 }
 
 export function compileExcelExpression(
@@ -221,9 +247,14 @@ export function compileExcelExpression(
   inputs: ReadonlyMap<string, ExcelInput>,
 ) {
   if (!source.trim()) throw new TypeError('An expression is required');
-  const scalar = scalarBlock(source);
-  if (scalar !== undefined || !stringTemplate(source, inputs)) {
-    const formula = compileFormula(engine, scalar ?? source, inputs);
+  const tokens = sourceTokens(source);
+  const first = tokens[0];
+  const scalar =
+    first?.kind === 'block' &&
+    ['', '='].includes(source.slice(0, first.start).trim()) &&
+    !source.slice(first.end).trim();
+  if (scalar || !hasStringTag(tokens, inputs)) {
+    const formula = compileFormula(engine, scalar ? first.value : source, inputs);
     return {
       type: types[formula.kind] ?? 'short_text',
       evaluate: () => evaluate(engine, formula, inputs),
@@ -231,14 +262,13 @@ export function compileExcelExpression(
   }
   const parts: Part[] = [];
   let end = 0;
-  for (const match of source.matchAll(tagOrBlock)) {
-    const from = match.index;
-    if (from > end) parts.push({ literal: source.slice(end, from) });
-    if (match[2]) {
-      if (!inputs.has(match[2])) throw new TypeError('Unknown expression tag');
-      parts.push({ tag: match[2] });
-    } else parts.push({ formula: compileFormula(engine, match[1]!, inputs) });
-    end = from + match[0].length;
+  for (const token of tokens) {
+    if (token.start > end) parts.push({ literal: source.slice(end, token.start) });
+    if (token.kind === 'tag') {
+      if (!inputs.has(token.value)) throw new TypeError('Unknown expression tag');
+      parts.push({ tag: token.value });
+    } else parts.push({ formula: compileFormula(engine, token.value, inputs) });
+    end = token.end;
   }
   if (end < source.length) parts.push({ literal: source.slice(end) });
   return {

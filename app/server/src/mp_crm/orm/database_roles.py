@@ -207,6 +207,17 @@ def _publisher_access(name: str) -> str:
     return "SELECT, REFERENCES"
 
 
+def _grant_runtime_access(
+    connection: Connection, name: str, table: str, runtime: str
+) -> None:
+    if re.fullmatch(r"rel_unique_[0-9a-f]{32}", name):
+        # Only the owning trigger functions maintain unique field projections.
+        return
+    connection.exec_driver_sql(
+        f"GRANT {_runtime_access(name)} ON TABLE {table} TO {runtime}"
+    )
+
+
 def _grant_workflow_authoring(
     connection: Connection, name: str, table: str, publisher: str, runtime: str
 ) -> None:
@@ -259,9 +270,7 @@ def _table_grants(  # noqa: PLR0913 - one deployment ownership/grant context.
     )
     if not publish_owned:
         connection.exec_driver_sql(f"REVOKE ALL ON TABLE {table} FROM {publisher}")
-    connection.exec_driver_sql(
-        f"GRANT {_runtime_access(name)} ON TABLE {table} TO {runtime}"
-    )
+    _grant_runtime_access(connection, name, table, runtime)
     if name == "mp_registry_object":
         connection.exec_driver_sql(
             f"GRANT UPDATE (untitled_counter) ON TABLE {table} TO {runtime}"

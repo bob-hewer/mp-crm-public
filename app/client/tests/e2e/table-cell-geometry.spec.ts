@@ -308,7 +308,7 @@ test('multi-enum and attachments keep one, two and four complete centered table 
   ] as const) {
     await page.getByRole('combobox', { name: 'Высота строки' }).selectOption(density);
     for (const [key, selector] of [
-      ['choices', '.option-pill'],
+      ['choices', '[data-collection-row]'],
       ['files', '[data-attachment-row]'],
     ] as const) {
       const cell = row.locator(`[data-column-key="${key}"]`);

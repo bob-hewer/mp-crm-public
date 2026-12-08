@@ -50,6 +50,7 @@ import {
   type ResourceModes,
 } from './task-boards';
 
+const trashPurgeSchema = z.object({ purged: z.number().int().nonnegative() });
 const tablePageSchema = hydratedPageSchema.safeExtend({ layout: layoutSchema });
 const enumOptionSchema = z.object({ key: z.string(), label: z.string(), color: z.string() });
 const taskListLocationSchema = z.object({
@@ -108,6 +109,19 @@ export class RecordsApi {
       body: query,
       signal,
     });
+  }
+  emptyTrash(key: string, modelRevision: string) {
+    return this.http.request(`/api/records/${segment(key)}/trash/empty`, trashPurgeSchema, {
+      method: 'POST',
+      body: { modelRevision },
+    });
+  }
+  purgeTrashedRecord(key: string, id: string, expectedVersion: number, modelRevision: string) {
+    return this.http.request(
+      `/api/records/${segment(key)}/trash/${segment(id)}/purge`,
+      trashPurgeSchema,
+      { method: 'POST', body: { expectedVersion, modelRevision } },
+    );
   }
   trashedRecord(key: string, id: string, signal?: AbortSignal) {
     return this.http.request(

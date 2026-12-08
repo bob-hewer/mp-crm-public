@@ -12,9 +12,17 @@ from sqlalchemy import select
 
 from mp_crm.orm.collaboration.tables import attachments, blob_deletions
 from mp_crm.records.reader import RecordReader
+from mp_crm.records.repository import RecordRepository
 from mp_crm.records.storage import identity_table
 from mp_crm.records.writer import RecordWriter
-from tests.test_access_postgres import setup_access_scenario
+from tests.execution_support import ExpectedRollbackError
+from tests.test_access_postgres import (
+    BUSINESS,
+    assign_test_role,
+    permission_rules,
+    permit_test_user,
+    setup_access_scenario,
+)
 from tests.test_auth_postgres import run_http_scenario
 from tests.test_calculations_postgres import apply_test_definitions
 from tests.test_collaboration_http import KEY, definition
@@ -35,6 +43,7 @@ from tests.test_relation_collection_scaling_postgres import (
 if TYPE_CHECKING:
     import httpx
 
+    from mp_crm.records.models import ObjectDefinition, RecordResult
     from tests.test_identity_postgres import IdentityHarness
 
 pytestmark = pytest.mark.integration
@@ -172,3 +181,145 @@ def test_retention_includes_archived_object_and_relation_metadata() -> None:
         ) == 1
 
     run_identity_scenario(scenario)
+
+
+def test_administrator_purges_one_version_or_entire_object_trash() -> None:
+    async def scenario(client: httpx.AsyncClient, harness: IdentityHarness) -> None:
+        case = await setup_access_scenario(client, harness)
+        await permission_rules(
+            harness, case, permit_test_user(), permit_test_user("delete")
+        )
+        await assign_test_role(harness, case)
+        await apply_test_definitions(harness, [definition()])
+        writer = await harness.container.get(RecordWriter)
+        active = await writer.create(
+            BUSINESS, {"name": "active"}, actor_id=case.admin_id
+        )
+        archived = [
+            await writer.create(BUSINESS, {"name": name}, actor_id=case.admin_id)
+            for name in ("selected", "fresh", "expired")
+        ]
+        for record in archived:
+            await writer.delete(
+                BUSINESS, record.id, record.version, actor_id=case.admin_id
+            )
+        await set_trash_date(harness, archived[-1].id, OLD_ARCHIVE_DATE)
+        other = await writer.create(KEY, {"name": "other"}, actor_id=case.admin_id)
+        await writer.delete(KEY, other.id, other.version, actor_id=case.admin_id)
+        base = f"/api/records/{BUSINESS}/trash"
+        selected = archived[0]
+        trash = await client.get(f"{base}/{selected.id}", headers=case.admin_headers)
+        assert trash.status_code == HTTPStatus.OK, trash.text
+        revision = {"modelRevision": trash.json()["modelRevision"]}
+        one = {**revision, "expectedVersion": trash.json()["version"]}
+        purge = f"{base}/{selected.id}/purge"
+        for path, body in ((purge, one), (f"{base}/empty", revision)):
+            denied = await client.post(path, headers=case.member_headers, json=body)
+            assert denied.status_code == HTTPStatus.FORBIDDEN, denied.text
+        stale = await client.post(
+            purge,
+            headers=case.admin_headers,
+            json={**one, "expectedVersion": selected.version},
+        )
+        assert stale.status_code == HTTPStatus.CONFLICT, stale.text
+        stale = await client.post(
+            f"{base}/empty",
+            headers=case.admin_headers,
+            json={"modelRevision": "0" * 64},
+        )
+        assert stale.status_code == HTTPStatus.CONFLICT, stale.text
+        untrashed = await client.post(
+            f"{base}/{active.id}/purge",
+            headers=case.admin_headers,
+            json={**revision, "expectedVersion": active.version},
+        )
+        assert untrashed.status_code == HTTPStatus.NOT_FOUND, untrashed.text
+        result = await client.post(purge, headers=case.admin_headers, json=one)
+        assert result.status_code == HTTPStatus.OK, result.text
+        assert result.json() == {"purged": 1}
+        missing = await client.post(purge, headers=case.admin_headers, json=one)
+        assert missing.status_code == HTTPStatus.NOT_FOUND, missing.text
+        for expected in (len(archived) - 1, 0):
+            result = await client.post(
+                f"{base}/empty", headers=case.admin_headers, json=revision
+            )
+            assert result.status_code == HTTPStatus.OK, result.text
+            assert result.json() == {"purged": expected}
+        for record in archived:
+            events = [
+                entry
+                for entry in await history(harness, record.id)
+                if entry["type"] == "record.purge"
+            ]
+            assert len(events) == 1
+            assert cast("dict[str, object]", events[0]["context"])[
+                "actorUserId"
+            ] == str(case.admin_id)
+        async with harness.database.engine.connect() as connection:
+            remaining = set(
+                await connection.scalars(
+                    select(identity_table.c.id).where(
+                        identity_table.c.id.in_(
+                            [active.id, other.id, *(record.id for record in archived)]
+                        )
+                    )
+                )
+            )
+            assert remaining == {active.id, other.id}
+
+    run_http_scenario(scenario)
+
+
+def test_empty_trash_rolls_back_purges_and_unlinks_together(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def scenario(client: httpx.AsyncClient, harness: IdentityHarness) -> None:
+        case = await setup_access_scenario(client, harness)
+        fixture = await seed(harness, 2, 1, 1, owner=case.admin_id)
+        writer = await harness.container.get(RecordWriter)
+        base = f"/api/records/{ANCHOR}/trash"
+        for identity in fixture.anchors:
+            await writer.delete(ANCHOR, identity, 1, actor_id=case.admin_id)
+        record = await client.get(
+            f"{base}/{fixture.anchors[0]}", headers=case.admin_headers
+        )
+        assert record.status_code == HTTPStatus.OK, record.text
+        revision = {"modelRevision": record.json()["modelRevision"]}
+        original = RecordRepository.delete
+        last = max(fixture.anchors)
+
+        async def fail_last(
+            self: RecordRepository, definition: ObjectDefinition, row: RecordResult
+        ) -> None:
+            if row.id == last:
+                raise ExpectedRollbackError
+            await original(self, definition, row)
+
+        with monkeypatch.context() as patch:
+            patch.setattr(RecordRepository, "delete", fail_last)
+            with pytest.raises(ExpectedRollbackError):
+                await client.post(
+                    f"{base}/empty", headers=case.admin_headers, json=revision
+                )
+        for identity in fixture.anchors:
+            assert (
+                await client.get(f"{base}/{identity}", headers=case.admin_headers)
+            ).status_code == HTTPStatus.OK
+            types = {entry["type"] for entry in await history(harness, identity)}
+            assert types.isdisjoint({"record.purge", "relation.unlink"})
+        result = await client.post(
+            f"{base}/empty", headers=case.admin_headers, json=revision
+        )
+        assert result.status_code == HTTPStatus.OK, result.text
+        assert result.json() == {"purged": len(fixture.anchors)}
+        for identity in fixture.anchors:
+            events = await history(harness, identity)
+            unlinks = [
+                cast("dict[str, object]", event["details"])["targetId"]
+                for event in events
+                if event["type"] == "relation.unlink"
+            ]
+            assert set(unlinks) == {str(case.admin_id), str(fixture.targets[0])}
+            assert [event["type"] for event in events].count("record.purge") == 1
+
+    run_http_scenario(scenario)

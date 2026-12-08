@@ -131,6 +131,26 @@ it('keeps a rejected field candidate out of the shared layout draft and save err
   expect(state.session.value!.bundle.entities[0]!.fields).not.toHaveProperty('other');
 });
 
+it('keeps a rejected unique set out of the draft until a retry is confirmed', async () => {
+  const { draft, state, api, change } = await setup();
+  const entity = state.session.value!.bundle.entities[0]!;
+  const candidate = {
+    ...entity,
+    indexes: [{ key: 'nameStatus', fields: ['name', 'status'], unique: true }],
+  };
+  change();
+  const rejected = new ApiError(422, 'CONFIGURATION_INVALID', 'Duplicate values');
+  api.saveResources.mockRejectedValueOnce(rejected);
+
+  await expect(draft.saveIndexes(entity, candidate)).rejects.toBe(rejected);
+  expect(state.session.value!.bundle.entities[0]!.indexes).toEqual(entity.indexes);
+  expect(draft.saveError.value).toBe('');
+  await draft.saveIndexes(entity, candidate);
+  expect(state.session.value!.bundle.entities[0]!.indexes).toEqual(candidate.indexes);
+  expect(state.session.value!.bundle.entities[0]!.fields.other).toBeDefined();
+  expect(api.saveResources.mock.calls.at(-1)![0].entities[0]!.fields.other).toBeUndefined();
+});
+
 it.each(['archive', 'restore'] as const)(
   'preserves input during %s and serializes autosave',
   async (operation) => {

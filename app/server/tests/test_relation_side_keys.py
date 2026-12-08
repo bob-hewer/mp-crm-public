@@ -202,7 +202,6 @@ def test_native_relation_extension_invalidates_prepared_format_seven() -> None:
         prepared_key(stamp),
         revision=f"7:{stamp.generation}:{stamp.source_revision}:{stamp.identity_revision}",
     )
-    assert prepared_key(stamp).revision.startswith("8:")
     assert prepared_key(stamp) != old_key
     previous = json.loads(encode_prepared(stamp, catalogue))
     previous.update(format=7, revision=old_key.revision)

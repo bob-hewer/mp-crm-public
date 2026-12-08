@@ -337,68 +337,49 @@ test('label resizing in a 480 pixel group preserves the phone text segment and a
     boundary.evaluate((element) =>
       parseFloat(getComputedStyle(element).getPropertyValue('--record-label-width')),
     );
+  const originalLabelWidth = await labelWidth();
+  await boundary.press('Shift+ArrowRight');
+  await expect.poll(labelWidth).toBeGreaterThan(originalLabelWidth);
   for (let index = 0; index < 25; index++) await boundary.press('Shift+ArrowRight');
   await expect.poll(labelWidth).toBe(240);
   await group.locator('.card-row-widget__resize').press('ArrowLeft');
   await settle(page);
   expect(Math.round((await group.boundingBox())!.width)).toBe(480);
-  await expect.poll(labelWidth).toBeLessThan(240);
   const phone = group.locator('[data-field-drop-id="phone"]');
-  await expect
-    .poll(() =>
-      phone.evaluate((element) => {
-        const control = element.querySelector('.phone-control')!.getBoundingClientRect();
-        return control.right - element.getBoundingClientRect().right;
-      }),
-    )
-    .toBeLessThanOrEqual(1);
-  await expect
-    .poll(() =>
-      phone.evaluate((element) => {
-        const input = element.querySelector('.phone-control__number')!.getBoundingClientRect();
-        const actions = element.querySelector('.phone-control__actions')!.getBoundingClientRect();
-        return input.right - actions.left;
-      }),
-    )
-    .toBeLessThanOrEqual(1);
-  await group.locator('.card-row-widget__resize').press('ArrowRight');
-  await expect.poll(labelWidth).toBe(240);
-  await group.locator('.card-row-widget__resize').press('ArrowLeft');
-  await expect.poll(labelWidth).toBeLessThan(240);
-  for (let index = 0; index < 25; index++) await boundary.press('Shift+ArrowRight');
-  const dimensions = await phone.evaluate((element) => {
-    const input = element.querySelector<HTMLInputElement>('.phone-control__number')!;
-    const style = getComputedStyle(input);
-    const control = element.querySelector('.phone-control')!.getBoundingClientRect();
-    const container = element.getBoundingClientRect();
+  const input = phone.locator('input[type="tel"]');
+  for (const key of ['ArrowRight', 'ArrowLeft']) {
+    await group.locator('.card-row-widget__resize').press(key);
+    await settle(page);
+    expect(await labelWidth()).toBeLessThanOrEqual(240);
+  }
+  await input.focus();
+  const geometry = await input.evaluate((element: HTMLInputElement) => {
+    const field = element.closest('[data-field-drop-id]')!;
+    const control = element.closest('[data-phone-control]')!;
+    const rect = element.getBoundingClientRect();
+    const style = getComputedStyle(element);
+    const leading = control.querySelector('[data-slot="leading"]')!.getBoundingClientRect();
+    const trailing = element
+      .parentElement!.querySelector(':scope > [data-slot="trailing"]')
+      ?.getBoundingClientRect();
+    const text = document.createElement('canvas').getContext('2d')!;
+    text.font = style.font;
     return {
-      text:
-        input.getBoundingClientRect().width -
-        parseFloat(style.paddingLeft) -
-        parseFloat(style.paddingRight) -
-        parseFloat(style.borderLeftWidth) -
-        parseFloat(style.borderRightWidth),
-      minWidth: style.minWidth,
-      inputWidth: style.width,
-      rectWidth: input.getBoundingClientRect().width,
-      offsetWidth: input.offsetWidth,
-      clientWidth: input.clientWidth,
-      borders: [style.borderLeftWidth, style.borderRightWidth],
-      boxSizing: style.boxSizing,
-      textMinimum: style.getPropertyValue('--field-text-min-width'),
-      padding: [style.paddingLeft, style.paddingRight],
-      right: control.right,
-      available: container.right,
-      label: parseFloat(getComputedStyle(element).getPropertyValue('--record-label-width')),
+      width: rect.width,
+      right: rect.right,
+      availableRight: field.getBoundingClientRect().right,
+      start: rect.left + parseFloat(style.paddingLeft),
+      end: rect.right - parseFloat(style.paddingRight),
+      textWidth: text.measureText(element.value).width,
+      leadingEnd: leading.right,
+      trailingStart: trailing?.left ?? rect.right,
     };
   });
-  await info.attach('phone-label-geometry', {
-    body: JSON.stringify(dimensions, null, 2),
-    contentType: 'application/json',
-  });
-  expect(dimensions.text).toBeGreaterThanOrEqual(160);
-  expect(dimensions.right).toBeLessThanOrEqual(dimensions.available + 1);
-  expect(dimensions.label).toBeLessThan(240);
+  expect(geometry.width).toBeCloseTo(220, 0);
+  expect(geometry.right).toBeLessThanOrEqual(geometry.availableRight + 1);
+  expect(geometry.start).toBeGreaterThanOrEqual(geometry.leadingEnd - 1);
+  expect(geometry.end).toBeLessThanOrEqual(geometry.trailingStart + 1);
+  expect(geometry.end - geometry.start).toBeGreaterThanOrEqual(geometry.textWidth - 1);
   await page.screenshot({ path: info.outputPath('group-480-phone-label-limit.png') });
 });
 

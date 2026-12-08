@@ -4,6 +4,22 @@ A record has a UUID, object identity, version and lifecycle state. A [record com
 
 The active and trash paths are distinct. [Record routes](../../app/server/src/mp_crm/api/record_routes.py) expose single and bulk writes, trash queries and restoration. Deletion retains a tombstone until retention processing. [Retention workers](../../app/server/src/mp_crm/workers/record_trash_cleanup.py) identify expired trash for purge. Dependent relations and attachments must follow lifecycle rules, and special record types may add domain constraints.
 
+### Emptying the trash
+
+An administrator can permanently delete a single trashed record or empty the
+trash for the object selected in the trash view. The toolbar action applies
+to every trashed record of that object, including records outside the current
+search or page. The row action applies to one record and checks its version.
+Both actions require confirmation in the UI and fresh authorization on the
+server. A restored or active row is ineligible for permanent deletion.
+
+The administrative purge runs in a transaction and removes incident relations
+through the record lifecycle before deleting the identity. A failure rolls back
+the operation. The retention worker continues to process records left in the
+trash after 100 days. An explicit purge releases unique values immediately at
+commit; see [unique field sets](SCHEMA.md#unique-field-sets).
+
+
 The built-in **UUID** field exposes the record identity through the read-only
 `recordId` envelope property. It can appear in layouts, sort orders, filters with
 text operators, and expressions and their field suggestions.

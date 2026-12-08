@@ -8,6 +8,7 @@ from uuid import UUID, uuid4
 
 from mp_crm.calculations.calendar_fields import calendar_fields
 from mp_crm.core.access.decision import RecordDecision
+from mp_crm.core.access.errors import AccessDeniedError
 from mp_crm.core.access.model_revision import require_model_revision
 from mp_crm.core.access.record_command_ports import RecordCommandPorts
 from mp_crm.core.access.record_requests import (
@@ -586,6 +587,27 @@ class AuthorizedRecordCommands:
             if object_key == "Task":
                 await self._repeats.cancel(record_id)
             return await self._project(decision, archived)
+
+        return await self._uow.execute(operation)
+
+    async def purge_trash(
+        self,
+        actor_id: UUID,
+        object_key: str,
+        model_revision: str,
+        *,
+        target: tuple[UUID, int] | None = None,
+    ) -> int:
+        async def operation() -> int:
+            decision = await self._authorization.resolve(actor_id, object_key)
+            if not decision.administrator:
+                raise AccessDeniedError
+            decision.require("read")
+            decision.require("delete")
+            require_model_revision(decision, model_revision)
+            return await self._writer.purge_trash(
+                decision.definition, decision.selection("read", "delete"), target
+            )
 
         return await self._uow.execute(operation)
 

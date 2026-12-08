@@ -20,6 +20,116 @@ async function choose(page: Page, control: Locator, label: string) {
 const side = (page: Page, name: string) =>
   page.getByRole('dialog').getByRole('group', { name, exact: true });
 
+test('unique sets combine a relation and a scalar in the general object settings', async ({
+  page,
+}) => {
+  await open(page, 'Order');
+  await page.getByRole('tab', { name: 'Общие', exact: true }).click();
+  const region = page.getByRole('region', { name: 'Уникальные наборы полей' });
+  const dropdown = region.getByRole('button', { name: 'Поля', exact: true });
+  await dropdown.click();
+  await page.getByRole('option', { name: 'Название', exact: true }).click();
+  await page.getByRole('option', { name: 'Ответственный', exact: true }).click();
+  await page.keyboard.press('Escape');
+  await region.getByRole('button', { name: 'Добавить', exact: true }).click();
+  await expect
+    .poll(async () => (await snapshot(page)).entities.find((item) => item.key === 'Order')?.indexes)
+    .toMatchObject([{ fields: ['name', 'assignee'], unique: true }]);
+  await page.reload();
+  await page.getByLabel('Объект', { exact: true }).selectOption('Order');
+  await page.getByRole('tab', { name: 'Общие', exact: true }).click();
+  await expect(region.getByText('Название, Ответственный')).toBeVisible();
+  await region.getByRole('button', { name: 'Убрать' }).click();
+  await expect
+    .poll(
+      async () =>
+        (await snapshot(page)).entities.find((item) => item.key === 'Order')?.indexes ?? [],
+    )
+    .toEqual([]);
+  await page.getByRole('tab', { name: 'Поля', exact: true }).click();
+  await expect(region).toHaveCount(0);
+  const title = page.getByRole('button', { name: 'Название', exact: true });
+  const row = page.getByRole('row').filter({ has: title });
+  const cells = row.getByRole('cell');
+  expect((await cells.nth(0).boundingBox())!.width).toBeGreaterThan(
+    (await cells.nth(5).boundingBox())!.width,
+  );
+  await title.click();
+  await expect(page.getByRole('dialog')).toBeVisible();
+});
+
+async function expectInvalidSelector(control: Locator) {
+  await expect(control).not.toBeFocused();
+  await expect(control).toHaveAttribute('aria-invalid', 'true');
+  const errorColor = await control.evaluate((trigger) => {
+    const probe = document.createElement('span');
+    probe.style.color = 'var(--ui-error)';
+    trigger.append(probe);
+    const color = getComputedStyle(probe).color;
+    probe.remove();
+    return color;
+  });
+  const shadow = await control.evaluate((trigger) => getComputedStyle(trigger).boxShadow);
+  expect(shadow).toContain(errorColor);
+  expect(shadow).toContain('0px 0px 0px 1px inset');
+}
+
+test('a rejected unique set stays selected until the corrected set is saved', async ({ page }) => {
+  await page.goto(`${fixture}/tests/fixtures/object-relations.html?duplicate-set`);
+  await page.getByLabel('Объект', { exact: true }).selectOption('Order');
+  const region = page.getByRole('region', { name: 'Уникальные наборы полей' });
+  const control = region.getByRole('button', { name: 'Поля', exact: true });
+  const add = region.getByRole('button', { name: 'Добавить', exact: true });
+  const saved = region.getByRole('button', { name: 'Убрать', exact: true });
+  await control.click();
+  await page.getByRole('option', { name: 'Название', exact: true }).click();
+  await page.getByRole('option', { name: 'Ответственный', exact: true }).click();
+  await page.keyboard.press('Escape');
+  await add.click();
+
+  const alert = page.getByRole('alert').filter({ hasText: 'Ответственный' });
+  await expect(alert.getByText('Ошибка валидации', { exact: true })).toBeVisible();
+  await expect(alert.locator('[data-slot="description"]')).toContainText('Название, Ответственный');
+  await expect(alert).not.toContainText(/422|Проверьте конфигурацию|\{[^}]+\}/);
+  await expect(alert.getByRole('button')).toHaveCount(0);
+  await expectInvalidSelector(control);
+  await expect(control).toContainText('Название');
+  await expect(control).toContainText('Ответственный');
+  await expect(saved).toHaveCount(0);
+  await expect(
+    page.locator('[data-slot="viewport"] [data-pulsing], [data-slot="viewport"] [data-front]'),
+  ).toHaveCount(0);
+
+  await control.click();
+  await page.getByRole('option', { name: 'Название', exact: true }).click();
+  await page.getByRole('option', { name: 'Код', exact: true }).click();
+  await page.keyboard.press('Escape');
+  await add.click();
+  await expect(saved).toHaveCount(1);
+  await expect(alert).toHaveCount(0);
+  await expect
+    .poll(
+      async () => (await snapshot(page)).entities.find((entity) => entity.key === 'Order')?.indexes,
+    )
+    .toMatchObject([{ fields: ['assignee', 'code'], unique: true }]);
+
+  await region.getByRole('button', { name: 'Изменить', exact: true }).click();
+  await control.click();
+  await page.getByRole('option', { name: 'Код', exact: true }).click();
+  await page.getByRole('option', { name: 'Название', exact: true }).click();
+  await page.keyboard.press('Escape');
+  await region.getByRole('button', { name: 'Применить', exact: true }).click();
+
+  await expect(alert.getByText('Ошибка валидации', { exact: true })).toBeVisible();
+  await expect(alert).toHaveCount(0, { timeout: 8000 });
+  await expectInvalidSelector(control);
+  await expect(control).toContainText('Название');
+  await expect(region.getByText('Ответственный, Код', { exact: true })).toBeVisible();
+  await page.reload();
+  await page.getByLabel('Объект', { exact: true }).selectOption('Order');
+  await expect(region.getByText('Ответственный, Код', { exact: true })).toBeVisible();
+});
+
 test('field settings keep the select and popup the same width inside the responsive dialog', async ({
   page,
 }) => {

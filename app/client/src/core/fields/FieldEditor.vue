@@ -7,6 +7,7 @@ import type { ControlDraft, DraftEntry } from '@core/forms/record-draft';
 import { useLabels } from '@core/i18n/use-labels';
 import { focusFieldControl } from '@core/ui/focus-field-control';
 import FieldControl from './FieldControl.vue';
+import FieldErrorTooltip from '@core/ui/FieldErrorTooltip.vue';
 import CopyValueButton from '@core/ui/CopyValueButton.vue';
 import FieldTheme from './FieldTheme.vue';
 import type { FieldSize } from './field-theme';
@@ -38,6 +39,7 @@ const emit = defineEmits<{
 }>();
 const { t } = useLabels();
 const id = useId();
+const controlRoot = ref<HTMLElement>();
 const errorId = `${id}-error`;
 const focused = ref(false);
 function focusout(event: FocusEvent) {
@@ -72,13 +74,21 @@ function pending(controls?: ControlDraft) {
       :size="size"
       :error="error && !itemError ? t(error) : undefined"
       :ui="
-        compactActions ? { wrapper: 'record-field-heading', container: 'mt-0 min-w-0' } : undefined
+        compactActions
+          ? { wrapper: 'record-field-heading', container: 'mt-0 min-w-0', error: 'sr-only' }
+          : undefined
       "
       @focusin="focused = true"
       @focusout="focusout"
     >
       <template v-if="error && !itemError" #error="{ error: message }">
-        <span :id="errorId" role="alert" data-field-error>{{ message }}</span>
+        <FieldErrorTooltip
+          v-if="compactActions"
+          :target="controlRoot"
+          :error="String(message)"
+          :error-id="errorId"
+        />
+        <span v-else :id="errorId" role="alert" data-field-error>{{ message }}</span>
       </template>
       <template
         v-if="
@@ -99,6 +109,7 @@ function pending(controls?: ControlDraft) {
         >
       </template>
       <div
+        ref="controlRoot"
         :class="heading ? 'record-heading-editor' : compactActions ? 'record-control' : 'contents'"
         :data-field-type="field.resultType"
         :role="error && !itemError ? 'group' : undefined"

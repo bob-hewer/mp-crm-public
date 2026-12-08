@@ -177,6 +177,7 @@ def test_calendar_projects_days_without_an_end_mapping() -> None:
     assert event is not None
     assert event["endExclusive"] == "2026-03-29T22:00:00Z"
     assert event["values"] == {
+        "recordId": str(record.id),
         "start": "2026-03-28T23:00:00Z",
         "duration": 86400,
         "allDay": True,
@@ -206,6 +207,7 @@ def test_calendar_values_omit_denied_audit_fields() -> None:
     event = event_payload(record, replace(spec, end_field=None), model)
     assert event is not None
     assert event["values"] == {
+        "recordId": str(record.id),
         "start": "2026-11-28T10:00:00Z",
         "duration": 3600,
         "allDay": False,

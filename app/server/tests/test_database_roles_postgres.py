@@ -689,7 +689,11 @@ def test_isolated_http_publication_preserves_auth_acl_and_runtime_crud(
         ):
             exported = (await client.get("/api/admin/configuration/export")).json()
             bundle = cast("dict[str, object]", exported["bundle"])
-            cast("list[object]", bundle["entities"]).append(business_definition())
+            config_item = business_definition()
+            cast("list[object]", config_item["indexes"]).append(
+                {"key": "ownerName", "fields": ["owner", "name"], "unique": True}
+            )
+            cast("list[object]", bundle["entities"]).append(config_item)
             add_user_extensions(bundle)
             planned = await client.post(
                 "/api/admin/configuration/plan",
@@ -715,15 +719,34 @@ def test_isolated_http_publication_preserves_auth_acl_and_runtime_crud(
             assert saved.status_code == HTTPStatus.OK, saved.text
             await assert_user_defaults(case.publisher)
             metadata = await client.get("/api/metadata/objects/ConfigItem")
+            record = {
+                "modelRevision": metadata.json()["modelRevision"],
+                "values": {
+                    "name": "runtime",
+                    "owner": (await client.get("/api/auth/me")).json()["id"],
+                },
+            }
             created = await client.post(
                 "/api/records/ConfigItem",
-                json={
-                    "modelRevision": metadata.json()["modelRevision"],
-                    "values": {"name": "runtime"},
-                },
+                json=record,
                 headers={"X-CSRF-Token": csrf},
             )
             assert created.status_code == HTTPStatus.CREATED, created.text
+            duplicate = await client.post(
+                "/api/records/ConfigItem", json=record, headers={"X-CSRF-Token": csrf}
+            )
+            assert duplicate.status_code == HTTPStatus.CONFLICT, duplicate.text
+            async with case.runtime.engine.connect() as connection:
+                # The runtime can maintain tuples through record commands only.
+                writable = await connection.execute(
+                    text(
+                        "SELECT has_table_privilege(oid, 'INSERT,UPDATE,DELETE') "
+                        "FROM pg_class "
+                        "WHERE relnamespace=current_schema()::regnamespace "
+                        "AND relkind='r' AND starts_with(relname, 'rel_unique_')"
+                    )
+                )
+                assert writable.scalars().all() == [False]
             assert (
                 await client.get("/api/records/ConfigItem/" + created.json()["id"])
             ).status_code == HTTPStatus.OK

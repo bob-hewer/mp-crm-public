@@ -2,6 +2,22 @@
 
 The [FastAPI composition root](../../app/server/src/mp_crm/bootstrap/application.py) mounts route modules and injects application services through Dishka. Routes bind request shape and transport identity, call application services, and serialize results. The [error envelope](../../app/server/src/mp_crm/api/error_contract.py) includes a stable code, correlation ID and optional structured details. A metadata conflict asks the client to refresh the model before retrying.
 
+### Field validation responses
+
+The validator that rejects a unique field set supplies the reason in the API
+response. The human-readable `error.message` identifies the failed check;
+`details.validationMessage` carries a translation key, ordered arguments, a
+field identifier and an optional row. In object settings, the rejected control
+is `indexes`. The separate `details.fields` array identifies the affected
+metadata fields so clients can present their display labels without exposing
+values from any record. A duplicate combination and an unsupported field have
+different reasons. Preserve this detail across the publisher HTTP boundary.
+
+Consumers localize the supplied reason and associate it with the named control.
+An operation-level failure can leave all field values valid. See
+[page messages](UI_COMPONENTS.md#page-messages) for presentation and lifetime.
+
+
 OpenAPI and Swagger UI are available through the authenticated [documentation routes](../../app/server/src/mp_crm/api/documentation_routes.py). The OpenAPI projection combines the base schema with the requesting actor's effective physical objects and permitted API actions. Responses bypass shared caching. Browser mutations follow the same origin and CSRF policy when invoked from Swagger UI. The current Swagger UI page loads its assets from FastAPI's configured CDN defaults.
 
 The main application surface is under `/api`. The [health adapter](../../app/server/src/mp_crm/api/health.py) separates process liveness at `/api/health/live` from readiness at `/api/health/ready`. Public integration actions, archive operations and authentication have their own request and authorization contracts.
