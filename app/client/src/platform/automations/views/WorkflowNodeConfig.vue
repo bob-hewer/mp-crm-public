@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import ExpressionToggle from '@core/ui/ExpressionToggle.vue';
+import UFormField from '@nuxt/ui/components/FormField.vue';
 import { useUiText } from '@core/i18n/ui-text';
 import WorkflowCallSettings from './WorkflowCallSettings.vue';
 import AppIcon from '@core/ui/AppIcon.vue';
@@ -220,15 +222,15 @@ function addField(key: string) {
 <template>
   <div class="node-settings space-y-4">
     <template v-if="recordNode">
-      <label
-        >{{ uiText('object')
-        }}<USelect
+      <UFormField :label="uiText('object')">
+        <USelect
           :model-value="String(node.config['objectKey'] ?? '')"
           :items="objects.map((item) => ({ value: item.key, label: labels.entity(item.key) }))"
           :placeholder="uiText('trashSelectObject')"
           :aria-label="uiText('automationsStepObject')"
           @update:model-value="emit('change', { objectKey: $event })"
-      /></label>
+        />
+      </UFormField>
       <WorkflowRecordSelector
         v-if="node.kind !== 'create'"
         :model-value="node.config['recordId']"
@@ -303,9 +305,8 @@ function addField(key: string) {
             {{ uiText('automationsRemoveField') }}
           </UButton>
         </div>
-        <label
-          >{{ uiText('addField')
-          }}<USelect
+        <UFormField :label="uiText('addField')">
+          <USelect
             :model-value="''"
             :items="
               (
@@ -323,7 +324,8 @@ function addField(key: string) {
             :placeholder="uiText('importChooseField')"
             :aria-label="uiText('automationsAddStepField')"
             @update:model-value="addField(String($event))"
-        /></label>
+          />
+        </UFormField>
       </template>
       <template v-if="node.kind === 'read'">
         <FilterBuilder
@@ -350,17 +352,7 @@ function addField(key: string) {
           :label="uiText('automationsMaximumRecords')"
           @update:model-value="set('limit', $event)"
           @invalid="invalidFields['config:limit'] = $event"
-        >
-          <template #literal="{ value, update }"
-            ><UInput
-              type="number"
-              min="1"
-              max="500"
-              :aria-label="uiText('automationsMaximumRecords')"
-              :model-value="Number(value ?? 50)"
-              @update:model-value="update(Number($event))"
-          /></template>
-        </WorkflowValue>
+        />
         <WorkflowValue
           :model-value="node.config['offset'] ?? 0"
           :sources="references"
@@ -368,19 +360,9 @@ function addField(key: string) {
           :label="uiText('automationsSkipRecords')"
           @update:model-value="set('offset', $event)"
           @invalid="invalidFields['config:offset'] = $event"
-        >
-          <template #literal="{ value, update }"
-            ><UInput
-              type="number"
-              min="0"
-              :aria-label="uiText('automationsSkipRecords')"
-              :model-value="Number(value ?? 0)"
-              @update:model-value="update(Number($event))"
-          /></template>
-        </WorkflowValue>
-        <label
-          >{{ uiText('automationsSortBy')
-          }}<USelect
+        />
+        <UFormField :label="uiText('automationsSortBy')">
+          <USelect
             :model-value="String(node.config['sortField'] ?? '__default__')"
             :items="[
               { value: '__default__', label: uiText('default') },
@@ -391,12 +373,12 @@ function addField(key: string) {
             ]"
             :aria-label="uiText('automationsStepSorting')"
             @update:model-value="set('sortField', $event === '__default__' ? null : $event)"
-        /></label>
+          />
+        </UFormField>
       </template>
       <template v-if="node.kind === 'relate' || node.kind === 'unrelate'">
-        <label
-          >{{ uiText('fieldType_relation')
-          }}<USelect
+        <UFormField :label="uiText('fieldType_relation')">
+          <USelect
             :model-value="relation ? relationAddress(relation) : ''"
             :items="
               (object?.relations ?? []).map((relation) => ({
@@ -407,10 +389,10 @@ function addField(key: string) {
             :placeholder="uiText('automationsSelectARelation')"
             :aria-label="uiText('automationsStepRelation')"
             @update:model-value="selectRelation(String($event))"
-        /></label>
-        <label
-          >{{ uiText('automationsRelatedRecordObject')
-          }}<USelect
+          />
+        </UFormField>
+        <UFormField :label="uiText('automationsRelatedRecordObject')">
+          <USelect
             :model-value="String(node.config['targetObject'] ?? '')"
             :items="
               objects
@@ -420,7 +402,8 @@ function addField(key: string) {
             :placeholder="uiText('trashSelectObject')"
             :aria-label="uiText('automationsRelatedRecordObject')"
             @update:model-value="set('targetObject', $event)"
-        /></label>
+          />
+        </UFormField>
         <WorkflowRecordSelector
           :object-key="String(node.config['targetObject'] ?? '')"
           :model-value="node.config['targetId']"
@@ -439,9 +422,8 @@ function addField(key: string) {
         @update:model-value="set('left', $event)"
         @invalid="invalidFields['config:left'] = $event"
       />
-      <label
-        >{{ uiText('filterOperator')
-        }}<USelect
+      <UFormField :label="uiText('filterOperator')">
+        <USelect
           :model-value="String(node.config['operator'] ?? 'equals')"
           :items="[
             { value: 'equals', label: uiText('equals') },
@@ -455,7 +437,8 @@ function addField(key: string) {
           ]"
           :aria-label="uiText('automationsStepCondition')"
           @update:model-value="set('operator', $event)"
-      /></label>
+        />
+      </UFormField>
       <WorkflowValue
         v-if="node.config['operator'] !== 'exists'"
         :model-value="node.config['right']"
@@ -492,8 +475,7 @@ function addField(key: string) {
       </p>
     </template>
     <template v-else-if="node.kind === 'approval' || node.kind === 'form'">
-      <label v-if="node.kind === 'form'"
-        >{{ labels.t('humanDelivery') }}
+      <UFormField v-if="node.kind === 'form'" :label="labels.t('humanDelivery')">
         <USelect
           :model-value="String(node.config['delivery'] ?? 'task')"
           :items="[
@@ -502,7 +484,7 @@ function addField(key: string) {
           ]"
           @update:model-value="changeDelivery"
         />
-      </label>
+      </UFormField>
       <WorkflowValue
         :model-value="node.config['title']"
         :sources="references"
@@ -553,7 +535,7 @@ function addField(key: string) {
                 :model-value="String(value ?? '')"
                 :placeholder="uiText('automationsButtonLabel')"
                 maxlength="120"
-                variant="none"
+                variant="outline"
                 class="w-full"
                 @update:model-value="update(String($event))"
               />
@@ -571,27 +553,34 @@ function addField(key: string) {
         @update:model-value="set('assigneeId', $event)"
         @invalid="invalidFields['config:assigneeId'] = $event"
       >
-        <template #literal="{ value, update }">
+        <template
+          #segmented-literal="{ value, update, fxLabel, toggleExpression, invalid: actorInvalid }"
+        >
           <WorkflowActorPicker
+            :invalid="actorInvalid"
             :model-value="typeof value === 'string' ? value : undefined"
             @update:model-value="update"
-          />
-          <UButton
-            color="neutral"
-            variant="link"
-            size="xs"
-            type="button"
-            class="justify-start text-xs text-primary"
-            @click="update(null)"
           >
-            {{ uiText('automationsRunInitiator')
-            }}<AppIcon
-              v-if="value == null"
-              name="check"
-              :size="14"
-              class="inline-block align-middle"
-            />
-          </UButton>
+            <template #fx><ExpressionToggle :label="fxLabel" @click="toggleExpression" /></template>
+            <template #actions>
+              <UButton
+                color="neutral"
+                variant="link"
+                size="xs"
+                type="button"
+                class="justify-start text-xs text-primary"
+                @click="update(null)"
+              >
+                {{ uiText('automationsRunInitiator')
+                }}<AppIcon
+                  v-if="value == null"
+                  name="check"
+                  :size="14"
+                  class="inline-block align-middle"
+                />
+              </UButton>
+            </template>
+          </WorkflowActorPicker>
         </template>
       </WorkflowValue>
       <div class="space-y-3">

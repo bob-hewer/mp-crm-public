@@ -14,6 +14,7 @@ import { ArrayHandler } from '@core/fields/handlers/array-handler';
 import { fieldsPort } from '@core/runtime/ports';
 import { ref } from 'vue';
 import { createMemoryHistory, createRouter } from 'vue-router';
+import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query';
 vi.mock('@core/i18n/use-labels', () => ({
   useLabels: () => ({
     t: (key: string) => key,
@@ -49,9 +50,15 @@ function setup(inline = false) {
       resetKey: 0,
     },
     global: {
-      plugins: [createRouter({ history: createMemoryHistory(), routes: [] })],
+      plugins: [
+        createRouter({ history: createMemoryHistory(), routes: [] }),
+        [VueQueryPlugin, { queryClient: new QueryClient() }],
+      ],
       provide: {
-        [collaborationPort as symbol]: { upload },
+        [collaborationPort as symbol]: {
+          upload,
+          info: async (_object: string, id: string) => file(id),
+        },
         [fieldsPort as symbol]: {
           resolve: () => ({ handler: new ArrayHandler(), edit: AttachmentsEditor, read: {} }),
         },
@@ -242,6 +249,26 @@ it('explicit cancellation clears the rejected pending batch without publishing i
   pending[2]!.resolve(file('new'));
   await flushPromises();
   expect(view.emitted('change')).toEqual([['["new"]']]);
+});
+it('cancels an active library upload and ignores the late file result', async () => {
+  const { view, pending } = setup();
+  await select(view);
+  await view.get('[aria-label="Отменить загрузку"]').trigger('click');
+  expect(pending[0]!.signal.aborted).toBe(true);
+  pending[0]!.resolve(file('late'));
+  await flushPromises();
+  expect(view.emitted('change')).toBeUndefined();
+  expect(view.emitted('pending')!.at(-1)).toEqual([undefined]);
+});
+
+it('shows existing attachment metadata in the file upload list and removes by id', async () => {
+  const { view, upload } = setup();
+  await view.setProps({ input: '["already-attached"]' });
+  await flushPromises();
+  expect(view.get('[data-slot="fileName"]').text()).toBe('test.txt');
+  await view.get('[aria-label="Убрать из поля test.txt"]').trigger('click');
+  expect(view.emitted('change')?.at(-1)).toEqual(['[]']);
+  expect(upload).not.toHaveBeenCalled();
 });
 it.each(['reset', 'unmount'] as const)(
   'aborts and ignores a late result after %s',

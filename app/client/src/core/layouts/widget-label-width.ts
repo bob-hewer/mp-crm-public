@@ -8,16 +8,16 @@ export function widgetLabelWidthBounds(container?: HTMLElement) {
   for (const shell of container?.querySelectorAll<HTMLElement>('.record-field-shell') ?? []) {
     if (!shell.offsetWidth || shell.dataset.labelPosition === 'top') continue;
     const heading = shell.querySelector<HTMLElement>('.record-field-heading');
-    const label = heading?.firstElementChild;
+    const label = heading?.querySelector('[data-slot="label"]') ?? heading?.firstElementChild;
     if (!heading || !label) continue;
     const range = document.createRange();
     range.selectNodeContents(label);
-    const extra = Array.from(heading.children)
-      .slice(1)
+    const extra = Array.from(label.parentElement?.children ?? [])
+      .filter((child) => child !== label)
       .reduce((width, item) => width + item.getBoundingClientRect().width, 0);
     minimum = Math.max(minimum, Math.ceil(range.getBoundingClientRect().width + extra));
     const control = shell.querySelector<HTMLElement>(
-      '.field-suggestion-control, .field-input-control, .phone-control, .field-temporal-control, button[role="combobox"], .pill-menu-trigger',
+      '.field-input-control, .field-temporal-control, [data-slot="root"]:has(> input), button[role="combobox"]',
     );
     const input = control?.querySelector<HTMLElement>(
       ':scope > input, :scope > .field-input-control > input',
@@ -36,16 +36,13 @@ export function widgetLabelWidthBounds(container?: HTMLElement) {
       const inputStyle = getComputedStyle(input);
       const padding = parseFloat(inputStyle.paddingLeft) + parseFloat(inputStyle.paddingRight);
       let inputMinimum = Math.max(160 + padding, parseFloat(inputStyle.minWidth) || 0);
-      // A suggestion picker has a nested input frame and an outer copy action.
-      // Count each frame's direct accessories once, without counting an icon
-      // inside the phone country selector a second time.
+      // The library reserves space for the absolutely positioned slots in the input padding.
       for (const frame of new Set([control, input.parentElement!])) {
         for (const item of frame.children) {
           if (item === input || !(item instanceof HTMLElement)) continue;
           if (
-            item.matches(
-              '[data-slot="leading"], [data-slot="trailing"], .phone-control__country, .phone-control__actions, .field-suggestion-control__actions',
-            )
+            item.matches('[data-slot="leading"], [data-slot="trailing"]') &&
+            getComputedStyle(item).position !== 'absolute'
           )
             inputMinimum += item.getBoundingClientRect().width;
         }

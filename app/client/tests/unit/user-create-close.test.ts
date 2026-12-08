@@ -151,7 +151,7 @@ it('closes an untouched Settings user invitation form without losing its parent'
   const { wrapper, createUser } = await editor();
   expect(wrapper.findComponent(RecordCreate).exists()).toBe(true);
   const creation = wrapper.getComponent(RecordCreate);
-  expect(creation.find('.record-heading-input').exists()).toBe(true);
+  expect(creation.find('input[aria-label="displayName"]').exists()).toBe(true);
   expect(creation.findAll('button').some((button) => button.text() === 'create')).toBe(true);
   await wrapper.get('[data-close]').trigger('click');
   await flushPromises();
@@ -165,7 +165,7 @@ it.each(['cross', 'cancel'])(
   async (action) => {
     const { wrapper } = await editor();
     const form = wrapper.getComponent(RecordCreate);
-    await form.get('input').setValue('draft@example.org');
+    await form.get('input[aria-label="email"]').setValue('draft@example.org');
     if (action === 'cross') await wrapper.get('[data-close]').trigger('click');
     else
       await form
@@ -177,7 +177,9 @@ it.each(['cross', 'cancel'])(
     expect(dialog.props('open')).toBe(true);
     dialog.vm.$emit('cancel');
     await flushPromises();
-    expect(form.get<HTMLInputElement>('input').element.value).toBe('draft@example.org');
+    expect(form.get<HTMLInputElement>('input[aria-label="email"]').element.value).toBe(
+      'draft@example.org',
+    );
     await wrapper.get('[data-close]').trigger('click');
     await flushPromises();
     dialog.vm.$emit('discard');
@@ -190,8 +192,8 @@ it.each(['cross', 'cancel'])(
 it('keeps invalid and failed user drafts open, and blocks dismissal during saving', async () => {
   const { wrapper, createUser } = await editor();
   const form = wrapper.getComponent(RecordCreate);
-  await form.get('input').setValue('');
-  await form.get('textarea').setValue('Draft');
+  await form.get('input[aria-label="email"]').setValue('');
+  await form.get('input[aria-label="displayName"]').setValue('Draft');
 
   await wrapper.get('[data-close]').trigger('click');
   await flushPromises();
@@ -199,7 +201,7 @@ it('keeps invalid and failed user drafts open, and blocks dismissal during savin
   await flushPromises();
   expect(createUser).not.toHaveBeenCalled();
   expect(wrapper.findComponent(RecordCreate).exists()).toBe(true);
-  await form.get('input').setValue('draft@example.org');
+  await form.get('input[aria-label="email"]').setValue('draft@example.org');
   let rejectSave: (error: Error) => void = () => {};
   createUser.mockImplementation(
     () =>
@@ -211,15 +213,17 @@ it('keeps invalid and failed user drafts open, and blocks dismissal during savin
   expect(await form.vm.requestLeave()).toBe(false);
   rejectSave(new Error('Save failed'));
   await flushPromises();
-  expect(form.get<HTMLInputElement>('input').element.value).toBe('draft@example.org');
+  expect(form.get<HTMLInputElement>('input[aria-label="email"]').element.value).toBe(
+    'draft@example.org',
+  );
   expect(wrapper.findComponent(RecordCreate).exists()).toBe(true);
 });
 
 it('saves the Settings invitation through the departure prompt and waits for Done', async () => {
   const { wrapper, createUser } = await editor();
   const form = wrapper.getComponent(RecordCreate);
-  await form.get('input').setValue('draft@example.org');
-  await form.get('textarea').setValue('Draft user');
+  await form.get('input[aria-label="email"]').setValue('draft@example.org');
+  await form.get('input[aria-label="displayName"]').setValue('Draft user');
   createUser.mockResolvedValue({
     objectKey: 'User',
     id: '00000000-0000-4000-8000-000000000011',
@@ -251,9 +255,12 @@ it('requires only email and never asks the administrator for a password', async 
   const { wrapper, createUser, preview } = await editor();
   const form = wrapper.getComponent(RecordCreate);
   const inputs = form.findAll('input');
-  expect(inputs).toHaveLength(1);
+  expect(inputs.map((input) => input.attributes('aria-label')).sort()).toEqual([
+    'displayName',
+    'email',
+  ]);
   expect(inputs.some((input) => input.attributes('type') === 'password')).toBe(false);
-  await form.get('textarea').setValue('Optional name');
+  await form.get('input[aria-label="displayName"]').setValue('Optional name');
   await form.get('form').trigger('submit');
   await flushPromises();
   expect(createUser).not.toHaveBeenCalled();

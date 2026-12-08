@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { flushPromises, mount } from '@vue/test-utils';
 import { ref } from 'vue';
+import UFormField from '@nuxt/ui/components/FormField.vue';
 import FieldDialog from '@platform/configuration/views/FieldDialog.vue';
 import FieldRebuildButton from '@platform/configuration/views/FieldRebuildButton.vue';
 import type { FieldSource } from '@platform/configuration/application/contracts';
@@ -125,7 +126,9 @@ describe('generated field settings', () => {
     });
     const saveRequired = () => view.getComponent(FieldRebuildButton).props('saveRequired');
     expect(saveRequired()).toBe(false);
-    const prefix = view.findAll('label').find((label) => label.text() === 'fieldConfig_prefix')!;
+    const prefix = view
+      .findAllComponents(UFormField)
+      .find((field) => field.props('label') === 'fieldConfig_prefix')!;
     await prefix.get('input').setValue('NEW-');
     expect(saveRequired()).toBe(true);
     await prefix.get('input').setValue('INV-');

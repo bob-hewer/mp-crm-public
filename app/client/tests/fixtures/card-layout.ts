@@ -28,8 +28,11 @@ import type { IHttpClient } from '@core/http/i-http-client';
 import { createRuntime } from '../../src/bootstrap/runtime';
 import CardLayoutFixture from './CardLayoutFixture.vue';
 import { applyFixtureResources } from './configuration-resources';
-import { owner, target, record, bundle, relatedRows } from './card-layout-data';
+import { owner, target, record, bundle, relatedRows as allRelatedRows } from './card-layout-data';
 
+const relatedRows = new URLSearchParams(location.search).has('oneRelation')
+  ? allRelatedRows.slice(0, 1)
+  : allRelatedRows;
 const runtime = createRuntime();
 runtime.cache.setQueryData(sessionKey, {
   authenticated: true,

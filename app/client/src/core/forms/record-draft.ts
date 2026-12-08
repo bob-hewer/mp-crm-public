@@ -32,6 +32,7 @@ export interface DraftResult {
   values: RecordValues;
   issues: DraftIssue[];
 }
+export const requiredFieldError = 'required';
 const collections = new Set([
   'string_array',
   'multi_enum',
@@ -68,7 +69,7 @@ export function draftValue(
     (value === null ||
       (field.type === 'relation_many' && Array.isArray(value) && value.length === 0))
   )
-    throw new FieldInputError('required');
+    throw new FieldInputError(requiredFieldError);
   return value;
 }
 

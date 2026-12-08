@@ -147,6 +147,7 @@ function reset() {
           />
           <div v-if="actions[field.key] === 'change'" class="min-w-0">
             <RelationInput
+              size="sm"
               v-if="relation(field.key)"
               :metadata="metadata"
               :relation="relation(field.key)!"
@@ -159,6 +160,7 @@ function reset() {
               @pending="entries[field.key] = { ...entry(field), controls: $event }"
             />
             <FieldEditor
+              size="sm"
               v-else
               :field="field"
               :label="name(field)"

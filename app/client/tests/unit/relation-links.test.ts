@@ -100,3 +100,54 @@ it('uses published labels, routes and image support without full target metadata
   expect(view.findAll('[data-avatar]')).toHaveLength(2);
   view.unmount();
 });
+
+it('keeps plain linked and restricted values disabled with navigation on the allowed reference only', async () => {
+  const allowed: RecordEnvelope = {
+    objectKey: 'Target',
+    id: 'target-1',
+    version: 1,
+    values: {},
+    referenceLabel: 'Readable target',
+    referenceReadable: true,
+    referencePresentation: { open: 'record', hasImage: false },
+    createdAt: '',
+    updatedAt: '',
+    createdBy: null,
+    updatedBy: null,
+    deletedAt: null,
+  };
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [
+      { path: '/', component: { template: '<div />' } },
+      { path: '/records/:objectKey', name: 'records', component: { template: '<div />' } },
+    ],
+  });
+  await router.push('/');
+  const view = mount(RelationLinks, {
+    props: {
+      metadata: {},
+      control: true,
+      items: [
+        allowed,
+        {
+          ...allowed,
+          id: 'target-2',
+          referenceLabel: 'Restricted label',
+          referenceReadable: false,
+        },
+      ],
+    },
+    global: { plugins: [router] },
+  });
+  const controls = view.findAll('input');
+  expect(controls.map((input) => input.element.value)).toEqual([
+    'Readable target',
+    'Restricted label',
+  ]);
+  expect(controls.every((input) => input.element.disabled)).toBe(true);
+  expect(view.findAll('a')).toHaveLength(1);
+  expect(view.get('a').attributes('aria-label')).toBe('Readable target');
+  expect(view.findAll('[data-collection-row]')).toHaveLength(2);
+  view.unmount();
+});

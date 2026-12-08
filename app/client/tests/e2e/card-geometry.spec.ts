@@ -51,7 +51,7 @@ test('short title and linear input size to content while only the control is hig
   await page.goto(`${fixture}/tests/fixtures/card-geometry.html`);
   await page.locator('[data-open-standard]').click();
   const pane = page.locator('.docked-record-pane--record');
-  const title = pane.locator('.record-title-field textarea');
+  const title = pane.locator('.record-title-field').getByRole('textbox');
   const code = pane.locator('.record-field-shell[data-field-key="code"]');
   const input = code.getByRole('textbox');
   await expect(title).toBeVisible();
@@ -73,35 +73,53 @@ test('short title and linear input size to content while only the control is hig
     };
   });
   expect(widths.available).toBeGreaterThanOrEqual(widths.text - 1);
+  const background = await input.evaluate((element) => getComputedStyle(element).backgroundColor);
   await input.hover();
+  await expect(input).not.toHaveCSS('background-color', background);
   await expect(code).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
-  await expect(input).toHaveCSS('background-color', 'rgb(255, 255, 255)');
 });
 
-test('linear relation reserves space for its avatar, complete label and copy control', async ({
+test('card title copy is immediately to the right of the field and copies its current text', async ({
+  page,
+  context,
+}) => {
+  await context.grantPermissions(['clipboard-write', 'clipboard-read']);
+  await page.goto(`${fixture}/tests/fixtures/card-geometry.html`);
+  await page.locator('[data-open-standard]').click();
+  const heading = page.locator('.record-title-field');
+  const title = heading.getByRole('textbox');
+  const copy = heading.getByRole('button', { name: 'Копировать', exact: true });
+  const value = await title.inputValue();
+  const box = (await title.boundingBox())!;
+  const button = (await copy.boundingBox())!;
+  expect(button.x - box.x - box.width).toBeGreaterThanOrEqual(-1);
+  expect(button.x - box.x - box.width).toBeLessThan(12);
+  await copy.click();
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(value);
+  await expect(heading.getByRole('button', { name: 'Скопировано', exact: true })).toBeVisible();
+  await expect(heading.locator('[data-edit-session]')).toHaveCount(0);
+});
+
+test('linear relation fits its avatar and name before the open action', async ({
   page,
 }) => {
   await page.goto(`${fixture}/tests/fixtures/card-geometry.html`);
   await page.locator('[data-open-standard]').click();
   const owner = page.locator('[data-owner-field]');
   const link = owner.getByRole('link', { name: 'Administrator', exact: true });
+  const input = owner.getByRole('combobox');
+  await expect(input).toHaveValue('Administrator');
+  const avatar = owner.getByRole('img', { name: 'Administrator', exact: true });
   await expect(link).toBeVisible();
-  const geometry = await link.evaluate((element) => {
-    const text = document.createRange();
-    text.selectNodeContents(element);
-    const root = element.closest('[data-slot="root"]')!;
-    const copy = root.querySelector('[data-slot="trailing"]')!;
-    return {
-      text: text.getBoundingClientRect().width,
-      label: element.getBoundingClientRect().width,
-      right: element.getBoundingClientRect().right,
-      copyLeft: copy.getBoundingClientRect().left,
-      controlWidth: root.getBoundingClientRect().width,
-    };
-  });
-  expect(geometry.label).toBeGreaterThanOrEqual(geometry.text - 1);
-  expect(geometry.right).toBeLessThanOrEqual(geometry.copyLeft);
-  expect(geometry.controlWidth).toBeLessThan(300);
+  await expect(avatar).toBeVisible();
+  await expect(owner.locator('[data-copy-value]')).toHaveCount(0);
+  const avatarBox = (await avatar.boundingBox())!;
+  const openAction = (await link.boundingBox())!;
+  const control = (await input.boundingBox())!;
+  expect(avatarBox.x).toBeGreaterThanOrEqual(control.x);
+  expect(avatarBox.x + avatarBox.width).toBeLessThan(control.x + control.width);
+  expect(Math.abs(openAction.x - control.x - control.width)).toBeLessThanOrEqual(1);
+  expect(control.width).toBeLessThan(300);
 });
 
 test('computed title keeps the same intrinsic width contract as an editable title', async ({
@@ -126,9 +144,10 @@ test('narrow relation ellipsizes its value on one line', async ({ page }) => {
     .locator('[data-readonly-owner]')
     .getByRole('link', { name: ownerName, exact: true });
   await link.scrollIntoViewIfNeeded();
-  await expect(link).toHaveCSS('white-space', 'nowrap');
-  await expect(link).toHaveCSS('text-overflow', 'ellipsis');
-  const size = await link.evaluate((element) => ({
+  const label = page.locator('[data-readonly-owner] [data-slot="name"]');
+  await expect(label).toHaveCSS('white-space', 'nowrap');
+  await expect(label).toHaveCSS('text-overflow', 'ellipsis');
+  const size = await label.evaluate((element) => ({
     height: element.getBoundingClientRect().height,
     width: element.getBoundingClientRect().width,
     textWidth: element.scrollWidth,
@@ -142,22 +161,26 @@ test('linear phone fits the mask together with country and copy segments', async
   await page.locator('[data-open-standard]').click();
   const phone = page.locator('.record-field-shell[data-field-key="phone"]');
   const input = phone.locator('input[type="tel"]');
-  const geometry = await input.evaluate((element) => {
-    const input = element as HTMLInputElement;
-    const style = getComputedStyle(input);
+  const geometry = await input.evaluate((element: HTMLInputElement) => {
+    const style = getComputedStyle(element);
     const context = document.createElement('canvas').getContext('2d')!;
     context.font = style.font;
-    const rect = input.getBoundingClientRect();
-    const root = input.closest('.phone-control')!;
+    const rect = element.getBoundingClientRect();
+    const root = element.closest('[data-phone-control]')!;
     return {
       available: rect.width - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight),
-      text: context.measureText(input.value).width,
-      right: rect.right,
-      actionsLeft: root.querySelector('.phone-control__actions')!.getBoundingClientRect().left,
+      text: context.measureText(element.value).width,
+      right: rect.right - parseFloat(style.paddingRight),
+      actionsLeft: root.querySelector('[data-slot="trailing"]')!.getBoundingClientRect().left,
       width: root.getBoundingClientRect().width,
     };
   });
   expect(geometry.available).toBeGreaterThanOrEqual(geometry.text - 1);
   expect(geometry.right).toBeLessThanOrEqual(geometry.actionsLeft + 1);
   expect(geometry.width).toBeLessThan(360);
+  await input.click();
+  const country = phone.locator('[data-phone-country-selector]');
+  await expect(country).toBeVisible();
+  await country.press('Enter');
+  await expect(page.getByRole('listbox')).toBeVisible();
 });

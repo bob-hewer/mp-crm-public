@@ -38,7 +38,10 @@ import {
 import { editableFields } from '@core/forms/editable-fields';
 import { recordFieldValue, recordFieldValues } from '@core/layouts/record-layout';
 import FieldEditor from '@core/fields/FieldEditor.vue';
+import FieldTheme from '@core/fields/FieldTheme.vue';
+import type { FieldSize } from '@core/fields/field-theme';
 import { imageTitle } from '@core/fields/image';
+import CopyValueButton from '@core/ui/CopyValueButton.vue';
 import { untitledTitle } from '@core/records/use-creation-title';
 import { sharedTagRelation } from '@core/records/tags';
 import RecordTagRow from '@core/records/views/RecordTagRow.vue';
@@ -76,6 +79,7 @@ import {
   calendarFieldKeys,
 } from '@core/presentation/calendar/event-projection';
 const uiText = useUiText();
+defineOptions({ inheritAttrs: false });
 const props = defineProps<{
   descriptor: ObjectDescriptor;
   original?: RecordValues;
@@ -93,6 +97,7 @@ const props = defineProps<{
   formId?: string;
   externalActions?: boolean;
   quiet?: boolean;
+  size?: FieldSize;
   cardKind?: 'task' | 'crm';
   ordinaryFields?: boolean;
   formLayout?: Component;
@@ -195,7 +200,7 @@ const MarkdownEditor = defineAsyncComponent(() => import('@core/fields/views/Mar
 const taskDescription = computed(() =>
   props.cardKind === 'task' ? fieldsByKey.value.get('descriptionMarkdown') : undefined,
 );
-const visualDescription = ref(false);
+const visualDescription = ref(true);
 const formattingTarget = ref<HTMLElement>();
 const cardOmitted = computed(() => {
   const fields = new Set<string>();
@@ -719,276 +724,305 @@ defineExpose({
 </script>
 
 <template>
-  <form
-    ref="formRoot"
-    :id="formId"
-    class="record-form"
-    :class="{ 'space-y-6': !cardKind }"
-    novalidate
-    @submit.prevent="!explicitSave && save()"
-  >
-    <FieldErrorTooltip v-if="externalActions" :error="formError" :target="formRoot" />
-    <div v-for="[key, pending] in conflicts" :key="key" class="space-y-2">
-      <p>{{ labels.field(descriptor.key, key) }}</p>
-      <FieldErrorTooltip :error="labels.t('draftFieldChanged')">
-        <pre class="whitespace-pre-wrap">{{ pending.input }}</pre>
-        <UButton color="neutral" variant="outline" :disabled="busy" @click="discardEntry(key)">{{
-          labels.t('discardFieldDraft')
-        }}</UButton>
-      </FieldErrorTooltip>
-    </div>
-    <div v-if="ordinaryFields" class="space-y-5">
-      <UFormField
-        v-for="field in editable.filter(
-          (f) =>
-            !choices?.[f.key] &&
-            !(f.schedulePart && groupedScheduleField(descriptor, f.key)) &&
-            !(headerFields && headerField(f)),
-        )"
-        :key="field.key"
-        :ui="{ label: 'pointer-events-none select-none' }"
-        :label="labels.field(descriptor.key, field.key)"
-        :name="field.key"
-        :required="state(field).required"
-        :error="Boolean(issues[field.key])"
-        :data-field-key="field.key"
-      >
-        <FieldEditor
-          :field="effectiveField(field)"
-          :label="labels.field(descriptor.key, field.key)"
-          :entry="entry(field)"
-          :error="issues[field.key]"
-          :error-revision="errorRevision"
-          :disabled="busy || !state(field).editable"
-          :object-key="descriptor.key"
-          :record-id="record?.id"
-          hide-label
-          :placeholder="field.key === descriptor.titleField ? titlePlaceholder : undefined"
-          @change="change(field.key, $event)"
-        />
-      </UFormField>
-    </div>
-    <component
-      :is="formLayout ?? LayoutRenderer"
-      :key="record?.id"
-      v-else
-      v-bind="formLayout ? { values: formValues, issues, busy, setFieldValue, choices } : {}"
-      :layout="activeLayout"
-      :fields="
-        formLayout
-          ? editable
-              .filter(
-                (field) =>
-                  field.presentation.create && state(field).visible && state(field).editable,
-              )
-              .map(effectiveField)
-          : displayed.filter(
-              (field) =>
-                !choices?.[field.key] &&
-                (sectionTitle || field.key !== descriptor.titleField) &&
-                field.type !== 'image',
-            )
-      "
-      :object-key="descriptor.key"
-      :title-field="descriptor.titleField"
-      :presentation="presentation"
-      :variant="variant"
-      :collapsible-groups="cardKind === 'crm'"
-      :reveal-section="revealSection"
-      :customize="customize"
-      :selected="selected"
-      :reveal-fields="revealFields"
-      @section-open="emit('section-open', $event)"
-      @visible-sections="emit('visible-sections', $event)"
-      @change="emit('layout', $event)"
-      @select="emit('select-widget', $event)"
+  <FieldTheme :size="size">
+    <form
+      v-bind="$attrs"
+      ref="formRoot"
+      :id="formId"
+      class="record-form"
+      :class="{ 'space-y-6': !cardKind }"
+      novalidate
+      @submit.prevent="!explicitSave && save()"
     >
-      <template #image>
-        <div v-if="imageField" class="record-image-field">
+      <FieldErrorTooltip v-if="externalActions" :error="formError" :target="formRoot" />
+      <div v-for="[key, pending] in conflicts" :key="key" class="space-y-2">
+        <p>{{ labels.field(descriptor.key, key) }}</p>
+        <FieldErrorTooltip :error="labels.t('draftFieldChanged')">
+          <pre class="whitespace-pre-wrap">{{ pending.input }}</pre>
+          <UButton color="neutral" variant="outline" :disabled="busy" @click="discardEntry(key)">{{
+            labels.t('discardFieldDraft')
+          }}</UButton>
+        </FieldErrorTooltip>
+      </div>
+      <div v-if="ordinaryFields" class="space-y-5">
+        <UFormField
+          v-for="field in editable.filter(
+            (f) =>
+              !choices?.[f.key] &&
+              !(f.schedulePart && groupedScheduleField(descriptor, f.key)) &&
+              !(headerFields && headerField(f)),
+          )"
+          :key="field.key"
+          :ui="{ label: 'pointer-events-none select-none' }"
+          :label="labels.field(descriptor.key, field.key)"
+          :name="field.key"
+          :required="state(field).required"
+          :error="Boolean(issues[field.key])"
+          :data-field-key="field.key"
+        >
           <FieldEditor
-            v-if="writable.has(imageField.key)"
-            :field="effectiveField(imageField)"
-            :label="uiText('fieldType_image')"
-            :entry="entry(imageField)"
-            :disabled="busy || conflictKeys.has(imageField.key) || !state(imageField).editable"
-            :error="issues[imageField.key]"
+            :size="size"
+            :field="effectiveField(field)"
+            :label="labels.field(descriptor.key, field.key)"
+            :entry="entry(field)"
+            :error="issues[field.key]"
             :error-revision="errorRevision"
+            :disabled="busy || !state(field).editable"
             :object-key="descriptor.key"
             :record-id="record?.id"
-            @change="change(imageField.key, $event)"
+            hide-label
+            :placeholder="field.key === descriptor.titleField ? titlePlaceholder : undefined"
+            @change="change(field.key, $event)"
           />
-          <ImageValue
-            v-else
-            :value="initialValue(imageField)"
-            :object-key="descriptor.key"
-            :cover="imageField.config['mode'] === 'cover'"
-            :size="1024"
-            large
-          />
-        </div>
-      </template>
-      <template #main-footer>
-        <div
-          v-if="createTags || taskDescription"
-          class="grid min-w-0 gap-2 py-2"
-          :class="{ 'task-card-body': cardKind === 'task' }"
-        >
-          <div
-            v-if="createTags"
-            :class="
-              cardKind !== 'crm' &&
-              'grid grid-cols-[min(var(--record-label-width),60%)_minmax(0,1fr)] items-center gap-2 text-sm'
-            "
-          >
-            <span v-if="cardKind !== 'crm'" class="text-muted">{{
-              cardKind === 'task'
-                ? uiText('relationDisplayTags')
-                : labels.field(descriptor.key, createTags.field.key)
-            }}</span>
-            <RecordTagRow
-              :metadata="descriptor"
-              :relation="createTags.relation"
-              :draft-tags="draftTags"
-              :disabled="!!busy || !state(createTags.field).editable"
-              @update:draft-tags="setDraftTags"
+        </UFormField>
+      </div>
+      <component
+        :is="formLayout ?? LayoutRenderer"
+        :key="record?.id"
+        v-else
+        v-bind="formLayout ? { values: formValues, issues, busy, setFieldValue, choices } : {}"
+        :layout="activeLayout"
+        :fields="
+          formLayout
+            ? editable
+                .filter(
+                  (field) =>
+                    field.presentation.create && state(field).visible && state(field).editable,
+                )
+                .map(effectiveField)
+            : displayed.filter(
+                (field) =>
+                  !choices?.[field.key] &&
+                  (sectionTitle || field.key !== descriptor.titleField) &&
+                  field.type !== 'image',
+              )
+        "
+        :object-key="descriptor.key"
+        :title-field="descriptor.titleField"
+        :presentation="presentation"
+        :variant="variant"
+        :collapsible-groups="cardKind === 'crm'"
+        :reveal-section="revealSection"
+        :customize="customize"
+        :selected="selected"
+        :reveal-fields="revealFields"
+        @section-open="emit('section-open', $event)"
+        @visible-sections="emit('visible-sections', $event)"
+        @change="emit('layout', $event)"
+        @select="emit('select-widget', $event)"
+      >
+        <template #image>
+          <div v-if="imageField" class="record-image-field">
+            <FieldEditor
+              :size="size"
+              v-if="writable.has(imageField.key)"
+              :field="effectiveField(imageField)"
+              :label="uiText('fieldType_image')"
+              :entry="entry(imageField)"
+              :disabled="busy || conflictKeys.has(imageField.key) || !state(imageField).editable"
+              :error="issues[imageField.key]"
+              :error-revision="errorRevision"
+              :object-key="descriptor.key"
+              :record-id="record?.id"
+              @change="change(imageField.key, $event)"
+            />
+            <ImageValue
+              v-else
+              :value="initialValue(imageField)"
+              :object-key="descriptor.key"
+              :cover="imageField.config['mode'] === 'cover'"
+              :size="1024"
+              large
             />
           </div>
+        </template>
+        <template #main-footer>
           <div
-            v-if="taskDescription && state(taskDescription).visible"
-            :data-field-key="taskDescription.key"
+            v-if="createTags || taskDescription"
+            class="grid min-w-0 gap-2 py-2"
+            :class="{ 'task-card-body': cardKind === 'task' }"
           >
-            <FieldErrorTooltip
-              v-slot="{ invalid, describedBy }"
-              :error="
-                issues[taskDescription.key] ? labels.t(issues[taskDescription.key]!) : undefined
+            <div
+              v-if="createTags"
+              :class="
+                cardKind !== 'crm' &&
+                'grid grid-cols-[min(var(--record-label-width),60%)_minmax(0,1fr)] items-center gap-2 text-sm'
               "
             >
-              <MarkdownEditor
-                :field="effectiveField(taskDescription)"
-                :input="String(entry(taskDescription).input ?? '')"
-                :label="labels.field(descriptor.key, taskDescription.key)"
-                :disabled="
-                  busy || !writable.has(taskDescription.key) || !state(taskDescription).editable
-                "
-                :visual="visualDescription"
-                :toolbar-target="formattingTarget"
-                :invalid="invalid"
-                :described-by="describedBy"
-                @change="change(taskDescription.key, { state: 'value', input: $event })"
+              <span v-if="cardKind !== 'crm'" class="text-muted">{{
+                cardKind === 'task'
+                  ? uiText('relationDisplayTags')
+                  : labels.field(descriptor.key, createTags.field.key)
+              }}</span>
+              <RecordTagRow
+                :metadata="descriptor"
+                :relation="createTags.relation"
+                :draft-tags="draftTags"
+                :disabled="!!busy || !state(createTags.field).editable"
+                @update:draft-tags="setDraftTags"
               />
-            </FieldErrorTooltip>
-            <div class="flex min-w-0 items-center justify-between gap-2">
-              <div ref="formattingTarget" class="task-format-anchor relative min-w-0 flex-1" />
-              <UButton
-                v-if="writable.has(taskDescription.key) && state(taskDescription).editable"
-                type="button"
-                size="xs"
-                color="neutral"
-                variant="ghost"
-                :aria-pressed="visualDescription"
-                :aria-label="labels.t('taskToggleFormatting')"
-                :title="labels.t('taskToggleFormatting')"
-                @click="visualDescription = !visualDescription"
-                ><span class="font-semibold underline underline-offset-2" aria-hidden="true"
-                  >A</span
-                ></UButton
+            </div>
+            <div
+              v-if="taskDescription && state(taskDescription).visible"
+              :data-field-key="taskDescription.key"
+            >
+              <FieldErrorTooltip
+                v-slot="{ invalid, describedBy }"
+                :error="
+                  issues[taskDescription.key] ? labels.t(issues[taskDescription.key]!) : undefined
+                "
               >
+                <MarkdownEditor
+                  :field="effectiveField(taskDescription)"
+                  :input="String(entry(taskDescription).input ?? '')"
+                  :label="labels.field(descriptor.key, taskDescription.key)"
+                  :disabled="
+                    busy || !writable.has(taskDescription.key) || !state(taskDescription).editable
+                  "
+                  :visual="visualDescription"
+                  :toolbar-target="formattingTarget"
+                  :invalid="invalid"
+                  :described-by="describedBy"
+                  @change="change(taskDescription.key, { state: 'value', input: $event })"
+                />
+              </FieldErrorTooltip>
+              <div class="flex min-w-0 items-center justify-between gap-2">
+                <div ref="formattingTarget" class="task-format-anchor relative min-w-0 flex-1" />
+                <UButton
+                  v-if="writable.has(taskDescription.key) && state(taskDescription).editable"
+                  type="button"
+                  size="xs"
+                  color="neutral"
+                  variant="ghost"
+                  :aria-pressed="visualDescription"
+                  :aria-label="labels.t('taskToggleFormatting')"
+                  :title="labels.t('taskToggleFormatting')"
+                  @click="visualDescription = !visualDescription"
+                  ><span class="font-semibold underline underline-offset-2" aria-hidden="true"
+                    >A</span
+                  ></UButton
+                >
+              </div>
             </div>
           </div>
-        </div>
-        <slot name="main-footer" />
-      </template>
-      <template #analytics="scope"><slot name="analytics" v-bind="scope" /></template>
-      <template #body-footer="scope"><slot name="body-footer" v-bind="scope" /></template>
-      <template #relation="{ widget, height }">
-        <slot name="relation" :widget="widget" :height="height">
-          <div
-            v-if="cardKind === 'crm' && widget.field"
-            :data-field-key="widget.field"
-            class="pb-2"
-          >
-            <FieldErrorTooltip
-              v-slot="{ invalid, describedBy }"
-              :error="issues[widget.field] ? labels.t(issues[widget.field]!) : undefined"
+          <slot name="main-footer" />
+        </template>
+        <template #analytics="scope"><slot name="analytics" v-bind="scope" /></template>
+        <template #body-footer="scope"><slot name="body-footer" v-bind="scope" /></template>
+        <template #relation="{ widget, height }">
+          <slot name="relation" :widget="widget" :height="height">
+            <div
+              v-if="cardKind === 'crm' && widget.field"
+              :data-field-key="widget.field"
+              class="pb-2"
             >
-              <RelationInput
-                v-if="
-                  writable.has(widget.field) &&
-                  descriptor.relations.some((relation) => relation.field === widget.field)
-                "
-                :metadata="descriptor"
-                :field="fieldsByKey.get(widget.field)!"
-                :relation="
-                  descriptor.relations.find((relation) => relation.field === widget.field)!
-                "
-                :model-value="relationValue(widget.field)"
-                :disabled="busy || !state(fieldsByKey.get(widget.field)!).editable"
-                :control-draft="entries[widget.field]?.controls"
-                :invalid="invalid"
-                :described-by="describedBy"
-                quiet
-                @update:model-value="relationChanged(widget.field!, $event)"
-                @pending="relationPending(fieldsByKey.get(widget.field!)!, $event)"
+              <FieldErrorTooltip
+                v-slot="{ invalid, describedBy }"
+                :error="issues[widget.field] ? labels.t(issues[widget.field]!) : undefined"
+              >
+                <RelationInput
+                  :size="size"
+                  v-if="
+                    writable.has(widget.field) &&
+                    descriptor.relations.some((relation) => relation.field === widget.field)
+                  "
+                  :metadata="descriptor"
+                  :field="fieldsByKey.get(widget.field)!"
+                  :relation="
+                    descriptor.relations.find((relation) => relation.field === widget.field)!
+                  "
+                  :model-value="relationValue(widget.field)"
+                  :disabled="busy || !state(fieldsByKey.get(widget.field)!).editable"
+                  :control-draft="entries[widget.field]?.controls"
+                  :invalid="invalid"
+                  :described-by="describedBy"
+                  quiet
+                  @update:model-value="relationChanged(widget.field!, $event)"
+                  @pending="relationPending(fieldsByKey.get(widget.field!)!, $event)"
+                />
+                <p v-else class="text-sm text-muted">
+                  {{ uiText('formsRelatedRecordsAreAvailableAfterSaving') }}
+                </p>
+              </FieldErrorTooltip>
+            </div>
+          </slot>
+        </template>
+        <template #title>
+          <div
+            v-if="titleField && !choices?.[titleField.key]"
+            v-show="state(titleField).visible || issues[titleField.key]"
+            class="record-workspace-heading record-title-field"
+            :class="{
+              'record-title-field--form': !cardKind,
+              'record-title-field--card': cardKind,
+              'crm-card-heading': cardKind === 'crm',
+              'task-card-primary': cardKind === 'task',
+            }"
+            :data-field-key="titleField.key"
+          >
+            <RemoteFieldChange
+              v-if="remoteChanged(titleField)"
+              :field="titleField"
+              :metadata="descriptor"
+              :before="originalValues?.[titleField.key]"
+              :after="remote?.record.values[titleField.key]"
+              :change="remote?.fields.find((item) => item.field === titleField?.key)"
+              :writable="writable.has(titleField.key)"
+              :resolved="resolved(titleField.key)"
+              :busy="busy"
+              @apply="applyRemote(titleField)"
+            />
+            <FieldEditor
+              :size="size"
+              pills
+              :hide-label="!!cardKind"
+              :quiet="quiet"
+              heading
+              v-if="writable.has(titleField.key)"
+              :placeholder="titlePlaceholder"
+              :field="effectiveField(titleField)"
+              :label="labels.field(descriptor.key, titleField.key)"
+              :entry="entry(titleField)"
+              :disabled="busy || conflictKeys.has(titleField.key) || !state(titleField).editable"
+              :error="issues[titleField.key]"
+              :error-revision="errorRevision"
+              :object-key="descriptor.key"
+              :record-id="record?.id"
+              :model-revision="descriptor.modelRevision"
+              @change="change(titleField.key, $event)"
+            />
+            <div v-else class="record-heading-editor">
+              <h1>{{ initialValue(titleField) ?? '' }}</h1>
+              <CopyValueButton
+                v-if="titleField.copyable && initialValue(titleField)"
+                :value="String(initialValue(titleField))"
+                :size="size"
+                always-visible
               />
-              <p v-else class="text-sm text-muted">
-                {{ uiText('formsRelatedRecordsAreAvailableAfterSaving') }}
-              </p>
-            </FieldErrorTooltip>
+            </div>
+            <slot name="title-actions" />
           </div>
-        </slot>
-      </template>
-      <template #title>
-        <div
-          v-if="titleField && !choices?.[titleField.key]"
-          v-show="state(titleField).visible || issues[titleField.key]"
-          class="record-workspace-heading record-title-field"
-          :class="{
-            'record-title-field--form': !cardKind,
-            'record-title-field--card': cardKind,
-            'crm-card-heading': cardKind === 'crm',
-            'task-card-primary': cardKind === 'task',
-          }"
-          :data-field-key="titleField.key"
-        >
-          <RemoteFieldChange
-            v-if="remoteChanged(titleField)"
-            :field="titleField"
-            :metadata="descriptor"
-            :before="originalValues?.[titleField.key]"
-            :after="remote?.record.values[titleField.key]"
-            :change="remote?.fields.find((item) => item.field === titleField?.key)"
-            :writable="writable.has(titleField.key)"
-            :resolved="resolved(titleField.key)"
-            :busy="busy"
-            @apply="applyRemote(titleField)"
-          />
-          <FieldEditor
-            pills
-            :hide-label="!!cardKind"
-            :quiet="quiet"
-            heading
-            v-if="writable.has(titleField.key)"
-            :placeholder="titlePlaceholder"
-            :field="effectiveField(titleField)"
-            :label="labels.field(descriptor.key, titleField.key)"
-            :entry="entry(titleField)"
-            :disabled="busy || conflictKeys.has(titleField.key) || !state(titleField).editable"
-            :error="issues[titleField.key]"
-            :error-revision="errorRevision"
-            :object-key="descriptor.key"
-            :record-id="record?.id"
-            :model-revision="descriptor.modelRevision"
-            @change="change(titleField.key, $event)"
-          />
-          <h1 v-else>{{ initialValue(titleField) ?? '' }}</h1>
-          <slot name="title-actions" />
-        </div>
-        <div
-          v-if="groupedSchedule && !headerFields"
-          :data-field-key="groupedSchedule"
-          tabindex="-1"
-        >
+          <div
+            v-if="groupedSchedule && !headerFields"
+            :data-field-key="groupedSchedule"
+            tabindex="-1"
+          >
+            <TaskSchedulePopover
+              :metadata="descriptor"
+              :values="formValues"
+              :disabled="!!busy"
+              :deadline="scheduleDeadline"
+              :label="labels.t('recordSchedule')"
+              :mode="original ? 'patch' : 'create'"
+              can-schedule
+              @change="setScheduleValues"
+              @invalid="scheduleInvalid = $event"
+            />
+          </div>
+        </template>
+        <template #default="{ field }">
           <TaskSchedulePopover
+            v-if="field.key === groupedSchedule"
             :metadata="descriptor"
             :values="formValues"
             :disabled="!!busy"
@@ -999,205 +1033,200 @@ defineExpose({
             @change="setScheduleValues"
             @invalid="scheduleInvalid = $event"
           />
-        </div>
-      </template>
-      <template #default="{ field }">
-        <TaskSchedulePopover
-          v-if="field.key === groupedSchedule"
-          :metadata="descriptor"
-          :values="formValues"
-          :disabled="!!busy"
-          :deadline="scheduleDeadline"
-          :label="labels.t('recordSchedule')"
-          :mode="original ? 'patch' : 'create'"
-          can-schedule
-          @change="setScheduleValues"
-          @invalid="scheduleInvalid = $event"
-        />
-        <RecordFieldShell
-          v-else-if="!choices?.[field.key]"
-          class="relative"
-          :data-field-key="field.key"
-          tabindex="-1"
-        >
-          <RemoteFieldChange
-            class="absolute right-0 top-0 z-10"
-            v-if="remoteChanged(field)"
-            :field="field"
-            :metadata="descriptor"
-            :before="originalValues?.[field.key]"
-            :after="remote?.record.values[field.key]"
-            :change="remote?.fields.find((item) => item.field === field.key)"
-            :writable="writable.has(field.key)"
-            :resolved="resolved(field.key)"
-            :busy="busy"
-            @apply="applyRemote(field)"
-          />
-          <template v-if="conflictKeys.has(field.key)" />
-          <div
-            v-else-if="
-              field.key === 'workingHours' &&
-              ['PlanningResource', 'Performer'].includes(descriptor.key)
-            "
-            class="record-field-editor"
+          <RecordFieldShell
+            v-else-if="!choices?.[field.key]"
+            class="relative"
+            :data-field-key="field.key"
+            tabindex="-1"
           >
-            <div class="record-field-heading">
-              <span class="text-sm font-medium">{{ labels.field(descriptor.key, field.key) }}</span>
-            </div>
-            <WorkingHoursControl
-              :value="formValues[field.key]"
-              :error="issues[field.key] ? labels.t(issues[field.key]!) : undefined"
-              :disabled="busy || !writable.has(field.key) || !state(field).editable"
-              :save="
-                (hours) => {
-                  setFieldValue(field, hours);
-                  return true;
-                }
-              "
+            <RemoteFieldChange
+              class="absolute right-0 top-0 z-10"
+              v-if="remoteChanged(field)"
+              :field="field"
+              :metadata="descriptor"
+              :before="originalValues?.[field.key]"
+              :after="remote?.record.values[field.key]"
+              :change="remote?.fields.find((item) => item.field === field.key)"
+              :writable="writable.has(field.key)"
+              :resolved="resolved(field.key)"
+              :busy="busy"
+              @apply="applyRemote(field)"
             />
-          </div>
-          <div
-            v-else-if="['relation', 'relation_many'].includes(field.type)"
-            class="record-field-editor"
-          >
-            <div class="record-field-heading">
-              <span class="text-sm font-medium" :title="labels.field(descriptor.key, field.key)"
-                >{{ labels.field(descriptor.key, field.key)
-                }}<span
-                  v-if="state(field).required && writable.has(field.key)"
-                  class="text-error ml-1"
-                  >*</span
-                ></span
-              >
-            </div>
-            <FieldErrorTooltip
-              v-slot="{ invalid, describedBy }"
-              :error="issues[field.key] ? labels.t(issues[field.key]!) : undefined"
+            <template v-if="conflictKeys.has(field.key)" />
+            <div
+              v-else-if="
+                field.key === 'workingHours' &&
+                ['PlanningResource', 'Performer'].includes(descriptor.key)
+              "
+              class="record-field-editor"
             >
-              <RelationInput
-                :quiet="quiet"
-                v-if="descriptor.relations.find((item) => item.field === field.key)"
-                :metadata="descriptor"
-                :field="field"
-                :relation="descriptor.relations.find((item) => item.field === field.key)!"
-                :record="record"
-                :model-value="relationValue(field.key)"
-                :original-value="originalValues?.[field.key]"
+              <div class="record-field-heading">
+                <span class="text-sm font-medium">{{
+                  labels.field(descriptor.key, field.key)
+                }}</span>
+              </div>
+              <WorkingHoursControl
+                :value="formValues[field.key]"
+                :error="issues[field.key] ? labels.t(issues[field.key]!) : undefined"
                 :disabled="busy || !writable.has(field.key) || !state(field).editable"
-                :control-draft="entries[field.key]?.controls"
-                :invalid="invalid"
-                :described-by="describedBy"
-                class="record-control"
-                @update:model-value="relationChanged(field.key, $event)"
-                @pending="relationPending(field, $event)"
-                @loaded="
-                  !Object.hasOwn(loadedRelations, field.key) &&
-                  (loadedRelations[field.key] = $event)
+                :save="
+                  (hours) => {
+                    setFieldValue(field, hours);
+                    return true;
+                  }
                 "
               />
-            </FieldErrorTooltip>
-          </div>
-          <FieldEditor
-            pills
-            :quiet="quiet"
-            v-else-if="writable.has(field.key) && state(field).editable"
-            compact-actions
-            :field="effectiveField(field)"
-            :all-day="allDay(field)"
-            :label="labels.field(descriptor.key, field.key)"
-            :entry="entry(field)"
-            :error="issues[field.key]"
-            :error-revision="errorRevision"
-            :disabled="busy || conflictKeys.has(field.key) || !state(field).editable"
-            :object-key="descriptor.key"
-            :record-id="record?.id"
-            :model-revision="descriptor.modelRevision"
-            @change="change(field.key, $event)"
-          />
-          <div v-else class="record-field-editor">
-            <div class="record-field-heading">
-              <span class="text-sm font-medium" :title="labels.field(descriptor.key, field.key)">{{
-                labels.field(descriptor.key, field.key)
-              }}</span>
-              <UBadge class="record-field-status" color="neutral" variant="subtle" size="xs">
-                {{
-                  labels.t(
-                    field.computed
-                      ? 'computed'
-                      : field.editability === 'api_only'
-                        ? 'apiOnly'
-                        : 'readOnly',
-                  )
-                }}
-              </UBadge>
             </div>
-            <div class="record-control" :data-field-type="field.resultType">
+            <div
+              v-else-if="['relation', 'relation_many'].includes(field.type)"
+              class="record-field-editor"
+            >
+              <div class="record-field-heading">
+                <span class="text-sm font-medium" :title="labels.field(descriptor.key, field.key)"
+                  >{{ labels.field(descriptor.key, field.key)
+                  }}<span
+                    v-if="state(field).required && writable.has(field.key)"
+                    class="text-error ml-1"
+                    >*</span
+                  ></span
+                >
+              </div>
               <FieldErrorTooltip
+                v-slot="{ invalid, describedBy }"
                 :error="issues[field.key] ? labels.t(issues[field.key]!) : undefined"
               >
-                <PreviewFieldValue
+                <RelationInput
+                  :size="size"
+                  :quiet="quiet"
+                  v-if="descriptor.relations.find((item) => item.field === field.key)"
+                  :metadata="descriptor"
                   :field="field"
-                  :all-day="allDay(field)"
-                  :value="initialValue(field)"
-                  :object-key="descriptor.key"
-                  :record-id="record?.id"
+                  :relation="descriptor.relations.find((item) => item.field === field.key)!"
+                  :record="record"
+                  :model-value="relationValue(field.key)"
+                  :original-value="originalValues?.[field.key]"
+                  :disabled="busy || !writable.has(field.key) || !state(field).editable"
+                  :control-draft="entries[field.key]?.controls"
+                  :invalid="invalid"
+                  :described-by="describedBy"
+                  class="record-control"
+                  @update:model-value="relationChanged(field.key, $event)"
+                  @pending="relationPending(field, $event)"
+                  @loaded="
+                    !Object.hasOwn(loadedRelations, field.key) &&
+                    (loadedRelations[field.key] = $event)
+                  "
                 />
               </FieldErrorTooltip>
             </div>
-          </div>
-        </RecordFieldShell>
-      </template>
-    </component>
-    <label
-      v-for="field in editable.filter((f) => choices?.[f.key] && state(f).visible)"
-      :key="field.key"
-      class="grid gap-1 text-sm"
-    >
-      {{ labels.field(descriptor.key, field.key) }}
-      <FieldErrorTooltip
-        v-slot="{ invalid, describedBy }"
-        :error="issues[field.key] ? labels.t(issues[field.key]!) : undefined"
+            <FieldEditor
+              :size="size"
+              pills
+              :quiet="quiet"
+              v-else-if="writable.has(field.key) && state(field).editable"
+              compact-actions
+              :field="effectiveField(field)"
+              :all-day="allDay(field)"
+              :label="labels.field(descriptor.key, field.key)"
+              :entry="entry(field)"
+              :error="issues[field.key]"
+              :error-revision="errorRevision"
+              :disabled="busy || conflictKeys.has(field.key) || !state(field).editable"
+              :object-key="descriptor.key"
+              :record-id="record?.id"
+              :model-revision="descriptor.modelRevision"
+              @change="change(field.key, $event)"
+            />
+            <div v-else class="record-field-editor">
+              <div class="record-field-heading">
+                <span
+                  class="text-sm font-medium"
+                  :title="labels.field(descriptor.key, field.key)"
+                  >{{ labels.field(descriptor.key, field.key) }}</span
+                >
+                <UBadge class="record-field-status" color="neutral" variant="subtle" size="xs">
+                  {{
+                    labels.t(
+                      field.computed
+                        ? 'computed'
+                        : field.editability === 'api_only'
+                          ? 'apiOnly'
+                          : 'readOnly',
+                    )
+                  }}
+                </UBadge>
+              </div>
+              <div class="record-control" :data-field-type="field.resultType">
+                <FieldErrorTooltip
+                  :error="issues[field.key] ? labels.t(issues[field.key]!) : undefined"
+                >
+                  <PreviewFieldValue
+                    :size="size"
+                    :field="field"
+                    :all-day="allDay(field)"
+                    :value="initialValue(field)"
+                    :object-key="descriptor.key"
+                    :record-id="record?.id"
+                  />
+                </FieldErrorTooltip>
+              </div>
+            </div>
+          </RecordFieldShell>
+        </template>
+      </component>
+      <UFormField
+        v-for="field in editable.filter((f) => choices?.[f.key] && state(f).visible)"
+        :key="field.key"
+        :label="labels.field(descriptor.key, field.key)"
+        :size="size"
       >
-        <USelect
-          :model-value="
-            choices![field.key]!.findIndex((o) => sameValue(o.value, formValues[field.key]))
-          "
-          :disabled="busy || !state(field).editable || choices![field.key]!.length < 2"
-          :items="choices![field.key]!.map((o, i) => ({ value: i, label: o.label }))"
-          :aria-invalid="invalid || undefined"
-          :aria-describedby="describedBy"
-          :placeholder="
-            choices![field.key]!.length ? uiText('selectValue') : uiText('formsNoAvailableOptions')
-          "
-          @update:model-value="chooseFiltered(field, Number($event))"
-        />
-      </FieldErrorTooltip>
-    </label>
-    <slot name="after-fields" />
-
-    <div
-      v-if="!externalActions"
-      class="sticky bottom-0 flex justify-end gap-2 border-t border-default bg-default/95 py-4 backdrop-blur"
-    >
-      <UButton color="neutral" variant="outline" :disabled="busy" @click="emit('cancel')">
-        {{ labels.t('cancel') }}
-      </UButton>
-      <FieldErrorTooltip
-        v-if="!dirtySave || dirty"
-        v-slot="{ invalid, describedBy }"
-        :error="formError"
-      >
-        <UButton
-          type="submit"
-          :loading="busy"
-          :disabled="saveDisabled"
-          :aria-invalid="invalid || undefined"
-          :aria-describedby="describedBy"
-          variant="ghost"
-          size="md"
-          >{{ labels.t(original ? 'save' : 'create') }}</UButton
+        <FieldErrorTooltip
+          v-slot="{ invalid, describedBy }"
+          :error="issues[field.key] ? labels.t(issues[field.key]!) : undefined"
         >
-      </FieldErrorTooltip>
-    </div>
-  </form>
+          <USelect
+            :model-value="
+              choices![field.key]!.findIndex((o) => sameValue(o.value, formValues[field.key]))
+            "
+            :disabled="busy || !state(field).editable || choices![field.key]!.length < 2"
+            :items="choices![field.key]!.map((o, i) => ({ value: i, label: o.label }))"
+            :aria-invalid="invalid || undefined"
+            :aria-describedby="describedBy"
+            :placeholder="
+              choices![field.key]!.length
+                ? uiText('selectValue')
+                : uiText('formsNoAvailableOptions')
+            "
+            @update:model-value="chooseFiltered(field, Number($event))"
+          />
+        </FieldErrorTooltip>
+      </UFormField>
+      <slot name="after-fields" />
+
+      <div
+        v-if="!externalActions"
+        class="sticky bottom-0 flex justify-end gap-2 border-t border-default bg-default/95 py-4 backdrop-blur"
+      >
+        <UButton color="neutral" variant="outline" :disabled="busy" @click="emit('cancel')">
+          {{ labels.t('cancel') }}
+        </UButton>
+        <FieldErrorTooltip
+          v-if="!dirtySave || dirty"
+          v-slot="{ invalid, describedBy }"
+          :error="formError"
+        >
+          <UButton
+            type="submit"
+            :loading="busy"
+            :disabled="saveDisabled"
+            :aria-invalid="invalid || undefined"
+            :aria-describedby="describedBy"
+            variant="ghost"
+            size="md"
+            >{{ labels.t(original ? 'save' : 'create') }}</UButton
+          >
+        </FieldErrorTooltip>
+      </div>
+    </form>
+  </FieldTheme>
 </template>

@@ -1,4 +1,9 @@
 <script setup lang="ts">
+import UFormField from '@nuxt/ui/components/FormField.vue';
+import NumericInput from '@core/fields/views/NumericInput.vue';
+import DateEditor from '@core/fields/views/DateEditor.vue';
+import { configuredFieldDescriptor } from '@core/fields/configured-field';
+import FieldTheme from '@core/fields/FieldTheme.vue';
 import { translateUi, useUiText } from '@core/i18n/ui-text';
 import { computed, ref, watch } from 'vue';
 import { useQuery } from '@tanstack/vue-query';
@@ -41,6 +46,9 @@ const zone = effectiveZone(labels.timeZone.value);
 const title = ref(props.existing?.title ?? props.task?.name ?? '');
 const start = ref(bookingLocalTime(props.startAt, zone));
 const end = ref(bookingLocalTime(props.endAt, zone));
+const startIncomplete = ref(false);
+const endIncomplete = ref(false);
+const bookingField = configuredFieldDescriptor('bookingTime', { type: 'datetime', required: true });
 const mode = ref<'busy' | 'existing' | 'new'>(
   props.task || props.existing?.taskId ? 'existing' : 'busy',
 );
@@ -57,14 +65,30 @@ const rows = ref(
       endAt: props.endAt,
       quantity: 1,
     }))
-  ).map((row) => ({
+  ).map((row, key) => ({
+    key,
     id: 'id' in row && typeof row.id === 'string' ? row.id : undefined,
     targetId: row.targetId,
     quantity: row.quantity,
     start: bookingLocalTime(row.startAt, zone),
     end: bookingLocalTime(row.endAt, zone),
+    startIncomplete: false,
+    endIncomplete: false,
   })),
 );
+let nextRowKey = rows.value.length;
+function addRow() {
+  rows.value.push({
+    key: nextRowKey++,
+    id: undefined,
+    targetId: '',
+    quantity: 1,
+    start: start.value,
+    end: end.value,
+    startIncomplete: false,
+    endIncomplete: false,
+  });
+}
 const selectedTask = ref<RecordPickerValue>();
 const selectedContext = ref<RecordPickerValue>();
 const selectedSource = ref('personal');
@@ -126,8 +150,18 @@ watch(end, (value, previous) => {
 });
 const canSave = computed(
   () =>
+    !startIncomplete.value &&
+    !endIncomplete.value &&
     rows.value.length > 0 &&
-    rows.value.every((row) => row.targetId && row.start && row.end && row.quantity >= 1) &&
+    rows.value.every(
+      (row) =>
+        row.targetId &&
+        row.start &&
+        row.end &&
+        !row.startIncomplete &&
+        !row.endIncomplete &&
+        row.quantity >= 1,
+    ) &&
     (mode.value !== 'new' ||
       (title.value.trim() &&
         (selectedSource.value === 'personal' || (!!owner.value && boardCatalog.isSuccess.value)) &&
@@ -216,224 +250,251 @@ async function release() {
 }
 </script>
 <template>
-  <UModal
-    open
-    :title="
-      applyTransfer
-        ? uiText('resourcesBookTimeToMoveToTheBoard')
-        : existing
-          ? uiText('resourcesEditBookingHelp')
-          : uiText('resourcesBookTime')
-    "
-    @update:open="!$event && !saving && emit('close')"
-  >
-    <template #body
-      ><div class="grid gap-3">
-        <label v-if="!task && !existing" class="grid gap-1"
-          >{{ uiText('taskOverview') }}
-          <USelect
-            v-model="mode"
-            :items="[
-              { value: 'busy', label: uiText('resourcesReserveTime') },
-              { value: 'new', label: uiText('resourcesNewTask') },
-              { value: 'existing', label: uiText('resourcesLinkExistingTask') },
-            ]"
-          />
-        </label>
-        <template v-if="!task && !existing && mode !== 'busy'">
-          <ErrorState
-            v-if="source.error.value"
-            :error="source.error.value"
-            @retry="source.refetch()"
-          />
-          <label class="grid gap-1"
-            >{{ uiText('resourcesTaskSection') }}
+  <FieldTheme size="sm">
+    <UModal
+      open
+      :title="
+        applyTransfer
+          ? uiText('resourcesBookTimeToMoveToTheBoard')
+          : existing
+            ? uiText('resourcesEditBookingHelp')
+            : uiText('resourcesBookTime')
+      "
+      @update:open="!$event && !saving && emit('close')"
+    >
+      <template #body
+        ><div class="grid gap-3">
+          <UFormField v-if="!task && !existing" :label="uiText('taskOverview')">
             <USelect
+              v-model="mode"
               :items="[
-                { value: 'personal', label: uiText('resourcesStandaloneTask') },
-                ...(source.data.value?.objects.map((s) => ({
-                  label: s.label,
-                  value: 'object:' + s.objectKey,
-                })) ?? []),
-                ...(source.data.value?.lists.map((s) => ({
-                  label: s.name,
-                  value: 'list:' + s.id,
-                })) ?? []),
+                { value: 'busy', label: uiText('resourcesReserveTime') },
+                { value: 'new', label: uiText('resourcesNewTask') },
+                { value: 'existing', label: uiText('resourcesLinkExistingTask') },
               ]"
-              v-model="selectedSource"
             />
-          </label>
-          <ErrorState
-            v-if="crmSection.error.value"
-            :error="crmSection.error.value"
-            @retry="crmSection.refetch()"
-          />
-          <ErrorState
-            v-if="boardCatalog.error.value"
-            :error="boardCatalog.error.value"
-            @retry="boardCatalog.refetch()"
-          />
-          <label v-if="mode === 'new' && boardCatalog.data.value?.boards.length" class="grid gap-1">
-            {{ uiText('recordsBoard') }}
-            <USelect
-              v-model="boardId"
-              :aria-label="uiText('recordsBoard')"
-              :items="[
-                { value: 'auto', label: uiText('resourcesUseSectionSettings') },
-                ...boardCatalog.data.value.boards.map((b) => ({ value: b.id, label: b.name })),
-              ]"
-              :placeholder="uiText('resourcesUseSectionSettings')"
+          </UFormField>
+          <template v-if="!task && !existing && mode !== 'busy'">
+            <ErrorState
+              v-if="source.error.value"
+              :error="source.error.value"
+              @retry="source.refetch()"
             />
-          </label>
-          <label v-if="board && board.allowedTypeIds.length > 1" class="grid gap-1">
-            {{ uiText('recordsTaskType') }}
-            <USelect
-              v-model="typeId"
-              :aria-label="uiText('recordsTaskType')"
-              :items="
-                boardCatalog.data.value?.types
-                  .filter((t) => board!.allowedTypeIds.includes(t.id))
-                  .map((t) => ({ value: t.id, label: t.name }))
-              "
-              :placeholder="uiText('recordsSelectType')"
+            <UFormField :label="uiText('resourcesTaskSection')">
+              <USelect
+                :items="[
+                  { value: 'personal', label: uiText('resourcesStandaloneTask') },
+                  ...(source.data.value?.objects.map((s) => ({
+                    label: s.label,
+                    value: 'object:' + s.objectKey,
+                  })) ?? []),
+                  ...(source.data.value?.lists.map((s) => ({
+                    label: s.name,
+                    value: 'list:' + s.id,
+                  })) ?? []),
+                ]"
+                v-model="selectedSource"
+              />
+            </UFormField>
+            <ErrorState
+              v-if="crmSection.error.value"
+              :error="crmSection.error.value"
+              @retry="crmSection.refetch()"
             />
-          </label>
-          <RecordPicker
-            v-if="objectKey"
-            :key="objectKey"
-            :object-key="objectKey"
-            :model-value="selectedContext"
-            @update:model-value="selectedContext = Array.isArray($event) ? undefined : $event"
-          />
-          <RecordPicker
-            v-if="mode === 'existing'"
-            object-key="Task"
-            :disabled="!!objectKey && !selectedContext"
-            :model-value="selectedTask"
-            :filters="
-              selectedContext
-                ? [
-                    {
-                      field: 'contexts',
-                      op: 'has',
-                      value: { objectKey, recordId: selectedContext.id },
-                    },
-                  ]
-                : listId
+            <ErrorState
+              v-if="boardCatalog.error.value"
+              :error="boardCatalog.error.value"
+              @retry="boardCatalog.refetch()"
+            />
+            <UFormField
+              v-if="mode === 'new' && boardCatalog.data.value?.boards.length"
+              :label="uiText('recordsBoard')"
+            >
+              <USelect
+                v-model="boardId"
+                :aria-label="uiText('recordsBoard')"
+                :items="[
+                  { value: 'auto', label: uiText('resourcesUseSectionSettings') },
+                  ...boardCatalog.data.value.boards.map((b) => ({ value: b.id, label: b.name })),
+                ]"
+                :placeholder="uiText('resourcesUseSectionSettings')"
+              />
+            </UFormField>
+            <UFormField
+              v-if="board && board.allowedTypeIds.length > 1"
+              :label="uiText('recordsTaskType')"
+            >
+              <USelect
+                v-model="typeId"
+                :aria-label="uiText('recordsTaskType')"
+                :items="
+                  boardCatalog.data.value?.types
+                    .filter((t) => board!.allowedTypeIds.includes(t.id))
+                    .map((t) => ({ value: t.id, label: t.name }))
+                "
+                :placeholder="uiText('recordsSelectType')"
+              />
+            </UFormField>
+            <RecordPicker
+              v-if="objectKey"
+              :key="objectKey"
+              :object-key="objectKey"
+              :model-value="selectedContext"
+              @update:model-value="selectedContext = Array.isArray($event) ? undefined : $event"
+            />
+            <RecordPicker
+              v-if="mode === 'existing'"
+              object-key="Task"
+              :disabled="!!objectKey && !selectedContext"
+              :model-value="selectedTask"
+              :filters="
+                selectedContext
                   ? [
                       {
-                        field: 'lists',
+                        field: 'contexts',
                         op: 'has',
-                        value: { objectKey: 'TaskList', recordId: listId },
+                        value: { objectKey, recordId: selectedContext.id },
                       },
                     ]
-                  : []
-            "
-            @update:model-value="selectedTask = Array.isArray($event) ? undefined : $event"
-          />
-        </template>
-        <label class="grid gap-1">{{ uiText('label') }} <UInput v-model="title" /></label>
-        <div class="grid grid-cols-2 gap-2">
-          <label class="grid gap-1"
-            >{{ uiText('scheduleStart') }} <UInput v-model="start" type="datetime-local"
-          /></label>
-          <label class="grid gap-1"
-            >{{ uiText('scheduleEnd') }} <UInput v-model="end" type="datetime-local"
-          /></label>
-        </div>
-        <label v-if="!existing" class="grid gap-1"
-          >{{ uiText('resourcesActivityType') }}
-          <USelect
-            v-model="grouping"
-            :items="[
-              { value: 'session', label: uiText('resourcesSharedBooking') },
-              { value: 'independent', label: uiText('resourcesSeparateResourceInterval') },
-            ]"
-          />
-        </label>
-        <fieldset
-          v-for="(row, index) in rows"
-          :key="index"
-          class="grid gap-2 border-t border-default pt-2"
-        >
-          <div class="flex gap-2">
-            <USelect
-              v-model="row.targetId"
-              class="min-w-0 flex-1"
-              :items="targets"
-              :placeholder="uiText('resourcesSelectAResource')"
-              :aria-label="uiText('resourcesResource')"
+                  : listId
+                    ? [
+                        {
+                          field: 'lists',
+                          op: 'has',
+                          value: { objectKey: 'TaskList', recordId: listId },
+                        },
+                      ]
+                    : []
+              "
+              @update:model-value="selectedTask = Array.isArray($event) ? undefined : $event"
             />
-            <UInput
-              v-model="row.quantity"
-              type="number"
-              min="1"
-              class="w-20"
-              :aria-label="uiText('resourcesQuantity')"
-            />
-            <UButton
-              color="neutral"
-              variant="ghost"
-              icon="i-tabler-x"
-              :aria-label="uiText('resourcesRemoveResource')"
-              @click="rows.splice(index, 1)"
-            />
-          </div>
+          </template>
+          <UFormField :label="uiText('label')">
+            <UInput v-model="title" />
+          </UFormField>
           <div class="grid grid-cols-2 gap-2">
-            <UInput
-              v-model="row.start"
-              type="datetime-local"
-              :aria-label="uiText('resourcesActivityStart')"
-            /><UInput
-              v-model="row.end"
-              type="datetime-local"
-              :aria-label="uiText('resourcesActivityEnd')"
-            />
+            <UFormField :label="uiText('scheduleStart')">
+              <DateEditor
+                :field="bookingField"
+                :input="start"
+                :label="uiText('scheduleStart')"
+                size="sm"
+                @change="start = String($event)"
+                @incomplete="startIncomplete = $event"
+              />
+            </UFormField>
+            <UFormField :label="uiText('scheduleEnd')">
+              <DateEditor
+                :field="bookingField"
+                :input="end"
+                :label="uiText('scheduleEnd')"
+                size="sm"
+                @change="end = String($event)"
+                @incomplete="endIncomplete = $event"
+              />
+            </UFormField>
           </div>
+          <UFormField v-if="!existing" :label="uiText('resourcesActivityType')">
+            <USelect
+              v-model="grouping"
+              :items="[
+                { value: 'session', label: uiText('resourcesSharedBooking') },
+                { value: 'independent', label: uiText('resourcesSeparateResourceInterval') },
+              ]"
+            />
+          </UFormField>
+          <fieldset
+            v-for="(row, index) in rows"
+            :key="row.key"
+            class="grid gap-2 border-t border-default pt-2"
+          >
+            <div class="flex gap-2">
+              <USelect
+                v-model="row.targetId"
+                class="min-w-0 flex-1"
+                :items="targets"
+                :placeholder="uiText('resourcesSelectAResource')"
+                :aria-label="uiText('resourcesResource')"
+              />
+              <NumericInput
+                :model-value="String(row.quantity)"
+                @update:model-value="row.quantity = Number($event)"
+                min="1"
+                class="w-20"
+                :aria-label="uiText('resourcesQuantity')"
+              />
+              <UButton
+                color="neutral"
+                variant="ghost"
+                icon="i-tabler-x"
+                :aria-label="uiText('resourcesRemoveResource')"
+                @click="rows.splice(index, 1)"
+              />
+            </div>
+            <div class="grid grid-cols-2 gap-2">
+              <DateEditor
+                :field="bookingField"
+                :input="row.start"
+                :label="uiText('resourcesActivityStart')"
+                size="sm"
+                @change="row.start = String($event)"
+                @incomplete="row.startIncomplete = $event"
+              /><DateEditor
+                :field="bookingField"
+                :input="row.end"
+                :label="uiText('resourcesActivityEnd')"
+                size="sm"
+                @change="row.end = String($event)"
+                @incomplete="row.endIncomplete = $event"
+              />
+            </div>
+            <UButton
+              v-if="
+                mode !== 'busy' && catalog.targets.find((t) => t.id === row.targetId)?.canAssign
+              "
+              class="justify-self-start"
+              variant="ghost"
+              :aria-pressed="responsiblePerformer === row.targetId"
+              @click="
+                responsiblePerformer =
+                  responsiblePerformer === row.targetId ? undefined : row.targetId
+              "
+            >
+              {{
+                responsiblePerformer === row.targetId
+                  ? uiText('resourcesTaskAssignee')
+                  : uiText('resourcesAssignAsTaskOwner')
+              }}
+            </UButton>
+          </fieldset>
           <UButton
-            v-if="mode !== 'busy' && catalog.targets.find((t) => t.id === row.targetId)?.canAssign"
+            v-if="grouping === 'session' || !rows.length"
             class="justify-self-start"
             variant="ghost"
-            :aria-pressed="responsiblePerformer === row.targetId"
-            @click="
-              responsiblePerformer =
-                responsiblePerformer === row.targetId ? undefined : row.targetId
-            "
+            icon="i-tabler-plus"
+            @click="addRow"
+            >{{ uiText('resourcesAddResource') }}</UButton
           >
-            {{
-              responsiblePerformer === row.targetId
-                ? uiText('resourcesTaskAssignee')
-                : uiText('resourcesAssignAsTaskOwner')
-            }}
-          </UButton>
-        </fieldset>
+          <ErrorState v-if="error" :error="error" /></div
+      ></template>
+      <template #footer>
         <UButton
-          v-if="grouping === 'session' || !rows.length"
-          class="justify-self-start"
+          v-if="existing"
+          color="error"
           variant="ghost"
-          icon="i-tabler-plus"
-          @click="rows.push({ id: undefined, targetId: '', quantity: 1, start, end })"
-          >{{ uiText('resourcesAddResource') }}</UButton
+          :disabled="saving"
+          @click="confirmRelease ? release() : (confirmRelease = true)"
+          >{{
+            confirmRelease ? uiText('resourcesConfirmRelease') : uiText('resourcesReleaseBooking')
+          }}</UButton
         >
-        <ErrorState v-if="error" :error="error" /></div
-    ></template>
-    <template #footer>
-      <UButton
-        v-if="existing"
-        color="error"
-        variant="ghost"
-        :disabled="saving"
-        @click="confirmRelease ? release() : (confirmRelease = true)"
-        >{{
-          confirmRelease ? uiText('resourcesConfirmRelease') : uiText('resourcesReleaseBooking')
-        }}</UButton
-      >
-      <UButton variant="ghost" color="neutral" :disabled="saving" @click="emit('close')">{{
-        uiText('cancel')
-      }}</UButton>
-      <UButton :disabled="!canSave" :loading="saving" @click="save">{{
-        applyTransfer ? uiText('resourcesBookAndMove') : uiText('save')
-      }}</UButton>
-    </template>
-  </UModal>
+        <UButton variant="ghost" color="neutral" :disabled="saving" @click="emit('close')">{{
+          uiText('cancel')
+        }}</UButton>
+        <UButton :disabled="!canSave" :loading="saving" @click="save">{{
+          applyTransfer ? uiText('resourcesBookAndMove') : uiText('save')
+        }}</UButton>
+      </template>
+    </UModal>
+  </FieldTheme>
 </template>

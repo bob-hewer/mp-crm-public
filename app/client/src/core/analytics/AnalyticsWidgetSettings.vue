@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import UFormField from '@nuxt/ui/components/FormField.vue';
 import { useUiText } from '@core/i18n/ui-text';
 import { analyticsFields } from './analytics-field-paths';
 import ExpressionSourcePicker from '@core/ui/ExpressionSourcePicker.vue';
@@ -236,13 +237,12 @@ function save() {
         :error="catalogue.error.value"
         @retry="catalogue.refetch()"
       />
-      <label class="grid gap-1 text-sm"
-        >{{ uiText('label') }}<UInput v-model="title" :placeholder="uiText('analyticsWidgetName')"
-      /></label>
+      <UFormField :label="uiText('label')">
+        <UInput v-model="title" :placeholder="uiText('analyticsWidgetName')" />
+      </UFormField>
       <UCheckbox v-model="hideTitle" :label="uiText('analyticsHideHeading')" />
-      <label v-if="config.type === 'metric'" class="grid gap-1 text-sm"
-        >{{ uiText('analyticsValueAlignment')
-        }}<USelect
+      <UFormField v-if="config.type === 'metric'" :label="uiText('analyticsValueAlignment')">
+        <USelect
           v-model="config.alignment"
           :items="[
             { value: 'left', label: uiText('analyticsAlignLeft') },
@@ -251,10 +251,10 @@ function save() {
           ]"
           :placeholder="uiText('analyticsAlignLeft')"
           :aria-label="uiText('analyticsValueAlignment')"
-      /></label>
-      <label class="grid gap-1 text-sm"
-        >{{ uiText('analyticsWidget')
-        }}<USelect
+        />
+      </UFormField>
+      <UFormField :label="uiText('analyticsWidget')">
+        <USelect
           v-model="config.type"
           :items="[
             { value: 'metric', label: uiText('analyticsCounter') },
@@ -262,29 +262,29 @@ function save() {
             { value: 'records', label: uiText('recordsRecordsTable') },
             { value: 'activity', label: uiText('changeFeed') },
           ]"
-      /></label>
-      <label class="grid gap-1 text-sm"
-        >{{ uiText('object')
-        }}<USelect
+        />
+      </UFormField>
+      <UFormField :label="uiText('object')">
+        <USelect
           :model-value="config.objectKey"
           :items="objects"
           @update:model-value="objectChanged(String($event))"
-      /></label>
+        />
+      </UFormField>
       <template v-if="config.type === 'metric' || config.type === 'chart'">
-        <label class="grid gap-1 text-sm"
-          >{{ uiText('analyticsMetricSource')
-          }}<USelect
+        <UFormField :label="uiText('analyticsMetricSource')">
+          <USelect
             :model-value="source"
             :items="[
               { value: 'records', label: uiText('analyticsRecordFields') },
               { value: 'pipeline', label: uiText('analyticsPipelineHistory') },
             ]"
             @update:model-value="changeSource(String($event))"
-        /></label>
+          />
+        </UFormField>
         <template v-if="config.pipelineMetric">
-          <label class="grid gap-1 text-sm"
-            >{{ uiText('analyticsPipeline')
-            }}<USelect
+          <UFormField :label="uiText('analyticsPipeline')">
+            <USelect
               v-model="config.pipelineMetric.pipelineId"
               :items="
                 pipelines.data.value?.pipelines.map((pipeline) => ({
@@ -292,20 +292,20 @@ function save() {
                   label: pipeline.name,
                 })) ?? []
               "
-          /></label>
-          <label class="grid gap-1 text-sm"
-            >{{ uiText('analyticsMetric')
-            }}<USelect
+            />
+          </UFormField>
+          <UFormField :label="uiText('analyticsMetric')">
+            <USelect
               v-model="config.pipelineMetric.operation"
               :items="[
                 { value: 'stage_duration_avg', label: uiText('analyticsAverageTimeInStage') },
                 { value: 'stage_duration_total', label: uiText('analyticsTotalTimeInStage') },
                 { value: 'transition_count', label: uiText('analyticsTransitionCount') },
               ]"
-          /></label>
-          <label class="grid gap-1 text-sm"
-            >{{ uiText('analyticsStage')
-            }}<USelect
+            />
+          </UFormField>
+          <UFormField :label="uiText('analyticsStage')">
+            <USelect
               :model-value="config.pipelineMetric.stageId ?? 'all'"
               :items="[
                 { value: 'all', label: uiText('analyticsAllStages') },
@@ -318,13 +318,18 @@ function save() {
                 if ($event === 'all') delete config.pipelineMetric!.stageId;
                 else config.pipelineMetric!.stageId = String($event);
               "
-          /></label>
-          <div v-for="name in ['from', 'to'] as const" :key="name" class="grid gap-1 text-sm">
-            <label :for="`stage-period-${name}`">{{
+            />
+          </UFormField>
+          <UFormField
+            v-for="name in ['from', 'to'] as const"
+            :key="name"
+            :label="
               name === 'from'
                 ? uiText('analyticsStageEntryFrom')
                 : uiText('analyticsStageEntryBeforeExclusive')
-            }}</label>
+            "
+            size="md"
+          >
             <DateEditor
               :id="`stage-period-${name}`"
               :label="
@@ -332,13 +337,14 @@ function save() {
                   ? uiText('analyticsStageEntryFrom')
                   : uiText('analyticsStageEntryBeforeExclusive')
               "
+              size="md"
               :field="periodField"
               :input="periodInput[name]"
               @change="bound(name, $event)"
               @incomplete="periodIncomplete[name] = $event"
             />
             <ErrorState v-if="periodError[name]" :error="periodError[name]" />
-          </div>
+          </UFormField>
           <p class="text-xs text-muted">
             {{ uiText('analyticsTheFullDurationOfEachEntryIn') }}
           </p>
@@ -355,17 +361,16 @@ function save() {
           </p>
         </template>
         <template v-else>
-          <label class="grid gap-1 text-sm"
-            >{{ uiText('analyticsMetric')
-            }}<USelect v-model="config.aggregate" :items="aggregateOperations"
-          /></label>
-          <label v-if="config.aggregate !== 'count'" class="grid gap-1 text-sm"
-            >{{ uiText('field')
-            }}<ExpressionSourcePicker
+          <UFormField :label="uiText('analyticsMetric')">
+            <USelect v-model="config.aggregate" :items="aggregateOperations" />
+          </UFormField>
+          <UFormField v-if="config.aggregate !== 'count'" :label="uiText('field')" size="md">
+            <ExpressionSourcePicker
               v-model="config.field"
               :items="measures"
               :placeholder="uiText('field')"
-          /></label>
+            />
+          </UFormField>
         </template>
       </template>
       <div v-if="config.type === 'metric'" class="flex items-center gap-2 text-sm">
@@ -384,24 +389,23 @@ function save() {
           >{{ uiText('default') }}</UButton
         >
       </div>
-      <label class="grid gap-1 text-sm"
-        >{{ uiText('analyticsHeight')
-        }}<USelect
+      <UFormField :label="uiText('analyticsHeight')">
+        <USelect
           v-model="height"
           :items="widgetSizes(preview).map((value) => ({ value, label: `${value}U` }))"
           :aria-label="uiText('analyticsAnalyticsWidgetHeight')"
-      /></label>
+        />
+      </UFormField>
       <template v-if="config.type === 'chart'">
-        <label v-if="!config.pipelineMetric" class="grid gap-1 text-sm"
-          >{{ uiText('analyticsGroupBy')
-          }}<ExpressionSourcePicker
+        <UFormField v-if="!config.pipelineMetric" :label="uiText('analyticsGroupBy')" size="md">
+          <ExpressionSourcePicker
             v-model="config.groupBy"
             :items="grouping"
             :placeholder="uiText('analyticsGroupBy')"
-        /></label>
-        <label class="grid gap-1 text-sm"
-          >{{ uiText('analyticsChart')
-          }}<USelect
+          />
+        </UFormField>
+        <UFormField :label="uiText('analyticsChart')">
+          <USelect
             v-model="config.chart"
             :aria-label="uiText('analyticsChartType')"
             :items="[
@@ -410,10 +414,10 @@ function save() {
               { value: 'donut', label: uiText('analyticsDoughnut') },
               { value: 'line', label: uiText('analyticsLine') },
             ]"
-        /></label>
+          />
+        </UFormField>
       </template>
-      <label v-if="config.type === 'chart'" class="grid gap-1 text-sm"
-        >{{ uiText('analyticsLegend') }}
+      <UFormField v-if="config.type === 'chart'" :label="uiText('analyticsLegend')">
         <USelect
           :model-value="config.legend ?? 'hover'"
           :items="[
@@ -423,11 +427,13 @@ function save() {
           :aria-label="uiText('analyticsChartLegend')"
           @update:model-value="config.legend = $event as 'hover' | 'below'"
         />
-      </label>
-      <label v-if="scopeObject && scopeObject !== config.objectKey" class="grid gap-1 text-sm"
-        >{{ uiText('analyticsRelationToCurrentRecord')
-        }}<USelect v-model="config.relationField" :items="relations"
-      /></label>
+      </UFormField>
+      <UFormField
+        v-if="scopeObject && scopeObject !== config.objectKey"
+        :label="uiText('analyticsRelationToCurrentRecord')"
+      >
+        <USelect v-model="config.relationField" :items="relations" />
+      </UFormField>
       <section v-if="config.type === 'records' && metadata" class="grid gap-1">
         <h3 class="text-sm">{{ uiText('analyticsColumns') }}</h3>
         <DisplayFieldsPicker
@@ -439,11 +445,10 @@ function save() {
           @update:model-value="config.columns = $event"
         />
       </section>
-      <label
+      <UFormField
         v-if="presets.data.value?.items.length && !(scopeObject && config.type === 'activity')"
-        class="grid gap-1 text-sm"
+        :label="uiText('analyticsSmartFilter')"
       >
-        {{ uiText('analyticsSmartFilter') }}
         <USelect
           :model-value="config.presetId ?? 'none'"
           :items="[
@@ -452,7 +457,7 @@ function save() {
           ]"
           @update:model-value="config.presetId = $event === 'none' ? undefined : $event"
         />
-      </label>
+      </UFormField>
       <FilterBuilder
         v-if="metadata && !(scopeObject && config.type === 'activity')"
         :metadata="metadata"

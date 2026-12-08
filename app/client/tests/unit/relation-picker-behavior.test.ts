@@ -224,7 +224,10 @@ async function openPicker() {
   await flushPromises();
 }
 async function choose(name: string) {
-  const choice = view.findAll('[data-surface] button').find((button) => button.text() === name);
+  const choice = view
+    .get('[data-popover]')
+    .findAll('[role="option"]')
+    .find((option) => option.text() === name);
   expect(choice).toBeDefined();
   await choice!.trigger('click');
   await flushPromises();
@@ -234,14 +237,15 @@ describe('relation picker selection lifecycle', () => {
   it('uses the anchored suggestions for a filter and removes a selected chip independently', async () => {
     const { targets } = editor('many', 'Target', undefined, true);
     await openPicker();
-    expect(view.find('[data-surface]').exists()).toBe(false);
     expect(view.find('[data-popover]').exists()).toBe(true);
-    const [first, second] = view.get('[data-popover]').findAll('[role="option"]');
-    await first!.trigger('click');
-    await second!.trigger('click');
-    expect(view.findAll('.relation-token')).toHaveLength(2);
-    expect(view.find('.field-segments input').exists()).toBe(false);
-    await view.get('button[aria-label="unlink: First target"]').trigger('click');
+    await choose('First target');
+    await choose('Second target');
+    const chips = view.findAll('[data-slot="item"]:has(> [data-slot="itemText"])');
+    expect(chips.map((chip) => chip.get('[data-slot="itemText"]').text())).toEqual([
+      'First target',
+      'Second target',
+    ]);
+    await chips[0]!.get('[data-slot="itemDelete"]').trigger('click');
     const secondReference = { objectKey: 'Target', recordId: targets[1]!.id };
     expect(view.emitted('update:modelValue')?.at(-1)).toEqual([JSON.stringify([secondReference])]);
   });
@@ -311,19 +315,22 @@ describe('relation picker selection lifecycle', () => {
     await openPicker();
     await choose('First target');
     expect(view.emitted('update:modelValue')?.at(-1)).toEqual([test.targets[0]!.id]);
-    expect(view.find('[data-surface]').exists()).toBe(false);
+    expect(view.find('[data-popover]').exists()).toBe(false);
     expect(view.find('button[aria-label="choose"]').exists()).toBe(true);
+    expect(view.get('input').element.value).toBe('First target');
+    await view.get('input').trigger('focusout');
     const selected = view.get('input');
-    expect(selected.attributes('readonly')).toBeDefined();
-    expect(selected.attributes('role')).not.toBe('combobox');
+    expect(selected.attributes('role')).toBe('combobox');
+    expect(selected.attributes('readonly')).toBeUndefined();
+    expect(view.findComponent({ name: 'CopyValueButton' }).exists()).toBe(false);
     await selected.trigger('focus');
     expect(view.find('[data-popover]').exists()).toBe(false);
     await openPicker();
     await choose('Second target');
     expect(view.emitted('update:modelValue')?.at(-1)).toEqual([test.targets[1]!.id]);
-    expect(view.find('[data-surface]').exists()).toBe(false);
+    expect(view.find('[data-popover]').exists()).toBe(false);
     await view.get('input').trigger('focus');
-    await view.get('button[aria-label="unlink"]').trigger('click');
+    await view.get('button[aria-label^="unlink:"]').trigger('click');
     expect(view.emitted('update:modelValue')?.at(-1)).toEqual([null]);
     expect(view.find('button[aria-label="choose"]').exists()).toBe(true);
   });
@@ -332,7 +339,7 @@ describe('relation picker selection lifecycle', () => {
     const test = editor('many');
     await openPicker();
     await choose('First target');
-    expect(view.find('[data-surface]').exists()).toBe(true);
+    expect(view.find('[data-popover]').exists()).toBe(true);
     await choose('Second target');
     expect(view.emitted('update:modelValue')?.at(-1)).toEqual([
       test.targets.map((item) => item.id),
@@ -344,9 +351,12 @@ describe('relation picker selection lifecycle', () => {
     const { targets } = editor('one', 'Target', 'Alternative');
     await openPicker();
     await choose('First target');
-    expect(view.find('select').exists()).toBe(false);
+    expect(view.find('[data-popover]').exists()).toBe(false);
     await openPicker();
-    await view.get('[data-surface] select').setValue('Alternative');
+    const select = view
+      .findAllComponents({ name: 'SelectMenu' })
+      .find((control) => view.get('[data-popover]').element.contains(control.element))!;
+    select.vm.$emit('update:modelValue', 'Alternative');
     await flushPromises();
     await choose('Second target');
     expect(view.emitted('update:modelValue')?.at(-1)).toEqual([
@@ -358,7 +368,7 @@ describe('relation picker selection lifecycle', () => {
     viewport.mobile = mobile;
     const test = editor();
     await openPicker();
-    expect(view.get('[data-surface]').attributes('data-surface')).toBe(mobile ? 'drawer' : 'modal');
+    expect(view.get('[data-popover]').find('input[type="search"]').exists()).toBe(true);
     expect(test.candidates).toHaveBeenCalledOnce();
     await choose('Second target');
     expect(view.emitted('update:modelValue')?.at(-1)).toEqual([test.targets[1]!.id]);

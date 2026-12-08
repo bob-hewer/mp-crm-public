@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import UFormField from '@nuxt/ui/components/FormField.vue';
 import { useUiText } from '@core/i18n/ui-text';
 import { computed, ref } from 'vue';
 import UButton from '@nuxt/ui/components/Button.vue';
@@ -49,19 +50,21 @@ async function generate() {
 <template>
   <section class="mb-4 space-y-4 rounded-xl border border-default p-4">
     <p class="text-sm text-muted">{{ labels.t('workflowSystemExecutor') }}</p>
-    <label class="block text-sm"
-      >{{ uiText('automationsWebhookAddress')
-      }}<UInput readonly :model-value="url" class="mt-1 w-full"
-    /></label>
+    <UFormField class="block text-sm" :label="uiText('automationsWebhookAddress')">
+      <UInput readonly :model-value="url" class="mt-1 w-full" />
+    </UFormField>
     <UButton variant="outline" :loading="busy" @click="generate">{{
       webhook['tokenHash']
         ? uiText('automationsReplaceWebhookToken')
         : uiText('automationsCreateWebhookToken')
     }}</UButton>
-    <label v-if="token" class="block text-sm"
-      >{{ uiText('automationsNewTokenCopyItBeforeClosingThe')
-      }}<UInput readonly :model-value="token" class="mt-1 w-full font-mono" autocomplete="off"
-    /></label>
+    <UFormField
+      v-if="token"
+      class="block text-sm"
+      :label="uiText('automationsNewTokenCopyItBeforeClosingThe')"
+    >
+      <UInput readonly :model-value="token" class="mt-1 w-full font-mono" autocomplete="off" />
+    </UFormField>
     <p v-else-if="webhook['tokenHash']" class="text-sm text-muted">
       {{ uiText('automationsTokenConfiguredItsOriginalValueIsNot') }}
     </p>

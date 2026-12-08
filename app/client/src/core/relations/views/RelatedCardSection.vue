@@ -1,15 +1,9 @@
 <script setup lang="ts">
-import { useUiText } from '@core/i18n/ui-text';
-
 import { computed, inject, ref, watch } from 'vue';
 import UModal from '@nuxt/ui/components/Modal.vue';
-import UButton from '@nuxt/ui/components/Button.vue';
+import RelatedWidgetHeader from './RelatedWidgetHeader.vue';
 import { useLabels } from '@core/i18n/use-labels';
-import {
-  relationWidgetTitleHidden,
-  type LayoutWidget,
-  type RelationView,
-} from '@core/layouts/widget-contracts';
+import type { LayoutWidget, RelationView } from '@core/layouts/widget-contracts';
 import type { CardVariant } from '@core/layouts/card-layout';
 import type { ObjectDescriptor } from '@core/metadata/contracts';
 import type { RecordEnvelope } from '@core/records/contracts';
@@ -20,7 +14,6 @@ import { provideRecordCreationPanel } from '@core/records/use-record-creation-pa
 import { recordOpeningView } from '@core/records/record-card-view';
 import RetainedContent from '@core/ui/RetainedContent.vue';
 import { provideOverlayScope } from '@core/ui/overlay-scope';
-const uiText = useUiText();
 const RecordOpeningHost = inject(recordOpeningView, undefined);
 const creation = provideRecordCreationPanel();
 const props = defineProps<{
@@ -61,6 +54,9 @@ const widget = computed<LayoutWidget>(() => ({
 const relation = computed(() =>
   props.metadata.relations.find((r) => r.field === widget.value.field),
 );
+const tags = computed(
+  () => widget.value.miniTable?.display === 'tags' || widget.value.collectionStyle === 'chips',
+);
 const labels = useLabels();
 function open(key: string, id: string) {
   opened.value = { objectKey: key, recordId: id };
@@ -94,35 +90,26 @@ function open(key: string, id: string) {
     <component
       :is="props.widget?.kind === 'relation' ? WidgetSurface : 'div'"
       v-else
-      :widget-id="widget.id"
-      :max-rows="props.widget?.kind === 'relation' ? 5 : undefined"
-      :match-height="height"
-      :customize="customize"
+      v-bind="
+        props.widget?.kind === 'relation'
+          ? { widgetId: widget.id, maxRows: 5, matchHeight: tags ? undefined : height, customize }
+          : {}
+      "
       class="min-w-0"
-      :class="{
-        'relation-tags--rounded':
-          widget.miniTable?.display === 'tags' && widget.collectionStyle !== 'chips',
-      }"
     >
-      <div class="flex items-start gap-1">
-        <RelationSection
-          class="min-w-0 flex-1"
-          :record="record"
-          :metadata="metadata"
-          :relation="relation"
-          :chips="widget.miniTable?.display === 'tags' || widget.collectionStyle === 'chips'"
-          :hide-label="relationWidgetTitleHidden(widget)"
-          :disabled="!!record.deletedAt || widget.view?.allowAdd === false"
-        />
-        <UButton
-          icon="i-tabler-arrows-maximize"
-          size="xs"
-          color="neutral"
-          variant="ghost"
-          :aria-label="uiText('relationsExpand') + labels.field(metadata.key, relation.field)"
-          @click="dialog = true"
-        />
-      </div>
+      <RelatedWidgetHeader
+        :widget="widget"
+        :field-label="labels.field(metadata.key, relation.field)"
+        @expand="dialog = true"
+      />
+      <RelationSection
+        :record="record"
+        :metadata="metadata"
+        :relation="relation"
+        :chips="tags"
+        hide-label
+        :disabled="!!record.deletedAt || widget.view?.allowAdd === false"
+      />
     </component>
     <UModal
       v-model:open="dialog"
@@ -187,10 +174,5 @@ function open(key: string, id: string) {
 <style scoped>
 .related-card-projection {
   display: contents;
-}
-.relation-tags--rounded :deep(.collection-chips > span),
-.relation-tags--rounded :deep(.collection-chips [data-relation-link]),
-.relation-tags--rounded :deep(.collection-chips > [data-collection-row]) {
-  border-radius: 999px;
 }
 </style>

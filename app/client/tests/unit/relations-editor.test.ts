@@ -6,6 +6,7 @@ import { createPinia } from 'pinia';
 import { createMemoryHistory, createRouter } from 'vue-router';
 import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query';
 import UCheckbox, { type CheckboxProps } from '@nuxt/ui/components/Checkbox.vue';
+import UFormField from '@nuxt/ui/components/FormField.vue';
 import USelect from '@nuxt/ui/components/Select.vue';
 import RelationsEditor from '@platform/configuration/views/RelationsEditor.vue';
 import type {
@@ -166,10 +167,9 @@ function side(view: VueWrapper, name: string) {
 }
 
 function input(group: DOMWrapper<Element>, label: string) {
-  return group
-    .findAll('label.field')
-    .find((item) => item.get('span').text() === label)!
-    .get('input');
+  const controlLabel = group.findAll('label').find((item) => item.text() === label);
+  expect(controlLabel, `Expected relation setting ${label}`).toBeDefined();
+  return group.get<HTMLInputElement>(`input[id="${controlLabel!.attributes('for')}"]`);
 }
 
 function checkbox(group: DOMWrapper<Element>, label: string) {
@@ -179,7 +179,7 @@ function checkbox(group: DOMWrapper<Element>, label: string) {
 }
 
 async function choose(view: VueWrapper, label: string, value: string | string[]) {
-  const control = view.findAll('.field').find((item) => item.get('span').text() === label);
+  const control = view.findAllComponents(UFormField).find((item) => item.props('label') === label);
   expect(control, `Expected relation setting ${label}`).toBeDefined();
   control!.getComponent(USelect).vm.$emit('update:modelValue', value);
   await flushPromises();

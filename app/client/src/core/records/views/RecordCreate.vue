@@ -493,6 +493,7 @@ async function save(values: RecordValues, notify = true): Promise<boolean> {
         v-bind="command.result.value.props"
       />
       <RecordForm
+        size="sm"
         v-else
         v-show="readyToSave"
         ref="form"

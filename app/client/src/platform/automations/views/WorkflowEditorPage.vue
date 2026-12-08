@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import UFormField from '@nuxt/ui/components/FormField.vue';
 import { translateUi, useUiText } from '@core/i18n/ui-text';
 import { useDraftUnloadGuard } from '@core/forms/use-draft-unload-guard';
 import { useLabels } from '@core/i18n/use-labels';
@@ -519,9 +520,8 @@ const { t } = labels;
           :key="index"
           class="mb-3 rounded border border-default p-3"
         >
-          <label class="text-xs"
-            >{{ uiText('workflowCallInputName')
-            }}<UInput v-model="row.key" class="my-2 w-full" /></label
+          <UFormField class="text-xs" :label="uiText('workflowCallInputName')">
+            <UInput v-model="row.key" class="my-2 w-full" /> </UFormField
           ><WorkflowValue v-model="row.value" :sources="[]" :label="uiText('value')" /><UButton
             class="mt-2"
             color="error"
@@ -544,7 +544,7 @@ const { t } = labels;
 
 <style scoped>
 .workflow-page {
-  height: 100dvh;
+  height: 100%;
   width: 100%;
   max-width: none;
   display: flex;
@@ -586,7 +586,6 @@ details {
 }
 @media (max-width: 1023px) {
   .workflow-page {
-    height: calc(100dvh - 56px);
     padding: 12px;
   }
 }

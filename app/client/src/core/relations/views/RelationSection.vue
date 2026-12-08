@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import UButton from '@nuxt/ui/components/Button.vue';
 import { translateUi, useUiText } from '@core/i18n/ui-text';
 import { computed, inject, provide, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import { cloneJson } from '@core/value/clone-json';
@@ -435,6 +436,21 @@ const writable = computed(
     !summary.value?.unavailable &&
     props.relation.relatedObjects.length > 0,
 );
+// A hydrated prefix is enough for the bounded list. Native tags render the whole
+// current page, so read that page when hydration supplied only its first few records.
+const displaySummary = computed(() => {
+  const snapshot = summary.value;
+  if (collectionExpanded.value || offset.value || relationSearch.value) return undefined;
+  if (
+    showChips.value &&
+    !props.compact &&
+    !snapshot?.error &&
+    snapshot?.page &&
+    snapshot.page.items.length < Math.min(50, snapshot.page.total)
+  )
+    return undefined;
+  return snapshot;
+});
 const query = useRelationPage(
   () => address.value,
   () => offset.value,
@@ -446,10 +462,7 @@ const query = useRelationPage(
         !expanded.value &&
         !summary.value)) &&
     !summary.value?.unavailable &&
-    (!summary.value ||
-      collectionExpanded.value ||
-      offset.value > 0 ||
-      Boolean(relationSearch.value)),
+    !displaySummary.value,
   () => relationSearch.value.trim(),
 );
 const targetMetadata = useObjectDefinitions(
@@ -462,19 +475,13 @@ const targetMetadata = useObjectDefinitions(
       (showChips.value && !writable.value)),
 );
 const displayed = computed(() =>
-  !collectionExpanded.value && offset.value === 0 && summary.value && !relationSearch.value
-    ? summary.value.page
-    : query.data.value,
+  displaySummary.value ? displaySummary.value.page : query.data.value,
 );
 const displayError = computed(() =>
-  !collectionExpanded.value && offset.value === 0 && summary.value && !relationSearch.value
-    ? summary.value.error
-    : query.error.value,
+  displaySummary.value ? displaySummary.value.error : query.error.value,
 );
 const displayPending = computed(() =>
-  !collectionExpanded.value && offset.value === 0 && summary.value && !relationSearch.value
-    ? summary.value.pending
-    : query.isPending.value,
+  displaySummary.value ? displaySummary.value.pending : query.isPending.value,
 );
 </script>
 
@@ -518,7 +525,11 @@ const displayPending = computed(() =>
       "
       class="relation-table-field__preview min-w-0 grow"
     >
-      <button
+      <UButton
+        color="neutral"
+        variant="link"
+        size="sm"
+        :ui="{ base: 'p-0 focus-visible:outline-1' }"
         v-if="passiveSingle && writable"
         type="button"
         class="table-value-preview__edit"
@@ -569,6 +580,7 @@ const displayPending = computed(() =>
           :error="inputError"
         >
           <RelationInput
+            size="sm"
             class="record-control min-w-0 grow"
             :metadata="metadata"
             :record="record"
@@ -618,14 +630,13 @@ const displayPending = computed(() =>
           <ErrorState
             v-else-if="displayError && (!displayed || blocksCachedData(displayError))"
             :error="displayError"
-            @retry="summary && !collectionExpanded ? summary.retry() : query.refetch()"
+            @retry="displaySummary ? displaySummary.retry() : query.refetch()"
           />
           <LoadingState v-else-if="displayPending && !displayed" />
           <template v-else-if="displayed">
             <RelationLinks
               :control="!showChips"
               :chips="showChips"
-              :class="{ 'collection-chips': showChips }"
               :items="displayed.items"
               :total="displayed.total"
               :metadata="targetMetadata"

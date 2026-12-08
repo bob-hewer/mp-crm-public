@@ -126,7 +126,7 @@ test('a field group shows all configured editors at their natural height', async
   await expect(group.getByRole('button', { name: /^Показать ещё/ })).toHaveCount(0);
 });
 
-test('inline compact fields and every read-only field reuse native md invisible inputs', async ({
+test('inline compact fields and read-only values use native sm inputs', async ({
   geometryPage: page,
 }) => {
   await page.locator('#geometry-layout').click();
@@ -169,8 +169,11 @@ test('read-only card values stay passive and keep their separate actions', async
   }
 
   const body = page.locator('[data-field-key="body"]');
+  const document = body.getByRole('textbox');
   await body.getByText('Saved note', { exact: true }).click();
-  await expect(body.getByRole('textbox')).toHaveCount(0);
+  await expect(document).toHaveAttribute('contenteditable', 'false');
+  await expect(document).not.toBeFocused();
+  await expect(body.getByRole('toolbar')).toHaveCount(0);
   await expect(body.locator('[data-edit-session]')).toHaveCount(0);
 
   const field = page.locator('[data-field-key="name"]');
@@ -195,7 +198,7 @@ test('record fields keep width controls and use their contents for height', asyn
 }) => {
   await page.locator('#geometry-layout').click();
   const widget = page.locator('[data-widget-id="geometry-1"]');
-  const select = widget.getByRole('button', { name: 'status: Paid', exact: true });
+  const select = widget.locator('button[aria-expanded]').filter({ hasText: 'Paid' });
   await select.evaluate((element) => element.setAttribute('data-same-editor', 'true'));
   await page.locator('#toggle-customize').click();
   await expect(widget.getByRole('button', { name: 'Изменить ширину status' })).toBeVisible();
@@ -208,18 +211,19 @@ test('nullable boolean selects contain only meaningful options and clear inside 
 }) => {
   await page.locator('#geometry-layout').click();
   const field = page.locator('[data-field-key="allDay"]');
-  const select = field.getByRole('combobox');
+  const select = field.locator('button[aria-expanded]');
   await select.click();
   await expect(page.getByRole('option')).toHaveCount(2);
   await page.keyboard.press('Escape');
-  const clear = field.locator('[data-clear-value]');
+  const clear = select.locator('[data-slot="trailingClear"]');
   await expect(clear).toBeVisible();
+  await expect(clear).toHaveAttribute('aria-label', 'Очистить');
   const selectBox = (await select.boundingBox())!;
   const clearBox = (await clear.boundingBox())!;
   expect(clearBox.x).toBeGreaterThan(selectBox.x);
   expect(clearBox.x + clearBox.width).toBeLessThanOrEqual(selectBox.x + selectBox.width);
   await clear.click();
-  await expect(select).toHaveText('');
+  await expect(select).not.toContainText('Нет');
   await page.locator('#boolean-checkbox').click();
   await expect(field.getByRole('checkbox')).toHaveAttribute('aria-checked', 'false');
   await expect(field.locator('[data-clear-value]')).toHaveCount(0);
@@ -228,9 +232,7 @@ test('nullable boolean selects contain only meaningful options and clear inside 
   await page.locator('#boolean-switch').click();
   await expect(field.getByRole('switch')).toHaveAttribute('aria-checked', 'true');
 });
-test('checkboxes and switches are centered in the existing md control row', async ({
-  geometryPage: page,
-}) => {
+test('checkboxes and switches align with sm inputs in cards', async ({ geometryPage: page }) => {
   await page.locator('#geometry-layout').click();
   const field = page.locator('[data-field-key="allDay"]');
   for (const mode of ['checkbox', 'switch'] as const) {
@@ -240,11 +242,14 @@ test('checkboxes and switches are centered in the existing md control row', asyn
       const row = (await field.locator('.boolean-control').boundingBox())!;
       const control = (await field.getByRole(mode).boundingBox())!;
       const label = (await field.locator('.record-field-heading > :first-child').boundingBox())!;
-      expect(row.height).toBe(28);
-      const inputPadding = await page
+      const inputGeometry = await page
         .locator('[data-field-key="name"] input')
-        .evaluate((input) => parseFloat(getComputedStyle(input).paddingLeft));
-      expect(control.x - row.x).toBe(inputPadding);
+        .evaluate((input) => ({
+          height: input.getBoundingClientRect().height,
+          padding: parseFloat(getComputedStyle(input).paddingLeft),
+        }));
+      expect(row.height).toBe(inputGeometry.height);
+      expect(control.x - row.x).toBe(inputGeometry.padding);
       expect(Math.abs(control.y + control.height / 2 - row.y - row.height / 2)).toBeLessThanOrEqual(
         0.5,
       );
@@ -309,6 +314,36 @@ test('schedule padding focuses the matching segment and keeps the picker open', 
     page.locator('#schedule-fields').getByRole('button', { name: /Сохранить|Save/ }),
   ).toHaveCount(0);
 });
+test('calendar range stays open for the second day and saves both dates together', async ({
+  page,
+}) => {
+  await page.clock.setFixedTime(new Date('2026-03-16T12:00:00Z'));
+  await page.goto(`${fixture}/tests/fixtures/field-geometry.html`);
+  await page.locator('#schedule-demo').click();
+  const range = page.locator('#schedule-fields .field-temporal-control');
+  await expect(range.getByRole('spinbutton')).toHaveCount(6);
+  await range.getByRole('spinbutton').first().click();
+  const first = page.locator('[data-value="2026-03-17"]').first();
+  const second = page.locator('[data-value="2026-03-19"]').first();
+  await expect(first).toBeVisible();
+  await first.press('Enter');
+  await expect(second).toBeVisible();
+  const patch = () =>
+    page.evaluate(() => JSON.parse(sessionStorage.getItem('geometry-last-patch') ?? 'null'));
+  expect(await patch()).toBeNull();
+  await second.press('Enter');
+  await expect.poll(patch).toMatchObject({
+    values: {
+      start: expect.stringMatching(/^2026-03-17/),
+      end: expect.stringMatching(/^2026-03-19/),
+    },
+  });
+  await range.locator('[data-clear-value]').last().click();
+  await expect.poll(patch).toMatchObject({
+    values: { start: expect.stringMatching(/^2026-03-17/), end: null },
+  });
+});
+
 test('scoped field creation preserves its staged main block placement for global save', async ({
   geometryPage: page,
 }) => {
@@ -353,16 +388,16 @@ test('a scoped field settings save keeps the staged layout intact until global s
   await page.getByRole('button', { name: 'Меню виджета allDay', exact: true }).click();
   await page.getByRole('menuitem', { name: 'Настройки поля', exact: true }).click();
   const modal = page.getByRole('dialog');
-  const presentation = modal
-    .locator('label')
-    .filter({ hasText: 'Отображение' })
-    .getByRole('combobox');
+  const presentation = modal.getByRole('combobox', { name: 'Отображение', exact: true });
   await presentation.click();
   await page.getByRole('option', { name: 'Чекбокс', exact: true }).click();
   await expect(
     modal.getByRole('checkbox', { name: 'Допускает пустое значение', exact: true }),
   ).toBeDisabled();
-  await modal.getByRole('checkbox', { name: 'allDay', exact: true }).click();
+  const defaultValue = modal
+    .getByRole('checkbox', { name: 'Значение по умолчанию', exact: true })
+    .and(modal.locator('[role="checkbox"]:enabled'));
+  await defaultValue.check();
   await modal.getByRole('button', { name: /^(Save|Сохранить)$/ }).click();
   await expect(modal).toHaveCount(0);
   const scoped = await page.evaluate(
@@ -394,7 +429,7 @@ test('a failed scoped publication retains the field settings for retry', async (
   await page.getByRole('button', { name: 'Меню виджета allDay', exact: true }).click();
   await page.getByRole('menuitem', { name: 'Настройки поля', exact: true }).click();
   const modal = page.getByRole('dialog');
-  await modal.locator('label').filter({ hasText: 'Отображение' }).getByRole('combobox').click();
+  await modal.getByRole('combobox', { name: 'Отображение', exact: true }).click();
   await page.getByRole('option', { name: 'Переключатель', exact: true }).click();
   await page.evaluate(() =>
     sessionStorage.setItem('geometry-publication-error', 'Field publication failed'),
@@ -413,23 +448,21 @@ test('a failed scoped publication retains the field settings for retry', async (
   );
   expect(saved.config).toEqual({ displayMode: 'switch', nullable: false });
 });
-test('days suffix follows the typed value inside the same full-width native input', async ({
+test('whole-day duration keeps its unit inside one full-width native input', async ({
   geometryPage: page,
 }) => {
   await page.locator('#days-duration-toggle').click();
   const field = page.locator('#days-duration');
   const input = field.locator('input');
   const before = (await input.boundingBox())!;
-  const unit = field.locator('[data-duration-unit]');
-  const initial = (await unit.boundingBox())!;
+  const unit = field.locator('[data-slot="trailing"] [aria-hidden="true"]').first();
   await expect(input).toHaveValue('1');
   for (const value of ['12', '123']) {
     await input.fill(value);
     await expect(input).toHaveValue(value);
-    const number = (await field.locator('[data-duration-number]').boundingBox())!;
     const suffix = (await unit.boundingBox())!;
-    expect(suffix.x - number.x - number.width).toBe(4);
-    expect(suffix.x).toBeGreaterThan(initial.x);
+    expect(suffix.x).toBeGreaterThan(before.x);
+    expect(suffix.x + suffix.width).toBeLessThan(before.x + before.width);
     expect((await input.boundingBox())!.width).toBe(before.width);
   }
   await input.fill('');
@@ -508,9 +541,10 @@ test('main and group label columns resize independently and survive publication'
           ),
         )
         .toEqual([width, expect.any(Number)]);
-      expect(
-        (await cell.locator('.record-control,.record-value').first().boundingBox())!.width,
-      ).toBeGreaterThanOrEqual(160);
+      const valueTrack = await cell.evaluate((row) =>
+        parseFloat(getComputedStyle(row).gridTemplateColumns.split(' ')[1]!),
+      );
+      expect(valueTrack).toBeGreaterThanOrEqual(160);
     }
   }
   await columns(main, 160);
@@ -580,7 +614,7 @@ test('single click, Escape, Enter and blur share one compact/full title editor a
   await expect(pane.getByRole('button', { name: 'Сохранить', exact: true })).toHaveCount(0);
   await expect(page.locator('.record-table-link').first()).toHaveText('Saved on blur');
 });
-test('md ghost text, select and segmented date controls keep read/edit geometry and cancel drafts', async ({
+test('card text, choice and date controls keep their size and cancel drafts', async ({
   geometryPage: page,
 }) => {
   const field = page.locator('[data-field-key="name"]');
@@ -595,27 +629,25 @@ test('md ghost text, select and segmented date controls keep read/edit geometry 
   expect(edit!.height).toBe(read!.height);
   await field.locator('input').press('Escape');
   const status = page.locator('[data-field-key="status"]');
-  const selectBefore = await status
-    .getByRole('button', { name: 'status: Paid', exact: true })
-    .boundingBox();
-  await status.locator('.record-field-heading').click();
-  await expect(status.getByRole('button', { name: 'status: Paid', exact: true })).not.toBeFocused();
-  await status.getByRole('button', { name: 'status: Paid', exact: true }).focus();
-  const select = status.getByRole('button', { name: 'status: Paid', exact: true });
+  const select = status.locator('button[aria-expanded]').filter({ hasText: 'Paid' });
+  const selectBefore = await select.boundingBox();
+  await select.focus();
   await expect(select).toBeFocused();
   expect((await select.boundingBox())!.height).toBe(selectBefore!.height);
   await select.press('Enter');
-  await expect(page.getByRole('menu')).toBeVisible();
+  await expect(page.getByRole('listbox')).toBeVisible();
   await page.keyboard.press('Escape');
-  await expect(page.getByRole('menu')).toBeHidden();
+  await expect(page.getByRole('listbox')).toBeHidden();
   await expect(select).toHaveText('Paid');
   const date = page.locator('[data-field-key="start"]');
-  await date.getByRole('spinbutton').first().click();
+  await expect(date.getByRole('textbox')).toHaveCSS('height', '28px');
+  await date.getByRole('textbox').click();
   await expect(date.getByRole('button', { name: 'Календарь', exact: true })).toBeVisible();
+  await expect(date.locator('[role="group"][data-slot="base"]')).toHaveCSS('height', '28px');
   const segment = date.getByRole('spinbutton').first();
   await expect(segment).toBeFocused();
   await segment.press('Escape');
-  await expect(date.locator('[data-slot="base"]').first()).toHaveClass(/bg-transparent/);
+  await expect(date.getByRole('textbox')).toHaveClass(/bg-transparent/);
   const notes = page.locator('[data-field-key="notes"]');
   await notes.locator('textarea').click();
   await expect(notes.locator('textarea')).toBeFocused();
@@ -624,27 +656,46 @@ test('md ghost text, select and segmented date controls keep read/edit geometry 
   await notes.locator('textarea').click();
   await expect(notes.locator('textarea')).toHaveValue('First line\nSecond line');
 });
-test('relation chips open inline search and use the target object color', async ({
+test('relation chips open quick search, retain target color and wrap natively', async ({
   geometryPage: page,
 }) => {
   await page.locator('#chips-demo').click();
   const field = page.locator('[data-field-key="items"]');
-  const chip = field.locator('.collection-chips > span').first();
+  const tags = field.locator('[data-slot="item"]');
+  const chip = tags.first();
   await expect(chip.getByRole('link', { name: 'Contact 1' })).toBeVisible();
-  await expect(chip.getByRole('button')).toBeVisible();
+  await expect(chip.locator('[data-slot="itemDelete"]')).toBeVisible();
   await expect
     .poll(() =>
-      chip.evaluate((el) => getComputedStyle(el).getPropertyValue('--relation-color').trim()),
+      chip.evaluate((el) => getComputedStyle(el).getPropertyValue('--reference-color').trim()),
     )
     .toBe('#18181b');
+  const standard = page.locator('[data-slot=root]:has(> #library-tags) > [data-slot=item]');
+  for (const prop of [
+    'border-radius',
+    'padding-inline',
+    'padding-block',
+    'font-size',
+    'line-height',
+    'gap',
+    'font-weight',
+  ]) {
+    await expect(chip).toHaveCSS(
+      prop,
+      await standard.evaluate((el, key) => getComputedStyle(el).getPropertyValue(key), prop),
+    );
+  }
+  expect(await chip.evaluate((el) => getComputedStyle(el).backgroundColor)).not.toBe(
+    await standard.evaluate((el) => getComputedStyle(el).backgroundColor),
+  );
   await field.getByRole('combobox').click();
   await expect(page.getByRole('listbox')).toBeVisible();
   await expect(field.getByRole('combobox')).toBeFocused();
   await page.getByRole('option', { name: 'Contact 3' }).click();
-  await expect(field.locator('.collection-chips')).toContainText('Contact 3');
+  await expect(tags).toHaveText(['Contact 1', 'Contact 2', 'Contact 3']);
   const control = field.locator('.relation-chip-input');
   const wrapped = await control.evaluate((node) => {
-    const chips = [...node.querySelectorAll('.collection-chips > span')];
+    const chips = [...node.querySelectorAll('[data-slot="item"]')];
     (node as HTMLElement).style.width = '85px';
     const box = node.getBoundingClientRect();
     const rows = chips.map((chip) => chip.getBoundingClientRect());
@@ -658,29 +709,122 @@ test('relation chips open inline search and use the target object color', async 
   });
   expect(wrapped).toBe(true);
 });
+
+test('URL array tags retain their native shape, scalar editor and read-only links', async ({
+  geometryPage: page,
+}) => {
+  await page.locator('#chips-demo').click();
+  await page.locator('#geometry-layout').click();
+  const field = page.locator('[data-field-key=urls]');
+  const tag = field.locator('[data-slot=item]').first();
+  const standard = page.locator('[data-slot=root]:has(> #library-tags) > [data-slot=item]');
+  await expect(tag).toHaveCSS(
+    'border-radius',
+    await standard.evaluate((el) => getComputedStyle(el).borderRadius),
+  );
+  await tag.getByRole('button', { name: 'https://example.com/first' }).first().click();
+  await expect(page.getByRole('dialog').getByRole('textbox')).toHaveValue(
+    'https://example.com/first',
+  );
+  await page.keyboard.press('Escape');
+  await page.locator('#read-only-fields').click();
+  await expect(tag.getByRole('link')).toHaveAttribute('href', 'https://example.com/first');
+  await expect(tag.locator('[data-slot=itemDelete]')).toBeHidden();
+  await expect(field.locator('[data-slot=input]')).toBeDisabled();
+});
+
+test('relation tags accept a candidate with the keyboard while arbitrary text stays a search', async ({
+  geometryPage: page,
+}) => {
+  await page.locator('#chips-demo').click();
+  const field = page.locator('[data-field-key="items"]');
+  const input = field.getByRole('combobox');
+  await input.focus();
+  await input.fill('Contact 3');
+  await expect(page.getByRole('option', { name: 'Contact 3' })).toBeVisible();
+  await input.press('ArrowDown');
+  await page.keyboard.press('Enter');
+  const tags = field.locator('[data-slot=itemText]');
+  await expect(tags).toHaveText(['Contact 1', 'Contact 2', 'Contact 3']);
+  await input.fill('Arbitrary title');
+  await input.press('Enter');
+  await expect(tags).toHaveCount(3);
+});
+
+test('relation avatars use compact, colored initials and load the selected candidate photo', async ({
+  page,
+}) => {
+  await page.route('**/api/collaboration/Contact/attachments/*/download', (route) =>
+    route.fulfill({
+      contentType: 'application/octet-stream',
+      body: Buffer.from(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=',
+        'base64',
+      ),
+    }),
+  );
+  await page.goto(`${fixture}/tests/fixtures/field-geometry.html?relationPhoto`);
+  await openSection(page);
+  const field = page.locator('[data-field-key="assignee"]');
+  const avatar = field.locator('[data-relation-row] .record-image');
+  await expect(avatar).toHaveText('C1');
+  await expect(avatar).toHaveCSS('width', '16px');
+  expect(
+    await avatar.evaluate((el) => getComputedStyle(el).getPropertyValue('--image-color')),
+  ).toMatch(/hsl/);
+  const input = field.getByRole('combobox');
+  await input.click();
+  const candidate = page.getByRole('option', { name: 'Contact 3' });
+  await expect(candidate.locator('img')).toBeVisible();
+  await candidate.click();
+  await expect(avatar.locator('img')).toBeVisible();
+  await expect(avatar).toHaveCSS('width', '16px');
+});
+
 test('relation links stay navigable and Escape restores the original selection', async ({
   geometryPage: page,
 }) => {
   const field = page.locator('[data-field-key="assignee"]');
+  const input = field.locator('[data-relation-row] input');
   await expect(field.getByRole('link', { name: 'Contact 1', exact: true })).toHaveAttribute(
     'href',
     '/records/Contact?record=00000000-0000-4000-8000-000000000002',
   );
-  await expect(field.locator('input[readonly]')).toHaveCount(0);
-  await expect(field.getByRole('button', { name: 'Убрать связь', exact: true })).toHaveCount(0);
-  // The visible record label is a real link; focus the native input's padding.
-  await field.getByRole('combobox').click({ position: { x: 2, y: 16 } });
-  await expect(field.getByRole('combobox')).toBeFocused();
-  await expect(field.getByRole('combobox')).toHaveValue('Contact 1');
-  await field.getByRole('button', { name: 'Убрать связь', exact: true }).click();
-  const search = field.getByRole('combobox');
-  await search.click();
-  await expect(search).toHaveClass(/ring-inset/);
-  await search.fill('Unselected draft');
-  await search.press('Escape');
-  await search.press('Escape');
+  const row = field.locator('[data-relation-row]');
+  const frame = await row.boundingBox();
+  const oldInput = await input.boundingBox();
+  async function checkGroup() {
+    await expect(input).toHaveCSS(
+      'border-top-left-radius',
+      await row
+        .locator(':scope > :last-child')
+        .evaluate((node) => getComputedStyle(node).borderTopRightRadius),
+    );
+    expect(
+      await input.evaluate((node) => parseFloat(getComputedStyle(node).borderTopLeftRadius)),
+    ).toBeGreaterThan(0);
+    await expect(input).toHaveCSS('border-top-right-radius', '0px');
+    await expect(row.locator(':scope > :nth-last-child(2)')).toHaveAttribute(
+      'aria-haspopup',
+      'dialog',
+    );
+    await expect(row.locator(':scope > :last-child')).toHaveAttribute('aria-label', /Contact 1/);
+    await expect(row.locator('[data-copy-value]')).toHaveCount(0);
+  }
+  await checkGroup();
+  await input.click();
+  await expect(input).toBeFocused();
+  await checkGroup();
+  expect(await row.boundingBox()).toEqual(frame);
+  expect(await input.boundingBox()).toEqual(oldInput);
+  await expect(input).toHaveValue('Contact 1');
+  await expect(input).not.toHaveAttribute('readonly');
+  await input.fill('Unselected draft');
+  await input.press('Escape');
+  await expect(input).toHaveAttribute('aria-expanded', 'false');
+  await input.press('Escape');
   await expect(field.getByRole('link', { name: 'Contact 1', exact: true })).toBeVisible();
-  await expect(field.getByRole('combobox')).toHaveValue('Contact 1');
+  await expect(input).toHaveValue('Contact 1');
 });
 
 test('only the active input changes variant in collections and segmented controls', async ({
@@ -707,19 +851,21 @@ test('only the active input changes variant in collections and segmented control
   await search.press('Escape');
 
   const date = page.locator('[data-field-key="start"]');
+  await date.getByRole('textbox').click();
   const month = date.locator('[data-segment="month"]');
   await month.click();
   await expect(month).toBeFocused();
   await expect(date.locator('[role="group"][data-slot="base"]')).toHaveClass(/ring-inset/);
   await month.press('Escape');
-  await expect(date.locator('[role="group"][data-slot="base"]')).toHaveClass(/bg-transparent/);
+  await expect(date.getByRole('textbox')).toHaveClass(/bg-transparent/);
   const duration = page.locator('[data-field-key="duration"]');
+  await duration.getByRole('textbox').click();
   const minute = duration.locator('[data-segment="minute"]');
   await minute.click();
   await expect(minute).toBeFocused();
   await expect(duration.locator('[role="group"][data-slot="base"]')).toHaveClass(/ring-inset/);
   await minute.press('Escape');
-  await expect(duration.locator('[role="group"][data-slot="base"]')).toHaveClass(/bg-transparent/);
+  await expect(duration.getByRole('textbox')).toHaveClass(/bg-transparent/);
 });
 
 test('native focus rings fit inside widget and collection clipping boundaries', async ({
@@ -764,7 +910,9 @@ test('copy is a small hover trailing action and clearing an existing row removes
   await expect(copy).toHaveCSS('opacity', '0');
   await array.locator('input').first().hover();
   await expect(copy).toHaveCSS('opacity', '1');
-  expect((await copy.boundingBox())!.height).toBe(24);
+  expect((await copy.boundingBox())!.height).toBeLessThanOrEqual(
+    (await array.locator('input').first().boundingBox())!.height,
+  );
   await array.locator('input').first().click();
   const clear = array.locator('[data-clear-value]');
   await expect(clear).toHaveCount(1);
@@ -858,8 +1006,10 @@ test('adds different widgets in succession and keeps primary fields visible afte
   await expect(
     page.getByRole('button', { name: 'Назад к карточке', exact: true }),
   ).not.toBeVisible();
-  await primary.getByRole('button', { name: 'status: В работе' }).click();
-  await expect(page.getByRole('menuitem', { name: 'Готово' })).toBeVisible();
+  const status = primary.getByRole('combobox', { name: 'status', exact: true });
+  await expect(status).toHaveText('В работе');
+  await status.click();
+  await expect(page.getByRole('option', { name: 'Готово', exact: true })).toBeVisible();
   await page.keyboard.press('Escape');
   await sectionCommand(page, 'Добавить группу полей');
   await page.getByRole('button', { name: 'Добавить пустую группу' }).click();
@@ -1095,14 +1245,15 @@ test('docked pane shrinks the list and preserves one dirty session across projec
   expect((await table.boundingBox())!.width).toBeLessThan(initial!.width);
   expect(await page.locator('[data-slot="overlay"]').count()).toBe(0);
   await expect(pane.getByRole('button', { name: 'Изменить', exact: true })).toHaveCount(0);
-  await pane.locator('.record-title-field textarea').click();
-  await pane.locator('.record-title-field textarea').fill('Draft remains');
+  const title = pane.locator('.record-title-field').getByRole('textbox');
+  await title.click();
+  await title.fill('Draft remains');
   await pane.getByRole('button', { name: 'Полная карточка', exact: true }).click();
   await expect(pane).toHaveClass(/docked-record-pane--full/);
-  await expect(pane.locator('.record-title-field textarea')).toHaveValue('Draft remains');
+  await expect(title).toHaveValue('Draft remains');
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await pane.getByRole('button', { name: 'Сокращённая карточка', exact: true }).click();
-  await expect(pane.locator('.record-title-field textarea')).toHaveValue('Draft remains');
+  await expect(title).toHaveValue('Draft remains');
   await expect(table.locator('table')).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });

@@ -78,7 +78,7 @@ function setDeadline(value: string | null) {
     }"
     :ui="{
       content:
-        'w-88 max-w-[var(--reka-popper-available-width)] max-h-[var(--reka-popper-available-height)] overflow-auto p-3',
+        'w-[30rem] max-w-[var(--reka-popper-available-width)] max-h-[var(--reka-popper-available-height)] overflow-auto p-3',
     }"
   >
     <UTooltip :text="label ?? labels.t('taskDatesAndReminders')">
@@ -120,6 +120,7 @@ function setDeadline(value: string | null) {
       >
         <TaskDeadlineEditor
           v-if="deadline && deadlineRules?.visible"
+          class="w-[min(100%,max(15rem,58%))]"
           :label="labels.field('Task', 'dueAt')"
           :field="deadline"
           :value="values[deadline.key]"

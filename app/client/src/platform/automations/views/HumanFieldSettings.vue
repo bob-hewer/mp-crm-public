@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import UFormField from '@nuxt/ui/components/FormField.vue';
 import { useUiText } from '@core/i18n/ui-text';
 import USelect from '@nuxt/ui/components/Select.vue';
 import USelectMenu from '@nuxt/ui/components/SelectMenu.vue';
@@ -85,9 +86,8 @@ function changeKind(value: AuthoredHumanField['kind']) {
           />
         </template>
       </WorkflowValue>
-      <label
-        >{{ uiText('type')
-        }}<USelect
+      <UFormField :label="uiText('type')">
+        <USelect
           :model-value="field.kind"
           :items="[
             ...(allowCollection
@@ -100,22 +100,24 @@ function changeKind(value: AuthoredHumanField['kind']) {
           ]"
           :aria-label="uiText('automationsAssignmentFieldTypeValue1', index + 1)"
           @update:model-value="changeKind($event)"
-      /></label>
-      <label v-if="field.kind === 'choice'">
-        {{ uiText('automationsOptionsOnePerLine')
-        }}<UTextarea
+        />
+      </UFormField>
+      <UFormField v-if="field.kind === 'choice'" :label="uiText('automationsOptionsOnePerLine')">
+        <UTextarea
           :model-value="field.options.join('\n')"
           @update:model-value="change('options', String($event).split('\n').filter(Boolean))"
         />
-      </label>
+      </UFormField>
       <EnumOptionsEditor
         v-else-if="['enum', 'multi_enum'].includes(field.kind)"
         :config="field.config"
         :show-custom-options="false"
         @change="change('config', $event)"
       />
-      <label v-if="['relation', 'relation_many'].includes(field.kind)">
-        {{ uiText('automationsObjectsAvailableForRecordSelection') }}
+      <UFormField
+        v-if="['relation', 'relation_many'].includes(field.kind)"
+        :label="uiText('automationsObjectsAvailableForRecordSelection')"
+      >
         <USelectMenu
           :ui="{ content: 'z-50' }"
           :model-value="field.allowedObjects"
@@ -129,7 +131,7 @@ function changeKind(value: AuthoredHumanField['kind']) {
           :aria-label="uiText('automationsAllowedObjects')"
           @update:model-value="change('allowedObjects', $event)"
         />
-      </label>
+      </UFormField>
     </div>
     <div v-if="field.kind === 'collection'" class="human-column-settings">
       <HumanFieldSettings
@@ -186,7 +188,7 @@ function changeKind(value: AuthoredHumanField['kind']) {
   display: grid;
   gap: 0.75rem;
   align-items: start;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+  grid-template-columns: repeat(auto-fit, min(100%, var(--settings-field-width)));
 }
 .human-setting-fields > label {
   display: grid;
@@ -203,9 +205,6 @@ function changeKind(value: AuthoredHumanField['kind']) {
 .human-setting-fields :deep(input:not([type='checkbox'])),
 .human-setting-fields :deep(button[role='combobox']) {
   min-height: 2rem;
-}
-.human-column-settings {
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
 }
 .human-column-settings > button {
   grid-column: 1/-1;

@@ -1,3 +1,4 @@
+import { markdownCodeCaption } from './task-markdown-extensions';
 import { translateUi } from '@core/i18n/ui-text';
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
 import type { CompletionContext, CompletionSource } from '@codemirror/autocomplete';
@@ -107,35 +108,6 @@ class MarkdownMarker extends WidgetType {
   }
 }
 
-const languages: Record<string, string> = {
-  js: 'JavaScript',
-  jsx: 'JSX',
-  javascript: 'JavaScript',
-  ts: 'TypeScript',
-  typescript: 'TypeScript',
-  tsx: 'TSX',
-  cs: 'C#',
-  csharp: 'C#',
-  py: 'Python',
-  python: 'Python',
-  ps: 'PowerShell',
-  ps1: 'PowerShell',
-  powershell: 'PowerShell',
-  cpp: 'C++',
-  'c++': 'C++',
-  c: 'C',
-  java: 'Java',
-  rb: 'Ruby',
-  rs: 'Rust',
-  bash: 'Bash',
-  html: 'HTML',
-  css: 'CSS',
-  sql: 'SQL',
-  json: 'JSON',
-  yaml: 'YAML',
-  yml: 'YAML',
-};
-
 class CodeHeader extends WidgetType {
   constructor(readonly label: string) {
     super();
@@ -191,18 +163,9 @@ const fenceLayout = EditorView.decorations.compute(
         const line = state.doc.lineAt(open.from);
         if (!active(open.from)) {
           const info = state.sliceDoc(open.to, line.to).trim();
-          const language = info.toLowerCase();
-          const label =
-            language === 'sh'
-              ? labels.shell
-              : Object.hasOwn(languages, language)
-                ? languages[language]
-                : info;
+          const label = markdownCodeCaption(info, labels);
           ranges.push(
-            Decoration.replace({ widget: new CodeHeader(label || labels.code) }).range(
-              open.from,
-              line.to,
-            ),
+            Decoration.replace({ widget: new CodeHeader(label) }).range(open.from, line.to),
           );
         }
         if (close && !active(close.from)) {

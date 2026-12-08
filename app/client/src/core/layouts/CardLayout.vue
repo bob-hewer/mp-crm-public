@@ -165,12 +165,7 @@ function setRelatedToolbar(id: string, element: Element | ComponentPublicInstanc
 }
 
 provide(relatedSectionToolbar, (widget) => {
-  if (
-    props.customize ||
-    widget.kind !== 'relation' ||
-    !relationWidgetTitleHidden(widget) ||
-    (widget.miniTable?.display ?? 'table') !== 'table'
-  )
+  if (props.customize || widget.kind !== 'relation' || !relationWidgetTitleHidden(widget))
     return undefined;
   const section = sections.value.find(
     (item) => item.widgets.length === 1 && item.widgets[0]?.id === widget.id,
@@ -1089,7 +1084,11 @@ onBeforeUnmount(() => {
             :ref="(element) => setRelatedToolbar(section.id, element)"
             class="card-layout-v5__related-toolbar"
           />
-          <button
+          <UButton
+            color="neutral"
+            variant="link"
+            size="sm"
+            :ui="{ base: 'p-0 focus-visible:outline-1' }"
             v-if="customize"
             type="button"
             class="card-layout-v5__section-drag"
@@ -1097,7 +1096,7 @@ onBeforeUnmount(() => {
             @pointerdown="beginDrag($event, 'section', section.id)"
           >
             <AppIcon name="grip-vertical" :size="14" />
-          </button>
+          </UButton>
           <UDropdownMenu
             v-if="customize"
             :content="{ onCloseAutoFocus: beginSectionRename }"
@@ -1192,14 +1191,18 @@ onBeforeUnmount(() => {
               :data-section-id="section.id"
             >
               <div v-if="customize" class="card-layout-row-v5__tools">
-                <button
+                <UButton
+                  color="neutral"
+                  variant="link"
+                  size="sm"
+                  :ui="{ base: 'p-0 focus-visible:outline-1' }"
                   type="button"
                   class="card-layout-row-v5__drag"
                   :aria-label="uiText('layoutsMoveRowValue1', rowIndex + 1)"
                   @pointerdown="beginDrag($event, 'row', row.id)"
                 >
                   <AppIcon name="grip-vertical" :size="16" />
-                </button>
+                </UButton>
               </div>
               <div v-if="customize && !row.widgetIds.length" class="card-layout-row-v5__empty">
                 {{ uiText('layoutsDragAFieldHereOrAddOne') }}
@@ -1278,7 +1281,11 @@ onBeforeUnmount(() => {
                 /></ViewActivityScope>
                 <slot v-else name="actions" />
                 <template v-if="customize">
-                  <button
+                  <UButton
+                    color="neutral"
+                    variant="link"
+                    size="sm"
+                    :ui="{ base: 'p-0 focus-visible:outline-1' }"
                     v-if="widget.kind !== 'field'"
                     type="button"
                     class="card-row-widget__drag"
@@ -1288,7 +1295,7 @@ onBeforeUnmount(() => {
                     @pointerdown="beginDrag($event, 'widget', widget.id)"
                   >
                     <AppIcon name="grip-vertical" :size="14" />
-                  </button>
+                  </UButton>
                   <UDropdownMenu
                     v-if="widget.kind !== 'group'"
                     :items="[
@@ -1325,7 +1332,11 @@ onBeforeUnmount(() => {
                         uiText('layoutsMenuForWidgetValue1', widget.field ?? widget.title ?? '')
                       "
                   /></UDropdownMenu>
-                  <button
+                  <UButton
+                    color="neutral"
+                    variant="link"
+                    size="sm"
+                    :ui="{ base: 'p-0 focus-visible:outline-1' }"
                     type="button"
                     class="card-row-widget__resize"
                     :aria-label="

@@ -104,7 +104,7 @@ for (const failedReload of [false, true]) {
     const format = root.getByRole('combobox', { name: 'Формат отображения' });
     const save = root.getByRole('button', { name: 'Сохранить', exact: true });
     await format.click();
-    await page.getByRole('option', { name: /^Без разделителей:/ }).click();
+    await page.getByRole('option', { name: 'Без разделителей', exact: true }).click();
     const before = {
       root: await bounds(root),
       next: await bounds(page.locator('[data-settings-pipeline]')),

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { translateUi } from '@core/i18n/ui-text';
 import { useUiText } from '@core/i18n/ui-text';
-import { computed, shallowRef, watch } from 'vue';
+import { computed, ref, shallowRef, watch } from 'vue';
 import UEditor from '@nuxt/ui/components/Editor.vue';
 import UEditorToolbar from '@nuxt/ui/components/EditorToolbar.vue';
 import UEditorSuggestionMenu from '@nuxt/ui/components/EditorSuggestionMenu.vue';
@@ -18,12 +18,17 @@ import { useRouter } from 'vue-router';
 import { recordOpenRoute } from '@core/routing/routes';
 import { useLabels } from '@core/i18n/use-labels';
 import { sameValue } from '@core/records/value-equality';
+import { documentFieldSurface, documentTaskCheckboxes } from './document-field-surface';
 const uiText = useUiText();
 defineOptions({ inheritAttrs: false });
 const router = useRouter();
 const props = defineProps<ControlProps>();
 const labels = useLabels();
 const editorControl = shallowRef<{ editor?: Editor }>();
+const editable = computed(() => !props.disabled && !props.readOnly);
+const focused = ref(false);
+const surface = computed(() => documentFieldSurface(props, focused.value, 'relative w-full p-0'));
+watch(editable, (value) => editorControl.value?.editor?.setEditable(value, false));
 watch(
   [() => props.invalid, () => props.describedBy],
   ([invalid, describedBy]) => {
@@ -56,6 +61,7 @@ function activate() {
   emit('activate');
 }
 const blocks = requireInjection(richTextBlocksPort);
+const extensions = [...blocks.extensions, documentTaskCheckboxes];
 const content = computed<JSONContent>((previous) => {
   const next: JSONContent = props.input
     ? (JSON.parse(String(props.input)) as JSONContent)
@@ -200,19 +206,34 @@ const toolbar: EditorToolbarItem[][] = [
           'aria-describedby': describedBy ?? '',
         },
       }"
-      :editable="!disabled && !readOnly"
-      :extensions="blocks.extensions"
+      :editable="editable"
+      :starter-kit="{ link: { openOnClick: Boolean(readOnly) } }"
+      :extensions="extensions"
       :image="false"
       :mention="false"
-      :placeholder="uiText('fieldsTypeTextOrToSelectABlock')"
-      class="rich-text-document rich-text-editor relative w-full rounded-lg"
+      :placeholder="{
+        placeholder: uiText('fieldsTypeTextOrToSelectABlock'),
+        showOnlyWhenEditable: true,
+      }"
+      class="rich-text-document rich-text-editor"
+      :class="{ 'rich-text-document--read': !editable }"
       :data-quiet="quiet"
       :ui="{
-        base: quiet ? 'min-h-8 py-1.5 px-2.5' : 'min-h-40 py-4 ps-10 pe-4 sm:ps-10 sm:pe-4',
+        root: surface,
+        base: quiet
+          ? 'min-h-8 py-1.5 px-2.5 outline-none'
+          : 'min-h-40 py-4 ps-10 pe-4 sm:ps-10 sm:pe-4 outline-none',
       }"
+      :on-focus="() => (focused = true)"
+      :on-blur="() => (focused = false)"
       @update:model-value="updateContent"
     >
-      <UEditorToolbar v-if="editor" :editor="editor" :items="toolbar" />
+      <UEditorToolbar
+        v-if="editor && !readOnly"
+        :editor="editor"
+        :items="toolbar"
+        :size="size ?? 'sm'"
+      />
       <UEditorDragHandle
         v-if="editor && !disabled && !readOnly"
         :editor="editor"

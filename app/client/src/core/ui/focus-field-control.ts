@@ -19,6 +19,6 @@ export function focusFieldControl(event: MouseEvent) {
 
 export function editableFieldControl(root: HTMLElement) {
   return root.querySelector<HTMLElement>(
-    'input:not([disabled]):not([readonly]):not([type="hidden"]), textarea:not([disabled]):not([readonly]), select:not([disabled]), [role="spinbutton"]:not([aria-disabled="true"]):not([data-disabled]), [role="combobox"]:not([disabled]):not([aria-disabled="true"]), [role="checkbox"]:not([disabled]):not([aria-disabled="true"]), [role="switch"]:not([disabled]):not([aria-disabled="true"]), [aria-haspopup="menu"]:not([disabled]), [contenteditable="true"]',
+    'input:not([disabled]):not([readonly]):not([type="hidden"]), textarea:not([disabled]):not([readonly]), select:not([disabled]), [role="spinbutton"]:not([aria-disabled="true"]):not([data-disabled]), [role="combobox"]:not([disabled]):not([aria-disabled="true"]), [role="checkbox"]:not([disabled]):not([aria-disabled="true"]), [role="switch"]:not([disabled]):not([aria-disabled="true"]), [aria-haspopup="menu"]:not([disabled]), [aria-haspopup="listbox"]:not([disabled]), [contenteditable="true"]',
   );
 }

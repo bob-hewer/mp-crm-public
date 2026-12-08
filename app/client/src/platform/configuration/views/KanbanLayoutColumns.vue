@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import UFormField from '@nuxt/ui/components/FormField.vue';
 import { useUiText } from '@core/i18n/ui-text';
 import { computed, ref } from 'vue';
 import UButton from '@nuxt/ui/components/Button.vue';
@@ -194,7 +195,7 @@ const drag = useLayoutPointerDrag({
         />
       </div>
     </div>
-    <div v-if="available.length" class="flex gap-2">
+    <div v-if="available.length" class="flex flex-wrap gap-2">
       <USelect
         v-model="selected"
         :items="available.map((option) => ({ value: option.key, label: option.label }))"
@@ -214,16 +215,18 @@ const drag = useLayoutPointerDrag({
     </div>
     <form
       v-if="!managed && (catalogRef?.kind !== 'catalog' || (catalog?.active && !catalog.owner))"
-      class="flex items-end gap-2"
+      class="flex flex-wrap items-end gap-2"
       @submit.prevent="addOption"
     >
-      <label class="grid gap-1 text-sm"
-        >{{
+      <UFormField
+        :label="
           catalog
             ? uiText('settingsNewCatalogOption') + catalog.label + '»'
             : uiText('settingsNewColumnName')
-        }}<UInput v-model="label" maxlength="120"
-      /></label>
+        "
+      >
+        <UInput v-model="label" maxlength="120" />
+      </UFormField>
       <UButton
         type="submit"
         :disabled="inFlight || !label.trim() || options.length >= 500"

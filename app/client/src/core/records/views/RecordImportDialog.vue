@@ -2,6 +2,7 @@
 import UCheckbox from '@nuxt/ui/components/Checkbox.vue';
 import { computed, onBeforeUnmount, ref, shallowRef, useId, watch } from 'vue';
 import UFileUpload from '@nuxt/ui/components/FileUpload.vue';
+import UFormField from '@nuxt/ui/components/FormField.vue';
 import UAlert from '@nuxt/ui/components/Alert.vue';
 import UButton from '@nuxt/ui/components/Button.vue';
 import UModal from '@nuxt/ui/components/Modal.vue';
@@ -328,16 +329,15 @@ async function run() {
           </template>
         </UFileUpload>
         <p class="text-sm text-muted">{{ limitHint() }}</p>
-        <label class="grid gap-1 text-sm"
-          >{{ t('importZone') }}
+        <UFormField :label="t('importZone')" :help="t('importZoneHint')" size="sm">
           <USelectMenu
             v-model="timeZone"
             value-key="value"
             :items="timeZones"
             :aria-label="t('importZone')"
+            class="w-full"
           />
-          <span class="text-muted">{{ t('importZoneHint') }}</span>
-        </label>
+        </UFormField>
         <p v-if="reading" role="status">{{ t('importReading') }}</p>
         <section v-if="source" class="space-y-2">
           <h3 class="font-medium">{{ t('importMapping') }}</h3>
@@ -380,36 +380,42 @@ async function run() {
                 @click="configure(index, choice)"
               />
             </template>
-            <div v-if="link?.userRelation" class="grid min-w-0 grid-cols-1 gap-2">
-              <label :for="`${mappingId}-user-fallback-${index}`" class="text-sm">
-                {{ t('importUserMatch') }}
-              </label>
+            <UFormField
+              v-if="link?.userRelation"
+              :label="t('importUserMatch')"
+              class="min-w-0"
+              size="sm"
+            >
               <USelect
                 :id="`${mappingId}-user-fallback-${index}`"
                 v-model="userFallback"
                 :items="fallbackOptions"
+                class="w-full"
                 :ui="{ value: 'whitespace-normal wrap-anywhere' }"
               />
-            </div>
+            </UFormField>
             <div v-else-if="link && !link.required" class="grid min-w-0 grid-cols-1 gap-2">
-              <label :for="`${mappingId}-fallback-${index}`" class="text-sm">
-                {{ translateUi('importUnmatchedRelation', link.label) }}
-              </label>
-              <USelect
-                :id="`${mappingId}-fallback-${index}`"
-                :model-value="fallbackChoices[link.key]?.mode"
-                :items="
-                  fallbackModes.filter((item) => item.value !== 'text' || textTargets(link).length)
-                "
-                :ui="{ value: 'whitespace-normal wrap-anywhere' }"
-                @update:model-value="fallbackChoices[link.key] = { mode: $event }"
-              />
+              <UFormField :label="translateUi('importUnmatchedRelation', link.label)" size="sm">
+                <USelect
+                  :id="`${mappingId}-fallback-${index}`"
+                  :model-value="fallbackChoices[link.key]?.mode"
+                  :items="
+                    fallbackModes.filter(
+                      (item) => item.value !== 'text' || textTargets(link).length,
+                    )
+                  "
+                  class="w-full"
+                  :ui="{ value: 'whitespace-normal wrap-anywhere' }"
+                  @update:model-value="fallbackChoices[link.key] = { mode: $event }"
+                />
+              </UFormField>
               <USelect
                 v-if="fallbackChoices[link.key]?.mode === 'text'"
                 v-model="fallbackChoices[link.key]!.field"
                 :items="textTargets(link)"
                 :placeholder="t('importChooseField')"
                 :aria-label="translateUi('importUnmatchedField', link.label)"
+                size="sm"
                 :ui="{ value: 'whitespace-normal wrap-anywhere' }"
               />
               <p v-if="fallbackChoices[link.key]?.mode === 'skip'" class="text-sm text-muted">

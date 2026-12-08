@@ -64,7 +64,7 @@ function form(required = false, computed = false, type = 'short_text') {
 }
 it('keeps the technical name a placeholder through focus and generates the image from the current title', async () => {
   const wrapper = form();
-  const title = wrapper.get<HTMLTextAreaElement>('textarea');
+  const title = wrapper.get<HTMLInputElement>('input.record-heading-input');
   expect(title.attributes('placeholder')).toBe('Без имени-08');
   expect(title.element.value).toBe('');
   expect(wrapper.get('[role="img"]').attributes('aria-label')).toBe('Без имени-08');
@@ -92,9 +92,9 @@ it('keeps the technical name a placeholder through focus and generates the image
 });
 it('does not let a technical placeholder satisfy a required title', async () => {
   const wrapper = form(true);
-  expect(wrapper.get('textarea').attributes('placeholder')).toBe('Без имени-08');
+  expect(wrapper.get('input.record-heading-input').attributes('placeholder')).toBe('Без имени-08');
   expect(wrapper.vm.collect()).toBeUndefined();
-  await wrapper.get('textarea').setValue('Actual title');
+  await wrapper.get('input.record-heading-input').setValue('Actual title');
   expect(wrapper.vm.collect()).toEqual({ name: 'Actual title' });
 });
 it('does not offer a technical placeholder for a computed title', () => {
@@ -158,7 +158,7 @@ it('previews an unnamed title for a cleared saved record without substituting it
     wrapper.unmount();
     cache.clear();
   });
-  const title = wrapper.get<HTMLTextAreaElement>('textarea');
+  const title = wrapper.get<HTMLInputElement>('input.record-heading-input');
   await flushPromises();
   expect(creationTitleNumber).toHaveBeenCalledTimes(1);
   title.element.focus();

@@ -204,14 +204,13 @@ async function publish() {
             @select-widget="selected = $event"
           >
             <template #relation="{ widget, height }"
-              ><RelatedViewWidget
+              ><RelatedCardSection
                 :metadata="owner"
                 :record="record"
                 :widget="widget"
                 :variant="variant"
                 :height="height"
                 :customize="customize"
-                mini
             /></template>
             <template #main-footer><div data-tags>Теги карточки</div></template>
             <template #body-footer="{ services }"

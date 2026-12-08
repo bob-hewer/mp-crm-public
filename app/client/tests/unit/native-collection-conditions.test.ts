@@ -4,23 +4,15 @@ import { describe, expect, it, vi } from 'vitest';
 import { defineComponent, h, ref } from 'vue';
 import ArrayEditor from '@core/fields/views/ArrayEditor.vue';
 import { fieldsPort } from '@core/runtime/ports';
-import { field, runtime } from './fixtures';
+import { field, fieldEditorEnvironment } from './fixtures';
 import { createFieldRuntime } from '../../src/bootstrap/register-fields';
 vi.mock('@core/i18n/use-labels', () => ({
   useLabels: () => ({ t: (key: string) => key, locale: ref('ru'), timeZone: ref('UTC') }),
 }));
 vi.mock('@core/ui/AppIcon.vue', () => ({ default: { template: '<span />' } }));
-vi.mock('@nuxt/ui/components/Button.vue', () => ({
-  default: { template: '<button><slot /></button>' },
-}));
-vi.mock('@nuxt/ui/components/Input.vue', () => ({
-  default: {
-    props: ['modelValue'],
-    emits: ['update:modelValue'],
-    template:
-      '<input :value="modelValue" @input="$emit(\'update:modelValue\',$event.target.value)" />',
-  },
-}));
+vi.mock('@nuxt/ui/components/Icon.vue', () => ({ default: { template: '<span />' } }));
+const { plugins } = fieldEditorEnvironment();
+const runtime = createFieldRuntime();
 const NativeEditor = defineComponent({
   props: ['input'],
   emits: ['change'],
@@ -46,17 +38,18 @@ describe('typed native collections', () => {
         elementField: field('amount', 'decimal'),
         input: '[]',
       },
-      global: { provide: { [fieldsPort as symbol]: native } },
+      global: { plugins, provide: { [fieldsPort as symbol]: native } },
     });
     await wrapper.get('input').setValue('123456789012345.6789');
-    await wrapper.get('button').trigger('click');
+    await wrapper.get('button[aria-label="add"]').trigger('click');
     expect(wrapper.emitted('change')).toEqual([['["123456789012345.6789"]']]);
+    wrapper.unmount();
   });
-  it('places fx within the first native collection row before its action', async () => {
+  it('places fx last in the first native collection row', async () => {
     const wrapper = mount(ArrayEditor, {
       props: { field: field('links', 'multi_url'), input: '[]' },
-      slots: { 'actions-start': '<button aria-label="fx">fx</button>' },
-      global: { provide: { [fieldsPort as symbol]: createFieldRuntime() } },
+      slots: { fx: '<button type="button" aria-label="fx">fx</button>' },
+      global: { plugins, provide: { [fieldsPort as symbol]: runtime } },
     });
     await expect.poll(() => wrapper.find('input').attributes('type')).toBe('url');
     expect(
@@ -64,7 +57,8 @@ describe('typed native collections', () => {
         .get('.collection-editor__row')
         .findAll('button')
         .map((button) => button.attributes('aria-label')),
-    ).toEqual(['fx', 'add']);
+    ).toEqual(['add', 'fx']);
+    wrapper.unmount();
   });
   it.each([
     ['integer', 0],
@@ -85,7 +79,7 @@ describe('typed native collections', () => {
           elementField: field('values', type),
           input: JSON.stringify([value]),
         },
-        global: { provide: { [fieldsPort as symbol]: native } },
+        global: { plugins, provide: { [fieldsPort as symbol]: native } },
       });
       await wrapper.findAll('input')[1]!.setValue('');
       const pending = wrapper.emitted('pending')!.at(-1)![0] as { input: string; invalid: boolean };

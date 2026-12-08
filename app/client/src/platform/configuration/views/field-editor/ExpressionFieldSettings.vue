@@ -1,6 +1,7 @@
 <script setup lang="ts">
+import UFormField from '@nuxt/ui/components/FormField.vue';
+import NumericInput from '@core/fields/views/NumericInput.vue';
 import { computed, shallowRef, ref, watch } from 'vue';
-import UInput from '@nuxt/ui/components/Input.vue';
 import { useUiText } from '@core/i18n/ui-text';
 import {
   compileExcelExpression,
@@ -332,21 +333,19 @@ watch(
       @update:model-value="changeSource"
       @edit-tag="editToken"
     />
-    <label v-if="count" class="grid gap-1 text-sm">
-      <span>{{ t('fieldConfig_start') }}</span>
-      <UInput
-        type="number"
+    <UFormField v-if="count" :label="t('fieldConfig_start')">
+      <NumericInput
+        class="w-full"
         min="0"
         :max="Number.MAX_SAFE_INTEGER"
-        :model-value="start"
+        :model-value="String(start)"
         @update:model-value="emit('change', { ...config, start: Number($event) })"
       />
-    </label>
-    <label class="grid gap-1 text-sm">
-      <span class="text-muted">{{ t('fieldConfig_preview') }}</span>
+    </UFormField>
+    <UFormField size="md" :label="t('fieldConfig_preview')">
       <output v-if="preview !== null" class="whitespace-pre-wrap break-words">{{ preview }}</output>
       <span v-else class="text-error" role="alert">{{ t('expressionPreviewFailed') }}</span>
-    </label>
+    </UFormField>
     <p v-if="sourceError" class="text-sm text-error" role="alert">{{ sourceError }}</p>
     <ExpressionTagSettings
       v-if="editing"
@@ -361,6 +360,7 @@ watch(
       <template #formula="{ value, update }">
         <ExpressionInput
           raw
+          tagged
           :model-value="value"
           :choices="sources"
           :functions="Object.keys(formulaFunctions).filter((name) => name !== 'elapsedSeconds')"

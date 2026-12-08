@@ -57,7 +57,7 @@ vi.mock('@nuxt/ui/components/Switch.vue', () => ({
 const cleanups: (() => void)[] = [];
 afterEach(() => cleanups.splice(0).forEach((cleanup) => cleanup()));
 const read = defineComponent({
-  props: { value: null, control: Boolean },
+  props: { value: null, input: String, control: Boolean, readOnly: Boolean },
   template: '<div data-document><h2>Heading</h2><p>Second line</p></div>',
 });
 function render(type: string, value: unknown, config = {}) {
@@ -69,6 +69,7 @@ function render(type: string, value: unknown, config = {}) {
         [fieldsPort as symbol]: {
           resolve: () => ({
             ...runtime.resolve(descriptor),
+            edit: read,
             read: type === 'enum' ? EnumValue : type === 'multi_enum' ? MultiEnumValue : read,
           }),
         },
@@ -93,7 +94,11 @@ it.each(['rich_text', 'attachments'])(
     const value = type === 'rich_text' ? { type: 'doc', content: [] } : ['attachment-id'];
     const wrapper = render(type, value);
     expect(wrapper.find('input').exists()).toBe(false);
-    expect(wrapper.getComponent(read).props()).toMatchObject({ value, control: true });
+    expect(wrapper.getComponent(read).props()).toMatchObject(
+      type === 'rich_text'
+        ? { input: JSON.stringify(value), readOnly: true }
+        : { value, control: true },
+    );
     expect(wrapper.get('[data-document] h2').text()).toBe('Heading');
     expect(wrapper.get('[data-document] p').text()).toBe('Second line');
   },
@@ -104,8 +109,8 @@ it.each(['integer', 'decimal', 'currency'])(
     const wrapper = render(type, type === 'integer' ? 12 : '12.50');
     const editor = mount(NumberEditor, { props: { field: field('value', type), input: '12' } });
     cleanups.push(() => editor.unmount());
-    expect(wrapper.get('input').classes()).toContain('font-mono');
-    expect(editor.get('input').classes()).toContain('font-mono');
+    expect(wrapper.get('input').classes()).not.toContain('font-mono');
+    expect(editor.get('input').classes()).not.toContain('font-mono');
   },
 );
 it.each(['checkbox', 'switch'])(
@@ -120,13 +125,27 @@ it.each(['checkbox', 'switch'])(
   },
 );
 it.each(['enum', 'multi_enum'])(
-  'uses the same pill component for editable and readable %s values',
+  'uses the same library presentation for editable and readable %s values',
   (type) => {
     const options = [{ key: 'a', label: 'First', color: '#ff9900' }];
     const wrapper = render(type, type === 'enum' ? 'a' : ['a'], { options });
-    const menu = mount(OptionPillMenu, { props: { options, values: ['a'], label: 'Value' } });
+    const menu = mount(OptionPillMenu, {
+      props: { options, values: ['a'], label: 'Value', multiple: type === 'multi_enum' },
+      attrs: { size: 'sm' },
+    });
     cleanups.push(() => menu.unmount());
-    expect(wrapper.getComponent(OptionPill).props()).toEqual(menu.getComponent(OptionPill).props());
+    if (type === 'multi_enum') {
+      expect(wrapper.get('[data-slot=itemText]').text()).toBe(
+        menu.get('[data-slot=itemText]').text(),
+      );
+      expect(wrapper.get('[data-slot=item]').classes()).toEqual(
+        menu.get('[data-slot=item]').classes(),
+      );
+      expect(wrapper.get('[data-slot=itemDelete]').attributes('disabled')).toBeDefined();
+    } else
+      expect(wrapper.getComponent(OptionPill).props()).toEqual(
+        menu.getComponent(OptionPill).props(),
+      );
     expect(wrapper.find('button[aria-haspopup]').exists()).toBe(false);
   },
 );

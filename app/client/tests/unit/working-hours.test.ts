@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { mount, flushPromises } from '@vue/test-utils';
 import { expect, it, vi } from 'vitest';
+import { parseTime } from '@internationalized/date';
 import WorkingHoursControl from '@core/resources/WorkingHoursControl.vue';
 import { readWeek, writeWeek } from '@core/resources/working-hours';
 import { ApiError } from '@core/http/errors';
@@ -22,11 +23,12 @@ function setup(save: (values: string[]) => boolean | Promise<boolean>) {
           template:
             '<select :value="modelValue" @change="$emit(\'update:modelValue\',$event.target.value)"><option v-for="item in items" :value="item.value">{{item.label}}</option></select>',
         },
-        UInput: {
+        UInputTime: {
           props: ['modelValue'],
           emits: ['update:modelValue'],
+          methods: { parseTime },
           template:
-            '<input :value="modelValue" @input="$emit(\'update:modelValue\',$event.target.value)"/>',
+            '<input :value="modelValue?.toString().slice(0, 5) ?? \'\'" @input="$emit(\'update:modelValue\',parseTime($event.target.value))"/>',
         },
       },
     },

@@ -6,6 +6,7 @@ import { inject } from 'vue';
 import type { FieldDescriptor } from '@core/metadata/contracts';
 import { fieldReferenceTarget } from '@core/metadata/field-reference';
 import FieldValue from '@core/fields/FieldValue.vue';
+import type { FieldSize } from '@core/fields/field-theme';
 import { recordPreviewContext } from './use-record-preview';
 import ErrorState from '@core/ui/ErrorState.vue';
 const uiText = useUiText();
@@ -19,8 +20,9 @@ withDefaults(
     copy?: boolean;
     displayOnly?: boolean;
     allDay?: boolean;
+    size?: FieldSize;
   }>(),
-  { control: true },
+  { control: true, copy: undefined },
 );
 const preview = inject(recordPreviewContext, undefined);
 </script>
@@ -32,6 +34,7 @@ const preview = inject(recordPreviewContext, undefined);
     :error="preview.error ?? uiText('formsCouldNotRecalculateDraft')"
   />
   <RecordAuthorValue
+    :size="size"
     v-else-if="
       fieldReferenceTarget(field) === 'User' ||
       field.key === '$createdBy' ||
@@ -48,6 +51,7 @@ const preview = inject(recordPreviewContext, undefined);
     :copy="copy"
     :display-only="displayOnly"
     :all-day="allDay"
+    :size="size"
     :object-key="objectKey"
     :value="
       field.computed &&

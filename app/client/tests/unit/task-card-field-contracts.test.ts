@@ -154,16 +154,19 @@ describe('compact record priority uses ordinary field rules', () => {
   it('offers resolved options and keeps the saved historical option disabled', async () => {
     const { wrapper, resolve } = render({ required: true });
     await flushPromises();
-    const choices = wrapper.findAll('button');
-    expect(choices.find((button) => button.text() === 'High')).toBeUndefined();
-    expect(choices.find((button) => button.text() === 'Retired')).toBeUndefined();
-    expect(
-      choices.find(
-        (button) => button.text() === 'Normal' && button.attributes('disabled') !== undefined,
-      ),
-    ).toBeDefined();
-    expect(wrapper.text()).not.toContain('Очистить');
-    await choices.find((button) => button.text() === 'Low')!.trigger('click');
+    const select = wrapper.getComponent({ name: 'SelectMenu' });
+    const choices = select.props('items') as { label: string; key: string; disabled: boolean }[];
+    expect(choices).toHaveLength(2);
+    expect(choices).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ key: 'low', label: 'Low', disabled: false }),
+        expect.objectContaining({ key: 'normal', label: 'Normal', disabled: true }),
+      ]),
+    );
+    expect(select.props('modelValue')).toBe('normal');
+    expect(select.props('clear')).toBeFalsy();
+    select.vm.$emit('update:modelValue', 'low');
+    await flushPromises();
     expect(updateQueued).toHaveBeenCalledWith(
       expect.any(Function),
       { priority: 'low' },
@@ -187,9 +190,8 @@ describe('compact record priority uses ordinary field rules', () => {
   it('prevents inline updates when quick editing is disabled', async () => {
     const { wrapper } = render({ inlineEditable: false });
     await flushPromises();
-    expect(
-      wrapper.findAll('button').every((button) => button.attributes('disabled') !== undefined),
-    ).toBe(true);
+    const select = wrapper.getComponent({ name: 'SelectMenu' });
+    expect(select.props('disabled')).toBe(true);
     expect(update).not.toHaveBeenCalled();
     expect(updateQueued).not.toHaveBeenCalled();
   });
@@ -197,10 +199,10 @@ describe('compact record priority uses ordinary field rules', () => {
   it('keeps quick-edit restrictions separate from create form editing', async () => {
     const { wrapper, resolve } = render({ inlineEditable: false }, 'create');
     await flushPromises();
-    await wrapper
-      .findAll('button')
-      .find((button) => button.text() === 'Low')!
-      .trigger('click');
+    const select = wrapper.getComponent({ name: 'SelectMenu' });
+    expect(select.props('disabled')).toBeFalsy();
+    select.vm.$emit('update:modelValue', 'low');
+    await flushPromises();
     expect(wrapper.emitted('change')).toEqual([[{ priority: 'low' }]]);
     expect(update).not.toHaveBeenCalled();
     expect(updateQueued).not.toHaveBeenCalled();
@@ -211,15 +213,13 @@ describe('compact record priority uses ordinary field rules', () => {
     updateQueued.mockRejectedValueOnce(new Error('Priority rejected'));
     const { wrapper } = render();
     await flushPromises();
-    await wrapper
-      .findAll('button')
-      .find((button) => button.text() === 'Low')!
-      .trigger('click');
+    wrapper.getComponent({ name: 'SelectMenu' }).vm.$emit('update:modelValue', 'low');
     await flushPromises();
     expect(wrapper.getComponent(EnumEditor).props('input')).toBe('low');
     expect(wrapper.getComponent(EnumEditor).props('invalid')).toBe(true);
-    expect(wrapper.get('.pill-menu-trigger').attributes('aria-invalid')).toBe('true');
-    expect(wrapper.get('.pill-menu-trigger').attributes('aria-describedby')).toBe(
+    const trigger = wrapper.get<HTMLElement>('[role="combobox"]');
+    expect(trigger.attributes('aria-invalid')).toBe('true');
+    expect(trigger.attributes('aria-describedby')).toBe(
       wrapper.get('[data-field-error]').attributes('id'),
     );
     expect(wrapper.get('[data-field-error]').text()).toBe(
@@ -234,7 +234,7 @@ describe('compact record priority uses ordinary field rules', () => {
     expect(wrapper.get('[data-field-error]').text()).toBe(
       'Повторите попытку или передайте диагностику администратору.',
     );
-    (wrapper.get('.pill-menu-trigger').element as HTMLElement).focus();
+    trigger.element.focus();
     await flushPromises();
     const retry = document.querySelector<HTMLElement>('[data-retry-task-priority]');
     expect(retry).not.toBeNull();

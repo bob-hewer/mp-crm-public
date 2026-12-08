@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import UFormField from '@nuxt/ui/components/FormField.vue';
 import { translateUi, useUiText } from '@core/i18n/ui-text';
 import { computed } from 'vue';
 import USelect from '@nuxt/ui/components/Select.vue';
@@ -48,24 +49,26 @@ function change(value: unknown) {
   }
   emit('change', next);
 }
+const missingSource = computed(() =>
+  reference.value?.kind === 'catalog' && !catalog.value
+    ? uiText('settingsCatalogUnavailableSelectAnExistingSource')
+    : undefined,
+);
 </script>
 <template>
   <section class="grid gap-3" :aria-label="uiText('settingsOptionSource')">
-    <label class="grid gap-1 text-sm">
-      <span>{{
+    <UFormField
+      :label="
         ['short_text', 'long_text', 'url', 'string_array'].includes(type)
           ? uiText('settingsSuggestionSource')
           : uiText('settingsOptionSource')
-      }}</span>
-      <FieldErrorTooltip
-        v-slot="{ invalid, describedBy }"
-        :error="
-          reference?.kind === 'catalog' && !catalog
-            ? uiText('settingsCatalogUnavailableSelectAnExistingSource')
-            : undefined
-        "
-      >
+      "
+      :error="missingSource"
+      :ui="{ error: 'sr-only' }"
+    >
+      <FieldErrorTooltip v-slot="{ invalid, describedBy }" :error="missingSource">
         <USelect
+          class="w-full"
           :model-value="chosen"
           :items="items"
           :aria-label="uiText('settingsOptionSource')"
@@ -74,7 +77,7 @@ function change(value: unknown) {
           @update:model-value="change"
         />
       </FieldErrorTooltip>
-    </label>
+    </UFormField>
     <p
       v-if="['short_text', 'long_text', 'url', 'string_array'].includes(type)"
       class="text-xs text-muted"

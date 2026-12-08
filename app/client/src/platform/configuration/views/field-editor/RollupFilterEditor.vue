@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import UButton from '@nuxt/ui/components/Button.vue';
 import { useUiText } from '@core/i18n/ui-text';
 import { isTextConditionOperator } from '@core/filters/condition-types';
 import { computed } from 'vue';
@@ -110,15 +111,15 @@ function update(value: Filter[]) {
         v-slot="{ describedBy }"
         :error="uiText('settingsRollupRequiresConditions')"
       >
-        <button
+        <UButton
           type="button"
-          class="text-primary"
+          variant="link"
           aria-invalid="true"
           :aria-describedby="describedBy"
           @click="update([])"
         >
           {{ uiText('clear') }}
-        </button>
+        </UButton>
       </FieldErrorTooltip>
     </div>
     <FilterBuilder

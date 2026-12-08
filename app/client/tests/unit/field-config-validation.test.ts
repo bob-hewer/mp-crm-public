@@ -20,7 +20,7 @@ it.each([
   {
     type: 'short_text',
     key: 'minLength',
-    invalid: '2.5',
+    invalid: '-',
     message: 'Введите целое число.',
   },
 ])('floats an invalid $key setting while retaining its draft until correction', async (sample) => {
@@ -38,7 +38,7 @@ it.each([
     const label = view
       .findAll('label')
       .find((element) => element.text().startsWith(`fieldConfig_${sample.key}`))!;
-    const input = label.get('input');
+    const input = view.get(`[id="${label.attributes('for')}"]`);
     (input.element as HTMLInputElement).focus();
     await input.setValue(sample.invalid);
     await flushPromises();
@@ -56,7 +56,7 @@ it.each([
 
     await input.setValue('3');
     await flushPromises();
-    expect(input.attributes('aria-invalid')).toBeUndefined();
+    expect(input.attributes('aria-invalid')).not.toBe('true');
     expect(input.attributes('aria-describedby')).toBeUndefined();
     expect(view.emitted('validity')).toEqual([[true], [false], [true]]);
     expect(view.emitted('change')).toEqual([[{ [sample.key]: 3 }]]);
@@ -81,13 +81,21 @@ it('previews padded generated numbers with the exact prefix and suffix', async (
     global: { plugins: [router] },
   });
   try {
-    expect(view.get('output').text()).toBe('INV 017 / EU');
+    expect(
+      view.get<HTMLInputElement>('input[aria-label="fieldConfig_preview"]:disabled').element.value,
+    ).toBe('INV 017 / EU');
     await view.setProps({ config: { digits: 2, start: 100 } });
-    expect(view.get('output').text()).toBe('100');
+    expect(
+      view.get<HTMLInputElement>('input[aria-label="fieldConfig_preview"]:disabled').element.value,
+    ).toBe('100');
     await view.setProps({ config: {} });
-    expect(view.get('output').text()).toBe('000001');
+    expect(
+      view.get<HTMLInputElement>('input[aria-label="fieldConfig_preview"]:disabled').element.value,
+    ).toBe('000001');
     await view.setProps({ config: { digits: 2, start: 0 } });
-    expect(view.get('output').text()).toBe('00');
+    expect(
+      view.get<HTMLInputElement>('input[aria-label="fieldConfig_preview"]:disabled').element.value,
+    ).toBe('00');
   } finally {
     view.unmount();
     router.options.history.destroy();
@@ -106,7 +114,7 @@ it('blocks saving a generated number when its padding is out of range', async ()
   });
   try {
     const digits = view.findAll('label').find((label) => label.text() === 'fieldConfig_digits')!;
-    const input = digits.get('input');
+    const input = view.get(`[id="${digits.attributes('for')}"]`);
     await input.setValue('20');
     expect(input.attributes('aria-invalid')).toBe('true');
     expect(view.emitted('validity')).toEqual([[true], [false]]);

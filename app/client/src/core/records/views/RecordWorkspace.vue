@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import FieldTheme from '@core/fields/FieldTheme.vue';
 import { translateUi, useUiText } from '@core/i18n/ui-text';
 
 import { sectionHasTitle } from '@core/layouts/widget-layout';
@@ -584,11 +585,11 @@ const cardMenu = computed<DropdownMenuItem[]>(() => {
     });
   return items;
 });
-const visualDescription = ref(false);
+const visualDescription = ref(true);
 const formattingTarget = ref<HTMLElement | null>(null);
 watch(
   () => props.recordId,
-  () => (visualDescription.value = false),
+  () => (visualDescription.value = true),
 );
 const markdownDescription = computed<InlineControl | undefined>(() => {
   if (!taskDescription.value) return;
@@ -916,25 +917,27 @@ async function remove() {
         @close="emit('close')"
       >
         <template #tools>
-          <component
-            :is="authoring"
-            ref="authoringTools"
-            v-if="customizing && authoring"
-            :metadata="metadata.data.value"
-            :layout="resolvedLayout"
-            :selected="selectedWidget"
-            :task-board-id="taskBoardId"
-            :task-template="taskCard ? taskLocation.data.value?.templateKey : undefined"
-            :base-layout="layout.data.value"
-            :fixed-fields="taskCard ? taskFixedFields : undefined"
-            :active-section="activeSection"
-            :variant="page ? 'full' : 'standard'"
-            :compact="projection !== 'full'"
-            v-model:panel-open="settingsOpen"
-            @update:layout="customizedLayout = $event"
-            @update:active-section="activeSection = $event"
-            @close="finishCustomize"
-          />
+          <FieldTheme size="md" settings>
+            <component
+              :is="authoring"
+              ref="authoringTools"
+              v-if="customizing && authoring"
+              :metadata="metadata.data.value"
+              :layout="resolvedLayout"
+              :selected="selectedWidget"
+              :task-board-id="taskBoardId"
+              :task-template="taskCard ? taskLocation.data.value?.templateKey : undefined"
+              :base-layout="layout.data.value"
+              :fixed-fields="taskCard ? taskFixedFields : undefined"
+              :active-section="activeSection"
+              :variant="page ? 'full' : 'standard'"
+              :compact="projection !== 'full'"
+              v-model:panel-open="settingsOpen"
+              @update:layout="customizedLayout = $event"
+              @update:active-section="activeSection = $event"
+              @close="finishCustomize"
+            />
+          </FieldTheme>
         </template>
         <template #actions="{ size, availableWidth }">
           <RecordActionBar
@@ -995,6 +998,7 @@ async function remove() {
             @retry="remote.refetch()"
           />
           <RecordForm
+            size="sm"
             v-if="edit"
             ref="form"
             :key="edit.version"

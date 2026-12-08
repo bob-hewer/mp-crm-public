@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import UFormField from '@nuxt/ui/components/FormField.vue';
 import { computed, watch } from 'vue';
 import USelectMenu from '@nuxt/ui/components/SelectMenu.vue';
 import { useLabels } from '@core/i18n/use-labels';
@@ -44,8 +45,7 @@ watch(
     />
     <LoadingState v-else-if="!preferences.data.value" />
     <section v-else class="panel">
-      <label class="field">
-        <span>{{ labels.t('timeZone') }}</span>
+      <UFormField :label="labels.t('timeZone')">
         <USelectMenu
           v-model="timeZone"
           :items="timeZones"
@@ -54,7 +54,7 @@ watch(
           :search-input="{ placeholder: labels.t('search'), icon: 'i-tabler-search' }"
           class="w-full"
         />
-      </label>
+      </UFormField>
       <ErrorState
         v-if="preferences.writer.error.value"
         :error="preferences.writer.error.value"

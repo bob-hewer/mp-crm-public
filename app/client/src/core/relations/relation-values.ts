@@ -7,6 +7,7 @@ import type { ObjectDescriptor, RelationDescriptor } from '@core/metadata/contra
 import type { Filter, RecordEnvelope, RecordValues } from '@core/records/contracts';
 import type { RecordReference } from './contracts';
 import { recordOpenRoute } from '@core/routing/routes';
+import { tagColor, tagObjectKey } from '@core/records/tags';
 import { cachedRecord } from '@core/records/record-cache';
 import { fieldValueSnapshotSchema } from '@core/fields/field-value-snapshot';
 import { conditionsSchema } from '@core/filters/conditions-schema';
@@ -17,6 +18,14 @@ export function publishedReferenceRoute(record: RecordEnvelope) {
   return record.referencePresentation.open === 'user'
     ? { name: 'user-detail', params: { userId: record.id } }
     : recordOpenRoute(record.objectKey, record.id);
+}
+
+export function referenceTagColor(record: RecordEnvelope | undefined, objectColor?: string) {
+  return (
+    record?.referencePresentation?.color ??
+    (record?.objectKey === tagObjectKey ? tagColor(record) : undefined) ??
+    objectColor
+  );
 }
 
 export interface RelationFormContext {

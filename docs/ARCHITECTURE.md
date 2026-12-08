@@ -54,7 +54,7 @@ The interactive installers prepare an isolated Compose project and call the [ope
 ## Client Architecture and User Interface
 
 - [CLIENT_RUNTIME](architecture/CLIENT_RUNTIME.md) — client application composition, dependency injection, state management, and server-state management.
-- [UI_COMPONENTS](architecture/UI_COMPONENTS.md) — shared components, controls, interaction patterns, styles, icons, and visual conventions.
+- [UI_COMPONENTS](architecture/UI_COMPONENTS.md) — the field-by-field Nuxt UI reference, editing states, placement of actions, menus, source contexts, icons and pointer interactions.
 - [NAVIGATION](architecture/NAVIGATION.md) — application shell, routing, menus, sidebar navigation, and breadcrumbs.
 - [LAYOUTS](architecture/LAYOUTS.md) — layout model, widgets, sections, layout editor, geometry, and rendering.
 - [RECORD_CARDS](architecture/RECORD_CARDS.md) — record cards, creation, inline editing, drafts, panels, and dialogs.

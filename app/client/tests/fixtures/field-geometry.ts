@@ -115,7 +115,13 @@ const layout: LayoutDocument = {
   ],
 };
 if (emptyBoard) metadata.detailLayout = layout;
-const contact = { ...object(), key: 'Contact' };
+const contact = { ...object([field('name'), field('recordImage', 'image')]), key: 'Contact' };
+const photoId = '00000000-0000-4000-8000-000000000022';
+const candidatePhoto = {
+  original: photoId,
+  crop: { x: 0, y: 0, size: 1 },
+  variants: { 64: photoId, 128: photoId, 256: photoId, 1024: photoId },
+};
 // All record/relation traffic stays in this in-memory fixture.
 const http: IHttpClient = {
   async request(path, decoder, options) {
@@ -193,7 +199,12 @@ const http: IHttpClient = {
             ...record,
             objectKey: 'Contact',
             id: '00000000-0000-4000-8000-000000000004',
-            values: { name: 'Contact 3' },
+            values: {
+              name: 'Contact 3',
+              ...(new URLSearchParams(location.search).has('relationPhoto') && {
+                recordImage: candidatePhoto,
+              }),
+            },
           },
         ],
         total: 1,

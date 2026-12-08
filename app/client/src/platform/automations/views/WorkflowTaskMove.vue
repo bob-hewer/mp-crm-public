@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import ExpressionToggle from '@core/ui/ExpressionToggle.vue';
+import UFormField from '@nuxt/ui/components/FormField.vue';
 import { useUiText } from '@core/i18n/ui-text';
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import UCheckbox from '@nuxt/ui/components/Checkbox.vue';
@@ -133,9 +135,8 @@ function board(value: unknown) {
               @update:model-value="update"
           /></template>
         </WorkflowValue>
-        <label v-else class="grid gap-1 text-xs"
-          >{{ uiText('automationsCRMObject')
-          }}<USelect
+        <UFormField v-else :label="uiText('automationsCRMObject')">
+          <USelect
             :model-value="value('listId')"
             :items="
               crmOwners.map((object) => ({
@@ -145,10 +146,9 @@ function board(value: unknown) {
             "
             :aria-label="uiText('automationsBoardCRMObject')"
             :placeholder="uiText('trashSelectObject')"
-            @update:model-value="
-              change({ listId: $event, boardId: undefined, stageId: undefined })
-            "
-        /></label>
+            @update:model-value="change({ listId: $event, boardId: undefined, stageId: undefined })"
+          />
+        </UFormField>
         <p class="text-xs text-muted">
           {{ uiText('automationsTheTaskMustAlreadyBelongToThe') }}
         </p>
@@ -277,11 +277,23 @@ function board(value: unknown) {
           @update:model-value="change({ responsibleId: $event })"
           @invalid="errors['responsibleId'] = $event"
         >
-          <template #literal="{ value: current, update }"
+          <template
+            #segmented-literal="{
+              value: current,
+              update,
+              fxLabel,
+              toggleExpression,
+              invalid: actorInvalid,
+            }"
             ><WorkflowActorPicker
+              :invalid="actorInvalid"
               :model-value="typeof current === 'string' ? current : undefined"
               @update:model-value="update"
-          /></template>
+            >
+              <template #fx
+                ><ExpressionToggle :label="fxLabel" @click="toggleExpression"
+              /></template> </WorkflowActorPicker
+          ></template>
         </WorkflowValue>
       </template>
     </div>

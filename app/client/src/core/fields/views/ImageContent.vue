@@ -25,6 +25,11 @@ watch(
 );
 </script>
 <template>
-  <img v-if="file.data.value && !file.error.value" :src="source" alt="" />
+  <slot
+    v-if="$slots.presentation"
+    name="presentation"
+    :source="file.error.value ? undefined : source"
+  />
+  <img v-else-if="file.data.value && !file.error.value" :src="source" alt="" />
   <slot v-else />
 </template>

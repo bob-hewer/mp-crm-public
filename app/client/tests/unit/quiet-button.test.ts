@@ -28,7 +28,10 @@ it.each([
   class?: string;
 }>)('uses the same generated button classes and native activation as Nuxt: %s', (props) => {
   const options = { props, slots: !('icon' in props) ? { default: 'Title' } : {} };
-  const original = mount(UButton, options);
+  const original = mount(UButton, {
+    ...options,
+    props: { ...props, square: 'icon' in props, ui: { base: 'focus-visible:outline-1' } },
+  });
   const quiet = mount(QuietButton, options);
   try {
     expect(quiet.get('button').classes().sort()).toEqual(original.get('button').classes().sort());

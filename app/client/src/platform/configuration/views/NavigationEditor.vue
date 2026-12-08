@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import UButton from '@nuxt/ui/components/Button.vue';
+import FieldSegments from '@core/ui/FieldSegments.vue';
 import UInput from '@nuxt/ui/components/Input.vue';
 import USelect from '@nuxt/ui/components/Select.vue';
 import {
@@ -61,7 +62,7 @@ function setKind(index: number, value: unknown) {
     <div
       v-for="(entry, index) in entries"
       :key="entry.id"
-      class="grid gap-3 rounded-lg border border-default p-4 sm:grid-cols-2"
+      class="grid gap-3 rounded-lg border border-default p-4 settings-field-grid"
     >
       <USelect
         :model-value="entry.kind"
@@ -90,7 +91,7 @@ function setKind(index: number, value: unknown) {
         :placeholder="t('target')"
         @update:model-value="update(index, { target: String($event) })"
       />
-      <div v-if="entry.kind === 'object' || entry.kind === 'link'" class="flex gap-2">
+      <FieldSegments v-if="entry.kind === 'object' || entry.kind === 'link'">
         <USelect
           :model-value="entry.parentId ?? undefined"
           :items="
@@ -107,8 +108,8 @@ function setKind(index: number, value: unknown) {
           :aria-label="t('clear')"
           @click="update(index, { parentId: null })"
         />
-      </div>
-      <div class="flex justify-end gap-1 sm:col-span-2">
+      </FieldSegments>
+      <div class="flex justify-end gap-1 col-span-full">
         <UButton
           icon="i-tabler-arrow-up"
           variant="ghost"

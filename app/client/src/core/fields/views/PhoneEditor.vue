@@ -1,10 +1,14 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
+import FieldSegments from '@core/ui/FieldSegments.vue';
+import { computed, nextTick, onBeforeUnmount, ref, useId, useTemplateRef, watch } from 'vue';
+import UInput from '@nuxt/ui/components/Input.vue';
 import USelectMenu from '@nuxt/ui/components/SelectMenu.vue';
+import { FieldGroupReset, useFieldGroup } from '@nuxt/ui/composables/useFieldGroup';
+import { useResizeObserver } from '@vueuse/core';
+import { vMaska } from 'maska/vue';
 import ClearValueButton from '@core/ui/ClearValueButton.vue';
 import { useLabels } from '@core/i18n/use-labels';
 import {
-  countryFlag,
   formatPhone,
   formatPhoneInput,
   normalizePhone,
@@ -16,18 +20,40 @@ import {
 } from '../contact-values';
 import { getCountryCallingCode } from 'libphonenumber-js/max';
 import { usePhoneDefaults } from '../phone-defaults';
+import { phoneInputMask, resolvePhoneDraft } from '../phone-input';
+import { fieldFocusClasses, settingsFieldAnchor } from '../field-theme';
 import type { ControlProps } from './control-props';
-import '../phone-flags.css';
 
-const props = withDefaults(defineProps<ControlProps>(), { dormant: true });
+defineOptions({ ownsFieldSegments: true });
+const props = defineProps<ControlProps>();
+// In a collection this wrapper occupies the UInput's position in the outer
+// FieldGroup. Nuxt UI uses its "group" ancestor to join the input to the action.
+const { orientation } = useFieldGroup({});
 const emit = defineEmits<{ change: [value: string | boolean] }>();
 const labels = useLabels();
 const defaults = usePhoneDefaults();
 const settings = computed(() => phoneSettings(props.field.config, defaults?.data.value));
-const countries = computed(() => phoneCountries(labels.locale.value));
+const countries = computed(() =>
+  phoneCountries(labels.locale.value).map(({ value, label }) => ({
+    value,
+    label: label.slice(label.indexOf(' ') + 1),
+  })),
+);
 const selected = ref(settings.value.defaultCountry);
-const numberInput = ref<HTMLInputElement>();
+const control = useTemplateRef<{ inputRef?: HTMLInputElement }>('control');
+const numberInput = computed(() => control.value?.inputRef);
+const trailingSlot = computed(() =>
+  numberInput.value?.parentElement?.querySelector<HTMLElement>(':scope > [data-slot="trailing"]'),
+);
+const trailingPadding = ref('2rem');
+function measureTrailingSlot() {
+  const width = trailingSlot.value?.getBoundingClientRect().width;
+  if (width) trailingPadding.value = `${Math.ceil(width)}px`;
+}
+watch(trailingSlot, measureTrailingSlot, { flush: 'post' });
+useResizeObserver(trailingSlot, measureTrailingSlot, { box: 'border-box' });
 const root = ref<HTMLElement>();
+const countryId = useId();
 const focused = ref(false);
 const countryOpen = ref(false);
 const countrySettling = ref(false);
@@ -36,18 +62,28 @@ let countryCloseTimer: ReturnType<typeof setTimeout> | undefined;
 
 const editing = computed(
   () =>
-    !props.readOnly &&
+    !immutable.value &&
     (!props.disabled || countryOpen.value || countrySettling.value) &&
-    (!props.quiet ||
-      props.dormant === false ||
-      focused.value ||
-      countryOpen.value ||
-      countrySettling.value),
+    (focused.value || countryOpen.value || countrySettling.value),
 );
+const immutable = computed(() => props.readOnly || props.variant === 'none');
 
 function focusIn(event: FocusEvent) {
-  if (event.target instanceof Element && !event.target.closest('[data-copy-value]'))
-    focused.value = true;
+  if (!(event.target instanceof Element) || event.target.closest('a, [data-copy-value]')) return;
+  const input = numberInput.value;
+  if (!editing.value && input && event.target === input && !props.disabled && !immutable.value) {
+    // Let the browser settle any selection that initiated focus, then switch to
+    // the national input while preserving a whole-value selection for replacement.
+    queueMicrotask(() => {
+      if (document.activeElement !== input) return;
+      const selectedAll = input.selectionStart === 0 && input.selectionEnd === input.value.length;
+      input.setRangeText(display.value, 0, input.value.length, 'preserve');
+      if (selectedAll) input.select();
+      focused.value = true;
+    });
+    return;
+  }
+  focused.value = true;
 }
 function focusOut(event: FocusEvent) {
   if (event.relatedTarget instanceof Node && root.value?.contains(event.relatedTarget)) return;
@@ -59,7 +95,7 @@ function settleCountryMenu() {
   clearTimeout(countryCloseTimer);
   countrySettling.value = true;
   const popupId = root.value
-    ?.querySelector('.phone-control__country')
+    ?.querySelector('[data-phone-country-selector]')
     ?.getAttribute('aria-controls');
   const started = Date.now();
 
@@ -71,7 +107,7 @@ function settleCountryMenu() {
     }
     countryCloseTimer = setTimeout(() => {
       if (countryOpen.value) return;
-      if (restorePhoneFocus && !props.disabled && !props.readOnly)
+      if (restorePhoneFocus && !props.disabled && !immutable.value)
         numberInput.value?.focus({ preventScroll: true });
       restorePhoneFocus = false;
       focused.value = Boolean(root.value?.contains(document.activeElement));
@@ -122,11 +158,18 @@ const countryLabel = computed(() => {
   if (parts.value.international.startsWith('+') && !parts.value.callingCode) return '+';
   const country = parts.value.country ?? selected.value;
   return country
-    ? `${countryFlag(country)} +${getCountryCallingCode(country)}`
+    ? `+${getCountryCallingCode(country)}`
     : parts.value.callingCode
       ? `+${parts.value.callingCode}`
       : '+';
 });
+const activeMask = phoneInputMask(
+  () => settings.value.displayFormat,
+  () => parts.value.country ?? selected.value,
+  () => parts.value.callingCode,
+  false,
+);
+const mask = computed(() => (editing.value && !invalidLegacy.value ? activeMask : undefined));
 watch(
   () => [props.input, props.resetKey, settings.value.defaultCountry] as const,
   ([input, resetKey], previous) => {
@@ -172,29 +215,36 @@ function chooseCountry(value: unknown) {
   if (national) emitValue(parts.value.international);
   if (!countryOpen.value) settleCountryMenu();
 }
-function edit(event: Event) {
-  const input = event.target as HTMLInputElement;
-  const raw = input.value;
-  const offset = input.selectionStart ?? raw.length;
-  const digitsBeforeCaret = raw.slice(0, offset).replace(/[^0-9]/g, '').length;
-  const national = raw.replace(/[^0-9]/g, '');
-  const international = raw.trimStart().startsWith('+');
-  let source = international
-    ? `+${national}`
-    : !parts.value.country && parts.value.callingCode
-      ? `+${parts.value.callingCode}${national}`
-      : national;
-  const country = parts.value.country ?? selected.value;
-  let complete = false;
-  try {
-    source = normalizePhone(source, country);
-    complete = true;
-  } catch {
-    // Keep an incomplete international prefix in the input, including its plus.
+let rawInput: string | undefined;
+let composing = false;
+function captureInput(event: Event) {
+  if (!(event.target instanceof HTMLInputElement) || event instanceof CustomEvent) return;
+  if (composing || ('isComposing' in event && event.isComposing)) {
+    event.stopImmediatePropagation();
+    return;
   }
-  const partial = international && !complete ? `+${national}` : undefined;
+  // Maska can remove an international prefix from the editable national display.
+  rawInput = event.target.value;
+}
+function finishComposition(event: CompositionEvent) {
+  composing = false;
+  event.target?.dispatchEvent(new Event('input', { bubbles: true }));
+}
+function edit(event: Event) {
+  if (!(event.target instanceof HTMLInputElement) || event instanceof CustomEvent) return;
+  const raw = rawInput ?? event.target.value;
+  rawInput = undefined;
+  const {
+    parts: next,
+    canonical,
+    partial,
+  } = resolvePhoneDraft(
+    raw,
+    settings.value.displayFormat,
+    parts.value.country ?? selected.value,
+    parts.value.callingCode,
+  );
   internationalDraft.value = partial;
-  const next = phoneInputParts(source, country);
   if (next.country) selected.value = next.country;
   else if (
     next.callingCode &&
@@ -203,33 +253,7 @@ function edit(event: Event) {
   )
     selected.value = undefined;
   parts.value = next;
-  const value = !national && !international ? '' : next.international;
-  emitValue(value);
-  // Keep edits in the middle of a mask at the same digit, not at the end of the input.
-  void nextTick(() => {
-    if (!numberInput.value || emittedValue !== value || (props.quiet && !editing.value)) return;
-    const formatted = formatPhoneInput(
-      next.national,
-      next.country,
-      next.callingCode,
-      settings.value.displayFormat,
-    );
-    const visible = partial ?? (!next.callingCode && international ? source : formatted);
-    numberInput.value.value = visible;
-    const containsPrefix = visible.startsWith('+');
-    let remaining =
-      digitsBeforeCaret - (international && !containsPrefix ? (next.callingCode?.length ?? 0) : 0);
-    let caret = containsPrefix && offset > 0 ? 1 : 0;
-    while (caret < visible.length && remaining > 0) {
-      if (/[0-9]/.test(visible[caret]!)) remaining--;
-      caret++;
-    }
-    numberInput.value.setSelectionRange(caret, caret);
-  });
-}
-function beforeInput(event: InputEvent) {
-  if (event.data && !/^[0-9+\s().-]+$/.test(event.data) && event.inputType === 'insertText')
-    event.preventDefault();
+  emitValue(canonical);
 }
 function clear() {
   internationalDraft.value = undefined;
@@ -242,123 +266,97 @@ function clear() {
 <template>
   <div
     ref="root"
-    class="phone-control"
+    class="min-w-0"
+    :class="{ group: orientation && !$slots.fx }"
+    data-phone-control
+    :style="{
+      '--phone-leading-width': '4.5rem',
+      '--phone-end-padding': trailingPadding,
+    }"
     @focusin="focusIn"
     @focusout="focusOut"
-    :class="{
-      'phone-control--quiet': quiet,
-      'phone-control--view': !editing,
-      'phone-control--focused': focused,
-      'phone-control--invalid': invalid,
-    }"
     :data-field-overlay-active="countryOpen || countrySettling ? 'true' : undefined"
     :data-phone-country="parts.country"
     :data-phone-code="parts.callingCode"
-    :data-quiet="quiet ? 'true' : undefined"
   >
-    <USelectMenu
-      v-if="editing"
-      v-model:open="countryOpen"
-      :model-value="parts.country ?? selected"
-      :items="countries"
-      value-key="value"
-      :aria-label="labels.t('phoneCountry')"
-      :search-input="{ placeholder: labels.t('search'), icon: 'i-tabler-search' }"
-      :disabled="disabled || readOnly"
-      :content="{ align: 'start' }"
-      :ui="{
-        content: 'min-w-72',
-        base: 'h-full min-h-0 rounded-none ring-0 shadow-none border-e border-default',
-        itemLabel: 'phone-country-label',
-      }"
-      class="phone-control__country"
-      variant="ghost"
-      @update:model-value="chooseCountry"
-      ><span class="phone-country-label whitespace-nowrap">{{ countryLabel }}</span></USelectMenu
-    >
-    <input
-      ref="numberInput"
-      :id="id"
-      :value="editing ? display : formatPhone(String(input), settings.displayFormat)"
-      type="tel"
-      inputmode="tel"
-      :autocomplete="editing ? 'tel-national' : 'tel'"
-      :aria-label="label ?? field.key"
-      :aria-required="field.required"
-      :aria-invalid="invalid || undefined"
-      :aria-describedby="describedBy"
-      :disabled="disabled"
-      :readonly="readOnly"
-      class="phone-control__number"
-      data-slot="base"
-      @beforeinput="beforeInput"
-      @input="edit"
-      @focus="focused = true"
-    />
-    <span class="phone-control__actions">
-      <ClearValueButton v-if="editing && focused && input" :disabled="disabled" @clear="clear" />
-      <slot v-else name="trailing" />
-    </span>
+    <FieldSegments :ungrouped="!$slots.fx" :size="size" :invalid="invalid">
+      <UInput
+        ref="control"
+        v-maska="mask"
+        :id="id"
+        :model-value="editing ? display : formatPhone(String(input), settings.displayFormat)"
+        type="tel"
+        inputmode="tel"
+        :size="size"
+        :variant="
+          immutable
+            ? 'none'
+            : editing || invalid
+              ? 'outline'
+              : (variant ?? (quiet ? 'ghost' : 'outline'))
+        "
+        :color="invalid ? 'error' : undefined"
+        :highlight="editing || invalid"
+        :autocomplete="editing ? 'tel-national' : 'tel'"
+        :placeholder="placeholder"
+        :aria-label="label ?? field.key"
+        :aria-required="field.required"
+        :aria-invalid="invalid || undefined"
+        :aria-describedby="describedBy"
+        :disabled="disabled || immutable"
+        class="w-full min-w-0"
+        :ui="{
+          base: [
+            'min-w-0 tabular-nums',
+            editing && 'ps-[var(--phone-leading-width)]',
+            fieldFocusClasses.input,
+            immutable && fieldFocusClasses.dormant,
+          ]
+            .filter(Boolean)
+            .join(' '),
+          leading: 'pointer-events-auto start-0 w-[var(--phone-leading-width)]',
+          trailing: 'pointer-events-auto',
+        }"
+        @compositionstart="composing = true"
+        @compositionend="finishComposition"
+        @input.capture="captureInput"
+        @input="edit"
+      >
+        <template v-if="editing" #leading>
+          <FieldGroupReset>
+            <USelectMenu
+              :id="countryId"
+              v-model:open="countryOpen"
+              :model-value="parts.country ?? selected"
+              :items="countries"
+              value-key="value"
+              :size="size"
+              variant="none"
+              data-phone-country-selector
+              :aria-label="labels.t('phoneCountry')"
+              :search-input="{ placeholder: labels.t('search'), icon: 'i-tabler-search' }"
+              :disabled="disabled"
+              :content="{ align: 'start', reference: settingsFieldAnchor(numberInput) }"
+              :ui="{
+                content: settingsFieldAnchor(numberInput) ? undefined : 'min-w-64',
+                base: fieldFocusClasses.input,
+              }"
+              @update:model-value="chooseCountry"
+              >{{ countryLabel }}</USelectMenu
+            >
+          </FieldGroupReset>
+        </template>
+        <template #trailing>
+          <ClearValueButton
+            v-if="editing && input && !field.required"
+            :size="size"
+            :disabled="disabled"
+            @clear="clear"
+          />
+          <slot v-else-if="!editing" name="trailing" />
+        </template>
+      </UInput>
+      <template v-if="$slots.fx" #fx><slot name="fx" /></template>
+    </FieldSegments>
   </div>
 </template>
-
-<style scoped>
-.phone-control {
-  position: relative;
-  display: inline-grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  align-items: center;
-  width: 100%;
-  min-width: 0;
-  max-width: 100%;
-  height: var(--field-control-height, 28px);
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: var(--surface);
-  box-shadow: none;
-}
-.phone-control--quiet {
-  background: transparent;
-  box-shadow: none;
-}
-.phone-control--quiet:hover,
-.phone-control:focus-within {
-  background: var(--field-hover-background, var(--surface));
-}
-.phone-control--view {
-  grid-template-columns: 0 minmax(0, 1fr) auto;
-}
-.phone-control__country {
-  height: 100%;
-  min-height: 0;
-  max-width: 6.25rem;
-  padding-block: 0;
-  padding-inline: 5px;
-  box-shadow: none;
-}
-.phone-control__number {
-  grid-area: 1 / 2;
-  field-sizing: content;
-  width: auto;
-  min-width: calc(var(--field-text-min-width, 160px) + 10px);
-  height: 100%;
-  min-height: 0;
-  padding: 0 5px;
-  border: 0;
-  outline: none;
-  box-shadow: none;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  line-height: 20px;
-  font-variant-numeric: tabular-nums;
-}
-.phone-control__actions {
-  grid-area: 1 / 3;
-  display: flex;
-  align-items: center;
-  align-self: stretch;
-  min-width: 29px;
-  padding-inline-end: 5px;
-}
-</style>

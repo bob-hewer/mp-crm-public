@@ -28,9 +28,11 @@ test('role matrices share widths, supported actions, scopes and colors', async (
   await expect(tables.first().locator('tbody tr').nth(1).getByRole('combobox')).toHaveCount(1);
   await expect(tables.first().locator('tbody tr').nth(2).getByRole('combobox')).toHaveCount(0);
   const create = cells.nth(2).getByRole('combobox');
+  await expect(create).toHaveCSS('width', '320px');
   await expect(create.locator('[data-slot="value"]')).toHaveCSS('color', colors[0]!);
   await create.click();
   const options = page.getByRole('option');
+  await expect(page.getByRole('listbox')).toHaveCSS('width', '320px');
   await expect(options).toHaveText(['Запрещено']);
   await page.keyboard.press('Escape');
   const read = cells.nth(1).getByRole('combobox');

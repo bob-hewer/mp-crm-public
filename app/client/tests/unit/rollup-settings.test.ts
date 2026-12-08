@@ -10,7 +10,6 @@ import RollupFilterEditor from '@platform/configuration/views/field-editor/Rollu
 import FieldGeneralSettings from '@platform/configuration/views/field-editor/FieldGeneralSettings.vue';
 import FieldDialog from '@platform/configuration/views/FieldDialog.vue';
 import { fieldEditorContext } from '@platform/configuration/application/field-editor-context';
-import ExpressionSourcePicker from '@core/ui/ExpressionSourcePicker.vue';
 import { bundle, field, fieldEditorEnvironment, object } from './fixtures';
 import type { FieldSource } from '@platform/configuration/application/contracts';
 import { ApiError } from '@core/http/errors';
@@ -113,14 +112,18 @@ it.each(['sum', 'avg'])('offers related numeric expressions as paths for %s', as
         ...stubs,
         FieldRuleSettings: true,
         FieldRebuildButton: true,
-        ExpressionSourcePicker: true,
+        USelectMenu: {
+          name: 'CalculationPaths',
+          props: ['items'],
+          template: '<div />',
+        },
       },
     },
   });
   await flushPromises();
-  expect(view.getComponent(ExpressionSourcePicker).props('items')).toEqual([
-    { value: 'entries.amount', label: 'entries → amount' },
-  ]);
+  const [relation, value] = view.findAllComponents({ name: 'CalculationPaths' });
+  expect(relation!.props('items')).toEqual([{ value: 'entries', label: 'entries' }]);
+  expect(value!.props('items')).toEqual([{ value: 'entries.amount', label: 'amount' }]);
   expect(view.text()).toContain('fieldType_decimal');
   view.unmount();
 });

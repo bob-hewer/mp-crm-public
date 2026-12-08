@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import UFormField from '@nuxt/ui/components/FormField.vue';
 import { translateUi, useUiText } from '@core/i18n/ui-text';
 import { computed, ref, shallowRef, watch, type ComponentPublicInstance } from 'vue';
 import { Feedback } from '@dnd-kit/dom';
@@ -323,8 +324,7 @@ function arrange() {
     <aside class="workflow-palette">
       <h3>{{ uiText('automationsAddStep') }}</h3>
       <p>{{ uiText('automationsDragOntoTheDiagramOrClickOn') }}</p>
-      <label class="workflow-scope-picker"
-        >{{ uiText('automationsAddTo') }}
+      <UFormField class="workflow-scope-picker" :label="uiText('automationsAddTo')">
         <USelect
           v-model="scopeKey"
           :aria-label="uiText('automationsNewStepScope')"
@@ -337,7 +337,7 @@ function arrange() {
             }))
           "
         />
-      </label>
+      </UFormField>
       <div v-if="insertion" class="workflow-insertion" role="status">
         <strong>{{ uiText('automationsInsertOnConnection') }}</strong
         ><span>{{ insertionLabel }}</span>
@@ -437,12 +437,12 @@ function arrange() {
             : uiText('automationsMainWorkflow')
         }}
       </p>
-      <label
-        >{{ uiText('label')
-        }}<UInput
+      <UFormField :label="uiText('label')">
+        <UInput
           :model-value="selected.data.node.label"
           @update:model-value="rename(String($event))"
-      /></label>
+        />
+      </UFormField>
       <slot
         name="configuration"
         :node="selected.data.node"
@@ -497,7 +497,8 @@ function arrange() {
   border-right: 1px solid var(--ui-border);
 }
 .workflow-inspector {
-  width: 600px;
+  --workflow-inspector-width: 720px;
+  width: var(--workflow-inspector-width);
   max-width: 100%;
   border-left: 1px solid var(--ui-border);
 }
@@ -537,6 +538,14 @@ p {
   flex: 1;
   min-width: 0;
   background: var(--ui-bg-muted);
+}
+.workflow-canvas :deep(.vue-flow__controls-button) {
+  color: var(--ui-text);
+  background-color: var(--ui-bg);
+  border-bottom-color: var(--ui-border);
+}
+.workflow-canvas :deep(.vue-flow__controls-button:hover:not(:disabled)) {
+  background-color: var(--ui-bg-elevated);
 }
 .workflow-arrange {
   position: absolute;
@@ -603,13 +612,13 @@ label {
     right: 0;
     top: 0;
     bottom: 0;
-    width: min(600px, calc(100% - 220px));
+    width: min(var(--workflow-inspector-width), calc(100% - 220px));
     box-shadow: -4px 0 16px #0001;
   }
 }
 @media (max-width: 700px) {
   .workflow-inspector {
-    width: min(600px, 100%);
+    width: min(var(--workflow-inspector-width), 100%);
   }
 }
 </style>

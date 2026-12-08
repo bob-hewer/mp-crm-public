@@ -4,7 +4,13 @@ import { computed, nextTick, ref } from 'vue';
 import UButton from '@nuxt/ui/components/Button.vue';
 import UModal from '@nuxt/ui/components/Modal.vue';
 import USelect from '@nuxt/ui/components/Select.vue';
-import UInput from '@nuxt/ui/components/Input.vue';
+import UInputTime from '@nuxt/ui/components/InputTime.vue';
+import UFieldGroup from '@nuxt/ui/components/FieldGroup.vue';
+import UFormField from '@nuxt/ui/components/FormField.vue';
+import UBadge from '@nuxt/ui/components/Badge.vue';
+import { parseTime } from '@internationalized/date';
+import { fieldFocusClasses } from '@core/fields/field-theme';
+import FieldTheme from '@core/fields/FieldTheme.vue';
 import { identicalDays, readWeek, writeWeek, type WorkingRange } from './working-hours';
 import { publicErrorDescription } from '@core/ui/notification-diagnostics';
 import FieldErrorTooltip from '@core/ui/FieldErrorTooltip.vue';
@@ -93,6 +99,9 @@ function rangeError(range: WorkingRange) {
     ? intervalMessage
     : undefined;
 }
+function parseClock(value: string) {
+  return value ? parseTime(value) : undefined;
+}
 const invalid = computed(
   () =>
     mode.value !== 'unlimited' &&
@@ -123,124 +132,135 @@ async function apply() {
 }
 </script>
 <template>
-  <FieldErrorTooltip v-slot="{ invalid: triggerInvalid, describedBy }" :error="props.error">
-    <UButton
-      type="button"
-      color="neutral"
-      variant="ghost"
-      size="sm"
-      class="max-w-full justify-start text-left"
-      :aria-label="uiText('resourcesWorkingHoursLabel') + summary"
-      :aria-invalid="triggerInvalid || undefined"
-      :aria-describedby="describedBy"
-      @click="start"
-      >{{ summary }}</UButton
+  <FieldTheme size="sm">
+    <FieldErrorTooltip v-slot="{ invalid: triggerInvalid, describedBy }" :error="props.error">
+      <UButton
+        type="button"
+        color="neutral"
+        variant="ghost"
+        size="sm"
+        class="max-w-full justify-start text-left"
+        :aria-label="uiText('resourcesWorkingHoursLabel') + summary"
+        :aria-invalid="triggerInvalid || undefined"
+        :aria-describedby="describedBy"
+        @click="start"
+        >{{ summary }}</UButton
+      >
+    </FieldErrorTooltip>
+    <UModal
+      v-model:open="open"
+      :title="uiText('resourcesWorkingHours')"
+      :dismissible="!busy"
+      :ui="{ content: 'sm:max-w-xl' }"
     >
-  </FieldErrorTooltip>
-  <UModal
-    v-model:open="open"
-    :title="uiText('resourcesWorkingHours')"
-    :dismissible="!busy"
-    :ui="{ content: 'sm:max-w-xl' }"
-  >
-    <template #body>
-      <div ref="modalBody">
-        <FieldErrorTooltip
-          v-slot="{ invalid: modeInvalid, describedBy }"
-          :error="
-            saveError ||
-            (mode !== 'unlimited' && !rows.some((ranges) => ranges.length)
-              ? intervalMessage
-              : undefined)
-          "
-        >
-          <USelect
-            :aria-label="uiText('resourcesWorkingHoursMode')"
-            :items="[...modes]"
-            :model-value="mode"
-            :disabled="disabled || busy"
-            :aria-invalid="modeInvalid || undefined"
-            :aria-describedby="describedBy"
-            @update:model-value="changeMode"
-          />
-        </FieldErrorTooltip>
-        <div v-if="mode !== 'unlimited'" class="mt-3 divide-y divide-default">
-          <div
-            v-for="(ranges, day) in rows"
-            :key="day"
-            class="grid items-start gap-2 py-2 sm:grid-cols-[8rem_1fr]"
+      <template #body>
+        <div ref="modalBody">
+          <FieldErrorTooltip
+            v-slot="{ invalid: modeInvalid, describedBy }"
+            :error="
+              saveError ||
+              (mode !== 'unlimited' && !rows.some((ranges) => ranges.length)
+                ? intervalMessage
+                : undefined)
+            "
           >
-            <span class="pt-1 text-sm font-medium">{{
-              mode === 'daily' ? uiText('resourcesEveryDay') : days[day]
-            }}</span>
-            <div class="grid gap-1">
-              <span v-if="!ranges.length" class="text-sm text-muted">{{
-                uiText('resourcesDayOff')
+            <UBadge v-if="disabled" color="neutral" variant="subtle">
+              {{ modes.find((item) => item.value === mode)?.label }}
+            </UBadge>
+            <USelect
+              v-else
+              :aria-label="uiText('resourcesWorkingHoursMode')"
+              :items="[...modes]"
+              :model-value="mode"
+              :disabled="disabled || busy"
+              :aria-invalid="modeInvalid || undefined"
+              :aria-describedby="describedBy"
+              @update:model-value="changeMode"
+            />
+          </FieldErrorTooltip>
+          <div v-if="mode !== 'unlimited'" class="mt-3 divide-y divide-default">
+            <div
+              v-for="(ranges, day) in rows"
+              :key="day"
+              class="grid items-start gap-2 py-2 sm:grid-cols-[8rem_1fr]"
+            >
+              <span class="pt-1 text-sm font-medium">{{
+                mode === 'daily' ? uiText('resourcesEveryDay') : days[day]
               }}</span>
-              <div v-for="(range, index) in ranges" :key="index" class="flex items-center gap-1">
-                <FieldErrorTooltip
-                  v-slot="{ invalid: rangeInvalid, describedBy }"
-                  :error="disabled ? undefined : rangeError(range)"
-                >
-                  <UInput
-                    v-model="range.start"
-                    :aria-label="uiText('resourcesIntervalStart')"
-                    type="time"
-                    :disabled="disabled || busy"
-                    :aria-invalid="rangeInvalid || undefined"
-                    :aria-describedby="describedBy"
-                  /><span>–</span
-                  ><UInput
-                    v-model="range.end"
-                    :aria-label="uiText('resourcesIntervalEnd')"
-                    type="time"
-                    :disabled="disabled || busy"
-                    :aria-invalid="rangeInvalid || undefined"
-                    :aria-describedby="describedBy"
-                  />
-                </FieldErrorTooltip>
-                <span v-if="range.end && range.end <= range.start" class="text-xs text-muted">{{
-                  uiText('resources1Day')
+              <div class="grid gap-1">
+                <span v-if="!ranges.length" class="text-sm text-muted">{{
+                  uiText('resourcesDayOff')
                 }}</span>
+                <div v-for="(range, index) in ranges" :key="index" class="flex items-center gap-1">
+                  <span v-if="disabled" class="text-sm">{{ format([range]) }}</span>
+                  <UFormField v-else :error="rangeError(range)" size="sm" class="min-w-0">
+                    <UFieldGroup size="sm" class="items-stretch">
+                      <UInputTime
+                        :model-value="parseClock(range.start)"
+                        :aria-label="uiText('resourcesIntervalStart')"
+                        :hour-cycle="24"
+                        granularity="minute"
+                        :ui="{ base: fieldFocusClasses.composite, segment: 'w-auto px-0' }"
+                        :disabled="busy"
+                        @update:model-value="range.start = $event?.toString().slice(0, 5) ?? ''"
+                      />
+                      <UInputTime
+                        :model-value="parseClock(range.end)"
+                        :aria-label="uiText('resourcesIntervalEnd')"
+                        :hour-cycle="24"
+                        granularity="minute"
+                        :ui="{ base: fieldFocusClasses.composite, segment: 'w-auto px-0' }"
+                        :disabled="busy"
+                        @update:model-value="range.end = $event?.toString().slice(0, 5) ?? ''"
+                      />
+                      <UButton
+                        type="button"
+                        color="neutral"
+                        variant="outline"
+                        icon="i-tabler-x"
+                        :aria-label="uiText('resourcesRemoveInterval')"
+                        :disabled="busy"
+                        @click="ranges.splice(index, 1)"
+                      />
+                    </UFieldGroup>
+                  </UFormField>
+                  <UBadge
+                    v-if="range.end && range.end <= range.start"
+                    color="neutral"
+                    variant="subtle"
+                    size="sm"
+                    >{{ uiText('resources1Day') }}</UBadge
+                  >
+                </div>
                 <UButton
                   v-if="!disabled"
                   size="xs"
-                  color="neutral"
+                  class="justify-self-start"
                   variant="ghost"
-                  icon="i-tabler-x"
-                  :aria-label="uiText('resourcesRemoveInterval')"
+                  color="neutral"
+                  icon="i-tabler-plus"
                   :disabled="busy"
-                  @click="ranges.splice(index, 1)"
-                />
+                  @click="
+                    ranges.push({
+                      start: ranges.length ? '' : '09:00',
+                      end: ranges.length ? '' : '18:00',
+                    })
+                  "
+                  >{{ uiText('resourcesInterval') }}</UButton
+                >
               </div>
-              <UButton
-                v-if="!disabled"
-                size="xs"
-                class="justify-self-start"
-                variant="ghost"
-                color="neutral"
-                icon="i-tabler-plus"
-                :disabled="busy"
-                @click="
-                  ranges.push({
-                    start: ranges.length ? '' : '09:00',
-                    end: ranges.length ? '' : '18:00',
-                  })
-                "
-                >{{ uiText('resourcesInterval') }}</UButton
-              >
             </div>
           </div>
         </div>
-      </div>
-    </template>
-    <template #footer
-      ><UButton variant="ghost" color="neutral" :disabled="busy" @click="open = false">{{
-        disabled ? uiText('close') : uiText('cancel')
-      }}</UButton
-      ><UButton v-if="!disabled" :disabled="invalid || busy" :loading="busy" @click="apply">{{
-        uiText('apply')
-      }}</UButton></template
-    >
-  </UModal>
+      </template>
+      <template #footer
+        ><UButton variant="ghost" color="neutral" :disabled="busy" @click="open = false">{{
+          disabled ? uiText('close') : uiText('cancel')
+        }}</UButton
+        ><UButton v-if="!disabled" :disabled="invalid || busy" :loading="busy" @click="apply">{{
+          uiText('apply')
+        }}</UButton></template
+      >
+    </UModal>
+  </FieldTheme>
 </template>

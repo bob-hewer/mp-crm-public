@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import UButton from '@nuxt/ui/components/Button.vue';
 import { useUiText } from '@core/i18n/ui-text';
 import { computed, reactive, shallowRef, watch } from 'vue';
 import { useGanttContext } from '@dizzy_yakov/vue-gantt';
@@ -68,10 +69,14 @@ function begin(event: PointerEvent, id: string) {
 }
 </script>
 <template>
-  <button
+  <UButton
     v-for="flag in flags"
     :key="flag.id"
-    class="deadline"
+    class="deadline p-0"
+    type="button"
+    color="error"
+    variant="link"
+    size="sm"
     :disabled="!editable"
     :style="{
       left: flag.x + (drag?.id === flag.id ? drag.offset : 0) + 'px',
@@ -86,7 +91,7 @@ function begin(event: PointerEvent, id: string) {
     @keydown.right.prevent="emit('shift', flag.id, 60)"
   >
     <AppIcon name="flag" :size="13" />
-  </button>
+  </UButton>
 </template>
 <style scoped>
 .deadline {

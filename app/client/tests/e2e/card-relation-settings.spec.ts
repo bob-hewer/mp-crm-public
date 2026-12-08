@@ -89,35 +89,48 @@ test('creates and reselects mini presets in one control without losing the live 
   expect(errors).toEqual([]);
 });
 
-test('moves the toolbar of a titleless standalone relation into its section heading', async ({
-  page,
-}) => {
-  await page.goto(`${fixture}/tests/fixtures/card-layout.html`);
-  const card = page.locator('[data-layout-card]');
-  await card.getByRole('button', { name: 'Услуги', exact: true }).click();
-  const table = card.locator('[data-widget-id="services-table"]');
-  await expect(table.locator('tbody tr')).toHaveCount(5);
-  await page.locator('[data-layout-edit]').click();
-  await table.getByRole('button', { name: 'Меню виджета services', exact: true }).click();
-  await page.getByRole('menuitem', { name: 'Настройки виджета', exact: true }).click();
-  await page
-    .getByRole('dialog')
-    .getByRole('checkbox', {
-      name: 'Скрыть заголовок',
-      exact: true,
-    })
-    .click();
-  await page.keyboard.press('Escape');
-  await page.locator('[data-layout-publish]').click();
-  await page.locator('[data-layout-edit]').click();
+for (const display of ['Таблица', 'Список', 'Теги']) {
+  test(`moves the ${display} relation toolbar into its section heading`, async ({ page }) => {
+    await page.goto(`${fixture}/tests/fixtures/card-layout.html`);
+    const card = page.locator('[data-layout-card]');
+    await card.getByRole('button', { name: 'Услуги', exact: true }).click();
+    const table = card.locator('[data-widget-id="services-table"]');
+    await expect(table.locator('tbody tr')).toHaveCount(5);
+    await page.locator('[data-layout-edit]').click();
+    await table.getByRole('button', { name: 'Меню виджета services', exact: true }).click();
+    await page.getByRole('menuitem', { name: 'Настройки виджета', exact: true }).click();
+    const settings = page.getByRole('dialog');
+    if (display !== 'Таблица') {
+      await settings.getByRole('combobox', { name: 'Отображение поля' }).click();
+      await page.getByRole('option', { name: display, exact: true }).click();
+    }
+    await page
+      .getByRole('dialog')
+      .getByRole('checkbox', {
+        name: 'Скрыть заголовок',
+        exact: true,
+      })
+      .click();
+    await page.keyboard.press('Escape');
+    await page.locator('[data-layout-publish]').click();
+    await page.locator('[data-layout-edit]').click();
 
-  const toggle = card.getByRole('button', { name: 'Услуги', exact: true });
-  if ((await toggle.getAttribute('aria-expanded')) === 'false') await toggle.click();
-  const heading = card.locator('[data-card-section="services"] .card-layout-v5__section-heading');
-  await expect(heading.getByRole('button', { name: /^Развернуть:/ })).toBeVisible();
-  await expect(table.locator('.related-view-widget__tools')).toHaveCount(0);
-  await expect(table.locator('tbody tr')).toHaveCount(5);
-});
+    const toggle = card.getByRole('button', { name: 'Услуги', exact: true });
+    if ((await toggle.getAttribute('aria-expanded')) === 'false') await toggle.click();
+    const heading = card.locator('[data-card-section="services"] .card-layout-v5__section-heading');
+    await expect(heading.getByRole('button', { name: /^Развернуть:/ })).toBeVisible();
+    await expect(table.locator('.related-view-widget__tools')).toHaveCount(0);
+    if (display === 'Таблица') await expect(table.locator('tbody tr')).toHaveCount(5);
+    else if (display === 'Список')
+      await expect(table.locator('[data-collection-row]:visible')).toHaveCount(5);
+    else {
+      await expect(table.locator('[data-slot="item"]:visible')).toHaveCount(9);
+      await expect(table.getByRole('button', { name: /^Показать ещё/ })).toHaveCount(0);
+    }
+    await heading.getByRole('button', { name: /^Развернуть:/ }).click();
+    await expect(page.getByRole('dialog').getByRole('table')).toBeVisible();
+  });
+}
 
 test('field settings preview the mini-table and independently edit the popup table', async ({
   page,

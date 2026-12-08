@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, expect, it, vi } from 'vitest';
 import { DOMWrapper, flushPromises, mount, type VueWrapper } from '@vue/test-utils';
-import { ref } from 'vue';
+import { onMounted, ref } from 'vue';
 import { createPinia } from 'pinia';
 import { createMemoryHistory, createRouter } from 'vue-router';
 import ImageEditor from '@core/fields/views/ImageEditor.vue';
@@ -51,6 +51,19 @@ function setup(upload = vi.fn(), inline = false) {
       },
       stubs: {
         ImageValue: true,
+        Cropper: {
+          emits: ['change'],
+          setup(_props, { emit, expose }) {
+            const result = () => ({
+              canvas: document.createElement('canvas'),
+              coordinates: { left: 100, top: 100, width: 200, height: 200 },
+              image: { width: 400, height: 400, transforms: {} },
+            });
+            expose({ getResult: result });
+            onMounted(() => emit('change', result()));
+            return () => null;
+          },
+        },
         UButton: { template: '<button><slot /></button>' },
         UModal: {
           props: ['open'],
@@ -116,8 +129,7 @@ it('retains the selected image and crop after rejection and retries the same dra
   );
   const view = setup(upload);
   await select(view, 'image/png');
-  await view.get('input[type="range"]').setValue('2');
-  const preview = view.get('.image-crop-preview img').attributes();
+  const preview = view.get('[aria-label="Предпросмотр кадрирования"] img').attributes();
   const apply = view
     .findAll('button')
     .find((button) => button.text() === 'Использовать изображение')!;
@@ -127,17 +139,37 @@ it('retains the selected image and crop after rejection and retries the same dra
   expect(view.get(`[id="${apply.attributes('aria-describedby')}"]`).text()).toBe(
     'Проверьте введённые значения и повторите попытку.',
   );
-  expect(view.get('.image-crop-preview img').attributes()).toEqual(preview);
+  expect(view.get('[aria-label="Предпросмотр кадрирования"] img').attributes()).toEqual(preview);
   expect(view.emitted('change')).toBeUndefined();
   expect(view.emitted('pending')?.at(-1)?.[0]).toMatchObject({ invalid: true });
   expect(notifications.error).not.toHaveBeenCalled();
   await apply.trigger('click');
   await flushPromises();
-  expect(view.find('.image-crop-preview').exists()).toBe(false);
+  expect(view.find('[aria-label="Предпросмотр кадрирования"]').exists()).toBe(false);
   expect(JSON.parse(String(view.emitted('change')?.[0]?.[0]))).toMatchObject({
     original: id,
     crop: { size: 0.5 },
   });
+  expect(view.emitted('pending')?.at(-1)).toEqual([undefined]);
+});
+
+it('cancels the crop without uploads and releases the selected image', async () => {
+  const upload = vi.fn();
+  vi.stubGlobal(
+    'createImageBitmap',
+    vi.fn().mockResolvedValue({ width: 400, height: 400, close: vi.fn() }),
+  );
+  vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:crop-draft');
+  const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined);
+  const view = setup(upload);
+  await select(view, 'image/png');
+  await view
+    .findAll('button')
+    .find((button) => button.text() === 'Отмена')!
+    .trigger('click');
+  expect(revoke).toHaveBeenCalledWith('blob:crop-draft');
+  expect(upload).not.toHaveBeenCalled();
+  expect(view.emitted('change')).toBeUndefined();
   expect(view.emitted('pending')?.at(-1)).toEqual([undefined]);
 });
 

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import UFormField from '@nuxt/ui/components/FormField.vue';
 import FieldIdentityInputs from '@core/fields/FieldIdentityInputs.vue';
 import USelect from '@nuxt/ui/components/Select.vue';
 import UCheckbox from '@nuxt/ui/components/Checkbox.vue';
@@ -56,7 +57,7 @@ const typeChoices = computed(() =>
 </script>
 
 <template>
-  <section class="grid gap-4 sm:grid-cols-2">
+  <section class="grid gap-y-4 settings-field-grid">
     <FieldIdentityInputs
       v-model:label="model.label.value"
       v-model:field-key="model.key.value"
@@ -66,8 +67,18 @@ const typeChoices = computed(() =>
       :errors="model.inputErrors.value"
       @update:type="model.changedType"
     />
-    <label v-if="!generated" class="grid gap-1.5 text-sm">
-      <span class="font-medium">{{ model.t('editability') }}</span>
+    <UCheckbox
+      class="sm:ps-2.5"
+      v-if="!generated"
+      v-model="model.field.value.required"
+      :disabled="
+        model.computedField.value ||
+        !model.canEdit('required') ||
+        (model.field.value.type === 'boolean' && !booleanNullable(model.field.value))
+      "
+      :label="model.t('required')"
+    />
+    <UFormField v-if="!generated" class="grid gap-1.5 text-sm" :label="model.t('editability')">
       <USelect
         :model-value="
           model.computedField.value ? 'read_only' : (model.field.value.editability ?? 'editable')
@@ -90,17 +101,7 @@ const typeChoices = computed(() =>
         "
         @update:model-value="model.setEditability"
       />
-    </label>
-    <UCheckbox
-      v-if="!generated"
-      v-model="model.field.value.required"
-      :disabled="
-        model.computedField.value ||
-        !model.canEdit('required') ||
-        (model.field.value.type === 'boolean' && !booleanNullable(model.field.value))
-      "
-      :label="model.t('required')"
-    />
+    </UFormField>
     <UCheckbox
       v-if="model.uniqueAvailable.value"
       v-model="model.unique.value"
@@ -129,6 +130,7 @@ const typeChoices = computed(() =>
       @update:model-value="model.setPresentation('inlineEditable', $event === true)"
     />
     <UCheckbox
+      v-if="!['relation', 'relation_many', 'parent'].includes(model.field.value.type)"
       :model-value="model.presentation.value['copyable'] !== false"
       :label="model.t('copyable')"
       :disabled="!model.canEdit('presentation.copyable')"

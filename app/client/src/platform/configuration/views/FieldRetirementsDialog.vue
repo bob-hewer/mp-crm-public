@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import UFormField from '@nuxt/ui/components/FormField.vue';
 import { ref } from 'vue';
 import { useQueryClient } from '@tanstack/vue-query';
 import UButton from '@nuxt/ui/components/Button.vue';
@@ -113,14 +114,13 @@ defineExpose({ refresh });
             :disabled="busy"
           />
           <div v-if="actions[field.decisionId] === 'delete'" class="flex flex-wrap items-end gap-2">
-            <label class="grid gap-1">
-              {{ t('retirementConfirmation') }}
+            <UFormField :label="t('retirementConfirmation')">
               <UInput
                 v-model="confirm[field.decisionId]"
                 :placeholder="field.fieldKey"
                 :disabled="busy"
               />
-            </label>
+            </UFormField>
           </div>
           <div v-if="actions[field.decisionId] === 'transfer'" class="flex flex-wrap gap-2">
             <USelect

@@ -47,11 +47,18 @@ afterEach(() => {
   notices.error.mockClear();
 });
 
-function render(scope: 'active' | 'trash', modelValue: unknown = undefined) {
+function render(
+  scope: 'active' | 'trash',
+  modelValue: unknown = undefined,
+  objects = ['WorkItem'],
+  multiple = false,
+) {
   const paths: string[] = [];
   const api = new RecordsApi({
     async request(path, decoder) {
       paths.push(path);
+      if (path.endsWith('/labels'))
+        return decoder.parse({ items: [{ id: row.id, label: `Label ${path.split('/')[3]}` }] });
       if (path.endsWith(`/trash/${row.id}`)) return decoder.parse(row);
       return decoder.parse({
         items: [scope === 'trash' ? row : { ...row, deletedAt: null }],
@@ -67,7 +74,7 @@ function render(scope: 'active' | 'trash', modelValue: unknown = undefined) {
   });
   void router.push('/');
   view = mount(WorkflowRecordPicker, {
-    props: { objects: ['WorkItem'], modelValue, scope },
+    props: { objects, multiple, modelValue, scope },
     attachTo: document.body,
     global: {
       plugins: [router, [VueQueryPlugin, { queryClient: cache }]],
@@ -101,6 +108,18 @@ it('hydrates an already selected trashed target through its authorized trash end
   const { view, paths } = render('trash', row.id);
   await flushPromises();
   expect(paths).toEqual([`/api/records/WorkItem/trash/${row.id}`]);
-  expect(view.getComponent(RecordPicker).text()).toContain('Restore candidate');
+  expect(
+    view.getComponent(RecordPicker).get<HTMLInputElement>('input[role="combobox"]').element.value,
+  ).toBe('Restore candidate');
   expect(view.getComponent(RecordPicker).props('scope')).toBe('trash');
+});
+
+it('keeps references with the same record ID in one native tag field across object types', async () => {
+  const values = ['WorkItem', 'OtherItem'].map((objectKey) => ({ objectKey, recordId: row.id }));
+  const { view } = render('active', values, ['WorkItem', 'OtherItem'], true);
+  await flushPromises();
+  const labels = view.findAll('[data-slot=itemText]');
+  expect(labels.map((label) => label.text())).toEqual(['Label WorkItem', 'Label OtherItem']);
+  await view.findAll('[data-slot=itemDelete]')[0]!.trigger('click');
+  expect(view.emitted('update:modelValue')?.at(-1)).toEqual([[values[1]]]);
 });

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import UButton from '@nuxt/ui/components/Button.vue';
 import { useUiText } from '@core/i18n/ui-text';
 import { computed, inject, nextTick, onScopeDispose, provide, ref, watch } from 'vue';
 import QuietButton from '@core/ui/QuietButton.vue';
@@ -28,7 +29,7 @@ const labels = useLabels();
 const { values, editable } = useInlineRecordField(props);
 const draft = inject(inlineDraftContext, undefined);
 const root = ref<HTMLElement>();
-const trigger = ref<HTMLButtonElement>();
+const trigger = ref<InstanceType<typeof UButton>>();
 const editing = ref(false);
 const handingOffFocus = ref(false);
 const hasDraft = computed(() => Boolean(draft?.get?.(props.field.key)));
@@ -101,7 +102,8 @@ function finishEdit() {
   restoreFocus = false;
   void nextTick(() => {
     restoringFocus = true;
-    trigger.value?.focus({ preventScroll: true });
+    const element = trigger.value?.$el;
+    if (element instanceof HTMLElement) element.focus({ preventScroll: true });
     restoringFocus = false;
   });
 }
@@ -200,10 +202,14 @@ provide(collectionPreviewContext, {
         :data-field-type="field.resultType"
         @click="clickPreview"
       >
-        <button
+        <UButton
           v-if="editable"
           ref="trigger"
           type="button"
+          size="sm"
+          color="neutral"
+          variant="link"
+          :ui="{ base: 'rounded-none focus-visible:outline-0' }"
           class="table-value-preview__edit"
           :aria-label="labels.field(metadata.key, field.key)"
           @pointerdown.prevent
@@ -235,7 +241,13 @@ provide(collectionPreviewContext, {
         @keydown.esc.capture="if (!expanded) restoreFocus = true;"
         :class="{ 'table-record-field__body--expanded': expanded }"
       >
-        <RecordField :field="field" :metadata="metadata" :record="record" @settled="finishEdit" />
+        <RecordField
+          :field="field"
+          :metadata="metadata"
+          :record="record"
+          hide-label
+          @settled="finishEdit"
+        />
       </div>
     </Teleport>
     <QuietButton
@@ -323,32 +335,33 @@ provide(collectionPreviewContext, {
   padding: 0;
   display: block;
 }
+.table-record-field__body:not(.table-record-field__body--expanded)
+  .record-field-shell
+  > :not(.record-field-heading) {
+  height: 100%;
+}
+.table-record-field__body:not(.table-record-field__body--expanded)
+  :is([data-field-type='enum'], [data-field-type='boolean'])
+  button[aria-expanded] {
+  height: 100%;
+  border-radius: 0;
+}
 .record-table-cell
   .table-record-field__body:not(.table-record-field__body--expanded)
-  :is(.field-input-control > input[data-slot='base'], .pill-menu-trigger, .phone-control__number) {
+  :is(.field-input-control > input[data-slot='base'], .pill-menu-trigger) {
   padding-inline-start: var(--table-value-inset);
+}
+.record-table-cell
+  .table-record-field__body:not(.table-record-field__body--expanded)
+  :is(.field-input-control, [data-phone-control])
+  input[data-slot='base'] {
+  height: 100%;
+  border-radius: 0;
 }
 .record-table-cell
   .table-record-field__body:not(.table-record-field__body--expanded)
   .field-input-control.font-mono {
   font-family: inherit;
-}
-.record-table-cell
-  .table-record-field__body:not(.table-record-field__body--expanded)
-  .phone-control {
-  grid-template-columns: minmax(0, 1fr) auto auto;
-}
-.record-table-cell
-  .table-record-field__body:not(.table-record-field__body--expanded)
-  .phone-control__number {
-  grid-area: 1 / 1;
-  font-variant-numeric: inherit;
-}
-.record-table-cell
-  .table-record-field__body:not(.table-record-field__body--expanded)
-  .phone-control__country {
-  grid-area: 1 / 2;
-  border-inline-width: 1px 0;
 }
 .record-table-cell .table-record-field__body:not(.table-record-field__body--expanded) textarea {
   /* The frame fills the cell; its centered text block shows only complete lines. */
@@ -427,6 +440,19 @@ provide(collectionPreviewContext, {
   gap: 0;
   min-width: 0;
   height: 24px;
+}
+.table-collection-preview[data-field-type='attachments'] [data-attachment-row] > [data-variant] {
+  max-height: 100%;
+  padding-block: 0;
+  border: 0;
+  background: transparent;
+}
+.table-collection-preview[data-field-type='attachments'] [data-slot='description'] {
+  display: none;
+}
+.table-collection-preview[data-field-type='attachments'] [data-variant] [data-slot='leading'] {
+  width: 1rem;
+  height: 1rem;
 }
 .table-collection-preview[data-field-type='attachments'] button {
   height: 24px;

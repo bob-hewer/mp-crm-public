@@ -123,7 +123,7 @@ async function focusout(event?: FocusEvent) {
     return;
   if (
     root.value?.querySelector(
-      '[aria-expanded="true"]:not(.field-editing-anchor,.field-error-anchor),[data-field-overlay-active="true"]',
+      '[aria-expanded="true"]:not(.field-editing-anchor,.field-error-anchor,[data-inline-disclosure]),[data-field-overlay-active="true"]',
     )
   )
     return;
@@ -284,20 +284,12 @@ function captureKeydown(event: KeyboardEvent) {
   if (event.key === 'Escape' && event.target.closest('[contenteditable="true"]')) keydown(event);
   if (event.key === 'Enter' && event.target.closest('textarea,[contenteditable="true"]'))
     keydown(event);
-  const select = event.target.closest('[role="combobox"][data-state="closed"]');
   if (
-    select &&
-    !event.target.closest('[data-clear-value]') &&
-    (event.key === 'Enter' || event.key === 'Escape')
-  ) {
-    if (event.key === 'Escape') keydown(event);
-    else {
-      if (props.busy || event.isComposing || event.defaultPrevented) return;
-      event.preventDefault();
-      event.stopPropagation();
-      save(true);
-    }
-  }
+    event.key === 'Escape' &&
+    event.target.closest('[role="combobox"][data-state="closed"]') &&
+    !event.target.closest('[data-clear-value]')
+  )
+    keydown(event);
 }
 function registerDraft() {
   try {

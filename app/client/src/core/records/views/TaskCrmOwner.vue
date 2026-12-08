@@ -1,8 +1,11 @@
 <script setup lang="ts">
+import ULink from '@nuxt/ui/components/Link.vue';
 import { useUiText } from '@core/i18n/ui-text';
 import { computed, ref } from 'vue';
 import ConfirmDialog from '@core/ui/ConfirmDialog.vue';
-import AppIcon from '@core/ui/AppIcon.vue';
+import { referenceTagColor } from '@core/relations/relation-values';
+import RecordReferenceTags from '@core/ui/RecordReferenceTags.vue';
+import type { RecordSearchOption } from '@core/ui/record-picker';
 import { useObjectDefinitions } from '@core/metadata/use-object-definitions';
 import type { ObjectDescriptor } from '@core/metadata/contracts';
 import RecordPicker from '@core/relations/views/RecordPicker.vue';
@@ -30,6 +33,23 @@ const linkedObjects = useObjectDefinitions(
   () => owners.value.map((item) => item.objectKey),
   () => true,
 );
+const key = (item: RecordEnvelope) => `${item.objectKey}:${item.id}`;
+const tags = computed(() =>
+  owners.value.map((owner) => ({
+    id: key(owner),
+    owner,
+    color: referenceTagColor(owner, linkedObjects.value[owner.objectKey]?.ui.color),
+    label: owner.referenceLabel ?? owner.id,
+    removable: Boolean(editable.value && owner.referenceReadable),
+  })),
+);
+function remove(next: RecordSearchOption[]) {
+  if (!editable.value || busy.value) return;
+  const removed = owners.value.find(
+    (owner) => owner.referenceReadable && !next.some((item) => item.id === key(owner)),
+  );
+  if (removed) void save(removed.objectKey);
+}
 const picker = ref(false);
 const busy = ref(false);
 const notices = useNotifications();
@@ -58,34 +78,31 @@ async function save(objectKey: string, recordId?: string) {
     class="task-card-composite-field grid grid-cols-[min(var(--record-label-width),60%)_minmax(0,1fr)] items-center gap-2 text-sm"
   >
     <span class="text-muted">{{ uiText('recordsCRMRelation') }}</span>
-    <div class="collection-chips flex min-w-0 flex-wrap items-center gap-1">
-      <span
-        v-for="item in owners"
-        :key="item.id"
-        data-relation-link
-        class="relation-token inline-flex max-w-full items-center gap-1"
-        :style="{ '--relation-color': linkedObjects[item.objectKey]?.ui.color }"
+    <div class="min-w-0">
+      <RecordReferenceTags
+        v-if="owners.length"
+        :model-value="tags"
+        :disabled="!editable || busy"
+        readonly
+        size="sm"
+        :variant="editable ? 'ghost' : 'none'"
+        :aria-label="uiText('recordsCRMRelation')"
+        @update:model-value="remove"
       >
-        <button
-          v-if="item.referencePresentation.open"
-          type="button"
-          class="truncate hover:underline"
-          @click="$emit('open', item.objectKey, item.id)"
-        >
-          {{ item.referenceLabel }}
-        </button>
-        <span v-else class="truncate">{{ item.referenceLabel }}</span>
-        <button
-          v-if="editable && item.referenceReadable"
-          type="button"
-          class="shrink-0"
-          :disabled="busy"
-          :aria-label="uiText('pipelinesUnlink') + item.referenceLabel"
-          @click="save(item.objectKey)"
-        >
-          <AppIcon name="x" :size="12" />
-        </button>
-      </span>
+        <template #item-text="{ item }">
+          <span data-relation-link>
+            <ULink
+              raw
+              as="button"
+              v-if="item.owner.referencePresentation.open"
+              type="button"
+              @click="$emit('open', item.owner.objectKey, item.owner.id)"
+              >{{ item.label }}</ULink
+            >
+            <template v-else>{{ item.label }}</template>
+          </span>
+        </template>
+      </RecordReferenceTags>
       <RecordPicker
         v-if="editable && !owners.length"
         v-model:open="picker"

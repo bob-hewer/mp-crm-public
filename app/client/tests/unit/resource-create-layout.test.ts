@@ -29,7 +29,7 @@ it('keeps the known section implicit, prioritizes the name and reveals ACL valid
       setFieldValue,
     },
     slots: {
-      default: ({ field }) => h('span', { 'data-slot': field.key }, field.key),
+      default: ({ field }) => h('span', { 'data-test-field': field.key }, field.key),
     },
     global: {
       stubs: {
@@ -48,7 +48,7 @@ it('keeps the known section implicit, prioritizes the name and reveals ACL valid
       },
     },
   });
-  expect(wrapper.findAll('[data-slot]').map((item) => item.text())).toEqual(['name']);
+  expect(wrapper.findAll('[data-test-field]').map((item) => item.text())).toEqual(['name']);
   const calendar = wrapper.getComponent({ name: 'USelect' });
   expect(calendar.props('modelValue')).toBe('no');
   expect(calendar.props('items')).toHaveLength(2);
@@ -60,7 +60,7 @@ it('keeps the known section implicit, prioritizes the name and reveals ACL valid
   expect(setFieldValue).toHaveBeenCalledWith(zone, 'Europe/Moscow');
   await wrapper.setProps({ issues: { managers: 'required' } });
   expect(wrapper.get('details').element.open).toBe(true);
-  expect(wrapper.get('[data-slot="managers"]').text()).toBe('managers');
+  expect(wrapper.get('[data-test-field="managers"]').text()).toBe('managers');
 });
 
 it('shows Everyone for own bookings and preserves an independent manager selection', async () => {

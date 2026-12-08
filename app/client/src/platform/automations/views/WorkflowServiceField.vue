@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import UFormField from '@nuxt/ui/components/FormField.vue';
 import { translateUi, useUiText } from '@core/i18n/ui-text';
 import { ref } from 'vue';
 import { useQueryClient } from '@tanstack/vue-query';
@@ -102,11 +103,12 @@ async function save() {
   }}</UButton>
   <fieldset v-else class="grid gap-2 rounded border border-default p-3" :disabled="busy">
     <legend>{{ uiText('automationsObjectServiceField') }} {{ objectKey }}</legend>
-    <label
-      >{{ uiText('fieldKey')
-      }}<UInput v-model="key" :placeholder="uiText('workflowResultKeyExample')"
-    /></label>
-    <label>{{ uiText('automationsValueType') }}<USelect v-model="type" :items="types" /></label>
+    <UFormField :label="uiText('fieldKey')">
+      <UInput v-model="key" :placeholder="uiText('workflowResultKeyExample')" />
+    </UFormField>
+    <UFormField :label="uiText('automationsValueType')">
+      <USelect v-model="type" :items="types" />
+    </UFormField>
     <UCheckbox v-model="external" :label="uiText('automationsPublishInExternalAPI')" />
     <div class="flex justify-end gap-2">
       <UButton color="neutral" variant="ghost" @click="open = false">{{ uiText('cancel') }}</UButton

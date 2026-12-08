@@ -52,7 +52,8 @@ export function useSelectedRelationLabels(
             added.map((item) => item.recordId),
             signal,
           );
-          for (const item of page.items) result.labels[item.id] = item.label;
+          for (const item of page.items)
+            result.labels[identity({ objectKey, recordId: item.id })] = item.label;
         }
       }
       return result;

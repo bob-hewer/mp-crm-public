@@ -67,7 +67,7 @@ it('keeps schedule changes pending until an incomplete date is restored', async 
   editor.unmount();
 });
 
-it('keeps an incomplete end date visible when the start date changes', async () => {
+it('keeps the previous schedule while the range is incomplete and supports an explicit open end', async () => {
   const metadata = object([field('startAt', 'date'), field('endAt', 'date')]);
   const spec = {
     enabled: true,
@@ -85,16 +85,19 @@ it('keeps an incomplete end date visible when the start date changes', async () 
     global: { stubs: { DateEditor: true, UPopover: true } },
   });
   try {
-    const [start, end] = editor.findAllComponents({ name: 'DateEditor' });
-    expect(end!.props('input')).toBe('2026-03-22');
-    end!.vm.$emit('incomplete', true);
-    start!.vm.$emit('change', '2026-03-21');
+    const range = editor.getComponent({ name: 'DateEditor' });
+    expect(range.props('rangeEnd')).toBe('2026-03-22');
+    range.vm.$emit('incomplete', true);
     await flushPromises();
-    expect(end!.props('input')).toBe('2026-03-22');
+    expect(range.props('input')).toBe('2026-03-20');
+    expect(range.props('rangeEnd')).toBe('2026-03-22');
     expect(editor.emitted('change')).toBeUndefined();
-    end!.vm.$emit('incomplete', false);
+    range.vm.$emit('range', '2026-03-21', '2026-03-22');
     await flushPromises();
     expect(editor.emitted('change')).toEqual([[{ startAt: '2026-03-21', endAt: '2026-03-22' }]]);
+    range.vm.$emit('range', '2026-03-21', '');
+    await flushPromises();
+    expect(editor.emitted('change')?.at(-1)).toEqual([{ startAt: '2026-03-21', endAt: null }]);
   } finally {
     editor.unmount();
   }

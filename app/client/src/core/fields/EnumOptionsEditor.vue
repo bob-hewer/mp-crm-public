@@ -3,6 +3,7 @@ import { useUiText } from '@core/i18n/ui-text';
 import { useSortableList } from '@core/ui/use-sortable-list';
 import { computed, ref, watch } from 'vue';
 import UButton from '@nuxt/ui/components/Button.vue';
+import UFormField from '@nuxt/ui/components/FormField.vue';
 import UInput from '@nuxt/ui/components/Input.vue';
 import UCheckbox from '@nuxt/ui/components/Checkbox.vue';
 import UTextarea from '@nuxt/ui/components/Textarea.vue';
@@ -130,17 +131,8 @@ function addDraft() {
 </script>
 
 <template>
-  <div class="enum-options-editor field-shell">
-    <label>{{ uiText('fieldsOptions') }}</label>
-
-    <div class="enum-options-editor__heading" aria-hidden="true">
-      <span />
-      <span>{{ uiText('key') }}</span>
-      <span>{{ uiText('value') }}</span>
-      <span>{{ uiText('color') }}</span>
-      <span>{{ uiText('preview') }}</span>
-      <span />
-    </div>
+  <fieldset class="enum-options-editor field-shell">
+    <legend class="text-sm font-medium">{{ uiText('fieldsOptions') }}</legend>
 
     <div v-if="rows.length" ref="list" class="enum-options-editor__list">
       <TransitionGroup name="sortable-list">
@@ -151,91 +143,99 @@ function addDraft() {
           class="enum-options-editor__row"
           :data-enum-option-id="id"
         >
-          <UButton
-            type="button"
-            color="neutral"
-            variant="ghost"
-            size="xs"
-            class="enum-option-handle"
-            :aria-label="uiText('fieldsMoveOptionValue1', index + 1)"
-            :title="uiText('fieldsDragOrUseTheUpAndDown')"
-            :disabled="readOnly"
-            data-sortable-handle
-            @keydown="keyboardMove(index, $event)"
-          >
-            <AppIcon name="grip-vertical" :size="16" />
-          </UButton>
-
-          <FieldErrorTooltip
-            v-slot="{ invalid, describedBy }"
-            :error="
-              duplicateKeys.has(option.key) ? uiText('fieldsOptionKeysMustBeUnique') : undefined
-            "
-          >
-            <UInput
-              :model-value="option.key"
-              :readonly="stableKeys"
-              :disabled="readOnly"
-              :title="stableKeys ? uiText('fieldsTheKeyStaysTheSameWhenRenamed') : undefined"
-              maxlength="63"
-              :aria-invalid="invalid || undefined"
-              :aria-describedby="describedBy"
-              :aria-label="uiText('fieldsKeyOfOptionValue1', index + 1)"
-              @update:model-value="update(index, { key: String($event) })"
-            />
-          </FieldErrorTooltip>
-          <UInput
-            :model-value="option.label"
-            :disabled="readOnly"
-            maxlength="120"
-            :aria-label="uiText('fieldsValueOfOptionValue1', index + 1)"
-            @update:model-value="update(index, { label: String($event) })"
-          />
-          <ColorPicker
-            :model-value="option.color ?? '#64748b'"
-            :label="uiText('fieldsColorOfOptionValue1', index + 1)"
-            :disabled="readOnly"
-            @update:model-value="update(index, { color: $event })"
-          />
-          <OptionPill
-            :label="option.label || option.key || uiText('fieldsOption')"
-            :color="option.color"
-            :icon="option.icon"
-            :description="option.description"
-            :class="{ 'opacity-50': option.active === false }"
-          />
-          <div class="flex items-center justify-end">
-            <UButton
-              color="neutral"
-              variant="ghost"
-              size="xs"
-              :aria-label="uiText('fieldsSettingsForOptionValue1', index + 1)"
-              :aria-expanded="expanded === option.key"
-              @click="expanded = expanded === option.key ? undefined : option.key"
-            >
-              <AppIcon name="adjustments-horizontal" :size="15" />
-            </UButton>
+          <div class="settings-field-grid gap-2">
+            <UFormField :label="uiText('key')">
+              <FieldErrorTooltip
+                v-slot="{ invalid, describedBy }"
+                :error="
+                  duplicateKeys.has(option.key) ? uiText('fieldsOptionKeysMustBeUnique') : undefined
+                "
+              >
+                <UInput
+                  :model-value="option.key"
+                  :readonly="stableKeys"
+                  :disabled="readOnly"
+                  :title="stableKeys ? uiText('fieldsTheKeyStaysTheSameWhenRenamed') : undefined"
+                  maxlength="63"
+                  :aria-invalid="invalid || undefined"
+                  :aria-describedby="describedBy"
+                  :aria-label="uiText('fieldsKeyOfOptionValue1', index + 1)"
+                  @update:model-value="update(index, { key: String($event) })"
+                />
+              </FieldErrorTooltip>
+            </UFormField>
+            <UFormField :label="uiText('value')">
+              <UInput
+                :model-value="option.label"
+                :disabled="readOnly"
+                maxlength="120"
+                :aria-label="uiText('fieldsValueOfOptionValue1', index + 1)"
+                @update:model-value="update(index, { label: String($event) })"
+              />
+            </UFormField>
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
             <UButton
               type="button"
               color="neutral"
               variant="ghost"
               size="xs"
+              class="enum-option-handle"
+              :aria-label="uiText('fieldsMoveOptionValue1', index + 1)"
+              :title="uiText('fieldsDragOrUseTheUpAndDown')"
               :disabled="readOnly"
-              :aria-label="
-                uiText(
-                  option.active === false ? 'activateNamedOption' : 'deactivateNamedOption',
-                  index + 1,
-                )
-              "
-              :title="
-                option.active === false
-                  ? uiText('fieldsAllowNewSelectionsAgain')
-                  : uiText('fieldsKeepInExistingRecordsAndExcludeFrom')
-              "
-              @click="update(index, { active: option.active === false })"
+              data-sortable-handle
+              @keydown="keyboardMove(index, $event)"
             >
-              <AppIcon :name="option.active === false ? 'archive-off' : 'archive'" :size="15" />
+              <AppIcon name="grip-vertical" :size="16" />
             </UButton>
+
+            <ColorPicker
+              :model-value="option.color ?? '#64748b'"
+              :label="uiText('fieldsColorOfOptionValue1', index + 1)"
+              :disabled="readOnly"
+              @update:model-value="update(index, { color: $event })"
+            />
+            <OptionPill
+              :label="option.label || option.key || uiText('fieldsOption')"
+              :color="option.color"
+              :icon="option.icon"
+              :description="option.description"
+              :class="{ 'opacity-50': option.active === false }"
+            />
+            <div class="flex items-center justify-end">
+              <UButton
+                color="neutral"
+                variant="ghost"
+                size="xs"
+                :aria-label="uiText('fieldsSettingsForOptionValue1', index + 1)"
+                :aria-expanded="expanded === option.key"
+                @click="expanded = expanded === option.key ? undefined : option.key"
+              >
+                <AppIcon name="adjustments-horizontal" :size="15" />
+              </UButton>
+              <UButton
+                type="button"
+                color="neutral"
+                variant="ghost"
+                size="xs"
+                :disabled="readOnly"
+                :aria-label="
+                  uiText(
+                    option.active === false ? 'activateNamedOption' : 'deactivateNamedOption',
+                    index + 1,
+                  )
+                "
+                :title="
+                  option.active === false
+                    ? uiText('fieldsAllowNewSelectionsAgain')
+                    : uiText('fieldsKeepInExistingRecordsAndExcludeFrom')
+                "
+                @click="update(index, { active: option.active === false })"
+              >
+                <AppIcon :name="option.active === false ? 'archive-off' : 'archive'" :size="15" />
+              </UButton>
+            </div>
           </div>
           <div
             v-if="expanded === option.key"
@@ -273,37 +273,43 @@ function addDraft() {
       class="enum-options-editor__row enum-options-editor__draft"
       @keydown.enter.prevent="addDraft"
     >
-      <span />
-      <UInput
-        v-model="draftKey"
-        maxlength="63"
-        :aria-label="uiText('fieldsNewOptionKey')"
-        :placeholder="uiText('key')"
-      />
-      <UInput
-        v-model="draftLabel"
-        :aria-label="uiText('fieldsNewOptionValue')"
-        :placeholder="uiText('fieldsValueEnter')"
-        maxlength="120"
-      />
-      <ColorPicker v-model="draftColor" :label="uiText('fieldsNewOptionColor')" />
-      <span />
-      <UButton
-        type="button"
-        color="neutral"
-        variant="ghost"
-        size="xs"
-        :disabled="
-          (!draftKey.trim() && !draftLabel.trim()) ||
-          (mode === 'catalog' &&
-            !/^[a-z][a-z0-9_]{0,62}$/.test(draftKey.trim() || draftLabel.trim())) ||
-          options.some((item) => item.key === (draftKey.trim() || draftLabel.trim()))
-        "
-        :aria-label="uiText('fieldsAddOption')"
-        @click="addDraft"
-      >
-        <AppIcon name="plus" :size="15" />
-      </UButton>
+      <div class="settings-field-grid gap-2">
+        <UFormField :label="uiText('key')">
+          <UInput
+            v-model="draftKey"
+            maxlength="63"
+            :aria-label="uiText('fieldsNewOptionKey')"
+            :placeholder="uiText('key')"
+          />
+        </UFormField>
+        <UFormField :label="uiText('value')">
+          <UInput
+            v-model="draftLabel"
+            :aria-label="uiText('fieldsNewOptionValue')"
+            :placeholder="uiText('fieldsValueEnter')"
+            maxlength="120"
+          />
+        </UFormField>
+      </div>
+      <div class="flex items-center gap-2">
+        <ColorPicker v-model="draftColor" :label="uiText('fieldsNewOptionColor')" />
+        <UButton
+          type="button"
+          color="neutral"
+          variant="ghost"
+          size="xs"
+          :disabled="
+            (!draftKey.trim() && !draftLabel.trim()) ||
+            (mode === 'catalog' &&
+              !/^[a-z][a-z0-9_]{0,62}$/.test(draftKey.trim() || draftLabel.trim())) ||
+            options.some((item) => item.key === (draftKey.trim() || draftLabel.trim()))
+          "
+          :aria-label="uiText('fieldsAddOption')"
+          @click="addDraft"
+        >
+          <AppIcon name="plus" :size="15" />
+        </UButton>
+      </div>
     </div>
 
     <UCheckbox
@@ -313,7 +319,7 @@ function addDraft() {
       :label="uiText('fieldsAllowUsersToAddOptions')"
       @update:model-value="customOptions($event === true)"
     />
-  </div>
+  </fieldset>
 </template>
 <style scoped>
 .enum-options-editor {
@@ -328,22 +334,11 @@ function addDraft() {
   flex-direction: column;
   gap: inherit;
 }
-.enum-options-editor__row,
-.enum-options-editor__heading {
-  display: grid;
-  grid-template-columns: 24px minmax(0, 1fr) minmax(0, 1.5fr) 42px minmax(0, 1fr) 64px;
-  align-items: center;
-  gap: 8px;
-}
-.enum-options-editor__heading {
-  color: var(--muted);
-  font-size: 11px;
-}
 .enum-options-editor__row {
-  margin-block: 6px;
-}
-.enum-options-editor__row > * {
+  display: grid;
+  gap: 8px;
   min-width: 0;
+  margin-block: 6px;
 }
 .enum-options-editor__draft {
   padding-top: 8px;
@@ -352,27 +347,5 @@ function addDraft() {
 .enum-option-handle {
   cursor: grab;
   touch-action: none;
-}
-@container (max-width: 560px) {
-  .enum-options-editor__row,
-  .enum-options-editor__heading {
-    grid-template-columns: 24px minmax(0, 1fr) minmax(0, 1.5fr) 42px 64px;
-  }
-  .enum-options-editor__row > .option-pill,
-  .enum-options-editor__draft > span:nth-child(5),
-  .enum-options-editor__heading > span:nth-child(5) {
-    display: none;
-  }
-}
-@media (max-width: 640px) {
-  .enum-options-editor__row,
-  .enum-options-editor__heading {
-    grid-template-columns: 24px minmax(0, 1fr) minmax(0, 1.5fr) 42px 64px;
-  }
-  .enum-options-editor__row > .option-pill,
-  .enum-options-editor__draft > span:nth-child(5),
-  .enum-options-editor__heading > span:nth-child(5) {
-    display: none;
-  }
 }
 </style>

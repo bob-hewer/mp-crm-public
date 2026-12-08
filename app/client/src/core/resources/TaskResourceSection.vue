@@ -5,6 +5,7 @@ import { useQuery, useQueryClient } from '@tanstack/vue-query';
 import UButton from '@nuxt/ui/components/Button.vue';
 import UModal from '@nuxt/ui/components/Modal.vue';
 import USelect from '@nuxt/ui/components/Select.vue';
+import UFormField from '@nuxt/ui/components/FormField.vue';
 import ErrorState from '@core/ui/ErrorState.vue';
 import { useNotifications } from '@core/ui/use-notifications';
 import { useLabels } from '@core/i18n/use-labels';
@@ -100,14 +101,17 @@ async function saved() {
     @retry="assignments.refetch()"
   />
   <div v-if="catalog.data.value && assignments.data.value" class="grid gap-2">
-    <label
+    <UFormField
       v-for="s in catalog.data.value.sections"
       :key="s.id"
-      class="grid grid-cols-[minmax(6rem,1fr)_2fr] items-center gap-2 text-sm"
+      :label="s.name"
+      orientation="horizontal"
+      size="sm"
+      :ui="{ root: 'grid grid-cols-[minmax(6rem,1fr)_2fr]' }"
     >
-      {{ s.name }}
       <USelect
         multiple
+        class="w-full"
         :model-value="
           assignments.data.value.targetIds.filter((id) =>
             catalog.data.value?.targets.some((t) => t.id === id && t.sectionId === s.id),
@@ -122,7 +126,7 @@ async function saved() {
         :placeholder="uiText('choose')"
         @update:model-value="assign(s.id, $event)"
       />
-    </label>
+    </UFormField>
   </div>
   <ul v-if="query.data.value && catalog.data.value" class="grid gap-2">
     <li v-for="row in query.data.value.reservations" :key="row.id" class="text-sm">

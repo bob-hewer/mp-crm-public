@@ -18,6 +18,25 @@ function inputGeometry(target: Locator) {
     };
   });
 }
+async function expectNoOutline(target: Locator) {
+  await expect
+    .poll(() =>
+      target.evaluate((element) => {
+        const style = getComputedStyle(element);
+        return style.outlineStyle !== 'none' && parseFloat(style.outlineWidth) > 0;
+      }),
+    )
+    .toBe(false);
+}
+async function expectSegmentStroke(frame: Locator, child: Locator, ordinary: Locator) {
+  const expected = await inputGeometry(ordinary);
+  expect(expected.stroke).toContain('inset');
+  await expect(frame).toHaveCSS('box-shadow', 'none');
+  await expectNoOutline(frame);
+  await expect(child).toHaveCSS('box-shadow', expected.stroke);
+  const geometry = await inputGeometry(frame);
+  expect(geometry.height).toBe(expected.height);
+}
 async function expectRightmostFx(frame: Locator, fx: Locator) {
   await expect(fx).toBeVisible();
   await expect(frame.locator(':scope > button:last-child')).toHaveAttribute(
@@ -75,6 +94,109 @@ test('approval keeps a substituted button label after reopening the step', async
   await expect(label).toHaveText('Согласовать Название');
 });
 
+test('the token field preserves exact source through caret edits and undo', async ({ page }) => {
+  await page.goto(`${fixture}/tests/fixtures/workflow-expressions.html?kind=form`);
+  const field = page.locator('.human-field-settings').first();
+  const editor = field.getByRole('textbox', { name: 'Подпись: текст выражения' });
+  const source = `До {{  trigger.name  }} и {{ 'а\\\\б' }} после`;
+  await editor.fill(source);
+  await expect(editor.locator('[data-type="expressionToken"]')).toHaveCount(2);
+  await editor.press('End');
+  await editor.press('Enter');
+  await page.keyboard.insertText('Строка');
+  await expect
+    .poll(async () => (await config(page))['fields'])
+    .toMatchObject([{ label: { $template: `${source}\nСтрока` } }, { key: 'lines' }]);
+  await editor.press('Control+z');
+  await expect
+    .poll(async () => (await config(page))['fields'])
+    .toMatchObject([{ label: { $template: source } }, { key: 'lines' }]);
+
+  await editor.press('End');
+  const composition = await page.context().newCDPSession(page);
+  try {
+    await composition.send('Input.imeSetComposition', {
+      text: '承',
+      selectionStart: 1,
+      selectionEnd: 1,
+    });
+    await composition.send('Input.imeSetComposition', {
+      text: '承認',
+      selectionStart: 2,
+      selectionEnd: 2,
+    });
+    await composition.send('Input.insertText', { text: '承認' });
+    await expect
+      .poll(async () => (await config(page))['fields'])
+      .toMatchObject([{ label: { $template: `${source}承認` } }, { key: 'lines' }]);
+  } finally {
+    await composition.detach();
+  }
+});
+
+test('selection, clipboard and drag move an expression token as one source fragment', async ({
+  page,
+  context,
+}) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await page.goto(`${fixture}/tests/fixtures/workflow-expressions.html?kind=form`);
+  const field = page.locator('.human-field-settings').first();
+  const editor = field.getByRole('textbox', { name: 'Подпись: текст выражения' });
+  const source = 'До {{  trigger.name  }} после';
+  await editor.fill(source);
+  const token = editor.getByRole('button', { name: 'Название', exact: true });
+  await expect(token).toBeVisible();
+  await editor.press('Control+a');
+  await editor.press('Control+c');
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(source);
+  await editor.press('Control+v');
+  await expect(token).toBeVisible();
+
+  const end = await editor.evaluate((element) => {
+    const text = element.querySelector('p')!.lastChild!;
+    const caret = document.createRange();
+    caret.setStart(text, text.textContent!.length);
+    caret.collapse(true);
+    const position = caret.getBoundingClientRect();
+    const bounds = element.getBoundingClientRect();
+    return {
+      x: position.right - bounds.left + 2,
+      y: position.top - bounds.top + position.height / 2,
+    };
+  });
+  const from = (await token.boundingBox())!;
+  const surface = (await editor.boundingBox())!;
+  const start = { x: from.x + from.width / 2, y: from.y + from.height / 2 };
+  const drop = { x: surface.x + end.x, y: surface.y + end.y };
+  const drag = await editor.evaluateHandle((element) => {
+    const state = { started: false, lastOver: 0 };
+    element.addEventListener('dragstart', () => (state.started = true), { once: true });
+    element.addEventListener('dragover', (event) => {
+      if (event instanceof DragEvent) state.lastOver = event.clientX;
+    });
+    return state;
+  });
+  await page.mouse.move(start.x, start.y);
+  await page.mouse.down();
+  await page.mouse.move(start.x + 12, start.y, { steps: 4 });
+  await expect.poll(() => drag.evaluate((state) => state.started)).toBe(true);
+  await page.mouse.move(drop.x - 1, drop.y, { steps: 10 });
+  await page.mouse.move(drop.x + 1, drop.y);
+  await expect.poll(() => drag.evaluate((state) => state.lastOver)).toBeGreaterThan(drop.x - 3);
+  await page.mouse.up();
+  await drag.dispose();
+  await expect
+    .poll(async () => (await config(page))['fields'])
+    .toMatchObject([{ label: { $template: 'До  после{{  trigger.name  }}' } }, { key: 'lines' }]);
+
+  await editor.press('End');
+  await editor.press('Backspace');
+  await expect(token).toHaveCount(0);
+  await expect
+    .poll(async () => (await config(page))['fields'])
+    .toMatchObject([{ label: { $template: 'До  после' } }, { key: 'lines' }]);
+});
+
 test('workflow tags use the shared settings to change kind and keep long labels within the editor', async ({
   page,
 }) => {
@@ -89,7 +211,7 @@ test('workflow tags use the shared settings to change kind and keep long labels 
   await expect(fieldTag).toHaveAttribute('title', 'Триггер → Название');
   const settings = page.getByRole('dialog', { name: 'Настроить тег' });
   await fieldTag.click();
-  await expect(settings.getByRole('combobox', { name: 'Поле', exact: true })).toHaveText(
+  await expect(settings.getByRole('button', { name: 'Поле', exact: true })).toHaveText(
     'Триггер → Название',
   );
   await settings.getByRole('button', { name: 'Сохранить', exact: true }).click();
@@ -99,7 +221,7 @@ test('workflow tags use the shared settings to change kind and keep long labels 
     ]),
   );
   await fieldTag.click();
-  await settings.getByRole('combobox', { name: 'Поле', exact: true }).click();
+  await settings.getByRole('button', { name: 'Поле', exact: true }).click();
   await page.getByRole('option', { name: 'Триггер → price', exact: true }).click();
   await settings.getByRole('button', { name: 'Сохранить', exact: true }).click();
   const priceTag = fieldLabel.getByRole('button', { name: 'price', exact: true });
@@ -120,10 +242,11 @@ test('workflow tags use the shared settings to change kind and keep long labels 
   await expect
     .poll(() =>
       textTag.evaluate((tag) => {
-        const editor = tag.closest('.cm-content')!;
+        const editor = tag.closest('[contenteditable=true]')!;
         return (
           tag.getBoundingClientRect().right <= editor.getBoundingClientRect().right &&
-          tag.scrollWidth > tag.clientWidth
+          tag.querySelector<HTMLElement>('[data-slot="label"]')!.scrollWidth >
+            tag.querySelector<HTMLElement>('[data-slot="label"]')!.clientWidth
         );
       }),
     )
@@ -175,7 +298,7 @@ test('human assignment keeps typed User results, templates, keyboard completion 
   await page
     .getByRole('button', { name: 'Кому отправить задание: вставить поле', exact: true })
     .click();
-  await page.getByRole('menuitem', { name: 'Найти пользователя', exact: true }).hover();
+  await page.getByRole('treeitem', { name: 'Найти пользователя', exact: true }).click();
   await page.locator('[data-source="steps.read-user.id"]').click();
   expect((await config(page))['assigneeId']).toEqual({
     $expr: versioned('ref("steps.read-user.id")'),
@@ -194,7 +317,7 @@ test('human assignment keeps typed User results, templates, keyboard completion 
   await title.press('ArrowLeft');
   await title.press('ArrowLeft');
   await title.press('Control+Space');
-  await expect(page.getByRole('listbox', { name: 'Подсказки выражения' })).toBeVisible();
+  await expect(page.getByRole('listbox')).toBeVisible();
   await title.press('Enter');
   expect((await config(page))['title']).toEqual({
     $template: versioned('Заказ {{ trigger.name }}'),
@@ -227,9 +350,9 @@ test('human assignment keeps typed User results, templates, keyboard completion 
     joined.getByRole('button', { name: 'Заголовок задания: выражение', exact: true }),
   );
   await page.getByRole('button', { name: 'Заголовок задания: вставить поле', exact: true }).click();
-  await page.getByRole('menuitem', { name: 'Триггер', exact: true }).hover();
+  await page.getByRole('treeitem', { name: 'Триггер', exact: true }).click();
   await expect(page.locator('[data-source="trigger.price"]')).toBeVisible();
-  await page.getByRole('menuitem', { name: 'price', exact: true }).press('Escape');
+  await page.getByRole('treeitem', { name: 'price', exact: true }).press('Escape');
   await expect(title).toBeFocused();
   await page.screenshot({ path: info.outputPath('human-expression.png'), fullPage: true });
   expect(errors).toEqual([]);
@@ -312,7 +435,13 @@ test('HTTP key/value rows persist dynamic keys and typed values through the actu
     .poll(async () => {
       const key = await editors.nth(0).boundingBox();
       const value = await editors.nth(1).boundingBox();
-      return !!key && !!value && Math.abs(value.y - key.y) < 1 && value.x > key.x + key.width;
+      return (
+        !!key &&
+        !!value &&
+        value.y >= key.y + key.height &&
+        value.x === key.x &&
+        value.width === key.width
+      );
     })
     .toBe(true);
   await page.screenshot({ path: info.outputPath('http-expression-rows.png'), fullPage: true });
@@ -328,16 +457,18 @@ test('the expression insertion menu opens under its button near the right edge',
   await field.locator('.workflow-fx-segment').click();
   const trigger = field.getByRole('button', { name: 'Пропустить записей: вставить поле' });
   await trigger.click();
-  const menu = page.getByRole('menu', { name: 'Пропустить записей: вставить поле' });
+  const menu = page.locator('.expression-catalog');
   await expect(menu).toHaveCSS('opacity', '1');
-  const button = (await trigger.boundingBox())!;
+  const frame = (await field
+    .getByRole('group', { name: 'Пропустить записей', exact: true })
+    .boundingBox())!;
   const popup = (await menu.boundingBox())!;
-  expect(Math.abs(button.x + button.width - popup.x - popup.width)).toBeLessThan(2);
-  expect(popup.y - button.y - button.height).toBeCloseTo(5, 0);
+  expect(Math.abs(frame.x - popup.x)).toBeLessThan(2);
+  expect(popup.y - frame.y - frame.height).toBeCloseTo(5, 0);
 
-  await menu.getByRole('menuitem', { name: 'Функции', exact: true }).hover();
-  await page.getByRole('menuitem', { name: 'Математические', exact: true }).hover();
-  await page.getByRole('menuitem', { name: 'FLOOR(…)', exact: true }).click();
+  await menu.getByRole('treeitem', { name: 'Функции', exact: true }).click();
+  await page.getByRole('treeitem', { name: 'Математические', exact: true }).click();
+  await page.getByRole('treeitem', { name: 'FLOOR(…)', exact: true }).click();
   await expect(field.getByRole('textbox')).toContainText('floor()');
   await expect(menu).toBeHidden();
 });
@@ -358,23 +489,26 @@ test('literal and expression modes match the ordinary workflow input in the dark
   await expect(ordinary).toBeVisible();
   const expected = await inputGeometry(ordinary);
   expect(expected.stroke).toContain('inset');
-  expect(await inputGeometry(frame)).toEqual(expected);
-  const input = value.getByRole('spinbutton');
-  await expect(input).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  const input = value.getByRole('textbox');
+  await expectSegmentStroke(frame, input, ordinary);
   expect(
     Math.abs(
       (await input.boundingBox())!.width +
         (await fx.boundingBox())!.width -
         (await frame.boundingBox())!.width,
     ),
-  ).toBeLessThan(1);
+  ).toBeLessThanOrEqual(1);
 
   await fx.click();
   const expression = value.getByRole('textbox');
   await expect(expression).toBeFocused();
   expect((await inputGeometry(frame)).height).toBe(expected.height);
-  await ordinary.focus();
-  expect(await inputGeometry(frame)).toEqual(expected);
+  await expression.blur();
+  await expectSegmentStroke(
+    frame,
+    frame.locator(':scope > [data-slot="root"]:has(.expression-document)'),
+    ordinary,
+  );
 });
 
 test('read filters retain a computed operand after applying and reopening the shared filter builder', async ({
@@ -416,7 +550,7 @@ test('workflow filter Fx clears a context preset and restores the literal draft'
   const fx = page.getByRole('button', { name: 'startsAt: выражение', exact: true });
   await fx.click();
   await page.getByRole('button', { name: 'startsAt: вставить поле', exact: true }).click();
-  await page.getByRole('menuitem', { name: 'Текущие дата и время', exact: true }).click();
+  await page.getByRole('treeitem', { name: 'Текущие дата и время', exact: true }).click();
   await expect(fx).toHaveAttribute('aria-pressed', 'true');
   await expect(page.getByRole('spinbutton')).toHaveCount(0);
   await fx.click();
@@ -441,34 +575,36 @@ test('filter literals and expressions use one outline with Fx after the other ac
   const textFrame = text!.locator(':scope > .field-segments');
   const textFx = text!.getByRole('button', { name: 'Подставить значение' });
   const textOperator = text!.locator('xpath=..').getByRole('combobox').first();
-  const textAppearance = await inputGeometry(textOperator);
-  expect(await inputGeometry(textFrame)).toEqual(textAppearance);
+  await expectSegmentStroke(textFrame, search, textOperator);
   await search.focus();
-  await expect(textFrame).toHaveCSS('outline-width', '2px');
-  await expect(search).toHaveCSS('box-shadow', 'none');
-  await expect(search).toHaveCSS('border-radius', '0px');
+  await expectNoOutline(textFrame);
+  await expectNoOutline(search);
+  await expect(search).toHaveCSS('border-start-end-radius', '0px');
   await expectRightmostFx(textFrame, textFx);
   await textFx.click();
   await expect(textFx).toHaveAttribute('aria-pressed', 'true');
   await expect(text!.getByRole('textbox')).toBeFocused();
   await expectRightmostFx(textFrame, textFx);
   await text!.getByRole('button', { name: /вставить поле/ }).click();
-  await page.getByRole('menuitem', { name: 'Функции', exact: true }).hover();
-  await page.getByRole('menuitem', { name: 'Текстовые', exact: true }).hover();
-  await page.getByRole('menuitem', { name: 'CONCAT(…)', exact: true }).click();
+  await page.getByRole('treeitem', { name: 'Функции', exact: true }).click();
+  await page.getByRole('treeitem', { name: 'Текстовые', exact: true }).click();
+  await page.getByRole('treeitem', { name: 'CONCAT(…)', exact: true }).click();
   await expect(text!.getByRole('textbox')).toHaveText('concat()');
   await textOperator.focus();
-  expect(await inputGeometry(textFrame)).toEqual(textAppearance);
+  await expect(textFrame).toHaveCSS('box-shadow', 'none');
+  await expect(
+    textFrame.locator(':scope > [data-slot="root"]:has(.expression-document)'),
+  ).not.toHaveCSS('box-shadow', 'none');
 
   const dateFrame = date!.locator(':scope > .field-segments');
   const dateFx = date!.getByRole('button', { name: 'Подставить значение' });
   const dateOperator = date!.locator('xpath=..').getByRole('combobox').first();
-  const dateAppearance = await inputGeometry(dateOperator);
-  expect(await inputGeometry(dateFrame)).toEqual(dateAppearance);
+  const temporal = dateFrame.locator('[data-slot="base"]:has([data-slot="segment"])');
+  await expectSegmentStroke(dateFrame, temporal, dateOperator);
   const calendar = date!.getByRole('button', { name: 'Календарь', exact: true });
   await date!.getByRole('spinbutton').first().click();
-  await expect(dateFrame).toHaveCSS('outline-width', '2px');
-  await expect(date!.locator('.field-temporal-control')).toHaveCSS('box-shadow', 'none');
+  await expectNoOutline(dateFrame);
+  await expect(temporal).not.toHaveCSS('box-shadow', 'none');
   const clear = date!.getByRole('button', { name: 'Очистить дату', exact: true });
   const [clearBounds, calendarBounds, dateFxBounds] = await Promise.all([
     clear.boundingBox(),
@@ -485,11 +621,14 @@ test('filter literals and expressions use one outline with Fx after the other ac
   await dateFx.click();
   await expect(date!.getByRole('textbox')).toBeFocused();
   await dateOperator.focus();
-  expect(await inputGeometry(dateFrame)).toEqual(dateAppearance);
+  await expect(dateFrame).toHaveCSS('box-shadow', 'none');
+  await expect(
+    dateFrame.locator(':scope > [data-slot="root"]:has(.expression-document)'),
+  ).not.toHaveCSS('box-shadow', 'none');
 
   const firstItem = array!.locator('[data-collection-row]').first();
   const arrayFx = array!.getByRole('button', { name: 'Подставить значение' });
-  await expectRightmostFx(firstItem, arrayFx);
+  await expectRightmostFx(firstItem.locator('.field-segments'), arrayFx);
   const durationFrame = duration!.locator(':scope > .field-segments');
   await expectRightmostFx(
     durationFrame,
@@ -501,3 +640,43 @@ test('filter literals and expressions use one outline with Fx after the other ac
   await expectRightmostFx(enumFrame, options!.getByRole('button', { name: 'Подставить значение' }));
   await expect(dialog.locator('.field-segments .field-segments')).toHaveCount(0);
 });
+
+for (const context of ['create', 'filters']) {
+  test(`native scalar segments meet the Fx edge in ${context} before and after toggling`, async ({
+    page,
+  }) => {
+    await page.goto(`${fixture}/tests/fixtures/workflow-expressions.html?kind=${context}&scalar`);
+    if (context === 'filters') await page.getByRole('button', { name: /Фильтры/ }).click();
+    const surface =
+      context === 'filters' ? page.getByRole('dialog') : page.locator('.node-settings');
+    const operands = surface.locator(
+      context === 'filters' ? '.condition-value' : '.workflow-value',
+    );
+    await expect(operands).toHaveCount(context === 'filters' ? 4 : 6);
+    for (const field of await operands.all()) {
+      const fx = field.locator('.workflow-fx-segment');
+      const group = fx.locator('..');
+      await expect(group).toHaveClass(/field-segments/);
+      const native = group
+        .locator(':scope > [data-slot="base"], :scope > [data-slot="root"] > [data-slot="base"]')
+        .first();
+      await expect(native).toBeVisible();
+      await surface.evaluate(async (element) => {
+        await Promise.all(element.getAnimations().map((animation) => animation.finished));
+      });
+      const bounds = await native.boundingBox();
+      const action = await fx.boundingBox();
+      expect(Math.abs(bounds!.x + bounds!.width - action!.x)).toBeLessThanOrEqual(1);
+      expect(bounds!.height).toBe(action!.height);
+      await expect(native).toHaveCSS('border-start-end-radius', '0px');
+      await expect(native).toHaveCSS('border-end-end-radius', '0px');
+      await expect(fx).toHaveCSS('border-start-start-radius', '0px');
+      await expect(fx).toHaveCSS('border-end-start-radius', '0px');
+      await fx.click();
+      await expect(fx).toHaveAttribute('aria-pressed', 'true');
+      expect((await fx.boundingBox())!.height).toBe(bounds!.height);
+      await fx.click();
+      await expect(native).toBeVisible();
+    }
+  });
+}

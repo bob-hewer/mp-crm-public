@@ -25,6 +25,9 @@ const metadata = object([
     filterOperators: ['eq', 'contains', 'is_null'],
   }),
   field('price', 'decimal'),
+  field('notes', 'long_text'),
+  field('phone', 'phone'),
+  field('suggested', 'short_text', { config: { options: [{ key: 'city', label: 'City' }] } }),
   field('quantity', 'integer'),
   field('startsAt', 'datetime'),
   field('duration', 'duration'),
@@ -67,16 +70,27 @@ const sources: WorkflowNode[] = [
 ];
 const fixtureOptions = new URLSearchParams(location.search);
 const kind = fixtureOptions.get('kind') ?? 'approval';
-const standaloneFilters = ref<Filter<unknown>[]>([
-  { field: 'name', op: 'contains', value: 'Сделка' },
+const scalarFilters: Filter<unknown>[] = [
+  { field: 'status', op: 'eq', value: 'open' },
+  { field: 'notes', op: 'eq', value: 'Text' },
+  { field: 'phone', op: 'eq', value: 'legacy' },
   { field: 'startsAt', op: 'eq', value: '2026-12-07T10:00:00Z' },
-  { field: 'quantity', op: 'in', value: [5, 10] },
-  { field: 'duration', op: 'eq', value: 3600 },
-  { field: 'status', op: 'in', value: ['open'] },
-]);
+];
+const standaloneFilters = ref<Filter<unknown>[]>(
+  fixtureOptions.has('scalar')
+    ? scalarFilters
+    : [
+        { field: 'name', op: 'contains', value: 'Сделка' },
+        { field: 'startsAt', op: 'eq', value: '2026-12-07T10:00:00Z' },
+        { field: 'quantity', op: 'in', value: [5, 10] },
+        { field: 'duration', op: 'eq', value: 3600 },
+        { field: 'status', op: 'in', value: ['open'] },
+      ],
+);
 const node = ref<WorkflowNode>({
   id: 'current',
-  kind: kind === 'read' || kind === 'http' || kind === 'form' ? kind : 'approval',
+  kind:
+    kind === 'read' || kind === 'create' || kind === 'http' || kind === 'form' ? kind : 'approval',
   label: 'Настройка шага',
   position: { x: 0, y: 0 },
   config:
@@ -87,43 +101,55 @@ const node = ref<WorkflowNode>({
           headerEntries: [],
           bodyEntries: [],
         }
-      : kind === 'read'
+      : kind === 'create'
         ? {
             objectKey: 'WorkItem',
-            recordId: { $ref: 'input.recordId' },
-            filters: fixtureOptions.has('preset')
-              ? [{ field: 'startsAt', op: 'eq', value: '2026-12-07T10:00:00Z' }]
-              : [{ field: 'quantity', op: 'eq', value: 5 }],
-            limit: 50,
-            offset: 0,
+            values: {
+              price: '12.30',
+              suggested: 'City',
+              notes: 'Text',
+              status: 'open',
+              phone: '+12025550123',
+              startsAt: '2026-12-07T10:00:00Z',
+            },
           }
-        : {
-            title: 'Заказ {{ trigger.name }}',
-            description: '',
-            assigneeId: null,
-            fields:
-              kind === 'form'
-                ? [
-                    {
-                      key: 'name',
-                      label: { $template: 'Имя {{ trigger.name }}' },
-                      kind: 'short_text',
-                    },
-                    {
-                      key: 'lines',
-                      label: 'Строки',
-                      kind: 'collection',
-                      columns: [
-                        {
-                          key: { $expr: '"amount"' },
-                          label: 'Сумма',
-                          kind: 'decimal',
-                        },
-                      ],
-                    },
-                  ]
-                : [],
-          },
+        : kind === 'read'
+          ? {
+              objectKey: 'WorkItem',
+              recordId: { $ref: 'input.recordId' },
+              filters: fixtureOptions.has('preset')
+                ? [{ field: 'startsAt', op: 'eq', value: '2026-12-07T10:00:00Z' }]
+                : [{ field: 'quantity', op: 'eq', value: 5 }],
+              limit: 50,
+              offset: 0,
+            }
+          : {
+              title: 'Заказ {{ trigger.name }}',
+              description: '',
+              assigneeId: null,
+              fields:
+                kind === 'form'
+                  ? [
+                      {
+                        key: 'name',
+                        label: { $template: 'Имя {{ trigger.name }}' },
+                        kind: 'short_text',
+                      },
+                      {
+                        key: 'lines',
+                        label: 'Строки',
+                        kind: 'collection',
+                        columns: [
+                          {
+                            key: { $expr: '"amount"' },
+                            label: 'Сумма',
+                            kind: 'decimal',
+                          },
+                        ],
+                      },
+                    ]
+                  : [],
+            },
 });
 const invalid = ref(false);
 const revision = ref(0);

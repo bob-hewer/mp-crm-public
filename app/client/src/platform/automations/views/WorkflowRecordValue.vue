@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, inject, onBeforeUnmount, ref, watch } from 'vue';
-import FieldEditor from '@core/fields/FieldEditor.vue';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
+import FieldControl from '@core/fields/FieldControl.vue';
 import { FieldInputError } from '@core/fields/contracts';
 import { fieldsPort } from '@core/runtime/ports';
 import { requireInjection } from '@core/runtime/injection';
@@ -12,7 +12,7 @@ import RelationInput from '@core/relations/views/RelationInput.vue';
 import ExpressionToggle from '@core/ui/ExpressionToggle.vue';
 import { fieldType } from '../application/reference-options';
 import WorkflowValue from './WorkflowValue.vue';
-import { workflowValidationAttemptKey } from '../application/workflow-validation';
+
 const props = defineProps<{
   modelValue: unknown;
   field: FieldDescriptor;
@@ -28,7 +28,6 @@ const relation = computed(() =>
 const error = ref<string>(),
   pending = ref<DraftEntry>();
 const bindingInvalid = ref(false);
-const attempted = inject(workflowValidationAttemptKey, ref(false));
 const entry = computed(
   () =>
     pending.value ??
@@ -73,6 +72,7 @@ function change(value: DraftEntry) {
     :sources="sources"
     :label="labels.field(object.key, field.key, field.labelKey)"
     :expected="fieldType(field, object)"
+    :literal-error="error ? labels.t(error) : undefined"
     :literal-default="field.valueSchema?.default ?? null"
     @update:model-value="emit('update:modelValue', $event)"
     @invalid="invalid"
@@ -94,18 +94,22 @@ function change(value: DraftEntry) {
         </template>
       </RelationInput>
     </template>
-    <template v-else #literal>
-      <FieldEditor
+    <template v-else #segmented-literal="{ fxLabel, toggleExpression, invalid: literalInvalid }">
+      <FieldControl
         options-purpose="authoring"
+        size="md"
         :field="field"
         :label="labels.field(object.key, field.key, field.labelKey)"
-        :entry="entry"
-        :error="attempted ? error : undefined"
+        :input="entry.state === 'null' ? '' : entry.input"
+        :control-draft="entry.controls"
+        :invalid="literalInvalid"
         :object-key="object.key"
         :model-revision="object.modelRevision"
-        hide-label
-        @change="change"
-      />
+        @change="change({ state: 'value', input: $event })"
+        @pending="change({ ...entry, controls: $event })"
+      >
+        <template #fx><ExpressionToggle :label="fxLabel" @click="toggleExpression" /></template>
+      </FieldControl>
     </template>
   </WorkflowValue>
 </template>

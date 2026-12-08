@@ -78,7 +78,12 @@ const record = (objectKey: string, name: string, id = crypto.randomUUID()): Reco
   updatedBy: null,
   deletedAt: null,
 });
-function setup(hydrated = false, cardinality: 'one' | 'many' = 'one', readonlyCard = false) {
+function setup(
+  hydrated = false,
+  cardinality: 'one' | 'many' = 'one',
+  readonlyCard = false,
+  extraTag?: RecordEnvelope,
+) {
   const relationField = field('related', cardinality === 'many' ? 'relation_many' : 'relation');
   const metadata = object([relationField]);
   if (readonlyCard) metadata.actions.update = false;
@@ -103,7 +108,11 @@ function setup(hydrated = false, cardinality: 'one' | 'many' = 'one', readonlyCa
   const previews = vi.fn(async () => ({
     [anchor.id]: { items: [target], total: 1, policyRevision: 1 },
   }));
-  const query = vi.fn(async () => ({ items: [target], total: 1, policyRevision: 1 }));
+  const query = vi.fn(async () => ({
+    items: extraTag ? [target, extraTag] : [target],
+    total: extraTag ? 2 : 1,
+    policyRevision: 1,
+  }));
   const labels = vi.fn(async () => ({ items: [], policyRevision: 1 }));
   const update = vi.fn(async () => anchor);
   const metadataRead = vi.fn(async () => targetMetadata);
@@ -123,8 +132,8 @@ function setup(hydrated = false, cardinality: 'one' | 'many' = 'one', readonlyCa
                   referencePresentation: { open: null, hasImage: false },
                 }),
               ],
-              total: 1,
-              complete: true,
+              total: extraTag ? 2 : 1,
+              complete: !extraTag,
               atVersion: revision,
               policyRevision: metadata.policyRevision,
               modelRevision: metadata.modelRevision,
@@ -156,6 +165,7 @@ function setup(hydrated = false, cardinality: 'one' | 'many' = 'one', readonlyCa
           metadata,
           relation,
           compact: !readonlyCard,
+          chips: Boolean(extraTag),
         });
     },
   });
@@ -225,6 +235,19 @@ it('loads a read-only relation page when the card collection opens beyond its hy
   expect(
     view.findAll('input').some((input) => input.element.value === 'Full collection title'),
   ).toBe(true);
+  expect(test.update).not.toHaveBeenCalled();
+});
+it('fills a read-only tag field from its authorized page when hydration provides a prefix', async () => {
+  const test = setup(true, 'many', true, record('Target', 'Second record'));
+  await flushPromises();
+  expect(test.query).toHaveBeenCalledOnce();
+  expect(view.findAll('[data-slot="itemText"]').map((tag) => tag.text())).toEqual([
+    'Original title',
+    'Second record',
+  ]);
+  test.deny();
+  await flushPromises();
+  expect(view.findAll('[data-slot="itemText"]')).toHaveLength(0);
   expect(test.update).not.toHaveBeenCalled();
 });
 it('keeps the rendered relation label throughout ordinary refresh and replaces it atomically; access errors clear it', async () => {
@@ -347,11 +370,11 @@ it('loads full membership only on edit and never emits a truncated prefix as loa
         [filterBuilderViewPort as symbol]: { template: '<div/>' },
         [recordCreationViewPort as symbol]: { resolve: () => undefined },
       },
-      stubs: { ImageValue: true, RouterLink: true },
+      stubs: { ImageValue: true, RouterLink: true, CopyValueButton: true },
     },
   });
   await flushPromises();
-  expect(view.text()).toContain('First');
+  expect(view.findAll('input').map(({ element }) => element.value)).toContain('First');
   expect(query).not.toHaveBeenCalled();
   expect(fieldValue).not.toHaveBeenCalled();
   expect(metadataRead).not.toHaveBeenCalled();

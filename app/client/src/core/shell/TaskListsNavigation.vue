@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import UFormField from '@nuxt/ui/components/FormField.vue';
+import NumericInput from '@core/fields/views/NumericInput.vue';
 import { translateUi, useUiText } from '@core/i18n/ui-text';
 import { computed, inject, ref } from 'vue';
 import { RouterLink, useRoute, useRouter } from 'vue-router';
@@ -411,15 +413,22 @@ function rowItems(record: RecordEnvelope) {
             :aria-label="uiText('folder')"
             :disabled="busy"
           />
-          <label
+          <UFormField
             v-if="
               dialog &&
               model(dialog.key)?.fields.some((f) => f.key === 'subtaskDepth' && f.api.write)
             "
-            class="grid gap-1 text-sm"
-            >{{ uiText('shellSubtaskLevels') }}
-            <UInput v-model="subtaskDepth" type="number" min="1" max="32" step="1" required />
-          </label>
+            :label="uiText('shellSubtaskLevels')"
+          >
+            <NumericInput
+              :model-value="String(subtaskDepth)"
+              min="1"
+              max="32"
+              step="1"
+              required
+              @update:model-value="subtaskDepth = Number($event)"
+            />
+          </UFormField>
           <UCheckbox
             v-if="
               dialog &&

@@ -1,6 +1,9 @@
 <script setup lang="ts">
 import type { FieldDescriptor } from '@core/metadata/contracts';
 import UInput from '@nuxt/ui/components/Input.vue';
+import UInputTags from '@nuxt/ui/components/InputTags.vue';
+import { vTagRows } from '../native-tag-rows';
+import ULink from '@nuxt/ui/components/Link.vue';
 import CopyValueButton from '@core/ui/CopyValueButton.vue';
 import { computed, inject } from 'vue';
 import { collectionPreviewContext } from '@core/ui/collection-preview-context';
@@ -8,6 +11,7 @@ import { fieldPlacementContext } from '@core/layouts/field-placement-context';
 import { safeWebUrl } from '../handlers/url-handler';
 import { formatPhone, phoneSettings, safeEmailUrl } from '../contact-values';
 import { usePhoneDefaults } from '../phone-defaults';
+import { fieldFocusClasses, type FieldSize } from '../field-theme';
 const placement = inject(fieldPlacementContext, undefined);
 const preview = inject(collectionPreviewContext, undefined);
 
@@ -16,6 +20,7 @@ const props = defineProps<{
   value: unknown;
   text: string;
   control?: boolean;
+  size?: FieldSize;
 }>();
 const defaults = usePhoneDefaults(() => props.field.resultType === 'multi_phone');
 const values = computed(() =>
@@ -37,26 +42,28 @@ function formatted(value: string) {
 </script>
 
 <template>
-  <div
+  <UInputTags
     v-if="placement?.collectionStyle === 'chips'"
-    class="collection-chips"
-    data-collection-preview
-    data-collection-wrap
+    v-tag-rows="{ total: values.length, limit: preview?.limit.value, disabled: true }"
+    :model-value="values"
+    :display-value="formatted"
+    :size="size"
+    disabled
+    variant="none"
+    :ui="{ input: 'hidden', itemDelete: 'hidden' }"
   >
-    <span
-      v-for="(item, index) in values"
-      :key="index"
-      data-collection-row
-      v-show="preview?.limit.value === undefined || index < preview.limit.value"
-      ><a
-        v-if="linked && href(item)"
+    <template v-if="linked" #item-text="{ item }">
+      <ULink
+        v-if="href(item)"
+        raw
         :href="href(item)"
         :target="webLink ? '_blank' : undefined"
         :rel="webLink ? 'noopener noreferrer' : undefined"
-        >{{ formatted(item) }}</a
-      ><template v-else>{{ formatted(item) }}</template></span
-    >
-  </div>
+        >{{ formatted(item) }}</ULink
+      >
+      <template v-else>{{ formatted(item) }}</template>
+    </template>
+  </UInputTags>
   <div v-else-if="control" class="collection-editor" data-collection-preview data-quiet="true">
     <div
       v-for="(item, index) in values"
@@ -65,52 +72,56 @@ function formatted(value: string) {
       data-collection-row
       v-show="preview?.limit.value === undefined || index < preview.limit.value"
     >
+      <div v-if="linked && href(item)" class="flex min-w-0 items-center gap-1">
+        <ULink
+          :href="href(item)"
+          :target="webLink ? '_blank' : undefined"
+          :rel="webLink ? 'noopener noreferrer' : undefined"
+          class="field-link min-w-0 grow truncate"
+          >{{ formatted(item) }}</ULink
+        >
+        <CopyValueButton v-if="field.copyable" :size="size" :value="formatted(item)" />
+      </div>
       <UInput
+        v-else
         :model-value="formatted(item)"
-        size="md"
+        :size="size"
         variant="none"
         readonly
         disabled
         class="field-input-control"
         data-quiet="true"
-        :ui="{ base: linked && href(item) ? 'text-transparent' : undefined }"
+        :ui="{ base: fieldFocusClasses.dormant }"
       >
-        <a
-          v-if="linked && href(item)"
-          :href="href(item)"
-          :target="webLink ? '_blank' : undefined"
-          :rel="webLink ? 'noopener noreferrer' : undefined"
-          class="field-link truncate"
-          >{{ formatted(item) }}</a
-        >
         <template #trailing
-          ><CopyValueButton v-if="field.copyable" :value="formatted(item)"
+          ><CopyValueButton v-if="field.copyable" :size="size" :value="formatted(item)"
         /></template>
       </UInput>
     </div>
     <UInput
       v-if="!values.length"
       model-value=""
-      size="md"
+      :size="size"
       variant="none"
       readonly
       disabled
+      :ui="{ base: fieldFocusClasses.dormant }"
       class="field-input-control"
       data-quiet="true"
     />
   </div>
   <div v-else-if="values.length" class="array-value">
     <div v-for="(item, index) in values" :key="`${item}:${index}`" class="array-editor__row">
-      <a
+      <ULink
         v-if="linked && href(item)"
         class="field-link grow"
         :href="href(item)"
         :target="webLink ? '_blank' : undefined"
         :rel="webLink ? 'noopener noreferrer' : undefined"
-        >{{ formatted(item) }}</a
+        >{{ formatted(item) }}</ULink
       >
       <span v-else class="grow">{{ formatted(item) }}</span>
-      <CopyValueButton v-if="field.copyable" :value="formatted(item)" />
+      <CopyValueButton v-if="field.copyable" :size="size" :value="formatted(item)" />
     </div>
   </div>
   <span v-else>{{ text }}</span>

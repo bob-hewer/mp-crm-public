@@ -2,13 +2,13 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
 import { mount } from '@vue/test-utils';
-import { defineComponent, h, ref } from 'vue';
+import { ref } from 'vue';
 import RecordForm from '@core/forms/RecordForm.vue';
 import ArrayEditor from '@core/fields/views/ArrayEditor.vue';
 import { createFieldRuntime } from '../../src/bootstrap/register-fields';
 import { fieldsPort, recordsPort } from '@core/runtime/ports';
 import { compileDraft, type ControlDraft, type DraftEntry } from '@core/forms/record-draft';
-import { field, object } from './fixtures';
+import { field, fieldEditorEnvironment, object } from './fixtures';
 beforeEach(() => setActivePinia(createPinia()));
 vi.mock('@core/i18n/use-labels', () => ({
   useLabels: () => ({
@@ -18,32 +18,15 @@ vi.mock('@core/i18n/use-labels', () => ({
     timeZone: ref('UTC'),
   }),
 }));
-vi.mock('@nuxt/ui/components/Input.vue', () => ({
-  default: defineComponent({
-    inheritAttrs: false,
-    props: ['modelValue'],
-    emits: ['update:modelValue'],
-    setup(props, { emit, attrs, slots }) {
-      return () =>
-        h('div', [
-          h('input', {
-            ...attrs,
-            value: props.modelValue,
-            onInput: (event: Event) =>
-              emit('update:modelValue', (event.target as HTMLInputElement).value),
-          }),
-          h('div', { 'data-slot': 'trailing' }, slots['trailing']?.()),
-        ]);
-    },
-  }),
-}));
-vi.mock('@nuxt/ui/components/Button.vue', () => ({
-  default: { template: '<button type="button"><slot /></button>' },
-}));
+vi.mock('@nuxt/ui/components/Icon.vue', () => ({ default: { template: '<span />' } }));
 vi.mock('@nuxt/ui/components/Badge.vue', () => ({ default: { template: '<span />' } }));
 vi.mock('@core/forms/PreviewFieldValue.vue', () => ({ default: { template: '<span />' } }));
 const runtime = createFieldRuntime();
-const global = { provide: { [fieldsPort as symbol]: runtime, [recordsPort as symbol]: {} } };
+const { plugins } = fieldEditorEnvironment();
+const global = {
+  plugins,
+  provide: { [fieldsPort as symbol]: runtime, [recordsPort as symbol]: {} },
+};
 const model = object([field('links', 'multi_url')]);
 function form(initialEntries?: Record<string, DraftEntry>) {
   return mount(RecordForm, {
@@ -62,7 +45,7 @@ describe('nested collection input belongs to the field draft', () => {
     const restored = form({ links: { input: '[]', state: 'value', controls: entry } });
     expect((restored.get('input').element as HTMLInputElement).value).toBe('https://example.com');
     expect(restored.vm.collect()).toEqual({ links: ['https://example.com'] });
-    await restored.getComponent(ArrayEditor).get('button').trigger('click');
+    await restored.getComponent(ArrayEditor).get('button[aria-label="add"]').trigger('click');
     expect(restored.vm.collect()).toEqual({ links: ['https://example.com'] });
     expect(restored.getComponent(ArrayEditor).findAll('input')).toHaveLength(2);
     restored.unmount();
@@ -116,7 +99,7 @@ describe('nested collection input belongs to the field draft', () => {
     const wrapper = mount(RecordForm, {
       global,
       props: {
-        descriptor: model,
+        descriptor: object([field('links', 'multi_url', { required: true })]),
         original: { links: ['https://first.example', 'https://second.example'] },
       },
     });

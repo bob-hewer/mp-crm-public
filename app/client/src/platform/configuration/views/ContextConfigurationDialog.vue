@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import FieldTheme from '@core/fields/FieldTheme.vue';
 import { LocalizedError } from '@core/i18n/localized-error';
 import { computed, ref, watch } from 'vue';
 import UModal from '@nuxt/ui/components/Modal.vue';
@@ -116,93 +117,95 @@ function created(key: string) {
 </script>
 
 <template>
-  <FieldDialog
-    v-if="request && bundle && capabilities && entity && directField"
-    :open="true"
-    :entity="entity"
-    :bundle="bundle"
-    :types="types.filter((type) => !['relation', 'relation_many'].includes(type.key))"
-    :envelope-fields="capabilities.envelopeFields"
-    :settings-policy="
-      fieldSettingsPolicy(
-        capabilities,
-        entity.key,
-        fieldKey,
-        fieldKey ? entity.fields[fieldKey] : undefined,
-      )
-    "
-    :field-key="fieldKey"
-    :field-label="
-      fieldKey ? bundle.translations[locale]?.entities[entity.key]?.fields[fieldKey] : undefined
-    "
-    :persist="saveField"
-    @update:open="!$event && close()"
-  />
-  <RelationsEditor
-    :protected-relations="capabilities?.protectedRelations"
-    :relation-policies="capabilities?.relationSettingsPolicy"
-    v-else-if="request && bundle && capabilities && entity && directRelation"
-    contextual
-    :entity="relation?.entity ?? entity"
-    :bundle="bundle"
-    :relation-key="relation?.key"
-    :context-object-key="request.objectKey"
-    :context-field-key="request.key"
-    :persist="persist"
-    @close="close"
-  />
-  <UModal
-    v-else-if="request"
-    :open="true"
-    :title="
-      request.kind === 'object' && request.create
-        ? labels.t('metadataNewObject')
-        : labels
-            .t('objectSettingsNamed')
-            .replace('{name}', () => labels.entity(request?.objectKey ?? ''))
-    "
-    :ui="{ content: 'top-4 -translate-y-0 max-h-[calc(100dvh-2rem)] sm:max-w-5xl' }"
-    @update:open="closeObject"
-  >
-    <template #body>
-      <ErrorState
-        v-if="loadError"
-        :error="loadError"
-        @retry="
-          draft.reload();
-          draft.capabilities.refetch();
-        "
-      />
-      <LoadingState v-else-if="!bundle || !capabilities" />
-      <EntityCreatePage
-        v-else-if="request.kind === 'object' && request.create"
-        embedded
-        :navigation="request.navigation"
-        @created="created"
-      />
-      <template v-else-if="entity && request.kind === 'object'">
-        <div class="flex items-center justify-between">
-          <ConfigurationSaveStatus />
-          <MetadataLifecycleActions
-            v-if="entity.persistence !== 'system' && !entity.serviceManaged"
-            :target="{ kind: 'object', objectKey: entity.key, key: entity.key }"
-            :archived="entity.archived"
-            :allow-archive="capabilities.objectSettingsPolicy?.[entity.key]?.archive"
-            :allow-delete="capabilities.objectSettingsPolicy?.[entity.key]?.delete"
-          />
-        </div>
-        <EntityEditor
-          :key="entity.key"
-          :entity="entity"
-          :bundle="bundle"
-          :types="types"
-          :prepare-pipeline="draft.save"
-          @change="draft.change"
-          @save="draft.save"
-          @pipeline-change="draft.reload"
+  <FieldTheme size="md" settings>
+    <FieldDialog
+      v-if="request && bundle && capabilities && entity && directField"
+      :open="true"
+      :entity="entity"
+      :bundle="bundle"
+      :types="types.filter((type) => !['relation', 'relation_many'].includes(type.key))"
+      :envelope-fields="capabilities.envelopeFields"
+      :settings-policy="
+        fieldSettingsPolicy(
+          capabilities,
+          entity.key,
+          fieldKey,
+          fieldKey ? entity.fields[fieldKey] : undefined,
+        )
+      "
+      :field-key="fieldKey"
+      :field-label="
+        fieldKey ? bundle.translations[locale]?.entities[entity.key]?.fields[fieldKey] : undefined
+      "
+      :persist="saveField"
+      @update:open="!$event && close()"
+    />
+    <RelationsEditor
+      :protected-relations="capabilities?.protectedRelations"
+      :relation-policies="capabilities?.relationSettingsPolicy"
+      v-else-if="request && bundle && capabilities && entity && directRelation"
+      contextual
+      :entity="relation?.entity ?? entity"
+      :bundle="bundle"
+      :relation-key="relation?.key"
+      :context-object-key="request.objectKey"
+      :context-field-key="request.key"
+      :persist="persist"
+      @close="close"
+    />
+    <UModal
+      v-else-if="request"
+      :open="true"
+      :title="
+        request.kind === 'object' && request.create
+          ? labels.t('metadataNewObject')
+          : labels
+              .t('objectSettingsNamed')
+              .replace('{name}', () => labels.entity(request?.objectKey ?? ''))
+      "
+      :ui="{ content: 'top-4 -translate-y-0 max-h-[calc(100dvh-2rem)] sm:max-w-5xl' }"
+      @update:open="closeObject"
+    >
+      <template #body>
+        <ErrorState
+          v-if="loadError"
+          :error="loadError"
+          @retry="
+            draft.reload();
+            draft.capabilities.refetch();
+          "
         />
+        <LoadingState v-else-if="!bundle || !capabilities" />
+        <EntityCreatePage
+          v-else-if="request.kind === 'object' && request.create"
+          embedded
+          :navigation="request.navigation"
+          @created="created"
+        />
+        <template v-else-if="entity && request.kind === 'object'">
+          <div class="flex items-center justify-between">
+            <ConfigurationSaveStatus />
+            <MetadataLifecycleActions
+              v-if="entity.persistence !== 'system' && !entity.serviceManaged"
+              :target="{ kind: 'object', objectKey: entity.key, key: entity.key }"
+              :archived="entity.archived"
+              :allow-archive="capabilities.objectSettingsPolicy?.[entity.key]?.archive"
+              :allow-delete="capabilities.objectSettingsPolicy?.[entity.key]?.delete"
+            />
+          </div>
+          <EntityEditor
+            :key="entity.key"
+            :entity="entity"
+            :bundle="bundle"
+            :types="types"
+            :prepare-pipeline="draft.save"
+            @change="draft.change"
+            @save="draft.save"
+            @pipeline-change="draft.reload"
+          />
+        </template>
+        <EmptyState v-else :message="labels.t('settingsNotFound')" />
       </template>
-      <EmptyState v-else :message="labels.t('settingsNotFound')" />
-    </template>
-  </UModal>
+    </UModal>
+  </FieldTheme>
 </template>

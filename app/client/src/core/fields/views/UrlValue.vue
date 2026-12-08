@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue';
+import ULink from '@nuxt/ui/components/Link.vue';
 import type { FieldDescriptor } from '@core/metadata/contracts';
 import { safeWebUrl } from '../handlers/url-handler';
 
@@ -12,13 +13,14 @@ const href = computed(() => safeWebUrl(props.value));
 </script>
 
 <template>
-  <a
+  <ULink
     v-if="href"
     :href="href"
     target="_blank"
     rel="noopener noreferrer"
+    raw
     class="field-link break-all"
-    >{{ text }}</a
+    >{{ text }}</ULink
   >
   <span v-else>{{ text }}</span>
 </template>

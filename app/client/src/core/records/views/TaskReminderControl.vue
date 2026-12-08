@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import NumericInput from '@core/fields/views/NumericInput.vue';
 import {
   computed,
   nextTick,
@@ -12,7 +13,6 @@ import {
 } from 'vue';
 import { Temporal } from 'temporal-polyfill';
 import UButton from '@nuxt/ui/components/Button.vue';
-import UInput from '@nuxt/ui/components/Input.vue';
 import DateEditor from '@core/fields/views/DateEditor.vue';
 import type { ObjectDescriptor } from '@core/metadata/contracts';
 import type { RecordEnvelope, RecordValues } from '../contracts';
@@ -272,7 +272,7 @@ async function save() {
         >
       </template>
     </FieldErrorTooltip>
-    <div class="flex items-center gap-1 text-sm">
+    <div class="flex items-center gap-1 text-sm text-highlighted">
       <span>{{ t('taskReminders') }}</span>
       <UButton
         size="xs"
@@ -310,9 +310,8 @@ async function save() {
       </div>
       <div v-if="row.preset === 'custom'" class="grid grid-cols-[minmax(3rem,1fr)_1fr_2fr] gap-1">
         <FieldErrorTooltip v-slot="{ invalid, describedBy }" :error="rowError(row)">
-          <UInput
+          <NumericInput
             v-model="row.minutes"
-            type="number"
             min="0"
             :max="43200 / row.unit"
             :aria-label="t('taskReminderMinutes')"

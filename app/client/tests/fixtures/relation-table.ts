@@ -33,16 +33,28 @@ const rows = ref([row(1, 'Первая запись'), row(2, 'Пустая за
 const targets = Array.from({ length: 8 }, (_, index) =>
   row(index + 10, `Связанная запись ${index + 1}`),
 );
-const filterMode = new URLSearchParams(location.search).has('filters');
+const params = new URLSearchParams(location.search);
+const filterMode = params.has('filters');
+const polymorphicMode = params.has('polymorphic');
+const otherTargets = targets.map((item, index) => ({
+  ...item,
+  objectKey: 'OtherItem',
+  values: { name: `Другая запись ${index + 1}` },
+}));
 const reference = (target: RecordEnvelope) => ({
   objectKey: target.objectKey,
   recordId: target.id,
 });
-const filters = ref<Filter[]>([
-  { field: 'single', op: 'eq', value: reference(targets[0]!) },
-  { field: 'single', op: 'in', value: targets.slice(0, 2).map(reference) },
-  { field: 'many', op: 'has', value: reference(targets[1]!) },
-]);
+const filters = ref<Filter[]>(
+  polymorphicMode
+    ? [{ field: 'single', op: 'in', value: [reference(targets[0]!), reference(otherTargets[0]!)] }]
+    : [
+        { field: 'single', op: 'eq', value: reference(targets[0]!) },
+        { field: 'single', op: 'in', value: targets.slice(0, 2).map(reference) },
+        { field: 'many', op: 'has', value: reference(targets[1]!) },
+      ],
+);
+
 let selected = targets.map((item) => item.id);
 const metadata = object([
   field(),
@@ -53,9 +65,9 @@ metadata.relations = ['single', 'many'].map((key) => ({
   sourceObject: 'WorkItem',
   key,
   field: key,
-  kind: key === 'many' ? 'many_to_many' : 'many_to_one',
+  kind: key === 'many' ? 'many_to_many' : polymorphicMode ? 'polymorphic_to_one' : 'many_to_one',
   direction: 'forward',
-  relatedObjects: ['WorkItem'],
+  relatedObjects: polymorphicMode && key === 'single' ? ['WorkItem', 'OtherItem'] : ['WorkItem'],
   cardinality: key === 'many' ? 'many' : 'one',
 }));
 const saved = ref('Ничего не сохранено');
@@ -67,6 +79,7 @@ const http: IHttpClient = {
           anchors?: { recordId: string }[];
           anchor?: { recordId: string };
           ids?: string[];
+          relatedObject?: string;
           values?: Record<string, unknown>;
           query?: { search?: string };
         }
@@ -93,19 +106,24 @@ const http: IHttpClient = {
     if (path === '/api/relations/filter-candidates')
       return decoder.parse(
         page(
-          targets.filter((item) => String(item.values['name']).includes(body?.query?.search ?? '')),
+          (body?.relatedObject === 'OtherItem' ? otherTargets : targets).filter((item) =>
+            String(item.values['name']).includes(body?.query?.search ?? ''),
+          ),
         ),
       );
     if (path.endsWith('/candidates'))
       return decoder.parse(page(targets.filter((item) => !selected.includes(item.id))));
     if (path.endsWith('/labels'))
       return decoder.parse({
-        items: targets
+        items: (path.includes('/OtherItem/') ? otherTargets : targets)
           .filter((item) => body?.ids?.includes(item.id))
           .map((item) => ({ id: item.id, label: item.values['name'] })),
       });
     if (path.includes('/changes?')) return decoder.parse({ record: rows.value[0], fields: [] });
-    if (path.includes('/metadata/objects/')) return decoder.parse(metadata);
+    if (path.includes('/metadata/objects/'))
+      return decoder.parse(
+        path.endsWith('/OtherItem') ? { ...metadata, key: 'OtherItem' } : metadata,
+      );
     if (options?.method === 'PATCH') {
       saved.value = JSON.stringify(body?.values);
       if (Array.isArray(body?.values?.['many']))

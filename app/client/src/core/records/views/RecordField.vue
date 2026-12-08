@@ -11,6 +11,8 @@ import { useLabels } from '@core/i18n/use-labels';
 import PreviewFieldValue from '@core/forms/PreviewFieldValue.vue';
 import { recordPreviewContext } from '@core/forms/use-record-preview';
 import CopyValueButton from '@core/ui/CopyValueButton.vue';
+import UFormField from '@nuxt/ui/components/FormField.vue';
+import UIcon from '@nuxt/ui/components/Icon.vue';
 import RecordFieldShell from '@core/ui/RecordFieldShell.vue';
 import WorkingHoursControl from '@core/resources/WorkingHoursControl.vue';
 import InlineFieldEditor from './InlineFieldEditor.vue';
@@ -69,6 +71,12 @@ const canCopy = computed(
     !Array.isArray(value.value) &&
     !['relation', 'relation_many', 'enum', 'multi_enum'].includes(props.field.resultType),
 );
+const horizontal = computed(
+  () => placement?.value.height === 0.5 || placement?.value.labelPosition === 'left',
+);
+const showLabel = computed(() => !props.heading && !props.hideLabel && !placement?.value.hideTitle);
+const copyAtLabel = computed(() => canCopy.value && showLabel.value && !horizontal.value);
+const saveStatus = ref<'saving' | 'saved'>();
 const copyText = computed(() => {
   if (props.field.resultType !== 'phone') return String(value.value);
   return formatPhone(
@@ -136,25 +144,44 @@ async function save(
 </script>
 
 <template>
-  <RecordFieldShell
+  <UFormField
+    :as="RecordFieldShell"
     :address="{ objectKey: metadata.key, recordId: record.id, fieldKey: field.key }"
+    :label="showLabel ? fieldLabel : undefined"
+    :required="showLabel && ruleState.required"
+    :orientation="horizontal ? 'horizontal' : 'vertical'"
+    size="sm"
+    :ui="{
+      wrapper: 'record-field-heading',
+      container: 'record-field-body mt-0 min-w-0',
+      label: 'truncate',
+    }"
     :class="{ 'record-title-field': heading, 'record-field--interactive': canEdit }"
     :data-field-key="field.key"
-    :data-label-position="field.type === 'rich_text' ? 'top' : placement?.labelPosition"
-    :data-hide-title="placement?.hideTitle || undefined"
+    :data-label-position="horizontal ? 'left' : 'top'"
+    :data-hide-title="!showLabel || undefined"
   >
-    <div class="record-field-heading">
-      <span v-if="!heading && !hideLabel" class="text-sm font-medium" :title="fieldLabel">{{
-        fieldLabel
-      }}</span>
-      <span v-else class="sr-only">{{ fieldLabel }}</span>
+    <template
+      v-if="
+        copyAtLabel ||
+        (showLabel && (saveStatus || record.pendingCalculations?.includes(field.key)))
+      "
+      #hint
+    >
+      <CopyValueButton v-if="copyAtLabel" :value="copyText" always-visible />
+      <span v-if="saveStatus" class="inline-flex" role="status" :aria-label="labels.t(saveStatus)">
+        <UIcon
+          :name="saveStatus === 'saving' ? 'i-tabler-loader-2' : 'i-tabler-check'"
+          :class="saveStatus === 'saving' ? 'animate-spin' : 'text-success'"
+        />
+      </span>
       <span
         v-if="record.pendingCalculations?.includes(field.key)"
         role="status"
         class="ml-2 text-xs text-muted"
         >{{ uiText('recordsRecalculationIncomplete') }}</span
       >
-    </div>
+    </template>
     <WorkingHoursControl
       v-if="
         field.key === 'workingHours' && ['PlanningResource', 'Performer'].includes(metadata.key)
@@ -185,13 +212,17 @@ async function save(
       @save="save"
       @cancel="cancel"
       @settled="emit('settled')"
+      @status="saveStatus = $event"
     >
       <template #trailing="{ focused }">
         <CopyValueButton
-          v-if="canCopy && !focused"
+          v-if="!heading && canCopy && !copyAtLabel && !focused"
           :value="copyText"
-          :always-visible="heading || field.resultType === 'phone'"
+          :always-visible="field.resultType === 'phone'"
         />
+      </template>
+      <template v-if="heading && field.copyable" #after-control="{ input }">
+        <CopyValueButton v-if="input" :value="String(input)" always-visible />
       </template>
     </InlineFieldEditor>
     <ImageValue
@@ -219,7 +250,8 @@ async function save(
           :value="value"
           :object-key="metadata.key"
           :record-id="record.id"
+          :copy="!copyAtLabel"
       /></span>
     </component>
-  </RecordFieldShell>
+  </UFormField>
 </template>

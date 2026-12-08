@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import UButton from '@nuxt/ui/components/Button.vue';
 import { useUiText } from '@core/i18n/ui-text';
 import { computed, watch } from 'vue';
 import { useQuery } from '@tanstack/vue-query';
@@ -74,7 +75,11 @@ watch(
   >
     <template #heading>
       <UDropdownMenu :items="options">
-        <button
+        <UButton
+          color="neutral"
+          variant="link"
+          size="sm"
+          :ui="{ base: 'p-0 focus-visible:outline-1' }"
           type="button"
           class="pipeline-model-selector"
           :aria-label="uiText('pipelinesRecordPipeline')"
@@ -82,7 +87,7 @@ watch(
         >
           <strong class="truncate">{{ model.name }}</strong
           ><AppIcon name="chevron-down" :size="16" />
-        </button>
+        </UButton>
       </UDropdownMenu>
     </template>
   </PipelineStageStrip>

@@ -1,4 +1,5 @@
 import { nextTick, ref, watch, type ComponentPublicInstance } from 'vue';
+import { editableFieldControl } from '@core/ui/focus-field-control';
 
 /** Preserve the selected date/time segment when its editing tree is activated. */
 export function useDormantControl(dormant: () => boolean | undefined) {
@@ -34,7 +35,9 @@ export function useDormantControl(dormant: () => boolean | undefined) {
               ? element.getAttribute('data-segment') === segment
               : element.getAttribute('aria-label') === label,
         );
-        target?.focus();
+        (
+          target ?? (after instanceof HTMLElement ? editableFieldControl(after) : undefined)
+        )?.focus();
       });
     },
     { flush: 'pre' },

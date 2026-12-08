@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import UFormField from '@nuxt/ui/components/FormField.vue';
 import { LocalizedError } from '@core/i18n/localized-error';
 import { useUiText } from '@core/i18n/ui-text';
 import { computed, ref, shallowRef, watch } from 'vue';
@@ -233,25 +234,25 @@ watch(
               uiText('relationMiniTableDefault')
             }}</RouterLink>
           </div>
-          <div class="grid gap-4 sm:grid-cols-2">
-            <label class="grid gap-2 text-sm"
-              >{{ uiText('label')
-              }}<UInput
+          <div class="grid gap-4 settings-field-grid">
+            <UFormField :label="uiText('label')">
+              <UInput
                 v-model="draft.label"
                 :aria-label="uiText('settingsCatalogName')"
                 :disabled="Boolean(draft.owner)"
                 required
                 maxlength="120"
-            /></label>
-            <label class="grid gap-2 text-sm"
-              >{{ uiText('key')
-              }}<UInput
+              />
+            </UFormField>
+            <UFormField :label="uiText('key')">
+              <UInput
                 v-model="draft.key"
                 :aria-label="uiText('settingsCatalogKey')"
                 :disabled="!isNew"
                 pattern="[a-z][a-z0-9_]{0,62}"
                 required
-            /></label>
+              />
+            </UFormField>
           </div>
           <UCheckbox
             v-model="draft.active"

@@ -5,8 +5,11 @@ import { publicErrorDescription } from '@core/ui/notification-diagnostics';
 
 import { computed, inject, nextTick, onBeforeUnmount, ref, useSlots, watch } from 'vue';
 import USelect from '@nuxt/ui/components/Select.vue';
-import UInput from '@nuxt/ui/components/Input.vue';
-import UTextarea from '@nuxt/ui/components/Textarea.vue';
+import UFormField from '@nuxt/ui/components/FormField.vue';
+import FieldTextarea from '@core/fields/FieldTextarea.vue';
+import NumericInput from '@core/fields/views/NumericInput.vue';
+import FieldTheme from '@core/fields/FieldTheme.vue';
+import type { FieldSize } from '@core/fields/field-theme';
 import ExpressionToggle from '@core/ui/ExpressionToggle.vue';
 import FieldSegments from '@core/ui/FieldSegments.vue';
 import type { ExpressionMenuItem } from '@core/ui/expression-menu';
@@ -22,6 +25,7 @@ import {
 } from '../application/workflow-expression';
 import WorkflowExpression from './WorkflowExpression.vue';
 const uiText = useUiText();
+defineOptions({ inheritAttrs: false });
 const props = defineProps<{
   modelValue: unknown;
   sources: ReferenceOption[];
@@ -32,7 +36,9 @@ const props = defineProps<{
   structured?: boolean;
   expected?: ValueType;
   literalDefault?: unknown;
+  literalError?: string;
   menuItems?: ExpressionMenuItem[];
+  size?: FieldSize;
 }>();
 const emit = defineEmits<{ 'update:modelValue': [unknown]; invalid: [boolean] }>();
 const slots = useSlots();
@@ -48,7 +54,10 @@ const binding = computed(() => workflowBinding(props.modelValue));
 type LiteralMode = 'text' | 'number' | 'boolean' | 'json';
 function literalMode(value: unknown): LiteralMode {
   if (props.textOnly) return 'text';
-  if (typeof value === 'number' || ['integer', 'number'].includes(expected.value?.kind ?? ''))
+  if (
+    typeof value === 'number' ||
+    ['integer', 'number', 'decimal', 'currency'].includes(expected.value?.kind ?? '')
+  )
     return 'number';
   if (typeof value === 'boolean' || expected.value?.kind === 'boolean') return 'boolean';
   if (value !== null && typeof value === 'object' && !workflowBinding(value)) return 'json';
@@ -117,18 +126,22 @@ function changeExpression(value: string) {
   lastExpression = JSON.stringify(next);
   update(next);
 }
-const json = ref('');
-let lastJsonValue = '';
+const json = ref(literalDraft.value == null ? '' : JSON.stringify(literalDraft.value));
+const numberDraft = ref(String(literalDraft.value ?? ''));
+const exactNumber = computed(() => ['decimal', 'currency'].includes(expected.value?.kind ?? ''));
+let lastLiteralValue = JSON.stringify(literalDraft.value);
 const numberError = ref('');
 watch(
-  () => JSON.stringify(props.modelValue),
-  () => {
-    const serialized = JSON.stringify(props.modelValue) ?? '';
-    if (serialized !== lastJsonValue) json.value = props.modelValue == null ? '' : serialized;
-    lastJsonValue = serialized;
+  () => props.modelValue,
+  (value) => {
+    if (workflowBinding(value)) return;
+    const serialized = JSON.stringify(value);
+    if (serialized === lastLiteralValue) return;
+    lastLiteralValue = serialized;
+    json.value = value == null ? '' : serialized;
+    numberDraft.value = String(value ?? '');
     numberError.value = '';
   },
-  { immediate: true },
 );
 function parsedJson(): unknown {
   if (!json.value.trim()) return null;
@@ -151,11 +164,16 @@ const jsonError = computed(() => {
 const error = computed(() => bindingError(props.modelValue, props.sources, expected.value));
 const visibleError = computed(() =>
   attempted.value
-    ? error.value || (mode.value === 'json' ? jsonError.value : '') || numberError.value
+    ? error.value ||
+      (!binding.value && props.literalError) ||
+      (mode.value === 'json' ? jsonError.value : mode.value === 'number' ? numberError.value : '')
     : undefined,
 );
 const invalid = computed(
-  () => !!error.value || (mode.value === 'json' && !!jsonError.value) || !!numberError.value,
+  () =>
+    !!error.value ||
+    (mode.value === 'json' && !!jsonError.value) ||
+    (mode.value === 'number' && !!numberError.value),
 );
 watch(invalid, (value) => emit('invalid', value), { immediate: true });
 onBeforeUnmount(() => emit('invalid', false));
@@ -167,111 +185,124 @@ function changeJson(value: string | number) {
   } catch {
     return;
   }
-  lastJsonValue = JSON.stringify(parsed) ?? '';
+  lastLiteralValue = JSON.stringify(parsed);
   update(parsed);
+}
+function updateNumber(value: string | number | null) {
+  lastLiteralValue = JSON.stringify(value);
+  numberError.value = '';
+  update(value);
 }
 function literal(raw: unknown) {
   const value = String(raw ?? '');
   if (mode.value === 'number') {
+    numberDraft.value = value;
     if (value === '') {
-      update(null);
+      updateNumber(null);
       return;
     }
-    const number = Number(value);
-    if (!Number.isFinite(number)) {
+    if (exactNumber.value) {
+      if (/^-?(?:\d+(?:[.,]\d+)?|[.,]\d+)$/.test(value)) {
+        updateNumber(value.replace(',', '.'));
+      } else numberError.value = translateUi('automationsEnterAFiniteNumber');
+      return;
+    }
+    const number = Number(value.replace(',', '.'));
+    if (
+      !Number.isFinite(number) ||
+      (expected.value?.kind === 'integer' && !Number.isSafeInteger(number))
+    ) {
       numberError.value = translateUi('automationsEnterAFiniteNumber');
       return;
     }
-    update(number);
+    updateNumber(number);
   } else update(mode.value === 'boolean' ? value === 'true' : value);
 }
 </script>
 <template>
-  <div ref="valueControl" class="workflow-value min-w-0 space-y-1.5">
-    <span v-if="!hideLabel" class="text-xs font-medium">{{ label }}</span>
-    <WorkflowExpression
-      v-if="binding"
-      :fx-label="uiText('automationsValue1Expression', label)"
-      @toggle-expression="toggleExpression"
-      ref="expressionEditor"
-      :model-value="expressionDraft"
-      :sources="sources"
-      :menu-items="menuItems"
-      :expected="expected"
-      :label="label"
-      :placeholder="placeholder"
-      :error="visibleError"
-      @update:model-value="changeExpression"
-    />
-    <slot
-      v-else-if="slots['segmented-literal']"
-      name="segmented-literal"
-      :value="modelValue"
-      :update="update"
-      :fx-label="uiText('automationsValue1Expression', label)"
-      :toggle-expression="toggleExpression"
-      :invalid="Boolean(visibleError)"
-    />
-    <FieldSegments v-else input :aria-label="label" :invalid="Boolean(visibleError)">
-      <slot v-if="slots.literal" name="literal" :value="modelValue" :update="update" />
-      <UTextarea
-        v-else-if="mode === 'json'"
-        :model-value="json"
-        :aria-label="uiText('automationsJsonFieldLabel', label)"
-        :placeholder="placeholder"
-        variant="none"
-        class="w-full resize-none font-mono"
-        :rows="1"
-        autoresize
-        size="md"
-        @update:model-value="changeJson"
-      />
-      <USelect
-        v-else-if="mode === 'boolean'"
-        :aria-label="label"
-        :model-value="modelValue == null ? undefined : String(modelValue)"
-        :placeholder="placeholder"
-        :items="[
-          { value: 'true', label: uiText('yes') },
-          { value: 'false', label: uiText('no') },
-        ]"
-        class="w-full"
-        variant="none"
-        size="md"
-        @update:model-value="literal"
-        @keydown.delete.prevent="update(null)"
-      />
-      <UInput
-        v-else-if="mode === 'number'"
-        :aria-label="label"
-        :placeholder="placeholder"
-        type="number"
-        step="any"
-        :model-value="String(modelValue ?? '')"
-        class="w-full"
-        variant="none"
-        size="md"
-        @update:model-value="literal"
-      />
-      <UTextarea
-        v-else-if="mode === 'text'"
-        :aria-label="label"
-        :placeholder="placeholder"
-        :model-value="String(modelValue ?? '')"
-        :rows="1"
-        autoresize
-        class="w-full resize-none"
-        variant="none"
-        size="md"
-        @update:model-value="literal"
-      />
-      <template #fx>
-        <ExpressionToggle
-          :label="uiText('automationsValue1Expression', label)"
-          @click="toggleExpression"
+  <FieldTheme :size="size">
+    <div ref="valueControl" class="workflow-value min-w-0" v-bind="$attrs">
+      <UFormField :label="hideLabel ? undefined : label" :size="size" :error="visibleError">
+        <WorkflowExpression
+          v-if="binding"
+          :size="size"
+          :fx-label="uiText('automationsValue1Expression', label)"
+          @toggle-expression="toggleExpression"
+          ref="expressionEditor"
+          :model-value="expressionDraft"
+          :sources="sources"
+          :menu-items="menuItems"
+          :expected="expected"
+          :label="label"
+          :placeholder="placeholder"
+          :error="visibleError"
+          @update:model-value="changeExpression"
         />
-      </template>
-    </FieldSegments>
-    <p v-if="visibleError" role="alert" class="text-sm text-error">{{ visibleError }}</p>
-  </div>
+        <slot
+          v-else-if="slots['segmented-literal']"
+          name="segmented-literal"
+          :value="modelValue"
+          :update="update"
+          :fx-label="uiText('automationsValue1Expression', label)"
+          :toggle-expression="toggleExpression"
+          :invalid="Boolean(visibleError)"
+        />
+        <FieldSegments v-else :size="size" :aria-label="label" :invalid="Boolean(visibleError)">
+          <slot v-if="slots.literal" name="literal" :value="modelValue" :update="update" />
+          <FieldTextarea
+            v-else-if="mode === 'json'"
+            :model-value="json"
+            :aria-label="uiText('automationsJsonFieldLabel', label)"
+            :placeholder="placeholder"
+            class="w-full resize-none font-mono"
+            :rows="1"
+            autoresize
+            :size="size"
+            @update:model-value="changeJson"
+          />
+          <USelect
+            v-else-if="mode === 'boolean'"
+            :aria-label="label"
+            :model-value="modelValue == null ? undefined : String(modelValue)"
+            :placeholder="placeholder"
+            :items="[
+              { value: 'true', label: uiText('yes') },
+              { value: 'false', label: uiText('no') },
+            ]"
+            class="w-full"
+            :size="size"
+            @update:model-value="literal"
+            @keydown.delete.prevent="update(null)"
+          />
+          <NumericInput
+            v-else-if="mode === 'number'"
+            :aria-label="label"
+            :placeholder="placeholder"
+            :mode="expected?.kind === 'integer' ? 'integer' : 'decimal'"
+            :model-value="numberDraft"
+            class="w-full"
+            :size="size"
+            @update:model-value="literal"
+          />
+          <FieldTextarea
+            v-else-if="mode === 'text'"
+            :aria-label="label"
+            :placeholder="placeholder"
+            :model-value="String(modelValue ?? '')"
+            :rows="1"
+            autoresize
+            class="w-full resize-none"
+            :size="size"
+            @update:model-value="literal"
+          />
+          <template #fx>
+            <ExpressionToggle
+              :label="uiText('automationsValue1Expression', label)"
+              @click="toggleExpression"
+            />
+          </template>
+        </FieldSegments>
+      </UFormField>
+    </div>
+  </FieldTheme>
 </template>

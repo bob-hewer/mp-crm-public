@@ -10,6 +10,7 @@ import RichTextEditor from '@core/fields/views/RichTextEditor.vue';
 import MarkdownEditor from '@core/fields/views/MarkdownEditor.vue';
 import { initialAppearance } from '@core/preferences/contracts';
 import RichTextValue from '@core/fields/views/RichTextValue.vue';
+import FieldValue from '@core/fields/FieldValue.vue';
 import { field } from '../unit/fixtures';
 import type { Editor } from '@tiptap/core';
 import InlineFieldEditor from '@core/records/views/InlineFieldEditor.vue';
@@ -45,6 +46,7 @@ const runtime = createRuntime();
 const quiet = new URLSearchParams(window.location.search).has('quiet');
 const markdown = new URLSearchParams(window.location.search).has('markdown');
 const markdownFences = new URLSearchParams(window.location.search).has('fences');
+const readOnlyControl = new URLSearchParams(window.location.search).has('readonly');
 const validation = new URLSearchParams(window.location.search).has('validation');
 const router = createRouter({
   history: createMemoryHistory(),
@@ -97,7 +99,7 @@ const app = createApp(
                               field: field('body', 'rich_text'),
                               input: input.value,
                               quiet,
-                              variant: 'outline',
+                              variant: quiet ? 'ghost' : 'outline',
                               onChange: (value) => {
                                 input.value = String(value);
                               },
@@ -114,6 +116,16 @@ const app = createApp(
                 h('section', { 'data-testid': 'read', class: 'record-value' }, [
                   h(RichTextValue, { value: JSON.parse(input.value), text: '' }),
                 ]),
+                readOnlyControl
+                  ? h('section', { 'data-testid': 'read-only-control' }, [
+                      h(FieldValue, {
+                        field: field('body', 'rich_text'),
+                        value: initial,
+                        control: true,
+                        size: 'sm',
+                      }),
+                    ])
+                  : null,
                 h(
                   'pre',
                   { 'data-testid': 'json', class: 'min-w-0 overflow-auto text-xs' },

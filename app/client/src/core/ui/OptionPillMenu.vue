@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { translateUi } from '@core/i18n/ui-text';
 
-import { computed, inject, ref, useAttrs, watch } from 'vue';
-import { collectionPreviewContext } from './collection-preview-context';
+import { computed, ref, useAttrs, watch } from 'vue';
+import OptionTagsMenu from './OptionTagsMenu.vue';
 import UDropdownMenu from '@nuxt/ui/components/DropdownMenu.vue';
-import type { DropdownMenuItem } from '@nuxt/ui/components/DropdownMenu.vue';
 import UButton from '@nuxt/ui/components/Button.vue';
+import type { DropdownMenuItem } from '@nuxt/ui/components/DropdownMenu.vue';
 import QuietButton from './QuietButton.vue';
 import OptionPill from './OptionPill.vue';
 
@@ -35,7 +35,6 @@ const props = withDefaults(
   { placeholder: translateUi('choose'), closeOnSelect: true },
 );
 const open = defineModel<boolean>('open', { default: false });
-const preview = inject(collectionPreviewContext, undefined);
 const emit = defineEmits<{ change: [values: string[]]; activate: [] }>();
 const activated = ref(false);
 watch(
@@ -76,13 +75,7 @@ const items = computed(() =>
       onSelect: (event: Event) => {
         event.preventDefault();
         if (option.disabled) return;
-        const values = props.multiple
-          ? props.values.includes(option.key)
-            ? props.values.filter((key) => key !== option.key)
-            : [...props.values, option.key]
-          : [option.key];
-        if (props.required && !values.length) return;
-        choose(values);
+        choose([option.key]);
       },
     })),
     [
@@ -105,14 +98,37 @@ const items = computed(() =>
 );
 </script>
 <template>
+  <OptionTagsMenu
+    v-if="multiple"
+    v-bind="attrs"
+    v-model:open="open"
+    :model-value="values"
+    :options="options"
+    :required="required"
+    :disabled="disabled"
+    :aria-label="label"
+    :placeholder="placeholder"
+    @update:open="$event && emit('activate')"
+    @update:model-value="choose"
+  >
+    <template v-if="!required && values.length" #content-top>
+      <UButton
+        type="button"
+        color="neutral"
+        variant="ghost"
+        icon="i-tabler-x"
+        :disabled="disabled"
+        @click="choose([])"
+        >{{ translateUi('clear') }}</UButton
+      >
+    </template>
+  </OptionTagsMenu>
   <QuietButton
-    v-if="deferred && !activated"
+    v-else-if="deferred && !activated"
     v-bind="attrs"
     color="neutral"
     variant="link"
     class="table-enum-trigger pill-menu-trigger"
-    :data-collection-preview="multiple ? '' : undefined"
-    :data-collection-wrap="multiple ? '' : undefined"
     :disabled="disabled"
     :aria-label="`${label}: ${selected.map((option) => option.label).join(', ') || placeholder}`"
     aria-haspopup="menu"
@@ -122,10 +138,8 @@ const items = computed(() =>
     @keydown.down="activate"
   >
     <OptionPill
-      v-for="(option, index) in selected"
+      v-for="option in selected"
       :key="option.key"
-      :data-collection-row="multiple ? '' : undefined"
-      v-show="!multiple || preview?.limit.value === undefined || index < preview.limit.value"
       :label="option.label"
       :color="option.color"
       :icon="option.icon"
@@ -134,28 +148,24 @@ const items = computed(() =>
     <OptionPill v-if="!selected.length" :label="placeholder" />
   </QuietButton>
   <UDropdownMenu v-else v-model:open="open" :items="items" :content="{ align: 'start' }">
-    <UButton
+    <QuietButton
       v-bind="attrs"
       color="neutral"
       variant="link"
       class="table-enum-trigger pill-menu-trigger"
-      :data-collection-preview="multiple ? '' : undefined"
-      :data-collection-wrap="multiple ? '' : undefined"
       :disabled="disabled"
       :aria-label="`${label}: ${selected.map((option) => option.label).join(', ') || placeholder}`"
     >
       <OptionPill
-        v-for="(option, index) in selected"
+        v-for="option in selected"
         :key="option.key"
-        :data-collection-row="multiple ? '' : undefined"
-        v-show="!multiple || preview?.limit.value === undefined || index < preview.limit.value"
         :label="option.label"
         :color="option.color"
         :icon="option.icon"
         :description="option.description"
       />
       <OptionPill v-if="!selected.length" :label="placeholder" />
-    </UButton>
+    </QuietButton>
     <template #option-label="{ item }"
       ><OptionPill
         class="table-enum-option"

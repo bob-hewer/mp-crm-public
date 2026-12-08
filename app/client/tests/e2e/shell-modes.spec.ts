@@ -70,6 +70,33 @@ test('four application modes share a gapless plate, use distinct colors and keep
   expect(errors).toEqual([]);
 });
 
+test('settings use the compact or wide layout and keep the standard left gutter', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1800, height: 900 });
+  await page.goto(`${fixture}/tests/fixtures/shell-modes.html`);
+  await page
+    .getByRole('navigation', { name: 'Режимы приложения' })
+    .getByRole('link', { name: 'Настройки' })
+    .click();
+  const nav = page.getByRole('navigation', { name: 'Разделы настроек' });
+  await nav.locator('a[href="/settings/general"]').click();
+  const content = page.locator('#settings-content');
+  await expect(content.locator('.page')).toBeVisible();
+  expect(
+    await content.locator('.page').evaluate((element) => {
+      const { paddingLeft, paddingRight } = getComputedStyle(element);
+      return {
+        gutter: paddingLeft,
+        width: element.clientWidth - parseFloat(paddingLeft) - parseFloat(paddingRight),
+      };
+    }),
+  ).toEqual({ gutter: '10px', width: 640 });
+
+  await nav.locator('a[href="/settings/entity-manager"]').click();
+  await expect(content).toHaveCSS('width', '1280px');
+});
+
 for (const viewport of [
   { width: 350, height: 696 },
   { width: 712, height: 400 },

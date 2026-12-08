@@ -1,8 +1,11 @@
 <script setup lang="ts">
+import UFormField from '@nuxt/ui/components/FormField.vue';
+import NumericInput from '@core/fields/views/NumericInput.vue';
 import { computed, nextTick, ref, shallowRef, watch } from 'vue';
 import { useQuery, useQueryClient } from '@tanstack/vue-query';
 import UButton from '@nuxt/ui/components/Button.vue';
-import UInput from '@nuxt/ui/components/Input.vue';
+import DateEditor from '@core/fields/views/DateEditor.vue';
+import { configuredFieldDescriptor } from '@core/fields/configured-field';
 import UDropdownMenu from '@nuxt/ui/components/DropdownMenu.vue';
 import { Temporal } from 'temporal-polyfill';
 import USelect from '@nuxt/ui/components/Select.vue';
@@ -43,6 +46,8 @@ const monthPosition = ref<number | null>();
 const interval = ref('1');
 const weekdays = ref<number[]>([]);
 const until = ref('');
+const untilIncomplete = ref(false);
+const untilField = configuredFieldDescriptor('repeatUntil', { type: 'date' });
 const units = computed(() =>
   repeatUnits.map((value) => ({ value, label: t(`taskRepeatUnit_${value}`) })),
 );
@@ -72,13 +77,14 @@ const validation = computed(() => {
       : { ...common, mode: 'after_completion' },
   );
 });
-const draft = computed(() => validation.value?.data);
+const draft = computed(() => (untilIncomplete.value ? undefined : validation.value?.data));
 const intervalError = computed(() =>
   validation.value?.error?.issues.some((issue) => issue.path[0] === 'interval')
     ? t('invalidValue')
     : undefined,
 );
 const untilError = computed(() =>
+  untilIncomplete.value ||
   validation.value?.error?.issues.some((issue) => issue.path[0] === 'until')
     ? t('invalidDate')
     : undefined,
@@ -274,12 +280,10 @@ const presetItems = computed(() => [
         <form class="grid gap-4" novalidate @submit.prevent="draft && save(draft)">
           <fieldset v-if="base" :disabled="busy" class="grid gap-3">
             <div v-if="base.dated" class="grid grid-cols-2 gap-3">
-              <label class="grid gap-1 text-sm">
-                <span class="font-medium">{{ t('taskRepeatInterval') }}</span>
+              <UFormField :label="t('taskRepeatInterval')">
                 <FieldErrorTooltip v-slot="{ invalid, describedBy }" :error="intervalError">
-                  <UInput
+                  <NumericInput
                     v-model="interval"
-                    type="number"
                     min="1"
                     max="10000"
                     required
@@ -288,9 +292,8 @@ const presetItems = computed(() => [
                     :aria-describedby="describedBy ?? saveDescription"
                   />
                 </FieldErrorTooltip>
-              </label>
-              <label class="grid gap-1 text-sm">
-                <span class="font-medium">{{ t('taskRepeatUnit') }}</span>
+              </UFormField>
+              <UFormField :label="t('taskRepeatUnit')">
                 <USelect
                   v-model="unit"
                   :items="units"
@@ -298,7 +301,7 @@ const presetItems = computed(() => [
                   :aria-invalid="saveInvalid || undefined"
                   :aria-describedby="saveDescription"
                 />
-              </label>
+              </UFormField>
             </div>
             <div v-else class="text-sm">{{ t('taskRepeatAfterCompletion') }}</div>
             <fieldset v-if="base.dated && unit === 'week'" class="space-y-2">
@@ -320,18 +323,21 @@ const presetItems = computed(() => [
                 >
               </div>
             </fieldset>
-            <label class="grid gap-1 text-sm">
-              <span class="font-medium">{{ t('taskRepeatUntil') }}</span>
+            <UFormField :label="t('taskRepeatUntil')">
               <FieldErrorTooltip v-slot="{ invalid, describedBy }" :error="untilError">
-                <UInput
-                  v-model="until"
-                  type="date"
+                <DateEditor
+                  :field="untilField"
+                  :input="until"
+                  :label="t('taskRepeatUntil')"
+                  size="sm"
                   class="w-full"
-                  :aria-invalid="invalid || saveInvalid || undefined"
-                  :aria-describedby="describedBy ?? saveDescription"
+                  :invalid="invalid || saveInvalid"
+                  :described-by="describedBy ?? saveDescription"
+                  @change="until = String($event)"
+                  @incomplete="untilIncomplete = $event"
                 />
               </FieldErrorTooltip>
-            </label>
+            </UFormField>
             <div class="flex flex-wrap items-center justify-between gap-2">
               <UButton
                 v-if="base.token"

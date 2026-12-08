@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import UFormField from '@nuxt/ui/components/FormField.vue';
 import { computed, ref, watch } from 'vue';
 import { useQuery, useQueryClient } from '@tanstack/vue-query';
 import UButton from '@nuxt/ui/components/Button.vue';
@@ -124,8 +125,7 @@ function date(value: string) {
     <LoadingState v-if="catalogue.isPending.value" />
     <template v-else-if="objects.length">
       <div class="flex flex-wrap items-center gap-3">
-        <label class="flex min-w-0 flex-col gap-1 text-sm">
-          <span>{{ labels.t('trashObject') }}</span>
+        <UFormField class="flex min-w-0 flex-col gap-1 text-sm" :label="labels.t('trashObject')">
           <USelect
             v-model="selectedKey"
             :items="
@@ -139,7 +139,7 @@ function date(value: string) {
             :disabled="Boolean(restoring)"
             class="min-w-48"
           />
-        </label>
+        </UFormField>
         <form class="flex min-w-0 gap-2" @submit.prevent="applySearch">
           <LocalSearch
             v-model="searchInput"

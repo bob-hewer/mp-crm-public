@@ -107,10 +107,12 @@ it('gives the native all-day duration input a localized full unit label', () => 
 });
 
 it.each(['datetime', 'duration'])(
-  'activates the selected %s segment without changing its value',
+  'activates the native %s editor from its readable input without saving',
   async (type) => {
     const view = editor(type, type === 'datetime' ? '2026-10-09T10:35:00Z' : 38100);
     expect(view.find('[data-reka-date-field-segment]').exists()).toBe(false);
+    view.get('input').element.focus();
+    await flushPromises();
     const minute = view.get('[data-segment="minute"]').element as HTMLElement;
     minute.focus();
     await flushPromises();
@@ -128,9 +130,8 @@ it('opens the date picker on the first pointer press', async () => {
 });
 it('does not announce a fabricated date for an empty dormant field', () => {
   const view = editor('datetime', null);
-  const values = view.findAll('[role="spinbutton"]');
-  expect(values.length).toBeGreaterThan(0);
-  expect(values.every((segment) => segment.text() === '')).toBe(true);
+  expect(view.find('[role="spinbutton"]').exists()).toBe(false);
+  expect(view.get('input').element.value).toBe('');
 });
 it('closes a date-only picker when choosing its current date without clearing it', async () => {
   const view = editor('date', '2026-10-09');
@@ -140,7 +141,7 @@ it('closes a date-only picker when choosing its current date without clearing it
   await flushPromises();
   expect(view.get('button[aria-label="calendar"]').attributes('aria-expanded')).toBe('false');
   expect(view.emitted('save')).toBeUndefined();
-  expect(view.get('[data-segment="day"]').text()).toBe('09');
+  expect(view.get('input').element.value).toContain('2026');
 });
 it.each(['date', 'allDay'])(
   'closes and commits a %s picker immediately after choosing a day',
@@ -190,28 +191,19 @@ it.each(['apply', 'Enter'])('commits the chosen datetime once using %s', async (
   expect(view.emitted('save')).toHaveLength(1);
   expect(view.emitted('save')![0]![0]).toEqual({ value: '2026-10-10T10:35:00Z' });
 });
-it.each(['datetime', 'duration'])(
-  'uses identical theme classes and displayed segments for dormant %s',
-  async (type) => {
-    const component = type === 'datetime' ? DateEditor : DurationEditor;
-    const view = mount(component, {
-      global: { stubs: { UIcon: true } },
-      props: {
-        field: field('value', type),
-        input: type === 'datetime' ? '2026-10-09T10:35:00' : '38100',
-        quiet: true,
-      },
-    });
-    cleanup.push(view);
-    const appearance = () =>
-      view.findAll('[data-slot="base"],[data-slot="segment"]').map((element) => ({
-        slot: element.attributes('data-slot'),
-        part: element.attributes('data-segment'),
-        classes: element.attributes('class'),
-        text: element.attributes('data-slot') === 'segment' ? element.text() : '',
-      }));
-    const before = appearance();
-    await view.setProps({ dormant: true });
-    expect(appearance()).toEqual(before);
-  },
-);
+it.each(['datetime', 'duration'])('shows a compact readable input for dormant %s', async (type) => {
+  const component = type === 'datetime' ? DateEditor : DurationEditor;
+  const view = mount(component, {
+    global: { stubs: { UIcon: true } },
+    props: {
+      field: field('value', type),
+      input: type === 'datetime' ? '2026-10-09T10:35:00' : '38100',
+      quiet: true,
+    },
+  });
+  cleanup.push(view);
+  expect(view.get('[data-segment="minute"]').text()).toBe('35');
+  await view.setProps({ dormant: true });
+  expect(view.find('[data-segment="minute"]').exists()).toBe(false);
+  expect(view.get('input').element.value).toContain('35');
+});

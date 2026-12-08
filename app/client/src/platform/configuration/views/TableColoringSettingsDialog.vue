@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import FieldTheme from '@core/fields/FieldTheme.vue';
 import { useQuery, useQueryClient } from '@tanstack/vue-query';
 import { computed, ref, shallowRef, watch } from 'vue';
 import UButton from '@nuxt/ui/components/Button.vue';
@@ -60,35 +61,37 @@ async function save() {
 </script>
 
 <template>
-  <UModal
-    open
-    :title="uiText(mode === 'field' ? 'settingsColorByField' : 'settingsColorByConditions')"
-    :dismissible="!busy"
-    :ui="{ content: 'sm:max-w-3xl' }"
-    @update:open="!$event && emit('close')"
-  >
-    <template #body>
-      <ColoringEditor
-        v-if="revision !== undefined"
-        v-model="draft"
-        :metadata="metadata"
-        :mode="mode"
-      />
-      <ErrorState
-        v-else-if="settings.error.value"
-        :error="settings.error.value"
-        @retry="settings.refetch()"
-      />
-      <LoadingState v-else />
-      <ErrorState v-if="saveError" :error="saveError" />
-    </template>
-    <template #footer>
-      <UButton color="neutral" variant="ghost" :disabled="busy" @click="emit('close')">
-        {{ uiText('cancel') }}
-      </UButton>
-      <UButton class="ml-auto" :loading="busy" :disabled="revision === undefined" @click="save">
-        {{ uiText('save') }}
-      </UButton>
-    </template>
-  </UModal>
+  <FieldTheme size="md" settings>
+    <UModal
+      open
+      :title="uiText(mode === 'field' ? 'settingsColorByField' : 'settingsColorByConditions')"
+      :dismissible="!busy"
+      :ui="{ content: 'sm:max-w-3xl' }"
+      @update:open="!$event && emit('close')"
+    >
+      <template #body>
+        <ColoringEditor
+          v-if="revision !== undefined"
+          v-model="draft"
+          :metadata="metadata"
+          :mode="mode"
+        />
+        <ErrorState
+          v-else-if="settings.error.value"
+          :error="settings.error.value"
+          @retry="settings.refetch()"
+        />
+        <LoadingState v-else />
+        <ErrorState v-if="saveError" :error="saveError" />
+      </template>
+      <template #footer>
+        <UButton color="neutral" variant="ghost" :disabled="busy" @click="emit('close')">
+          {{ uiText('cancel') }}
+        </UButton>
+        <UButton class="ml-auto" :loading="busy" :disabled="revision === undefined" @click="save">
+          {{ uiText('save') }}
+        </UButton>
+      </template>
+    </UModal>
+  </FieldTheme>
 </template>

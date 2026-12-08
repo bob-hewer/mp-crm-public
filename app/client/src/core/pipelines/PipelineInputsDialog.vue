@@ -4,6 +4,7 @@ import { computed, onBeforeUnmount, ref, shallowRef, watch, provide } from 'vue'
 import { useQuery } from '@tanstack/vue-query';
 import UModal from '@nuxt/ui/components/Modal.vue';
 import UButton from '@nuxt/ui/components/Button.vue';
+import UFormField from '@nuxt/ui/components/FormField.vue';
 import { pipelineInputsPort } from './pipeline-inputs';
 import { requireInjection } from '@core/runtime/injection';
 import { fieldsPort, recordsPort, metadataPort } from '@core/runtime/ports';
@@ -207,11 +208,13 @@ onBeforeUnmount(() => inputs.cancelAll());
         <LoadingState v-else-if="!metadata.data.value || !record.data.value" />
         <template v-else
           ><div v-for="field in fields" :key="field.key">
-            <template v-if="relation(field.key) && entries[field.key]"
-              ><label class="text-sm font-medium">{{
-                labels.field(metadata.data.value.key, field.key)
-              }}</label
-              ><RelationInput
+            <UFormField
+              v-if="relation(field.key) && entries[field.key]"
+              :label="labels.field(metadata.data.value.key, field.key)"
+              size="sm"
+            >
+              <RelationInput
+                size="sm"
                 :metadata="metadata.data.value"
                 :relation="relation(field.key)!"
                 :field="field"
@@ -220,8 +223,10 @@ onBeforeUnmount(() => inputs.cancelAll());
                 :control-draft="entries[field.key]?.controls"
                 @update:model-value="relationChanged(field.key, $event)"
                 @pending="entries[field.key] = { ...entries[field.key]!, controls: $event }"
-            /></template>
+              />
+            </UFormField>
             <FieldEditor
+              size="sm"
               v-else-if="entries[field.key]"
               :field="field"
               :label="labels.field(metadata.data.value.key, field.key)"

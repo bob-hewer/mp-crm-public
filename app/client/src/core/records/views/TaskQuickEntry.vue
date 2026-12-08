@@ -1,9 +1,11 @@
 <script setup lang="ts">
+import UFormField from '@nuxt/ui/components/FormField.vue';
 import { translateUi, useUiText } from '@core/i18n/ui-text';
 import { computed, inject, defineAsyncComponent, nextTick, onMounted, ref, watch } from 'vue';
 import { routerKey } from 'vue-router';
 import { Temporal } from 'temporal-polyfill';
 import UButton from '@nuxt/ui/components/Button.vue';
+import UInput from '@nuxt/ui/components/Input.vue';
 import UTooltip from '@nuxt/ui/components/Tooltip.vue';
 import USelect from '@nuxt/ui/components/Select.vue';
 import TaskSchedulePopover from './TaskSchedulePopover.vue';
@@ -365,9 +367,11 @@ async function create() {
       @keydown.esc.self="closeEntry"
     >
       <fieldset :disabled="creating" class="contents">
-        <input
+        <UInput
           v-model="title"
-          class="quick-entry-title w-full min-w-0 px-1 py-0.5 text-sm"
+          size="sm"
+          variant="ghost"
+          class="w-full min-w-0"
           :placeholder="uiText('recordsWhatWouldYouLikeToDo')"
           :aria-label="uiText('recordsNewTaskName')"
           :disabled="creating"
@@ -395,8 +399,7 @@ async function create() {
               />
             </template>
             <template v-if="durationField && !canSchedule" #details>
-              <label class="grid gap-1 text-xs text-muted"
-                >{{ labels.field(metadata.key, durationField.key) }}
+              <UFormField :label="labels.field(metadata.key, durationField.key)">
                 <DurationEditor
                   :field="durationField"
                   :input="String(schedule.duration ?? '')"
@@ -404,7 +407,7 @@ async function create() {
                   :disabled="creating"
                   @change="setDuration"
                 />
-              </label>
+              </UFormField>
             </template>
           </TaskSchedulePopover>
           <template v-if="canSchedule">

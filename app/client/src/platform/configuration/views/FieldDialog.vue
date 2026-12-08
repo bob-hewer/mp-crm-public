@@ -21,6 +21,7 @@ const FieldOptionRulesSettings = defineAsyncComponent(
   () => import('./field-editor/FieldOptionRulesSettings.vue'),
 );
 const ObjectAccessEditor = defineAsyncComponent(() => import('./ObjectAccessEditor.vue'));
+import FieldTheme from '@core/fields/FieldTheme.vue';
 import UModal from '@nuxt/ui/components/Modal.vue';
 import UButton from '@nuxt/ui/components/Button.vue';
 import FieldErrorTooltip from '@core/ui/FieldErrorTooltip.vue';
@@ -731,159 +732,166 @@ provide(fieldEditorContext, {
 });
 </script>
 <template>
-  <Teleport :to="panelTarget ?? 'body'" :disabled="!panelTarget">
-    <component
-      v-if="!panelTarget || open"
-      :is="panelTarget ? EmbeddedDialog : UModal"
-      :open="open"
-      :dismissible="!saving"
-      :close="!saving"
-      :title="
-        fieldKey
-          ? uiText('settingsEditFieldValue1', fieldLabel ?? fieldKey)
-          : uiText('importNewField')
-      "
-      :ui="{ content: 'sm:max-w-3xl' }"
-      @update:open="!saving && emit('update:open', $event)"
-    >
-      <template #body>
-        <div v-if="fieldKey" class="flex gap-2 mb-4">
-          <UButton
-            color="neutral"
-            :variant="tab === 'details' ? 'soft' : 'ghost'"
-            :disabled="saving"
-            @click="tab = 'details'"
-            >{{ uiText('settingsParameters') }}</UButton
-          >
-          <UButton
-            color="neutral"
-            :variant="tab === 'access' ? 'soft' : 'ghost'"
-            :disabled="saving"
-            @click="tab = 'access'"
-            >{{ uiText('metaAccess') }}</UButton
-          >
-        </div>
-        <ObjectAccessEditor
-          v-if="tab === 'access' && fieldKey"
-          :object-key="entity.key"
-          :field-key="fieldKey"
-          :system="entity.persistence === 'system'"
-        />
-        <fieldset v-else ref="editor" class="space-y-5" :disabled="saving">
-          <p v-if="pipelineManaged" class="text-sm text-muted">
-            {{ uiText('settingsThisFieldIsManagedByAPipeline') }}
-          </p>
-          <p v-else-if="settingsPolicy" class="text-sm text-muted">
-            {{ uiText('settingsThisFieldSStructureAndValueWrites') }}
-          </p>
-          <UCheckbox
-            :model-value="field.hidden === true"
-            :label="uiText('settingsHidden')"
-            :disabled="!!field.workflowService || !canEdit('hidden')"
-            @update:model-value="field.hidden = $event === true"
-          />
-          <UCheckbox
-            v-if="field.workflowService"
-            v-model="field.workflowService.publishExternal"
-            :label="uiText('settingsPublishServiceFieldInTheExternalAPI')"
-            :disabled="!canEdit('workflowService.publishExternal')"
-          />
-          <UCheckbox
-            :model-value="field.showInFeed === true"
-            :label="uiText('settingsShowInActivityFeed')"
-            :disabled="!canEdit('showInFeed')"
-            @update:model-value="field.showInFeed = $event === true"
-          />
-          <p v-if="field.showInFeed && !entity.feedEnabled" class="text-sm text-muted">
-            {{ uiText('settingsThisObjectSFeedIsDisabledEnable') }}
-          </p>
-          <slot name="placement" />
-          <component :is="section" v-for="(section, index) in sections" :key="index" />
-          <div
-            v-if="expressionRetype"
-            class="grid gap-2 rounded-md border border-warning p-3 text-sm"
-          >
-            <template v-if="retypeAllowed">
-              <p>{{ t('expressionRetypeWarning') }}</p>
-              <UCheckbox v-model="retypeConfirmed" :label="t('expressionRetypeConfirm')" />
-              <UCheckbox
-                v-model="keepExpressionArchive"
-                :label="t('expressionRetypeKeepArchive')"
-              />
-            </template>
-            <p v-else role="alert">{{ t('expressionRetypeBlocked') }}</p>
-          </div>
-          <fieldset :disabled="!canEdit('rules')">
-            <FieldRuleSettings
-              v-if="!['relation', 'relation_many'].includes(field.type)"
-              :entity="entity"
-              :field="field"
-              :computed-field="computedField || generated"
-              :envelope-fields="envelopeFields"
-              @change="field.rules = $event"
-            />
-          </fieldset>
-          <fieldset :disabled="!canEdit('config.optionRules')">
-            <FieldOptionRulesSettings
-              v-if="['enum', 'multi_enum'].includes(field.type) && !computedField"
-              :entity="entity"
-              :bundle="bundle"
-              :field="field"
-              :catalogs="bundle.catalogs ?? []"
-              :envelope-fields="envelopeFields"
-              @change="field.config = $event"
-            />
-          </fieldset>
-          <fieldset :disabled="!canEdit('config')">
-            <RelationFieldSettings
-              v-if="['relation', 'relation_many'].includes(field.type)"
-              :field="field"
-              :field-key="key"
-              :entity="entity"
-              :bundle="bundle"
-              @change="field.config = $event"
-            />
-          </fieldset>
-        </fieldset>
-      </template>
-      <template #footer>
-        <FieldRebuildButton
-          v-if="
-            showFillGenerated ||
-            (fieldKey &&
-              !entity.fields[fieldKey]?.archived &&
-              (entity.fields[fieldKey]?.formula?.enabled ||
-                ['lookup', 'rollup'].includes(entity.fields[fieldKey]?.type ?? '')))
-          "
-          :object-key="entity.key"
-          :field-key="fieldKey ?? key"
-          :label="fieldLabel ?? fieldKey ?? label"
-          :disabled="saving"
-          :fill-generated="showFillGenerated && !expressionField"
-          :recalculate-expression="showFillGenerated && expressionField"
-          :save-required="showFillGenerated && !canFillGenerated"
-        />
-        <div class="ml-auto flex gap-2">
-          <UButton
-            color="neutral"
-            variant="outline"
-            :disabled="saving"
-            @click="emit('update:open', false)"
-          >
-            {{ t('cancel') }}
-          </UButton>
-          <FieldErrorTooltip v-slot="{ invalid, describedBy }" :error="saveError">
+  <FieldTheme size="md" settings>
+    <Teleport :to="panelTarget ?? 'body'" :disabled="!panelTarget">
+      <component
+        v-if="!panelTarget || open"
+        :is="panelTarget ? EmbeddedDialog : UModal"
+        :open="open"
+        :dismissible="!saving"
+        :close="!saving"
+        :title="
+          fieldKey
+            ? uiText('settingsEditFieldValue1', fieldLabel ?? fieldKey)
+            : uiText('importNewField')
+        "
+        :ui="{
+          content: 'max-w-[660px]',
+          body: 'px-2.5 sm:px-2.5',
+          header: 'px-2.5 sm:px-2.5',
+          footer: 'px-2.5 sm:px-2.5',
+        }"
+        @update:open="!saving && emit('update:open', $event)"
+      >
+        <template #body>
+          <div v-if="fieldKey" class="flex gap-2 mb-4">
             <UButton
-              :loading="saving"
-              :disabled="tab !== 'details' || !retypeReady"
-              :aria-invalid="invalid || undefined"
-              :aria-describedby="describedBy"
-              @click="save"
-              >{{ t('save') }}</UButton
+              color="neutral"
+              :variant="tab === 'details' ? 'soft' : 'ghost'"
+              :disabled="saving"
+              @click="tab = 'details'"
+              >{{ uiText('settingsParameters') }}</UButton
             >
-          </FieldErrorTooltip>
-        </div>
-      </template>
-    </component>
-  </Teleport>
+            <UButton
+              color="neutral"
+              :variant="tab === 'access' ? 'soft' : 'ghost'"
+              :disabled="saving"
+              @click="tab = 'access'"
+              >{{ uiText('metaAccess') }}</UButton
+            >
+          </div>
+          <ObjectAccessEditor
+            v-if="tab === 'access' && fieldKey"
+            :object-key="entity.key"
+            :field-key="fieldKey"
+            :system="entity.persistence === 'system'"
+          />
+          <fieldset v-else ref="editor" class="space-y-5" :disabled="saving">
+            <p v-if="pipelineManaged" class="text-sm text-muted">
+              {{ uiText('settingsThisFieldIsManagedByAPipeline') }}
+            </p>
+            <p v-else-if="settingsPolicy" class="text-sm text-muted">
+              {{ uiText('settingsThisFieldSStructureAndValueWrites') }}
+            </p>
+            <UCheckbox
+              :model-value="field.hidden === true"
+              :label="uiText('settingsHidden')"
+              :disabled="!!field.workflowService || !canEdit('hidden')"
+              @update:model-value="field.hidden = $event === true"
+            />
+            <UCheckbox
+              v-if="field.workflowService"
+              v-model="field.workflowService.publishExternal"
+              :label="uiText('settingsPublishServiceFieldInTheExternalAPI')"
+              :disabled="!canEdit('workflowService.publishExternal')"
+            />
+            <UCheckbox
+              :model-value="field.showInFeed === true"
+              :label="uiText('settingsShowInActivityFeed')"
+              :disabled="!canEdit('showInFeed')"
+              @update:model-value="field.showInFeed = $event === true"
+            />
+            <p v-if="field.showInFeed && !entity.feedEnabled" class="text-sm text-muted">
+              {{ uiText('settingsThisObjectSFeedIsDisabledEnable') }}
+            </p>
+            <slot name="placement" />
+            <component :is="section" v-for="(section, index) in sections" :key="index" />
+            <div
+              v-if="expressionRetype"
+              class="grid gap-2 rounded-md border border-warning p-3 text-sm"
+            >
+              <template v-if="retypeAllowed">
+                <p>{{ t('expressionRetypeWarning') }}</p>
+                <UCheckbox v-model="retypeConfirmed" :label="t('expressionRetypeConfirm')" />
+                <UCheckbox
+                  v-model="keepExpressionArchive"
+                  :label="t('expressionRetypeKeepArchive')"
+                />
+              </template>
+              <p v-else role="alert">{{ t('expressionRetypeBlocked') }}</p>
+            </div>
+            <fieldset :disabled="!canEdit('rules')">
+              <FieldRuleSettings
+                v-if="!['relation', 'relation_many'].includes(field.type)"
+                :entity="entity"
+                :field="field"
+                :computed-field="computedField || generated"
+                :envelope-fields="envelopeFields"
+                @change="field.rules = $event"
+              />
+            </fieldset>
+            <fieldset :disabled="!canEdit('config.optionRules')">
+              <FieldOptionRulesSettings
+                v-if="['enum', 'multi_enum'].includes(field.type) && !computedField"
+                :entity="entity"
+                :bundle="bundle"
+                :field="field"
+                :catalogs="bundle.catalogs ?? []"
+                :envelope-fields="envelopeFields"
+                @change="field.config = $event"
+              />
+            </fieldset>
+            <fieldset :disabled="!canEdit('config')">
+              <RelationFieldSettings
+                v-if="['relation', 'relation_many'].includes(field.type)"
+                :field="field"
+                :field-key="key"
+                :entity="entity"
+                :bundle="bundle"
+                @change="field.config = $event"
+              />
+            </fieldset>
+          </fieldset>
+        </template>
+        <template #footer>
+          <FieldRebuildButton
+            v-if="
+              showFillGenerated ||
+              (fieldKey &&
+                !entity.fields[fieldKey]?.archived &&
+                (entity.fields[fieldKey]?.formula?.enabled ||
+                  ['lookup', 'rollup'].includes(entity.fields[fieldKey]?.type ?? '')))
+            "
+            :object-key="entity.key"
+            :field-key="fieldKey ?? key"
+            :label="fieldLabel ?? fieldKey ?? label"
+            :disabled="saving"
+            :fill-generated="showFillGenerated && !expressionField"
+            :recalculate-expression="showFillGenerated && expressionField"
+            :save-required="showFillGenerated && !canFillGenerated"
+          />
+          <div class="ml-auto flex gap-2">
+            <UButton
+              color="neutral"
+              variant="outline"
+              :disabled="saving"
+              @click="emit('update:open', false)"
+            >
+              {{ t('cancel') }}
+            </UButton>
+            <FieldErrorTooltip v-slot="{ invalid, describedBy }" :error="saveError">
+              <UButton
+                :loading="saving"
+                :disabled="tab !== 'details' || !retypeReady"
+                :aria-invalid="invalid || undefined"
+                :aria-describedby="describedBy"
+                @click="save"
+                >{{ t('save') }}</UButton
+              >
+            </FieldErrorTooltip>
+          </div>
+        </template>
+      </component>
+    </Teleport>
+  </FieldTheme>
 </template>

@@ -44,7 +44,8 @@ describe('audit author labels', () => {
       },
     });
     await flushPromises();
-    expect(wrapper.text()).toBe('Allowed Author');
+    expect(wrapper.get('input').element.value).toBe('Allowed Author');
+    expect(wrapper.get('input').element.disabled).toBe(true);
     wrapper.unmount();
     cache.clear();
   });
@@ -78,9 +79,9 @@ describe('audit author labels', () => {
         },
       });
       await flushPromises();
-      expect(wrapper.text()).toBe('Audit Author');
+      expect(wrapper.get('input').element.value).toBe('Audit Author');
       expect(api.authors).toHaveBeenCalledWith('Task', 'task-id', expect.any(AbortSignal));
-      expect(wrapper.text()).not.toContain(author);
+      expect(wrapper.html()).not.toContain(author);
       wrapper.unmount();
       cache.clear();
     },
@@ -139,14 +140,14 @@ describe('audit author labels', () => {
       },
     });
     await flushPromises();
-    expect(wrapper.text()).toBe('Before');
+    expect(wrapper.get('input').element.value).toBe('Before');
     api.authors.mockResolvedValue({
       createdBy: { id: author, label: 'After', readable: false },
       updatedBy: null,
     });
     await invalidateRecords(cache, { Task: ['task-id'] });
     await flushPromises();
-    expect(wrapper.text()).toBe('After');
+    expect(wrapper.get('input').element.value).toBe('After');
     active.value = false;
     await flushPromises();
     await invalidateRecords(cache, { User: [author] });
@@ -191,7 +192,12 @@ describe('audit author labels', () => {
         },
       );
       await flushPromises();
-      expect(wrapper.text()).toContain('Author Name');
+      if (readable) expect(wrapper.text()).toContain('Author Name');
+      else
+        expect(wrapper.findAll('input').map((input) => input.element.value)).toEqual([
+          'Author Name',
+          'Author Name',
+        ]);
       expect(wrapper.findAll('a')).toHaveLength(readable ? 2 : 0);
       expect(requests).toHaveLength(1);
       wrapper.unmount();

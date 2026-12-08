@@ -57,6 +57,25 @@ test('card tabs and authored widths render actual editable values without empty 
   expect(errors).toEqual([]);
 });
 
+test('the record form keeps title copy alongside the current draft', async ({ page, context }) => {
+  await context.grantPermissions(['clipboard-write', 'clipboard-read']);
+  await page.goto(`${fixture}/tests/fixtures/card-layout.html`);
+  const heading = page.locator('[data-layout-card] .record-title-field');
+  const title = heading.getByRole('textbox');
+  const copy = heading.locator('[data-copy-value]');
+  await title.fill('');
+  await expect(copy).toHaveCount(0);
+  await title.fill('Проверка черновика');
+  const input = (await title.boundingBox())!;
+  const button = (await copy.boundingBox())!;
+  expect(button.x - input.x - input.width).toBeGreaterThanOrEqual(-1);
+  expect(button.x - input.x - input.width).toBeLessThan(12);
+  await copy.click();
+  await expect
+    .poll(() => page.evaluate(() => navigator.clipboard.readText()))
+    .toBe('Проверка черновика');
+});
+
 test('five collection rows expand in place without losing the field draft', async ({
   page,
 }, info) => {
@@ -109,11 +128,20 @@ test('five collection rows expand in place without losing the field draft', asyn
     'Изменённая первая строка',
   );
   const line = group.getByRole('textbox', { name: 'line0', exact: true });
-  expect(Math.round((await line.boundingBox())!.height)).toBe(28);
-  expect(Math.round((await line.boundingBox())!.width)).toBe(170); // 160px text minimum + padding.
+  expect(Math.round((await line.boundingBox())!.height)).toBe(32);
+  expect(
+    await line.evaluate((input) => {
+      const style = getComputedStyle(input);
+      return (
+        input.getBoundingClientRect().width -
+        parseFloat(style.paddingInlineStart) -
+        parseFloat(style.paddingInlineEnd)
+      );
+    }),
+  ).toBeGreaterThanOrEqual(160);
   expect(
     Math.round((await group.locator('.record-field-shell').first().boundingBox())!.height),
-  ).toBe(32);
+  ).toBe(36);
   await page.screenshot({ path: info.outputPath('collection-group-height.png') });
   expect(errors).toEqual([]);
 });
@@ -263,24 +291,61 @@ test('relation list widgets cap five records and expand the native collection wi
   await expanded.getByRole('button', { name: 'Закрыть расширенное поле', exact: true }).click();
   await expect(list.locator('[data-collection-row]:visible')).toHaveCount(5);
   await list.locator('[data-relation-chips]').click();
-  await expect(list.locator('[data-collection-wrap]')).toHaveClass(/collection-chips/);
+  await expect(list.locator('[data-slot="item"]:visible')).toHaveCount(9);
+  await expect(list.getByRole('button', { name: /^Показать ещё/ })).toHaveCount(0);
   await expect(
     list.getByRole('button', { name: 'Развернуть: services', exact: true }),
   ).toBeVisible();
   const chips = list.locator('.relation-chip-input');
+  const wideHeight = (await chips.boundingBox())!.height;
+  await list.evaluate((section) => {
+    section.style.width = '200px';
+  });
+  await expect.poll(async () => (await chips.boundingBox())!.height).toBeGreaterThan(wideHeight);
+  const last = list.locator('[data-slot="item"]').last();
+  expect((await last.boundingBox())!.y + (await last.boundingBox())!.height).toBeLessThanOrEqual(
+    (await chips.boundingBox())!.y + (await chips.boundingBox())!.height + 1,
+  );
+  await expect(list.getByRole('button', { name: /^Показать ещё/ })).toHaveCount(0);
+  await list.evaluate((section) => {
+    section.style.width = '640px';
+  });
   const picker = chips.getByRole('button', { name: 'Выбрать', exact: true });
-  await expect(picker.locator('.tabler-icon-list-search')).toBeVisible();
+  await expect(picker).toHaveAttribute('aria-haspopup', 'dialog');
   const frame = await chips.boundingBox();
   const action = await picker.boundingBox();
-  expect(action!.x + action!.width).toBeCloseTo(frame!.x + frame!.width - 1, 0);
-  expect(action!.height).toBeCloseTo(frame!.height - 2, 0);
+  expect(action!.x + action!.width).toBeCloseTo(frame!.x + frame!.width, 0);
+  expect(action!.height).toBeCloseTo(frame!.height, 0);
   await picker.click();
   const pickerDialog = page.getByRole('dialog', { name: /^Выбрать:/ });
-  await expect(pickerDialog.getByRole('button', { name: 'Свободная услуга' })).toBeVisible();
+  await expect(pickerDialog.getByRole('option', { name: 'Свободная услуга' })).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(pickerDialog).toBeHidden();
+  await expect(chips).toHaveCSS('box-shadow', 'none');
+  const search = chips.locator('input[data-slot="input"]');
+  await expect(search).toHaveCSS('outline-style', 'none');
+  expect(
+    await search.evaluate((input) =>
+      [...getComputedStyle(input).boxShadow.matchAll(/(-?[\d.]+)px/g)].every(
+        ([, length]) => Number(length) === 0,
+      ),
+    ),
+  ).toBe(true);
   await page.screenshot({ path: info.outputPath('relation-list-collection.png') });
   expect(errors).toEqual([]);
+});
+
+test('a single related tag occupies one row with no overflow action', async ({ page }) => {
+  await page.goto(`${fixture}/tests/fixtures/card-layout.html?oneRelation`);
+  const list = page.locator('[data-relation-list]');
+  await list.locator('[data-relation-chips]').click();
+  await expect(list.locator('[data-slot="item"]')).toHaveText('Услуга 1');
+  await expect(list.getByRole('button', { name: /^Показать ещё/ })).toHaveCount(0);
+  const expand = list.locator('header').getByRole('button', { name: /^Развернуть:/ });
+  await expand.click();
+  await expect(
+    page.getByRole('dialog').getByRole('row').filter({ hasText: 'Услуга 1' }),
+  ).toBeVisible();
 });
 
 test('a teleported collection keeps its draft and scroll while a nested drawer owns focus', async ({
@@ -337,28 +402,33 @@ for (const variant of ['standard', 'full']) {
     );
     const native = page.locator('.record-field-shell[data-field-key="email"]').first();
     const projected = page.locator('.record-field-shell[data-field-key="service.email"]').first();
-    await expect(projected.getByRole('link')).toHaveAttribute(
-      'href',
-      'mailto:service1@example.com',
-    );
+    const projectedMail = projected.getByRole('link', { name: 'service1@example.com' });
+    await expect(projectedMail).toHaveAttribute('href', 'mailto:service1@example.com');
     await expect(projected.locator('input, textarea, [contenteditable="true"]')).toHaveCount(0);
-    await expect(native.getByRole('link')).toHaveAttribute('href', 'mailto:order@example.com');
+    await expect(native.getByRole('textbox', { name: 'email' })).toHaveValue('order@example.com');
+    await expect(native.getByRole('link', { name: 'order@example.com' })).toHaveAttribute(
+      'href',
+      'mailto:order@example.com',
+    );
     const geometry = (row: typeof native) =>
       row.evaluate((shell) => {
-        const label = shell.querySelector('.record-field-heading')!;
-        const value = label.nextElementSibling!;
+        const label = shell.querySelector('[data-slot="label"]')!;
         const rect = shell.getBoundingClientRect();
         const control = shell.querySelector('.record-control')!;
-        const text = document.createRange();
-        text.selectNodeContents(shell.querySelector('a.field-link')!);
-        return [
-          rect.height,
-          label.firstElementChild!.getBoundingClientRect().left - rect.left,
-          value.getBoundingClientRect().left - rect.left,
-          text.getBoundingClientRect().left - control.getBoundingClientRect().left,
-          label.firstElementChild!.getBoundingClientRect().top - rect.top,
-          getComputedStyle(label.firstElementChild!).fontSize,
-        ];
+        const input = control.querySelector('input[type="email"]');
+        const value = input ?? control.querySelector('a[href^="mailto:"]')!;
+        const labelRect = label.getBoundingClientRect();
+        const valueRect = value.getBoundingClientRect();
+        const valueInset = input ? parseFloat(getComputedStyle(input).paddingInlineStart) : 0;
+        return {
+          height: Math.round(rect.height),
+          labelLeft: Math.round(labelRect.left - rect.left),
+          labelTop: Math.round(labelRect.top - rect.top),
+          labelSize: getComputedStyle(label).fontSize,
+          valueLeft: Math.round(valueRect.left - rect.left + valueInset),
+          valueMiddle: Math.round(valueRect.top + valueRect.height / 2 - rect.top),
+          valueSize: getComputedStyle(value).fontSize,
+        };
       });
     expect(await geometry(projected)).toEqual(await geometry(native));
   });

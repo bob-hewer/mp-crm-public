@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import UFormField from '@nuxt/ui/components/FormField.vue';
 import { computed } from 'vue';
 import USelect from '@nuxt/ui/components/Select.vue';
 import USelectMenu from '@nuxt/ui/components/SelectMenu.vue';
@@ -21,7 +22,7 @@ const countries = computed(() => [
     value: defaultOption,
     label: props.inherit
       ? `${labels.t('inheritSetting')}${props.defaults?.defaultCountry ? ` (${props.defaults.defaultCountry})` : ''}`
-      : labels.t('internationalNumber'),
+      : labels.t('choose'),
   },
   ...phoneCountries(labels.locale.value),
 ]);
@@ -37,9 +38,8 @@ function update(key: string, value: unknown) {
 }
 </script>
 <template>
-  <div class="grid min-w-0 gap-3 sm:grid-cols-2">
-    <label class="grid min-w-0 gap-1 text-sm">
-      <span>{{ labels.t('phoneCountryDefault') }}</span>
+  <div class="grid min-w-0 gap-3 settings-field-grid">
+    <UFormField class="grid min-w-0 gap-1 text-sm" :label="labels.t('phoneCountryDefault')">
       <USelectMenu
         :model-value="String(config['defaultCountry'] ?? defaultOption)"
         :items="countries"
@@ -50,9 +50,8 @@ function update(key: string, value: unknown) {
         class="w-full"
         @update:model-value="update('defaultCountry', $event)"
       />
-    </label>
-    <label class="grid min-w-0 gap-1 text-sm">
-      <span>{{ labels.t('phoneDisplayFormat') }}</span>
+    </UFormField>
+    <UFormField class="grid min-w-0 gap-1 text-sm" :label="labels.t('phoneDisplayFormat')">
       <USelect
         :model-value="
           inherit ? String(config['displayFormat'] ?? defaultOption) : settings.displayFormat
@@ -62,6 +61,6 @@ function update(key: string, value: unknown) {
         class="w-full"
         @update:model-value="update('displayFormat', $event)"
       />
-    </label>
+    </UFormField>
   </div>
 </template>

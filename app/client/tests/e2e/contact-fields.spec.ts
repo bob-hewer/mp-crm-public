@@ -23,16 +23,35 @@ test('email and URL link focus stays in view mode while an empty-area click star
   await expect(email.locator('a')).toBeVisible();
 });
 
+test('phone rows meet their add or remove button at a straight edge even while editing', async ({
+  page,
+}) => {
+  const rows = page.locator('[data-form] [data-field-key="phones"] .collection-editor__row');
+  await expect(rows).toHaveCount(3);
+  for (const row of await rows.all()) {
+    const input = row.locator('input[type="tel"]');
+    const action = row.locator(':scope > button').last();
+    for (const focused of [false, true]) {
+      if (focused) await input.click();
+      await expect(input).toHaveCSS('border-top-right-radius', '0px');
+      await expect(action).toHaveCSS('border-top-left-radius', '0px');
+      const field = (await input.boundingBox())!;
+      const button = (await action.boundingBox())!;
+      expect(Math.abs(button.x - field.x - field.width)).toBeLessThanOrEqual(1);
+      expect(button.height).toBe(field.height);
+    }
+  }
+});
+
 test('shared Save normalizes international numbers and pending array items and rejects incomplete numbers', async ({
   page,
 }) => {
   const phone = page.locator('[data-form] [data-field-key="phone"] input[type="tel"]');
   await phone.fill('+1 (213) 373-4253');
   await expect(phone).toHaveValue('213 373 4253');
-  await expect(page.locator('[data-form] [data-field-key="phone"] .phone-control')).toHaveAttribute(
-    'data-phone-country',
-    'US',
-  );
+  await expect(
+    page.locator('[data-form] [data-field-key="phone"] [data-phone-control]'),
+  ).toHaveAttribute('data-phone-country', 'US');
   await page.locator('[data-save]').click();
   await expect(page.locator('[data-result]')).toContainText('"phone":"+12133734253"');
   await page
@@ -75,7 +94,14 @@ test('saving the global format immediately updates inherited field display and c
   const preview = page.locator('[data-read-field="phone"]');
   await expect(preview.locator('input')).toHaveValue('+7 987 654 32 10');
   await page.getByRole('combobox', { name: 'Формат отображения', exact: true }).click();
-  await page.getByRole('option', { name: 'Без разделителей: +79876543210', exact: true }).click();
+  await expect(page.getByRole('option')).toHaveText([
+    'Формат страны',
+    'Международный',
+    'Без разделителей',
+    'Пробелы',
+    'Скобки и дефисы',
+  ]);
+  await page.getByRole('option', { name: 'Без разделителей', exact: true }).click();
   await page
     .locator('#phone-defaults')
     .getByRole('button', { name: 'Сохранить', exact: true })
@@ -86,7 +112,7 @@ test('saving the global format immediately updates inherited field display and c
   await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe('+79876543210');
 });
 
-test('default country, field phone types and record country selectors preserve their library providers and flags', async ({
+test('phone settings keep flags and the unified record field uses the calling code in leading', async ({
   page,
 }, info) => {
   const errors: string[] = [];
@@ -106,12 +132,11 @@ test('default country, field phone types and record country selectors preserve t
     }),
   ).toBe(true);
   await defaults.locator('[aria-label="Страна по умолчанию"]').click();
-  await page
-    .getByRole('option', { name: 'Международный номер (+код страны)', exact: true })
-    .click();
-  await expect(defaults.locator('[aria-label="Страна по умолчанию"]')).toContainText(
-    'Международный номер',
-  );
+  await page.getByRole('option', { name: 'Выбрать', exact: true }).click();
+  await expect(defaults.locator('[aria-label="Страна по умолчанию"]')).toHaveText('Выбрать');
+  const save = defaults.getByRole('button', { name: 'Сохранить', exact: true });
+  await save.click();
+  await expect(save).toBeDisabled();
   await page.locator('[data-create-field]').click();
   const dialog = page.getByRole('dialog');
   for (const type of ['Телефон', 'Несколько телефонов']) {
@@ -131,12 +156,34 @@ test('default country, field phone types and record country selectors preserve t
   await page.screenshot({ path: info.outputPath('phone-field-settings.png'), fullPage: true });
   await dialog.getByRole('button', { name: 'Отмена', exact: true }).click();
   await expect(page.locator('[role="dialog"]')).toHaveCount(0);
-  const recordPhone = page.locator('[data-inline] .phone-control').first();
-  await expect(recordPhone.locator('.phone-control__country')).toHaveCount(0);
-  await recordPhone.locator('input[type="tel"]').click();
-  await recordPhone.locator('[aria-label="Страна и код"]').click();
+  const recordPhone = page.locator('[data-inline] [data-phone-control]').first();
+  const phoneInput = recordPhone.locator('input[type="tel"]');
+  const country = recordPhone.locator('[data-slot="leading"] [aria-label="Страна и код"]');
+  const reservesTrailingSpace = () =>
+    phoneInput.evaluate((input) => {
+      const trailing = input.parentElement?.querySelector('[data-slot="trailing"]');
+      return (
+        !!trailing &&
+        Number.parseFloat(getComputedStyle(input).paddingInlineEnd) >=
+          trailing.getBoundingClientRect().width
+      );
+    });
+  await expect(country).toHaveCount(0);
+  await expect(recordPhone.locator('[data-slot="trailing"] a[href^="tel:"]')).toHaveCount(0);
+  await expect.poll(reservesTrailingSpace).toBe(true);
+  await phoneInput.click();
+  await phoneInput.fill('9876543210');
+  await expect(recordPhone.locator('[data-slot="trailing"] [data-clear-value]')).toBeVisible();
+  await expect.poll(reservesTrailingSpace).toBe(true);
+  await expect(country).toHaveCSS('box-shadow', 'none');
+  await country.click();
+  await expect(recordPhone).toHaveAttribute('data-field-overlay-active', 'true');
   await page.getByRole('option').filter({ hasText: 'Германия +49' }).click();
-  await expect(recordPhone.locator('[aria-label="Страна и код"]')).toContainText('🇩🇪');
+  await expect(country).toHaveText('+49');
+  await expect(phoneInput).toBeFocused();
+  await expect
+    .poll(() => phoneInput.inputValue().then((value) => value.replace(/\D/g, '')))
+    .toBe('9876543210');
   expect(errors).toEqual([]);
 });
 
@@ -244,7 +291,7 @@ test('quiet phone fields accept international keyboard entry and clipboard paste
   context,
 }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
-  const phone = page.locator('[data-inline] .phone-control').first();
+  const phone = page.locator('[data-inline] [data-phone-control]').first();
   const input = phone.locator('input[type="tel"]');
 
   await input.focus();
@@ -253,7 +300,7 @@ test('quiet phone fields accept international keyboard entry and clipboard paste
   await expect(phone).toHaveAttribute('data-phone-country', 'GB');
   await input.press('Enter');
   await expect(input).toHaveValue(/^\+44/);
-  await expect(phone.locator('.phone-control__country')).toHaveCount(0);
+  await expect(phone.locator('[data-phone-country-selector]')).toHaveCount(0);
 
   await input.focus();
   await page.evaluate(() => navigator.clipboard.writeText('+12133734253'));
@@ -262,5 +309,5 @@ test('quiet phone fields accept international keyboard entry and clipboard paste
   await expect(phone).toHaveAttribute('data-phone-country', 'US');
   await input.press('Enter');
   await expect(input).toHaveValue(/^\+1/);
-  await expect(phone.locator('.phone-control__country')).toHaveCount(0);
+  await expect(phone.locator('[data-phone-country-selector]')).toHaveCount(0);
 });

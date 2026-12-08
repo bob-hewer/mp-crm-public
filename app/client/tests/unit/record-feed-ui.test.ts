@@ -153,25 +153,29 @@ describe('record feed with actual Nuxt UI selects', () => {
     if (!candidatesKey) throw new Error('Missing candidate dataset');
     expect(candidatesKey.at(-1)).toBe('labels');
     expect(recordsAffected(candidatesKey, { User: null })).toBe(true);
-    const dropdownAuthor = Array.from(
-      document.querySelectorAll<HTMLButtonElement>('[role="listbox"] button'),
-    ).find((button) => button.textContent?.trim() === 'Alice');
-    if (!dropdownAuthor) throw new Error('Missing authorised User dropdown candidate');
-    dropdownAuthor.click();
+    const aliceOption = (scope: string) =>
+      Array.from(document.querySelectorAll<HTMLElement>(`${scope} [role="option"]`)).find(
+        (option) =>
+          option.querySelector('[data-slot="itemLabel"]')?.textContent?.trim() === 'Alice',
+      );
+    await expect.poll(() => aliceOption('[role="listbox"]')).toBeDefined();
+    aliceOption('[role="listbox"]')!.click();
     await flushPromises();
-    expect(view.find('.collection-editor__row').text()).toContain('Alice');
+    const mounted = view;
+    const authorValue = () =>
+      mounted.get<HTMLInputElement>('.collection-editor__row input').element.value;
+    expect(authorValue()).toBe('Alice');
     expect(view.find('.collection-editor__row a').exists()).toBe(false);
     await view.get('.collection-editor__row input').trigger('focus');
-    await view.get('button[aria-label="unlink"]').trigger('click');
+    await view.get('button[aria-label="unlink: Alice"]').trigger('click');
     await view.get('button[aria-label="choose"]').trigger('click');
     await flushPromises();
     expect(requests).toContain('/api/records/User/labels');
     expect(requests).not.toContain('/api/records/User/query');
     expect(requests.some((path) => path.startsWith('/api/relations/'))).toBe(false);
     expect(view.findAll('button').filter((button) => button.text() === 'filters')).toHaveLength(1);
-    const author = view.findAll('button').find((button) => button.text() === 'Alice');
-    if (!author) throw new Error('Missing authorised User candidate');
-    await author.trigger('click');
+    await expect.poll(() => aliceOption('[role="dialog"]')).toBeDefined();
+    aliceOption('[role="dialog"]')!.click();
     await flushPromises();
     await view
       .findAll('button')
@@ -182,7 +186,7 @@ describe('record feed with actual Nuxt UI selects', () => {
       .toContain('author_id=12345678-1234-4234-8234-123456789abc');
     await view.get('button').trigger('click');
     await flushPromises();
-    expect(view.find('.collection-editor__row').text()).toContain('Alice');
+    expect(authorValue()).toBe('Alice');
     await view
       .findAll('button')
       .find((button) => button.text() === 'clear')
@@ -193,14 +197,14 @@ describe('record feed with actual Nuxt UI selects', () => {
       ?.trigger('click');
     await view.get('button[aria-label="field"]').trigger('click');
     const body = new DOMWrapper(document.body);
-    const eventType = 'button[data-source="eventType"]';
+    const eventType = '[role="menuitem"]:has([data-source="eventType"])';
     await expect.poll(() => body.find(eventType).exists()).toBe(true);
     await body.get(eventType).trigger('click');
-    const selects = view.findAllComponents(USelect);
-    expect(selects).toHaveLength(2);
+    const operator = view.getComponent(USelect);
+    const value = view.getComponent({ name: 'SelectMenu' });
     expect(view.text()).not.toContain('Блок И');
     expect(view.findAll('[aria-label="Удалить условие или блок"]')).toHaveLength(1);
-    for (const select of selects) {
+    for (const select of [operator, value]) {
       await select.get('[role="combobox"]').trigger('keydown', { key: 'ArrowDown' });
       await flushPromises();
       expect(errors).toEqual([]);
@@ -209,9 +213,7 @@ describe('record feed with actual Nuxt UI selects', () => {
       await flushPromises();
     }
     expect(feedRequests()).toHaveLength(2);
-    const value = selects[1];
-    if (!value) throw new Error('Missing enum value');
-    value.vm.$emit('update:modelValue', 1);
+    value.vm.$emit('update:modelValue', 'record.update');
     await flushPromises();
     await view
       .findAll('button')

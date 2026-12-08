@@ -6,7 +6,7 @@ test.use({ viewport: { width: 1280, height: 1000 } });
 test.beforeEach(async ({ page }) => {
   await page.goto(`${fixture}/tests/fixtures/task-validation.html`);
   await expect(page.getByRole('heading', { name: 'Task field validation' })).toBeVisible();
-  await expect(page.locator('[data-task-reminders] input[type="number"]')).toBeVisible();
+  await expect(page.locator('[data-task-reminders] input[inputmode="numeric"]')).toBeVisible();
 });
 function bounds(locator: Locator) {
   return locator.evaluate((element) => {
@@ -26,14 +26,14 @@ async function expectInwardFocus(locator: Locator, invalid = false) {
   });
   const color = await locator.evaluate((element, invalid) => {
     const probe = document.createElement('span');
-    probe.style.color = invalid ? 'var(--ui-error)' : 'var(--ui-primary)';
+    probe.style.color = invalid ? 'var(--ui-error)' : 'var(--primary)';
     element.append(probe);
     const value = getComputedStyle(probe).color;
     probe.remove();
     return value;
   }, invalid);
   expect(frame.outlineWidth).toBe('0px');
-  expect(frame.shadow).toContain('0px 0px 0px 2px inset');
+  expect(frame.shadow).toContain('0px 0px 0px 1px inset');
   expect(frame.shadow).toContain(color);
 }
 
@@ -87,7 +87,7 @@ test('repeat and reminder validation float while preserving rejected drafts and 
   const repeat = page.locator('[data-task-repeat]');
   await repeat.getByRole('button', { name: 'Does not repeat' }).click();
   await page.getByRole('menuitem', { name: 'Custom…', exact: true }).click();
-  const interval = repeat.locator('input[type="number"]');
+  const interval = repeat.locator('input[inputmode="numeric"]');
   await expect(interval).toBeVisible();
   const reminders = page.locator('[data-task-reminders]');
   const beforeRepeat = {
@@ -121,7 +121,7 @@ test('repeat and reminder validation float while preserving rejected drafts and 
   await expect(interval).not.toHaveAttribute('aria-invalid', 'true');
   await expect(page.locator('[data-field-error-tooltip]')).toHaveCount(0);
 
-  const minutes = reminders.locator('input[type="number"]');
+  const minutes = reminders.locator('input[inputmode="numeric"]');
   const deadline = page.locator('[data-task-deadline]');
   const beforeReminder = {
     section: await bounds(reminders),
@@ -159,7 +159,7 @@ test('a deadline in a daylight-saving gap retains its clock and fixed layout unt
   page,
 }) => {
   const section = page.locator('[data-task-deadline]');
-  const clock = section.locator('[data-slot="base"][aria-label="Deadline · Time"]');
+  const clock = section.locator('[data-slot="base"][aria-label="Deadline"]');
   const hour = clock.locator('[data-segment="hour"]');
   const neighbor = page.locator('[data-task-neighbor]');
   await hour.focus();
@@ -198,7 +198,7 @@ test('a task deadline clears every date segment after a partial edit', async ({ 
 
   await date.locator('[data-clear-value]').click();
   await expect(page.locator('[data-saved-deadline]')).toBeEmpty();
-  await expect(date.locator('[role="spinbutton"][data-placeholder]')).toHaveCount(3);
+  await expect(date.locator('[role="spinbutton"][data-placeholder]')).toHaveCount(5);
   await expect(date).not.toHaveAttribute('aria-invalid', 'true');
   await expect(month).toBeFocused();
 });
@@ -207,7 +207,7 @@ test('a rejected priority keeps its selection and fixed layout and retries from 
   page,
 }) => {
   const section = page.locator('[data-task-priority-case]');
-  const trigger = section.locator('.pill-menu-trigger');
+  const trigger = section.locator('button[aria-expanded]').first();
   const neighbor = page.locator('[data-task-repeat]');
   await expect(trigger).toContainText('Normal');
   const before = {
@@ -216,12 +216,13 @@ test('a rejected priority keeps its selection and fixed layout and retries from 
   };
   await page.getByRole('button', { name: 'Reject Priority', exact: true }).click();
   await trigger.click();
-  await page.getByRole('menuitem', { name: 'High', exact: true }).click();
+  await page.getByRole('option', { name: 'High', exact: true }).click();
   await expect(trigger).toContainText('High');
   await expect(page.locator('[data-pending-priority]')).toHaveText('true');
   const pending = await bounds(trigger);
   await page.evaluate(() => window.dispatchEvent(new Event('task-priority-reject')));
   await expect(trigger).toHaveAttribute('aria-invalid', 'true');
+  await trigger.focus();
   await expect(page.locator('[data-field-error-tooltip]')).toContainText(
     'Check the entered values and try again.',
   );
@@ -235,4 +236,84 @@ test('a rejected priority keeps its selection and fixed layout and retries from 
   await expect(page.locator('[data-saved-priority]')).toHaveText('high');
   await expect(trigger).not.toHaveAttribute('aria-invalid', 'true');
   await expect(page.locator('[data-task-notifications]')).toHaveText('0');
+});
+
+test('task dates share two rows and the deadline opens its picker from the whole field', async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.getByRole('button', { name: 'Dates and reminders' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Dates and reminders' });
+  const date = dialog.locator('.schedule-inputs .field-temporal-control');
+  const duration = dialog.locator('.schedule-inputs [data-orientation="horizontal"]');
+  const time = dialog.locator('[aria-label="Start time"][data-slot="base"]');
+  const allDay = dialog.getByRole('checkbox');
+  const deadline = dialog.locator('.task-deadline-editor .field-temporal-control');
+  const a = await bounds(date),
+    b = await bounds(duration);
+  expect(Math.abs(a.y - b.y)).toBeLessThan(1);
+  expect(a.width).toBeGreaterThan(b.width);
+  expect(a.x + a.width).toBeLessThan(b.x);
+  expect((await bounds(allDay)).y).toBeGreaterThan(a.y + a.height);
+  expect((await bounds(time)).y).toBeGreaterThan(b.y + b.height);
+  expect((await bounds(deadline)).width / (await bounds(dialog)).width).toBeGreaterThan(0.5);
+  expect((await bounds(deadline)).width / (await bounds(dialog)).width).toBeLessThan(0.7);
+  const checkLines = () =>
+    date
+      .getByRole('spinbutton')
+      .evaluateAll((nodes) => new Set(nodes.map((el) => el.getBoundingClientRect().y)).size);
+  expect(await checkLines()).toBe(1);
+  await allDay.check();
+  await expect(time).toHaveCount(0);
+  expect(Math.abs((await bounds(date)).y - (await bounds(duration)).y)).toBeLessThan(1);
+  expect(await checkLines()).toBe(1);
+  const extent = await bounds(deadline);
+  await deadline.click({ position: { x: extent.width - 70, y: 3 } });
+  await expect(
+    page.getByRole('dialog', { name: 'Calendar' }).getByRole('gridcell').first(),
+  ).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog', { name: 'Calendar' })).toHaveCount(0);
+  await deadline.getByRole('button', { name: 'Calendar' }).click();
+  await expect(
+    page.getByRole('dialog', { name: 'Calendar' }).getByRole('gridcell').first(),
+  ).toBeVisible();
+  await expect(
+    page.getByRole('dialog').last().locator('[data-slot="base"][aria-label="Time"]'),
+  ).toBeVisible();
+  await page.keyboard.press('Escape');
+  await page.setViewportSize({ width: 360, height: 800 });
+  await expect(dialog).toBeVisible();
+  expect((await bounds(dialog)).width).toBeLessThanOrEqual(360);
+  expect(await dialog.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+});
+
+test('Russian date ranges keep full-size placeholders and fit beside all-day duration on a narrow screen', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto(`${fixture}/tests/fixtures/task-validation.html?language=ru`);
+  await page.getByRole('button', { name: 'Даты и напоминания' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Даты и напоминания' });
+  await dialog.getByRole('checkbox').check();
+  const range = dialog.locator('.schedule-inputs .field-temporal-control');
+  const duration = dialog.locator('.schedule-inputs [data-orientation="horizontal"]');
+  expect(Math.abs((await bounds(range)).y - (await bounds(duration)).y)).toBeLessThan(1);
+  const month = range.locator('[data-segment=month]').first();
+  await expect(month).toHaveCSS('font-size', '14px');
+  await month.click();
+  const year = await bounds(range.locator('[data-segment=year]').last());
+  expect((await bounds(range.locator('[data-clear-value]').first())).x).toBeGreaterThanOrEqual(
+    year.x + year.width,
+  );
+  await range.locator('[data-clear-value]').first().click();
+  await expect(range.locator('[role=spinbutton][data-placeholder]')).toHaveCount(6);
+  await expect(month).toHaveCSS('opacity', '1');
+  expect(
+    await range
+      .getByRole('spinbutton')
+      .evaluateAll((nodes) => new Set(nodes.map((el) => el.getBoundingClientRect().y)).size),
+  ).toBe(1);
+  expect(await dialog.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
 });

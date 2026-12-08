@@ -2,7 +2,6 @@
 import { useUiText } from '@core/i18n/ui-text';
 import { computed, inject, onBeforeUnmount, ref, watch } from 'vue';
 import USelect from '@nuxt/ui/components/Select.vue';
-import UInput from '@nuxt/ui/components/Input.vue';
 import WorkflowValue from './WorkflowValue.vue';
 import WorkflowKeyValueRows from './WorkflowKeyValueRows.vue';
 import {
@@ -178,17 +177,7 @@ watch(
       :label="uiText('automationsTimeoutSeconds110')"
       @update:model-value="set('timeoutSeconds', $event)"
       @invalid="invalid['timeout'] = $event"
-    >
-      <template #literal="{ value, update }"
-        ><UInput
-          type="number"
-          min="1"
-          max="10"
-          :model-value="Number(value ?? 10)"
-          :aria-label="uiText('automationsHTTPTimeout')"
-          @update:model-value="update(Number($event))"
-      /></template>
-    </WorkflowValue>
+    />
     <p class="text-xs text-muted">
       {{ uiText('automationsTheBodyIsSentAsJSONKeys') }}
     </p>

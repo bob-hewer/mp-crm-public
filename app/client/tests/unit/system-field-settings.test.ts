@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { flushPromises, mount } from '@vue/test-utils';
 import { ref } from 'vue';
+import UFormField from '@nuxt/ui/components/FormField.vue';
 import FieldDialog from '@platform/configuration/views/FieldDialog.vue';
 import EntityEditor from '@platform/configuration/views/EntityEditor.vue';
 import { ApiError } from '@core/http/errors';
@@ -193,8 +194,8 @@ describe('selective settings for protected fields', () => {
       await row.get(`[aria-label="Настроить ${key}"]`).trigger('click');
       const dialog = wrapper.getComponent(FieldDialog);
       const editability = dialog
-        .findAll('label')
-        .find((item) => item.text() === 'editability')!
+        .findAllComponents(UFormField)
+        .find((item) => item.props('label') === 'editability')!
         .get('select');
       expect(editability.attributes('disabled')).toBeUndefined();
       expect(dialog.text()).not.toContain('Структура и запись значений этого поля защищены');
@@ -254,8 +255,8 @@ describe('selective settings for protected fields', () => {
         .trigger('click');
       const dialog = wrapper.getComponent(FieldDialog);
       const editability = dialog
-        .findAll('label')
-        .find((item) => item.text() === 'editability')!
+        .findAllComponents(UFormField)
+        .find((item) => item.props('label') === 'editability')!
         .get('select');
       expect(editability.attributes('disabled')).toBeDefined();
       const audit = dialog
@@ -312,8 +313,8 @@ describe('selective settings for protected fields', () => {
     };
     const { wrapper, persist, checkbox, save } = render('completed', source);
     const editability = wrapper
-      .findAll('label')
-      .find((item) => item.text() === 'editability')!
+      .findAllComponents(UFormField)
+      .find((item) => item.props('label') === 'editability')!
       .get('select');
     expect(editability.attributes('disabled')).toBeDefined();
     expect(checkbox('required')?.attributes('disabled')).toBeDefined();

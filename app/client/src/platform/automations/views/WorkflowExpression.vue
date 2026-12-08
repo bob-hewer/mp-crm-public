@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import ExpressionInput from '@core/ui/ExpressionInput.vue';
+import type { FieldSize } from '@core/fields/field-theme';
 import type { ExpressionMenuItem } from '@core/ui/expression-menu';
 import { compatible } from '@core/formulas/binding-types';
 import {
@@ -22,6 +23,7 @@ const props = defineProps<{
   expected?: ValueType;
   fxLabel?: string;
   menuItems?: ExpressionMenuItem[];
+  size?: FieldSize;
 }>();
 const emit = defineEmits<{ 'update:modelValue': [value: string]; 'toggle-expression': [] }>();
 const editor = ref<InstanceType<typeof ExpressionInput>>();
@@ -42,6 +44,7 @@ defineExpose({ focus: (all?: boolean) => editor.value?.focus(all) });
   <ExpressionInput
     ref="editor"
     tagged
+    :size="size"
     :fx-label="fxLabel"
     @toggle-expression="emit('toggle-expression')"
     :allow-template-text="!expected || compatible({ kind: 'text' }, expected)"

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import UFormField from '@nuxt/ui/components/FormField.vue';
 import { copyEntities, copyEntityTranslation } from '../application/source-operations';
 import { computed, defineAsyncComponent, ref, watch } from 'vue';
 import UBadge from '@nuxt/ui/components/Badge.vue';
@@ -330,8 +331,11 @@ function inlineEditable(field: FieldSource): boolean {
           :description="labels.t('changeFeedHelp')"
           @update:model-value="setFeed($event === true)"
         />
-        <label v-if="entity.persistence !== 'system' && !entity.serviceManaged" class="field mt-4">
-          <span>{{ labels.t('fieldType_image') }}</span>
+        <UFormField
+          v-if="entity.persistence !== 'system' && !entity.serviceManaged"
+          class="field mt-4"
+          :label="labels.t('fieldType_image')"
+        >
           <USelect
             :model-value="String(entity.fields['recordImage']?.config?.['mode'] ?? 'none')"
             :items="[
@@ -343,26 +347,23 @@ function inlineEditable(field: FieldSource): boolean {
             :disabled="saving"
             @update:model-value="setImage($event as ImageMode)"
           />
-        </label>
+        </UFormField>
         <div v-if="!entity.serviceManaged" class="settings-grid settings-grid--two mt-4">
-          <label class="field">
-            <span>{{ labels.t('label') }}</span>
+          <UFormField :label="labels.t('label')">
             <UInput
               v-model="singularDraft"
               @update:model-value="setTranslation('singular', String($event))"
             />
-          </label>
-          <label class="field">
-            <span>{{ labels.t('pluralName') }}</span>
+          </UFormField>
+          <UFormField :label="labels.t('pluralName')">
             <UInput
               v-model="pluralDraft"
               @update:model-value="setTranslation('plural', String($event))"
             />
-          </label>
-          <label class="field">
-            <span>{{ labels.t('key') }}</span>
+          </UFormField>
+          <UFormField :label="labels.t('key')">
             <UInput :model-value="entity.key" disabled />
-          </label>
+          </UFormField>
           <div class="field">
             <span>{{ labels.t('metadataTitleField') }}</span>
             <USelect

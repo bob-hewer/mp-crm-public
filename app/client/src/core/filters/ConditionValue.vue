@@ -1,15 +1,18 @@
 <script setup lang="ts" generic="TBinding = never">
+import { createReusableTemplate } from '@vueuse/core';
 import { useUiText } from '@core/i18n/ui-text';
 import { expressionSourceText } from '@core/formulas/expression-source';
 import { computed, nextTick, onBeforeUnmount, ref } from 'vue';
 import UInput from '@nuxt/ui/components/Input.vue';
 import ArrayEditor from '@core/fields/views/ArrayEditor.vue';
 import FieldSegments from '@core/ui/FieldSegments.vue';
+import FieldControl from '@core/fields/FieldControl.vue';
+import FieldTheme from '@core/fields/FieldTheme.vue';
 import { conditionRelation, conditionValueField, isTextConditionOperator } from './condition-types';
 import { Temporal } from 'temporal-polyfill';
 import type { FieldDescriptor } from '@core/metadata/contracts';
 import type { ConditionMetadata, ConditionSourceField } from './condition-types';
-import { fieldsPort, sessionPort } from '@core/runtime/ports';
+import { sessionPort } from '@core/runtime/ports';
 import { requireInjection } from '@core/runtime/injection';
 import { useLabels } from '@core/i18n/use-labels';
 import type { FilterDraft } from './filter-draft';
@@ -46,7 +49,7 @@ async function toggleExpression() {
   if (expression.value) expression.value.focus();
   else focusFx();
 }
-const runtime = requireInjection(fieldsPort);
+const [DefineFx, ReuseFx] = createReusableTemplate();
 const session = requireInjection(sessionPort);
 const labels = useLabels();
 const clock = ref(Date.now());
@@ -112,6 +115,12 @@ const nativeField = computed(() => {
   const field = conditionValueField(props.field);
   return { ...field, required: false, config: { ...field.config, allowCustomOptions: false } };
 });
+const textOperand = computed(() => ({
+  ...nativeField.value,
+  type: 'short_text',
+  resultType: 'short_text',
+  config: {},
+}));
 const arrayField = computed(() => ({
   ...nativeField.value,
   computed: false,
@@ -148,133 +157,106 @@ const array = computed(
 const operandArray = computed(() => (membership.value ? arrayField.value : nativeField.value));
 </script>
 <template>
-  <div ref="control" class="condition-value min-w-0">
-    <DynamicValueMenu
-      v-if="editableOperand"
-      ref="expression"
-      :metadata="metadata"
-      :field="field"
-      :operator="row.op"
-      :value="row.dynamic"
-      :source-fields="sourceFields"
-      :fx-label="uiText('filtersInsertValue')"
-      @toggle-expression="toggleExpression"
-      @change="row.dynamic = $event"
-    />
-    <RelationFilterInput
-      v-else-if="relation"
-      :metadata="metadata"
-      :field="field"
-      :relation="relation"
-      :operator="row.op"
-      v-model="row.input"
-      :disabled="Boolean(row.dynamic)"
-      :invalid="invalid"
-      :substitution-label="row.dynamic ? sourceLabel : undefined"
-    >
-      <template v-if="showFx" #fx>
-        <slot name="fx">
-          <ExpressionToggle
-            :active="Boolean(row.dynamic)"
-            :label="uiText('filtersInsertValue')"
-            @click="toggleExpression"
-          />
-        </slot>
-      </template>
-    </RelationFilterInput>
-    <ArrayEditor
-      v-else-if="!taskCatalog && array"
-      segmented
-      :options-purpose="membership ? undefined : 'filter'"
-      :field="operandArray"
-      :element-field="typedArray ? nativeField : undefined"
-      :input="String(row.input) || '[]'"
-      :disabled="Boolean(row.dynamic)"
-      :invalid="invalid"
-      :substitution-label="row.dynamic ? sourceLabel : undefined"
-      @change="row.input = $event"
-    >
-      <template v-if="showFx" #fx>
-        <slot name="fx">
-          <ExpressionToggle
-            :active="Boolean(row.dynamic)"
-            :label="uiText('filtersInsertValue')"
-            @click="toggleExpression"
-          />
-        </slot>
-      </template>
-    </ArrayEditor>
-    <component
-      v-else-if="!taskCatalog && multiEnum"
-      :is="runtime.resolve(membership ? enumSet : nativeField).edit"
-      segmented
-      options-purpose="filter"
-      :field="membership ? enumSet : nativeField"
-      :input="row.dynamic ? (sourceLabel ?? '') : row.input"
-      :disabled="Boolean(row.dynamic)"
-      :invalid="invalid"
-      :substitution-label="row.dynamic ? sourceLabel : undefined"
-      @change="row.input = $event"
-    >
-      <template v-if="showFx" #fx>
-        <slot name="fx">
-          <ExpressionToggle
-            :active="Boolean(row.dynamic)"
-            :label="uiText('filtersInsertValue')"
-            @click="toggleExpression"
-          />
-        </slot>
-      </template>
-    </component>
-    <FieldSegments v-else input :invalid="invalid">
-      <UInput
-        v-if="row.dynamic"
-        :model-value="sourceLabel"
-        disabled
-        variant="none"
-        class="w-full"
+  <DefineFx>
+    <slot name="fx">
+      <ExpressionToggle
+        :active="Boolean(row.dynamic)"
+        :label="uiText('filtersInsertValue')"
+        @click="toggleExpression"
       />
-      <TaskCatalogFilterValue
-        v-else-if="taskCatalog"
+    </slot>
+  </DefineFx>
+  <FieldTheme size="md">
+    <div ref="control" class="condition-value min-w-0">
+      <DynamicValueMenu
+        v-if="editableOperand"
+        ref="expression"
+        :metadata="metadata"
+        :field="field"
+        :operator="row.op"
+        :value="row.dynamic"
+        :source-fields="sourceFields"
+        :fx-label="uiText('filtersInsertValue')"
+        @toggle-expression="toggleExpression"
+        @change="row.dynamic = $event"
+      />
+      <RelationFilterInput
+        v-else-if="relation"
+        :metadata="metadata"
+        :field="field"
+        :relation="relation"
+        :operator="row.op"
         v-model="row.input"
-        :field="field.key"
-        :multiple="membership"
-      />
-      <UInput
-        v-else-if="isTextConditionOperator(row.op)"
-        :model-value="String(row.input)"
-        :placeholder="uiText('filtersSearchByTextFragment')"
-        variant="none"
-        class="w-full"
-        @update:model-value="row.input = String($event)"
-      />
-      <component
-        v-else
-        :is="runtime.resolve(nativeField).edit"
-        options-purpose="filter"
-        :field="nativeField"
-        :input="row.input"
+        :disabled="Boolean(row.dynamic)"
+        :invalid="invalid"
+        :substitution-label="row.dynamic ? sourceLabel : undefined"
+      >
+        <template v-if="showFx" #fx>
+          <ReuseFx />
+        </template>
+      </RelationFilterInput>
+      <ArrayEditor
+        v-else-if="!taskCatalog && array"
+        segmented
+        :options-purpose="membership ? undefined : 'filter'"
+        :field="operandArray"
+        :element-field="typedArray ? nativeField : undefined"
+        :input="String(row.input) || '[]'"
+        :disabled="Boolean(row.dynamic)"
+        :invalid="invalid"
+        :substitution-label="row.dynamic ? sourceLabel : undefined"
         @change="row.input = $event"
-      />
-      <template v-if="showFx" #fx>
-        <slot name="fx">
-          <ExpressionToggle
-            :active="Boolean(row.dynamic)"
-            :label="uiText('filtersInsertValue')"
-            @click="toggleExpression"
-          />
-        </slot>
-      </template>
-    </FieldSegments>
-  </div>
+      >
+        <template v-if="showFx" #fx>
+          <ReuseFx />
+        </template>
+      </ArrayEditor>
+      <FieldControl
+        v-else-if="!taskCatalog && multiEnum"
+        segmented
+        options-purpose="filter"
+        :field="membership ? enumSet : nativeField"
+        :input="row.dynamic ? (sourceLabel ?? '') : row.input"
+        :disabled="Boolean(row.dynamic)"
+        :invalid="invalid"
+        :substitution-label="row.dynamic ? sourceLabel : undefined"
+        @change="row.input = $event"
+      >
+        <template v-if="showFx" #fx>
+          <ReuseFx />
+        </template>
+      </FieldControl>
+      <FieldSegments v-else-if="row.dynamic || taskCatalog" size="md" :invalid="invalid">
+        <UInput
+          v-if="row.dynamic"
+          :model-value="sourceLabel"
+          disabled
+          variant="outline"
+          class="w-full"
+        />
+        <TaskCatalogFilterValue
+          v-else
+          v-model="row.input"
+          :field="field.key"
+          :multiple="membership"
+        />
+        <template v-if="showFx" #fx><ReuseFx /></template>
+      </FieldSegments>
+      <FieldControl
+        v-else
+        size="md"
+        options-purpose="filter"
+        :field="isTextConditionOperator(row.op) ? textOperand : nativeField"
+        :input="isTextConditionOperator(row.op) ? String(row.input) : row.input"
+        :placeholder="
+          isTextConditionOperator(row.op) ? uiText('filtersSearchByTextFragment') : undefined
+        "
+        variant="outline"
+        :invalid="invalid"
+        @change="row.input = $event"
+      >
+        <template v-if="showFx" #fx><ReuseFx /></template>
+      </FieldControl>
+    </div>
+  </FieldTheme>
 </template>
-
-<style scoped>
-/* Filter actions follow the temporal segments in flow. */
-.condition-value :deep(.field-temporal-control[data-slot='base']) {
-  min-height: var(--field-segments-content-height);
-  align-items: center;
-  padding-block: 0;
-  padding-inline-end: calc(var(--spacing) * 2);
-}
-</style>

@@ -1,6 +1,7 @@
 import type { FieldDescriptor, ObjectDescriptor } from '@core/metadata/contracts';
 import type { RecordValues, RecordEnvelope } from './contracts';
 import type { Component } from 'vue';
+import type { FieldSize } from '@core/fields/field-theme';
 
 export interface InlineControl {
   component: Component;
@@ -23,5 +24,6 @@ export interface InlineFieldEditorProps {
   automatic?: boolean;
   control?: InlineControl;
   readOnly?: boolean;
+  size?: FieldSize;
   autosave?: (values: RecordValues, baseline: unknown) => Promise<RecordEnvelope | undefined>;
 }

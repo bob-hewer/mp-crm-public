@@ -13,7 +13,8 @@ import UEditor from '@nuxt/ui/components/Editor.vue';
 import UDropdownMenu from '@nuxt/ui/components/DropdownMenu.vue';
 import RichTextEditor from '@core/fields/views/RichTextEditor.vue';
 import RichTextValue from '@core/fields/views/RichTextValue.vue';
-import MarkdownEditor from '@core/fields/views/MarkdownEditor.vue';
+import TaskMarkdownEditor from '@core/fields/views/MarkdownEditor.vue';
+import MarkdownEditor from '@core/fields/views/MarkdownSourceEditor.vue';
 import { markdownSlashCommands } from '@core/fields/views/markdown-live-preview';
 import InlineFieldEditor from '@core/records/views/InlineFieldEditor.vue';
 import type { RecordValues } from '@core/records/contracts';
@@ -156,6 +157,62 @@ it('serializes all supported text blocks and marks through the actual Nuxt Edito
   expect(exposed.value.state.selection.from).toBe(12);
   expect(wrapper.emitted('change')?.length).toBe(emitted);
   expect(exposed.value.getJSON()).toEqual(expectedDocument);
+});
+
+it('preserves task Markdown from storage until the Nuxt editor actually changes it', async () => {
+  const input = [
+    '##  Existing heading',
+    '',
+    '==warning:Important== and `inline`',
+    '',
+    '- [x] checklist item',
+    '',
+    '> [!info]',
+    '> Message',
+    '',
+    '~~~sh',
+    'echo "example"',
+    '~~~',
+  ].join('\n');
+  wrapper = mount(TaskMarkdownEditor, {
+    attachTo: document.body,
+    props: { input, field: field('descriptionMarkdown', 'long_text') },
+    global: editorGlobals(),
+  });
+  await flushPromises();
+  const exposed = wrapper.findComponent(UEditor).vm.$.exposed?.['editor'];
+  if (!isRef(exposed) || !(exposed.value instanceof Editor)) throw new Error('Missing Nuxt Editor');
+  const editor = exposed.value;
+  expect(wrapper.get('h2').text()).toBe('Existing heading');
+  expect(wrapper.get('mark[data-task-marker]').text()).toBe('Important');
+  expect(wrapper.get('ul[data-type="taskList"] p').text()).toBe('checklist item');
+  expect(wrapper.get('[data-task-callout]').attributes('data-callout-caption')).toBe(
+    'fieldsInformation',
+  );
+  expect(wrapper.get('pre').attributes('data-code-caption')).toBe('taskMarkdownShell');
+  expect(wrapper.emitted('change')).toBeUndefined();
+  await wrapper.setProps({ visual: false });
+  await flushPromises();
+  const raw = EditorView.findFromDOM(wrapper.get<HTMLElement>('.cm-editor').element)!;
+  expect(raw.state.doc.toString()).toBe(input);
+  expect(wrapper.emitted('change')).toBeUndefined();
+  await wrapper.setProps({ visual: true });
+  editor.commands.insertContentAt(1, 'Updated ');
+  expect(wrapper.emitted('change')?.at(-1)?.[0]).toContain('Updated Existing heading');
+  expect(wrapper.emitted('change')?.at(-1)?.[0]).toContain('==warning:Important==');
+  expect(wrapper.emitted('change')?.at(-1)?.[0]).toContain('> [!info]');
+  expect(wrapper.emitted('change')?.at(-1)?.[0]).toContain('- [x] checklist item');
+  await wrapper.setProps({ visual: false });
+  const updatedSource = raw.state.doc.toString();
+  expect(updatedSource).toContain('Updated Existing heading');
+  raw.dispatch({
+    changes: { from: 0, to: updatedSource.length, insert: '- [x] Changed in source' },
+  });
+  await wrapper.setProps({ visual: true, readOnly: true });
+  expect(wrapper.get('ul[data-type="taskList"] p').text()).toBe('Changed in source');
+  expect(wrapper.get('input[type="checkbox"]').attributes('disabled')).toBeDefined();
+  expect(wrapper.get('.task-markdown-document').attributes('contenteditable')).toBe('false');
+  expect(wrapper.find('[role="toolbar"]').exists()).toBe(false);
 });
 
 it('previews a Markdown heading, reveals its syntax at the caret and autosaves the source', async () => {

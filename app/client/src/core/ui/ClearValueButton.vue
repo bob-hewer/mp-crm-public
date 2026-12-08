@@ -12,7 +12,6 @@ const labels = useLabels();
     type="button"
     color="neutral"
     variant="link"
-    size="xs"
     icon="i-tabler-x"
     :disabled="disabled"
     :aria-label="label ?? labels.t('clear')"

@@ -1,12 +1,16 @@
 // @vitest-environment happy-dom
 import { afterEach, expect, it, vi } from 'vitest';
-import { defineComponent, h } from 'vue';
+import { defineComponent, h, ref } from 'vue';
 import { flushPromises, mount } from '@vue/test-utils';
 import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query';
 import { useRecordList } from '@core/records/use-record-list';
 import RecordPicker from '@core/ui/RecordPicker.vue';
 import { metadataPort, recordsPort } from '@core/runtime/ports';
 import { object } from './fixtures';
+
+vi.mock('@core/i18n/use-labels', () => ({
+  useLabels: () => ({ t: (key: string) => key, locale: ref('en') }),
+}));
 
 afterEach(() => vi.useRealTimers());
 
@@ -72,13 +76,15 @@ it('debounces picker search and fences pending results when its object changes',
     props: { objectKey: 'WorkItem' },
     global: {
       plugins: [[VueQueryPlugin, { queryClient: cache }]],
-      provide: { [recordsPort as symbol]: { query }, [metadataPort as symbol]: {} },
+      provide: {
+        [recordsPort as symbol]: { query },
+        [metadataPort as symbol]: { object: async (key: string) => ({ ...object(), key }) },
+      },
       stubs: {
         AppIcon: true,
         UPopover: {
           props: ['open'],
-          emits: ['update:open'],
-          template: `<div><button @click="$emit('update:open', true)">Open</button><div v-if="open"><slot name="content" /></div></div>`,
+          template: '<div v-if="open" data-expanded-picker><slot name="content" /></div>',
         },
         UInput: {
           props: ['modelValue'],
@@ -89,10 +95,10 @@ it('debounces picker search and fences pending results when its object changes',
       },
     },
   });
-  await wrapper.get('button').trigger('click');
+  await wrapper.get('button[aria-haspopup="dialog"]').trigger('click');
   await flushPromises();
-  await wrapper.get('.local-search button').trigger('click');
-  for (const value of ['a', 'ab', 'abc']) await wrapper.get('input').setValue(value);
+  const search = () => wrapper.get('[data-expanded-picker] input[type="search"]');
+  for (const value of ['a', 'ab', 'abc']) await search().setValue(value);
   await vi.advanceTimersByTimeAsync(179);
   expect(query).toHaveBeenCalledTimes(1);
   await vi.advanceTimersByTimeAsync(1);
@@ -100,6 +106,7 @@ it('debounces picker search and fences pending results when its object changes',
   await wrapper.setProps({ objectKey: 'Other' });
   await flushPromises();
   expect(pending[1]!.signal.aborted).toBe(true);
+  expect(pending[2]?.key).toBe('Other');
   pending[2]!.finish({ items: [], total: 0 });
   pending[1]!.finish({
     items: [{ id: 'old', objectKey: 'WorkItem', values: { name: 'Stale result' } }],
@@ -107,7 +114,7 @@ it('debounces picker search and fences pending results when its object changes',
   });
   await flushPromises();
   expect(wrapper.text()).not.toContain('Stale result');
-  await wrapper.get('input').setValue('unmounted');
+  await search().setValue('unmounted');
   wrapper.unmount();
   cache.clear();
   await vi.advanceTimersByTimeAsync(180);

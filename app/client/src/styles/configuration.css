@@ -1,8 +1,33 @@
 @layer components {
+  :root {
+    --settings-field-width: 320px;
+  }
+
+  .settings-field-grid,
+  .settings-filter-columns:has(.settings-field) {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, min(100%, var(--settings-field-width)));
+  }
+
+  /* A complete value, including any FieldGroup action segments, occupies one
+     settings column. Buttons in a toolbar and controls inside a segment retain
+     their intrinsic library sizing. */
+  .settings-field:not(.settings-field-group *, [data-slot='leading'] *, [data-slot='trailing'] *),
+  .settings-field-group:has(.settings-field):not(.settings-field-group *) {
+    width: min(var(--settings-field-width), 100%);
+    max-width: min(var(--settings-field-width), 100%);
+    min-width: 0;
+  }
+
   .permission-matrix table {
+    --permission-column-width: 144px;
     table-layout: fixed;
-    width: calc(176px + var(--permission-columns) * 144px);
-    min-width: calc(176px + var(--permission-columns) * 144px);
+    width: calc(176px + var(--permission-columns) * var(--permission-column-width));
+    min-width: calc(176px + var(--permission-columns) * var(--permission-column-width));
+  }
+
+  .permission-matrix table:has(td [role='combobox']) {
+    --permission-column-width: calc(var(--settings-field-width) + 24px);
   }
 
   .permission-matrix th:first-child {

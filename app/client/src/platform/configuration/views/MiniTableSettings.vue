@@ -1,8 +1,8 @@
 <script setup lang="ts">
+import UFormField from '@nuxt/ui/components/FormField.vue';
 import { computed, ref, watch } from 'vue';
 import USelect from '@nuxt/ui/components/Select.vue';
 import UInputMenu from '@nuxt/ui/components/InputMenu.vue';
-import UCheckbox from '@nuxt/ui/components/Checkbox.vue';
 import DisplayFieldsPicker from '@core/records/views/DisplayFieldsPicker.vue';
 import FilterBuilder from '@core/filters/FilterBuilder.vue';
 import ErrorState from '@core/ui/ErrorState.vue';
@@ -103,8 +103,7 @@ function createPreset(value: string) {
 </script>
 <template>
   <div class="grid min-w-0 gap-3">
-    <label v-if="!fieldsOnly" class="grid gap-1 text-sm">
-      {{ labels.t('relationDisplay') }}
+    <UFormField v-if="!fieldsOnly" :label="labels.t('relationDisplay')">
       <USelect
         :model-value="display"
         :items="[
@@ -115,7 +114,7 @@ function createPreset(value: string) {
         :aria-label="labels.t('relationDisplay')"
         @update:model-value="changeDisplay"
       />
-    </label>
+    </UFormField>
     <USelect
       v-if="targets.length > 1"
       v-model="target"
@@ -140,18 +139,6 @@ function createPreset(value: string) {
         })
       "
     />
-    <UCheckbox
-      v-if="!fieldsOnly && display === 'tags'"
-      :model-value="widget.collectionStyle === 'chips'"
-      :label="labels.t('relationRectangularTags')"
-      @update:model-value="
-        emit('change', bundle, {
-          ...widget,
-          miniTable: { ...widget.miniTable, display: 'tags' },
-          collectionStyle: $event === true ? 'chips' : undefined,
-        })
-      "
-    />
     <section v-if="fieldsOnly" class="grid min-w-0 gap-3">
       <h3 class="text-sm font-semibold">{{ labels.t('relationMiniTable') }}</h3>
       <p class="flex flex-wrap items-center gap-x-2 text-sm">
@@ -160,8 +147,7 @@ function createPreset(value: string) {
           labels.t(variant === 'full' ? 'relationMiniTableFull' : 'relationMiniTableStandard')
         }}</strong>
       </p>
-      <label class="grid gap-1 text-sm">
-        {{ labels.t('relationMiniTablePreset') }}
+      <UFormField :label="labels.t('relationMiniTablePreset')">
         <UInputMenu
           value-key="value"
           :items="presets"
@@ -181,7 +167,7 @@ function createPreset(value: string) {
             >{{ labels.t('relationMiniTableCreatePreset') }} «{{ item }}»</template
           >
         </UInputMenu>
-      </label>
+      </UFormField>
       <ErrorState
         v-if="missingPreset"
         :error="labels.t('relationMiniTableMissing')"

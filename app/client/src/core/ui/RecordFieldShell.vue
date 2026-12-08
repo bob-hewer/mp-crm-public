@@ -36,7 +36,7 @@ watch(
 <template>
   <div
     ref="root"
-    class="record-field-shell group min-w-0 relative"
+    class="record-field-shell min-w-0 relative"
     :class="compact ? '' : 'grid gap-1 py-1'"
     :data-highlight="pulse"
   >

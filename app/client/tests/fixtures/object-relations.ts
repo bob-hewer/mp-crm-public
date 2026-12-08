@@ -112,6 +112,14 @@ const initial: ConfigurationBundle = {
   },
 };
 const scenario = new URLSearchParams(location.search);
+if (scenario.has('legacy-formula')) {
+  const contact = initial.entities.find((entity) => entity.key === 'Contact')!;
+  contact.fields['duration'] = {
+    type: 'integer',
+    formula: { enabled: true, expression: 'elapsedSeconds(datetimeValue("2026-12-07T10:00:00Z"))' },
+  };
+  initial.translations['ru']!.entities.Contact!.fields['duration'] = 'Длительность';
+}
 if (scenario.has('legacy-polymorphic')) {
   const service = initial.entities.find((entity) => entity.key === 'ServiceItem')!;
   service.fields['context'] = { type: 'relation', storage: 'relation' };
@@ -151,6 +159,7 @@ const http: IHttpClient = {
         fieldSettingsPolicy: {},
         types: [
           { key: 'short_text', formula: false },
+          { key: 'integer', formula: true },
           { key: 'uuid', formula: false },
           { key: 'auto_number', formula: false },
           { key: 'expression', formula: false },

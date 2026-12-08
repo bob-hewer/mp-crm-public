@@ -1,8 +1,11 @@
 <script setup lang="ts">
+import URadioGroup from '@nuxt/ui/components/RadioGroup.vue';
+import UFormField from '@nuxt/ui/components/FormField.vue';
 import { translateUi, useUiText } from '@core/i18n/ui-text';
 import { computed } from 'vue';
 import USelect from '@nuxt/ui/components/Select.vue';
-import UInput from '@nuxt/ui/components/Input.vue';
+import UInputTime from '@nuxt/ui/components/InputTime.vue';
+import { parseTime } from '@internationalized/date';
 import UButton from '@nuxt/ui/components/Button.vue';
 import UDropdownMenu from '@nuxt/ui/components/DropdownMenu.vue';
 import { usePreferences } from '@core/preferences/use-preferences';
@@ -80,6 +83,7 @@ const language = preference('language');
 const accentColor = preference('accentColor');
 const kanbanColumnWidth = preference('kanbanColumnWidth');
 const kanbanWidthOptions = kanbanColumnWidths.map((value) => ({ label: `${value} px`, value }));
+const dayStart = computed(() => parseTime(query.values.value.taskDayStart ?? defaultTaskDayStart));
 function setDayStart(value: string) {
   const parsed = taskDayStartSchema.safeParse(value);
   if (parsed.success) query.writer.patch({ taskDayStart: parsed.data });
@@ -101,26 +105,26 @@ function setDayStart(value: string) {
         @retry="query.writer.retry()"
       />
       <section class="panel">
-        <fieldset id="theme" class="choice-group">
-          <legend>{{ labels.t('theme') }}</legend>
-          <label
-            v-for="option in themeOptions"
-            :key="option.value"
-            class="choice-card"
-            :class="{ 'choice-card--selected': theme === option.value }"
-          >
-            <input v-model="theme" type="radio" name="theme" :value="option.value" />
-            <span
-              ><strong>{{ option.title }}</strong
-              ><small>{{ option.description }}</small></span
-            >
-          </label>
-        </fieldset>
+        <URadioGroup
+          id="theme"
+          v-model="theme"
+          name="theme"
+          :legend="labels.t('theme')"
+          :items="
+            themeOptions.map(({ title, value, description }) => ({
+              label: title,
+              value,
+              description,
+            }))
+          "
+          orientation="horizontal"
+          variant="card"
+        />
       </section>
       <section class="panel settings-grid settings-grid--two">
-        <label class="field">
-          <span>{{ uiText('preferenceInterfaceMode') }}</span>
+        <UFormField :label="uiText('preferenceInterfaceMode')">
           <USelect
+            class="w-full"
             :model-value="interfaceMode ?? 'auto'"
             :items="[
               { label: uiText('identityAutomaticDeviceSetting'), value: 'auto' },
@@ -131,43 +135,45 @@ function setDayStart(value: string) {
               interfaceMode = $event === 'desktop' || $event === 'mobile' ? $event : 'auto'
             "
           />
-        </label>
-        <label class="field">
-          <span id="language">{{ labels.t('language') }}</span>
+        </UFormField>
+        <UFormField size="md" :label="labels.t('language')">
           <USelect
+            class="w-full"
             v-model="language"
             :items="[
               { label: uiText('identityRussian'), value: 'ru' },
               { label: 'English', value: 'en' },
             ]"
           />
-        </label>
-        <label class="field">
-          <span id="accent">{{ labels.t('accent') }}</span>
+        </UFormField>
+        <UFormField size="md" :label="labels.t('accent')">
           <ColorPicker v-model="accentColor" :label="labels.t('accent')" />
-        </label>
+        </UFormField>
       </section>
       <section class="panel">
-        <label class="field">
-          <span id="kanban-column-width">{{ labels.t('kanbanColumnWidth') }}</span>
+        <UFormField size="md" :label="labels.t('kanbanColumnWidth')">
           <USelect
-            aria-labelledby="kanban-column-width"
+            class="w-full"
             :model-value="kanbanColumnWidth ?? defaultKanbanColumnWidth"
             :items="kanbanWidthOptions"
             @update:model-value="kanbanColumnWidth = $event"
           />
-        </label>
+        </UFormField>
       </section>
       <section class="panel">
-        <label class="field">
-          <span>{{ labels.t('taskDayStart') }}</span>
-          <UInput
-            type="time"
-            :model-value="query.values.value.taskDayStart ?? defaultTaskDayStart"
-            @update:model-value="setDayStart"
+        <UFormField
+          size="md"
+          :label="labels.t('taskDayStart')"
+          :help="labels.t('taskDayStartDescription')"
+        >
+          <UInputTime
+            class="w-full"
+            :model-value="dayStart"
+            :hour-cycle="24"
+            granularity="minute"
+            @update:model-value="$event && setDayStart($event.toString().slice(0, 5))"
           />
-          <small class="text-muted">{{ labels.t('taskDayStartDescription') }}</small>
-        </label>
+        </UFormField>
       </section>
       <NotificationPreferences />
       <UDropdownMenu :items="resetItems">

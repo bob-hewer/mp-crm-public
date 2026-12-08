@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Locator } from '@playwright/test';
 
 const fixture = process.env['MP_CRM_CARD_FIXTURE_URL'];
 test.skip(!fixture, 'Requires the isolated card fixture server');
@@ -9,135 +9,147 @@ test.beforeEach(async ({ page }) => {
   await page.locator('[data-open-standard]').click();
 });
 
-test('hover paints the actual rounded input without painting its larger wrapper', async ({
+async function textGeometry(locator: Locator) {
+  return locator.evaluate((element) => {
+    const input = element as HTMLInputElement;
+    const style = getComputedStyle(input);
+    const text = document.createElement('canvas').getContext('2d')!;
+    text.font = style.font;
+    const control = input.parentElement!;
+    const bounds = input.getBoundingClientRect();
+    const start = bounds.left + parseFloat(style.paddingLeft);
+    const end = bounds.right - parseFloat(style.paddingRight);
+    const leading = control.querySelector(':scope > [data-slot="leading"]');
+    const trailing = control.querySelector(':scope > [data-slot="trailing"]');
+    const leadingBounds = leading?.getBoundingClientRect();
+    const trailingBounds = trailing?.getBoundingClientRect();
+    return {
+      available: end - start,
+      textWidth: text.measureText(input.value).width,
+      start,
+      end,
+      height: bounds.height,
+      left: bounds.left,
+      right: bounds.right,
+      leadingEnd: leadingBounds?.right ?? bounds.left,
+      trailingStart: trailingBounds?.left ?? bounds.right,
+      trailingEnd: trailingBounds?.right ?? bounds.right,
+    };
+  });
+}
+
+test('hover paints the native input and keyboard focus gives it a single ring', async ({
   page,
 }) => {
   const field = page.locator('.record-field-shell[data-field-key="code"]');
   const input = field.getByRole('textbox');
-  await expect(field.locator('.field-input-control')).toHaveCSS(
-    'background-color',
-    'rgba(0, 0, 0, 0)',
+  const idleBackground = await input.evaluate(
+    (element) => getComputedStyle(element).backgroundColor,
   );
   await input.hover();
-  await expect(input).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+  await expect(input).not.toHaveCSS('background-color', idleBackground);
   const wrappers = await input.evaluate((control) => {
-    const result: { class: string; background: string }[] = [];
+    const wrappers: string[] = [];
     let element = control.parentElement;
     while (element && !element.classList.contains('card-layout-v5')) {
-      if (!element.classList.contains('field-input-control'))
-        result.push({
-          class: element.className,
-          background: getComputedStyle(element).backgroundColor,
-        });
+      wrappers.push(getComputedStyle(element).backgroundColor);
       element = element.parentElement;
     }
-    return result;
+    return wrappers;
   });
-  expect(wrappers.filter((item) => item.background !== 'rgba(0, 0, 0, 0)')).toEqual([]);
+  expect(wrappers.every((background) => background === 'rgba(0, 0, 0, 0)')).toBe(true);
   await input.focus();
+  await page.keyboard.press('End');
+  await expect(input).toBeFocused();
   const appearance = await input.evaluate((element) => {
-    const s = getComputedStyle(element);
-    const frame = element.closest('.field-input-control') ?? element;
-    const border = getComputedStyle(frame, '::after');
+    const style = getComputedStyle(element);
     return {
-      paddingLeft: parseFloat(s.paddingLeft),
-      outline: s.outlineStyle,
-      borderWidth: border.borderLeftWidth,
-      borderInset: border.inset,
-      shadow: getComputedStyle(frame).boxShadow,
+      outlinePainted: style.outlineStyle !== 'none' && parseFloat(style.outlineWidth) > 0,
+      rings: style.boxShadow.match(/0px 0px 0px [1-9][0-9]*px inset/g) ?? [],
+      wrapperShadow: getComputedStyle(element.parentElement!).boxShadow,
     };
   });
-  expect(appearance.paddingLeft).toBe(5);
-  expect(appearance.outline).toBe('none');
-  expect(appearance.borderWidth).toBe('2px');
-  expect(appearance.borderInset).toBe('0px');
-  expect(appearance.shadow).toBe('none');
-  const title = page.locator('.record-title-field textarea');
+  expect(appearance.outlinePainted).toBe(false);
+  expect(appearance.rings).toHaveLength(1);
+  expect(appearance.wrapperShadow).toBe('none');
+  const title = page.locator('.record-title-field').getByRole('textbox');
   const titlePadding = await title.evaluate((element) => ({
     left: parseFloat(getComputedStyle(element).paddingLeft),
     right: parseFloat(getComputedStyle(element).paddingRight),
   }));
-  expect(titlePadding).toEqual({ left: 5, right: 5 });
-  await input.hover();
+  expect(titlePadding.left).toBeGreaterThan(0);
+  expect(titlePadding.right).toBe(titlePadding.left);
   await page.screenshot({ path: test.info().outputPath('input-hover-focus.png'), fullPage: true });
 });
 
-test('email and URL reserve their full label and copy area before and during hover', async ({
+test('email and URL fit their values and separate link and copy actions before and during hover', async ({
   page,
 }) => {
-  for (const key of ['email', 'url']) {
+  for (const [key, value] of [
+    ['email', 'alexey@example.com'],
+    ['url', 'https://example.com/record'],
+  ] as const) {
     const field = page.locator(`.record-field-shell[data-field-key="${key}"]`);
-    const link = field.locator('a.field-link');
-    await expect(link).toBeVisible();
+    const input = field.getByRole('textbox');
+    await expect(input).toHaveValue(value);
+    const link = field.getByRole('link', { name: value, exact: true });
+    const copy = field.locator('[data-copy-value]');
+    await expect(link).toHaveAttribute('href', key === 'email' ? `mailto:${value}` : value);
+    await expect(copy).toBeAttached();
     for (const hovered of [false, true]) {
-      if (hovered) await link.hover();
-      const geometry = await link.evaluate((element) => {
-        const range = document.createRange();
-        range.selectNodeContents(element);
-        const control = element.closest('[data-slot="root"]')!;
-        const actions = control.querySelector('[data-slot="trailing"]')!;
-        return {
-          textWidth: range.getBoundingClientRect().width,
-          visibleWidth: element.getBoundingClientRect().width,
-          labelRight: element.getBoundingClientRect().right,
-          actionsLeft: actions.getBoundingClientRect().left,
-          actionsRight: actions.getBoundingClientRect().right,
-          controlRight: control.getBoundingClientRect().right,
-        };
-      });
-      expect(geometry.visibleWidth).toBeGreaterThanOrEqual(geometry.textWidth - 1);
-      expect(geometry.labelRight).toBeLessThanOrEqual(geometry.actionsLeft + 1);
-      expect(geometry.actionsRight).toBeLessThanOrEqual(geometry.controlRight + 1);
+      if (hovered) await input.hover();
+      const bounds = await textGeometry(input);
+      expect(bounds.available).toBeGreaterThanOrEqual(bounds.textWidth - 1);
+      expect(bounds.end).toBeLessThanOrEqual(bounds.trailingStart + 1);
+      expect(bounds.trailingEnd).toBeLessThanOrEqual(bounds.right);
+      const linkBounds = (await link.boundingBox())!;
+      const copyBounds = (await copy.boundingBox())!;
+      expect(linkBounds.x + linkBounds.width).toBeLessThanOrEqual(copyBounds.x + 1);
     }
   }
 });
 
-test('filled and empty phones reserve 160px of text space plus country and actions at 28px height', async ({
+test('filled and empty phones keep their linear width when editing', async ({
   page,
 }) => {
+  const nativeHeight = (await page.locator('[data-field-key="code"] input').boundingBox())!.height;
+  for (const key of ['code', 'email', 'url']) {
+    const input = page.locator(`.record-field-shell[data-field-key="${key}"] input`).first();
+    await input.fill('');
+    await expect(input).toHaveCSS('width', '270px');
+    await input.press('Escape');
+  }
   for (const key of ['phone', 'emptyPhone']) {
     const field = page.locator(`.record-field-shell[data-field-key="${key}"]`);
     const input = field.locator('input[type="tel"]');
-    for (const focused of [false, true]) {
-      if (focused) await input.focus();
-      const countryPicker = field.locator('.phone-control__country');
-      if (focused) await expect(countryPicker).toBeVisible();
-      else await expect(countryPicker).toHaveCount(0);
-      const geometry = await input.evaluate((element) => {
-        const input = element as HTMLInputElement;
-        const s = getComputedStyle(input);
-        const root = input.closest('.phone-control')!;
-        const country = root.querySelector('.phone-control__country')?.getBoundingClientRect();
-        const actions = root.querySelector('.phone-control__actions')!.getBoundingClientRect();
-        const text = input.getBoundingClientRect();
-        const frame = root.getBoundingClientRect();
-        return {
-          textSpace: text.width - parseFloat(s.paddingLeft) - parseFloat(s.paddingRight),
-          frameHeight: frame.height,
-          inputHeight: text.height,
-          countryRight: country?.right ?? frame.left,
-          textLeft: text.left,
-          textRight: text.right,
-          actionsLeft: actions.left,
-          actionsRight: actions.right,
-          frameRight: frame.right,
-        };
-      });
-      expect(geometry.textSpace).toBeGreaterThanOrEqual(159.5);
-      expect(geometry.frameHeight).toBeCloseTo(28, 0);
-      expect(geometry.inputHeight).toBeCloseTo(28, 0);
-      expect(geometry.countryRight).toBeLessThanOrEqual(geometry.textLeft + 1);
-      expect(geometry.textRight).toBeLessThanOrEqual(geometry.actionsLeft + 1);
-      expect(geometry.actionsRight).toBeLessThanOrEqual(geometry.frameRight + 1);
+    const countryPicker = field.locator('[data-phone-country-selector]');
+    for (const editing of [false, true]) {
+      if (editing) {
+        await input.click();
+        await expect(countryPicker).toBeVisible();
+      } else {
+        await expect(countryPicker).toHaveCount(0);
+      }
+      const bounds = await textGeometry(input);
+      expect((await input.boundingBox())!.width).toBe(270);
+      expect(bounds.available).toBeGreaterThanOrEqual(bounds.textWidth - 1);
+      expect(bounds.height).toBeCloseTo(nativeHeight, 0);
+      expect(bounds.leadingEnd).toBeLessThanOrEqual(bounds.start + 1);
+      expect(bounds.end).toBeLessThanOrEqual(bounds.trailingStart + 1);
+      expect(bounds.trailingEnd).toBeLessThanOrEqual(bounds.right + 1);
     }
+    await page.keyboard.press('Escape');
   }
 });
 
-test('scalar, relation and temporal surfaces keep one vertically centered 28px control', async ({
+test('scalar, relation and temporal surfaces use the same vertically centered control height', async ({
   page,
 }) => {
-  for (const key of ['code', 'email', 'amount', 'start', 'deadline', 'duration']) {
-    const field = page.locator(`.record-field-shell[data-field-key="${key}"]`);
+  const nativeHeight = (await page.locator('[data-field-key="code"] input').boundingBox())!.height;
+  for (const key of ['code', 'email', 'amount', 'owner', 'start', 'deadline', 'duration']) {
+    const field = page.locator(
+      key === 'owner' ? '[data-owner-field]' : `.record-field-shell[data-field-key="${key}"]`,
+    );
     const control = field
       .locator('input:not([type="hidden"]), [role="group"][data-slot="base"]')
       .first();
@@ -147,81 +159,83 @@ test('scalar, relation and temporal surfaces keep one vertically centered 28px c
       const shell = element.closest('.record-field-shell')!.getBoundingClientRect();
       return {
         height: box.height,
-        width: box.width,
         centerOffset: box.y + box.height / 2 - shell.y - shell.height / 2,
       };
     });
-    expect(geometry.height, key).toBeCloseTo(28, 0);
+    expect(geometry.height, key).toBeCloseTo(nativeHeight, 0);
     expect(Math.abs(geometry.centerOffset), key).toBeLessThanOrEqual(1);
   }
 });
 
-test('editable and read-only user references both fit the avatar and the complete link', async ({
+test('editable and read-only user references both fit their avatar and complete label', async ({
   page,
 }) => {
-  for (const selector of ['[data-owner-field]', '[data-created-user]']) {
-    const owner = page.locator(selector);
-    const link = owner.getByRole('link', { name: 'Administrator', exact: true });
-    await expect(link).toBeVisible();
-    const geometry = await link.evaluate((element) => {
-      const range = document.createRange();
-      range.selectNodeContents(element);
-      const frame = element.closest('.field-input-control')!;
-      const overlay = element.closest('.relation-reference-label')!;
-      const actions = frame.querySelector('[data-slot="trailing"]');
-      const bounds = frame.getBoundingClientRect();
-      return {
-        textWidth: range.getBoundingClientRect().width,
-        labelWidth: element.getBoundingClientRect().width,
-        overlayRight: overlay.getBoundingClientRect().right,
-        rightLimit: actions?.getBoundingClientRect().left ?? bounds.right,
-        height: bounds.height,
-      };
-    });
-    expect(geometry.labelWidth).toBeGreaterThanOrEqual(geometry.textWidth - 1);
-    expect(geometry.overlayRight).toBeLessThanOrEqual(geometry.rightLimit + 1);
-    expect(geometry.height).toBeCloseTo(28, 0);
-  }
+  const owner = page.locator('[data-owner-field]');
+  const ownerInput = owner.getByRole('combobox');
+  await expect(ownerInput).toHaveValue('Administrator');
+  const avatar = owner.getByRole('img', { name: 'Administrator', exact: true });
+  await expect(avatar).toBeVisible();
+  const value = await textGeometry(ownerInput);
+  expect(value.available).toBeGreaterThanOrEqual(value.textWidth - 1);
+  const avatarBounds = (await avatar.boundingBox())!;
+  expect(avatarBounds.x + avatarBounds.width).toBeLessThanOrEqual(value.start + 1);
+  expect(value.end).toBeLessThanOrEqual(value.trailingStart + 1);
+  await expect(owner.getByRole('link', { name: 'Administrator', exact: true })).toBeVisible();
+
+  const readOnly = page.locator('[data-created-user]');
+  const link = readOnly.getByRole('link', { name: 'Administrator', exact: true });
+  const image = readOnly.locator('.record-image');
+  const label = readOnly.locator('[data-slot="name"]');
+  await expect(link).toBeVisible();
+  await expect(image).toBeVisible();
+  expect(await label.evaluate((element) => element.scrollWidth)).toBeLessThanOrEqual(
+    (await label.boundingBox())!.width + 1,
+  );
+  expect((await image.boundingBox())!.x + (await image.boundingBox())!.width).toBeLessThanOrEqual(
+    (await link.boundingBox())!.x,
+  );
 });
 
-test('the actual created-by audit field fits its avatar and label inside the hovered control', async ({
+test('the created-by audit field keeps the complete link beside its avatar on hover', async ({
   page,
 }) => {
   const owner = page.locator('.record-field-shell[data-field-key="createdBy"]');
-  const link = owner.locator('a');
-  await expect(link).toContainText('Administrator');
-  const input = owner.locator('input');
+  const link = owner.getByRole('link', { name: 'Administrator', exact: true });
+  await expect(link).toBeVisible();
   await link.hover();
-  await expect(input).toHaveCSS('background-color', 'rgb(255, 255, 255)');
-  const geometry = await owner.evaluate((element) => {
-    const frame = element.querySelector('.field-input-control')!;
-    const label = element.querySelector('.relation-reference-label')!;
-    const link = label.querySelector('a')!;
-    const range = document.createRange();
-    range.selectNodeContents(link);
-    const bounds = frame.getBoundingClientRect();
-    const content = range.getBoundingClientRect();
+  const geometry = await link.evaluate((element) => {
+    const label = element.querySelector('[data-slot="name"]')!;
+    const image = element.querySelector('.record-image')!;
+    const content = label.getBoundingClientRect();
+    const avatar = image.getBoundingClientRect();
+    const frame = element.getBoundingClientRect();
+    const row = element.closest('.record-field-shell')!.getBoundingClientRect();
     return {
-      height: bounds.height,
-      frameLeft: bounds.left,
-      frameRight: bounds.right,
-      labelWidth: label.getBoundingClientRect().width,
-      contentWidth: content.width,
+      labelWidth: content.width,
+      textWidth: label.scrollWidth,
+      contentLeft: content.left,
       contentRight: content.right,
+      avatarRight: avatar.right,
+      frameRight: frame.right,
+      centerOffset: frame.y + frame.height / 2 - row.y - row.height / 2,
     };
   });
-  expect(geometry.height).toBeCloseTo(28, 0);
-  expect(geometry.labelWidth).toBeGreaterThanOrEqual(geometry.contentWidth);
-  expect(geometry.contentRight).toBeLessThanOrEqual(geometry.frameRight - 4);
+  expect(geometry.labelWidth).toBeGreaterThanOrEqual(geometry.textWidth - 1);
+  expect(geometry.contentLeft).toBeGreaterThanOrEqual(geometry.avatarRight);
+  expect(geometry.contentRight).toBeLessThanOrEqual(geometry.frameRight);
+  expect(Math.abs(geometry.centerOffset)).toBeLessThanOrEqual(1);
+  await link.focus();
+  await expect(link).toBeFocused();
 });
 
 test('checkbox and choice controls are vertically centered on their linear row', async ({
   page,
 }) => {
+  const nativeHeight = (await page.locator('[data-field-key="code"] input').boundingBox())!.height;
   for (const key of ['done', 'yesNo', 'status']) {
     const field = page.locator(`.record-field-shell[data-field-key="${key}"]`);
     const control = field
-      .locator('.boolean-control, .pill-menu-trigger, button[role="combobox"]')
+      .locator('button[role="checkbox"], button[aria-haspopup="listbox"], button[role="combobox"]')
       .first();
     await control.scrollIntoViewIfNeeded();
     const geometry = await control.evaluate((element) => {
@@ -233,9 +247,14 @@ test('checkbox and choice controls are vertically centered on their linear row',
         centerOffset: box.y + box.height / 2 - shell.y - shell.height / 2,
       };
     });
-    expect(geometry.height, key).toBeCloseTo(28, 0);
     expect(Math.abs(geometry.centerOffset), key).toBeLessThanOrEqual(1);
-    if (key !== 'done') expect(geometry.width, key).toBeGreaterThanOrEqual(199.5);
+    if (key === 'done') {
+      expect(geometry.width).toBeCloseTo(geometry.height, 0);
+      expect(geometry.height).toBeLessThan(nativeHeight);
+    } else {
+      expect(geometry.height, key).toBeCloseTo(nativeHeight, 0);
+      expect(geometry.width, key).toBeGreaterThanOrEqual(199.5);
+    }
     if (key === 'yesNo') {
       const parts = await control.evaluate((element) => {
         const trailing = element.querySelector('[data-slot="trailing"]')!.getBoundingClientRect();
@@ -254,47 +273,29 @@ test('checkbox and choice controls are vertically centered on their linear row',
   await page.screenshot({ path: test.info().outputPath('linear-controls.png'), fullPage: true });
 });
 
-test('autocomplete reserves space for both its picker and copy control', async ({ page }) => {
+test('autocomplete keeps the complete label beside copy and picker actions', async ({ page }) => {
   const field = page.locator('.record-field-shell[data-field-key="suggestion"]');
-  const input = field.locator('input[role="combobox"]');
-  await expect(input).toHaveValue('Консультация специалиста');
-  const geometry = await input.evaluate((element) => {
-    const input = element as HTMLInputElement;
-    const s = getComputedStyle(input);
-    const frame = input.closest('.field-suggestion-control')!.getBoundingClientRect();
-    const actions = input
-      .closest('.field-suggestion-control')!
-      .querySelector('.field-suggestion-control__actions')!
-      .getBoundingClientRect();
-    const picker = input
-      .closest('.field-input-control')!
-      .querySelector('[data-slot="trailing"]')!
-      .getBoundingClientRect();
-    const text = input.getBoundingClientRect();
-    return {
-      height: frame.height,
-      textRight: text.right,
-      pickerLeft: picker.left,
-      pickerRight: picker.right,
-      actionsLeft: actions.left,
-      actionsRight: actions.right,
-      frameRight: frame.right,
-      textSpace: text.width - parseFloat(s.paddingLeft) - parseFloat(s.paddingRight),
-      scrollWidth: input.scrollWidth,
-      clientWidth: input.clientWidth,
-    };
-  });
-  expect(geometry.height).toBeCloseTo(28, 0);
-  expect(geometry.textSpace).toBeGreaterThanOrEqual(160);
-  expect(geometry.scrollWidth).toBeLessThanOrEqual(geometry.clientWidth + 1);
-  expect(geometry.textRight).toBeLessThanOrEqual(geometry.pickerLeft + 1);
-  expect(geometry.pickerRight).toBeLessThanOrEqual(geometry.actionsLeft + 1);
-  expect(geometry.actionsRight).toBeLessThanOrEqual(geometry.frameRight + 1);
-  await input.focus();
-  await expect(input).toHaveAttribute('aria-expanded', 'true');
+  const read = field.getByRole('textbox');
+  await expect(read).toHaveValue('Консультация специалиста');
+  await expect(field.locator('[data-copy-value]')).toBeAttached();
+  const readBounds = await textGeometry(read);
+  expect(readBounds.available).toBeGreaterThanOrEqual(160);
+  expect(readBounds.available).toBeGreaterThanOrEqual(readBounds.textWidth - 1);
+  expect(readBounds.end).toBeLessThanOrEqual(readBounds.trailingStart + 1);
+  await read.click();
+  const edit = field.getByRole('combobox');
+  await expect(edit).toHaveValue('Консультация специалиста');
+  await expect(edit).toBeFocused();
+  await expect(edit).toHaveAttribute('aria-expanded', 'true');
+  await expect(page.getByRole('option', { name: 'Консультация специалиста' })).toBeVisible();
+  const editBounds = await textGeometry(edit);
+  expect(editBounds.available).toBeGreaterThanOrEqual(160);
+  expect(editBounds.available).toBeGreaterThanOrEqual(editBounds.textWidth - 1);
+  expect(editBounds.height).toBeCloseTo(readBounds.height, 0);
+  expect(editBounds.end).toBeLessThanOrEqual(editBounds.trailingStart + 1);
 });
 
-test('card editors use the persisted date pattern for order, literals and month names', async ({
+test('card dates display their authored format and edit in the locale segment order', async ({
   page,
 }) => {
   await page.goto(`${fixture}/tests/fixtures/card-geometry.html?date-format`);
@@ -303,21 +304,26 @@ test('card editors use the persisted date pattern for order, literals and month 
     page.locator(`.record-field-shell[data-field-key="${key}"] [data-segment]`);
   const contents = (key: string) =>
     segments(key).evaluateAll((nodes) => nodes.map((node) => node.textContent).join(''));
-  await expect.poll(() => contents('start')).toBe('2028/02/29');
-  await expect.poll(() => contents('deadline')).toBe('2026/нояб./30, 11-30');
+  const display = (key: string) =>
+    page.locator(`.record-field-shell[data-field-key="${key}"]`).getByRole('textbox');
+  await expect(display('start')).toHaveValue('2028/02/29');
+  await expect(display('deadline')).toHaveValue('2026/нояб./30, 11-30');
+  await display('deadline').click();
   const month = segments('deadline').and(page.locator('[data-segment="month"]'));
   await month.click();
-  const day = segments('deadline').and(page.locator('[data-segment="day"]'));
+  const next = segments('deadline').and(page.locator('[data-segment="year"]'));
   await month.press('ArrowRight');
-  await expect(day).toBeFocused();
-  await expect.poll(() => contents('deadline')).toBe('2026/нояб./30, 11-30');
+  await expect(next).toBeFocused();
+  await expect.poll(() => contents('deadline')).toMatch(/^30\.11\.2026.*11:30$/);
 });
 
 test('selecting today repairs a partially edited date in the card', async ({ page }) => {
   await page.clock.setFixedTime(new Date('2028-02-29T12:00:00Z'));
   await page.goto(`${fixture}/tests/fixtures/card-geometry.html?date-format`);
   await page.locator('[data-open-standard]').click();
-  const date = page.locator('.record-field-shell[data-field-key="start"] .field-temporal-control');
+  const field = page.locator('.record-field-shell[data-field-key="start"]');
+  await field.getByRole('textbox').focus();
+  const date = field.locator('.field-temporal-control');
   const month = date.locator('[data-segment="month"]');
   await month.focus();
   await expect(month).toBeFocused();
@@ -326,6 +332,6 @@ test('selecting today repairs a partially edited date in the card', async ({ pag
   await month.press('Backspace');
   await expect(month).toHaveAttribute('data-placeholder', '');
   await today.click();
-  await expect(month).toHaveText('02');
-  await expect(date).not.toHaveAttribute('aria-invalid', 'true');
+  await expect(field.getByRole('textbox')).toHaveValue('2028/02/29');
+  await expect(field.locator('[aria-invalid="true"]')).toHaveCount(0);
 });

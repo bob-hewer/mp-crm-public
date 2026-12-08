@@ -22,13 +22,10 @@ function field(control: string, width = 444) {
   return container;
 }
 
-it('reserves both the suggestion picker and the outer copy action', () => {
-  const container = field(`<div class="field-suggestion-control">
-    <div class="field-input-control">
-      <input style="padding: 0 5px; min-width: 170px" />
-      <span data-slot="trailing" data-test-width="29"></span>
-    </div>
-    <div class="field-suggestion-control__actions" data-test-width="29"></div>
+it('counts the width reserved by native trailing actions once', () => {
+  const container = field(`<div class="field-input-control">
+    <input style="padding: 0 63px 0 5px; min-width: 170px" />
+    <span data-slot="trailing" style="position: absolute" data-test-width="58"></span>
   </div>`);
   expect(widgetLabelWidthBounds(container)).toEqual({ minimum: 35, maximum: 212 });
 });

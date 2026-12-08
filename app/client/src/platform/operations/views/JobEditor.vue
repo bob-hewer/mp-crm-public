@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import UFormField from '@nuxt/ui/components/FormField.vue';
 import { computed, ref, shallowRef } from 'vue';
 import { useQuery } from '@tanstack/vue-query';
 import USelect from '@nuxt/ui/components/Select.vue';
@@ -119,8 +120,8 @@ async function enqueue(values: RecordValues) {
       <p class="text-xs text-muted">
         {{ loaded.record.objectKey }} · {{ loaded.record.id }} · v{{ loaded.record.version }}
       </p>
-      <label class="grid gap-1 text-sm"
-        >{{ labels.t('runAt') }} ({{ labels.timeZone.value }})<DateEditor
+      <UFormField size="md" :label="`${labels.t('runAt')} (${labels.timeZone.value})`">
+        <DateEditor
           :field="timingField"
           :input="runAt"
           :label="labels.t('runAt')"
@@ -128,7 +129,7 @@ async function enqueue(values: RecordValues) {
           @incomplete="runAtIncomplete = $event"
           :disabled="busy"
         />
-      </label>
+      </UFormField>
       <RecordForm
         :key="`${loaded.record.id}:${loaded.record.version}`"
         :descriptor="loaded.descriptor"

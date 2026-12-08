@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import UFormField from '@nuxt/ui/components/FormField.vue';
 import { useUiText } from '@core/i18n/ui-text';
 import { computed, ref, shallowRef, watch } from 'vue';
 import { useQuery, useQueryClient } from '@tanstack/vue-query';
@@ -127,17 +128,15 @@ async function save() {
           :key="index"
           class="grid gap-2 border-t border-default pt-3"
         >
-          <label class="grid gap-1"
-            >{{ uiText('recordsPredecessorStage') }}
+          <UFormField :label="uiText('recordsPredecessorStage')">
             <USelect
               v-model="row.predecessorStageId"
               :items="stages"
               :disabled="readonly"
               :placeholder="uiText('recordsSelectStage')"
             />
-          </label>
-          <label class="grid gap-1"
-            >{{ uiText('recordsSuccessorBoard') }}
+          </UFormField>
+          <UFormField :label="uiText('recordsSuccessorBoard')">
             <USelect
               :model-value="row.successorBoardId"
               :items="boards"
@@ -148,9 +147,8 @@ async function save() {
                 row.allowedStageIds = [];
               "
             />
-          </label>
-          <label class="grid gap-1"
-            >{{ uiText('recordsAllowedSuccessorStages') }}
+          </UFormField>
+          <UFormField :label="uiText('recordsAllowedSuccessorStages')">
             <USelect
               v-model="row.allowedStageIds"
               multiple
@@ -162,7 +160,7 @@ async function save() {
               "
               :placeholder="uiText('recordsNoTransitionsAllowed')"
             />
-          </label>
+          </UFormField>
           <UButton
             v-if="!readonly"
             variant="ghost"

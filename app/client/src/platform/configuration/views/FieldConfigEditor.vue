@@ -1,8 +1,15 @@
 <script setup lang="ts">
+import UCollapsible from '@nuxt/ui/components/Collapsible.vue';
+import UFormField from '@nuxt/ui/components/FormField.vue';
 import { translateUi, useUiText } from '@core/i18n/ui-text';
 import { computed, ref, watch } from 'vue';
 import UCheckbox from '@nuxt/ui/components/Checkbox.vue';
 import UInput from '@nuxt/ui/components/Input.vue';
+import NumericInput from '@core/fields/views/NumericInput.vue';
+import USelectMenu from '@nuxt/ui/components/SelectMenu.vue';
+import UInputMenu from '@nuxt/ui/components/InputMenu.vue';
+import { fieldFocusClasses } from '@core/fields/field-theme';
+import { datePattern } from '@core/fields/temporal-format';
 import USelect from '@nuxt/ui/components/Select.vue';
 import { booleanMode } from '@core/fields/handlers/boolean-handler';
 import UButton from '@nuxt/ui/components/Button.vue';
@@ -47,6 +54,11 @@ const descriptors: Record<
     kind: string;
   }[]
 > = source;
+const dateFormats = computed(() =>
+  ['dd.mm.yyyy', 'yyyy-mm-dd', 'dd mmm yyyy', 'dd mmmm yyyy'].map((pattern) =>
+    props.type === 'datetime' ? pattern + ', HH:mm' : pattern,
+  ),
+);
 const controls = computed(() => descriptors[props.type] ?? []);
 const uuidVersions = [1, 4, 7].map((version) => ({ value: version, label: String(version) }));
 const numberDefaults: Record<string, number> = { digits: 6, start: 1 };
@@ -93,7 +105,6 @@ watch(
 function update(key: string, value: unknown, kind: string) {
   const raw = String(value);
   const text = kind === 'affix' ? raw : raw.trim();
-  delete invalidControls.value[key];
   const next = { ...props.config };
   if (text === '') delete next[key];
   else if (kind === 'integer') {
@@ -117,6 +128,7 @@ function update(key: string, value: unknown, kind: string) {
     }
     next[key] = number;
   } else next[key] = text;
+  delete invalidControls.value[key];
   emit('change', next);
 }
 function applyJson() {
@@ -133,6 +145,9 @@ watch(
       advanced.value = JSON.stringify(value, null, 2);
   },
 );
+function controlError(key: string) {
+  return invalidControls.value[key]?.message ?? (key === 'suffix' ? affixError.value : undefined);
+}
 </script>
 <template>
   <div class="space-y-4">
@@ -144,9 +159,9 @@ watch(
       @change="emit('change', $event)"
     />
     <div v-if="type === 'boolean'" class="grid gap-3 text-sm">
-      <label class="grid gap-1">
-        <span>{{ uiText('settingsDisplay') }}</span>
+      <UFormField :label="uiText('settingsDisplay')">
         <USelect
+          class="w-full"
           :model-value="booleanMode({ config })"
           :items="[
             { value: 'select', label: uiText('list') },
@@ -161,7 +176,7 @@ watch(
             })
           "
         />
-      </label>
+      </UFormField>
       <UCheckbox
         :model-value="booleanMode({ config }) === 'select' && config['nullable'] !== false"
         :disabled="booleanMode({ config }) !== 'select'"
@@ -169,19 +184,27 @@ watch(
         @update:model-value="emit('change', { ...config, nullable: $event === true })"
       />
     </div>
-    <label v-if="type === 'uuid'" class="grid gap-1 text-sm">
-      <span>{{ t('fieldConfig_version') }}</span>
+    <UFormField v-if="type === 'uuid'" :label="t('fieldConfig_version')">
       <USelect
+        class="w-full"
         :aria-label="t('fieldConfig_version')"
         :model-value="Number(config['version'] ?? 4)"
         :items="uuidVersions"
         @update:model-value="emit('change', { ...config, version: $event })"
       />
-    </label>
-    <div v-if="controls.length" class="grid gap-3 sm:grid-cols-2">
-      <label v-for="control in controls" :key="control.key" class="grid gap-1 text-sm">
-        <span>{{ t(`fieldConfig_${control.key}`) }}</span>
-        <USelect
+    </UFormField>
+    <div v-if="controls.length" class="grid gap-3 settings-field-grid">
+      <UFormField
+        v-for="control in controls"
+        :key="control.key"
+        size="md"
+        :label="t(`fieldConfig_${control.key}`)"
+        :error="controlError(control.key)"
+        :ui="{ error: 'sr-only' }"
+      >
+        <USelectMenu
+          value-key="value"
+          class="w-full"
           v-if="control.key === 'currency'"
           :aria-label="t('fieldConfig_currency')"
           :model-value="String(config[control.key] ?? '')"
@@ -191,14 +214,12 @@ watch(
         <FieldErrorTooltip
           v-else
           v-slot="{ invalid, describedBy }"
-          :error="
-            invalidControls[control.key]?.message ??
-            (control.key === 'suffix' ? affixError : undefined)
-          "
+          :error="controlError(control.key)"
         >
-          <UInput
+          <component
+            :is="control.kind === 'integer' || control.kind === 'decimal' ? NumericInput : UInput"
+            :mode="control.kind === 'decimal' ? 'decimal' : undefined"
             :model-value="invalidControls[control.key]?.input ?? String(config[control.key] ?? '')"
-            :type="control.kind === 'integer' ? 'number' : 'text'"
             :min="integerBounds[control.key]?.min"
             :max="integerBounds[control.key]?.max"
             :placeholder="
@@ -214,24 +235,33 @@ watch(
             @update:model-value="update(control.key, $event, control.kind)"
           />
         </FieldErrorTooltip>
-      </label>
+      </UFormField>
     </div>
-    <label
+    <UFormField
       v-if="type === 'auto_number' && !Object.keys(invalidControls).length && !affixError"
-      class="grid gap-1 text-sm"
+      size="md"
+      :label="t('fieldConfig_preview')"
     >
-      <span>{{ t('fieldConfig_preview') }}</span>
-      <output class="whitespace-pre-wrap break-words">{{ numberPreview }}</output>
-    </label>
+      <UInput
+        :aria-label="t('fieldConfig_preview')"
+        :model-value="numberPreview"
+        variant="none"
+        disabled
+        :ui="{ base: fieldFocusClasses.dormant }"
+      />
+    </UFormField>
     <div v-if="type === 'date' || type === 'datetime'" class="grid gap-3 text-sm">
-      <label class="grid gap-1">
-        <span>{{ uiText('settingsDateFormat') }}</span>
-        <UInput
+      <UFormField :label="uiText('settingsDateFormat')">
+        <UInputMenu
+          mode="autocomplete"
+          open-on-focus
+          :items="dateFormats"
+          class="w-full"
           :model-value="String(config['displayFormat'] ?? '')"
-          :placeholder="type === 'date' ? 'dd.mm.yyyy' : 'dd.mm.yyyy, HH:mm'"
-          @update:model-value="update('displayFormat', $event, 'text')"
+          :placeholder="datePattern({}, type === 'date')"
+          @update:model-value="update('displayFormat', $event ?? '', 'text')"
         />
-      </label>
+      </UFormField>
       <p class="text-muted">
         {{ uiText('settingsDdDayMmMonthMmmAbbreviatedMonth') }}
       </p>
@@ -249,24 +279,35 @@ watch(
       :config="config"
       @change="emit('change', $event)"
     />
-    <details v-if="!isGeneratedField(type)" class="text-sm">
-      <summary class="cursor-pointer text-muted">{{ t('advanced') }}</summary>
-      <div class="mt-3 space-y-2">
-        <JsonEditor
-          v-model="advanced"
-          :rows="7"
-          :label="t('fieldConfig')"
-          :error="advancedConfig ? undefined : t('jsonInvalid')"
-        />
+    <UCollapsible :unmount-on-hide="false" v-if="!isGeneratedField(type)" class="text-sm">
+      <template #default="{ open }">
         <UButton
+          type="button"
+          size="md"
           color="neutral"
-          variant="outline"
-          size="sm"
-          :disabled="!advancedConfig"
-          @click="applyJson"
-          >{{ t('apply') }}</UButton
-        >
-      </div>
-    </details>
+          variant="ghost"
+          :icon="open ? 'i-tabler-chevron-up' : 'i-tabler-chevron-down'"
+          :label="t('advanced')"
+        />
+      </template>
+      <template #content>
+        <div class="mt-3 space-y-2">
+          <JsonEditor
+            v-model="advanced"
+            :rows="7"
+            :label="t('fieldConfig')"
+            :error="advancedConfig ? undefined : t('jsonInvalid')"
+          />
+          <UButton
+            color="neutral"
+            variant="outline"
+            size="sm"
+            :disabled="!advancedConfig"
+            @click="applyJson"
+            >{{ t('apply') }}</UButton
+          >
+        </div>
+      </template>
+    </UCollapsible>
   </div>
 </template>

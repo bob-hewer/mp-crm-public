@@ -108,14 +108,18 @@ function relationText(value: unknown) {
         </div>
         <p v-if="resolved" class="text-muted">{{ uiText('formsTheChangeHasBeenIncludedInThe') }}</p>
         <div v-if="writable" class="flex gap-2">
-          <button
+          <UButton
+            color="neutral"
+            variant="link"
+            size="sm"
+            :ui="{ base: 'p-0 focus-visible:outline-1' }"
             type="button"
             class="text-primary font-semibold cursor-pointer disabled:opacity-50"
             :disabled="busy"
             @click="$emit('apply')"
           >
             {{ uiText('apply') }}
-          </button>
+          </UButton>
         </div>
       </div>
     </template>

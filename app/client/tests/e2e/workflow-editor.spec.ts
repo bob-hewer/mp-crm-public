@@ -21,11 +21,15 @@ test('workflow ui: validation waits for Save and wide settings fit two HTTP fiel
   await row.getByRole('textbox', { name: 'Ключ 1', exact: true }).fill('X-Request');
   await row.getByRole('textbox', { name: 'Значение 1', exact: true }).fill('example');
   const inspector = page.locator('.workflow-inspector');
-  expect((await inspector.boundingBox())!.width).toBe(600);
+  await expect(inspector.getByRole('textbox', { name: 'Название', exact: true })).toHaveCSS(
+    'width',
+    '320px',
+  );
   const key = (await row.locator('.http-field-key').boundingBox())!;
   const value = (await row.locator('.http-field-value').boundingBox())!;
   expect(key.y).toBe(value.y);
-  expect(key.width).toBeGreaterThan(200);
+  expect(key.width).toBe(320);
+  expect(value.width).toBe(320);
   expect(value.x).toBeGreaterThan(key.x + key.width);
   await page.getByRole('button', { name: 'Сохранить черновик', exact: true }).click();
   await expect(page.getByText('Сохранено · редакция 2')).toBeVisible();
@@ -39,6 +43,22 @@ test('workflow ui: validation waits for Save and wide settings fit two HTTP fiel
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
     true,
   );
+  const method = inspector
+    .locator('.field-segments')
+    .filter({ has: page.getByRole('combobox') })
+    .first();
+  for (const width of [1600, 360]) {
+    await page.setViewportSize({ width, height: 900 });
+    const trigger = (await method.boundingBox())!;
+    await method.getByRole('combobox').click();
+    const list = page.getByRole('listbox');
+    await expect.poll(async () => (await list.boundingBox())!.width).toBeCloseTo(trigger.width, 0);
+    await page.keyboard.press('Escape');
+  }
+  expect((await row.locator('.http-field-value').boundingBox())!.y).toBeGreaterThan(
+    (await row.locator('.http-field-key').boundingBox())!.y,
+  );
+  expect((await row.locator('.http-field-key').boundingBox())!.width).toBeLessThan(320);
   expect(errors).toEqual([]);
 });
 
@@ -401,6 +421,21 @@ test('connects ports, publishes a valid graph and preserves dragged positions', 
 test('title, trigger fields and separate history fill the viewport', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(`${fixture}/tests/fixtures/workflow-editor.html`);
+  const content = page.locator('.app-content');
+  const editor = page.locator('.workflow-page');
+  async function expectEditorToFit() {
+    await expect
+      .poll(() => content.evaluate((element) => element.scrollHeight - element.clientHeight))
+      .toBe(0);
+    await expect
+      .poll(() => editor.evaluate((element) => element.getBoundingClientRect().bottom))
+      .toBe(await content.evaluate((element) => element.getBoundingClientRect().bottom));
+  }
+  await expectEditorToFit();
+  await expect(editor).toHaveCSS(
+    'width',
+    await content.evaluate((element) => getComputedStyle(element).width),
+  );
   await page.getByRole('button', { name: 'Изменить название', exact: true }).click();
   await page.getByLabel('Название автоматизации', { exact: true }).fill('Edited workflow');
   await page.getByLabel('Название автоматизации', { exact: true }).press('Enter');
@@ -415,21 +450,52 @@ test('title, trigger fields and separate history fill the viewport', async ({ pa
   );
   await page.getByRole('tab', { name: 'История запусков', exact: true }).click();
   await expect(page.locator('.workflow-editor')).toHaveCount(0);
+  await expectEditorToFit();
   await page.getByRole('tab', { name: 'Редактор', exact: true }).click();
-  await expect(page.locator('[data-slot=tagsItemText]').filter({ hasText: 'name' })).toBeVisible();
-  await page.locator('[data-slot=tagsItemDelete]').click();
-  await expect(page.locator('[data-slot=tagsItemText]')).toHaveCount(0);
+  await expect(page.locator('[data-slot=itemText]').filter({ hasText: 'name' })).toBeVisible();
+  await page.locator('[data-slot=itemDelete]').click();
+  await expect(page.locator('[data-slot=itemText]')).toHaveCount(0);
   expect(
     await page.evaluate(() => document.documentElement.scrollHeight <= window.innerHeight),
   ).toBe(true);
   await page.screenshot({ path: 'client/.reports/workflow-editor-desktop.png' });
   await page.setViewportSize({ width: 720, height: 650 });
+  await expectEditorToFit();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
     true,
   );
   expect(
     await page.evaluate(() => document.documentElement.scrollHeight <= window.innerHeight),
   ).toBe(true);
+  await page.setViewportSize({ width: 390, height: 650 });
+  await page.goto(`${fixture}/tests/fixtures/workflow-editor.html?mobile`);
+  await expectEditorToFit();
+  const dockTop = await page
+    .locator('.app-mobile-modes')
+    .evaluate((element) => element.getBoundingClientRect().top);
+  expect(
+    await page
+      .locator('.workflow-editor')
+      .evaluate((element) => element.getBoundingClientRect().bottom),
+  ).toBeLessThanOrEqual(dockTop);
+});
+
+test('canvas controls follow the light and dark themes', async ({ page }) => {
+  await page.goto(`${fixture}/tests/fixtures/workflow-editor.html`);
+  const controls = page.locator('.vue-flow__controls button');
+  await expect(controls).toHaveCount(4);
+  for (const theme of ['dark', 'light']) {
+    await page.locator('html').evaluate((element, theme) => {
+      element.dataset['theme'] = theme;
+      element.classList.toggle('dark', theme === 'dark');
+    }, theme);
+    await expect(controls.first()).toHaveCSS(
+      'background-color',
+      await page
+        .locator('.workflow-palette')
+        .evaluate((element) => getComputedStyle(element).backgroundColor),
+    );
+  }
 });
 
 test('edge hover exposes a delete button and deletion survives saving', async ({ page }) => {
@@ -542,13 +608,13 @@ test('numeric mappings offer only compatible predecessor results', async ({ page
   await choose(page, 'Добавить поле шага', 'quantity');
   await page.getByRole('button', { name: 'quantity: выражение', exact: true }).click();
   await page.getByRole('button', { name: 'quantity: вставить поле', exact: true }).click();
-  const available = page.getByRole('menu', { name: 'quantity: вставить поле', exact: true });
+  const available = page.locator('.expression-catalog');
   await available.getByRole('searchbox').fill('Создать запись');
   await expect(available.locator('[data-source]')).toHaveText([
     'Создать запись → Служебные поля → Версия записи',
     'Создать запись → quantity',
   ]);
-  await available.getByRole('menuitem', { name: 'Создать запись → quantity', exact: true }).click();
+  await available.getByRole('treeitem', { name: 'Создать запись → quantity', exact: true }).click();
   await expect(
     page.getByRole('textbox', { name: 'quantity: текст выражения', exact: true }),
   ).toContainText('quantity');

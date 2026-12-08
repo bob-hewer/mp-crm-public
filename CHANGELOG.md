@@ -11,6 +11,9 @@
 
 ### Changed
 
+- Standardize card, settings, filter and workflow fields on Nuxt UI, including segmented expression controls and native tags for collections. Settings fields and their dropdowns share a responsive 320 px width.
+- Reorganize task scheduling around the date range, duration and a combined deadline picker. Keep linear phone fields stable during editing, hide the handset action and give empty single-line inputs room for entry.
+
 - Show dashboard widgets in one full-width column on mobile and in narrow windows while preserving the saved desktop layout.
 - Apply row color changes to open tables without reloading their records.
 - Load more icons as users scroll through the icon picker.

@@ -1,167 +1,166 @@
 <script setup lang="ts">
-import { useUiText } from '@core/i18n/ui-text';
-import { computed } from 'vue';
-import DormantTemporalInput from './DormantTemporalInput.vue';
-import { useDormantControl } from '../use-dormant-control';
+import { computed, Fragment, ref, watch } from 'vue';
+import { Time } from '@internationalized/date';
 import UInput from '@nuxt/ui/components/Input.vue';
 import UInputTime, { type InputTimeProps } from '@nuxt/ui/components/InputTime.vue';
-import { Time } from '@internationalized/date';
+import { useFieldGroup } from '@nuxt/ui/composables/useFieldGroup';
+import UFieldGroup from '@nuxt/ui/components/FieldGroup.vue';
 import ClearValueButton from '@core/ui/ClearValueButton.vue';
-import { useControlFocus } from '@core/ui/use-control-focus';
+import { useUiText } from '@core/i18n/ui-text';
 import { useLabels } from '@core/i18n/use-labels';
+import { fieldFocusClasses } from '../field-theme';
+import { useDormantControl } from '../use-dormant-control';
+import { DurationHandler } from '../handlers/duration-handler';
+import NumericInput from './NumericInput.vue';
+import DateDraftObserver from './DateDraftObserver.vue';
+import type { ControlDraft } from '@core/forms/record-draft';
 import type { ControlProps } from './control-props';
-const uiText = useUiText();
+
 const props = defineProps<ControlProps>();
-const { bind: control } = useDormantControl(() => props.dormant);
-const emit = defineEmits<{ change: [value: string | boolean] }>();
+const emit = defineEmits<{ change: [value: string | boolean]; pending: [draft: ControlDraft] }>();
+const { orientation } = useFieldGroup({});
+const uiText = useUiText();
 const labels = useLabels();
-const controls = useControlFocus(
-  () => Boolean(props.quiet),
-  () => props.variant,
+const daySeconds = 86400n;
+const handler = new DurationHandler();
+const dayInput = ref('');
+const timeIncomplete = ref(false);
+const timeReset = ref(0);
+const { bind: bindControl } = useDormantControl(() => props.dormant);
+const seconds = computed(() =>
+  /^\d+$/.test(String(props.input)) ? BigInt(props.input as string) : undefined,
 );
-const seconds = computed(() => {
-  const raw = String(props.input).trim();
-  if (!raw) return undefined;
-  const parsed = Number(raw);
-  return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : undefined;
+const days = computed(() => (seconds.value === undefined ? undefined : seconds.value / daySeconds));
+const time = computed(() => {
+  if (seconds.value === undefined) return undefined;
+  const remainder = Number(seconds.value % daySeconds);
+  return new Time(Math.floor(remainder / 3600), Math.floor(remainder / 60) % 60, remainder % 60);
 });
-const days = computed(() =>
-  seconds.value === undefined ? undefined : Math.floor(seconds.value / 86400),
+const display = computed(() =>
+  handler.format(props.input, {
+    field: props.field,
+    locale: labels.locale.value,
+    timeZone: labels.timeZone.value,
+    ...(props.allDay ? { allDay: true } : {}),
+  }),
 );
-const dayUnit = computed(
-  () =>
-    new Intl.NumberFormat(labels.locale.value, {
-      style: 'unit',
-      unit: 'day',
-      unitDisplay: 'short',
-    })
-      .formatToParts(days.value ?? 0)
-      .find((part) => part.type === 'unit')?.value ?? labels.t('fieldsDurationDayShort'),
+watch(
+  [days, () => props.resetKey],
+  ([value]) => {
+    dayInput.value = value?.toString() ?? '';
+  },
+  { immediate: true },
 );
-const time = computed(() =>
-  seconds.value === undefined
-    ? undefined
-    : new Time(
-        Math.floor((seconds.value % 86400) / 3600),
-        Math.floor((seconds.value % 3600) / 60),
-        seconds.value % 60,
-      ),
+watch(
+  () => props.resetKey,
+  () => {
+    timeIncomplete.value = false;
+  },
 );
-function updateDays(raw: string | number) {
-  if (String(raw).trim() === '') {
-    emit('change', '');
-    return;
-  }
-  const count = Number(raw);
-  emit('change', String(Number.isFinite(count) ? Math.trunc(count) * 86400 : raw));
+
+function pending() {
+  emit('pending', { input: props.input, invalid: true });
 }
-function updateTime(next: InputTimeProps<false>['modelValue']) {
-  emit('change', next == null ? '' : String(next.hour * 3600 + next.minute * 60 + next.second));
+function update(clock: Pick<Time, 'hour' | 'minute' | 'second'> | undefined) {
+  const raw = dayInput.value;
+  if (timeIncomplete.value || (raw !== '' && !/^-?\d+$/.test(raw))) return pending();
+  const whole = raw === '' ? 0n : BigInt(raw) * daySeconds;
+  const rest = clock ? BigInt(clock.hour * 3600 + clock.minute * 60 + clock.second) : 0n;
+  emit('change', raw || clock ? String(whole + rest) : '');
 }
-function focus(event: FocusEvent) {
-  if (event.target instanceof Element && event.target.closest('[data-slot="segment"]'))
-    controls.focus('duration');
+function changeDays(raw: string) {
+  dayInput.value = raw;
+  update(props.allDay ? undefined : time.value);
+}
+function incompleteTime() {
+  timeIncomplete.value = true;
+  pending();
+}
+function changeTime(next: InputTimeProps<false>['modelValue']) {
+  if (!next) return incompleteTime();
+  timeIncomplete.value = false;
+  update(next);
+}
+function clear() {
+  timeIncomplete.value = false;
+  timeReset.value++;
+  dayInput.value = '';
+  emit('change', '');
 }
 </script>
 
 <template>
   <UInput
-    v-if="substitutionLabel"
-    size="md"
-    :model-value="substitutionLabel"
-    disabled
-    class="field-input-control"
-    :data-quiet="quiet ? 'true' : undefined"
-  />
-  <UInput
-    v-else-if="allDay"
-    :key="`days-${resetKey}`"
+    v-if="substitutionLabel || dormant || disabled || readOnly"
+    :ref="bindControl"
     :id="id"
-    size="md"
-    class="field-input-control"
-    :data-quiet="quiet ? 'true' : undefined"
-    :aria-invalid="invalid || undefined"
-    :aria-describedby="describedBy"
-    type="number"
-    inputmode="numeric"
-    :min="0"
-    :step="1"
-    :variant="controls.variant('duration')"
-    :ui="{ base: 'pe-9' }"
-    :model-value="days === undefined ? '' : String(days)"
-    :disabled="disabled"
-    :aria-label="uiText('fieldsDurationInDays', label ?? field.key)"
-    @focus="controls.focus('duration')"
-    @blur="controls.blur('duration', $event)"
-    @update:model-value="updateDays"
+    :model-value="substitutionLabel ?? display"
+    :size="size"
+    :disabled="Boolean(substitutionLabel || disabled || readOnly)"
+    :variant="disabled || readOnly ? 'none' : (variant ?? 'outline')"
+    :aria-label="label ?? field.key"
+    :ui="{ base: variant === 'none' ? fieldFocusClasses.dormant : fieldFocusClasses.input }"
+    class="w-full"
   >
-    <template #default="{ ui }">
-      <span
-        v-if="seconds !== undefined || controls.isActive('duration')"
-        :class="
-          ui.base({
-            class:
-              'pointer-events-none absolute inset-y-0 start-0 flex w-auto items-center gap-1 bg-transparent pe-0 ring-0',
-          })
-        "
-        aria-hidden="true"
-      >
-        <span class="invisible whitespace-pre" data-duration-number>{{
-          days === undefined ? '' : String(days)
-        }}</span>
-        <span class="text-muted" data-duration-unit>{{ dayUnit }}</span>
-      </span>
-    </template>
-    <template #trailing>
-      <slot v-if="!controls.isActive('duration')" name="trailing" />
-      <ClearValueButton
-        v-else
-        data-control-action="duration"
-        :disabled="disabled"
-        :label="uiText('fieldsClearDuration')"
-        @blur="controls.blur('duration', $event)"
-        @clear="emit('change', '')"
-      />
-    </template>
+    <template v-if="$slots.trailing" #trailing><slot name="trailing" /></template>
   </UInput>
   <component
-    :is="dormant ? DormantTemporalInput : UInputTime"
-    :ref="control"
-    v-bind="dormant ? { timeOnly: true } : {}"
     v-else
-    :key="`time-${resetKey}`"
-    :id="id"
-    size="md"
-    class="field-temporal-control w-full min-w-0"
-    :data-quiet="quiet ? 'true' : undefined"
-    :aria-invalid="invalid || undefined"
-    :aria-describedby="describedBy"
-    :variant="controls.variant('duration')"
-    :ui="{
-      base: 'gap-0 pe-9',
-      segment: `px-0 min-w-[2ch] not-data-[segment=literal]:w-auto data-[segment=literal]:min-w-0 ${!time && !controls.isActive('duration') ? 'opacity-0' : ''}`,
-    }"
-    :model-value="time"
-    :range="false"
-    :locale="labels.locale.value"
-    :hour-cycle="24"
-    granularity="minute"
-    :disabled="disabled"
-    :aria-label="label ?? field.key"
-    @focusin="focus"
-    @focusout="controls.blur('duration', $event)"
-    @update:model-value="updateTime"
+    :is="orientation ? Fragment : UFieldGroup"
+    v-bind="orientation ? {} : { size, class: 'w-full items-stretch' }"
+    :ref="orientation ? undefined : bindControl"
   >
-    <template #trailing>
-      <slot v-if="!controls.isActive('duration')" name="trailing" />
-      <ClearValueButton
-        v-else
-        data-control-action="duration"
-        :disabled="disabled"
-        :label="uiText('fieldsClearDuration')"
-        @blur="controls.blur('duration', $event)"
-        @clear="emit('change', '')"
-      />
-    </template>
+    <NumericInput
+      :ref="orientation ? bindControl : undefined"
+      :id="id"
+      :model-value="dayInput"
+      :variant="variant"
+      :aria-invalid="invalid || undefined"
+      :aria-describedby="describedBy"
+      :aria-label="uiText('fieldsDurationInDays', label ?? field.key)"
+      :placeholder="uiText('fieldsDurationDayShort')"
+      :class="allDay ? 'w-full' : 'min-w-0 basis-1/3'"
+      @update:model-value="changeDays"
+    >
+      <template #trailing>
+        <span v-if="dayInput" class="text-muted" aria-hidden="true">{{
+          uiText('fieldsDurationDayShort')
+        }}</span>
+        <template v-if="allDay">
+          <ClearValueButton
+            v-if="!field.required && dayInput !== ''"
+            :label="uiText('fieldsClearDuration')"
+            @clear="clear"
+          />
+          <slot v-else name="trailing" />
+        </template>
+      </template>
+    </NumericInput>
+    <UInputTime
+      v-if="!allDay"
+      :key="`${resetKey}:${timeReset}`"
+      :model-value="time"
+      :variant="variant"
+      :locale="labels.locale.value"
+      :hour-cycle="24"
+      granularity="second"
+      :range="false"
+      :aria-invalid="invalid || undefined"
+      :aria-describedby="describedBy"
+      :aria-label="label ?? field.key"
+      :ui="{ base: `gap-0 ${fieldFocusClasses.composite}`, segment: 'w-auto min-w-0 px-0' }"
+      class="min-w-0 flex-1"
+      @update:model-value="changeTime"
+    >
+      <DateDraftObserver time @incomplete="incompleteTime" />
+      <template #trailing>
+        <ClearValueButton
+          v-if="!field.required && (input !== '' || timeIncomplete)"
+          :label="uiText('fieldsClearDuration')"
+          @clear="clear"
+        />
+        <slot v-else name="trailing" />
+      </template>
+    </UInputTime>
   </component>
 </template>

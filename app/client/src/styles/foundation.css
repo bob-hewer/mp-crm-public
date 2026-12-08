@@ -130,7 +130,8 @@ html {
   }
 
   .settings-grid--two {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: repeat(auto-fit, min(100%, var(--settings-field-width)));
+    max-width: calc(2 * var(--settings-field-width) + 16px);
   }
 
   .settings-grid__actions {
@@ -566,10 +567,6 @@ html {
 @media (max-width: 720px) {
   .page {
     padding: 24px 16px 44px;
-  }
-
-  .settings-grid--two {
-    grid-template-columns: 1fr;
   }
 
   .form-actions {
