@@ -277,10 +277,8 @@ export function executeRuntime(
       );
     if (operations.includes('upgrade'))
       check('Upgrade', () => {
-        if (!previous)
-          throw new Error('Upgrade requires previous public release evidence');
         const evidence = join(directory, 'previous.json');
-        writeFileSync(evidence, JSON.stringify(previous));
+        writeFileSync(evidence, JSON.stringify(previous ?? null));
         run(process.execPath, [
           'scripts/ci/upgrade-drill.mjs',
           image,

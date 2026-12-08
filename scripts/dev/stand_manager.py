@@ -1,6 +1,7 @@
 """Manage disposable, locally built MP CRM test installations."""
 
 import argparse
+import errno
 import fcntl
 import hashlib
 import json
@@ -14,7 +15,7 @@ import subprocess
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
-from urllib.request import ProxyHandler, build_opener
+from urllib.request import ProxyHandler, Request, build_opener
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -22,9 +23,10 @@ STATE = Path.home() / ".local/state/mp-crm/test-stands"
 LABEL = "io.mp-crm.test-stand"
 PROJECT_LABEL = "com.docker.compose.project"
 IDENTIFIER = re.compile(r"[0-9a-f]{16}")
-RUNTIME = ("app", "worker", "publisher", "restore")
+RUNTIME = ("app", "worker")
 APPLICATION = (*RUNTIME, "install", "web")
 SERVICES = {*APPLICATION, "db", "redis"}
+ADMIN_EMAIL = "admin@admin.com"
 
 
 def project_name(identifier):
@@ -40,7 +42,7 @@ def image_name(identifier):
 def isolated_environment(environment):
     prefixes = (
         "MP_CRM_", "BOOTSTRAP_ADMIN_", "POSTGRES_",
-        "COMPOSE_", "WEB_", "REDIS_", "PG",
+        "COMPOSE_", "WEB_", "DB_", "REDIS_", "S3_", "PG",
     )
     excluded = {"API_PORT", "BUILDX_BUILDER", "BUILDKIT_HOST"}
     return {
@@ -119,36 +121,40 @@ def free_port(requested=None):
     if requested is not None and not 1024 <= requested <= 65535:
         raise ValueError("Choose a port between 1024 and 65535")
 
-    with socket.socket() as reservation:
-        reservation.bind(("127.0.0.1", requested or 0))
-        return reservation.getsockname()[1]
+    ports = (requested,) if requested is not None else range(3300, 65536, 100)
+    for port in ports:
+        with socket.socket() as reservation:
+            try:
+                reservation.bind(("127.0.0.1", port))
+            except OSError as error:
+                if requested is not None or error.errno != errno.EADDRINUSE:
+                    raise
+            else:
+                return port
+    raise ValueError("No free test stand port")
 
 
 def settings(identifier, port):
     project = project_name(identifier)
     return {
         "COMPOSE_PROJECT_NAME": project,
-        "MP_CRM_IMAGE": image_name(identifier),
+        "MP_CRM_IMAGE": project,
+        "MP_CRM_IMAGE_TAG": "local",
         "MP_CRM_ENV": "development",
         "WEB_HOST": "127.0.0.1",
         "WEB_PORT": str(port),
         "MP_CRM_WEB_ADDRESS": "http://:3200",
-        "MP_CRM_AUTH_WEB_ORIGIN": f"http://127.0.0.1:{port}",
+        "MP_CRM_URL": f"http://127.0.0.1:{port}",
         "MP_CRM_AUTH_COOKIE_NAME": f"mp_crm_test_{identifier}",
-        "POSTGRES_DB": "mp_crm_test",
-        "POSTGRES_USER": "mp_crm_owner",
-        "POSTGRES_PASSWORD": secrets.token_hex(24),
-        "MP_CRM_DATABASE_HOST": "db",
-        "MP_CRM_DATABASE_PORT": "5432",
-        "MP_CRM_RUNTIME_DATABASE_USER": "mp_crm_runtime",
-        "MP_CRM_RUNTIME_DATABASE_PASSWORD": secrets.token_hex(24),
-        "MP_CRM_PUBLISHER_DATABASE_USER": "mp_crm_publisher",
-        "MP_CRM_PUBLISHER_DATABASE_PASSWORD": secrets.token_hex(24),
-        "MP_CRM_CACHE_REDIS_URL": "redis://redis:6379/0",
+        "DB_NAME": "mp_crm_test",
+        "DB_USER": "mp_crm",
+        "DB_PASSWORD": secrets.token_hex(24),
+        "DB_HOST": "db",
+        "DB_PORT": "5432",
+        "REDIS_HOST": "redis",
+        "REDIS_PORT": "6379",
+        "REDIS_PASSWORD": secrets.token_hex(24),
         "MP_CRM_CACHE_NAMESPACE": project,
-        "BOOTSTRAP_ADMIN_EMAIL": "admin@stand.example.org",
-        "BOOTSTRAP_ADMIN_DISPLAY_NAME": "Test Administrator",
-        "BOOTSTRAP_ADMIN_PASSWORD": secrets.token_urlsafe(24),
     }
 
 
@@ -166,7 +172,7 @@ def compose_args(directory, identifier, labeled=False):
     return args
 
 
-def validate_configuration(config, identifier, port):
+def validate_configuration(config, identifier, port, directory):
     project = project_name(identifier)
     services = config["services"]
 
@@ -178,7 +184,10 @@ def validate_configuration(config, identifier, port):
             if (
                 resource.get("external")
                 or resource.get("name") != f"{project}_{key}"
-                or resource.get("driver_opts")
+                or resource.get("driver_opts", {}) != (
+                    {"type": "none", "o": "bind", "device": str(directory / "deploy")}
+                    if section == "volumes" and key == "deploy" else {}
+                )
             ):
                 raise ValueError(f"Non-isolated {section} resource: {key}")
 
@@ -186,15 +195,22 @@ def validate_configuration(config, identifier, port):
         forbidden = (
             "container_name", "network_mode", "privileged", "pid",
             "ipc", "volumes_from", "devices", "build", "env_file",
-            "secrets", "configs", "cap_add", "userns_mode",
+            "secrets", "cap_add", "userns_mode",
         )
         if any(service.get(key) for key in forbidden):
             raise ValueError(f"Unexpected service configuration: {name}")
+        configs = service.get("configs", [])
+        if name == "db":
+            if len(configs) != 1 or configs[0].get("source") != "initialize-crm-database":
+                raise ValueError("Missing dedicated database initialization config")
+        elif configs:
+            raise ValueError(f"Unexpected configuration mount in {name}")
 
         for mount in service.get("volumes", []):
             if (
                 mount["type"] != "volume"
                 or mount.get("source") not in config["volumes"]
+                or (mount.get("source") == "deploy" and (name != "install" or not mount["read_only"]))
             ):
                 raise ValueError(f"Non-isolated mount in {name}")
 
@@ -224,16 +240,16 @@ def validate_configuration(config, identifier, port):
         ):
             raise ValueError(f"Non-isolated dependencies in {name}")
 
-    for name in RUNTIME:
-        if (
-            services[name]["environment"].get("MP_CRM_CACHE_REDIS_URL")
-            != "redis://redis:6379/0"
-        ):
+    for name in (*RUNTIME, "install"):
+        cache = services[name]["environment"]
+        if cache["MP_CRM_CACHE_REDIS_URL"] or cache["MP_CRM_CACHE_REDIS_HOST"] != "redis":
             raise ValueError(f"External cache in {name}")
 
 
 def prepare(docker, directory, identifier, port):
     values = settings(identifier, port)
+    (directory / "deploy").mkdir()
+    values["MP_CRM_DEPLOY_PATH"] = "'" + str(directory / "deploy").replace("'", "\\'") + "'"
 
     fd = os.open(
         directory / ".env",
@@ -250,7 +266,7 @@ def prepare(docker, directory, identifier, port):
         *compose_args(directory, identifier),
         "config", "--format", "json",
     ))
-    validate_configuration(config, identifier, port)
+    validate_configuration(config, identifier, port, directory)
 
     ownership = {
         section: {
@@ -265,7 +281,7 @@ def prepare(docker, directory, identifier, port):
         *compose_args(directory, identifier, labeled=True),
         "config", "--format", "json",
     ))
-    validate_configuration(config, identifier, port)
+    validate_configuration(config, identifier, port, directory)
 
     for section in ("services", "volumes", "networks"):
         for resource in config[section].values():
@@ -353,12 +369,28 @@ def start(docker, state, requested_port):
             "up", "-d", "--wait", "--wait-timeout", "240",
         )
 
-        origin = values["MP_CRM_AUTH_WEB_ORIGIN"]
+        origin = values["MP_CRM_URL"]
         opener = build_opener(ProxyHandler({}))
         for endpoint in ("/__client_health", "/api/health/ready"):
             with opener.open(origin + endpoint, timeout=10) as response:
                 if response.status != 200:
                     raise ValueError(f"Health check failed: {endpoint}")
+        password = secrets.token_urlsafe(24)
+        request = Request(
+            origin + "/api/auth/setup",
+            data=json.dumps({
+                "email": ADMIN_EMAIL,
+                "displayName": "Test Administrator",
+                "password": password,
+            }).encode(),
+            headers={"Content-Type": "application/json", "Origin": origin},
+        )
+        with opener.open(request, timeout=10) as response:
+            if response.status != 204:
+                raise ValueError("Failed to create the test administrator")
+        fd = os.open(directory / "administrator-password", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w") as output:
+            output.write(password + "\n")
 
     except BaseException:
         print(
@@ -369,13 +401,14 @@ def start(docker, state, requested_port):
 
     print("\nTest stand is ready.")
     print(f"ID:       {identifier}")
+    print(f"Project:  {project_name(identifier)}")
     print(f"Branch:   {metadata['branch']}")
     print(f"Commit:   {metadata['commit']}")
     print(f"URL:      {origin}")
-    print(f"Login:    {values['BOOTSTRAP_ADMIN_EMAIL']}")
-    env_path = shlex.quote(str(directory / ".env"))
+    print(f"Login:    {ADMIN_EMAIL}")
+    password_path = shlex.quote(str(directory / "administrator-password"))
     print("Read the administrator password locally:")
-    print(f"  sed -n 's/^BOOTSTRAP_ADMIN_PASSWORD=//p' -- {env_path}")
+    print(f"  cat -- {password_path}")
     print(f"State:    {directory}")
     print(f"Remove:   bash scripts/dev/test-down.sh {identifier}")
 

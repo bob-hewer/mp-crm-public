@@ -6,10 +6,6 @@ services:
       external-shared: {}
   app:
     networks: *data-networks
-  publisher:
-    networks: *data-networks
-  restore:
-    networks: *data-networks
   worker:
     networks: *data-networks
   db-tools:

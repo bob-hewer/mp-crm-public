@@ -297,17 +297,33 @@ test('release context derives scope from the preceding public tag and candidate 
   assert.throws(() => releaseContext('1.1.0', 'v1.0.0-beta.1'));
 });
 
-test('a later release verifies a forward upgrade from the first published alpha', () => {
-  for (const candidate of ['0.1.0-alpha.2', '0.1.0']) {
+test('Compose qualification skips old images before the new deployment protocol', () => {
+  for (const candidate of ['0.1.0-alpha.2', '0.1.0-alpha.3']) {
     const context = releaseContext(candidate, 'v0.1.0-alpha.1');
+    const plan = planChecks(docs, {
+      target: 'release',
+      tests,
+      ...context,
+    });
+    assert.ok(!plan.operations.includes('upgrade'));
+    assert.ok(plan.operations.includes('lifecycle'));
+    assert.ok(plan.operations.includes('restore'));
     assert.ok(
-      planChecks(docs, {
-        target: 'release',
-        tests,
-        ...context,
-      }).operations.includes('upgrade'),
+      plan.excluded.some(
+        ({ path, reason }) =>
+          path.endsWith('upgrade-drill.mjs') &&
+          /deployment protocol/.test(reason),
+      ),
     );
   }
+  const future = releaseContext('0.1.0-alpha.4', 'v0.1.0-alpha.1');
+  assert.ok(
+    planChecks(docs, {
+      target: 'release',
+      tests,
+      ...future,
+    }).operations.includes('upgrade'),
+  );
   assert.throws(() => releaseContext('0.1.0-alpha.1', 'v0.1.0-alpha.1'));
 });
 

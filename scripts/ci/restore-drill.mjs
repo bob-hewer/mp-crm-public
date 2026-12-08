@@ -226,17 +226,12 @@ console.info(
 try {
   const settings = {
     COMPOSE_PROJECT_NAME: project,
-    MP_CRM_IMAGE: image,
+    MP_CRM_IMAGE_REF: image,
     MP_CRM_ENV: 'development',
-    POSTGRES_DB: 'restoreqa',
-    POSTGRES_USER: 'restoreqa',
-    POSTGRES_PASSWORD: 'disposable_only',
-    MP_CRM_RUNTIME_DATABASE_PASSWORD: 'runtime_disposable_only',
-    MP_CRM_PUBLISHER_DATABASE_PASSWORD: 'publisher_disposable_only',
-    MP_CRM_AUTH_WEB_ORIGIN: origin,
-    BOOTSTRAP_ADMIN_EMAIL: 'admin@restoreqa.example.org',
-    BOOTSTRAP_ADMIN_PASSWORD: password,
-    BOOTSTRAP_ADMIN_DISPLAY_NAME: 'Restore QA administrator',
+    DB_NAME: 'restoreqa',
+    DB_USER: 'restoreqa',
+    DB_PASSWORD: 'disposable_only',
+    MP_CRM_URL: origin,
     MP_CRM_AUTH_COOKIE_NAME: `mp_crm_${project.slice(-8)}`,
     MP_CRM_CACHE_NAMESPACE: project,
     WEB_HOST: '127.0.0.1',
@@ -260,6 +255,15 @@ try {
     assert.equal(imageRevision, process.env.GITHUB_SHA);
   configured = true;
   crm(project, 'start');
+  await request('/api/auth/setup', {
+    method: 'POST',
+    status: 204,
+    body: {
+      email: 'admin@restoreqa.example.org',
+      displayName: 'Restore QA administrator',
+      password,
+    },
+  });
   let admin = await login();
   let headers = admin.headers;
   const exported = await request('/api/admin/configuration/export', {
@@ -739,7 +743,10 @@ try {
     activeProject = project;
     writeFileSync(
       envFile,
-      sourceEnv.replace(`MP_CRM_IMAGE=${image}\n`, `MP_CRM_IMAGE=${upgrade}\n`),
+      sourceEnv.replace(
+        `MP_CRM_IMAGE_REF=${image}\n`,
+        `MP_CRM_IMAGE_REF=${upgrade}\n`,
+      ),
     );
     crm(project, 'start');
     const upgraded = await login();
@@ -765,9 +772,9 @@ try {
       readFileSync(resolve(root, 'package.json'), 'utf8'),
     ).version;
     assert.equal(installation.info.version, expected);
-    verifyUpgradeStorage(compose, password, {
-      database: settings.POSTGRES_DB,
-      user: settings.POSTGRES_USER,
+    verifyUpgradeStorage(compose, {
+      database: settings.DB_NAME,
+      user: settings.DB_USER,
     });
   }
   const evidence = {
@@ -818,12 +825,7 @@ try {
 } catch (error) {
   try {
     let logs = compose('logs', '--no-color', '--tail', '80', 'install');
-    for (const secret of [
-      password,
-      'disposable_only',
-      'runtime_disposable_only',
-      'publisher_disposable_only',
-    ]) {
+    for (const secret of [password, 'disposable_only']) {
       logs = logs.replaceAll(secret, '[redacted]');
     }
     console.error('Disposable restore installer diagnostics:', logs);

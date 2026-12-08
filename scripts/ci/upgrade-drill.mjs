@@ -1,46 +1,40 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { validatePreviousRelease } from './previous-release.mjs';
+import { compareVersions } from './version.mjs';
 
-const [candidate, evidenceFile] = process.argv.slice(2);
-assert.ok(
-  candidate && evidenceFile && process.argv.length === 4,
-  'Usage: node scripts/ci/upgrade-drill.mjs <candidate-image> <previous-release.json>',
-);
-const previous = JSON.parse(readFileSync(evidenceFile, 'utf8'));
-if (previous === null) {
+export const deploymentProtocolFloor = '0.1.0-alpha.3';
+
+export function upgradeQualification(candidateVersion, previous) {
+  if (
+    compareVersions(candidateVersion, deploymentProtocolFloor) <= 0 &&
+    (previous === null ||
+      compareVersions(
+        validatePreviousRelease(previous).tag.slice(1),
+        deploymentProtocolFloor,
+      ) < 0)
+  ) {
+    return `No earlier published release supports the Compose deployment protocol starting at ${deploymentProtocolFloor}.`;
+  }
+  throw new Error(
+    `Release ${candidateVersion} requires a verified Compose transition matrix in both directions for every supported pair, including user changes after upgrade. No such matrix is configured.`,
+  );
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const [candidate, evidenceFile] = process.argv.slice(2);
+  assert.ok(
+    candidate && evidenceFile && process.argv.length === 4,
+    'Usage: node scripts/ci/upgrade-drill.mjs <candidate-image> <previous-release.json>',
+  );
+  const { version } = JSON.parse(
+    readFileSync(new URL('../../package.json', import.meta.url), 'utf8'),
+  );
   console.info(
-    'No previous public release exists, so there is no public upgrade path to exercise.',
-  );
-} else {
-  validatePreviousRelease(previous);
-  execFileSync('docker', ['pull', previous.image], { stdio: 'inherit' });
-  const imageRevision = execFileSync(
-    'docker',
-    [
-      'image',
-      'inspect',
-      '--format',
-      '{{ index .Config.Labels "org.opencontainers.image.revision" }}',
-      previous.image,
-    ],
-    { encoding: 'utf8' },
-  ).trim();
-  assert.equal(
-    imageRevision,
-    previous.commit,
-    'Previous release image must be built from its exact release revision',
-  );
-  execFileSync(
-    process.execPath,
-    [
-      fileURLToPath(new URL('./restore-drill.mjs', import.meta.url)),
-      previous.image,
-      '--upgrade-to',
-      candidate,
-    ],
-    { stdio: 'inherit' },
+    upgradeQualification(
+      version,
+      JSON.parse(readFileSync(evidenceFile, 'utf8')),
+    ),
   );
 }

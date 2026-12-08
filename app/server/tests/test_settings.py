@@ -1,6 +1,7 @@
 """Runtime configuration tests."""
 
 from pathlib import Path
+from urllib.parse import unquote, urlsplit
 
 import pytest
 from pydantic import ValidationError
@@ -12,6 +13,8 @@ FILE_PORT = 4201
 PROCESS_PORT = 5201
 SHARED_DATABASE_PORT = 6432
 DEFAULT_DATABASE_PORT = 5432
+DEFAULT_REDIS_PORT = 6379
+EXTERNAL_REDIS_PORT = 6380
 
 
 def test_blank_s3_environment_disables_external_storage(tmp_path: Path) -> None:
@@ -265,3 +268,82 @@ def test_database_url_and_structured_password_cannot_be_combined() -> None:
             }
         )
     assert raw_value not in str(caught.value)
+
+
+@pytest.mark.parametrize("host", ["2001:db8::1", "[2001:db8::1]"])
+def test_structured_redis_environment_encodes_password_and_ipv6_host(
+    host: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    raw_value = "p@ss:/#?%$ with space"
+    monkeypatch.setenv("MP_CRM_CACHE_REDIS_URL", "")
+    monkeypatch.setenv("MP_CRM_CACHE_REDIS_HOST", host)
+    monkeypatch.setenv("MP_CRM_CACHE_REDIS_PORT", str(EXTERNAL_REDIS_PORT))
+    monkeypatch.setenv("MP_CRM_CACHE_REDIS_PASSWORD", raw_value)
+
+    settings = load_settings()
+    parsed = urlsplit(settings.cache_redis_url.get_secret_value())
+    assert parsed.scheme == "redis"
+    assert parsed.hostname == "2001:db8::1"
+    assert parsed.port == EXTERNAL_REDIS_PORT
+    assert parsed.username == ""
+    assert parsed.password is not None
+    assert unquote(parsed.password) == raw_value
+    assert parsed.path == "/0"
+    assert raw_value not in repr(settings)
+
+
+def test_structured_redis_host_defaults_to_an_unauthenticated_connection() -> None:
+    settings = Settings.model_validate({"cache_redis_host": "redis.internal"})
+    parsed = urlsplit(settings.cache_redis_url.get_secret_value())
+    assert parsed.hostname == "redis.internal"
+    assert parsed.port == DEFAULT_REDIS_PORT
+    assert parsed.password is None
+
+
+@pytest.mark.parametrize("url", ["", "rediss://acl-user:p%25s@redis.test:6380/2"])
+def test_blank_structured_redis_host_preserves_the_explicit_url(url: str) -> None:
+    settings = Settings.model_validate(
+        {"cache_redis_host": "", "cache_redis_password": "", "cache_redis_url": url}
+    )
+    assert settings.cache_redis_url.get_secret_value() == url
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("cache_redis_host", "https://redis.test"),
+        ("cache_redis_host", "redis.test:6380"),
+        ("cache_redis_host", "redis.test/0"),
+        ("cache_redis_host", "user@redis.test"),
+        ("cache_redis_host", "invalid host"),
+        ("cache_redis_host", "[2001:db8::1"),
+        ("cache_redis_port", 0),
+        ("cache_redis_port", 65536),
+        ("cache_redis_port", "not-a-port"),
+    ],
+)
+def test_invalid_structured_redis_settings_hide_the_password(
+    field: str, value: str | int
+) -> None:
+    with pytest.raises(ValidationError) as caught:
+        Settings.model_validate(
+            {
+                "cache_redis_host": "redis.test",
+                "cache_redis_password": "structured-secret",
+                field: value,
+            }
+        )
+    assert "structured-secret" not in str(caught.value)
+
+
+def test_redis_url_and_structured_host_cannot_be_combined() -> None:
+    with pytest.raises(ValidationError) as caught:
+        Settings.model_validate(
+            {
+                "cache_redis_url": "rediss://acl-user:dsn-secret@redis.test/0",
+                "cache_redis_host": "redis.test",
+                "cache_redis_password": "structured-secret",
+            }
+        )
+    assert "dsn-secret" not in str(caught.value)
+    assert "structured-secret" not in str(caught.value)

@@ -45,15 +45,14 @@ class InstallTests(unittest.TestCase):
             (root / ".crm-options").write_text("--external-postgres\n--external-data-network\n")
             env = {
                 "COMPOSE_PROJECT_NAME": project,
-                "MP_CRM_IMAGE": "mp-crm-preflight-no-application:" + suffix,
+                "MP_CRM_IMAGE": "mp-crm-preflight-no-application",
+                "MP_CRM_IMAGE_TAG": suffix,
                 "MP_CRM_EXTERNAL_NETWORK": project + "-external",
-                "MP_CRM_DATABASE_HOST": "external-postgres",
-                "MP_CRM_DATABASE_PORT": "5432", "MP_CRM_DATABASE_SSLMODE": "disable",
-                "POSTGRES_DB": "crm_" + suffix, "POSTGRES_USER": "owner_" + suffix,
-                "POSTGRES_PASSWORD": secrets.token_urlsafe(24),
-                "MP_CRM_RUNTIME_DATABASE_PASSWORD": secrets.token_urlsafe(24),
-                "MP_CRM_PUBLISHER_DATABASE_PASSWORD": secrets.token_urlsafe(24),
-                "MP_CRM_AUTH_WEB_ORIGIN": "https://localhost:3443",
+                "DB_HOST": "external-postgres",
+                "DB_PORT": "5432", "MP_CRM_DATABASE_SSLMODE": "disable",
+                "DB_NAME": "crm_" + suffix, "DB_USER": "owner_" + suffix,
+                "DB_PASSWORD": secrets.token_urlsafe(24),
+                "MP_CRM_URL": "https://localhost:3443",
                 "MP_CRM_CACHE_REDIS_URL": "redis://:" + quote(redis_password, safe="") + "@external-redis:6379/0",
             }
             installer.write_env(root, env)
@@ -121,36 +120,28 @@ class InstallTests(unittest.TestCase):
                         (root / ".env").unlink()
                         installer.write_env(root, env | changes)
 
-                    installer.check_external_services(root, admin)
                     absent = (
-                        "SELECT EXISTS (SELECT 1 FROM pg_database WHERE datname='" + env["POSTGRES_DB"]
-                        + "') OR EXISTS (SELECT 1 FROM pg_roles WHERE rolname='" + env["POSTGRES_USER"] + "')"
+                        "SELECT EXISTS (SELECT 1 FROM pg_database WHERE datname='" + env["DB_NAME"]
+                        + "') OR EXISTS (SELECT 1 FROM pg_roles WHERE rolname='" + env["DB_USER"] + "')"
                     )
+                    with self.assertRaisesRegex(ValueError, "PostgreSQL check failed"):
+                        installer.check_external_services(root)
                     self.assertEqual(query(absent), "f", "Preflight must not create a database or role")
-                    settings(MP_CRM_DATABASE_HOST="missing-postgres.invalid")
+                    query(f"CREATE ROLE {env['DB_USER']} LOGIN PASSWORD '{env['DB_PASSWORD']}'")
+                    query(f"CREATE DATABASE {env['DB_NAME']} OWNER {env['DB_USER']}")
+                    installer.check_external_services(root)
+                    settings(DB_HOST="missing-postgres.invalid")
                     with self.assertRaisesRegex(ValueError, "hostname does not resolve") as failure:
-                        installer.check_external_services(root, admin)
+                        installer.check_external_services(root)
                     self.assertNotIn(admin.password, str(failure.exception))
                     settings(MP_CRM_CACHE_REDIS_URL="redis://:wrong-password@external-redis:6379/0")
                     with self.assertRaisesRegex(ValueError, "Authentication failed"):
                         installer.check_external_services(root)
                     settings()
-                    state = {"mode": "source", "phase": "provision"}
-                    installer.provision_database(root, state, admin)
-                    self.assertEqual(state["phase"], "initialize")
-                    flags = (
-                        "SELECT rolcanlogin, rolsuper, rolcreatedb, rolcreaterole FROM pg_database d "
-                        "JOIN pg_roles r ON r.oid=d.datdba WHERE d.datname='" + env["POSTGRES_DB"]
-                        + "' AND r.rolname='" + env["POSTGRES_USER"] + "'"
-                    )
-                    self.assertEqual(query(flags), "t|f|f|t")
-                    # Reproduce an interrupted create after the owner exists, in this disposable cluster only.
-                    query('DROP DATABASE "' + env["POSTGRES_DB"] + '"')
-                    state["phase"] = "provision"
-                    installer.provision_database(root, state, admin)
-                    self.assertEqual(state["phase"], "initialize")
-                    self.assertEqual(query(flags), "t|f|f|t")
-                    for secret in (admin.password, redis_password, env["POSTGRES_PASSWORD"]):
+                    query(f"ALTER ROLE {env['DB_USER']} CREATEROLE")
+                    with self.assertRaisesRegex(ValueError, "ordinary login"):
+                        installer.check_external_services(root)
+                    for secret in (admin.password, redis_password, env["DB_PASSWORD"]):
                         self.assertNotIn(secret, terminal.getvalue())
                 finally:
                     for container in reversed(containers):
@@ -168,6 +159,55 @@ class InstallTests(unittest.TestCase):
                 ["docker", "compose", "config", "--environment"], cwd=root, text=True
             )
             self.assertIn("OPERATOR_VALUE=" + value, output.splitlines())
+
+    def test_write_env_groups_related_settings(self):
+        settings = {
+            "S3_BUCKET": "attachments",
+            "MP_CRM_IMAGE": "mp-crm",
+            "POSTGRES_DB": "crm",
+            "REDIS_URL": "redis://redis:6379/0",
+            "MP_CRM_IMAGE_TAG": "local",
+            "MP_CRM_RUNTIME_DATABASE_USER": "runtime",
+            "MP_CRM_CACHE_NAMESPACE": "development",
+            "MP_CRM_PUBLISHER_DATABASE_USER": "publisher",
+            "MP_CRM_URL": "http://localhost:3200",
+            "MP_CRM_S3_REGION": "us-east-1",
+            "DB_HOST": "postgres",
+            "MP_CRM_REDIS_PORT": "6379",
+            "MP_CRM_DATABASE_PORT": "5432",
+            "CUSTOM_SETTING": 'quoted "value" and $literal',
+        }
+        expected = (
+            'MP_CRM_IMAGE="mp-crm"\n'
+            'MP_CRM_IMAGE_TAG="local"\n'
+            'MP_CRM_URL="http://localhost:3200"\n'
+            'CUSTOM_SETTING="quoted \\"value\\" and $$literal"\n\n'
+            'POSTGRES_DB="crm"\n'
+            'MP_CRM_RUNTIME_DATABASE_USER="runtime"\n'
+            'MP_CRM_PUBLISHER_DATABASE_USER="publisher"\n'
+            'DB_HOST="postgres"\n'
+            'MP_CRM_DATABASE_PORT="5432"\n\n'
+            'REDIS_URL="redis://redis:6379/0"\n'
+            'MP_CRM_CACHE_NAMESPACE="development"\n'
+            'MP_CRM_REDIS_PORT="6379"\n\n'
+            'S3_BUCKET="attachments"\n'
+            'MP_CRM_S3_REGION="us-east-1"\n'
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            installer.write_env(root, settings)
+            path = root / ".env"
+            self.assertEqual(path.read_text(), expected)
+            self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+
+    def test_write_env_omits_blank_lines_for_empty_groups(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            installer.write_env(root, {"S3_BUCKET": "attachments", "DB_HOST": "postgres"})
+            self.assertEqual(
+                (root / ".env").read_text(),
+                'DB_HOST="postgres"\n\nS3_BUCKET="attachments"\n',
+            )
 
     def test_piped_entry_uses_terminal_and_pins_modules(self):
         self.run_piped_source_wizard(empty_release_catalogue=False)
@@ -609,9 +649,14 @@ esac
                             raise AssertionError("Unexpected preparation command")
                         return ""
 
+                    def release_fixture(*args):
+                        events.append("release")
+                        (args[-1] / "compose.yaml").write_text("services: {}\n")
+                        return "image@sha256:test"
+
                     with (
                         patch.object(installer, "check_external_services", side_effect=check),
-                        patch.object(installer, "release", side_effect=lambda *args: events.append("release") or "image@sha256:test"),
+                        patch.object(installer, "release", side_effect=release_fixture),
                         patch.object(installer, "run", side_effect=command),
                         patch.object(installer, "acquire_image", side_effect=lambda *args: events.append("pull")),
                         patch.object(installer, "publish_tree", side_effect=lambda *args: events.append("publish")),
@@ -648,6 +693,50 @@ esac
                     self.assertFalse((root / ".env").exists())
                     if existing:
                         self.assertEqual((root / "source.txt").read_text(), "uncommitted source")
+
+    def test_single_owner_installer_uses_web_setup_and_grouped_environment(self):
+        import json
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "instance"
+            stage = Path(directory) / "stage"
+            stage.mkdir(mode=0o700)
+            (stage / "compose.yaml").write_text("# mp-crm-install --transition\n")
+
+            def network(env, options, mode):
+                env["MP_CRM_AUTH_WEB_ORIGIN"] = "http://localhost:3200"
+
+            def dependencies(env, options, *, single_owner):
+                self.assertTrue(single_owner)
+                env.update(DB_NAME="crm", DB_USER="crm_owner", DB_PASSWORD="fixture-only")
+                options.append("--cache")
+                return "bundled", "bundled", None
+
+            with (
+                patch.object(installer, "network", side_effect=network),
+                patch.object(installer, "dependencies", side_effect=dependencies),
+                patch.object(installer, "account") as account,
+                patch.object(installer, "storage", return_value="local"),
+                patch.object(installer, "ask", return_value="yes"),
+                patch.object(installer, "say"),
+                patch.object(installer, "development_prepared"),
+            ):
+                installer.configure_project(root, stage, "dev", "main", "a" * 40, None, "mp-crm-dev-test")
+                account.assert_not_called()
+
+            groups = (root / ".env").read_text().split("\n\n")
+            keys = [{line.partition("=")[0] for line in group.splitlines()} for group in groups]
+            self.assertEqual(len(keys), 4)
+            self.assertTrue({"MP_CRM_IMAGE", "MP_CRM_IMAGE_TAG", "MP_CRM_URL", "COMPOSE_FILE", "COMPOSE_PROFILES"} <= keys[0])
+            self.assertEqual(keys[1], {"DB_HOST", "DB_PORT", "DB_NAME", "DB_USER", "DB_PASSWORD"})
+            self.assertEqual(keys[2], {"REDIS_HOST", "REDIS_PORT", "REDIS_PASSWORD"})
+            self.assertEqual(keys[3], {"S3_ENDPOINT", "S3_BUCKET", "S3_REGION", "S3_ACCESS_KEY", "S3_SECRET_KEY"})
+            state = json.loads(installer.state_file(root).read_text())
+            self.assertTrue(state["web_setup"])
+            self.assertEqual(state["phase"], "start")
+            self.assertNotIn("email", state)
+            self.assertFalse(installer.pending_password(root).exists())
 
     def test_proxy_alias_uses_the_project_reserved_through_confirmation(self):
         from contextlib import contextmanager

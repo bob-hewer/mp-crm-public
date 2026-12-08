@@ -5,19 +5,10 @@ services:
   worker:
     environment:
       MP_CRM_ENV: development
-  publisher:
-    environment:
-      MP_CRM_ENV: development
-  restore:
-    environment:
-      MP_CRM_ENV: development
   install:
     environment:
       MP_CRM_ENV: development
-    command:
-      - sh
-      - -ec
-      - mp-crm-database-roles --prepare && mp-crm-install --plan && mp-crm-install --refresh-local-factory && mp-crm-identity system-roles-apply && mp-crm-database-roles --apply
+    command: [mp-crm-install, --transition, --refresh-local-factory]
   web:
     environment:
       MP_CRM_WEB_MODE: development
@@ -30,14 +21,14 @@ services:
       default:
         aliases:
           - '${COMPOSE_PROJECT_NAME:-mp-crm}-internal-vite'
-    image: ${MP_CRM_IMAGE:-mp-crm:local}
+    image: ${MP_CRM_IMAGE_REF:-${MP_CRM_IMAGE:?Set MP_CRM_IMAGE}:${MP_CRM_IMAGE_TAG:?Set MP_CRM_IMAGE_TAG}}
     init: true
     restart: unless-stopped
     working_dir: /workspace/app
     command: [pnpm, dev]
     environment:
       NODE_ENV: development
-      MP_CRM_AUTH_WEB_ORIGIN: ${MP_CRM_AUTH_WEB_ORIGIN:?MP_CRM_AUTH_WEB_ORIGIN is required}
+      MP_CRM_AUTH_WEB_ORIGIN: ${MP_CRM_URL:?Set MP_CRM_URL}
       MP_CRM_VITE_HMR: ${MP_CRM_VITE_HMR:-1}
       MP_CRM_WATCH_POLLING: ${MP_CRM_WATCH_POLLING:-0}
     volumes:

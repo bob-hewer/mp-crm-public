@@ -8,6 +8,8 @@ from fastapi import APIRouter, Request, Response
 from mp_crm.api.auth_policy import AuthHttpPolicy
 from mp_crm.api.auth_schemas import (
     AnonymousSessionResponse,
+    InitialSetupRequest,
+    InitialSetupStatus,
     LoginRequest,
     RecordResponse,
     SessionResponse,
@@ -18,8 +20,36 @@ from mp_crm.core.access.self_profile import SelfProfile
 from mp_crm.core.auth.errors import AuthenticationRequiredError
 from mp_crm.core.auth.models import AuthenticatedSession
 from mp_crm.core.auth.session_lifecycle import SessionLifecycle
+from mp_crm.core.identity.initial_setup import InitialSetup
 
 router = APIRouter(prefix="/api/auth", tags=["Authentication"], route_class=DishkaRoute)
+
+
+@router.get("/setup", include_in_schema=False)
+async def setup_status(
+    request: Request,
+    policy: FromDishka[AuthHttpPolicy],
+    setup: FromDishka[InitialSetup],
+) -> InitialSetupStatus:
+    policy.require_origin(request, mutation=False)
+    return InitialSetupStatus(pending=await setup.pending())
+
+
+@router.post("/setup", status_code=204, include_in_schema=False)
+async def claim_initial_administrator(
+    payload: InitialSetupRequest,
+    request: Request,
+    policy: FromDishka[AuthHttpPolicy],
+    setup: FromDishka[InitialSetup],
+) -> Response:
+    policy.require_origin(request)
+    await setup.claim(
+        email=payload.email,
+        display_name=payload.display_name,
+        password=payload.password.get_secret_value(),
+        username=payload.username,
+    )
+    return Response(status_code=204)
 
 
 async def _response(

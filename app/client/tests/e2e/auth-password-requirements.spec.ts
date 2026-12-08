@@ -3,6 +3,56 @@ import { expect, test } from '@playwright/test';
 const fixture = process.env['MP_CRM_AUTH_FORMS_FIXTURE_URL'];
 test.skip(!fixture, 'Requires the auth forms browser fixture');
 
+test('discovers and claims first administrator setup from sign-in', async ({ page }) => {
+  const url = new URL('/tests/fixtures/auth-forms.html', fixture);
+  url.searchParams.set('page', 'setup');
+  url.searchParams.set('language', 'en');
+  await page.goto(url.href);
+
+  await expect(page.getByRole('heading', { name: 'Set up the first administrator' })).toBeVisible();
+  await expect(page.getByLabel('Setup code')).toHaveCount(0);
+  const email = page.getByLabel('Email', { exact: true });
+  await email.fill('rejected@example.com');
+  await page.getByLabel('Full name').fill('First administrator');
+  await page.locator('input[name="password"]').fill('a disposable setup password');
+  await page.getByLabel('Confirm password').fill('a disposable setup password');
+  const create = page.getByRole('button', { name: 'Create administrator' });
+  await create.click();
+  await expect(page.getByText('Enter a valid email address for the account.')).toBeVisible();
+
+  await email.fill('setup@example.com');
+  await create.click();
+  await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible();
+  await expect(page.locator('input[name="password"]')).toBeEmpty();
+});
+
+test('a direct visit to completed setup returns to sign-in', async ({ page }) => {
+  const url = new URL('/tests/fixtures/auth-forms.html', fixture);
+  url.searchParams.set('page', 'setup-closed');
+  url.searchParams.set('language', 'en');
+  await page.goto(url.href);
+
+  await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Create administrator' })).toHaveCount(0);
+});
+
+test('setup returns to sign-in when another browser creates the administrator first', async ({
+  page,
+}) => {
+  const url = new URL('/tests/fixtures/auth-forms.html', fixture);
+  url.searchParams.set('page', 'setup-race');
+  url.searchParams.set('language', 'en');
+  await page.goto(url.href);
+
+  await expect(page.getByRole('heading', { name: 'Set up the first administrator' })).toBeVisible();
+  await page.getByLabel('Email', { exact: true }).fill('setup@example.com');
+  await page.getByLabel('Full name').fill('First administrator');
+  await page.locator('input[name="password"]').fill('a disposable setup password');
+  await page.getByLabel('Confirm password').fill('a disposable setup password');
+  await page.getByRole('button', { name: 'Create administrator' }).click();
+  await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible();
+});
+
 for (const words of [
   {
     page: 'invite',

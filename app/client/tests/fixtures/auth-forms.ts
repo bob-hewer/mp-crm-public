@@ -5,6 +5,7 @@ import { createMemoryHistory, createRouter, RouterView } from 'vue-router';
 import { VueQueryPlugin } from '@tanstack/vue-query';
 import ui from '@nuxt/ui/vue-plugin';
 import UApp from '@nuxt/ui/components/App.vue';
+import { z } from 'zod';
 import { createRuntime } from '../../src/bootstrap/runtime';
 import { authRoutes } from '@platform/auth/routes';
 import { AuthApi } from '@core/auth/auth-api';
@@ -12,6 +13,7 @@ import { SessionCoordinator } from '@core/auth/session-coordinator';
 import { RequestEpoch } from '@core/http/request-epoch';
 import { sessionPort } from '@core/runtime/ports';
 import type { IHttpClient } from '@core/http/i-http-client';
+import { ApiError } from '@core/http/errors';
 import { useLabels } from '@core/i18n/use-labels';
 import { provideUiText } from '@core/i18n/ui-text';
 import { keys } from '@core/query/keys';
@@ -29,8 +31,30 @@ const source = {
   key: 'User',
   titleField: 'displayName',
 };
+const parameters = new URLSearchParams(location.search);
+const scenario = parameters.get('page');
+let setupPending = scenario === 'setup' || scenario === 'setup-race';
+const setupClaim = z.strictObject({
+  email: z.literal('setup@example.com'),
+  displayName: z.literal('First administrator'),
+  password: z.literal('a disposable setup password'),
+});
 const http: IHttpClient = {
-  async request(path, decoder) {
+  async request(path, decoder, options) {
+    if (path === '/api/auth/setup') {
+      if (options?.method !== 'POST') return decoder.parse({ pending: setupPending });
+      if (!setupClaim.safeParse(options.body).success) {
+        throw new ApiError(422, 'VALIDATION_FAILED', 'Invalid fixture email', undefined, {
+          validationMessages: [
+            { field: 'email', key: 'apiValidationAccountEmail', values: [], row: null },
+          ],
+        });
+      }
+      const alreadyClaimed = !setupPending || scenario === 'setup-race';
+      setupPending = false;
+      if (alreadyClaimed) throw new ApiError(409, 'CONFLICT', 'Initial setup already closed');
+      return decoder.parse(undefined);
+    }
     if (path.endsWith('/session')) return decoder.parse({ authenticated: false });
     if (path.endsWith('/accept')) return decoder.parse(undefined);
     if (path.endsWith('/login')) throw new Error('Проверка формы: учетная запись не создается');
@@ -65,7 +89,6 @@ const http: IHttpClient = {
   },
 };
 const runtime = createRuntime();
-const parameters = new URLSearchParams(location.search);
 const language = parameters.get('language') === 'en' ? 'en' : 'ru';
 runtime.cache.setQueryData(keys.preferences, {
   version: 1,
@@ -78,11 +101,13 @@ const router = createRouter({
   routes: [...authRoutes(), { path: '/', component: { template: '<p>Проверка завершена</p>' } }],
 });
 await router.push(
-  parameters.get('page') === 'reset'
+  scenario === 'reset'
     ? '/reset-password#token=fixture-only'
-    : parameters.get('page') === 'login'
-      ? '/login'
-      : '/invite#token=fixture-only',
+    : scenario === 'setup-closed'
+      ? '/setup'
+      : ['login', 'setup', 'setup-race'].includes(scenario ?? '')
+        ? '/login'
+        : '/invite#token=fixture-only',
 );
 const app = createApp({
   setup() {

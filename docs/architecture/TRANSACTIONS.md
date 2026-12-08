@@ -12,6 +12,23 @@ A failed probe invalidates process readiness; reconnection cannot
 silently restore the previous admission ticket. Transactional operations
 continue to validate the owner and generation under the execution fence.
 
+In managed Compose, [deployment admission](../../app/server/src/mp_crm/bootstrap/deployment_lifecycle.py)
+also checks the selected release and its completed installation before the API
+or worker prepares caches or starts processing. Each process holds a shared
+lease on the configuration volume until shutdown, including work outside SQL
+transactions. The installer serializes attempts with a PostgreSQL session
+lock, closes admission with a durable operation record, and acquires the
+exclusive volume lease before running the transition. A ready process checks
+the operation in its existing presence probe and shuts down when admission
+closes.
+
+Schema changes, their release receipt, and the schema-stage operation stamp
+commit together. File publication uses its recoverable publication journal.
+Only the completed transition admits the selected release. A switch between
+already registered releases requires matching factory digests and service
+storage contracts; the installer checks live storage again after acquiring
+the exclusive lease.
+
 Trusted long-running import commands select an extended transaction
 preparation budget before entering authentication and the outer unit of
 work. The budget applies to the publication deadline and maintenance

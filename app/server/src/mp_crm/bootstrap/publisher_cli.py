@@ -11,6 +11,7 @@ from pydantic import ValidationError
 from mp_crm.api.publication_proxy import STARTUP_PATH, PublisherOnly
 from mp_crm.bootstrap.application import create_app
 from mp_crm.bootstrap.cli import build_parser, run_server
+from mp_crm.bootstrap.deployment_lifecycle import managed_deployment
 from mp_crm.bootstrap.metadata_startup import (
     load_startup_metadata,
     startup_token,
@@ -29,7 +30,7 @@ def create_publisher_app(
         raise ValueError(message)
     app = create_app(settings, apply_metadata=True, on_runtime_lost=on_runtime_lost)
     root = settings.configuration_source_root
-    if root is not None:
+    if root is not None and not managed_deployment():
         token = startup_token(root, initialize=True)
         lock = asyncio.Lock()
 

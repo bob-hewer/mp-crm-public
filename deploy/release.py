@@ -264,16 +264,25 @@ def unpack(version, assets, destination, allow_local):
                     "Манифест установки отличается от опубликованных сведений о релизе",
                 )
             )
-        template = (stage / ".env.example").read_text()
-        image_settings = [
-            line for line in template.splitlines()
-            if line.startswith("MP_CRM_IMAGE=")
+        template = [
+            line for line in (stage / ".env.example").read_text().splitlines()
+            if line and not line.startswith("#")
         ]
-        if image_settings != ["MP_CRM_IMAGE=" + image]:
+        image_settings = [
+            line for line in template if line.startswith("MP_CRM_IMAGE=")
+        ]
+        # Published legacy archives carry an image pin in the template. New
+        # archives keep operator settings empty and pin evidence in release.json.
+        blank_template = (
+            image_settings == ["MP_CRM_IMAGE="]
+            and len(template) == len(set(template))
+            and all(re.fullmatch(r"[A-Z][A-Z0-9_]*=", line) for line in template)
+        )
+        if image_settings != ["MP_CRM_IMAGE=" + image] and not blank_template:
             raise ValueError(
                 message(
-                    "Production template differs from the verified release image",
-                    "Образ в шаблоне конфигурации не соответствует релизу",
+                    "Production template must be blank or select the verified legacy image",
+                    "Параметры шаблона должны быть пустыми либо указывать на проверенный образ старого релиза",
                 )
             )
         # A same-filesystem replacement also leaves the destination empty on interruption.

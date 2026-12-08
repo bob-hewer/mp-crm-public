@@ -5,6 +5,7 @@ from dataclasses import replace
 from datetime import timedelta
 from http import HTTPStatus
 
+import httpx
 import pytest
 from fastapi import Request
 from fastapi.testclient import TestClient
@@ -83,6 +84,26 @@ def test_origin_accepts_only_exact_configured_site() -> None:
     ):
         with pytest.raises(CsrfRejectedError):
             policy.require_origin(_request(headers))
+
+
+def test_initial_setup_rejects_cross_origin_claim_before_database_access() -> None:
+    async def claim() -> None:
+        app = create_app(Settings())
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1:3201"
+        ) as client:
+            response = await client.post(
+                "/api/auth/setup",
+                headers={"Origin": "https://unrelated.example.com"},
+                json={
+                    "email": "claim@example.com",
+                    "displayName": "First administrator",
+                    "password": "correct horse battery staple",
+                },
+            )
+        assert response.status_code == HTTPStatus.FORBIDDEN
+
+    asyncio.run(claim())
 
 
 @pytest.mark.parametrize("configured_host", ["localhost", "127.0.0.1"])

@@ -88,7 +88,8 @@ export function resolvePreviousRelease(run, repository, candidateVersion) {
 
 export function validatePreviousRelease(value) {
   if (
-    (!version.test(value.tag ?? '') && value.tag !== initialPublicAlpha) ||
+    typeof value?.tag !== 'string' ||
+    !value.tag.startsWith('v') ||
     !/^[a-f0-9]{40}$/.test(value.commit ?? '') ||
     !/^ghcr\.io\/[a-z0-9_.-]+\/[a-z0-9_.-]+@sha256:[a-f0-9]{64}$/.test(
       value.image ?? '',
@@ -97,6 +98,11 @@ export function validatePreviousRelease(value) {
     !Number.isFinite(Date.parse(value.publishedAt))
   )
     throw new Error('Invalid recorded previous-release evidence');
+  try {
+    parseVersion(value.tag.slice(1));
+  } catch (cause) {
+    throw new Error('Invalid recorded previous-release evidence', { cause });
+  }
   return value;
 }
 

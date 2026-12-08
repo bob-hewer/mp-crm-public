@@ -12,7 +12,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 
-test('example credential gate accepts empty operator fields and rejects filled secrets', () => {
+test('example gate accepts only empty operator fields', () => {
   const root = fileURLToPath(new URL('../../', import.meta.url));
   const directory = mkdtempSync(join(tmpdir(), 'mp-crm-contracts-'));
   try {
@@ -22,7 +22,6 @@ test('example credential gate accepts empty operator fields and rejects filled s
       'app/server/pyproject.toml',
       'app/server/uv.lock',
       '.env.example',
-      'deploy/prod.env.example',
     ]) {
       mkdirSync(dirname(join(directory, file)), { recursive: true });
       writeFileSync(
@@ -31,20 +30,19 @@ test('example credential gate accepts empty operator fields and rejects filled s
       );
     }
     execFileSync('git', ['init', '--quiet'], { cwd: directory });
-    const example = join(directory, 'deploy/prod.env.example');
+    const example = join(directory, '.env.example');
     const original = readFileSync(example, 'utf8');
-    assert.match(original, /^POSTGRES_PASSWORD=$/m);
-    assert.doesNotMatch(original, /^MP_CRM_DATABASE_URL=/m);
+    assert.match(original, /^DB_PASSWORD=$/m);
+    assert.doesNotMatch(
+      original,
+      /^(?:MP_CRM_DATABASE_URL|BOOTSTRAP_ADMIN_PASSWORD)=/m,
+    );
     const check = () =>
       spawnSync(
         process.execPath,
         [join(root, 'scripts/ci/validate-contracts.mjs')],
         { cwd: directory, encoding: 'utf8' },
       );
-    writeFileSync(
-      example,
-      original.replace(/^POSTGRES_PASSWORD=.*$/m, 'POSTGRES_PASSWORD='),
-    );
     assert.equal(
       check().status,
       0,
@@ -62,17 +60,14 @@ test('example credential gate accepts empty operator fields and rejects filled s
     assert.notEqual(stale.status, 0);
     assert.match(stale.stderr, /version differs/);
     writeFileSync(lockFile, lock);
-    for (const [key, value] of [
-      ['POSTGRES_PASSWORD', 'must-not-be-committed'],
-      ['BOOTSTRAP_ADMIN_PASSWORD', 'must-not-be-committed'],
-    ]) {
+    for (const key of ['DB_PASSWORD', 'MP_CRM_IMAGE', 'S3_SECRET_KEY']) {
       writeFileSync(
         example,
-        original.replace(new RegExp(`^${key}=.*$`, 'm'), `${key}=${value}`),
+        original.replace(new RegExp(`^${key}=$`, 'm'), `${key}=already-filled`),
       );
       const result = check();
-      assert.notEqual(result.status, 0, `${key} must fail the credential gate`);
-      assert.match(result.stderr, /non-placeholder/);
+      assert.notEqual(result.status, 0, `${key} must fail the example gate`);
+      assert.match(result.stderr, new RegExp(`${key} must be blank`));
     }
   } finally {
     rmSync(directory, { recursive: true, force: true });

@@ -81,8 +81,11 @@ function storageIdentity(entry, identifiers) {
 
 export function verifyUpgradeStorage(
   compose,
-  password,
-  { database = 'mp_crm_test', user = 'mp_crm_test' } = {},
+  {
+    database = 'mp_crm_test',
+    user = 'mp_crm_test',
+    administrator = 'postgres',
+  } = {},
 ) {
   const cleanDatabase = 'mp_crm_clean_comparison';
   const query = (database, sql) =>
@@ -102,7 +105,19 @@ export function verifyUpgradeStorage(
         sql,
       ).trim(),
     );
-  compose('exec', '-T', 'db', 'createdb', '-U', user, cleanDatabase);
+  compose(
+    'exec',
+    '-T',
+    'db',
+    'createdb',
+    '-U',
+    administrator,
+    '--owner',
+    user,
+    '--template',
+    'template0',
+    cleanDatabase,
+  );
   try {
     compose(
       'run',
@@ -111,16 +126,12 @@ export function verifyUpgradeStorage(
       '-T',
       '-e',
       `MP_CRM_DATABASE_NAME=${cleanDatabase}`,
-      '-e',
-      'BOOTSTRAP_ADMIN_EMAIL=clean@ci.example.org',
-      '-e',
-      `BOOTSTRAP_ADMIN_PASSWORD=${password}`,
       'install',
       'sh',
       '-ec',
       // Keep factory publication isolated from the upgraded configuration volume.
       'configuration_root=$(mktemp -d)\n' +
-        'MP_CRM_CONFIGURATION_SOURCE_ROOT="$configuration_root" exec mp-crm-install',
+        'MP_CRM_CONFIGURATION_SOURCE_ROOT="$configuration_root" exec mp-crm-install --transition',
     );
     const clean = query(cleanDatabase, storageSql);
     const identifiers = (database) =>
@@ -167,6 +178,6 @@ export function verifyUpgradeStorage(
       status: 'passed',
     };
   } finally {
-    compose('exec', '-T', 'db', 'dropdb', '-U', user, cleanDatabase);
+    compose('exec', '-T', 'db', 'dropdb', '-U', administrator, cleanDatabase);
   }
 }

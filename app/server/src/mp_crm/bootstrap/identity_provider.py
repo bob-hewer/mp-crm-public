@@ -20,6 +20,7 @@ from mp_crm.core.identity.i_api_credential_repository import IApiCredentialRepos
 from mp_crm.core.identity.i_credential_repository import ICredentialRepository
 from mp_crm.core.identity.i_invitation_cipher import IInvitationCipher
 from mp_crm.core.identity.i_password_hasher import IPasswordHasher
+from mp_crm.core.identity.initial_setup import IInitialSetupRepository, InitialSetup
 from mp_crm.core.identity.invitations import IInvitationRepository, Invitations
 from mp_crm.core.identity.password_reset import PasswordReset
 from mp_crm.core.identity.record_accounts import RecordAccounts
@@ -33,6 +34,7 @@ from mp_crm.orm.cache_proof import RuntimeCacheProof
 from mp_crm.orm.database import Database
 from mp_crm.orm.identity.api_credentials import ApiCredentialRepository
 from mp_crm.orm.identity.credential_repository import CredentialRepository
+from mp_crm.orm.identity.initial_setup import InitialSetupRepository
 from mp_crm.orm.identity.schema import IdentitySchema
 from mp_crm.orm.resource_calendar import ResourceStore
 from mp_crm.orm.unit_of_work import SqlAlchemyUnitOfWork
@@ -113,6 +115,8 @@ def create_identity_provider() -> Provider:
     provider.provide(AccountLookup, provides=IAccountLookup)
     provider.provide(Argon2PasswordHasher, provides=IPasswordHasher)
     provider.provide(BootstrapAdministrator)
+    provider.provide(InitialSetupRepository, provides=IInitialSetupRepository)
+    provider.provide(InitialSetup)
     provider.provide(UserAdministration)
     provider.provide(PasswordReset)
     provider.provide(UserReader)

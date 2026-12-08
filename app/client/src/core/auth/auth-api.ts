@@ -11,6 +11,23 @@ export class AuthApi {
       signal,
     });
   }
+  initialSetupStatus(signal?: AbortSignal) {
+    return this.http.request('/api/auth/setup', z.object({ pending: z.boolean() }), {
+      authentication: 'public',
+      signal,
+    });
+  }
+  claimInitialAdministrator(
+    body: { email: string; displayName: string; password: string; username?: string },
+    signal?: AbortSignal,
+  ) {
+    return this.http.request('/api/auth/setup', z.unknown(), {
+      method: 'POST',
+      authentication: 'public',
+      body,
+      signal,
+    });
+  }
   login(email: string, password: string, rememberMe = false) {
     return this.http.request('/api/auth/login', sessionSchema, {
       method: 'POST',
