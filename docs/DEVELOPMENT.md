@@ -109,33 +109,19 @@ Open `http://localhost:3200` for the same-origin application.
 the same standalone API port. These commands require a local Caddy binary.
 The Compose workflow includes Caddy in the image.
 
-Rebuild the stack after changing any of those
-inputs, a lockfile, or Vite configuration. Assign a new path outside the
-checkout to each reload backup.
+Rebuild the stack after changing any of those inputs, a lockfile, or Vite
+configuration.
 
 ```sh
-mkdir -p -m 700 "$HOME/mp-crm-backups"
-pnpm dev:reload \
-    "$HOME/mp-crm-backups/dev-before-reload-$(date +%Y%m%d-%H%M%S)"
+pnpm dev:reload
 ```
 
-Development startup recreates application containers using the current
-development image while retaining persistent volumes.
-
-The reload retains the original image under a dedicated backup tag, builds
-the new image before stopping the writers, takes a backup, and runs the
-one-shot installer before starting the updated services. Keep the retained
-image for as long as its backup may be needed for recovery.
-
-Verify a completed backup with:
-
-    bash deploy/crm.sh verify "$backup"
-
-Replace "$backup" with the actual backup directory. If the
-installer fails, inspect the logs before deciding whether to recover the
-backup. A routine stop retains PostgreSQL, configuration, file, and
-restore-key volumes. [OPERATIONS.md](OPERATIONS.md) explains the backup and
-recovery procedures and external services.
+Reload builds the new development image before stopping the application
+services. It runs the one-shot installer and starts the updated services
+using their existing PostgreSQL, configuration and attachment volumes.
+The command takes no backup. If the installer fails, inspect its logs.
+[OPERATIONS.md](OPERATIONS.md) explains backup and recovery and external
+services.
 
 For database inspection from Linux or WSL, add `--publish-postgres` to the
 launcher options. It publishes only to loopback. `POSTGRES_PORT=0` (the
@@ -154,9 +140,9 @@ Create new branches on the base specified by the [branching model](../CONTRIBUTI
 
 Use a separate checkout and environment file for each concurrent stack. Set a
 unique `COMPOSE_PROJECT_NAME`, `WEB_PORT`, and
-`MP_CRM_AUTH_COOKIE_NAME`, and adjust `MP_CRM_AUTH_WEB_ORIGIN` to match the web
+`MP_CRM_AUTH_COOKIE_NAME`, and adjust `MP_CRM_URL` to match the web
 port. Cookies are scoped by host and name, regardless of port. Each Compose
-project gets its own database, configuration, files, restore key, network, and
+project gets its own database, configuration, files, network, and
 development image tag.
 
 ```sh

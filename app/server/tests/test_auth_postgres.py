@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 
 import httpx
 import pytest
-from sqlalchemy import func, select, update
+from sqlalchemy import func, select, text, update
 
 from mp_crm.api.auth_schemas import RecordResponse
 from mp_crm.bootstrap import create_app
@@ -17,8 +17,12 @@ from mp_crm.core.auth.errors import LoginRateLimitedError
 from mp_crm.core.auth.i_clock import IClock
 from mp_crm.core.auth.login_service import LoginService
 from mp_crm.core.auth.session_lifecycle import SessionLifecycle
+from mp_crm.core.identity.errors import IdentityConflictError
+from mp_crm.core.identity.initial_setup import InitialSetup
+from mp_crm.core.identity.virtual_identities import VirtualIdentities
 from mp_crm.orm.auth.session_repository import SessionRepository
 from mp_crm.orm.auth.tables import authentication_tables
+from mp_crm.orm.identity.initial_setup import install_initial_setup
 from mp_crm.records.registry import Registry
 from mp_crm.records.storage import record_table
 from mp_crm.security.utc_clock import UtcClock
@@ -116,6 +120,131 @@ def test_anonymous_session_and_protected_users() -> None:
         assert (await client.get("/api/health/live")).status_code == HTTPStatus.OK
 
     run_http_scenario(scenario)
+
+
+def test_initial_setup_claims_exactly_one_administrator() -> None:
+    async def scenario(harness: IdentityHarness) -> None:
+        async with harness.database.engine.begin() as connection:
+            await install_initial_setup(connection, fresh=True)
+        await harness.install_runtime()
+        await (await harness.container.get(VirtualIdentities)).ensure_system()
+        setup = await harness.container.get(InitialSetup)
+        app = create_app(harness.settings)
+        async with (
+            app.router.lifespan_context(app),
+            httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app),
+                base_url=ORIGIN,
+                headers={"Origin": ORIGIN},
+            ) as client,
+        ):
+            pending = await client.get("/api/auth/setup")
+            assert pending.json() == {"pending": True}
+            assert pending.headers["cache-control"] == "no-store"
+
+            async def submit(email: str) -> httpx.Response:
+                return await client.post(
+                    "/api/auth/setup",
+                    json={
+                        "email": email,
+                        "displayName": "First administrator",
+                        "password": password_value(),
+                    },
+                )
+
+            assert (
+                await submit("invalid email")
+            ).status_code == HTTPStatus.UNPROCESSABLE_ENTITY
+            assert (await client.get("/api/auth/setup")).json() == {"pending": True}
+
+            emails = ("first@example.com", "second@example.com")
+            responses = await asyncio.gather(*(submit(email) for email in emails))
+            statuses = [response.status_code for response in responses]
+            assert sorted(statuses) == [HTTPStatus.NO_CONTENT, HTTPStatus.CONFLICT]
+            assert (await client.get("/api/auth/setup")).json() == {"pending": False}
+            assert await harness.counts() == (2, 1)
+            _, administrator = await login_client(
+                client, emails[statuses.index(HTTPStatus.NO_CONTENT)]
+            )
+            assert administrator.values["isSystemAdministrator"] is True
+
+        async with harness.database.engine.begin() as connection:
+            registry = await harness.container.get(Registry)
+            users = record_table(await registry.get(connection, "User"))
+            await connection.execute(
+                update(users)
+                .where(users.c.accountType == "human")
+                .values(isSystemAdministrator=False)
+            )
+            await install_initial_setup(connection, fresh=True)
+        assert not await setup.pending()
+        with pytest.raises(IdentityConflictError):
+            await setup.claim(
+                email="other@example.com",
+                display_name="Other administrator",
+                password=password_value(),
+            )
+
+    run_identity_scenario(scenario)
+
+
+def test_initial_setup_closed_for_adoption_or_existing_human_account() -> None:
+    async def adopted(harness: IdentityHarness) -> None:
+        assert await harness.counts() == (0, 0)
+        setup = await harness.container.get(InitialSetup)
+        assert not await setup.pending()
+        async with harness.database.engine.begin() as connection:
+            await install_initial_setup(connection, fresh=False)
+            await connection.execute(
+                text("""
+                ALTER TABLE mp_initial_setup
+                    ADD COLUMN code_digest bytea,
+                    ADD COLUMN expires_at timestamptz
+            """)
+            )
+            await install_initial_setup(connection, fresh=True)
+            columns = await connection.scalars(
+                text("""
+                SELECT column_name FROM information_schema.columns
+                WHERE table_schema = current_schema()
+                  AND table_name = 'mp_initial_setup'
+                ORDER BY column_name
+            """)
+            )
+            assert columns.all() == ["pending", "singleton"]
+        assert not await setup.pending()
+        with pytest.raises(IdentityConflictError):
+            await setup.claim(
+                email="other@example.com",
+                display_name="Other administrator",
+                password=password_value(),
+            )
+
+    async def existing_account(harness: IdentityHarness) -> None:
+        async with harness.database.engine.begin() as connection:
+            await install_initial_setup(connection, fresh=True)
+        assert await (await harness.container.get(InitialSetup)).pending()
+        administrator = await harness.bootstrap()
+        async with harness.database.engine.begin() as connection:
+            registry = await harness.container.get(Registry)
+            users = record_table(await registry.get(connection, "User"))
+            await connection.execute(
+                update(users)
+                .where(users.c.record_id == administrator.id)
+                .values(isSystemAdministrator=False)
+            )
+        setup = await harness.container.get(InitialSetup)
+        assert not await setup.pending()
+        with pytest.raises(IdentityConflictError):
+            await setup.claim(
+                email="other@example.com",
+                display_name="Other administrator",
+                password=password_value(),
+            )
+        assert await harness.counts() == (1, 1)
+
+    run_identity_scenario(adopted)
+    run_identity_scenario(existing_account)
 
 
 def test_login_cookie_hash_storage_and_session_resume() -> None:

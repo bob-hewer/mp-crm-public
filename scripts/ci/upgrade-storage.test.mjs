@@ -53,11 +53,36 @@ test('clean candidate contracts are required while extra user storage is preserv
       { kind: 'table', name: 'custom_object', definition: 'r' },
     ],
   });
-  assert.equal(verifyUpgradeStorage(f.compose, 'disposable').status, 'passed');
+  assert.equal(
+    verifyUpgradeStorage(f.compose, {
+      user: 'crm_owner',
+      administrator: 'cluster_admin',
+    }).status,
+    'passed',
+  );
+  assert.deepEqual(f.calls[0], [
+    'exec',
+    '-T',
+    'db',
+    'createdb',
+    '-U',
+    'cluster_admin',
+    '--owner',
+    'crm_owner',
+    '--template',
+    'template0',
+    'mp_crm_clean_comparison',
+  ]);
+  const initialize = f.calls.find((args) =>
+    args.at(-1)?.includes('mp-crm-install'),
+  );
   assert.ok(
-    f.calls.some((args) =>
-      args.includes('MP_CRM_DATABASE_NAME=mp_crm_clean_comparison'),
-    ),
+    initialize?.includes('MP_CRM_DATABASE_NAME=mp_crm_clean_comparison'),
+  );
+  assert.match(initialize.at(-1), /mp-crm-install --transition$/);
+  assert.ok(
+    !initialize.some((arg) => arg.includes('BOOTSTRAP_ADMIN')),
+    'The comparison installation needs no bootstrap credentials',
   );
   assert.ok(f.calls.at(-1).includes('dropdb'));
 });
@@ -68,29 +93,20 @@ for (const upgraded of [
 ]) {
   test(`missing or different upgrade DDL fails closed: ${upgraded[0].kind}`, () => {
     const f = fixture({ upgraded });
-    assert.throws(
-      () => verifyUpgradeStorage(f.compose, 'disposable'),
-      /differs from clean/,
-    );
+    assert.throws(() => verifyUpgradeStorage(f.compose), /differs from clean/);
     assert.ok(f.calls.at(-1).includes('dropdb'));
   });
 }
 
 test('owner revision mismatch fails even when all physical definitions match', () => {
   const f = fixture({ revisions: { deployment: '1.4.3' } });
-  assert.throws(
-    () => verifyUpgradeStorage(f.compose, 'disposable'),
-    /same owner revisions/,
-  );
+  assert.throws(() => verifyUpgradeStorage(f.compose), /same owner revisions/);
   assert.ok(f.calls.at(-1).includes('dropdb'));
 });
 
 test('failed clean comparison install still removes its disposable database', () => {
   const f = fixture({ installFails: true });
-  assert.throws(
-    () => verifyUpgradeStorage(f.compose, 'disposable'),
-    /Installer failed/,
-  );
+  assert.throws(() => verifyUpgradeStorage(f.compose), /Installer failed/);
   assert.ok(f.calls.at(-1).includes('dropdb'));
 });
 
@@ -102,23 +118,20 @@ test('same-name constraints and overloaded functions retain every definition', (
     { kind: 'function', name: 'lookup', definition: 'lookup(text)' },
   ];
   const f = fixture({ upgraded: definitions, baselineStorage: definitions });
-  assert.equal(verifyUpgradeStorage(f.compose, 'disposable').status, 'passed');
+  assert.equal(verifyUpgradeStorage(f.compose).status, 'passed');
   const missing = fixture({
     upgraded: definitions.slice(0, -1),
     baselineStorage: definitions,
   });
   assert.throws(
-    () => verifyUpgradeStorage(missing.compose, 'disposable'),
+    () => verifyUpgradeStorage(missing.compose),
     /differs from clean/,
   );
 });
 
 test('duplicate physical entries must occur as often as in the clean catalogue', () => {
   const f = fixture({ baselineStorage: [...clean, clean[1]] });
-  assert.throws(
-    () => verifyUpgradeStorage(f.compose, 'disposable'),
-    /differs from clean/,
-  );
+  assert.throws(() => verifyUpgradeStorage(f.compose), /differs from clean/);
 });
 
 test('unchanged published blob cleanup body may retain its original whitespace', () => {
@@ -137,7 +150,7 @@ test('unchanged published blob cleanup body may retain its original whitespace',
       { ...baselineStorage[0], definition: definition.replaceAll(' ', '\n  ') },
     ],
   });
-  assert.equal(verifyUpgradeStorage(f.compose, 'disposable').status, 'passed');
+  assert.equal(verifyUpgradeStorage(f.compose).status, 'passed');
   const changed = fixture({
     baselineStorage,
     upgraded: [
@@ -148,7 +161,7 @@ test('unchanged published blob cleanup body may retain its original whitespace',
     ],
   });
   assert.throws(
-    () => verifyUpgradeStorage(changed.compose, 'disposable'),
+    () => verifyUpgradeStorage(changed.compose),
     /differs from clean/,
   );
 });
@@ -161,10 +174,7 @@ test('whitespace inside arbitrary SQL function literals remains significant', ()
     baselineStorage,
     upgraded: [{ ...baselineStorage[0], definition: "SELECT 'two spaces'" }],
   });
-  assert.throws(
-    () => verifyUpgradeStorage(f.compose, 'disposable'),
-    /differs from clean/,
-  );
+  assert.throws(() => verifyUpgradeStorage(f.compose), /differs from clean/);
 });
 
 test('registry-derived names preserve relation ownership, constraint type and SQL', () => {
@@ -188,10 +198,7 @@ test('registry-derived names preserve relation ownership, constraint type and SQ
     cleanIdentifiers: contract(baseline, 'relation:Task.lists'),
     upgradedIdentifiers: contract(upgraded, 'relation:Task.lists'),
   };
-  assert.equal(
-    verifyUpgradeStorage(fixture(data).compose, 'disposable').status,
-    'passed',
-  );
+  assert.equal(verifyUpgradeStorage(fixture(data).compose).status, 'passed');
   for (const invalid of [
     { upgradedIdentifiers: contract(upgraded, 'relation:Task.tags') },
     {
@@ -202,11 +209,7 @@ test('registry-derived names preserve relation ownership, constraint type and SQ
     },
   ]) {
     assert.throws(
-      () =>
-        verifyUpgradeStorage(
-          fixture({ ...data, ...invalid }).compose,
-          'disposable',
-        ),
+      () => verifyUpgradeStorage(fixture({ ...data, ...invalid }).compose),
       /differs from clean/,
     );
   }
@@ -230,10 +233,7 @@ test('PostgreSQL truncates generated relation NOT NULL names independently of th
     cleanIdentifiers: identifiers(clean),
     upgradedIdentifiers: identifiers(upgraded),
   };
-  assert.equal(
-    verifyUpgradeStorage(fixture(data).compose, 'disposable').status,
-    'passed',
-  );
+  assert.equal(verifyUpgradeStorage(fixture(data).compose).status, 'passed');
   assert.throws(
     () =>
       verifyUpgradeStorage(
@@ -241,7 +241,6 @@ test('PostgreSQL truncates generated relation NOT NULL names independently of th
           ...data,
           upgraded: [constraint(upgraded, 'NOT NULL target_id')],
         }).compose,
-        'disposable',
       ),
     /differs from clean/,
   );
@@ -265,16 +264,12 @@ test('custom Task context target sets must exactly match each installation regis
     cleanIdentifiers: identifiers(cleanCheck),
     upgradedIdentifiers: identifiers(customCheck),
   };
-  assert.equal(
-    verifyUpgradeStorage(fixture(data).compose, 'disposable').status,
-    'passed',
-  );
+  assert.equal(verifyUpgradeStorage(fixture(data).compose).status, 'passed');
   for (const broken of [cleanCheck, 'CHECK (true)']) {
     assert.throws(
       () =>
         verifyUpgradeStorage(
           fixture({ ...data, upgraded: [entry(broken)] }).compose,
-          'disposable',
         ),
       /Invalid Task context allowlist/,
     );

@@ -3,6 +3,7 @@ import type { RecordOpeningContext } from '@core/records/record-opening';
 
 export const routeNames = {
   login: 'login',
+  initialSetup: 'initial-setup',
   dashboard: 'dashboard',
   calendar: 'calendar',
   tasks: 'tasks',
@@ -38,6 +39,7 @@ export const routeNames = {
 
 export const routePaths = {
   login: '/login',
+  initialSetup: '/setup',
   dashboard: '/',
   calendar: '/calendar',
   tasks:

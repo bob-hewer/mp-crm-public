@@ -45,6 +45,7 @@ from mp_crm.orm.deployment_state import (
 )
 from mp_crm.orm.execution.schema import ExecutionSchema
 from mp_crm.orm.factory_schema import read_factory_digest
+from mp_crm.orm.identity.initial_setup import install_initial_setup
 from mp_crm.orm.identity.tables import SCHEMA_LOCK
 from mp_crm.orm.presentation.schema import PresentationSchema
 from mp_crm.orm.record_storage_compatibility import compatible_record_storage_changes
@@ -126,13 +127,30 @@ class DeploymentSchema:
     ) -> bool:
         version = product_version(version)
         async with self._engine.begin() as connection:
-            migrated, _factory = await self._migrate(
+            return await self.migrate_on(
                 connection,
                 version,
                 refresh_local_factory=refresh_local_factory,
                 metadata_sources=metadata_sources,
             )
-            return migrated
+
+    async def migrate_on(
+        self,
+        connection: AsyncConnection,
+        version: str,
+        *,
+        refresh_local_factory: bool = False,
+        metadata_sources: ISourceArchive | None = None,
+        setup_fresh: bool | None = None,
+    ) -> bool:
+        migrated, _factory = await self._migrate(
+            connection,
+            product_version(version),
+            refresh_local_factory=refresh_local_factory,
+            metadata_sources=metadata_sources,
+            setup_fresh=setup_fresh,
+        )
+        return migrated
 
     async def plan(
         self, version: str, *, refresh_local_factory: bool = False
@@ -247,6 +265,7 @@ class DeploymentSchema:
         *,
         refresh_local_factory: bool = False,
         metadata_sources: ISourceArchive | None = None,
+        setup_fresh: bool | None = None,
     ) -> tuple[bool, FactorySchemaResult]:
         target = version_parts(version)
         await self._lock(connection)
@@ -292,6 +311,8 @@ class DeploymentSchema:
             await AccessSchema.install(connection, self._registry)
             await PresentationSchema.install(connection)
         factory = await self._identity.reconcile_factory_schema(connection)
+        if setup_fresh is not None:
+            await install_initial_setup(connection, fresh=setup_fresh)
         await connection.run_sync(RELEASES.metadata.create_all)
         if version not in installed:
             await connection.execute(RELEASES.insert().values(version=version))

@@ -35,6 +35,14 @@ class CreateUserRequest(CommandModel):
     password: SecretStr = Field(min_length=14, max_length=1024)
 
 
+class InitialSetupRequest(CreateUserRequest):
+    username: str | None = Field(default=None, min_length=1, max_length=254)
+
+
+class InitialSetupStatus(BaseModel):
+    pending: bool
+
+
 class BlockUserRequest(CommandModel):
     expected_version: int = Field(alias="expectedVersion", gt=0)
     blocked: bool

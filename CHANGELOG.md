@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Changed
+
+- Use one ordinary database owner for the application, installer and worker. The application handles configuration publication and archive recovery directly.
+- Gate application startup on the one-shot installer and show first-administrator registration in the browser on a fresh installation.
+- Accept a separate image tag and structured PostgreSQL endpoints, Redis credentials, and S3 settings in Compose. Group installer-generated `.env` settings with blank lines.
+- Run development reloads and deployment updates without a backup directory. The separate `backup` command creates snapshots.
+
 ## 0.1.0-alpha.2
 
 ### Added

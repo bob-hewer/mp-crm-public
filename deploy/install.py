@@ -389,7 +389,7 @@ def database_administrator():
     )
 
 
-def dependencies(env, options):
+def dependencies(env, options, *, single_owner=False):
     db = ask("PostgreSQL", "bundled", ("bundled", "external"))
     pg_docker = False
     redis_docker = False
@@ -428,15 +428,22 @@ def dependencies(env, options):
             valid=lambda value: valid_service_host(value) and value != "db",
         )
 
-        env["MP_CRM_DATABASE_HOST"] = host
-        env["MP_CRM_DATABASE_PORT"] = port("PostgreSQL port", "5432")
+        env["DB_HOST" if single_owner else "MP_CRM_DATABASE_HOST"] = host
+        env["DB_PORT" if single_owner else "MP_CRM_DATABASE_PORT"] = port(
+            "PostgreSQL port", "5432"
+        )
 
         if pg_docker or host.lower() == "host.docker.internal":
             env["MP_CRM_DATABASE_SSLMODE"] = "disable"
         else:
             env["MP_CRM_DATABASE_SSLMODE"] = "verify-full"
             env["MP_CRM_DATABASE_SSLROOTCERT"] = "system"
-        database_admin = database_administrator()
+        if single_owner:
+            env["DB_NAME"] = ask("PostgreSQL database", "mp_crm", valid=bool)
+            env["DB_USER"] = ask("PostgreSQL database owner", "mp_crm", valid=bool)
+            env["DB_PASSWORD"] = ask("PostgreSQL database owner password", secret=True, valid=bool)
+        else:
+            database_admin = database_administrator()
 
     if cache == "external":
         redis_host = ask(
@@ -461,26 +468,34 @@ def dependencies(env, options):
         )
         host = "[" + redis_host + "]" if ":" in redis_host else redis_host
 
-        env["MP_CRM_CACHE_REDIS_URL"] = (
-            f"{scheme}://{auth}{host}:{redis_port}/0"
-        )
+        if single_owner and scheme == "redis":
+            env.update(REDIS_HOST=redis_host, REDIS_PORT=redis_port, REDIS_PASSWORD=redis_password)
+        else:
+            env["MP_CRM_CACHE_REDIS_URL"] = f"{scheme}://{auth}{host}:{redis_port}/0"
 
     instance_id = secrets.token_hex(8)
     suffix = "_" + instance_id if db == "external" else ""
 
-    env.update(
-        POSTGRES_DB="mp_crm" + suffix,
-        POSTGRES_USER="mp_crm_owner" + suffix,
-        POSTGRES_PASSWORD=token(),
-        MP_CRM_RUNTIME_DATABASE_USER="mp_crm_runtime" + suffix,
-        MP_CRM_RUNTIME_DATABASE_PASSWORD=token(),
-        MP_CRM_PUBLISHER_DATABASE_USER="mp_crm_publisher" + suffix,
-        MP_CRM_PUBLISHER_DATABASE_PASSWORD=token(),
-    )
+    if single_owner:
+        if db == "bundled":
+            env.update(DB_NAME="mp_crm", DB_USER="mp_crm", DB_PASSWORD=token())
+    else:
+        env.update(
+            POSTGRES_DB="mp_crm" + suffix,
+            POSTGRES_USER="mp_crm_owner" + suffix,
+            POSTGRES_PASSWORD=token(),
+            MP_CRM_RUNTIME_DATABASE_USER="mp_crm_runtime" + suffix,
+            MP_CRM_RUNTIME_DATABASE_PASSWORD=token(),
+            MP_CRM_PUBLISHER_DATABASE_USER="mp_crm_publisher" + suffix,
+            MP_CRM_PUBLISHER_DATABASE_PASSWORD=token(),
+        )
 
     if cache == "bundled":
         options.append("--cache")
-        env["MP_CRM_CACHE_REDIS_URL"] = "redis://redis:6379/0"
+        if single_owner:
+            env.update(REDIS_HOST="redis", REDIS_PORT="6379", REDIS_PASSWORD=token())
+        else:
+            env["MP_CRM_CACHE_REDIS_URL"] = "redis://redis:6379/0"
         env["MP_CRM_CACHE_NAMESPACE"] = ""
 
     elif cache == "external":
@@ -661,7 +676,10 @@ def store_state(root, state):
 
 
 def conflicting_environment():
-    prefixes = ("MP_CRM_", "BOOTSTRAP_ADMIN_", "POSTGRES_", "COMPOSE_", "WEB_")
+    prefixes = (
+        "MP_CRM_", "BOOTSTRAP_ADMIN_", "POSTGRES_", "COMPOSE_", "WEB_",
+        "DB_", "REDIS_", "S3_",
+    )
     controls = {
         "MP_CRM_INSTALLER_DIR",
         "MP_CRM_SOURCE_REPOSITORY",
@@ -908,9 +926,15 @@ def check_external_services(root, database_admin=None, *, env_file=None, options
         cwd=root, capture=True,
     ))
     services = configuration["services"]
-    redis_url = services["app"]["environment"].get("MP_CRM_CACHE_REDIS_URL", "")
-    external_redis = redis_url and "--cache" not in selected
-    if database_admin is None and not external_redis:
+    cache = services["app"]["environment"]
+    redis_url = cache.get("MP_CRM_CACHE_REDIS_URL", "")
+    redis_host = cache.get("MP_CRM_CACHE_REDIS_HOST", "")
+    external_redis = (redis_url or redis_host) and "--cache" not in selected
+    external_owner = (
+        "--external-postgres" in selected
+        and "--transition" in services.get("install", {}).get("command", [])
+    )
+    if database_admin is None and not external_owner and not external_redis:
         return
     say("Checking external services before downloading or building the application image.")
     with preflight_network(configuration):
@@ -919,14 +943,32 @@ def check_external_services(root, database_admin=None, *, env_file=None, options
             say(tr("Checking {service} at {host}:{port}.", service="PostgreSQL", host=settings["PGHOST"], port=settings["PGPORT"]))
             check_database_administrator(crm, root, database_admin)
             say("PostgreSQL connection and setup permissions are ready.")
+        if external_owner:
+            result = subprocess.run(
+                crm + ["compose", "run", "--rm", "--no-deps", "-T", "db-tools", "psql",
+                       "-X", "-w", "-qAt", "-v", "ON_ERROR_STOP=1", "-c", """
+                SELECT current_setting('server_version_num')::integer / 10000 = 18
+                    AND pg_get_userbyid(datdba) = current_user
+                    AND NOT (rolsuper OR rolcreaterole OR rolcreatedb OR rolreplication OR rolbypassrls)
+                FROM pg_database, pg_roles
+                WHERE datname=current_database() AND rolname=current_user
+                """], cwd=root, capture_output=True, text=True,
+            )
+            if result.returncode:
+                raise ValueError(external_connection_error("PostgreSQL", result))
+            if result.stdout.strip() != "t":
+                raise ValueError(tr("Use a dedicated PostgreSQL 18 database and an ordinary login that owns it."))
         if external_redis:
             endpoint = urlsplit(redis_url)
-            say(tr("Checking {service} at {host}:{port}.", service="Redis", host=endpoint.hostname, port=endpoint.port or 6379))
-            arguments = ["--raw", "-e", "-h", endpoint.hostname, "-p", str(endpoint.port or 6379)]
+            host = endpoint.hostname if redis_url else redis_host
+            port = endpoint.port or 6379 if redis_url else cache["MP_CRM_CACHE_REDIS_PORT"]
+            password = unquote(endpoint.password or "") if redis_url else cache["MP_CRM_CACHE_REDIS_PASSWORD"]
+            say(tr("Checking {service} at {host}:{port}.", service="Redis", host=host, port=port))
+            arguments = ["--raw", "-e", "-h", host, "-p", str(port)]
             if endpoint.username:
                 arguments.extend(("--user", unquote(endpoint.username)))
             if endpoint.scheme == "rediss":
-                arguments.extend(("--tls", "--sni", endpoint.hostname, "--cacert", "/etc/ssl/certs/ca-certificates.crt"))
+                arguments.extend(("--tls", "--sni", host, "--cacert", "/etc/ssl/certs/ca-certificates.crt"))
             # Reuse db-tools' exact networks and host gateway, and the existing
             # Redis image pin. The temporary override contains no credentials.
             with tempfile.NamedTemporaryFile(mode="w", suffix=".json") as override:
@@ -944,7 +986,7 @@ def check_external_services(root, database_admin=None, *, env_file=None, options
                         "sh", *arguments,
                     ],
                     cwd=root,
-                    input=unquote(endpoint.password or "") + "\n",
+                    input=password + "\n",
                     capture_output=True, text=True,
                 )
             if (
@@ -1148,9 +1190,12 @@ def start(root, state, credentials=None, *, database_admin=None):
     )
     if state["mode"] == "dev":
         say(
-            "Edit app/client for live reload. Rebuild with bash deploy/crm.sh reload /new/backup/path."
+            "Edit app/client for live reload. Rebuild with pnpm dev:reload."
         )
-    show_access(root, origin, state, password)
+    if state.get("web_setup"):
+        say("Open the site in your browser and register the first administrator.")
+    else:
+        show_access(root, origin, state, password)
 
 
 # A colon is forbidden in both Git ref names and release versions.
@@ -1718,6 +1763,10 @@ def configure_instance(root, stage, mode, version, revision, assets, *, existing
 
 
 def configure_project(root, stage, mode, version, revision, assets, project, *, existing=False):
+    release_image = stage_release(stage, version, assets) if mode == "prod" else None
+    compose_file = (root if existing else stage) / "compose.yaml"
+    single_owner = compose_file.is_file() and "--transition" in compose_file.read_text()
+    origin_key = "MP_CRM_URL" if single_owner else "MP_CRM_AUTH_WEB_ORIGIN"
     env = {
         "COMPOSE_PROJECT_NAME": project,
         "MP_CRM_ENV": "development" if mode == "dev" else "production",
@@ -1725,41 +1774,50 @@ def configure_project(root, stage, mode, version, revision, assets, project, *, 
     }
     options = ["--development"] if mode == "dev" else []
     upstream = network(env, options, mode)
-    db, cache, database_admin = dependencies(env, options)
+    if single_owner:
+        env[origin_key] = env.pop("MP_CRM_AUTH_WEB_ORIGIN")
+    db, cache, database_admin = dependencies(env, options, single_owner=single_owner)
     files = storage(env)
-    credentials = account()
+    credentials = None if single_owner else account()
+    if single_owner:
+        for key in ("ENDPOINT", "BUCKET", "REGION", "ACCESS_KEY", "SECRET_KEY"):
+            env["S3_" + key] = env.pop("MP_CRM_S3_" + key, "")
+        if not env.get("MP_CRM_S3_SESSION_TOKEN"):
+            env.pop("MP_CRM_S3_SESSION_TOKEN", None)
+        for key in ("HOST", "PORT", "PASSWORD"):
+            env.setdefault("REDIS_" + key, "")
     say(
         tr(
-            "Directory: {root}\n{revision}\nBrowser address: {origin}\nPostgreSQL: {db}, Redis: {cache}, files: {files}\nAdministrator: {email} ({username}, {display_name})",
+            "Directory: {root}\n{revision}\nBrowser address: {origin}\nPostgreSQL: {db}, Redis: {cache}, files: {files}",
             root=root,
             revision=revision_label(version),
-            origin=env["MP_CRM_AUTH_WEB_ORIGIN"],
+            origin=env[origin_key],
             db=tr(db),
             cache=tr(cache),
             files=tr(files),
-            email=credentials.email,
-            username=credentials.username,
-            display_name=credentials.display_name,
         )
     )
+    if credentials is not None:
+        say(tr("Administrator: {email} ({username}, {display_name})", email=credentials.email,
+               username=credentials.username, display_name=credentials.display_name))
     if db == "external":
         say(
             tr(
                 "PostgreSQL target: {host}:{port}, database {db}, owner {owner}, TLS {tls}",
-                host=env["MP_CRM_DATABASE_HOST"],
-                port=env["MP_CRM_DATABASE_PORT"],
-                db=env["POSTGRES_DB"],
-                owner=env["POSTGRES_USER"],
+                host=env["DB_HOST" if single_owner else "MP_CRM_DATABASE_HOST"],
+                port=env["DB_PORT" if single_owner else "MP_CRM_DATABASE_PORT"],
+                db=env["DB_NAME" if single_owner else "POSTGRES_DB"],
+                owner=env["DB_USER" if single_owner else "POSTGRES_USER"],
                 tls=env["MP_CRM_DATABASE_SSLMODE"],
             )
         )
     if cache == "external":
-        redis = urlsplit(env["MP_CRM_CACHE_REDIS_URL"])
+        redis = urlsplit(env.get("MP_CRM_CACHE_REDIS_URL", ""))
         say(
             tr(
                 "Redis target: {host}:{port}",
-                host=redis.hostname,
-                port=redis.port or 6379,
+                host=redis.hostname or env["REDIS_HOST"],
+                port=env.get("REDIS_PORT") or redis.port or 6379,
             )
         )
     if upstream:
@@ -1770,12 +1828,13 @@ def configure_project(root, stage, mode, version, revision, assets, project, *, 
             name=env["MP_CRM_EXTERNAL_NETWORK"],
         ))
     if files == "s3":
+        prefix = "S3_" if single_owner else "MP_CRM_S3_"
         say(
             tr(
                 "S3 target: {endpoint}, bucket {bucket}, region {region}",
-                endpoint=env["MP_CRM_S3_ENDPOINT"],
-                bucket=env["MP_CRM_S3_BUCKET"],
-                region=env["MP_CRM_S3_REGION"],
+                endpoint=env[prefix + "ENDPOINT"],
+                bucket=env[prefix + "BUCKET"],
+                region=env[prefix + "REGION"],
             )
         )
     confirmation = "Prepare development instance?" if mode == "dev" else "Install and start?"
@@ -1783,12 +1842,15 @@ def configure_project(root, stage, mode, version, revision, assets, project, *, 
         say("Cancelled.")
         return
     if db == "bundled":
-        env["MP_CRM_DATABASE_HOST"] = project + "-internal-db"
+        env["DB_HOST" if single_owner else "MP_CRM_DATABASE_HOST"] = project + "-internal-db"
+        if single_owner:
+            env["DB_PORT"] = "5432"
 
     if cache == "bundled":
-        env["MP_CRM_CACHE_REDIS_URL"] = (
-            f"redis://{project}-internal-redis:6379/0"
-        )
+        if single_owner:
+            env["REDIS_HOST"] = f"{project}-internal-redis"
+        else:
+            env["MP_CRM_CACHE_REDIS_URL"] = f"redis://{project}-internal-redis:6379/0"
 
     prepare(
         root,
@@ -1804,6 +1866,7 @@ def configure_project(root, stage, mode, version, revision, assets, project, *, 
         existing=existing,
         upstream=upstream,
         database_admin=database_admin,
+        release_image=release_image,
     )
 
 
@@ -1839,11 +1902,30 @@ def require_private(path):
 
 
 def write_env(stage, env):
+    deployment = []
+    database = []
+    redis = []
+    storage = []
+    for key, value in env.items():
+        if key.startswith((
+            "DB_", "POSTGRES_", "MP_CRM_DATABASE_",
+            "MP_CRM_RUNTIME_DATABASE_", "MP_CRM_PUBLISHER_DATABASE_",
+        )):
+            group = database
+        elif key.startswith(("REDIS_", "MP_CRM_CACHE_", "MP_CRM_REDIS_")):
+            group = redis
+        elif key.startswith(("S3_", "MP_CRM_S3_")):
+            group = storage
+        else:
+            group = deployment
+        group.append(env_line(key, value))
+
+    groups = (deployment, database, redis, storage)
     path = stage / ".env"
     fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
     with os.fdopen(fd, "w") as out:
         require_private(path)
-        out.writelines(env_line(key, value) for key, value in env.items())
+        out.write("\n".join("".join(group) for group in groups if group))
 
 
 def source_ref_missing(repository, version):
@@ -1955,43 +2037,67 @@ def acquire_image(reference):
             ) from None
 
 
+def stage_release(stage, version, assets):
+    bundle = stage / ".runtime" / "releases" / version
+    bundle.mkdir(parents=True)
+    image = (
+        release("unpack", version, assets, bundle)
+        if assets
+        else release("fetch", version, bundle)
+    )
+    if "--transition" in (bundle / "compose.yaml").read_text():
+        for item in bundle.iterdir():
+            item.rename(stage / item.name)
+        bundle.rmdir()
+        bundle.parent.rmdir()
+    else:
+        run(["bash", bundle / "deploy/crm.sh", "link-release", stage])
+    return image
+
+
 def prepare(
     root, stage, project, mode, version, revision, assets, options, env,
-    credentials, *, existing=False, upstream=None, database_admin=None
+    credentials, *, existing=False, upstream=None, database_admin=None, release_image=None
 ):
     root.parent.mkdir(parents=True, exist_ok=True)
     state = {
-        "phase": "provision" if "--external-postgres" in options else "initialize",
+        "phase": "start" if credentials is None else (
+            "provision" if "--external-postgres" in options else "initialize"
+        ),
         "mode": mode,
-        "email": credentials.email,
-        "username": credentials.username,
-        "display_name": credentials.display_name,
     }
+    if credentials is not None:
+        state.update(email=credentials.email, username=credentials.username, display_name=credentials.display_name)
     if upstream:
         state["proxy_upstream"] = upstream
     if mode == "prod":
-        bundle = stage / ".runtime" / "releases" / version
-        bundle.mkdir(parents=True)
-        image = (
-            release("unpack", version, assets, bundle)
-            if assets
-            else release("fetch", version, bundle)
-        )
-        run(["bash", bundle / "deploy/crm.sh", "link-release", stage])
+        image = release_image or stage_release(stage, version, assets)
     else:
         image = (
             f"{project}-development:local"
             if mode == "dev"
             else f"{project}-production:{revision}"
         )
-    if mode != "prod":
+    if credentials is None:
+        env["MP_CRM_IMAGE"], env["MP_CRM_IMAGE_TAG"] = (
+            (image.partition("@")[0], version) if mode == "prod" else image.rsplit(":", 1)
+        )
+        overlays = ("https", "external-proxy-network", "external-data-network", "development", "external-postgres")
+        env["COMPOSE_FILE"] = ":".join([
+            "compose.yaml",
+            *(f"compose.{option.removesuffix('-network')}.yaml" for option in overlays if "--" + option in options),
+        ])
+        if "--cache" in options:
+            env["COMPOSE_PROFILES"] = "cache"
+        state["web_setup"] = True
+    elif mode != "prod":
         env["MP_CRM_IMAGE"] = image
     if mode == "dev":
         state["language"] = os.environ.get("INSTALL_LANGUAGE", "en")
     write_env(stage, env)
     (stage / ".crm-options").write_text("".join(option + "\n" for option in options))
     store_state(stage, state)
-    if credentials.generated:
+    if credentials is not None and credentials.generated:
         fd = os.open(
             pending_password(stage), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600
         )
@@ -1999,7 +2105,7 @@ def prepare(
             out.write(credentials.password)
     if (
         "--external-postgres" in options
-        or (env.get("MP_CRM_CACHE_REDIS_URL") and "--cache" not in options)
+        or ((env.get("MP_CRM_CACHE_REDIS_URL") or env.get("REDIS_HOST")) and "--cache" not in options)
     ):
         if existing:
             check_external_services(
@@ -2009,6 +2115,8 @@ def prepare(
             check_external_services(stage, database_admin)
     if mode == "prod":
         acquire_image(image)
+        if credentials is None:
+            run(["docker", "image", "tag", image, f"{env['MP_CRM_IMAGE']}:{env['MP_CRM_IMAGE_TAG']}"])
     if mode == "source":
         product_version = json.loads((stage / "package.json").read_text())[
             "version"

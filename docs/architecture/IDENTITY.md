@@ -2,7 +2,19 @@
 
 The ordinary metadata-backed User record is the public identity. [Identity contracts](../../app/server/src/mp_crm/core/identity/models.py) wrap that record for use by account services. The credential repository owns access to private password hashes. Profile and account administration consult authorized user state and use controlled commands for enabling, blocking and credential changes.
 
-[Invitation and password-reset services](../../app/server/src/mp_crm/core/identity) implement dedicated credential lifecycles. Bootstrap installation creates the first administrator with an email, display name and optional username. Both the normalized username and email identify the same credential. Repeating installation preserves an existing administrator’s identity and password. User and role administration commands own subsequent account changes.
+[Invitation and password-reset services](../../app/server/src/mp_crm/core/identity) implement dedicated credential lifecycles. Both the normalized username and email identify the same password credential. User and role administration commands own account changes after setup.
+
+[Initial administrator setup](../../app/server/src/mp_crm/core/identity/initial_setup.py)
+creates the first human administrator through the ordinary User and credential
+commands. Deployment records setup as pending on a clean installation and closed
+when adopting an already installed database. Existing setup state survives
+version transitions and subsequent account changes. The registration form is
+available only while setup is pending and there are no human accounts. The
+system identity created during installation leaves registration available.
+
+The browser sends the account fields in a same-origin request. The account
+administration lock serializes submissions. One transaction creates the account
+and closes initial registration. Subsequent requests to the site show sign-in.
 
 New human account addresses use email-validator without DNS checks. The account
 key is trimmed, lowercase ASCII with a dotted domain and an alphabetic suffix.

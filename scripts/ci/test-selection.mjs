@@ -11,6 +11,7 @@ import {
 } from './test-model.mjs';
 import { publicationVersion } from './publish-release.mjs';
 import { initialPublicAlpha } from './previous-release.mjs';
+import { deploymentProtocolFloor } from './upgrade-drill.mjs';
 import { compareVersions, parseVersion, pythonVersion } from './version.mjs';
 
 export { classifyTest };
@@ -53,7 +54,9 @@ export function releaseContext(candidateVersion, previousTag) {
       releaseType: 'prerelease',
       purpose,
       firstPublic,
-      ...(alphaUpgrade && { requireUpgrade: true }),
+      ...(compareVersions(candidateVersion, deploymentProtocolFloor) <= 0
+        ? { skipUpgrade: true }
+        : alphaUpgrade && { requireUpgrade: true }),
     };
   }
   return { releaseType, firstPublic };
@@ -235,6 +238,7 @@ export function planChecks(paths, options = {}) {
     purpose,
     firstPublic = false,
     requireUpgrade = false,
+    skipUpgrade = false,
     tests = inventory(root),
   } = options;
   if (
@@ -243,7 +247,7 @@ export function planChecks(paths, options = {}) {
     (purpose !== undefined &&
       (!purposes.includes(purpose) || releaseType !== 'prerelease')) ||
     (target !== 'release' &&
-      (releaseType || purpose || firstPublic || requireUpgrade))
+      (releaseType || purpose || firstPublic || requireUpgrade || skipUpgrade))
   )
     throw new Error('Invalid test selection target or release context');
   const release = target === 'release';
@@ -297,6 +301,9 @@ export function planChecks(paths, options = {}) {
       reason = firstPublic
         ? 'No preceding public release exists.'
         : 'Verified against a previous public release during release qualification.';
+    if (operation === 'upgrade' && skipUpgrade)
+      reason =
+        'No earlier published version supports the Compose deployment protocol.';
     if (operation === 'release-install' && !release)
       reason = 'Requires the verified release archive.';
     if (operation === 'lifecycle' && !runtime)
@@ -308,6 +315,7 @@ export function planChecks(paths, options = {}) {
         affected ||
         (allCritical && priority === 'P0') ||
         (operation === 'upgrade' && requireUpgrade) ||
+        (operation === 'restore' && skipUpgrade) ||
         (operation === 'lifecycle' && runtime) ||
         (operation === 'release-install' && release)
       )

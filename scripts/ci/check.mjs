@@ -28,6 +28,7 @@ import {
   releaseContext,
 } from './test-selection.mjs';
 import { validatePreviousRelease } from './previous-release.mjs';
+import { upgradeQualification } from './upgrade-drill.mjs';
 import {
   partsFor,
   shardFiles,
@@ -54,6 +55,8 @@ const uv = (...argv) =>
 const client = (...argv) => run('pnpm', ['--dir', 'app', ...argv]);
 const node = (...argv) => run(process.execPath, argv);
 const docs = () => node('scripts/ci/check-docs.mjs');
+const candidateVersion = () =>
+  JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).version;
 const serverFormat = () => uv('ruff', 'format', '--check', '.');
 const clientFormat = () => client('format:check');
 const repositoryFormat = () =>
@@ -254,12 +257,11 @@ async function preflight(
 ) {
   if (!['local', 'main', 'develop', 'release'].includes(target))
     throw new Error('Expected local, main, develop or release');
+  if (target === 'release')
+    upgradeQualification(candidateVersion(), previous ?? null);
   const release =
     target === 'release'
-      ? releaseContext(
-          JSON.parse(readFileSync(join(root, 'package.json'))).version,
-          previous?.tag ?? null,
-        )
+      ? releaseContext(candidateVersion(), previous?.tag ?? null)
       : {};
   const plan = planChecks(changedPaths(root, base), {
     target,
@@ -563,6 +565,7 @@ async function cli() {
         );
       const previous = JSON.parse(process.env.PREVIOUS_RELEASE);
       if (previous !== null) validatePreviousRelease(previous);
+      upgradeQualification(candidateVersion(), previous);
       client('install', '--frozen-lockfile');
       const temp = mkdtempSync(join(tmpdir(), 'mp-crm-release-'));
       try {

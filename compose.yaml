@@ -1,10 +1,12 @@
 name: ${COMPOSE_PROJECT_NAME:-mp-crm}
 
+x-image: &image ${MP_CRM_IMAGE_REF:-${MP_CRM_IMAGE:?Set MP_CRM_IMAGE}:${MP_CRM_IMAGE_TAG:?Set MP_CRM_IMAGE_TAG}}
+
 x-server: &server
-  image: ${MP_CRM_IMAGE:-mp-crm:local}
+  image: *image
   extra_hosts:
     - 'host.docker.internal:host-gateway'
-  environment: &runtime-environment
+  environment:
     MP_CRM_ENV: ${MP_CRM_ENV:-production}
     MP_CRM_LOG_LEVEL: ${MP_CRM_LOG_LEVEL:-INFO}
     MP_CRM_TIME_ZONE: ${MP_CRM_TIME_ZONE:-UTC}
@@ -14,22 +16,24 @@ x-server: &server
     MP_CRM_TRUSTED_PROXIES: ${MP_CRM_TRUSTED_PROXIES:-[]}
     PGSSLMODE: ${MP_CRM_DATABASE_SSLMODE:-prefer}
     PGSSLROOTCERT: ${MP_CRM_DATABASE_SSLROOTCERT:-}
-    MP_CRM_DATABASE_HOST: ${MP_CRM_DATABASE_HOST:-db}
-    MP_CRM_DATABASE_PORT: ${MP_CRM_DATABASE_PORT:-5432}
-    MP_CRM_DATABASE_NAME: ${POSTGRES_DB:-mp_crm}
-    MP_CRM_DATABASE_USER: ${MP_CRM_RUNTIME_DATABASE_USER:-mp_crm_runtime}
-    MP_CRM_DATABASE_PASSWORD: ${MP_CRM_RUNTIME_DATABASE_PASSWORD:?MP_CRM_RUNTIME_DATABASE_PASSWORD is required}
+    MP_CRM_DATABASE_HOST: ${DB_HOST:-db}
+    MP_CRM_DATABASE_PORT: ${DB_PORT:-5432}
+    MP_CRM_DATABASE_NAME: ${DB_NAME:-mp_crm}
+    MP_CRM_DATABASE_USER: ${DB_USER:-mp_crm}
+    MP_CRM_DATABASE_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD}
+    MP_CRM_SINGLE_DATABASE_OWNER: '1'
     MP_CRM_DATABASE_POOL_SIZE: ${MP_CRM_DATABASE_POOL_SIZE:-5}
     MP_CRM_DATABASE_MAX_OVERFLOW: ${MP_CRM_DATABASE_MAX_OVERFLOW:-2}
     MP_CRM_DATABASE_POOL_TIMEOUT_SECONDS: ${MP_CRM_DATABASE_POOL_TIMEOUT_SECONDS:-5}
     MP_CRM_DATABASE_PROBE_TIMEOUT_SECONDS: ${MP_CRM_DATABASE_PROBE_TIMEOUT_SECONDS:-2}
-    MP_CRM_PUBLISHER_URL: http://${COMPOSE_PROJECT_NAME:-mp-crm}-internal-publisher:3201
-    MP_CRM_RESTORE_URL: http://${COMPOSE_PROJECT_NAME:-mp-crm}-internal-restore:3201
-    MP_CRM_AUTH_WEB_ORIGIN: ${MP_CRM_AUTH_WEB_ORIGIN:?MP_CRM_AUTH_WEB_ORIGIN is required}
+    MP_CRM_AUTH_WEB_ORIGIN: ${MP_CRM_URL:?Set MP_CRM_URL}
     MP_CRM_AUTH_COOKIE_NAME: ${MP_CRM_AUTH_COOKIE_NAME:-mp_crm_session}
     MP_CRM_SESSION_IDLE_MINUTES: ${MP_CRM_SESSION_IDLE_MINUTES:-60}
     MP_CRM_SESSION_ABSOLUTE_HOURS: ${MP_CRM_SESSION_ABSOLUTE_HOURS:-24}
     MP_CRM_CACHE_REDIS_URL: ${MP_CRM_CACHE_REDIS_URL:-}
+    MP_CRM_CACHE_REDIS_HOST: ${REDIS_HOST:-}
+    MP_CRM_CACHE_REDIS_PORT: ${REDIS_PORT:-${MP_CRM_REDIS_PORT:-6379}}
+    MP_CRM_CACHE_REDIS_PASSWORD: ${REDIS_PASSWORD:-}
     MP_CRM_CACHE_NAMESPACE: ${MP_CRM_CACHE_NAMESPACE:-default}
     MP_CRM_CACHE_TIMEOUT_SECONDS: ${MP_CRM_CACHE_TIMEOUT_SECONDS:-0.1}
     MP_CRM_CACHE_MAX_CONNECTIONS: ${MP_CRM_CACHE_MAX_CONNECTIONS:-10}
@@ -38,11 +42,11 @@ x-server: &server
     MP_CRM_CONFIGURATION_SOURCE_ROOT: /data/configuration
     MP_CRM_FILE_STORAGE_ROOT: /data/files
     MP_CRM_FILE_MAX_BYTES: ${MP_CRM_FILE_MAX_BYTES:-10485760}
-    MP_CRM_S3_ENDPOINT: ${MP_CRM_S3_ENDPOINT:-}
-    MP_CRM_S3_BUCKET: ${MP_CRM_S3_BUCKET:-}
-    MP_CRM_S3_REGION: ${MP_CRM_S3_REGION:-us-east-1}
-    MP_CRM_S3_ACCESS_KEY: ${MP_CRM_S3_ACCESS_KEY:-}
-    MP_CRM_S3_SECRET_KEY: ${MP_CRM_S3_SECRET_KEY:-}
+    MP_CRM_S3_ENDPOINT: ${S3_ENDPOINT:-${MP_CRM_S3_ENDPOINT:-}}
+    MP_CRM_S3_BUCKET: ${S3_BUCKET:-${MP_CRM_S3_BUCKET:-}}
+    MP_CRM_S3_REGION: ${S3_REGION:-${MP_CRM_S3_REGION:-us-east-1}}
+    MP_CRM_S3_ACCESS_KEY: ${S3_ACCESS_KEY:-${MP_CRM_S3_ACCESS_KEY:-}}
+    MP_CRM_S3_SECRET_KEY: ${S3_SECRET_KEY:-${MP_CRM_S3_SECRET_KEY:-}}
     MP_CRM_S3_SESSION_TOKEN: ${MP_CRM_S3_SESSION_TOKEN:-}
     MP_CRM_WORKFLOW_HTTP_ORIGINS: ${MP_CRM_WORKFLOW_HTTP_ORIGINS:-[]}
     MP_CRM_WORKFLOW_HTTP_BEARER_TOKENS: ${MP_CRM_WORKFLOW_HTTP_BEARER_TOKENS:-{}}
@@ -62,27 +66,30 @@ services:
     image: redis:8.12.0-alpine
     profiles: [cache]
     environment:
-      REDIS_PORT: ${MP_CRM_REDIS_PORT:-6379}
+      REDIS_PORT: ${REDIS_PORT:-${MP_CRM_REDIS_PORT:-6379}}
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
     restart: unless-stopped
     healthcheck:
-      test: [CMD-SHELL, 'redis-cli -p "$${REDIS_PORT}" ping']
+      test:
+        - CMD-SHELL
+        - >-
+          if [ -n "$${REDIS_PASSWORD}" ]; then export REDISCLI_AUTH="$${REDIS_PASSWORD}"; fi;
+          redis-cli -p "$${REDIS_PORT}" ping | grep -qx PONG
       interval: 2s
       timeout: 3s
       retries: 20
     tmpfs:
       - /data
     command:
-      - redis-server
-      - --port
-      - '${MP_CRM_REDIS_PORT:-6379}'
-      - --save
-      - ''
-      - --appendonly
-      - 'no'
-      - --maxmemory
-      - 128mb
-      - --maxmemory-policy
-      - allkeys-lru
+      - sh
+      - -ec
+      - |
+        set -- redis-server --port "$$REDIS_PORT" --save '' --appendonly no \
+          --maxmemory 128mb --maxmemory-policy allkeys-lru
+        if [ -n "$$REDIS_PASSWORD" ]; then
+          set -- "$$@" --requirepass "$$REDIS_PASSWORD"
+        fi
+        exec docker-entrypoint.sh "$$@"
 
   db:
     networks:
@@ -91,17 +98,29 @@ services:
           - '${COMPOSE_PROJECT_NAME:-mp-crm}-internal-db'
     image: postgres:18.7-alpine
     restart: unless-stopped
-    command: [postgres, -p, '${MP_CRM_DATABASE_PORT:-5432}']
+    entrypoint:
+      - sh
+      - -ec
+      - |
+        export POSTGRES_PASSWORD="$$(od -An -N32 -tx1 /dev/urandom | tr -d '[:space:]')"
+        exec docker-entrypoint.sh postgres -p "$$PGPORT"
     environment:
-      PGPORT: ${MP_CRM_DATABASE_PORT:-5432}
-      POSTGRES_DB: ${POSTGRES_DB:-mp_crm}
-      POSTGRES_USER: ${POSTGRES_USER:?POSTGRES_USER is required}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+      PGPORT: ${DB_PORT:-5432}
+      POSTGRES_DB: ${DB_NAME:-mp_crm}
+      DB_USER: ${DB_USER:-mp_crm}
+      DB_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD}
+    configs:
+      - source: initialize-crm-database
+        target: /docker-entrypoint-initdb.d/10-crm-owner.sh
+        mode: 0444
     volumes:
       - postgres-data:/var/lib/postgresql
     healthcheck:
       test:
-        [CMD-SHELL, 'pg_isready -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"']
+        - CMD-SHELL
+        - >-
+          PGPASSWORD="$$DB_PASSWORD" psql -X -w -q -h 127.0.0.1
+          -U "$$DB_USER" -d "$$POSTGRES_DB" -c 'SELECT 1' > /dev/null
       interval: 2s
       timeout: 5s
       retries: 30
@@ -113,110 +132,25 @@ services:
     profiles: [tools]
     command: ['true']
     environment:
-      PGHOST: ${MP_CRM_DATABASE_HOST:-db}
+      PGHOST: ${DB_HOST:-db}
       PGSSLMODE: ${MP_CRM_DATABASE_SSLMODE:-prefer}
       PGSSLROOTCERT: ${MP_CRM_DATABASE_SSLROOTCERT:-}
-      PGPORT: ${MP_CRM_DATABASE_PORT:-5432}
-      PGDATABASE: ${POSTGRES_DB:-mp_crm}
-      PGUSER: ${POSTGRES_USER:?POSTGRES_USER is required}
-      PGPASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+      PGPORT: ${DB_PORT:-5432}
+      PGDATABASE: ${DB_NAME:-mp_crm}
+      PGUSER: ${DB_USER:-mp_crm}
+      PGPASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD}
 
   install:
     <<: *server
-    command:
-      - sh
-      - -ec
-      - mp-crm-database-roles --prepare && mp-crm-install --plan && mp-crm-install && mp-crm-database-roles --apply
+    command: [mp-crm-install, --transition]
     restart: 'no'
     volumes:
       - attachment-data:/data/files
       - configuration-data:/data/configuration
-      - restore-key:/data/restore-key
-    environment:
-      MP_CRM_ENV: ${MP_CRM_ENV:-production}
-      PGSSLMODE: ${MP_CRM_DATABASE_SSLMODE:-prefer}
-      PGSSLROOTCERT: ${MP_CRM_DATABASE_SSLROOTCERT:-}
-      MP_CRM_DATABASE_HOST: ${MP_CRM_DATABASE_HOST:-db}
-      MP_CRM_DATABASE_PORT: ${MP_CRM_DATABASE_PORT:-5432}
-      MP_CRM_DATABASE_NAME: ${POSTGRES_DB:-mp_crm}
-      MP_CRM_DATABASE_USER: ${POSTGRES_USER:?POSTGRES_USER is required}
-      MP_CRM_DATABASE_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
-      MP_CRM_RUNTIME_DATABASE_USER: ${MP_CRM_RUNTIME_DATABASE_USER:-mp_crm_runtime}
-      MP_CRM_RUNTIME_DATABASE_PASSWORD: ${MP_CRM_RUNTIME_DATABASE_PASSWORD:?MP_CRM_RUNTIME_DATABASE_PASSWORD is required}
-      MP_CRM_RESTORE_KEY_FILE: /data/restore-key/password
-      MP_CRM_PUBLISHER_DATABASE_USER: ${MP_CRM_PUBLISHER_DATABASE_USER:-mp_crm_publisher}
-      MP_CRM_PUBLISHER_DATABASE_PASSWORD: ${MP_CRM_PUBLISHER_DATABASE_PASSWORD:?MP_CRM_PUBLISHER_DATABASE_PASSWORD is required}
-      MP_CRM_AUTH_WEB_ORIGIN: ${MP_CRM_AUTH_WEB_ORIGIN:?MP_CRM_AUTH_WEB_ORIGIN is required}
-      MP_CRM_CONFIGURATION_SOURCE_ROOT: /data/configuration
-      BOOTSTRAP_ADMIN_EMAIL: ${BOOTSTRAP_ADMIN_EMAIL:-}
-      BOOTSTRAP_ADMIN_USERNAME: ${BOOTSTRAP_ADMIN_USERNAME:-}
-      BOOTSTRAP_ADMIN_DISPLAY_NAME: ${BOOTSTRAP_ADMIN_DISPLAY_NAME:-Administrator}
-      BOOTSTRAP_ADMIN_PASSWORD: ${BOOTSTRAP_ADMIN_PASSWORD:-}
+      - deploy:/data/deploy:ro
     depends_on:
       db:
         condition: service_healthy
-
-  publisher:
-    networks:
-      default:
-        aliases:
-          - '${COMPOSE_PROJECT_NAME:-mp-crm}-internal-publisher'
-    <<: *server
-    command: [mp-crm-publisher]
-    restart: unless-stopped
-    environment:
-      <<: *runtime-environment
-      MP_CRM_DATABASE_USER: ${MP_CRM_PUBLISHER_DATABASE_USER:-mp_crm_publisher}
-      MP_CRM_DATABASE_PASSWORD: ${MP_CRM_PUBLISHER_DATABASE_PASSWORD:?MP_CRM_PUBLISHER_DATABASE_PASSWORD is required}
-      MP_CRM_PUBLISHER_URL: ''
-    depends_on:
-      install:
-        condition: service_completed_successfully
-    healthcheck:
-      test:
-        [
-          CMD,
-          python,
-          -c,
-          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:3201/api/health/ready', timeout=4).close()",
-        ]
-      interval: 5s
-      timeout: 5s
-      retries: 30
-
-  restore:
-    networks:
-      default:
-        aliases:
-          - '${COMPOSE_PROJECT_NAME:-mp-crm}-internal-restore'
-    <<: *server
-    command: [python, -m, mp_crm.bootstrap.restore_cli]
-    restart: unless-stopped
-    environment:
-      <<: *runtime-environment
-      MP_CRM_PUBLISHER_DATABASE_USER: ${MP_CRM_PUBLISHER_DATABASE_USER:-mp_crm_publisher}
-      MP_CRM_DATABASE_PASSWORD: ''
-      MP_CRM_PUBLISHER_URL: ''
-      MP_CRM_RESTORE_URL: ''
-      MP_CRM_RESTORE_KEY_FILE: /data/restore-key/password
-    volumes:
-      - attachment-data:/data/files
-      - configuration-data:/data/configuration
-      - restore-key:/data/restore-key:ro
-    depends_on:
-      install:
-        condition: service_completed_successfully
-    healthcheck:
-      test:
-        [
-          CMD,
-          python,
-          -c,
-          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:3201/api/health/ready', timeout=4).close()",
-        ]
-      interval: 5s
-      timeout: 5s
-      retries: 30
 
   app:
     networks:
@@ -228,10 +162,6 @@ services:
     depends_on:
       install:
         condition: service_completed_successfully
-      publisher:
-        condition: service_healthy
-      restore:
-        condition: service_healthy
     healthcheck:
       test:
         [
@@ -254,7 +184,7 @@ services:
         condition: service_healthy
 
   web:
-    image: ${MP_CRM_IMAGE:-mp-crm:local}
+    image: *image
     command: [caddy, run, --config, /etc/caddy/Caddyfile, --adapter, caddyfile]
     environment:
       MP_CRM_WEB_ADDRESS: ${MP_CRM_WEB_ADDRESS:-http://:3200}
@@ -282,7 +212,34 @@ services:
 
 volumes:
   caddy-data:
-  restore-key:
   attachment-data:
   postgres-data:
   configuration-data:
+  deploy:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: ${MP_CRM_DEPLOY_PATH:-${PWD}/deploy}
+
+configs:
+  initialize-crm-database:
+    content: |
+      psql --username "$$POSTGRES_USER" --dbname "$$POSTGRES_DB" --set ON_ERROR_STOP=1 <<'SQL'
+      \getenv db_name POSTGRES_DB
+      \getenv db_user DB_USER
+      \getenv db_password DB_PASSWORD
+      BEGIN;
+      CREATE ROLE :"db_user" LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+      SELECT set_config('mp_crm.bootstrap_user', :'db_user', true),
+             set_config('mp_crm.bootstrap_password', :'db_password', true) \gset
+      DO $$bootstrap$$
+      BEGIN
+        EXECUTE format('ALTER ROLE %I PASSWORD %L',
+          current_setting('mp_crm.bootstrap_user'), current_setting('mp_crm.bootstrap_password'));
+      END;
+      $$bootstrap$$;
+      ALTER DATABASE :"db_name" OWNER TO :"db_user";
+      REVOKE CONNECT ON DATABASE :"db_name" FROM PUBLIC;
+      COMMIT;
+      SQL
