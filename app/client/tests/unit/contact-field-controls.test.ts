@@ -21,7 +21,9 @@ import { field, object } from './fixtures';
 import ConditionValue from '@core/filters/ConditionValue.vue';
 import { compileFilters, type FilterDraft } from '@core/filters/filter-draft';
 import { ApiError } from '@core/http/errors';
+import { factoryUiText } from '@core/i18n/message-runtime';
 import { fieldPlacementContext } from '@core/layouts/field-placement-context';
+import { pageMessages } from '@core/ui/page-messages';
 import {
   collectionPreviewContext,
   createCollectionPreview,
@@ -37,7 +39,10 @@ vi.mock('@iconify/vue', async (original) => ({
 }));
 vi.mock('@core/i18n/use-labels', () => ({
   useLabels: () => ({
-    t: (key: string) => key,
+    t: (key: string, ...values: unknown[]) =>
+      key.startsWith('apiValidation') || key === 'pageValidationTitle'
+        ? factoryUiText('ru', key, ...values)
+        : key,
     field: (_object: string, key: string) => key,
     locale: ref('ru'),
     timeZone: ref('UTC'),
@@ -48,11 +53,11 @@ afterEach(() => {
   views.splice(0).forEach((view) => view.unmount());
   notifications.error.mockClear();
 });
-function editor(type: string, value: string) {
+function editor(type: string, value: string, fieldKey = 'value') {
   const view = mount(InlineFieldEditor, {
     attachTo: document.body,
     props: {
-      field: field('value', type),
+      field: field(fieldKey, type),
       value,
       objectKey: 'Example',
       modelRevision: 'm1',
@@ -288,7 +293,7 @@ it.each([
 );
 
 it('keeps a server-rejected email as an editable draft, then clears its inline error on correction', async () => {
-  const view = editor('email', 'user@example.com');
+  const view = editor('email', 'user@example.com', 'email');
   await view.get('.record-control').trigger('click');
   await flushPromises();
   const input = view.get('input');
@@ -303,13 +308,22 @@ it('keeps a server-rejected email as an editable draft, then clears its inline e
   await input.trigger('blur');
   await view.trigger('focusout', { relatedTarget: document.body });
   await flushPromises();
-  expect(view.get('[data-field-error]').text()).toBe('email: Введите адрес электронной почты.');
+  expect(view.get('[data-field-error]').text()).toBe('Введите адрес электронной почты.');
+  expect(input.attributes('aria-invalid')).toBe('true');
+  expect([...pageMessages.values()]).toContainEqual(
+    expect.objectContaining({
+      color: 'error',
+      title: 'Ошибка валидации',
+      description: 'email: Введите адрес электронной почты.',
+    }),
+  );
   expect((input.element as HTMLInputElement).value).toBe('rejected@example.com');
   expect(view.find('a').exists()).toBe(false);
   expect(view.get('form').attributes('data-edit-session')).toBe('true');
   expect(notifications.error).not.toHaveBeenCalled();
   await input.setValue('corrected@example.com');
   expect(view.find('[data-field-error]').exists()).toBe(false);
+  expect(input.attributes('aria-invalid')).toBeUndefined();
 });
 
 it.each([
@@ -472,11 +486,14 @@ it('maps canonical server validation reasons to ordinary form fields without res
   const formReason = 'The submitted values cannot be saved together';
   expect(view.vm.reportError(new ApiError(422, 'VALIDATION_FAILED', formReason))).toBe(true);
   await flushPromises();
-  const submit = view.get('button[type="submit"]');
-  expect(submit.attributes('aria-invalid')).toBe('true');
-  expect(view.get(`[id="${submit.attributes('aria-describedby')}"]`).text()).toBe(
-    'Проверьте введённые значения и повторите попытку.',
+  expect([...pageMessages.values()]).toContainEqual(
+    expect.objectContaining({
+      color: 'error',
+      title: 'Ошибка валидации',
+      description: formReason,
+    }),
   );
+  expect(view.get('button[type="submit"]').attributes('aria-invalid')).toBeUndefined();
   expect(input.attributes('aria-invalid')).not.toBe('true');
   expect((input.element as HTMLInputElement).value).toBe('corrected@example.com');
   expect(notifications.error).not.toHaveBeenCalled();

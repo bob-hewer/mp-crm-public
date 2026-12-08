@@ -374,10 +374,9 @@ function addDraft() {
 }
 .enum-options-editor__columns {
   display: grid;
-  grid-template-columns: var(--enum-handle-gutter) 32px minmax(0, 1fr) minmax(0, 1.15fr) minmax(
-      0,
-      1fr
-    ) 56px;
+  grid-template-columns:
+    var(--enum-handle-gutter) 32px minmax(0, 1fr) minmax(0, 1.15fr) minmax(0, 1fr)
+    56px;
   align-items: center;
   column-gap: 5px;
   min-width: 28rem;
