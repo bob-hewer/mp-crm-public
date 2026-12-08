@@ -6,6 +6,7 @@ import { compareVersions, parseVersion } from './version.mjs';
 
 const version = /^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 const compare = (a, b) => compareVersions(a.slice(1), b.slice(1));
+export const initialPublicAlpha = 'v0.1.0-alpha.1';
 
 export function previousRelease(releases, candidateVersion) {
   parseVersion(candidateVersion);
@@ -25,10 +26,20 @@ export function previousRelease(releases, candidateVersion) {
     throw new Error(
       'Candidate version is older than an already published release',
     );
-  const previous = publicReleases
+  const previousStable = publicReleases
     .filter((release) => compare(release.tag_name, candidateTag) < 0)
     .sort((a, b) => compare(b.tag_name, a.tag_name))[0];
-  return previous ?? null;
+  return (
+    previousStable ??
+    releases.find(
+      (release) =>
+        !release.draft &&
+        release.published_at &&
+        release.tag_name === initialPublicAlpha &&
+        compare(initialPublicAlpha, candidateTag) < 0,
+    ) ??
+    null
+  );
 }
 
 export function resolvePreviousRelease(run, repository, candidateVersion) {
@@ -77,7 +88,7 @@ export function resolvePreviousRelease(run, repository, candidateVersion) {
 
 export function validatePreviousRelease(value) {
   if (
-    !version.test(value.tag ?? '') ||
+    (!version.test(value.tag ?? '') && value.tag !== initialPublicAlpha) ||
     !/^[a-f0-9]{40}$/.test(value.commit ?? '') ||
     !/^ghcr\.io\/[a-z0-9_.-]+\/[a-z0-9_.-]+@sha256:[a-f0-9]{64}$/.test(
       value.image ?? '',

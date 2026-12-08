@@ -112,13 +112,15 @@ export function verifyUpgradeStorage(
       '-e',
       `MP_CRM_DATABASE_NAME=${cleanDatabase}`,
       '-e',
-      'MP_CRM_CONFIGURATION_SOURCE_ROOT=/tmp/clean-configuration',
-      '-e',
       'BOOTSTRAP_ADMIN_EMAIL=clean@ci.example.org',
       '-e',
       `BOOTSTRAP_ADMIN_PASSWORD=${password}`,
       'install',
-      'mp-crm-install',
+      'sh',
+      '-ec',
+      // Keep factory publication isolated from the upgraded configuration volume.
+      'configuration_root=$(mktemp -d)\n' +
+        'MP_CRM_CONFIGURATION_SOURCE_ROOT="$configuration_root" exec mp-crm-install',
     );
     const clean = query(cleanDatabase, storageSql);
     const identifiers = (database) =>

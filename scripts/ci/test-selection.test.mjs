@@ -297,6 +297,20 @@ test('release context derives scope from the preceding public tag and candidate 
   assert.throws(() => releaseContext('1.1.0', 'v1.0.0-beta.1'));
 });
 
+test('a later release verifies a forward upgrade from the first published alpha', () => {
+  for (const candidate of ['0.1.0-alpha.2', '0.1.0']) {
+    const context = releaseContext(candidate, 'v0.1.0-alpha.1');
+    assert.ok(
+      planChecks(docs, {
+        target: 'release',
+        tests,
+        ...context,
+      }).operations.includes('upgrade'),
+    );
+  }
+  assert.throws(() => releaseContext('0.1.0-alpha.1', 'v0.1.0-alpha.1'));
+});
+
 test('ordinary release version preparation preserves impact selection; a dependency edit expands it', () => {
   const temp = mkdtempSync(join(tmpdir(), 'mp-crm-version-impact-'));
   const paths = [
