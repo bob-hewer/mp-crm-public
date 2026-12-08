@@ -191,7 +191,9 @@ describe('selective settings for protected fields', () => {
         .trigger('click');
       const row = wrapper.findAll('tbody tr').find((item) => item.find('code').text() === key)!;
       expect(row.classes()).not.toContain('system-row');
-      await row.get(`[aria-label="Настроить ${key}"]`).trigger('click');
+      const title = row.get('td:first-child button');
+      expect(title.text()).toBe(key);
+      await title.trigger('click');
       const dialog = wrapper.getComponent(FieldDialog);
       const editability = dialog
         .findAllComponents(UFormField)

@@ -557,8 +557,7 @@ def test_backup_preview_reports_duplicate_payment_allocation() -> None:
         preview = await client.post(base + "/preview", json=payload)
         assert preview.status_code == HTTPStatus.OK, preview.text
         assert any(
-            issue["reason"] == "uniqueConflict"
-            and issue["field"] == "paymentLine"
+            issue["reason"] == "uniqueConflict" and issue["field"] == "paymentLine"
             for issue in preview.json()["issues"]
         ), preview.text
         rejected = await client.post(base + "/restore", json=payload)

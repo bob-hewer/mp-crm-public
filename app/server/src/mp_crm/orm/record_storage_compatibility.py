@@ -107,7 +107,11 @@ _GENERATED_FILL_INDEX: dict[str, ContractValue] = {
     "dialect_options": {"postgresql_include": []},
 }
 _CURRENT: IdentityContract = (
-    *_PUBLIC_BASELINE[:5],
+    _PUBLIC_BASELINE[0],
+    _PUBLIC_BASELINE[1],
+    _PUBLIC_BASELINE[2],
+    _PUBLIC_BASELINE[3],
+    _PUBLIC_BASELINE[4],
     [_PUBLIC_BASELINE[5][0], _GENERATED_FILL_INDEX, *_PUBLIC_BASELINE[5][1:]],
 )
 
