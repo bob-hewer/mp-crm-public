@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useRelationFieldRules } from '@core/forms/field-rule-context';
 import { computed } from 'vue';
 import { useQuery } from '@tanstack/vue-query';
 import UButton from '@nuxt/ui/components/Button.vue';
@@ -20,6 +21,7 @@ const props = defineProps<{
   disabled: boolean;
 }>();
 const labels = useLabels();
+const { state: rules } = useRelationFieldRules(props, () => 'lists');
 const api = requireInjection(recordsPort);
 const { lists } = useTaskLists();
 const location = useQuery({
@@ -38,6 +40,7 @@ const canMove = computed(
   () =>
     props.metadata.actions['update'] === true &&
     !props.disabled &&
+    rules.value?.editable !== false &&
     props.record.values.isCrmRoot !== true &&
     !workflowTaskState(props.record),
 );

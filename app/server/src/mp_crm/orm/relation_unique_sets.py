@@ -7,7 +7,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
-from uuid import uuid5
 
 from sqlalchemy import Uuid, column, inspect, text
 
@@ -17,7 +16,10 @@ from mp_crm.records.errors import (
     IndexStorageConflictError,
     UniqueSetProtectedError,
 )
-from mp_crm.records.index_definitions import has_relation_member
+from mp_crm.records.index_definitions import (
+    has_relation_member,
+    relation_unique_table_name,
+)
 from mp_crm.records.naming import physical_table_name
 from mp_crm.records.storage import column_type
 from mp_crm.relations.graph import RelationGraph
@@ -70,7 +72,7 @@ def definitions(objects: Sequence[ObjectDefinition]) -> dict[str, UniqueSet]:
                     else ("target_id", "source_id")
                 )
                 members.append(Member(relation_table_name(edge), owner, value, None))
-            name = "rel_unique_" + uuid5(obj.id, "unique:" + index.key).hex
+            name = relation_unique_table_name(obj.id, index.key)
             result[name] = UniqueSet(name, table, index.fields, tuple(members))
     return result
 

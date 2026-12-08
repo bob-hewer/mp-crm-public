@@ -451,6 +451,7 @@ const bulkEdit = ref<{
   revision: string;
   records: { id: string; expectedVersion: number }[];
 }>();
+const bulkForm = ref<InstanceType<typeof BulkEditDialog>>();
 const updatingSelection = ref(false);
 const editableSelectionFields = computed(() =>
   metadata.data.value ? bulkEditableFields(metadata.data.value) : [],
@@ -499,7 +500,7 @@ async function updateSelected(values: RecordValues, skipAutomations: boolean) {
       [selection.objectKey]: selection.records.map(({ id }) => id),
     });
   } catch (error) {
-    notices.error(error);
+    if (!bulkForm.value?.reportError(error)) notices.error(error);
   } finally {
     updatingSelection.value = false;
   }
@@ -586,6 +587,7 @@ async function deleteSelected() {
       @close="exchangeDialog = undefined"
     />
     <BulkEditDialog
+      ref="bulkForm"
       v-if="bulkEdit && metadata.data.value"
       :metadata="metadata.data.value"
       :visible-fields="[

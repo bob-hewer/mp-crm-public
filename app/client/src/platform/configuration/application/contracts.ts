@@ -2,7 +2,8 @@ import { calendarSpecSchema } from '@core/metadata/contracts';
 import { recordOpeningSchema } from '@core/records/record-opening';
 import { z } from 'zod';
 import { layoutSchema } from '@core/layouts/contracts';
-import { fieldRulesSchema } from '@core/filters/field-rules';
+import { linkedConditionsSchema } from '@core/filters/conditions-schema';
+import { fieldRuleConditionsSchema, fieldRulesSchema } from '@core/filters/field-rules';
 import { expressionSource } from '@core/formulas/expression-source';
 import { catalogSchema } from './catalogs';
 import { pipelineConfigurationSchema } from '@core/pipelines/pipelines-api';
@@ -13,7 +14,19 @@ export const fieldSourceSchema = z
     required: z.boolean().optional(),
     hidden: z.boolean().optional(),
     workflowService: z.object({ publishExternal: z.boolean().default(false) }).optional(),
-    rules: fieldRulesSchema.optional(),
+    rules: fieldRulesSchema
+      .extend({
+        validation: z
+          .object({
+            invalidWhen: linkedConditionsSchema.min(1),
+            relatedObject: z.string().min(1).optional(),
+            onEnter: fieldRuleConditionsSchema.optional(),
+            message: z.string().trim().min(1).max(512),
+          })
+          .strict()
+          .optional(),
+      })
+      .optional(),
     showInFeed: z.boolean().optional(),
     archived: z.boolean().optional(),
     deleted: z.boolean().optional(),

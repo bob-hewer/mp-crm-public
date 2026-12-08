@@ -124,7 +124,7 @@ async function savePending(values?: RecordValues) {
     notices.success();
     return true;
   } catch (error) {
-    notices.error(error);
+    if (!form.value?.reportError(error)) notices.error(error);
     return false;
   } finally {
     busy.value = false;

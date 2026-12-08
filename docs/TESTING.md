@@ -272,12 +272,19 @@ The [order and payment integration suite](../app/server/tests/test_order_payment
 publishes five related objects, writes records through HTTP, and checks their stored
 totals against an independent calculation in integer cents. It exercises both ways
 to aggregate completed payments, captured catalogue prices, and draft payment numbers.
+Creation and partial updates validate the selected order line against the proposed
+allocation amount, including after another payment changes its balance. Posting
+checks every allocation in the payment transaction. The concurrency test uses
+two application instances competing for the same outstanding balance.
 The [unique field set tests](../app/server/tests/test_unique_field_sets_postgres.py)
 exercise racing creates, inverse-side updates and publication over existing data.
 The backup HTTP suite checks preview and rejection of an imported duplicate.
 The [live allocation picker](../app/client/tests/e2e/payment-allocation.spec.ts)
 uses the same [public metadata fixture](../app/client/tests/fixtures/order-payments.json)
-in the disposable lifecycle installation to exercise selection from the parent form.
+in the disposable lifecycle installation. It covers parent references, eligible
+positions, preview totals, saving the parent and two allocations, and discarding
+both without writing them. It also checks that a rejected save opens the relevant
+child form with its draft intact and the rejected relation highlighted.
 
 User interface changes must be verified in the running application, either directly or through browser tests.
 

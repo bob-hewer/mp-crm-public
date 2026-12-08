@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { rejectedPipelineValues } from '@core/pipelines/pipeline-inputs';
 import { computed, inject, onScopeDispose, provide, reactive, watch } from 'vue';
 import { inlineDraftRecoveryPort, type InlineDraftValues } from './inline-draft-recovery';
 import type { ObjectDescriptor } from '@core/metadata/contracts';
@@ -16,7 +17,8 @@ import {
   calendarFieldKeys,
 } from '@core/presentation/calendar/event-projection';
 import { fieldRuleContext } from './field-rule-context';
-import { invalidRuleValue } from '@core/filters/field-rules';
+import { useRecordValidation, recordValidationContext } from './record-validation';
+import { fieldRuleState, invalidRuleValue } from '@core/filters/field-rules';
 import { recordFieldValues } from '@core/layouts/record-layout';
 
 const props = defineProps<{
@@ -27,6 +29,26 @@ const props = defineProps<{
 const emit = defineEmits<{ dirty: [value: boolean]; retained: [keys: string[]] }>();
 const runtime = requireInjection(fieldsPort);
 const labels = useLabels();
+const validation = useRecordValidation(
+  () => props.metadata.key,
+  (error) => {
+    const values = rejectedPipelineValues(error, props.metadata.key, props.record.id);
+    for (const [key, value] of Object.entries(values ?? {})) {
+      const field = fieldsByKey.value.get(key);
+      if (!field || (lease && !lease.current(key))) continue;
+      drafts[key] = {
+        value,
+        valid: true,
+        original: drafts[key]?.original ?? props.record.values[key],
+        entry: {
+          ...inputEntry(field, value, runtime, labels.timeZone.value, labels.locale.value),
+          sourceType: draftFieldType(field),
+        },
+      };
+    }
+  },
+);
+provide(recordValidationContext, validation);
 const fieldsByKey = computed(
   () => new Map(props.metadata.fields.map((field) => [field.key, field])),
 );
@@ -87,6 +109,7 @@ function snapshot() {
   };
 }
 function reset() {
+  validation.clear();
   for (const key of Object.keys(drafts)) delete drafts[key];
   lease?.settle();
 }
@@ -94,7 +117,7 @@ const autosaves = new Set<() => Promise<void>>();
 async function flushAutosaves() {
   for (const flush of [...autosaves]) await flush();
 }
-defineExpose({ snapshot, busy, reset, flushAutosaves });
+defineExpose({ snapshot, busy, reset, flushAutosaves, validation });
 const previewInputs = computed(() =>
   Object.entries(drafts).map(([key, item]) => {
     const field = fieldsByKey.value.get(key);
@@ -133,6 +156,10 @@ const candidateValues = computed(() =>
     ),
   }),
 );
+function fieldVisible(key: string) {
+  const field = fieldsByKey.value.get(key);
+  return !!field && fieldRuleState(field, candidateValues.value, props.metadata.fields).visible;
+}
 provide(fieldRuleContext, {
   fields: computed(() => props.metadata.fields),
   persisted: computed(() => recordFieldValues(props.metadata.fields, props.record)),
@@ -239,9 +266,10 @@ provide(relationFormContext, {
 watch(
   () => `${props.record.objectKey}:${props.record.id}`,
   () => {
+    validation.clear();
     for (const key of Object.keys(drafts)) delete drafts[key];
   },
 );
 </script>
 
-<template><slot :conflicts="conflicts" /></template>
+<template><slot :conflicts="conflicts" :field-visible="fieldVisible" /></template>

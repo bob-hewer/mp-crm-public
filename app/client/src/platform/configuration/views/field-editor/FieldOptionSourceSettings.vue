@@ -12,6 +12,7 @@ const uiText = useUiText();
 
 const props = defineProps<{
   config: Record<string, unknown>;
+  publishedOptionKeys?: readonly string[];
   catalogs: readonly CatalogSource[];
   type: string;
 }>();
@@ -56,7 +57,7 @@ const missingSource = computed(() =>
 );
 </script>
 <template>
-  <section class="grid gap-3" :aria-label="uiText('settingsOptionSource')">
+  <section class="field-settings-grid" :aria-label="uiText('settingsOptionSource')">
     <UFormField
       :label="
         ['short_text', 'long_text', 'url', 'string_array'].includes(type)
@@ -85,7 +86,7 @@ const missingSource = computed(() =>
       {{ uiText('settingsSuggestionsDoNotRestrictFreeTextChoosing') }}
     </p>
     <template v-if="catalog">
-      <div class="flex flex-wrap items-center justify-between gap-2">
+      <div class="field-settings-wide flex flex-wrap items-center justify-between gap-2">
         <p class="text-sm text-muted">
           {{
             catalog.owner
@@ -102,6 +103,7 @@ const missingSource = computed(() =>
         >
       </div>
       <EnumOptionsEditor
+        class="field-settings-wide"
         :config="{ options: catalog.items }"
         mode="catalog"
         read-only
@@ -110,6 +112,8 @@ const missingSource = computed(() =>
     </template>
     <template v-else-if="reference?.kind === 'catalog'" />
     <EnumOptionsEditor
+      :published-keys="publishedOptionKeys"
+      class="field-settings-wide"
       v-else-if="['short_text', 'long_text', 'url', 'string_array'].includes(type)"
       :config="config"
       :show-custom-options="false"

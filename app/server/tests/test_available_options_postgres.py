@@ -388,6 +388,12 @@ def test_option_http_and_metadata_hide_unreadable_rule_dependencies() -> None:
         assert rejected.status_code == HTTPStatus.UNPROCESSABLE_ENTITY, rejected.text
         assert rejected.json()["error"]["code"] == "OPTION_UNAVAILABLE"
         assert rejected.json()["error"]["details"] == {
+            "validationMessage": {
+                "key": "apiValidationOptionUnavailable",
+                "values": [],
+                "row": None,
+                "field": "choice",
+            },
             "field": "choice",
             "optionKeys": ["b"],
         }

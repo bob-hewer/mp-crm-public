@@ -208,15 +208,18 @@ def classified_error(
     details: dict[str, object] | None = None,
 ) -> dict[str, object]:
     classification = ERROR_REGISTRY.get(code, ERROR_REGISTRY["INTERNAL_ERROR"])
+    field_refusal = bool(
+        details and ("validationMessage" in details or "validationMessages" in details)
+    )
     return {
         "code": code,
         "message": message,
         "correlationId": correlation,
         "humanCode": classification.human_code,
-        "title": classification.title,
+        "title": "Validation error" if field_refusal else classification.title,
         "description": message
-        if classification.describe_with_reason
+        if field_refusal or classification.describe_with_reason
         else classification.description,
-        "severity": classification.severity,
+        "severity": "error" if field_refusal else classification.severity,
         **({"details": details} if details is not None else {}),
     }

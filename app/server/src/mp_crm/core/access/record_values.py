@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Literal
 from uuid import UUID
 
 from mp_crm.fields.value_presence import is_empty_value
-from mp_crm.records.errors import fail_value
+from mp_crm.records.errors import RequiredFieldError, require_valid_fields
 from mp_crm.records.field_catalogue import RECORD_ID_FIELD
 
 if TYPE_CHECKING:
@@ -66,16 +66,15 @@ def split_record_values(
     }
     relations = {key: value for key, value in values.items() if key in relation_fields}
     errors = relation_value_errors(definition, values, creating=creating)
-    if errors:
-        fail_value(errors[0])
+    require_valid_fields(errors)
     return RecordValues(scalars, relations)
 
 
 def relation_value_errors(
     definition: ObjectDefinition, values: dict[str, object], *, creating: bool
-) -> tuple[str, ...]:
+) -> tuple[RequiredFieldError, ...]:
     """Current relation presence constraints, shared with publication rehearsal."""
-    errors: list[str] = []
+    errors: list[RequiredFieldError] = []
     relation_fields = {
         field.key: field
         for field in definition.fields
@@ -83,9 +82,13 @@ def relation_value_errors(
     }
     if creating:
         for key, field in relation_fields.items():
-            if field.required and key != definition.owner_field and key not in values:
-                errors.append(f"Required relation field '{key}' is missing")
+            if (
+                field.always_required
+                and key != definition.owner_field
+                and key not in values
+            ):
+                errors.append(RequiredFieldError(key, relation=True))
     for key, field in relation_fields.items():
-        if key in values and field.required and is_empty_value(values[key]):
-            errors.append(f"Required relation field '{key}' cannot be empty")
+        if key in values and field.always_required and is_empty_value(values[key]):
+            errors.append(RequiredFieldError(key, relation=True, empty=True))
     return tuple(errors)

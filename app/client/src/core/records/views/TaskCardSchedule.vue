@@ -32,6 +32,7 @@ import RecordField from './RecordField.vue';
 import TaskReminderControl from './TaskReminderControl.vue';
 import TaskRepeatControl from './TaskRepeatControl.vue';
 import FieldErrorTooltip from '@core/ui/FieldErrorTooltip.vue';
+import { useInlineRecordValidation } from '@core/forms/record-validation';
 import { publicErrorDescription } from '@core/ui/notification-diagnostics';
 import { LocalizedError } from '@core/i18n/localized-error';
 
@@ -50,6 +51,7 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{ change: [values: RecordValues]; invalid: [value: boolean] }>();
 const labels = useLabels();
+const validation = useInlineRecordValidation(() => props.metadata.key);
 const preferences = usePreferences();
 const now = useMinuteSignal(true);
 const actions = useRecordActions();
@@ -157,6 +159,7 @@ const priorityInput = computed(() => {
 async function setPriority(selected: string | boolean) {
   if (!writable(priority.value) || prioritySaving.value || actions.busy.value) return;
   if (typeof selected !== 'string' || (!selected && priority.value?.required)) return;
+  validation.clear('priority');
   const patch = { priority: selected || null };
   const record = priorityRecord.value;
   if (!record) {
@@ -179,11 +182,15 @@ async function setPriority(selected: string | boolean) {
     );
     if (generation !== priorityGeneration) return;
     if (!saved) throw new LocalizedError('inlineSaveFailed');
+    validation.accepted('priority');
     priorityCommitted.value = saved;
     priorityDraft.value = undefined;
   } catch (reason) {
     if (generation !== priorityGeneration) return;
-    priorityError.value = publicErrorDescription(reason);
+    const fieldFailure = validation.report(reason, 'priority');
+    priorityError.value = fieldFailure
+      ? (validation.issues.priority ?? '')
+      : publicErrorDescription(reason);
     emit('invalid', true);
   } finally {
     prioritySaving.value = false;
@@ -251,7 +258,7 @@ function complete(value: boolean) {
 <template>
   <FieldErrorTooltip
     v-if="fieldKey === 'priority' && priority"
-    :error="priorityError || undefined"
+    :error="priorityError || validation.issues.priority"
     interactive
   >
     <template #default="{ invalid, describedBy }">

@@ -8,6 +8,7 @@ import { useQuery } from '@tanstack/vue-query';
 import { useObjectDefinitions } from '@core/metadata/use-object-definitions';
 import { recordOpenRoute } from '@core/routing/routes';
 import { collectionPreviewContext } from '@core/ui/collection-preview-context';
+import { relatedDraftContext } from '@core/forms/related-drafts';
 import { recordCreationPanel } from '@core/records/record-creation-panel';
 const preview = inject(collectionPreviewContext, undefined);
 const creationPanel = inject(recordCreationPanel, undefined);
@@ -40,6 +41,7 @@ import type { Filter, RecordEnvelope, RecordValues } from '@core/records/contrac
 import type { RecordReference } from '@core/relations/contracts';
 import {
   filterBuilderViewPort,
+  metadataPort,
   recordsPort,
   relationsPort,
   recordCreationViewPort,
@@ -57,6 +59,8 @@ import {
   relationValue,
   relationFormContext,
   relatedCreatePreset,
+  inverseCreateRelation,
+  linkedRelationFilterSources,
   resolveRelationFilters,
   publishedReferenceRoute,
   referenceTagColor,
@@ -68,7 +72,7 @@ const RecordOpeningHost = inject(recordOpeningView, undefined);
 defineOptions({ inheritAttrs: false });
 const props = defineProps<{
   metadata: Pick<ObjectDescriptor, 'key' | 'fields' | 'relations'> &
-    Partial<Pick<ObjectDescriptor, 'modelRevision' | 'policyRevision'>>;
+    Partial<Pick<ObjectDescriptor, 'modelRevision' | 'policyRevision' | 'uniqueFieldSets'>>;
   relation: RelationDescriptor;
   field: FieldDescriptor;
   record?: RecordEnvelope;
@@ -103,6 +107,7 @@ const api = requireInjection(relationsPort);
 const active = useViewActivity();
 const records = requireInjection(recordsPort);
 const context = inject(relationFormContext, undefined);
+const draftContext = inject(relatedDraftContext, undefined);
 const labels = useLabels();
 const fieldLabel = computed(() =>
   props.relation.sharedTags
@@ -344,6 +349,7 @@ function presentationRow(item: RecordReference) {
   );
 }
 function referenceRoute(item: RecordReference) {
+  if (draftContext?.resolve(item)) return;
   const row = presentationRow(item);
   if (!row && savedReferences.value.some((value) => rowKey(value) === rowKey(item)))
     return undefined;
@@ -357,6 +363,16 @@ function referenceRoute(item: RecordReference) {
     : undefined;
 }
 const currentPage = computed(() => props.currentPreview?.page);
+const storedSelected = computed(() =>
+  selected.value.filter((item) => !draftContext?.resolve(item)),
+);
+const localSearchMatches = computed(() => {
+  const search = selectedSearch.value.trim().toLocaleLowerCase();
+  if (!search) return [];
+  return selected.value.filter((item) =>
+    draftContext?.resolve(item)?.label.toLocaleLowerCase().includes(search),
+  );
+});
 const selectedMatches = useQuery({
   queryKey: computed(() => [
     'records',
@@ -365,7 +381,8 @@ const selectedMatches = useQuery({
     'search',
     selectedSearch.value.trim(),
     selectedOffset.value,
-    selected.value.map(rowKey),
+    storedSelected.value.map(rowKey),
+    localSearchMatches.value.map(rowKey),
     readProof.value,
   ]),
   enabled: computed(
@@ -377,13 +394,14 @@ const selectedMatches = useQuery({
   queryFn: async ({ signal }) => {
     const pages = await Promise.all(
       props.relation.relatedObjects.map((relatedObject) => {
-        const selectedIds = selected.value
+        const selectedIds = storedSelected.value
           .filter((item) => item.objectKey === relatedObject)
           .map((item) => item.recordId);
+        if (!selectedIds.length) return { items: [], total: 0 };
         const query = {
           search: selectedSearch.value.trim(),
           limit: RELATION_LABEL_PAGE_SIZE,
-          offset: selectedOffset.value,
+          offset: Math.max(0, selectedOffset.value - localSearchMatches.value.length),
         };
         return props.record
           ? api.query(
@@ -420,7 +438,9 @@ const currentError = computed(
   () => baseline.error.value ?? selectedMatches.error.value ?? props.currentPreview?.error,
 );
 watch(
-  () => selectedMatches.data.value?.total,
+  () =>
+    selectedMatches.data.value &&
+    selectedMatches.data.value.total + localSearchMatches.value.length,
   (count) => {
     if (count !== undefined && selectedOffset.value >= count)
       selectedOffset.value =
@@ -448,10 +468,13 @@ const displaySelected = computed(() =>
   props.currentPreview?.unavailable || blocksCachedData(currentError.value)
     ? []
     : selectedSearch.value.trim()
-      ? (selectedMatches.data.value?.items ?? []).map((row) => ({
-          objectKey: row.objectKey,
-          recordId: row.id,
-        }))
+      ? [
+          ...localSearchMatches.value.slice(selectedOffset.value),
+          ...(selectedMatches.data.value?.items ?? []).map((row) => ({
+            objectKey: row.objectKey,
+            recordId: row.id,
+          })),
+        ].slice(0, RELATION_LABEL_PAGE_SIZE)
       : !membershipComplete.value
         ? (currentPage.value?.items ?? []).map((row) => ({
             objectKey: row.objectKey,
@@ -464,14 +487,14 @@ const displaySelected = computed(() =>
 );
 const previewCount = computed(() =>
   selectedSearch.value.trim()
-    ? (selectedMatches.data.value?.total ?? displaySelected.value.length)
+    ? (selectedMatches.data.value?.total ?? 0) + localSearchMatches.value.length
     : membershipComplete.value
       ? selected.value.length
       : (currentPage.value?.total ?? displaySelected.value.length),
 );
 const titleLabels = useSelectedRelationLabels(
   () => address.value,
-  () => displaySelected.value,
+  () => displaySelected.value.filter((item) => !draftContext?.resolve(item)),
   () => savedReferences.value,
   () => active() && membershipComplete.value && !selectedSearch.value.trim(),
 );
@@ -501,14 +524,134 @@ function candidateTitle(record: ReferenceCandidate) {
     ? recordTitle(record, definition.data.value?.titleField)
     : record.referenceLabel;
 }
+const metadataApi = requireInjection(metadataPort);
+const linkedSources = computed(() =>
+  props.selectionOnly ? [] : [...new Set(linkedRelationFilterSources(filters.value))],
+);
+const linkedOperands = computed(() =>
+  linkedSources.value.map((path) => {
+    const [field, key] = path.split('.');
+    const relation = props.metadata.relations.find((item) => item.field === field);
+    const reference =
+      relation?.cardinality === 'one'
+        ? relationReferences(sourceValues.value[relation.field], relation)[0]
+        : undefined;
+    return { path, key: key!, reference };
+  }),
+);
+function draftOperand(reference: RecordReference | undefined, key: string) {
+  const snapshot = reference && draftContext?.resolve(reference);
+  if (!snapshot) return;
+  const relation = snapshot.metadata.relations.find((entry) => entry.field === key);
+  const raw = snapshot.values[key];
+  return { value: relation ? relationReferences(raw, relation)[0] : raw };
+}
+async function persistedOperand(reference: RecordReference, key: string, signal: AbortSignal) {
+  const descriptor = await metadataApi.object(reference.objectKey, signal);
+  const relation = descriptor.relations.find((item) => item.field === key);
+  if (relation && relation.cardinality !== 'one') return;
+  const row = await records.get(
+    reference.objectKey,
+    reference.recordId,
+    signal,
+    relation ? { fields: [key], limit: 1 } : undefined,
+  );
+  if (!relation) return row.values[key];
+  const related = row.relationPreviews?.[key]?.items?.[0];
+  return related ? { objectKey: related.objectKey, recordId: related.id } : undefined;
+}
+const linkedValues = useQuery({
+  queryKey: computed(() => [
+    'records',
+    'relation-filter-operands',
+    linkedOperands.value.map(({ path, key, reference }) => [
+      path,
+      reference,
+      draftOperand(reference, key),
+    ]),
+  ]),
+  enabled: computed(
+    () => active() && (open.value || pickerOpen.value) && linkedSources.value.length > 0,
+  ),
+  queryFn: async ({ signal }) =>
+    Object.fromEntries(
+      await Promise.all(
+        linkedOperands.value.map(async ({ path, key, reference }) => {
+          const draft = draftOperand(reference, key);
+          const value = draft
+            ? draft.value
+            : reference
+              ? await persistedOperand(reference, key, signal)
+              : undefined;
+          return [path, value];
+        }),
+      ),
+    ),
+});
+const uniqueSets = computed(() =>
+  (props.metadata.uniqueFieldSets ?? []).filter((fields) => fields.includes(props.field.key)),
+);
+const uniqueValues = computed(() =>
+  Object.fromEntries(
+    uniqueSets.value
+      .flatMap((fields) => fields.filter((field) => field !== props.field.key))
+      .filter(
+        (field) =>
+          sourceValues.value[field] != null && typeof sourceValues.value[field] !== 'symbol',
+      )
+      .map((field) => [field, sourceValues.value[field]]),
+  ),
+);
+function matchesDraftValue(field: string, value: unknown) {
+  const relation = props.metadata.relations.find((item) => item.field === field);
+  return relation
+    ? sameValue(
+        relationReferences(value, relation),
+        relationReferences(sourceValues.value[field], relation),
+      )
+    : sameValue(value, sourceValues.value[field]);
+}
+const occupiedDraftIds = computed(() => {
+  const current = draftContext?.self()?.recordId;
+  return [
+    ...new Set(
+      (draftContext?.children() ?? []).flatMap((draft) => {
+        if (
+          draft.recordId === current ||
+          draft.objectKey !== props.metadata.key ||
+          !uniqueSets.value.some((group) =>
+            group.every(
+              (field) =>
+                field === props.field.key ||
+                (Object.hasOwn(uniqueValues.value, field) &&
+                  matchesDraftValue(field, draft.values[field])),
+            ),
+          )
+        )
+          return [];
+        return relationReferences(draft.values[props.field.key], props.relation)
+          .filter((reference) => reference.objectKey === target.value)
+          .map((reference) => reference.recordId);
+      }),
+    ),
+  ];
+});
 const candidateFilters = computed(() => {
   try {
     return {
       filters: [
         ...(props.selectionOnly
           ? []
-          : resolveRelationFilters(filters.value, sourceValues.value, props.metadata.relations)),
+          : resolveRelationFilters(
+              filters.value,
+              sourceValues.value,
+              props.metadata.relations,
+              (path) => linkedValues.data.value?.[path],
+            )),
         ...(pickerOpen.value ? pickerFilters.value : []),
+        ...(!props.selectionOnly && occupiedDraftIds.value.length
+          ? [{ field: 'recordId', op: 'not_in', value: occupiedDraftIds.value } as const]
+          : []),
       ],
       error: undefined as unknown,
     };
@@ -523,7 +666,9 @@ const candidateQuery = computed(() => ({
   filters: candidateFilters.value.filters,
 }));
 const candidateIds = computed(() =>
-  selected.value.filter((item) => item.objectKey === target.value).map((item) => item.recordId),
+  storedSelected.value
+    .filter((item) => item.objectKey === target.value)
+    .map((item) => item.recordId),
 );
 const waitingForSearch = computed(() => text.value.trim() !== search.value);
 const candidates = useQuery({
@@ -545,6 +690,7 @@ const candidates = useQuery({
     candidateQuery.value,
     candidateFilters.value.error instanceof Error ? candidateFilters.value.error.message : null,
     props.selectionOnly ? undefined : candidateIds.value,
+    props.selectionOnly || props.record ? undefined : uniqueValues.value,
     props.selectionOnly ? (props.candidateSource ?? 'relation') : 'relation',
   ]),
   enabled: computed(
@@ -552,9 +698,11 @@ const candidates = useQuery({
       active() &&
       (open.value || pickerOpen.value) &&
       Boolean(target.value) &&
-      membershipComplete.value,
+      membershipComplete.value &&
+      (!linkedSources.value.length || linkedValues.isSuccess.value || linkedValues.isError.value),
   ),
   queryFn: async ({ signal }) => {
+    if (linkedValues.isError.value) throw linkedValues.error.value;
     if (candidateFilters.value.error) throw candidateFilters.value.error;
     if (labelsOnly.value) {
       const page = await records.searchLabels(target.value, search.value, offset.value, signal);
@@ -593,15 +741,43 @@ const candidates = useQuery({
             signal,
             selected.value,
             candidateIds.value,
+            undefined,
+            uniqueValues.value,
           );
   },
 });
 const RecordCreate = computed(() =>
   definition.data.value ? creation.resolve(definition.data.value, 'relation') : undefined,
 );
+const draftOwner = computed(() => {
+  const snapshot = !props.record && !props.selectionOnly && draftContext?.self();
+  return snapshot && snapshot.objectKey === props.metadata.key ? snapshot : undefined;
+});
+const inverse = computed(
+  () =>
+    definition.data.value &&
+    inverseCreateRelation(props.relation, definition.data.value, props.metadata.key),
+);
+function editableStaged(reference: RecordReference) {
+  return (
+    !!draftOwner.value &&
+    !props.disabled &&
+    !draftContext?.parent() &&
+    draftContext
+      ?.children()
+      .some(
+        (child) =>
+          child.fieldKey === props.field.key &&
+          child.objectKey === reference.objectKey &&
+          child.recordId === reference.recordId,
+      )
+  );
+}
 const canCreate = computed(
   () =>
     !props.selectionOnly &&
+    !props.disabled &&
+    !(draftOwner.value && inverse.value && draftContext?.parent()) &&
     props.field.config['allowCreate'] !== false &&
     Boolean(RecordCreate.value),
 );
@@ -619,6 +795,8 @@ watch(
   },
 );
 function label(item: RecordReference) {
+  const draft = draftContext?.resolve(item);
+  if (draft) return draft.label;
   const record = presentationRows.value.find(
     (row) => row.objectKey === item.objectKey && row.id === item.recordId,
   );
@@ -648,6 +826,7 @@ function commit(items: RecordReference[]) {
   if (busy.value || !membershipComplete.value) return;
   changed.value = true;
   selected.value = items;
+  if (draftOwner.value) draftContext?.prune(props.field.key, items);
   emit(
     'update:modelValue',
     props.selectionOnly
@@ -831,7 +1010,35 @@ async function create() {
         });
         values[relation.field] = snapshot.value;
       }
-    createPreset.value = relatedCreatePreset(source, values, targetDefinition);
+    const parent = props.record
+      ? { objectKey: props.record.objectKey, recordId: props.record.id }
+      : draftOwner.value;
+    createPreset.value = relatedCreatePreset(
+      source,
+      values,
+      targetDefinition,
+      props.relation,
+      parent,
+    );
+    if (
+      draftOwner.value &&
+      inverse.value &&
+      draftContext &&
+      !creation.command?.(targetDefinition)
+    ) {
+      open.value = false;
+      pickerOpen.value = false;
+      const child = await draftContext.open(
+        props.field.key,
+        inverse.value.field,
+        target.value,
+        createPreset.value,
+      );
+      if (child)
+        choose({ id: child.recordId, objectKey: child.objectKey, referenceLabel: child.label });
+      creating.value = false;
+      return;
+    }
     open.value = false;
     pickerOpen.value = false;
     if (creationPanel) {
@@ -955,6 +1162,14 @@ async function create() {
                 @click.stop
                 >{{ entry.label }}</ULink
               >
+              <ULink
+                v-else-if="reference(entry.id) && editableStaged(reference(entry.id)!)"
+                as="button"
+                type="button"
+                raw
+                @click.stop="draftContext?.edit(reference(entry.id)!)"
+                >{{ entry.label }}</ULink
+              >
               <template v-else>{{ entry.label }}</template>
             </template>
             <template v-if="canCreate || candidates.error.value" #content-top>
@@ -1004,7 +1219,7 @@ async function create() {
             </template>
           </UInput>
           <UButton
-            v-if="item && referenceRoute(item)"
+            v-if="item && (editableStaged(item) || referenceRoute(item))"
             type="button"
             color="neutral"
             :variant="rowVariant(item) === 'outline' ? 'outline' : 'ghost'"
@@ -1012,6 +1227,7 @@ async function create() {
             square
             class="shrink-0 self-stretch"
             :to="referenceRoute(item)"
+            @click="editableStaged(item) && draftContext?.edit(item)"
             icon="i-tabler-external-link"
             :aria-label="label(item)"
           />
@@ -1139,7 +1355,7 @@ async function create() {
         @change="selectedOffset = $event"
       />
       <RecordOpeningHost
-        v-if="creating && !creationPanel"
+        v-if="creating && !creationPanel && !(draftOwner && inverse)"
         :object-key="target"
         :values="createPreset"
         context="relation"

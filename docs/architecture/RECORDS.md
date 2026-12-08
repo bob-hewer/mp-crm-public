@@ -44,3 +44,28 @@ and discarding the draft releases the reservation without reusing issued numbers
 A metadata refresh retains the form input and draft identity while refreshing
 the permitted generated values. An Expression result-type publication carries
 the reserved number to the replacement field identity.
+
+### New records added through a relation
+
+A creation form owns the directly related records added from its relation
+fields. A related form starts with the published inverse relation pointing to
+the parent draft UUID. Confirming the related form returns its writable values
+to the parent form. The parent can reopen or remove that draft before saving.
+Canceling the parent discards these forms and releases their generated-value
+reservations. Reference labels and linked field operands read the relevant
+form's values until the record is saved.
+
+The parent sends the related drafts with its create command. Each entry
+identifies the parent field, child object, child UUID, model revision and
+writable values. The server verifies the published endpoint and supplies the
+inverse link through the ordinary relation writer. This uses the existing
+record commands within one unit of work. A rejected child rolls back the
+writes, and its error identifies the affected draft and field. Repeating an
+identical idempotent request returns the saved parent.
+
+This is a temporary first-level implementation pending ORM support for
+validating a proposed record graph. The parent must be valid at insertion with
+the initial links to existing records. When entering a state validates its
+related records, save the parent and new related records before entering that
+state. Read-only preview evaluates the supplied drafts and their proposed
+relations through the calculation engine.

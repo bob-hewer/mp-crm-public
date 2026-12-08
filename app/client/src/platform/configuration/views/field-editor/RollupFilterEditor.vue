@@ -124,6 +124,7 @@ function update(value: Filter[]) {
     </div>
     <FilterBuilder
       v-else
+      class="field-settings-action justify-start"
       :metadata="metadata"
       :model-value="filters"
       @update:model-value="update"

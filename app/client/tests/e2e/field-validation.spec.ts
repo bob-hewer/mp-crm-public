@@ -52,6 +52,82 @@ test('autosaved email becomes a mail link after blur and stays editable while di
   await expect(email.locator('a[href="mailto:rejected@example.com"]')).toBeVisible();
 });
 
+test('a server field rejection identifies the input and preserves all form edits for retry', async ({
+  page,
+}) => {
+  const form = page.locator('[data-form]');
+  const email = form.locator('[data-field-key="email"] input');
+  const name = form.locator('[data-field-key="name"] input');
+  await name.fill('Несохранённое название');
+  await email.fill('rejected@example.com');
+  await page.locator('[data-reject-save]').click();
+  await form.locator('[data-save]').click();
+  const message = page.locator('.page-messages').getByRole('alert');
+  await expect(message).toContainText('Ошибка валидации');
+  await expect(message).toContainText('Этот email уже используется');
+  await expect(email).toHaveAttribute('aria-invalid', 'true');
+  await expect(name).not.toHaveAttribute('aria-invalid', 'true');
+  await expect(email).toHaveValue('rejected@example.com');
+  await expect(name).toHaveValue('Несохранённое название');
+  await expect(page.locator('[data-read-field="email"]')).toContainText('user@example.com');
+  await email.fill('corrected@example.com');
+  await form.locator('[data-save]').click();
+  await expect(email).not.toHaveAttribute('aria-invalid', 'true');
+  await expect(page.locator('[data-read-field="email"]')).toContainText('corrected@example.com');
+});
+
+test('a validation alert has an opaque theme background fitted to its rounded outline', async ({
+  page,
+}) => {
+  const form = page.locator('[data-form]');
+  await form.locator('[data-field-key="email"] input').fill('rejected@example.com');
+  await page.locator('[data-reject-save]').click();
+  await form.locator('[data-save]').click();
+  const alert = page.locator('.page-messages').getByRole('alert');
+  const backdrop = alert.locator('..');
+  for (const theme of ['light', 'dark']) {
+    await page.locator('html').evaluate((html, mode) => (html.dataset.theme = mode), theme);
+    const background = await page
+      .locator('html')
+      .evaluate((html) => getComputedStyle(html).backgroundColor);
+    expect(background).toMatch(/^rgb\(/);
+    await expect(backdrop).toHaveCSS('background-color', background);
+    const radius = await alert.evaluate((element) => getComputedStyle(element).borderRadius);
+    expect(parseFloat(radius)).toBeGreaterThan(0);
+    await expect(backdrop).toHaveCSS('border-radius', radius);
+    const [outline, surface] = await alert.evaluate((element) => [
+      element.getBoundingClientRect().toJSON(),
+      element.parentElement!.getBoundingClientRect().toJSON(),
+    ]);
+    expect(surface).toEqual(outline);
+  }
+});
+
+test('correcting one inline draft clears its cross-field rejection and preserves another failed draft', async ({
+  page,
+}) => {
+  const editors = page.locator('[data-inline] form');
+  const email = editors.nth(0).locator('input');
+  const website = editors.nth(2).locator('input');
+  await website.focus();
+  await website.fill('bad url');
+  await website.press('Enter');
+  await expect(website).toHaveAttribute('aria-invalid', 'true');
+  await email.focus();
+  await email.fill('crossfield@example.com');
+  await page.getByRole('heading', { name: 'Контактные поля' }).click();
+  await expect(editors.nth(1).locator('[aria-invalid=true]').first()).toBeVisible();
+  await expect(email).not.toHaveAttribute('aria-invalid', 'true');
+  await expect(email).toHaveValue('crossfield@example.com');
+  await email.focus();
+  await email.fill('corrected@example.com');
+  await email.press('Enter');
+  await expect(page.locator('[data-read-field="email"]')).toContainText('corrected@example.com');
+  await expect(editors.nth(1).locator('[aria-invalid=true]')).toHaveCount(0);
+  await expect(website).toHaveAttribute('aria-invalid', 'true');
+  await expect(website).toHaveValue('bad url');
+});
+
 test('inline errors float over unchanged field and neighbor bounds and return on hover', async ({
   page,
 }, info) => {
@@ -231,7 +307,7 @@ test('working-hours validation and server rejection keep the dialog layout and d
   const before = { control: await end.boundingBox(), action: await apply.boundingBox() };
   await apply.click();
   await expect(page.locator('[data-field-error-tooltip]')).toContainText(
-    'Проверьте введённые значения и повторите попытку.',
+    'Рабочие интервалы пересекаются',
   );
   await expect(hour).toHaveAttribute('aria-valuenow', '17');
   await expect(minute).toHaveAttribute('aria-valuenow', '0');

@@ -133,6 +133,12 @@ class DraftRelationQueryRequest(RelationCandidateSelection):
     query: QueryRequest = Field(default_factory=QueryRequest)
 
 
+class DraftRelationCandidateRequest(DraftRelationQueryRequest):
+    unique_context: dict[str, object] = Field(
+        default_factory=dict[str, object], alias="uniqueContext"
+    )
+
+
 class DraftRelationPageRequest(CommandModel):
     object_key: str = Field(alias="objectKey", min_length=1, max_length=63)
     field_key: str = Field(alias="fieldKey", min_length=1, max_length=63)

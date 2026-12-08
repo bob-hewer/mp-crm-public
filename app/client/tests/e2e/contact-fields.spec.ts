@@ -203,9 +203,7 @@ test('invalid contact drafts stay visibly editable on blur and Enter, and server
   await page.locator('[data-reject-save]').click();
   await email.locator('input').fill('rejected@example.com');
   await email.locator('input').press('Enter');
-  await expect(email.locator('[data-field-error]')).toContainText(
-    'Проверьте введённые значения и повторите попытку.',
-  );
+  await expect(email.locator('[data-field-error]')).toContainText('Этот email уже используется');
   await page.getByRole('heading', { name: 'Контактные поля' }).click();
   await expect(email.locator('input')).toHaveValue('rejected@example.com');
   await expect(email.locator('a')).toHaveCount(0);
@@ -227,9 +225,7 @@ test('automatic contact saving preserves a server-rejected draft and has no save
   await email.locator('.record-control').click({ position: { x: 500, y: 12 } });
   await email.locator('input').fill('rejected@example.com');
   await email.locator('input').press('Enter');
-  await expect(email.locator('[data-field-error]')).toContainText(
-    'Проверьте введённые значения и повторите попытку.',
-  );
+  await expect(email.locator('[data-field-error]')).toContainText('Этот email уже используется');
   await page.getByRole('heading', { name: 'Контактные поля' }).click();
   await expect(email.locator('input')).toHaveValue('rejected@example.com');
   await expect(email.locator('a')).toHaveCount(0);

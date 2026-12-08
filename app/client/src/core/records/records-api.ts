@@ -1,3 +1,4 @@
+import type { RelatedDraftInput, RelatedDraftPreview } from './contracts';
 import { recordExchangeLimits, type ImportIntent } from './record-exchange-contracts';
 import { LocalizedError, validationMessageSchema } from '@core/i18n/localized-error';
 import type { Placement } from '@core/presentation/contracts';
@@ -226,7 +227,7 @@ export class RecordsApi {
 
   preview(
     key: string,
-    body: {
+    body: RelatedDraftPreview & {
       modelRevision: string;
       values: RecordValues;
       recordId?: string;
@@ -397,12 +398,14 @@ export class RecordsApi {
     crmObject?: string,
     taskReminders?: ReminderRule[],
     recordId?: string,
+    relatedDrafts?: RelatedDraftInput[],
   ) {
     return this.http.request(`/api/records/${segment(key)}`, recordSchema, {
       method: 'POST',
       body: {
         modelRevision,
         values,
+        ...(relatedDrafts?.length && { relatedDrafts }),
         ...(recordId ? { recordId } : {}),
         ...(crmObject ? { crmObject } : {}),
         ...(taskReminders?.length ? { taskReminders } : {}),

@@ -526,7 +526,9 @@ class CalculationEngine:
         revision = template_revision(template)
         rebuilding = (reference.object_key, node.field_key) in self._force_fields
         if previous is None and not (
-            rebuilding or reference == self._new_expression_record
+            rebuilding
+            or reference == self._new_expression_record
+            or row.draft_record_id is not None
         ):
             return record_field_value(row, node.field_key), set()
         if (

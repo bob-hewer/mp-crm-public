@@ -86,7 +86,7 @@ const yesNo = [
         class="py-1"
         :label="labels.field(objectKey, field.key)"
         :required="field.required"
-        :error="issues[field.key] ? labels.t(issues[field.key]!) : undefined"
+        :error="issues[field.key]"
         :data-field-key="field.key"
       >
         <USelectMenu

@@ -119,10 +119,20 @@ def _precise_target(
         return None
     if read:
         return target if target.fields is None else None
+    # A linked validation rule follows the current relation membership and may
+    # lock a second owner's row (e.g. two payments checking the same order line).
+    # A scalar-only target plan cannot describe that write's complete read set.
+    related_validation = any(
+        not field.archived
+        and isinstance(rule := field.rules.get("validation"), dict)
+        and "relatedObject" in rule
+        for field in definition.fields
+    )
     # Stage transitions may add scalar/relation effects not present in the
     # incoming patch. Such commands retain their complete structural plan.
     if (
         target.fields is None
+        or related_validation
         or any(
             field.config.get("pipelineRole") is not None for field in definition.fields
         )

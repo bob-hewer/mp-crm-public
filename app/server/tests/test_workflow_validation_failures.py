@@ -30,13 +30,19 @@ def test_rehearsal_collects_required_relations_and_conditional_fields() -> None:
                 "first": {"type": "short_text", "rules": required},
                 "second": {"type": "short_text", "rules": required},
                 "targets": {"type": "relation_many", "required": True},
+                "parent": {"type": "relation", "rules": required},
             },
             "relations": {
                 "targets": {
                     "kind": "one_to_many",
                     "sourceField": "targets",
                     "target": "Example",
-                }
+                },
+                "parent": {
+                    "kind": "many_to_one",
+                    "sourceField": "parent",
+                    "target": "Example",
+                },
             },
         }
     )
@@ -52,6 +58,9 @@ def test_rehearsal_collects_required_relations_and_conditional_fields() -> None:
     assert "Required relation field 'targets' is missing" in errors
     assert "Required field 'first' is missing under its current rule" in errors
     assert "Required field 'second' is missing under its current rule" in errors
+    assert (
+        "Required relation field 'parent' is missing under its current rule" in errors
+    )
     assert [message.message_details() for message in messages] == [
         {
             "key": "workflowValidationRequiredField",
@@ -59,7 +68,7 @@ def test_rehearsal_collects_required_relations_and_conditional_fields() -> None:
             "row": None,
             "field": None,
         }
-        for field in ("first", "second")
+        for field in ("first", "second", "parent")
     ]
     symbolic = node.model_copy(
         update={

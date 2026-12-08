@@ -150,7 +150,10 @@ def rehearse_record_values(
     errors: list[str] = []
     definition = decision.definition
     errors.extend(
-        relation_value_errors(definition, dict(raw), creating=node.kind == "create")
+        str(error)
+        for error in relation_value_errors(
+            definition, dict(raw), creating=node.kind == "create"
+        )
     )
     if definition.persistence != "physical":
         errors.append("System records require their domain commands")
@@ -193,6 +196,7 @@ def rehearse_record_values(
         },
         required_fields=required,
         unresolved=unresolved,
+        relation_values=raw,
     )
     errors.extend(str(error) for error in failures)
     if messages is not None:

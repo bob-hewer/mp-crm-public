@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useRelationFieldRules } from '@core/forms/field-rule-context';
 import UButton from '@nuxt/ui/components/Button.vue';
 import { translateUi, useUiText } from '@core/i18n/ui-text';
 import { computed, inject, provide, nextTick, onBeforeUnmount, ref, watch } from 'vue';
@@ -35,6 +36,7 @@ import RecordFieldShell from '@core/ui/RecordFieldShell.vue';
 import { relationPanelPosition } from '@core/relations/relation-panel-position';
 import { blocksCachedData } from '@core/http/errors';
 import FieldErrorTooltip from '@core/ui/FieldErrorTooltip.vue';
+import { useInlineRecordValidation } from '@core/forms/record-validation';
 import { publicErrorDescription } from '@core/ui/notification-diagnostics';
 const uiText = useUiText();
 
@@ -103,7 +105,7 @@ async function finishFocus(event?: FocusEvent) {
     await pendingSave;
     return;
   }
-  if (inputError.value) return;
+  if (inputError.value || validation.issues[props.relation.field]) return;
   if (controls.value?.invalid) await save();
   else if (pending.value === undefined || sameValue(pending.value, original.value)) cancelEdit();
   else await save();
@@ -165,6 +167,7 @@ async function beginEdit() {
   }
   editing.value = true;
   inputError.value = '';
+  validation.clear(props.relation.field);
   await nextTick();
   const element: HTMLElement | undefined = root.value?.$el;
   const editor = expanded.value ? modalBody.value : element;
@@ -181,6 +184,7 @@ function cancelEdit() {
   draft?.clear(props.relation.field);
   controls.value = undefined;
   inputError.value = '';
+  validation.clear(props.relation.field);
   editing.value = false;
   pending.value = undefined;
   resetKey.value++;
@@ -241,6 +245,7 @@ watch(
 );
 const controls = ref<ControlDraft | undefined>(restored?.entry?.controls);
 let inputRevision = 0;
+const validation = useInlineRecordValidation(() => props.metadata.key);
 const inputError = ref('');
 function pendingControl(value: ControlDraft) {
   if (!editing.value || !writable.value) return;
@@ -313,9 +318,7 @@ onBeforeUnmount(() => {
   unregisterAutosave?.();
   draft?.setBusy?.(props.relation.field, false);
 });
-const field = computed(() =>
-  props.metadata.fields.find((item) => item.key === props.relation.field),
-);
+const { field, state } = useRelationFieldRules(props, () => props.relation.field);
 const incompatible = computed(() => {
   const sourceType = draft?.get?.(props.relation.field)?.entry?.sourceType;
   return (
@@ -330,7 +333,8 @@ function save(): Promise<boolean> {
   pendingSave = Promise.resolve()
     .then(performSave)
     .catch((reason: unknown) => {
-      inputError.value = publicErrorDescription(reason);
+      if (!validation.report(reason, props.relation.field))
+        inputError.value = publicErrorDescription(reason);
       return false;
     })
     .finally(() => {
@@ -347,9 +351,13 @@ function saveCreatedSelection() {
 }
 async function performSave() {
   if (actions.busy.value) return false;
-  if (!field.value?.uiEditable || incompatible.value) return false;
+  if (!writable.value || incompatible.value) return false;
   if (controls.value?.invalid) {
     inputError.value = translateUi('relationsSelectARecordOrClearTheSearch');
+    validation.show(
+      [{ field: props.relation.field, text: inputError.value }],
+      props.relation.field,
+    );
     return false;
   }
   if (pending.value === undefined || sameValue(pending.value, original.value)) {
@@ -363,6 +371,10 @@ async function performSave() {
     props.relation.cardinality === 'many' ? relationDelta(original.value, submitted) : submitted;
   if (intent === undefined) {
     inputError.value = labels.t('invalidValue');
+    validation.show(
+      [{ field: props.relation.field, text: inputError.value }],
+      props.relation.field,
+    );
     return false;
   }
   const result = await actions.updateQueued(
@@ -375,6 +387,7 @@ async function performSave() {
   );
   if (result) {
     inputError.value = '';
+    validation.accepted(props.relation.field);
     original.value = Object.hasOwn(result.values, props.relation.field)
       ? cloneJson(result.values[props.relation.field])
       : submitted;
@@ -429,6 +442,7 @@ const address = computed(() => ({
 }));
 const writable = computed(
   () =>
+    state.value?.editable === true &&
     field.value?.uiEditable === true &&
     field.value.inlineEditable === true &&
     props.metadata.actions['update'] === true &&
@@ -487,6 +501,7 @@ const displayPending = computed(() =>
 
 <template>
   <RecordFieldShell
+    v-if="state?.visible !== false"
     :data-label-position="placement?.labelPosition"
     :data-hide-title="placement?.hideTitle || undefined"
     :address="{ objectKey: metadata.key, recordId: record.id, fieldKey: relation.field }"
@@ -577,7 +592,7 @@ const displayPending = computed(() =>
         <FieldErrorTooltip
           v-else-if="field && writable"
           v-slot="{ invalid, describedBy }"
-          :error="inputError"
+          :error="validation.issues[relation.field] || inputError"
         >
           <RelationInput
             size="sm"
@@ -585,7 +600,7 @@ const displayPending = computed(() =>
             :metadata="metadata"
             :record="record"
             :relation="relation"
-            :field="field"
+            :field="{ ...field, required: state?.required ?? field.required }"
             :compact="showChips"
             :chips="showChips"
             quiet
@@ -603,6 +618,7 @@ const displayPending = computed(() =>
             @update:model-value="
               inputRevision++;
               inputError = '';
+              validation.clear(relation.field);
               controls = undefined;
               pending = $event;
             "

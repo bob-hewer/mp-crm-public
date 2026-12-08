@@ -12,6 +12,7 @@ import { requireInjection } from '@core/runtime/injection';
 import { sameValue } from '../value-equality';
 import { FieldInputError } from '@core/fields/contracts';
 import { useLabels } from '@core/i18n/use-labels';
+import { useInlineRecordValidation } from '@core/forms/record-validation';
 import { useInlineAutosave } from '@core/forms/use-inline-autosave';
 
 const props = defineProps<
@@ -28,6 +29,7 @@ const emit = defineEmits<{
 }>();
 const runtime = requireInjection(fieldsPort);
 const labels = useLabels();
+const validation = useInlineRecordValidation(() => props.objectKey);
 const draft = inject(inlineDraftContext, undefined);
 const restored = draft?.get?.(props.field.key);
 const entry = ref<DraftEntry>(
@@ -84,6 +86,12 @@ function reset() {
   touched.value = false;
   error.value = '';
   resetKey.value++;
+}
+function reject(reason: unknown) {
+  if (reason instanceof FieldInputError) {
+    validation.show([{ field: props.field.key, text: labels.t(reason.key) }], props.field.key);
+    error.value = '';
+  } else error.value = validation.report(reason, props.field.key) ? '' : reason;
 }
 function focus() {
   if (props.readOnly || props.busy) return;
@@ -165,8 +173,8 @@ function focusin(event: FocusEvent) {
 
 const autosaving = useInlineAutosave(async () => {
   if (!props.autosave || props.readOnly || incompatible.value) return false;
+  const revision = inputRevision;
   try {
-    const revision = inputRevision;
     const value = draftValue(
       props.field,
       entry.value,
@@ -175,6 +183,7 @@ const autosaving = useInlineAutosave(async () => {
       labels.locale.value,
     );
     if (sameValue(value, props.value)) {
+      validation.accepted(props.field.key);
       original.value = structuredClone(toRaw(props.value));
       draft?.clear(props.field.key);
       error.value = '';
@@ -190,6 +199,7 @@ const autosaving = useInlineAutosave(async () => {
     }
     // RecordEditGate.finish consumes this registration on a successful PATCH.
     if (participant && editing.participant.value === participant) editing.end();
+    validation.accepted(props.field.key);
     original.value = structuredClone(toRaw(saved.values[props.field.key]));
     registerDraft();
     error.value = '';
@@ -197,7 +207,7 @@ const autosaving = useInlineAutosave(async () => {
       touched.value = false;
     return true;
   } catch (reason) {
-    error.value = reason instanceof FieldInputError ? labels.t(reason.key) : reason;
+    if (revision === inputRevision) reject(reason);
     return false;
   }
 });
@@ -224,6 +234,7 @@ onBeforeUnmount(() => {
 
 function change(input: string | boolean) {
   if (props.readOnly || (!props.automatic && props.busy)) return;
+  validation.clear(props.field.key);
   const changedInput = input !== entry.value.input || entry.value.controls !== undefined;
   inputRevision++;
   editing.begin();
@@ -242,6 +253,7 @@ function change(input: string | boolean) {
 }
 function pending(controls?: ControlDraft) {
   if (props.readOnly || (!props.automatic && props.busy)) return;
+  validation.clear(props.field.key);
   inputRevision++;
   editing.begin();
   attempted = undefined;
@@ -392,6 +404,7 @@ function save(explicit = false) {
           return;
         }
         editing.end();
+        validation.accepted(props.field.key);
         draft?.clear(props.field.key);
         reset();
         blur();
@@ -400,15 +413,15 @@ function save(explicit = false) {
       (reason) => {
         if (attempted !== attempt) return;
         pendingAttempt = false;
-        if (reason !== undefined && inputRevision === revision)
-          error.value = reason instanceof FieldInputError ? labels.t(reason.key) : reason;
+        if (reason !== undefined && inputRevision === revision) reject(reason);
       },
     );
   } catch (reason) {
-    error.value = reason instanceof FieldInputError ? labels.t(reason.key) : reason;
+    reject(reason);
   }
 }
 function cancel() {
+  validation.accepted(props.field.key);
   inputRevision++;
   autosaving.discardPending();
   editing.end();

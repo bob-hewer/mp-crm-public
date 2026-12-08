@@ -8,8 +8,8 @@ async function snapshot(page: Page): Promise<ConfigurationBundle> {
     (Reflect.get(window, 'objectRelationsFixtureSnapshot') as () => ConfigurationBundle)(),
   );
 }
-async function open(page: Page, objectKey = 'Contact') {
-  await page.goto(`${fixture}/tests/fixtures/object-relations.html`);
+async function open(page: Page, objectKey = 'Contact', query = '') {
+  await page.goto(`${fixture}/tests/fixtures/object-relations.html${query}`);
   await page.getByLabel('Объект', { exact: true }).selectOption(objectKey);
   await expect(page.getByRole('tab', { name: 'Общие', exact: true })).toBeVisible();
 }
@@ -135,26 +135,63 @@ test('field settings keep the select and popup the same width inside the respons
 }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.setViewportSize({ width: 1200, height: 900 });
-  await open(page);
+  await open(page, 'Contact', '?option-catalog=1');
   await page.getByRole('tab', { name: 'Поля', exact: true }).click();
   await page.getByRole('button', { name: 'Добавить поле', exact: true }).click();
   const dialog = page.getByRole('dialog');
   const select = dialog.getByRole('combobox', { name: 'Тип', exact: true });
   const list = page.getByRole('listbox');
-  for (const width of [1200, 360]) {
+  const body = dialog.locator('[data-slot="body"]');
+  for (const [width, classicScrollbar] of [
+    [1200, false],
+    [1200, true],
+    [360, true],
+  ] as const) {
     await page.setViewportSize({ width, height: 900 });
+    if (classicScrollbar) {
+      // Desktop installations can reserve a physical scrollbar rather than overlaying it.
+      await page.addStyleTag({
+        content: `
+        [role=dialog] [data-slot=body] { overflow-y: scroll; scrollbar-gutter: stable; }
+        [role=dialog] [data-slot=body]::-webkit-scrollbar { display: block; width: 15px; }
+      `,
+      });
+    }
     await expect(select).toBeVisible();
     await expect(dialog).toHaveCSS('width', width === 1200 ? '660px' : '328px');
-    await expect(dialog.locator('[data-slot="body"]')).toHaveCSS('padding-left', '10px');
-    if (width === 1200)
-      await expect.poll(async () => (await select.boundingBox())!.width).toBe(320);
+    await expect(body).toHaveCSS('padding-left', '10px');
+    await expect(body).toHaveCSS('padding-right', '10px');
+    const grid = dialog.locator('section.field-settings-grid').first();
+    const label = dialog.getByRole('textbox', { name: 'Название', exact: true });
+    const key = dialog.getByRole('textbox', { name: 'Ключ', exact: true });
     const trigger = (await select.boundingBox())!;
-    for (const control of [
-      dialog.getByRole('textbox', { name: 'Название', exact: true }),
-      dialog.getByRole('textbox', { name: 'Ключ нового варианта', exact: true }),
-      dialog.getByRole('textbox', { name: 'Значение нового варианта', exact: true }),
-    ])
-      await expect(control).toHaveCSS('width', `${trigger.width}px`);
+    const gridBox = (await grid.boundingBox())!;
+    const labelBox = (await label.boundingBox())!;
+    const keyBox = (await key.boundingBox())!;
+    const gutter = await body.evaluate(
+      (element) => element.getBoundingClientRect().width - element.clientWidth,
+    );
+    const dialogBox = (await dialog.boundingBox())!;
+    expect(gridBox.x - dialogBox.x).toBe(10);
+    expect(gridBox.width).toBe(dialogBox.width - 20 - gutter);
+    if (classicScrollbar) expect(gutter).toBe(15);
+    const columns = width === 1200 ? 4 : 2;
+    expect(trigger.width).toBeCloseTo((2 * gridBox.width) / columns - 10, 1);
+    expect(labelBox.x - gridBox.x).toBe(5);
+    expect(labelBox.width).toBe(trigger.width);
+    expect(keyBox.width).toBe(trigger.width);
+    const enumEditor = dialog.locator('.enum-options-editor').first();
+    await expect(enumEditor).toHaveCSS('width', `${gridBox.width}px`);
+    const color = enumEditor.getByRole('button', { name: 'Цвет нового варианта' });
+    expect((await color.boundingBox())!.x - (await enumEditor.boundingBox())!.x).toBe(5);
+    if (width === 1200) {
+      expect(keyBox.y).toBe(labelBox.y);
+      expect(keyBox.x - labelBox.x - labelBox.width).toBe(10);
+      expect(gridBox.x + gridBox.width - keyBox.x - keyBox.width).toBe(5);
+    } else {
+      expect(keyBox.x).toBe(labelBox.x);
+      expect(keyBox.y).toBeGreaterThan(labelBox.y);
+    }
     await select.click();
     await expect(list).toBeVisible();
     const options = (await list.boundingBox())!;
@@ -162,6 +199,11 @@ test('field settings keep the select and popup the same width inside the respons
     expect(options.x + options.width).toBeLessThanOrEqual(width);
     await page.keyboard.press('Escape');
   }
+  await choose(page, dialog.getByRole('combobox', { name: 'Источник вариантов' }), 'Urgency');
+  const readOnly = dialog.locator('.enum-options-editor').first();
+  const color = readOnly.getByRole('button', { name: 'Цвет варианта 1' });
+  await expect(color).toBeDisabled();
+  expect((await color.boundingBox())!.x - (await readOnly.boundingBox())!.x).toBe(5);
 });
 
 test('object ownership: legacy Contact enables, disables and reuses the same assignment field', async ({
@@ -938,7 +980,7 @@ test('a field rule can explicitly select and retain the new calculation rules', 
   await fieldDialog.getByRole('textbox', { name: 'Ключ', exact: true }).fill('visibilityCheck');
   await fieldDialog.getByRole('button', { name: 'Скрыть, если', exact: true }).click();
   const rule = page.getByRole('dialog', { name: 'Скрыть, если', exact: true });
-  await rule.getByRole('button', { name: 'Добавить условие', exact: true }).click();
+  await chooseSubject(page, rule, 'Название');
   await rule.getByRole('button', { name: 'Подставить значение', exact: true }).click();
   const picker = rule.getByRole('button', { name: '{{ выражение }}: вставить поле', exact: true });
   await picker.click();
@@ -964,4 +1006,369 @@ test('a field rule can explicitly select and retain the new calculation rules', 
   expect(contact?.fields['visibilityCheck']?.rules?.visible).toEqual([
     { field: 'name', op: 'eq', value: { $expr: { source, version: 2 } } },
   ]);
+});
+
+for (const example of [
+  { entity: 'Order', menu: ['Ответственный', 'Имя'], operand: { $field: 'assignee.displayName' } },
+  {
+    entity: 'ServiceItem',
+    menu: ['context', 'Project', 'Название'],
+    operand: { $field: 'context.name', $object: 'Project' },
+  },
+]) {
+  test(`a field validation keeps its related operand on ${example.entity} and requires the rejection reason`, async ({
+    page,
+  }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.goto(`${fixture}/tests/fixtures/object-relations.html?legacy-polymorphic=1`);
+    await page.getByLabel('Объект', { exact: true }).selectOption(example.entity);
+    await page.getByRole('tab', { name: 'Поля', exact: true }).click();
+    await page.getByRole('button', { name: 'Название', exact: true }).click();
+    const fieldDialog = page.getByRole('dialog');
+    const options = fieldDialog.getByRole('region', { name: 'Условные правила поля' });
+    const triggers = options.getByRole('button', { name: /если$/ });
+    await expect(triggers).toHaveCount(4);
+    for (const width of [1200, 360]) {
+      await page.setViewportSize({ width, height: 900 });
+      const name = fieldDialog.getByRole('textbox', { name: 'Название', exact: true });
+      await expect
+        .poll(async () => {
+          const nameWidth = (await name.boundingBox())!.width;
+          return triggers.evaluateAll(
+            (items, expected) => items.map((item) => item.getBoundingClientRect().width - expected),
+            nameWidth,
+          );
+        })
+        .toEqual([0, 0, 0, 0]);
+    }
+    await page.setViewportSize({ width: 1200, height: 900 });
+    await fieldDialog.getByRole('button', { name: 'Некорректно, если', exact: true }).click();
+    const rule = page.getByRole('dialog', { name: 'Некорректно, если', exact: true });
+    await rule.getByRole('button', { name: 'Подставить значение', exact: true }).click();
+    await rule.getByRole('button', { name: '{{ выражение }}: вставить поле', exact: true }).click();
+    for (const [depth, name] of example.menu.entries())
+      await page.getByRole('treeitem', { name, exact: true, level: depth + 1 }).click();
+    await rule.getByRole('button', { name: 'Применить', exact: true }).click();
+    await fieldDialog.getByRole('button', { name: 'Сохранить', exact: true }).click();
+    const message = fieldDialog.getByRole('textbox', { name: 'Сообщение при отказе' });
+    await expect(message).toHaveAttribute('aria-invalid', 'true');
+    await expect(
+      page.getByRole('alert').filter({ hasText: 'Укажите причину отказа' }),
+    ).toBeVisible();
+    const reason = 'Названия не должны совпадать.';
+    await message.fill(reason);
+    await fieldDialog.getByRole('button', { name: 'Сохранить', exact: true }).click();
+    await expect(fieldDialog).toBeHidden();
+    await expect
+      .poll(
+        async () =>
+          (await snapshot(page)).entities.find((entity) => entity.key === example.entity)?.fields[
+            'name'
+          ]?.rules?.validation,
+      )
+      .toEqual({
+        invalidWhen: [{ field: 'name', op: 'eq', value: example.operand }],
+        message: reason,
+      });
+    await page.reload();
+    await page.getByLabel('Объект', { exact: true }).selectOption(example.entity);
+    await page.getByRole('tab', { name: 'Поля', exact: true }).click();
+    await page.getByRole('button', { name: 'Название', exact: true }).click();
+    await expect(message).toHaveValue(reason);
+    await fieldDialog.getByRole('button', { name: 'Удалить условие: Некорректно, если' }).click();
+    await fieldDialog.getByRole('button', { name: 'Сохранить', exact: true }).click();
+    await expect(fieldDialog).toBeHidden();
+    expect(
+      (await snapshot(page)).entities.find((entity) => entity.key === example.entity)?.fields[
+        'name'
+      ]?.rules?.validation,
+    ).toBeUndefined();
+  });
+}
+
+test('invalid-if groups keep the owner field fixed and create versioned expression operands', async ({
+  page,
+}) => {
+  await open(page);
+  await page.getByRole('tab', { name: 'Поля', exact: true }).click();
+  await page.getByRole('button', { name: 'Добавить поле', exact: true }).click();
+  const fieldDialog = page.getByRole('dialog');
+  await fieldDialog
+    .getByRole('textbox', { name: 'Название', exact: true })
+    .fill('Проверяемое поле');
+  await fieldDialog.getByRole('textbox', { name: 'Ключ', exact: true }).fill('candidate');
+  const fieldType = fieldDialog.getByRole('combobox', { name: 'Тип', exact: true });
+  const invalidIf = fieldDialog.getByRole('button', { name: 'Некорректно, если', exact: true });
+  for (const unsupported of ['Массив строк', 'Массив ссылок']) {
+    await choose(page, fieldType, unsupported);
+    await expect(invalidIf).toHaveCount(0);
+  }
+  await choose(page, fieldType, 'Строка');
+  await invalidIf.click();
+  const rule = page.getByRole('dialog', { name: 'Некорректно, если', exact: true });
+  await choose(page, rule.getByRole('combobox').first(), 'ИЛИ — любое условие');
+  const subject = rule.getByRole('textbox', { name: 'Поле', exact: true });
+  await expect(subject).toContainText('Проверяемое поле');
+  await rule.getByRole('button', { name: 'Поле', exact: true }).click();
+  await expect(subject).toBeFocused();
+  await expect(rule.getByRole('button', { name: 'Поле', exact: true })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  await rule.getByRole('button', { name: 'Подставить значение', exact: true }).click();
+  const leftSource =
+    'concat(ref("currentRecord.values.candidate"), "currentRecord.values.candidate")';
+  await subject.fill(leftSource);
+  const source = 'concat("prefix", null)';
+  await rule
+    .getByRole('textbox', { name: '{{ выражение }}: текст выражения', exact: true })
+    .fill(source);
+  await rule.getByRole('button', { name: 'Применить', exact: true }).click();
+  await fieldDialog.getByRole('textbox', { name: 'Ключ', exact: true }).fill('candidateFinal');
+  const reason = 'Значение зарезервировано.';
+  await fieldDialog.getByRole('textbox', { name: 'Сообщение при отказе' }).fill(reason);
+  await fieldDialog.getByRole('button', { name: 'Сохранить', exact: true }).click();
+  await expect(fieldDialog).toBeHidden();
+  const field = (await snapshot(page)).entities.find((entity) => entity.key === 'Contact')?.fields[
+    'candidateFinal'
+  ];
+  expect(field?.rules?.validation).toEqual({
+    invalidWhen: [
+      {
+        logic: 'or',
+        filters: [
+          {
+            field: 'candidateFinal',
+            left: {
+              $expr: { source: leftSource.replace('candidate"', 'candidateFinal"'), version: 2 },
+            },
+            op: 'eq',
+            value: { $expr: { source, version: 2 } },
+          },
+        ],
+      },
+    ],
+    message: reason,
+  });
+});
+
+async function chooseSubject(page: Page, rule: Locator, ...path: string[]) {
+  await rule.getByRole('button', { name: 'Поле: вставить поле', exact: true }).first().click();
+  const search = page.getByPlaceholder('Найти поле или шаг', { exact: true });
+  await search.fill(path.join(' → '));
+  await page.getByRole('treeitem', { name: path.join(' → '), exact: true }).click();
+  await expect(search).toBeHidden();
+}
+
+test('relation validation offers typed record operands for the relation being edited', async ({
+  page,
+}) => {
+  await open(page, 'Order');
+  await page.getByRole('tab', { name: 'Поля', exact: true }).click();
+  await page.getByRole('button', { name: 'Ответственный', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  for (const label of ['Скрыть, если', 'Обязательно, если', 'Только чтение, если']) {
+    await dialog.getByRole('button', { name: label, exact: true }).click();
+    const condition = page.getByRole('dialog', { name: label, exact: true });
+    await condition.locator('.condition-value input').fill('closed');
+    await condition.getByRole('button', { name: 'Применить', exact: true }).click();
+  }
+  await dialog.getByRole('button', { name: 'Некорректно, если', exact: true }).click();
+  const rule = page.getByRole('dialog', { name: 'Некорректно, если', exact: true });
+  const left = rule.getByRole('textbox', { name: 'Поле', exact: true });
+  await expect(left.getByTitle('Ответственный → Значение связи')).toHaveText('Ответственный');
+  await chooseSubject(page, rule, 'Ответственный', 'Имя');
+  await expect(left.getByTitle('Ответственный → Имя')).toBeVisible();
+  await chooseSubject(page, rule, 'Ответственный', 'Значение связи');
+  await rule.getByRole('button', { name: 'Подставить значение', exact: true }).click();
+  await page.getByRole('treeitem', { name: 'Ответственный', level: 1, exact: true }).click();
+  await rule.getByRole('button', { name: 'Применить', exact: true }).click();
+  await dialog.getByRole('textbox', { name: 'Сообщение при отказе' }).fill('Проверьте назначение.');
+  await dialog.getByRole('button', { name: 'Сохранить', exact: true }).click();
+  await expect(dialog).toBeHidden();
+  const field = (await snapshot(page)).entities.find((entity) => entity.key === 'Order')?.fields[
+    'assignee'
+  ];
+  for (const key of ['visible', 'required', 'editable'] as const)
+    expect(field?.rules?.[key]).toEqual([{ field: 'name', op: 'eq', value: 'closed' }]);
+  expect(field?.rules?.validation?.invalidWhen).toEqual([
+    { field: 'assignee', op: 'eq', value: { $field: 'assignee' } },
+  ]);
+});
+
+for (const example of [
+  {
+    width: 1200,
+    object: 'PaymentItem',
+    field: 'serviceItem',
+    target: 'Service Item',
+    key: 'ServiceItem',
+    left: 'dueAmount',
+    operator: 'Меньше',
+    op: 'lt',
+    tree: ['Текущая запись', 'amount'],
+    rhs: { $field: 'amount', $scope: 'owner' },
+  },
+  {
+    width: 360,
+    object: 'Payment',
+    field: 'items',
+    target: 'PaymentItem',
+    key: 'PaymentItem',
+    left: 'amount',
+    operator: 'Больше',
+    op: 'gt',
+    tree: ['serviceItem', 'dueAmount'],
+    rhs: { $field: 'serviceItem.dueAmount' },
+  },
+]) {
+  test(`a relation validates the chosen row and operand on ${example.object}`, async ({ page }) => {
+    await page.setViewportSize({ width: example.width, height: 900 });
+    await page.goto(`${fixture}/tests/fixtures/object-relations.html?allocation-validation`);
+    await page.getByLabel('Объект', { exact: true }).selectOption(example.object);
+    await page.getByRole('tab', { name: 'Поля', exact: true }).click();
+    const openField = () => page.getByRole('button', { name: example.field, exact: true }).click();
+    await openField();
+    const field = page.getByRole('dialog').first();
+    const openRule = () => field.getByRole('button', { name: /^Некорректно, если/ }).click();
+    await openRule();
+    const rule = page.getByRole('dialog', { name: 'Некорректно, если', exact: true });
+    const left = rule.getByRole('textbox', { name: 'Поле', exact: true });
+    await expect(left.getByTitle(example.field + ' → Значение связи')).toBeVisible();
+    await chooseSubject(page, rule, example.field, example.left);
+    if (example.object === 'Payment') {
+      await rule.getByRole('button', { name: 'При переходе записи в состояние' }).click();
+      const when = page.getByRole('dialog', {
+        name: 'При переходе записи в состояние',
+        exact: true,
+      });
+      await chooseSubject(page, when, 'status');
+      await when.locator('.condition-value [role=combobox]').click();
+      await page.getByRole('option', { name: 'COMPLETED', exact: true }).click();
+      await when.getByRole('button', { name: 'Применить' }).click();
+    }
+
+    await choose(
+      page,
+      rule.locator('.settings-filter-columns [role=combobox]').first(),
+      example.operator,
+    );
+    await rule.getByRole('button', { name: 'Подставить значение', exact: true }).click();
+    const expressions = rule.locator('.settings-filter-columns .expression-input');
+    await expect(expressions).toHaveCount(2);
+    for (const control of await expressions.all()) {
+      await expect(control.locator('.workflow-fx-segment')).toHaveAttribute('aria-pressed', 'true');
+      await expect(control.getByRole('textbox')).toBeVisible();
+      const last = await control
+        .locator('.workflow-fx-segment')
+        .evaluate((el) => el.getBoundingClientRect().right);
+      expect(
+        Math.abs(last - (await control.boundingBox())!.x - (await control.boundingBox())!.width),
+      ).toBeLessThan(3);
+    }
+    await rule.getByRole('button', { name: '{{ выражение }}: вставить поле', exact: true }).click();
+    for (const [level, name] of example.tree.entries())
+      await page.getByRole('treeitem', { name, level: level + 1, exact: true }).click();
+    await rule.getByRole('button', { name: 'Применить', exact: true }).click();
+    const message = field.getByRole('textbox', { name: 'Сообщение при отказе' });
+    await message.fill('Проверьте сумму');
+    await openRule();
+    await expect(left.getByTitle(example.field + ' → ' + example.left)).toBeVisible();
+    // A switch and cancel must leave the saved target, conditions and gate intact.
+    await chooseSubject(page, rule, example.field, 'Значение связи');
+    await rule.getByRole('button', { name: 'Close', exact: true }).click();
+    await expect(rule).toBeHidden();
+    await expect(message).toBeVisible();
+    await message.fill('Сумма превышает остаток');
+    await field.getByRole('button', { name: 'Сохранить', exact: true }).click();
+    await expect(field).toBeHidden();
+    const settings = (await snapshot(page)).entities.find(
+      (entity) => entity.key === example.object,
+    )!.fields[example.field]!.rules!.validation!;
+    expect(settings).toEqual({
+      relatedObject: example.key,
+      invalidWhen: [{ field: example.left, op: example.op, value: example.rhs }],
+      message: 'Сумма превышает остаток',
+      ...(example.object === 'Payment' && {
+        onEnter: [{ field: 'status', op: 'eq', value: 'COMPLETED' }],
+      }),
+    });
+    await openField();
+    await openRule();
+    await expect(left.getByTitle(example.field + ' → ' + example.left)).toBeVisible();
+  });
+}
+
+test('polymorphic validation keeps separate condition drafts per target', async ({ page }) => {
+  await page.goto(`${fixture}/tests/fixtures/object-relations.html?legacy-polymorphic=1`);
+  await page.getByLabel('Объект', { exact: true }).selectOption('ServiceItem');
+  await page.getByRole('tab', { name: 'Поля', exact: true }).click();
+  await page.getByRole('button', { name: 'context', exact: true }).click();
+  const field = page.getByRole('dialog').first();
+  await field.getByRole('button', { name: 'Некорректно, если', exact: true }).click();
+  const rule = page.getByRole('dialog', { name: 'Некорректно, если', exact: true });
+  await chooseSubject(page, rule, 'context', 'Project', 'Название');
+  const value = rule.locator('.condition-value input');
+  await value.fill('reserved');
+  await chooseSubject(page, rule, 'context', 'Order', 'Название');
+  await expect(value).toHaveValue('');
+  await chooseSubject(page, rule, 'context', 'Project', 'Название');
+  await expect(value).toHaveValue('reserved');
+  const formula = 'concat(ref("currentRecord.values.name"), "x")';
+  await rule.getByRole('textbox', { name: 'Поле', exact: true }).fill(formula);
+  await rule.getByRole('button', { name: 'Применить' }).click();
+  await field
+    .getByRole('textbox', { name: 'Сообщение при отказе' })
+    .fill('Название зарезервировано');
+  await field.getByRole('button', { name: 'Сохранить', exact: true }).click();
+  await expect(field).toBeHidden();
+  const settings = (await snapshot(page)).entities.find((entity) => entity.key === 'ServiceItem')
+    ?.fields['context']?.rules?.validation;
+  expect(settings).toEqual({
+    relatedObject: 'Project',
+    invalidWhen: [
+      {
+        field: 'name',
+        left: { $expr: { source: formula, version: 2 } },
+        op: 'eq',
+        value: 'reserved',
+      },
+    ],
+    message: 'Название зарезервировано',
+  });
+  await page.getByRole('button', { name: 'context', exact: true }).click();
+  await field.getByRole('button', { name: /^Некорректно, если/ }).click();
+  await expect(rule.getByRole('textbox', { name: 'Поле', exact: true })).toContainText('concat(');
+});
+
+test('filter operands and removal share one desktop row in field settings', async ({ page }) => {
+  await open(page);
+  await page.getByRole('tab', { name: 'Поля', exact: true }).click();
+  await page.getByRole('button', { name: 'Добавить поле', exact: true }).click();
+  await page.getByRole('button', { name: 'Скрыть, если', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Скрыть, если', exact: true });
+  const operands = dialog.locator('.settings-filter-columns');
+  const removal = operands.locator('..').getByRole('button', { name: /удалить|убрать/i });
+  async function boxes() {
+    return operands.locator(':scope > *').evaluateAll((elements) =>
+      elements
+        .filter((element) => element.getBoundingClientRect().width > 0)
+        .map((element) => {
+          const { top, right, width } = element.getBoundingClientRect();
+          return { top, right, width };
+        }),
+    );
+  }
+  await expect(removal).toBeVisible();
+  const desktop = await boxes();
+  expect(desktop).toHaveLength(3);
+  const removeBox = (await removal.boundingBox())!;
+  desktop.forEach(({ top }) => expect(Math.abs(top - removeBox.y)).toBeLessThan(2));
+  expect(desktop[2]!.right).toBeLessThan(removeBox.x);
+  expect(desktop[2]!.width).toBeGreaterThan(desktop[0]!.width);
+  await page.setViewportSize({ width: 375, height: 812 });
+  await expect.poll(async () => (await boxes())[2]!.top > (await boxes())[0]!.top).toBe(true);
+  for (const { right } of await boxes()) expect(right).toBeLessThanOrEqual(375);
+  await removal.click();
+  await expect(operands).toHaveCount(0);
 });

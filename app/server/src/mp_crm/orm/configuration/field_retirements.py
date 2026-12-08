@@ -173,7 +173,6 @@ async def prepare_retirements(  # noqa: PLR0913 - explicit projection and public
         if owner.key not in proposed:
             continue
         fields = _fields(proposed[owner.key])
-        table = record_table(owner)
         for field in owner.fields:
             pair = (owner.key, field.key)
             if field.key in fields:
@@ -197,7 +196,7 @@ async def prepare_retirements(  # noqa: PLR0913 - explicit projection and public
                         field_key=field.key,
                         decision_id=uuid4(),
                         title=_title(before, *pair),
-                        pending=await _has_values(session, table, field),
+                        pending=await _has_values(session, record_table(owner), field),
                     )
                 )
             fields[field.key] = _fields(previous[owner.key])[field.key] | {

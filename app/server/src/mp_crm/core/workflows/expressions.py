@@ -422,7 +422,11 @@ def evaluate(
     budget: Budget,
     *,
     strict_arithmetic: bool = False,
+    reject_zero_division: bool = False,
 ) -> object:
     return WorkflowInterpreter(
-        references, budget, strict_arithmetic=strict_arithmetic
+        references,
+        budget,
+        strict_arithmetic=strict_arithmetic,
+        reject_zero_division=reject_zero_division,
     ).expression(node, {})

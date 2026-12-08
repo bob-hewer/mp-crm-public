@@ -31,6 +31,39 @@ describe('field rule client/server conformance', () => {
       ).toBeUndefined();
     }
   });
+  it('evaluates a calculated left operand against the original draft on the right', () => {
+    const condition = {
+      field: 'count',
+      op: 'gt',
+      left: { $expr: { source: 'currentRecord.values.count + 1', version: 2 } },
+      value: { $field: 'count' },
+    };
+    expect(matchesFieldRule([condition], { count: 2 }, fields)).toBe(true);
+    expect(matchesFieldRule([condition], { count: invalidRuleValue }, fields)).toBeUndefined();
+    expect(
+      matchesFieldRule(
+        [{ field: 'amount', op: 'gt', left: { $expr: '1 / 3' }, value: '0.3333333333332' }],
+        {},
+        fields,
+      ),
+    ).toBe(true);
+    expect(() =>
+      validateFieldRule(
+        [{ ...condition, left: { $expr: 'currentRecord.values.missing' } }],
+        fields,
+      ),
+    ).toThrow();
+  });
+  it('keeps an empty text expression distinct from a missing field', () => {
+    const fields = [{ key: 'name', type: 'short_text' }];
+    expect(
+      matchesFieldRule(
+        [{ field: 'name', op: 'is_null', left: { $expr: 'concat("", "")' } }],
+        {},
+        fields,
+      ),
+    ).toBe(false);
+  });
   it('compares calculated fractions without losing precision', () => {
     expect(
       matchesFieldRule(

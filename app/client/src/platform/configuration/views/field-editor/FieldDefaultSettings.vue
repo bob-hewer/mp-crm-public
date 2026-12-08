@@ -19,7 +19,7 @@ function change(entry: DraftEntry) {
 </script>
 
 <template>
-  <section v-if="!model.computedField.value" class="space-y-2">
+  <section v-if="!model.computedField.value" class="field-settings-grid">
     <UCheckbox
       v-model="model.hasDefault.value"
       :label="model.t('hasDefault')"

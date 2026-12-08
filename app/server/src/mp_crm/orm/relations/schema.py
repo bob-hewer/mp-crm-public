@@ -263,11 +263,11 @@ def validate_relation_changes(
 
 def _required_sides(definition: RelationDefinition) -> dict[str, ObjectDefinition]:
     result: dict[str, ObjectDefinition] = {}
-    if definition.source.field(definition.spec.source_field).required:
+    if definition.source.field(definition.spec.source_field).always_required:
         result["source"] = definition.source
     for target in definition.targets:
         field = definition.spec.inverse_field(target.key)
-        if field is not None and target.field(field).required:
+        if field is not None and target.field(field).always_required:
             # Keep existing static trigger names. Polymorphic targets need separate
             # guards; both stable UUID prefixes fit PostgreSQL's identifier limit.
             side = "t" + target.id.hex[:20] if definition.spec.polymorphic else "target"

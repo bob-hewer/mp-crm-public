@@ -177,6 +177,28 @@ describe('field presence and operation-scoped requiredness', () => {
       ).issues,
     ).toEqual([{ field: 'detail', code: 'required' }]);
   });
+  it('defers an unloaded required link on PATCH and rejects an explicitly empty membership', () => {
+    const model = object([
+      field('name'),
+      field('links', 'relation_many', {
+        rules: { required: [{ field: 'name', op: 'eq', value: 'Require' }] },
+      }),
+    ]);
+    const update = { name: value('Require') };
+    expect(compileDraft(model, update, { name: 'Optional' }, runtime, 'UTC', 'en').issues).toEqual(
+      [],
+    );
+    expect(
+      compileDraft(
+        model,
+        { ...update, links: value('[]') },
+        { name: 'Optional' },
+        runtime,
+        'UTC',
+        'en',
+      ).issues,
+    ).toEqual([{ field: 'links', code: 'required' }]);
+  });
   it('validates conditional rules against final merged values and permits unchanged locked values', () => {
     const condition = [{ field: 'active', op: 'eq' as const, value: true }];
     const model = object([

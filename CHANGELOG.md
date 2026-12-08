@@ -4,6 +4,10 @@
 
 ### Added
 
+- Create related records inside a creation form. Related drafts inherit the parent reference, participate in previews and save with the parent.
+
+- Define when a field value is invalid and specify the reason shown on a rejected save. Conditions compare that field with a literal, a related value or a supported expression. Relation rules can check the selected rows against the values being saved on the owner, including when a payment enters its completed state. Record forms retain rejected input and identify the affected fields.
+
 - Administrators can permanently delete a single record from the trash or empty the selected object’s trash. Unique field set validation identifies duplicates in the trash.
 
 - Configure unique combinations of scalar fields and single-valued relations on an object. Concurrent writes and changes from the inverse relation obey the same constraint.
@@ -14,6 +18,8 @@
 - Reserve generated UUIDs and numbers when a creation draft opens so the preview matches the saved record.
 
 ### Changed
+
+- Allow single, multiple and polymorphic links to use conditional visibility, editability and requiredness. Field rules now use the shared expression editor on the left, with access to the existing rule sources. Align field settings on a four-column grid with a single row per enum option.
 
 - Standardize card, settings, filter and workflow fields on Nuxt UI, including segmented expression controls and native tags for collections. Settings fields and their dropdowns share a responsive 320 px width.
 - Reorganize task scheduling around the date range, duration and a combined deadline picker. Keep linear phone fields stable during editing, hide the handset action and give empty single-line inputs room for entry.

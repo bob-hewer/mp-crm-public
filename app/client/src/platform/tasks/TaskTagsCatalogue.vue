@@ -28,6 +28,7 @@ import LoadingState from '@core/ui/LoadingState.vue';
 import OptionPill from '@core/ui/OptionPill.vue';
 import PageHeader from '@core/ui/PageHeader.vue';
 import PaginationBar from '@core/ui/PaginationBar.vue';
+import { useRecordValidation } from '@core/forms/record-validation';
 import { useNotifications } from '@core/ui/use-notifications';
 const uiText = useUiText();
 const metadata = useObject(tagObjectKey);
@@ -41,6 +42,7 @@ const api = requireInjection(recordsPort);
 const actions = useRecordActions();
 const notices = useNotifications();
 const dialog = ref<{ record?: RecordEnvelope; original: RecordValues }>();
+const validation = useRecordValidation(() => tagObjectKey);
 const removing = ref<RecordEnvelope>();
 const name = ref('');
 const color = ref('#64748b');
@@ -54,6 +56,7 @@ const writable = computed(() => {
 let attempt: { values: string; key: string } | undefined;
 
 function edit(record?: RecordEnvelope) {
+  validation.clear();
   name.value = record ? recordTitle(record, 'name') : '';
   color.value = (record && tagColor(record)) || '#64748b';
   isPrivate.value = record?.values['isPrivate'] === true;
@@ -68,6 +71,7 @@ async function save() {
   const model = descriptor.value;
   const intent = dialog.value;
   if (!intent || !model || busy.value || !name.value.trim()) return;
+  validation.clear();
   const values: RecordValues = Object.fromEntries(
     Object.entries({
       name: name.value.trim(),
@@ -78,16 +82,24 @@ async function save() {
         Object.hasOwn(writable.value, key) && (!intent.record || intent.original[key] !== value),
     ),
   );
-  if (intent.record) {
-    if (
-      !Object.keys(values).length ||
-      (await actions.update(intent.record, values, model.modelRevision))
-    )
-      dialog.value = undefined;
-    return;
-  }
-  creating.value = true;
   try {
+    if (intent.record) {
+      if (
+        !Object.keys(values).length ||
+        (await actions.update(
+          intent.record,
+          values,
+          model.modelRevision,
+          true,
+          undefined,
+          undefined,
+          { errorMode: 'throw' },
+        ))
+      )
+        dialog.value = undefined;
+      return;
+    }
+    creating.value = true;
     const signature = JSON.stringify(values);
     if (attempt?.values !== signature) attempt = { values: signature, key: createCommandKey() };
     const record = await api.create(tagObjectKey, model.modelRevision, values, attempt.key);
@@ -101,7 +113,7 @@ async function save() {
     dialog.value = undefined;
     list.offset.value = 0;
   } catch (error) {
-    notices.error(error);
+    if (!validation.report(error)) notices.error(error);
   } finally {
     creating.value = false;
   }
@@ -210,6 +222,7 @@ async function remove() {
         <form class="grid gap-3" @submit.prevent="save">
           <UInput
             v-model="name"
+            v-bind="validation.control('name')"
             required
             maxlength="120"
             autofocus
@@ -218,11 +231,18 @@ async function remove() {
             :disabled="busy || !Object.hasOwn(writable, 'name')"
           />
           <div v-if="Object.hasOwn(writable, 'color')" class="flex items-center gap-2 text-sm">
-            {{ uiText('color') }} <ColorPicker v-model="color" :disabled="busy" />
+            {{ uiText('color') }}
+            <ColorPicker
+              v-model="color"
+              :aria-invalid="Boolean(validation.issues.color) || undefined"
+              :class="{ 'ring ring-inset ring-error': validation.issues.color }"
+              :disabled="busy"
+            />
           </div>
           <UCheckbox
             v-if="Object.hasOwn(writable, 'isPrivate')"
             v-model="isPrivate"
+            v-bind="validation.control('isPrivate')"
             :disabled="busy"
             :label="uiText('tasksPrivateTag')"
           />

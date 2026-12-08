@@ -826,14 +826,33 @@ async function savePending(): Promise<boolean> {
       startEdit();
       await nextTick();
       form.value?.collect();
-    }
+    } else
+      inlineScope.value?.validation.show(
+        result.issues.map(({ field, code }) => ({
+          field,
+          text: labels.t(code),
+        })),
+      );
     return false;
   }
-  if (
-    Object.keys(result.values).length &&
-    !(await actions.update(record.data.value, result.values, metadata.data.value.modelRevision))
-  )
+  try {
+    if (
+      Object.keys(result.values).length &&
+      !(await actions.update(
+        record.data.value,
+        result.values,
+        metadata.data.value.modelRevision,
+        true,
+        undefined,
+        undefined,
+        { errorMode: 'throw' },
+      ))
+    )
+      return false;
+  } catch (error) {
+    if (!inlineScope.value?.validation.report(error)) notices.error(error);
     return false;
+  }
   inlineScope.value?.reset();
   changed(false);
   return true;
@@ -882,7 +901,7 @@ async function remove() {
   <div v-else ref="root" class="record-card-host" @click.capture="followLink">
     <RecordDraftScope
       ref="inlineScope"
-      v-slot="{ conflicts }"
+      v-slot="{ conflicts, fieldVisible }"
       :metadata="metadata.data.value"
       :record="record.data.value"
       @dirty="!edit && changed($event)"
@@ -1026,11 +1045,6 @@ async function remove() {
             @cancel="cancelEdit"
           />
           <template v-else>
-            <ErrorState
-              v-for="issue in inlineIssues"
-              :key="`${issue.field}:${issue.code}`"
-              :error="`${labels.field(objectKey, issue.field)}: ${labels.t(issue.code)}`"
-            />
             <div v-for="conflict in conflicts" :key="conflict.key">
               <ErrorState
                 :error="`${labels.field(objectKey, conflict.key)}: ${labels.t('draftFieldChanged')}`"
@@ -1262,12 +1276,18 @@ async function remove() {
               </template>
               <template #main-footer>
                 <div
-                  v-if="taskCard || (tagRelation && !edit && !record.data.value.deletedAt)"
+                  v-if="
+                    taskCard ||
+                    (tagRelation &&
+                      fieldVisible(tagRelation.field) &&
+                      !edit &&
+                      !record.data.value.deletedAt)
+                  "
                   class="grid min-w-0 gap-2 py-2"
                   :class="{ 'task-card-body': taskCard }"
                 >
                   <div
-                    v-if="tagRelation"
+                    v-if="tagRelation && fieldVisible(tagRelation.field)"
                     :class="
                       taskCard &&
                       'task-card-composite-field grid grid-cols-[min(var(--record-label-width),60%)_minmax(0,1fr)] items-center gap-2 text-sm'

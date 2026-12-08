@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { translateUi, useUiText } from '@core/i18n/ui-text';
-import { computed, nextTick, ref } from 'vue';
+import { computed, inject, nextTick, ref } from 'vue';
 import UButton from '@nuxt/ui/components/Button.vue';
 import UModal from '@nuxt/ui/components/Modal.vue';
 import USelect from '@nuxt/ui/components/Select.vue';
@@ -11,6 +11,7 @@ import { parseTime } from '@internationalized/date';
 import { fieldFocusClasses } from '@core/fields/field-theme';
 import FieldTheme from '@core/fields/FieldTheme.vue';
 import { identicalDays, readWeek, writeWeek, type WorkingRange } from './working-hours';
+import { recordValidationContext } from '@core/forms/record-validation';
 import { publicErrorDescription } from '@core/ui/notification-diagnostics';
 import FieldErrorTooltip from '@core/ui/FieldErrorTooltip.vue';
 import { useLabels } from '@core/i18n/use-labels';
@@ -23,6 +24,7 @@ const props = defineProps<{
   save: (values: string[]) => boolean | Promise<boolean>;
 }>();
 const { t } = useLabels();
+const validation = inject(recordValidationContext, undefined);
 const days = computed(() => [
   translateUi('resourcesMonday'),
   translateUi('resourcesTuesday'),
@@ -110,6 +112,7 @@ const invalid = computed(
 async function apply() {
   if (invalid.value || busy.value) return;
   busy.value = true;
+  validation?.clear('workingHours');
   try {
     const values =
       mode.value === 'unlimited'
@@ -120,7 +123,8 @@ async function apply() {
       open.value = false;
     } else saveError.value = t('inlineSaveFailed');
   } catch (reason) {
-    saveError.value = publicErrorDescription(reason);
+    validation?.report(reason, 'workingHours');
+    saveError.value = validation?.issues.workingHours || publicErrorDescription(reason);
   } finally {
     busy.value = false;
     if (saveError.value) {
@@ -132,7 +136,10 @@ async function apply() {
 </script>
 <template>
   <FieldTheme size="sm">
-    <FieldErrorTooltip v-slot="{ invalid: triggerInvalid, describedBy }" :error="props.error">
+    <FieldErrorTooltip
+      v-slot="{ invalid: triggerInvalid, describedBy }"
+      :error="props.error || validation?.issues.workingHours"
+    >
       <UButton
         type="button"
         color="neutral"

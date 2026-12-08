@@ -21,6 +21,7 @@ from mp_crm.records.filters import (
     FilterNode,
     InFilter,
     IsNullFilter,
+    RecordFilter,
     RelationFilter,
 )
 from mp_crm.records.models import ObjectDefinition, ScalarValue
@@ -48,6 +49,7 @@ class ConditionContext:
     current: ConditionSnapshot | None = None
     persisted: ConditionSnapshot | None = None
     input: Literal["current", "persisted"] = "current"
+    reject_expression_errors: bool = False
 
     @property
     def snapshot(self) -> ConditionSnapshot | None:
@@ -98,8 +100,7 @@ def _matches(
         fail_value(
             "Relation predicates require a live authorized query, not a value snapshot"
         )
-    raw = values.get(item.field)
-    left = None if raw is None else decode(readable_field(definition, item.field), raw)
+    left = _left_value(item, values, definition, context or ConditionContext())
     right = (
         item.values
         if isinstance(item, InFilter)
@@ -149,8 +150,29 @@ def _expression_value(
             sources[path] = decode(readable_field(definition, path), values[path])
     sources.update(context.sources or {})
     return filter_expression.result(
-        source_expression, sources, strict_arithmetic=strict_arithmetic
+        source_expression,
+        sources,
+        strict_arithmetic=strict_arithmetic,
+        reject_errors=context.reject_expression_errors,
     )
+
+
+def _left_value(
+    item: RecordFilter,
+    values: Mapping[str, object],
+    definition: ObjectDefinition,
+    context: ConditionContext,
+) -> object:
+    if item.left is not None and item.left.expression is not None:
+        return _expression_value(
+            item.left.expression,
+            values,
+            definition,
+            context,
+            strict_arithmetic=item.left.strict_arithmetic,
+        )
+    raw = values.get(item.field)
+    return None if raw is None else decode(readable_field(definition, item.field), raw)
 
 
 def _dynamic_matches(  # noqa: C901, PLR0911 - shared typed operand dispatch
@@ -182,7 +204,7 @@ def _dynamic_matches(  # noqa: C901, PLR0911 - shared typed operand dispatch
         return relation_predicate(item.operator, found, lambda: not references, not_)
     if field.type in {"relation", "relation_many"} and operand.path:
         return _dynamic_relation(item, raw, values, context)
-    left = None if raw is None else decode(field, raw)
+    left = _left_value(item, values, definition, context)
     now = (context.now or datetime.now(UTC)).replace(microsecond=0)
     if operand.context == "current_year":
         zone = ZoneInfo(operand.time_zone)

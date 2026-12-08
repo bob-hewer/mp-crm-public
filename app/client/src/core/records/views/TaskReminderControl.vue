@@ -23,6 +23,7 @@ import { requireInjection } from '@core/runtime/injection';
 import { recordsPort } from '@core/runtime/ports';
 import ErrorState from '@core/ui/ErrorState.vue';
 import FieldErrorTooltip from '@core/ui/FieldErrorTooltip.vue';
+import { useInlineRecordValidation } from '@core/forms/record-validation';
 import { publicErrorDescription } from '@core/ui/notification-diagnostics';
 import {
   reminderRuleSchema,
@@ -37,6 +38,7 @@ const props = defineProps<{
   metadata: ObjectDescriptor;
 }>();
 const { t, timeZone } = useLabels();
+const validation = useInlineRecordValidation(() => 'Task');
 const records = requireInjection(recordsPort);
 const dirty = ref(false);
 const busy = ref(false);
@@ -238,8 +240,10 @@ async function save() {
       state.value.revision,
       rules.value,
     );
+    validation.accepted('reminders');
     dirty.value = false;
   } catch (cause) {
+    validation.report(cause, 'reminders');
     error.value = cause;
   } finally {
     busy.value = false;

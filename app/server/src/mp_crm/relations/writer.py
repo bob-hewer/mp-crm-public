@@ -11,6 +11,7 @@ from mp_crm.presentation.entity_ui import task_context_enabled
 from mp_crm.records.authorship import mutation_author
 from mp_crm.records.errors import fail_conflict, fail_value
 from mp_crm.records.field_editing import FieldAddress, RecordEditGate
+from mp_crm.records.field_rules import RelationWriteScope, has_validation
 from mp_crm.records.resource_booking import require_reservation_command
 from mp_crm.records.task_completion import (
     PENDING_WORKFLOW_TASK_STATES,
@@ -30,6 +31,7 @@ if TYPE_CHECKING:
     from mp_crm.orm.crm_task_roots import CrmTaskRootRepository
     from mp_crm.orm.relations.repository import RelationRepository
     from mp_crm.pipelines.runtime import PipelineRuntime
+    from mp_crm.records.field_validation import FieldValidation
     from mp_crm.records.models import RecordResult
     from mp_crm.relations.commands import RelationMutation
     from mp_crm.relations.models import RecordReference, RelationEndpoint
@@ -118,6 +120,7 @@ class RelationWriter:
         *,
         editing: RecordEditGate | None = None,
         pipelines: PipelineRuntime | None = None,
+        validation: FieldValidation | None = None,
         roots: CrmTaskRootRepository | None = None,
     ) -> None:
         self._uow = uow
@@ -125,6 +128,7 @@ class RelationWriter:
         self._calculations = calculations
         self._editing = editing
         self._pipelines = pipelines
+        self._validation = validation
         self._roots = roots
         self._flush_root_dates: Callable[[UUID | None], Awaitable[None]] | None = None
 
@@ -350,6 +354,9 @@ class RelationWriter:
         await self._validate_pipelines(
             changed - ({batch.anchor} if preserve_anchor_version else set()), actor_id
         )
+        await self._validate_fields(
+            batch.plans, actor_id, batch.anchor if preserve_anchor_version else None
+        )
         updated = await self._repository.bump_many(
             changed - ({batch.anchor} if preserve_anchor_version else set()),
             actor_id=mutation_author(actor_id),
@@ -365,7 +372,13 @@ class RelationWriter:
             result = (await self._calculations.read((result,)))[0]
         if self._flush_root_dates is not None:
             await self._flush_root_dates(actor_id)
-        return RelationChange(result, changed=True)
+        return RelationChange(
+            result,
+            changed=True,
+            changed_fields=changed_relation_fields(batch.plans).get(
+                batch.anchor, frozenset()
+            ),
+        )
 
     def _validate(self, mutation: RelationMutation) -> None:
         validate_version(mutation.expected_version)
@@ -446,6 +459,11 @@ class RelationWriter:
             changed - ({endpoint.anchor} if mutation.initial else set()),
             mutation.actor_id,
         )
+        await self._validate_fields(
+            (plan, *derived, *mirrors),
+            mutation.actor_id,
+            endpoint.anchor if mutation.initial else None,
+        )
         if self._calculations is not None:
             await self._calculations.changed(
                 frozenset(changed),
@@ -457,6 +475,57 @@ class RelationWriter:
         if self._flush_root_dates is not None:
             await self._flush_root_dates(mutation.actor_id)
         return RelationChange(result, changed=True)
+
+    async def _validate_fields(
+        self,
+        plans: tuple[RelationPlan, ...],
+        actor: UUID | None,
+        composed_anchor: RecordReference | None,
+    ) -> None:
+        # A composed record write validates its anchor after merging scalar and
+        # relation changes. Standalone and inverse-side edits share this check.
+        definitions = {
+            target.key: target
+            for plan in plans
+            for target in (
+                plan.endpoint.relation.source,
+                *plan.endpoint.relation.targets,
+            )
+            if has_validation(target)
+        }
+        if not definitions:
+            return
+        for reference, keys in changed_relation_fields(plans).items():
+            definition = definitions.get(reference.object_key)
+            if definition is None or reference == composed_anchor:
+                continue
+            if self._validation is None:
+                fail_value(
+                    "Dynamic field validation requires the record validation runtime"
+                )
+            current = await self._repository.record(reference, archived=True)
+            if current.deleted_at is None:
+                inverse_fields: dict[str, str] = {}
+                for plan in plans:
+                    if plan.endpoint.field and reference in plan.removed + plan.added:
+                        opposite = (
+                            plan.endpoint.relation.spec.source_field
+                            if plan.endpoint.reverse
+                            else plan.endpoint.relation.spec.inverse_field(
+                                reference.object_key
+                            )
+                        )
+                        if opposite:
+                            inverse_fields[opposite] = plan.endpoint.field
+                await self._validation.validate(
+                    actor,
+                    definition,
+                    current,
+                    {},
+                    links=RelationWriteScope(
+                        keys, edges_only=True, inverse=inverse_fields
+                    ),
+                )
 
     async def _validate_pipelines(
         self, references: set[RecordReference], actor: UUID | None

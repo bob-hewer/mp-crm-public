@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useRelationFieldRules } from '@core/forms/field-rule-context';
 import { useUiText } from '@core/i18n/ui-text';
 import {
   computed,
@@ -434,12 +435,13 @@ watch(
     preferences.value = {};
   },
 );
-const field = computed(() => props.metadata.fields.find((item) => item.key === props.widget.field));
+const { field, state } = useRelationFieldRules(props, () => props.widget.field);
 const canCreate = computed(() =>
   Boolean(
     creation &&
     !pendingLink.value &&
     spec.value.allowAdd !== false &&
+    state.value?.editable &&
     field.value?.uiEditable &&
     targetMetadata.data.value?.actions['create'] &&
     creationViews?.resolve(targetMetadata.data.value, 'relation'),
@@ -497,14 +499,14 @@ function open(id: string) {
     <div v-if="pendingLink" class="rounded-md border border-warning/40 p-3 text-sm" role="status">
       <p>{{ uiText('relationsTheRecordWasCreatedSeparatelyItsRelation') }}</p>
       <div class="mt-2 flex flex-wrap gap-2">
-        <UButton size="sm" :disabled="busy" @click="createdLink.retry()">{{
+        <UButton size="sm" :disabled="busy || !state?.editable" @click="createdLink.retry()">{{
           uiText('relationsRetryLinking')
         }}</UButton>
         <UButton
           v-if="replacement"
           size="sm"
           color="warning"
-          :disabled="busy"
+          :disabled="busy || !state?.editable"
           @click="createdLink.retry(true)"
           >{{ uiText('relationsReplaceCurrentRelation') }}</UButton
         >

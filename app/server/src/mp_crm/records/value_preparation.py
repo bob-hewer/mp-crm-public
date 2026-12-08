@@ -4,18 +4,23 @@ from dataclasses import dataclass
 
 from mp_crm.fields.catalogue import ARRAY_TYPES
 from mp_crm.records.codec import decode
-from mp_crm.records.errors import RequiredFieldError, ValueValidationError
+from mp_crm.records.errors import (
+    FieldFailure,
+    RequiredFieldError,
+    ValueValidationError,
+    field_failure,
+    require_valid_fields,
+)
 from mp_crm.records.models import ObjectDefinition, ScalarValue
 
 
 @dataclass(frozen=True)
 class PreparedCreateValues:
     values: dict[str, ScalarValue]
-    errors: tuple[ValueValidationError, ...]
+    errors: tuple[FieldFailure, ...]
 
     def require(self) -> dict[str, ScalarValue]:
-        if self.errors:
-            raise self.errors[0]
+        require_valid_fields(self.errors)
         return self.values
 
 
@@ -28,7 +33,7 @@ def prepare_create_values(
 ) -> PreparedCreateValues:
     """Unresolved symbolic inputs satisfy presence, never literal constraints."""
     normalized: dict[str, ScalarValue] = {}
-    errors: list[ValueValidationError] = []
+    errors: list[FieldFailure] = []
     for field in definition.fields:
         if field.archived or field.type in {"relation", "relation_many"}:
             continue
@@ -48,5 +53,5 @@ def prepare_create_values(
             else:
                 normalized[field.key] = () if field.type in ARRAY_TYPES else None
         except ValueValidationError as error:
-            errors.append(error)
+            errors.append(field_failure(field.key, error))
     return PreparedCreateValues(normalized, tuple(errors))

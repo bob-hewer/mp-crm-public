@@ -29,7 +29,7 @@ for (const popup of [false, true]) {
       await field.locator('input').fill('taken@example.com');
       await field.locator('input').press('Enter');
       const error = field.locator('[data-field-error]');
-      await expect(error).toHaveText('Проверьте введённые значения и повторите попытку.');
+      await expect(error).toHaveText('Этот email уже используется');
       await expect(error).toBeVisible();
       const geometry = await error.evaluate((element) => {
         const message = element.getBoundingClientRect();

@@ -24,6 +24,7 @@ from tests.test_access_postgres import (
 from tests.test_auth_postgres import run_http_scenario
 from tests.test_calculations_metadata import relation_documents, scalar_document
 from tests.test_calculations_postgres import apply_test_definitions, set_test_project
+from tests.test_order_payments_postgres import install
 
 if TYPE_CHECKING:
     import httpx
@@ -349,5 +350,54 @@ def test_relation_preview_is_readonly_and_authorizes_results_independently() -> 
             "count": 2,
             "names": saved["values"]["names"],
         }
+
+    run_http_scenario(scenario)
+
+
+def test_preview_rollup_reads_allocations_of_an_unsaved_payment() -> None:
+    async def scenario(client: httpx.AsyncClient, harness: IdentityHarness) -> None:
+        api = await install(client, harness, "items")
+        order = await api.create("Order", name="Preview order")
+        service = await api.create("Service", name="Preview service", price="10.00")
+        lines = [
+            await api.create(
+                "ServiceItem", name=name, service=service.id, order=order.id, quantity=5
+            )
+            for name in ("First", "Second")
+        ]
+        parent = str(uuid4())
+        children = [
+            {
+                "fieldKey": "paymentItems",
+                "objectKey": "PaymentItem",
+                "recordId": str(uuid4()),
+                "modelRevision": api.revisions["PaymentItem"],
+                "values": {"payment": parent, "serviceItem": line.id, "amount": amount},
+            }
+            for line, amount in zip(lines, ("4.12", "9.81"), strict=True)
+        ]
+        before = await execution_counts(harness)
+        response = await client.post(
+            "/api/records/Payment/preview",
+            json={
+                "draftRecordId": parent,
+                "modelRevision": api.revisions["Payment"],
+                "values": {
+                    "name": "Preview payment",
+                    "order": order.id,
+                    "paymentItems": [child["recordId"] for child in children],
+                },
+                "relatedDrafts": children,
+            },
+        )
+        assert response.status_code == HTTPStatus.OK, response.text
+        assert Decimal(response.json()["values"]["amount"]) == Decimal("13.93")
+        assert await execution_counts(harness) == before
+        for key, identifier in [
+            ("Payment", parent),
+            *(("PaymentItem", child["recordId"]) for child in children),
+        ]:
+            result = await client.get(f"/api/records/{key}/{identifier}")
+            assert result.status_code == HTTPStatus.NOT_FOUND
 
     run_http_scenario(scenario)

@@ -1,6 +1,6 @@
 <script setup lang="ts" generic="TBinding = never">
 import { translateUi, useUiText } from '@core/i18n/ui-text';
-import { initialFilterOperator } from './filter-draft';
+import { newFilterRow, initialConditionField } from './filter-draft';
 import { computed } from 'vue';
 import UButton from '@nuxt/ui/components/Button.vue';
 import USelect from '@nuxt/ui/components/Select.vue';
@@ -15,9 +15,10 @@ const props = defineProps<{
   depth: number;
   sourceFields?: ConditionSourceField[];
 }>();
+const emit = defineEmits<{ subjectScope: [scope: string] }>();
 const group = defineModel<FilterTreeDraft<TBinding>>({ required: true });
 defineSlots<{ value?: (props: FilterValueSlot<TBinding>) => VNodeChild }>();
-const first = computed(() => props.metadata.fields.find((field) => field.filterOperators.length));
+const first = computed(() => initialConditionField(props.metadata));
 const logic = computed(() =>
   (props.metadata.filterCapabilities?.logicalOperators ?? ['and', 'or']).map((value) => ({
     value,
@@ -27,20 +28,14 @@ const logic = computed(() =>
 const canGroup = computed(() => props.depth < (props.metadata.filterCapabilities?.maxDepth ?? 3));
 function add() {
   const field = first.value;
-  if (field)
-    group.value.children.push({
-      id: crypto.randomUUID(),
-      field: field.key,
-      op: initialFilterOperator(field.filterOperators),
-      input: field.resultType === 'boolean' ? false : '',
-    });
+  if (field) group.value.children.push(newFilterRow(field));
 }
 function block(logic: 'and' | 'or') {
   group.value.children.push({ id: crypto.randomUUID(), logic, children: [] });
 }
 </script>
 <template>
-  <section class="grid gap-3 rounded-md border border-default p-3">
+  <section class="filter-group grid min-w-0 gap-3 rounded-md border border-default p-3">
     <USelect v-if="logic.length > 1" v-model="group.logic" :items="logic" class="w-full" />
     <div
       v-for="(child, index) in group.children"
@@ -54,6 +49,7 @@ function block(logic: 'and' | 'or') {
         :source-fields="sourceFields"
         :depth="depth + 1"
         class="min-w-0 grow"
+        @subject-scope="emit('subjectScope', $event)"
         @update:model-value="group.children[index] = $event"
       >
         <template v-if="$slots.value" #value="slotProps">
@@ -65,6 +61,7 @@ function block(logic: 'and' | 'or') {
           :model-value="child"
           :metadata="metadata"
           :source-fields="sourceFields"
+          @subject-scope="emit('subjectScope', $event)"
           @update:model-value="group.children[index] = $event"
         >
           <template v-if="$slots.value" #value="slotProps">
@@ -109,9 +106,14 @@ function block(logic: 'and' | 'or') {
 </template>
 
 <style scoped>
-@media (min-width: 640px) {
-  .settings-filter-columns:not(:has(.settings-field)) {
-    grid-template-columns: 1fr 1fr 2fr;
+.filter-group {
+  container: filter-group / inline-size;
+  --settings-field-width: 100%;
+}
+
+@container filter-group (min-width: 30rem) {
+  .settings-filter-columns {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 2fr);
   }
 }
 </style>

@@ -19,6 +19,8 @@ import type { RecordValues } from '../contracts';
 import type { InlineFieldEditorProps } from '../inline-field-editor-props';
 import InlineFieldSession from './InlineFieldSession.vue';
 import { publicErrorDescription } from '@core/ui/notification-diagnostics';
+import { useInlineRecordValidation, recordValidationContext } from '@core/forms/record-validation';
+import { provide } from 'vue';
 import FieldErrorTooltip from '@core/ui/FieldErrorTooltip.vue';
 
 const props = defineProps<InlineFieldEditorProps>();
@@ -44,6 +46,8 @@ const active = computed(
 );
 const runtime = requireInjection(fieldsPort);
 const labels = useLabels();
+const validation = useInlineRecordValidation(() => props.objectKey);
+provide(recordValidationContext, validation);
 const entry = computed(
   () =>
     session.value?.entry ??
@@ -55,7 +59,7 @@ const incompatible = computed(() => session.value?.incompatible ?? false);
 // Cancellation must remain observable after a quiet session disappears.
 const cancelledGeneration = ref(0);
 const resetKey = computed(() => cancelledGeneration.value + (session.value?.resetKey ?? 0));
-const error = computed(() => session.value?.error ?? '');
+const error = computed(() => validation.issues[props.field.key] || session.value?.error || '');
 const itemError = computed(() =>
   Boolean(
     entry.value.controls?.invalid &&

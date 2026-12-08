@@ -160,4 +160,5 @@ class RelationEndpoint:
 class RelationChange:
     anchor: RecordResult
     changed: bool
+    changed_fields: frozenset[str] = frozenset()
     # Only the anchor is returned publicly; hidden inverse records are not disclosed.

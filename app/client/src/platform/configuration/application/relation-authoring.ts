@@ -1,5 +1,5 @@
 import { LocalizedError } from '@core/i18n/localized-error';
-import { isPolymorphicRelation } from '@core/metadata/contracts';
+import { isPolymorphicRelation, type RelationDescriptor } from '@core/metadata/contracts';
 import type { ConfigurationBundle, EntitySource, RelationSource } from './contracts';
 
 export function relationSideKey(objectKey: string, many: boolean): string {
@@ -105,6 +105,27 @@ export function relationEndpointRows(bundle: ConfigurationBundle, objectKey: str
     }
   }
   return rows;
+}
+
+export function sourceRelationDescriptors(
+  bundle: ConfigurationBundle,
+  objectKey: string,
+): RelationDescriptor[] {
+  return relationEndpointRows(bundle, objectKey).flatMap((row) =>
+    row.field && !row.relation.archived
+      ? [
+          {
+            sourceObject: row.ownerKey,
+            key: row.key,
+            field: row.field,
+            kind: row.relation.kind,
+            direction: row.reverse ? ('reverse' as const) : ('forward' as const),
+            relatedObjects: row.relatedObjects,
+            cardinality: row.many ? ('many' as const) : ('one' as const),
+          },
+        ]
+      : [],
+  );
 }
 
 function uniqueKey(base: string, occupied: ReadonlySet<string>) {

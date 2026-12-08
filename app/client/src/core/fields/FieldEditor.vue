@@ -72,7 +72,7 @@ function pending(controls?: ControlDraft) {
       :required="field.required"
       :orientation="orientation"
       :size="size"
-      :error="error && !itemError ? t(error) : undefined"
+      :error="!itemError ? error : undefined"
       :ui="
         compactActions
           ? { wrapper: 'record-field-heading', container: 'mt-0 min-w-0', error: 'sr-only' }

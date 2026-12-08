@@ -2,6 +2,7 @@
 
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
+from dataclasses import field as data_field
 from typing import Final, Literal, cast
 from uuid import UUID
 
@@ -15,6 +16,7 @@ from mp_crm.records.dynamic_values import (
     CONTEXT_TYPES,
     DynamicOperand,
     dynamic_operand,
+    expression_operand,
     require_compatible,
 )
 from mp_crm.records.errors import fail_value
@@ -72,6 +74,7 @@ type FilterOp = Literal[
 class _BaseFilter:
     field: str
     operator: FilterOp
+    left: DynamicOperand | None = data_field(default=None, kw_only=True)
 
 
 @dataclass(frozen=True, slots=True)
@@ -135,8 +138,20 @@ class FilterGroup:
 type FilterNode = RecordFilter | FilterGroup
 
 
+@dataclass(frozen=True, slots=True)
+class FieldRuleScope:
+    """Only field rules evaluate an expression on the left of a condition."""
+
+    owner: ObjectDefinition | None = None
+    subject: str | None = None
+
+
 def parse_filters(
-    filters: object | None, definition: ObjectDefinition, *, allow_paths: bool = False
+    filters: object | None,
+    definition: ObjectDefinition,
+    *,
+    allow_paths: bool = False,
+    rule_scope: FieldRuleScope | None = None,
 ) -> tuple[FilterNode, ...]:
     """Convert and validate filter payloads into application-safe filter contracts."""
     if filters is None:
@@ -144,7 +159,13 @@ def parse_filters(
     if not is_object_array(filters):
         fail_value("filters must be a JSON array")
     parsed = tuple(
-        _parse_node(filter_, definition, 0, allow_paths=allow_paths)
+        _parse_node(
+            filter_,
+            definition,
+            0,
+            allow_paths=allow_paths,
+            rule_scope=rule_scope,
+        )
         for filter_ in filters
     )
     maximum = _MAX_TASK_FILTERS if definition.key == "Task" else _MAX_FILTERS
@@ -162,11 +183,24 @@ def iter_filters(nodes: Sequence[FilterNode]) -> Iterator[RecordFilter]:
 
 
 def _parse_node(
-    raw: object, definition: ObjectDefinition, depth: int, *, allow_paths: bool = False
+    raw: object,
+    definition: ObjectDefinition,
+    depth: int,
+    *,
+    allow_paths: bool = False,
+    rule_scope: FieldRuleScope | None,
 ) -> FilterNode:
+    owner = rule_scope.owner if rule_scope else None
     value = _coerce_mapping(raw)
     if "logic" not in value:
-        return _parse_filter(value, definition, allow_paths=allow_paths)
+        if "left" in value and rule_scope is not None:
+            leaf = _parse_filter(
+                {key: item for key, item in value.items() if key != "left"},
+                definition,
+                owner=owner,
+            )
+            return _validation_left(leaf, value["left"], definition, rule_scope.subject)
+        return _parse_filter(value, definition, allow_paths=allow_paths, owner=owner)
     levels = _MAX_GROUP_DEPTH + int(definition.key == "Task")
     if depth >= levels:
         fail_value(f"filter groups cannot be nested more than {levels} levels")
@@ -181,10 +215,50 @@ def _parse_node(
     return FilterGroup(
         logic=cast("Literal['and', 'or']", logic),
         filters=tuple(
-            _parse_node(child, definition, depth + 1, allow_paths=allow_paths)
+            _parse_node(
+                child,
+                definition,
+                depth + 1,
+                allow_paths=allow_paths,
+                rule_scope=rule_scope,
+            )
             for child in children
         ),
     )
+
+
+def _validation_left(
+    leaf: RecordFilter, raw: object, definition: ObjectDefinition, subject: str | None
+) -> RecordFilter:
+    if not is_string_object(raw):
+        fail_value("The left operand must be a record expression")
+    operand = expression_operand(raw, preserve_expression=True)
+    if operand.expression is None:
+        raise AssertionError
+    field = readable_field(definition, leaf.field)
+    if subject is not None and (
+        leaf.field != subject or set(operand.paths) != {subject}
+    ):
+        fail_value("The left expression must read the field being validated")
+    if subject is not None and field.type in {"relation", "relation_many"}:
+        node = filter_expression.parsed(
+            operand.expression, strict_arithmetic=operand.strict_arithmetic
+        )
+        if node.kind != "reference":
+            fail_value("This condition must compare the selected relation itself")
+        # A reference to this link is the ordinary authorized relation predicate.
+        return leaf
+    if any("." in path for path in operand.paths):
+        fail_value("The left expression may read fields of this record only")
+    # The left side is always scalar, including for membership or null tests.
+    _validate_expression(
+        definition,
+        operand.expression,
+        field,
+        "eq",
+        strict_arithmetic=operand.strict_arithmetic,
+    )
+    return replace(leaf, left=operand)
 
 
 def _parse_filter(  # noqa: PLR0911 - typed operator dispatch
@@ -192,6 +266,7 @@ def _parse_filter(  # noqa: PLR0911 - typed operator dispatch
     definition: ObjectDefinition,
     *,
     allow_paths: bool = False,
+    owner: ObjectDefinition | None = None,
 ) -> RecordFilter:
     field = _field(filter_value)
     if metric_filter := _task_metric_filter(filter_value, definition, field):
@@ -199,12 +274,16 @@ def _parse_filter(  # noqa: PLR0911 - typed operator dispatch
     field_definition = readable_field(definition, field)
     _validate_filterable(field, field_definition, allow_paths=allow_paths)
     operator = _operator(filter_value)
-    operand = dynamic_operand(filter_value.get("value"))
+    operand = dynamic_operand(filter_value.get("value"), allow_owner=owner is not None)
     if field_definition.storage == "envelope" and field in AUTHOR_KEYS:
         filter_value = _author_filter(filter_value, field, operator)
     if operand is not None:
         return _parse_dynamic_filter(
-            filter_value, definition, field_definition, operator, operand
+            filter_value,
+            owner if owner is not None and operand.owner else definition,
+            field_definition,
+            operator,
+            operand,
         )
     if field_definition.type in {"relation", "relation_many"}:
         return _parse_relation_filter(filter_value, field_definition, operator)
@@ -641,6 +720,9 @@ def _validate_dynamic_operator(
 
 def query_fields(conditions: Sequence[RecordFilter]) -> list[str]:
     names = [item.field for item in conditions]
+    for item in conditions:
+        if item.left is not None:
+            names.extend(item.left.paths)
     if any(item.operator == "has_blocking" for item in conditions):
         names.extend(("completed", "successors"))
     return names

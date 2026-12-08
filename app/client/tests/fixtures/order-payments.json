@@ -211,7 +211,17 @@
         "required": true
       },
       "paymentItems": {
-        "type": "relation_many"
+        "type": "relation_many",
+        "rules": {
+          "validation": {
+            "relatedObject": "PaymentItem",
+            "onEnter": [{ "field": "status", "op": "eq", "value": "completed" }],
+            "invalidWhen": [
+              { "field": "amount", "op": "gt", "value": { "$field": "serviceItem.dueAmount" } }
+            ],
+            "message": "A payment allocation exceeds the outstanding balance of its order line."
+          }
+        }
       },
       "amount": {
         "type": "rollup",
@@ -292,14 +302,21 @@
               }
             ]
           }
-        }
-      },
-      "serviceItemDue": {
-        "type": "lookup",
-        "config": {
-          "calculation": {
-            "path": "serviceItem.dueAmount",
-            "mode": "copy_once"
+        },
+        "rules": {
+          "validation": {
+            "relatedObject": "ServiceItem",
+            "invalidWhen": [
+              {
+                "field": "dueAmount",
+                "op": "lt",
+                "value": {
+                  "$field": "amount",
+                  "$scope": "owner"
+                }
+              }
+            ],
+            "message": "The payment amount exceeds the outstanding balance of the order line."
           }
         }
       },

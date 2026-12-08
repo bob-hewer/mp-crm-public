@@ -1,6 +1,15 @@
-import { computed, onScopeDispose, shallowRef, watch, type InjectionKey, type Ref } from 'vue';
+import {
+  computed,
+  inject,
+  onScopeDispose,
+  shallowRef,
+  watch,
+  type InjectionKey,
+  type Ref,
+} from 'vue';
 import type { ObjectDescriptor } from '@core/metadata/contracts';
 import type { RecordEnvelope, RecordValues } from '@core/records/contracts';
+import { relatedDraftContext } from './related-drafts';
 import type { GeneratedDraft } from '@core/records/records-api';
 import { recordsPort } from '@core/runtime/ports';
 import { requireInjection } from '@core/runtime/injection';
@@ -34,6 +43,12 @@ export function useRecordPreview(
   draftIsReady: () => boolean = () => true,
 ) {
   const api = requireInjection(recordsPort);
+  const scope = inject(relatedDraftContext, undefined);
+  const graph = computed(() => {
+    const parentDraft = scope?.parent();
+    const relatedDrafts = scope?.children().filter((child) => child.recordId !== draftRecordId());
+    return { ...(parentDraft && { parentDraft }), ...(relatedDrafts?.length && { relatedDrafts }) };
+  });
   const labels = useLabels();
   const active = useViewActivity();
   const state = shallowRef<PreviewState>({ status: 'idle', values: {} });
@@ -86,6 +101,7 @@ export function useRecordPreview(
         draftRecordId(),
         generatedDraft(),
         draftIsReady(),
+        JSON.stringify(graph.value),
         record()?.version,
         // Virtual dependencies can change the projection without a version bump.
         record()?.values,
@@ -133,6 +149,7 @@ export function useRecordPreview(
       }
       const key = metadata().key;
       const body = {
+        ...graph.value,
         modelRevision: metadata().modelRevision,
         recordId: record()?.id,
         draftRecordId: record() ? undefined : draftRecordId(),

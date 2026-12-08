@@ -29,6 +29,7 @@ const labels = useLabels();
 const timingField = configuredFieldDescriptor('runAt', { type: 'datetime' });
 const temporal = new TemporalHandler('datetime');
 const notices = useNotifications();
+const form = ref<InstanceType<typeof RecordForm>>();
 const object = ref<string>();
 const id = ref('');
 const runAt = ref('');
@@ -94,7 +95,7 @@ async function enqueue(values: RecordValues) {
     notices.success('jobQueued');
     emit('saved');
   } catch (error) {
-    notices.error(error);
+    if (!form.value?.reportError(error)) notices.error(error);
   } finally {
     busy.value = false;
   }
@@ -123,6 +124,7 @@ async function enqueue(values: RecordValues) {
       <UFormField size="md" :label="`${labels.t('runAt')} (${labels.timeZone.value})`">
         <DateEditor
           :field="timingField"
+          :invalid="Boolean(form?.validation.issues.runAt)"
           :input="runAt"
           :label="labels.t('runAt')"
           @change="runAt = String($event)"
@@ -131,6 +133,7 @@ async function enqueue(values: RecordValues) {
         />
       </UFormField>
       <RecordForm
+        ref="form"
         :key="`${loaded.record.id}:${loaded.record.version}`"
         :descriptor="loaded.descriptor"
         :original="loaded.record.values"

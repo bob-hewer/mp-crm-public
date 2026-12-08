@@ -10,6 +10,7 @@ import { RecordsApi } from '@core/records/records-api';
 import { RelationsApi } from '@core/relations/relations-api';
 import { MetadataApi } from '@core/metadata/metadata-api';
 import { recordsPort, relationsPort, metadataPort } from '@core/runtime/ports';
+import RecordForm from '@core/forms/RecordForm.vue';
 import RecordTable from '@core/records/views/RecordTable.vue';
 import FilterBuilderEditor from '@core/filters/FilterBuilderEditor.vue';
 import type { Filter, RecordEnvelope } from '@core/records/contracts';
@@ -35,6 +36,7 @@ const targets = Array.from({ length: 8 }, (_, index) =>
 );
 const params = new URLSearchParams(location.search);
 const filterMode = params.has('filters');
+const ruleForm = params.has('formRules');
 const polymorphicMode = params.has('polymorphic');
 const otherTargets = targets.map((item, index) => ({
   ...item,
@@ -61,6 +63,15 @@ const metadata = object([
   field('single', 'relation'),
   field('many', 'relation_many', { filterOperators: ['has', 'not_has', 'is_null'] }),
 ]);
+if (ruleForm) {
+  for (const field of metadata.fields.filter((item) => item.key !== 'name')) {
+    field.rules = {
+      visible: [{ field: 'name', op: 'eq', value: 'hidden' }],
+      editable: [{ field: 'name', op: 'eq', value: 'locked' }],
+      required: [{ field: 'name', op: 'eq', value: 'required' }],
+    };
+  }
+}
 metadata.relations = ['single', 'many'].map((key) => ({
   sourceObject: 'WorkItem',
   key,
@@ -145,22 +156,28 @@ const app = createApp(
           default: () =>
             h('main', { class: 'page', style: 'max-width:1000px' }, [
               h('h1', 'Связи в таблице'),
-              filterMode
-                ? h(FilterBuilderEditor<never>, {
-                    metadata,
-                    modelValue: filters.value,
-                    'onUpdate:modelValue': (value) => (filters.value = value),
+              ruleForm
+                ? h(RecordForm, {
+                    descriptor: metadata,
+                    onSave: (values: Record<string, unknown>) =>
+                      (saved.value = JSON.stringify(values)),
                   })
-                : h(RecordTable, {
-                    metadata,
-                    records: rows.value,
-                    layout: {
-                      formatVersion: 3,
-                      entity: 'WorkItem',
-                      kind: 'list',
-                      fields: ['single', 'many'],
-                    },
-                  }),
+                : filterMode
+                  ? h(FilterBuilderEditor<never>, {
+                      metadata,
+                      modelValue: filters.value,
+                      'onUpdate:modelValue': (value) => (filters.value = value),
+                    })
+                  : h(RecordTable, {
+                      metadata,
+                      records: rows.value,
+                      layout: {
+                        formatVersion: 3,
+                        entity: 'WorkItem',
+                        kind: 'list',
+                        fields: ['single', 'many'],
+                      },
+                    }),
               h('p', `Пакетных запросов: ${requests.value}`),
               h('output', filterMode ? JSON.stringify(filters.value) : saved.value),
             ]),

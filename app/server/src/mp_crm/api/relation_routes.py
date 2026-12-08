@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, Request
 
 from mp_crm.api.access_schemas import PageResponse
 from mp_crm.api.relation_schemas import (
+    DraftRelationCandidateRequest,
     DraftRelationPageRequest,
     DraftRelationQueryRequest,
     RelationChangeResponse,
@@ -81,7 +82,7 @@ async def filter_candidates(
 
 @router.post("/draft-candidates")
 async def draft_candidates(
-    payload: DraftRelationQueryRequest,
+    payload: DraftRelationCandidateRequest,
     request: Request,
     services: FromDishka[RelationHttpServices],
 ) -> PageResponse:
@@ -95,6 +96,7 @@ async def draft_candidates(
             payload.query.to_query(),
             selected=tuple(item.reference() for item in payload.selected),
             selected_ids=payload.compact_selection(),
+            unique_context=payload.unique_context,
             allowed_ids=tuple(payload.allowed_ids)
             if payload.allowed_ids is not None
             else None,
@@ -222,6 +224,7 @@ async def change_relation(
                 operation,
                 None if payload.target is None else payload.target.reference(),
             ),
+            standalone=True,
         ),
         record_objects=frozenset({route.source_key, payload.target.object_key})
         if (route.source_key, route.relation_key) == ("Task", "contexts")

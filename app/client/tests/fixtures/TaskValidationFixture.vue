@@ -85,7 +85,20 @@ notifications.clear();
 function rejected(area: string) {
   if (reject.value !== area) return;
   reject.value = '';
-  throw new ApiError(422, 'VALIDATION_FAILED', `${area} rejected`);
+  const reason = {
+    Priority: ['priority', 'This priority requires an assignee.'],
+    Schedule: ['endAt', 'The end time exceeds the current booking.'],
+    Repeat: ['repeat', 'This repeat interval exceeds the configured limit.'],
+    Reminder: ['reminders', 'This reminder falls outside the scheduling window.'],
+  }[area]!;
+  throw new ApiError(422, 'VALIDATION_FAILED', reason[1]!, undefined, {
+    validationMessage: {
+      key: 'recordFieldValidation',
+      values: [reason[1]!],
+      field: reason[0]!,
+      row: null,
+    },
+  });
 }
 const http: IHttpClient = {
   async request(path, decoder, options) {

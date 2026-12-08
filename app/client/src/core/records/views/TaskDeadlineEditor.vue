@@ -14,6 +14,7 @@ const props = withDefaults(
     label: string;
     value: unknown;
     disabled: boolean;
+    error?: string;
     size?: FieldSize;
   }>(),
   { size: 'sm' },
@@ -53,7 +54,7 @@ function set(value: string | boolean) {
 
 <template>
   <UFormField class="task-deadline-editor" :label="label" :size="size">
-    <FieldErrorTooltip v-slot="{ invalid, describedBy }" :error="validationError">
+    <FieldErrorTooltip v-slot="{ invalid, describedBy }" :error="validationError || error">
       <DateEditor
         :size="size"
         :field="field"

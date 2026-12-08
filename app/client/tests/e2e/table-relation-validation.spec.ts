@@ -4,6 +4,36 @@ const fixture = process.env['MP_CRM_RECORD_FIXTURE_URL'];
 test.skip(!fixture, 'Requires an explicitly started isolated Vite fixture server');
 test.use({ viewport: { width: 1920, height: 1000 } });
 
+test('single and many relation controls respond to conditions in the creation draft', async ({
+  page,
+}) => {
+  await page.goto(`${fixture}/tests/fixtures/relation-table.html?formRules`);
+  const name = page.locator('[data-field-key="name"] input');
+  const links = ['single', 'many'].map((key) => page.locator(`[data-field-key="${key}"]`));
+  await name.fill('hidden');
+  for (const link of links) await expect(link).toBeHidden();
+  await name.fill('locked');
+  for (const link of links) {
+    await expect(link).toBeVisible();
+    await expect(link.locator('button:enabled')).toHaveCount(0);
+  }
+  const save = page.locator('form button[type=submit]');
+  await save.click();
+  await expect(page.locator('output')).toHaveText(JSON.stringify({ name: 'locked' }));
+  await name.fill('required');
+  await save.click();
+  for (const link of links) {
+    await expect(link.locator('[aria-invalid=true]').first()).toBeVisible();
+    await expect(link.getByText('*', { exact: true })).toBeVisible();
+  }
+  await expect(page.locator('output')).toHaveText(JSON.stringify({ name: 'locked' }));
+  await name.fill('optional');
+  await save.click();
+  await expect(page.locator('output')).toHaveText(
+    JSON.stringify({ name: 'optional', single: null, many: [] }),
+  );
+});
+
 test('filter relations share quick suggestions, the expanded popup and native tags', async ({
   page,
 }) => {
@@ -231,7 +261,7 @@ for (const mode of ['ordinary', 'popup', 'mini']) {
     await cell.locator('input').focus();
     await expect(cell.locator('input')).toHaveAttribute('aria-invalid', 'true');
     await expect(page.locator('[data-field-error-tooltip]')).toContainText(
-      'Проверьте введённые значения и повторите попытку.',
+      'Нельзя очистить поле ответственного',
     );
     await expect(cell.locator('input')).toHaveValue('');
     expect({
@@ -248,7 +278,7 @@ for (const mode of ['ordinary', 'popup', 'mini']) {
       .click({ position: { x: 80, y: 12 } });
     await cell.locator('input').hover();
     await expect(page.locator('[data-field-error-tooltip]')).toContainText(
-      'Проверьте введённые значения и повторите попытку.',
+      'Нельзя очистить поле ответственного',
     );
     await page.screenshot({ path: info.outputPath(`${mode}-relation-validation.png`) });
     await cell.locator('input').focus();

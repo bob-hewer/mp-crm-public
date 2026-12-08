@@ -32,7 +32,10 @@ class ICalculationRuntime(Protocol):
         ...
 
     async def preview(
-        self, row: RecordResult, replacements: tuple[RelationReplacement, ...]
+        self,
+        row: RecordResult,
+        replacements: tuple[RelationReplacement, ...],
+        related_drafts: tuple[RecordResult, ...] = (),
     ) -> CalculationPreview: ...
     async def task_schedule_snapshot(
         self, task: UUID, *, lock: bool

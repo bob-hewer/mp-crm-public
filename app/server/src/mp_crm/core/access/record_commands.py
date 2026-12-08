@@ -16,20 +16,35 @@ from mp_crm.core.access.record_requests import (
     RecordCreate,
     RecordPatch,
     RecordVersionChange,
+    RelatedDraft,
 )
 from mp_crm.core.access.record_values import (
     RelationValueChange,
     creation_candidate,
     split_record_values,
 )
+from mp_crm.core.access.related_drafts import (
+    prepare_related_creation,
+    require_draft_gate,
+)
 from mp_crm.core.execution.context import current_context
 from mp_crm.core.execution.json_codec import record_json
 from mp_crm.core.execution.task_repeat_scheduler import task_timestamp
 from mp_crm.core.identity.validation import validate_version
+from mp_crm.options.errors import OptionUnavailableError
 from mp_crm.orm.task_wip import wip_candidate
+from mp_crm.pipelines.errors import PipelineRequirementsError
 from mp_crm.pipelines.runtime import PipelinePreparation
 from mp_crm.records.codec import decode
-from mp_crm.records.errors import fail_conflict, fail_value
+from mp_crm.records.errors import (
+    LocalizedValidationError,
+    RecordFieldsValidationError,
+    RelatedDraftValidationError,
+    RequiredFieldError,
+    ValidationRuleError,
+    fail_conflict,
+    fail_value,
+)
 from mp_crm.records.models import RecordResult
 from mp_crm.records.resource_booking import (
     resource_creation_defaults,
@@ -110,7 +125,7 @@ class AuthorizedRecordCommands:
             # Explicit assignees still pass the normal field and assign guards.
             if owner is not None and initial_values.get(owner) is None:
                 initial_values.pop(owner, None)
-            decision.validate_values(initial_values, "create")
+            self._validate_input(decision, command, initial_values, "create")
             replay_key = self._idempotency_key(command.idempotency_key)
             request_hash = self._create_hash(decision, command, imported_timestamps)
             if replay_key is not None:
@@ -125,6 +140,10 @@ class AuthorizedRecordCommands:
                     await self._scope.require(decision, replay_record.id, "create")
                     return replay_record
             record_id = command.record_id or uuid4()
+            staged = prepare_related_creation(
+                decision, record_id, initial_values, command.related_drafts
+            )
+            initial_values = staged.parent_values
             initial_values, pipeline, placement_fields = await self._creation_input(
                 decision, initial_values, actor_id, command.time_zone, record_id
             )
@@ -172,6 +191,10 @@ class AuthorizedRecordCommands:
                     command.task_reminders,
                     current=None,
                 )
+            if staged.children:
+                require_draft_gate(decision, record, staged.children)
+                await self._create_children(actor_id, command, staged.children)
+                record = await self._scope.require(decision, record.id, "read")
             result = await self._project(decision, record)
             if replay_key is not None:
                 await self._replays.save(
@@ -184,6 +207,57 @@ class AuthorizedRecordCommands:
             return result
 
         return await self._uow.execute(operation)
+
+    async def _create_children(
+        self, actor_id: UUID, parent: RecordCreate, children: list[RelatedDraft]
+    ) -> None:
+        for child in children:
+            try:
+                # Nested commands join the outer UoW and retain their normal schema,
+                # permissions, calculation, reservation and publication checks.
+                await self.create(
+                    actor_id,
+                    child.object_key,
+                    RecordCreate(
+                        child.model_revision,
+                        child.values,
+                        time_zone=parent.time_zone,
+                        title_locale=parent.title_locale,
+                        record_id=child.record_id,
+                    ),
+                )
+            except (OptionUnavailableError, PipelineRequirementsError) as error:
+                error.details["relatedDraft"] = {
+                    "fieldKey": child.field_key,
+                    "objectKey": child.object_key,
+                    "recordId": str(child.record_id),
+                }
+                raise
+            except (
+                RecordFieldsValidationError,
+                RequiredFieldError,
+                ValidationRuleError,
+                LocalizedValidationError,
+            ) as error:
+                failures = (
+                    error.errors
+                    if isinstance(error, RecordFieldsValidationError)
+                    else (error,)
+                )
+                raise RelatedDraftValidationError(
+                    failures, child.field_key, child.object_key, child.record_id
+                ) from error
+
+    @staticmethod
+    def _validate_input(
+        decision: RecordDecision,
+        command: RecordCreate | RecordPatch | RecordBatchPatch,
+        values: dict[str, object],
+        action: Literal["create", "update"],
+    ) -> None:
+        decision.validate_values(values, action)
+        if command.on_authorized is not None:
+            command.on_authorized(decision)
 
     async def validate_import_create(
         self, actor_id: UUID, decision: RecordDecision, command: RecordCreate
@@ -348,7 +422,7 @@ class AuthorizedRecordCommands:
             validate_version(command.expected_version)
             decision = await self._authorization.resolve(actor_id, object_key)
             require_model_revision(decision, command.model_revision)
-            decision.validate_values(command.values, action)
+            self._validate_input(decision, command, command.values, action)
             synchronize, board = await self._board_transitions.patch_context(
                 decision, record_id, command.values, task_placement
             )
@@ -424,6 +498,7 @@ class AuthorizedRecordCommands:
                 title_locale=command.title_locale,
                 candidate_values=expanded,
                 option_context=option_context,
+                edited_relations=relation_change.changed_fields,
                 pipeline_preparation=pipeline,
             )
             updated = await self._sync_board_booking(
@@ -487,7 +562,7 @@ class AuthorizedRecordCommands:
             decision = await self._authorization.resolve(actor_id, object_key)
             require_model_revision(decision, command.model_revision)
             decision.require("update")
-            decision.validate_values(command.values, "update")
+            self._validate_input(decision, command, command.values, "update")
             for _, expected in records:
                 validate_version(expected)
             await self._scope.fence_versions(decision, records, "update")
@@ -671,6 +746,10 @@ class AuthorizedRecordCommands:
             "execution": current_context().semantic_payload(),
             "values": command.values,
         }
+        if command.related_drafts:
+            request["relatedDrafts"] = [
+                draft.payload() for draft in command.related_drafts
+            ]
         if command.task_reminders:
             request["taskReminders"] = [
                 rule.model_dump(mode="json", by_alias=True)

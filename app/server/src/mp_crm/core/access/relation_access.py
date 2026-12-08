@@ -13,6 +13,13 @@ if TYPE_CHECKING:
     from mp_crm.relations.models import RelationEndpoint
 
 
+def ownership_endpoint(endpoint: RelationEndpoint) -> bool:
+    return endpoint.relation.spec.source_field in {
+        endpoint.relation.source.owner_field,
+        endpoint.relation.source.group_field,
+    }
+
+
 def require_endpoint_read(decision: RecordDecision, endpoint: RelationEndpoint) -> None:
     task_context = endpoint.relation.spec.task_contexts and endpoint.reverse
     if task_context:

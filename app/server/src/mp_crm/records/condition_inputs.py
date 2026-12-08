@@ -216,7 +216,7 @@ class ConditionInputs:
                 continue
             target = replace(decision, definition=definition)
             target.require("read")
-            rows = await self._target_rows(target, identities, frozenset())
+            rows = await self.target_rows(target, identities, frozenset())
             if len(rows) != len(set(identities)):
                 raise AccessDeniedError
         values: list[dict[str, object]] = [
@@ -229,7 +229,7 @@ class ConditionInputs:
             else next(iter(values), None)
         )
 
-    async def _target_rows(
+    async def target_rows(
         self,
         decision: RecordDecision,
         identities: tuple[UUID, ...],
@@ -293,7 +293,7 @@ class ConditionInputs:
                 and reference.get("objectKey") == target.definition.key
             )
             source = readable_field(target.definition, scope.field)
-            rows = await self._target_rows(
+            rows = await self.target_rows(
                 target,
                 identities,
                 frozenset() if source.storage == "envelope" else frozenset({source.id}),

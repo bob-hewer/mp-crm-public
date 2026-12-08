@@ -1,12 +1,12 @@
 <script setup lang="ts">
-import { translateUi, useUiText } from '@core/i18n/ui-text';
+import { useUiText } from '@core/i18n/ui-text';
 
 import UButton from '@nuxt/ui/components/Button.vue';
 import { blocksCachedData } from '@core/http/errors';
 import { createCommandKey } from '@core/http/idempotency-key';
 import { useMobileLayout } from '@core/layouts/use-mobile-layout';
 import { recordFieldValues } from '@core/layouts/record-layout';
-import { computed, inject, onBeforeUnmount, ref, watch, type Component } from 'vue';
+import { computed, inject, provide, onBeforeUnmount, ref, watch, type Component } from 'vue';
 import { useQuery, useQueryClient } from '@tanstack/vue-query';
 import { useObject, useLayout } from '../use-record-queries';
 import { useCreationTitle } from '../use-creation-title';
@@ -44,6 +44,15 @@ import ErrorState from '@core/ui/ErrorState.vue';
 import PipelineSelector from '@core/pipelines/PipelineSelector.vue';
 import RecordCard from './RecordCard.vue';
 import { recordCardKind } from '../record-detail-layout';
+import {
+  relatedDraftContext,
+  useRelatedDrafts,
+  type DraftChildTarget,
+  type DraftRecordSnapshot,
+  type StagedRecord,
+} from '@core/forms/related-drafts';
+import { recordOpeningView } from '../record-card-view';
+import { untitledTitle } from '../use-creation-title';
 const props = defineProps<{
   objectKey: string;
   actionsTarget?: string;
@@ -59,10 +68,12 @@ const props = defineProps<{
   notifyOnLeave?: boolean;
   presentation?: 'full' | 'compact';
   related?: boolean;
+  staging?: DraftChildTarget;
   formLayout?: Component;
 }>();
 const emit = defineEmits<{
   created: [record: RecordEnvelope];
+  staged: [record: StagedRecord];
   cancel: [];
   dirty: [value: boolean];
   mode: [full: boolean];
@@ -137,7 +148,7 @@ const favorite = ref(false);
 // Lifetime is the open creation form. Retries reuse a key only for the same
 // effective request, including destination, column and metadata revision.
 let attempt: { signature: string; key: string } | undefined;
-const draftRecordId = ref(crypto.randomUUID());
+const draftRecordId = ref<string>(props.staging?.existing?.input.recordId ?? crypto.randomUUID());
 const needsGeneratedDraft = computed(
   () =>
     descriptor.value?.fields.some(
@@ -170,14 +181,18 @@ const blockingError = computed(
 const readyToSave = computed(() => ready.value && !blockingError.value);
 type Reservation = { key: string; id: string; request: Promise<GeneratedDraft> };
 let reservation: Reservation | undefined;
-function releaseDraft() {
-  const item = reservation;
-  if (!item) return;
-  reservation = undefined;
+function discardReservation(item: Reservation) {
   void item.request
     .catch(() => undefined)
     .then(() => api.discardGeneratedDraft(item.key, item.id))
     .catch(() => undefined);
+}
+function releaseDraft() {
+  const item = reservation;
+  if (!item) return;
+  reservation = undefined;
+  // Reopening a staged child borrows the reservation already owned by its parent.
+  if (!props.staging?.existing) discardReservation(item);
 }
 function prepareDraft() {
   const model = descriptor.value;
@@ -213,6 +228,7 @@ function prepareDraft() {
 }
 function resetIdentity() {
   releaseDraft();
+  drafts.clear();
   attempt = undefined;
   generatedDraft.value = undefined;
   draftRecordId.value = crypto.randomUUID();
@@ -248,6 +264,37 @@ const pipelineStageKey = computed(() => {
   return kanban?.enabled && status?.key === kanban.statusField ? props.optionKey : undefined;
 });
 const form = ref<InstanceType<typeof RecordForm>>();
+const ChildOpeningHost = inject(recordOpeningView, undefined);
+function snapshot(): DraftRecordSnapshot | undefined {
+  const model = descriptor.value;
+  if (!model || command.value || model.persistence !== 'physical') return;
+  const values = form.value?.snapshotValues ?? {};
+  const name = model.titleField && values[model.titleField];
+  return {
+    objectKey: model.key,
+    recordId: draftRecordId.value,
+    metadata: model,
+    values,
+    label:
+      typeof name === 'string' && name.trim()
+        ? name
+        : (untitledTitle(titleNumber.data.value) ?? draftRecordId.value),
+  };
+}
+const drafts = useRelatedDrafts(
+  snapshot,
+  () => form.value?.writableValues ?? {},
+  () => props.staging,
+);
+provide(relatedDraftContext, drafts.context);
+onBeforeUnmount(() => drafts.clear());
+watch(
+  [form, () => props.staging?.error],
+  ([instance, error]) => {
+    if (instance && error && !instance.reportError(error)) notices.error(error);
+  },
+  { flush: 'post' },
+);
 const leaving = useUnsavedChanges({
   dirty: () => dirty.value || props.confirmCreateDeparture === true,
   busy: () => busy.value,
@@ -260,7 +307,8 @@ defineExpose({ requestLeave: leaving.requestLeave, cancel });
 async function cancel() {
   if (busy.value) return;
   if (props.card || props.discardOnCancel || (await leaving.requestLeave())) {
-    resetIdentity();
+    if (props.staging) releaseDraft();
+    else resetIdentity();
     changed(false);
     emit('cancel');
   }
@@ -328,23 +376,47 @@ async function save(values: RecordValues, notify = true): Promise<boolean> {
   busy.value = true;
   try {
     for (const [key, allowed] of Object.entries(choices.value)) {
-      if (!allowed.some((option) => sameValue(option.value, values[key])))
-        throw new Error(
-          translateUi('recordsSelectAValidValueForField') +
-            labels.field(props.objectKey, key) +
-            '».',
-        );
+      if (!allowed.some((option) => sameValue(option.value, values[key]))) {
+        form.value?.reportIssues([{ field: key, text: labels.t('invalidOption') }]);
+        return false;
+      }
     }
-    if (props.filters?.length && violatesFiniteFilter(descriptor, props.filters, values))
-      throw new Error(translateUi('recordsTheSelectedValuesDoNotMeetThe'));
+    if (props.filters?.length && violatesFiniteFilter(descriptor, props.filters, values)) {
+      form.value?.reportIssues([
+        { field: null, text: labels.t('recordsTheSelectedValuesDoNotMeetThe') },
+      ]);
+      return false;
+    }
+    if (props.staging) {
+      const current = snapshot();
+      if (!current) return false;
+      const item = reservation;
+      reservation = undefined;
+      emit('staged', {
+        input: {
+          fieldKey: props.staging.fieldKey,
+          objectKey: descriptor.key,
+          recordId: draftRecordId.value,
+          modelRevision: descriptor.modelRevision,
+          values,
+        },
+        snapshot: current,
+        discard: item && (() => discardReservation(item)),
+      });
+      changed(false);
+      return true;
+    }
+    const relatedDrafts = drafts.context.children();
     let record: RecordEnvelope;
     if (command.value) {
       record = await command.value.execute(values, labels.locale.value, draftRecordId.value);
     } else {
       const spec = metadata.data.value?.ui.recordViews.kanban;
       const option = props.optionKey && spec?.enabled ? props.optionKey : undefined;
-      if (option && spec?.enabled && values[spec.statusField] !== option)
-        throw new Error(labels.t('invalidOption'));
+      if (option && spec?.enabled && values[spec.statusField] !== option) {
+        form.value?.reportIssues([{ field: spec.statusField, text: labels.t('invalidOption') }]);
+        return false;
+      }
       const signature = JSON.stringify(
         {
           objectKey: props.objectKey,
@@ -353,6 +425,7 @@ async function save(values: RecordValues, notify = true): Promise<boolean> {
           option,
           crmObject: props.crmObject,
           taskReminders: props.taskReminders,
+          relatedDrafts,
           values,
           timeZone: effectiveZone(labels.timeZone.value),
           titleLocale: labels.locale.value,
@@ -373,6 +446,7 @@ async function save(values: RecordValues, notify = true): Promise<boolean> {
           effectiveZone(labels.timeZone.value),
           labels.locale.value,
           draftRecordId.value,
+          relatedDrafts.length ? relatedDrafts : undefined,
         );
       } else
         record = await api.create(
@@ -385,6 +459,7 @@ async function save(values: RecordValues, notify = true): Promise<boolean> {
           props.crmObject,
           props.taskReminders?.length ? props.taskReminders : undefined,
           draftRecordId.value,
+          relatedDrafts.length ? relatedDrafts : undefined,
         );
     }
     if (
@@ -397,6 +472,7 @@ async function save(values: RecordValues, notify = true): Promise<boolean> {
       notices.createdOutsideFilter(() =>
         router?.push(recordDetailRoute(props.objectKey, record.id)),
       );
+    drafts.clear(false);
     resetIdentity();
     if (favorite.value && favorites) {
       favorite.value = false;
@@ -411,7 +487,7 @@ async function save(values: RecordValues, notify = true): Promise<boolean> {
     if (notify) emit('created', record);
     return true;
   } catch (error) {
-    if (!form.value?.reportError(error)) notices.error(error);
+    if (!drafts.rejected(error) && !form.value?.reportError(error)) notices.error(error);
     return false;
   } finally {
     busy.value = false;
@@ -505,6 +581,7 @@ async function save(values: RecordValues, notify = true): Promise<boolean> {
         :explicit-save="card"
         :descriptor="descriptor"
         :draft-record-id="draftRecordId"
+        :locked-relation="staging?.inverse"
         :generated-draft="generatedDraft"
         :draft-pending="!readyToSave"
         :form-layout="formLayout"
@@ -551,5 +628,15 @@ async function save(values: RecordValues, notify = true): Promise<boolean> {
         @cancel="leaving.cancel"
       />
     </template>
+    <ChildOpeningHost
+      v-if="drafts.active.value"
+      :object-key="drafts.active.value.objectKey"
+      :staging="drafts.active.value"
+      :values="drafts.active.value.values"
+      context="relation"
+      related
+      @staged="drafts.accept"
+      @close="drafts.close()"
+    />
   </component>
 </template>

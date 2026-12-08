@@ -133,6 +133,7 @@ export const objectSchema = z
     ownerField: z.string().nullish(),
     fields: z.array(fieldSchema),
     relations: z.array(relationDescriptorSchema),
+    uniqueFieldSets: z.array(z.array(z.string())).optional(),
     ui: entityUiSchema,
     actions: z.record(z.string(), z.boolean()),
     policyRevision: z.number().int(),

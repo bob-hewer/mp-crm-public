@@ -12,7 +12,7 @@ import {
   expressionSources,
 } from '@platform/automations/application/reference-options';
 import { compileFieldRule, validateFieldRule } from '@core/filters/field-rules';
-import { conditionsSchema } from '@core/filters/conditions-schema';
+import { conditionsSchema, linkedConditionsSchema } from '@core/filters/conditions-schema';
 import { viewFilter } from '@core/layouts/widget-contracts';
 import { analyticsFields } from '@core/analytics/analytics-field-paths';
 import { field, object } from './fixtures';
@@ -188,6 +188,21 @@ describe('condition and analytics source catalogues', () => {
       )({ amount: 4, factor: 3 }),
     ).toBe(true);
     view.unmount();
+  });
+  it('preserves computed left operands only in linked conditions, including grouped predicates', () => {
+    const left = { $expr: { source: 'currentRecord.values.amount + 10', version: 2 } };
+    for (const leaf of [
+      { field: 'amount', op: 'gt', left, value: { $field: 'limit', $scope: 'owner' } },
+      { field: 'amount', op: 'is_null', left },
+    ]) {
+      for (const conditions of [[leaf], [{ logic: 'or', filters: [leaf] }]]) {
+        expect(linkedConditionsSchema.parse(conditions)).toEqual(conditions);
+        expect(conditionsSchema.safeParse(conditions).success).toBe(false);
+      }
+    }
+    const saved = [{ field: 'amount', op: 'gt', value: 3 }];
+    expect(conditionsSchema.parse(saved)).toEqual(saved);
+    expect(linkedConditionsSchema.parse(saved)).toEqual(saved);
   });
   it('preserves the many-relation chart drilldown marker through navigation and saved layouts', () => {
     for (const predicate of [

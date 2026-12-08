@@ -13,7 +13,7 @@ import type { ConfigurationBundle, EntitySource, FieldSource } from '../../appli
 import type { CatalogSource } from '../../application/catalogs';
 import { sourceFieldDescriptor } from '../../application/source-field-descriptor';
 import { readableSourceFields } from '../../application/source-field-catalogue';
-import { relationEndpointRows } from '../../application/relation-authoring';
+import { sourceRelationDescriptors } from '../../application/relation-authoring';
 const uiText = useUiText();
 interface OptionRule {
   conditions: Filter[];
@@ -49,21 +49,7 @@ const metadata = computed<ConditionMetadata>(() => ({
         !['lookup', 'rollup', 'image', 'attachments', 'rich_text', 'json'].includes(source.type),
     )
     .map(([key, source]) => sourceFieldDescriptor(key, source, props.catalogs)),
-  relations: relationEndpointRows(props.bundle, props.entity.key).flatMap((row) =>
-    row.field && !row.relation.archived
-      ? [
-          {
-            sourceObject: row.ownerKey,
-            key: row.key,
-            field: row.field,
-            kind: row.relation.kind,
-            direction: row.reverse ? ('reverse' as const) : ('forward' as const),
-            relatedObjects: row.relatedObjects,
-            cardinality: row.many ? ('many' as const) : ('one' as const),
-          },
-        ]
-      : [],
-  ),
+  relations: sourceRelationDescriptors(props.bundle, props.entity.key),
   labels: Object.fromEntries(
     Object.keys(sourceFields.value).map((key) => [key, labels.field(props.entity.key, key)]),
   ),
@@ -114,6 +100,7 @@ function move(index: number, delta: number) {
           "
         />
         <FilterBuilder
+          class="field-settings-action justify-start"
           :metadata="metadata"
           :model-value="rule.conditions"
           :label="uiText('settingsConditionsForRuleValue1', index + 1)"
@@ -164,7 +151,7 @@ function move(index: number, delta: number) {
       color="neutral"
       variant="outline"
       icon="i-tabler-plus"
-      class="justify-self-start"
+      class="field-settings-action justify-start"
       @click="
         save([
           ...rules,

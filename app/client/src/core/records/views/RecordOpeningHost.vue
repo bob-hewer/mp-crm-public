@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import type { DraftChildTarget, StagedRecord } from '@core/forms/related-drafts';
 import { computed, inject, ref, watch } from 'vue';
 import type { Filter, RecordEnvelope, RecordValues } from '../contracts';
 import {
@@ -21,6 +22,7 @@ const props = withDefaults(
     optionKey?: string;
     crmObject?: string;
     related?: boolean;
+    staging?: DraftChildTarget;
     context?: RecordOpeningContext;
     active?: boolean;
     taskPlacement?: { boardId?: string; stageId?: string; typeId: string };
@@ -30,6 +32,7 @@ const props = withDefaults(
 const emit = defineEmits<{
   close: [];
   created: [record: RecordEnvelope];
+  staged: [record: StagedRecord];
   cancel: [];
   mode: [full: boolean];
 }>();
@@ -104,12 +107,14 @@ defineExpose({
       :task-placement="taskPlacement"
       :filters="filters"
       :related="related"
+      :staging="staging"
       :presentation="full ? 'full' : 'compact'"
       confirm-create-departure
       discard-on-cancel
       notify-on-leave
       @mode="fullOverride = $event"
       @created="created"
+      @staged="emit('staged', $event)"
       @cancel="cancelled"
     />
   </RecordCardDialog>

@@ -53,6 +53,7 @@ export class RelationsApi {
     selected: RecordReference[] = [],
     selectedIds?: string[],
     allowedIds?: string[],
+    uniqueContext?: Record<string, unknown>,
   ) {
     return this.http.request('/api/relations/draft-candidates', pageSchema, {
       method: 'POST',
@@ -63,6 +64,7 @@ export class RelationsApi {
         query,
         ...(selectedIds === undefined ? { selected } : { selectedIds }),
         ...(allowedIds === undefined ? {} : { allowedIds }),
+        ...(uniqueContext && Object.keys(uniqueContext).length ? { uniqueContext } : {}),
       },
       signal,
     });

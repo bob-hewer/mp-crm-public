@@ -1,9 +1,11 @@
 <script setup lang="ts">
-import { ref } from 'vue';
+import { provide, ref } from 'vue';
+import { useRecordValidation, recordValidationContext } from '@core/forms/record-validation';
 import UApp from '@nuxt/ui/components/App.vue';
 import UButton from '@nuxt/ui/components/Button.vue';
 import InlineFieldEditor from '@core/records/views/InlineFieldEditor.vue';
 import FieldValue from '@core/fields/FieldValue.vue';
+import PageMessageHost from '@core/ui/PageMessageHost.vue';
 import RecordForm from '@core/forms/RecordForm.vue';
 import PhoneDefaultsSettings from '@core/fields/views/PhoneDefaultsSettings.vue';
 import FieldDialog from '@platform/configuration/views/FieldDialog.vue';
@@ -24,6 +26,10 @@ const fields = [
   field('website', 'url'),
 ];
 const metadata = object(fields);
+provide(
+  recordValidationContext,
+  useRecordValidation(() => metadata.key),
+);
 const values = ref<RecordValues>({
   name: 'Дмитрий',
   email: 'user@example.com',
@@ -48,12 +54,29 @@ const types = Object.keys(registry)
 function save() {
   const next = form.value?.collect();
   result.value = JSON.stringify(next ?? null);
-  if (next) values.value = { ...values.value, ...next };
+  if (!next) return;
+  try {
+    rejectSave(next);
+    values.value = { ...values.value, ...next };
+  } catch (error) {
+    form.value?.reportError(error);
+  }
 }
-function rejectSave() {
-  if (!rejectInline.value) return;
+function rejectSave(next: RecordValues) {
+  const crossFieldFailure = next.email === 'crossfield@example.com';
+  if (!crossFieldFailure && !rejectInline.value) return;
   rejectInline.value = false;
-  throw new ApiError(422, 'VALIDATION_FAILED', 'Этот email уже используется');
+  const reason = crossFieldFailure
+    ? 'Укажите телефон для этого адреса'
+    : 'Этот email уже используется';
+  throw new ApiError(422, 'VALIDATION_FAILED', reason, undefined, {
+    validationMessage: {
+      key: 'recordFieldValidation',
+      values: [reason],
+      field: crossFieldFailure ? 'phone' : 'email',
+      row: null,
+    },
+  });
 }
 function inlineSave(
   next: RecordValues,
@@ -61,7 +84,7 @@ function inlineSave(
   finished?: (error?: unknown) => void,
 ) {
   try {
-    rejectSave();
+    rejectSave(next);
   } catch (error) {
     finished?.(error);
     return;
@@ -71,7 +94,7 @@ function inlineSave(
   finished?.();
 }
 async function inlineAutosave(next: RecordValues): Promise<RecordEnvelope> {
-  rejectSave();
+  rejectSave(next);
   values.value = { ...values.value, ...next };
   return {
     objectKey: 'WorkItem',
@@ -99,7 +122,14 @@ function legacy() {
 async function saveHours(value: string[]) {
   if (rejectedHours.value) {
     rejectedHours.value = false;
-    throw new ApiError(422, 'VALIDATION_FAILED', 'Рабочие интервалы пересекаются');
+    throw new ApiError(422, 'VALIDATION_FAILED', 'Рабочие интервалы пересекаются', undefined, {
+      validationMessage: {
+        key: 'recordFieldValidation',
+        values: ['Рабочие интервалы пересекаются'],
+        field: 'workingHours',
+        row: null,
+      },
+    });
   }
   hours.value = value;
   return true;
@@ -107,6 +137,7 @@ async function saveHours(value: string[]) {
 </script>
 <template>
   <UApp>
+    <PageMessageHost />
     <main class="mx-auto max-w-6xl space-y-6 p-4">
       <h1 class="text-xl font-semibold">Контактные поля</h1>
       <div class="flex flex-wrap gap-2">

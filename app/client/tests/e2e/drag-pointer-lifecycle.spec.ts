@@ -555,6 +555,38 @@ test('export rejects a release outside the column list, then reorders aliases on
   expect(errors).toEqual([]);
 });
 
+test('enum option inputs and previews align below their headers and new options can be removed', async ({
+  page,
+}) => {
+  await page.goto(`${fixture}/tests/fixtures/record-exchange.html?enum-options`);
+  const editor = page.locator('.enum-options-editor');
+  const draft = editor.locator('.enum-options-editor__draft');
+  const rows = editor.locator('[data-enum-option-id]');
+  await draft.getByRole('textbox').nth(0).fill('pending');
+  await draft.getByRole('textbox').nth(1).fill('Pending');
+  await expect(draft.locator('.option-pill')).toHaveText('Pending');
+  await draft.getByRole('button', { name: 'Добавить вариант' }).click();
+  const added = rows.last();
+  const columns = editor.locator('.enum-options-editor__head > span');
+  for (const [index, cell] of [
+    added.getByRole('textbox').nth(0),
+    added.getByRole('textbox').nth(1),
+    added.locator('.option-pill'),
+  ].entries()) {
+    const header = (await columns.nth(index).boundingBox())!;
+    const content = (await cell.boundingBox())!;
+    expect(Math.abs(content.x - header.x)).toBeLessThan(2);
+    const first = (await added.getByRole('textbox').first().boundingBox())!;
+    expect(Math.abs(first.y + first.height / 2 - content.y - content.height / 2)).toBeLessThan(2);
+  }
+  await added.getByRole('button', { name: 'Удалить вариант «Pending»' }).click();
+  await expect(rows).toHaveCount(3);
+  await expect(
+    rows.first().getByRole('button', { name: 'Деактивировать вариант 1' }),
+  ).toBeVisible();
+  expect((await draft.boundingBox())!.y).toBeGreaterThan((await rows.last().boundingBox())!.y);
+});
+
 test('enum options undo a touch reorder outside the editor and retain a changed label on drop', async ({
   page,
 }) => {

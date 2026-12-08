@@ -73,13 +73,12 @@ function setMode(mode: string) {
   <fieldset
     v-if="model.derived.value"
     :disabled="!model.canEdit('config.calculation')"
-    class="grid gap-4 settings-field-grid"
+    class="field-settings-grid"
   >
     <UFormField
       size="md"
       :label="uiText('settingsLookupMode')"
       v-if="model.field.value.type === 'lookup'"
-      class="col-span-full"
     >
       <USelect
         class="w-full"

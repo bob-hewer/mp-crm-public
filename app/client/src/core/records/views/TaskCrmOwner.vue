@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useRelationFieldRules } from '@core/forms/field-rule-context';
 import ULink from '@nuxt/ui/components/Link.vue';
 import { useUiText } from '@core/i18n/ui-text';
 import { computed, ref } from 'vue';
@@ -19,10 +20,12 @@ const props = defineProps<{
   disabled?: boolean;
 }>();
 defineEmits<{ open: [objectKey: string, recordId: string] }>();
+const { state: rules } = useRelationFieldRules(props, () => 'contexts');
 const relation = computed(() => props.metadata.relations.find((item) => item.field === 'contexts'));
 const editable = computed(
   () =>
     !props.disabled &&
+    rules.value?.editable !== false &&
     !props.record.deletedAt &&
     props.record.values.isCrmRoot !== true &&
     props.metadata.actions['update'] &&
@@ -40,7 +43,11 @@ const tags = computed(() =>
     owner,
     color: referenceTagColor(owner, linkedObjects.value[owner.objectKey]?.ui.color),
     label: owner.referenceLabel ?? owner.id,
-    removable: Boolean(editable.value && owner.referenceReadable),
+    removable: Boolean(
+      editable.value &&
+      owner.referenceReadable &&
+      (!rules.value?.required || owners.value.length > 1),
+    ),
   })),
 );
 function remove(next: RecordSearchOption[]) {

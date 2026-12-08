@@ -92,7 +92,7 @@ function change(value: DraftEntry) {
     :label="label"
     :hide-label="hideLabel"
     :entry="entry"
-    :error="errorKey"
+    :error="errorKey ? labels.t(errorKey) : undefined"
     :disabled="disabled"
     @change="change"
   />

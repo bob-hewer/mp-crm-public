@@ -67,7 +67,7 @@ test('calendar range errors and rejected saves keep the controls and neighboring
   await hour.focus();
   for (let index = 0; index < 3; index++) await hour.press('ArrowUp');
   await expect(page.locator('[data-field-error-tooltip]')).toContainText(
-    'Check the entered values and try again.',
+    'The end time exceeds the current booking.',
   );
   await expect(hour).toHaveAttribute('aria-valuenow', '11');
   expect({
@@ -108,7 +108,7 @@ test('repeat and reminder validation float while preserving rejected drafts and 
   await interval.fill('2');
   await expect(page.locator('[data-field-error-tooltip]')).toHaveCount(1);
   await expect(page.locator('[data-field-error-tooltip]')).toContainText(
-    'Check the entered values and try again.',
+    'This repeat interval exceeds the configured limit.',
   );
   await expect(interval).toHaveValue('2');
   expect({
@@ -141,7 +141,7 @@ test('repeat and reminder validation float while preserving rejected drafts and 
   await minutes.fill('10');
   await expect(page.locator('[data-field-error-tooltip]')).toHaveCount(1);
   await expect(page.locator('[data-field-error-tooltip]')).toContainText(
-    'Check the entered values and try again.',
+    'This reminder falls outside the scheduling window.',
   );
   await expect(minutes).toHaveValue('10');
   expect({
@@ -224,7 +224,7 @@ test('a rejected priority keeps its selection and fixed layout and retries from 
   await expect(trigger).toHaveAttribute('aria-invalid', 'true');
   await trigger.focus();
   await expect(page.locator('[data-field-error-tooltip]')).toContainText(
-    'Check the entered values and try again.',
+    'This priority requires an assignee.',
   );
   expect({
     section: await bounds(section),

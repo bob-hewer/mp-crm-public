@@ -18,7 +18,7 @@ The interactive installers prepare an isolated Compose project and call the [ope
 - [CONFIGURATION](architecture/CONFIGURATION.md) — configuration sources, editing, validation, publication, and revision management.
 - [SCHEMA](architecture/SCHEMA.md) — physical database structure, schema generation and evolution, indexes, and migrations.
 - [FIELDS](architecture/FIELDS.md) — field types, value formats, settings, default values, and conversions.
-- [FIELD_RULES](architecture/FIELD_RULES.md) — conditional visibility, requiredness, editability, and field dependencies.
+- [FIELD_RULES](architecture/FIELD_RULES.md) — conditional visibility, requiredness, editability, and validation of proposed record values against related fields.
 - [OPTIONS](architecture/OPTIONS.md) — option lists, catalogs, option sources, and availability rules.
 - [RELATIONS](architecture/RELATIONS.md) — relation types, cardinality, inverse and polymorphic relations, and relation mutations.
 - [RECORDS](architecture/RECORDS.md) — record creation, modification, deletion, restoration, and lifecycle.

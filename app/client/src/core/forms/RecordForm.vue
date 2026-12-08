@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { rejectedPipelineValues } from '@core/pipelines/pipeline-inputs';
 import { useUiText } from '@core/i18n/ui-text';
 
 import { sectionHasTitle } from '@core/layouts/widget-layout';
@@ -49,11 +50,7 @@ import TaskSchedulePopover from '@core/records/views/TaskSchedulePopover.vue';
 import { groupedScheduleField, scheduleColumn } from '@core/records/record-schedule';
 import ImageValue from '@core/fields/views/ImageValue.vue';
 import PreviewFieldValue from '@core/forms/PreviewFieldValue.vue';
-import { ApiError } from '@core/http/errors';
-import {
-  localizedValidationIssues,
-  publicErrorDescription,
-} from '@core/ui/notification-diagnostics';
+import { useRecordValidation, recordValidationContext } from './record-validation';
 import RecordFieldShell from '@core/ui/RecordFieldShell.vue';
 import FieldErrorTooltip from '@core/ui/FieldErrorTooltip.vue';
 import type { GeneratedDraft } from '@core/records/records-api';
@@ -86,6 +83,7 @@ const props = defineProps<{
   remote?: RecordChanges;
   record?: RecordEnvelope;
   draftRecordId?: string;
+  lockedRelation?: string;
   draftPending?: boolean;
   generatedDraft?: GeneratedDraft;
   layout?: LayoutDocument;
@@ -150,13 +148,24 @@ const scheduleDeadline = computed(() =>
   props.descriptor.fields.find((field) => field.key === props.descriptor.ui.taskDeadlineField),
 );
 const scheduleInvalid = ref(false);
-const issues = reactive<Record<string, string>>({});
-const formError = ref('');
+const validation = useRecordValidation(
+  () => props.descriptor.key,
+  (error) => {
+    const values = rejectedPipelineValues(error, props.descriptor.key, props.record?.id);
+    for (const [key, value] of Object.entries(values ?? {})) {
+      const field = fieldsByKey.value.get(key);
+      if (field)
+        change(key, inputEntry(field, value, runtime, labels.timeZone.value, labels.locale.value));
+    }
+  },
+);
+provide(recordValidationContext, validation);
+const issues = computed(() => validation.issues);
 const errorRevision = ref(0);
 const revealFields = computed(() => {
   // Reveal on each validation attempt, but preserve manual section changes on unrelated renders.
   void errorRevision.value;
-  const fields = Object.keys(issues);
+  const fields = Object.keys(issues.value);
   return scheduleInvalid.value && groupedSchedule.value
     ? [groupedSchedule.value, ...fields]
     : fields;
@@ -233,7 +242,7 @@ const conflicts = computed(() =>
 const conflictKeys = computed(() => new Set(conflicts.value.map(([key]) => key)));
 function discardEntry(key: string) {
   delete entries[key];
-  delete issues[key];
+  validation.clear(key);
 }
 const displayed = computed(() =>
   props.descriptor.fields.filter(
@@ -301,8 +310,8 @@ const previewInputs = computed(() =>
     valid: !conflictKeys.value.has(key) && parsedEntry(key).valid,
   })),
 );
-const previewDraft = computed(() => {
-  const result = compileDraft(
+const writableDraft = computed(() =>
+  compileDraft(
     props.descriptor,
     props.remote && props.record && props.remote.record.version > props.record.version
       ? Object.fromEntries(
@@ -328,21 +337,21 @@ const previewDraft = computed(() => {
     labels.timeZone.value,
     labels.locale.value,
     'preview',
-  );
-  return result.issues.length ? null : result.values;
-});
-provide(
-  recordPreviewContext,
-  useRecordPreview(
-    () => props.descriptor,
-    () => props.remote?.record ?? props.record,
-    () => previewDraft.value,
-    () => previewInputs.value,
-    () => props.draftRecordId,
-    () => props.generatedDraft,
-    () => !props.draftPending,
   ),
 );
+const previewDraft = computed(() =>
+  writableDraft.value.issues.length ? null : writableDraft.value.values,
+);
+const recordPreview = useRecordPreview(
+  () => props.descriptor,
+  () => props.remote?.record ?? props.record,
+  () => previewDraft.value,
+  () => previewInputs.value,
+  () => props.draftRecordId,
+  () => props.generatedDraft,
+  () => !props.draftPending,
+);
+provide(recordPreviewContext, recordPreview);
 const ruleValues = computed<RecordValues>(() => {
   const values = {
     ...(!props.original
@@ -444,7 +453,7 @@ function setScheduleValues(values: RecordValues) {
       ...inputEntry(field, value, runtime, labels.timeZone.value, labels.locale.value),
       sourceType: draftFieldType(field),
     };
-    delete issues[key];
+    validation.clear(key);
   }
 }
 function setScheduleInvalid(invalid: boolean) {
@@ -468,7 +477,14 @@ function relationChanged(key: string, value: unknown) {
   change(key, { state: 'value', input: JSON.stringify(value) });
 }
 function relationPending(field: FieldDescriptor, controls: ControlDraft) {
-  change(field.key, { ...entry(field), controls });
+  const previous = entry(field);
+  // Opening the chooser or focusing the rejected reference updates its search
+  // session, but only a new selection changes the value the server rejected.
+  change(
+    field.key,
+    { ...previous, controls },
+    previous.controls?.invalid === true && !controls.invalid,
+  );
 }
 
 for (const [key, value] of Object.entries(props.preset ?? {})) {
@@ -540,14 +556,14 @@ function entry(field: FieldDescriptor): DraftEntry {
     inputEntry(field, initialValue(field), runtime, labels.timeZone.value, labels.locale.value)
   );
 }
-function change(key: string, value: DraftEntry) {
+function change(key: string, value: DraftEntry, clearIssue = true) {
   const before = calendarKeys.value.includes(key) ? formValues.value : undefined;
   const field = fieldsByKey.value.get(key);
   entries[key] = {
     ...value,
     sourceType: entries[key]?.sourceType ?? value.sourceType ?? (field && draftFieldType(field)),
   };
-  delete issues[key];
+  if (clearIssue) validation.clear(key);
   if (!field || !before) return;
   let next: unknown;
   try {
@@ -582,7 +598,7 @@ function change(key: string, value: DraftEntry) {
       ),
       sourceType: draftFieldType(relatedField),
     };
-    delete issues[relatedKey];
+    validation.clear(relatedKey);
   }
 }
 function remoteChanged(field: FieldDescriptor): boolean {
@@ -622,8 +638,7 @@ function collect(): RecordValues | undefined {
     if (groupedSchedule.value) void focusIssue(groupedSchedule.value);
     return undefined;
   }
-  formError.value = '';
-  for (const key of Object.keys(issues)) delete issues[key];
+  validation.clear();
   const result = compileDraft(
     props.descriptor,
     props.original
@@ -655,7 +670,11 @@ function collect(): RecordValues | undefined {
         )
       : Object.fromEntries(
           Object.entries({
-            ...Object.fromEntries(editable.value.map((field) => [field.key, entry(field)])),
+            ...Object.fromEntries(
+              editable.value
+                .filter((field) => state(field).editable)
+                .map((field) => [field.key, entry(field)]),
+            ),
             ...entries,
           }).filter(([key]) => taskFieldAvailable(key)),
         ),
@@ -667,18 +686,19 @@ function collect(): RecordValues | undefined {
     labels.locale.value,
     'form',
   );
-  for (const issue of result.issues) issues[issue.field] = issue.code;
   if (props.original && !result.issues.length)
     for (const field of props.descriptor.fields) {
       if (field.type !== 'relation_many' || !Object.hasOwn(result.values, field.key)) continue;
       const delta = relationDelta(originalValues.value?.[field.key], result.values[field.key]);
       if (delta) result.values[field.key] = delta;
       else {
-        issues[field.key] = 'invalidValue';
         result.issues.push({ field: field.key, code: 'invalidValue' });
       }
     }
-  if (result.issues[0]) void focusIssue(result.issues[0].field);
+  if (result.issues[0]) {
+    validation.show(result.issues.map(({ field, code }) => ({ field, text: labels.t(code) })));
+    void focusIssue(result.issues[0].field);
+  }
   return result.issues.length ? undefined : result.values;
 }
 function save() {
@@ -686,37 +706,31 @@ function save() {
   if (values) emit('save', values);
 }
 function reportError(error: unknown): boolean {
-  if (!(error instanceof ApiError) || (error.status !== 422 && error.code !== 'VALIDATION_FAILED'))
-    return false;
-  const messages = localizedValidationIssues(error);
-  const unmatched: string[] = [];
-  let firstField: string | undefined;
-  for (const { field, text } of messages) {
-    if (field && fieldsByKey.value.has(field)) {
-      issues[field] = text;
-      firstField ??= field;
-    } else unmatched.push(text);
-  }
-  formError.value = messages.length ? unmatched.join('\n') : publicErrorDescription(error);
+  if (!validation.report(error)) return false;
+  errorRevision.value++;
+  const firstField = Object.keys(issues.value).find((key) => fieldsByKey.value.has(key));
   if (firstField) void focusIssue(firstField);
   return true;
 }
 function reset() {
   draftTags.value = [];
   scheduleInvalid.value = false;
-  formError.value = '';
+  validation.clear();
   for (const key of Object.keys(entries)) delete entries[key];
-  for (const key of Object.keys(issues)) delete issues[key];
 }
 defineExpose({
   taskList,
   taskBoard,
   values: formValues,
+  snapshotValues: computed(() => ({ ...formValues.value, ...recordPreview.value.values })),
+  writableValues: computed(() => writableDraft.value.values),
   scheduleInvalid,
   setHeaderValues: setScheduleValues,
   setScheduleInvalid,
   collect,
   reportError,
+  reportIssues: validation.show,
+  validation,
   saveVersion,
   reset,
   submit: save,
@@ -734,7 +748,6 @@ defineExpose({
       novalidate
       @submit.prevent="!explicitSave && save()"
     >
-      <FieldErrorTooltip v-if="externalActions" :error="formError" :target="formRoot" />
       <div v-for="[key, pending] in conflicts" :key="key" class="space-y-2">
         <p>{{ labels.field(descriptor.key, key) }}</p>
         <FieldErrorTooltip :error="labels.t('draftFieldChanged')">
@@ -868,9 +881,7 @@ defineExpose({
             >
               <FieldErrorTooltip
                 v-slot="{ invalid, describedBy }"
-                :error="
-                  issues[taskDescription.key] ? labels.t(issues[taskDescription.key]!) : undefined
-                "
+                :error="issues[taskDescription.key]"
               >
                 <MarkdownEditor
                   :field="effectiveField(taskDescription)"
@@ -916,10 +927,7 @@ defineExpose({
               :data-field-key="widget.field"
               class="pb-2"
             >
-              <FieldErrorTooltip
-                v-slot="{ invalid, describedBy }"
-                :error="issues[widget.field] ? labels.t(issues[widget.field]!) : undefined"
-              >
+              <FieldErrorTooltip v-slot="{ invalid, describedBy }" :error="issues[widget.field]">
                 <RelationInput
                   :size="size"
                   v-if="
@@ -927,12 +935,16 @@ defineExpose({
                     descriptor.relations.some((relation) => relation.field === widget.field)
                   "
                   :metadata="descriptor"
-                  :field="fieldsByKey.get(widget.field)!"
+                  :field="effectiveField(fieldsByKey.get(widget.field)!)"
                   :relation="
                     descriptor.relations.find((relation) => relation.field === widget.field)!
                   "
                   :model-value="relationValue(widget.field)"
-                  :disabled="busy || !state(fieldsByKey.get(widget.field)!).editable"
+                  :disabled="
+                    busy ||
+                    widget.field === lockedRelation ||
+                    !state(fieldsByKey.get(widget.field)!).editable
+                  "
                   :control-draft="entries[widget.field]?.controls"
                   :invalid="invalid"
                   :described-by="describedBy"
@@ -1067,7 +1079,7 @@ defineExpose({
               </div>
               <WorkingHoursControl
                 :value="formValues[field.key]"
-                :error="issues[field.key] ? labels.t(issues[field.key]!) : undefined"
+                :error="issues[field.key]"
                 :disabled="busy || !writable.has(field.key) || !state(field).editable"
                 :save="
                   (hours) => {
@@ -1091,21 +1103,23 @@ defineExpose({
                   ></span
                 >
               </div>
-              <FieldErrorTooltip
-                v-slot="{ invalid, describedBy }"
-                :error="issues[field.key] ? labels.t(issues[field.key]!) : undefined"
-              >
+              <FieldErrorTooltip v-slot="{ invalid, describedBy }" :error="issues[field.key]">
                 <RelationInput
                   :size="size"
                   :quiet="quiet"
                   v-if="descriptor.relations.find((item) => item.field === field.key)"
                   :metadata="descriptor"
-                  :field="field"
+                  :field="effectiveField(field)"
                   :relation="descriptor.relations.find((item) => item.field === field.key)!"
                   :record="record"
                   :model-value="relationValue(field.key)"
                   :original-value="originalValues?.[field.key]"
-                  :disabled="busy || !writable.has(field.key) || !state(field).editable"
+                  :disabled="
+                    busy ||
+                    field.key === lockedRelation ||
+                    !writable.has(field.key) ||
+                    !state(field).editable
+                  "
                   :control-draft="entries[field.key]?.controls"
                   :invalid="invalid"
                   :described-by="describedBy"
@@ -1157,9 +1171,7 @@ defineExpose({
                 </UBadge>
               </div>
               <div class="record-control" :data-field-type="field.resultType">
-                <FieldErrorTooltip
-                  :error="issues[field.key] ? labels.t(issues[field.key]!) : undefined"
-                >
+                <FieldErrorTooltip :error="issues[field.key]">
                   <PreviewFieldValue
                     :size="size"
                     :field="field"
@@ -1180,10 +1192,7 @@ defineExpose({
         :label="labels.field(descriptor.key, field.key)"
         :size="size"
       >
-        <FieldErrorTooltip
-          v-slot="{ invalid, describedBy }"
-          :error="issues[field.key] ? labels.t(issues[field.key]!) : undefined"
-        >
+        <FieldErrorTooltip v-slot="{ invalid, describedBy }" :error="issues[field.key]">
           <USelect
             :model-value="
               choices![field.key]!.findIndex((o) => sameValue(o.value, formValues[field.key]))
@@ -1210,22 +1219,15 @@ defineExpose({
         <UButton color="neutral" variant="outline" :disabled="busy" @click="emit('cancel')">
           {{ labels.t('cancel') }}
         </UButton>
-        <FieldErrorTooltip
+        <UButton
           v-if="!dirtySave || dirty"
-          v-slot="{ invalid, describedBy }"
-          :error="formError"
+          type="submit"
+          :loading="busy"
+          :disabled="saveDisabled"
+          variant="ghost"
+          size="md"
+          >{{ labels.t(original ? 'save' : 'create') }}</UButton
         >
-          <UButton
-            type="submit"
-            :loading="busy"
-            :disabled="saveDisabled"
-            :aria-invalid="invalid || undefined"
-            :aria-describedby="describedBy"
-            variant="ghost"
-            size="md"
-            >{{ labels.t(original ? 'save' : 'create') }}</UButton
-          >
-        </FieldErrorTooltip>
       </div>
     </form>
   </FieldTheme>

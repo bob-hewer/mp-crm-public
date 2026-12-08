@@ -18,7 +18,7 @@ import {
   type ExpressionMenuItem,
 } from './expression-menu';
 
-type EditorSource = { value: string; label: string; insertion?: string };
+type EditorSource = { value: string; label: string; insertion?: string; tokenLabel?: string };
 type Tag = Omit<ExpressionTag, 'id'>;
 const uiText = useUiText();
 const props = withDefaults(
@@ -40,6 +40,8 @@ const props = withDefaults(
     textTemplate?: boolean;
     fxLabel?: string;
     fixedFx?: boolean;
+    /** A single-reference operand replaces its source until the user enables formula editing. */
+    pickReference?: (value: string) => void;
     preview?: string;
     maxLength?: number;
     disabled?: boolean;
@@ -112,10 +114,11 @@ function tokenContent(
   choices: ReadonlyMap<string, EditorSource>,
 ): Pick<ExpressionToken, 'label' | 'title' | 'tag' | 'value'> | undefined {
   const quotedPath = referencePattern.exec(value)?.[1];
-  const choice = choices.get(quotedPath ? decodeFormulaString(quotedPath) : value);
+  const choice =
+    choices.get(quotedPath ? decodeFormulaString(quotedPath) : value) ?? choices.get(value);
   if (choice)
     return {
-      label: expressionFieldLabel(choice.label),
+      label: choice.tokenLabel ?? expressionFieldLabel(choice.label),
       title: choice.label,
       tag: { kind: 'field', path: choice.value },
       value,
@@ -180,6 +183,11 @@ function insertText(value: string, back = 0) {
   insert(value, caret.value.start, caret.value.end, back);
 }
 function insertSource(source: EditorSource) {
+  if (props.pickReference) {
+    close();
+    props.pickReference(source.value);
+    return;
+  }
   const expression = props.sourceInsertion
     ? props.sourceInsertion(source)
     : (source.insertion ?? source.value);
@@ -291,6 +299,11 @@ function saveTag(tag: Tag) {
   const change = tagChange(tag);
   if (!change) return;
   editing.value = undefined;
+  if (props.pickReference && tag.kind === 'field' && tag.path) {
+    props.pickReference(tag.path);
+    restoreEditorFocus();
+    return;
+  }
   const { start, end, value } = change;
   if (props.modelValue.slice(start, end) === value) restoreEditorFocus();
   else insert(value, start, end);
@@ -349,9 +362,9 @@ function saveTag(tag: Tag) {
     <template v-if="fxLabel" #fx>
       <ExpressionToggle
         active
-        :disabled="fixedFx || disabled"
+        :disabled="disabled"
         :label="fxLabel"
-        @click="emit('toggle-expression')"
+        @click="fixedFx ? focus() : emit('toggle-expression')"
       />
     </template>
   </FieldSegments>

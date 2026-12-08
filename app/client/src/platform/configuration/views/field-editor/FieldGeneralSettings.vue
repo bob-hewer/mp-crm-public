@@ -57,7 +57,7 @@ const typeChoices = computed(() =>
 </script>
 
 <template>
-  <section class="grid gap-y-4 settings-field-grid">
+  <section class="field-settings-grid">
     <FieldIdentityInputs
       v-model:label="model.label.value"
       v-model:field-key="model.key.value"
@@ -68,7 +68,6 @@ const typeChoices = computed(() =>
       @update:type="model.changedType"
     />
     <UCheckbox
-      class="sm:ps-2.5"
       v-if="!generated"
       v-model="model.field.value.required"
       :disabled="

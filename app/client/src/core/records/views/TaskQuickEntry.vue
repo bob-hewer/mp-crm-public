@@ -1,7 +1,16 @@
 <script setup lang="ts">
 import UFormField from '@nuxt/ui/components/FormField.vue';
 import { translateUi, useUiText } from '@core/i18n/ui-text';
-import { computed, inject, defineAsyncComponent, nextTick, onMounted, ref, watch } from 'vue';
+import {
+  computed,
+  inject,
+  provide,
+  defineAsyncComponent,
+  nextTick,
+  onMounted,
+  ref,
+  watch,
+} from 'vue';
 import { routerKey } from 'vue-router';
 import { Temporal } from 'temporal-polyfill';
 import UButton from '@nuxt/ui/components/Button.vue';
@@ -23,6 +32,8 @@ import {
   outsideTextFilter,
   violatesFiniteFilter,
 } from '@core/filters/creation-context';
+import { fieldRuleContext } from '@core/forms/field-rule-context';
+import { fieldRuleState } from '@core/filters/field-rules';
 import { sharedTagRelation } from '../tags';
 import { recordTitle } from '../record-title';
 import { taskRowDates } from '../task-row-dates';
@@ -39,6 +50,7 @@ import { recordDetailRoute, taskObjectKey } from '@core/routing/routes';
 import { requireInjection } from '@core/runtime/injection';
 import TaskCreationLayoutSettings from './TaskCreationLayoutSettings.vue';
 import { layoutEditorPort, recordsPort, relationsPort } from '@core/runtime/ports';
+import { useRecordValidation, recordValidationContext } from '@core/forms/record-validation';
 import { useNotifications } from '@core/ui/use-notifications';
 const uiText = useUiText();
 
@@ -65,6 +77,8 @@ const api = requireInjection(recordsPort);
 const cache = useQueryClient();
 const labels = useLabels();
 const notices = useNotifications();
+const validation = useRecordValidation(() => props.metadata.key);
+provide(recordValidationContext, validation);
 const title = ref('');
 const creating = ref(false);
 const expanded = ref(false);
@@ -148,6 +162,30 @@ const tagRelation = computed(() => sharedTagRelation(props.metadata));
 const tagField = computed(() =>
   props.metadata.fields.find((f) => f.key === tagRelation.value?.field && writable(f.key)),
 );
+const quickValues = computed(() => ({
+  ...placement.value,
+  ...(props.assigneeId ? { assignee: props.assigneeId } : {}),
+  ...schedule.value,
+  ...(priority.value[0] ? { priority: priority.value[0] } : {}),
+  ...(props.metadata.titleField ? { [props.metadata.titleField]: title.value.trim() } : {}),
+  ...(selectedList.value ? { lists: [selectedList.value] } : {}),
+  ...(props.parentId ? { parent: props.parentId } : {}),
+  ...(props.context ? { contexts: [props.context] } : {}),
+  ...(tagField.value && tags.value.length
+    ? { [tagField.value.key]: tags.value.map((tag) => tag.id) }
+    : {}),
+}));
+const ruleValues = computed(() => ({
+  ...Object.fromEntries(
+    props.metadata.fields.map((field) => [field.key, field.valueSchema?.default]),
+  ),
+  ...quickValues.value,
+}));
+provide(fieldRuleContext, { fields: computed(() => props.metadata.fields), values: ruleValues });
+const listRules = computed(() => {
+  const field = props.metadata.fields.find((item) => item.key === 'lists');
+  return field && fieldRuleState(field, ruleValues.value, props.metadata.fields);
+});
 const lists = computed(
   () => props.lists?.map((list) => ({ value: list.id, label: recordTitle(list, 'name') })) ?? [],
 );
@@ -215,6 +253,7 @@ watch(
   },
 );
 function closeEntry() {
+  validation.clear();
   expanded.value = false;
   title.value = '';
   reminderDraft.value = [];
@@ -236,7 +275,12 @@ function containsEditor(target: EventTarget | null) {
 watch(expanded, (open, _, cleanup) => {
   if (!open) return;
   const leave = (event: Event) => {
-    if (!editor?.editing?.() && !creating.value && !containsEditor(event.target))
+    if (
+      !editor?.editing?.() &&
+      !creating.value &&
+      !Object.keys(validation.issues).length &&
+      !containsEditor(event.target)
+    )
       expanded.value = false;
   };
   document.addEventListener('pointerdown', leave, true);
@@ -267,7 +311,6 @@ const canCreate = computed(() => {
 
 async function create() {
   const { metadata, parentId, context, crmObject, filters } = props;
-  const listId = selectedList.value;
   const name = title.value.trim();
   if (
     !metadata.titleField ||
@@ -282,19 +325,8 @@ async function create() {
   const zone = effectiveZone(labels.timeZone.value);
   const locale = labels.locale.value;
   const reminders = reminderRules.value;
-  const draft = {
-    ...placement.value,
-    ...(props.assigneeId ? { assignee: props.assigneeId } : {}),
-    ...schedule.value,
-    ...(priority.value[0] ? { priority: priority.value[0] } : {}),
-    [metadata.titleField]: name,
-    ...(listId ? { lists: [listId] } : {}),
-    ...(parentId ? { parent: parentId } : {}),
-    ...(context ? { contexts: [context] } : {}),
-    ...(tagField.value && tags.value.length
-      ? { [tagField.value.key]: tags.value.map((tag) => tag.id) }
-      : {}),
-  };
+  const draft = quickValues.value;
+  validation.clear();
   creating.value = true;
   try {
     const defaults = filters?.length
@@ -340,7 +372,7 @@ async function create() {
       responseCommitIds(record),
     );
   } catch (error) {
-    notices.error(error);
+    if (!validation.report(error)) notices.error(error);
   } finally {
     creating.value = false;
   }
@@ -369,6 +401,7 @@ async function create() {
       <fieldset :disabled="creating" class="contents">
         <UInput
           v-model="title"
+          v-bind="validation.control(metadata.titleField)"
           size="sm"
           variant="ghost"
           class="w-full min-w-0"
@@ -402,6 +435,7 @@ async function create() {
               <UFormField :label="labels.field(metadata.key, durationField.key)">
                 <DurationEditor
                   :field="durationField"
+                  :invalid="Boolean(validation.issues[durationField.key])"
                   :input="String(schedule.duration ?? '')"
                   :all-day="schedule.allDay === true"
                   :disabled="creating"
@@ -426,13 +460,25 @@ async function create() {
             v-if="priorityField"
             :options="priorityOptions"
             :values="priority"
+            :aria-invalid="Boolean(validation.issues.priority) || undefined"
+            :class="{ 'ring ring-inset ring-error': validation.issues.priority }"
             :label="uiText('priority')"
             :placeholder="uiText('priority')"
             @change="priority = $event"
           />
           <USelect
-            v-if="!context && !crmObject && !parentId && lists.length && writable('lists')"
+            v-if="
+              !context &&
+              !crmObject &&
+              !parentId &&
+              lists.length &&
+              writable('lists') &&
+              listRules?.visible !== false
+            "
             v-model="selectedList"
+            :disabled="listRules?.editable === false"
+            :required="listRules?.required"
+            v-bind="validation.control('lists')"
             :items="lists"
             size="sm"
             variant="ghost"
@@ -450,11 +496,13 @@ async function create() {
           <TaskEntryType
             v-if="!boardEntry && typeOwnerId && (selectedList || crmObject)"
             v-model="selectedType"
+            v-bind="validation.control('typeId')"
             :owner-id="selectedList || typeOwnerId"
           />
           <USelect
             v-if="boardEntry && boardEntry.types.length > 1"
             v-model="selectedType"
+            v-bind="validation.control('typeId')"
             :items="boardEntry.types.map((type) => ({ label: type.name, value: type.id }))"
             :placeholder="uiText('recordsTaskType')"
             :aria-label="uiText('recordsTaskType')"

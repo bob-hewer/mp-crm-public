@@ -14,12 +14,14 @@ import { useLabels } from '@core/i18n/use-labels';
 import { requireInjection } from '@core/runtime/injection';
 import { recordsPort } from '@core/runtime/ports';
 import FieldErrorTooltip from '@core/ui/FieldErrorTooltip.vue';
+import { useInlineRecordValidation } from '@core/forms/record-validation';
 import { publicErrorDescription } from '@core/ui/notification-diagnostics';
 import type { RecordEnvelope } from '../contracts';
 import { repeatUnits, taskRepeatRuleSchema, type TaskRepeatRule } from '../task-repeat';
 
 const props = defineProps<{ record: RecordEnvelope; modelRevision: string; disabled: boolean }>();
 const { t, locale, timeZone } = useLabels();
+const recordValidation = useInlineRecordValidation(() => 'Task');
 const records = requireInjection(recordsPort);
 const cache = useQueryClient();
 const key = computed(() => ['task-repeat', props.record.id, props.record.version] as const);
@@ -144,9 +146,11 @@ async function save(rule: TaskRepeatRule | null, close = true) {
       rule,
     });
     cache.setQueryData(queryKey, result);
+    recordValidation.accepted('repeat');
     base.value = { ...base.value, token: result.token, version: props.record.version };
     if (close) open.value = false;
   } catch (cause) {
+    recordValidation.report(cause, 'repeat');
     error.value = cause;
   } finally {
     busy.value = false;

@@ -1,3 +1,4 @@
+import type { ExpressionSource } from '@core/formulas/expression-source';
 import { z } from 'zod';
 import { liveColorRuleSchema } from '@core/filters/live-condition';
 import type { DynamicValue } from '@core/filters/dynamic-value';
@@ -96,6 +97,17 @@ export const recordColorsSchema = z.object({
 export type RecordColorProjection = z.infer<typeof recordColorProjectionSchema>;
 export type RecordEnvelope = z.infer<typeof recordSchema>;
 export type RecordValues = RecordEnvelope['values'];
+export interface RelatedDraftInput {
+  fieldKey: string;
+  objectKey: string;
+  recordId: string;
+  modelRevision: string;
+  values: RecordValues;
+}
+export interface RelatedDraftPreview {
+  parentDraft?: RelatedDraftInput;
+  relatedDrafts?: RelatedDraftInput[];
+}
 export type HydratedRecordEnvelope = z.infer<typeof hydratedRecordSchema>;
 export const recordChangesSchema = z.object({
   record: recordSchema,
@@ -139,7 +151,7 @@ export const hydratedPageSchema = pageSchema
     'Hydrated rows exceed the preview budget',
   );
 export type RecordPage = z.infer<typeof pageSchema>;
-export type FilterCondition<TBinding = never> =
+export type FilterCondition<TBinding = never> = { left?: { $expr: ExpressionSource } } & (
   | { field: 'predecessors'; op: 'has_blocking' }
   | {
       field: string;
@@ -164,7 +176,8 @@ export type FilterCondition<TBinding = never> =
       value: string | DynamicValue | TBinding;
     }
   | { field: string; op: 'in' | 'not_in'; value: unknown[] | DynamicValue | TBinding }
-  | { field: string; op: 'is_null' | 'is_not_null'; relatedGroup?: true };
+  | { field: string; op: 'is_null' | 'is_not_null'; relatedGroup?: true }
+);
 export interface FilterGroup<TBinding = never> {
   logic: 'and' | 'or';
   filters: Filter<TBinding>[];

@@ -28,6 +28,11 @@ Standard application scenarios should be implemented through platform configurat
 
 Equivalent operations, mechanisms, and user interface elements must behave consistently across all areas of the application.
 
+When field validation rejects a record save, its editor must stay open with
+the user's input intact. Identify each reported field, mark its control in
+red, and explain what must be corrected. This applies to built-in and
+administrator-defined rules. [Field validation](architecture/FIELD_RULES.md#validation-on-record-writes)
+
 ### Self-Hosting
 
 The product must support deployment on the user's own infrastructure without mandatory dependencies on cloud services operated by the project developers.

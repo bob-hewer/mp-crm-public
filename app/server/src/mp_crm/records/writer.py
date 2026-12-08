@@ -40,14 +40,23 @@ from mp_crm.pipelines.runtime import PipelinePreparation, PipelineRuntime
 from mp_crm.records.authorship import mutation_author
 from mp_crm.records.codec import decode, encode
 from mp_crm.records.errors import (
+    FieldFailure,
     TrashRetentionExpiredError,
+    ValueValidationError,
     fail_conflict,
     fail_not_found,
     fail_value,
+    field_failure,
+    require_valid_fields,
 )
 from mp_crm.records.field_catalogue import RECORD_ID_FIELD, record_field_values
 from mp_crm.records.field_editing import RecordEditGate
-from mp_crm.records.field_rules import validate_rule_values
+from mp_crm.records.field_rules import (
+    RelationWriteScope,
+    has_validation,
+    validate_rule_values,
+)
+from mp_crm.records.field_validation import FieldValidation
 from mp_crm.records.filter_matcher import ConditionContext
 from mp_crm.records.generated_values import (
     MAX_GENERATED_FILL_SIZE,
@@ -96,6 +105,7 @@ class RecordWriter:
         editing: RecordEditGate | None = None,
         pipelines: PipelineRuntime | None = None,
         options: OptionRuntime | None = None,
+        validation: FieldValidation | None = None,
         relations: AuthorizedRelations | None = None,
         crm_roots: CrmTaskRoots | None = None,
     ) -> None:
@@ -111,6 +121,7 @@ class RecordWriter:
         self._editing = editing
         self._pipelines = pipelines
         self._options = options
+        self._validation = validation
         self._relations = relations
         self._crm_roots = crm_roots
 
@@ -552,7 +563,39 @@ class RecordWriter:
                 {key: normalized[key] for key in supplied},
                 required_fields=required,
             )
+        await self._validate_fields(actor_id, definition, None, draft, normalized)
         return normalized
+
+    async def _validate_fields(  # noqa: PLR0913 - validated record candidate and its applied edge delta.
+        self,
+        actor: UUID | None,
+        definition: ObjectDefinition,
+        current: RecordResult | None,
+        draft: dict[str, object],
+        normalized: dict[str, ScalarValue],
+        edited_relations: frozenset[str] | None = None,
+    ) -> None:
+        if not has_validation(definition):
+            return
+        if self._validation is None:
+            fail_value(
+                "Dynamic field validation requires the record validation runtime"
+            )
+        candidate = draft | {
+            key: encode(value)
+            for key, value in normalized.items()
+            if not definition.field(key).computed
+            and not definition.field(key).generated
+        }
+        await self._validation.validate(
+            actor,
+            definition,
+            current,
+            candidate,
+            links=RelationWriteScope(edited_relations)
+            if edited_relations is not None
+            else None,
+        )
 
     async def update(  # noqa: PLR0913 - persistence mutation contract
         self,
@@ -570,6 +613,7 @@ class RecordWriter:
         title_locale: str = "en",
         candidate_values: dict[str, object] | None = None,
         option_context: ConditionContext | None = None,
+        edited_relations: frozenset[str] | None = None,
         pipeline_preparation: PipelinePreparation | None = None,
     ) -> RecordResult:
         """Apply a partial active-record update with optimistic locking."""
@@ -697,6 +741,14 @@ class RecordWriter:
                     before=current.values,
                     unchanged_invalid_contacts=unchanged_invalid,
                 )
+            await self._validate_fields(
+                actor_id,
+                definition,
+                current,
+                (candidate_values or {}) | (pipeline.values if pipeline else {}),
+                normalized,
+                edited_relations,
+            )
             await self._bind_attachments(actor_id, definition, record_id, normalized)
             await resolve_contact_issues(
                 self._repository.session, definition, record_id, normalized
@@ -1101,9 +1153,15 @@ class RecordWriter:
         for key in values:
             if definition.field(key).generated:
                 fail_value(f"Generated field {key!r} cannot be changed")
-        return {
-            key: decode(definition.field(key), value) for key, value in values.items()
-        }
+        normalized: dict[str, ScalarValue] = {}
+        errors: list[FieldFailure] = []
+        for key, value in values.items():
+            try:
+                normalized[key] = decode(definition.field(key), value)
+            except ValueValidationError as error:
+                errors.append(field_failure(key, error))
+        require_valid_fields(tuple(errors))
+        return normalized
 
     @staticmethod
     def _create_values(

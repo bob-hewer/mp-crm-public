@@ -5,12 +5,13 @@ import type { ConditionMetadata } from './condition-types';
 import type { Filter } from '@core/records/contracts';
 import { z } from 'zod';
 import type { DynamicValue } from './dynamic-value';
-import { expressionProgramText } from '@core/formulas/expression-source';
+import { expressionProgramText, type ExpressionSource } from '@core/formulas/expression-source';
 import type { FieldDescriptor } from '@core/metadata/contracts';
 
 export interface FilterDraft<TBinding = never> {
   id: string;
   field: string;
+  left?: { $expr: ExpressionSource };
   op:
     | 'has'
     | 'not_has'
@@ -152,6 +153,20 @@ export function compileFilters<TBinding = never>(
   });
 }
 
+export function initialConditionField(metadata: ConditionMetadata): FieldDescriptor | undefined {
+  const picker = metadata.subjectPicker;
+  return picker
+    ? picker.choices.find((item) => item.scope === picker.scope)?.field
+    : metadata.fields.find((field) => field.filterOperators.length);
+}
+export function newFilterRow(field: FieldDescriptor): FilterDraft {
+  return {
+    id: crypto.randomUUID(),
+    field: field.key,
+    op: initialFilterOperator(field.filterOperators),
+    input: field.resultType === 'boolean' ? false : '',
+  };
+}
 export function initialFilterOperator(operators: readonly string[]): FilterDraft['op'] {
   return (
     operators.includes('has') ? 'has' : operators.includes('eq') ? 'eq' : operators[0]

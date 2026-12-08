@@ -2,22 +2,23 @@
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass
 from decimal import Decimal
 from http import HTTPStatus
 from typing import TYPE_CHECKING, Literal
 from uuid import UUID, uuid4
 
+import httpx
 import pytest
 
 from mp_crm.api.auth_schemas import RecordResponse
+from mp_crm.bootstrap import create_app
 from tests.payment_order_support import order_payment_documents
-from tests.test_auth_postgres import login_client, run_http_scenario
+from tests.test_auth_postgres import ORIGIN, login_client, run_http_scenario
 from tests.test_metadata_prototypes_postgres import publish_definitions
 
 if TYPE_CHECKING:
-    import httpx
-
     from tests.test_identity_postgres import IdentityHarness
 
 pytestmark = pytest.mark.integration
@@ -150,7 +151,7 @@ async def allocate(
         serviceItem=line.record.id,
         amount=str(money(cents)),
     )
-    await api.check(row, serviceItemDue=line.amount - line.paid, amount=cents)
+    await api.check(row, amount=cents)
     return row
 
 
@@ -204,7 +205,7 @@ def test_order_balance_follows_completed_allocations(
         await api.update(payment, status="completed")
         first.paid, second.paid = 1000, 2000
         await check_balances(api, orders, lines)
-        await api.check(first_allocation, serviceItemDue=3990, amount=1000)
+        await api.check(first_allocation, amount=1000)
 
         final = await api.create("Payment", order=orders[0].id, status="draft")
         await allocate(api, final, first, 2990)
@@ -234,53 +235,172 @@ def test_service_cannot_be_replaced_after_capture() -> None:
     run_http_scenario(scenario, timeout=90)
 
 
-def test_allocation_cannot_exceed_its_captured_due() -> None:
+def test_allocation_checks_current_related_balance_on_create_and_patch() -> None:
     async def scenario(client: httpx.AsyncClient, harness: IdentityHarness) -> None:
         api = await install(client, harness, "items")
         order = await api.create("Order", name="Order")
         service = await api.create("Service", name="Service", price="3.15")
         line = await add_line(api, order, service, 2, 315)
         payment = await api.create("Payment", order=order.id, status="draft")
+
+        def assert_service_item_error(response: httpx.Response) -> None:
+            assert response.status_code == HTTPStatus.UNPROCESSABLE_ENTITY, (
+                response.text
+            )
+            reason = response.json()["error"]["details"]["validationMessage"]
+            assert reason["field"] == "serviceItem"
+            assert reason["key"] == "recordFieldValidation"
+            assert "outstanding balance" in reason["values"][0]
+
+        invalid = await client.post(
+            "/api/records/PaymentItem",
+            json={
+                "modelRevision": api.revisions["PaymentItem"],
+                "values": {
+                    "payment": payment.id,
+                    "serviceItem": line.record.id,
+                    "amount": "6.31",
+                },
+            },
+        )
+        assert_service_item_error(invalid)
+        await api.check(payment, amount=0)
         allocation = await allocate(api, payment, line, 630)
-        # When dynamic validation supports related operands, remove the
-        # serviceItemDue snapshot and validate against serviceItem.dueAmount.
-        rejected = await api.patch(allocation, amount="6.31")
-        assert rejected.status_code == HTTPStatus.UNPROCESSABLE_CONTENT, rejected.text
-        await api.check(allocation, amount=630, serviceItemDue=630)
+        other = await api.create("Payment", order=order.id, status="draft")
+        await allocate(api, other, line, 200)
+        await api.update(other, status="completed")
+        await api.check(line.record, dueAmount=430)
+
+        before = await api.read(allocation)
+        assert_service_item_error(
+            await api.patch(allocation, name="Keep current amount")
+        )
+        assert_service_item_error(await api.patch(allocation, amount="4.31"))
+        assert (await api.read(allocation)).version == before.version
+        await api.check(allocation, amount=630)
         await api.check(payment, amount=630)
+        await api.update(allocation, amount="4.30")
+        await api.check(payment, amount=430)
 
     run_http_scenario(scenario, timeout=90)
 
 
-def test_stale_payment_drafts_expose_overpayment_without_a_negative_due() -> None:
+def assert_payment_items_error(response: httpx.Response) -> None:
+    assert response.status_code == HTTPStatus.UNPROCESSABLE_ENTITY, response.text
+    reason = response.json()["error"]["details"]["validationMessage"]
+    assert reason["field"] == "paymentItems"
+    assert reason["key"] == "recordFieldValidation"
+    assert reason["values"] == [
+        "A payment allocation exceeds the outstanding balance of its order line."
+    ]
+
+
+@pytest.mark.parametrize("variant", ["items", "payments"])
+def test_completion_checks_every_allocation_against_the_current_balance(
+    variant: Literal["items", "payments"],
+) -> None:
     async def scenario(client: httpx.AsyncClient, harness: IdentityHarness) -> None:
-        api = await install(client, harness, "items")
+        api = await install(client, harness, variant)
         order = await api.create("Order", name="Two independently valid drafts")
         service = await api.create("Service", name="Service", price="100.00")
         line = await add_line(api, order, service, 1, 10000)
+        extra = await add_line(api, order, service, 2, 10000)
         first = await api.create("Payment", order=order.id, status="draft")
         second = await api.create("Payment", order=order.id, status="draft")
-        first_row = await allocate(api, first, line, 6000)
-        second_row = await allocate(api, second, line, 6000)
+        first_item = await allocate(api, first, line, 6000)
+        first_extra = await allocate(api, first, extra, 17500)
+        covering_extra = await allocate(api, second, extra, 1500)
+        stale = await allocate(api, second, line, 6000)
         await api.update(first, status="completed")
-        await api.check(line.record, dueAmount=4000)
-        await api.update(second, status="completed")
-        await api.check(first_row, serviceItemDue=10000)
-        await api.check(second_row, serviceItemDue=10000)
-        # Compare stored balances independently: an overpayment must be
-        # observable in paidAmount without presenting a negative amount due.
-        await api.check(order, amount=10000, paidAmount=12000)
-        await api.check(line.record, amount=10000, paidAmount=12000)
-        balances = {
-            record.object_key: (await api.read(record)).values["dueAmount"]
-            for record in (line.record, order)
-        }
-        assert {key: Decimal(str(value)) for key, value in balances.items()} == {
-            "ServiceItem": money(0),
-            "Order": money(0),
-        }
+        line.paid, extra.paid = 6000, 17500
+        # A non-transition edit of a completed payment cannot count its own 60 twice.
+        await api.update(first, name="Posted payment")
+        before = await api.read(second)
+        assert_payment_items_error(await api.patch(second, status="completed"))
+        after = await api.read(second)
+        assert after.version == before.version
+        assert after.values["status"] == "draft"
+        assert (await api.read(first)).values["status"] == "completed"
+        await api.check(first, amount=23500)
+        await api.check(second, amount=7500)
+        await api.check(first_item, amount=6000)
+        await api.check(first_extra, amount=17500)
+        await api.check(covering_extra, amount=1500)
+        await api.check(stale, amount=6000)
+        await check_balances(api, [order], [[line, extra]])
 
-    run_http_scenario(scenario, timeout=90)
+        await api.update(stale, amount="40.00")
+        await api.update(second, status="completed")
+        line.paid += 4000
+        extra.paid += 1500
+        await api.check(second, amount=5500)
+        await check_balances(api, [order], [[line, extra]])
+
+    run_http_scenario(scenario, timeout=120)
+
+
+def test_concurrent_payment_completion_cannot_spend_the_same_balance_twice() -> None:
+    async def scenario(client: httpx.AsyncClient, harness: IdentityHarness) -> None:
+        api = await install(client, harness, "items")
+        order = await api.create("Order", name="Concurrent settlements")
+        service = await api.create("Service", name="Service", price="100.00")
+        line = await add_line(api, order, service, 1, 10000)
+        payments = [
+            await api.create("Payment", order=order.id, status="draft")
+            for _ in range(2)
+        ]
+        for payment in payments:
+            await allocate(api, payment, line, 6000)
+        # Two independently authenticated app instances, each with its own
+        # connection pool and transaction. Both clients know the draft versions.
+        versions = [await api.read(payment) for payment in payments]
+        gate = asyncio.Barrier(2)
+
+        async def submit(
+            session: httpx.AsyncClient, draft: RecordResponse
+        ) -> httpx.Response:
+            await gate.wait()
+            return await session.patch(
+                f"/api/records/Payment/{draft.id}",
+                json={
+                    "expectedVersion": draft.version,
+                    "modelRevision": draft.model_revision,
+                    "values": {"status": "completed"},
+                },
+            )
+
+        app = create_app(harness.settings)
+        async with (
+            app.router.lifespan_context(app),
+            httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app),
+                base_url=ORIGIN,
+                headers={"Origin": ORIGIN},
+                trust_env=False,
+            ) as other,
+        ):
+            token, _ = await login_client(other)
+            other.headers["X-CSRF-Token"] = token
+            outcomes = await asyncio.gather(
+                submit(client, versions[0]), submit(other, versions[1])
+            )
+        assert sorted(result.status_code for result in outcomes) == [
+            HTTPStatus.OK,
+            HTTPStatus.UNPROCESSABLE_ENTITY,
+        ], [result.text for result in outcomes]
+        for draft, result in zip(versions, outcomes, strict=True):
+            current = await api.read(draft)
+            if result.status_code == HTTPStatus.OK:
+                assert current.values["status"] == "completed"
+            else:
+                assert_payment_items_error(result)
+                assert current.values["status"] == "draft"
+                assert current.version == draft.version
+            await api.check(current, amount=6000)
+        line.paid = 6000
+        await check_balances(api, [order], [[line]])
+
+    run_http_scenario(scenario, timeout=120)
 
 
 def test_payment_draft_keeps_sequence_and_year_when_another_draft_opens() -> None:

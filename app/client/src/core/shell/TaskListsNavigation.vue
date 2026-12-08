@@ -14,6 +14,7 @@ import USelect from '@nuxt/ui/components/Select.vue';
 import AppIcon from '@core/ui/AppIcon.vue';
 import AppearancePicker from '@core/ui/AppearancePicker.vue';
 import ConfirmDialog from '@core/ui/ConfirmDialog.vue';
+import { useRecordValidation } from '@core/forms/record-validation';
 import { useNotifications } from '@core/ui/use-notifications';
 import { createCommandKey } from '@core/http/idempotency-key';
 import { invalidateRecords } from '@core/query/invalidation';
@@ -101,6 +102,7 @@ const folderOptions = computed(() => [
   ...scope.folders.items.value.map((record) => ({ label: title(record), value: record.id })),
 ]);
 const busy = computed(() => creating.value || moving.value || actions.busy.value);
+const validation = useRecordValidation(() => dialog.value?.key ?? taskListObjectKey);
 const dialogIsFolder = computed(() => dialog.value?.key === taskFolderObjectKey);
 const dialogTitle = computed(() =>
   dialog.value?.record
@@ -113,6 +115,7 @@ const dialogTitle = computed(() =>
 );
 
 function edit(key: string, record?: RecordEnvelope) {
+  validation.clear();
   attempt = undefined;
   name.value = record ? title(record) : '';
   icon.value = (record && listIcon(record)) || '';
@@ -127,6 +130,7 @@ function edit(key: string, record?: RecordEnvelope) {
 async function save() {
   const change = dialog.value;
   if (!change || busy.value || !name.value.trim()) return;
+  validation.clear();
   const descriptor = model(change.key);
   if (!descriptor) return;
   const destination = folder.value === 'root' ? '' : folder.value;
@@ -144,36 +148,45 @@ async function save() {
   }
   if (!change.record || (!dialogIsFolder.value && originalFolder !== destination))
     values['position'] = (siblings.length ? taskListPosition(siblings.at(-1)!) : 0) + step;
-  if (change.record) {
-    const fields = descriptor.valuesSchemas.patch.properties;
-    const patch = Object.fromEntries(
-      Object.entries(values).filter(
-        ([key, value]) =>
-          Object.hasOwn(fields, key) && (key === 'folder' || change.record?.values[key] !== value),
+  try {
+    if (change.record) {
+      const fields = descriptor.valuesSchemas.patch.properties;
+      const patch = Object.fromEntries(
+        Object.entries(values).filter(
+          ([key, value]) =>
+            Object.hasOwn(fields, key) &&
+            (key === 'folder' || change.record?.values[key] !== value),
+        ),
+      );
+      if (
+        !Object.keys(patch).length ||
+        (await actions.update(
+          change.record,
+          patch,
+          descriptor.modelRevision,
+          true,
+          undefined,
+          undefined,
+          { errorMode: 'throw' },
+        ))
+      )
+        dialog.value = undefined;
+      return;
+    }
+    const initial = Object.fromEntries(
+      Object.entries(values).filter(([key]) =>
+        Object.hasOwn(descriptor.valuesSchemas.create.properties, key),
       ),
     );
-    if (
-      !Object.keys(patch).length ||
-      (await actions.update(change.record, patch, descriptor.modelRevision))
-    )
-      dialog.value = undefined;
-    return;
-  }
-  const initial = Object.fromEntries(
-    Object.entries(values).filter(([key]) =>
-      Object.hasOwn(descriptor.valuesSchemas.create.properties, key),
-    ),
-  );
-  const fingerprint = JSON.stringify([change.key, descriptor.modelRevision, initial]);
-  if (attempt?.fingerprint !== fingerprint) attempt = { fingerprint, key: createCommandKey() };
-  creating.value = true;
-  try {
+    const fingerprint = JSON.stringify([change.key, descriptor.modelRevision, initial]);
+    if (attempt?.fingerprint !== fingerprint) attempt = { fingerprint, key: createCommandKey() };
+    creating.value = true;
     const result = await api.create(change.key, descriptor.modelRevision, initial, attempt.key);
     await invalidateRecords(cache, { [change.key]: [result.id] });
     dialog.value = undefined;
     if (destination) folders.setOpen(destination, true);
   } catch (error) {
-    notices.error(error);
+    if (!validation.report(error)) notices.error(error);
   } finally {
     creating.value = false;
   }
@@ -394,6 +407,7 @@ function rowItems(record: RecordEnvelope) {
       <form class="grid gap-3" @submit.prevent="save">
         <UInput
           v-model="name"
+          v-bind="validation.control('name')"
           :placeholder="uiText('label')"
           :aria-label="uiText('label')"
           required
@@ -404,11 +418,16 @@ function rowItems(record: RecordEnvelope) {
           <AppearancePicker
             :icon="icon || (privateList ? 'lock' : 'list')"
             v-model:color="color"
+            :aria-invalid="Boolean(validation.issues.color || validation.issues.icon) || undefined"
+            :class="{
+              'ring ring-inset ring-error': validation.issues.color || validation.issues.icon,
+            }"
             :disabled="busy"
             @update:icon="icon = $event"
           />
           <USelect
             v-model="folder"
+            v-bind="validation.control('folder')"
             :items="folderOptions"
             :aria-label="uiText('folder')"
             :disabled="busy"
@@ -422,6 +441,7 @@ function rowItems(record: RecordEnvelope) {
           >
             <NumericInput
               :model-value="String(subtaskDepth)"
+              :invalid="Boolean(validation.issues.subtaskDepth)"
               min="1"
               max="32"
               step="1"
@@ -435,10 +455,12 @@ function rowItems(record: RecordEnvelope) {
               model(dialog.key)?.fields.some((f) => f.key === 'bookingEnabled' && f.api.write)
             "
             v-model="bookingEnabled"
+            v-bind="validation.control('bookingEnabled')"
             :label="uiText('shellShowThisListWhenBookingManually')"
           />
           <UCheckbox
             :model-value="privateList"
+            v-bind="validation.control('isPrivate')"
             :label="uiText('shellPrivateList')"
             :disabled="busy"
             @update:model-value="privateList = $event === true"

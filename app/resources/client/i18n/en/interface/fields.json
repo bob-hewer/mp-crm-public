@@ -2,6 +2,7 @@
   "fieldsRelativePastDuration": "{value1} {value2} ago",
   "fieldsRelativeFutureDuration": "in {value1} {value2}",
   "activateNamedOption": "Activate option {value1}",
+  "fieldsDeleteOption": "Delete option “{value1}”",
   "deactivateNamedOption": "Deactivate option {value1}",
   "durationDaysHoursMinutes": "{value1}d, {value2}h, {value3}m",
   "fieldsDurationDayShort": "day",

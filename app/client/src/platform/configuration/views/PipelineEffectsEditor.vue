@@ -113,7 +113,9 @@ function change(effect: PipelineEffect, descriptor: FieldDescriptor, value: Draf
     delete errors.value[effect.field];
     update(effect.field, next);
   } catch (reason) {
-    errors.value[effect.field] = reason instanceof FieldInputError ? reason.key : 'invalidValue';
+    errors.value[effect.field] = labels.t(
+      reason instanceof FieldInputError ? reason.key : 'invalidValue',
+    );
   }
 }
 function literal(effect: PipelineEffect, value: unknown) {

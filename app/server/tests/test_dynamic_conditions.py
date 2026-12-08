@@ -74,6 +74,23 @@ def test_snapshot_comparisons_use_record_sources_and_explicit_clock() -> None:
     )
 
 
+def test_query_filters_reject_linked_left_operands() -> None:
+    model = definition()
+    predicate = {"field": "amount", "op": "gt", "value": 3}
+    ordinary = parse_filters([predicate], model)
+    assert not matches_filters(ordinary, {"amount": 2}, model)
+    assert matches_filters(ordinary, {"amount": 4}, model)
+
+    # Ignoring the expression would silently change (2 + 10) > 3 to 2 > 3.
+    linked = {
+        **predicate,
+        "left": {"$expr": {"source": "currentRecord.values.amount + 10", "version": 2}},
+    }
+    for filters in ([linked], [{"logic": "and", "filters": [linked]}]):
+        with pytest.raises(ValueValidationError):
+            parse_filters(filters, model)
+
+
 def test_collection_sources_require_membership_and_reject_incompatible_types() -> None:
     model = definition()
     filters = parse_filters(

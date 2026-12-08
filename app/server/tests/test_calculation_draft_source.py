@@ -73,3 +73,40 @@ def test_draft_cannot_turn_truncated_membership_into_complete_coverage() -> None
         assert len((await overlay.related_many((parent,), step))[parent]) > MAX_RECORDS
 
     asyncio.run(scenario())
+
+
+def test_new_parent_and_two_children_are_visible_in_both_directions() -> None:
+    catalogue = CalculationCatalogue(
+        [parse_definition(doc) for doc in relation_documents()]
+    )
+    now = datetime.now(UTC)
+    parent = RecordResult("CalcProject", uuid4(), 1, now, now, None, {"name": "Draft"})
+    children = tuple(
+        RecordResult("CalcItem", uuid4(), 1, now, now, None, {"name": name})
+        for name in ("First", "Second")
+    )
+    parent_ref = RecordReference(parent.object_key, parent.id)
+    child_refs = tuple(RecordReference(row.object_key, row.id) for row in children)
+    relation = catalogue.relations.endpoint("CalcItem", "project")
+    changes = tuple(
+        RelationReplacement(RelationEndpoint(relation, ref), (parent_ref,))
+        for ref in child_refs
+    )
+    overlay = DraftCalculationSource(MemorySource({}, {}), parent, changes, children)
+    forward = resolve_path(
+        catalogue.objects, catalogue.relations, "CalcItem", "project.name"
+    ).steps[0]
+    reverse = resolve_path(
+        catalogue.objects, catalogue.relations, "CalcProject", "items.name"
+    ).steps[0]
+
+    async def scenario() -> None:
+        assert set(await overlay.related(parent_ref, reverse)) == set(child_refs)
+        assert await overlay.related_many(child_refs, forward) == dict.fromkeys(
+            child_refs, (parent_ref,)
+        )
+        assert await overlay.records_by_reference(child_refs) == dict(
+            zip(child_refs, children, strict=True)
+        )
+
+    asyncio.run(scenario())

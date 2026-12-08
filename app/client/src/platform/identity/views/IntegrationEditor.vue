@@ -144,7 +144,7 @@ async function save(values: RecordValues) {
     form.value?.reset();
     return true;
   } catch (error) {
-    notices.error(error);
+    if (!form.value?.reportError(error)) notices.error(error);
     return false;
   } finally {
     busy.value = false;
@@ -220,6 +220,8 @@ async function save(values: RecordValues) {
                 <OptionPillMenu
                   :options="candidates.data.value.roles"
                   :values="roles"
+                  :aria-invalid="Boolean(form?.validation.issues.roleIds) || undefined"
+                  :class="{ 'ring ring-inset ring-error': form?.validation.issues.roleIds }"
                   multiple
                   :disabled="busy || commandBusy || !editable"
                   :label="labels.t('roles')"
@@ -235,6 +237,8 @@ async function save(values: RecordValues) {
                 <OptionPillMenu
                   :options="candidates.data.value.groups"
                   :values="groups"
+                  :aria-invalid="Boolean(form?.validation.issues.groupIds) || undefined"
+                  :class="{ 'ring ring-inset ring-error': form?.validation.issues.groupIds }"
                   :disabled="busy || commandBusy || !editable"
                   :label="labels.t('groups')"
                   @change="groups = $event"

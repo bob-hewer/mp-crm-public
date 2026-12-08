@@ -5,8 +5,15 @@ import { beforeEach } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
 import { flushPromises, mount } from '@vue/test-utils';
 import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query';
+import RecordForm from '@core/forms/RecordForm.vue';
 import PipelineInputsDialog from '@core/pipelines/PipelineInputsDialog.vue';
-import { PipelineInputs, pipelineInputsPort } from '@core/pipelines/pipeline-inputs';
+import { pageMessages } from '@core/ui/page-messages';
+import { translateUi } from '@core/i18n/ui-text';
+import {
+  PipelineInputs,
+  pipelineInputsPort,
+  rejectedPipelineValues,
+} from '@core/pipelines/pipeline-inputs';
 import RelationInput from '@core/relations/views/RelationInput.vue';
 import { RecordsApi } from '@core/records/records-api';
 import { MetadataApi } from '@core/metadata/metadata-api';
@@ -21,7 +28,7 @@ beforeEach(() => setActivePinia(createPinia()));
 
 vi.mock('@core/i18n/use-labels', () => ({
   useLabels: () => ({
-    t: (key: string) => key,
+    t: translateUi,
     field: (_object: string, key: string) => key,
     locale: ref('en'),
     timeZone: ref('UTC'),
@@ -88,6 +95,7 @@ function dialog(
   const loadMetadata = vi.fn(async (): Promise<ObjectDescriptor> => descriptor);
   const loadRecord = vi.fn(async (): Promise<RecordEnvelope> => row);
   const patches: unknown[] = [];
+  const retryErrors: ApiError[] = [];
   const inputs = new PipelineInputs();
   const http: IHttpClient = {
     async request(path, decoder, options) {
@@ -103,6 +111,8 @@ function dialog(
             undefined,
             { fields: required, conditions, fieldOrigins },
           );
+        const rejection = retryErrors.shift();
+        if (rejection) throw rejection;
         return decoder.parse({
           ...row,
           version: 2,
@@ -136,7 +146,18 @@ function dialog(
     view.unmount();
     cache.clear();
   });
-  return { view, row, cache, records, inputs, patches, loadMetadata, loadRecord, descriptor };
+  return {
+    view,
+    row,
+    cache,
+    records,
+    inputs,
+    patches,
+    retryErrors,
+    loadMetadata,
+    loadRecord,
+    descriptor,
+  };
 }
 
 it('retries the real record command with the persisted amount when the user undoes its proposed value', async () => {
@@ -317,4 +338,98 @@ it('cancels the visible and queued requests when its shell host unmounts', async
   ).toBe(true);
   expect(operation).toHaveBeenCalledTimes(2);
   expect(inputs.current.value).toBeUndefined();
+});
+
+function ruleFailure(field: string) {
+  return new ApiError(422, 'VALIDATION_FAILED', 'Заполните сумму больше нуля', undefined, {
+    validationMessage: {
+      key: 'recordFieldValidation',
+      values: ['Заполните сумму больше нуля'],
+      field,
+      row: null,
+    },
+  });
+}
+it.each(['correct', 'cancel'])(
+  'keeps the supplemental draft open after a validation refusal and lets the user %s',
+  async (action) => {
+    const { view, row, records, inputs, patches, retryErrors } = dialog();
+    retryErrors.push(ruleFailure('amount'));
+    const outcome = records
+      .update(row.objectKey, row.id, row.version, 'model-revision', { status: 'completed' })
+      .catch((error: unknown) => error);
+    await flushPromises();
+    const first = inputs.current.value;
+    const amount = view.get<HTMLInputElement>('input');
+    await amount.setValue('-4');
+    const button = (label: string) =>
+      view.findAll('button').find((button) => button.text() === label)!;
+    await button('Продолжить переход').trigger('click');
+    await flushPromises();
+    expect(inputs.current.value).toBe(first);
+    expect(amount.element.value).toBe('-4');
+    expect(amount.attributes('aria-invalid')).toBe('true');
+    expect([...pageMessages.values()]).toContainEqual(
+      expect.objectContaining({
+        color: 'error',
+        description: expect.stringContaining('Заполните сумму больше нуля'),
+      }),
+    );
+    if (action === 'cancel') {
+      await button('Отмена').trigger('click');
+      expect(await outcome).toMatchObject({ name: 'AbortError' });
+      expect(patches).toHaveLength(2);
+    } else {
+      await amount.setValue('10'); // The persisted amount undoes the rejected input.
+      await button('Продолжить переход').trigger('click');
+      expect(await outcome).toMatchObject({ version: 2 });
+      expect(patches[2]).toMatchObject({ values: { status: 'completed' } });
+      expect((patches[2] as { values: Record<string, unknown> }).values).not.toHaveProperty(
+        'amount',
+      );
+    }
+    expect(inputs.current.value).toBeUndefined();
+  },
+);
+
+it('returns a source-form rejection with the supplementary values for that same record', async () => {
+  const { view, row, records, inputs, retryErrors, descriptor } = dialog();
+  const form = mount(RecordForm, {
+    props: { descriptor, original: row.values, record: row },
+    global: {
+      provide: {
+        [recordsPort as symbol]: records,
+        [fieldsPort as symbol]: {
+          resolve: (field: Parameters<typeof runtime.resolve>[0]) => ({
+            ...runtime.resolve(field),
+            edit: input,
+          }),
+        },
+      },
+    },
+  });
+  cleanup.push(() => form.unmount());
+  const status = form.get('[data-field-key="status"] input');
+  await status.setValue('completed');
+  const rejection = ruleFailure('status');
+  retryErrors.push(rejection);
+  const outcome = records
+    .update(row.objectKey, row.id, row.version, 'model-revision', { status: 'completed' })
+    .catch((error: unknown) => error);
+  await flushPromises();
+  await view.get('input').setValue('45');
+  await view
+    .findAll('button')
+    .find((button) => button.text() === 'Продолжить переход')!
+    .trigger('click');
+  expect(await outcome).toBe(rejection);
+  expect(inputs.current.value).toBeUndefined();
+  expect(form.vm.reportError(rejection)).toBe(true);
+  await flushPromises();
+  expect(status.attributes('aria-invalid')).toBe('true');
+  expect(form.get<HTMLInputElement>('[data-field-key="amount"] input').element.value).toBe('45');
+  await status.setValue('approved');
+  expect(form.vm.collect()).toEqual({ status: 'approved', amount: 45 });
+  expect(rejectedPipelineValues(rejection, row.objectKey, row.id)).toEqual({ amount: 45 });
+  expect(rejectedPipelineValues(rejection, row.objectKey, crypto.randomUUID())).toBeUndefined();
 });

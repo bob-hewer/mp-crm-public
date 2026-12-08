@@ -264,6 +264,10 @@ watch(
           </p>
           <EnumOptionsEditor
             mode="catalog"
+            :published-keys="
+              catalogs.find((catalog) => catalog.id === draft?.id)?.items.map((item) => item.key) ??
+              []
+            "
             :config="{ options: draft.items }"
             :show-custom-options="false"
             :read-only="Boolean(draft.owner)"

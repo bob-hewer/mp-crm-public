@@ -12,6 +12,7 @@ from mp_crm.calculations.catalogue import CalculationCatalogue
 from mp_crm.fields.contact_migration import is_contact_projection
 from mp_crm.presentation.entity_ui import entity_ui
 from mp_crm.records.errors import fail_conflict, fail_definition
+from mp_crm.records.field_validation_metadata import validate_validation_paths
 from mp_crm.records.naming import physical_table_name
 from mp_crm.records.polymorphic_inverses import (
     incoming_polymorphic_fields,
@@ -372,11 +373,10 @@ def prepare_plan(  # noqa: PLR0913 - explicit publication inputs
         for item in CalculationCatalogue(tuple(candidates.values())).definitions
     }
     _validate_views(tuple(candidates.values()))
-    RelationGraph(tuple(candidates.values()))
+    graph = RelationGraph(tuple(candidates.values()))
+    validate_validation_paths(tuple(candidates.values()), graph)
     old_relations = RelationGraph(existing).declared()
-    new_relation_ids = {
-        item.id for item in RelationGraph(tuple(candidates.values())).declared()
-    }
+    new_relation_ids = {item.id for item in graph.declared()}
     deleted_relations = frozenset(
         item.id for item in old_relations if item.id not in new_relation_ids
     )

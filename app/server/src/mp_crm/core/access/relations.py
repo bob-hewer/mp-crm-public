@@ -9,7 +9,7 @@ from mp_crm.core.access.errors import AccessDeniedError, PolicyConflictError
 from mp_crm.core.access.model_revision import require_model_revision
 from mp_crm.core.access.models import RecordPage, RecordQuery
 from mp_crm.core.access.record_values import RelationValueChange
-from mp_crm.core.access.relation_access import require_endpoint_read
+from mp_crm.core.access.relation_access import ownership_endpoint, require_endpoint_read
 from mp_crm.core.access.relation_ports import RelationPorts
 from mp_crm.core.access.relation_request import (
     RelationAddress,
@@ -17,9 +17,14 @@ from mp_crm.core.access.relation_request import (
     RelationRequest,
 )
 from mp_crm.core.access.relation_target import relation_target_key
+from mp_crm.core.access.unique_candidates import unique_candidate_plans
 from mp_crm.core.contracts.value_shapes import is_string_object
 from mp_crm.presentation.entity_ui import task_context_enabled
-from mp_crm.records.errors import fail_value
+from mp_crm.records.errors import (
+    LocalizedValidationError,
+    RequiredFieldError,
+    fail_value,
+)
 from mp_crm.records.models import RecordResult
 from mp_crm.records.selection import (
     RelatedTo,
@@ -339,7 +344,7 @@ class AuthorizedRelations:
         async def operation() -> RecordPage:
             endpoint = await self._endpoint(actor_id, address)
             decision = await self._read_anchor(actor_id, endpoint)
-            ownership = self._ownership(endpoint)
+            ownership = ownership_endpoint(endpoint)
             if ownership and endpoint.reverse:
                 fail_value("Ownership must use its canonical source endpoint")
             action = "assign" if ownership else "relate"
@@ -349,7 +354,7 @@ class AuthorizedRelations:
             if (
                 field is None
                 or not decision.field_writable(field, "update")
-                or decision.definition.field(field).editability != "editable"
+                or not decision.definition.field(field).potentially_editable
             ):
                 raise AccessDeniedError
             target_key = relation_target_key(endpoint, related_object)
@@ -414,12 +419,13 @@ class AuthorizedRelations:
         *,
         selected: tuple[RecordReference, ...] = (),
         selected_ids: tuple[UUID, ...] | None = None,
+        unique_context: dict[str, object] | None = None,
         allowed_ids: tuple[UUID, ...] | None = None,
     ) -> RecordPage:
         """Authorize a picker before an anchor exists; never bypass target ACL."""
 
         async def operation() -> RecordPage:
-            _decision, endpoint, target = await self._draft_endpoint(
+            decision, endpoint, target = await self._draft_endpoint(
                 actor_id, object_key, field_key, related_object
             )
             return await self._queries.page(
@@ -434,6 +440,7 @@ class AuthorizedRelations:
                     selected
                     if selected_ids is None
                     else tuple(RecordReference(target, item) for item in selected_ids),
+                    unique_candidate_plans(decision, field_key, unique_context),
                 ),
             )
 
@@ -490,13 +497,6 @@ class AuthorizedRelations:
 
         return await self._uow.execute(operation, read=True)
 
-    @staticmethod
-    def _ownership(endpoint: RelationEndpoint) -> bool:
-        return endpoint.relation.spec.source_field in {
-            endpoint.relation.source.owner_field,
-            endpoint.relation.source.group_field,
-        }
-
     async def _authorize_plan(
         self,
         actor_id: UUID,
@@ -505,7 +505,7 @@ class AuthorizedRelations:
     ) -> None:
         endpoint = plan.endpoint
         decision = await self._read_anchor(actor_id, endpoint)
-        ownership = self._ownership(endpoint)
+        ownership = ownership_endpoint(endpoint)
         if ownership and endpoint.reverse:
             fail_value("Ownership must be changed from its canonical source endpoint")
         action = "assign" if ownership else "relate"
@@ -515,7 +515,7 @@ class AuthorizedRelations:
             fail_value("Inverse mutation requires a declared targetField")
         if (
             not decision.field_writable(endpoint.field, "update")
-            or decision.definition.field(endpoint.field).editability != "editable"
+            or not decision.definition.field(endpoint.field).potentially_editable
         ):
             raise AccessDeniedError
         others = set(plan.removed + plan.added)
@@ -560,7 +560,9 @@ class AuthorizedRelations:
                     other, tuple(record_ids), archived=archived
                 )
 
-    async def mutate(self, actor_id: UUID, command: RelationRequest) -> RelationChange:
+    async def mutate(
+        self, actor_id: UUID, command: RelationRequest, *, standalone: bool = False
+    ) -> RelationChange:
         address = command.address
         anchor = address.anchor
         expected_version, model_revision, operation, target = (
@@ -579,7 +581,7 @@ class AuthorizedRelations:
             await self._scope.require(
                 decision,
                 anchor.record_id,
-                "assign" if self._ownership(endpoint) else "relate",
+                "assign" if ownership_endpoint(endpoint) else "relate",
             )
             await self._scope.require(decision, anchor.record_id, "update")
             if target is not None:
@@ -592,6 +594,8 @@ class AuthorizedRelations:
 
             async def guard(plan: RelationPlan) -> None:
                 await self._authorize_plan(actor_id, plan, target)
+                if standalone and plan.removed:
+                    await self._require_remaining_links(plan)
 
             # Ownership transfer may remove access. Do not return newly hidden record
             # fields.
@@ -611,6 +615,37 @@ class AuthorizedRelations:
             )
 
         return await self._uow.execute(apply)
+
+    async def _require_remaining_links(self, plan: RelationPlan) -> None:
+        # The database checks required edges at transaction commit so composed
+        # writes can replace them later. A standalone command has its final delta.
+        endpoint = plan.endpoint
+        field = endpoint.field
+        if field is None:
+            return
+        if (
+            endpoint.definition.field(field).always_required
+            and not plan.added
+            and set(await self._repository.current(endpoint)) <= set(plan.removed)
+        ):
+            raise RequiredFieldError(field, relation=True, empty=True)
+        for previous in plan.removed:
+            opposite = RelationEndpoint(
+                endpoint.relation, previous, not endpoint.reverse
+            )
+            other_field = opposite.field
+            if (
+                other_field is not None
+                and opposite.definition.field(other_field).always_required
+                and set(await self._repository.current(opposite)) <= {endpoint.anchor}
+            ):
+                key = "apiValidationRequiredInverseRelation"
+                reason = "The related record requires this link"
+                raise LocalizedValidationError(
+                    key,
+                    reason,
+                    field=field,
+                )
 
     async def expand_record_deltas(
         self,
@@ -708,12 +743,9 @@ class AuthorizedRelations:
             if field is None:
                 fail_value("Inline relation replacement requires a declared field")
             action = command.action
-            if not decision.field_writable(field, action) or decision.definition.field(
-                field
-            ).editability not in (
-                {"editable", "read_only_after_create"}
-                if action == "create"
-                else {"editable"}
+            if (
+                not decision.field_writable(field, action)
+                or not decision.definition.field(field).potentially_editable
             ):
                 raise AccessDeniedError
             if command.action == "update":
@@ -721,9 +753,9 @@ class AuthorizedRelations:
                 await self._scope.require(
                     decision,
                     record.id,
-                    "assign" if self._ownership(plan.endpoint) else "relate",
+                    "assign" if ownership_endpoint(plan.endpoint) else "relate",
                 )
-            elif self._ownership(plan.endpoint):
+            elif ownership_endpoint(plan.endpoint):
                 # Automatic self-owner uses initialize_owner. Explicit owner/group
                 # selection requires the same assignment grant as later edits.
                 decision.require("assign")

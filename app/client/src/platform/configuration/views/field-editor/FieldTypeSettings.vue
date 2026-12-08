@@ -6,7 +6,7 @@ import ExpressionFieldSettings from './ExpressionFieldSettings.vue';
 const model = useFieldEditorContext();
 </script>
 <template>
-  <fieldset :disabled="!model.canEdit('config')" class="space-y-4">
+  <fieldset :disabled="!model.canEdit('config')" class="field-settings-grid">
     <FieldOptionSourceSettings
       v-if="
         !model.derived.value &&
@@ -15,6 +15,7 @@ const model = useFieldEditorContext();
         )
       "
       :config="model.field.value.config ?? {}"
+      :published-option-keys="model.publishedOptionKeys.value"
       :catalogs="model.catalogs.value"
       :type="model.field.value.type"
       @change="model.field.value.config = $event"
@@ -32,6 +33,7 @@ const model = useFieldEditorContext();
     <FieldConfigEditor
       v-else-if="!model.derived.value"
       :key="model.field.value.type"
+      :published-option-keys="model.publishedOptionKeys.value"
       :type="model.field.value.type"
       :config="model.field.value.config ?? {}"
       @change="model.field.value.config = $event"

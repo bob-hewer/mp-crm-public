@@ -312,7 +312,7 @@ watch(
 </script>
 
 <template>
-  <div class="space-y-3">
+  <div class="field-settings-grid">
     <ExpressionInput
       ref="editor"
       raw

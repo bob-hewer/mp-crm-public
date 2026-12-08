@@ -42,11 +42,13 @@ class Interpreter:
         budget: Budget,
         *,
         strict_arithmetic: bool = False,
+        reject_zero_division: bool = False,
         evaluation_time: datetime | None = None,
     ) -> None:
         self.references = references
         self.budget = budget
         self.strict_arithmetic = strict_arithmetic
+        self.reject_zero_division = reject_zero_division
         self.evaluation_time = evaluation_time
 
     def expression(self, node: Expression, locals_: dict[str, Local]) -> object:
@@ -112,6 +114,13 @@ class Interpreter:
         if operator == "||" and left is True:
             return True
         right = self.expression(node.children[1], locals_)
+        if (
+            self.reject_zero_division
+            and operator in {"/", "%"}
+            and (right is None or right == 0)
+        ):
+            message = "Division by zero"
+            raise CalculationError(message)
         return binary(operator, left, right, strict_arithmetic=self.strict_arithmetic)
 
     def block(

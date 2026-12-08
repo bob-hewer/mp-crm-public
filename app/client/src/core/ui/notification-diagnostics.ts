@@ -45,13 +45,6 @@ function validationMessages(value: unknown): ValidationMessage[] {
   return parsed.success ? parsed.data : [];
 }
 
-export function localizedValidationIssues(value: unknown) {
-  return validationMessages(value).map(({ field, key }) => {
-    const text = translateUi(key);
-    return { field, text: text === key ? translateUi('apiValidationGeneral') : text };
-  });
-}
-
 export function formatDiagnosticValidation(message: ValidationMessage): string {
   const text = translateUi(message.key);
   const reason =

@@ -16,7 +16,11 @@ import {
   relationsPort,
 } from '@core/runtime/ports';
 import type { RecordEnvelope } from '@core/records/contracts';
-import type { ObjectDescriptor, RelationDescriptor } from '@core/metadata/contracts';
+import type {
+  FieldDescriptor,
+  ObjectDescriptor,
+  RelationDescriptor,
+} from '@core/metadata/contracts';
 import { fieldEditingPort } from '@core/fields/field-editing';
 import { fieldAddressKey } from '@core/fields/field-highlight';
 import { inlineDraftContext } from '@core/forms/inline-draft-context';
@@ -26,8 +30,13 @@ import {
   createCollectionPreview,
 } from '@core/ui/collection-preview-context';
 
-function integratedSection(count = 51, writable = true, controlOnly = false) {
-  const metadata = object([field('related', 'relation_many')]);
+function integratedSection(
+  count = 51,
+  writable = true,
+  controlOnly = false,
+  rules?: FieldDescriptor['rules'],
+) {
+  const metadata = object([field('name'), field('related', 'relation_many', { rules })]);
   metadata.modelRevision = 'a'.repeat(64);
   metadata.actions.update = writable;
   const relation: RelationDescriptor = {
@@ -480,6 +489,26 @@ describe('relation picker selection lifecycle', () => {
       expect(view.emitted('pending')).toBeUndefined();
     },
   );
+  it('updates visibility, editability and requiredness of the mounted relation on the record card', async () => {
+    const test = integratedSection(1, true, false, {
+      visible: [{ field: 'name', op: 'eq', value: 'Hidden' }],
+      editable: [{ field: 'name', op: 'eq', value: 'Locked' }],
+      required: [{ field: 'name', op: 'eq', value: 'Required' }],
+    });
+    const setName = async (name: string) => {
+      test.source.value = { ...test.source.value, values: { name } };
+      await flushPromises();
+    };
+    await setName('Hidden');
+    expect(view.find('[data-field-key="related"]').exists()).toBe(false);
+    await setName('Locked');
+    expect(view.get('[data-field-key="related"]').isVisible()).toBe(true);
+    expect(view.findComponent(RelationInput).exists()).toBe(false);
+    await setName('Required');
+    expect(view.getComponent(RelationInput).props('field').required).toBe(true);
+    await setName('Optional');
+    expect(view.getComponent(RelationInput).props('field').required).toBe(false);
+  });
   it('hydrates a restored search-only control draft without discarding its typed search', async () => {
     const test = integratedSection(51, true, true);
     await flushPromises();

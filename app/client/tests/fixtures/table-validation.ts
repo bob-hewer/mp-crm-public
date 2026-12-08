@@ -109,7 +109,14 @@ app.provide(recordUpdateCommand, {
   objectKey: metadata.key,
   async update(record, values) {
     if (values['email'] === 'taken@example.com')
-      throw new ApiError(422, 'VALIDATION_FAILED', 'Этот email уже используется');
+      throw new ApiError(422, 'VALIDATION_FAILED', 'Этот email уже используется', undefined, {
+        validationMessage: {
+          key: 'recordFieldValidation',
+          values: ['Этот email уже используется'],
+          field: 'email',
+          row: null,
+        },
+      });
     return { ...record, version: record.version + 1, values: { ...record.values, ...values } };
   },
   committed(record) {

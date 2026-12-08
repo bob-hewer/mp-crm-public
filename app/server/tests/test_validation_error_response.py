@@ -182,6 +182,10 @@ def test_domain_field_rule_is_copyable_without_the_submitted_value() -> None:
             "field": "expected_version",
         }
     ]
+    error = response.json()["error"]
+    assert error["title"] == "Validation error"
+    assert error["severity"] == "error"
+    assert error["description"] == error["message"]
     assert "-923" not in response.text
 
 

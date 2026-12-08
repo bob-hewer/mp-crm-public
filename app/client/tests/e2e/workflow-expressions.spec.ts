@@ -525,6 +525,12 @@ test('read filters retain a computed operand after applying and reopening the sh
   await expect(dialog.locator('button[aria-pressed]')).toHaveCount(1);
   const fx = dialog.getByRole('button', { name: 'quantity: выражение', exact: true });
   const literalFrame = dialog.locator('.condition-value > .field-segments');
+  const row = dialog.locator('.settings-filter-columns');
+  const controls = await row.locator(':scope > :visible').all();
+  controls.push(dialog.getByRole('button', { name: 'Удалить условие или блок' }));
+  const tops = await Promise.all(controls.map(async (control) => (await control.boundingBox())!.y));
+  expect(tops).toHaveLength(4);
+  expect(Math.max(...tops) - Math.min(...tops)).toBeLessThan(2);
   await expect(dialog.locator('.field-segments .field-segments')).toHaveCount(0);
   await expectRightmostFx(literalFrame, fx);
   await fx.click();

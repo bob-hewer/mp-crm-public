@@ -148,7 +148,11 @@ def validate(
 
 
 def result(
-    source: str, values: Mapping[str, object], *, strict_arithmetic: bool = False
+    source: str,
+    values: Mapping[str, object],
+    *,
+    strict_arithmetic: bool = False,
+    reject_errors: bool = False,
 ) -> object:
     try:
         return evaluate(
@@ -156,9 +160,10 @@ def result(
             {PREFIX + key: values.get(key) for key in paths(source)},
             Budget(),
             strict_arithmetic=strict_arithmetic,
+            reject_zero_division=reject_errors,
         )
     except CalculationError as error:
-        if strict_arithmetic:
+        if reject_errors or strict_arithmetic:
             fail_value(str(error))
         # An unavailable row value is SQL NULL. Invalid syntax/types were rejected
         # when validating the plan.

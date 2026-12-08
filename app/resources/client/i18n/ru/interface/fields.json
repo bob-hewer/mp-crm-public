@@ -2,6 +2,7 @@
   "fieldsRelativePastDuration": "{value1} {value2} назад",
   "fieldsRelativeFutureDuration": "через {value1} {value2}",
   "activateNamedOption": "Активировать вариант {value1}",
+  "fieldsDeleteOption": "Удалить вариант «{value1}»",
   "deactivateNamedOption": "Деактивировать вариант {value1}",
   "durationDaysHoursMinutes": "{value1} д, {value2} ч, {value3} м",
   "fieldsDurationDayShort": "дн.",

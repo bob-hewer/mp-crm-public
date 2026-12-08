@@ -3,6 +3,7 @@
 import hashlib
 import re
 from typing import Never
+from uuid import UUID, uuid5
 
 from mp_crm.core.contracts.value_shapes import is_object_array, is_string_object
 from mp_crm.fields.catalogue import ARRAY_TYPES, TEXT_TYPES
@@ -67,6 +68,10 @@ def storage_indexes(definition: ObjectDefinition) -> tuple[IndexDefinition, ...]
                 )
             )
     return (*definition.indexes, *generated)
+
+
+def relation_unique_table_name(object_id: UUID, index_key: str) -> str:
+    return "rel_unique_" + uuid5(object_id, "unique:" + index_key).hex
 
 
 def physical_index_name(object_key: str, index_key: str) -> str:

@@ -37,7 +37,7 @@ import {
 
 // This fixture owns its entire transport and persists only in this browser tab.
 const storageKey = 'object-relations-authoring';
-const initial: ConfigurationBundle = {
+let initial: ConfigurationBundle = {
   formatVersion: 1,
   entities: [
     {
@@ -114,6 +114,29 @@ const initial: ConfigurationBundle = {
   },
 };
 const scenario = new URLSearchParams(location.search);
+if (scenario.has('option-catalog')) {
+  initial = {
+    ...initial,
+    formatVersion: 2,
+    catalogs: [
+      {
+        id: '00000000-0000-4000-8000-000000000001',
+        key: 'urgency',
+        label: 'Urgency',
+        active: true,
+        items: [
+          {
+            id: '00000000-0000-4000-8000-000000000002',
+            key: 'high',
+            label: 'High',
+            active: true,
+            order: 0,
+          },
+        ],
+      },
+    ],
+  };
+}
 if (scenario.has('duplicate-set')) {
   const order = initial.entities.find((entity) => entity.key === 'Order')!;
   order.fields['code'] = { type: 'short_text' };
@@ -153,6 +176,37 @@ if (scenario.has('expression-rollup')) {
   initial.translations['ru']!.entities.ServiceItem!.fields['netPrice'] = 'Цена без налога';
   initial.translations['ru']!.entities.ServiceItem!.fields['code'] = 'Код услуги';
 }
+if (scenario.has('allocation-validation')) {
+  const serviceItem = initial.entities.find((entity) => entity.key === 'ServiceItem')!;
+  serviceItem.fields['amount'] = { type: 'currency' };
+  serviceItem.fields['dueAmount'] = { type: 'expression', config: { source: '[amount]' } };
+  initial.entities.push(
+    {
+      formatVersion: 2,
+      key: 'PaymentItem',
+      titleField: 'name',
+      fields: {
+        name: { type: 'short_text' },
+        amount: { type: 'currency' },
+        serviceItem: { type: 'relation', storage: 'relation' },
+      },
+      relations: {
+        serviceItem: { kind: 'many_to_one', sourceField: 'serviceItem', target: 'ServiceItem' },
+      },
+    },
+    {
+      formatVersion: 2,
+      key: 'Payment',
+      titleField: 'name',
+      fields: {
+        name: { type: 'short_text' },
+        status: { type: 'enum', config: { options: ['DRAFT', 'COMPLETED'] } },
+        items: { type: 'relation_many', storage: 'relation' },
+      },
+      relations: { items: { kind: 'one_to_many', sourceField: 'items', target: 'PaymentItem' } },
+    },
+  );
+}
 const stored = sessionStorage.getItem(storageKey);
 let current = stored ? exportSchema.parse(JSON.parse(stored)) : { revision: '1', bundle: initial };
 Reflect.set(window, 'objectRelationsFixtureSnapshot', () => cloneJson(current.bundle));
@@ -166,6 +220,8 @@ const http: IHttpClient = {
         fieldSettingsPolicy: {},
         types: [
           { key: 'short_text', formula: false },
+          { key: 'string_array', formula: false },
+          { key: 'multi_url', formula: false },
           { key: 'integer', formula: true },
           { key: 'uuid', formula: false },
           { key: 'auto_number', formula: false },
@@ -214,11 +270,14 @@ const http: IHttpClient = {
           Object.entries(entity.fields).map(([fieldKey, source]) => {
             const numericExpression = key === 'ServiceItem' && fieldKey === 'netPrice';
             return field(fieldKey, source.type, {
-              resultType: numericExpression
-                ? 'decimal'
-                : source.type === 'expression'
-                  ? 'short_text'
-                  : source.type,
+              resultType:
+                key === 'ServiceItem' && fieldKey === 'dueAmount'
+                  ? 'currency'
+                  : numericExpression
+                    ? 'decimal'
+                    : source.type === 'expression'
+                      ? 'short_text'
+                      : source.type,
               config: { ...source.config, ...(numericExpression ? { precision: 12 } : {}) },
             });
           }),
@@ -384,7 +443,10 @@ app.provide(resourcesPort, new ResourcesApi(http));
 app.provide(preferencesPort, new PreferencesApi(http));
 const router = createRouter({
   history: createMemoryHistory(),
-  routes: [{ path: '/', component: Harness }],
+  routes: [
+    { path: '/', component: Harness },
+    { path: '/catalogs', name: 'catalogs', component: Harness },
+  ],
 });
 app.use(router);
 app.use(ui);

@@ -14,6 +14,7 @@ import { parseTime } from '@internationalized/date';
 import UCheckbox from '@nuxt/ui/components/Checkbox.vue';
 import UButton from '@nuxt/ui/components/Button.vue';
 import FieldErrorTooltip from '@core/ui/FieldErrorTooltip.vue';
+import { useInlineRecordValidation } from '@core/forms/record-validation';
 import { publicErrorDescription } from '@core/ui/notification-diagnostics';
 import { LocalizedError } from '@core/i18n/localized-error';
 import { effectiveZone } from '@core/fields/handlers/temporal-handler';
@@ -39,6 +40,7 @@ const props = withDefaults(
 );
 const emit = defineEmits<{ change: [values: RecordValues]; invalid: [value: boolean] }>();
 const labels = useLabels();
+const validation = useInlineRecordValidation(() => props.metadata.key);
 const actions = useRecordActions();
 const zone = effectiveZone(labels.timeZone.value);
 const base = props.record?.values ?? props.initialValues ?? {};
@@ -159,12 +161,15 @@ const allowOpenEnd = computed(() =>
     spec.endField && endField.value && !endField.value.required && !durationField.value?.required,
   ),
 );
+const fieldIssue = (key?: string) => (key ? validation.issues[key] : undefined);
+const rangeIssue = computed(() => fieldIssue(spec.startField) || fieldIssue(spec.endField));
+const durationIssue = computed(() => fieldIssue(spec.durationField));
 const validationError = computed(() =>
   dateIncomplete.value
     ? labels.t('invalidDate')
     : durationIncomplete.value
       ? labels.t('invalidValue')
-      : error.value,
+      : error.value || rangeIssue.value || durationIssue.value || fieldIssue(spec.allDayField),
 );
 watch(validationError, (reason) => emit('invalid', Boolean(reason)));
 onBeforeUnmount(() => {
@@ -223,6 +228,7 @@ async function persist(values: RecordValues) {
   }
   const previous = props.record.version > committed.version ? props.record : committed;
   if (Object.entries(values).every(([key, value]) => previous.values[key] === value)) return;
+  for (const key of Object.keys(values)) validation.clear(key);
   failedValues.value = values;
   const revision = dateRevision;
   let superseded = false;
@@ -246,10 +252,16 @@ async function persist(values: RecordValues) {
     return;
   }
   if (!saved) throw new LocalizedError('inlineSaveFailed');
+  for (const key of Object.keys(values)) validation.accepted(key);
   committed = saved;
   failedValues.value = undefined;
 }
 function reportError(reason: unknown) {
+  if (
+    validation.report(reason, Object.keys(failedValues.value ?? {})[0]) &&
+    Object.keys(validation.issues).length
+  )
+    return;
   error.value =
     reason instanceof RangeError ? labels.t('invalidDate') : publicErrorDescription(reason);
 }
@@ -378,7 +390,7 @@ async function save() {
       <UFormField
         v-if="startField && endField"
         :label="labels.t(spec.endField ? 'scheduleDate' : 'scheduleStartDate')"
-        :error="error || (startIncomplete ? validationError : undefined)"
+        :error="error || rangeIssue || (startIncomplete ? validationError : undefined)"
         :ui="{ error: 'sr-only' }"
         :size="size"
         class="min-w-0"
@@ -391,7 +403,7 @@ async function save() {
           :input="date"
           all-day
           :disabled="!writable"
-          :invalid="Boolean(error)"
+          :invalid="Boolean(error || rangeIssue)"
           :described-by="error ? errorId : undefined"
           :label="labels.t('scheduleStartDate')"
           @change="changeDate(String($event).slice(0, 10))"
@@ -408,7 +420,7 @@ async function save() {
           :allow-open-end="allowOpenEnd"
           all-day
           :disabled="!writable"
-          :invalid="Boolean(error)"
+          :invalid="Boolean(error || rangeIssue)"
           :described-by="error ? errorId : undefined"
           :label="labels.t('scheduleDate')"
           @range="
@@ -424,7 +436,7 @@ async function save() {
       </UFormField>
       <UFormField
         v-if="durationField && !dateOnly"
-        :error="error || (durationIncomplete ? validationError : undefined)"
+        :error="error || durationIssue || (durationIncomplete ? validationError : undefined)"
         :ui="{
           error: 'sr-only',
           labelWrapper: allDay ? '@min-[21rem]:@max-[26rem]:justify-end' : undefined,
@@ -440,7 +452,7 @@ async function save() {
           :input="durationInput"
           :all-day="allDay"
           :disabled="!writable || dateIncomplete"
-          :invalid="Boolean(error)"
+          :invalid="Boolean(error || durationIssue)"
           :described-by="error ? errorId : undefined"
           @change="changeDuration"
           @pending="durationIncomplete = $event.invalid === true"
@@ -454,7 +466,8 @@ async function save() {
         v-model="allDay"
         :label="labels.t('allDayField')"
         :disabled="!writable || dateIncomplete"
-        :aria-invalid="error ? true : undefined"
+        :aria-invalid="error || fieldIssue(spec.allDayField) ? true : undefined"
+        :color="fieldIssue(spec.allDayField) ? 'error' : undefined"
         :aria-describedby="error ? errorId : undefined"
       />
       <UFormField
@@ -463,7 +476,9 @@ async function save() {
         :size="size"
         class="min-w-0"
         :error="
-          error || (clockIncomplete.start || clockIncomplete.end ? validationError : undefined)
+          error ||
+          rangeIssue ||
+          (clockIncomplete.start || clockIncomplete.end ? validationError : undefined)
         "
         :ui="{ error: 'sr-only' }"
       >
@@ -492,9 +507,28 @@ async function save() {
             :locale="labels.locale.value"
             :aria-label="labels.t(part === 'start' ? 'startTimeField' : 'endTimeField')"
             :disabled="!writable"
-            :aria-invalid="Boolean(error || clockIncomplete[part]) || undefined"
-            :color="error || clockIncomplete[part] ? 'error' : undefined"
-            :highlight="Boolean(error || clockIncomplete[part] || activeTime === part)"
+            :aria-invalid="
+              Boolean(
+                error ||
+                fieldIssue(part === 'start' ? spec.startField : spec.endField) ||
+                clockIncomplete[part],
+              ) || undefined
+            "
+            :color="
+              error ||
+              fieldIssue(part === 'start' ? spec.startField : spec.endField) ||
+              clockIncomplete[part]
+                ? 'error'
+                : undefined
+            "
+            :highlight="
+              Boolean(
+                error ||
+                fieldIssue(part === 'start' ? spec.startField : spec.endField) ||
+                clockIncomplete[part] ||
+                activeTime === part,
+              )
+            "
             :aria-describedby="error ? errorId : undefined"
             :model-value="parseTime(part === 'start' ? time : finish)"
             @update:model-value="
@@ -523,7 +557,7 @@ async function save() {
           (allDay || (last && (last !== date || endIncomplete)))
         "
         :label="labels.t('scheduleEndDate')"
-        :error="error || (endIncomplete ? validationError : undefined)"
+        :error="error || fieldIssue(spec.endField) || (endIncomplete ? validationError : undefined)"
         :ui="{ error: 'sr-only' }"
         :size="size"
         class="min-w-0"
@@ -535,7 +569,7 @@ async function save() {
           :input="endInput"
           all-day
           :disabled="!writable"
-          :invalid="Boolean(error)"
+          :invalid="Boolean(error || fieldIssue(spec.endField))"
           :described-by="error ? errorId : undefined"
           :label="labels.t('scheduleEndDate')"
           @change="last = String($event).slice(0, 10)"

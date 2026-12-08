@@ -12,6 +12,7 @@ import RecordField from './RecordField.vue';
 import FieldValue from '@core/fields/FieldValue.vue';
 import RecordFieldShell from '@core/ui/RecordFieldShell.vue';
 import AppIcon from '@core/ui/AppIcon.vue';
+import { recordValidationContext } from '@core/forms/record-validation';
 import { inlineDraftContext } from '@core/forms/inline-draft-context';
 import PreviewFieldValue from '@core/forms/PreviewFieldValue.vue';
 import { recordFieldValue } from '@core/layouts/record-layout';
@@ -27,6 +28,7 @@ const props = defineProps<{
 }>();
 const labels = useLabels();
 const { values, editable } = useInlineRecordField(props);
+const validation = inject(recordValidationContext, undefined);
 const draft = inject(inlineDraftContext, undefined);
 const root = ref<HTMLElement>();
 const trigger = ref<InstanceType<typeof UButton>>();
@@ -181,11 +183,15 @@ provide(collectionPreviewContext, {
     <RecordFieldShell
       v-if="previewed"
       compact
+      :aria-invalid="validation?.issues[field.key] ? true : undefined"
       :address="{ objectKey: metadata.key, recordId: record.id, fieldKey: field.key }"
       :data-field-key="field.key"
       :data-field-type="field.resultType"
       class="table-value-preview min-w-0 grow"
-      :class="{ 'table-collection-preview': collection }"
+      :class="{
+        'table-collection-preview': collection,
+        'ring ring-inset ring-error': validation?.issues[field.key],
+      }"
     >
       <FieldValue :field="field" :value="previewValue" :object-key="metadata.key" />
     </RecordFieldShell>
@@ -212,6 +218,8 @@ provide(collectionPreviewContext, {
           :ui="{ base: 'rounded-none focus-visible:outline-0' }"
           class="table-value-preview__edit"
           :aria-label="labels.field(metadata.key, field.key)"
+          :aria-invalid="validation?.issues[field.key] ? true : undefined"
+          :class="{ 'ring ring-inset ring-error': validation?.issues[field.key] }"
           @pointerdown.prevent
           @focus="startEdit(false)"
           @keydown.esc="if (handingOffFocus) finishEdit();"

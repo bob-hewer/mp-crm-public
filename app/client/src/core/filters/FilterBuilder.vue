@@ -13,8 +13,13 @@ defineProps<{
   label?: string;
   size?: 'sm' | 'md';
   embedded?: boolean;
+  invalid?: boolean;
 }>();
-const emit = defineEmits<{ 'update:modelValue': [Filter[]] }>();
+const emit = defineEmits<{
+  'update:modelValue': [Filter[]];
+  closed: [];
+  subjectScope: [scope: string];
+}>();
 </script>
 <template>
   <FilterBuilderEditor
@@ -25,6 +30,11 @@ const emit = defineEmits<{ 'update:modelValue': [Filter[]] }>();
     :label="label"
     :size="size"
     :embedded="embedded"
+    :invalid="invalid"
+    @subject-scope="emit('subjectScope', $event)"
+    @closed="emit('closed')"
     @update:model-value="emit('update:modelValue', $event)"
-  />
+  >
+    <template v-if="$slots.settings" #settings><slot name="settings" /></template>
+  </FilterBuilderEditor>
 </template>

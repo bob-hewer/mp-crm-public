@@ -40,9 +40,10 @@ if TYPE_CHECKING:
 
     from mp_crm.calculations.catalogue import CalculationCatalogue
     from mp_crm.calculations.engine import Witness
+    from mp_crm.calculations.expression_state import ExpressionState
     from mp_crm.core.execution.task_deadline_jobs import TaskDeadlineJobs
     from mp_crm.orm.unit_of_work import SqlAlchemyUnitOfWork
-    from mp_crm.records.models import ObjectDefinition, RecordResult
+    from mp_crm.records.models import FieldDefinition, ObjectDefinition, RecordResult
     from mp_crm.records.registry import Registry
     from mp_crm.records.selection import RecordSelection
     from mp_crm.records.task_deadline import ScheduleOrigin
@@ -264,7 +265,10 @@ class CalculationRuntime:
         await notify_records(self._uow.session, dict(virtual), relations={})
 
     async def preview(
-        self, row: RecordResult, replacements: tuple[RelationReplacement, ...]
+        self,
+        row: RecordResult,
+        replacements: tuple[RelationReplacement, ...],
+        related_drafts: tuple[RecordResult, ...] = (),
     ) -> CalculationPreview:
         catalogue = await self.catalogue()
         source = DraftCalculationSource(
@@ -273,21 +277,38 @@ class CalculationRuntime:
             ),
             row,
             replacements,
+            related_drafts,
         )
+        # Temporary until the ORM can evaluate proposed rows and edges together.
+        draft_refs = frozenset(
+            RecordReference(draft.object_key, draft.id)
+            for draft in (row, *related_drafts)
+            if draft.draft_record_id is not None or draft.id.int == 0
+        )
+        stored_expression_state = ExpressionStates(self._uow.session).load
+
+        async def expression_state(
+            reference: RecordReference, field: FieldDefinition
+        ) -> ExpressionState | None:
+            if reference in draft_refs:
+                return None
+            return await stored_expression_state(reference, field)
+
         engine = CalculationEngine(
             catalogue,
             source,
             self._budget(),
             options=EvaluationOptions(
                 lookup_state=LookupStates(self._uow.session).load,
-                expression_state=ExpressionStates(self._uow.session).load,
+                expression_state=expression_state,
                 new_expression_record=RecordReference(row.object_key, row.id)
                 if row.id.int == 0
                 else None,
                 copy_targets=frozenset(
-                    (RecordReference(row.object_key, row.id), key)
+                    (RecordReference(draft.object_key, draft.id), key)
+                    for draft in (row, *related_drafts)
                     for object_key, key in catalogue.nodes
-                    if object_key == row.object_key
+                    if object_key == draft.object_key
                 ),
             ),
         )

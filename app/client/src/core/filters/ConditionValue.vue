@@ -16,7 +16,8 @@ import { sessionPort } from '@core/runtime/ports';
 import { requireInjection } from '@core/runtime/injection';
 import { useLabels } from '@core/i18n/use-labels';
 import type { FilterDraft } from './filter-draft';
-import { contextLabels } from './dynamic-value';
+import { contextLabels, newConditionExpression } from './dynamic-value';
+import ExpressionInsertMenu from '@core/ui/ExpressionInsertMenu.vue';
 import ExpressionToggle from '@core/ui/ExpressionToggle.vue';
 import DynamicValueMenu from './DynamicValueMenu.vue';
 import RelationFilterInput from './RelationFilterInput.vue';
@@ -43,7 +44,16 @@ function focusFx() {
 }
 defineExpose({ focusFx });
 async function toggleExpression() {
-  row.value.dynamic = row.value.dynamic ? undefined : { $expr: '' };
+  row.value.dynamic = row.value.dynamic
+    ? undefined
+    : {
+        $expr: newConditionExpression(
+          '',
+          props.field.resultType,
+          row.value.op,
+          props.metadata.filterCapabilities?.defaultExpressionVersion,
+        ),
+      };
   row.value.sourceField = undefined;
   await nextTick();
   if (expression.value) expression.value.focus();
@@ -82,8 +92,13 @@ const sourceLabel = computed(() => {
       ? now.toPlainDate().toString()
       : now.toPlainDateTime().toString({ smallestUnit: 'second' });
   }
-  const anchor = props.sourceFields?.find((field) => field.value === value.$field);
-  if (anchor && !value.$scope) return `${anchor.label} · ${value.$field}`;
+  const anchor = props.sourceFields?.find(
+    (field) =>
+      field.value === value.$field &&
+      field.objectKey === value.$object &&
+      field.scope === value.$scope,
+  );
+  if (anchor && value.$scope !== 'record') return `${anchor.label} · ${value.$field}`;
   const [relation, field] = value.$field.split('.');
   return field
     ? `${labels.field(props.metadata.key, relation!)} — ${value.$object ? labels.field(value.$object, field) : field} · ${value.$field}`
@@ -93,16 +108,22 @@ const editableOperand = computed(() => {
   const value = row.value.dynamic;
   return (
     !props.externalExpression &&
+    !fieldSourcesOnly.value &&
     value &&
     ('$expr' in value ||
       ('$field' in value &&
         !value.$object &&
+        value.$scope !== 'owner' &&
         (value.$scope === 'record' ||
           props.metadata.filterCapabilities?.localFieldsOnly ||
           !props.sourceFields?.some((item) => item.value === value.$field))))
   );
 });
 const relation = computed(() => conditionRelation(props.metadata, props.field));
+const fieldSourcesOnly = computed(
+  () =>
+    !!props.metadata.filterCapabilities?.recordValidation && (!!relation.value || membership.value),
+);
 const membership = computed(() => ['in', 'not_in'].includes(row.value.op));
 const enumSet = computed(() => ({
   ...props.field,
@@ -159,7 +180,37 @@ const operandArray = computed(() => (membership.value ? arrayField.value : nativ
 <template>
   <DefineFx>
     <slot name="fx">
+      <DynamicValueMenu
+        v-if="fieldSourcesOnly"
+        v-slot="{ items }"
+        context-only
+        :source-fields="sourceFields"
+        :metadata="metadata"
+        :field="field"
+        :operator="row.op"
+        @change="row.dynamic = $event"
+      >
+        <ExpressionInsertMenu
+          :items="
+            row.dynamic
+              ? [
+                  {
+                    label: labels.t('clear'),
+                    onSelect: () => {
+                      row.dynamic = undefined;
+                    },
+                  },
+                  ...items,
+                ]
+              : items
+          "
+          editor
+        >
+          <ExpressionToggle :active="Boolean(row.dynamic)" :label="uiText('filtersInsertValue')" />
+        </ExpressionInsertMenu>
+      </DynamicValueMenu>
       <ExpressionToggle
+        v-else
         :active="Boolean(row.dynamic)"
         :label="uiText('filtersInsertValue')"
         @click="toggleExpression"

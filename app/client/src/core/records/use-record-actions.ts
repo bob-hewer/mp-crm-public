@@ -15,6 +15,7 @@ import {
   withRecordRemoval,
 } from '@core/query/invalidation';
 import { recordsAffected } from '@core/query/record-scopes';
+import { recordValidationContext } from '@core/forms/record-validation';
 import { useNotifications } from '@core/ui/use-notifications';
 import { useLabels } from '@core/i18n/use-labels';
 import { effectiveZone } from '@core/fields/handlers/temporal-handler';
@@ -46,6 +47,7 @@ export function useRecordActions(command?: RecordUpdateCommand) {
   const undoChanges = undoByCache.get(cache) ?? reactive(new Map<string, SavedChange>());
   undoByCache.set(cache, undoChanges);
   const notifications = useNotifications();
+  const validation = inject(recordValidationContext, undefined);
   const { timeZone, locale } = useLabels();
   const busy = ref(false);
   async function update(
@@ -108,6 +110,7 @@ export function useRecordActions(command?: RecordUpdateCommand) {
             return write(fresh.version);
           });
       if (!result) return;
+      for (const key of Object.keys(values)) validation?.accepted(key);
       editing?.committed(result, Object.keys(values));
       // Restore the last successful read before publishing the committed value.
       // Non-reverting cancellation exposes CancelledError to card observers.
@@ -192,7 +195,7 @@ export function useRecordActions(command?: RecordUpdateCommand) {
       // lost success response without replacing local drafts.
       void invalidateRecords(cache, { [record.objectKey]: [record.id] });
       if (unchangedOnConflict || options.errorMode === 'throw') throw error;
-      notifications.error(error);
+      if (!validation?.report(error, Object.keys(values)[0])) notifications.error(error);
       return undefined;
     } finally {
       editing?.saving(record, Object.keys(values), false);

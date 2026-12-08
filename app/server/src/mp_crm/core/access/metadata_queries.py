@@ -14,6 +14,7 @@ from mp_crm.core.access.relation_metadata import (
     endpoint_metadata,
     relation_value_schema,
 )
+from mp_crm.core.access.unique_candidates import visible_unique_sets
 from mp_crm.core.auth.external_projection import external_read
 from mp_crm.core.contracts import IUnitOfWork
 from mp_crm.core.execution.profiling import measured_sync
@@ -29,10 +30,11 @@ from mp_crm.records.field_catalogue import (
     AUTHOR_KEYS,
     readable_fields,
 )
-from mp_crm.records.field_rules import rule_dependencies
+from mp_crm.records.field_rules import presentation_rules, rule_dependencies
 from mp_crm.records.filters import (
     TASK_RESOURCE_OPERATORS,
     TASK_RESOURCE_TARGETS,
+    FieldRuleScope,
     iter_filters,
     parse_filters,
 )
@@ -190,7 +192,9 @@ class AuthorizedMetadata:
             "comment",
             "attach",
         )
+        unique_sets = visible_unique_sets(decision)
         return {
+            "uniqueFieldSets": unique_sets,
             "actions": {
                 action: decision.allows(action)
                 and (decision.definition.persistence == "physical" or action == "read")
@@ -208,33 +212,24 @@ class AuthorizedMetadata:
             "policyRevision": decision.policy.revision,
             "modelRevision": decision.model_revision,
             "schemaRevision": cls._projection_revision(
-                fields,
-                relations,
-                title if decision.field_readable(title) else None,
-                ui,
-                owner,
+                {
+                    "fields": fields,
+                    "relations": relations,
+                    "title": title if decision.field_readable(title) else None,
+                    "ui": ui,
+                    "owner": owner,
+                    "uniqueFieldSets": unique_sets,
+                }
             ),
             "valuesSchemas": cls._values_schemas(decision),
         }
 
     @staticmethod
-    def _projection_revision(
-        fields: list[dict[str, object]],
-        relations: list[dict[str, object]],
-        title: str | None,
-        ui: dict[str, object] | None = None,
-        owner: str | None = None,
-    ) -> str:
+    def _projection_revision(projection: dict[str, object]) -> str:
         # Never publish a raw source hash containing hidden defaults/options:
         # it would make low-entropy hidden settings guessable by comparison.
         body = json.dumps(
-            {
-                "fields": fields,
-                "relations": relations,
-                "title": title,
-                "ui": ui,
-                "owner": owner,
-            },
+            projection,
             sort_keys=True,
             separators=(",", ":"),
             ensure_ascii=False,
@@ -318,10 +313,14 @@ class AuthorizedMetadata:
             result["valueSchema"] = field_schema(field)
         rules: dict[str, object] = {}
         unavailable: list[str] = []
-        for key, filters in field.rules.items():
+        for key, filters in presentation_rules(field):
             if all(
                 decision.field_readable(dependency)
-                for item in iter_filters(parse_filters(filters, decision.definition))
+                for item in iter_filters(
+                    parse_filters(
+                        filters, decision.definition, rule_scope=FieldRuleScope()
+                    )
+                )
                 for dependency in rule_dependencies(item)
             ):
                 rules[key] = deepcopy(filters)
@@ -367,7 +366,7 @@ class AuthorizedMetadata:
                     properties[field.key] = relation_value_schema(
                         decision, field, update=mode == "patch"
                     )
-                    if mode == "create" and field.required:
+                    if mode == "create" and field.always_required:
                         required.append(field.key)
                     continue
                 if mode != "read" and (

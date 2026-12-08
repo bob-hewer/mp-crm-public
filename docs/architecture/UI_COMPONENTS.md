@@ -164,13 +164,16 @@ The [expression field](../../app/client/src/core/ui/ExpressionInput.vue) serves 
 
 ### Administration
 
-The settings shell gives General, Profile, Appearance, Backup, Catalogs, Metadata, Storage and Translations up to 640 px of content plus page gutters. Other administration pages have a maximum width of 1280 px. The workflow editor fills the available width. The field-editing modal allows 640 px for form content and 10 px at either side. Administration and settings fields occupy 320 px when space permits. A segmented field includes all its actions in that width. Its selection list aligns to the entire field. Pairs of fields wrap when both fields and the gap cannot fit. A narrower container shrinks the field and list together. Settings opened from a card or table use the same field widths. The desktop workflow inspector fits two 320 px fields for an HTTP key/value pair. Permission matrices scroll horizontally while their editing selectors keep the standard width. Command menus, the icon/color palette, buttons, switch indicators and checkboxes retain their native size. [Settings shell](../../app/client/src/core/shell/SettingsShell.vue) · [Field dialog](../../app/client/src/platform/configuration/views/FieldDialog.vue)
+The settings shell gives General, Profile, Appearance, Backup, Catalogs, Metadata, Storage and Translations up to 640 px of content plus page gutters. Other administration pages have a maximum width of 1280 px. The workflow editor fills the available width. The field-editing modal allows 640 px for form content and 10 px at either side. Its four 160 px tracks give an ordinary field or conditional-rule button two tracks. Each ordinary cell has 5 px of padding on either side; the control fills the space between them. The tracks share the width available after the scrollbar. The option editor uses all four tracks. Elsewhere in administration and settings, ordinary fields occupy 320 px when space permits. A segmented field includes all its actions in that width. Its selection list aligns to the entire field. The filter builder uses a separate layout. A condition keeps its field, operator, value and removal button in one row when the available width permits. Pairs of ordinary settings fields wrap when both fields and the gap cannot fit. A narrower container shrinks the field and list together. Settings opened from a card or table use the same field widths. The desktop workflow inspector fits two 320 px fields for an HTTP key/value pair. Permission matrices scroll horizontally while their editing selectors keep the standard width. Command menus, the icon/color palette, buttons, switch indicators and checkboxes retain their native size. [Settings shell](../../app/client/src/core/shell/SettingsShell.vue) · [Field dialog](../../app/client/src/platform/configuration/views/FieldDialog.vue)
+
+The option editor shows a single header for key, value and preview. Each option occupies one row with a reorder handle, color picker, key, label, badge preview, settings and a removal or deactivation action. The first color picker starts 5 px inside the option editor. The handle uses that reserve and the outer gutter. Hover or keyboard focus reveals it without shifting the row; it remains visible on touch. New options are added in the bottom row. On narrow screens the option rows scroll together horizontally. Draft field options can be removed. Deactivating a published option preserves its key and label in historical selections. [Option sources](OPTIONS.md)
+
 
 Use `USelect` for a short fixed set such as Boolean display, generator version, aggregate or copy mode. A searchable catalogue uses `USelectMenu`. Free text with suggestions uses `UInputMenu mode="autocomplete"` so it can retain arbitrary formats. Numeric configuration such as limit, skip, timeout, min/max, precision, length and item counts uses the shared text-based numeric input. Settings for unique, required and nullable use named library checkboxes. The color palette uses `UColorPicker`. The [combined icon-and-color picker](../../app/client/src/core/ui/AppearancePicker.vue) retains its shared palette and preview. Authentication uses `UAuthForm` and its password visibility action. [Configuration fields](../../app/client/src/platform/configuration/views/FieldConfigEditor.vue) · [Authentication form](../../app/client/src/core/forms/CommandAuthForm.vue)
 
 ### Condition operands
 
-A predicate edits the right-hand operand. Equality against an enum offers enum keys. `in` and `not_in` use a collection of the appropriate operand type. String and enum lists use InputTags, and numbers, dates and Booleans can use typed rows. `relation_many has` and `not_has` take a single reference. A relation operator accepting several references uses the multiple control. Fragment operators use a short text input. Search can thus address an incomplete or historical contact value without passing it through record-input normalization. Empty/not-empty operators have no value control. A date range is appropriate only where the data or operator explicitly represents both endpoints. [Operand projections](../../app/client/src/core/filters/condition-types.ts) · [Query semantics](QUERIES.md) · [Field rules](FIELD_RULES.md)
+Field rules use the shared expression input for the left operand. Fx stays active and focuses the editor when clicked. The rule determines which fields the insertion menu offers. The right operand starts with the control for the selected operator and can switch to an expression where supported. Equality against an enum offers enum keys. `in` and `not_in` use a collection of the appropriate operand type. String and enum lists use InputTags, and numbers, dates and Booleans can use typed rows. `relation_many has` and `not_has` take a single reference. A relation operator accepting several references uses the multiple control. Fragment operators use a short text input. Search can thus address an incomplete or historical contact value without passing it through record-input normalization. Empty/not-empty operators have no value control. A date range is appropriate only where the data or operator explicitly represents both endpoints. [Operand projections](../../app/client/src/core/filters/condition-types.ts) · [Query semantics](QUERIES.md) · [Field rules](FIELD_RULES.md)
 
 ### Specialized forms
 
@@ -203,15 +206,27 @@ for the current view. An operation uses
 [usePageMessage](../../app/client/src/core/ui/page-messages.ts) to show a Nuxt UI
 Alert with a localized title and optional description. The stack is centered in
 the viewport below the application header and fits narrow screens up to a
-maximum width of 640 px. Messages slide down on arrival and respect the user's
+maximum width of 640 px. Each subtle Alert sits on an opaque page-background
+layer that shares its bounds and corner radius. Gaps between alerts stay transparent.
+Messages slide down on arrival and respect the user's
 reduced-motion preference. The shared duration settings in `page-messages.ts`
 give errors and warnings five seconds and successes one second. Information
 stays visible until dismissed with its close button. A replacement gets a new
 deadline, and leaving the owning view clears its message.
 
-The first consumer is the unique field set editor. A validation rejection marks
+The unique field set editor uses this host. A validation rejection marks
 the multiselect invalid through FormField and keeps its selection available for
 correction. The alert names the affected fields and explains the server's
 reason. Only confirmed changes enter the saved list. Transport and permission
 failures use the same host without marking valid input invalid. Other consumers
 still use their existing feedback paths during migration.
+
+Record creation and editing use the same host for local and server field
+validation. The form associates each returned field key with its control,
+marks the control invalid and displays its translated label and the reason in
+the page alert. Rejection keeps the editor open with its current input.
+Dismissing or timing out the alert does not discard the draft or clear the
+field's invalid state. The user can correct the value and submit again.
+A pipeline transition that asks for extra fields keeps that dialog open when
+the server rejects one of its inputs. When the original form must handle the
+refusal, it retains supplemental values belonging to the same record.

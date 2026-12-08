@@ -9,6 +9,7 @@ import { pipelineInputsPort } from './pipeline-inputs';
 import { requireInjection } from '@core/runtime/injection';
 import { fieldsPort, recordsPort, metadataPort } from '@core/runtime/ports';
 import { useLabels } from '@core/i18n/use-labels';
+import { useRecordValidation } from '@core/forms/record-validation';
 import { compileDraft, draftValue, inputEntry, type DraftEntry } from '@core/forms/record-draft';
 import { fieldRuleContext } from '@core/forms/field-rule-context';
 import { expressionSourceText } from '@core/formulas/expression-source';
@@ -82,7 +83,14 @@ function describe(filter: Filter): string {
   return `${name}: ${operator} ${value}`;
 }
 const entries = ref<Record<string, DraftEntry>>({});
-const errors = ref<Record<string, string>>({});
+const validation = useRecordValidation(() => request.value?.objectKey ?? '');
+watch(request, () => validation.clear());
+watch(
+  () => request.value?.error,
+  (error) => {
+    if (error) validation.report(error);
+  },
+);
 const initialized = shallowRef<unknown>();
 provide(fieldRuleContext, {
   fields: computed(() => metadata.data.value?.fields ?? []),
@@ -124,7 +132,7 @@ watch(
     if (initialized.value === current) return;
     initialized.value = current;
     entries.value = {};
-    errors.value = {};
+
     for (const field of fields.value)
       entries.value[field.key] = inputEntry(
         field,
@@ -167,16 +175,18 @@ function submit() {
     labels.timeZone.value,
     labels.locale.value,
   );
-  errors.value = Object.fromEntries(
-    result.issues.map((issue) => [issue.field, labels.t(issue.code)]),
-  );
-  if (!result.issues.length) request.value.complete(result.values);
+  if (result.issues.length) {
+    validation.show(result.issues.map(({ field, code }) => ({ field, text: labels.t(code) })));
+    return;
+  }
+  request.value.complete(result.values);
 }
 onBeforeUnmount(() => inputs.cancelAll());
 </script>
 <template>
   <UModal
     :open="!!request"
+    :dismissible="!request?.pending"
     :title="uiText('pipelinesFieldsForTransitionToStage')"
     :ui="{ content: 'sm:max-w-xl' }"
     @update:open="!$event && request?.complete(undefined)"
@@ -220,6 +230,8 @@ onBeforeUnmount(() => inputs.cancelAll());
                 :field="field"
                 :record="record.data.value"
                 :model-value="relationValue(field.key)"
+                :invalid="Boolean(validation.issues[field.key])"
+                :disabled="request?.pending"
                 :control-draft="entries[field.key]?.controls"
                 @update:model-value="relationChanged(field.key, $event)"
                 @pending="entries[field.key] = { ...entries[field.key]!, controls: $event }"
@@ -231,7 +243,8 @@ onBeforeUnmount(() => inputs.cancelAll());
               :field="field"
               :label="labels.field(metadata.data.value.key, field.key)"
               :entry="entries[field.key]!"
-              :error="errors[field.key]"
+              :error="validation.issues[field.key]"
+              :disabled="request?.pending"
               :object-key="metadata.data.value.key"
               :record-id="record.data.value.id"
               :record-version="record.data.value.version"
@@ -258,11 +271,15 @@ onBeforeUnmount(() => inputs.cancelAll());
     ></template>
     <template #footer
       ><div class="flex w-full justify-end gap-2">
-        <UButton color="neutral" variant="outline" @click="request?.complete(undefined)">{{
-          uiText('cancel')
-        }}</UButton
+        <UButton
+          color="neutral"
+          variant="outline"
+          :disabled="request?.pending"
+          @click="request?.complete(undefined)"
+          >{{ uiText('cancel') }}</UButton
         ><UButton
           :disabled="
+            request?.pending ||
             !record.data.value ||
             !metadata.data.value ||
             initialized !== request ||

@@ -12,6 +12,7 @@ export interface FieldEditorContext {
   unique: Ref<boolean>;
   uniqueAvailable: ComputedRef<boolean>;
   fieldKey: ComputedRef<string | undefined>;
+  publishedOptionKeys: ComputedRef<readonly string[]>;
   catalogs: ComputedRef<readonly CatalogSource[]>;
   types: readonly { key: string; formula?: boolean }[];
   hasDefault: Ref<boolean>;

@@ -16,6 +16,7 @@ import { useLabels } from '@core/i18n/use-labels';
 import { conditionRelation, conditionTypes } from './condition-types';
 import {
   contextLabels,
+  newConditionExpression,
   supportsVersionedCondition,
   versionedConditionTypes,
   type DynamicValue,
@@ -41,13 +42,16 @@ const versioned = computed(
 );
 
 const membership = computed(() => ['in', 'not_in'].includes(props.operator));
+const traverseMany = computed(
+  () => membership.value && !props.metadata.filterCapabilities?.recordValidation,
+);
 const targets = computed(() => [
   ...new Set(
     props.metadata.relations
       .filter(
         (r) =>
           props.metadata.fields.some((field) => field.key === r.field && field.api.read) &&
-          (r.cardinality === 'one' || membership.value),
+          (r.cardinality === 'one' || traverseMany.value),
       )
       .flatMap((r) => r.relatedObjects.filter((key) => key !== props.metadata.key)),
   ),
@@ -129,7 +133,11 @@ const catalogue = computed(() => {
   function add(label: string, path: string) {
     const key = 'currentRecord.values.' + path;
     sources.push({ label, value: key, insertion: 'ref(' + JSON.stringify(key) + ')' });
-    if (props.contextOnly) preset(label, { $field: path, $scope: 'record' });
+    if (props.contextOnly)
+      preset(label, {
+        $field: path,
+        ...(!props.metadata.filterCapabilities?.recordValidation && { $scope: 'record' as const }),
+      });
   }
   for (const field of props.metadata.fields) {
     if (compatible(field, props.metadata))
@@ -140,7 +148,7 @@ const catalogue = computed(() => {
   }
   for (const endpoint of props.metadata.relations) {
     const root = props.metadata.fields.find((item) => item.key === endpoint.field);
-    if (!root?.api.read || (endpoint.cardinality === 'many' && !membership.value)) continue;
+    if (!root?.api.read || (endpoint.cardinality === 'many' && !traverseMany.value)) continue;
     for (const key of endpoint.relatedObjects) {
       if (key === props.metadata.key) continue;
       const object = related.value.find((query) => query.data?.key === key)?.data;
@@ -154,18 +162,39 @@ const catalogue = computed(() => {
           labels.field(key, field.key),
         ].join(' → ');
         if (endpoint.relatedObjects.length > 1)
-          preset(label, { $field: path, $object: key, $scope: 'record' });
+          preset(label, {
+            $field: path,
+            $object: key,
+            ...(!props.metadata.filterCapabilities?.recordValidation && {
+              $scope: 'record' as const,
+            }),
+          });
         else add(label, path);
       }
     }
   }
   for (const field of relation ? [] : (props.sourceFields ?? [])) {
     if (
-      field.type &&
-      conditionTypes.compatible(type, field.type, membership.value) &&
-      Boolean(conditionTypes.get(field.type)?.collection) === membership.value
+      !field.type ||
+      !conditionTypes.compatible(type, field.type, membership.value) ||
+      Boolean(conditionTypes.get(field.type)?.collection) !== membership.value
     )
-      preset(field.label, { $field: field.value });
+      continue;
+    if (field.scope === 'owner') {
+      preset(field.label, { $field: field.value, $scope: 'owner' });
+    } else if (
+      props.metadata.filterCapabilities?.recordValidation &&
+      !field.objectKey &&
+      !props.contextOnly &&
+      expression.value.trim()
+    ) {
+      add(field.label, field.value);
+    } else {
+      preset(field.label, {
+        $field: field.value,
+        ...(field.objectKey && { $object: field.objectKey }),
+      });
+    }
   }
   return { sources, presets };
 });
@@ -180,7 +209,17 @@ function updateExpression(source: string) {
   const current = props.value;
   const previous = current && '$expr' in current ? current.$expr : undefined;
   emit('change', {
-    $expr: typeof previous === 'object' ? { ...previous, source } : source,
+    $expr:
+      typeof previous === 'object'
+        ? { ...previous, source }
+        : previous === undefined
+          ? newConditionExpression(
+              source,
+              props.field.resultType,
+              props.operator,
+              props.metadata.filterCapabilities?.defaultExpressionVersion,
+            )
+          : source,
   });
 }
 const menu = computed(() => {

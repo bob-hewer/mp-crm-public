@@ -1,6 +1,9 @@
 <script setup lang="ts">
+import { enumOptions } from '@core/fields/handlers/enum-handler';
 import { uniqueFieldAllowed } from '../application/source-operations';
 import { translateUi, useUiText } from '@core/i18n/ui-text';
+import type { Filter } from '@core/records/contracts';
+import { usePageMessage } from '@core/ui/page-messages';
 import { useDraftUnloadGuard } from '@core/forms/use-draft-unload-guard';
 import {
   computed,
@@ -25,6 +28,7 @@ const ObjectAccessEditor = defineAsyncComponent(() => import('./ObjectAccessEdit
 import FieldTheme from '@core/fields/FieldTheme.vue';
 import UModal from '@nuxt/ui/components/Modal.vue';
 import UButton from '@nuxt/ui/components/Button.vue';
+import { pageValidation } from '@core/ui/page-validation';
 import FieldErrorTooltip from '@core/ui/FieldErrorTooltip.vue';
 import { publicErrorDescription } from '@core/ui/notification-diagnostics';
 import UCheckbox from '@nuxt/ui/components/Checkbox.vue';
@@ -39,7 +43,8 @@ import {
 } from '../application/contracts';
 import { useLabels } from '@core/i18n/use-labels';
 import { parseFormula } from '@core/formulas/expression-parser';
-import { expressionProgramText } from '@core/formulas/expression-source';
+import { mapExpressionReferences } from '@core/formulas/binding-expression';
+import { expressionProgramText, expressionSourceText } from '@core/formulas/expression-source';
 import { ApiError } from '@core/http/errors';
 import { useObjectDefinitions } from '@core/metadata/use-object-definitions';
 import { calculationPathChoices, expressionSourceObjects } from '../application/calculation-paths';
@@ -79,10 +84,14 @@ const EmbeddedDialog = defineComponent({
   setup:
     (_, { slots }) =>
     () =>
-      h('section', { class: 'p-3 h-full overflow-auto space-y-4' }, [
-        slots['body']?.(),
-        slots['footer']?.(),
-      ]),
+      h(
+        'section',
+        {
+          class:
+            'field-settings-body mx-auto h-full w-full max-w-[660px] overflow-auto px-2.5 py-3 space-y-4',
+        },
+        [slots['body']?.(), slots['footer']?.()],
+      ),
 });
 const emit = defineEmits<{
   'update:open': [value: boolean];
@@ -111,6 +120,9 @@ const inputErrors = ref<Partial<Record<'label' | 'key' | 'path' | 'filter' | 'fo
 const editor = ref<HTMLFieldSetElement>();
 const typeSettingsValid = ref(true);
 const saving = ref(false);
+const validationNotice = usePageMessage();
+const validationMessageInvalid = ref(false);
+const validationRuleInvalid = ref(false);
 useDraftUnloadGuard(() => props.open);
 const saveError = ref('');
 const calculationFilterValid = ref(true);
@@ -141,6 +153,9 @@ function resetDefaultInput() {
 watch(
   () => props.open,
   () => {
+    validationNotice.clear();
+    validationMessageInvalid.value = false;
+    validationRuleInvalid.value = false;
     if (!props.open) return;
     saveError.value = '';
     inputErrors.value = {};
@@ -257,7 +272,8 @@ const formulaAllowed = computed(
     !generated.value && props.types.find((type) => type.key === field.value.type)?.formula === true,
 );
 const needsSourceDefinitions = () =>
-  props.open && (derived.value || expressionField.value || formulaAllowed.value);
+  props.open &&
+  (derived.value || expressionField.value || formulaAllowed.value || canEdit('rules'));
 const sourceDefinitions = useObjectDefinitions(
   () => (needsSourceDefinitions() ? expressionSourceObjects(props.bundle, props.entity) : []),
   needsSourceDefinitions,
@@ -274,6 +290,7 @@ function pathsFor(entity: EntitySource) {
 const pathChoices = computed(() =>
   pathsFor(props.entity).filter((choice) => choice.value !== key.value),
 );
+
 const scalarExpressionSources = new Set([
   'short_text',
   'long_text',
@@ -486,12 +503,34 @@ function changedType(type: string) {
       calculation: { path: '', ...(field.value.type === 'rollup' ? { aggregate: 'sum' } : {}) },
     };
   }
-  if (['relation', 'relation_many'].includes(field.value.type)) delete field.value.rules;
   delete field.value.defaultValue;
   resetDefaultInput();
 }
 watch(label, () => delete inputErrors.value.label);
-watch(key, () => delete inputErrors.value.key);
+watch(key, (owner) => {
+  delete inputErrors.value.key;
+  const validation = field.value.rules?.validation;
+  if (!props.fieldKey && owner && validation && !validation.relatedObject) {
+    function bindOwner(filters: Filter[]) {
+      for (const condition of filters) {
+        if ('logic' in condition) bindOwner(condition.filters);
+        else {
+          if (condition.left) {
+            const previous = condition.left.$expr;
+            const source = mapExpressionReferences(expressionSourceText(previous), (path) =>
+              path === 'currentRecord.values.' + condition.field
+                ? 'ref(' + JSON.stringify('currentRecord.values.' + owner) + ')'
+                : undefined,
+            );
+            condition.left.$expr = typeof previous === 'string' ? source : { ...previous, source };
+          }
+          condition.field = owner;
+        }
+      }
+    }
+    bindOwner(validation.invalidWhen);
+  }
+});
 watch(defaultInput, () => (defaultError.value = ''));
 watch(
   () => calculation.value['path'],
@@ -512,6 +551,12 @@ function reportFailure(error: unknown) {
     return;
   }
   if (error instanceof ApiError && error.status === 422) {
+    const reason = pageValidation(error, t);
+    if (reason?.field === 'rules.validation') {
+      validationRuleInvalid.value = true;
+      validationNotice.show('error', t('pageValidationTitle'), reason.description);
+      return;
+    }
     const message = error.message;
     if (message === 'Service object settings are managed by the application') {
       saveError.value = translateUi('settingsThisFieldIsManagedByTheApplication');
@@ -567,7 +612,16 @@ async function save() {
   saveError.value = '';
   inputErrors.value = {};
   defaultError.value = '';
+  validationMessageInvalid.value = false;
+  validationRuleInvalid.value = false;
+  validationNotice.clear();
   try {
+    if (field.value.rules?.validation && !field.value.rules.validation.message.trim()) {
+      validationMessageInvalid.value = true;
+      validationNotice.show('error', t('pageValidationTitle'), t('settingsEnterValidationReason'));
+      await focusInvalid();
+      return;
+    }
     if (derived.value && !calculation.value['path'])
       inputErrors.value.path = translateUi('settingsSelectADataPathForTheCalculation');
     if (field.value.type === 'rollup' && !calculationFilterValid.value)
@@ -684,6 +738,11 @@ provide(fieldEditorContext, {
   unique,
   uniqueAvailable,
   fieldKey: computed(() => props.fieldKey),
+  publishedOptionKeys: computed(() =>
+    enumOptions((props.fieldKey && props.entity.fields[props.fieldKey]?.config) || {}).map(
+      (item) => item.key,
+    ),
+  ),
   catalogs: computed(() => props.bundle.catalogs ?? []),
   types: props.types,
   hasDefault,
@@ -733,7 +792,7 @@ provide(fieldEditorContext, {
         "
         :ui="{
           content: 'max-w-[660px]',
-          body: 'px-2.5 sm:px-2.5',
+          body: 'field-settings-body px-2.5 sm:px-2.5',
           header: 'px-2.5 sm:px-2.5',
           footer: 'px-2.5 sm:px-2.5',
         }"
@@ -762,7 +821,7 @@ provide(fieldEditorContext, {
             :field-key="fieldKey"
             :system="entity.persistence === 'system'"
           />
-          <fieldset v-else ref="editor" class="space-y-5" :disabled="saving">
+          <fieldset v-else ref="editor" class="field-settings-grid" :disabled="saving">
             <p v-if="pipelineManaged" class="text-sm text-muted">
               {{ uiText('settingsThisFieldIsManagedByAPipeline') }}
             </p>
@@ -794,7 +853,7 @@ provide(fieldEditorContext, {
             <component :is="section" v-for="(section, index) in sections" :key="index" />
             <div
               v-if="expressionRetype"
-              class="grid gap-2 rounded-md border border-warning p-3 text-sm"
+              class="field-settings-wide grid gap-2 rounded-md border border-warning p-3 text-sm"
             >
               <template v-if="retypeAllowed">
                 <p>{{ t('expressionRetypeWarning') }}</p>
@@ -808,17 +867,31 @@ provide(fieldEditorContext, {
             </div>
             <fieldset :disabled="!canEdit('rules')">
               <FieldRuleSettings
-                v-if="!['relation', 'relation_many'].includes(field.type)"
+                :bundle="bundle"
                 :entity="entity"
                 :field="field"
+                :field-key="key"
+                :field-label="label"
+                :message-invalid="validationMessageInvalid"
+                :rule-invalid="validationRuleInvalid"
+                :paths-for="pathsFor"
                 :computed-field="computedField || generated"
                 :envelope-fields="envelopeFields"
-                @change="field.rules = $event"
+                @change="
+                  (rules) => {
+                    field.rules = rules;
+                    validationMessageInvalid = false;
+                    validationRuleInvalid = false;
+                    validationNotice.clear();
+                  }
+                "
               />
             </fieldset>
-            <fieldset :disabled="!canEdit('config.optionRules')">
+            <fieldset
+              v-if="['enum', 'multi_enum'].includes(field.type) && !computedField"
+              :disabled="!canEdit('config.optionRules')"
+            >
               <FieldOptionRulesSettings
-                v-if="['enum', 'multi_enum'].includes(field.type) && !computedField"
                 :entity="entity"
                 :bundle="bundle"
                 :field="field"
@@ -827,9 +900,11 @@ provide(fieldEditorContext, {
                 @change="field.config = $event"
               />
             </fieldset>
-            <fieldset :disabled="!canEdit('config')">
+            <fieldset
+              v-if="['relation', 'relation_many'].includes(field.type)"
+              :disabled="!canEdit('config')"
+            >
               <RelationFieldSettings
-                v-if="['relation', 'relation_many'].includes(field.type)"
                 :field="field"
                 :field-key="key"
                 :entity="entity"

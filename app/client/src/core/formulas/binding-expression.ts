@@ -64,6 +64,22 @@ export function referenceExpression(path: string): string {
     : `ref(${JSON.stringify(path)})`;
 }
 
+/** Visit references without interpreting ordinary quoted text as a field path. */
+export function mapExpressionReferences(
+  source: string,
+  replace: (path: string) => string | undefined,
+): string {
+  return source.replace(
+    /\bref\(\s*("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')\s*\)|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[A-Za-z_][\w]*(?:\.[A-Za-z_][\w]*)+/g,
+    (token: string, quoted?: string) =>
+      quoted
+        ? (replace(decodeFormulaString(quoted)) ?? token)
+        : /^[A-Za-z_]/.test(token)
+          ? (replace(token) ?? token)
+          : token,
+  );
+}
+
 /** Show step names in the resting expression without changing its persisted references. */
 export function expressionPreview(source: string, options: readonly ReferenceOption[]): string {
   const labels = new Map(options.map((item) => [item.value, item.label]));
@@ -72,13 +88,10 @@ export function expressionPreview(source: string, options: readonly ReferenceOpt
       .map((part) => {
         if ('text' in part) return part.text;
         analyzeExpression(part.expression);
-        const readable = part.expression.replace(
-          /ref\(("(?:[^"\\]|\\.)*")\)|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[A-Za-z_][\w]*(?:\.[A-Za-z_][\w]*)+/g,
-          (token: string, quoted?: string) => {
-            const label = labels.get(quoted ? decodeFormulaString(quoted) : token);
-            return label ? `«${label}»` : token;
-          },
-        );
+        const readable = mapExpressionReferences(part.expression, (path) => {
+          const label = labels.get(path);
+          return label ? `«${label}»` : undefined;
+        });
         return `{{ ${readable} }}`;
       })
       .join('');

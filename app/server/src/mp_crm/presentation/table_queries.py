@@ -23,8 +23,13 @@ from mp_crm.presentation.record_projection import (
 )
 from mp_crm.presentation.selection_dependencies import selection_dependencies
 from mp_crm.records.field_catalogue import readable_field, readable_fields
-from mp_crm.records.field_rules import rule_dependencies
-from mp_crm.records.filters import DynamicFilter, iter_filters, parse_filters
+from mp_crm.records.field_rules import presentation_rules, rule_dependencies
+from mp_crm.records.filters import (
+    DynamicFilter,
+    FieldRuleScope,
+    iter_filters,
+    parse_filters,
+)
 from mp_crm.records.serialization import record_payload
 
 if TYPE_CHECKING:
@@ -207,10 +212,12 @@ class TableQueries:
             demanded.add(image.key)
         for key in visible:
             field = readable_field(definition, key)
-            for raw in field.rules.values():
+            for _, raw in presentation_rules(field):
                 demanded.update(
                     key
-                    for item in iter_filters(parse_filters(raw, definition))
+                    for item in iter_filters(
+                        parse_filters(raw, definition, rule_scope=FieldRuleScope())
+                    )
                     for key in rule_dependencies(item)
                 )
             for rule in option_rules(field.config.get("optionRules", []), definition):

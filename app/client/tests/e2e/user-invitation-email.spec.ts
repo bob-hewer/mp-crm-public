@@ -74,6 +74,11 @@ test('invitation email validation preserves the draft and allows correction', as
       /^(Введите корректный email для аккаунта\.|Enter a valid email address for the account\.)$/,
     ),
   ).toBeVisible();
+  const alert = page.locator('.page-messages').getByRole('alert');
+  await expect(alert).toContainText(/Ошибка валидации|Validation error/i);
+  await expect(alert).toContainText(
+    /Введите корректный email для аккаунта|Enter a valid email address for the account/,
+  );
   await expect(email).toBeFocused();
   await expect(email).toHaveValue('draft@example.test');
   await expect(name).toHaveValue('Draft name');

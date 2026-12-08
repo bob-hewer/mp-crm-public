@@ -26,6 +26,7 @@ const uiText = useUiText();
 const props = defineProps<{
   type: string;
   config: Record<string, unknown>;
+  publishedOptionKeys?: readonly string[];
 }>();
 const emit = defineEmits<{
   change: [config: Record<string, unknown>];
@@ -150,15 +151,16 @@ function controlError(key: string) {
 }
 </script>
 <template>
-  <div class="space-y-4">
+  <div class="field-settings-grid">
     <PhoneFormatSettings
+      class="field-settings-grid gap-x-0"
       v-if="['phone', 'multi_phone'].includes(type)"
       :config="config"
       :defaults="phoneDefaults?.data.value"
       inherit
       @change="emit('change', $event)"
     />
-    <div v-if="type === 'boolean'" class="grid gap-3 text-sm">
+    <div v-if="type === 'boolean'" class="field-settings-grid text-sm">
       <UFormField :label="uiText('settingsDisplay')">
         <USelect
           class="w-full"
@@ -193,7 +195,7 @@ function controlError(key: string) {
         @update:model-value="emit('change', { ...config, version: $event })"
       />
     </UFormField>
-    <div v-if="controls.length" class="grid gap-3 settings-field-grid">
+    <div v-if="controls.length" class="field-settings-grid">
       <UFormField
         v-for="control in controls"
         :key="control.key"
@@ -250,7 +252,7 @@ function controlError(key: string) {
         :ui="{ base: fieldFocusClasses.dormant }"
       />
     </UFormField>
-    <div v-if="type === 'date' || type === 'datetime'" class="grid gap-3 text-sm">
+    <div v-if="type === 'date' || type === 'datetime'" class="field-settings-grid text-sm">
       <UFormField :label="uiText('settingsDateFormat')">
         <UInputMenu
           mode="autocomplete"
@@ -272,6 +274,8 @@ function controlError(key: string) {
       />
     </div>
     <EnumOptionsEditor
+      :published-keys="publishedOptionKeys"
+      class="field-settings-wide"
       v-if="
         (type === 'enum' || type === 'multi_enum') &&
         (config['optionSource'] as { kind?: string } | undefined)?.kind !== 'catalog'
@@ -287,6 +291,7 @@ function controlError(key: string) {
           color="neutral"
           variant="ghost"
           :icon="open ? 'i-tabler-chevron-up' : 'i-tabler-chevron-down'"
+          class="w-full justify-start"
           :label="t('advanced')"
         />
       </template>

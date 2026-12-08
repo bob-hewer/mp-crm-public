@@ -117,6 +117,10 @@ class FieldDefinition:
         return "read_only" if self.computed or self.generated else self.editability
 
     @property
+    def always_required(self) -> bool:
+        return self.required and "required" not in self.rules
+
+    @property
     def potentially_editable(self) -> bool:
         return not (self.computed or self.generated) and (
             self.editability != "read_only" or "editable" in self.rules

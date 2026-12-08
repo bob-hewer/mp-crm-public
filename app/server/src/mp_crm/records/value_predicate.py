@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import date
 from decimal import Decimal
+from fractions import Fraction
 from typing import cast
 
 from mp_crm.records.predicate_program import (
@@ -19,8 +20,8 @@ from mp_crm.records.predicate_program import (
 def _less(left: object, right: object) -> bool | None:
     if isinstance(left, str) and isinstance(right, str):
         return left < right
-    if isinstance(left, (int, float, Decimal)) and isinstance(
-        right, (int, float, Decimal)
+    if isinstance(left, (int, float, Decimal, Fraction)) and isinstance(
+        right, (int, float, Decimal, Fraction)
     ):
         return left < right
     if isinstance(left, date) and isinstance(right, date):

@@ -13,6 +13,18 @@ metadata fields so clients can present their display labels without exposing
 values from any record. A duplicate combination and an unsupported field have
 different reasons. Preserve this detail across the publisher HTTP boundary.
 
+Record writes identify the rejected record field in the same envelope. A
+single diagnostic can be carried in `validationMessage` or the existing
+`validationMessages` array. Multiple independent failures use the array.
+Consumers process every supplied field and reason. A dynamic predicate
+returns its configured explanation as a text argument. A validation refusal
+rolls back the write, including earlier changes in the same transaction.
+
+A uniqueness or relation cardinality conflict on record creation, patch or
+batch patch returns HTTP 409. Its diagnostics identify the submitted,
+readable fields involved on the edited object, including an inverse link.
+Stored values and physical constraint names stay private.
+
 Consumers localize the supplied reason and associate it with the named control.
 An operation-level failure can leave all field values valid. See
 [page messages](UI_COMPONENTS.md#page-messages) for presentation and lifetime.
@@ -21,6 +33,21 @@ An operation-level failure can leave all field values valid. See
 OpenAPI and Swagger UI are available through the authenticated [documentation routes](../../app/server/src/mp_crm/api/documentation_routes.py). The OpenAPI projection combines the base schema with the requesting actor's effective physical objects and permitted API actions. Responses bypass shared caching. Browser mutations follow the same origin and CSRF policy when invoked from Swagger UI. The current Swagger UI page loads its assets from FastAPI's configured CDN defaults.
 
 The main application surface is under `/api`. The [health adapter](../../app/server/src/mp_crm/api/health.py) separates process liveness at `/api/health/live` from readiness at `/api/health/ready`. Public integration actions, archive operations and authentication have their own request and authorization contracts.
+
+### Related creation drafts
+
+Record creation and creation in a Kanban lane accept an optional
+`relatedDrafts` list alongside `recordId` and `values`. Each item carries
+`fieldKey`, `objectKey`, `recordId`, `modelRevision` and `values`. A child
+validation error adds `details.relatedDraft` to identify its form. Preview
+also accepts `relatedDrafts` and uses `parentDraft` when the selected preview
+root is a child. See [related creation drafts](RECORDS.md#new-records-added-through-a-relation).
+
+The draft-candidates route accepts `uniqueContext`, a map of entered values
+for the other fields in a uniqueness set. Metadata includes `uniqueFieldSets`
+only when all fields in a set are readable and filterable. The server
+excludes candidates using existing active rows and relation targets that
+the actor may read. Save-time checks still enforce the complete constraint.
 
 ## Browser entry point
 
