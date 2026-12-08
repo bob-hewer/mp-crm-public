@@ -50,6 +50,7 @@ _RECORD_COLUMNS: dict[str, dict[str, str]] = {
     "mp_record_favorite": {"recipient": "User", "record_id": "$object_id"},
     "mp_attachment": {"author_id": "User", "record_id": "$object_id"},
     "mp_record_comment": {"author_id": "User", "record_id": "$object_id"},
+    "mp_record_expression_state": {"record_id": "$field_id"},
     "mp_record_feed": {"author_id": "User", "record_id": "$object_id"},
     "mp_pipeline_history": {"actor_id": "User", "record_id": "$object_key"},
     "mp_task_board_list": {"record_owner": "TaskList"},
@@ -65,6 +66,8 @@ _RECORD_COLUMNS: dict[str, dict[str, str]] = {
 
 # Only primary-key positions that point into the record namespace are rewritten.
 _FEED_DELIVERY_PARTS = 3
+_EXPRESSION_WITNESS_PARTS = 3
+_EXPRESSION_EDGE_PARTS = 4
 _RECORD_KEY_SLOTS = {
     "auth_credential": (0,),
     "access_group_member": (0, 1),
@@ -75,6 +78,7 @@ _RECORD_KEY_SLOTS = {
     "mp_filter_favorite": (1,),
     "mp_kanban_position": (2,),
     "mp_record_favorite": (0, 2),
+    "mp_record_expression_state": (0,),
     "mp_crm_task_root": (0,),
     "mp_task_list_location": (0,),
     "mp_task_workspace_order": (0,),
@@ -93,6 +97,8 @@ def supplemental_record_references(
     for column, target in _RECORD_COLUMNS.get(table, {}).items():
         if isinstance(identity := row.get(column), str):
             expected = row.get(target[1:]) if target.startswith("$") else target
+            if table == "mp_record_expression_state" and isinstance(expected, str):
+                expected = expected.partition(".")[0]
             yield column, identity, expected if isinstance(expected, str) else None
     if table == "mp_task_board_list" and is_object_array(
         resources := row.get("resource_ids")
@@ -201,7 +207,68 @@ def _project_contribution(table: str, row: Row, aliases: dict[str, str]) -> Row:
         return row | {
             "body": project_rich_text(row["body"], lambda _, ref: aliases.get(ref, ref))
         }
+    if table == "mp_record_expression_state" and is_string_object(
+        state := row.get("state")
+    ):
+        return row | {"state": _project_expression_state(state, aliases)}
     return dict(row)
+
+
+def _project_expression_state(state: Row, aliases: dict[str, str]) -> Row:
+    def remap(item: Row) -> Row:
+        witnesses = item.get("witnesses")
+        if not is_object_array(witnesses):
+            return item
+        return item | {
+            "witnesses": [
+                [witness[0], aliases.get(witness[1], witness[1]), witness[2]]
+                if is_object_array(witness)
+                and len(witness) == _EXPRESSION_WITNESS_PARTS
+                and isinstance(witness[1], str)
+                else witness
+                for witness in witnesses
+            ]
+        }
+
+    copies = state.get("copies")
+    projected = remap(state)
+    if is_string_object(copies):
+        projected["copies"] = {
+            key: _project_expression_edges(remap(copy), aliases)
+            if is_string_object(copy)
+            else copy
+            for key, copy in copies.items()
+        }
+    return projected
+
+
+def _project_expression_edges(copy: Row, aliases: dict[str, str]) -> Row:
+    edges = copy.get("edges")
+    if not is_object_array(edges):
+        return copy
+    result: list[tuple[str, str, str, list[str]]] = []
+    for edge in edges:
+        if not is_object_array(edge) or len(edge) != _EXPRESSION_EDGE_PARTS:
+            return copy
+        owner, record, field, targets = edge
+        if not (
+            isinstance(owner, str)
+            and isinstance(record, str)
+            and isinstance(field, str)
+            and is_object_array(targets)
+        ):
+            return copy
+        if not all(isinstance(target, str) for target in targets):
+            return copy
+        result.append(
+            (
+                owner,
+                aliases.get(record, record),
+                field,
+                sorted(aliases.get(str(target), str(target)) for target in targets),
+            )
+        )
+    return copy | {"edges": sorted(result)}
 
 
 def _project_extra(

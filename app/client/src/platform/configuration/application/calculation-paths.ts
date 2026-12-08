@@ -1,4 +1,4 @@
-import { isPolymorphicRelation } from '@core/metadata/contracts';
+import { isPolymorphicRelation, type ObjectDescriptor } from '@core/metadata/contracts';
 import type { ConfigurationBundle, EntitySource, FieldSource } from './contracts';
 import { readableSourceFields } from './source-field-catalogue';
 import { relationEndpointRows } from './relation-authoring';
@@ -7,40 +7,15 @@ export interface CalculationPathChoice {
   value: string;
   label: string;
   type?: string;
+  fieldKey?: string;
   many: boolean;
   targetObject: string;
   config: Record<string, unknown>;
   relationHops: number;
 }
 
-/** Follow derived sources for editor options, just as publication follows result_config. */
-function resultConfig(
-  bundle: ConfigurationBundle,
-  entity: EntitySource,
-  key: string,
-  envelopeFields: Readonly<Record<string, FieldSource>>,
-  seen = new Set<string>(),
-): Record<string, unknown> {
-  const identity = `${entity.key}.${key}`;
-  if (seen.has(identity)) return {};
-  const field = readableSourceFields(entity, envelopeFields)[key];
-  if (!field) return {};
-  if (!['lookup', 'rollup'].includes(field.type)) return field.config ?? {};
-  const calculation = field.config?.['calculation'];
-  if (!calculation || typeof calculation !== 'object' || Array.isArray(calculation)) return {};
-  const spec = calculation as Record<string, unknown>;
-  if (field.type === 'rollup' && ['count', 'count_distinct'].includes(String(spec['aggregate'])))
-    return {};
-  const path = resolveScalarPath(bundle, entity, String(spec['path'] ?? ''));
-  if (!path) return {};
-  return resultConfig(
-    bundle,
-    path.target,
-    path.field,
-    envelopeFields,
-    new Set([...seen, identity]),
-  );
-}
+type PublishedDefinitions = Readonly<Record<string, ObjectDescriptor | undefined>>;
+type SourceResult = Pick<CalculationPathChoice, 'type' | 'config'>;
 
 interface RelationEndpoint {
   key: string;
@@ -76,6 +51,28 @@ function relationEndpoints(bundle: ConfigurationBundle, entity: EntitySource): R
   );
 }
 
+/** Load the resolved types through the same two hops used by the authoring catalogue. */
+export function expressionSourceObjects(bundle: ConfigurationBundle, source: EntitySource) {
+  const firstHop = new Set(relationEndpoints(bundle, source).map((endpoint) => endpoint.target));
+  const objects = new Set([
+    source,
+    ...firstHop,
+    ...[...firstHop].flatMap((entity) =>
+      relationEndpoints(bundle, entity).map((item) => item.target),
+    ),
+  ]);
+  return [...objects]
+    .filter((entity) =>
+      Object.values(entity.fields).some(
+        (field) =>
+          !field.archived &&
+          !field.deleted &&
+          ['expression', 'lookup', 'rollup'].includes(field.type),
+      ),
+    )
+    .map((entity) => entity.key);
+}
+
 /** The explicit polymorphic object qualifier belongs to one relation hop. */
 function resolveScalarPath(bundle: ConfigurationBundle, source: EntitySource, path: string) {
   const segments = path.split('.');
@@ -95,42 +92,60 @@ function resolveScalarPath(bundle: ConfigurationBundle, source: EntitySource, pa
   return { target, field: segments[0] ?? '', many };
 }
 
-function derivedType(
+/** Follow draft paths and use published descriptors for the types that the server infers. */
+function sourceResult(
   bundle: ConfigurationBundle,
   entity: EntitySource,
   fieldKey: string,
   envelopeFields: Readonly<Record<string, FieldSource>>,
+  definitions: PublishedDefinitions,
   seen = new Set<string>(),
-): string | undefined {
+): SourceResult {
   const identity = `${entity.key}.${fieldKey}`;
-  if (seen.has(identity)) return undefined;
+  if (seen.has(identity)) return { config: {} };
   const field = readableSourceFields(entity, envelopeFields)[fieldKey];
-  if (!field) return undefined;
-  if (field.type !== 'lookup' && field.type !== 'rollup') return field.type;
+  if (!field) return { config: {} };
+  const publishedResult = () => {
+    const resolved = definitions[entity.key]?.fields.find(
+      (item) => item.key === fieldKey && item.type === field.type,
+    );
+    return { type: resolved?.resultType, config: resolved?.config ?? {} };
+  };
+  if (field.type === 'expression') {
+    return typeof field.config?.['source'] === 'string'
+      ? publishedResult()
+      : { type: 'short_text', config: field.config ?? {} };
+  }
+  if (field.type !== 'lookup' && field.type !== 'rollup')
+    return { type: field.type, config: field.config ?? {} };
   const calculation = field.config?.['calculation'];
   if (!calculation || typeof calculation !== 'object' || Array.isArray(calculation))
-    return undefined;
+    return { config: {} };
   const aggregate = String((calculation as Record<string, unknown>)['aggregate'] ?? '');
   if (field.type === 'rollup' && (aggregate === 'count' || aggregate === 'count_distinct'))
-    return 'integer';
+    return { type: 'integer', config: {} };
   const path = resolveScalarPath(
     bundle,
     entity,
     String((calculation as Record<string, unknown>)['path'] ?? ''),
   );
-  if (!path) return undefined;
-  const result = derivedType(
+  if (!path) return { config: {} };
+  const result = sourceResult(
     bundle,
     path.target,
     path.field,
     envelopeFields,
+    definitions,
     new Set([...seen, identity]),
   );
-  if (!result) return undefined;
-  if (field.type === 'lookup' && path.many)
-    return {
+  // Dependencies of a published lookup or rollup may reach past the visible catalogue.
+  if (!result.type) return publishedResult();
+  if (field.type === 'lookup' && path.many) {
+    const type = {
       short_text: 'string_array',
       long_text: 'string_array',
+      uuid: 'string_array',
+      auto_number: 'string_array',
       url: 'multi_url',
       email: 'multi_email',
       phone: 'multi_phone',
@@ -140,9 +155,11 @@ function derivedType(
       multi_email: 'multi_email',
       multi_phone: 'multi_phone',
       multi_enum: 'multi_enum',
-    }[result];
-  return field.type === 'rollup' && aggregate === 'avg' && result === 'integer'
-    ? 'decimal'
+    }[result.type];
+    return { ...result, type };
+  }
+  return field.type === 'rollup' && aggregate === 'avg' && result.type === 'integer'
+    ? { ...result, type: 'decimal' }
     : result;
 }
 
@@ -152,6 +169,7 @@ export function calculationPathChoices(
   source: EntitySource,
   fieldLabel: (objectKey: string, fieldKey: string) => string,
   envelopeFields: Readonly<Record<string, FieldSource>> = {},
+  definitions: PublishedDefinitions = {},
 ): CalculationPathChoice[] {
   const result: CalculationPathChoice[] = Object.entries(
     readableSourceFields(source, envelopeFields),
@@ -162,11 +180,11 @@ export function calculationPathChoices(
     .map(([key]) => ({
       value: key,
       label: fieldLabel(source.key, key),
-      type: derivedType(bundle, source, key, envelopeFields),
+      fieldKey: key,
       many: false,
       targetObject: source.key,
-      config: resultConfig(bundle, source, key, envelopeFields),
       relationHops: 0,
+      ...sourceResult(bundle, source, key, envelopeFields, definitions),
     }));
 
   const visit = (
@@ -206,11 +224,11 @@ export function calculationPathChoices(
         result.push({
           value: `${path}.${fieldKey}`,
           label: `${relationLabel} → ${fieldLabel(target.key, fieldKey)}`,
-          type: derivedType(bundle, target, fieldKey, envelopeFields),
+          fieldKey,
           many,
           targetObject: target.key,
-          config: resultConfig(bundle, target, fieldKey, envelopeFields),
           relationHops: depth,
+          ...sourceResult(bundle, target, fieldKey, envelopeFields, definitions),
         });
       }
       visit(target, path, relationLabel, many, depth + 1);

@@ -133,6 +133,72 @@ def test_stored_and_virtual_calculations_use_native_storage() -> None:
     run_identity_scenario(scenario)
 
 
+def test_formula_versions_keep_legacy_nulls_and_validate_strict_writes() -> None:
+    async def scenario(harness: IdentityHarness) -> None:
+        document = scalar_document({"enabled": True, "expression": "price + 5"})
+        fields = _fields(document)
+        fields["strictTotal"] = {
+            "type": "decimal",
+            "formula": {
+                "enabled": True,
+                "expression": {"source": "{{ price + 5 }}", "version": 2},
+            },
+        }
+        fields["ratio"] = {
+            "type": "decimal",
+            "formula": {
+                "enabled": True,
+                "expression": {"source": "10 / quantity", "version": 2},
+            },
+        }
+        await apply_test_definitions(harness, [document])
+        writer = await harness.container.get(RecordWriter)
+        reader = await harness.container.get(RecordReader)
+        quantity = 2
+        row = await writer.create(
+            "CalcScalar", {"name": "Versioned", "quantity": quantity}
+        )
+        assert row.values["total"] is None
+        assert row.values["strictTotal"] == Decimal(5)
+        assert row.values["ratio"] == Decimal(5)
+        for divisor in (None, 0):
+            with pytest.raises(CalculationError, match="Division by zero"):
+                await writer.update(
+                    "CalcScalar", row.id, row.version, {"quantity": divisor}
+                )
+        current = await reader.get("CalcScalar", row.id)
+        assert current.version == row.version
+        assert current.values["quantity"] == quantity
+        assert current.values["ratio"] == Decimal(5)
+
+    run_identity_scenario(scenario)
+
+
+def test_publishing_and_restoring_a_formula_version_rebuilds_saved_values() -> None:
+    async def scenario(harness: IdentityHarness) -> None:
+        legacy = scalar_document({"enabled": True, "expression": "quantity + 5"})
+        current = scalar_document(
+            {"enabled": True, "expression": {"source": "quantity + 5", "version": 2}}
+        )
+        await apply_test_definitions(harness, [legacy])
+        writer = await harness.container.get(RecordWriter)
+        reader = await harness.container.get(RecordReader)
+        row = await writer.create("CalcScalar", {"name": "Versioned"})
+        assert row.values["total"] is None
+
+        await apply_test_definitions(harness, [current])
+        upgraded = await reader.get("CalcScalar", row.id)
+        assert upgraded.values["total"] == Decimal(5)
+        assert upgraded.version == row.version + 1
+
+        await apply_test_definitions(harness, [legacy])
+        restored = await reader.get("CalcScalar", row.id)
+        assert restored.values["total"] is None
+        assert restored.version == upgraded.version + 1
+
+    run_identity_scenario(scenario)
+
+
 def test_local_recalculation_and_noop_increment_once() -> None:
     async def scenario(harness: IdentityHarness) -> None:
         document = scalar_document({"enabled": True, "expression": "quantity * price"})
@@ -158,6 +224,59 @@ def test_local_recalculation_and_noop_increment_once() -> None:
         assert same.updated_at == updated.updated_at
         with pytest.raises(RecordError):
             await writer.update("CalcScalar", row.id, row.version, {"quantity": 4})
+
+    run_identity_scenario(scenario)
+
+
+@pytest.mark.parametrize(
+    ("mode", "after_rename", "after_relink"),
+    [
+        ("copy_once", "First", "First"),
+        ("copy_on_relation_change", "First", "Second"),
+        ("sync", "Renamed", "Second"),
+    ],
+)
+def test_expression_field_tags_follow_their_update_mode(
+    mode: str, after_rename: str, after_relink: str
+) -> None:
+    async def scenario(harness: IdentityHarness) -> None:
+        admin = await harness.bootstrap()
+        documents = relation_documents()
+        _fields(documents[1])["code"] = {
+            "type": "expression",
+            "config": {
+                "tags": [
+                    {
+                        "id": "project",
+                        "kind": "field",
+                        "path": "project.name",
+                        "mode": mode,
+                    },
+                    {"id": "dash", "kind": "text", "text": "-"},
+                    {"id": "total", "kind": "formula", "expression": "amount * 2"},
+                ]
+            },
+        }
+        await apply_test_definitions(harness, documents)
+        writer = await harness.container.get(RecordWriter)
+        reader = await harness.container.get(RecordReader)
+        first = await writer.create("CalcProject", {"name": "First"})
+        second = await writer.create("CalcProject", {"name": "Second"})
+        row = await writer.create("CalcItem", {"name": "Item", "amount": "7.25"})
+        await set_test_project(harness, admin.id, row, first)
+        assert (await reader.get("CalcItem", row.id)).values["code"] == "First-14.5"
+
+        updated = await reader.get("CalcProject", first.id)
+        await writer.update(
+            "CalcProject", first.id, updated.version, {"name": "Renamed"}
+        )
+        assert (await reader.get("CalcItem", row.id)).values[
+            "code"
+        ] == f"{after_rename}-14.5"
+        await set_test_project(harness, admin.id, row, second)
+        assert (await reader.get("CalcItem", row.id)).values[
+            "code"
+        ] == f"{after_relink}-14.5"
 
     run_identity_scenario(scenario)
 
@@ -214,6 +333,52 @@ def test_reparent_recalculates_both_parents_and_single_version_per_record() -> N
         assert old.version == first.version + 1
         assert new.version == right.version + 1
         assert (await reader.get("CalcItem", item.id)).values["projectName"] == "Right"
+
+    run_identity_scenario(scenario)
+
+
+def test_expression_recalculates_after_membership_changes_two_rollups() -> None:
+    async def scenario(harness: IdentityHarness) -> None:
+        admin = await harness.bootstrap()
+        documents = relation_documents()
+        _fields(documents[0])["weightedTotal"] = {
+            "type": "expression",
+            "config": {
+                "source": "{{ [@all] + [@paid] }}",
+                "tags": [
+                    {"id": "all", "kind": "field", "path": "total", "mode": "sync"},
+                    {
+                        "id": "paid",
+                        "kind": "field",
+                        "path": "paidTotal",
+                        "mode": "sync",
+                    },
+                ],
+            },
+        }
+        await apply_test_definitions(harness, documents)
+        writer = await harness.container.get(RecordWriter)
+        reader = await harness.container.get(RecordReader)
+        left = await writer.create("CalcProject", {"name": "Left"})
+        right = await writer.create("CalcProject", {"name": "Right"})
+        paid = await writer.create(
+            "CalcItem", {"name": "Paid", "amount": "8.25", "status": "paid"}
+        )
+        opened = await writer.create(
+            "CalcItem", {"name": "Open", "amount": "1.5", "status": "open"}
+        )
+        await set_test_project(harness, admin.id, paid, left)
+        await set_test_project(harness, admin.id, opened, left)
+        assert (await reader.get("CalcProject", left.id)).values[
+            "weightedTotal"
+        ] == Decimal(18)
+
+        await set_test_project(harness, admin.id, paid, right)
+        after = await reader.get("CalcProject", left.id)
+        assert (await _storage(harness, after))["weightedTotal"] == Decimal("1.5")
+        assert (await reader.get("CalcProject", right.id)).values[
+            "weightedTotal"
+        ] == Decimal("16.5")
 
     run_identity_scenario(scenario)
 

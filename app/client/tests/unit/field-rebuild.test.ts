@@ -20,6 +20,12 @@ vi.mock('@nuxt/ui/components/Modal.vue', () => ({
       '<section v-if="open"><h2>{{ title }}</h2><slot name="body" /><slot name="footer" /></section>',
   },
 }));
+vi.mock('@nuxt/ui/components/Tooltip.vue', () => ({
+  default: {
+    props: ['open', 'text'],
+    template: '<slot /><span v-if="open" role="tooltip">{{ text }}</span>',
+  },
+}));
 
 describe('selected field rebuild', () => {
   it.each([
@@ -72,4 +78,73 @@ describe('selected field rebuild', () => {
     expect(rebuild.mock.calls[1]![0]).toEqual(rebuild.mock.calls[0]![0]);
     wrapper.unmount();
   });
+});
+
+it('queues the fill action for a generated field without an automation choice', async () => {
+  const fillGenerated = vi.fn().mockResolvedValue(undefined);
+  const wrapper = mount(FieldRebuildButton, {
+    props: { objectKey: 'Invoice', fieldKey: 'reference', label: 'Номер', fillGenerated: true },
+    global: { provide: { [fieldRebuildPort as symbol]: { fillGenerated } } },
+  });
+  try {
+    const button = wrapper.get('button');
+    expect(button.text()).toBe('Применить для всех');
+    await button.trigger('click');
+    await flushPromises();
+    expect(fillGenerated).toHaveBeenCalledWith({
+      objectKey: 'Invoice',
+      fieldKey: 'reference',
+      idempotencyKey: expect.any(String),
+    });
+    expect(wrapper.find('h2').exists()).toBe(false);
+  } finally {
+    wrapper.unmount();
+  }
+});
+
+it('explains why an unsaved generated field cannot enqueue a job', async () => {
+  const fillGenerated = vi.fn().mockResolvedValue(undefined);
+  const wrapper = mount(FieldRebuildButton, {
+    props: {
+      objectKey: 'Invoice',
+      fieldKey: 'reference',
+      label: 'Номер',
+      fillGenerated: true,
+      saveRequired: true,
+    },
+    global: { provide: { [fieldRebuildPort as symbol]: { fillGenerated } } },
+  });
+  try {
+    await wrapper.get('button').trigger('click');
+    expect(wrapper.get('[role="status"]').text()).toBe(
+      'Сначала сохраните поле. Затем можно заполнить пустые значения в существующих записях.',
+    );
+    expect(fillGenerated).not.toHaveBeenCalled();
+    await wrapper.setProps({ saveRequired: false });
+    expect(wrapper.find('[role="status"]').exists()).toBe(false);
+  } finally {
+    wrapper.unmount();
+  }
+});
+
+it('explains an unsaved expression in a tooltip without adding a status row', async () => {
+  const rebuild = vi.fn();
+  const wrapper = mount(FieldRebuildButton, {
+    props: {
+      objectKey: 'Invoice',
+      fieldKey: 'reference',
+      label: 'Код',
+      recalculateExpression: true,
+      saveRequired: true,
+    },
+    global: { provide: { [fieldRebuildPort as symbol]: { rebuild } } },
+  });
+  try {
+    await wrapper.get('button').trigger('click');
+    expect(wrapper.find('[role="status"]').exists()).toBe(false);
+    expect(wrapper.get('[role="tooltip"]').text()).toContain('Сохраните поле');
+    expect(rebuild).not.toHaveBeenCalled();
+  } finally {
+    wrapper.unmount();
+  }
 });

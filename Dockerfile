@@ -27,6 +27,7 @@ COPY app/server/pyproject.toml app/server/uv.lock app/server/README.md app/serve
 COPY app/server/src ./src
 COPY app/resources/server/metadata/system /build/resources/server/metadata/system
 COPY app/resources/client/i18n /build/resources/client/i18n
+COPY app/resources/client/calculations /build/resources/client/calculations
 RUN uv sync --locked --no-dev --no-editable
 
 FROM python:3.15.2-slim-bookworm AS runtime

@@ -1,6 +1,9 @@
 """Stable application errors for dynamic records."""
 
+from __future__ import annotations
+
 from typing import LiteralString, NoReturn
+from uuid import UUID
 
 
 class RecordError(RuntimeError):
@@ -9,6 +12,86 @@ class RecordError(RuntimeError):
 
 class DefinitionError(RecordError):
     """Metadata source is invalid or unsupported."""
+
+
+class LocalizedDefinitionError(DefinitionError):
+    """Field validation at publication, with a safe diagnostic and localized copy."""
+
+    def __init__(
+        self,
+        key: str,
+        diagnostic: str,
+        *,
+        field: str,
+        fields: tuple[str, ...] = (),
+        values: tuple[str, ...] | None = None,
+    ) -> None:
+        self.key = key
+        self.field = field
+        self.fields = fields
+        # The input values from the conflicting records must never be disclosed.
+        self.values = (
+            list(values)
+            if values is not None
+            else ([", ".join(fields)] if fields else [])
+        )
+        super().__init__(diagnostic.format(*self.values))
+
+    def message_details(self) -> dict[str, object]:
+        return {
+            "key": self.key,
+            "values": self.values,
+            "field": self.field,
+            "row": None,
+        }
+
+
+class FieldValidationDefinitionError(LocalizedDefinitionError):
+    def __init__(self, field: str, reason: str) -> None:
+        super().__init__(
+            "recordFieldValidation",
+            "{0}",
+            field="rules.validation",
+            fields=(field,),
+            values=(reason,),
+        )
+
+
+class IndexStorageConflictError(DefinitionError):
+    """The installed index storage disagrees with the published metadata."""
+
+
+class UniqueSetDefinitionError(LocalizedDefinitionError):
+    def __init__(self, key: str, diagnostic: str, fields: tuple[str, ...] = ()) -> None:
+        super().__init__(key, diagnostic, field="indexes", fields=fields)
+
+
+class UniqueSetDuplicateError(UniqueSetDefinitionError):
+    def __init__(
+        self, fields: tuple[str, ...], *, active: bool = True, trashed: bool = False
+    ) -> None:
+        if active and trashed:
+            key = "uniqueSetDuplicateActiveAndTrash"
+            reason = (
+                "Records with duplicate values for {0} include both active records "
+                "and records in the trash."
+            )
+        elif trashed:
+            key = "uniqueSetDuplicateTrash"
+            reason = "The records with duplicate values for {0} are all in the trash."
+        else:
+            key = "uniqueSetDuplicateValues"
+            reason = "Existing records have the same combination of values for {0}."
+        super().__init__(key, reason, fields)
+
+
+class UniqueSetProtectedError(UniqueSetDefinitionError):
+    def __init__(self, fields: tuple[str, ...]) -> None:
+        super().__init__(
+            "uniqueSetProtectedFields",
+            "Protected storage prevents enforcing uniqueness for {0}.",
+            fields,
+        )
 
 
 class ObjectNotFoundError(RecordError):
@@ -28,6 +111,21 @@ class TrashRetentionExpiredError(RecordError):
 
 class VersionConflictError(RecordError):
     """The supplied optimistic-lock version is stale."""
+
+
+class RelationCardinalityConflictError(VersionConflictError):
+    def __init__(self, relation_id: UUID, *, task_list: bool) -> None:
+        self.relation_id = relation_id
+        self.label_key = (
+            "apiValidationSingleTaskList"
+            if task_list
+            else "apiValidationUniqueRelation"
+        )
+        super().__init__(
+            "A task can belong to only one list"
+            if task_list
+            else "A unique relation endpoint is already occupied"
+        )
 
 
 class BoardBookingConflictError(VersionConflictError):
@@ -101,11 +199,53 @@ class ValueValidationError(RecordError):
     """A record value is not valid for the applied definition."""
 
 
+class RecordFieldsValidationError(ValueValidationError):
+    """Independent field failures collected during one stage of a record write."""
+
+    def __init__(self, errors: tuple[FieldFailure, ...]) -> None:
+        self.errors = errors
+        super().__init__("; ".join(str(error) for error in errors))
+
+
+class RelatedDraftValidationError(RecordFieldsValidationError):
+    """Identify the submitted child form for an authorized record-field rejection."""
+
+    def __init__(
+        self,
+        errors: tuple[FieldFailure, ...],
+        field_key: str,
+        object_key: str,
+        record_id: UUID,
+    ) -> None:
+        super().__init__(errors)
+        self.draft = {
+            "fieldKey": field_key,
+            "objectKey": object_key,
+            "recordId": str(record_id),
+        }
+
+
+def require_valid_fields(errors: tuple[FieldFailure, ...]) -> None:
+    if len(errors) == 1:
+        raise errors[0]
+    if errors:
+        raise RecordFieldsValidationError(errors)
+
+
 class RequiredFieldError(ValueValidationError):
-    def __init__(self, field: str, *, conditional: bool = False) -> None:
+    def __init__(
+        self,
+        field: str,
+        *,
+        conditional: bool = False,
+        relation: bool = False,
+        empty: bool = False,
+    ) -> None:
         self.field = field
         suffix = " under its current rule" if conditional else ""
-        super().__init__(f"Required field '{field}' is missing{suffix}")
+        kind = "relation field" if relation else "field"
+        problem = "cannot be empty" if empty else "is missing"
+        super().__init__(f"Required {kind} '{field}' {problem}{suffix}")
 
 
 class LocalizedValidationError(ValueValidationError):
@@ -134,8 +274,10 @@ class LocalizedValidationError(ValueValidationError):
         }
 
 
-def fail_localized_value(key: str, diagnostic: str, *values: int | str) -> NoReturn:
-    raise LocalizedValidationError(key, diagnostic, *values)
+def fail_localized_value(
+    key: str, diagnostic: str, *values: int | str, field: str | None = None
+) -> NoReturn:
+    raise LocalizedValidationError(key, diagnostic, *values, field=field)
 
 
 class ValidationRuleError(ValueValidationError):
@@ -145,6 +287,21 @@ class ValidationRuleError(ValueValidationError):
         self.rule = rule
         self.field = field
         super().__init__(f"Field '{field}' {rule}" if field else rule)
+
+
+type FieldFailure = LocalizedValidationError | RequiredFieldError | ValidationRuleError
+
+
+def field_failure(field: str, error: ValueValidationError) -> FieldFailure:
+    """Attach the owning control to a diagnostic produced by a nested value codec."""
+    if isinstance(
+        error, (RequiredFieldError, LocalizedValidationError, ValidationRuleError)
+    ):
+        return error
+    reason = str(error)
+    return LocalizedValidationError(
+        "recordFieldValidation", reason, reason, field=field
+    )
 
 
 def fail_rule(rule: LiteralString, *, field: str | None = None) -> NoReturn:

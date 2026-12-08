@@ -505,7 +505,7 @@ class BackupAdministration:
         )
 
         plan.issues.extend(
-            await unique_record_issues(self.records.uow.session, plan, tables)
+            await unique_record_issues(self.records, plan, tables, installed_tables)
         )
         await validate_supplement_dependencies(self.supplement, plan, definitions)
         await self._validate_document_refs(plan, selected)

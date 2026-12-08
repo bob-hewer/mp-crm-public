@@ -2,15 +2,21 @@
 import { computed, inject } from 'vue';
 import { collectionPreviewContext } from '@core/ui/collection-preview-context';
 import type { FieldDescriptor } from '@core/metadata/contracts';
+import { useLabels } from '@core/i18n/use-labels';
 import { enumOptions } from '../handlers/enum-handler';
-import OptionPill from '@core/ui/OptionPill.vue';
+import UInputTags from '@nuxt/ui/components/InputTags.vue';
+import { vTagRows } from '../native-tag-rows';
+import type { FieldSize } from '../field-theme';
 
 const props = defineProps<{
   field: FieldDescriptor;
+  objectKey?: string;
   value: unknown;
   text: string;
+  size?: FieldSize;
 }>();
 const preview = inject(collectionPreviewContext, undefined);
+const { enumLabel } = useLabels();
 const options = computed(() => enumOptions(props.field.config));
 const selected = computed(() =>
   Array.isArray(props.value)
@@ -22,17 +28,15 @@ const selected = computed(() =>
 </script>
 
 <template>
-  <span v-if="selected.length" class="pill-list" data-collection-preview data-collection-wrap>
-    <OptionPill
-      v-for="(option, index) in selected"
-      :key="option.key"
-      data-collection-row
-      v-show="preview?.limit.value === undefined || index < preview.limit.value"
-      :label="option.label"
-      :color="option.color"
-      :icon="option.icon"
-      :description="option.description"
-    />
-  </span>
+  <UInputTags
+    v-if="selected.length"
+    v-tag-rows="{ total: selected.length, limit: preview?.limit.value, disabled: true }"
+    :model-value="selected"
+    :display-value="(option) => enumLabel(objectKey, field.key, option.key, option.label)"
+    :size="size ?? 'sm'"
+    variant="none"
+    disabled
+    :ui="{ input: 'hidden', itemDelete: 'hidden' }"
+  />
   <span v-else>{{ text }}</span>
 </template>

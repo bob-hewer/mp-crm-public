@@ -6,50 +6,89 @@ import { gzipSync } from 'node:zlib';
 const directory = resolve(process.argv[2] ?? 'client/dist');
 const manifest = JSON.parse(await readFile(resolve(directory, '.vite/manifest.json'), 'utf8'));
 const entries = Object.entries(manifest);
-const registry = entries.find(([key]) => key.endsWith('/icon-loaders.generated.ts'));
-const partition = entries.find(([key]) => key.endsWith('/icon-loaders/a.generated.ts'));
-const balloon = entries.find(([key]) => key.endsWith('/icons/IconAirBalloon.mjs'));
-if (!registry || !partition || !balloon)
-  throw new Error('Icon registry or representative lazy chunk missing');
-const bytes = async (entry) => {
-  const content = await readFile(resolve(directory, entry.file));
+const registry = entries.find(([key]) => key.endsWith('virtual:mp-crm-icons/catalogue'));
+const partitions = entries.filter(([key]) => key.includes('virtual:mp-crm-icons/partition/'));
+if (!registry || !partitions.length)
+  throw new Error('Local Tabler catalogue or partitions missing');
+
+const entryKeys = entries.filter(([, entry]) => entry.isEntry).map(([key]) => key);
+function staticClosure(keys) {
+  const visited = new Set();
+  function visit(key) {
+    if (visited.has(key)) return;
+    visited.add(key);
+    for (const dependency of manifest[key].imports ?? []) visit(dependency);
+  }
+  for (const key of keys) visit(key);
+  return visited;
+}
+if (!entryKeys.length) throw new Error('Vite entry is missing');
+const initialChunks = staticClosure(entryKeys);
+
+const [registryKey, registryEntry] = registry;
+if (!registryEntry.isDynamicEntry || initialChunks.has(registryKey))
+  throw new Error('Tabler catalogue must be loaded on demand');
+const catalogueChunks = staticClosure([registryKey]);
+
+const dynamicImports = new Set(registryEntry.dynamicImports);
+if (dynamicImports.size !== partitions.length)
+  throw new Error('Tabler catalogue must load exactly the local glyph partitions');
+for (const [key, partition] of partitions) {
+  if (
+    !partition.isDynamicEntry ||
+    initialChunks.has(key) ||
+    catalogueChunks.has(key) ||
+    !dynamicImports.has(key) ||
+    partition.imports?.length ||
+    partition.dynamicImports?.length
+  )
+    throw new Error(`Tabler partition must be self-contained and loaded on demand: ${key}`);
+}
+
+function filesFor(keys) {
+  return new Set([...keys].map((key) => manifest[key].file));
+}
+
+async function bytes(file) {
+  const content = await readFile(resolve(directory, file));
   return { raw: content.length, gzip: gzipSync(content).length };
-};
-const registryBytes = await bytes(registry[1]);
-const balloonBytes = await bytes(balloon[1]);
-const partitionBytes = await bytes(partition[1]);
+}
+
+async function totalBytes(files) {
+  const sizes = await Promise.all([...files].map(bytes));
+  return sizes.reduce(
+    (total, size) => ({ raw: total.raw + size.raw, gzip: total.gzip + size.gzip }),
+    { raw: 0, gzip: 0 },
+  );
+}
+
+const initialFiles = filesFor(initialChunks);
+const coldCatalogue = await totalBytes(filesFor(catalogueChunks).difference(initialFiles));
 const partitionSizes = await Promise.all(
-  entries
-    .filter(([key]) => key.includes('/icon-loaders/'))
-    .map(async ([, value]) => (await bytes(value)).gzip),
+  partitions.map(async ([key, entry]) => ({ key, ...(await bytes(entry.file)) })),
 );
-const maxPartitionGzip = Math.max(...partitionSizes);
-// Registry is a bounded code-free catalogue, not thousands of SVG components.
-if (registryBytes.gzip + maxPartitionGzip > 64_000)
-  throw new Error('Icon loader catalogue and largest partition exceed 64 kB gzip');
-if (balloonBytes.gzip > 4_000) throw new Error('First non-curated icon exceeds 4 kB gzip');
-if (entries.some(([key]) => /tabler-icons-vue\.mjs$/.test(key)))
-  throw new Error('Package-wide Tabler export chunk regressed');
-const staticClosure = (key, seen = new Set()) => {
-  if (seen.has(key)) return seen;
-  seen.add(key);
-  for (const dependency of manifest[key]?.imports ?? []) staticClosure(dependency, seen);
-  return seen;
-};
-const componentChunks = [...staticClosure(balloon[0])].filter((key) => /\/icons\/Icon/.test(key));
-if (componentChunks.length !== 1)
-  throw new Error('Optional icon statically imports other icon chunks');
+const largestPartition = partitionSizes.reduce((largest, partition) =>
+  partition.gzip > largest.gzip ? partition : largest,
+);
+const catalogueAndLargestPartition = 64_000;
+const firstOptionalIcon = 4_000;
+const catalogueAndPartitionGzip = coldCatalogue.gzip + largestPartition.gzip;
+if (catalogueAndPartitionGzip > catalogueAndLargestPartition)
+  throw new Error(
+    `Icon catalogue and largest partition exceed 64 kB gzip: ${catalogueAndPartitionGzip} bytes`,
+  );
+if (largestPartition.gzip > firstOptionalIcon)
+  throw new Error(`Optional icon partition exceeds 4 kB gzip: ${largestPartition.key}`);
+
 console.log(
   JSON.stringify(
     {
-      registry: registryBytes,
-      firstPartition: partitionBytes,
-      maxPartitionGzip,
-      firstOptionalIcon: balloonBytes,
-      optionalComponentChunks: componentChunks.length,
-      budgetsGzip: { catalogueAndLargestPartition: 64_000, firstOptionalIcon: 4_000 },
-      scope:
-        'Incremental production chunks; shared already-loaded Vue/application imports excluded. Not browser network latency.',
+      initialJavaScript: await totalBytes(initialFiles),
+      coldCatalogue,
+      catalogueAndPartitionGzip,
+      partitions: partitions.length,
+      largestPartition,
+      budgetsGzip: { catalogueAndLargestPartition, firstOptionalIcon },
     },
     null,
     2,

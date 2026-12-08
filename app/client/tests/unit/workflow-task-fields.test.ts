@@ -180,6 +180,7 @@ it('changes task destination with one atomic config patch and preserves unrelate
   crm.objectId = 'crm-owner';
   crm.ui.tasksEnabled = true;
   const view = shallowMount(WorkflowTaskFields, {
+    global: { stubs: { UFormField: { template: '<div><slot /></div>' } } },
     props: {
       nodeKind: 'create',
       object: metadata,

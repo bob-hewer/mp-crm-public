@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime, timedelta
 from fractions import Fraction
 from pathlib import Path
 from typing import NotRequired, TypedDict, cast
@@ -10,6 +11,7 @@ from typing import NotRequired, TypedDict, cast
 import pytest
 
 from mp_crm.calculations.errors import CalculationError, CalculationLimitError
+from mp_crm.calculations.expression_source import parse_expression_source
 from mp_crm.calculations.interpreter import Budget, evaluate
 from mp_crm.calculations.numeric import bounded
 from mp_crm.calculations.parser import parse
@@ -61,6 +63,57 @@ FORMULA_CASES = cast(
         ).read_text(encoding="utf-8")
     ),
 )
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("12", ("12", 1, False)),
+        ({"source": "{{ 12 }}", "version": 2}, ("{{ 12 }}", 2, True)),
+    ],
+)
+def test_versioned_expression_source_preserves_authored_text(
+    raw: object, expected: tuple[str, int, bool]
+) -> None:
+    source = parse_expression_source(raw)
+    assert (source.source, source.version, source.strict_arithmetic) == expected
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        None,
+        {"source": ""},
+        {"source": "1", "version": 1},
+        {"source": "1", "version": 2.0},
+    ],
+)
+def test_versioned_expression_source_rejects_ambiguous_envelopes(raw: object) -> None:
+    with pytest.raises(CalculationError, match="version 2"):
+        parse_expression_source(raw)
+
+
+def test_elapsed_seconds_preserves_duration_contract_with_a_fixed_read_time() -> None:
+    now = datetime(2026, 12, 7, 12, 30, tzinfo=UTC)
+    program = check(parse("elapsedSeconds(enteredAt)"), lambda _: "datetime")
+    assert program.clock_dependent
+    assert program.references == ("enteredAt",)
+    for strict in (False, True):
+        for entered, expected in (
+            (now - timedelta(seconds=2, milliseconds=900), 2),
+            (now + timedelta(seconds=1), 0),
+            (None, None),
+        ):
+            assert (
+                evaluate(
+                    program.program,
+                    {"enteredAt": entered},
+                    Budget(),
+                    strict_arithmetic=strict,
+                    evaluation_time=now,
+                )
+                == expected
+            )
 
 
 def forbidden_reference(_: str) -> str:

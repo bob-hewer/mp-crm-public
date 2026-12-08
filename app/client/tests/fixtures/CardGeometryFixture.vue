@@ -305,6 +305,7 @@ function open(expanded: boolean, dialog: boolean) {
                   <div class="record-field-heading"><span>Ответственный</span></div>
                   <RelationInput
                     class="record-control"
+                    size="sm"
                     quiet
                     :metadata="metadata"
                     :relation="ownerRelation"

@@ -10,6 +10,21 @@
     "edit": "core.attachments.edit",
     "read": "core.attachments.read"
   },
+  "uuid": {
+    "handler": "core.text",
+    "edit": "core.text.edit",
+    "read": "core.text.read"
+  },
+  "auto_number": {
+    "handler": "core.text",
+    "edit": "core.text.edit",
+    "read": "core.text.read"
+  },
+  "expression": {
+    "handler": "core.text",
+    "edit": "core.text.edit",
+    "read": "core.text.read"
+  },
   "short_text": {
     "handler": "core.text",
     "edit": "core.text.edit",

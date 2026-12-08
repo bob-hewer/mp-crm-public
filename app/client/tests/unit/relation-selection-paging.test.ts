@@ -16,7 +16,11 @@ import {
   relationsPort,
 } from '@core/runtime/ports';
 import type { RecordEnvelope } from '@core/records/contracts';
-import type { ObjectDescriptor, RelationDescriptor } from '@core/metadata/contracts';
+import type {
+  FieldDescriptor,
+  ObjectDescriptor,
+  RelationDescriptor,
+} from '@core/metadata/contracts';
 import { fieldEditingPort } from '@core/fields/field-editing';
 import { fieldAddressKey } from '@core/fields/field-highlight';
 import { inlineDraftContext } from '@core/forms/inline-draft-context';
@@ -26,8 +30,13 @@ import {
   createCollectionPreview,
 } from '@core/ui/collection-preview-context';
 
-function integratedSection(count = 51, writable = true, controlOnly = false) {
-  const metadata = object([field('related', 'relation_many')]);
+function integratedSection(
+  count = 51,
+  writable = true,
+  controlOnly = false,
+  rules?: FieldDescriptor['rules'],
+) {
+  const metadata = object([field('name'), field('related', 'relation_many', { rules })]);
   metadata.modelRevision = 'a'.repeat(64);
   metadata.actions.update = writable;
   const relation: RelationDescriptor = {
@@ -397,6 +406,7 @@ function editor(
   const collection = { ...createCollectionPreview(), expanded: ref(false) };
   cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   view = mount(RelationInput, {
+    attachTo: document.body,
     props: {
       metadata,
       relation,
@@ -455,7 +465,10 @@ async function openPicker() {
   await flushPromises();
 }
 async function choose(name: string) {
-  const choice = view.findAll('[data-surface] button').find((button) => button.text() === name);
+  const choice = view
+    .get('[data-popover]')
+    .findAll('[role="option"]')
+    .find((option) => option.text() === name);
   expect(choice).toBeDefined();
   await choice!.trigger('click');
   await flushPromises();
@@ -468,14 +481,34 @@ describe('relation picker selection lifecycle', () => {
       const test = editor('one', 'User', 1, true);
       await view.setProps({ compact, quiet: true });
       await flushPromises();
-      expect(view.text()).toContain(test.linked[0]!.id);
+      expect(view.get('input').element.value).toBe(test.linked[0]!.id);
       expect(test.fieldValue).not.toHaveBeenCalled();
       expect(view.find('[data-collection-addition]').exists()).toBe(false);
-      expect(view.find('button[aria-label="choose"]').exists()).toBe(false);
+      expect(view.find('[data-popover]').exists()).toBe(false);
       expect(view.emitted('update:modelValue')).toBeUndefined();
       expect(view.emitted('pending')).toBeUndefined();
     },
   );
+  it('updates visibility, editability and requiredness of the mounted relation on the record card', async () => {
+    const test = integratedSection(1, true, false, {
+      visible: [{ field: 'name', op: 'eq', value: 'Hidden' }],
+      editable: [{ field: 'name', op: 'eq', value: 'Locked' }],
+      required: [{ field: 'name', op: 'eq', value: 'Required' }],
+    });
+    const setName = async (name: string) => {
+      test.source.value = { ...test.source.value, values: { name } };
+      await flushPromises();
+    };
+    await setName('Hidden');
+    expect(view.find('[data-field-key="related"]').exists()).toBe(false);
+    await setName('Locked');
+    expect(view.get('[data-field-key="related"]').isVisible()).toBe(true);
+    expect(view.findComponent(RelationInput).exists()).toBe(false);
+    await setName('Required');
+    expect(view.getComponent(RelationInput).props('field').required).toBe(true);
+    await setName('Optional');
+    expect(view.getComponent(RelationInput).props('field').required).toBe(false);
+  });
   it('hydrates a restored search-only control draft without discarding its typed search', async () => {
     const test = integratedSection(51, true, true);
     await flushPromises();
@@ -490,9 +523,8 @@ describe('relation picker selection lifecycle', () => {
     const test = editor('one', 'Target', 1, true);
     await flushPromises();
     expect(view.findAll('[data-collection-row]')).toHaveLength(1);
-    expect(view.find('button[aria-label="choose"]').exists()).toBe(false);
     expect(view.find('[data-collection-addition]').exists()).toBe(false);
-    expect(view.get('input').attributes('role')).not.toBe('combobox');
+    expect(view.get('input').attributes('aria-expanded')).toBe('false');
     expect(test.fieldValue).not.toHaveBeenCalled();
   });
   it('keeps complete cached membership after cancelling back to an older presence preview', async () => {
@@ -518,7 +550,7 @@ describe('relation picker selection lifecycle', () => {
     await flushPromises();
     await view.get('.record-field--interactive').trigger('focusin');
     await view.get('input[aria-label="related 1"]').trigger('focus');
-    await view.get('button[aria-label="unlink"]').trigger('click');
+    await view.get('button[aria-label^="unlink:"]').trigger('click');
     await flushPromises();
     const next = test.linked.slice(1).map((row) => row.id);
     const query = cache
@@ -572,13 +604,25 @@ describe('relation picker selection lifecycle', () => {
     await view.get('button[aria-label="next"]').trigger('click');
     await flushPromises();
     expect(view.findAll('[data-relation-link]')).toHaveLength(1);
-    expect(view.text()).toContain('Saved 50');
+    expect(
+      view
+        .findAll<HTMLInputElement>('[data-relation-link] input')
+        .map(({ element }) => element.value),
+    ).toContain('Saved 50');
     await view.get('button[aria-label="Поиск связанных записей"]').trigger('click');
     await view.get('input[aria-label="Поиск связанных записей"]').setValue('Saved 49');
     await flushPromises();
     expect(test.query.mock.calls.at(-1)?.[0].query.offset).toBe(0);
-    expect(view.text()).toContain('Saved 49');
-    expect(view.text()).not.toContain('Saved 50');
+    expect(
+      view
+        .findAll<HTMLInputElement>('[data-relation-link] input')
+        .map(({ element }) => element.value),
+    ).toContain('Saved 49');
+    expect(
+      view
+        .findAll<HTMLInputElement>('[data-relation-link] input')
+        .map(({ element }) => element.value),
+    ).not.toContain('Saved 50');
     expect(test.fieldValue).not.toHaveBeenCalled();
   });
   it('hydrates a real Section/Input from 51 complete IDs despite a focused 50-member coordination preview', async () => {
@@ -599,7 +643,7 @@ describe('relation picker selection lifecycle', () => {
       'Saved 50',
     );
     await view.get('input[aria-label="related 1"]').trigger('focus');
-    await view.get('button[aria-label="unlink"]').trigger('click');
+    await view.get('button[aria-label^="unlink:"]').trigger('click');
     await view.get('.record-field--interactive').trigger('keydown', { key: 'Enter' });
     await flushPromises();
     expect(test.update.mock.calls[0]?.[4]).toEqual({
@@ -636,9 +680,9 @@ describe('relation picker selection lifecycle', () => {
     const test = editor('many', 'Target', 1000, true);
     await flushPromises();
     expect(test.fieldValue).not.toHaveBeenCalled();
-    const addition = view.get('input[aria-label="related"]');
+    const addition = view.get<HTMLInputElement>('input[aria-label="related"]');
     expect(addition.attributes('disabled')).toBeUndefined();
-    await addition.trigger('focus');
+    addition.element.focus();
     await flushPromises();
     expect(test.fieldValue).toHaveBeenCalledOnce();
     expect(view.emitted('loaded')?.at(-1)?.[0]).toHaveLength(1000);
@@ -662,7 +706,7 @@ describe('relation picker selection lifecycle', () => {
     await view.get('input[aria-label="Поиск связанных записей"]').setValue('Saved 999');
     await flushPromises();
     await view.get('input[aria-label="related 1"]').trigger('focus');
-    await view.get('button[aria-label="unlink"]').trigger('click');
+    await view.get('button[aria-label^="unlink:"]').trigger('click');
     const submitted = view.emitted('update:modelValue')?.at(-1)?.[0];
     expect(submitted).toEqual(test.linked.slice(0, 999).map((item) => item.id));
     await flushPromises();
@@ -679,7 +723,7 @@ describe('relation picker selection lifecycle', () => {
     expect(test.query.mock.calls.at(-1)?.[0].selectedIds).toContain(test.targets[0]!.id);
     expect(view.findAll('[data-collection-row]')).toHaveLength(1);
     await view.get('input[aria-label="related 1"]').trigger('focus');
-    await view.get('button[aria-label="unlink"]').trigger('click');
+    await view.get('button[aria-label^="unlink:"]').trigger('click');
     await flushPromises();
     expect(view.findAll('[data-collection-row]')).toHaveLength(0);
     expect(test.query.mock.calls.at(-1)?.[0].selectedIds).not.toContain(test.targets[0]!.id);
@@ -737,28 +781,30 @@ describe('relation picker selection lifecycle', () => {
       }
     },
   );
-  it('hides the single selector after choosing and restores it only after clearing', async () => {
+  it('keeps a single selection editable and restores the addition row after clearing', async () => {
     const test = editor();
     await openPicker();
     await choose('First target');
     expect(view.emitted('update:modelValue')?.at(-1)).toEqual([test.targets[0]!.id]);
-    expect(view.find('[data-surface]').exists()).toBe(false);
-    expect(view.find('button[aria-label="choose"]').exists()).toBe(false);
+    expect(view.find('[data-popover]').exists()).toBe(false);
+    expect(view.find('[data-collection-addition]').exists()).toBe(false);
+    expect(view.get('input').element.value).toBe('First target');
+    await view.get('input').trigger('focusout');
     const selected = view.get('input');
-    expect(selected.attributes('readonly')).toBeDefined();
-    expect(selected.attributes('role')).not.toBe('combobox');
+    expect(selected.attributes('readonly')).toBeUndefined();
+    expect(selected.attributes('role')).toBe('combobox');
     await selected.trigger('focus');
     expect(view.find('[data-popover]').exists()).toBe(false);
-    await view.get('button[aria-label="unlink"]').trigger('click');
+    await view.get('button[aria-label^="unlink:"]').trigger('click');
     expect(view.emitted('update:modelValue')?.at(-1)).toEqual([null]);
-    expect(view.find('button[aria-label="choose"]').exists()).toBe(true);
+    expect(view.find('[data-collection-addition] button[aria-label="choose"]').exists()).toBe(true);
   });
 
   it('keeps the multi selector available for another choice', async () => {
     const test = editor('many');
     await openPicker();
     await choose('First target');
-    expect(view.find('[data-surface]').exists()).toBe(true);
+    expect(view.find('[data-popover]').exists()).toBe(true);
     await choose('Second target');
     expect(view.emitted('update:modelValue')?.at(-1)).toEqual([
       test.targets.map((item) => item.id),
@@ -770,7 +816,7 @@ describe('relation picker selection lifecycle', () => {
     viewport.mobile = mobile;
     const test = editor();
     await openPicker();
-    expect(view.get('[data-surface]').attributes('data-surface')).toBe(mobile ? 'drawer' : 'modal');
+    expect(view.get('[data-popover]').find('input[type="search"]').exists()).toBe(true);
     expect(test.candidates).toHaveBeenCalledOnce();
     await choose('Second target');
     expect(view.emitted('update:modelValue')?.at(-1)).toEqual([test.targets[1]!.id]);
@@ -947,12 +993,16 @@ describe('relation section read and inline command lifecycle', () => {
     const test = section(false);
     await flushPromises();
     expect(view.find('[data-inline-relation]').exists()).toBe(false);
-    expect(view.findAll('.relation-links a').length).toBeLessThanOrEqual(50);
+    expect(view.findAll('[data-relation-link]')).toHaveLength(50);
     await view.get('button[aria-label="Поиск связанных записей"]').trigger('click');
     await view.get('input[aria-label="Поиск связанных записей"]').setValue('Saved 999');
     await flushPromises();
     expect(test.query.mock.calls.at(-1)?.[0].query.search).toBe('Saved 999');
-    expect(view.text()).toContain('Saved 999');
+    expect(
+      view
+        .findAll<HTMLInputElement>('[data-relation-link] input')
+        .map(({ element }) => element.value),
+    ).toContain('Saved 999');
     expect(test.update).not.toHaveBeenCalled();
   });
   it('sends the inline many edit as one ordinary versioned delta command', async () => {

@@ -1,45 +1,42 @@
 <script setup lang="ts">
-import { useQuery } from '@tanstack/vue-query';
-import { computed, ref } from 'vue';
 import UButton from '@nuxt/ui/components/Button.vue';
-import { collaborationPort } from './api';
-import { requireInjection } from '@core/runtime/injection';
-import { useCollaborationTabActive } from './use-active-tab';
+import UChatAttachment from '@nuxt/ui/components/ChatAttachment.vue';
+import { formatFileSize } from '@nuxt/ui/utils/file';
 import ErrorState from '@core/ui/ErrorState.vue';
-const props = defineProps<{ objectKey: string; ids: string[] }>();
-const api = requireInjection(collaborationPort);
-const error = ref<unknown>('');
-const active = useCollaborationTabActive();
-const query = useQuery({
-  queryKey: computed(() => ['records', props.objectKey, 'attachment-info', props.ids]),
-  queryFn: ({ signal }) =>
-    Promise.all(props.ids.map((id) => api.info(props.objectKey, id, signal))),
-  enabled: computed(() => active.value && props.ids.length > 0),
-});
-async function download(id: string) {
-  error.value = '';
-  try {
-    await api.download(props.objectKey, id);
-  } catch (cause) {
-    error.value = cause;
-  }
-}
+import { useUiText } from '@core/i18n/ui-text';
+import type { FieldSize } from '@core/fields/field-theme';
+import { useAttachmentFiles } from './use-attachment-files';
+const props = defineProps<{ objectKey: string; ids: string[]; size?: FieldSize }>();
+const uiText = useUiText();
+const { files, download, error, reload } = useAttachmentFiles(
+  () => props.objectKey,
+  () => props.ids,
+);
 </script>
 <template>
   <div class="flex flex-wrap gap-2">
-    <UButton
-      v-for="file in query.data.value"
+    <div
+      v-for="file in files"
       :key="file.id"
-      icon="i-tabler-file-download"
-      variant="soft"
-      color="neutral"
-      @click="download(file.id)"
-      >{{ file.filename }}</UButton
+      data-attachment-row
+      class="inline-flex min-w-0 items-center"
     >
-    <ErrorState
-      v-if="query.error.value || error"
-      :error="query.error.value ?? error"
-      @retry="query.refetch()"
-    />
+      <UChatAttachment
+        :size="size ?? 'sm'"
+        :name="file.filename"
+        :description="formatFileSize(file.size)"
+        :ui="{ root: 'min-w-0' }"
+      />
+      <UButton
+        type="button"
+        icon="i-tabler-file-download"
+        variant="link"
+        color="neutral"
+        :size="size"
+        :aria-label="`${uiText('download')} ${file.filename}`"
+        @click="download(file.id)"
+      />
+    </div>
+    <ErrorState v-if="error" :error="error" @retry="reload" />
   </div>
 </template>

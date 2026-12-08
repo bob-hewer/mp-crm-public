@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import UFormField from '@nuxt/ui/components/FormField.vue';
 import { translateUi } from '@core/i18n/ui-text';
 
 import USelect from '@nuxt/ui/components/Select.vue';
@@ -23,8 +24,7 @@ const options = [
 
 <template>
   <div class="resource-grant grid gap-1">
-    <label class="grid gap-1">
-      <span class="text-sm font-medium">{{ label }}</span>
+    <UFormField :label="label">
       <USelect
         :items="options"
         :aria-label="label"
@@ -32,7 +32,7 @@ const options = [
         :disabled="disabled"
         @update:model-value="$emit('change', $event === 'all')"
       />
-    </label>
+    </UFormField>
     <slot v-if="!everyone" />
   </div>
 </template>

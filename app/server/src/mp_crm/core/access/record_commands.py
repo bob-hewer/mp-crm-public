@@ -4,10 +4,11 @@ import hashlib
 from dataclasses import replace
 from datetime import datetime
 from typing import Literal, cast
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from mp_crm.calculations.calendar_fields import calendar_fields
 from mp_crm.core.access.decision import RecordDecision
+from mp_crm.core.access.errors import AccessDeniedError
 from mp_crm.core.access.model_revision import require_model_revision
 from mp_crm.core.access.record_command_ports import RecordCommandPorts
 from mp_crm.core.access.record_requests import (
@@ -15,20 +16,35 @@ from mp_crm.core.access.record_requests import (
     RecordCreate,
     RecordPatch,
     RecordVersionChange,
+    RelatedDraft,
 )
 from mp_crm.core.access.record_values import (
     RelationValueChange,
     creation_candidate,
     split_record_values,
 )
+from mp_crm.core.access.related_drafts import (
+    prepare_related_creation,
+    require_draft_gate,
+)
 from mp_crm.core.execution.context import current_context
 from mp_crm.core.execution.json_codec import record_json
 from mp_crm.core.execution.task_repeat_scheduler import task_timestamp
 from mp_crm.core.identity.validation import validate_version
+from mp_crm.options.errors import OptionUnavailableError
 from mp_crm.orm.task_wip import wip_candidate
+from mp_crm.pipelines.errors import PipelineRequirementsError
 from mp_crm.pipelines.runtime import PipelinePreparation
 from mp_crm.records.codec import decode
-from mp_crm.records.errors import fail_conflict, fail_value
+from mp_crm.records.errors import (
+    LocalizedValidationError,
+    RecordFieldsValidationError,
+    RelatedDraftValidationError,
+    RequiredFieldError,
+    ValidationRuleError,
+    fail_conflict,
+    fail_value,
+)
 from mp_crm.records.models import RecordResult
 from mp_crm.records.resource_booking import (
     resource_creation_defaults,
@@ -56,11 +72,49 @@ class AuthorizedRecordCommands:
         self._deadline_jobs = ports.deadline_jobs
         self._board_transitions = ports.board_transitions
 
+    async def reserve_generated_draft(
+        self, actor_id: UUID, object_key: str, record_id: UUID, model_revision: str
+    ) -> dict[str, object]:
+        async def operation() -> dict[str, object]:
+            decision = await self._authorization.resolve(actor_id, object_key)
+            decision.validate_values({}, "create")
+            require_model_revision(decision, model_revision)
+            values, numbers = await self._writer.reserve_generated_draft(
+                decision.definition, record_id, actor_id
+            )
+            return {
+                "values": {
+                    key: value
+                    for key, value in values.items()
+                    if decision.field_readable(key)
+                },
+                "expressionNumbers": {
+                    key: value
+                    for key, value in numbers.items()
+                    if decision.field_readable(key)
+                },
+            }
+
+        return await self._uow.execute(operation)
+
+    async def discard_generated_draft(
+        self, actor_id: UUID, object_key: str, record_id: UUID
+    ) -> None:
+        async def operation() -> None:
+            decision = await self._authorization.resolve(actor_id, object_key)
+            await self._writer.discard_generated_draft(
+                decision.definition, record_id, actor_id
+            )
+
+        await self._uow.execute(operation)
+
     async def create(
         self,
         actor_id: UUID,
         object_key: str,
         command: RecordCreate,
+        *,
+        imported_timestamps: tuple[datetime | None, datetime | None] | None = None,
     ) -> RecordResult:
         async def operation() -> RecordResult:
             decision = await self._authorization.resolve(actor_id, object_key)
@@ -71,9 +125,9 @@ class AuthorizedRecordCommands:
             # Explicit assignees still pass the normal field and assign guards.
             if owner is not None and initial_values.get(owner) is None:
                 initial_values.pop(owner, None)
-            decision.validate_values(initial_values, "create")
+            self._validate_input(decision, command, initial_values, "create")
             replay_key = self._idempotency_key(command.idempotency_key)
-            request_hash = self._create_hash(decision, command)
+            request_hash = self._create_hash(decision, command, imported_timestamps)
             if replay_key is not None:
                 await self._replays.lock(actor_id, "record.create", replay_key)
                 replay = await self._replays.get(actor_id, "record.create", replay_key)
@@ -85,8 +139,13 @@ class AuthorizedRecordCommands:
                     replay_record = self._record_from_payload(decision, replay[1])
                     await self._scope.require(decision, replay_record.id, "create")
                     return replay_record
+            record_id = command.record_id or uuid4()
+            staged = prepare_related_creation(
+                decision, record_id, initial_values, command.related_drafts
+            )
+            initial_values = staged.parent_values
             initial_values, pipeline, placement_fields = await self._creation_input(
-                decision, initial_values, actor_id, command.time_zone
+                decision, initial_values, actor_id, command.time_zone, record_id
             )
             values = split_record_values(
                 decision.definition, initial_values, creating=True
@@ -96,9 +155,13 @@ class AuthorizedRecordCommands:
                 values.scalars,
                 actor_id=actor_id,
                 title_locale=command.title_locale,
-                candidate_values=creation_candidate(decision, initial_values, actor_id),
+                candidate_values=creation_candidate(
+                    decision, initial_values, actor_id, record_id
+                ),
+                record_id=record_id,
                 pipeline_preparation=pipeline,
                 required_fields=self._required_create_fields(decision),
+                imported_timestamps=imported_timestamps,
             )
             if decision.definition.owner_field not in values.relations:
                 record = await self._relations.initialize_owner(actor_id, record)
@@ -128,6 +191,10 @@ class AuthorizedRecordCommands:
                     command.task_reminders,
                     current=None,
                 )
+            if staged.children:
+                require_draft_gate(decision, record, staged.children)
+                await self._create_children(actor_id, command, staged.children)
+                record = await self._scope.require(decision, record.id, "read")
             result = await self._project(decision, record)
             if replay_key is not None:
                 await self._replays.save(
@@ -141,14 +208,66 @@ class AuthorizedRecordCommands:
 
         return await self._uow.execute(operation)
 
+    async def _create_children(
+        self, actor_id: UUID, parent: RecordCreate, children: list[RelatedDraft]
+    ) -> None:
+        for child in children:
+            try:
+                # Nested commands join the outer UoW and retain their normal schema,
+                # permissions, calculation, reservation and publication checks.
+                await self.create(
+                    actor_id,
+                    child.object_key,
+                    RecordCreate(
+                        child.model_revision,
+                        child.values,
+                        time_zone=parent.time_zone,
+                        title_locale=parent.title_locale,
+                        record_id=child.record_id,
+                    ),
+                )
+            except (OptionUnavailableError, PipelineRequirementsError) as error:
+                error.details["relatedDraft"] = {
+                    "fieldKey": child.field_key,
+                    "objectKey": child.object_key,
+                    "recordId": str(child.record_id),
+                }
+                raise
+            except (
+                RecordFieldsValidationError,
+                RequiredFieldError,
+                ValidationRuleError,
+                LocalizedValidationError,
+            ) as error:
+                failures = (
+                    error.errors
+                    if isinstance(error, RecordFieldsValidationError)
+                    else (error,)
+                )
+                raise RelatedDraftValidationError(
+                    failures, child.field_key, child.object_key, child.record_id
+                ) from error
+
+    @staticmethod
+    def _validate_input(
+        decision: RecordDecision,
+        command: RecordCreate | RecordPatch | RecordBatchPatch,
+        values: dict[str, object],
+        action: Literal["create", "update"],
+    ) -> None:
+        decision.validate_values(values, action)
+        if command.on_authorized is not None:
+            command.on_authorized(decision)
+
     async def validate_import_create(
         self, actor_id: UUID, decision: RecordDecision, command: RecordCreate
     ) -> None:
         """Validate already-mapped fields before publishing any new import fields."""
         require_model_revision(decision, command.model_revision)
         decision.validate_values(command.values, "create")
+        record_id = command.record_id or uuid4()
         values, pipeline, _ = await self._creation_input(
-            decision, command.values, actor_id, command.time_zone
+            decision, command.values, actor_id, command.time_zone, record_id
         )
         scalars = split_record_values(
             decision.definition, values, creating=True
@@ -159,7 +278,7 @@ class AuthorizedRecordCommands:
             actor_id=actor_id,
             title_locale=command.title_locale,
             required_fields=self._required_create_fields(decision),
-            draft=creation_candidate(decision, values, actor_id),
+            draft=creation_candidate(decision, values, actor_id, record_id),
             pipeline=pipeline,
         )
 
@@ -169,6 +288,7 @@ class AuthorizedRecordCommands:
         values: dict[str, object],
         actor_id: UUID,
         time_zone: str,
+        record_id: UUID,
     ) -> tuple[dict[str, object], PipelinePreparation | None, dict[str, object]]:
         definition = decision.definition
         values = dict(values)
@@ -186,7 +306,7 @@ class AuthorizedRecordCommands:
             None,
             values,
             time_zone,
-            creation_candidate(decision, values, actor_id),
+            creation_candidate(decision, values, actor_id, record_id),
         )
         return (
             (pipeline.values if pipeline is not None else values),
@@ -211,7 +331,9 @@ class AuthorizedRecordCommands:
         dates: tuple[datetime | None, datetime | None],
     ) -> None:
         async def operation() -> None:
-            row = await self.create(actor_id, object_key, command)
+            row = await self.create(
+                actor_id, object_key, command, imported_timestamps=dates
+            )
             if any(dates):
                 decision = await self._authorization.resolve(actor_id, object_key)
                 await self._writer.import_timestamps(decision.definition, row.id, dates)
@@ -300,7 +422,7 @@ class AuthorizedRecordCommands:
             validate_version(command.expected_version)
             decision = await self._authorization.resolve(actor_id, object_key)
             require_model_revision(decision, command.model_revision)
-            decision.validate_values(command.values, action)
+            self._validate_input(decision, command, command.values, action)
             synchronize, board = await self._board_transitions.patch_context(
                 decision, record_id, command.values, task_placement
             )
@@ -376,6 +498,7 @@ class AuthorizedRecordCommands:
                 title_locale=command.title_locale,
                 candidate_values=expanded,
                 option_context=option_context,
+                edited_relations=relation_change.changed_fields,
                 pipeline_preparation=pipeline,
             )
             updated = await self._sync_board_booking(
@@ -439,7 +562,7 @@ class AuthorizedRecordCommands:
             decision = await self._authorization.resolve(actor_id, object_key)
             require_model_revision(decision, command.model_revision)
             decision.require("update")
-            decision.validate_values(command.values, "update")
+            self._validate_input(decision, command, command.values, "update")
             for _, expected in records:
                 validate_version(expected)
             await self._scope.fence_versions(decision, records, "update")
@@ -542,6 +665,27 @@ class AuthorizedRecordCommands:
 
         return await self._uow.execute(operation)
 
+    async def purge_trash(
+        self,
+        actor_id: UUID,
+        object_key: str,
+        model_revision: str,
+        *,
+        target: tuple[UUID, int] | None = None,
+    ) -> int:
+        async def operation() -> int:
+            decision = await self._authorization.resolve(actor_id, object_key)
+            if not decision.administrator:
+                raise AccessDeniedError
+            decision.require("read")
+            decision.require("delete")
+            require_model_revision(decision, model_revision)
+            return await self._writer.purge_trash(
+                decision.definition, decision.selection("read", "delete"), target
+            )
+
+        return await self._uow.execute(operation)
+
     async def restore(
         self,
         actor_id: UUID,
@@ -590,7 +734,11 @@ class AuthorizedRecordCommands:
         return key
 
     @staticmethod
-    def _create_hash(decision: RecordDecision, command: RecordCreate) -> str:
+    def _create_hash(
+        decision: RecordDecision,
+        command: RecordCreate,
+        timestamps: tuple[datetime | None, datetime | None] | None = None,
+    ) -> str:
         request: dict[str, object] = {
             "objectKey": decision.definition.key,
             "modelRevision": command.model_revision,
@@ -598,17 +746,27 @@ class AuthorizedRecordCommands:
             "execution": current_context().semantic_payload(),
             "values": command.values,
         }
+        if command.related_drafts:
+            request["relatedDrafts"] = [
+                draft.payload() for draft in command.related_drafts
+            ]
         if command.task_reminders:
             request["taskReminders"] = [
                 rule.model_dump(mode="json", by_alias=True)
                 for rule in command.task_reminders
             ]
+        if command.record_id is not None:
+            request["recordId"] = str(command.record_id)
         if command.crm_object is not None:
             request["crmObject"] = command.crm_object
         if command.time_zone != "UTC":
             request["timeZone"] = command.time_zone
         if command.title_locale != "en":
             request["titleLocale"] = command.title_locale
+        if timestamps is not None and any(timestamps):
+            request["importedTimestamps"] = [
+                value.isoformat() if value is not None else None for value in timestamps
+            ]
         encoded = record_json(request)
         return hashlib.sha256(encoded.encode()).hexdigest()
 
@@ -641,5 +799,8 @@ class AuthorizedRecordCommands:
             None
             if payload.get("updatedBy") is None
             else UUID(str(payload["updatedBy"])),
+            expression_numbers=cast(
+                "dict[str, str | None]", payload.get("expressionNumbers", {})
+            ),
         )
         return decision.public_record(result)

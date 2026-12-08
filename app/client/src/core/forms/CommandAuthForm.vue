@@ -11,7 +11,8 @@ import { requireInjection } from '@core/runtime/injection';
 import { fieldsPort } from '@core/runtime/ports';
 import { useLabels } from '@core/i18n/use-labels';
 import { compileDraft, inputEntry, type DraftEntry } from './record-draft';
-import PasswordStrength from './PasswordStrength.vue';
+import PasswordRequirements from './PasswordRequirements.vue';
+import { passwordRequirementIssue } from '@core/auth/password-policy';
 import ErrorState from '@core/ui/ErrorState.vue';
 
 const props = defineProps<{
@@ -53,6 +54,8 @@ const authFields = computed<AuthFormField[]>(() =>
   [...fields.value, ...(props.readonlyFields ?? [])].map((field) => ({
     name: field.key,
     label: props.labels?.[field.key] ?? translations.field(props.descriptor.key, field.key),
+    // Nuxt UI uses the help prop to associate the slot with the input.
+    help: field.key === 'password' ? translations.t('formsPasswordRequirements') : undefined,
     type: field.config['inputType'] === 'password' ? 'password' : 'text',
     required: field.required,
     error: false,
@@ -91,12 +94,18 @@ function validate(state: Record<string, unknown>): FormError[] {
       const min = field?.config['minLength'];
       const max = field?.config['maxLength'];
       const input = field ? String(entry(field, state).input) : '';
-      const message =
-        issue.code === 'invalidLength' && typeof min === 'number' && input.length < min
-          ? translateUi('formsAtLeastValue1Characters', min)
-          : issue.code === 'invalidLength' && typeof max === 'number'
-            ? translateUi('formsNoMoreThanValue1Characters', max)
-            : translations.t(issue.code);
+      const tooShort =
+        issue.code === 'invalidLength' &&
+        typeof min === 'number' &&
+        (field?.config['inputType'] === 'password'
+          ? passwordRequirementIssue(input, min, typeof max === 'number' ? max : Infinity) ===
+            'tooShort'
+          : input.length < min);
+      const message = tooShort
+        ? translateUi('formsAtLeastValue1Characters', min)
+        : issue.code === 'invalidLength' && typeof max === 'number'
+          ? translateUi('formsNoMoreThanValue1Characters', max)
+          : translations.t(issue.code);
       return { name: issue.field, message };
     }),
     ...(result.issues.length ? [] : (props.validateValues?.(result.values) ?? [])),
@@ -173,7 +182,7 @@ defineExpose({ collect, reset });
       />
     </template>
     <template #password-help
-      ><PasswordStrength :value="String(auth?.state.password ?? '')"
+      ><PasswordRequirements :value="String(auth?.state.password ?? '')"
     /></template>
     <template #validation
       ><ErrorState v-if="error" :error="error" />

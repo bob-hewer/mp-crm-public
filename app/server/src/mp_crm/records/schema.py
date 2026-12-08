@@ -19,11 +19,16 @@ from mp_crm.core.contracts.value_shapes import is_object_array, is_string_object
 from mp_crm.core.execution.subscriptions import SubscriptionRegistry
 from mp_crm.fields.contact_migration import contact_upgrade
 from mp_crm.options.sources import catalog_payload
+from mp_crm.orm import relation_unique_sets
 from mp_crm.orm.calculations.locking import lock_calculations
 from mp_crm.orm.calculations.publication import (
     finish_calculations,
     freeze_disabled_virtual,
     stage_frozen_values,
+)
+from mp_crm.orm.calculations.retype import (
+    enqueue_expression_retypes,
+    move_expression_state,
 )
 from mp_crm.orm.collaboration.schema import install_collaboration
 from mp_crm.orm.configuration.phone_defaults import (
@@ -55,12 +60,14 @@ from mp_crm.orm.factory_schema import (
     store_factory_baseline,
 )
 from mp_crm.orm.field_editing import install_field_editing
+from mp_crm.orm.generated_drafts import move_draft_allocation
 from mp_crm.orm.integrations.schema import IntegrationEventSchema
 from mp_crm.orm.pipelines import install_pipelines
 from mp_crm.orm.presentation.layout_publication import apply_layouts, prepare_layouts
 from mp_crm.orm.presentation.layout_publication import digest as layout_digest
 from mp_crm.orm.presentation.schema import PresentationSchema
 from mp_crm.orm.push_tables import install_push
+from mp_crm.orm.record_number_counters import initialize_number_counters
 from mp_crm.orm.record_schema_ddl import (
     create_record_table,
     ensure_identity_actor_columns,
@@ -875,6 +882,10 @@ class SchemaApplier:
         publication: PublicationOptions,
         resource_plan: LayoutPlan,
     ) -> None:
+        previous_sets = relation_unique_sets.definitions(plan.existing)
+        candidate_sets = relation_unique_sets.definitions(plan.candidates)
+        for obsolete in relation_unique_sets.changes(candidate_sets, previous_sets):
+            await connection.run_sync(relation_unique_sets.remove, obsolete)
         frozen = await freeze_disabled_virtual(connection, plan)
         await self._prepare(connection)
         stamp = await self._ensure_publication_stamp(connection, plan.existing)
@@ -886,6 +897,7 @@ class SchemaApplier:
         for definition in plan.new:
             await self._registry.save(connection, definition)
             await connection.run_sync(create_record_table, definition)
+            await initialize_number_counters(connection, definition, definition.fields)
         await apply_removals(connection, plan)
         presence_changes: set[RecordReference] = set()
         country = (
@@ -915,7 +927,20 @@ class SchemaApplier:
                 change.definition,
                 change.additions,
                 change.deletions,
+                expression_retypes=change.expression_retypes,
             )
+            moved = {item.after.id for item in change.expression_retypes}
+            await initialize_number_counters(
+                connection,
+                change.definition,
+                tuple(field for field in change.additions if field.id not in moved),
+            )
+            for retype in change.expression_retypes:
+                await move_expression_state(connection, retype)
+                await move_draft_allocation(
+                    connection, change.definition.id, retype.before.id, retype.after.id
+                )
+
             presence_changes.update(
                 await connection.run_sync(migrate_field_presence, change.definition)
             )
@@ -925,9 +950,12 @@ class SchemaApplier:
             RelationGraph(plan.existing),
             RelationGraph(plan.candidates),
         )
+        for added in relation_unique_sets.changes(previous_sets, candidate_sets):
+            await connection.run_sync(relation_unique_sets.install, added)
         await PresentationSchema.install(connection)
         await apply_layouts(connection, plan.candidates, resource_plan)
         await finish_calculations(connection, plan, frozen_changes | presence_changes)
+        await enqueue_expression_retypes(connection, plan)
         await self._publish_inverse_labels(connection, plan)
         await self._advance_publication_stamp(connection, plan.candidates, stamp)
         changed_keys = [item.key for item in plan.new] + [

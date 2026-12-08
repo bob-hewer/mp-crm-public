@@ -48,7 +48,9 @@ function device(permission: NotificationPermission) {
 
 it('subscribes this device before enabling the first push category', async () => {
   const { wrapper, api, register, registration, subscription } = device('granted');
-  await wrapper.get('input[aria-label="Напоминания — системные push"]').setValue(true);
+  await wrapper
+    .get('[role="checkbox"][aria-label="Напоминания — системные push"]')
+    .trigger('click');
   await flushPromises();
   expect(register).toHaveBeenCalledWith('/notification-sw.js');
   expect(registration.pushManager.subscribe).toHaveBeenCalledWith({
@@ -66,7 +68,10 @@ it('subscribes this device before enabling the first push category', async () =>
     },
   });
   registration.pushManager.getSubscription.mockResolvedValue(subscription);
-  await wrapper.get('button').trigger('click');
+  await wrapper
+    .findAll('button')
+    .find((button) => button.text().includes('push'))!
+    .trigger('click');
   await flushPromises();
   expect(api.unsubscribe).toHaveBeenCalledWith(subscription.endpoint);
   expect(subscription.unsubscribe).toHaveBeenCalledOnce();
@@ -75,10 +80,10 @@ it('subscribes this device before enabling the first push category', async () =>
 
 it('shows rejected permission without enabling the category', async () => {
   const { wrapper, api } = device('denied');
-  const input = wrapper.get<HTMLInputElement>('input[aria-label="Напоминания — системные push"]');
-  await input.setValue(true);
+  const input = wrapper.get('[role="checkbox"][aria-label="Напоминания — системные push"]');
+  await input.trigger('click');
   await flushPromises();
-  expect(input.element.checked).toBe(false);
+  expect(input.attributes('aria-checked')).toBe('false');
   expect(wrapper.get('[role="alert"]').text()).toContain('Разрешите уведомления');
   expect(api.subscribe).not.toHaveBeenCalled();
   expect(patch).not.toHaveBeenCalled();

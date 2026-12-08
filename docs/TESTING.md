@@ -268,6 +268,24 @@ Install the necessary Playwright browsers with `pnpm --dir app exec playwright i
 
 The `workflow-editor.html` fixture exercises nested navigation, editor connections, publishing, and human tasks through an in-memory adapter. Use `?publication-error` to check the published error contract and draft recovery. `field-geometry.html` and the card fixtures cover stable field bounds, focus and keyboard behavior, and editor and view controls with synthetic data. These fixtures have no live CRM dependency. The separate `node scripts/ci/lifecycle.mjs runtime <image>` drill checks the real browser and API against a disposable Compose deployment.
 
+The [order and payment integration suite](../app/server/tests/test_order_payments_postgres.py)
+publishes five related objects, writes records through HTTP, and checks their stored
+totals against an independent calculation in integer cents. It exercises both ways
+to aggregate completed payments, captured catalogue prices, and draft payment numbers.
+Creation and partial updates validate the selected order line against the proposed
+allocation amount, including after another payment changes its balance. Posting
+checks every allocation in the payment transaction. The concurrency test uses
+two application instances competing for the same outstanding balance.
+The [unique field set tests](../app/server/tests/test_unique_field_sets_postgres.py)
+exercise racing creates, inverse-side updates and publication over existing data.
+The backup HTTP suite checks preview and rejection of an imported duplicate.
+The [live allocation picker](../app/client/tests/e2e/payment-allocation.spec.ts)
+uses the same [public metadata fixture](../app/client/tests/fixtures/order-payments.json)
+in the disposable lifecycle installation. It covers parent references, eligible
+positions, preview totals, saving the parent and two allocations, and discarding
+both without writing them. It also checks that a rejected save opens the relevant
+child form with its draft intact and the rejected relation highlighted.
+
 User interface changes must be verified in the running application, either directly or through browser tests.
 
 Successful builds, static analysis, and isolated component tests are not sufficient evidence of correct user interaction.
@@ -320,7 +338,7 @@ Pre-release builds may be used for targeted, experimental, and extended verifica
 
 Release validation resolves the preceding applicable public version and derives the release type from the candidate manifests. PATCH selects baseline and affected checks, MINOR also includes all P0 checks and operational coverage, and MAJOR selects the full applicable inventory. The first public release always selects the full applicable suite. The pre-release purpose defaults to targeted verification for alpha, integration with P0 coverage for beta, and full qualification for a release candidate. The manual workflow can specify the purpose of a pre-release build. To inspect these plans locally, pass `--release-type=patch|minor|major|prerelease`, `--purpose=targeted|integration|qualification` (for pre-releases), or `--first-public` to the release selector.
 
-The release workflow verifies the pushed candidate digest and its commit label, then runs the planned operations on that digest before producing publication evidence. The upgrade drill uses the previous public release's immutable image when applicable. A first public release has no preceding public upgrade source. The frozen F7 measurement programs require their own experiment manifest, while their measurement logic and SQL performance regressions run with the source suite.
+The release workflow verifies the pushed candidate digest and its commit label, then runs the planned operations on that digest before producing publication evidence. The upgrade drill uses the immutable image of the preceding published version without a pre-release suffix when available. Until then, later candidates must pass the forward upgrade from the published `v0.1.0-alpha.1` image. The first public alpha itself has no preceding public upgrade source. The frozen F7 measurement programs require their own experiment manifest, while their measurement logic and SQL performance regressions run with the source suite.
 
 Before retaining release evidence, the release workflow installs the verified deployment archive in an empty directory and checks administrator initialization, frontend, API and login over HTTPS. Run `node scripts/ci/installed-release.mjs <asset-directory>` to repeat this check with a local release kit.
 

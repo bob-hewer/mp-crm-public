@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from uuid import UUID
 
 from mp_crm.core.contracts.value_shapes import is_object_array, is_string_object
-from mp_crm.records.errors import fail_value
+from mp_crm.records.errors import ValueValidationError, fail_value, field_failure
 from mp_crm.records.selection import RowVisibility
 from mp_crm.relations.models import RecordReference, RelationEndpoint
 
@@ -24,6 +24,17 @@ def replacement_from_value(
     endpoint: RelationEndpoint, value: object, *, allow_delta: bool = False
 ) -> RelationReplacement:
     """Decode a complete value or an explicit many-side update delta."""
+    try:
+        return _replacement(endpoint, value, allow_delta=allow_delta)
+    except ValueValidationError as error:
+        if endpoint.field is None:
+            raise
+        raise field_failure(endpoint.field, error) from error
+
+
+def _replacement(
+    endpoint: RelationEndpoint, value: object, *, allow_delta: bool
+) -> RelationReplacement:
     if endpoint.many and is_string_object(value):
         if not allow_delta or set(value) != {"add", "remove"}:
             fail_value("A relation delta requires add and remove arrays on update")

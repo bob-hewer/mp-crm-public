@@ -2,7 +2,7 @@
 
 from dataclasses import replace
 from datetime import datetime
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from mp_crm.calculations.i_runtime import ICalculationRuntime
 from mp_crm.calculations.record_hook import require_runtime
@@ -25,6 +25,13 @@ from mp_crm.orm.contact_field_upgrade import (
     unchanged_contact_issues,
 )
 from mp_crm.orm.crm_wip import entered_pipeline_stage
+from mp_crm.orm.generated_drafts import (
+    discard_draft,
+    draft_allocations,
+    draft_generated_values,
+    lock_draft,
+    reserve_draft,
+)
 from mp_crm.orm.resource_calendar import ResourceStore
 from mp_crm.orm.resource_constraints import protect_booked_target, require_calendar_plan
 from mp_crm.orm.task_dependencies import require_predecessors
@@ -33,15 +40,29 @@ from mp_crm.pipelines.runtime import PipelinePreparation, PipelineRuntime
 from mp_crm.records.authorship import mutation_author
 from mp_crm.records.codec import decode, encode
 from mp_crm.records.errors import (
+    FieldFailure,
     TrashRetentionExpiredError,
+    ValueValidationError,
     fail_conflict,
     fail_not_found,
     fail_value,
+    field_failure,
+    require_valid_fields,
 )
-from mp_crm.records.field_catalogue import record_field_values
+from mp_crm.records.field_catalogue import RECORD_ID_FIELD, record_field_values
 from mp_crm.records.field_editing import RecordEditGate
-from mp_crm.records.field_rules import validate_rule_values
+from mp_crm.records.field_rules import (
+    RelationWriteScope,
+    has_validation,
+    validate_rule_values,
+)
+from mp_crm.records.field_validation import FieldValidation
 from mp_crm.records.filter_matcher import ConditionContext
+from mp_crm.records.generated_values import (
+    MAX_GENERATED_FILL_SIZE,
+    GeneratedFieldFillBatch,
+    generated_field_fingerprint,
+)
 from mp_crm.records.lifecycle import (
     TRASH_EDGE_BATCH,
     TRASH_RETENTION,
@@ -52,6 +73,7 @@ from mp_crm.records.models import ObjectDefinition, RecordResult, ScalarValue
 from mp_crm.records.operation_scope import record_operation, record_target
 from mp_crm.records.registry import Registry
 from mp_crm.records.repository import RecordRepository
+from mp_crm.records.selection import RecordSelection
 from mp_crm.records.task_completion import (
     PENDING_WORKFLOW_TASK_STATES,
     apply_task_completion,
@@ -83,6 +105,7 @@ class RecordWriter:
         editing: RecordEditGate | None = None,
         pipelines: PipelineRuntime | None = None,
         options: OptionRuntime | None = None,
+        validation: FieldValidation | None = None,
         relations: AuthorizedRelations | None = None,
         crm_roots: CrmTaskRoots | None = None,
     ) -> None:
@@ -98,6 +121,7 @@ class RecordWriter:
         self._editing = editing
         self._pipelines = pipelines
         self._options = options
+        self._validation = validation
         self._relations = relations
         self._crm_roots = crm_roots
 
@@ -221,6 +245,29 @@ class RecordWriter:
         """Finalize source dates after create-time relation and placement changes."""
         await self._repository.import_timestamps(definition, record_id, timestamps)
 
+    async def reserve_generated_draft(
+        self, definition: ObjectDefinition, record_id: UUID, actor_id: UUID
+    ) -> tuple[dict[str, str], dict[str, str]]:
+        await self._prepare_calculations()
+        return await reserve_draft(
+            self._repository.session, definition, record_id, actor_id
+        )
+
+    async def discard_generated_draft(
+        self, definition: ObjectDefinition, record_id: UUID, actor_id: UUID
+    ) -> None:
+        await discard_draft(
+            self._repository.session, record_id, definition.id, actor_id
+        )
+
+    async def read_generated_draft(
+        self, definition: ObjectDefinition, record_id: UUID, actor_id: UUID
+    ) -> tuple[dict[str, str], dict[str, str]]:
+        allocations = await draft_allocations(
+            self._repository.session, record_id, definition.id, actor_id
+        )
+        return draft_generated_values(definition, allocations)
+
     async def create(  # noqa: PLR0913 - Common create contract and localized default title.
         self,
         object_key: str,
@@ -233,19 +280,32 @@ class RecordWriter:
         title_locale: str = "en",
         candidate_values: dict[str, object] | None = None,
         pipeline_preparation: PipelinePreparation | None = None,
+        imported_timestamps: tuple[datetime | None, datetime | None] | None = None,
     ) -> RecordResult:
         """Create an active record at version one."""
+        identity = record_id or uuid4()
+        candidate = {
+            **(candidate_values if candidate_values is not None else values),
+            RECORD_ID_FIELD: str(identity),
+        }
 
         async def operation() -> RecordResult:
             await self._prepare_calculations()
             definition = await self._registry.get(self._repository.session, object_key)
             self._check_create_access(definition, values, pipeline_preparation)
+            allocations: dict[str, str] = {}
+            if record_id is not None:
+                await lock_draft(self._repository.session, identity)
+                allocations = await draft_allocations(
+                    self._repository.session, identity, definition.id, actor_id
+                )
+            generated, _ = draft_generated_values(definition, allocations)
             pipeline = await self._pipeline_values(
                 definition,
                 values,
                 None,
                 actor_id,
-                candidate_values,
+                candidate,
                 pipeline_preparation,
             )
             prepared = (
@@ -264,18 +324,21 @@ class RecordWriter:
                 actor_id=actor_id,
                 required_fields=required_fields,
                 draft={
-                    **(candidate_values or {}),
+                    **candidate,
                     **(pipeline.values if pipeline else {}),
+                    **generated,
                 },
                 root_initial=root_initial,
                 title_locale=title_locale,
                 allocate_title=True,
             )
+            await self._repository.generate_values(definition, normalized, allocations)
             created = await self._repository.create(
                 definition,
                 normalized,
                 actor_id=mutation_author(actor_id),
-                record_id=record_id,
+                record_id=identity,
+                imported_timestamps=imported_timestamps,
             )
             if entered_pipeline_stage(definition, None, normalized) or (
                 object_key == "Task" and normalized.get("boardId")
@@ -313,8 +376,12 @@ class RecordWriter:
                 )
             )
             completed = await self._finish_calculations(
-                created, initial_empty_schedule=empty_schedule
+                created, initial_empty_schedule=empty_schedule, creating=True
             )
+            if allocations:
+                await discard_draft(
+                    self._repository.session, identity, definition.id, actor_id
+                )
             if self._pipelines:
                 await self._pipelines.saved(
                     definition, None, completed, mutation_author(actor_id)
@@ -324,6 +391,68 @@ class RecordWriter:
                     self, definition, None, completed, actor_id
                 )
             return completed
+
+        with record_operation(frozenset({object_key})):
+            return await self._unit_of_work.execute(operation)
+
+    async def fill_generated_field_batch(  # noqa: PLR0913 - explicit job fence and cursor
+        self,
+        object_key: str,
+        field_id: UUID,
+        *,
+        actor_id: UUID,
+        expected_fingerprint: str,
+        limit: int,
+        after: tuple[datetime, UUID] | None = None,
+    ) -> GeneratedFieldFillBatch:
+        """Fill one page with identity version updates and effects in its UoW."""
+        if not 1 <= limit <= MAX_GENERATED_FILL_SIZE:
+            fail_value("Generated field fill page size must be from 1 to 100")
+
+        async def operation() -> GeneratedFieldFillBatch:
+            await self._prepare_calculations()
+            definition = await self._registry.get(self._repository.session, object_key)
+            field = next(
+                (item for item in definition.fields if item.id == field_id), None
+            )
+            if (
+                definition.archived
+                or field is None
+                or field.archived
+                or not field.generated
+                or generated_field_fingerprint(field) != expected_fingerprint
+            ):
+                fail_conflict(
+                    "Published generated field changed after fill was requested"
+                )
+            rows, done = await self._repository.generated_fill_page(
+                definition, field, after=after, limit=limit
+            )
+            references: set[RecordReference] = set()
+            for record, value in rows:
+                await self._repository.update_values(
+                    definition,
+                    record.id,
+                    {field.key: value},
+                    record.version + 1,
+                    record.deleted_at,
+                    actor_id=mutation_author(actor_id),
+                )
+                references.add(RecordReference(object_key, record.id))
+            if self._calculations is not None and references:
+                changed = frozenset(references)
+                changed_fields = frozenset({field.key, "updatedAt", "updatedBy"})
+                await self._calculations.changed(
+                    changed,
+                    changed,
+                    changed_fields=dict.fromkeys(changed, changed_fields),
+                )
+            if rows:
+                last = rows[-1][0]
+                return GeneratedFieldFillBatch(
+                    len(rows), (last.created_at, last.id), done
+                )
+            return GeneratedFieldFillBatch(0, after, done)
 
         with record_operation(frozenset({object_key})):
             return await self._unit_of_work.execute(operation)
@@ -402,16 +531,26 @@ class RecordWriter:
             normalized["isCrmRoot"] = True
         self._require_option_runtime(definition, None, normalized)
         if self._options:
+            # Generated placeholders do not override the draft's issued values.
             await self._options.validate(
                 definition,
                 None,
-                {key: encode(value) for key, value in normalized.items()},
+                {
+                    key: encode(value)
+                    for key, value in normalized.items()
+                    if not definition.field(key).generated
+                },
                 actor_id,
                 draft=draft,
             )
+        envelope = (
+            {RECORD_ID_FIELD: str(draft[RECORD_ID_FIELD])}
+            if RECORD_ID_FIELD in draft
+            else {}
+        )
         validate_rule_values(
             definition,
-            normalized,
+            {**normalized, **envelope},
             {key: normalized[key] for key in supplied},
             required_fields=required,
         )
@@ -420,11 +559,43 @@ class RecordWriter:
         ):
             validate_rule_values(
                 definition,
-                normalized,
+                {**normalized, **envelope},
                 {key: normalized[key] for key in supplied},
                 required_fields=required,
             )
+        await self._validate_fields(actor_id, definition, None, draft, normalized)
         return normalized
+
+    async def _validate_fields(  # noqa: PLR0913 - validated record candidate and its applied edge delta.
+        self,
+        actor: UUID | None,
+        definition: ObjectDefinition,
+        current: RecordResult | None,
+        draft: dict[str, object],
+        normalized: dict[str, ScalarValue],
+        edited_relations: frozenset[str] | None = None,
+    ) -> None:
+        if not has_validation(definition):
+            return
+        if self._validation is None:
+            fail_value(
+                "Dynamic field validation requires the record validation runtime"
+            )
+        candidate = draft | {
+            key: encode(value)
+            for key, value in normalized.items()
+            if not definition.field(key).computed
+            and not definition.field(key).generated
+        }
+        await self._validation.validate(
+            actor,
+            definition,
+            current,
+            candidate,
+            links=RelationWriteScope(edited_relations)
+            if edited_relations is not None
+            else None,
+        )
 
     async def update(  # noqa: PLR0913 - persistence mutation contract
         self,
@@ -442,6 +613,7 @@ class RecordWriter:
         title_locale: str = "en",
         candidate_values: dict[str, object] | None = None,
         option_context: ConditionContext | None = None,
+        edited_relations: frozenset[str] | None = None,
         pipeline_preparation: PipelinePreparation | None = None,
     ) -> RecordResult:
         """Apply a partial active-record update with optimistic locking."""
@@ -569,6 +741,14 @@ class RecordWriter:
                     before=current.values,
                     unchanged_invalid_contacts=unchanged_invalid,
                 )
+            await self._validate_fields(
+                actor_id,
+                definition,
+                current,
+                (candidate_values or {}) | (pipeline.values if pipeline else {}),
+                normalized,
+                edited_relations,
+            )
             await self._bind_attachments(actor_id, definition, record_id, normalized)
             await resolve_contact_issues(
                 self._repository.session, definition, record_id, normalized
@@ -709,6 +889,37 @@ class RecordWriter:
             actor_id=actor_id,
             action="delete",
         )
+
+    async def purge_trash(
+        self,
+        definition: ObjectDefinition,
+        selection: RecordSelection,
+        target: tuple[UUID, int] | None,
+    ) -> int:
+        """Permanently remove selected trash in the authorized command transaction."""
+        if definition.persistence != "physical":
+            fail_value("Trash is only available for ordinary records")
+        await self._prepare_calculations()
+        if target is not None:
+            selection = replace(selection, record_ids=(target[0],))
+        record_ids = await self._repository.lock_trash_ids(definition, selection)
+        if target is not None and not record_ids:
+            fail_not_found("Record not found in trash")
+        graph = RelationGraph(await self._registry.all(self._repository.session))
+        for record_id in record_ids:
+            current = await self._repository.get(
+                definition, record_id, include_archived=True, lock=True
+            )
+            if current is None or current.deleted_at is None:
+                fail_not_found("Record not found in trash")
+            if target is not None:
+                self._assert_version(current, target[1])
+            while await self._repository.drain_edges(
+                definition, current, graph, TRASH_EDGE_BATCH
+            ):
+                continue
+            await self._repository.delete(definition, current)
+        return len(record_ids)
 
     async def purge_expired(self, object_key: str, record_id: UUID) -> bool:
         """Compatibility entry point for one bounded retention transaction."""
@@ -889,6 +1100,7 @@ class RecordWriter:
         changed_fields: frozenset[str] | None = None,
         schedule_origin: ScheduleOrigin | None = None,
         initial_empty_schedule: bool = False,
+        creating: bool = False,
     ) -> RecordResult:
         if self._calculations is None:
             return record
@@ -898,6 +1110,7 @@ class RecordWriter:
             frozenset({reference}),
             schedule_origin=schedule_origin,
             initial_empty_schedule=initial_empty_schedule,
+            new_record=reference if creating else None,
             changed_fields=None
             if changed_fields is None
             else {reference: changed_fields | {"updatedAt", "updatedBy"}},
@@ -937,9 +1150,18 @@ class RecordWriter:
         definition: ObjectDefinition, values: dict[str, object]
     ) -> dict[str, ScalarValue]:
         RecordWriter._check_keys(definition, values)
-        return {
-            key: decode(definition.field(key), value) for key, value in values.items()
-        }
+        for key in values:
+            if definition.field(key).generated:
+                fail_value(f"Generated field {key!r} cannot be changed")
+        normalized: dict[str, ScalarValue] = {}
+        errors: list[FieldFailure] = []
+        for key, value in values.items():
+            try:
+                normalized[key] = decode(definition.field(key), value)
+            except ValueValidationError as error:
+                errors.append(field_failure(key, error))
+        require_valid_fields(tuple(errors))
+        return normalized
 
     @staticmethod
     def _create_values(

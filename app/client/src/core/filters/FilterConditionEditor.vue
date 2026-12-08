@@ -1,8 +1,13 @@
 <script setup lang="ts" generic="TBinding = never">
 import { translateUi } from '@core/i18n/ui-text';
 
-import { initialFilterOperator } from './filter-draft';
+import { initialFilterOperator, newFilterRow } from './filter-draft';
 import { computed } from 'vue';
+import ExpressionInput from '@core/ui/ExpressionInput.vue';
+import { expressionSourceText } from '@core/formulas/expression-source';
+import { versionedConditionFunctions } from '@core/formulas/local-expression';
+import { newConditionExpression } from './dynamic-value';
+import { formulaFunctions } from '@core/formulas/expression-parser';
 import ExpressionSourcePicker from '@core/ui/ExpressionSourcePicker.vue';
 import USelect from '@nuxt/ui/components/Select.vue';
 import type { ConditionMetadata, ConditionSourceField } from './condition-types';
@@ -15,6 +20,7 @@ const props = defineProps<{
   metadata: ConditionMetadata;
   sourceFields?: ConditionSourceField[];
 }>();
+const emit = defineEmits<{ subjectScope: [scope: string] }>();
 const row = defineModel<FilterDraft<TBinding>>({ required: true });
 defineSlots<{ value?: (props: FilterValueSlot<TBinding>) => VNodeChild }>();
 const labels = useLabels();
@@ -40,6 +46,79 @@ const options = computed(() =>
     value: field.key,
   })),
 );
+const selectedSubject = computed(() =>
+  props.metadata.subjectPicker?.choices.find(
+    (item) =>
+      item.scope === props.metadata.subjectPicker?.scope && item.field.key === row.value.field,
+  ),
+);
+function reference(key: string) {
+  return 'ref(' + JSON.stringify('currentRecord.values.' + key) + ')';
+}
+const subjectSource = computed(() =>
+  row.value.left ? expressionSourceText(row.value.left.$expr) : reference(row.value.field),
+);
+const subjectChoices = computed(() => {
+  const picker = props.metadata.subjectPicker;
+  if (!picker) return [];
+  // In reference mode any scope can be selected. A formula runs within its chosen record.
+  const allowed =
+    row.value.left && subjectSource.value.trim()
+      ? picker.choices.filter((item) => item.scope === picker.scope)
+      : picker.choices;
+  return [
+    ...allowed.filter((item) => item !== selectedSubject.value),
+    ...(selectedSubject.value ? [selectedSubject.value] : []),
+  ].map((item) => ({
+    value: item.value,
+    insertion: reference(item.field.key),
+    label: item.label,
+    tokenLabel: item.tokenLabel,
+  }));
+});
+const subjectFunctions = computed(() => {
+  if (['relation', 'relation_many'].includes(descriptor(row.value.field).resultType)) return [];
+  return typeof (
+    row.value.left?.$expr ??
+    newConditionExpression(
+      '',
+      descriptor(row.value.field).resultType,
+      row.value.op,
+      props.metadata.filterCapabilities?.defaultExpressionVersion,
+    )
+  ) === 'object'
+    ? versionedConditionFunctions
+    : Object.keys(formulaFunctions).filter((name) => name !== 'elapsedSeconds');
+});
+function setSubjectSource(source: string) {
+  const current = row.value.left?.$expr;
+  row.value.left = {
+    $expr:
+      typeof current === 'object'
+        ? { ...current, source }
+        : typeof current === 'string'
+          ? source
+          : newConditionExpression(
+              source,
+              descriptor(row.value.field).resultType,
+              row.value.op,
+              props.metadata.filterCapabilities?.defaultExpressionVersion,
+            ),
+  };
+}
+const unfinished = new Map<string, FilterDraft<TBinding>>();
+function changeSubject(value: string) {
+  const choice = props.metadata.subjectPicker?.choices.find((item) => item.value === value);
+  const previous = selectedSubject.value;
+  if (!choice) return;
+  if (choice.value === previous?.value) {
+    row.value.left = undefined;
+    return;
+  }
+  if (previous) unfinished.set(previous.value, { ...row.value });
+  row.value = { ...(unfinished.get(value) ?? newFilterRow(choice.field)), id: row.value.id };
+  emit('subjectScope', choice.scope);
+}
 function descriptor(key: string) {
   return fields.value.find((field) => field.key === key)!;
 }
@@ -72,7 +151,23 @@ function updateRow(value: FilterDraft<TBinding>) {
 }
 </script>
 <template>
+  <ExpressionInput
+    v-if="metadata.subjectPicker"
+    fixed-fx
+    raw
+    tagged
+    size="md"
+    :label="labels.t('field')"
+    :accessible-label="labels.t('field')"
+    :model-value="subjectSource"
+    :choices="subjectChoices"
+    :functions="subjectFunctions"
+    :pick-reference="row.left && subjectSource.trim() ? undefined : changeSubject"
+    :fx-label="labels.t('field')"
+    @update:model-value="setSubjectSource"
+  />
   <ExpressionSourcePicker
+    v-else
     :placeholder="labels.t('field')"
     :items="options"
     :model-value="row.field"

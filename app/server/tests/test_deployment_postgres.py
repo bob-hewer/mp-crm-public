@@ -24,7 +24,11 @@ from mp_crm.records.crm_task_root import with_calendar_deadline
 from mp_crm.records.errors import RecordError
 from mp_crm.records.reader import RecordReader
 from mp_crm.records.registry import Registry
-from mp_crm.records.storage import objects_table, record_table
+from mp_crm.records.storage import (
+    generated_fill_identity_order_index,
+    objects_table,
+    record_table,
+)
 from tests.presentation_support import apply, create, document, layout
 from tests.test_identity_postgres import password_value, run_identity_scenario
 
@@ -240,5 +244,35 @@ def test_additive_board_defaults_upgrade_keeps_receipt_and_rejects_drift(
             )
         with pytest.raises(IdentitySchemaError, match="mp_task_board_list"):
             await migration.plan("1.5.1")
+
+    run_identity_scenario(scenario, timeout=90)
+
+
+def test_additive_generated_fill_index_keeps_receipt_and_rejects_drift() -> None:
+    async def scenario(harness: IdentityHarness) -> None:
+        version = "0.1.0-alpha.1"
+        migration = await migrator(harness)
+        await migration.migrate(version)
+        async with harness.database.engine.begin() as connection:
+            await connection.run_sync(generated_fill_identity_order_index.drop)
+            legacy = owner_service_contract(await connection.run_sync(storage_contract))
+            await connection.execute(
+                update(CONTRACTS)
+                .where(CONTRACTS.c.version == version)
+                .values(service_contract=legacy)
+            )
+
+        assert (await migration.plan(version)).changed_tables == ("record_identity",)
+        assert await migration.migrate(version) is False
+        assert not (await migration.plan(version)).changed_tables
+        async with harness.database.engine.begin() as connection:
+            assert (
+                await release_contract(connection, version)
+            ).service_contract == legacy
+            await connection.execute(
+                text("CREATE INDEX other_record_index ON record_identity (updated_at)")
+            )
+        with pytest.raises(IdentitySchemaError, match="record_identity"):
+            await migration.plan(version)
 
     run_identity_scenario(scenario, timeout=90)

@@ -51,6 +51,7 @@ from mp_crm.orm.unit_of_work import SqlAlchemyUnitOfWork
 from mp_crm.orm.workflows.executions import WorkflowExecutionRepository
 from mp_crm.orm.workflows.human import WorkflowHumanRepository
 from mp_crm.orm.workflows.repository import WorkflowRepository
+from mp_crm.records.field_validation import FieldValidation
 from mp_crm.records.reader import RecordReader
 from mp_crm.records.registry import Registry
 from mp_crm.records.repository import RecordRepository
@@ -165,6 +166,7 @@ def workflow_task_records(  # noqa: PLR0913 - trusted workflow projection
     relations: AuthorizedRelations,
     transitions: TaskBoardTransitions,
     options: OptionRuntime,
+    validation: FieldValidation,
 ) -> WorkflowTaskRecords:
     writer = RecordWriter(
         uow,
@@ -173,6 +175,7 @@ def workflow_task_records(  # noqa: PLR0913 - trusted workflow projection
         RecordWriteAccess(workflow_tasks=True),
         resources=resources,
         options=options,
+        validation=validation,
         calculations=calculations,
     )
     return WorkflowTaskRecords(registry, records, writer, relations, transitions)

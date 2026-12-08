@@ -97,9 +97,16 @@ afterEach(() => {
   access.tasks = true;
 });
 
-async function fixture(restoreAllowed = true, includeTasks = false, chooseObject = true) {
+async function fixture(
+  restoreAllowed = true,
+  includeTasks = false,
+  chooseObject = true,
+  administrator = false,
+  canDelete = true,
+) {
   const descriptor = object();
   descriptor.actions['restore'] = restoreAllowed;
+  descriptor.actions['delete'] = canDelete;
   const catalogue = vi.fn(async () => ({
     objects: [
       descriptor,
@@ -109,7 +116,7 @@ async function fixture(restoreAllowed = true, includeTasks = false, chooseObject
       { ...object(), key: 'VirtualAccount', persistence: 'virtual' },
       { ...object(), key: 'Denied', actions: { read: false } },
     ],
-    administrator: false,
+    administrator,
     policyRevision: 1,
   }));
   let items = [row];
@@ -144,6 +151,20 @@ async function fixture(restoreAllowed = true, includeTasks = false, chooseObject
 }
 
 describe('record trash', () => {
+  it.each([
+    [false, true],
+    [true, false],
+    [true, true],
+  ])(
+    'requires both administrator (%s) and delete access (%s) for purge actions',
+    async (administrator, canDelete) => {
+      const { wrapper } = await fixture(true, false, true, administrator, canDelete);
+      for (const action of ['trashPermanentlyDelete', 'trashEmptyAction']) {
+        expect(wrapper.text().includes(action)).toBe(administrator && canDelete);
+      }
+    },
+  );
+
   it('requires server deadlines for trash while keeping the ordinary record contract unchanged', () => {
     expect(
       trashPageSchema.parse({ items: [row], total: 1, policyRevision: 1 }).items[0]?.purgeAt,

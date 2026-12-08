@@ -55,7 +55,7 @@ test('invitation email validation preserves the draft and allows correction', as
   await page.goto(`${fixture}/tests/fixtures/user-create-close.html?invitation`);
   const dialog = page.getByRole('dialog');
   const email = dialog.locator('input[type=email]');
-  const name = dialog.locator('textarea');
+  const name = dialog.getByRole('textbox', { name: /^(Имя|Name)$/ });
   const submit = dialog.getByRole('button', { name: /^(Создать|Create)$/ });
   await name.fill('Draft name');
   await email.fill('draft@');
@@ -74,6 +74,11 @@ test('invitation email validation preserves the draft and allows correction', as
       /^(Введите корректный email для аккаунта\.|Enter a valid email address for the account\.)$/,
     ),
   ).toBeVisible();
+  const alert = page.locator('.page-messages').getByRole('alert');
+  await expect(alert).toContainText(/Ошибка валидации|Validation error/i);
+  await expect(alert).toContainText(
+    /Введите корректный email для аккаунта|Enter a valid email address for the account/,
+  );
   await expect(email).toBeFocused();
   await expect(email).toHaveValue('draft@example.test');
   await expect(name).toHaveValue('Draft name');

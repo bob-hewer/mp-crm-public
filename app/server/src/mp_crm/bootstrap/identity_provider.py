@@ -38,6 +38,7 @@ from mp_crm.orm.resource_calendar import ResourceStore
 from mp_crm.orm.unit_of_work import SqlAlchemyUnitOfWork
 from mp_crm.presentation.i_preference_repository import IPreferenceRepository
 from mp_crm.records.field_editing import RecordEditGate
+from mp_crm.records.field_validation import FieldValidation
 from mp_crm.records.reader import RecordReader
 from mp_crm.records.registry import Registry
 from mp_crm.records.repository import RecordRepository
@@ -57,6 +58,7 @@ def _user_commands(  # noqa: PLR0913 - compose protected User writer
     attachments: AttachmentBindings,
     editing: RecordEditGate,
     options: OptionRuntime,
+    validation: FieldValidation,
 ) -> UserRecordCommands:
     writer = RecordWriter(
         uow,
@@ -68,6 +70,7 @@ def _user_commands(  # noqa: PLR0913 - compose protected User writer
         attachments=attachments,
         editing=editing,
         options=options,
+        validation=validation,
     )
     return UserRecordCommands(writer)
 

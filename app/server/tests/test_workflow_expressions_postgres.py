@@ -30,6 +30,62 @@ if TYPE_CHECKING:
 pytestmark = pytest.mark.integration
 
 
+def test_published_expression_semantics_stay_pinned_to_the_run_version() -> None:
+    def definition(source: str | dict[str, object]) -> dict[str, object]:
+        return {
+            "name": "Versioned calculation",
+            "trigger": {"kind": "action"},
+            "graph": {
+                "nodes": [
+                    {"id": "start", "kind": "trigger", "label": "Start"},
+                    {
+                        "id": "end",
+                        "kind": "end",
+                        "label": "End",
+                        "config": {"result": {"$expr": source}},
+                    },
+                ],
+                "edges": [{"source": "start", "target": "end"}],
+            },
+        }
+
+    async def scenario(harness: IdentityHarness) -> None:
+        actor, _ = await setup(harness)
+        admin = await harness.container.get(WorkflowAdministration)
+        runs = await harness.container.get(WorkflowExecutions)
+        workflow = uuid4()
+        await admin.save(
+            actor.id, workflow, 0, "Versioned calculation", definition("null + 8")
+        )
+        legacy = await admin.publish(actor.id, workflow, 1)
+        old_run = await runs.invoke(actor.id, workflow, "legacy-calculation", {})
+
+        revision = legacy["revision"]
+        assert isinstance(revision, int)
+        await admin.save(
+            actor.id,
+            workflow,
+            revision,
+            "Versioned calculation",
+            definition({"source": "{{ null + 8 }}", "version": 2}),
+        )
+        await admin.publish(actor.id, workflow, revision + 1)
+        new_run = await runs.invoke(actor.id, workflow, "versioned-calculation", {})
+        replay = await runs.invoke(actor.id, workflow, "legacy-calculation", {})
+        assert replay.id == old_run.id
+        assert new_run.version_id != old_run.version_id
+        await finish(harness.container)
+
+        before = await runs.get(actor.id, old_run.id)
+        after = await runs.get(actor.id, new_run.id)
+        expected = 8
+        assert before["status"] == after["status"] == "succeeded"
+        assert before["result"] is None
+        assert after["result"] == expected
+
+    run_identity_scenario(scenario)
+
+
 async def prepare_fields(harness: IdentityHarness) -> None:
     source = document()
     source["fields"] = {

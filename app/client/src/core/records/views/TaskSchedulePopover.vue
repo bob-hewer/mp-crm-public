@@ -10,6 +10,7 @@ import type { ObjectDescriptor, FieldDescriptor } from '@core/metadata/contracts
 import CalendarScheduleFields from '@core/presentation/calendar/CalendarScheduleFields.vue';
 import { pointerAnchor } from '@core/ui/pointer-anchor';
 import type { RecordEnvelope, RecordValues } from '../contracts';
+import { useInlineRecordValidation } from '@core/forms/record-validation';
 import { useRecordActions } from '../use-record-actions';
 import TaskDeadlineEditor from './TaskDeadlineEditor.vue';
 
@@ -39,7 +40,16 @@ function setDeadlineInvalid(value: boolean) {
   if (value) deadlineRevision++;
   deadlineInvalid.value = value;
 }
+const validation = useInlineRecordValidation(() => props.metadata.key);
 const actions = useRecordActions();
+const deadlineDraft = ref<string | null>();
+watch(
+  () => props.record?.id,
+  () => {
+    deadlineRevision++;
+    deadlineDraft.value = undefined;
+  },
+);
 const calendar = computed(
   () => props.metadata.ui.schedule ?? props.metadata.ui.recordViews.calendar,
 );
@@ -47,16 +57,18 @@ const reference = shallowRef<ReturnType<typeof pointerAnchor>>();
 const deadlineRules = computed(
   () => props.deadline && fieldRuleState(props.deadline, props.values, props.metadata.fields),
 );
-function setDeadline(value: string | null) {
+async function setDeadline(value: string | null) {
   const field = props.deadline;
   if (!field) return;
+  validation.clear(field.key);
   const values = { [field.key]: value };
   const record = props.record;
   if (!record) emit('change', values);
   else {
     const before = record.values[field.key];
-    const revision = deadlineRevision;
-    void actions.updateQueued(
+    const revision = ++deadlineRevision;
+    deadlineDraft.value = value;
+    const saved = await actions.updateQueued(
       () => props.record ?? record,
       values,
       props.metadata.modelRevision,
@@ -64,6 +76,7 @@ function setDeadline(value: string | null) {
       undefined,
       { canDispatch: () => !deadlineInvalid.value && deadlineRevision === revision },
     );
+    if (saved && revision === deadlineRevision) deadlineDraft.value = undefined;
   }
 }
 </script>
@@ -78,7 +91,7 @@ function setDeadline(value: string | null) {
     }"
     :ui="{
       content:
-        'w-88 max-w-[var(--reka-popper-available-width)] max-h-[var(--reka-popper-available-height)] overflow-auto p-3',
+        'w-[30rem] max-w-[var(--reka-popper-available-width)] max-h-[var(--reka-popper-available-height)] overflow-auto p-3',
     }"
   >
     <UTooltip :text="label ?? labels.t('taskDatesAndReminders')">
@@ -120,9 +133,11 @@ function setDeadline(value: string | null) {
       >
         <TaskDeadlineEditor
           v-if="deadline && deadlineRules?.visible"
+          class="w-[min(100%,max(15rem,58%))]"
           :label="labels.field('Task', 'dueAt')"
           :field="deadline"
-          :value="values[deadline.key]"
+          :value="deadlineDraft === undefined ? values[deadline.key] : deadlineDraft"
+          :error="validation.issues[deadline.key]"
           :disabled="
             disabled ||
             !deadlineRules?.editable ||

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import UFormField from '@nuxt/ui/components/FormField.vue';
 import { useUiText } from '@core/i18n/ui-text';
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import UButton from '@nuxt/ui/components/Button.vue';
@@ -124,8 +125,10 @@ function setList(value: unknown) {
       class="rounded border border-default p-3 space-y-3"
       :aria-label="uiText('automationsTaskLocation')"
     >
-      <label class="grid gap-1 text-xs font-medium"
-        >{{ uiText('automationsWhereToCreateTheTask') }}
+      <UFormField
+        class="grid gap-1 text-xs font-medium"
+        :label="uiText('automationsWhereToCreateTheTask')"
+      >
         <USelect
           :model-value="selectingList ? 'list' : destination"
           :items="[
@@ -136,7 +139,7 @@ function setList(value: unknown) {
           :aria-label="uiText('automationsWhereToCreateTheTask')"
           @update:model-value="changeDestination"
         />
-      </label>
+      </UFormField>
       <WorkflowValue
         v-if="selectingList || destination === 'list'"
         :model-value="values['lists']"
@@ -147,15 +150,21 @@ function setList(value: unknown) {
         @update:model-value="set('lists', $event)"
         @invalid="errors['lists'] = $event"
       >
-        <template #literal="{ value }"
+        <template #segmented-literal="{ value, fxLabel, toggleExpression, invalid }"
           ><WorkflowRecordPicker
             :model-value="Array.isArray(value) ? value[0] : undefined"
             :objects="['TaskList']"
+            :invalid="invalid"
+            :fx-label="fxLabel"
+            @toggle-expression="toggleExpression"
             @update:model-value="setList"
         /></template>
       </WorkflowValue>
-      <label v-else-if="destination === 'crm'" class="grid gap-1 text-xs font-medium"
-        >{{ uiText('automationsCRMObject') }}
+      <UFormField
+        v-else-if="destination === 'crm'"
+        class="grid gap-1 text-xs font-medium"
+        :label="uiText('automationsCRMObject')"
+      >
         <USelect
           :model-value="typeof crmObject === 'string' ? crmObject : undefined"
           :items="
@@ -164,7 +173,7 @@ function setList(value: unknown) {
           :aria-label="uiText('automationsTaskCRMObject')"
           @update:model-value="emit('crmObject', String($event))"
         />
-      </label>
+      </UFormField>
       <p class="text-xs text-muted">
         {{ uiText('automationsTheBoardIsOptionalASubtaskInherits') }}
       </p>

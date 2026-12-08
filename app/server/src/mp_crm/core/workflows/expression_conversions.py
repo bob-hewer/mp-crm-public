@@ -27,6 +27,7 @@ NUMERIC_INPUTS = frozenset(
         "duration",
         "short_text",
         "long_text",
+        "auto_number",
         "url",
         "enum",
         "choice",

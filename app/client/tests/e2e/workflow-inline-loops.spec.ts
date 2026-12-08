@@ -56,7 +56,7 @@ test('inline loops: saved nested body stays on one canvas with scoped item and i
   await viewNode(page, 'outer/update').click();
   await expect(page.locator('.workflow-membership')).toContainText('Выбранные записи');
   await page.getByRole('button', { name: 'Запись: вставить поле', exact: true }).click();
-  await page.getByRole('textbox', { name: 'Поиск поля или результата' }).fill('item.id');
+  await page.getByRole('searchbox', { name: 'Поиск поля или результата' }).fill('item.id');
   await expect(page.locator('[data-source="item.id"]')).toBeVisible();
   await expect(page.locator('[data-source="input.record.id"]')).toHaveCount(0);
   await page.keyboard.press('Escape');
@@ -70,7 +70,7 @@ test('inline loops: saved nested body stays on one canvas with scoped item and i
       name: 'Запись (пусто — поиск по фильтрам): текст выражения',
       exact: true,
     }),
-  ).toHaveValue('{{ item }}');
+  ).toHaveText('Текущий элемент');
   await page
     .getByRole('button', { name: 'Запись (пусто — поиск по фильтрам): вставить поле', exact: true })
     .click();
@@ -83,7 +83,7 @@ test('inline loops: saved nested body stays on one canvas with scoped item and i
     .getByRole('button', { name: 'Проверяемое значение: вставить поле', exact: true })
     .click();
   await expect(page.locator('[data-source="index"]')).toBeVisible();
-  await page.getByRole('textbox', { name: 'Поиск поля или результата' }).fill('item.version');
+  await page.getByRole('searchbox', { name: 'Поиск поля или результата' }).fill('item.version');
   await expect(page.locator('[data-source="item.version"]')).toBeVisible();
   await page.keyboard.press('Escape');
   const original = await saved(page);
@@ -126,7 +126,10 @@ test('inline loops: insertion on existing body edge preserves done path and save
     page.locator('.vue-flow__edge[data-id="entry:outer/trigger:next"]'),
     'HTTP-запрос',
   );
-  await page.locator('.workflow-inspector > label input').fill('Перед проверкой');
+  await page
+    .locator('.workflow-inspector')
+    .getByRole('textbox', { name: 'Название', exact: true })
+    .fill('Перед проверкой');
   await reopen(page);
   const value = await saved(page);
   expect(value.graph.edges).toEqual(original.graph.edges);
@@ -161,13 +164,19 @@ test('inline loops: branch insertion, nested empty loop and deletion keep scoped
     page.locator('.vue-flow__edge[data-id="return:outer/check:false"]'),
     'Для каждого',
   );
-  await page.locator('.workflow-inspector > label input').fill('Дополнительный цикл');
+  await page
+    .locator('.workflow-inspector')
+    .getByRole('textbox', { name: 'Название', exact: true })
+    .fill('Дополнительный цикл');
   await page.getByRole('button', { name: 'Добавить шаг цикла', exact: true }).last().click();
   await page
     .locator('.workflow-palette')
     .getByRole('button', { name: 'HTTP-запрос', exact: true })
     .click();
-  await page.locator('.workflow-inspector > label input').fill('Вложенный вызов');
+  await page
+    .locator('.workflow-inspector')
+    .getByRole('textbox', { name: 'Название', exact: true })
+    .fill('Вложенный вызов');
   await reopen(page);
   let value = await saved(page);
   const body = value.graph.nodes.find((node) => node.id === 'outer')!.body!;

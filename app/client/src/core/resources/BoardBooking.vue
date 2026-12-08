@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import UButton from '@nuxt/ui/components/Button.vue';
 import { useUiText } from '@core/i18n/ui-text';
 import { computed } from 'vue';
 import { useQuery } from '@tanstack/vue-query';
@@ -62,8 +63,16 @@ const window = computed(() => {
     @close="emit('close')"
     @saved="emit('saved')"
   />
-  <button v-else-if="detail.data.value && !window" type="button" @click="emit('close')">
+  <UButton
+    color="neutral"
+    variant="link"
+    size="sm"
+    :ui="{ base: 'p-0 focus-visible:outline-1' }"
+    v-else-if="detail.data.value && !window"
+    type="button"
+    @click="emit('close')"
+  >
     {{ uiText('resourcesScheduledDatesUnavailableClose') }}
-  </button>
+  </UButton>
   <LoadingState v-else />
 </template>

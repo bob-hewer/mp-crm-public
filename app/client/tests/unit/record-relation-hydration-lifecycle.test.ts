@@ -287,18 +287,16 @@ it('refreshes every open CRM section and stops requesting a collapsed section', 
       .attributes('aria-expanded'),
   ).toBe('true');
   await rename('payments');
-  await expect
-    .poll(() => wrapper.get('[data-widget-id="widget-payments"]').text())
-    .toContain('Renamed payments');
-  expect(wrapper.get('[data-widget-id="widget-contacts"]').text()).toContain('Original contacts');
+  const displayed = (field: string) =>
+    wrapper.get<HTMLInputElement>(`[data-widget-id="widget-${field}"] input`).element.value;
+  await expect.poll(() => displayed('payments')).toContain('Renamed payments');
+  expect(displayed('contacts')).toBe('Original contacts');
   expect(requests.at(-1)).toEqual({ fields: ['payments', 'contacts'], limit: 50 });
   await wrapper
     .get('[data-card-section="payments"] .record-section-heading[aria-expanded]')
     .trigger('click');
   await rename('contacts');
-  await expect
-    .poll(() => wrapper.get('[data-widget-id="widget-contacts"]').text())
-    .toContain('Renamed contacts');
+  await expect.poll(() => displayed('contacts')).toContain('Renamed contacts');
   expect(requests.at(-1)).toEqual({ fields: ['contacts'], limit: 50 });
   expect(query).not.toHaveBeenCalled();
   expect(previews).not.toHaveBeenCalled();

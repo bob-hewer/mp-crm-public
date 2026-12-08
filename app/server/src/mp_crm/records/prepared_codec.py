@@ -32,6 +32,8 @@ from mp_crm.calculations.catalogue import (
     CalculationNode,
     PreparedCatalogue,
 )
+from mp_crm.calculations.excel import ExcelExpression, ExcelPart
+from mp_crm.calculations.expression_template import ExpressionTag, ExpressionTemplate
 from mp_crm.calculations.paths import CalculationPath, PathStep
 from mp_crm.calculations.specs import CalculationSpec
 from mp_crm.calculations.type_checker import CheckedProgram
@@ -81,6 +83,8 @@ _TYPES: tuple[type[object], ...] = (
     RelationSpec,
     RelationDefinition,
     CalculationSpec,
+    ExpressionTag,
+    ExpressionTemplate,
     CalculationNode,
     CalculationDependent,
     CalculationPath,
@@ -102,6 +106,8 @@ _TYPES: tuple[type[object], ...] = (
     OptionItem,
     OptionSourceSnapshot,
     RelationTargetEndpoint,
+    ExcelExpression,
+    ExcelPart,
 )
 _NAMESPACE: dict[str, object] = {
     **{item.__name__: item for item in _TYPES},
@@ -118,7 +124,7 @@ _NAMESPACE: dict[str, object] = {
     "RelationKind": RelationKind,
 }
 _HINTS: dict[int, dict[str, object]] = {}
-_FORMAT = 8
+_FORMAT = 11
 _MAX_NODES = 2_000_000
 _MAX_DEPTH = 128
 _MAX_BYTES = 128 * 1024 * 1024

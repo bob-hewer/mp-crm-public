@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import UFormField from '@nuxt/ui/components/FormField.vue';
 import { translateUi, useUiText } from '@core/i18n/ui-text';
 import { computed, ref, shallowRef } from 'vue';
 import UButton from '@nuxt/ui/components/Button.vue';
@@ -100,18 +101,19 @@ async function run() {
           />
         </div>
         <div v-if="step === 'fields'" class="flex flex-wrap gap-3">
-          <label>{{ uiText('records') }} <USelect v-model="scope" :items="scopes" /></label>
-          <label
-            >{{ uiText('fieldConfig_format') }}
+          <UFormField :label="uiText('records')">
+            <USelect v-model="scope" :items="scopes" />
+          </UFormField>
+          <UFormField :label="uiText('fieldConfig_format')">
             <USelect
               v-model="format"
               :items="[
                 { label: 'CSV', value: 'csv' },
                 { label: 'XLSX', value: 'xlsx' },
               ]"
-          /></label>
-          <label v-if="format === 'csv'"
-            >{{ uiText('recordsEncoding') }}
+            />
+          </UFormField>
+          <UFormField v-if="format === 'csv'" :label="uiText('recordsEncoding')">
             <USelect
               v-model="encoding"
               class="min-w-36"
@@ -119,7 +121,8 @@ async function run() {
                 { label: 'UTF-8', value: 'utf-8' },
                 { label: 'Windows-1251', value: 'windows-1251' },
               ]"
-          /></label>
+            />
+          </UFormField>
         </div>
         <SearchableFieldChecklist
           v-if="step === 'fields'"

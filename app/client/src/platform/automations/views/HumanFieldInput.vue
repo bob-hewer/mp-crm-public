@@ -1,7 +1,13 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed } from 'vue';
 import FieldEditor from '@core/fields/FieldEditor.vue';
-import { inputEntry, type DraftEntry } from '@core/forms/record-draft';
+import {
+  draftValue,
+  inputEntry,
+  requiredFieldError,
+  type DraftEntry,
+} from '@core/forms/record-draft';
+import UFormField from '@nuxt/ui/components/FormField.vue';
 import { FieldInputError } from '@core/fields/contracts';
 import { fieldsPort } from '@core/runtime/ports';
 import { requireInjection } from '@core/runtime/injection';
@@ -14,6 +20,7 @@ const props = defineProps<{
   modelValue: unknown;
   disabled?: boolean;
   requiredError?: boolean;
+  hideLabel?: boolean;
 }>();
 const emit = defineEmits<{ 'update:modelValue': [unknown]; invalid: [boolean] }>();
 const runtime = requireInjection(fieldsPort),
@@ -24,8 +31,11 @@ const label = computed(() =>
     ? labels.field(props.field.labelObject, props.field.key)
     : humanText(props.field.label, props.field.labelKey, labels.t),
 );
-const pending = ref<DraftEntry>();
-const error = ref<string>();
+const pending = defineModel<DraftEntry>('draft');
+const error = defineModel<string>('draftError');
+const errorKey = computed(
+  () => error.value ?? (props.requiredError ? requiredFieldError : undefined),
+);
 const entry = computed(
   () =>
     pending.value ??
@@ -40,14 +50,13 @@ const entry = computed(
 function change(value: DraftEntry) {
   pending.value = value;
   try {
-    let result =
-      value.state === 'null'
-        ? null
-        : runtime.resolve(descriptor.value).handler.fromInput(value.input, {
-            field: descriptor.value,
-            timeZone: labels.timeZone.value,
-            locale: labels.locale.value,
-          });
+    let result = draftValue(
+      descriptor.value,
+      value,
+      runtime,
+      labels.timeZone.value,
+      labels.locale.value,
+    );
     if (props.field.kind === 'number' && result !== null) result = Number(result);
     error.value = undefined;
     emit('invalid', false);
@@ -59,29 +68,32 @@ function change(value: DraftEntry) {
 }
 </script>
 <template>
-  <div
+  <UFormField
     v-if="['relation', 'relation_many'].includes(field.kind)"
-    class="grid min-w-0 content-start items-start gap-2"
+    :label="label"
+    :required="field.required"
+    :error="requiredError ? labels.t(requiredFieldError) : undefined"
+    size="sm"
+    :ui="hideLabel ? { labelWrapper: 'sr-only' } : undefined"
   >
-    <span class="text-sm">{{ label }}{{ field.required ? ' *' : '' }}</span
-    ><WorkflowRecordPicker
+    <WorkflowRecordPicker
+      size="sm"
       :objects="field.allowedObjects"
       :multiple="field.kind === 'relation_many'"
       :model-value="modelValue"
       :disabled="disabled"
       @update:model-value="emit('update:modelValue', $event)"
     />
-  </div>
+  </UFormField>
   <FieldEditor
     v-else
+    size="sm"
     :field="descriptor"
     :label="label"
+    :hide-label="hideLabel"
     :entry="entry"
-    :error="error"
+    :error="errorKey ? labels.t(errorKey) : undefined"
     :disabled="disabled"
     @change="change"
   />
-  <p v-if="requiredError" class="text-sm text-error" role="alert">
-    {{ label }} — {{ labels.t('required') }}
-  </p>
 </template>

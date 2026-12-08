@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import UFormField from '@nuxt/ui/components/FormField.vue';
 import { useUiText } from '@core/i18n/ui-text';
 import USelect from '@nuxt/ui/components/Select.vue';
 import USelectMenu from '@nuxt/ui/components/SelectMenu.vue';
@@ -7,19 +8,29 @@ import UTextarea from '@nuxt/ui/components/Textarea.vue';
 import UButton from '@nuxt/ui/components/Button.vue';
 import UCheckbox from '@nuxt/ui/components/Checkbox.vue';
 import EnumOptionsEditor from '@core/fields/EnumOptionsEditor.vue';
+import { onBeforeUnmount, reactive, watch } from 'vue';
 import { useLabels } from '@core/i18n/use-labels';
 import type { ObjectDescriptor } from '@core/metadata/contracts';
-import type { HumanField } from '../application/human-tasks-api';
+import type { AuthoredHumanField } from '../application/human-tasks-api';
 import { humanKinds } from '../application/human-field';
+import type { ReferenceOption } from '../application/reference-options';
+import WorkflowValue from './WorkflowValue.vue';
 const uiText = useUiText();
 const props = defineProps<{
-  field: HumanField;
+  field: AuthoredHumanField;
   index: number;
   objects: ObjectDescriptor[];
+  sources: ReferenceOption[];
   allowCollection?: boolean;
 }>();
-const emit = defineEmits<{ change: [HumanField]; remove: [] }>();
+const emit = defineEmits<{ change: [AuthoredHumanField]; remove: []; invalid: [boolean] }>();
 const labels = useLabels();
+const errors = reactive<Record<string, boolean>>({});
+watch(
+  () => Object.values(errors).some(Boolean),
+  (invalid) => emit('invalid', invalid),
+);
+onBeforeUnmount(() => emit('invalid', false));
 function change(key: string, value: unknown) {
   emit('change', { ...props.field, [key]: value });
 }
@@ -40,7 +51,7 @@ function addColumn() {
   while (columns.some((col) => col.key === 'column_' + i)) i++;
   change('columns', [...columns, newColumn(i)]);
 }
-function changeKind(value: HumanField['kind']) {
+function changeKind(value: AuthoredHumanField['kind']) {
   emit('change', {
     ...props.field,
     kind: value,
@@ -54,17 +65,29 @@ function changeKind(value: HumanField['kind']) {
 <template>
   <fieldset class="human-field-settings min-w-0 rounded border border-default p-3">
     <div class="human-setting-fields">
-      <label
-        >{{ uiText('fieldKey')
-        }}<UInput :model-value="field.key" @update:model-value="change('key', String($event))"
-      /></label>
-      <label
-        >{{ uiText('automationsLabel')
-        }}<UInput :model-value="field.label" @update:model-value="change('label', String($event))"
-      /></label>
-      <label
-        >{{ uiText('type')
-        }}<USelect
+      <WorkflowValue
+        v-for="(label, name) in { key: uiText('fieldKey'), label: uiText('automationsLabel') }"
+        :key="name"
+        :model-value="field[name]"
+        :sources="sources"
+        :label="label"
+        literal-default=""
+        text-only
+        @update:model-value="change(name, $event)"
+        @invalid="errors[name] = $event"
+      >
+        <template #literal="{ value, update }">
+          <UInput
+            :aria-label="label"
+            :model-value="String(value ?? '')"
+            variant="none"
+            class="w-full"
+            @update:model-value="update(String($event))"
+          />
+        </template>
+      </WorkflowValue>
+      <UFormField :label="uiText('type')">
+        <USelect
           :model-value="field.kind"
           :items="[
             ...(allowCollection
@@ -77,22 +100,24 @@ function changeKind(value: HumanField['kind']) {
           ]"
           :aria-label="uiText('automationsAssignmentFieldTypeValue1', index + 1)"
           @update:model-value="changeKind($event)"
-      /></label>
-      <label v-if="field.kind === 'choice'">
-        {{ uiText('automationsOptionsOnePerLine')
-        }}<UTextarea
+        />
+      </UFormField>
+      <UFormField v-if="field.kind === 'choice'" :label="uiText('automationsOptionsOnePerLine')">
+        <UTextarea
           :model-value="field.options.join('\n')"
           @update:model-value="change('options', String($event).split('\n').filter(Boolean))"
         />
-      </label>
+      </UFormField>
       <EnumOptionsEditor
         v-else-if="['enum', 'multi_enum'].includes(field.kind)"
         :config="field.config"
         :show-custom-options="false"
         @change="change('config', $event)"
       />
-      <label v-if="['relation', 'relation_many'].includes(field.kind)">
-        {{ uiText('automationsObjectsAvailableForRecordSelection') }}
+      <UFormField
+        v-if="['relation', 'relation_many'].includes(field.kind)"
+        :label="uiText('automationsObjectsAvailableForRecordSelection')"
+      >
         <USelectMenu
           :ui="{ content: 'z-50' }"
           :model-value="field.allowedObjects"
@@ -106,7 +131,7 @@ function changeKind(value: HumanField['kind']) {
           :aria-label="uiText('automationsAllowedObjects')"
           @update:model-value="change('allowedObjects', $event)"
         />
-      </label>
+      </UFormField>
     </div>
     <div v-if="field.kind === 'collection'" class="human-column-settings">
       <HumanFieldSettings
@@ -115,6 +140,8 @@ function changeKind(value: HumanField['kind']) {
         :field="column"
         :index="i"
         :objects="objects"
+        :sources="sources"
+        @invalid="errors[`column:${i}`] = $event"
         @change="
           change(
             'columns',
@@ -161,7 +188,7 @@ function changeKind(value: HumanField['kind']) {
   display: grid;
   gap: 0.75rem;
   align-items: start;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+  grid-template-columns: repeat(auto-fit, min(100%, var(--settings-field-width)));
 }
 .human-setting-fields > label {
   display: grid;
@@ -178,9 +205,6 @@ function changeKind(value: HumanField['kind']) {
 .human-setting-fields :deep(input:not([type='checkbox'])),
 .human-setting-fields :deep(button[role='combobox']) {
   min-height: 2rem;
-}
-.human-column-settings {
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
 }
 .human-column-settings > button {
   grid-column: 1/-1;

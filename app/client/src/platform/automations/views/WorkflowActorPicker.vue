@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import FieldSegments from '@core/ui/FieldSegments.vue';
 import { useUiText } from '@core/i18n/ui-text';
 import { computed, ref } from 'vue';
 import USelectMenu from '@nuxt/ui/components/SelectMenu.vue';
@@ -10,7 +11,7 @@ import type { RecordEnvelope } from '@core/records/contracts';
 import { useSession } from '@core/auth/use-session';
 import { workflowActorsPort } from '../ports';
 const uiText = useUiText();
-const props = defineProps<{ modelValue?: string }>();
+const props = defineProps<{ modelValue?: string; invalid?: boolean }>();
 const emit = defineEmits<{ 'update:modelValue': [value: string] }>();
 const api = requireInjection(workflowActorsPort);
 const session = useSession();
@@ -39,22 +40,25 @@ const options = computed(() => {
 </script>
 <template>
   <div>
-    <USelectMenu
-      :model-value="modelValue"
-      :items="
-        options.map((user) => ({
-          value: user.id,
-          label: label(user),
-          disabled: !!user.deletedAt || !!user.values['blockedAt'],
-        }))
-      "
-      value-key="value"
-      :aria-label="uiText('user')"
-      class="w-full"
-      :placeholder="uiText('filtersSelectAUser')"
-      @update:model-value="emit('update:modelValue', String($event))"
-    />
+    <FieldSegments :ungrouped="!$slots.fx" :invalid="invalid">
+      <USelectMenu
+        :model-value="modelValue"
+        :items="
+          options.map((user) => ({
+            value: user.id,
+            label: label(user),
+            disabled: !!user.deletedAt || !!user.values['blockedAt'],
+          }))
+        "
+        value-key="value"
+        :aria-label="uiText('user')"
+        class="w-full"
+        :placeholder="uiText('filtersSelectAUser')"
+        @update:model-value="emit('update:modelValue', String($event))" />
+      <template v-if="$slots.fx" #fx><slot name="fx" /></template
+    ></FieldSegments>
     <div class="mt-1 flex gap-3 text-xs">
+      <slot name="actions" />
       <UButton
         color="neutral"
         variant="link"

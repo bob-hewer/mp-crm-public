@@ -2,12 +2,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { flushPromises, mount } from '@vue/test-utils';
 import { ref } from 'vue';
+import UFormField from '@nuxt/ui/components/FormField.vue';
 import FieldDialog from '@platform/configuration/views/FieldDialog.vue';
 import EntityEditor from '@platform/configuration/views/EntityEditor.vue';
 import { ApiError } from '@core/http/errors';
-import { fieldsPort } from '@core/runtime/ports';
 import type { FieldSource } from '@platform/configuration/application/contracts';
-import { bundle, runtime } from './fixtures';
+import { bundle, fieldEditorEnvironment } from './fixtures';
 
 vi.mock('@core/i18n/use-labels', () => ({
   useLabels: () => ({
@@ -128,7 +128,7 @@ function render(key: string, source?: FieldSource, error?: Error) {
       settingsPolicy: { allowedPaths: ['showInFeed', 'presentation.copyable'] },
     },
     global: {
-      provide: { [fieldsPort as symbol]: runtime },
+      ...fieldEditorEnvironment(),
       stubs: {
         FieldTypeSettings: true,
         FieldDefaultSettings: true,
@@ -167,7 +167,7 @@ describe('selective settings for protected fields', () => {
           types: [{ key: 'short_text', formula: true }],
         },
         global: {
-          provide: { [fieldsPort as symbol]: runtime },
+          ...fieldEditorEnvironment(),
           stubs: {
             AppearancePicker: true,
             ViewSettingsEditor: true,
@@ -191,11 +191,13 @@ describe('selective settings for protected fields', () => {
         .trigger('click');
       const row = wrapper.findAll('tbody tr').find((item) => item.find('code').text() === key)!;
       expect(row.classes()).not.toContain('system-row');
-      await row.get(`[aria-label="Настроить ${key}"]`).trigger('click');
+      const title = row.get('td:first-child button');
+      expect(title.text()).toBe(key);
+      await title.trigger('click');
       const dialog = wrapper.getComponent(FieldDialog);
       const editability = dialog
-        .findAll('label')
-        .find((item) => item.text() === 'editability')!
+        .findAllComponents(UFormField)
+        .find((item) => item.props('label') === 'editability')!
         .get('select');
       expect(editability.attributes('disabled')).toBeUndefined();
       expect(dialog.text()).not.toContain('Структура и запись значений этого поля защищены');
@@ -227,7 +229,7 @@ describe('selective settings for protected fields', () => {
           types: [{ key: 'datetime', formula: true }],
         },
         global: {
-          provide: { [fieldsPort as symbol]: runtime },
+          ...fieldEditorEnvironment(),
           stubs: {
             AppearancePicker: true,
             ViewSettingsEditor: true,
@@ -255,8 +257,8 @@ describe('selective settings for protected fields', () => {
         .trigger('click');
       const dialog = wrapper.getComponent(FieldDialog);
       const editability = dialog
-        .findAll('label')
-        .find((item) => item.text() === 'editability')!
+        .findAllComponents(UFormField)
+        .find((item) => item.props('label') === 'editability')!
         .get('select');
       expect(editability.attributes('disabled')).toBeDefined();
       const audit = dialog
@@ -313,8 +315,8 @@ describe('selective settings for protected fields', () => {
     };
     const { wrapper, persist, checkbox, save } = render('completed', source);
     const editability = wrapper
-      .findAll('label')
-      .find((item) => item.text() === 'editability')!
+      .findAllComponents(UFormField)
+      .find((item) => item.props('label') === 'editability')!
       .get('select');
     expect(editability.attributes('disabled')).toBeDefined();
     expect(checkbox('required')?.attributes('disabled')).toBeDefined();

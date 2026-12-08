@@ -5,6 +5,7 @@ from typing import cast
 
 from mp_crm.api.auth_schemas import HydratedRecordResponse
 from mp_crm.core.contracts.value_shapes import is_object_array
+from mp_crm.records.field_catalogue import ENVELOPE_KEYS
 
 
 def _nonnull(schema: dict[str, object]) -> dict[str, object]:
@@ -143,7 +144,7 @@ def record_schema(
     properties = cast("dict[str, object]", schema["properties"])
     properties["objectKey"] = {"type": "string", "const": key}
     properties["values"] = deepcopy(values)
-    for name in ("createdAt", "updatedAt", "createdBy", "updatedBy"):
+    for name in ENVELOPE_KEYS:
         if name not in envelope_fields:
             properties.pop(name, None)
         else:

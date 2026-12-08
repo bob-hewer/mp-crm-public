@@ -4,14 +4,25 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from sqlalchemy import and_, func, inspect, literal, select, text
+from sqlalchemy import inspect, literal, select, text
 from sqlalchemy.schema import CreateTable
 
 from mp_crm.fields.catalogue import RELATION_TYPES
+from mp_crm.orm import relation_unique_sets
 from mp_crm.orm.access.schema import validate_ownership_changes
 from mp_crm.orm.contact_field_upgrade import grandfathered_value
+from mp_crm.orm.unique_conflicts import validate_unique_rows
 from mp_crm.records.codec import decode, encode
-from mp_crm.records.errors import ValueValidationError, fail_definition
+from mp_crm.records.errors import (
+    IndexStorageConflictError,
+    ValueValidationError,
+    fail_definition,
+)
+from mp_crm.records.index_definitions import (
+    native_indexes,
+    physical_index_name,
+    storage_indexes,
+)
 from mp_crm.records.storage import column_type, physical_table_name, record_table
 
 POSTGRES_IDENTIFIER_LIMIT = 63
@@ -72,6 +83,22 @@ def migration_objects(connection: Connection, plan: SchemaPlan) -> list[str]:
 def validate_plan(connection: Connection, plan: SchemaPlan) -> None:
     """Validate all proposed native shapes and existing rows before business DDL."""
     validate_ownership_changes(connection, plan.existing, plan.candidates)
+    previous = relation_unique_sets.definitions(plan.existing)
+    proposed = relation_unique_sets.definitions(plan.candidates)
+    for installed in previous.values():
+        relation_unique_sets.validate_installed(connection, installed)
+    defaults = {
+        physical_table_name(change.definition): frozenset(
+            field.key
+            for field in change.additions
+            if field.has_default and field.default is not None
+        )
+        for change in plan.changes
+    }
+    for added in relation_unique_sets.changes(previous, proposed):
+        relation_unique_sets.validate_existing(
+            connection, added, defaults.get(added.owner_table, frozenset())
+        )
     names = set(inspect(connection).get_table_names())
     for definition in plan.candidates:
         if (
@@ -119,8 +146,11 @@ def _validate_table_shape(connection: Connection, change: SchemaChange) -> None:
         fail_definition(
             "An applied entity has an incompatible record identity reference"
         )
+    moving = {item.before.key for item in change.expression_retypes}
+    if any(item.archive.key in actual for item in change.expression_retypes):
+        fail_definition("An unowned column conflicts with the expression archive")
     if any(
-        field.key in actual
+        field.key in actual and field.key not in moving
         for field in change.additions
         if field.type not in RELATION_TYPES
     ):
@@ -190,7 +220,8 @@ def _validate_indexes(connection: Connection, change: SchemaChange) -> None:
         item["name"]: item for item in inspect(connection).get_indexes(table.name)
     }
     old_indexes = {
-        f"ix_{change.before.key}_{item.key}": item for item in change.before.indexes
+        physical_index_name(change.before.key, item.key): item
+        for item in native_indexes(change.before, storage_indexes(change.before))
     }
     # One catalog read validates every declared index, including opclass namespace.
     shapes = (
@@ -237,16 +268,20 @@ def _validate_indexes(connection: Connection, change: SchemaChange) -> None:
                 else not shape.all_default
             )
         ):
-            fail_definition(
-                "An applied metadata index differs from its registry definition"
+            message = (
+                f"The installed index for {', '.join(expected.fields)} differs "
+                "from its published definition."
             )
+            raise IndexStorageConflictError(message)
     additions = {field.key: field for field in change.additions}
-    for index in change.added_indexes:
-        name = f"ix_{change.definition.key}_{index.key}"
+    for index in native_indexes(change.definition, change.added_indexes):
+        name = physical_index_name(change.definition.key, index.key)
         if name in actual and name not in old_indexes:
-            fail_definition(
-                "An unowned index conflicts with the proposed metadata index"
+            message = (
+                f"The database index name for {', '.join(index.fields)} "
+                "is occupied by an index outside the published configuration."
             )
+            raise IndexStorageConflictError(message)
         if not index.unique:
             continue
         # Disabling a virtual field stages its actual evaluated value only inside
@@ -267,15 +302,8 @@ def _validate_indexes(connection: Connection, change: SchemaChange) -> None:
             else:
                 value = decode(field, field.default) if field.has_default else None
                 columns.append(literal(value, type_=column_type(field.value_type)))
-        duplicate = (
-            select(literal(1))
-            .select_from(table)
-            .where(and_(*(column.is_not(None) for column in columns)))
-            .group_by(*columns)
-            .having(func.count() > 1)
-            .limit(1)
-        )
-        if connection.execute(duplicate).first() is not None:
-            fail_definition(
-                "Existing data violates a proposed unique index; no data was changed"
-            )
+        rows = select(
+            table.c.record_id,
+            *(value.label(f"v{i}") for i, value in enumerate(columns)),
+        ).select_from(table)
+        validate_unique_rows(connection, rows.subquery(), index.fields)

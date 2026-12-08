@@ -24,6 +24,97 @@ if TYPE_CHECKING:
 pytestmark = pytest.mark.integration
 
 
+def test_manual_invocation_resolves_explicit_input_bindings_before_running() -> None:
+    async def scenario(client: httpx.AsyncClient, harness: IdentityHarness) -> None:
+        csrf, _ = await login_client(client)
+        actor, _ = await setup(harness)
+        workflow_id = uuid4()
+        admin = await harness.container.get(WorkflowAdministration)
+        await admin.save(
+            actor.id,
+            workflow_id,
+            0,
+            "Manual inputs",
+            {
+                "name": "Manual inputs",
+                "trigger": {"kind": "action"},
+                "graph": {
+                    "nodes": [
+                        {"id": "start", "label": "Start", "kind": "trigger"},
+                        {
+                            "id": "end",
+                            "label": "End",
+                            "kind": "end",
+                            "config": {"result": {"$ref": "input"}},
+                        },
+                    ],
+                    "edges": [{"source": "start", "target": "end"}],
+                },
+            },
+        )
+        await admin.publish(actor.id, workflow_id, 1)
+        url = f"/api/workflows/{workflow_id}/invoke"
+        headers = {"X-CSRF-Token": csrf}
+        payload = {
+            "idempotencyKey": "manual-expression",
+            "inputs": {"literal": {"$expr": "1 / 0"}},
+            "inputBindings": {
+                "name": {"$template": "Created {{ SUM(2, 3) }}"},
+                "number": {"$expr": {"source": "{{ 2 + null }}", "version": 2}},
+                "text": {"$expr": "'Text' . null"},
+                "concatenated": {"$expr": "concat(null, 'text')"},
+            },
+        }
+        started = await client.post(url, headers=headers, json=payload)
+        assert started.status_code == HTTPStatus.OK, started.text
+        run_id = started.json()["id"]
+        replay = await client.post(url, headers=headers, json=payload)
+        assert replay.json()["id"] == run_id
+        different = {**payload, "inputBindings": {"name": {"$expr": "'Changed'"}}}
+        conflict = await client.post(url, headers=headers, json=different)
+        assert conflict.status_code == HTTPStatus.CONFLICT, conflict.text
+
+        for invalid in (
+            {"$expr": "1 / null"},
+            {"$expr": "1 / 0"},
+            {"$ref": "input.literal"},
+            {"$expr": "input.literal"},
+        ):
+            rejected = await client.post(
+                url,
+                headers=headers,
+                json={
+                    **payload,
+                    "idempotencyKey": "invalid-expression",
+                    "inputBindings": {"name": invalid},
+                },
+            )
+            assert rejected.status_code == HTTPStatus.UNPROCESSABLE_ENTITY, (
+                rejected.text
+            )
+        duplicate = await client.post(
+            url,
+            headers=headers,
+            json={
+                **payload,
+                "idempotencyKey": "duplicate-input",
+                "inputBindings": {"literal": {"$expr": "42"}},
+            },
+        )
+        assert duplicate.status_code == HTTPStatus.UNPROCESSABLE_ENTITY, duplicate.text
+        await finish(harness.container)
+        details = await client.get(f"/api/workflow-runs/{run_id}")
+        assert details.json()["result"] == {
+            "literal": {"$expr": "1 / 0"},
+            "name": "Created 5",
+            "number": 2,
+            "text": "Text",
+            "concatenated": "text",
+        }
+
+    run_http_scenario(scenario)
+
+
 def test_order_approval_disappears_from_both_inboxes_after_module_revocation() -> None:
     async def scenario(client: httpx.AsyncClient, harness: IdentityHarness) -> None:
         csrf, _ = await login_client(client)

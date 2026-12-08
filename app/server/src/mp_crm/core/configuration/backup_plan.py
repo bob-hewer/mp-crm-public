@@ -18,6 +18,10 @@ from mp_crm.core.configuration.backup_resources import pack_json, revision
 from mp_crm.core.contracts.value_shapes import is_string_object
 from mp_crm.presentation.preference_scopes import effective_preferences
 from mp_crm.records.errors import ValueValidationError
+from mp_crm.records.generated_values import (
+    merge_number_counter_state,
+    number_counter_state,
+)
 
 
 def json_object(payload: bytes) -> Row:
@@ -74,9 +78,15 @@ class RestorePlan:
         default_factory=dict[str, dict[str, Row]]
     )
     schema: dict[str, bytes] = field(default_factory=dict[str, bytes])
+    number_counter_sources: dict[str, set[str]] = field(
+        default_factory=dict[str, set[str]]
+    )
     extras: dict[str, dict[str, Row]] = field(default_factory=dict[str, dict[str, Row]])
     records: dict[str, dict[str, Row]] = field(
         default_factory=dict[str, dict[str, Row]]
+    )
+    expression_values: set[tuple[str, str]] = field(
+        default_factory=set[tuple[str, str]]
     )
 
     def accept(self, section: str, item: str, old: bytes | None, new: bytes) -> bool:
@@ -170,11 +180,17 @@ class RestorePlan:
                 pack_json(_comparison_row(section, key, row, existing.get(key))),
             )
         }
+        if section == "counters":
+            self.number_counter_sources = _number_counter_sources(incoming)
         if section == "collaboration":
             self.issues.extend(_changed_contribution_owners(changed, existing))
         conflicts = self.conflicts[first_conflict:]
         if section.startswith("records:"):
-            self.records[section[8:]] = changed
+            owner = section[8:]
+            self.records[owner] = changed
+            self._select_expression_values(
+                owner, incoming, existing, changed, field_defs, selected
+            )
             self._record_conflicts(conflicts, incoming, existing, changed, title_field)
         else:
             self.extras[section] = changed
@@ -190,6 +206,34 @@ class RestorePlan:
                 "required": sorted(required),
             }
         )
+
+    def _select_expression_values(  # noqa: PLR0913 - explicit restore value selection.
+        self,
+        owner: str,
+        incoming: dict[str, Row],
+        existing: dict[str, Row],
+        changed: dict[str, Row],
+        fields: dict[str, Row],
+        selected: list[str] | None,
+    ) -> None:
+        keys = {
+            key
+            for key, spec in fields.items()
+            if spec.get("type") == "expression"
+            and (selected is None or key in selected)
+        }
+        if not keys:
+            return
+        absent = object()
+        for identity, row in incoming.items():
+            values = cast("Row", row["values"])
+            before = cast("Row", existing.get(identity, {}).get("values", {}))
+            self.expression_values.update(
+                (identity, f"{owner}.{key}")
+                for key in keys
+                if key in values
+                and (identity in changed or values[key] == before.get(key, absent))
+            )
 
     def describe_record_schema(
         self, owner: str, schema: Row, offered: bytes | None, dependencies: list[str]
@@ -360,6 +404,8 @@ def _comparison_row(section: str, key: str, incoming: Row, existing: Row | None)
             "version": existing["version"],
             "updated_at": existing["updated_at"],
         }
+    if section == "counters" and existing is not None:
+        return _compare_record_counters(incoming, existing)
     if section != "workflows" or existing is None:
         return incoming
     table = key.partition("/")[0]
@@ -375,6 +421,42 @@ def _comparison_row(section: str, key: str, incoming: Row, existing: Row | None)
         if type(source) is int and type(target) is int:
             result[counter] = max(source, target)
     return result
+
+
+def _compare_record_counters(incoming: Row, existing: Row) -> Row:
+    current_generated = existing.get("generated", {})
+    incoming_generated = incoming.get("generated", {})
+    source_count, destination_count = incoming.get("count"), existing.get("count")
+    if (
+        not is_string_object(current_generated)
+        or not is_string_object(incoming_generated)
+        or type(source_count) is not int
+        or source_count < 0
+        or type(destination_count) is not int
+    ):
+        return incoming
+    generated = current_generated | incoming_generated
+    for key in current_generated.keys() & incoming_generated.keys():
+        installed = number_counter_state(current_generated[key])
+        source = number_counter_state(incoming_generated[key])
+        if installed is not None and source is not None:
+            generated[key] = merge_number_counter_state(source, installed)
+    result: Row = {"count": max(source_count, destination_count)}
+    if generated:
+        result["generated"] = generated
+    return result
+
+
+def _number_counter_sources(incoming: dict[str, Row]) -> dict[str, set[str]]:
+    return {
+        key: {
+            field
+            for field, raw in values.items()
+            if number_counter_state(raw) is not None
+        }
+        for key, row in incoming.items()
+        if is_string_object(values := row.get("generated"))
+    }
 
 
 def _changed_preference_fields(

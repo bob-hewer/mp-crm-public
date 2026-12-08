@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import UFormField from '@nuxt/ui/components/FormField.vue';
 import { computed, ref } from 'vue';
 import { useQuery, useQueryClient } from '@tanstack/vue-query';
 import UButton from '@nuxt/ui/components/Button.vue';
@@ -104,9 +105,8 @@ async function create() {
 </script>
 <template>
   <section class="grid gap-3">
-    <label
-      >{{ t('workflowCallContext')
-      }}<USelect
+    <UFormField :label="t('workflowCallContext')">
+      <USelect
         class="w-full"
         :model-value="mode"
         :items="[
@@ -114,16 +114,17 @@ async function create() {
           { label: t('workflowCallInputs'), value: 'inputs' },
         ]"
         @update:model-value="emit('change', { mode: $event, inputs: rows })"
-    /></label>
+      />
+    </UFormField>
     <ErrorState v-if="list.error.value" :error="list.error.value" />
-    <label v-if="mode"
-      >{{ t('workflowCallTarget')
-      }}<USelect
+    <UFormField v-if="mode" :label="t('workflowCallTarget')">
+      <USelect
         class="w-full"
         :model-value="selected"
         :items="choices"
         @update:model-value="choose(String($event))"
-    /></label>
+      />
+    </UFormField>
     <WorkflowKeyValueRows
       v-if="mode === 'inputs'"
       :model-value="rows"
@@ -141,9 +142,9 @@ async function create() {
       >{{ t('workflowCallOpen') }}</UButton
     >
     <template v-if="mode === 'inputs'">
-      <label
-        >{{ t('workflowCallNewName') }}<UInput v-model="name" maxlength="120" class="w-full"
-      /></label>
+      <UFormField :label="t('workflowCallNewName')">
+        <UInput v-model="name" maxlength="120" class="w-full" />
+      </UFormField>
       <UButton
         variant="outline"
         icon="i-tabler-plus"

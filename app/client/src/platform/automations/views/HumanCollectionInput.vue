@@ -1,11 +1,17 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
+import { createReusableTemplate, useElementSize } from '@vueuse/core';
 import UButton from '@nuxt/ui/components/Button.vue';
+import UCard from '@nuxt/ui/components/Card.vue';
+import UFormField from '@nuxt/ui/components/FormField.vue';
+import UTable, { type TableColumn } from '@nuxt/ui/components/Table.vue';
 import { useMobileLayout } from '@core/layouts/use-mobile-layout';
 import { useLabels } from '@core/i18n/use-labels';
+import type { DraftEntry } from '@core/forms/record-draft';
 import HumanFieldInput from './HumanFieldInput.vue';
 import type { HumanField } from '../application/human-tasks-api';
 import { humanText } from '../application/human-field';
+
 const props = defineProps<{
   field: HumanField;
   modelValue: unknown;
@@ -13,119 +19,186 @@ const props = defineProps<{
   requiredError?: boolean;
 }>();
 const emit = defineEmits<{ 'update:modelValue': [unknown]; invalid: [boolean] }>();
-const { t } = useLabels();
+const labels = useLabels();
+const { t } = labels;
 const mobile = useMobileLayout();
-const rows = computed<Record<string, unknown>[]>(() =>
+const container = ref<HTMLElement>();
+const { width } = useElementSize(container);
+const fields = computed(() => props.field.columns ?? []);
+const minTableWidth = computed(() => 192 * fields.value.length + 96);
+const narrow = computed(() => mobile.value || width.value < minTableWidth.value);
+const label = computed(() => humanText(props.field.label, props.field.labelKey, t));
+const values = computed<Record<string, unknown>[]>(() =>
   Array.isArray(props.modelValue) ? props.modelValue : [],
 );
+
+type RowDraft = {
+  id: string;
+  entries: Record<string, DraftEntry | undefined>;
+  errors: Record<string, string | undefined>;
+  invalid: Record<string, boolean>;
+};
+type CollectionRow = {
+  values: Record<string, unknown>;
+  draft: RowDraft;
+};
 let sequence = 0;
-const ids = ref<number[]>(rows.value.map(() => sequence++));
-const errors = ref<Record<number, Record<string, boolean>>>({});
-function emptyList(value: unknown) {
-  return Array.isArray(value) && !value.length;
+function rowDraft(): RowDraft {
+  return { id: String(sequence++), entries: {}, errors: {}, invalid: {} };
+}
+const drafts = ref(values.value.map(() => rowDraft()));
+const rows = computed<CollectionRow[]>(() =>
+  drafts.value.flatMap((draft, index) => {
+    const row = values.value[index];
+    return row ? [{ values: row, draft }] : [];
+  }),
+);
+watch(
+  () => values.value.length,
+  (length) => {
+    while (drafts.value.length < length) drafts.value.push(rowDraft());
+    if (drafts.value.length > length) drafts.value.splice(length);
+    report();
+  },
+  { flush: 'sync' },
+);
+const [DefineCell, ReuseCell] = createReusableTemplate<{
+  row: CollectionRow;
+  field: HumanField;
+  hideLabel?: boolean;
+}>();
+function fieldLabel(field: HumanField) {
+  return field.labelObject
+    ? labels.field(field.labelObject, field.key)
+    : humanText(field.label, field.labelKey, t);
+}
+const columns = computed<TableColumn<CollectionRow>[]>(() => [
+  ...fields.value.map((field) => ({
+    id: 'value_' + field.key,
+    header: fieldLabel(field) + (field.required ? ' *' : ''),
+  })),
+  { id: 'actions', header: '', meta: { class: { th: 'w-36', td: 'text-end' } } },
+]);
+function missing(field: HumanField, value: unknown) {
+  return (
+    props.requiredError &&
+    field.required &&
+    (value == null || value === '' || (Array.isArray(value) && !value.length))
+  );
 }
 function report() {
   emit(
     'invalid',
-    Object.values(errors.value).some((row) => Object.values(row).some(Boolean)),
+    drafts.value.some((row) => Object.values(row.invalid).some(Boolean)),
   );
 }
-function invalid(id: number, key: string, value: boolean) {
-  errors.value[id] = { ...errors.value[id], [key]: value };
+function invalid(row: CollectionRow, key: string, value: boolean) {
+  row.draft.invalid[key] = value;
   report();
 }
 function append() {
-  ids.value.push(sequence++);
-  emit('update:modelValue', [...rows.value, {}]);
+  emit('update:modelValue', [...values.value, {}]);
 }
-function remove(index: number) {
-  const id = ids.value.splice(index, 1)[0];
-  if (id !== undefined) delete errors.value[id];
+function remove(row: CollectionRow) {
+  const index = drafts.value.indexOf(row.draft);
+  if (index < 0) return;
+  drafts.value.splice(index, 1);
   report();
   emit(
     'update:modelValue',
-    rows.value.filter((_, i) => i !== index),
+    values.value.filter((_, position) => position !== index),
   );
 }
-function update(index: number, key: string, value: unknown) {
+function update(row: CollectionRow, key: string, value: unknown) {
+  const index = drafts.value.indexOf(row.draft);
+  if (index < 0) return;
   emit(
     'update:modelValue',
-    rows.value.map((row, i) => (i === index ? { ...row, [key]: value } : row)),
+    values.value.map((current, position) =>
+      position === index ? { ...current, [key]: value } : current,
+    ),
   );
 }
 </script>
+
 <template>
-  <fieldset
-    class="space-y-2 collection"
-    :class="{ 'collection--mobile': mobile }"
-    :style="{
-      '--columns': field.columns?.length ?? 1,
-      '--medium': Math.min(2, field.columns?.length ?? 1),
-      '--large': field.columns?.length === 3 ? 3 : Math.min(2, field.columns?.length ?? 1),
-    }"
-  >
-    <legend class="text-sm">
-      {{ humanText(field.label, field.labelKey, t) }}{{ field.required ? ' *' : '' }}
-    </legend>
-    <div v-for="(row, i) in rows" :key="ids[i]" class="rounded-md border border-default p-2">
-      <div class="cells">
-        <div v-for="column in field.columns" :key="column.key" class="min-w-0">
-          <HumanFieldInput
-            :field="column"
-            :model-value="row[column.key]"
+  <DefineCell v-slot="{ row, field: column, hideLabel }">
+    <HumanFieldInput
+      v-model:draft="row.draft.entries[column.key]"
+      v-model:draft-error="row.draft.errors[column.key]"
+      :field="column"
+      :model-value="row.values[column.key]"
+      :hide-label="hideLabel"
+      :disabled="disabled"
+      :required-error="missing(column, row.values[column.key])"
+      @update:model-value="update(row, column.key, $event)"
+      @invalid="invalid(row, column.key, $event)"
+    />
+  </DefineCell>
+  <UFormField :label="label" :required="field.required" size="sm">
+    <div ref="container" class="grid min-w-0 gap-2">
+      <template v-if="narrow">
+        <UCard v-for="row in rows" :key="row.draft.id" data-collection-card>
+          <div class="grid gap-3">
+            <ReuseCell v-for="column in fields" :key="column.key" :row="row" :field="column" />
+          </div>
+          <template #footer>
+            <UButton
+              size="sm"
+              color="neutral"
+              variant="link"
+              :disabled="disabled"
+              @click="remove(row)"
+            >
+              {{ t('humanRemoveRow') }}
+            </UButton>
+          </template>
+        </UCard>
+      </template>
+      <UTable
+        v-else-if="rows.length"
+        :data="rows"
+        :columns="columns"
+        :get-row-id="(row) => row.draft.id"
+        :caption="label"
+        :ui="{ base: 'table-fixed', td: 'align-top whitespace-normal' }"
+      >
+        <template
+          v-for="column in fields"
+          :key="column.key"
+          #[`value_${column.key}-cell`]="{ row }"
+        >
+          <ReuseCell :row="row.original" :field="column" hide-label />
+        </template>
+        <template #actions-cell="{ row }">
+          <UButton
+            size="sm"
+            color="neutral"
+            variant="link"
             :disabled="disabled"
-            :required-error="
-              requiredError &&
-              column.required &&
-              (row[column.key] == null || row[column.key] === '' || emptyList(row[column.key]))
-            "
-            @update:model-value="update(i, column.key, $event)"
-            @invalid="invalid(ids[i]!, column.key, $event)"
-          />
-        </div>
-      </div>
-      <UButton size="xs" color="neutral" variant="link" :disabled="disabled" @click="remove(i)">{{
-        t('humanRemoveRow')
-      }}</UButton>
+            @click="remove(row.original)"
+          >
+            {{ t('humanRemoveRow') }}
+          </UButton>
+        </template>
+      </UTable>
+      <p
+        v-if="requiredError && !rows.length && field.required"
+        class="text-sm text-error"
+        role="alert"
+      >
+        {{ t('required') }}
+      </p>
+      <UButton
+        size="sm"
+        color="neutral"
+        variant="outline"
+        class="justify-self-start"
+        :disabled="disabled"
+        @click="append"
+      >
+        {{ t('humanAddRow') }}
+      </UButton>
     </div>
-    <p
-      v-if="requiredError && !rows.length && field.required"
-      class="text-sm text-error"
-      role="alert"
-    >
-      {{ t('required') }}
-    </p>
-    <UButton size="sm" color="neutral" variant="outline" :disabled="disabled" @click="append">{{
-      t('humanAddRow')
-    }}</UButton>
-  </fieldset>
+  </UFormField>
 </template>
-<style scoped>
-.collection {
-  container-type: inline-size;
-}
-.cells {
-  display: grid;
-  grid-template-columns: minmax(0, 20rem);
-  align-items: start;
-  gap: 0.5rem;
-}
-@container (min-width: 39rem) {
-  .cells {
-    grid-template-columns: repeat(var(--medium), minmax(0, 20rem));
-  }
-}
-@container (min-width: 58rem) {
-  .cells {
-    grid-template-columns: repeat(var(--large), minmax(0, 20rem));
-  }
-}
-@container (min-width: 78rem) {
-  .cells {
-    grid-template-columns: repeat(var(--columns), minmax(0, 20rem));
-  }
-}
-.collection--mobile .cells {
-  grid-template-columns: minmax(0, 1fr);
-}
-</style>

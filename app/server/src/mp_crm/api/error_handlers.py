@@ -17,7 +17,7 @@ from starlette.exceptions import HTTPException
 from starlette.websockets import WebSocket
 
 from mp_crm.api.error_registry import ERROR_REGISTRY, classified_error
-from mp_crm.api.integrity_errors import integrity_message
+from mp_crm.api.integrity_errors import integrity_details, integrity_message
 from mp_crm.api.validation_messages import rule_message, validation_message
 from mp_crm.calculations.errors import CalculationError
 from mp_crm.core.access.errors import (
@@ -71,19 +71,28 @@ from mp_crm.records.errors import (
     ColumnCapacityError,
     ColumnPerformerCapacityError,
     DefinitionError,
+    FieldValidationDefinitionError,
     FutureReservationsError,
     IdempotencyKeyExpiredError,
     IncompleteSubtasksError,
+    IndexStorageConflictError,
+    LocalizedDefinitionError,
     LocalizedValidationError,
     ModelVersionConflictError,
     ObjectNotFoundError,
     PerformerCapacityError,
     RecordError,
+    RecordFieldsValidationError,
     RecordNotFoundError,
+    RelatedDraftValidationError,
+    RelationCardinalityConflictError,
     RequiredFieldError,
     TaskHierarchyCycleError,
     TaskParentCompletedError,
     TrashRetentionExpiredError,
+    UniqueSetDefinitionError,
+    UniqueSetDuplicateError,
+    UniqueSetProtectedError,
     ValidationRuleError,
     VersionConflictError,
 )
@@ -125,6 +134,11 @@ _ERROR_POLICIES: tuple[
     (ConfigurationInvalidError, 422, "CONFIGURATION_INVALID", None),
     (ConfigurationConflictError, 409, "CONFIGURATION_CONFLICT", None),
     (ConfigurationUnavailableError, 503, "CONFIGURATION_UNAVAILABLE", None),
+    (IndexStorageConflictError, 409, "INDEX_STORAGE_CONFLICT", None),
+    (UniqueSetDuplicateError, 422, "UNIQUE_SET_DUPLICATE", None),
+    (UniqueSetProtectedError, 422, "UNIQUE_SET_PROTECTED", None),
+    (UniqueSetDefinitionError, 422, "UNIQUE_SET_INVALID", None),
+    (FieldValidationDefinitionError, 422, "VALIDATION_FAILED", None),
     (DefinitionError, 422, "CONFIGURATION_INVALID", None),
     (ExecutionConflictError, 409, "EXECUTION_CONFLICT", None),
     (ExecutionNotFoundError, 404, "NOT_FOUND", None),
@@ -266,12 +280,19 @@ async def expected_error(
             if isinstance(error, OptionUnavailableError)
             else "PIPELINE_REQUIREMENTS"
         )
+        details = dict(error.details)
+        if isinstance(error, OptionUnavailableError):
+            field = details["field"]
+            if isinstance(field, str):
+                details["validationMessage"] = validation_message(
+                    "apiValidationOptionUnavailable", field
+                )
         return error_response(
             request,
             409 if isinstance(error, BoardBookingConflictError) else 422,
             code,
             str(error),
-            details=error.details,
+            details=details,
         )
     for error_types, status_code, code, message in _ERROR_POLICIES:
         if isinstance(error, error_types):
@@ -285,6 +306,13 @@ async def expected_error(
             details: dict[str, object] | None = (
                 {"issues": error.issues[:_MAX_VALIDATION_REASONS]}
                 if isinstance(error, BackupDependencyError)
+                else {
+                    "fields": list(error.fields),
+                    "validationMessage": error.message_details(),
+                }
+                if isinstance(error, LocalizedDefinitionError)
+                else integrity_details(request, error)
+                if isinstance(error, (IntegrityError, RelationCardinalityConflictError))
                 else None
             )
             return error_response(
@@ -323,29 +351,20 @@ def _infrastructure_error(request: Request, error: Exception) -> JSONResponse:
     if isinstance(error, RequestValidationError):
         return _request_validation_error(request, error)
     if isinstance(
-        error, (LocalizedValidationError, RequiredFieldError, ValidationRuleError)
+        error,
+        (
+            RecordFieldsValidationError,
+            LocalizedValidationError,
+            RequiredFieldError,
+            ValidationRuleError,
+        ),
     ):
-        if isinstance(error, LocalizedValidationError):
-            rule_details: dict[str, object] = {
-                "validationMessage": error.message_details()
-            }
-        elif isinstance(error, RequiredFieldError):
-            rule_details = {
-                "validationMessages": [
-                    validation_message("apiValidationRequired", error.field)
-                ]
-            }
-        else:
-            rule_details = {
-                "validationReasons": [str(error)],
-                "validationMessages": [rule_message(error.rule, error.field)],
-            }
         return error_response(
             request,
             422,
             "VALIDATION_FAILED",
             str(error),
-            details=rule_details,
+            details=_record_validation_details(error),
         )
     if isinstance(error, (IdentityValidationError, RecordError)):
         return error_response(
@@ -359,6 +378,39 @@ def _infrastructure_error(request: Request, error: Exception) -> JSONResponse:
     return error_response(
         request, 500, "INTERNAL_ERROR", "Request could not be completed"
     )
+
+
+def _record_validation_details(
+    error: RecordFieldsValidationError
+    | LocalizedValidationError
+    | RequiredFieldError
+    | ValidationRuleError,
+) -> dict[str, object]:
+    if isinstance(error, RecordFieldsValidationError):
+        return {
+            "validationMessages": [_field_error_message(item) for item in error.errors],
+            **(
+                {"relatedDraft": error.draft}
+                if isinstance(error, RelatedDraftValidationError)
+                else {}
+            ),
+        }
+    message = _field_error_message(error)
+    if isinstance(error, LocalizedValidationError):
+        return {"validationMessage": message}
+    if isinstance(error, ValidationRuleError):
+        return {"validationMessages": [message], "validationReasons": [str(error)]}
+    return {"validationMessages": [message]}
+
+
+def _field_error_message(
+    error: LocalizedValidationError | RequiredFieldError | ValidationRuleError,
+) -> dict[str, object]:
+    if isinstance(error, LocalizedValidationError):
+        return error.message_details()
+    if isinstance(error, RequiredFieldError):
+        return validation_message("apiValidationRequired", error.field)
+    return rule_message(error.rule, error.field)
 
 
 def _validation_details(

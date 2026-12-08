@@ -33,6 +33,12 @@ from sqlalchemy.sql.sqltypes import TypeEngine
 from mp_crm.fields.catalogue import RELATION_TYPES
 from mp_crm.orm.field_constraints import field_constraint
 from mp_crm.records.errors import fail_definition
+from mp_crm.records.index_definitions import (
+    fail_index,
+    has_relation_member,
+    physical_index_name,
+    storage_indexes,
+)
 from mp_crm.records.models import ObjectDefinition
 from mp_crm.records.naming import physical_table_name
 
@@ -62,6 +68,39 @@ fields_table = Table(
     Column("has_default", Boolean, nullable=False),
     Column("default_value", JSON, nullable=True),
 )
+record_number_counters = Table(
+    "mp_record_number_counter",
+    SYSTEM_METADATA,
+    Column(
+        "field_id",
+        Uuid[UUID],
+        ForeignKey(fields_table.c.id, ondelete="CASCADE"),
+        primary_key=True,
+    ),
+    Column("last_value", BigInteger, nullable=False),
+    Column("reserved_floor", BigInteger, nullable=False),
+    Column("reserved_end", BigInteger, nullable=False),
+    Column("last_backfill_value", BigInteger, nullable=False),
+    CheckConstraint(
+        "-1 <= reserved_floor AND reserved_floor <= last_backfill_value "
+        "AND last_backfill_value <= reserved_end "
+        "AND reserved_end <= last_value",
+        name="ck_record_number_range",
+    ),
+)
+generated_drafts = Table(
+    "mp_record_generated_draft",
+    SYSTEM_METADATA,
+    Column("id", Uuid[UUID], primary_key=True),
+    Column(
+        "object_id",
+        Uuid[UUID],
+        ForeignKey(objects_table.c.id, ondelete="CASCADE"),
+        nullable=False,
+    ),
+    Column("actor_id", Uuid[UUID], nullable=False),
+    Column("allocations", JSONB, nullable=False),
+)
 identity_table = Table(
     "record_identity",
     SYSTEM_METADATA,
@@ -77,12 +116,47 @@ identity_table = Table(
     Column("updated_by_user_id", Uuid[UUID]),
     UniqueConstraint("object_id", "id", name="uq_record_identity_object_id_id"),
 )
+expression_revisions = Table(
+    "mp_record_expression_revision",
+    SYSTEM_METADATA,
+    Column(
+        "field_id",
+        Uuid[UUID],
+        ForeignKey(fields_table.c.id, ondelete="CASCADE"),
+        primary_key=True,
+    ),
+    Column("revision", String(64), primary_key=True),
+    Column("template", JSONB, nullable=False),
+)
+expression_states = Table(
+    "mp_record_expression_state",
+    SYSTEM_METADATA,
+    Column(
+        "record_id",
+        Uuid[UUID],
+        ForeignKey(identity_table.c.id, ondelete="CASCADE"),
+        primary_key=True,
+    ),
+    Column(
+        "field_id",
+        Uuid[UUID],
+        ForeignKey(fields_table.c.id, ondelete="CASCADE"),
+        primary_key=True,
+    ),
+    Column("state", JSONB, nullable=False),
+)
 active_identity_order_index = Index(
     "ix_record_identity_active_order",
     identity_table.c.object_id,
     identity_table.c.created_at,
     identity_table.c.id,
     postgresql_where=identity_table.c.deleted_at.is_(None),
+)
+generated_fill_identity_order_index = Index(
+    "ix_record_identity_generated_fill_order",
+    identity_table.c.object_id,
+    identity_table.c.created_at,
+    identity_table.c.id,
 )
 trash_identity_expiry_index = Index(
     "ix_record_identity_trash_expiry",
@@ -373,6 +447,9 @@ def ensure_publication_storage(connection: Connection) -> None:
 # factories rather than preconstructing every unused type for each column.
 _COLUMN_TYPE_FACTORIES: dict[str, Callable[[], object]] = {
     "short_text": lambda: String(500),
+    "uuid": lambda: String(36),
+    "auto_number": lambda: String(500),
+    "expression": lambda: String(500),
     "long_text": Text,
     "rich_text": JSONB,
     "image": JSONB,
@@ -430,10 +507,17 @@ def record_table(
             constraint = field_constraint(table, field)
             if constraint is not None:
                 table.append_constraint(constraint)
-    for index in definition.indexes:
-        name = f"ix_{definition.key}_{index.key}"
+    for index in storage_indexes(definition):
+        name = physical_index_name(definition.key, index.key)
         if len(name.encode("utf-8")) > POSTGRES_IDENTIFIER_MAX_BYTES:
-            fail_definition("Physical index name exceeds PostgreSQL identifier length")
+            fail_index(
+                "indexPhysicalNameLength",
+                "The object and index keys for {0} exceed the combined PostgreSQL "
+                "identifier limit of 63 bytes.",
+                index.fields,
+            )
+        if has_relation_member(definition, index):
+            continue
         indexed_columns = tuple(table.c[key] for key in index.fields)
         if index.method == "gin_trgm":
             Index(

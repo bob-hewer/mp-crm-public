@@ -43,13 +43,15 @@ function update(value: Filter[]) {
 }
 </script>
 <template>
-  <section class="grid gap-3">
+  <section class="field-settings-grid">
     <UCheckbox
       :model-value="field.config?.['allowCreate'] !== false"
       :label="uiText('allowRelatedRecordCreation')"
       @update:model-value="emit('change', { ...field.config, allowCreate: $event === true })"
     />
-    <span class="text-sm font-medium">{{ uiText('settingsRelatedRecordSelectionFilter') }}</span>
+    <span class="field-settings-heading text-sm font-medium">{{
+      uiText('settingsRelatedRecordSelectionFilter')
+    }}</span>
     <USelect v-if="targets.length > 1" v-model="chosen" :items="targets" />
     <FilterBuilder
       v-if="definition.data.value"

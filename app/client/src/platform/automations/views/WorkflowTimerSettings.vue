@@ -1,7 +1,8 @@
 <script setup lang="ts">
+import UFormField from '@nuxt/ui/components/FormField.vue';
+import NumericInput from '@core/fields/views/NumericInput.vue';
 import { useUiText } from '@core/i18n/ui-text';
 import { computed, inject, onBeforeUnmount, ref, watch } from 'vue';
-import UInput from '@nuxt/ui/components/Input.vue';
 import USelect from '@nuxt/ui/components/Select.vue';
 import DateEditor from '@core/fields/views/DateEditor.vue';
 import { effectiveZone, TemporalHandler } from '@core/fields/handlers/temporal-handler';
@@ -117,10 +118,8 @@ function update(key: string, value: unknown) {
           >{{ uiText('automationsTimeZone') }} {{ effectiveZone(labels.timeZone.value) }}</span
         >
       </div>
-      <label
-        >{{ uiText('automationsRepeatEveryNMinutesLeaveBlankFor')
-        }}<UInput
-          type="number"
+      <UFormField :label="uiText('automationsRepeatEveryNMinutesLeaveBlankFor')">
+        <NumericInput
           min="1"
           max="525600"
           :model-value="
@@ -134,12 +133,12 @@ function update(key: string, value: unknown) {
               $event !== '' && $event !== undefined ? Number($event) * 60 : null,
             )
           "
-      /></label>
+        />
+      </UFormField>
     </template>
     <template v-else>
-      <label
-        >{{ uiText('automationsDateField')
-        }}<USelect
+      <UFormField :label="uiText('automationsDateField')">
+        <USelect
           :model-value="String(timer['fieldKey'] ?? '')"
           :items="
             fields.map((field) => ({
@@ -150,25 +149,24 @@ function update(key: string, value: unknown) {
           :placeholder="uiText('importChooseField')"
           :aria-label="uiText('automationsDateField')"
           @update:model-value="update('fieldKey', $event)"
-      /></label>
-      <label
-        >{{ uiText('automationsOffsetInMinutesNegativeForBeforePositive')
-        }}<UInput
-          type="number"
+        />
+      </UFormField>
+      <UFormField :label="uiText('automationsOffsetInMinutesNegativeForBeforePositive')">
+        <NumericInput
           min="-525600"
           max="525600"
-          :model-value="Number(timer['offsetSeconds'] ?? 0) / 60"
+          :model-value="String(Number(timer['offsetSeconds'] ?? 0) / 60)"
           @update:model-value="update('offsetSeconds', Number($event) * 60)"
-      /></label>
-      <label
-        >{{ uiText('automationsTimeZoneForDatesWithoutATime')
-        }}<UInput
-          type="number"
+        />
+      </UFormField>
+      <UFormField :label="uiText('automationsTimeZoneForDatesWithoutATime')">
+        <NumericInput
           min="-840"
           max="840"
-          :model-value="Number(timer['timezoneOffsetMinutes'] ?? -new Date().getTimezoneOffset())"
+          :model-value="String(timer['timezoneOffsetMinutes'] ?? -new Date().getTimezoneOffset())"
           @update:model-value="update('timezoneOffsetMinutes', Number($event))"
-      /></label>
+        />
+      </UFormField>
     </template>
   </section>
 </template>

@@ -11,7 +11,7 @@ from mp_crm.core.access.decision import RecordDecision
 from mp_crm.core.access.models import Permission
 from mp_crm.fields.catalogue import capabilities
 from mp_crm.records.definitions import parse_definition
-from mp_crm.records.errors import ValueValidationError
+from mp_crm.records.errors import LocalizedValidationError, ValueValidationError
 from mp_crm.records.reader import RecordReader
 from mp_crm.records.registry import Registry
 from mp_crm.records.schema import SchemaApplier
@@ -53,6 +53,10 @@ def test_list_filters_match_shared_field_rule_cases() -> None:
             values = cast("dict[str, object]", case["values"])
             row = await writer.create(definition.key, {"name": name, **values})
             decision = RecordDecision(definition, crm_policy(1, ()), administrator=True)
+            if case.get("fieldRulesOnly"):
+                with pytest.raises(ValueValidationError):
+                    decision.query_plan(case["filters"])
+                continue
             plan = decision.query_plan(case["filters"])
             matches = await reader.matching(plan, (row.id,))
             assert matches == ((row.id,) if case["match"] else ()), name
@@ -218,7 +222,14 @@ def test_http_rules_use_the_canonical_mutation_and_acl_safe_metadata() -> None:
     async def scenario(client: httpx.AsyncClient, harness: IdentityHarness) -> None:
         case = await setup_access_scenario(client, harness)
         document = business_definition()
-        condition = [{"field": "name", "op": "eq", "value": "Hidden literal"}]
+        condition = [
+            {
+                "field": "secret",
+                "left": {"$expr": 'concat(currentRecord.values.name, "!")'},
+                "op": "eq",
+                "value": "Hidden literal!",
+            }
+        ]
         rules = {"required": condition, "visible": condition, "editable": condition}
         cast("dict[str, dict[str, object]]", document["fields"])["secret"]["rules"] = (
             rules
@@ -424,3 +435,83 @@ def test_http_required_exception_has_nullable_schemas_and_atomic_patch() -> None
         assert cleared.json()["values"]["secret"] is None
 
     run_http_scenario(scenario)
+
+
+def test_invalid_when_rejects_matches_and_calculation_errors_atomically() -> None:
+    document: dict[str, object] = {
+        "formatVersion": 2,
+        "key": "RuleLimits",
+        "titleField": "name",
+        "fields": {
+            "name": {"type": "short_text"},
+            "divisor": {"type": "integer"},
+            "amount": {
+                "type": "integer",
+                "rules": {
+                    "validation": {
+                        "invalidWhen": [
+                            {
+                                "field": "amount",
+                                "op": "gt",
+                                "value": {"$expr": "9 / currentRecord.values.divisor"},
+                            }
+                        ],
+                        "message": "Amount exceeds the limit",
+                    }
+                },
+            },
+            "tagList": {
+                "type": "multi_enum",
+                "config": {"options": ["allowed", "blocked"]},
+                "rules": {
+                    "validation": {
+                        "invalidWhen": [
+                            {"field": "tagList", "op": "eq", "value": ["blocked"]}
+                        ],
+                        "message": "Choose another tag",
+                    }
+                },
+            },
+        },
+    }
+
+    async def scenario(harness: IdentityHarness) -> None:
+        admin = await harness.bootstrap()
+        applier = await harness.container.get(SchemaApplier)
+        async with harness.database.engine.begin() as connection:
+            await applier.apply_definitions(connection, [parse_definition(document)])
+        writer = await harness.container.get(RecordWriter)
+        reader = await harness.container.get(RecordReader)
+        # NULL amount makes the comparison unknown; the optional field is allowed.
+        row = await writer.create(
+            "RuleLimits", {"name": "Line", "divisor": 2}, actor_id=admin.id
+        )
+        saved = await writer.update(
+            "RuleLimits", row.id, row.version, {"amount": 4}, actor_id=admin.id
+        )
+        failures: list[tuple[dict[str, object], str, str]] = [
+            ({"amount": 5}, "amount", "Amount exceeds the limit"),
+            ({"divisor": 0}, "amount", "Division by zero"),
+            ({"divisor": None}, "amount", "Division by zero"),
+            ({"tagList": ["blocked"]}, "tagList", "Choose another tag"),
+        ]
+        for patch, field, reason in failures:
+            with pytest.raises(LocalizedValidationError) as rejected:
+                await writer.update(
+                    "RuleLimits", row.id, saved.version, patch, actor_id=admin.id
+                )
+            assert rejected.value.field == field
+            assert str(rejected.value) == reason
+            current = await reader.get("RuleLimits", row.id)
+            assert current.version == saved.version
+            assert current.values["amount"] == saved.values["amount"]
+        allowed = await writer.update(
+            "RuleLimits",
+            row.id,
+            saved.version,
+            {"amount": None, "tagList": ["allowed"]},
+            actor_id=admin.id,
+        )
+        assert allowed.values["amount"] is None
+
+    run_identity_scenario(scenario)

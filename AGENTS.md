@@ -58,7 +58,7 @@ Read the applicable sections of the documentation before performing the correspo
 - ARCHITECTURE.md and documentation of the affected mechanisms — when changing implementation and architecture.
 - DEVELOPMENT.md — when working with source code, tools, and the development environment.
 - TESTING.md — when determining, creating, modifying, and running the necessary checks.
-- CONTRIBUTING.md — when working with branches, commits, issues, and pull requests.
+- CONTRIBUTING.md — when working with branches, commits, issues, and pull requests. Use its [branch update check](CONTRIBUTING.md#combining-related-working-branches) before merging `main` into a combined working branch.
 - RELEASING.md — when preparing, building, and publishing releases.
 - OPERATIONS.md — when working with deployment, configuration, and operations.
 - SECURITY.md — when handling vulnerabilities and their disclosure.

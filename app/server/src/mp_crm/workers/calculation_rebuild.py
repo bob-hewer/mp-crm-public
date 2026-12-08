@@ -1,5 +1,8 @@
 """Trusted resumable field action; authority is rechecked for every batch."""
 
+import re
+from uuid import UUID
+
 from mp_crm.calculations.rebuild import ICalculationRebuild
 from mp_crm.core.access.administration import AdministrativeAuthorization
 from mp_crm.core.execution.context import ExecutionContext
@@ -19,7 +22,10 @@ class CalculationRebuildHandler:
         return HandlerKey("calculations.rebuild", 1)
 
     def validate(self, payload: dict[str, object]) -> dict[str, object]:
-        if set(payload) - {"total"} != {
+        rename_fence = {"fieldIdentity", "templateRevision"}
+        if rename_fence & payload.keys():
+            self._validate_transition(payload)
+        if set(payload) - {"total"} - rename_fence != {
             "objectKey",
             "fieldKey",
             "revision",
@@ -42,6 +48,21 @@ class CalculationRebuildHandler:
         ):
             raise ExecutionValidationError
         return payload
+
+    @staticmethod
+    def _validate_transition(payload: dict[str, object]) -> None:
+        field, revision = payload.get("fieldIdentity"), payload.get("templateRevision")
+        if (
+            not isinstance(field, str)
+            or not isinstance(revision, str)
+            or not re.fullmatch(r"[a-f0-9]{64}", revision)
+            or payload.get("force") is not True
+        ):
+            raise ExecutionValidationError
+        try:
+            UUID(field)
+        except ValueError as error:
+            raise ExecutionValidationError from error
 
     async def execute(
         self, context: ExecutionContext, payload: dict[str, object]

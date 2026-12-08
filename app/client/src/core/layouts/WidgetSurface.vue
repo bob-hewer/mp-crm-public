@@ -254,7 +254,11 @@ onBeforeUnmount(() => {
         @cancel.prevent="close"
         @click="if ($event.target === dialog) close();"
       >
-        <button
+        <UButton
+          color="neutral"
+          variant="link"
+          size="sm"
+          :ui="{ base: 'p-0 focus-visible:outline-1' }"
           type="button"
           class="widget-surface__close"
           :disabled="suspended"
@@ -262,7 +266,7 @@ onBeforeUnmount(() => {
           @click="close"
         >
           <AppIcon name="x" :size="18" />
-        </button>
+        </UButton>
         <div ref="destination" />
       </dialog>
     </Teleport>

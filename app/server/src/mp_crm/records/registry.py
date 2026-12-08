@@ -38,6 +38,7 @@ from mp_crm.records.publication_context import (
     MetadataPublicationChangedError,
     required_metadata_stamp,
 )
+from mp_crm.records.schema_change import ExpressionRetype
 from mp_crm.records.schema_lock import RECORD_SCHEMA_LOCK
 from mp_crm.records.storage import (
     fields_table,
@@ -677,9 +678,20 @@ class Registry:
         definition: ObjectDefinition,
         additions: tuple[FieldDefinition, ...],
         deletions: tuple[FieldDefinition, ...] = (),
+        *,
+        expression_retypes: tuple[ExpressionRetype, ...] = (),
     ) -> None:
         """Update the applied projection without replacing entity/field identities."""
         self.invalidate(connection)
+        for retype in expression_retypes:
+            await connection.execute(
+                update(fields_table)
+                .where(
+                    fields_table.c.id == retype.before.id,
+                    fields_table.c.object_id == definition.id,
+                )
+                .values(key=retype.archive.key)
+            )
         new_keys = {field.key for field in additions}
         for field in definition.fields:
             values = {

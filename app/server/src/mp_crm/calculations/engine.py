@@ -6,15 +6,31 @@ import hashlib
 import json
 from copy import deepcopy
 from dataclasses import dataclass, replace
+from datetime import UTC, datetime
 from decimal import Decimal
 from fractions import Fraction
 from typing import TYPE_CHECKING, cast
+from uuid import UUID
+from zoneinfo import ZoneInfo
 
 from mp_crm.calculations.errors import CalculationError, CalculationLimitError
+from mp_crm.calculations.excel import evaluate_excel
+from mp_crm.calculations.expression_state import (
+    ExpressionCopy,
+    ExpressionState,
+    SavedWitnesses,
+    template_revision,
+)
+from mp_crm.calculations.expression_template import DATE_FORMATS
+from mp_crm.calculations.field_value import value_field
 from mp_crm.calculations.interpreter import Budget, evaluate, scalar_order
 from mp_crm.calculations.lookup_state import LookupState
 from mp_crm.calculations.numeric import bounded, rational
-from mp_crm.calculations.value_codec import output, preserved_contact_output
+from mp_crm.calculations.value_codec import (
+    output,
+    preserved_contact_output,
+    template_text,
+)
 from mp_crm.fields.catalogue import CONTACT_TYPES
 from mp_crm.records.codec import decode, encode
 from mp_crm.records.errors import ValueValidationError
@@ -24,11 +40,16 @@ from mp_crm.relations.models import RecordReference
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
-    from uuid import UUID
 
     from mp_crm.calculations.catalogue import CalculationCatalogue, CalculationNode
+    from mp_crm.calculations.expression_state import RelationEdges
+    from mp_crm.calculations.expression_template import (
+        ExpressionTag,
+        ExpressionTemplate,
+    )
     from mp_crm.calculations.i_data_source import ICalculationDataSource
     from mp_crm.calculations.paths import CalculationPath, PathStep
+    from mp_crm.calculations.type_checker import CheckedProgram
     from mp_crm.records.models import FieldDefinition, RecordResult, ScalarValue
 
 
@@ -52,6 +73,16 @@ class EvaluationOptions:
     freeze_fields: frozenset[tuple[str, str]] = frozenset()
     copy_targets: frozenset[tuple[RecordReference, str]] = frozenset()
     targets: frozenset[tuple[RecordReference, str]] | None = None
+    expression_state: (
+        Callable[[RecordReference, FieldDefinition], Awaitable[ExpressionState | None]]
+        | None
+    ) = None
+    expression_number: (
+        Callable[[RecordReference, FieldDefinition, bool], Awaitable[int]] | None
+    ) = None
+    batch_roots: tuple[RecordReference, ...] = ()
+    new_expression_record: RecordReference | None = None
+    evaluation_time: datetime | None = None
 
 
 class CalculationEngine:
@@ -83,11 +114,22 @@ class CalculationEngine:
         self._freeze_fields = options.freeze_fields
         self._copy_targets = options.copy_targets
         self._targets = options.targets
+        self._expression_state = options.expression_state
+        self._expression_number = options.expression_number
+        self._new_expression_record = options.new_expression_record
+        self._evaluation_time = options.evaluation_time
+        self.expression_changes: dict[tuple[RecordReference, str], ExpressionState] = {}
         self.lookup_changes: dict[tuple[RecordReference, UUID], LookupState] = {}
         self._path_fingerprints: dict[tuple[RecordReference, int], str] = {}
-        self._root_references = tuple(
-            dict.fromkeys(RecordReference(row.object_key, row.id) for row in raw_roots)
-        )[:MAX_RECORDS]
+        self._path_edges: dict[tuple[RecordReference, int], RelationEdges] = {}
+        self._root_references = (
+            options.batch_roots
+            or tuple(
+                dict.fromkeys(
+                    RecordReference(row.object_key, row.id) for row in raw_roots
+                )
+            )[:MAX_RECORDS]
+        )
         self._root_offsets = {
             root: index for index, root in enumerate(self._root_references)
         }
@@ -129,6 +171,7 @@ class CalculationEngine:
         self._memo.clear()
         self._witnesses.clear()
         self._path_fingerprints.clear()
+        self._path_edges.clear()
 
     async def record(self, reference: RecordReference) -> RecordResult | None:
         if reference not in self._rows:
@@ -196,18 +239,20 @@ class CalculationEngine:
             missing = tuple(
                 item for item in batch if (item, step.field_key) not in self._related
             )
-            if missing and len(batch) == 1 and batch[0] in self._root_offsets:
-                # Read pages evaluate roots sequentially. Gather their same-step
-                # edges without evaluating another output or spending its budget.
+            if missing and len(batch) == 1:
+                # The earlier step prefetched neighboring roots' targets. They
+                # can seed this step even when they are not initial page roots.
+                offset = self._root_offsets.get(batch[0])
+                neighbors = (
+                    self._loaded if offset is None else self._root_references[offset:]
+                )
                 missing = tuple(
                     dict.fromkeys(
                         (
                             *missing,
                             *(
                                 root
-                                for root in self._root_references[
-                                    self._root_offsets[batch[0]] :
-                                ]
+                                for root in neighbors
                                 if root.object_key == step.object_key
                                 and (root, step.field_key) not in self._related
                             ),
@@ -274,7 +319,9 @@ class CalculationEngine:
                 error_message = "Calculation collection exceeds 1000 records"
                 raise CalculationLimitError(error_message)
             current = tuple(sorted(following))
-        self._path_fingerprints[(reference, id(path))] = hashlib.sha256(
+        address = (reference, id(path))
+        self._path_edges[address] = tuple(sorted(edges))
+        self._path_fingerprints[address] = hashlib.sha256(
             json.dumps(edges, separators=(",", ":")).encode()
         ).hexdigest()
         return current, witnesses
@@ -405,15 +452,10 @@ class CalculationEngine:
         node: CalculationNode,
     ) -> tuple[object, set[Witness]]:
         witnesses: set[Witness] = set()
+        if node.spec.template is not None:
+            return await self._render_expression(reference, node)
         if node.program is not None:
-            inputs: dict[str, object] = {}
-            # Resolve ALL declared dependencies, including lazy branch references.
-            # Branch laziness affects arithmetic, never access-control visibility.
-            for name, path in node.paths:
-                value, used = await self.reference_value(reference, path)
-                inputs[name] = rational(value) if isinstance(value, Decimal) else value
-                witnesses.update(used)
-            return evaluate(node.program.program, inputs, self.budget), witnesses
+            return await self._formula_value(reference, node, node.program)
         path = node.path
         if path is None:
             error_message = "Calculation has no source path"
@@ -445,6 +487,228 @@ class CalculationEngine:
         return aggregate_value(
             node.spec.aggregate, tuple(selected), budget=self.budget
         ), witnesses
+
+    async def _formula_value(
+        self, reference: RecordReference, node: CalculationNode, program: CheckedProgram
+    ) -> tuple[object, set[Witness]]:
+        inputs: dict[str, object] = {}
+        witnesses: set[Witness] = set()
+        # Resolve all declared dependencies, including lazy branch references.
+        # Branch laziness affects arithmetic, never access-control visibility.
+        for name, path in node.paths:
+            value, used = await self.reference_value(reference, path)
+            inputs[name] = rational(value) if isinstance(value, Decimal) else value
+            witnesses.update(used)
+        strict = node.spec.authored_expression.strict_arithmetic
+        evaluation_time = None
+        if strict and program.clock_dependent:
+            # All clock-dependent values in one read share its time.
+            self._evaluation_time = self._evaluation_time or datetime.now(UTC)
+            evaluation_time = self._evaluation_time
+        result = evaluate(
+            program.program,
+            inputs,
+            self.budget,
+            strict_arithmetic=strict,
+            evaluation_time=evaluation_time,
+        )
+        return result, witnesses
+
+    async def _render_expression(
+        self, reference: RecordReference, node: CalculationNode
+    ) -> tuple[object, set[Witness]]:
+        template = node.spec.template
+        row = await self.record(reference)
+        if template is None or row is None:
+            return None, set()
+        field = self.catalogue.field(reference.object_key, node.field_key)
+        previous = await self._expression_state_for(reference, field)
+        revision = template_revision(template)
+        rebuilding = (reference.object_key, node.field_key) in self._force_fields
+        if previous is None and not (
+            rebuilding
+            or reference == self._new_expression_record
+            or row.draft_record_id is not None
+        ):
+            return record_field_value(row, node.field_key), set()
+        if (
+            previous is not None
+            and previous.revision != revision
+            and not rebuilding
+            and not previous.retype_pending
+        ):
+            return record_field_value(row, node.field_key), _decode_witnesses(
+                previous.witnesses
+            )
+        number = (
+            previous.number if previous is not None and template.has_number else None
+        )
+        if number is None and template.has_number and row.draft_record_id is not None:
+            reserved = row.expression_numbers.get(field.key)
+            if reserved is None:
+                return None, set()
+            number = int(reserved)
+        if number is None and template.has_number:
+            number = (
+                await self._expression_number(reference, field, rebuilding)
+                if self._expression_number
+                else template.start
+            )
+        result, copies, witnesses = await self._expression_tags(
+            row, node, template, number, previous
+        )
+        state = ExpressionState(revision, number, copies, _encode_witnesses(witnesses))
+        if state != previous:
+            self.expression_changes[(reference, node.field_key)] = state
+        return result, witnesses
+
+    async def _expression_state_for(
+        self, reference: RecordReference, field: FieldDefinition
+    ) -> ExpressionState | None:
+        return (
+            await self._expression_state(reference, field)
+            if self._expression_state
+            else None
+        )
+
+    async def _expression_tags(
+        self,
+        row: RecordResult,
+        node: CalculationNode,
+        template: ExpressionTemplate,
+        number: int | None,
+        previous: ExpressionState | None,
+    ) -> tuple[object, dict[str, ExpressionCopy], set[Witness]]:
+        reference = RecordReference(row.object_key, row.id)
+        paths = dict(node.paths)
+        programs = dict(node.tag_programs)
+        copies: dict[str, ExpressionCopy] = {}
+        witnesses: set[Witness] = set()
+        texts: dict[str, str] = {}
+        values: dict[str, object] = {}
+        for tag in template.tags:
+            self.budget.spend()
+            if tag.kind == "field":
+                saved = previous.copies.get(tag.id) if previous is not None else None
+                path = paths[tag.path]
+                value, used, copy = await self._expression_source(
+                    reference, tag, path, saved, typed=node.excel is not None
+                )
+                if copy is not None:
+                    copies[tag.id] = copy
+                witnesses.update(used)
+                text = template_text(value)
+            elif tag.kind == "formula":
+                value, used = await self._expression_formula(
+                    reference, programs[tag.id], paths
+                )
+                witnesses.update(used)
+                text = template_text(value)
+            elif tag.kind == "number":
+                value = number
+                text = str(number).zfill(tag.digits)
+            elif tag.kind == "date":
+                text = row.created_at.astimezone(ZoneInfo(template.time_zone)).strftime(
+                    DATE_FORMATS[tag.date]
+                )
+                value = text
+            else:
+                value = text = tag.text
+            texts[tag.id] = text
+            values[tag.id] = value
+        result = (
+            evaluate_excel(node.excel, values, texts)
+            if node.excel is not None
+            else "".join(texts.values())
+        )
+        return result, copies, witnesses
+
+    async def _expression_formula(
+        self,
+        reference: RecordReference,
+        program: CheckedProgram,
+        paths: dict[str, CalculationPath],
+    ) -> tuple[object, set[Witness]]:
+        inputs: dict[str, object] = {}
+        witnesses: set[Witness] = set()
+        for name in program.references:
+            value, used = await self.reference_value(reference, paths[name])
+            inputs[name] = rational(value) if isinstance(value, Decimal) else value
+            witnesses.update(used)
+        return evaluate(program.program, inputs, self.budget), witnesses
+
+    async def _expression_source(
+        self,
+        reference: RecordReference,
+        tag: ExpressionTag,
+        path: CalculationPath,
+        saved: ExpressionCopy | None,
+        *,
+        typed: bool,
+    ) -> tuple[object, set[Witness], ExpressionCopy | None]:
+        def saved_value(copy: ExpressionCopy) -> object:
+            if not typed or path.field_key is None:
+                return copy.value
+            field = value_field(self.catalogue.field(path.target_key, path.field_key))
+            if field.type in {
+                "short_text",
+                "long_text",
+                "enum",
+                "url",
+                "email",
+                "phone",
+                "uuid",
+                "auto_number",
+            }:
+                return copy.value
+            if not copy.value:
+                return None
+            wire = (
+                copy.value == "true"
+                if field.type == "boolean"
+                else int(copy.value)
+                if field.type in {"integer", "duration"}
+                else copy.value
+            )
+            return decode(field, wire)
+
+        if tag.mode == "sync":
+            value, witnesses = await self.reference_value(reference, path)
+            return value, witnesses, None
+        matching = (
+            saved is not None and saved.path == tag.path and saved.mode == tag.mode
+        )
+        if matching and tag.mode == "copy_once" and saved is not None:
+            return saved_value(saved), _decode_witnesses(saved.witnesses), saved
+        targets, _ = await self.targets(reference, path)
+        address = (reference, id(path))
+        fingerprint = self._path_fingerprints[address]
+        edges = (
+            self._path_edges[address] if tag.mode == "copy_on_relation_change" else None
+        )
+        if (
+            matching
+            and saved is not None
+            and (
+                saved.edges == edges
+                if saved.edges is not None
+                else saved.fingerprint == fingerprint
+            )
+        ):
+            return saved_value(saved), _decode_witnesses(saved.witnesses), saved
+        value, witnesses = await self.reference_value(reference, path)
+        text = template_text(value)
+        if tag.mode == "copy_once" and not targets:
+            return value, witnesses, None
+        copy = ExpressionCopy(
+            tag.path,
+            tag.mode,
+            fingerprint,
+            text,
+            _encode_witnesses(witnesses),
+            edges,
+        )
+        return value, witnesses, copy
 
     async def _keep_lookup(
         self,
@@ -534,6 +798,8 @@ class CalculationEngine:
         node = self.catalogue.nodes.get((reference.object_key, field_key))
         if node is None:
             return frozenset()
+        if node.spec.template is not None:
+            return await self._trace_expression(reference, node, active)
         active.add(address)
         self.budget.spend()
         used: set[Witness] = set()
@@ -553,6 +819,28 @@ class CalculationEngine:
         self._witnesses[address] = result
         return result
 
+    async def _trace_expression(
+        self,
+        reference: RecordReference,
+        node: CalculationNode,
+        active: set[tuple[RecordReference, str]],
+    ) -> frozenset[Witness]:
+        address = (reference, node.field_key)
+        state = await self._expression_state_for(
+            reference, self.catalogue.field(reference.object_key, node.field_key)
+        )
+        if state is not None:
+            result = frozenset(_decode_witnesses(state.witnesses))
+        else:
+            active.add(address)
+            used: set[Witness] = set()
+            for _, path in node.paths:
+                used.update(await self._trace_path(reference, path, active))
+            active.remove(address)
+            result = frozenset(used)
+        self._witnesses[address] = result
+        return result
+
     async def _trace_path(
         self,
         reference: RecordReference,
@@ -565,6 +853,27 @@ class CalculationEngine:
                 used.add(Witness(target, path.field_key))
                 used.update(await self._trace(target, path.field_key, active))
         return frozenset(used)
+
+
+def _decode_witnesses(values: SavedWitnesses) -> set[Witness]:
+    return {
+        Witness(RecordReference(object_key, UUID(record_id)), field)
+        for object_key, record_id, field in values
+    }
+
+
+def _encode_witnesses(witnesses: set[Witness]) -> SavedWitnesses:
+    return tuple(
+        (item.reference.object_key, str(item.reference.record_id), item.field_key)
+        for item in sorted(
+            witnesses,
+            key=lambda item: (
+                item.reference.object_key,
+                item.reference.record_id,
+                item.field_key or "",
+            ),
+        )
+    )
 
 
 def lookup_value(

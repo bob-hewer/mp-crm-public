@@ -1,4 +1,10 @@
 {
+  "auto_number": [
+    { "key": "prefix", "kind": "affix" },
+    { "key": "suffix", "kind": "affix" },
+    { "key": "digits", "kind": "integer" },
+    { "key": "start", "kind": "integer" }
+  ],
   "short_text": [
     {
       "key": "minLength",

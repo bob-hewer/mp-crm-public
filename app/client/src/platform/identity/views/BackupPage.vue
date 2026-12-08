@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import UCollapsible from '@nuxt/ui/components/Collapsible.vue';
 import { computed, onMounted, ref, watch } from 'vue';
 import { useQueryClient } from '@tanstack/vue-query';
 import UFileUpload from '@nuxt/ui/components/FileUpload.vue';
@@ -509,25 +510,44 @@ async function submit() {
             {{ t('backupLinkedRecords') }}
             {{ row.dependencies.map((dep) => entity(dep.slice(8))).join(', ') }}
           </p>
-          <details v-if="row.fields?.length" class="ml-6 mt-1 text-sm text-muted">
-            <summary>{{ t('backupObjectFields') }}</summary>
-            <div class="grid gap-1 py-2 sm:grid-cols-2">
-              <UCheckbox
-                v-for="name in row.fields"
-                :key="name"
-                :label="field(row.key.slice(8), name)"
-                :disabled="row.required?.includes(name)"
-                :model-value="
-                  fieldSelection[row.key]?.includes(name) ||
-                  row.required?.includes(name) ||
-                  fieldSelection[row.key] === undefined
-                "
-                @update:model-value="
-                  toggleField(row.key, row.fields ?? [], row.required, name, $event === true)
-                "
+          <UCollapsible
+            :unmount-on-hide="false"
+            v-if="row.fields?.length"
+            class="ml-6 mt-1 text-sm text-muted"
+          >
+            <template #default="{ open }">
+              <UButton
+                type="button"
+                size="md"
+                color="neutral"
+                variant="ghost"
+                :icon="open ? 'i-tabler-chevron-up' : 'i-tabler-chevron-down'"
+                :label="t('backupObjectFields')"
               />
-            </div>
-          </details>
+            </template>
+            <template #content>
+              <div
+                role="group"
+                :aria-label="t('backupObjectFields')"
+                class="grid gap-1 py-2 sm:grid-cols-2"
+              >
+                <UCheckbox
+                  v-for="name in row.fields"
+                  :key="name"
+                  :label="field(row.key.slice(8), name)"
+                  :disabled="row.required?.includes(name)"
+                  :model-value="
+                    fieldSelection[row.key]?.includes(name) ||
+                    row.required?.includes(name) ||
+                    fieldSelection[row.key] === undefined
+                  "
+                  @update:model-value="
+                    toggleField(row.key, row.fields ?? [], row.required, name, $event === true)
+                  "
+                />
+              </div>
+            </template>
+          </UCollapsible>
         </div>
         <UCheckbox
           v-if="credentials"

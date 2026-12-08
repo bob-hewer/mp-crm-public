@@ -109,14 +109,19 @@ async function checkMobileSelection(page: Page) {
   await expect(apply).toBeDisabled();
   await action.tap();
   await page.getByRole('option', { name: 'Изменить' }).tap();
-  await dialog.getByRole('textbox').fill('Новая запись');
+  const nameInput = dialog.getByRole('textbox');
+  await nameInput.fill('Новая запись');
+  const nameHeight = (await nameInput.boundingBox())!.height;
   const phoneAction = dialog.getByRole('combobox', { name: /Действие для поля/ }).nth(1);
   await phoneAction.tap();
   await page.getByRole('option', { name: 'Изменить' }).tap();
-  await expect(dialog.locator('.phone-control')).toHaveCSS('height', '32px');
+  await expect(dialog.locator('[data-phone-control] input[type=tel]')).toHaveCSS(
+    'height',
+    nameHeight + 'px',
+  );
   await phoneAction.tap();
   await page.getByRole('option', { name: 'Сохранить значение' }).tap();
-  await expect(dialog.locator('.phone-control')).toHaveCount(0);
+  await expect(dialog.locator('[data-phone-control]')).toHaveCount(0);
   await apply.tap();
   await expect(page.locator('output')).toHaveText('{"name":"Новая запись"}');
   await expect(dialog).toHaveCount(0);

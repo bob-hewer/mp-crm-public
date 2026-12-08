@@ -1,17 +1,21 @@
 <script setup lang="ts">
 import OptionPill from '@core/ui/OptionPill.vue';
 import { tagColor, tagObjectKey } from '@core/records/tags';
-import { RouterLink } from 'vue-router';
-import { inject, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import RecordReferenceTags from '@core/ui/RecordReferenceTags.vue';
+import UButton from '@nuxt/ui/components/Button.vue';
+import UFieldGroup from '@nuxt/ui/components/FieldGroup.vue';
 import UInput from '@nuxt/ui/components/Input.vue';
+import ULink from '@nuxt/ui/components/Link.vue';
+import UUser from '@nuxt/ui/components/User.vue';
 import { collectionPreviewContext } from '@core/ui/collection-preview-context';
-const preview = inject(collectionPreviewContext, undefined);
 import type { ObjectDescriptor } from '@core/metadata/contracts';
 import type { RecordEnvelope } from '@core/records/contracts';
+import { fieldFocusClasses, type FieldSize } from '@core/fields/field-theme';
 import ImageValue from '@core/fields/views/ImageValue.vue';
 import { recordTitle } from '@core/records/record-title';
 import { recordOpenRoute } from '@core/routing/routes';
-import { publishedReferenceRoute } from '../relation-values';
+import { publishedReferenceRoute, referenceTagColor } from '../relation-values';
 function referenceRoute(item: RecordEnvelope) {
   if (item.referencePresentation) return publishedReferenceRoute(item);
   return item.referenceReadable !== false &&
@@ -21,15 +25,46 @@ function referenceRoute(item: RecordEnvelope) {
       : recordOpenRoute(item.objectKey, item.id)
     : undefined;
 }
-const props = defineProps<{
-  items: readonly RecordEnvelope[];
-  metadata: Record<string, ObjectDescriptor | undefined>;
-  inline?: boolean;
-  lines?: number;
-  control?: boolean;
-  chips?: boolean;
-  total?: number;
-}>();
+const props = withDefaults(
+  defineProps<{
+    items: readonly RecordEnvelope[];
+    metadata: Record<string, ObjectDescriptor | undefined>;
+    inline?: boolean;
+    lines?: number;
+    control?: boolean;
+    chips?: boolean;
+    total?: number;
+    size?: FieldSize;
+  }>(),
+  { size: 'sm' },
+);
+const preview = inject(collectionPreviewContext, undefined);
+const rows = computed(() =>
+  props.items.map((item) => {
+    const metadata = props.metadata[item.objectKey];
+    const title = recordTitle(item, metadata?.titleField);
+    const to = referenceRoute(item);
+    const user = item.objectKey === 'User';
+    const imageAvailable = item.referencePresentation
+      ? item.referencePresentation.hasImage
+      : metadata?.fields.some((field) => field.type === 'image');
+    return {
+      item,
+      to,
+      title,
+      color: metadata?.ui.color,
+      hasAvatar: !props.chips && (user || Boolean(to && imageAvailable)),
+    };
+  }),
+);
+const tagOptions = computed(() =>
+  rows.value.map(({ item, title, to, color }) => ({
+    id: `${item.objectKey}:${item.id}`,
+    label: title,
+    to,
+    color: referenceTagColor(item, color),
+  })),
+);
 const container = ref<HTMLElement>();
 const visibleCount = ref(Infinity);
 let observer: ResizeObserver | undefined;
@@ -63,7 +98,21 @@ watch(
 onBeforeUnmount(() => observer?.disconnect());
 </script>
 <template>
+  <RecordReferenceTags
+    v-if="chips"
+    disabled
+    variant="none"
+    :size="size"
+    :model-value="tagOptions"
+    class="w-full min-w-0"
+  >
+    <template #item-text="{ item }">
+      <ULink v-if="item.to" raw :to="item.to">{{ item.label }}</ULink>
+      <template v-else>{{ item.label }}</template>
+    </template>
+  </RecordReferenceTags>
   <div
+    v-else
     ref="container"
     :style="
       inline && lines
@@ -77,123 +126,92 @@ onBeforeUnmount(() => observer?.disconnect());
           ? 'flex items-center gap-3 overflow-hidden whitespace-nowrap min-w-0'
           : 'grid gap-2'
     "
-    :data-collection-preview="control || chips ? '' : undefined"
+    :data-collection-preview="control ? '' : undefined"
     :data-collection-total="total"
-    :data-collection-wrap="chips ? '' : undefined"
     :data-quiet="control ? 'true' : undefined"
   >
     <div
-      v-for="(item, index) in items"
+      v-for="({ item, to, title, hasAvatar, color }, index) in rows"
       :key="`${item.objectKey}:${item.id}`"
-      :class="
-        control
-          ? 'w-full'
-          : chips
-            ? 'relation-chip-row inline-flex max-w-full shrink-0'
-            : 'contents'
-      "
-      :data-collection-row="control || chips ? '' : undefined"
-      v-show="
-        (!control && !chips) || preview?.limit.value === undefined || index < preview.limit.value
-      "
+      :class="control ? 'w-full' : 'contents'"
+      :data-collection-row="control ? '' : undefined"
+      v-show="!control || preview?.limit.value === undefined || index < preview.limit.value"
     >
-      <component
-        :is="control ? UInput : 'div'"
-        :class="control ? 'field-input-control' : 'contents'"
-        :data-quiet="control ? 'true' : undefined"
-        :model-value="control ? recordTitle(item, metadata[item.objectKey]?.titleField) : undefined"
-        :size="control ? 'md' : undefined"
-        :variant="control ? 'none' : undefined"
-        :readonly="control || undefined"
-        :ui="control ? { base: 'text-transparent' } : undefined"
+      <div
+        data-relation-link
+        class="min-w-0 max-w-full"
+        :class="control ? 'w-full' : 'inline-flex w-fit shrink-0 items-center'"
+        :style="{
+          visibility: index >= visibleCount ? 'hidden' : undefined,
+          '--relation-color': color,
+        }"
+        :aria-hidden="index >= visibleCount || undefined"
       >
-        <span :class="control ? 'relation-reference-label' : 'contents'">
-          <span
-            v-if="item.objectKey === tagObjectKey"
-            data-relation-link
-            class="inline-flex min-w-0 shrink-0"
-            :style="{
-              visibility: index >= visibleCount ? 'hidden' : undefined,
-              '--relation-color': metadata[item.objectKey]?.ui.color,
-            }"
-            :aria-hidden="index >= visibleCount || undefined"
-          >
-            <OptionPill
-              :label="recordTitle(item, metadata[item.objectKey]?.titleField)"
-              :color="tagColor(item)"
-            />
-          </span>
-          <RouterLink
-            custom
-            v-slot="{ href, navigate }"
-            v-else-if="referenceRoute(item)"
-            :to="referenceRoute(item)!"
-          >
-            <span
-              data-relation-link
-              class="inline-flex w-fit max-w-full shrink-0 items-center gap-2 overflow-hidden"
-              :style="{
-                visibility: index >= visibleCount ? 'hidden' : undefined,
-                '--relation-color': metadata[item.objectKey]?.ui.color,
-              }"
-              :aria-hidden="index >= visibleCount || undefined"
-            >
-              <ImageValue
-                v-if="
-                  !chips &&
-                  (item.objectKey === 'User' ||
-                    (item.referencePresentation
-                      ? item.referencePresentation.hasImage
-                      : metadata[item.objectKey]?.fields.some((field) => field.type === 'image')))
-                "
-                :value="item.values['recordImage']"
-                :object-key="item.objectKey"
-                :title="recordTitle(item, metadata[item.objectKey]?.titleField)"
-              />
-              <a
-                :href="href"
-                @click="navigate"
-                :tabindex="index >= visibleCount ? -1 : undefined"
-                class="record-table-link field-link min-w-0 truncate font-semibold text-primary"
-                >{{ recordTitle(item, metadata[item.objectKey]?.titleField) }}</a
-              >
-            </span>
-          </RouterLink>
-          <span
-            v-else
-            data-relation-link
-            class="truncate font-semibold text-foreground"
-            :class="inline ? 'shrink-0 max-w-full' : ''"
-            :style="{
-              visibility: index >= visibleCount ? 'hidden' : undefined,
-              '--relation-color': metadata[item.objectKey]?.ui.color,
-            }"
-            :aria-hidden="index >= visibleCount || undefined"
-            ><span
-              v-if="!chips && item.objectKey === 'User'"
-              class="user-reference-avatar"
+        <OptionPill v-if="item.objectKey === tagObjectKey" :label="title" :color="tagColor(item)" />
+        <UUser
+          v-else-if="hasAvatar"
+          :name="title"
+          :size="size"
+          :ui="{ wrapper: 'min-w-0', name: 'truncate' }"
+        >
+          <template #avatar>
+            <ImageValue
+              :reference-size="size"
+              :value="to ? item.values['recordImage'] : undefined"
+              :object-key="item.objectKey"
+              :title="title"
               aria-hidden="true"
-              >{{
-                recordTitle(item, metadata[item.objectKey]?.titleField)
-                  .split(/\s+/)
-                  .slice(0, 2)
-                  .map((part) => part[0])
-                  .join('')
-                  .toUpperCase()
-              }}</span
-            >{{ recordTitle(item, metadata[item.objectKey]?.titleField) }}</span
-          >
-        </span>
-      </component>
+            />
+          </template>
+          <template v-if="to" #name>
+            <ULink
+              :to="to"
+              :tabindex="index >= visibleCount ? -1 : undefined"
+              class="record-table-link field-link text-primary"
+              raw
+              >{{ title }}</ULink
+            >
+          </template>
+        </UUser>
+        <UFieldGroup v-else-if="control" :size="size" class="w-full">
+          <UInput
+            :model-value="title"
+            :aria-label="title"
+            variant="none"
+            disabled
+            class="min-w-0 grow"
+            :ui="{ base: fieldFocusClasses.dormant }"
+          />
+          <UButton
+            v-if="to"
+            :to="to"
+            :aria-label="title"
+            :tabindex="index >= visibleCount ? -1 : undefined"
+            color="neutral"
+            variant="link"
+            icon="i-tabler-external-link"
+          />
+        </UFieldGroup>
+        <ULink
+          v-else-if="to"
+          :to="to"
+          :tabindex="index >= visibleCount ? -1 : undefined"
+          class="record-table-link field-link min-w-0 truncate font-medium text-primary"
+          raw
+        >
+          {{ title }}
+        </ULink>
+        <span v-else class="truncate font-medium">{{ title }}</span>
+      </div>
     </div>
     <UInput
       v-if="control && !items.length"
       model-value=""
-      size="md"
+      :size="size"
       variant="none"
-      readonly
-      class="field-input-control"
-      data-quiet="true"
+      disabled
+      class="w-full"
+      :ui="{ base: fieldFocusClasses.dormant }"
     />
   </div>
 </template>

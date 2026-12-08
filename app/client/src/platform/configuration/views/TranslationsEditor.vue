@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import UFormField from '@nuxt/ui/components/FormField.vue';
 import { useUiText } from '@core/i18n/ui-text';
 import { copyEntityTranslation } from '../application/source-operations';
 import { computed, ref } from 'vue';
@@ -161,9 +162,14 @@ function addLocale() {
       :aria-label="t('localizationSearch')"
       :placeholder="t('localizationSearch')"
     />
-    <div v-if="resource !== 'objects'" class="grid gap-4 sm:grid-cols-2">
-      <label v-for="key in commonKeys" :key="key" class="grid min-w-0 gap-1 break-words text-sm">
-        {{ key }}
+    <div v-if="resource !== 'objects'" class="grid gap-4 settings-field-grid">
+      <UFormField
+        size="md"
+        :label="key"
+        v-for="key in commonKeys"
+        :key="key"
+        class="min-w-0 break-words"
+      >
         <UInput
           :model-value="common['ui.' + key] ?? ''"
           :placeholder="defaults.common[key] ?? key"
@@ -171,36 +177,33 @@ function addLocale() {
           @blur="focused = undefined"
           @update:model-value="updateCommon(key, String($event))"
         />
-      </label>
+      </UFormField>
       <p v-if="!commonKeys.length" class="text-sm text-muted">{{ t('localizationNoResults') }}</p>
     </div>
-    <div v-else-if="entity" class="grid gap-4 sm:grid-cols-2">
-      <label class="grid gap-1 text-sm"
-        >{{ t('singular')
-        }}<UInput
+    <div v-else-if="entity" class="grid gap-4 settings-field-grid">
+      <UFormField :label="t('singular')">
+        <UInput
           :model-value="translation?.singular ?? ''"
           :placeholder="defaultEntity?.singular ?? entity.key"
           @update:model-value="update('singular', String($event))"
         />
-      </label>
-      <label class="grid gap-1 text-sm"
-        >{{ t('plural')
-        }}<UInput
+      </UFormField>
+      <UFormField :label="t('plural')">
+        <UInput
           :model-value="translation?.plural ?? ''"
           :placeholder="defaultEntity?.plural ?? entity.key"
           @update:model-value="update('plural', String($event))"
         />
-      </label>
-      <label v-for="key in entityFields" :key="key" class="grid gap-1 text-sm"
-        >{{ key
-        }}<UInput
+      </UFormField>
+      <UFormField size="md" :label="key" v-for="key in entityFields" :key="key">
+        <UInput
           :model-value="translation?.fields[key] ?? ''"
           :placeholder="defaultEntity?.fields[key] ?? key"
           @focus="focused = key"
           @blur="focused = undefined"
           @update:model-value="update(key, String($event), true)"
         />
-      </label>
+      </UFormField>
     </div>
   </section>
 </template>

@@ -1,13 +1,21 @@
 <script setup lang="ts">
+import FieldSegments from '@core/ui/FieldSegments.vue';
 import UInput from '@nuxt/ui/components/Input.vue';
+import UButton from '@nuxt/ui/components/Button.vue';
 import ClearValueButton from '@core/ui/ClearValueButton.vue';
 import { useControlFocus } from '@core/ui/use-control-focus';
 import type { ControlProps } from './control-props';
-import { computed } from 'vue';
+import { computed, ref } from 'vue';
+import { useLabels } from '@core/i18n/use-labels';
+import { fieldFocusClasses } from '../field-theme';
 import TextSuggestions from './TextSuggestions.vue';
 import { safeWebUrl } from '../handlers/url-handler';
 import { safeEmailUrl } from '../contact-values';
+defineOptions({ inheritAttrs: false, ownsFieldSegments: true });
 const props = defineProps<ControlProps>();
+const labels = useLabels();
+const password = computed(() => props.field.config['inputType'] === 'password');
+const showPassword = ref(false);
 const controls = useControlFocus(
   () => Boolean(props.quiet),
   () => props.variant,
@@ -24,7 +32,7 @@ const email = computed(
   () => props.field.resultType === 'email' || props.field.config['inputType'] === 'email',
 );
 const link = computed(() =>
-  props.quiet && props.dormant !== false && !props.invalid && !controls.isActive('input')
+  !props.invalid
     ? email.value
       ? safeEmailUrl(props.input)
       : props.field.resultType === 'url'
@@ -51,81 +59,96 @@ function paste(event: ClipboardEvent) {
 }
 </script>
 <template>
-  <TextSuggestions v-if="suggestions" v-bind="props" @change="emit('change', $event)"
-    ><template #trailing><slot name="trailing" /></template
-  ></TextSuggestions>
-  <UInput
-    v-else-if="!heading"
-    size="md"
-    :variant="invalid ? 'outline' : controls.variant('input')"
-    :color="invalid ? 'error' : undefined"
-    :id="id"
-    :aria-label="label ?? field.key"
-    :placeholder="controls.isActive('input') ? undefined : placeholder"
-    :aria-required="field.required"
-    :aria-invalid="invalid || undefined"
-    :aria-describedby="describedBy"
-    :model-value="String(input)"
-    :ui="{ base: link ? 'text-transparent' : undefined }"
-    :disabled="disabled"
-    class="field-input-control"
-    :data-quiet="quiet ? 'true' : undefined"
-    :readonly="readOnly"
-    :type="
-      field.config['inputType'] === 'password'
-        ? 'password'
-        : email
-          ? 'email'
-          : field.type === 'url'
-            ? 'url'
-            : 'text'
-    "
-    :autocomplete="field.config['inputType'] === 'password' ? 'new-password' : undefined"
-    @update:model-value="emit('change', String($event))"
-    @beforeinput="beforeInput"
-    @paste="paste"
-    @focus="controls.focus('input')"
-    @blur="controls.blur('input', $event)"
+  <TextSuggestions
+    v-if="suggestions"
+    v-bind="{ ...props, ...$attrs }"
+    @change="emit('change', $event)"
   >
-    <a
-      v-if="link"
-      :href="link"
-      :target="email ? undefined : '_blank'"
-      :rel="email ? undefined : 'noopener noreferrer'"
-      class="field-link truncate"
-      @click.stop
-      >{{ input }}</a
-    >
-    <template #trailing
-      ><slot v-if="!controls.isActive('input')" name="trailing" />
-      <ClearValueButton
-        v-else
-        data-control-action="input"
-        :disabled="disabled"
-        @blur="controls.blur('input', $event)"
-        @clear="emit('change', '')"
-      /> </template
-  ></UInput>
-  <div v-else class="record-heading-editor">
-    <textarea
+    <template v-if="$slots.trailing" #trailing><slot name="trailing" /></template>
+    <template v-if="$slots.fx" #fx><slot name="fx" /></template>
+  </TextSuggestions>
+  <FieldSegments v-else :ungrouped="!$slots.fx" :size="size" :invalid="invalid">
+    <UInput
+      v-bind="$attrs"
+      :size="size"
+      :variant="invalid ? 'outline' : controls.variant('input')"
+      :color="invalid ? 'error' : undefined"
+      :highlight="invalid || controls.isActive('input')"
       :id="id"
       :aria-label="label ?? field.key"
-      :placeholder="controls.isActive('input') ? undefined : placeholder"
+      :placeholder="heading && controls.isActive('input') ? undefined : placeholder"
       :aria-required="field.required"
       :aria-invalid="invalid || undefined"
       :aria-describedby="describedBy"
-      :value="String(input)"
+      :model-value="String(input)"
+      :ui="{
+        base: [
+          heading ? 'record-heading-input text-xl font-semibold' : '',
+          variant === 'none' ? fieldFocusClasses.dormant : '',
+          fieldFocusClasses.input,
+        ].join(' '),
+      }"
       :disabled="disabled"
-      rows="1"
-      wrap="off"
-      class="record-heading-input"
+      class="field-input-control min-w-0"
+      :class="[
+        heading ? 'w-fit max-w-full' : 'w-full field-text-input',
+        { 'field-text-input--md': size !== 'sm', 'linear-input-empty': !heading && input === '' },
+      ]"
+      :data-quiet="quiet ? 'true' : undefined"
+      :readonly="readOnly"
+      :type="
+        password
+          ? showPassword
+            ? 'text'
+            : 'password'
+          : email
+            ? 'email'
+            : field.type === 'url'
+              ? 'url'
+              : 'text'
+      "
+      :autocomplete="password ? 'new-password' : undefined"
+      @update:model-value="emit('change', String($event))"
+      @beforeinput="beforeInput"
+      @paste="paste"
       @focus="controls.focus('input')"
       @blur="controls.blur('input', $event)"
-      @input="emit('change', ($event.target as HTMLTextAreaElement).value.replace(/\n/g, ' '))"
-      @keydown.enter="if (!$event.isComposing) $event.preventDefault();"
-    />
-    <span class="record-heading-editor__actions">
-      <slot v-if="!controls.isActive('input')" name="trailing" />
-    </span>
-  </div>
+    >
+      <template #trailing>
+        <UButton
+          v-if="password"
+          type="button"
+          color="neutral"
+          variant="link"
+          :size="size"
+          :aria-label="
+            labels.t(showPassword ? 'nuxt.authForm.hidePassword' : 'nuxt.authForm.showPassword')
+          "
+          :aria-pressed="showPassword"
+          :icon="showPassword ? 'i-tabler-eye-off' : 'i-tabler-eye'"
+          @click.stop="showPassword = !showPassword"
+        />
+        <UButton
+          v-if="link && !hideValueLink"
+          type="button"
+          :to="link"
+          :target="email ? undefined : '_blank'"
+          color="neutral"
+          variant="link"
+          :size="size"
+          :aria-label="String(input)"
+          :icon="email ? 'i-tabler-mail' : 'i-tabler-external-link'"
+          @click.stop
+        />
+        <slot v-if="!controls.isActive('input')" name="trailing" />
+        <ClearValueButton
+          v-else-if="!field.required && !password && input !== ''"
+          data-control-action="input"
+          :disabled="disabled"
+          @blur="controls.blur('input', $event)"
+          @clear="emit('change', '')"
+        /> </template
+    ></UInput>
+    <template v-if="$slots.fx" #fx><slot name="fx" /></template>
+  </FieldSegments>
 </template>

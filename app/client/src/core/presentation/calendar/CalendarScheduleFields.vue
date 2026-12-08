@@ -1,16 +1,20 @@
 <script setup lang="ts">
+import UFormField from '@nuxt/ui/components/FormField.vue';
 import { computed, onBeforeUnmount, ref, shallowRef, useId, watch } from 'vue';
 import { Temporal } from 'temporal-polyfill';
 import { focusTemporalPadding, keepTemporalAnchor } from '@core/fields/views/temporal-field-focus';
 import ClockPicker from '@core/fields/views/ClockPicker.vue';
 import UPopover from '@nuxt/ui/components/Popover.vue';
 import DateEditor from '@core/fields/views/DateEditor.vue';
+import DateDraftObserver from '@core/fields/views/DateDraftObserver.vue';
+import { fieldFocusClasses, type FieldSize } from '@core/fields/field-theme';
 import DurationEditor from '@core/fields/views/DurationEditor.vue';
 import UInputTime from '@nuxt/ui/components/InputTime.vue';
 import { parseTime } from '@internationalized/date';
 import UCheckbox from '@nuxt/ui/components/Checkbox.vue';
 import UButton from '@nuxt/ui/components/Button.vue';
 import FieldErrorTooltip from '@core/ui/FieldErrorTooltip.vue';
+import { useInlineRecordValidation } from '@core/forms/record-validation';
 import { publicErrorDescription } from '@core/ui/notification-diagnostics';
 import { LocalizedError } from '@core/i18n/localized-error';
 import { effectiveZone } from '@core/fields/handlers/temporal-handler';
@@ -22,16 +26,21 @@ import type { RecordEnvelope, RecordValues } from '@core/records/contracts';
 import { useRecordActions } from '@core/records/use-record-actions';
 import { calendarCreateValues } from './event-projection';
 
-const props = defineProps<{
-  record?: RecordEnvelope;
-  initialValues?: RecordValues;
-  metadata: ObjectDescriptor;
-  spec: CalendarSpec;
-  disabled: boolean;
-  mode?: 'create' | 'patch';
-}>();
+const props = withDefaults(
+  defineProps<{
+    record?: RecordEnvelope;
+    initialValues?: RecordValues;
+    metadata: ObjectDescriptor;
+    spec: CalendarSpec;
+    disabled: boolean;
+    mode?: 'create' | 'patch';
+    size?: FieldSize;
+  }>(),
+  { size: 'sm' },
+);
 const emit = defineEmits<{ change: [values: RecordValues]; invalid: [value: boolean] }>();
 const labels = useLabels();
+const validation = useInlineRecordValidation(() => props.metadata.key);
 const actions = useRecordActions();
 const zone = effectiveZone(labels.timeZone.value);
 const base = props.record?.values ?? props.initialValues ?? {};
@@ -131,24 +140,45 @@ const error = ref('');
 let disposed = false;
 let dateRevision = 0;
 const startIncomplete = ref(false);
+const durationIncomplete = ref(false);
+const clockIncomplete = ref({ start: false, end: false });
+const clockRevision = ref({ start: 0, end: 0 });
 const endDraftInput = ref<string>();
 const endIncomplete = computed(() => endDraftInput.value !== undefined);
 const endInput = computed(() => endDraftInput.value ?? (last.value || date.value));
 function setEndIncomplete(value: boolean) {
   endDraftInput.value = value ? endInput.value : undefined;
 }
-const dateIncomplete = computed(() => startIncomplete.value || endIncomplete.value);
+const dateIncomplete = computed(
+  () =>
+    startIncomplete.value ||
+    endIncomplete.value ||
+    (!allDay.value && (clockIncomplete.value.start || clockIncomplete.value.end)),
+);
+const incomplete = computed(() => dateIncomplete.value || durationIncomplete.value);
+const allowOpenEnd = computed(() =>
+  Boolean(
+    spec.endField && endField.value && !endField.value.required && !durationField.value?.required,
+  ),
+);
+const fieldIssue = (key?: string) => (key ? validation.issues[key] : undefined);
+const rangeIssue = computed(() => fieldIssue(spec.startField) || fieldIssue(spec.endField));
+const durationIssue = computed(() => fieldIssue(spec.durationField));
 const validationError = computed(() =>
-  dateIncomplete.value ? labels.t('invalidDate') : error.value,
+  dateIncomplete.value
+    ? labels.t('invalidDate')
+    : durationIncomplete.value
+      ? labels.t('invalidValue')
+      : error.value || rangeIssue.value || durationIssue.value || fieldIssue(spec.allDayField),
 );
 watch(validationError, (reason) => emit('invalid', Boolean(reason)));
 onBeforeUnmount(() => {
   disposed = true;
-  if (dateIncomplete.value) pending = false;
+  if (incomplete.value) pending = false;
   emit('invalid', false);
 });
 watch(
-  dateIncomplete,
+  incomplete,
   (value) => {
     if (value) dateRevision++;
   },
@@ -169,10 +199,10 @@ function changeDate(value: string) {
   if (carryEstimate && !endIncomplete.value) resizeRange(carryEstimate);
 }
 async function flushChanges() {
-  if (saving.value || dateIncomplete.value) return;
+  if (saving.value || incomplete.value) return;
   saving.value = true;
   try {
-    while (pending && !dateIncomplete.value) {
+    while (pending && !incomplete.value) {
       pending = false;
       await save();
     }
@@ -180,13 +210,16 @@ async function flushChanges() {
     saving.value = false;
   }
 }
-watch(dateIncomplete, () => {
+watch(incomplete, () => {
   if (pending) void flushChanges();
 });
 watch([date, last, time, finish, allDay], () => {
   durationDraft.value = undefined;
   pending = true;
   void flushChanges();
+});
+watch(allDay, (dateOnly) => {
+  if (dateOnly) clockIncomplete.value = { start: false, end: false };
 });
 async function persist(values: RecordValues) {
   if (!props.record || !committed) {
@@ -195,6 +228,7 @@ async function persist(values: RecordValues) {
   }
   const previous = props.record.version > committed.version ? props.record : committed;
   if (Object.entries(values).every(([key, value]) => previous.values[key] === value)) return;
+  for (const key of Object.keys(values)) validation.clear(key);
   failedValues.value = values;
   const revision = dateRevision;
   let superseded = false;
@@ -207,7 +241,7 @@ async function persist(values: RecordValues) {
     {
       errorMode: 'throw',
       canDispatch: () => {
-        superseded = dateRevision !== revision || dateIncomplete.value;
+        superseded = dateRevision !== revision || incomplete.value;
         return !superseded;
       },
     },
@@ -218,15 +252,21 @@ async function persist(values: RecordValues) {
     return;
   }
   if (!saved) throw new LocalizedError('inlineSaveFailed');
+  for (const key of Object.keys(values)) validation.accepted(key);
   committed = saved;
   failedValues.value = undefined;
 }
 function reportError(reason: unknown) {
+  if (
+    validation.report(reason, Object.keys(failedValues.value ?? {})[0]) &&
+    Object.keys(validation.issues).length
+  )
+    return;
   error.value =
     reason instanceof RangeError ? labels.t('invalidDate') : publicErrorDescription(reason);
 }
 async function retry() {
-  if (saving.value || !failedValues.value || !writable.value || dateIncomplete.value) return;
+  if (saving.value || !failedValues.value || !writable.value || incomplete.value) return;
   const values = failedValues.value;
   saving.value = true;
   error.value = '';
@@ -254,6 +294,7 @@ function resizeRange(seconds: number) {
   }
 }
 async function changeDuration(input: string | boolean) {
+  durationIncomplete.value = false;
   if (!writable.value || !durationField.value || dateIncomplete.value || typeof input !== 'string')
     return;
   const seconds = input.trim() ? Number(input) : null;
@@ -277,7 +318,7 @@ async function changeDuration(input: string | boolean) {
   }
 }
 async function save() {
-  if (!writable.value || dateIncomplete.value) return;
+  if (!writable.value || incomplete.value) return;
   error.value = '';
   failedValues.value = undefined;
   try {
@@ -289,6 +330,19 @@ async function save() {
           .map((key) => [key, null]),
       );
       if (spec.allDayField) values[spec.allDayField] = false;
+      await persist(values);
+      return;
+    }
+    if (!last.value && spec.endField && allowOpenEnd.value) {
+      const start = Temporal.PlainDate.from(date.value);
+      const values: RecordValues = {
+        [spec.startField]: dateOnly
+          ? date.value
+          : instant(start, allDay.value ? '00:00' : time.value).toString(),
+        [spec.endField]: null,
+      };
+      if (spec.durationField) values[spec.durationField] = null;
+      if (spec.allDayField) values[spec.allDayField] = allDay.value;
       await persist(values);
       return;
     }
@@ -309,7 +363,7 @@ async function save() {
 }
 </script>
 <template>
-  <form ref="root" class="grid gap-2" novalidate @submit.prevent>
+  <form ref="root" class="@container" novalidate @submit.prevent>
     <FieldErrorTooltip :error="validationError" :error-id="errorId" :target="root" interactive>
       <template #actions>
         <UButton
@@ -319,7 +373,7 @@ async function save() {
           variant="link"
           size="xs"
           class="p-0 text-white underline hover:text-white"
-          :disabled="saving || !writable || dateIncomplete"
+          :disabled="saving || !writable || incomplete"
           data-retry-schedule
           @click="retry"
           >{{ labels.t('retry') }}</UButton
@@ -327,92 +381,201 @@ async function save() {
       </template>
     </FieldErrorTooltip>
     <div
-      v-if="startField && endField"
-      class="schedule-inputs grid grid-cols-2 items-center gap-x-2 gap-y-1"
+      :class="{
+        '@min-[21rem]:@max-[26rem]:grid-cols-[minmax(0,1fr)_5rem] @min-[21rem]:@max-[26rem]:gap-x-2':
+          allDay,
+      }"
+      class="schedule-inputs grid min-w-0 items-end gap-x-3 gap-y-2 @min-[26rem]:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]"
     >
-      <span class="text-xs text-muted">{{
-        labels.t(allDay ? 'scheduleStartDate' : 'scheduleDate')
-      }}</span>
-      <span class="text-xs text-muted">{{
-        labels.t(allDay ? 'scheduleEndDate' : 'scheduleTime')
-      }}</span>
-      <DateEditor
-        picker-on-field-only
-        :field="startField"
-        :input="date"
-        all-day
-        :disabled="!writable"
-        :invalid="Boolean(error)"
-        :described-by="error ? errorId : undefined"
-        :label="labels.t('scheduleStartDate')"
-        @change="changeDate(String($event).slice(0, 10))"
-        @incomplete="startIncomplete = $event"
-      />
-      <DateEditor
-        picker-on-field-only
-        v-if="allDay"
-        :field="endField"
-        :input="endInput"
-        all-day
-        :disabled="!writable"
-        :invalid="Boolean(error)"
-        :described-by="error ? errorId : undefined"
-        :label="labels.t('scheduleEndDate')"
-        @change="last = String($event).slice(0, 10)"
-        @incomplete="setEndIncomplete"
-      />
-      <div
-        v-else
-        class="grid min-w-0 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-1"
+      <UFormField
+        v-if="startField && endField"
+        :label="labels.t(spec.endField ? 'scheduleDate' : 'scheduleStartDate')"
+        :error="error || rangeIssue || (startIncomplete ? validationError : undefined)"
+        :ui="{ error: 'sr-only' }"
+        :size="size"
+        class="min-w-0"
       >
-        <UInputTime
-          v-for="part in ['start', 'end'] as const"
-          :key="part"
-          @pointerdown="focusTemporalPadding"
-          @focusin="
-            (e: FocusEvent) => {
-              activeTime = part;
-              clockAnchor = e.currentTarget as HTMLElement;
-            }
-          "
-          size="md"
-          class="w-full min-w-0"
-          :class="{ 'col-start-3 row-start-1': part === 'end' }"
-          :ui="{ base: 'justify-center gap-0 px-1', segment: 'px-0' }"
-          :range="false"
-          :hour-cycle="24"
-          granularity="minute"
-          :locale="labels.locale.value"
-          :aria-label="labels.t(part === 'start' ? 'startTimeField' : 'endTimeField')"
+        <DateEditor
+          v-if="!spec.endField"
+          picker-on-field-only
+          :size="size"
+          :field="startField"
+          :input="date"
+          all-day
           :disabled="!writable"
-          :aria-invalid="error ? true : undefined"
-          :aria-describedby="error ? errorId : undefined"
-          :model-value="parseTime(part === 'start' ? time : finish)"
-          @update:model-value="
-            (value) => {
-              if (!value) return;
-              const clock = value.toString().slice(0, 5);
-              if (part === 'start') time = clock;
-              else finish = clock;
+          :invalid="Boolean(error || rangeIssue)"
+          :described-by="error ? errorId : undefined"
+          :label="labels.t('scheduleStartDate')"
+          @change="changeDate(String($event).slice(0, 10))"
+          @incomplete="startIncomplete = $event"
+        />
+        <DateEditor
+          v-else
+          picker-on-field-only
+          :size="size"
+          :field="startField"
+          :input="date"
+          class="md:text-sm/4"
+          :range-end="last"
+          :allow-open-end="allowOpenEnd"
+          all-day
+          :disabled="!writable"
+          :invalid="Boolean(error || rangeIssue)"
+          :described-by="error ? errorId : undefined"
+          :label="labels.t('scheduleDate')"
+          @range="
+            (first, final) => {
+              date = first;
+              last = final;
+              startIncomplete = false;
+              setEndIncomplete(false);
             }
           "
+          @incomplete="startIncomplete = $event"
         />
-        <span aria-hidden="true" class="col-start-2 row-start-1 text-muted">–</span>
-      </div>
-      <DateEditor
-        picker-on-field-only
-        v-if="!allDay && last && (last !== date || endIncomplete)"
-        class="col-start-2"
-        :field="endField"
-        :input="endInput"
-        all-day
-        :disabled="!writable"
-        :invalid="Boolean(error)"
-        :described-by="error ? errorId : undefined"
-        :label="labels.t('scheduleEndDate')"
-        @change="last = String($event).slice(0, 10)"
-        @incomplete="setEndIncomplete"
+      </UFormField>
+      <UFormField
+        v-if="durationField && !dateOnly"
+        :error="error || durationIssue || (durationIncomplete ? validationError : undefined)"
+        :ui="{
+          error: 'sr-only',
+          labelWrapper: allDay ? '@min-[21rem]:@max-[26rem]:justify-end' : undefined,
+        }"
+        :label="labels.t('durationField')"
+        :size="size"
+        class="min-w-0"
+      >
+        <DurationEditor
+          :size="size"
+          :field="durationField"
+          :label="labels.t('durationField')"
+          :input="durationInput"
+          :all-day="allDay"
+          :disabled="!writable || dateIncomplete"
+          :invalid="Boolean(error || durationIssue)"
+          :described-by="error ? errorId : undefined"
+          @change="changeDuration"
+          @pending="durationIncomplete = $event.invalid === true"
+        />
+      </UFormField>
+      <UCheckbox
+        v-if="spec.allDayField"
+        :size="size"
+        class="items-center self-end"
+        :class="size === 'sm' ? 'min-h-7' : 'min-h-8'"
+        v-model="allDay"
+        :label="labels.t('allDayField')"
+        :disabled="!writable || dateIncomplete"
+        :aria-invalid="error || fieldIssue(spec.allDayField) ? true : undefined"
+        :color="fieldIssue(spec.allDayField) ? 'error' : undefined"
+        :aria-describedby="error ? errorId : undefined"
       />
+      <UFormField
+        v-if="startField && endField && !allDay"
+        :label="labels.t('scheduleTime')"
+        :size="size"
+        class="min-w-0"
+        :error="
+          error ||
+          rangeIssue ||
+          (clockIncomplete.start || clockIncomplete.end ? validationError : undefined)
+        "
+        :ui="{ error: 'sr-only' }"
+      >
+        <div class="grid min-w-0 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-1">
+          <UInputTime
+            v-for="part in ['start', 'end'] as const"
+            :key="`${part}:${clockRevision[part]}`"
+            :id="`${errorId}-${part}-time`"
+            @pointerdown="focusTemporalPadding"
+            @focusin="
+              (e: FocusEvent) => {
+                activeTime = part;
+                clockAnchor = e.currentTarget as HTMLElement;
+              }
+            "
+            :size="size"
+            class="w-full min-w-0"
+            :class="{ 'col-start-3 row-start-1': part === 'end' }"
+            :ui="{
+              base: `justify-center gap-0 px-1 ${fieldFocusClasses.composite}`,
+              segment: 'px-0',
+            }"
+            :range="false"
+            :hour-cycle="24"
+            granularity="minute"
+            :locale="labels.locale.value"
+            :aria-label="labels.t(part === 'start' ? 'startTimeField' : 'endTimeField')"
+            :disabled="!writable"
+            :aria-invalid="
+              Boolean(
+                error ||
+                fieldIssue(part === 'start' ? spec.startField : spec.endField) ||
+                clockIncomplete[part],
+              ) || undefined
+            "
+            :color="
+              error ||
+              fieldIssue(part === 'start' ? spec.startField : spec.endField) ||
+              clockIncomplete[part]
+                ? 'error'
+                : undefined
+            "
+            :highlight="
+              Boolean(
+                error ||
+                fieldIssue(part === 'start' ? spec.startField : spec.endField) ||
+                clockIncomplete[part] ||
+                activeTime === part,
+              )
+            "
+            :aria-describedby="error ? errorId : undefined"
+            :model-value="parseTime(part === 'start' ? time : finish)"
+            @update:model-value="
+              (value) => {
+                if (!value) {
+                  clockIncomplete[part] = true;
+                  return;
+                }
+                clockIncomplete[part] = false;
+                const clock = value.toString().slice(0, 5);
+                if (part === 'start') time = clock;
+                else finish = clock;
+              }
+            "
+          >
+            <DateDraftObserver time @incomplete="clockIncomplete[part] = true" />
+          </UInputTime>
+          <span aria-hidden="true" class="col-start-2 row-start-1 text-muted">–</span>
+        </div>
+      </UFormField>
+      <UFormField
+        v-if="
+          startField &&
+          endField &&
+          !spec.endField &&
+          (allDay || (last && (last !== date || endIncomplete)))
+        "
+        :label="labels.t('scheduleEndDate')"
+        :error="error || fieldIssue(spec.endField) || (endIncomplete ? validationError : undefined)"
+        :ui="{ error: 'sr-only' }"
+        :size="size"
+        class="min-w-0"
+      >
+        <DateEditor
+          picker-on-field-only
+          :size="size"
+          :field="endField"
+          :input="endInput"
+          all-day
+          :disabled="!writable"
+          :invalid="Boolean(error || fieldIssue(spec.endField))"
+          :described-by="error ? errorId : undefined"
+          :label="labels.t('scheduleEndDate')"
+          @change="last = String($event).slice(0, 10)"
+          @incomplete="setEndIncomplete"
+        />
+      </UFormField>
     </div>
     <UPopover
       :open="Boolean(activeTime)"
@@ -435,41 +598,18 @@ async function save() {
           :minute="parseTime(activeTime === 'start' ? time : finish).minute"
           @change="
             (clock) => {
-              if (activeTime === 'start') time = clock.toString().slice(0, 5);
+              const part = activeTime;
+              if (!part) return;
+              if (clockIncomplete[part]) {
+                clockIncomplete[part] = false;
+                clockRevision[part]++;
+              }
+              if (part === 'start') time = clock.toString().slice(0, 5);
               else finish = clock.toString().slice(0, 5);
             }
           "
         />
       </template>
     </UPopover>
-    <UCheckbox
-      v-if="spec.allDayField"
-      v-model="allDay"
-      :label="labels.t('allDayField')"
-      :disabled="!writable || dateIncomplete"
-      :aria-invalid="error ? true : undefined"
-      :aria-describedby="error ? errorId : undefined"
-    />
-    <label v-if="durationField && !dateOnly" class="grid gap-1 text-xs text-muted">
-      {{ labels.t('durationField') }}
-      <DurationEditor
-        :field="durationField"
-        :label="labels.t('durationField')"
-        :input="durationInput"
-        :all-day="allDay"
-        :disabled="!writable || dateIncomplete"
-        :invalid="Boolean(error)"
-        :described-by="error ? errorId : undefined"
-        @change="changeDuration"
-      />
-    </label>
   </form>
 </template>
-
-<style scoped>
-.schedule-inputs :deep([data-slot='base']) {
-  height: 28px;
-  min-height: 28px;
-  padding-block: 0;
-}
-</style>

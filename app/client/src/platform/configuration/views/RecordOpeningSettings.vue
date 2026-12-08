@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import UButton from '@nuxt/ui/components/Button.vue';
+import UCollapsible from '@nuxt/ui/components/Collapsible.vue';
 import { translateUi, useUiText } from '@core/i18n/ui-text';
 import USelect from '@nuxt/ui/components/Select.vue';
 import { computed } from 'vue';
@@ -40,48 +42,55 @@ function changed(context: RecordOpeningContext, operation: 'view' | 'create', va
 }
 </script>
 <template>
-  <details class="record-opening-settings">
-    <summary>{{ uiText('settingsOpenRecordCard') }}</summary>
-    <div class="record-opening-settings__scroll">
-      <table>
-        <thead>
-          <tr>
-            <th>{{ uiText('settingsOpeningFrom') }}</th>
-            <th>{{ uiText('read') }}</th>
-            <th>{{ uiText('permissionCreate') }}</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-for="context in recordOpeningContexts" :key="context">
-            <th scope="row">{{ labels[context] }}</th>
-            <td v-for="operation in ['view', 'create'] as const" :key="operation">
-              <USelect
-                :aria-label="
-                  uiText(
-                    'settingsRecordOpeningAction',
-                    labels[context],
-                    uiText(operation === 'view' ? 'view' : 'create'),
-                  )
-                "
-                :items="modes"
-                :model-value="recordOpeningMode(modelValue, context, operation)"
-                @update:model-value="changed(context, operation, $event)"
-              />
-            </td>
-          </tr>
-        </tbody>
-      </table>
-    </div>
-  </details>
+  <UCollapsible :unmount-on-hide="false" class="record-opening-settings">
+    <template #default="{ open }">
+      <UButton
+        type="button"
+        size="md"
+        color="neutral"
+        variant="ghost"
+        :icon="open ? 'i-tabler-chevron-up' : 'i-tabler-chevron-down'"
+        :label="uiText('settingsOpenRecordCard')"
+      />
+    </template>
+    <template #content>
+      <div class="record-opening-settings__scroll">
+        <table>
+          <thead>
+            <tr>
+              <th>{{ uiText('settingsOpeningFrom') }}</th>
+              <th>{{ uiText('read') }}</th>
+              <th>{{ uiText('permissionCreate') }}</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="context in recordOpeningContexts" :key="context">
+              <th scope="row">{{ labels[context] }}</th>
+              <td v-for="operation in ['view', 'create'] as const" :key="operation">
+                <USelect
+                  :aria-label="
+                    uiText(
+                      'settingsRecordOpeningAction',
+                      labels[context],
+                      uiText(operation === 'view' ? 'view' : 'create'),
+                    )
+                  "
+                  :items="modes"
+                  :model-value="recordOpeningMode(modelValue, context, operation)"
+                  @update:model-value="changed(context, operation, $event)"
+                />
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </template>
+  </UCollapsible>
 </template>
 <style scoped>
 .record-opening-settings {
   grid-column: 1 / -1;
   min-width: 0;
-}
-.record-opening-settings summary {
-  cursor: pointer;
-  font-weight: 600;
 }
 .record-opening-settings__scroll {
   overflow: auto;

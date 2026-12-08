@@ -31,6 +31,39 @@ describe('field rule client/server conformance', () => {
       ).toBeUndefined();
     }
   });
+  it('evaluates a calculated left operand against the original draft on the right', () => {
+    const condition = {
+      field: 'count',
+      op: 'gt',
+      left: { $expr: { source: 'currentRecord.values.count + 1', version: 2 } },
+      value: { $field: 'count' },
+    };
+    expect(matchesFieldRule([condition], { count: 2 }, fields)).toBe(true);
+    expect(matchesFieldRule([condition], { count: invalidRuleValue }, fields)).toBeUndefined();
+    expect(
+      matchesFieldRule(
+        [{ field: 'amount', op: 'gt', left: { $expr: '1 / 3' }, value: '0.3333333333332' }],
+        {},
+        fields,
+      ),
+    ).toBe(true);
+    expect(() =>
+      validateFieldRule(
+        [{ ...condition, left: { $expr: 'currentRecord.values.missing' } }],
+        fields,
+      ),
+    ).toThrow();
+  });
+  it('keeps an empty text expression distinct from a missing field', () => {
+    const fields = [{ key: 'name', type: 'short_text' }];
+    expect(
+      matchesFieldRule(
+        [{ field: 'name', op: 'is_null', left: { $expr: 'concat("", "")' } }],
+        {},
+        fields,
+      ),
+    ).toBe(false);
+  });
   it('compares calculated fractions without losing precision', () => {
     expect(
       matchesFieldRule(
@@ -142,6 +175,38 @@ describe('field rule client/server conformance', () => {
       false,
     );
     expect(fieldRuleState({ ...field, required: true }, {}, fields).required).toBe(true);
+  });
+  it('evaluates versioned arithmetic and concatenation with the previous rule beside it', () => {
+    const values = { count: 2, spare: null, text: 'prefix' };
+    const numeric = {
+      field: 'count',
+      op: 'eq',
+      value: { $expr: 'currentRecord.values.spare + 2' },
+    };
+    const text = { field: 'text', op: 'eq', value: { $expr: 'concat("prefix", null)' } };
+    const definition = [
+      ...fields,
+      { key: 'text', type: 'short_text' },
+      { key: 'spare', type: 'integer' },
+    ];
+    for (const condition of [numeric, text]) {
+      expect(matchesFieldRule([condition], values, definition)).toBe(false);
+      expect(
+        matchesFieldRule(
+          [{ ...condition, value: { $expr: { source: condition.value.$expr, version: 2 } } }],
+          values,
+          definition,
+        ),
+      ).toBe(true);
+    }
+  });
+  it('rejects division in the versioned SQL-compatible rule subset', () => {
+    expect(() =>
+      validateFieldRule(
+        [{ field: 'count', op: 'eq', value: { $expr: { source: '4 / 2', version: 2 } } }],
+        fields,
+      ),
+    ).toThrow('filtersVersionedOperationUnavailable');
   });
   it('preserves microsecond datetime precision', () => {
     expect(

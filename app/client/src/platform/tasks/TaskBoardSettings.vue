@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import UFormField from '@nuxt/ui/components/FormField.vue';
+import NumericInput from '@core/fields/views/NumericInput.vue';
 import { translateUi, useUiText } from '@core/i18n/ui-text';
 import { computed, ref, toRaw, watch } from 'vue';
 import { resourcePlanningPort } from '@core/resources/resource-planning';
@@ -316,14 +318,19 @@ async function save() {
                 @click="configureListResources = true"
                 >{{ uiText('tasksSelectAvailableListResources') }}</UButton
               >
-              <label v-if="configureListResources" class="grid gap-1 text-sm"
-                >{{ uiText('tasksListResources')
-                }}<USelect
+              <UFormField
+                size="md"
+                :label="uiText('tasksListResources')"
+                v-if="configureListResources"
+              >
+                <USelect
+                  class="w-full"
                   v-model="listResourceIds"
                   multiple
                   :items="resourceOptions"
                   :placeholder="uiText('tasksChooseListResources')"
-              /></label>
+                />
+              </UFormField>
               <USelect
                 v-if="autoBooking"
                 v-model="autoResourceIds"
@@ -333,42 +340,49 @@ async function save() {
                 :items="resourceOptions.filter((r) => listResourceIds.includes(r.value))"
               />
             </template>
-            <label v-if="!boardWip" class="grid gap-1 text-sm"
-              >{{ uiText('tasksBoardName') }}<UInput v-model="name" maxlength="120"
-            /></label>
-            <label v-if="!boardWip" class="grid gap-1 text-sm"
-              >{{ uiText('tasksCalendarTaskDurationMinutes') }}
-              <UInput
-                v-model.number="calendarDurationMinutes"
-                type="number"
+            <UFormField size="md" :label="uiText('tasksBoardName')" v-if="!boardWip">
+              <UInput class="w-full" v-model="name" maxlength="120" />
+            </UFormField>
+            <UFormField
+              size="md"
+              :label="uiText('tasksCalendarTaskDurationMinutes')"
+              v-if="!boardWip"
+            >
+              <NumericInput
+                class="w-full"
+                :model-value="String(calendarDurationMinutes)"
+                @update:model-value="calendarDurationMinutes = Number($event)"
                 min="1"
                 :max="maxCalendarDurationMinutes"
                 step="1"
               />
-            </label>
+            </UFormField>
             <WipSettings
               :target="boardLimits"
               v-model:stages="stageDrafts"
               @change="Object.assign(boardLimits, $event)"
             />
-            <label v-if="metadata && !boardWip" class="grid gap-1 text-sm"
-              >{{ uiText('settingsColumnAggregate') }}
+            <UFormField
+              size="md"
+              :label="uiText('settingsColumnAggregate')"
+              v-if="metadata && !boardWip"
+            >
               <AggregatePicker
                 :model-value="aggregate"
                 :fields="aggregateFields"
                 @update:model-value="setAggregate"
               />
-            </label>
-            <label v-if="!boardWip" class="grid gap-1 text-sm">
-              {{ uiText('tasksDefaultSubtaskType') }}
+            </UFormField>
+            <UFormField size="md" :label="uiText('tasksDefaultSubtaskType')" v-if="!boardWip">
               <USelect
+                class="w-full"
                 v-model="boardChildType"
                 :items="[
                   { value: inheritType, label: uiText('tasksFromListSettings') },
                   ...listTypes.map((t) => ({ value: t.id, label: t.name })),
                 ]"
               />
-            </label>
+            </UFormField>
             <fieldset v-if="!boardWip" class="grid gap-1">
               <legend class="mb-1 text-sm font-medium">
                 {{ uiText('tasksAllowedTaskTypes') }}
@@ -401,16 +415,17 @@ async function save() {
                 "
               />
             </div>
-            <label class="grid gap-1 text-sm"
-              >{{ uiText('tasksDefaultEntryStage')
-              }}<USelect
+            <UFormField size="md" :label="uiText('tasksDefaultEntryStage')">
+              <USelect
+                class="w-full"
                 v-model="defaultStage"
                 :items="
                   stageDrafts
                     .filter((s) => entries.includes(s.id))
                     .map((s) => ({ value: s.id, label: s.label }))
                 "
-            /></label>
+              />
+            </UFormField>
           </fieldset>
         </template>
         <template v-else-if="page === 'list'">
@@ -419,13 +434,20 @@ async function save() {
             :label="uiText('tasksAutomaticallyCalculateParentTaskDatesFromSubtasks')"
           />
           <template v-if="base.crmOptions">
-            <label class="grid gap-1 text-sm"
-              >{{ uiText('shellSubtaskLevels') }}
-              <UInput v-model.number="crmDepth" type="number" min="1" max="32" step="1" required />
-            </label>
-            <label class="grid gap-1 text-sm"
-              >{{ uiText('shellShowThisListWhenBookingManually') }}
+            <UFormField size="md" :label="uiText('shellSubtaskLevels')">
+              <NumericInput
+                class="w-full"
+                :model-value="String(crmDepth)"
+                @update:model-value="crmDepth = Number($event)"
+                min="1"
+                max="32"
+                step="1"
+                required
+              />
+            </UFormField>
+            <UFormField size="md" :label="uiText('shellShowThisListWhenBookingManually')">
               <USelect
+                class="w-full"
                 v-model="manualBooking"
                 :items="[
                   { label: uiText('tasksFromCRMObjectSettings'), value: 'entity' },
@@ -433,7 +455,7 @@ async function save() {
                   { label: uiText('tasksOnlyWhenListResourcesAreAvailable'), value: 'disabled' },
                 ]"
               />
-            </label>
+            </UFormField>
           </template>
           <UCheckbox
             v-model="allowBooking"
@@ -447,21 +469,21 @@ async function save() {
             :placeholder="uiText('tasksSelectAvailableResourcesForTheList')"
             :items="resourceOptions"
           />
-          <label class="grid gap-1 text-sm">
-            {{ uiText('tasksDefaultSubtaskType') }}
+          <UFormField size="md" :label="uiText('tasksDefaultSubtaskType')">
             <USelect
+              class="w-full"
               v-model="listChildType"
               :items="[
                 { value: inheritType, label: uiText('tasksUnassigned') },
                 ...configurableTypes.map((t) => ({ value: t.id, label: t.name })),
               ]"
             />
-          </label>
+          </UFormField>
           <fieldset class="grid gap-2" v-if="boards.length">
             <legend class="text-sm font-medium">{{ uiText('tasksBoardForNewTasks') }}</legend>
-            <label v-for="t in configurableTypes" :key="t.id" class="grid gap-1 text-sm"
-              >{{ t.name }}
+            <UFormField size="md" :label="t.name" v-for="t in configurableTypes" :key="t.id">
               <USelect
+                class="w-full"
                 :model-value="destinations[t.id] ?? inheritType"
                 :items="[
                   { value: inheritType, label: uiText('tasksUnassigned') },
@@ -471,7 +493,7 @@ async function save() {
                 ]"
                 @update:model-value="destinations[t.id] = $event"
               />
-            </label>
+            </UFormField>
           </fieldset>
           <UCheckbox v-model="allTypes" :label="uiText('tasksAllowAllTaskTypes')" />
           <fieldset v-if="!allTypes" class="grid gap-1">
@@ -504,28 +526,30 @@ async function save() {
             :items="base.types.map((t) => ({ label: t.name, value: t.id }))"
           />
           <UCheckbox v-model="clone" :label="uiText('tasksCreateAnIndependentCopyOfTheType')" />
-          <label class="grid gap-1 text-sm"
-            >{{ clone ? uiText('tasksNewTypeName') : uiText('tasksTypeName')
-            }}<UInput v-model="typeName" maxlength="120"
-          /></label>
+          <UFormField
+            size="md"
+            :label="clone ? uiText('tasksNewTypeName') : uiText('tasksTypeName')"
+          >
+            <UInput class="w-full" v-model="typeName" maxlength="120" />
+          </UFormField>
           <template v-if="!clone">
             <UCheckbox v-model="milestone" :label="uiText('tasksMilestone')" />
-            <label class="grid gap-1 text-sm"
-              >{{ uiText('executor')
-              }}<USelect
+            <UFormField size="md" :label="uiText('executor')">
+              <USelect
+                class="w-full"
                 v-model="modes.person"
                 :items="[
                   ...modeOptions,
                   { value: 'wip', label: uiText('tasksWorkInProgressLimit') },
                 ]"
-            /></label>
-            <label class="grid gap-1 text-sm"
-              >{{ uiText('tasksRoom') }}<USelect v-model="modes.place" :items="modeOptions"
-            /></label>
-            <label class="grid gap-1 text-sm"
-              >{{ uiText('tasksEquipment')
-              }}<USelect v-model="modes.equipment" :items="modeOptions"
-            /></label>
+              />
+            </UFormField>
+            <UFormField size="md" :label="uiText('tasksRoom')">
+              <USelect class="w-full" v-model="modes.place" :items="modeOptions" />
+            </UFormField>
+            <UFormField size="md" :label="uiText('tasksEquipment')">
+              <USelect class="w-full" v-model="modes.equipment" :items="modeOptions" />
+            </UFormField>
           </template>
         </template>
         <UButton

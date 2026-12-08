@@ -42,7 +42,7 @@ it('saves appearance after its page is disposed before the debounce expires', as
       },
     },
   });
-  await page.get('input[value="dark"]').setValue();
+  await page.get('[role="radio"][id$=":dark"]').trigger('click');
   page.unmount();
   expect(api.save).not.toHaveBeenCalled();
   await vi.advanceTimersByTimeAsync(180);

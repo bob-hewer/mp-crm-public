@@ -94,7 +94,7 @@ it('creates and reselects a shared preset in one combobox while preserving table
   wrapper.unmount();
 });
 
-it('keeps filters in widget settings and rectangular styling only under Tags', async () => {
+it('keeps legacy tag placements readable and uses the library tag shape', async () => {
   const { wrapper, widget } = setup();
   expect(
     wrapper.element.compareDocumentPosition(wrapper.getComponent(FilterBuilder).element),
@@ -106,13 +106,15 @@ it('keeps filters in widget settings and rectangular styling only under Tags', a
   expect(tags.miniTable?.display).toBe('tags');
   await wrapper.setProps({ widget: tags });
   expect(wrapper.findComponent(DisplayFieldsPicker).exists()).toBe(false);
-  expect(wrapper.getComponent({ name: 'UCheckbox' }).attributes('label')).toBe(
-    'relationRectangularTags',
-  );
-  wrapper.getComponent({ name: 'UCheckbox' }).vm.$emit('update:modelValue', true);
-  const rectangular = wrapper.emitted('change')!.at(-1)![1] as LayoutWidget;
-  expect(rectangular.collectionStyle).toBe('chips');
-  await wrapper.setProps({ widget: rectangular });
+  expect(wrapper.findComponent({ name: 'UCheckbox' }).exists()).toBe(false);
+  await wrapper.setProps({
+    widget: {
+      ...tags,
+      collectionStyle: 'chips',
+      miniTable: { ...tags.miniTable, display: 'list' },
+    },
+  });
+  expect(wrapper.getComponent({ name: 'USelect' }).props('modelValue')).toBe('tags');
   wrapper.getComponent({ name: 'USelect' }).vm.$emit('update:modelValue', 'list');
   const list = wrapper.emitted('change')!.at(-1)![1] as LayoutWidget;
   expect(list.collectionStyle).toBeUndefined();

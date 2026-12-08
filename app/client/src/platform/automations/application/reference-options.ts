@@ -4,23 +4,29 @@ import {
   type FieldDescriptor,
   type ObjectDescriptor,
 } from '@core/metadata/contracts';
-import { humanFieldSchema, type HumanField } from './human-tasks-api';
+import { authoredHumanFieldSchema, type AuthoredHumanField } from './human-tasks-api';
 import { fieldReferenceTarget } from '@core/metadata/field-reference';
 import type { ActionRecord, WorkflowDefinition } from './workflows-api';
 import { workflowValueType } from './workflow-expression';
 import type { WorkflowNode, WorkflowGraph } from './graph';
 import { compatible, type ReferenceOption, type ValueType } from './workflow-value-types';
 export { compatible, type ReferenceOption, type ValueType } from './workflow-value-types';
-function humanType(field: HumanField): ValueType {
+function humanType(field: AuthoredHumanField): ValueType {
   if (field.kind === 'collection')
     return {
       kind: 'json',
       many: true,
-      columns: field.columns?.map((column) => ({
-        key: column.key,
-        label: column.label,
-        type: humanType(column),
-      })),
+      columns: field.columns?.flatMap((column) =>
+        typeof column.key === 'string'
+          ? [
+              {
+                key: column.key,
+                label: typeof column.label === 'string' ? column.label : column.key,
+                type: humanType(column),
+              },
+            ]
+          : [],
+      ),
     };
   if (field.kind === 'relation' || field.kind === 'relation_many')
     return {
@@ -84,7 +90,7 @@ export function expressionSources(
 ): ReferenceOption[] {
   if (!expected || expected.kind === 'json') return [...sources];
   const numeric = ['number', 'integer', 'decimal', 'currency'];
-  const text = ['text', 'short_text', 'long_text', 'url', 'email', 'phone'];
+  const text = ['text', 'short_text', 'long_text', 'url', 'email', 'phone', 'uuid', 'auto_number'];
   const collections = [
     'record',
     'records',
@@ -363,20 +369,15 @@ export function referenceOptions(
       }
       if (['approval', 'form'].includes(node.kind) && Array.isArray(node.config['fields']))
         for (const field of node.config['fields']) {
-          if (
-            !field ||
-            typeof field !== 'object' ||
-            typeof field.key !== 'string' ||
-            typeof field.kind !== 'string'
-          )
-            continue;
-          const parsed = humanFieldSchema.safeParse(field);
-          if (parsed.success)
+          const parsed = authoredHumanFieldSchema.safeParse(field);
+          if (parsed.success && typeof parsed.data.key === 'string') {
+            const { key, label } = parsed.data;
             add(
-              `${root}.${field.key}`,
-              `${node.label} → ${String(field.label ?? field.key)}`,
+              `${root}.${key}`,
+              `${node.label} → ${typeof label === 'string' ? label : key}`,
               humanType(parsed.data),
             );
+          }
         }
     }
   }

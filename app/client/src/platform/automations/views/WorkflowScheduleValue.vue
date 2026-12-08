@@ -129,6 +129,7 @@ function remove(keys: string[]) {
       </template>
       <template v-else>
         <CalendarScheduleFields
+          size="md"
           :metadata="object"
           :spec="mapping"
           :initial-values="values"
@@ -138,6 +139,7 @@ function remove(keys: string[]) {
           @invalid="errors['interval'] = $event"
         />
         <TaskDeadlineEditor
+          size="md"
           v-if="deadline"
           :field="deadline"
           :label="labels.field(object.key, deadline.key)"

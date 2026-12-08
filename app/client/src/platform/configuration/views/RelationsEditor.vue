@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import UFormField from '@nuxt/ui/components/FormField.vue';
 import { LocalizedError } from '@core/i18n/localized-error';
 import { useDraftUnloadGuard } from '@core/forms/use-draft-unload-guard';
 import { isPolymorphicRelation } from '@core/metadata/contracts';
@@ -551,28 +552,26 @@ async function add() {
     :ui="{ content: 'sm:max-w-6xl' }"
   >
     <template #body>
-      <form :id="formId" class="grid items-start gap-6 lg:grid-cols-3" @submit.prevent="add">
+      <form :id="formId" class="grid items-start gap-6 settings-field-grid" @submit.prevent="add">
         <fieldset class="min-w-0">
           <legend class="mb-4 text-sm font-semibold">{{ objectLabel(leftObjectKey) }}</legend>
           <div class="settings-grid">
-            <label class="field">
-              <span>{{ labels.t('relationKey') }}</span>
+            <UFormField :label="labels.t('relationKey')">
               <UInput
                 :model-value="leftSide.key"
                 :disabled="!!activePolicy || (reversed ? inverseKeyLocked : editing)"
                 :required="!reversed"
                 @update:model-value="setSide(leftSide, 'key', $event)"
               />
-            </label>
-            <label class="field">
-              <span>{{ labels.t('fieldKey') }}</span>
+            </UFormField>
+            <UFormField :label="labels.t('fieldKey')">
               <UInput
                 :model-value="leftSide.field"
                 :disabled="!!activePolicy || (reversed ? inverseFieldLocked : editing)"
                 :required="!reversed"
                 @update:model-value="setSide(leftSide, 'field', $event)"
               />
-            </label>
+            </UFormField>
             <UButton
               v-if="reversed && !inverse.field && inverseFieldAllowed"
               color="neutral"
@@ -585,14 +584,13 @@ async function add() {
             <p v-if="reversed && !inverse.field && !inverseFieldAllowed" class="text-sm text-muted">
               {{ labels.t('inverseFieldUnavailable') }}
             </p>
-            <label class="field">
-              <span>{{ labels.t('fieldName') }}</span>
+            <UFormField :label="labels.t('fieldName')">
               <UInput
                 :model-value="leftSide.label"
                 :disabled="!leftSide.field"
                 @update:model-value="setSide(leftSide, 'label', $event)"
               />
-            </label>
+            </UFormField>
             <UCheckbox
               v-model="leftSide.allowCreate"
               :disabled="!leftSide.field || !!activePolicy"
@@ -621,30 +619,25 @@ async function add() {
         </fieldset>
 
         <div class="settings-grid min-w-0">
-          <div class="field">
-            <span :id="`${formId}-kind-label`">{{ labels.t('relationKind') }}</span>
+          <UFormField :label="labels.t('relationKind')">
             <USelect
               :model-value="displayedKind"
               :disabled="editing"
               :items="kindItems"
-              :aria-labelledby="`${formId}-kind-label`"
               @update:model-value="kind = $event"
             />
-          </div>
-          <div v-if="!isPolymorphicRelation(kind)" class="field">
-            <span :id="`${formId}-target-label`">{{ labels.t('metadataTargetObject') }}</span>
+          </UFormField>
+          <UFormField v-if="!isPolymorphicRelation(kind)" :label="labels.t('metadataTargetObject')">
             <USelect
               :model-value="rightObjectKey"
               :disabled="editing"
               :items="entityItems"
               :placeholder="labels.t('choose')"
-              :aria-labelledby="`${formId}-target-label`"
               required
               @update:model-value="target = $event"
             />
-          </div>
-          <div v-else class="field">
-            <span :id="`${formId}-allowed-label`">{{ labels.t('allowedTargets') }}</span>
+          </UFormField>
+          <UFormField v-else :label="labels.t('allowedTargets')">
             <USelect
               :model-value="allowed"
               :disabled="activePolicy && !activePolicy.allowedPaths.includes('allowedTargets')"
@@ -652,18 +645,15 @@ async function add() {
               :items="allowedItems"
               @update:model-value="changeAllowed($event)"
               :placeholder="labels.t('choose')"
-              :aria-labelledby="`${formId}-allowed-label`"
             />
-          </div>
-          <div v-if="polymorphic && allowed.length" class="field">
-            <span :id="`${formId}-inverse-label`">{{ labels.t('inverseSide') }}</span>
-            <USelect
-              v-model="selectedInverse"
-              :items="inverseItems"
-              :aria-labelledby="`${formId}-inverse-label`"
-            />
-            <p class="text-sm text-muted">{{ labels.t('inverseSideHint') }}</p>
-          </div>
+          </UFormField>
+          <UFormField
+            v-if="polymorphic && allowed.length"
+            :label="labels.t('inverseSide')"
+            :help="labels.t('inverseSideHint')"
+          >
+            <USelect v-model="selectedInverse" :items="inverseItems" />
+          </UFormField>
         </div>
 
         <fieldset class="min-w-0">
@@ -671,24 +661,22 @@ async function add() {
             {{ objectLabel(rightObjectKey) || labels.t('inverseSide') }}
           </legend>
           <div class="settings-grid">
-            <label class="field">
-              <span>{{ labels.t('relationKey') }}</span>
+            <UFormField :label="labels.t('relationKey')">
               <UInput
                 :model-value="rightSide.key"
                 :disabled="!!activePolicy || (reversed ? editing : inverseKeyLocked)"
                 :required="reversed"
                 @update:model-value="setSide(rightSide, 'key', $event)"
               />
-            </label>
-            <label class="field">
-              <span>{{ labels.t('fieldKey') }}</span>
+            </UFormField>
+            <UFormField :label="labels.t('fieldKey')">
               <UInput
                 :model-value="rightSide.field"
                 :disabled="!!activePolicy || (reversed ? editing : inverseFieldLocked)"
                 :required="reversed"
                 @update:model-value="setSide(rightSide, 'field', $event)"
               />
-            </label>
+            </UFormField>
             <UButton
               v-if="!reversed && !inverse.field && inverseFieldAllowed"
               color="neutral"
@@ -704,14 +692,13 @@ async function add() {
             >
               {{ labels.t('inverseFieldUnavailable') }}
             </p>
-            <label class="field">
-              <span>{{ labels.t('fieldName') }}</span>
+            <UFormField :label="labels.t('fieldName')">
               <UInput
                 :model-value="rightSide.label"
                 :disabled="!rightSide.field"
                 @update:model-value="setSide(rightSide, 'label', $event)"
               />
-            </label>
+            </UFormField>
             <UCheckbox
               v-model="rightSide.allowCreate"
               :disabled="!rightObjectKey || !rightSide.field"

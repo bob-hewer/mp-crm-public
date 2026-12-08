@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import UCheckbox from '@nuxt/ui/components/Checkbox.vue';
 import { translateUi, useUiText } from '@core/i18n/ui-text';
 import { LocalizedError } from '@core/i18n/localized-error';
 import { publicErrorDescription } from './notification-diagnostics';
@@ -89,13 +90,13 @@ async function device(enable: boolean) {
     busy.value = false;
   }
 }
-async function toggle(category: NotificationCategory, channel: 'popup' | 'push', event: Event) {
-  const input = event.currentTarget as HTMLInputElement;
-  const checked = input.checked;
-  if (channel === 'push' && checked && !subscribed.value && !(await device(true))) {
-    input.checked = false;
-    return;
-  }
+async function toggle(
+  category: NotificationCategory,
+  channel: 'popup' | 'push',
+  value: boolean | 'indeterminate',
+) {
+  const checked = value === true;
+  if (channel === 'push' && checked && !subscribed.value && !(await device(true))) return;
   const { categories } = settings.value;
   prefs.writer.patch({
     notifications: {
@@ -104,19 +105,21 @@ async function toggle(category: NotificationCategory, channel: 'popup' | 'push',
     },
   });
 }
-function badge(event: Event) {
+function badge(value: boolean | 'indeterminate') {
   prefs.writer.patch({
-    notifications: { ...settings.value, badge: (event.currentTarget as HTMLInputElement).checked },
+    notifications: { ...settings.value, badge: value === true },
   });
 }
 </script>
 <template>
   <section class="panel">
     <h2 class="font-semibold">{{ uiText('notifications') }}</h2>
-    <label class="my-3 flex items-center gap-2">
-      <input type="checkbox" :checked="settings.badge" @change="badge" />
-      {{ uiText('uiShowTheUnreadCountOnTheInstalled') }}
-    </label>
+    <UCheckbox
+      class="my-3"
+      :model-value="settings.badge"
+      :label="uiText('uiShowTheUnreadCountOnTheInstalled')"
+      @update:model-value="badge"
+    />
     <table class="w-full text-sm">
       <thead>
         <tr>
@@ -133,9 +136,9 @@ function badge(event: Event) {
         >
           <th scope="row" class="py-2 text-left font-normal">{{ labels[category] }}</th>
           <td v-for="channel in ['popup', 'push'] as const" :key="channel" class="text-center">
-            <input
-              type="checkbox"
-              :checked="settings.categories[category][channel]"
+            <UCheckbox
+              class="inline-flex"
+              :model-value="settings.categories[category][channel]"
               :disabled="
                 busy || (channel === 'push' && !supported && !settings.categories[category].push)
               "
@@ -143,7 +146,7 @@ function badge(event: Event) {
                 labels[category] +
                 (channel === 'push' ? uiText('uiSystemPush') : uiText('uiInCRMLabel'))
               "
-              @change="toggle(category, channel, $event)"
+              @update:model-value="toggle(category, channel, $event)"
             />
           </td>
         </tr>

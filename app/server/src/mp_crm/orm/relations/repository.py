@@ -1,11 +1,12 @@
 """Edge persistence uses the caller's existing SQLAlchemy UoW, never commit."""
 
 from itertools import batched, groupby
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
 from sqlalchemy import (
     BigInteger,
+    Select,
     Table,
     Uuid,
     and_,
@@ -19,6 +20,8 @@ from sqlalchemy import (
 )
 from sqlalchemy.dialects.postgresql import insert
 
+from mp_crm.calculations.paths import PathStep
+from mp_crm.orm.calculations.data_source import CalculationDataSource
 from mp_crm.orm.calculations.operation_locks import require_structural_scope
 from mp_crm.orm.execution.observer import buffer_for
 from mp_crm.orm.resource_calendar import ResourceStore
@@ -30,11 +33,20 @@ from mp_crm.orm.task_locations import (
 from mp_crm.orm.task_wip import require_wip
 from mp_crm.orm.unit_of_work import SqlAlchemyUnitOfWork
 from mp_crm.presentation.kanban_order import MAX_ORDERED_RECORDS, RANK_STEP
-from mp_crm.records.errors import fail_conflict, fail_not_found, fail_value
+from mp_crm.records.errors import (
+    RelationCardinalityConflictError,
+    fail_not_found,
+    fail_value,
+)
 from mp_crm.records.models import ObjectDefinition, RecordResult
 from mp_crm.records.registry import Registry
 from mp_crm.records.repository import RecordRepository
-from mp_crm.records.selection import RecordSelection, RelatedTo, RowVisibility
+from mp_crm.records.selection import (
+    RecordSelection,
+    RelatedTo,
+    RelationFilterScope,
+    RowVisibility,
+)
 from mp_crm.records.storage import (
     identity_table,
     task_assignment_seen,
@@ -186,11 +198,9 @@ class RelationRepository:
         )
         return found is not None
 
-    async def current_to_one(
+    async def _endpoint_rows(
         self, endpoint: RelationEndpoint
-    ) -> RecordReference | None:
-        if endpoint.many:
-            fail_value("set is supported only on a to-one endpoint")
+    ) -> Select[tuple[Any, ...]]:
         await self._registry.catalogue(self._uow.session)
         table = self._registry.query_tables(self._uow.session).relation(
             endpoint.relation
@@ -202,16 +212,24 @@ class RelationRepository:
                 table.c.target_object_id
                 == endpoint.relation.target(endpoint.anchor.object_key).id
             )
-        result = (
-            (await self._uow.session.execute(select(table).where(*conditions)))
-            .mappings()
-            .one_or_none()
-        )
+        return select(table).where(*conditions)
+
+    async def has_links(self, endpoint: RelationEndpoint) -> bool:
+        statement = await self._endpoint_rows(endpoint)
+        return bool(await self._uow.session.scalar(select(statement.exists())))
+
+    async def current_to_one(
+        self, endpoint: RelationEndpoint
+    ) -> RecordReference | None:
+        if endpoint.many:
+            fail_value("set is supported only on a to-one endpoint")
+        statement = await self._endpoint_rows(endpoint)
+        result = (await self._uow.session.execute(statement)).mappings().one_or_none()
         if result is None:
             return None
         if endpoint.reverse:
             return RecordReference(endpoint.relation.source.key, result["source_id"])
-        if "target_object_id" in table.c:
+        if "target_object_id" in result:
             definition = next(
                 item
                 for item in endpoint.relation.targets
@@ -363,28 +381,14 @@ class RelationRepository:
         if not endpoint.many:
             item = await self.current_to_one(endpoint)
             return () if item is None else (item,)
-        await self._registry.catalogue(self._uow.session)
-        table = self._registry.query_tables(self._uow.session).relation(
-            endpoint.relation
-        )
-        anchor = table.c.target_id if endpoint.reverse else table.c.source_id
-        conditions = [anchor == endpoint.anchor.record_id]
-        if endpoint.reverse and "target_object_id" in table.c:
-            conditions.append(
-                table.c.target_object_id
-                == endpoint.relation.target(endpoint.anchor.object_key).id
-            )
-        rows = (
-            (await self._uow.session.execute(select(table).where(*conditions)))
-            .mappings()
-            .all()
-        )
+        statement = await self._endpoint_rows(endpoint)
+        rows = (await self._uow.session.execute(statement)).mappings().all()
         result: list[RecordReference] = []
         for row in rows:
             if endpoint.reverse:
                 object_key, record_id = endpoint.relation.source.key, row["source_id"]
             else:
-                if "target_object_id" in table.c:
+                if "target_object_id" in row:
                     object_key = next(
                         item.key
                         for item in endpoint.relation.targets
@@ -395,6 +399,29 @@ class RelationRepository:
                 record_id = row["target_id"]
             result.append(RecordReference(object_key, record_id))
         return tuple(sorted(result))
+
+    async def active_members_by_type(
+        self,
+        anchors: tuple[RecordReference, ...],
+        scope: RelationFilterScope,
+        target_key: str,
+    ) -> dict[RecordReference, tuple[RecordReference, ...]]:
+        """Bounded active membership of one target type, before row ACL."""
+        catalogue = await self._registry.catalogue(self._uow.session)
+        source = CalculationDataSource(
+            self._uow.session, catalogue, registry=self._registry
+        )
+        step = PathStep(
+            anchors[0].object_key,
+            scope.field,
+            target_key,
+            scope.relation,
+            scope.reverse,
+            scope.relation.spec.target_many
+            if scope.reverse
+            else scope.relation.spec.source_many,
+        )
+        return await source.related_many(anchors, step)
 
     async def active_current(
         self, endpoint: RelationEndpoint, visibility: RowVisibility | None = None
@@ -564,12 +591,9 @@ class RelationRepository:
                 is not None
             )
             if occupied:
-                message = (
-                    "A task can belong to only one list"
-                    if task_lists and key == "source_id"
-                    else "A unique relation endpoint is already occupied"
+                raise RelationCardinalityConflictError(
+                    relation.id, task_list=task_lists and key == "source_id"
                 )
-                fail_conflict(message)
 
     async def bump_many(
         self, references: set[RecordReference], *, actor_id: UUID | None

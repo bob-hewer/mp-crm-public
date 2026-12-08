@@ -11,6 +11,7 @@ from sqlalchemy import Connection, select, text, update
 
 from mp_crm.fields.catalogue import SCALAR_TYPES
 from mp_crm.records.codec import decode, encode
+from mp_crm.records.index_definitions import native_indexes
 from mp_crm.records.storage import (
     column_type,
     fields_table,
@@ -183,7 +184,7 @@ def _command(
 
 def evolve_system_record_table(connection: Connection, change: SchemaChange) -> None:
     entity = change.definition.key
-    for index in change.removed_indexes:
+    for index in native_indexes(change.before, change.removed_indexes):
         _command(connection, entity, {"operation": "index_drop", "key": index.key})
     for field in change.deletions:
         _command(
@@ -259,7 +260,7 @@ def evolve_system_record_table(connection: Connection, change: SchemaChange) -> 
                 "required": field.required,
             },
         )
-    for index in change.added_indexes:
+    for index in native_indexes(change.definition, change.added_indexes):
         _command(
             connection,
             entity,

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import UFormField from '@nuxt/ui/components/FormField.vue';
 import { LocalizedError } from '@core/i18n/localized-error';
 import { schedulePlacementLayout } from '@core/records/record-detail-layout';
 import { groupedScheduleField, scheduleColumn } from '@core/records/record-schedule';
@@ -935,14 +936,13 @@ defineExpose({
         :persist="saveField"
       >
         <template v-if="taskTemplate" #placement>
-          <label class="grid gap-1 text-sm"
-            >{{ uiText('settingsVisibility') }}
+          <UFormField :label="uiText('settingsVisibility')">
             <USelect
               v-model="newFieldScope"
               :items="scopeChoices"
               :aria-label="uiText('settingsFieldVisibility')"
             />
-          </label>
+          </UFormField>
         </template>
       </FieldDialog>
       <UModal
@@ -1095,6 +1095,7 @@ defineExpose({
                   selected.field &&
                   [
                     'relation_many',
+                    'multi_enum',
                     'string_array',
                     'multi_url',
                     'multi_email',
@@ -1102,16 +1103,15 @@ defineExpose({
                   ].includes(entity?.fields[selected.field]?.type ?? '')
                 "
                 :model-value="selected.collectionStyle === 'chips'"
-                :label="uiText('relationRectangularTags')"
+                :label="uiText('relationDisplayTags')"
                 @update:model-value="
                   replace({ ...selected!, collectionStyle: $event ? 'chips' : undefined })
                 "
               />
-              <label
+              <UFormField
                 v-if="taskTemplate && selected.field && scopeFor(selected.field)"
-                class="grid gap-1 text-sm"
+                :label="uiText('settingsVisibility')"
               >
-                {{ uiText('settingsVisibility') }}
                 <USelect
                   :items="scopeChoices"
                   :model-value="scopeFor(selected.field)"
@@ -1125,9 +1125,11 @@ defineExpose({
                     })
                   "
                 />
-              </label>
-              <label v-if="selected.kind === 'field' && !selectedInRow" class="grid gap-1 text-sm"
-                >{{ uiText('settingsHeadingPlacement') }}
+              </UFormField>
+              <UFormField
+                v-if="selected.kind === 'field' && !selectedInRow"
+                :label="uiText('settingsHeadingPlacement')"
+              >
                 <USelect
                   :model-value="
                     metadata.fields.find((field) => field.key === selected?.field)?.type ===
@@ -1148,7 +1150,7 @@ defineExpose({
                     replace({ ...selected!, labelPosition: $event as 'left' | 'top' })
                   "
                 />
-              </label>
+              </UFormField>
               <template v-if="selected.kind === 'group' && taskTemplate">
                 <UButton icon="i-tabler-square-plus" @click="createField">{{
                   uiText('settingsCreateField')
@@ -1161,7 +1163,7 @@ defineExpose({
                 <div
                   v-for="(field, index) in selected.children ?? []"
                   :key="field.id"
-                  class="flex gap-1 items-center"
+                  class="flex flex-wrap items-center gap-1"
                 >
                   <span class="grow text-sm">{{
                     field.field ? labels.field(metadata.key, field.field) : field.title

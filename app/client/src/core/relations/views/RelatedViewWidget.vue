@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useRelationFieldRules } from '@core/forms/field-rule-context';
 import { useUiText } from '@core/i18n/ui-text';
 import {
   computed,
@@ -26,15 +27,11 @@ import { useRecordPreferences } from '@core/preferences/use-record-preferences';
 import { recordCreationPanel } from '@core/records/record-creation-panel';
 import RecordViewToolbar from '@core/records/views/RecordViewToolbar.vue';
 import RecordViewMenu from '@core/records/views/RecordViewMenu.vue';
-import {
-  relationWidgetTitleHidden,
-  type LayoutWidget,
-  type RelationView,
-} from '@core/layouts/widget-contracts';
+import type { LayoutWidget, RelationView } from '@core/layouts/widget-contracts';
 import type { LayoutDocument } from '@core/layouts/contracts';
 import type { CardVariant } from '@core/layouts/card-layout';
 import { miniTableColumns } from '@core/layouts/mini-table';
-import { relatedSectionToolbar } from '@core/layouts/field-placement-context';
+import RelatedWidgetHeader from './RelatedWidgetHeader.vue';
 import { useMobileLayout } from '@core/layouts/use-mobile-layout';
 import { useLabels } from '@core/i18n/use-labels';
 import { useObject } from '@core/records/use-record-queries';
@@ -76,8 +73,6 @@ const emit = defineEmits<{
   expand: [];
 }>();
 const labels = useLabels();
-const sectionToolbar = inject(relatedSectionToolbar, undefined);
-const toolbarTarget = computed(() => (props.mini ? sectionToolbar?.(props.widget) : undefined));
 const mobile = useMobileLayout();
 const active = useViewActivity();
 const api = requireInjection(relationsPort);
@@ -440,12 +435,13 @@ watch(
     preferences.value = {};
   },
 );
-const field = computed(() => props.metadata.fields.find((item) => item.key === props.widget.field));
+const { field, state } = useRelationFieldRules(props, () => props.widget.field);
 const canCreate = computed(() =>
   Boolean(
     creation &&
     !pendingLink.value &&
     spec.value.allowAdd !== false &&
+    state.value?.editable &&
     field.value?.uiEditable &&
     targetMetadata.data.value?.actions['create'] &&
     creationViews?.resolve(targetMetadata.data.value, 'relation'),
@@ -482,53 +478,35 @@ function open(id: string) {
     :class="mini ? 'related-view-widget--mini' : 'h-full'"
     :style="mini && height && !mobile ? { height: `${height}px` } : undefined"
   >
-    <Teleport :to="toolbarTarget ?? 'body'" :disabled="!toolbarTarget">
-      <div
-        v-if="mini"
-        class="related-view-widget__tools flex items-center gap-1"
-        :class="relationWidgetTitleHidden(widget) ? 'min-h-5' : 'min-h-7'"
-      >
-        <span
-          v-if="!relationWidgetTitleHidden(widget)"
-          class="min-w-0 flex-1 truncate text-sm font-medium"
-          data-related-field-title
-          >{{ widget.title || labels.field(metadata.key, widget.field ?? '') }}</span
-        >
-        <span v-else-if="!toolbarTarget" class="flex-1" aria-hidden="true" />
-        <slot name="mini-actions" />
-        <UButton
-          v-if="canCreate"
-          size="xs"
-          icon="i-tabler-plus"
-          color="neutral"
-          variant="ghost"
-          :aria-label="labels.t('create')"
-          :disabled="busy"
-          @click="create()"
-        />
-        <UButton
-          size="xs"
-          icon="i-tabler-arrows-maximize"
-          color="neutral"
-          variant="ghost"
-          :aria-label="
-            uiText('relationsExpandValue1', labels.field(metadata.key, widget.field ?? ''))
-          "
-          @click="emit('expand')"
-        />
-      </div>
-    </Teleport>
+    <RelatedWidgetHeader
+      v-if="mini"
+      :widget="widget"
+      :field-label="labels.field(metadata.key, widget.field ?? '')"
+      @expand="emit('expand')"
+    >
+      <slot name="mini-actions" />
+      <UButton
+        v-if="canCreate"
+        size="sm"
+        icon="i-tabler-plus"
+        color="neutral"
+        variant="ghost"
+        :aria-label="labels.t('create')"
+        :disabled="busy"
+        @click="create()"
+      />
+    </RelatedWidgetHeader>
     <div v-if="pendingLink" class="rounded-md border border-warning/40 p-3 text-sm" role="status">
       <p>{{ uiText('relationsTheRecordWasCreatedSeparatelyItsRelation') }}</p>
       <div class="mt-2 flex flex-wrap gap-2">
-        <UButton size="sm" :disabled="busy" @click="createdLink.retry()">{{
+        <UButton size="sm" :disabled="busy || !state?.editable" @click="createdLink.retry()">{{
           uiText('relationsRetryLinking')
         }}</UButton>
         <UButton
           v-if="replacement"
           size="sm"
           color="warning"
-          :disabled="busy"
+          :disabled="busy || !state?.editable"
           @click="createdLink.retry(true)"
           >{{ uiText('relationsReplaceCurrentRelation') }}</UButton
         >

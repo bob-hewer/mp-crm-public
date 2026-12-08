@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import UFormField from '@nuxt/ui/components/FormField.vue';
 import { translateUi, useUiText } from '@core/i18n/ui-text';
 import { computed } from 'vue';
 import USelect from '@nuxt/ui/components/Select.vue';
@@ -11,6 +12,7 @@ const uiText = useUiText();
 
 const props = defineProps<{
   config: Record<string, unknown>;
+  publishedOptionKeys?: readonly string[];
   catalogs: readonly CatalogSource[];
   type: string;
 }>();
@@ -48,24 +50,26 @@ function change(value: unknown) {
   }
   emit('change', next);
 }
+const missingSource = computed(() =>
+  reference.value?.kind === 'catalog' && !catalog.value
+    ? uiText('settingsCatalogUnavailableSelectAnExistingSource')
+    : undefined,
+);
 </script>
 <template>
-  <section class="grid gap-3" :aria-label="uiText('settingsOptionSource')">
-    <label class="grid gap-1 text-sm">
-      <span>{{
+  <section class="field-settings-grid" :aria-label="uiText('settingsOptionSource')">
+    <UFormField
+      :label="
         ['short_text', 'long_text', 'url', 'string_array'].includes(type)
           ? uiText('settingsSuggestionSource')
           : uiText('settingsOptionSource')
-      }}</span>
-      <FieldErrorTooltip
-        v-slot="{ invalid, describedBy }"
-        :error="
-          reference?.kind === 'catalog' && !catalog
-            ? uiText('settingsCatalogUnavailableSelectAnExistingSource')
-            : undefined
-        "
-      >
+      "
+      :error="missingSource"
+      :ui="{ error: 'sr-only' }"
+    >
+      <FieldErrorTooltip v-slot="{ invalid, describedBy }" :error="missingSource">
         <USelect
+          class="w-full"
           :model-value="chosen"
           :items="items"
           :aria-label="uiText('settingsOptionSource')"
@@ -74,7 +78,7 @@ function change(value: unknown) {
           @update:model-value="change"
         />
       </FieldErrorTooltip>
-    </label>
+    </UFormField>
     <p
       v-if="['short_text', 'long_text', 'url', 'string_array'].includes(type)"
       class="text-xs text-muted"
@@ -82,7 +86,7 @@ function change(value: unknown) {
       {{ uiText('settingsSuggestionsDoNotRestrictFreeTextChoosing') }}
     </p>
     <template v-if="catalog">
-      <div class="flex flex-wrap items-center justify-between gap-2">
+      <div class="field-settings-wide flex flex-wrap items-center justify-between gap-2">
         <p class="text-sm text-muted">
           {{
             catalog.owner
@@ -99,6 +103,7 @@ function change(value: unknown) {
         >
       </div>
       <EnumOptionsEditor
+        class="field-settings-wide"
         :config="{ options: catalog.items }"
         mode="catalog"
         read-only
@@ -107,6 +112,8 @@ function change(value: unknown) {
     </template>
     <template v-else-if="reference?.kind === 'catalog'" />
     <EnumOptionsEditor
+      :published-keys="publishedOptionKeys"
+      class="field-settings-wide"
       v-else-if="['short_text', 'long_text', 'url', 'string_array'].includes(type)"
       :config="config"
       :show-custom-options="false"

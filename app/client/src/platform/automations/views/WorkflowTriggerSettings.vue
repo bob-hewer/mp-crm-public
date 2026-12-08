@@ -1,10 +1,11 @@
 <script setup lang="ts">
+import UFormField from '@nuxt/ui/components/FormField.vue';
 import { translateUi, useUiText } from '@core/i18n/ui-text';
 
 import { computed, onBeforeUnmount, watch } from 'vue';
 import { useQuery } from '@tanstack/vue-query';
 import UInput from '@nuxt/ui/components/Input.vue';
-import UInputMenu from '@nuxt/ui/components/InputMenu.vue';
+import OptionTagsMenu from '@core/ui/OptionTagsMenu.vue';
 import UButton from '@nuxt/ui/components/Button.vue';
 import USelect from '@nuxt/ui/components/Select.vue';
 import ErrorState from '@core/ui/ErrorState.vue';
@@ -138,9 +139,8 @@ function selectAction(id: string) {
 </script>
 <template>
   <div class="trigger-settings">
-    <label
-      >{{ uiText('event')
-      }}<USelect
+    <UFormField :label="uiText('event')">
+      <USelect
         :aria-label="uiText('automationsTrigger')"
         :model-value="trigger.kind"
         :items="
@@ -150,10 +150,11 @@ function selectAction(id: string) {
           }))
         "
         @update:model-value="kind(String($event))"
-    /></label>
+      />
+    </UFormField>
     <section v-if="trigger.kind === 'subworkflow'" class="grid gap-2">
       <span>{{ labels.t('workflowCallInputs') }}</span>
-      <div v-for="(row, index) in inputs" :key="index" class="flex gap-2">
+      <div v-for="(row, index) in inputs" :key="index" class="flex flex-wrap gap-2">
         <UInput
           :model-value="row.name"
           :aria-label="labels.t('workflowCallInputName')"
@@ -224,9 +225,8 @@ function selectAction(id: string) {
       >
     </section>
     <template v-if="trigger.kind === 'action'">
-      <label
-        >{{ uiText('automationsAction')
-        }}<USelect
+      <UFormField :label="uiText('automationsAction')">
+        <USelect
           :model-value="String(trigger.config['actionId'] ?? '__manual__')"
           :items="[
             { value: '__manual__', label: uiText('automationsManualRunAPIWithoutAction') },
@@ -237,7 +237,8 @@ function selectAction(id: string) {
           ]"
           :aria-label="uiText('automationsTriggerAction')"
           @update:model-value="selectAction($event === '__manual__' ? '' : String($event))"
-      /></label>
+        />
+      </UFormField>
       <ErrorState
         v-if="actions.error.value"
         :error="actions.error.value"
@@ -258,9 +259,11 @@ function selectAction(id: string) {
         >{{ uiText('automationsActionSettings') }}</UButton
       >
     </template>
-    <label v-if="recordEvent || trigger.kind === 'field_date'"
-      >{{ uiText('automationsTriggerObject')
-      }}<USelect
+    <UFormField
+      v-if="recordEvent || trigger.kind === 'field_date'"
+      :label="uiText('automationsTriggerObject')"
+    >
+      <USelect
         :model-value="trigger.object_key ?? ''"
         :items="objects.map((item) => ({ value: item.key, label: labels.entity(item.key) }))"
         :placeholder="uiText('trashSelectObject')"
@@ -272,7 +275,8 @@ function selectAction(id: string) {
             config: { ...trigger.config, event: {} },
           })
         "
-    /></label>
+      />
+    </UFormField>
     <template v-if="recordEvent && object">
       <fieldset v-if="['create', 'update'].includes(trigger.kind)">
         <legend>{{ uiText('automationsTrackedFields') }}</legend>
@@ -284,29 +288,23 @@ function selectAction(id: string) {
           }}
           {{ uiText('automationsLeaveBlankToMatchAnyField') }}
         </p>
-        <UInputMenu
+        <OptionTagsMenu
           :model-value="fields"
-          :items="
+          :options="
             object.fields.map((field) => ({
-              value: field.key,
+              key: field.key,
               label: labels.field(object?.key ?? '', field.key),
             }))
           "
-          value-key="value"
-          multiple
-          open-on-focus
-          open-on-click
           class="w-full"
-          :ui="{ tagsInput: 'outline-none ring-0 focus-visible:outline-none focus-visible:ring-0' }"
           :placeholder="uiText('automationsAnyFields')"
           :aria-label="uiText('automationsTrackedFields')"
           @update:model-value="set('event', { ...settings, fields: $event, field_mode: 'any' })"
         />
       </fieldset>
       <template v-if="['relate', 'unrelate'].includes(trigger.kind)">
-        <label
-          >{{ uiText('fieldType_relation')
-          }}<USelect
+        <UFormField :label="uiText('fieldType_relation')">
+          <USelect
             :model-value="String(settings['relation_key'] || '__any__')"
             :items="[
               { value: '__any__', label: uiText('automationsAnyRelation') },
@@ -318,13 +316,11 @@ function selectAction(id: string) {
                 })),
             ]"
             :aria-label="uiText('automationsTriggerRelation')"
-            @update:model-value="
-              eventSetting('relation_key', $event === '__any__' ? null : $event)
-            "
-        /></label>
-        <label
-          >{{ uiText('metadataTargetObject')
-          }}<USelect
+            @update:model-value="eventSetting('relation_key', $event === '__any__' ? null : $event)"
+          />
+        </UFormField>
+        <UFormField :label="uiText('metadataTargetObject')">
+          <USelect
             :model-value="String(settings['target_key'] || '__any__')"
             :items="[
               { value: '__any__', label: uiText('automationsAny') },
@@ -332,7 +328,8 @@ function selectAction(id: string) {
             ]"
             :aria-label="uiText('metadataTargetObject')"
             @update:model-value="eventSetting('target_key', $event === '__any__' ? null : $event)"
-        /></label>
+          />
+        </UFormField>
       </template>
       <template v-else
         ><p>

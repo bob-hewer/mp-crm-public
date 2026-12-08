@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import UFormField from '@nuxt/ui/components/FormField.vue';
 import { LocalizedError } from '@core/i18n/localized-error';
 import { computed, ref } from 'vue';
 import UButton from '@nuxt/ui/components/Button.vue';
@@ -134,16 +135,15 @@ function create() {
     <UModal v-model:open="createOpen" :title="t('newObject')">
       <template #body>
         <form class="space-y-4" @submit.prevent="create">
-          <label class="grid gap-2 text-sm"
-            >{{ t('key')
-            }}<UInput
+          <UFormField :label="t('key')">
+            <UInput
               v-model="newKey"
               pattern="[A-Z][A-Za-z0-9]{0,62}"
               :placeholder="t('metadataObjectKeyExample')"
               required
               class="w-full"
             />
-          </label>
+          </UFormField>
           <p class="text-sm text-muted">{{ t('stableKeyHelp') }}</p>
           <UButton type="submit">{{ t('create') }}</UButton>
         </form>

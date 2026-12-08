@@ -1,5 +1,9 @@
 <script setup lang="ts">
+import { enumOptions } from '@core/fields/handlers/enum-handler';
+import { uniqueFieldAllowed } from '../application/source-operations';
 import { translateUi, useUiText } from '@core/i18n/ui-text';
+import type { Filter } from '@core/records/contracts';
+import { usePageMessage } from '@core/ui/page-messages';
 import { useDraftUnloadGuard } from '@core/forms/use-draft-unload-guard';
 import {
   computed,
@@ -21,8 +25,10 @@ const FieldOptionRulesSettings = defineAsyncComponent(
   () => import('./field-editor/FieldOptionRulesSettings.vue'),
 );
 const ObjectAccessEditor = defineAsyncComponent(() => import('./ObjectAccessEditor.vue'));
+import FieldTheme from '@core/fields/FieldTheme.vue';
 import UModal from '@nuxt/ui/components/Modal.vue';
 import UButton from '@nuxt/ui/components/Button.vue';
+import { pageValidation } from '@core/ui/page-validation';
 import FieldErrorTooltip from '@core/ui/FieldErrorTooltip.vue';
 import { publicErrorDescription } from '@core/ui/notification-diagnostics';
 import UCheckbox from '@nuxt/ui/components/Checkbox.vue';
@@ -37,17 +43,24 @@ import {
 } from '../application/contracts';
 import { useLabels } from '@core/i18n/use-labels';
 import { parseFormula } from '@core/formulas/expression-parser';
+import { mapExpressionReferences } from '@core/formulas/binding-expression';
+import { expressionProgramText, expressionSourceText } from '@core/formulas/expression-source';
 import { ApiError } from '@core/http/errors';
-import { calculationPathChoices } from '../application/calculation-paths';
+import { useObjectDefinitions } from '@core/metadata/use-object-definitions';
+import { calculationPathChoices, expressionSourceObjects } from '../application/calculation-paths';
 import { fieldEditorContext } from '../application/field-editor-context';
 import { fieldEditorComposition } from '../application/field-editor-composition';
 import { sourceFieldDescriptor } from '../application/source-field-descriptor';
 import { fieldSettingAllowed, readableSourceFields } from '../application/source-field-catalogue';
-import { fieldsPort } from '@core/runtime/ports';
+import { useQuery } from '@tanstack/vue-query';
+import { fieldsPort, metadataPort } from '@core/runtime/ports';
 import { requireInjection } from '@core/runtime/injection';
 import { draftValue, type ControlDraft, type DraftInput } from '@core/forms/record-draft';
 import { FieldInputError } from '@core/fields/contracts';
+import { isGeneratedField } from '@core/fields/generated-field';
+import { sameConfiguration } from '../application/configuration-snapshot';
 import { booleanNullable } from '@core/fields/handlers/boolean-handler';
+import { effectiveZone } from '@core/fields/handlers/temporal-handler';
 const uiText = useUiText();
 const props = defineProps<{
   open: boolean;
@@ -71,10 +84,14 @@ const EmbeddedDialog = defineComponent({
   setup:
     (_, { slots }) =>
     () =>
-      h('section', { class: 'p-3 h-full overflow-auto space-y-4' }, [
-        slots['body']?.(),
-        slots['footer']?.(),
-      ]),
+      h(
+        'section',
+        {
+          class:
+            'field-settings-body mx-auto h-full w-full max-w-[660px] overflow-auto px-2.5 py-3 space-y-4',
+        },
+        [slots['body']?.(), slots['footer']?.()],
+      ),
 });
 const emit = defineEmits<{
   'update:open': [value: boolean];
@@ -82,12 +99,17 @@ const emit = defineEmits<{
 const labels = useLabels();
 const { t } = labels;
 const fields = requireInjection(fieldsPort);
+const metadata = requireInjection(metadataPort);
+const expressionType = ref<string>();
+const retypeConfirmed = ref(false);
+const keepExpressionArchive = ref(false);
 const tab = ref<'details' | 'access'>('details');
 const key = ref('');
 const label = ref('');
 const field = ref<FieldSource>({ type: 'short_text' });
 const unique = ref(false);
 let originalUnique = false;
+let originalUniqueIndex = false;
 const hasDefault = ref(false);
 const defaultInput = ref<DraftInput>('');
 const defaultControls = ref<ControlDraft>();
@@ -98,6 +120,9 @@ const inputErrors = ref<Partial<Record<'label' | 'key' | 'path' | 'filter' | 'fo
 const editor = ref<HTMLFieldSetElement>();
 const typeSettingsValid = ref(true);
 const saving = ref(false);
+const validationNotice = usePageMessage();
+const validationMessageInvalid = ref(false);
+const validationRuleInvalid = ref(false);
 useDraftUnloadGuard(() => props.open);
 const saveError = ref('');
 const calculationFilterValid = ref(true);
@@ -128,6 +153,9 @@ function resetDefaultInput() {
 watch(
   () => props.open,
   () => {
+    validationNotice.clear();
+    validationMessageInvalid.value = false;
+    validationRuleInvalid.value = false;
     if (!props.open) return;
     saveError.value = '';
     inputErrors.value = {};
@@ -143,37 +171,84 @@ watch(
           })
         : { type: 'short_text', editability: 'editable' },
     );
-    originalUnique = Boolean(
+    originalUniqueIndex = Boolean(
       props.fieldKey &&
       props.entity.indexes?.some(
         (index) => index.unique && index.fields.length === 1 && index.fields[0] === props.fieldKey,
       ),
     );
+    originalUnique =
+      originalUniqueIndex ||
+      (field.value.type === 'uuid' && field.value.config?.['unique'] !== false);
     unique.value = originalUnique;
     hasDefault.value = Object.hasOwn(field.value, 'defaultValue');
     resetDefaultInput();
   },
   { immediate: true },
 );
-const derived = computed(() => ['lookup', 'rollup'].includes(field.value.type));
-const computedField = computed(() => derived.value || field.value.formula?.enabled === true);
-const uniqueAvailable = computed(
-  () =>
-    !computedField.value &&
-    field.value.storage !== 'envelope' &&
-    ![
-      'string_array',
-      'multi_url',
-      'multi_email',
-      'multi_phone',
-      'multi_enum',
-      'attachments',
-      'relation',
-      'relation_many',
-      'parent',
-    ].includes(field.value.type),
+const generated = computed(() => isGeneratedField(field.value.type));
+const expressionField = computed(() => field.value.type === 'expression');
+const entityMetadata = useQuery({
+  queryKey: computed(() => ['metadata', 'object', props.entity.key]),
+  enabled: computed(() => props.open && expressionField.value && !!props.fieldKey),
+  queryFn: ({ signal }) => metadata.object(props.entity.key, signal),
+});
+const publishedExpression = computed(() =>
+  entityMetadata.data.value?.fields.find(
+    (descriptor) => descriptor.key === props.fieldKey && descriptor.type === 'expression',
+  ),
 );
+const expressionRetype = computed(
+  () =>
+    !!publishedExpression.value &&
+    !!expressionType.value &&
+    publishedExpression.value.resultType !== expressionType.value,
+);
+watch(expressionRetype, () => {
+  retypeConfirmed.value = false;
+  keepExpressionArchive.value = false;
+});
+const retypeAllowed = computed(() => publishedExpression.value?.expressionRetypeAllowed === true);
+const retypeReady = computed(
+  () =>
+    (!props.fieldKey || !expressionField.value || !entityMetadata.isPending.value) &&
+    (!expressionRetype.value || (retypeAllowed.value && retypeConfirmed.value)),
+);
+const derived = computed(() => ['lookup', 'rollup'].includes(field.value.type));
+const computedField = computed(
+  () => expressionField.value || derived.value || field.value.formula?.enabled === true,
+);
+const uniqueAvailable = computed(() => uniqueFieldAllowed(field.value));
 const pipelineManaged = computed(() => Boolean(field.value.config?.['pipelineRole']));
+const showFillGenerated = computed(
+  () =>
+    props.open &&
+    generated.value &&
+    props.fieldKey !== 'recordId' &&
+    field.value.storage !== 'envelope' &&
+    !props.entity.archived &&
+    !props.entity.deleted &&
+    !field.value.archived &&
+    !field.value.deleted &&
+    tab.value === 'details' &&
+    canEdit('config'),
+);
+const canFillGenerated = computed(() => {
+  const fieldKey = props.fieldKey;
+  if (!showFillGenerated.value || !fieldKey) return false;
+  const published = props.entity.fields[fieldKey];
+  return (
+    !!published &&
+    published.type === field.value.type &&
+    published.storage !== 'envelope' &&
+    !published.archived &&
+    !published.deleted &&
+    typeSettingsValid.value &&
+    label.value === (props.fieldLabel ?? fieldKey) &&
+    unique.value === originalUnique &&
+    sameConfiguration(field.value, published)
+  );
+});
 watch(
   () => [field.value.type, field.value.config, computedField.value] as const,
   ([type, config, computed], previous) => {
@@ -193,13 +268,46 @@ watch(
   },
 );
 const formulaAllowed = computed(
-  () => props.types.find((type) => type.key === field.value.type)?.formula === true,
+  () =>
+    !generated.value && props.types.find((type) => type.key === field.value.type)?.formula === true,
 );
+const needsSourceDefinitions = () =>
+  props.open &&
+  (derived.value || expressionField.value || formulaAllowed.value || canEdit('rules'));
+const sourceDefinitions = useObjectDefinitions(
+  () => (needsSourceDefinitions() ? expressionSourceObjects(props.bundle, props.entity) : []),
+  needsSourceDefinitions,
+);
+function pathsFor(entity: EntitySource) {
+  return calculationPathChoices(
+    props.bundle,
+    entity,
+    labels.field,
+    props.envelopeFields,
+    sourceDefinitions.value,
+  );
+}
 const pathChoices = computed(() =>
-  calculationPathChoices(props.bundle, props.entity, labels.field, props.envelopeFields).filter(
-    (choice) => choice.value !== key.value,
-  ),
+  pathsFor(props.entity).filter((choice) => choice.value !== key.value),
 );
+
+const scalarExpressionSources = new Set([
+  'short_text',
+  'long_text',
+  'integer',
+  'decimal',
+  'currency',
+  'boolean',
+  'date',
+  'datetime',
+  'duration',
+  'uuid',
+  'auto_number',
+  'enum',
+  'url',
+  'email',
+  'phone',
+]);
 const formulaFields = computed(() =>
   pathChoices.value
     .filter(
@@ -207,9 +315,14 @@ const formulaFields = computed(() =>
         choice.relationHops <= 1 &&
         (!choice.relationHops || choice.targetObject !== props.entity.key) &&
         choice.type &&
+        (!expressionField.value || scalarExpressionSources.has(choice.type)) &&
         !choice.many,
     )
-    .map((choice) => ({ value: choice.value, label: choice.label })),
+    .map((choice) => ({
+      value: choice.value,
+      label: choice.label,
+      type: choice.type,
+    })),
 );
 const calculationPaths = computed(() => {
   const aggregate = String(calculation.value['aggregate'] ?? 'sum');
@@ -227,6 +340,8 @@ const calculationPaths = computed(() => {
           [
             'short_text',
             'long_text',
+            'uuid',
+            'auto_number',
             'url',
             'email',
             'phone',
@@ -240,7 +355,7 @@ const calculationPaths = computed(() => {
         );
       }
       if (!choice.many) return false;
-      if (aggregate === 'count') return !choice.type;
+      if (aggregate === 'count') return choice.fieldKey === undefined;
       if (!choice.type) return false;
       if (aggregate === 'count_distinct')
         return ![
@@ -266,7 +381,7 @@ const calculationFilterFields = computed(() => {
   );
   const terminal = props.bundle.entities.find((entity) => entity.key === selected?.targetObject);
   if (!terminal) return [];
-  return calculationPathChoices(props.bundle, terminal, labels.field, props.envelopeFields)
+  return pathsFor(terminal)
     .filter(
       (choice) =>
         choice.type &&
@@ -293,6 +408,8 @@ const calculationResultType = computed(() => {
       {
         short_text: 'string_array',
         long_text: 'string_array',
+        uuid: 'string_array',
+        auto_number: 'string_array',
         url: 'multi_url',
         email: 'multi_email',
         phone: 'multi_phone',
@@ -344,7 +461,10 @@ function setCalculation(name: string, value: unknown) {
 }
 function formula(enabled: boolean) {
   if (!canEdit('formula')) return;
-  field.value.formula = { enabled, expression: field.value.formula?.expression ?? '' };
+  field.value.formula = {
+    enabled,
+    expression: field.value.formula?.expression ?? { source: '', version: 2 },
+  };
   if (enabled) {
     field.value.required = false;
     hasDefault.value = false;
@@ -354,12 +474,26 @@ function formula(enabled: boolean) {
     field.value.storage = 'column';
   }
 }
-function changedType() {
+function changedType(type: string) {
+  const wasGenerated = generated.value;
+  field.value.type = type;
   typeSettingsValid.value = true;
-  field.value.config = {};
+  field.value.config =
+    type === 'expression'
+      ? { source: '[@number]', timeZone: effectiveZone(labels.timeZone.value) }
+      : {};
   delete field.value.formula;
   field.value.storage = 'column';
-  unique.value = field.value.type === 'email';
+  unique.value = type === 'email' || type === 'uuid';
+  if (generated.value) {
+    field.value.editability = 'read_only';
+    delete field.value.required;
+    hasDefault.value = false;
+    if (field.value.rules)
+      field.value.rules = field.value.rules.visible ? { visible: field.value.rules.visible } : {};
+  } else if (wasGenerated) {
+    field.value.editability = 'editable';
+  }
   if (derived.value) {
     field.value.required = false;
     hasDefault.value = false;
@@ -369,12 +503,34 @@ function changedType() {
       calculation: { path: '', ...(field.value.type === 'rollup' ? { aggregate: 'sum' } : {}) },
     };
   }
-  if (['relation', 'relation_many'].includes(field.value.type)) delete field.value.rules;
   delete field.value.defaultValue;
   resetDefaultInput();
 }
 watch(label, () => delete inputErrors.value.label);
-watch(key, () => delete inputErrors.value.key);
+watch(key, (owner) => {
+  delete inputErrors.value.key;
+  const validation = field.value.rules?.validation;
+  if (!props.fieldKey && owner && validation && !validation.relatedObject) {
+    function bindOwner(filters: Filter[]) {
+      for (const condition of filters) {
+        if ('logic' in condition) bindOwner(condition.filters);
+        else {
+          if (condition.left) {
+            const previous = condition.left.$expr;
+            const source = mapExpressionReferences(expressionSourceText(previous), (path) =>
+              path === 'currentRecord.values.' + condition.field
+                ? 'ref(' + JSON.stringify('currentRecord.values.' + owner) + ')'
+                : undefined,
+            );
+            condition.left.$expr = typeof previous === 'string' ? source : { ...previous, source };
+          }
+          condition.field = owner;
+        }
+      }
+    }
+    bindOwner(validation.invalidWhen);
+  }
+});
 watch(defaultInput, () => (defaultError.value = ''));
 watch(
   () => calculation.value['path'],
@@ -395,6 +551,12 @@ function reportFailure(error: unknown) {
     return;
   }
   if (error instanceof ApiError && error.status === 422) {
+    const reason = pageValidation(error, t);
+    if (reason?.field === 'rules.validation') {
+      validationRuleInvalid.value = true;
+      validationNotice.show('error', t('pageValidationTitle'), reason.description);
+      return;
+    }
     const message = error.message;
     if (message === 'Service object settings are managed by the application') {
       saveError.value = translateUi('settingsThisFieldIsManagedByTheApplication');
@@ -450,7 +612,16 @@ async function save() {
   saveError.value = '';
   inputErrors.value = {};
   defaultError.value = '';
+  validationMessageInvalid.value = false;
+  validationRuleInvalid.value = false;
+  validationNotice.clear();
   try {
+    if (field.value.rules?.validation && !field.value.rules.validation.message.trim()) {
+      validationMessageInvalid.value = true;
+      validationNotice.show('error', t('pageValidationTitle'), t('settingsEnterValidationReason'));
+      await focusInvalid();
+      return;
+    }
     if (derived.value && !calculation.value['path'])
       inputErrors.value.path = translateUi('settingsSelectADataPathForTheCalculation');
     if (field.value.type === 'rollup' && !calculationFilterValid.value)
@@ -468,16 +639,16 @@ async function save() {
     const formula = field.value.formula;
     if (formula?.enabled) {
       try {
-        parseFormula(formula.expression);
+        parseFormula(expressionProgramText(formula.expression));
       } catch (error) {
         inputErrors.value.formula = publicErrorDescription(error);
       }
     }
     const result = cloneJson(field.value);
-    if (computedField.value && canEdit('presentation.inlineEditable')) {
+    if ((computedField.value || generated.value) && canEdit('presentation.inlineEditable')) {
       result.presentation = { ...presentation.value, inlineEditable: false };
     }
-    if (canEdit('defaultValue') && hasDefault.value && !computedField.value) {
+    if (canEdit('defaultValue') && hasDefault.value && !computedField.value && !generated.value) {
       const descriptor = defaultDescriptor();
       try {
         result.defaultValue = draftValue(
@@ -492,17 +663,44 @@ async function save() {
           error instanceof FieldInputError ? t(error.key) : publicErrorDescription(error);
       }
     } else if (canEdit('defaultValue')) delete result.defaultValue;
-    if (!typeSettingsValid.value || Object.keys(inputErrors.value).length || defaultError.value) {
+    if (
+      !typeSettingsValid.value ||
+      !retypeReady.value ||
+      Object.keys(inputErrors.value).length ||
+      defaultError.value
+    ) {
       await focusInvalid();
       return;
     }
-    const parsed = fieldSourceSchema.parse(result);
-    saving.value = true;
-    if (
+    const changeUniqueness =
       uniqueAvailable.value &&
       canEdit('unique') &&
-      (!props.fieldKey || unique.value !== originalUnique)
-    )
+      (!props.fieldKey || unique.value !== originalUnique);
+    if (result.type === 'uuid' && changeUniqueness) {
+      result.config = { ...result.config, unique: unique.value };
+    }
+    if (expressionRetype.value && publishedExpression.value) {
+      const previous = publishedExpression.value.resultType;
+      const suffix = previous
+        .split('_')
+        .map((part) => part[0]!.toUpperCase() + part.slice(1))
+        .join('');
+      const prefix = key.value.slice(0, 63 - suffix.length - 4) + suffix;
+      let archive = prefix;
+      for (let index = 2; Object.hasOwn(props.entity.fields, archive); index++)
+        archive = prefix + index.toString(36);
+      result.config = {
+        ...result.config,
+        archivePrevious: {
+          key: archive,
+          type: previous,
+          visible: keepExpressionArchive.value,
+        },
+      };
+    }
+    const parsed = fieldSourceSchema.parse(result);
+    saving.value = true;
+    if (changeUniqueness && (result.type !== 'uuid' || (originalUniqueIndex && !unique.value)))
       await props.persist(key.value, parsed, normalizedLabel, { unique: unique.value });
     else await props.persist(key.value, parsed, normalizedLabel);
     emit('update:open', false);
@@ -515,7 +713,7 @@ async function save() {
   }
 }
 function editability(value: unknown) {
-  if (!canEdit('editability')) return;
+  if (generated.value || !canEdit('editability')) return;
   if (
     value === 'editable' ||
     value === 'read_only' ||
@@ -527,9 +725,10 @@ function editability(value: unknown) {
 function expression(value: string) {
   if (!canEdit('formula.expression')) return;
   delete inputErrors.value.formula;
+  const previous = field.value.formula?.expression;
   field.value.formula = {
     enabled: field.value.formula?.enabled ?? true,
-    expression: value,
+    expression: typeof previous === 'string' ? value : { source: value, version: 2 },
   };
 }
 provide(fieldEditorContext, {
@@ -539,6 +738,11 @@ provide(fieldEditorContext, {
   unique,
   uniqueAvailable,
   fieldKey: computed(() => props.fieldKey),
+  publishedOptionKeys: computed(() =>
+    enumOptions((props.fieldKey && props.entity.fields[props.fieldKey]?.config) || {}).map(
+      (item) => item.key,
+    ),
+  ),
   catalogs: computed(() => props.bundle.catalogs ?? []),
   types: props.types,
   hasDefault,
@@ -551,6 +755,10 @@ provide(fieldEditorContext, {
   computedField,
   formulaAllowed,
   formulaFields,
+  expressionType,
+  expressionResultLocked: computed(() =>
+    retypeAllowed.value ? undefined : publishedExpression.value?.resultType,
+  ),
   calculationFilterFields,
   calculationFilterValid,
   calculationPaths,
@@ -569,141 +777,182 @@ provide(fieldEditorContext, {
 });
 </script>
 <template>
-  <Teleport :to="panelTarget ?? 'body'" :disabled="!panelTarget">
-    <component
-      v-if="!panelTarget || open"
-      :is="panelTarget ? EmbeddedDialog : UModal"
-      :open="open"
-      :dismissible="!saving"
-      :close="!saving"
-      :title="
-        fieldKey
-          ? uiText('settingsEditFieldValue1', fieldLabel ?? fieldKey)
-          : uiText('importNewField')
-      "
-      :ui="{ content: 'sm:max-w-3xl' }"
-      @update:open="!saving && emit('update:open', $event)"
-    >
-      <template #body>
-        <div v-if="fieldKey" class="flex gap-2 mb-4">
-          <UButton
-            color="neutral"
-            :variant="tab === 'details' ? 'soft' : 'ghost'"
-            :disabled="saving"
-            @click="tab = 'details'"
-            >{{ uiText('settingsParameters') }}</UButton
-          >
-          <UButton
-            color="neutral"
-            :variant="tab === 'access' ? 'soft' : 'ghost'"
-            :disabled="saving"
-            @click="tab = 'access'"
-            >{{ uiText('metaAccess') }}</UButton
-          >
-        </div>
-        <ObjectAccessEditor
-          v-if="tab === 'access' && fieldKey"
-          :object-key="entity.key"
-          :field-key="fieldKey"
-          :system="entity.persistence === 'system'"
-        />
-        <fieldset v-else ref="editor" class="space-y-5" :disabled="saving">
-          <p v-if="pipelineManaged" class="text-sm text-muted">
-            {{ uiText('settingsThisFieldIsManagedByAPipeline') }}
-          </p>
-          <p v-else-if="settingsPolicy" class="text-sm text-muted">
-            {{ uiText('settingsThisFieldSStructureAndValueWrites') }}
-          </p>
-          <UCheckbox
-            :model-value="field.hidden === true"
-            :label="uiText('settingsHidden')"
-            :disabled="!!field.workflowService || !canEdit('hidden')"
-            @update:model-value="field.hidden = $event === true"
-          />
-          <UCheckbox
-            v-if="field.workflowService"
-            v-model="field.workflowService.publishExternal"
-            :label="uiText('settingsPublishServiceFieldInTheExternalAPI')"
-            :disabled="!canEdit('workflowService.publishExternal')"
-          />
-          <UCheckbox
-            :model-value="field.showInFeed === true"
-            :label="uiText('settingsShowInActivityFeed')"
-            :disabled="!canEdit('showInFeed')"
-            @update:model-value="field.showInFeed = $event === true"
-          />
-          <p v-if="field.showInFeed && !entity.feedEnabled" class="text-sm text-muted">
-            {{ uiText('settingsThisObjectSFeedIsDisabledEnable') }}
-          </p>
-          <slot name="placement" />
-          <component :is="section" v-for="(section, index) in sections" :key="index" />
-          <fieldset :disabled="!canEdit('rules')">
-            <FieldRuleSettings
-              v-if="!['relation', 'relation_many'].includes(field.type)"
-              :entity="entity"
-              :field="field"
-              :computed-field="computedField"
-              :envelope-fields="envelopeFields"
-              @change="field.rules = $event"
-            />
-          </fieldset>
-          <fieldset :disabled="!canEdit('config.optionRules')">
-            <FieldOptionRulesSettings
-              v-if="['enum', 'multi_enum'].includes(field.type) && !computedField"
-              :entity="entity"
-              :bundle="bundle"
-              :field="field"
-              :catalogs="bundle.catalogs ?? []"
-              :envelope-fields="envelopeFields"
-              @change="field.config = $event"
-            />
-          </fieldset>
-          <fieldset :disabled="!canEdit('config')">
-            <RelationFieldSettings
-              v-if="['relation', 'relation_many'].includes(field.type)"
-              :field="field"
-              :field-key="key"
-              :entity="entity"
-              :bundle="bundle"
-              @change="field.config = $event"
-            />
-          </fieldset>
-        </fieldset>
-      </template>
-      <template #footer>
-        <FieldRebuildButton
-          v-if="
-            fieldKey &&
-            !entity.fields[fieldKey]?.archived &&
-            (entity.fields[fieldKey]?.formula?.enabled ||
-              ['lookup', 'rollup'].includes(entity.fields[fieldKey]?.type ?? ''))
-          "
-          :object-key="entity.key"
-          :field-key="fieldKey"
-          :label="fieldLabel ?? fieldKey"
-          :disabled="saving"
-        />
-        <div class="ml-auto flex gap-2">
-          <UButton
-            color="neutral"
-            variant="outline"
-            :disabled="saving"
-            @click="emit('update:open', false)"
-          >
-            {{ t('cancel') }}
-          </UButton>
-          <FieldErrorTooltip v-slot="{ invalid, describedBy }" :error="saveError">
+  <FieldTheme size="md" settings>
+    <Teleport :to="panelTarget ?? 'body'" :disabled="!panelTarget">
+      <component
+        v-if="!panelTarget || open"
+        :is="panelTarget ? EmbeddedDialog : UModal"
+        :open="open"
+        :dismissible="!saving"
+        :close="!saving"
+        :title="
+          fieldKey
+            ? uiText('settingsEditFieldValue1', fieldLabel ?? fieldKey)
+            : uiText('importNewField')
+        "
+        :ui="{
+          content: 'max-w-[660px]',
+          body: 'field-settings-body px-2.5 sm:px-2.5',
+          header: 'px-2.5 sm:px-2.5',
+          footer: 'px-2.5 sm:px-2.5',
+        }"
+        @update:open="!saving && emit('update:open', $event)"
+      >
+        <template #body>
+          <div v-if="fieldKey" class="flex gap-2 mb-4">
             <UButton
-              :loading="saving"
-              :disabled="tab !== 'details'"
-              :aria-invalid="invalid || undefined"
-              :aria-describedby="describedBy"
-              @click="save"
-              >{{ t('save') }}</UButton
+              color="neutral"
+              :variant="tab === 'details' ? 'soft' : 'ghost'"
+              :disabled="saving"
+              @click="tab = 'details'"
+              >{{ uiText('settingsParameters') }}</UButton
             >
-          </FieldErrorTooltip>
-        </div>
-      </template>
-    </component>
-  </Teleport>
+            <UButton
+              color="neutral"
+              :variant="tab === 'access' ? 'soft' : 'ghost'"
+              :disabled="saving"
+              @click="tab = 'access'"
+              >{{ uiText('metaAccess') }}</UButton
+            >
+          </div>
+          <ObjectAccessEditor
+            v-if="tab === 'access' && fieldKey"
+            :object-key="entity.key"
+            :field-key="fieldKey"
+            :system="entity.persistence === 'system'"
+          />
+          <fieldset v-else ref="editor" class="field-settings-grid" :disabled="saving">
+            <p v-if="pipelineManaged" class="text-sm text-muted">
+              {{ uiText('settingsThisFieldIsManagedByAPipeline') }}
+            </p>
+            <p v-else-if="settingsPolicy" class="text-sm text-muted">
+              {{ uiText('settingsThisFieldSStructureAndValueWrites') }}
+            </p>
+            <UCheckbox
+              :model-value="field.hidden === true"
+              :label="uiText('settingsHidden')"
+              :disabled="!!field.workflowService || !canEdit('hidden')"
+              @update:model-value="field.hidden = $event === true"
+            />
+            <UCheckbox
+              v-if="field.workflowService"
+              v-model="field.workflowService.publishExternal"
+              :label="uiText('settingsPublishServiceFieldInTheExternalAPI')"
+              :disabled="!canEdit('workflowService.publishExternal')"
+            />
+            <UCheckbox
+              :model-value="field.showInFeed === true"
+              :label="uiText('settingsShowInActivityFeed')"
+              :disabled="!canEdit('showInFeed')"
+              @update:model-value="field.showInFeed = $event === true"
+            />
+            <p v-if="field.showInFeed && !entity.feedEnabled" class="text-sm text-muted">
+              {{ uiText('settingsThisObjectSFeedIsDisabledEnable') }}
+            </p>
+            <slot name="placement" />
+            <component :is="section" v-for="(section, index) in sections" :key="index" />
+            <div
+              v-if="expressionRetype"
+              class="field-settings-wide grid gap-2 rounded-md border border-warning p-3 text-sm"
+            >
+              <template v-if="retypeAllowed">
+                <p>{{ t('expressionRetypeWarning') }}</p>
+                <UCheckbox v-model="retypeConfirmed" :label="t('expressionRetypeConfirm')" />
+                <UCheckbox
+                  v-model="keepExpressionArchive"
+                  :label="t('expressionRetypeKeepArchive')"
+                />
+              </template>
+              <p v-else role="alert">{{ t('expressionRetypeBlocked') }}</p>
+            </div>
+            <fieldset :disabled="!canEdit('rules')">
+              <FieldRuleSettings
+                :bundle="bundle"
+                :entity="entity"
+                :field="field"
+                :field-key="key"
+                :field-label="label"
+                :message-invalid="validationMessageInvalid"
+                :rule-invalid="validationRuleInvalid"
+                :paths-for="pathsFor"
+                :computed-field="computedField || generated"
+                :envelope-fields="envelopeFields"
+                @change="
+                  (rules) => {
+                    field.rules = rules;
+                    validationMessageInvalid = false;
+                    validationRuleInvalid = false;
+                    validationNotice.clear();
+                  }
+                "
+              />
+            </fieldset>
+            <fieldset
+              v-if="['enum', 'multi_enum'].includes(field.type) && !computedField"
+              :disabled="!canEdit('config.optionRules')"
+            >
+              <FieldOptionRulesSettings
+                :entity="entity"
+                :bundle="bundle"
+                :field="field"
+                :catalogs="bundle.catalogs ?? []"
+                :envelope-fields="envelopeFields"
+                @change="field.config = $event"
+              />
+            </fieldset>
+            <fieldset
+              v-if="['relation', 'relation_many'].includes(field.type)"
+              :disabled="!canEdit('config')"
+            >
+              <RelationFieldSettings
+                :field="field"
+                :field-key="key"
+                :entity="entity"
+                :bundle="bundle"
+                @change="field.config = $event"
+              />
+            </fieldset>
+          </fieldset>
+        </template>
+        <template #footer>
+          <FieldRebuildButton
+            v-if="
+              showFillGenerated ||
+              (fieldKey &&
+                !entity.fields[fieldKey]?.archived &&
+                (entity.fields[fieldKey]?.formula?.enabled ||
+                  ['lookup', 'rollup'].includes(entity.fields[fieldKey]?.type ?? '')))
+            "
+            :object-key="entity.key"
+            :field-key="fieldKey ?? key"
+            :label="fieldLabel ?? fieldKey ?? label"
+            :disabled="saving"
+            :fill-generated="showFillGenerated && !expressionField"
+            :recalculate-expression="showFillGenerated && expressionField"
+            :save-required="showFillGenerated && !canFillGenerated"
+          />
+          <div class="ml-auto flex gap-2">
+            <UButton
+              color="neutral"
+              variant="outline"
+              :disabled="saving"
+              @click="emit('update:open', false)"
+            >
+              {{ t('cancel') }}
+            </UButton>
+            <FieldErrorTooltip v-slot="{ invalid, describedBy }" :error="saveError">
+              <UButton
+                :loading="saving"
+                :disabled="tab !== 'details' || !retypeReady"
+                :aria-invalid="invalid || undefined"
+                :aria-describedby="describedBy"
+                @click="save"
+                >{{ t('save') }}</UButton
+              >
+            </FieldErrorTooltip>
+          </div>
+        </template>
+      </component>
+    </Teleport>
+  </FieldTheme>
 </template>

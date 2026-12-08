@@ -4,6 +4,7 @@ import { computed, defineComponent, h, ref } from 'vue';
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils';
 import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query';
 import RelationInput from '@core/relations/views/RelationInput.vue';
+import RelationFilterInput from '@core/filters/RelationFilterInput.vue';
 import { recordOpeningView } from '@core/records/record-card-view';
 import {
   filterBuilderViewPort,
@@ -56,7 +57,15 @@ vi.mock('@nuxt/ui/components/Input.vue', () => ({
 vi.mock('@nuxt/ui/components/Button.vue', () => ({
   default: { template: '<button type="button"><slot /></button>' },
 }));
-vi.mock('@nuxt/ui/components/Select.vue', () => ({ default: { template: '<select />' } }));
+vi.mock('@nuxt/ui/components/Select.vue', () => ({
+  default: {
+    props: ['items', 'modelValue'],
+    emits: ['update:modelValue'],
+    template: `<select :value="modelValue" @change="$emit('update:modelValue', $event.target.value)">
+      <option v-for="item in items" :key="item.value" :value="item.value">{{ item.label }}</option>
+    </select>`,
+  },
+}));
 vi.mock('@nuxt/ui/components/Popover.vue', () => ({
   default: {
     props: ['open', 'reference'],
@@ -102,23 +111,37 @@ function target(name: string, objectKey = 'Target'): RecordEnvelope {
     deletedAt: null,
   };
 }
-function editor(cardinality: 'one' | 'many' = 'one', objectKey = 'Target') {
+function editor(
+  cardinality: 'one' | 'many' = 'one',
+  objectKey = 'Target',
+  secondaryObjectKey?: string,
+  filter = false,
+) {
   const relationField = field('related', cardinality === 'many' ? 'relation_many' : 'relation');
   const metadata = object([relationField]);
-  const descriptor = { ...object(), key: objectKey };
   const relation: RelationDescriptor = {
     sourceObject: metadata.key,
     key: 'related',
     field: 'related',
-    kind: cardinality === 'many' ? 'many_to_many' : 'many_to_one',
+    kind: secondaryObjectKey
+      ? 'polymorphic_to_one'
+      : cardinality === 'many'
+        ? 'many_to_many'
+        : 'many_to_one',
     direction: 'forward',
-    relatedObjects: [objectKey],
+    relatedObjects: secondaryObjectKey ? [objectKey, secondaryObjectKey] : [objectKey],
     cardinality,
   };
   metadata.relations = [relation];
   const sourceValues = ref({ description: '' });
-  const targets = [target('First target', objectKey), target('Second target', objectKey)];
-  const candidates = vi.fn(async () => ({ items: targets, total: 2, policyRevision: 1 }));
+  const targets = [
+    target('First target', objectKey),
+    target('Second target', secondaryObjectKey ?? objectKey),
+  ];
+  const candidates = vi.fn(async (_object: string, _field: string, targetKey: string) => {
+    const items = targets.filter((item) => item.objectKey === targetKey);
+    return { items, total: items.length, policyRevision: 1 };
+  });
   const createView = defineComponent({
     props: {
       objectKey: String,
@@ -154,19 +177,27 @@ function editor(cardinality: 'one' | 'many' = 'one', objectKey = 'Target') {
     metadata.key === 'User' && context === 'relation' ? undefined : createView,
   );
   cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  view = mount(RelationInput, {
-    props: {
-      metadata,
-      relation,
-      field: relationField,
-      modelValue: cardinality === 'many' ? [] : null,
-    },
+  view = mount(filter ? RelationFilterInput : RelationInput, {
+    props: filter
+      ? {
+          metadata,
+          relation,
+          field: relationField,
+          modelValue: '',
+          operator: cardinality === 'many' ? 'in' : 'eq',
+        }
+      : {
+          metadata,
+          relation,
+          field: relationField,
+          modelValue: cardinality === 'many' ? [] : null,
+        },
     global: {
       plugins: [[VueQueryPlugin, { queryClient: cache }]],
       provide: {
         [relationFormContext as symbol]: { metadata, values: sourceValues },
-        [metadataPort as symbol]: { object: async () => descriptor },
-        [relationsPort as symbol]: { draftCandidates: candidates },
+        [metadataPort as symbol]: { object: async (key: string) => ({ ...object(), key }) },
+        [relationsPort as symbol]: { draftCandidates: candidates, filterCandidates: candidates },
         [recordsPort as symbol]: { labels: async () => ({ items: [] }), delete: remove },
         [filterBuilderViewPort as symbol]: { template: '<div />' },
         [recordCreationViewPort as symbol]: { resolve },
@@ -193,13 +224,32 @@ async function openPicker() {
   await flushPromises();
 }
 async function choose(name: string) {
-  const choice = view.findAll('[data-surface] button').find((button) => button.text() === name);
+  const choice = view
+    .get('[data-popover]')
+    .findAll('[role="option"]')
+    .find((option) => option.text() === name);
   expect(choice).toBeDefined();
   await choice!.trigger('click');
   await flushPromises();
 }
 
 describe('relation picker selection lifecycle', () => {
+  it('uses the anchored suggestions for a filter and removes a selected chip independently', async () => {
+    const { targets } = editor('many', 'Target', undefined, true);
+    await openPicker();
+    expect(view.find('[data-popover]').exists()).toBe(true);
+    await choose('First target');
+    await choose('Second target');
+    const chips = view.findAll('[data-slot="item"]:has(> [data-slot="itemText"])');
+    expect(chips.map((chip) => chip.get('[data-slot="itemText"]').text())).toEqual([
+      'First target',
+      'Second target',
+    ]);
+    await chips[0]!.get('[data-slot="itemDelete"]').trigger('click');
+    const secondReference = { objectKey: 'Target', recordId: targets[1]!.id };
+    expect(view.emitted('update:modelValue')?.at(-1)).toEqual([JSON.stringify([secondReference])]);
+  });
+
   it('does not create candidate cache entries or requests for unrelated source edits', async () => {
     const test = editor('many');
     await flushPromises();
@@ -260,19 +310,27 @@ describe('relation picker selection lifecycle', () => {
     expect(view.find('[data-create-form]').exists()).toBe(false);
     expect(test.remove).not.toHaveBeenCalled();
   });
-  it('hides the single selector after choosing and restores it only after clearing', async () => {
+  it('replaces a selected single reference and still allows clearing it', async () => {
     const test = editor();
     await openPicker();
     await choose('First target');
     expect(view.emitted('update:modelValue')?.at(-1)).toEqual([test.targets[0]!.id]);
-    expect(view.find('[data-surface]').exists()).toBe(false);
-    expect(view.find('button[aria-label="choose"]').exists()).toBe(false);
+    expect(view.find('[data-popover]').exists()).toBe(false);
+    expect(view.find('button[aria-label="choose"]').exists()).toBe(true);
+    expect(view.get('input').element.value).toBe('First target');
+    await view.get('input').trigger('focusout');
     const selected = view.get('input');
-    expect(selected.attributes('readonly')).toBeDefined();
-    expect(selected.attributes('role')).not.toBe('combobox');
+    expect(selected.attributes('role')).toBe('combobox');
+    expect(selected.attributes('readonly')).toBeUndefined();
+    expect(view.findComponent({ name: 'CopyValueButton' }).exists()).toBe(false);
     await selected.trigger('focus');
     expect(view.find('[data-popover]').exists()).toBe(false);
-    await view.get('button[aria-label="unlink"]').trigger('click');
+    await openPicker();
+    await choose('Second target');
+    expect(view.emitted('update:modelValue')?.at(-1)).toEqual([test.targets[1]!.id]);
+    expect(view.find('[data-popover]').exists()).toBe(false);
+    await view.get('input').trigger('focus');
+    await view.get('button[aria-label^="unlink:"]').trigger('click');
     expect(view.emitted('update:modelValue')?.at(-1)).toEqual([null]);
     expect(view.find('button[aria-label="choose"]').exists()).toBe(true);
   });
@@ -281,7 +339,7 @@ describe('relation picker selection lifecycle', () => {
     const test = editor('many');
     await openPicker();
     await choose('First target');
-    expect(view.find('[data-surface]').exists()).toBe(true);
+    expect(view.find('[data-popover]').exists()).toBe(true);
     await choose('Second target');
     expect(view.emitted('update:modelValue')?.at(-1)).toEqual([
       test.targets.map((item) => item.id),
@@ -289,11 +347,28 @@ describe('relation picker selection lifecycle', () => {
     expect(view.find('button[aria-label="choose"]').exists()).toBe(true);
   });
 
+  it('switches the target type inside the picker when replacing a polymorphic reference', async () => {
+    const { targets } = editor('one', 'Target', 'Alternative');
+    await openPicker();
+    await choose('First target');
+    expect(view.find('[data-popover]').exists()).toBe(false);
+    await openPicker();
+    const select = view
+      .findAllComponents({ name: 'SelectMenu' })
+      .find((control) => view.get('[data-popover]').element.contains(control.element))!;
+    select.vm.$emit('update:modelValue', 'Alternative');
+    await flushPromises();
+    await choose('Second target');
+    expect(view.emitted('update:modelValue')?.at(-1)).toEqual([
+      { objectKey: 'Alternative', recordId: targets[1]!.id },
+    ]);
+  });
+
   it.each([false, true])('uses the same candidate contract on mobile=%s', async (mobile) => {
     viewport.mobile = mobile;
     const test = editor();
     await openPicker();
-    expect(view.get('[data-surface]').attributes('data-surface')).toBe(mobile ? 'drawer' : 'modal');
+    expect(view.get('[data-popover]').find('input[type="search"]').exists()).toBe(true);
     expect(test.candidates).toHaveBeenCalledOnce();
     await choose('Second target');
     expect(view.emitted('update:modelValue')?.at(-1)).toEqual([test.targets[1]!.id]);

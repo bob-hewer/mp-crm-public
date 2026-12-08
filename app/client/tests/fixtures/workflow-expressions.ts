@@ -6,10 +6,12 @@ import { createMemoryHistory, createRouter } from 'vue-router';
 import ui from '@nuxt/ui/vue-plugin';
 import UApp from '@nuxt/ui/components/App.vue';
 import UButton from '@nuxt/ui/components/Button.vue';
+import FilterBuilderEditor from '@core/filters/FilterBuilderEditor.vue';
 import { createRuntime } from '../../src/bootstrap/runtime';
 import WorkflowNodeConfig from '@platform/automations/views/WorkflowNodeConfig.vue';
 import { field, object } from '../unit/fixtures';
 import { metadataPort, recordsPort } from '@core/runtime/ports';
+import type { Filter } from '@core/records/contracts';
 import { MetadataApi } from '@core/metadata/metadata-api';
 import { RecordsApi } from '@core/records/records-api';
 import { workflowActorsPort } from '@platform/automations/ports';
@@ -18,9 +20,25 @@ import type { IHttpClient } from '@core/http/i-http-client';
 
 const userId = '00000000-0000-4000-8000-000000000001';
 const metadata = object([
-  field('name', 'short_text', { labelKey: 'name' }),
+  field('name', 'short_text', {
+    labelKey: 'name',
+    filterOperators: ['eq', 'contains', 'is_null'],
+  }),
   field('price', 'decimal'),
+  field('notes', 'long_text'),
+  field('phone', 'phone'),
+  field('suggested', 'short_text', { config: { options: [{ key: 'city', label: 'City' }] } }),
   field('quantity', 'integer'),
+  field('startsAt', 'datetime'),
+  field('duration', 'duration'),
+  field('status', 'enum', {
+    config: {
+      options: [
+        { key: 'open', label: 'В работе' },
+        { key: 'closed', label: 'Закрыто' },
+      ],
+    },
+  }),
 ]);
 const objects = [
   metadata,
@@ -50,10 +68,29 @@ const sources: WorkflowNode[] = [
     config: { url: 'https://example.invalid/source', method: 'GET' },
   },
 ];
-const kind = new URLSearchParams(location.search).get('kind') ?? 'approval';
+const fixtureOptions = new URLSearchParams(location.search);
+const kind = fixtureOptions.get('kind') ?? 'approval';
+const scalarFilters: Filter<unknown>[] = [
+  { field: 'status', op: 'eq', value: 'open' },
+  { field: 'notes', op: 'eq', value: 'Text' },
+  { field: 'phone', op: 'eq', value: 'legacy' },
+  { field: 'startsAt', op: 'eq', value: '2026-12-07T10:00:00Z' },
+];
+const standaloneFilters = ref<Filter<unknown>[]>(
+  fixtureOptions.has('scalar')
+    ? scalarFilters
+    : [
+        { field: 'name', op: 'contains', value: 'Сделка' },
+        { field: 'startsAt', op: 'eq', value: '2026-12-07T10:00:00Z' },
+        { field: 'quantity', op: 'in', value: [5, 10] },
+        { field: 'duration', op: 'eq', value: 3600 },
+        { field: 'status', op: 'in', value: ['open'] },
+      ],
+);
 const node = ref<WorkflowNode>({
   id: 'current',
-  kind: kind === 'read' ? 'read' : kind === 'http' ? 'http' : 'approval',
+  kind:
+    kind === 'read' || kind === 'create' || kind === 'http' || kind === 'form' ? kind : 'approval',
   label: 'Настройка шага',
   position: { x: 0, y: 0 },
   config:
@@ -64,15 +101,55 @@ const node = ref<WorkflowNode>({
           headerEntries: [],
           bodyEntries: [],
         }
-      : kind === 'read'
+      : kind === 'create'
         ? {
             objectKey: 'WorkItem',
-            recordId: { $ref: 'input.recordId' },
-            filters: [{ field: 'quantity', op: 'eq', value: 5 }],
-            limit: 50,
-            offset: 0,
+            values: {
+              price: '12.30',
+              suggested: 'City',
+              notes: 'Text',
+              status: 'open',
+              phone: '+12025550123',
+              startsAt: '2026-12-07T10:00:00Z',
+            },
           }
-        : { title: 'Заказ {{ trigger.name }}', description: '', assigneeId: null, fields: [] },
+        : kind === 'read'
+          ? {
+              objectKey: 'WorkItem',
+              recordId: { $ref: 'input.recordId' },
+              filters: fixtureOptions.has('preset')
+                ? [{ field: 'startsAt', op: 'eq', value: '2026-12-07T10:00:00Z' }]
+                : [{ field: 'quantity', op: 'eq', value: 5 }],
+              limit: 50,
+              offset: 0,
+            }
+          : {
+              title: 'Заказ {{ trigger.name }}',
+              description: '',
+              assigneeId: null,
+              fields:
+                kind === 'form'
+                  ? [
+                      {
+                        key: 'name',
+                        label: { $template: 'Имя {{ trigger.name }}' },
+                        kind: 'short_text',
+                      },
+                      {
+                        key: 'lines',
+                        label: 'Строки',
+                        kind: 'collection',
+                        columns: [
+                          {
+                            key: { $expr: '"amount"' },
+                            label: 'Сумма',
+                            kind: 'decimal',
+                          },
+                        ],
+                      },
+                    ]
+                  : [],
+            },
 });
 const invalid = ref(false);
 const revision = ref(0);
@@ -109,20 +186,28 @@ const app = createApp({
             kind === 'http' ? 'HTTP-запрос' : kind === 'read' ? 'Получить записи' : 'Согласование',
           ),
           h('section', { class: 'rounded-xl border border-default bg-default p-5' }, [
-            h(WorkflowNodeConfig, {
-              key: revision.value,
-              node: node.value,
-              sources,
-              objects,
-              nested: false,
-              trigger: { kind: 'create', object_key: 'WorkItem', config: {} },
-              onChange: (config: Record<string, unknown>) => {
-                node.value = { ...node.value, config };
-              },
-              onInvalid: (value: boolean) => {
-                invalid.value = value;
-              },
-            }),
+            kind === 'filters'
+              ? h(FilterBuilderEditor, {
+                  metadata,
+                  modelValue: standaloneFilters.value,
+                  'onUpdate:modelValue': (filters: Filter<unknown>[]) => {
+                    standaloneFilters.value = filters;
+                  },
+                })
+              : h(WorkflowNodeConfig, {
+                  key: revision.value,
+                  node: node.value,
+                  sources,
+                  objects,
+                  nested: false,
+                  trigger: { kind: 'create', object_key: 'WorkItem', config: {} },
+                  onChange: (config: Record<string, unknown>) => {
+                    node.value = { ...node.value, config };
+                  },
+                  onInvalid: (value: boolean) => {
+                    invalid.value = value;
+                  },
+                }),
           ]),
           h(
             UButton,

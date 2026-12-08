@@ -7,7 +7,9 @@ import { recordsPort } from '@core/runtime/ports';
 import { resourcePlanningPort } from '@core/resources/resource-planning';
 import ReservationEditor from '@core/resources/ReservationEditor.vue';
 
-vi.mock('@core/i18n/use-labels', () => ({ useLabels: () => ({ timeZone: ref('UTC') }) }));
+vi.mock('@core/i18n/use-labels', () => ({
+  useLabels: () => ({ timeZone: ref('UTC'), locale: ref('en'), t: (key: string) => key }),
+}));
 vi.mock('@core/records/use-record-queries', () => ({
   useObject: (key: () => string) => ({
     data: computed(() => (key() === 'Project' ? { objectId: 'crm-owner' } : undefined)),

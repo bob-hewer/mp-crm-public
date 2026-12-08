@@ -1,8 +1,90 @@
 @layer components {
+  :root {
+    --settings-field-width: 320px;
+  }
+
+  .settings-field-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, min(100%, var(--settings-field-width)));
+  }
+
+  .field-settings-body {
+    container-type: inline-size;
+  }
+
+  .field-settings-grid {
+    --field-cell-padding: 5px;
+    --field-control-width: calc(50cqi - 2 * var(--field-cell-padding));
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    align-items: start;
+    row-gap: 10px;
+  }
+
+  /* Insets belong to the cell, so an input, checkbox or action keeps its
+     native internal padding. Nested grids and the options editor own theirs. */
+  .field-settings-grid > * {
+    grid-column: span 2;
+    min-width: 0;
+    width: calc(100% - 2 * var(--field-cell-padding));
+    margin-inline: var(--field-cell-padding);
+  }
+
+  .field-settings-grid
+    > :is(section, fieldset, .field-settings-grid, .field-settings-wide, .col-span-full) {
+    grid-column: 1 / -1;
+    width: 100%;
+    margin-inline: 0;
+  }
+
+  .field-settings-grid > :is(p, .field-settings-heading) {
+    grid-column: 1 / -1;
+  }
+
+  .field-settings-action,
+  .field-settings-standalone {
+    width: min(100%, var(--field-control-width));
+  }
+
+  .field-settings-standalone {
+    margin-inline: var(--field-cell-padding);
+  }
+
+  .field-settings-conditions {
+    display: grid;
+    grid-template-columns: minmax(0, var(--field-control-width)) auto;
+    justify-content: start;
+    align-items: center;
+    padding-inline: var(--field-cell-padding);
+    row-gap: 12px;
+  }
+
+  @container (width < 32rem) {
+    .field-settings-grid {
+      --field-control-width: calc(100cqi - 2 * var(--field-cell-padding));
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+
+  /* A complete value, including any FieldGroup action segments, occupies one
+     settings column. Buttons in a toolbar and controls inside a segment retain
+     their intrinsic library sizing. */
+  .settings-field:not(.settings-field-group *, [data-slot='leading'] *, [data-slot='trailing'] *),
+  .settings-field-group:has(.settings-field):not(.settings-field-group *) {
+    width: min(var(--settings-field-width), 100%);
+    max-width: min(var(--settings-field-width), 100%);
+    min-width: 0;
+  }
+
   .permission-matrix table {
+    --permission-column-width: 144px;
     table-layout: fixed;
-    width: calc(176px + var(--permission-columns) * 144px);
-    min-width: calc(176px + var(--permission-columns) * 144px);
+    width: calc(176px + var(--permission-columns) * var(--permission-column-width));
+    min-width: calc(176px + var(--permission-columns) * var(--permission-column-width));
+  }
+
+  .permission-matrix table:has(td [role='combobox']) {
+    --permission-column-width: calc(var(--settings-field-width) + 24px);
   }
 
   .permission-matrix th:first-child {

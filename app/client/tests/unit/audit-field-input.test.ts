@@ -6,6 +6,9 @@ import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query';
 import ConditionValue from '@core/filters/ConditionValue.vue';
 import DynamicValueMenu from '@core/filters/DynamicValueMenu.vue';
 import RelationInput from '@core/relations/views/RelationInput.vue';
+import type { ConditionMetadata } from '@core/filters/condition-types';
+import type { FieldDescriptor } from '@core/metadata/contracts';
+import type { ExpressionMenuItem } from '@core/ui/expression-menu';
 import { compileFilters, type FilterDraft } from '@core/filters/filter-draft';
 import { fieldsPort, metadataPort, sessionPort } from '@core/runtime/ports';
 import { field, object, runtime } from './fixtures';
@@ -72,6 +75,21 @@ function global() {
     },
   };
 }
+function contextMenu(metadata: ConditionMetadata, field: FieldDescriptor, operator: string) {
+  let items: ExpressionMenuItem[] = [];
+  const wrapper = mount(DynamicValueMenu, {
+    props: { contextOnly: true, metadata, field, operator },
+    slots: {
+      default: (slot: { items: ExpressionMenuItem[] }) => {
+        items = slot.items;
+        return [];
+      },
+    },
+    global: global(),
+  });
+  cleanups.push(() => wrapper.unmount());
+  return { wrapper, items };
+}
 
 describe('audit author and schedule filter values', () => {
   it.each(['eq', 'in'] as const)(
@@ -104,29 +122,20 @@ describe('audit author and schedule filter values', () => {
     },
   );
 
-  it('offers current user and compatible authors without treating free text as an identity', async () => {
-    const wrapper = mount(DynamicValueMenu, {
-      props: { contextOnly: true, metadata, field: createdBy, operator: 'eq' },
-      global: global(),
-    });
-    cleanups.push(() => wrapper.unmount());
-    expect(wrapper.text()).toContain('updatedBy');
-    expect(wrapper.findAll('button').some((item) => item.text() === 'name')).toBe(false);
-    const current = wrapper
-      .findAll('button')
-      .find((item) => item.text() === 'Текущий пользователь');
-    expect(current).toBeDefined();
-    await current!.trigger('click');
+  it('offers current user and compatible authors without treating free text as an identity', () => {
+    const { wrapper, items } = contextMenu(metadata, createdBy, 'eq');
+    const labels = items.map((item) => item.label);
+    expect(labels).toContain('updatedBy');
+    expect(labels).not.toContain('name');
+    const current = items.find((item) => item.label === 'Текущий пользователь');
+    expect(current?.onSelect).toBeTypeOf('function');
+    current!.onSelect!(new Event('select'));
     expect(wrapper.emitted('change')).toEqual([[{ $context: 'current_user' }]]);
   });
 
   it('offers ordinary schedule fields as datetime expression operands', () => {
-    const wrapper = mount(DynamicValueMenu, {
-      props: { contextOnly: true, metadata, field: metadata.fields[3]!, operator: 'gte' },
-      global: global(),
-    });
-    cleanups.push(() => wrapper.unmount());
-    expect(wrapper.findAll('button').some((item) => item.text() === 'endsAt')).toBe(true);
+    const { items } = contextMenu(metadata, metadata.fields[3]!, 'gte');
+    expect(items.map((item) => item.label)).toContain('endsAt');
   });
 
   it.each(['createdBy', 'owner'])(
@@ -148,32 +157,18 @@ describe('audit author and schedule filter values', () => {
           },
         ],
       };
-      const wrapper = mount(DynamicValueMenu, {
-        props: {
-          contextOnly: true,
-          metadata: relationMetadata,
-          field: key === 'owner' ? owner : createdBy,
-          operator: 'eq',
-        },
-        global: global(),
-      });
-      cleanups.push(() => wrapper.unmount());
+      const { items } = contextMenu(relationMetadata, key === 'owner' ? owner : createdBy, 'eq');
+      const labels = items.map((item) => item.label);
       const unsupported = key === 'owner' ? 'createdBy' : 'owner';
-      expect(wrapper.findAll('button').some((item) => item.text() === unsupported)).toBe(false);
+      expect(labels).toContain('Текущий пользователь');
+      expect(labels).not.toContain(unsupported);
     },
   );
 
   it('does not offer current_record for scalar audit identities on User', () => {
-    const wrapper = mount(DynamicValueMenu, {
-      props: {
-        contextOnly: true,
-        metadata: { ...metadata, key: 'User' },
-        field: createdBy,
-        operator: 'eq',
-      },
-      global: global(),
-    });
-    cleanups.push(() => wrapper.unmount());
-    expect(wrapper.text()).not.toContain('Текущая запись');
+    const { items } = contextMenu({ ...metadata, key: 'User' }, createdBy, 'eq');
+    const labels = items.map((item) => item.label);
+    expect(labels).toContain('Текущий пользователь');
+    expect(labels).not.toContain('Текущая запись');
   });
 });

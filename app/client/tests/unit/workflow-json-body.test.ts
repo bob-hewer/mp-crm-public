@@ -31,11 +31,11 @@ it.each([
   await view.get('textarea').setValue('{"broken":');
   expect(view.emitted('invalid')?.at(-1)).toEqual([true]);
   expect(view.text()).not.toContain('Применить JSON');
-  expect(view.find('[role="alert"]').exists()).toBe(false);
+  expect(view.find('[data-slot="error"]').exists()).toBe(false);
   expect(view.emitted('invalid')?.at(-1)).toEqual([true]);
   attempted.value = true;
   await flushPromises();
-  expect(view.get('[role="alert"]').text()).toContain('Некорректный JSON');
+  expect(view.get('[data-slot="error"]').text()).toContain('Некорректный JSON');
   expect(view.get('textarea').element.value).toBe('{"broken":');
   expect(view.emitted('update:modelValue')).toBeUndefined();
   await view.get('textarea').setValue(JSON.stringify(value));
@@ -68,11 +68,11 @@ it('applies valid JSON while typing without replacing formatting or introducing 
   await view.get('textarea[aria-label="Body: JSON"]').setValue('{ "new": 42 }');
   expect(view.emitted('update:modelValue')?.at(-1)).toEqual([{ new: 42 }]);
   expect(view.emitted('invalid')?.at(-1)).toEqual([false]);
-  expect(view.find('[role="alert"]').exists()).toBe(false);
+  expect(view.find('[data-slot="error"]').exists()).toBe(false);
   await view.setProps({ modelValue: { new: 42 } });
   attempted.value = true;
   await flushPromises();
-  expect(view.find('[role="alert"]').exists()).toBe(false);
+  expect(view.find('[data-slot="error"]').exists()).toBe(false);
   expect(view.get('textarea').element.value).toBe('{ "new": 42 }');
   expect(view.get('textarea').attributes('rows')).toBe('1');
   expect(view.findAll('button')).toHaveLength(1); // The fx segment is the only action.

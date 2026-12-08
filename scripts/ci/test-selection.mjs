@@ -10,6 +10,7 @@ import {
   sourceArea,
 } from './test-model.mjs';
 import { publicationVersion } from './publish-release.mjs';
+import { initialPublicAlpha } from './previous-release.mjs';
 import { compareVersions, parseVersion, pythonVersion } from './version.mjs';
 
 export { classifyTest };
@@ -23,19 +24,24 @@ const purposes = ['targeted', 'integration', 'qualification'];
 export function releaseContext(candidateVersion, previousTag) {
   const { components, stage } = parseVersion(candidateVersion);
   const firstPublic = previousTag === null;
+  const alphaUpgrade = previousTag === initialPublicAlpha;
   let releaseType = 'major';
   if (!firstPublic) {
     if (typeof previousTag !== 'string' || !previousTag.startsWith('v'))
       throw new Error('Expected the previous public release tag or null');
     const previous = previousTag.slice(1);
     const parsed = parseVersion(previous);
-    if (parsed.stage || compareVersions(candidateVersion, previous) <= 0)
+    if (
+      (parsed.stage && !alphaUpgrade) ||
+      compareVersions(candidateVersion, previous) <= 0
+    )
       throw new Error(
         'Expected an earlier public release as the comparison base',
       );
-    releaseType = ['major', 'minor', 'patch'][
-      components.findIndex((value, i) => value !== parsed.components[i])
-    ];
+    if (!alphaUpgrade)
+      releaseType = ['major', 'minor', 'patch'][
+        components.findIndex((value, i) => value !== parsed.components[i])
+      ];
   }
   if (stage) {
     const purpose = {
@@ -43,7 +49,12 @@ export function releaseContext(candidateVersion, previousTag) {
       beta: 'integration',
       rc: 'qualification',
     }[stage];
-    return { releaseType: 'prerelease', purpose, firstPublic };
+    return {
+      releaseType: 'prerelease',
+      purpose,
+      firstPublic,
+      ...(alphaUpgrade && { requireUpgrade: true }),
+    };
   }
   return { releaseType, firstPublic };
 }
@@ -223,6 +234,7 @@ export function planChecks(paths, options = {}) {
     releaseType,
     purpose,
     firstPublic = false,
+    requireUpgrade = false,
     tests = inventory(root),
   } = options;
   if (
@@ -230,7 +242,8 @@ export function planChecks(paths, options = {}) {
     (releaseType !== undefined && !releaseTypes.includes(releaseType)) ||
     (purpose !== undefined &&
       (!purposes.includes(purpose) || releaseType !== 'prerelease')) ||
-    (target !== 'release' && (releaseType || purpose || firstPublic))
+    (target !== 'release' &&
+      (releaseType || purpose || firstPublic || requireUpgrade))
   )
     throw new Error('Invalid test selection target or release context');
   const release = target === 'release';
@@ -294,6 +307,7 @@ export function planChecks(paths, options = {}) {
         full ||
         affected ||
         (allCritical && priority === 'P0') ||
+        (operation === 'upgrade' && requireUpgrade) ||
         (operation === 'lifecycle' && runtime) ||
         (operation === 'release-install' && release)
       )

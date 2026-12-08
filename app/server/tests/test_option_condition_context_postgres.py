@@ -208,6 +208,50 @@ def test_related_source_field_acl_denies_resolver_and_redacts_metadata() -> None
     run_http_scenario(scenario)
 
 
+def test_draft_uuid_is_available_to_option_rules() -> None:
+    async def scenario(client: httpx.AsyncClient, harness: IdentityHarness) -> None:
+        case = await setup_access_scenario(client, harness)
+        draft_id = str(uuid4())
+        source = document()
+        fields = cast("dict[str, object]", source["fields"])
+        fields["choice"] = {
+            "type": "enum",
+            "config": {
+                "options": ["a", "b"],
+                "optionRules": [
+                    {
+                        "conditions": [
+                            {"field": "recordId", "op": "eq", "value": draft_id}
+                        ],
+                        "optionKeys": ["a"],
+                    },
+                    {"conditions": [], "optionKeys": ["b"]},
+                ],
+            },
+        }
+        await apply_test_definitions(harness, [source])
+        model_revision = await revision(harness, case.admin_id)
+        options = await client.post(
+            f"/api/options/{OBJECT}/choice/resolve",
+            headers=case.admin_headers,
+            json={"modelRevision": model_revision, "draftRecordId": draft_id},
+        )
+        assert options.status_code == HTTPStatus.OK, options.text
+        assert [item["key"] for item in options.json()["items"]] == ["a"]
+        created = await client.post(
+            f"/api/records/{OBJECT}",
+            headers=case.admin_headers,
+            json={
+                "modelRevision": model_revision,
+                "recordId": draft_id,
+                "values": {"name": "Draft option", "choice": "a"},
+            },
+        )
+        assert created.status_code == HTTPStatus.CREATED, created.text
+
+    run_http_scenario(scenario)
+
+
 def test_actor_operand_sees_canonical_default_owner_at_creation() -> None:
     async def scenario(harness: IdentityHarness) -> None:
         actor = await harness.bootstrap()

@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import UFormField from '@nuxt/ui/components/FormField.vue';
+import NumericInput from '@core/fields/views/NumericInput.vue';
 import { translateUi, useUiText } from '@core/i18n/ui-text';
 import { computed } from 'vue';
 import USelect from '@nuxt/ui/components/Select.vue';
@@ -71,34 +73,33 @@ function update(key: string, value: unknown) {
     <summary class="cursor-pointer font-medium">
       {{ uiText('automationsActionAndButtonSettings') }}
     </summary>
-    <div class="mt-4 grid gap-4 md:grid-cols-3">
-      <label
-        >{{ uiText('object')
-        }}<USelect
+    <div class="mt-4 grid gap-4 settings-field-grid">
+      <UFormField :label="uiText('object')">
+        <USelect
           :model-value="String(action['object_key'] ?? '')"
           :items="objects.map((object) => ({ value: object.key, label: object.key }))"
           :placeholder="uiText('trashSelectObject')"
           :aria-label="uiText('automationsActionObject')"
           @update:model-value="update('object_key', $event)"
-      /></label>
-      <label
-        >{{ uiText('automationsActionKey')
-        }}<UInput
+        />
+      </UFormField>
+      <UFormField :label="uiText('automationsActionKey')">
+        <UInput
           :model-value="String(action['key'] ?? '')"
           maxlength="64"
           :placeholder="uiText('actionKeyExample')"
           @update:model-value="update('key', $event)"
-      /></label>
-      <label
-        >{{ uiText('automationsButtonText')
-        }}<UInput
+        />
+      </UFormField>
+      <UFormField :label="uiText('automationsButtonText')">
+        <UInput
           :model-value="String(action['label'] ?? '')"
           maxlength="120"
           @update:model-value="update('label', $event)"
-      /></label>
-      <label
-        >{{ uiText('automationsLaunchMethod')
-        }}<USelect
+        />
+      </UFormField>
+      <UFormField :label="uiText('automationsLaunchMethod')">
+        <USelect
           :model-value="String(action['mode'] ?? 'button_api')"
           :items="[
             { value: 'button', label: uiText('automationsButton') },
@@ -107,10 +108,10 @@ function update(key: string, value: unknown) {
           ]"
           :aria-label="uiText('automationsLaunchMethod')"
           @update:model-value="update('mode', $event)"
-      /></label>
-      <label
-        >{{ uiText('automationsScope')
-        }}<USelect
+        />
+      </UFormField>
+      <UFormField :label="uiText('automationsScope')">
+        <USelect
           :model-value="String(scope)"
           :items="[
             { value: 'object', label: uiText('object') },
@@ -119,19 +120,18 @@ function update(key: string, value: unknown) {
           ]"
           :aria-label="uiText('automationsScope')"
           @update:model-value="update('scope', $event)"
-      /></label>
-      <div>
-        <span class="mb-1 block text-sm">{{ uiText('iconAndColor') }}</span
-        ><AppearancePicker
+        />
+      </UFormField>
+      <UFormField :label="uiText('iconAndColor')">
+        <AppearancePicker
           :icon="String(action['icon'] ?? 'bolt')"
           :color="String(action['color'] ?? '#3b82f6')"
           @update:icon="update('icon', $event)"
           @update:color="update('color', $event)"
         />
-      </div>
-      <label
-        >{{ uiText('automationsAppearance')
-        }}<USelect
+      </UFormField>
+      <UFormField :label="uiText('automationsAppearance')">
+        <USelect
           :model-value="String(action['variant'] ?? 'outline')"
           :items="[
             { value: 'outline', label: uiText('automationsOutline') },
@@ -142,10 +142,10 @@ function update(key: string, value: unknown) {
           ]"
           :aria-label="uiText('automationsButtonAppearance')"
           @update:model-value="update('variant', $event)"
-      /></label>
-      <label
-        >{{ uiText('automationsButtonStyle')
-        }}<USelect
+        />
+      </UFormField>
+      <UFormField :label="uiText('automationsButtonStyle')">
+        <USelect
           :model-value="action['icon_only'] === true ? 'icon' : 'full'"
           :items="[
             { value: 'full', label: uiText('automationsIconAndText') },
@@ -153,26 +153,19 @@ function update(key: string, value: unknown) {
           ]"
           :aria-label="uiText('automationsButtonStyle')"
           @update:model-value="update('icon_only', $event === 'icon')"
-      /></label>
-      <label
-        >{{ uiText('automationsPosition')
-        }}<UInput
-          type="number"
+        />
+      </UFormField>
+      <UFormField :label="uiText('automationsPosition')">
+        <NumericInput
           min="-100"
           max="100"
-          :model-value="Number(position)"
+          :model-value="String(position)"
           @update:model-value="update('position', Number($event))"
-      /></label>
+        />
+      </UFormField>
     </div>
     <p class="mt-3 text-xs text-muted">
       {{ uiText('automationsObjectActionsAppearInAllListViews') }}
     </p>
   </details>
 </template>
-<style scoped>
-label {
-  display: grid;
-  gap: 0.25rem;
-  font-size: 0.875rem;
-}
-</style>

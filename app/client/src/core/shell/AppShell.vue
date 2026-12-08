@@ -18,6 +18,7 @@ import SidePane from './SidePane.vue';
 import { provideBreadcrumbs } from './breadcrumb-context';
 import { RouterLink, RouterView, useRoute } from 'vue-router';
 import UButton from '@nuxt/ui/components/Button.vue';
+import UTextarea from '@nuxt/ui/components/Textarea.vue';
 import RecordCardHeader from '@core/records/views/RecordCardHeader.vue';
 import { useSession } from '@core/auth/use-session';
 import { useLabels } from '@core/i18n/use-labels';
@@ -458,11 +459,13 @@ watch(
                 {{ uiText('shellMessagesWillAppearHere') }}
               </div>
               <div class="chat-pane-composer">
-                <textarea
+                <UTextarea
                   disabled
+                  size="sm"
+                  class="w-full"
                   :aria-label="uiText('shellMessage')"
                   :placeholder="uiText('shellChatIsCurrentlyUnavailable')"
-                  rows="2"
+                  :rows="2"
                 />
               </div>
             </SidePane>

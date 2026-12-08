@@ -1,10 +1,9 @@
 <script setup lang="ts">
 import USelect from '@nuxt/ui/components/Select.vue';
+import USelectMenu from '@nuxt/ui/components/SelectMenu.vue';
 import UCheckbox from '@nuxt/ui/components/Checkbox.vue';
 import USwitch from '@nuxt/ui/components/Switch.vue';
 import { computed } from 'vue';
-import AppIcon from '@core/ui/AppIcon.vue';
-import ClearValueButton from '@core/ui/ClearValueButton.vue';
 import { useControlFocus } from '@core/ui/use-control-focus';
 import { booleanMode, booleanNullable } from '../handlers/boolean-handler';
 import type { ControlProps } from './control-props';
@@ -27,12 +26,12 @@ const { t } = useLabels();
 <template>
   <div
     v-if="mode !== 'select'"
-    class="boolean-control flex h-8 items-center px-2.5"
-    :class="{ 'boolean-control--readonly': readOnly }"
+    class="boolean-control flex items-center px-2.5"
+    :class="[size === 'md' ? 'h-8' : 'h-7', { 'boolean-control--readonly': readOnly }]"
   >
     <component
       :is="mode === 'checkbox' ? UCheckbox : USwitch"
-      size="md"
+      :size="size"
       :id="id"
       :model-value="input === true"
       :disabled="disabled || readOnly"
@@ -42,10 +41,24 @@ const { t } = useLabels();
       @update:model-value="emit('change', $event === true)"
     />
   </div>
-  <USelect
+  <component
     v-else
-    size="md"
+    :is="nullable ? USelectMenu : USelect"
+    role="combobox"
+    v-bind="
+      nullable
+        ? {
+            searchInput: false,
+            valueKey: 'value',
+            clear: !disabled && { 'aria-label': t('clear') },
+            ui: { clear: 'text-muted' },
+          }
+        : {}
+    "
+    :size="size"
     :variant="controls.variant('selection')"
+    :color="invalid ? 'error' : undefined"
+    :highlight="invalid || controls.isActive('selection')"
     :id="id"
     :model-value="input === true ? 'yes' : input === false ? 'no' : undefined"
     :items="[
@@ -59,21 +72,9 @@ const { t } = useLabels();
     class="w-full"
     @focusin="controls.focus('selection')"
     @focusout="controls.blur('selection', $event)"
-    @update:model-value="emit('change', $event === 'yes')"
-  >
-    <template #default>{{ input === true ? t('yes') : input === false ? t('no') : '' }}</template>
-    <template #trailing>
-      <ClearValueButton
-        v-if="nullable && controls.isActive('selection') && !disabled"
-        class="pointer-events-auto"
-        data-control-action="selection"
-        @pointerdown.stop
-        @clear="emit('change', '')"
-        @blur="controls.blur('selection', $event)"
-      />
-      <AppIcon name="chevron-down" :size="16" />
-    </template>
-  </USelect>
+    @clear="nullable && emit('change', '')"
+    @update:model-value="emit('change', $event == null ? '' : $event === 'yes')"
+  />
 </template>
 <style scoped>
 .boolean-control--readonly :deep([data-slot='root']),

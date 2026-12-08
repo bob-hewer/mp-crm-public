@@ -13,6 +13,7 @@ import { HttpClient } from '@core/http/http-client';
 import { RequestEpoch } from '@core/http/request-epoch';
 import type { IHttpClient } from '@core/http/i-http-client';
 import RelationInput from '@core/relations/views/RelationInput.vue';
+import PageMessageHost from '@core/ui/PageMessageHost.vue';
 import RecordCreate from '@core/records/views/RecordCreate.vue';
 import { userCreation } from '@platform/identity/application/user-creation';
 import { identityPort } from '@platform/identity/ports';
@@ -78,6 +79,7 @@ const app = createApp(
                     draft.value = (event.target as HTMLInputElement).value;
                   },
                 }),
+                h(PageMessageHost),
                 h(RelationInput, { metadata, relation, field: owner, modelValue: null }),
                 h(CreateUserDialog, {
                   open: invitationOpen.value,

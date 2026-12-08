@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import FieldTheme from '@core/fields/FieldTheme.vue';
 import { useUiText } from '@core/i18n/ui-text';
 import { useQueryClient } from '@tanstack/vue-query';
 import { invalidateConfiguration } from '@core/query/invalidation';
@@ -221,114 +222,116 @@ async function preparePipeline() {
 }
 </script>
 <template>
-  <UModal
-    :open="!columnMove || !!draft.loaded.error.value"
-    :title="
-      section === 'displayFields'
-        ? uiText('recordsVisibleFields')
-        : section === 'columns'
-          ? uiText('addColumn')
-          : section === 'settings'
-            ? uiText('recordsViewSettings')
-            : section === 'field'
-              ? uiText('settingsColorByField')
-              : uiText('settingsColorByConditions')
-    "
-    :dismissible="!busy"
-    :ui="{
-      content:
-        section === 'displayFields' ? 'sm:max-w-[min(46rem,calc(100vw-2rem))]' : 'sm:max-w-3xl',
-    }"
-    @update:open="!$event && emit('close')"
-  >
-    <template #body>
-      <ErrorState
-        v-if="draft.loaded.error.value"
-        :error="draft.loaded.error.value"
-        @retry="draft.reload"
-      />
-      <LoadingState v-else-if="!entity" />
-      <template v-else>
-        <DisplayLayoutFields
-          v-if="section === 'displayFields' && view !== 'calendar'"
-          :metadata="metadata"
-          :bundle="bundleDraft ?? draft.bundle.value!"
-          :kind="view === 'table' ? 'list' : 'kanban'"
-          @change="stageBundle"
-        />
-        <DisplayFieldsPicker
-          v-else-if="section === 'displayFields'"
-          v-model="calendarFields"
-          :metadata="metadata"
-          cards
-        />
-        <KanbanLayoutColumns
-          v-else-if="section === 'columns'"
-          :entity="entity"
-          :bundle="bundleDraft ?? draft.bundle.value!"
-          add-only
-          :in-flight="busy || !!bundleDraft"
-          :column-position="columnPosition"
-          :prepare-pipeline="preparePipeline"
-          @change="stageBundle"
-          @pipeline-change="
-            invalidateConfiguration(cache);
-            draft.reload();
-            emit('close');
-          "
-        />
-        <ViewSettingsEditor
-          v-else-if="section === 'settings'"
-          :entity="entity"
-          :bundle="draft.bundle.value!"
-          :envelope-fields="draft.capabilities.data.value?.envelopeFields"
-          :view="view"
-          @change="entity = $event"
-        />
-        <ColoringEditor
-          v-else
-          :metadata="metadata"
-          :mode="section"
-          :model-value="coloring"
-          @update:model-value="color"
-        />
-        <UButton
-          v-if="section === 'settings' && view === 'kanban' && pipelineStatus"
-          variant="outline"
-          color="neutral"
-          icon="i-tabler-gauge"
-          @click="editBoardWip = true"
-          >{{ uiText('settingsBoardWIPLimits') }}</UButton
-        >
-        <ColumnRuleDialog
-          v-if="editBoardWip && pipelineStatus"
-          :object-key="metadata.key"
-          :status-field="pipelineStatus"
-          :prepare="preparePipeline"
-          rule="boardWip"
-          :label="uiText('recordsLimitsForTheSelectedStageModel')"
-          @close="editBoardWip = false"
-        />
-        <ErrorState v-if="draft.saveError.value" :error="draft.saveError.value" />
-      </template>
-    </template>
-    <template #footer
-      ><UButton
-        v-if="!draft.layoutEditing?.value"
-        color="neutral"
-        variant="ghost"
-        :disabled="busy"
-        @click="emit('close')"
-        >{{ uiText('cancel') }}</UButton
-      >
-      <UButton
-        v-if="section !== 'columns' || bundleDraft"
-        class="ml-auto"
-        :loading="busy"
-        :disabled="!entity || (view === 'calendar' && calendarFields.length > 30)"
-        @click="save"
-        >{{ draft.layoutEditing?.value ? uiText('completed') : uiText('save') }}</UButton
-      ></template
+  <FieldTheme size="md" settings>
+    <UModal
+      :open="!columnMove || !!draft.loaded.error.value"
+      :title="
+        section === 'displayFields'
+          ? uiText('recordsVisibleFields')
+          : section === 'columns'
+            ? uiText('addColumn')
+            : section === 'settings'
+              ? uiText('recordsViewSettings')
+              : section === 'field'
+                ? uiText('settingsColorByField')
+                : uiText('settingsColorByConditions')
+      "
+      :dismissible="!busy"
+      :ui="{
+        content:
+          section === 'displayFields' ? 'sm:max-w-[min(46rem,calc(100vw-2rem))]' : 'sm:max-w-3xl',
+      }"
+      @update:open="!$event && emit('close')"
     >
-  </UModal>
+      <template #body>
+        <ErrorState
+          v-if="draft.loaded.error.value"
+          :error="draft.loaded.error.value"
+          @retry="draft.reload"
+        />
+        <LoadingState v-else-if="!entity" />
+        <template v-else>
+          <DisplayLayoutFields
+            v-if="section === 'displayFields' && view !== 'calendar'"
+            :metadata="metadata"
+            :bundle="bundleDraft ?? draft.bundle.value!"
+            :kind="view === 'table' ? 'list' : 'kanban'"
+            @change="stageBundle"
+          />
+          <DisplayFieldsPicker
+            v-else-if="section === 'displayFields'"
+            v-model="calendarFields"
+            :metadata="metadata"
+            cards
+          />
+          <KanbanLayoutColumns
+            v-else-if="section === 'columns'"
+            :entity="entity"
+            :bundle="bundleDraft ?? draft.bundle.value!"
+            add-only
+            :in-flight="busy || !!bundleDraft"
+            :column-position="columnPosition"
+            :prepare-pipeline="preparePipeline"
+            @change="stageBundle"
+            @pipeline-change="
+              invalidateConfiguration(cache);
+              draft.reload();
+              emit('close');
+            "
+          />
+          <ViewSettingsEditor
+            v-else-if="section === 'settings'"
+            :entity="entity"
+            :bundle="draft.bundle.value!"
+            :envelope-fields="draft.capabilities.data.value?.envelopeFields"
+            :view="view"
+            @change="entity = $event"
+          />
+          <ColoringEditor
+            v-else
+            :metadata="metadata"
+            :mode="section"
+            :model-value="coloring"
+            @update:model-value="color"
+          />
+          <UButton
+            v-if="section === 'settings' && view === 'kanban' && pipelineStatus"
+            variant="outline"
+            color="neutral"
+            icon="i-tabler-gauge"
+            @click="editBoardWip = true"
+            >{{ uiText('settingsBoardWIPLimits') }}</UButton
+          >
+          <ColumnRuleDialog
+            v-if="editBoardWip && pipelineStatus"
+            :object-key="metadata.key"
+            :status-field="pipelineStatus"
+            :prepare="preparePipeline"
+            rule="boardWip"
+            :label="uiText('recordsLimitsForTheSelectedStageModel')"
+            @close="editBoardWip = false"
+          />
+          <ErrorState v-if="draft.saveError.value" :error="draft.saveError.value" />
+        </template>
+      </template>
+      <template #footer
+        ><UButton
+          v-if="!draft.layoutEditing?.value"
+          color="neutral"
+          variant="ghost"
+          :disabled="busy"
+          @click="emit('close')"
+          >{{ uiText('cancel') }}</UButton
+        >
+        <UButton
+          v-if="section !== 'columns' || bundleDraft"
+          class="ml-auto"
+          :loading="busy"
+          :disabled="!entity || (view === 'calendar' && calendarFields.length > 30)"
+          @click="save"
+          >{{ draft.layoutEditing?.value ? uiText('completed') : uiText('save') }}</UButton
+        ></template
+      >
+    </UModal>
+  </FieldTheme>
 </template>

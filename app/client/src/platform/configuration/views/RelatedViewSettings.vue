@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import UFormField from '@nuxt/ui/components/FormField.vue';
 import { useUiText } from '@core/i18n/ui-text';
 import { computed } from 'vue';
 import DisplayFieldsPicker from '@core/records/views/DisplayFieldsPicker.vue';
@@ -132,20 +133,21 @@ function toggle(view: RelationView['views'][number], checked: boolean | 'indeter
         @update:model-value="patch({ cardFields: $event })"
       />
     </section>
-    <label v-if="showSettings" class="grid gap-1 text-sm min-w-0"
-      >{{ uiText('sort') }}
-      <USelect
-        :items="sortableFields"
-        :key="modelValue.sort?.field ?? '__default'"
-        :model-value="modelValue.sort?.field"
-        class="min-w-0 w-full"
-        :ui="{ base: 'min-w-0 w-full', value: 'truncate min-w-0' }"
-        :placeholder="uiText('default')"
-        @update:model-value="sortField"
-      />
+    <div v-if="showSettings" class="grid min-w-0 gap-1">
+      <UFormField size="md" :label="uiText('sort')">
+        <USelect
+          :items="sortableFields"
+          :key="modelValue.sort?.field ?? '__default'"
+          :model-value="modelValue.sort?.field"
+          class="min-w-0 w-full"
+          :ui="{ base: 'min-w-0 w-full', value: 'truncate min-w-0' }"
+          :placeholder="uiText('default')"
+          @update:model-value="sortField"
+        />
+      </UFormField>
       <UButton
         v-if="modelValue.sort"
-        size="xs"
+        size="md"
         variant="ghost"
         color="neutral"
         @click="clearSort"
@@ -153,6 +155,8 @@ function toggle(view: RelationView['views'][number], checked: boolean | 'indeter
       >
       <USelect
         v-if="modelValue.sort"
+        size="md"
+        :aria-label="uiText('order')"
         class="min-w-0 w-full"
         :model-value="modelValue.sort.direction"
         :items="[
@@ -165,6 +169,6 @@ function toggle(view: RelationView['views'][number], checked: boolean | 'indeter
           })
         "
       />
-    </label>
+    </div>
   </div>
 </template>

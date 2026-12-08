@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import UFormField from '@nuxt/ui/components/FormField.vue';
 import { translateUi, useUiText } from '@core/i18n/ui-text';
 
 import { computed, ref, shallowRef, watch } from 'vue';
@@ -527,22 +528,22 @@ watch(options, (value) => (currentOptions.value = value), { flush: 'post' });
         >
         <template #content
           ><div class="grid w-64 gap-3 p-3">
-            <label class="grid gap-1 text-xs"
-              >{{ uiText('resourcesTaskRelation')
-              }}<USelect
+            <UFormField :label="uiText('resourcesTaskRelation')">
+              <USelect
                 v-model="taskFilter"
                 :items="taskFilterItems"
                 :aria-label="uiText('resourcesTaskRelation')"
-            /></label>
-            <label v-if="!targetId" class="grid gap-1 text-xs"
-              >{{ uiText('recordsResources')
-              }}<USelect
+              />
+            </UFormField>
+            <UFormField v-if="!targetId" :label="uiText('recordsResources')">
+              <USelect
                 v-model="chosen"
                 multiple
                 :items="candidates"
                 :placeholder="uiText('resourcesAllResources')"
                 :aria-label="uiText('recordsResources')"
-            /></label></div
+              />
+            </UFormField></div
         ></template>
       </UPopover>
       <div class="grow flex min-w-0 justify-center">

@@ -1,6 +1,6 @@
 """Resolve structured mappings through the bounded, typed expression language."""
 
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import date, datetime
 from decimal import Decimal
 from fractions import Fraction
@@ -13,8 +13,8 @@ from mp_crm.calculations.ast_nodes import Expression
 from mp_crm.calculations.errors import CalculationError
 from mp_crm.calculations.interpreter import Budget
 from mp_crm.calculations.numeric import decimal_text
-from mp_crm.calculations.value_codec import output
-from mp_crm.core.workflows.errors import invalid
+from mp_crm.calculations.value_codec import output, template_text
+from mp_crm.core.workflows.errors import WorkflowConfigurationError, invalid
 from mp_crm.core.workflows.expressions import (
     evaluate,
     expression,
@@ -29,6 +29,7 @@ from mp_crm.core.workflows.expressions import (
 )
 from mp_crm.core.workflows.value_types import ValueType, decode_type
 from mp_crm.records.codec import decode, encode
+from mp_crm.records.errors import fail_value
 from mp_crm.records.models import FieldDefinition
 from mp_crm.records.value_predicate import value_matches
 
@@ -37,8 +38,32 @@ __all__ = ["condition", "resolve", "resolve_bound", "symbolic"]
 JSON_VALUE: TypeAdapter[JsonValue] = TypeAdapter(JsonValue)
 
 
+@dataclass(frozen=True)
+class _ExpressionContext:
+    values: dict[str, JsonValue]
+    sources: dict[str, ValueType] | None = None
+
+
 def resolve(value: JsonValue, context: dict[str, JsonValue]) -> JsonValue:
     return resolve_bound(value, context)
+
+
+def resolve_input_bindings(
+    bindings: dict[str, JsonValue],
+) -> dict[str, JsonValue]:
+    """Resolve explicit manual inputs before a workflow context exists."""
+    budget = Budget()
+    context = _ExpressionContext({}, {})
+    result: dict[str, JsonValue] = {}
+    try:
+        for key, value in bindings.items():
+            budget.spend()
+            if mapping_kind(value) not in {"$expr", "$template"}:
+                fail_value("Manual input bindings require an expression or template")
+            result[key] = _mapping(value, context, None, budget, strict_arithmetic=True)
+    except (CalculationError, WorkflowConfigurationError) as error:
+        fail_value(str(error))
+    return result
 
 
 def resolve_bound(
@@ -53,7 +78,9 @@ def resolve_bound(
         if isinstance(raw_targets, dict):
             targets = {key: decode_type(item) for key, item in raw_targets.items()}
     try:
-        return _resolve(value, _context(context), sources, targets, "", Budget())
+        return _resolve(
+            value, _ExpressionContext(_context(context), sources), targets, "", Budget()
+        )
     except CalculationError as error:
         return invalid(str(error))
 
@@ -98,10 +125,9 @@ def _read(reference: str, context: dict[str, JsonValue]) -> JsonValue:
     return current
 
 
-def _resolve(  # noqa: PLR0913 - one bounded recursive traversal of an authored value.
+def _resolve(
     value: JsonValue,
-    context: dict[str, JsonValue],
-    sources: dict[str, ValueType] | None,
+    context: _ExpressionContext,
     targets: dict[str, ValueType],
     path: str,
     budget: Budget,
@@ -109,21 +135,17 @@ def _resolve(  # noqa: PLR0913 - one bounded recursive traversal of an authored 
     budget.spend()
     tag = mapping_kind(value)
     if tag == "$ref":
-        return _read(mapping_source(value), context)
+        return _read(mapping_source(value).source, context.values)
     if tag in {"$expr", "$template"}:
-        return _mapping(value, context, sources, targets.get(path), budget)
+        return _mapping(value, context, targets.get(path), budget)
     if isinstance(value, dict):
         return {
-            key: _resolve(
-                item, context, sources, targets, f"{path}.{key}".lstrip("."), budget
-            )
+            key: _resolve(item, context, targets, f"{path}.{key}".lstrip("."), budget)
             for key, item in value.items()
         }
     if isinstance(value, list):
         return [
-            _resolve(
-                item, context, sources, targets, f"{path}.{index}".lstrip("."), budget
-            )
+            _resolve(item, context, targets, f"{path}.{index}".lstrip("."), budget)
             for index, item in enumerate(value)
         ]
     return value
@@ -131,43 +153,45 @@ def _resolve(  # noqa: PLR0913 - one bounded recursive traversal of an authored 
 
 def _mapping(
     value: JsonValue,
-    context: dict[str, JsonValue],
-    sources: dict[str, ValueType] | None,
+    context: _ExpressionContext,
     target: ValueType | None,
     budget: Budget,
+    *,
+    strict_arithmetic: bool = False,
 ) -> JsonValue:
-    raw = {path: _read(path, context) for path in mapping_references(value)}
+    raw = {path: _read(path, context.values) for path in mapping_references(value)}
     types = (
-        sources
-        if sources is not None
+        context.sources
+        if context.sources is not None
         else {path: _runtime_type(item) for path, item in raw.items()}
     )
     result_type = mapping_type(value, types)
     if target and not expression_compatible(result_type, target):
         return invalid(f"Incompatible workflow expression → {target.kind}")
     decoded = {path: _decode(item, types[path]) for path, item in raw.items()}
-    source = mapping_source(value)
+    authored = mapping_source(value)
+    strict_arithmetic = strict_arithmetic or authored.strict_arithmetic
     if mapping_kind(value) == "$expr":
         return _wire(
-            evaluate(expression(source), decoded, budget), target or result_type
+            evaluate(
+                expression(authored.program_source),
+                decoded,
+                budget,
+                strict_arithmetic=strict_arithmetic,
+            ),
+            target or result_type,
         )
     chunks: list[str] = []
-    for chunk in template(source):
+    for chunk in template(authored.source):
         if isinstance(chunk, Expression):
-            item = _wire(evaluate(chunk, decoded, budget), infer(chunk, types))
-            chunks.append(_template_text(item))
+            item = _wire(
+                evaluate(chunk, decoded, budget, strict_arithmetic=strict_arithmetic),
+                infer(chunk, types),
+            )
+            chunks.append(template_text(item))
         else:
             chunks.append(chunk)
     return "".join(chunks)
-
-
-def _template_text(value: JsonValue) -> str:
-    if isinstance(value, (dict, list)):
-        message = "Template expressions require scalar values"
-        raise CalculationError(message)
-    if value is None:
-        return ""
-    return str(value).lower() if isinstance(value, bool) else str(value)
 
 
 def _runtime_type(value: JsonValue) -> ValueType:

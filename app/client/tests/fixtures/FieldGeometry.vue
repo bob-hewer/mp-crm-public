@@ -3,6 +3,7 @@ import { nextTick, ref, computed, provide, watch, type Ref } from 'vue';
 import { useLayoutEditorMode } from '@core/shell/use-layout-editor-mode';
 import LayoutEditorActions from '@platform/configuration/views/LayoutEditorActions.vue';
 import UApp from '@nuxt/ui/components/App.vue';
+import UInputTags from '@nuxt/ui/components/InputTags.vue';
 import RecordForm from '@core/forms/RecordForm.vue';
 import RecordDraftScope from '@core/forms/RecordDraftScope.vue';
 import LayoutRenderer from '@core/layouts/LayoutRenderer.vue';
@@ -126,6 +127,7 @@ function geometryLayout() {
             id: 'geometry-primary-url',
             kind: 'field',
             field: 'urls',
+            collectionStyle: chipsDemo.value ? 'chips' : undefined,
             x: 0,
             y: 0,
             width: 12,
@@ -218,6 +220,7 @@ const record = computed(() => ({
     <main class="page page--wide">
       <div class="flex flex-wrap gap-4">
         <button id="chips-demo" @click="chipsDemo = true">Relation chips</button>
+        <UInputTags v-if="chipsDemo" id="library-tags" :model-value="['Contact 1']" size="sm" />
         <button id="schedule-demo" @click="scheduleDemo = true">Schedule inputs</button>
         <CalendarScheduleFields
           v-if="scheduleDemo"

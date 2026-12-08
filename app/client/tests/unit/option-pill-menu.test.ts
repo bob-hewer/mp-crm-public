@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { expect, it } from 'vitest';
-import { mount } from '@vue/test-utils';
+import { flushPromises, mount } from '@vue/test-utils';
 import OptionPillMenu from '@core/ui/OptionPillMenu.vue';
 
 const options = [
@@ -67,12 +67,14 @@ it.each(['pointerdown', 'click', 'keydown'])(
 );
 it('keeps multiple choices open, and does not clear the last required option', async () => {
   const wrapper = render(true, true);
-  await wrapper.get('.table-enum-selected').trigger('click');
+  await flushPromises();
+  const remove = wrapper.get<HTMLButtonElement>('[data-slot=itemDelete]');
+  expect(remove.element.disabled).toBe(true);
+  await remove.trigger('click');
   expect(wrapper.emitted('change')).toBeUndefined();
-  await wrapper
-    .findAll('button')
-    .find((button) => button.text() === 'Second')!
-    .trigger('click');
+  const input = wrapper.get('input[role=combobox]');
+  await input.setValue('Second');
+  await input.trigger('keydown', { key: 'Enter' });
   expect(wrapper.emitted('change')).toEqual([[['a', 'b']]]);
   expect(wrapper.emitted('update:open')).toBeUndefined();
   wrapper.unmount();

@@ -25,6 +25,7 @@ from tests.test_auth_postgres import login_client, run_http_scenario
 from tests.test_option_catalogs import catalog_bundle
 from tests.test_task_context_postgres import context_entity
 from tests.test_task_deadline_postgres import TaskTestRecords
+from tests.test_unique_field_sets_postgres import prepare
 
 if TYPE_CHECKING:
     import httpx
@@ -528,3 +529,39 @@ def test_factory_contact_field_selection_uses_the_accepted_schema() -> None:  # 
 
     run_http_scenario(source)
     run_http_scenario(destination)
+
+
+def test_backup_preview_reports_duplicate_payment_allocation() -> None:
+    async def scenario(client: httpx.AsyncClient, harness: IdentityHarness) -> None:
+        api, line, payment, _ = await prepare(client, harness)
+        item = await api.create(
+            "PaymentItem", payment=payment.id, serviceItem=line.id, amount="1.00"
+        )
+        section = "records:PaymentItem"
+        base = "/api/admin/backup"
+        export = await client.post(base + "/export", json={"selection": [section]})
+        assert export.status_code == HTTPStatus.OK, export.text
+        rows = json.loads(decode_archive(export.content)[section])
+        duplicate = rows[item.id]
+        incoming = str(uuid4())
+        duplicate["identity"]["id"] = incoming
+        duplicate["values"].update(record_id=incoming, name="Another allocation")
+        for edges in duplicate["relations"].values():
+            for edge in edges:
+                edge["source_id"] = incoming
+        archive = encode_archive({section: pack_json({incoming: duplicate})})
+        payload = {
+            "selection": [section],
+            "archive": base64.b64encode(archive).decode(),
+        }
+        preview = await client.post(base + "/preview", json=payload)
+        assert preview.status_code == HTTPStatus.OK, preview.text
+        assert any(
+            issue["reason"] == "uniqueConflict" and issue["field"] == "paymentLine"
+            for issue in preview.json()["issues"]
+        ), preview.text
+        rejected = await client.post(base + "/restore", json=payload)
+        assert rejected.status_code == HTTPStatus.UNPROCESSABLE_ENTITY, rejected.text
+        await api.check(payment, amount=100)
+
+    run_http_scenario(scenario)

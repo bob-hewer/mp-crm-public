@@ -9,6 +9,7 @@ if TYPE_CHECKING:
     from uuid import UUID
 
     from mp_crm.records.models import ObjectDefinition
+    from mp_crm.records.query import RecordQueryPlan
     from mp_crm.relations.models import (
         RecordReference,
         RelationDefinition,
@@ -69,6 +70,7 @@ class RelatedToBatch:
 class RelationCandidates:
     endpoint: RelationEndpoint
     excluded: tuple[RecordReference, ...] = ()
+    unique_conflicts: tuple[RecordQueryPlan, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

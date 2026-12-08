@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import UFormField from '@nuxt/ui/components/FormField.vue';
 import { translateUi, useUiText } from '@core/i18n/ui-text';
 import { computed, ref, watch } from 'vue';
 import { useQuery } from '@tanstack/vue-query';
@@ -264,8 +265,10 @@ defineExpose({ save, busy, reset });
           uiText('identityRemoveUnusedPermissions')
         }}</UButton>
       </div>
-      <label class="flex items-center gap-3 font-semibold">
-        {{ uiText('identityModuleAccess') }}
+      <UFormField
+        class="flex flex-wrap items-center gap-3 font-semibold"
+        :label="uiText('identityModuleAccess')"
+      >
         <USelect
           :aria-label="uiText('identityModuleAccess')"
           :items="moduleChoices"
@@ -273,7 +276,7 @@ defineExpose({ save, busy, reset });
           :disabled="!editing || busy"
           @update:model-value="setRoleModule"
         />
-      </label>
+      </UFormField>
       <h4 class="font-semibold">{{ uiText('administration') }}</h4>
       <div class="data-surface table-scroll permission-matrix permission-matrix--administration">
         <table style="--permission-columns: 4">

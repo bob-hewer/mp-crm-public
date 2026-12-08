@@ -6,6 +6,7 @@ from sqlalchemy import and_, delete, func, or_, select
 
 from mp_crm.calculations.catalogue import CalculationCatalogue
 from mp_crm.calculations.errors import CalculationError, CalculationLimitError
+from mp_crm.calculations.expression_state import template_revision
 from mp_crm.calculations.i_runtime import ICalculationRuntime
 from mp_crm.core.execution.context import current_context
 from mp_crm.core.execution.errors import ExecutionValidationError
@@ -66,6 +67,34 @@ class CalculationRebuild:
 
         await notify_records(self._uow.session, {object_key: None}, relations={})
 
+    @staticmethod
+    def _check_revision(
+        catalogue: CalculationCatalogue,
+        object_key: str,
+        field_key: str,
+        payload: dict[str, object],
+    ) -> bool:
+        field_identity = payload.get("fieldIdentity")
+        if field_identity is not None:
+            node = catalogue.nodes.get((object_key, field_key))
+            template = node.spec.template if node is not None else None
+            if (
+                template is None
+                or str(catalogue.field(object_key, field_key).id) != field_identity
+                or template_revision(template) != payload.get("templateRevision")
+            ):
+                message = "Expression changed; start a new rebuild"
+                raise CalculationError(message)
+        else:
+            if (object_key, field_key) not in catalogue.nodes:
+                message = "Select an active calculated field"
+                raise CalculationError(message)
+            expected = rebuild_payload(catalogue, object_key, field_key, force=True)
+            if expected["revision"] != payload.get("revision"):
+                message = "Calculation definition changed; start a new rebuild"
+                raise CalculationError(message)
+        return field_identity is not None
+
     async def batch(self, payload: dict[str, object]) -> JobBatchResult:
         object_key, field_key = payload.get("objectKey"), payload.get("fieldKey")
         cursor, processed = payload.get("cursor"), payload.get("processed")
@@ -75,16 +104,14 @@ class CalculationRebuild:
             or type(processed) is not int
         ):
             raise ExecutionValidationError
-        expected = await self.prepare(object_key, field_key)
-        if expected["revision"] != payload.get("revision"):
-            message = "Calculation definition changed; start a new rebuild"
-            raise CalculationError(message)
         catalogue = await self._runtime.catalogue()
+        retype = self._check_revision(catalogue, object_key, field_key, payload)
         definition = catalogue.objects[object_key]
         statement = select(identity_table.c.id).where(
             identity_table.c.object_id == definition.id,
-            identity_table.c.deleted_at.is_(None),
         )
+        if not retype:
+            statement = statement.where(identity_table.c.deleted_at.is_(None))
         if cursor is not None:
             if not isinstance(cursor, str):
                 raise ExecutionValidationError
@@ -100,22 +127,32 @@ class CalculationRebuild:
         source = CalculationDataSource(
             self._uow.session, catalogue, registry=self._registry
         )
-        selected = await _materialize_batch(
+        selected, changed = await _materialize_batch(
             source,
             catalogue,
             (object_key, field_key),
             selected,
             force=payload.get("force") is True,
         )
-        references = frozenset(RecordReference(object_key, item) for item in selected)
+        affected = (
+            tuple(
+                item
+                for item in selected
+                if RecordReference(object_key, item) in changed
+            )
+            if catalogue.nodes[(object_key, field_key)].spec.template is not None
+            else selected
+        )
+        references = frozenset(RecordReference(object_key, item) for item in affected)
         fields = {reference: frozenset({field_key}) for reference in references}
         # Descendants evaluate through the canonical owner, preserving lookup modes.
-        await self._runtime.changed(references, references, changed_fields=fields)
-        await notify_records(
-            self._uow.session,
-            {object_key: [str(item) for item in selected]},
-            relations={},
-        )
+        if references:
+            await self._runtime.changed(references, references, changed_fields=fields)
+            await notify_records(
+                self._uow.session,
+                {object_key: [str(item) for item in affected]},
+                relations={},
+            )
         completed = processed + len(selected)
         total = payload.get("total")
         if total is None:
@@ -179,28 +216,28 @@ async def _materialize_batch(
     selected: tuple[UUID, ...],
     *,
     force: bool,
-) -> tuple[UUID, ...]:
+) -> tuple[tuple[UUID, ...], frozenset[RecordReference]]:
     object_key, field_key = field
     while True:
         references = frozenset(RecordReference(object_key, item) for item in selected)
         fields = {reference: frozenset({field_key}) for reference in references}
         try:
-            # Materialization evaluates all roots before any derived writes.
-            # Shrink only aggregate work; a single over-budget root still fails.
-            await materialize(
-                source,
-                catalogue,
-                MaterializationPlan(
-                    references=references,
-                    fields=fields,
-                    force_fields=frozenset({(object_key, field_key)})
-                    if force
-                    else frozenset(),
-                ),
-            )
+            # Shrinking an over-budget batch must also discard number allocations.
+            async with source.executor.begin_nested():
+                changed = await materialize(
+                    source,
+                    catalogue,
+                    MaterializationPlan(
+                        references=references,
+                        fields=fields,
+                        force_fields=frozenset({(object_key, field_key)})
+                        if force
+                        else frozenset(),
+                    ),
+                )
         except CalculationLimitError:
             if len(selected) <= 1:
                 raise
             selected = selected[: len(selected) // 2]
         else:
-            return selected
+            return selected, changed

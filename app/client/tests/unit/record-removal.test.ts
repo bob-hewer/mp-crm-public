@@ -234,18 +234,29 @@ it('handles an actual early LiveUpdates socket frame and its delayed duplicate',
   vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
   class Socket {
     static instances: Socket[] = [];
+    static readonly CONNECTING = 0;
+    static readonly OPEN = 1;
+    static readonly CLOSED = 3;
+    readyState = Socket.CONNECTING;
+    onopen?: () => void;
     onmessage?: (event: { data: string }) => void;
     onclose?: (event: { code: number }) => void;
     constructor() {
       Socket.instances.push(this);
+    }
+    open() {
+      this.readyState = Socket.OPEN;
+      this.onopen?.();
     }
     send(raw: string) {
       const message = JSON.parse(raw) as { type: string; objects?: unknown };
       if (message.type === 'records.subscribe')
         this.frame({ type: 'records.subscribed', objects: message.objects });
     }
-    close() {
-      this.onclose?.({ code: 1000 });
+    close(code = 1005) {
+      if (this.readyState === Socket.CLOSED) return;
+      this.readyState = Socket.CLOSED;
+      this.onclose?.({ code });
     }
     frame(body: object) {
       this.onmessage?.({ data: JSON.stringify(body) });
@@ -269,6 +280,7 @@ it('handles an actual early LiveUpdates socket frame and its delayed duplicate',
   });
   const ready = live.prepare();
   const socket = Socket.instances[0]!;
+  socket.open();
   socket.frame({ type: 'connected', sequence: 0 });
   await ready;
   const read = vi.fn(async () => {

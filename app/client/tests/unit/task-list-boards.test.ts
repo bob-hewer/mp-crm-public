@@ -7,6 +7,7 @@ import { createMemoryHistory, createRouter } from 'vue-router';
 import { expect, it, vi } from 'vitest';
 import { defineComponent, nextTick, ref, type PropType } from 'vue';
 import KanbanColumn from '@core/presentation/kanban/KanbanColumn.vue';
+import UFormField from '@nuxt/ui/components/FormField.vue';
 import TaskBoardSettings from '@platform/tasks/TaskBoardSettings.vue';
 import TaskListBoards from '@platform/tasks/TaskListBoards.vue';
 import TaskCardBoard from '@core/records/views/TaskCardBoard.vue';
@@ -989,11 +990,11 @@ it('saves CRM tree depth, manual booking, routing and child defaults together', 
       },
     },
   });
-  await wrapper.get('input[type="number"]').setValue(6);
+  await wrapper.get('input[inputmode="numeric"]').setValue('6');
   const select = (label: string) =>
     wrapper
-      .findAll('label')
-      .find((el) => el.text().startsWith(label))!
+      .findAllComponents(UFormField)
+      .find((field) => field.props('label') === label)!
       .get('select');
   await select('Показывать список при ручном бронировании').setValue('enabled');
   await select('Тип подзадач по умолчанию').setValue('task');

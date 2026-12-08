@@ -14,6 +14,34 @@
   },
   "cases": [
     {
+      "name": "a presentation condition derives its left operand from another local field",
+      "fieldRulesOnly": true,
+      "filters": [
+        {
+          "field": "text",
+          "left": { "$expr": "concat(currentRecord.values.name, currentRecord.values.text)" },
+          "op": "eq",
+          "value": "Name!"
+        }
+      ],
+      "values": { "name": "Name", "text": "!" },
+      "match": true
+    },
+    {
+      "name": "versioned arithmetic on the left treats a missing integer as zero",
+      "fieldRulesOnly": true,
+      "filters": [
+        {
+          "field": "count",
+          "left": { "$expr": { "source": "currentRecord.values.count + 3", "version": 2 } },
+          "op": "gt",
+          "value": 2
+        }
+      ],
+      "values": { "count": null },
+      "match": true
+    },
+    {
       "name": "scaled currency zero is not positive",
       "filters": [{ "field": "price", "op": "gt", "value": "0" }],
       "values": { "price": "0.00" },
@@ -23,6 +51,38 @@
       "name": "a hundredth of a currency unit is positive",
       "filters": [{ "field": "price", "op": "gt", "value": "0" }],
       "values": { "price": "0.01" },
+      "match": true
+    },
+    {
+      "name": "legacy arithmetic propagates an empty operand",
+      "filters": [
+        { "field": "count", "op": "eq", "value": { "$expr": "currentRecord.values.count + 1" } }
+      ],
+      "values": { "count": null },
+      "match": false
+    },
+    {
+      "name": "versioned arithmetic treats null as zero",
+      "filters": [
+        {
+          "field": "count",
+          "op": "eq",
+          "value": { "$expr": { "source": "null + 2", "version": 2 } }
+        }
+      ],
+      "values": { "count": 2 },
+      "match": true
+    },
+    {
+      "name": "versioned text concatenation treats null as empty",
+      "filters": [
+        {
+          "field": "text",
+          "op": "eq",
+          "value": { "$expr": { "source": "null . \"left\"", "version": 2 } }
+        }
+      ],
+      "values": { "text": "left" },
       "match": true
     },
     {

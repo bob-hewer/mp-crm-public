@@ -1,13 +1,10 @@
 <script setup lang="ts">
-import { useUiText } from '@core/i18n/ui-text';
 import { computed, ref, watch } from 'vue';
-import UButton from '@nuxt/ui/components/Button.vue';
 import FileUpload from '@core/collaboration/FileUpload.vue';
-import AttachmentLinks from '@core/collaboration/AttachmentLinks.vue';
+import AttachmentsValue from './AttachmentsValue.vue';
 import type { Attachment } from '@core/collaboration/api';
 import type { ControlProps } from './control-props';
 import type { ControlDraft } from '@core/forms/record-draft';
-const uiText = useUiText();
 const props = defineProps<ControlProps>();
 const emit = defineEmits<{ change: [value: string | boolean]; pending: [value?: ControlDraft] }>();
 const uploading = ref(false);
@@ -38,6 +35,7 @@ function busy(value: boolean) {
   }
 }
 function cancel() {
+  uploading.value = false;
   completed = [];
   failed.value = false;
   emit('pending', undefined);
@@ -54,31 +52,28 @@ function remove(id: string) {
 }
 </script>
 <template>
-  <div v-if="objectKey" class="grid gap-3">
-    <div v-for="attachmentId in ids" :key="attachmentId" class="flex items-center gap-2">
-      <AttachmentLinks :object-key="objectKey" :ids="[attachmentId]" />
-      <UButton
-        v-if="!disabled && !readOnly"
-        :disabled="uploading || failed"
-        icon="i-tabler-x"
-        :aria-label="uiText('fieldsRemoveFromField')"
-        variant="link"
-        color="neutral"
-        @click="remove(attachmentId)"
-      />
-    </div>
-    <FileUpload
-      :object-key="objectKey"
-      :field-key="field.key"
-      :record-id="recordId"
-      :disabled="disabled || readOnly"
-      :reset-key="resetKey"
-      :invalid="invalid"
-      :described-by="describedBy"
-      @busy="busy"
-      @uploaded="uploaded"
-      @failed="failed = true"
-      @cancelled="cancel"
-    />
-  </div>
+  <AttachmentsValue
+    v-if="readOnly || variant === 'none'"
+    :object-key="objectKey"
+    :value="ids"
+    :size="size"
+  />
+  <FileUpload
+    v-else-if="objectKey"
+    :object-key="objectKey"
+    :field-key="field.key"
+    :record-id="recordId"
+    :disabled="disabled || uploading"
+    :reset-key="resetKey"
+    :invalid="invalid"
+    :described-by="describedBy"
+    :size="size"
+    :existing-ids="ids"
+    area
+    @busy="busy"
+    @uploaded="uploaded"
+    @failed="failed = true"
+    @cancelled="cancel"
+    @remove="remove"
+  />
 </template>

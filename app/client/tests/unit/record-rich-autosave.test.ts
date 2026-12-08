@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, expect, it, vi } from 'vitest';
 import { defineComponent, h, ref } from 'vue';
-import { routeLocationKey, START_LOCATION } from 'vue-router';
+import { createMemoryHistory, createRouter, routeLocationKey, START_LOCATION } from 'vue-router';
 import { DOMWrapper, flushPromises, mount, type VueWrapper } from '@vue/test-utils';
 import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query';
 import InlineFieldEditor from '@core/records/views/InlineFieldEditor.vue';
@@ -12,7 +12,9 @@ import RecordDraftScope from '@core/forms/RecordDraftScope.vue';
 import FieldEditingNotice from '@core/fields/FieldEditingNotice.vue';
 import { RichTextHandler } from '@core/fields/handlers/rich-text-handler';
 import RichTextValue from '@core/fields/views/RichTextValue.vue';
+import RichTextEditor from '@core/fields/views/RichTextEditor.vue';
 import { richTextBlocksPort } from '@core/fields/rich-text-blocks';
+import { createRichTextBlocks } from '../../src/bootstrap/rich-text';
 import { fieldsPort, recordsPort } from '@core/runtime/ports';
 import { useRecordActions } from '@core/records/use-record-actions';
 import { FieldHighlights } from '@core/fields/field-highlight';
@@ -67,6 +69,12 @@ async function retryButton(view: VueWrapper) {
   expect(button).not.toBeNull();
   return new DOMWrapper(button!);
 }
+async function blurField(view: VueWrapper, key = 'body') {
+  const control = view.get<HTMLTextAreaElement>(`textarea[data-field="${key}"]`).element;
+  control.focus();
+  control.blur();
+  await flushPromises();
+}
 
 function setup(
   options: {
@@ -78,6 +86,14 @@ function setup(
   } = {},
 ) {
   vi.useFakeTimers();
+  const readOnlyCard = options.card && options.readonly;
+  const router = readOnlyCard
+    ? createRouter({
+        history: createMemoryHistory(),
+        routes: [{ path: '/', component: { template: '<span />' } }],
+      })
+    : undefined;
+  if (router) void router.push('/');
   const metadata = object([
     field('body', 'rich_text', { uiEditable: !options.readonly }),
     field('second', 'rich_text'),
@@ -150,7 +166,7 @@ function setup(
     {
       attachTo: document.body,
       global: {
-        plugins: [[VueQueryPlugin, { queryClient: cache }]],
+        plugins: [[VueQueryPlugin, { queryClient: cache }], ...(router ? [router] : [])],
         provide: {
           [routeLocationKey as symbol]: START_LOCATION,
           ...(options.prepare
@@ -169,9 +185,15 @@ function setup(
               }
             : {}),
           ...(options.editing ? { [fieldEditingPort as symbol]: options.editing } : {}),
-          [richTextBlocksPort as symbol]: { extensions: [], suggestions: [] },
+          [richTextBlocksPort as symbol]: readOnlyCard
+            ? createRichTextBlocks()
+            : { extensions: [], suggestions: [] },
           [fieldsPort as symbol]: {
-            resolve: () => ({ handler: new RichTextHandler(), edit: input, read: RichTextValue }),
+            resolve: (field: { key: string }) => ({
+              handler: new RichTextHandler(),
+              edit: readOnlyCard && field.key === 'body' ? RichTextEditor : input,
+              read: RichTextValue,
+            }),
           },
           [recordsPort as symbol]: {
             get: async () => row.value,
@@ -246,11 +268,13 @@ it('retains the disabled rich editor outside cards without writing', async () =>
   expect(test.update).not.toHaveBeenCalled();
 });
 
-it('renders readonly rich text in a card without an editor or writes', async () => {
+it('renders a native readonly rich-text control without editing actions or writes', async () => {
   const test = setup({ readonly: true, card: true });
   await flushPromises();
   const field = test.wrapper.get('[data-field-key="body"]');
   const document = field.get('.rich-text-document--read');
+  expect(document.get('[role="textbox"]').attributes('contenteditable')).toBe('false');
+  expect(document.find('[role="toolbar"]').exists()).toBe(false);
   expect(document.get('h1').text()).toBe('Heading');
   expect(document.get('strong').text()).toBe('Bold');
   expect(field.find('textarea, [contenteditable="true"], [aria-label="edit"]').exists()).toBe(
@@ -298,9 +322,8 @@ it('serializes two rich fields after a normal record write using committed versi
   const normal = test.actions.update(test.row.value, { name: 'Normal update' }, 'model-revision');
   await test.wrapper.get('textarea[data-field="body"]').setValue(JSON.stringify(body('One')));
   await test.wrapper.get('textarea[data-field="second"]').setValue(JSON.stringify(body('Two')));
-  await Promise.all(
-    test.wrapper.findAllComponents(InlineFieldEditor).map((editor) => editor.trigger('focusout')),
-  );
+  await blurField(test.wrapper);
+  await blurField(test.wrapper, 'second');
   await flushPromises();
   expect(test.update).toHaveBeenCalledTimes(1);
   expect(test.wrapper.findComponent(RecordDraftScope).vm.busy).toBe(true);
@@ -328,9 +351,7 @@ it('preserves typing during an in-flight save and saves the newer draft next', a
   });
   await flushPromises();
   await test.wrapper.get('textarea[data-field="body"]').setValue(JSON.stringify(body('First')));
-  await Promise.all(
-    test.wrapper.findAllComponents(InlineFieldEditor).map((editor) => editor.trigger('focusout')),
-  );
+  await blurField(test.wrapper);
   await flushPromises();
   expect(test.wrapper.get('textarea[data-field="body"]').attributes('disabled')).toBeUndefined();
   await test.wrapper.get('textarea[data-field="body"]').setValue(JSON.stringify(body('Newer')));
@@ -341,9 +362,7 @@ it('preserves typing during an in-flight save and saves the newer draft next', a
   expect(test.wrapper.get<HTMLTextAreaElement>('textarea[data-field="body"]').element.value).toBe(
     JSON.stringify(body('Newer')),
   );
-  await Promise.all(
-    test.wrapper.findAllComponents(InlineFieldEditor).map((editor) => editor.trigger('focusout')),
-  );
+  await blurField(test.wrapper);
   await flushPromises();
   await flushPromises();
   expect(test.update.mock.calls.map((call) => call[2])).toEqual([1, 2]);
@@ -360,9 +379,7 @@ it('pauses on a same-field remote change, preserving the local draft', async () 
     version: 2,
     values: { ...test.row.value.values, body: body('Theirs') },
   };
-  await Promise.all(
-    test.wrapper.findAllComponents(InlineFieldEditor).map((editor) => editor.trigger('focusout')),
-  );
+  await blurField(test.wrapper);
   await flushPromises();
   await flushPromises();
   expect(test.update).not.toHaveBeenCalled();
@@ -383,9 +400,7 @@ it('checks the field baseline again after waiting for another writer', async () 
   await flushPromises();
   const normal = test.actions.update(test.row.value, { body: body('Theirs') }, 'model-revision');
   await test.wrapper.get('textarea[data-field="body"]').setValue(JSON.stringify(body('Mine')));
-  await Promise.all(
-    test.wrapper.findAllComponents(InlineFieldEditor).map((editor) => editor.trigger('focusout')),
-  );
+  await blurField(test.wrapper);
   await flushPromises();
   expect(test.update).toHaveBeenCalledTimes(1);
   complete();
@@ -411,9 +426,7 @@ it('keeps a failed draft and retries only after the retry button', async () => {
   });
   await flushPromises();
   await test.wrapper.get('textarea[data-field="body"]').setValue(JSON.stringify(body('Draft')));
-  await Promise.all(
-    test.wrapper.findAllComponents(InlineFieldEditor).map((editor) => editor.trigger('focusout')),
-  );
+  await blurField(test.wrapper);
   await flushPromises();
   await flushPromises();
   expect(test.wrapper.findComponent(RecordDraftScope).vm.snapshot().entries.body).toBeDefined();
@@ -440,10 +453,9 @@ it('rearms a failed autosave only after a real correction and saves it on blur',
   });
   await flushPromises();
   const control = test.wrapper.get<HTMLTextAreaElement>('textarea[data-field="body"]');
-  const editor = test.wrapper.findAllComponents(InlineFieldEditor)[0]!;
   const initial = structuredClone(serverDocument);
   await control.setValue(JSON.stringify(body('First draft')));
-  await editor.trigger('focusout');
+  await blurField(test.wrapper);
   await flushPromises();
   expect(test.update).toHaveBeenCalledTimes(1);
   expect(test.wrapper.get('[data-field-error]').text()).toBe(
@@ -452,7 +464,7 @@ it('rearms a failed autosave only after a real correction and saves it on blur',
   expect(test.row.value.values.body).toEqual(initial);
   // A duplicate input event and another blur must not retry the failed value.
   await control.trigger('input');
-  await editor.trigger('focusout');
+  await blurField(test.wrapper);
   await vi.advanceTimersByTimeAsync(1600);
   expect(test.update).toHaveBeenCalledTimes(1);
   expect(test.wrapper.get('[data-field-error]').text()).toBe(
@@ -460,7 +472,7 @@ it('rearms a failed autosave only after a real correction and saves it on blur',
   );
   failed = false;
   await control.setValue(JSON.stringify(body('Corrected draft')));
-  await editor.trigger('focusout');
+  await blurField(test.wrapper);
   await flushPromises();
   expect(test.update).toHaveBeenCalledTimes(2);
   expect(test.row.value.values.body).toEqual(body('Corrected draft'));

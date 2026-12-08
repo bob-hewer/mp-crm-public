@@ -1,12 +1,12 @@
 """Typed operation contracts; Group and Role fields remain generic values."""
 
 from dataclasses import replace
-from typing import Annotated, Literal
+from typing import Annotated, Literal, Self
 from uuid import UUID
 
 from pydantic import BaseModel, Field, JsonValue, model_validator
 
-from mp_crm.api.auth_schemas import CommandModel, HydratedRecordResponse
+from mp_crm.api.auth_schemas import CommandModel, HydratedRecordResponse, NewRecordId
 from mp_crm.api.payload_reuse_schemas import KnownRecordsRequest
 from mp_crm.core.access.models import (
     BindingState,
@@ -17,6 +17,7 @@ from mp_crm.core.access.models import (
     RecordQuery,
     TaskWorkspaceQuery,
 )
+from mp_crm.core.access.record_requests import RelatedDraft
 from mp_crm.core.access.relation_hydration import RelationHydration
 from mp_crm.presentation.kanban_order import Placement
 from mp_crm.records.resource_booking import ReservationChange
@@ -37,11 +38,40 @@ class ValuesRequest(CommandModel):
     )
 
 
-class CreateRecordRequest(ValuesRequest):
+class RelatedDraftRequest(CommandModel):
+    field_key: str = Field(alias="fieldKey", min_length=1, max_length=63)
+    object_key: str = Field(alias="objectKey", min_length=1, max_length=63)
+    record_id: NewRecordId = Field(alias="recordId")
+    model_revision: str = Field(alias="modelRevision", pattern=r"^[a-f0-9]{64}$")
+    values: dict[str, JsonValue]
+
+    def command(self) -> RelatedDraft:
+        return RelatedDraft(
+            self.field_key,
+            self.object_key,
+            self.record_id,
+            self.model_revision,
+            dict(self.values),
+        )
+
+
+class RecordCreationRequest(ValuesRequest):
+    related_drafts: list[RelatedDraftRequest] = Field(
+        default_factory=list[RelatedDraftRequest], alias="relatedDrafts", max_length=50
+    )
+    record_id: NewRecordId | None = Field(default=None, alias="recordId")
+
+
+class CreateRecordRequest(RecordCreationRequest):
     task_reminders: ReminderRules = Field(
         default=(), alias="taskReminders", strict=False
     )
     crm_object: str | None = Field(default=None, alias="crmObject", min_length=1)
+
+
+class GeneratedDraftRequest(CommandModel):
+    record_id: NewRecordId = Field(alias="recordId")
+    model_revision: str = Field(alias="modelRevision", pattern=r"^[a-f0-9]{64}$")
 
 
 class PreviewRequest(ValuesRequest):
@@ -49,6 +79,24 @@ class PreviewRequest(ValuesRequest):
         default=None, alias="recordId"
     )
     expected_version: int | None = Field(default=None, alias="expectedVersion", gt=0)
+    draft_record_id: NewRecordId | None = Field(default=None, alias="draftRecordId")
+
+    parent_draft: RelatedDraftRequest | None = Field(default=None, alias="parentDraft")
+    related_drafts: list[RelatedDraftRequest] = Field(
+        default_factory=list[RelatedDraftRequest], alias="relatedDrafts", max_length=50
+    )
+
+    @model_validator(mode="after")
+    def validate_draft_identity(self) -> Self:
+        if self.draft_record_id is not None and (
+            self.record_id is not None or self.expected_version is not None
+        ):
+            message = "A draftRecordId requires a create preview"
+            raise ValueError(message)
+        if (self.parent_draft or self.related_drafts) and self.draft_record_id is None:
+            message = "A related preview requires a create draft"
+            raise ValueError(message)
+        return self
 
 
 class VersionRequest(CommandModel):
@@ -156,6 +204,7 @@ class UpdateValuesRequest(VersionRequest):
 
 class CatalogueValuesRequest(CommandModel):
     values: dict[str, JsonValue]
+    record_id: NewRecordId | None = Field(default=None, alias="recordId")
 
 
 class CatalogueUpdateValuesRequest(CommandModel):

@@ -22,6 +22,7 @@ from mp_crm.core.workflows.human import WorkflowHumanTasks
 from mp_crm.core.workflows.i_execution_repository import IWorkflowExecutionRepository
 from mp_crm.core.workflows.run_starter import WorkflowRunStarter
 from mp_crm.core.workflows.scheduler import WorkflowStepScheduler
+from mp_crm.core.workflows.values import resolve_input_bindings
 from mp_crm.records.errors import fail_conflict, fail_value
 
 MAX_KEY = 128
@@ -81,13 +82,23 @@ class WorkflowExecutions:
         await self._authorization.require(actor_id, "automations", action)
 
     async def invoke(
-        self, actor_id: UUID, workflow_id: UUID, key: str, inputs: dict[str, JsonValue]
+        self,
+        actor_id: UUID,
+        workflow_id: UUID,
+        key: str,
+        inputs: dict[str, JsonValue],
+        *,
+        input_bindings: dict[str, JsonValue] | None = None,
     ) -> WorkflowRun:
         if not 1 <= len(key) <= MAX_KEY or not key.isascii() or not key.isprintable():
             fail_value("Invalid workflow idempotency key")
-        fingerprint = hashlib.sha256(
-            canonical_json({"workflowId": str(workflow_id), "inputs": inputs}).encode()
-        ).hexdigest()
+        request: dict[str, JsonValue] = {
+            "workflowId": str(workflow_id),
+            "inputs": inputs,
+        }
+        if input_bindings:
+            request["inputBindings"] = input_bindings
+        fingerprint = hashlib.sha256(canonical_json(request).encode()).hexdigest()
 
         async def operation() -> WorkflowRun:
             await self._authorize(actor_id)
@@ -104,8 +115,15 @@ class WorkflowExecutions:
             if version.definition.trigger.kind != "action":
                 fail_value("Manual invocation requires an Action trigger")
             validate_executable(version.definition.graph)
+            if input_bindings and inputs.keys() & input_bindings.keys():
+                fail_value("Manual input names must be unique")
+            values = (
+                {**inputs, **resolve_input_bindings(input_bindings)}
+                if input_bindings
+                else inputs
+            )
             return await self._starter.start(
-                actor_id, version, key, fingerprint, inputs
+                actor_id, version, key, fingerprint, values
             )
 
         return await self._uow.execute(operation)

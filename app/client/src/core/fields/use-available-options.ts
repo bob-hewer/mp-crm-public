@@ -126,6 +126,9 @@ export function useAvailableOptions(
     }
     return found;
   });
+  const draftRecordId = computed(() =>
+    recordId.value ? undefined : context?.draftRecordId?.value,
+  );
   const invalid = computed(() =>
     [...dependencyKeys.value].some((key) => context?.values.value[key] === invalidRuleValue),
   );
@@ -135,7 +138,11 @@ export function useAvailableOptions(
     const result: RecordValues = {};
     for (const key of dependencyKeys.value) {
       const value = current[key];
+      const field = metadata.value?.fields.find((field) => field.key === key);
       if (
+        key !== 'recordId' &&
+        field?.type !== 'uuid' &&
+        field?.type !== 'auto_number' &&
         Object.hasOwn(current, key) &&
         value !== invalidRuleValue &&
         value !== undefined &&
@@ -160,6 +167,7 @@ export function useAvailableOptions(
       !props.dormant &&
       !invalid.value &&
       !unavailable.value &&
+      context?.draftReady?.value !== false &&
       (!recordId.value || Boolean(version.value)),
   );
   const query = useQuery({
@@ -169,6 +177,7 @@ export function useAvailableOptions(
       'options',
       props.field.key,
       recordId.value,
+      draftRecordId.value,
       version.value,
       revision.value,
       metadata.value?.policyRevision,
@@ -183,6 +192,7 @@ export function useAvailableOptions(
         {
           modelRevision: revision.value!,
           ...(recordId.value ? { recordId: recordId.value, expectedVersion: version.value! } : {}),
+          ...(draftRecordId.value ? { draftRecordId: draftRecordId.value } : {}),
           values: values.value,
           purpose,
         },

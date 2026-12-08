@@ -1,10 +1,12 @@
 import type { FieldDescriptor } from '@core/metadata/contracts';
 import type { ControlDraft } from '@core/forms/record-draft';
+import type { FieldSize, FieldVariant } from '../field-theme';
 export interface ControlProps {
   input: string | boolean;
   field: FieldDescriptor;
   disabled?: boolean;
   readOnly?: boolean;
+  hideValueLink?: boolean;
   invalid?: boolean;
   describedBy?: string;
   quiet?: boolean;
@@ -15,7 +17,8 @@ export interface ControlProps {
   pills?: boolean;
   optionIcon?: string;
   allDay?: boolean;
-  variant?: 'ghost' | 'outline';
+  variant?: FieldVariant;
+  size?: FieldSize;
   resetKey?: number;
   substitutionLabel?: string;
   id?: string;

@@ -8,7 +8,7 @@ import os
 import subprocess
 import sys
 from http import HTTPStatus
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 from uuid import UUID, uuid4
 
 import pytest
@@ -17,8 +17,17 @@ from sqlalchemy import func, select
 from mp_crm.core.execution.durable_jobs import DurableJobs
 from mp_crm.core.execution.models import HandlerKey, JobRequest
 from mp_crm.orm.execution.tables import jobs
+from mp_crm.records.definitions import parse_definition
+from mp_crm.records.schema import SchemaApplier
 from mp_crm.workers.host import WorkerHost
-from tests.execution_support import context, next_job, request, setup, update_payload
+from tests.execution_support import (
+    context,
+    document,
+    next_job,
+    request,
+    setup,
+    update_payload,
+)
 from tests.test_access_postgres import (
     BUSINESS,
     assign_test_role,
@@ -104,6 +113,257 @@ def test_selected_field_rebuild_http_contract_and_retry() -> None:
                 headers={"X-CSRF-Token": member_csrf},
             )
         ).status_code == HTTPStatus.FORBIDDEN
+
+    run_http_scenario(scenario)
+
+
+def test_generated_field_fill_accepts_only_published_generated_fields() -> None:
+    async def scenario(client: httpx.AsyncClient, harness: IdentityHarness) -> None:
+        csrf, _ = await login_client(client)
+        _, item = await setup(harness)
+        path = "/api/operations/jobs/generated-field-fills"
+        body = {
+            "objectKey": item.object_key,
+            "fieldKey": "name",
+            "idempotencyKey": "fill-name",
+        }
+        assert (await client.post(path, json=body)).status_code == HTTPStatus.FORBIDDEN
+        headers = {"X-CSRF-Token": csrf}
+        injected = await client.post(path, headers=headers, json=body | {"force": True})
+        assert injected.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
+        ordinary = await client.post(path, headers=headers, json=body)
+        assert ordinary.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
+        missing = await client.post(
+            path, headers=headers, json=body | {"fieldKey": "pending"}
+        )
+        assert missing.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
+        await create_test_user(client, csrf)
+        member_csrf, _ = await login_client(client, "member@example.com")
+        denied = await client.post(
+            path, headers={"X-CSRF-Token": member_csrf}, json=body
+        )
+        assert denied.status_code == HTTPStatus.FORBIDDEN
+        async with harness.database.engine.connect() as connection:
+            assert await connection.scalar(select(func.count()).select_from(jobs)) == 0
+
+    run_http_scenario(scenario)
+
+
+def test_generated_field_fill_keeps_creation_order_and_existing_values(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    uuid_version = 7
+    monkeypatch.setattr("mp_crm.workers.generated_field_fill.BATCH_SIZE", 1)
+
+    async def scenario(client: httpx.AsyncClient, harness: IdentityHarness) -> None:
+        csrf, _ = await login_client(client)
+        _, oldest = await setup(harness)
+        records_path = f"/api/records/{oldest.object_key}"
+        headers = {"X-CSRF-Token": csrf}
+        second = await client.post(
+            records_path,
+            headers=headers,
+            json={"modelRevision": oldest.model_revision, "values": {"name": "Second"}},
+        )
+        assert second.status_code == HTTPStatus.CREATED, second.text
+        fields = cast("dict[str, object]", document()["fields"])
+        fields |= {
+            "sequence": {
+                "type": "auto_number",
+                "config": {
+                    "prefix": "PRJ-",
+                    "digits": 6,
+                    "start": 84,
+                    "suffix": "-Test",
+                },
+            },
+            "externalId": {"type": "uuid", "config": {"version": uuid_version}},
+        }
+        definition = parse_definition(document() | {"fields": fields})
+        applier = await harness.container.get(SchemaApplier)
+        async with harness.database.engine.begin() as connection:
+            await applier.apply_definitions(connection, [definition])
+
+        metadata = await client.get(f"/api/metadata/objects/{oldest.object_key}")
+        assert metadata.status_code == HTTPStatus.OK, metadata.text
+        current = await client.post(
+            records_path,
+            headers=headers,
+            json={
+                "modelRevision": metadata.json()["modelRevision"],
+                "values": {"name": "New"},
+            },
+        )
+        assert current.status_code == HTTPStatus.CREATED, current.text
+        newest_values = current.json()["values"]
+        assert newest_values["sequence"] == "PRJ-000086-Test"
+        assert UUID(newest_values["externalId"]).version == uuid_version
+
+        async def values(record_id: UUID | str) -> dict[str, object]:
+            result = await client.get(f"{records_path}/{record_id}")
+            assert result.status_code == HTTPStatus.OK, result.text
+            payload = result.json()["values"]
+            assert isinstance(payload, dict)
+            return cast("dict[str, object]", payload)
+
+        assert (await values(oldest.id)).get("sequence") is None
+        worker = await harness.container.get(WorkerHost)
+        job_path = "/api/operations/jobs/generated-field-fills"
+        for field in ("sequence", "externalId", "sequence"):
+            body = {
+                "objectKey": oldest.object_key,
+                "fieldKey": field,
+                "idempotencyKey": str(uuid4()),
+            }
+            response = await client.post(job_path, headers=headers, json=body)
+            assert response.status_code == HTTPStatus.OK, response.text
+            job_id = response.json()["job"]["id"]
+            repeated = await client.post(job_path, headers=headers, json=body)
+            assert repeated.json()["created"] is False
+            assert repeated.json()["job"]["id"] == job_id
+            while (result := await next_job(worker.once)).status == "queued":
+                assert str(result.job_id) == job_id
+            assert (result.status, str(result.job_id)) == ("succeeded", job_id)
+
+        first_values = await values(oldest.id)
+        second_values = await values(second.json()["id"])
+        assert first_values["sequence"] == "PRJ-000084-Test"
+        assert second_values["sequence"] == "PRJ-000085-Test"
+        issued = [
+            UUID(str(entry["externalId"]))
+            for entry in (first_values, second_values, newest_values)
+        ]
+        assert len(set(issued)) == len(issued)
+        assert {item.version for item in issued} == {uuid_version}
+        assert await values(current.json()["id"]) == newest_values
+
+    run_http_scenario(scenario)
+
+
+def test_expression_rebuild_retains_only_numbers_in_both_templates() -> None:
+    async def scenario(client: httpx.AsyncClient, harness: IdentityHarness) -> None:
+        csrf, _ = await login_client(client)
+        _, oldest = await setup(harness)
+        headers = {"X-CSRF-Token": csrf}
+        records = f"/api/records/{oldest.object_key}"
+        applier = await harness.container.get(SchemaApplier)
+
+        async def publish(prefix: str, digits: int | None) -> str:
+            tags: list[dict[str, object]] = [
+                {"id": "prefix", "kind": "text", "text": prefix}
+            ]
+            if digits is not None:
+                tags.append({"id": "number", "kind": "number", "digits": digits})
+            fields = cast("dict[str, object]", document()["fields"])
+            fields["code"] = {
+                "type": "expression",
+                "config": {"start": 80, "tags": tags},
+            }
+            definition = parse_definition(document() | {"fields": fields})
+            async with harness.database.engine.begin() as connection:
+                await applier.apply_definitions(connection, [definition])
+            metadata = await client.get(f"/api/metadata/objects/{oldest.object_key}")
+            assert metadata.status_code == HTTPStatus.OK, metadata.text
+            return str(metadata.json()["modelRevision"])
+
+        async def read(record_id: UUID | str) -> tuple[object, int]:
+            response = await client.get(f"{records}/{record_id}")
+            assert response.status_code == HTTPStatus.OK, response.text
+            row = response.json()
+            return row["values"].get("code"), int(row["version"])
+
+        worker = await harness.container.get(WorkerHost)
+
+        async def rebuild() -> None:
+            response = await client.post(
+                "/api/operations/jobs/calculation-rebuilds",
+                headers=headers,
+                json={
+                    "objectKey": oldest.object_key,
+                    "fieldKey": "code",
+                    "runAutomations": False,
+                    "idempotencyKey": str(uuid4()),
+                },
+            )
+            assert response.status_code == HTTPStatus.OK, response.text
+            completed = await next_job(worker.once)
+            assert str(completed.job_id) == response.json()["job"]["id"]
+            assert completed.status == "succeeded", completed
+
+        response = await client.post(
+            records,
+            headers=headers,
+            json={"modelRevision": await publish("PRJ-", 4), "values": {"name": "New"}},
+        )
+        assert response.status_code == HTTPStatus.CREATED, response.text
+        newest = str(response.json()["id"])
+        assert response.json()["values"]["code"] == "PRJ-0081"
+        assert (await read(oldest.id))[0] is None
+        await rebuild()
+        assert (await read(oldest.id))[0] == "PRJ-0080"
+
+        await publish("X-", 2)
+        assert (await read(newest))[0] == "PRJ-0081"
+        await rebuild()
+        value_and_version = await read(newest)
+        assert value_and_version[0] == "X-81"
+        await rebuild()
+        assert await read(newest) == value_and_version
+
+        await publish("no number", None)
+        await rebuild()
+        assert (await read(newest))[0] == "no number"
+        await publish("again-", 3)
+        await rebuild()
+        issued = {(await read(oldest.id))[0], (await read(newest))[0]}
+        assert issued == {"again-082", "again-083"}
+
+    run_http_scenario(scenario)
+
+
+def test_import_expressions_use_original_record_dates() -> None:
+    async def scenario(client: httpx.AsyncClient, harness: IdentityHarness) -> None:
+        csrf, _ = await login_client(client)
+        _, oldest = await setup(harness)
+        fields = cast("dict[str, object]", document()["fields"])
+        fields["stamp"] = {
+            "type": "expression",
+            "config": {
+                "tags": [
+                    {"id": "date", "kind": "date"},
+                    {"id": "separator", "kind": "text", "text": " | "},
+                    {"id": "copied", "kind": "field", "path": "createdAt"},
+                ]
+            },
+        }
+        applier = await harness.container.get(SchemaApplier)
+        async with harness.database.engine.begin() as connection:
+            await applier.apply_definitions(
+                connection, [parse_definition(document() | {"fields": fields})]
+            )
+        metadata = await client.get(f"/api/metadata/objects/{oldest.object_key}")
+        records = f"/api/records/{oldest.object_key}"
+        headers = {"X-CSRF-Token": csrf}
+        response = await client.post(
+            records + "/import",
+            headers=headers,
+            json={
+                "modelRevision": metadata.json()["modelRevision"],
+                "headers": ["Title", "Last updated"],
+                "mapping": [
+                    {"column": 0, "field": "name"},
+                    {"column": 1, "field": "updatedAt"},
+                ],
+                "rows": [["Imported", "16.09.2020 13:36:55"]],
+            },
+        )
+        assert response.status_code == HTTPStatus.OK, response.text
+        rows = (await client.post(records + "/query", headers=headers, json={})).json()[
+            "items"
+        ]
+        row = next(item for item in rows if item["values"]["name"] == "Imported")
+        assert row["createdAt"].startswith("2020-09-16")
+        assert row["values"]["stamp"] == f"16/09/2020 | {row['createdAt']}"
 
     run_http_scenario(scenario)
 

@@ -7,8 +7,11 @@ from itertools import batched
 from typing import cast
 from uuid import UUID
 
+from pydantic import TypeAdapter, ValidationError
 from sqlalchemy import Table, literal, select
 
+from mp_crm.calculations.expression_state import ExpressionState, template_revision
+from mp_crm.calculations.expression_template import ExpressionTemplate
 from mp_crm.core.collaboration.models import validate_comment_content
 from mp_crm.core.configuration.backup_archive import (
     InvalidBackupError,
@@ -38,9 +41,15 @@ from mp_crm.orm.presentation.tables import presets
 from mp_crm.records.codec import decode
 from mp_crm.records.errors import ValueValidationError
 from mp_crm.records.field_catalogue import readable_fields
+from mp_crm.records.generated_values import number_counter_state
 from mp_crm.records.models import ObjectDefinition
 from mp_crm.records.resource_booking import TARGETS
-from mp_crm.records.storage import objects_table, task_boards
+from mp_crm.records.storage import (
+    expression_revisions,
+    expression_states,
+    objects_table,
+    task_boards,
+)
 from mp_crm.security.argon2_password_hasher import supported_password_hash
 
 
@@ -63,6 +72,62 @@ class Reference:
             expected=expected,
             reason=reason,
         )
+
+
+_EXPRESSION_STATE = TypeAdapter(ExpressionState)
+_EXPRESSION_TEMPLATE = TypeAdapter(ExpressionTemplate)
+
+
+def _expression_row_valid(table: str, row: Row, fields: dict[str, set[str]]) -> bool:
+    owner, _, key = str(row.get("field_id")).partition(".")
+    if key not in fields.get(owner, ()):
+        return False
+    try:
+        if table == expression_revisions.name:
+            return (
+                template_revision(_EXPRESSION_TEMPLATE.validate_python(row["template"]))
+                == row["revision"]
+            )
+        state = _EXPRESSION_STATE.validate_python(row["state"])
+        witnesses = state.witnesses + tuple(
+            item for copy in state.copies.values() for item in copy.witnesses
+        )
+        return all(_uuid(item[1]) is not None for item in witnesses)
+    except ValidationError:
+        return False
+
+
+def _missing_expression_states(
+    plan: RestorePlan, fields: dict[str, set[str]]
+) -> Iterator[Row]:
+    states = {
+        (row.get("record_id"), row.get("field_id"))
+        for token, row in plan.extras.get("collaboration", {}).items()
+        if token.startswith(expression_states.name + "/")
+    }
+    for owner, selected in plan.records.items():
+        keys = fields.get(owner, ())
+        if not keys:
+            continue
+        existing = plan.installed_records.get(owner, {})
+        for identity, row in selected.items():
+            values = cast("Row", row["values"])
+            before = cast("Row", existing.get(identity, {}).get("values", {}))
+            for key in keys:
+                field = f"{owner}.{key}"
+                if (
+                    values.get(key) is not None
+                    and values[key] != before.get(key)
+                    and (identity, field) not in states
+                ):
+                    yield Reference(
+                        f"records:{owner}", owner, identity, key, field
+                    ).issue("expressionState")
+    for identity, field in states - plan.expression_values:
+        if isinstance(identity, str) and isinstance(field, str):
+            yield Reference(
+                "collaboration", expression_states.name, identity, "field_id", field
+            ).issue("expressionValue")
 
 
 def _uuid(value: object) -> UUID | None:
@@ -177,7 +242,9 @@ def _feed_issues(row: Row, identity: object, field_keys: set[str]) -> Iterator[R
 
 
 def _counter_issues(
-    rows: dict[str, Row], object_fields: dict[str, set[str]]
+    rows: dict[str, Row],
+    object_fields: dict[str, set[str]],
+    number_fields: dict[str, set[str]],
 ) -> Iterator[Row]:
     for key, row in rows.items():
         ref = Reference("counters", "counter", key, "object_key", key)
@@ -185,6 +252,49 @@ def _counter_issues(
             yield (ref.issue("objectKey"))
         elif type(value := row.get("count")) is not int or value < 0:
             yield (ref.issue("row", "invalidRow"))
+        generated = row.get("generated", {})
+        if not is_string_object(generated):
+            yield ref.issue("row", "invalidRow")
+            continue
+        for field_key, state in generated.items():
+            field = Reference("counters", "counter", key, "generated", field_key)
+            if field_key not in number_fields.get(key, set()):
+                yield field.issue("field")
+            elif number_counter_state(state) is None:
+                yield field.issue("row", "invalidRow")
+
+
+def _missing_number_counters(
+    plan: RestorePlan, number_fields: dict[str, set[str]]
+) -> Iterator[Row]:
+    declined = {
+        str(item["item"])
+        for item in plan.conflicts
+        if item["section"] == "counters"
+        and item["item"] not in plan.extras.get("counters", {})
+    }
+    for owner, rows in plan.records.items():
+        fields = number_fields.get(owner, set())
+        if owner not in declined:
+            fields = fields - plan.number_counter_sources.get(owner, set())
+        for field in sorted(fields):
+            if _restores_number(plan.installed_records.get(owner, {}), rows, field):
+                yield Reference(
+                    f"records:{owner}", owner, None, field, "counters"
+                ).issue("numberCounter")
+
+
+def _restores_number(
+    installed: dict[str, Row], incoming: dict[str, Row], field: str
+) -> bool:
+    for record_id, row in incoming.items():
+        value = cast("Row", row["values"]).get(field)
+        previous = cast("Row", installed.get(record_id, {}).get("values", {})).get(
+            field
+        )
+        if value is not None and value != previous:
+            return True
+    return False
 
 
 def _field_references(
@@ -314,6 +424,20 @@ async def validate_supplement_dependencies(
     object_fields = {
         obj.key: {field.key for field in obj.fields} for obj in definitions
     }
+    number_fields = {
+        obj.key: {
+            field.key
+            for field in obj.fields
+            if field.type in {"auto_number", "expression"}
+        }
+        for obj in definitions
+    }
+    expression_fields = {
+        obj.key: {field.key for field in obj.fields if field.type == "expression"}
+        for obj in definitions
+    }
+    plan.issues.extend(_missing_number_counters(plan, number_fields))
+    plan.issues.extend(_missing_expression_states(plan, expression_fields))
     records: list[tuple[Reference, str | None]] = []
     contributions: dict[Table, list[Reference]] = defaultdict(list)
     _document_contributions(plan, contributions)
@@ -325,7 +449,7 @@ async def validate_supplement_dependencies(
     }
     for section, rows in plan.extras.items():
         if section == "counters":
-            plan.issues.extend(_counter_issues(rows, object_fields))
+            plan.issues.extend(_counter_issues(rows, object_fields, number_fields))
             continue
         if not rows:
             continue
@@ -344,6 +468,12 @@ async def validate_supplement_dependencies(
             ref = Reference(section, name, identity, "row", None)
             if not _row_shape(table, row, token):
                 plan.issues.append(ref.issue("row", "invalidRow"))
+                continue
+            if name in {
+                expression_revisions.name,
+                expression_states.name,
+            } and not _expression_row_valid(name, row, expression_fields):
+                plan.issues.append(ref.issue("expression", "invalidRow"))
                 continue
             plan.issues.extend(_row_issues(section, name, identity, row, object_fields))
             for column, target, expected in supplemental_record_references(name, row):

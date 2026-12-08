@@ -7,6 +7,7 @@ import type { ObjectDescriptor, RelationDescriptor } from '@core/metadata/contra
 import type { Filter, RecordEnvelope, RecordValues } from '@core/records/contracts';
 import type { RecordReference } from './contracts';
 import { recordOpenRoute } from '@core/routing/routes';
+import { tagColor, tagObjectKey } from '@core/records/tags';
 import { cachedRecord } from '@core/records/record-cache';
 import { fieldValueSnapshotSchema } from '@core/fields/field-value-snapshot';
 import { conditionsSchema } from '@core/filters/conditions-schema';
@@ -17,6 +18,14 @@ export function publishedReferenceRoute(record: RecordEnvelope) {
   return record.referencePresentation.open === 'user'
     ? { name: 'user-detail', params: { userId: record.id } }
     : recordOpenRoute(record.objectKey, record.id);
+}
+
+export function referenceTagColor(record: RecordEnvelope | undefined, objectColor?: string) {
+  return (
+    record?.referencePresentation?.color ??
+    (record?.objectKey === tagObjectKey ? tagColor(record) : undefined) ??
+    objectColor
+  );
 }
 
 export interface RelationFormContext {
@@ -213,10 +222,26 @@ export function cachedRelationValue(
 }
 
 /** Never guess between several relationships to the same type. */
+export function inverseCreateRelation(
+  endpoint: RelationDescriptor,
+  target: ObjectDescriptor,
+  sourceObjectKey: string,
+) {
+  return target.relations.find(
+    (relation) =>
+      relation.sourceObject === endpoint.sourceObject &&
+      relation.key === endpoint.key &&
+      relation.direction !== endpoint.direction &&
+      relation.relatedObjects.includes(sourceObjectKey),
+  );
+}
+
 export function relatedCreatePreset(
   source: Pick<ObjectDescriptor, 'relations'>,
   values: RecordValues,
   target: ObjectDescriptor,
+  endpoint?: RelationDescriptor,
+  parent?: RecordReference,
 ): RecordValues {
   const result: RecordValues = {};
   for (const destination of target.relations) {
@@ -241,17 +266,42 @@ export function relatedCreatePreset(
     if (destination.cardinality === 'one' && references.length > 1) continue;
     if (references.length) result[destination.field] = relationValue(references, destination);
   }
+  const inverse = endpoint && parent && inverseCreateRelation(endpoint, target, parent.objectKey);
+  if (inverse && parent && Object.hasOwn(target.valuesSchemas.create.properties, inverse.field)) {
+    result[inverse.field] = relationValue([parent], inverse);
+  }
   return result;
+}
+
+export function linkedRelationFilterSources(filters: readonly Filter[]): string[] {
+  return filters.flatMap((filter) => {
+    if ('logic' in filter) return linkedRelationFilterSources(filter.filters);
+    const value = 'value' in filter ? filter.value : undefined;
+    if (
+      value &&
+      typeof value === 'object' &&
+      '$field' in value &&
+      typeof value.$field === 'string' &&
+      value.$field.includes('.') &&
+      !('$scope' in value && value.$scope === 'record')
+    )
+      return [value.$field];
+    return [];
+  });
 }
 
 export function resolveRelationFilters(
   filters: Filter[],
   values: RecordValues,
   relations: readonly RelationDescriptor[] = [],
+  resolveLinked?: (path: string) => unknown,
 ): Filter[] {
   return filters.map((filter) => {
     if ('logic' in filter)
-      return { ...filter, filters: resolveRelationFilters(filter.filters, values, relations) };
+      return {
+        ...filter,
+        filters: resolveRelationFilters(filter.filters, values, relations, resolveLinked),
+      };
     if (
       'value' in filter &&
       filter.value &&
@@ -260,14 +310,11 @@ export function resolveRelationFilters(
       !('$scope' in filter.value && filter.value.$scope === 'record')
     ) {
       const key = filter.value.$field;
-      if (
-        typeof key !== 'string' ||
-        !Object.hasOwn(values, key) ||
-        values[key] == null ||
-        typeof values[key] === 'symbol'
-      )
+      if (typeof key !== 'string')
         throw new Error(translateUi('relationsCompleteTheFieldThatDeterminesTheAvailable'));
-      let value: unknown = values[key];
+      let value = Object.hasOwn(values, key) ? values[key] : resolveLinked?.(key);
+      if (value == null || typeof value === 'symbol')
+        throw new Error(translateUi('relationsCompleteTheFieldThatDeterminesTheAvailable'));
       const source = relations.find((relation) => relation.field === key);
       if (source) {
         const references = relationReferences(value, source);

@@ -133,6 +133,7 @@ def condition_scopes(
         },
         _left_field(decision, item.field).value_type,
         membership=item.operator in {"in", "not_in"},
+        strict_arithmetic=item.operand.strict_arithmetic,
     )
     return sources
 

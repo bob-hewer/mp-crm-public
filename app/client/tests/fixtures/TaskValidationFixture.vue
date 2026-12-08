@@ -28,12 +28,14 @@ const spec = {
   startField: 'startAt',
   endField: 'endAt',
   durationField: 'duration',
+  allDayField: 'allDay',
 } as const;
 const metadata = object([
   field('startAt', 'datetime'),
   field('endAt', 'datetime'),
   field('dueAt', 'datetime'),
   field('duration', 'duration'),
+  field('allDay', 'boolean'),
   field('priority', 'enum', {
     config: {
       options: [
@@ -59,6 +61,7 @@ const task: RecordEnvelope = {
     endAt: '2026-11-28T15:00:00Z',
     dueAt: '2026-11-28T16:00:00Z',
     duration: 3600,
+    allDay: false,
     priority: 'normal',
   },
 };
@@ -82,7 +85,20 @@ notifications.clear();
 function rejected(area: string) {
   if (reject.value !== area) return;
   reject.value = '';
-  throw new ApiError(422, 'VALIDATION_FAILED', `${area} rejected`);
+  const reason = {
+    Priority: ['priority', 'This priority requires an assignee.'],
+    Schedule: ['endAt', 'The end time exceeds the current booking.'],
+    Repeat: ['repeat', 'This repeat interval exceeds the configured limit.'],
+    Reminder: ['reminders', 'This reminder falls outside the scheduling window.'],
+  }[area]!;
+  throw new ApiError(422, 'VALIDATION_FAILED', reason[1]!, undefined, {
+    validationMessage: {
+      key: 'recordFieldValidation',
+      values: [reason[1]!],
+      field: reason[0]!,
+      row: null,
+    },
+  });
 }
 const http: IHttpClient = {
   async request(path, decoder, options) {
@@ -179,6 +195,7 @@ provide(recordsPort, new RecordsApi(http));
         />
       </section>
       <p data-task-neighbor>Following content</p>
+      <TaskCardSchedule :record="calendar" :metadata="metadata" :disabled="false" />
       <output hidden data-saved-schedule>{{ JSON.stringify(calendar.values) }}</output>
       <output hidden data-saved-priority>{{ priority.values.priority }}</output>
       <output hidden data-pending-priority>{{ pendingPriority }}</output>

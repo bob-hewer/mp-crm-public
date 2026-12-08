@@ -1,3 +1,4 @@
+import type { RelatedDraftInput, RelatedDraftPreview } from './contracts';
 import { recordExchangeLimits, type ImportIntent } from './record-exchange-contracts';
 import { LocalizedError, validationMessageSchema } from '@core/i18n/localized-error';
 import type { Placement } from '@core/presentation/contracts';
@@ -50,6 +51,7 @@ import {
   type ResourceModes,
 } from './task-boards';
 
+const trashPurgeSchema = z.object({ purged: z.number().int().nonnegative() });
 const tablePageSchema = hydratedPageSchema.safeExtend({ layout: layoutSchema });
 const enumOptionSchema = z.object({ key: z.string(), label: z.string(), color: z.string() });
 const taskListLocationSchema = z.object({
@@ -73,6 +75,12 @@ function boundedExchangeBody(body: object) {
     });
   return body;
 }
+
+const generatedDraftSchema = z.object({
+  values: z.record(z.string(), z.string()),
+  expressionNumbers: z.record(z.string(), z.string()),
+});
+export type GeneratedDraft = z.infer<typeof generatedDraftSchema>;
 
 export class RecordsApi {
   constructor(
@@ -102,6 +110,19 @@ export class RecordsApi {
       body: query,
       signal,
     });
+  }
+  emptyTrash(key: string, modelRevision: string) {
+    return this.http.request(`/api/records/${segment(key)}/trash/empty`, trashPurgeSchema, {
+      method: 'POST',
+      body: { modelRevision },
+    });
+  }
+  purgeTrashedRecord(key: string, id: string, expectedVersion: number, modelRevision: string) {
+    return this.http.request(
+      `/api/records/${segment(key)}/trash/${segment(id)}/purge`,
+      trashPurgeSchema,
+      { method: 'POST', body: { expectedVersion, modelRevision } },
+    );
   }
   trashedRecord(key: string, id: string, signal?: AbortSignal) {
     return this.http.request(
@@ -189,12 +210,28 @@ export class RecordsApi {
     );
   }
 
+  reserveGeneratedDraft(key: string, modelRevision: string, recordId: string) {
+    return this.http.request(`/api/records/${segment(key)}/generated-draft`, generatedDraftSchema, {
+      method: 'POST',
+      body: { modelRevision, recordId },
+    });
+  }
+
+  discardGeneratedDraft(key: string, recordId: string) {
+    return this.http.request(
+      `/api/records/${segment(key)}/generated-draft/${segment(recordId)}`,
+      z.void(),
+      { method: 'DELETE' },
+    );
+  }
+
   preview(
     key: string,
-    body: {
+    body: RelatedDraftPreview & {
       modelRevision: string;
       values: RecordValues;
       recordId?: string;
+      draftRecordId?: string;
       expectedVersion?: number;
       timeZone?: string;
     },
@@ -360,12 +397,16 @@ export class RecordsApi {
     titleLocale?: string,
     crmObject?: string,
     taskReminders?: ReminderRule[],
+    recordId?: string,
+    relatedDrafts?: RelatedDraftInput[],
   ) {
     return this.http.request(`/api/records/${segment(key)}`, recordSchema, {
       method: 'POST',
       body: {
         modelRevision,
         values,
+        ...(relatedDrafts?.length && { relatedDrafts }),
+        ...(recordId ? { recordId } : {}),
         ...(crmObject ? { crmObject } : {}),
         ...(taskReminders?.length ? { taskReminders } : {}),
         ...(timeZone ? { timeZone } : {}),

@@ -30,6 +30,83 @@ if TYPE_CHECKING:
 pytestmark = pytest.mark.integration
 
 
+def test_versioned_filter_compiles_exact_integer_and_text_operations_in_postgres() -> (
+    None
+):
+    async def scenario(client: httpx.AsyncClient, harness: IdentityHarness) -> None:
+        case = await setup_access_scenario(client, harness)
+        key = "VersionedCondition"
+        await apply_test_definitions(
+            harness,
+            [
+                {
+                    "formatVersion": 2,
+                    "key": key,
+                    "titleField": "name",
+                    "fields": {
+                        "name": {"type": "short_text"},
+                        "amount": {"type": "integer"},
+                        "other": {"type": "integer"},
+                        "prefix": {"type": "short_text"},
+                    },
+                }
+            ],
+        )
+        writer = await harness.container.get(RecordWriter)
+        selected = await writer.create(key, {"name": "Suffix", "amount": 1})
+        await writer.create(
+            key, {"name": "Other", "amount": 1, "other": 2, "prefix": "X"}
+        )
+        for field, source in (
+            ("amount", "currentRecord.values.other * currentRecord.values.other + 1"),
+            ("name", 'currentRecord.values.prefix . "Suffix"'),
+        ):
+            for value, expected in (
+                (source, []),
+                ({"source": source, "version": 2}, [str(selected.id)]),
+            ):
+                response = await client.post(
+                    f"/api/records/{key}/query",
+                    headers=case.admin_headers,
+                    json={
+                        "filters": [
+                            {"field": field, "op": "eq", "value": {"$expr": value}}
+                        ]
+                    },
+                )
+                assert response.status_code == HTTPStatus.OK, response.text
+                assert [row["id"] for row in response.json()["items"]] == expected
+
+        extreme = await writer.create(
+            key, {"name": "Minimum bigint", "amount": 0, "other": -(2**63)}
+        )
+        response = await client.post(
+            f"/api/records/{key}/query",
+            headers=case.admin_headers,
+            json={
+                "filters": [
+                    {
+                        "field": "amount",
+                        "op": "eq",
+                        "value": {
+                            "$expr": {
+                                "source": (
+                                    "abs(currentRecord.values.other) "
+                                    "- 9223372036854775807 - 1"
+                                ),
+                                "version": 2,
+                            }
+                        },
+                    }
+                ]
+            },
+        )
+        assert response.status_code == HTTPStatus.OK, response.text
+        assert [row["id"] for row in response.json()["items"]] == [str(extreme.id)]
+
+    run_http_scenario(scenario)
+
+
 def test_dynamic_operands_share_actor_and_related_row_permissions() -> None:  # noqa: PLR0915
     async def scenario(client: httpx.AsyncClient, harness: IdentityHarness) -> None:  # noqa: PLR0915
         case = await setup_access_scenario(client, harness)
@@ -395,20 +472,24 @@ def test_dynamic_operands_share_actor_and_related_row_permissions() -> None:  # 
                 ]
             },
         )
-        expression_denied = await client.post(
-            "/api/records/CalcItem/query",
-            headers=case.member_headers,
-            json={
-                "filters": [
-                    {
-                        "field": "alias",
-                        "op": "eq",
-                        "value": {"$expr": "upper(currentRecord.values.name)"},
-                    }
-                ]
-            },
-        )
-        assert expression_denied.status_code == HTTPStatus.FORBIDDEN
+        for expression in (
+            "upper(currentRecord.values.name)",
+            {"source": 'currentRecord.values.name . ""', "version": 2},
+        ):
+            expression_denied = await client.post(
+                "/api/records/CalcItem/query",
+                headers=case.member_headers,
+                json={
+                    "filters": [
+                        {
+                            "field": "alias",
+                            "op": "eq",
+                            "value": {"$expr": expression},
+                        }
+                    ]
+                },
+            )
+            assert expression_denied.status_code == HTTPStatus.FORBIDDEN
         assert denied.status_code == HTTPStatus.FORBIDDEN
 
     run_http_scenario(scenario)

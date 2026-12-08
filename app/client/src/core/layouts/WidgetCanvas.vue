@@ -101,7 +101,7 @@ watch(
     labelSize = new ResizeObserver(measureGroupLabelWidth);
     labelSize.observe(element);
     for (const control of element.querySelectorAll(
-      '.phone-control__country, .phone-control__actions, .field-suggestion-control__actions, .field-input-control > [data-slot="leading"], .field-input-control > [data-slot="trailing"]',
+      '[data-slot="root"] > [data-slot="leading"], [data-slot="root"] > [data-slot="trailing"]',
     ))
       labelSize.observe(control);
   },
@@ -632,7 +632,11 @@ onBeforeUnmount(() => {
           <slot v-else :widget="widget" :inline="Boolean(group) || inlineWidget(widget)" />
         </div>
       </WidgetSurface>
-      <button
+      <UButton
+        color="neutral"
+        variant="link"
+        size="sm"
+        :ui="{ base: 'p-0 focus-visible:outline-1' }"
         v-if="customize && widget.kind === 'field' && (group || inlineWidget(widget))"
         type="button"
         class="widget-label-resize"
@@ -709,7 +713,11 @@ onBeforeUnmount(() => {
           "
         />
       </UDropdownMenu>
-      <button
+      <UButton
+        color="neutral"
+        variant="link"
+        size="sm"
+        :ui="{ base: 'p-0 focus-visible:outline-1' }"
         v-if="
           customize && !stackedBoard && !card && widget.kind !== 'field' && widget.id !== fixedId
         "
@@ -726,7 +734,7 @@ onBeforeUnmount(() => {
         @keydown="keydown($event, widget)"
       >
         <AppIcon name="grip-vertical" :size="14" class="size-3.5 shrink-0" />
-      </button>
+      </UButton>
       <UDropdownMenu
         v-if="customize && widget.id === fixedId"
         :items="[
@@ -814,7 +822,11 @@ onBeforeUnmount(() => {
           aria-hidden="true"
           @pointerdown.stop.prevent
         />
-        <button
+        <UButton
+          color="neutral"
+          variant="link"
+          size="sm"
+          :ui="{ base: 'p-0 focus-visible:outline-1' }"
           type="button"
           v-if="!projection"
           class="widget-resize-edge widget-resize-edge--right"
@@ -822,7 +834,11 @@ onBeforeUnmount(() => {
           @pointerdown="start($event, widget, 'right')"
           @keydown="keydown($event, widget)"
         />
-        <button
+        <UButton
+          color="neutral"
+          variant="link"
+          size="sm"
+          :ui="{ base: 'p-0 focus-visible:outline-1' }"
           type="button"
           v-if="!naturalRows || widget.kind === 'analytics'"
           class="widget-resize-edge widget-resize-edge--bottom"
@@ -830,7 +846,11 @@ onBeforeUnmount(() => {
           @pointerdown="start($event, widget, 'bottom')"
           @keydown="keydown($event, widget)"
         />
-        <button
+        <UButton
+          color="neutral"
+          variant="link"
+          size="sm"
+          :ui="{ base: 'p-0 focus-visible:outline-1' }"
           type="button"
           v-if="!projection && (!naturalRows || widget.kind === 'analytics')"
           class="widget-resize-handle"

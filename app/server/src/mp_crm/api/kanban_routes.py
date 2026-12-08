@@ -8,6 +8,7 @@ from fastapi import APIRouter, Header, Request
 
 from mp_crm.api.access_schemas import SearchRequest
 from mp_crm.api.auth_schemas import RecordResponse
+from mp_crm.api.integrity_errors import record_write_diagnostics
 from mp_crm.api.presentation_schemas import (
     KanbanBoardRequest,
     KanbanCardsRequest,
@@ -128,9 +129,22 @@ async def create(
                 idempotency_key,
                 payload.time_zone,
                 payload.title_locale,
+                on_authorized=record_write_diagnostics(
+                    request,
+                    {
+                        *payload.values,
+                        *(draft.field_key for draft in payload.related_drafts),
+                    },
+                ),
+                record_id=payload.record_id,
+                related_drafts=tuple(
+                    draft.command() for draft in payload.related_drafts
+                ),
             ),
         ),
-        record_objects=frozenset({object_key}),
+        record_objects=frozenset(
+            {object_key, *(draft.object_key for draft in payload.related_drafts)}
+        ),
         mutation=True,
     )
     return RecordResponse.from_record(result)

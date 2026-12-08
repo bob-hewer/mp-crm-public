@@ -36,9 +36,20 @@ class Local:
 
 
 class Interpreter:
-    def __init__(self, references: Mapping[str, object], budget: Budget) -> None:
+    def __init__(
+        self,
+        references: Mapping[str, object],
+        budget: Budget,
+        *,
+        strict_arithmetic: bool = False,
+        reject_zero_division: bool = False,
+        evaluation_time: datetime | None = None,
+    ) -> None:
         self.references = references
         self.budget = budget
+        self.strict_arithmetic = strict_arithmetic
+        self.reject_zero_division = reject_zero_division
+        self.evaluation_time = evaluation_time
 
     def expression(self, node: Expression, locals_: dict[str, Local]) -> object:
         self.budget.spend()
@@ -81,12 +92,14 @@ class Interpreter:
                     return value
             return None
         values = tuple(self.expression(child, locals_) for child in node.children)
-        return invoke(str(node.value), values)
+        if self.strict_arithmetic and node.value == "concat":
+            values = tuple("" if value is None else value for value in values)
+        return invoke(str(node.value), values, evaluation_time=self.evaluation_time)
 
     def _unary(self, node: Expression, locals_: dict[str, Local]) -> object:
         value = self.expression(node.children[0], locals_)
         if value is None:
-            return None
+            return Fraction(0) if self.strict_arithmetic and node.value != "!" else None
         if node.value == "!":
             return not value
         return rational(value) if node.value == "+" else -rational(value)
@@ -101,7 +114,14 @@ class Interpreter:
         if operator == "||" and left is True:
             return True
         right = self.expression(node.children[1], locals_)
-        return binary(operator, left, right)
+        if (
+            self.reject_zero_division
+            and operator in {"/", "%"}
+            and (right is None or right == 0)
+        ):
+            message = "Division by zero"
+            raise CalculationError(message)
+        return binary(operator, left, right, strict_arithmetic=self.strict_arithmetic)
 
     def block(
         self,
@@ -138,7 +158,9 @@ class Interpreter:
         return False, result
 
 
-def _numeric_binary(operator: str, left: object, right: object) -> object:
+def _numeric_binary(
+    operator: str, left: object, right: object, *, strict_arithmetic: bool
+) -> object:
     first, second = rational(left), rational(right)
     if operator == "+":
         return bounded(first + second)
@@ -147,6 +169,9 @@ def _numeric_binary(operator: str, left: object, right: object) -> object:
     if operator == "*":
         return bounded(first * second)
     if not second:
+        if strict_arithmetic:
+            message = "Division by zero"
+            raise CalculationError(message)
         return None
     if operator == "/":
         return bounded(first / second)
@@ -156,7 +181,9 @@ def _numeric_binary(operator: str, left: object, right: object) -> object:
     raise CalculationError(message)
 
 
-def binary(operator: str, left: object, right: object) -> object:
+def binary(
+    operator: str, left: object, right: object, *, strict_arithmetic: bool = False
+) -> object:
     if operator == "??":
         return right if left is None else left
     if operator in {"&&", "||"}:
@@ -165,11 +192,24 @@ def binary(operator: str, left: object, right: object) -> object:
         same = left == right
         return same if operator == "==" else not same
     if left is None or right is None:
-        return None
-    return _ordered_binary(operator, left, right)
+        if not strict_arithmetic:
+            return None
+        if operator == "." or (
+            operator == "+" and (isinstance(left, str) or isinstance(right, str))
+        ):
+            left = "" if left is None else left
+            right = "" if right is None else right
+        elif operator in {"+", "-", "*", "/", "%"}:
+            left = 0 if left is None else left
+            right = 0 if right is None else right
+        else:
+            return None
+    return _ordered_binary(operator, left, right, strict_arithmetic=strict_arithmetic)
 
 
-def _ordered_binary(operator: str, left: object, right: object) -> object:
+def _ordered_binary(
+    operator: str, left: object, right: object, *, strict_arithmetic: bool
+) -> object:
     if operator in {"<", ">", "<=", ">="}:
         order = scalar_order(left, right)
         return {"<": order < 0, ">": order > 0, "<=": order <= 0, ">=": order >= 0}[
@@ -179,13 +219,24 @@ def _ordered_binary(operator: str, left: object, right: object) -> object:
         return text(text(left) + text(right))
     if operator == "+" and isinstance(left, str) and isinstance(right, str):
         return text(left + right)
-    return _numeric_binary(operator, left, right)
+    return _numeric_binary(operator, left, right, strict_arithmetic=strict_arithmetic)
 
 
 def evaluate(
-    program: Program, references: Mapping[str, object], budget: Budget
+    program: Program,
+    references: Mapping[str, object],
+    budget: Budget,
+    *,
+    strict_arithmetic: bool = False,
+    evaluation_time: datetime | None = None,
 ) -> object:
-    return Interpreter(references, budget).block(program.statements, {})[1]
+    interpreter = Interpreter(
+        references,
+        budget,
+        strict_arithmetic=strict_arithmetic,
+        evaluation_time=evaluation_time,
+    )
+    return interpreter.block(program.statements, {})[1]
 
 
 def scalar_order(left: object, right: object) -> int:

@@ -129,6 +129,14 @@
   "renderError": "Unable to display the page",
   "renderErrorHelp": "A rendering error or an incompatible server response occurred. Saved data is unchanged. Reload; if the issue persists, capture Console and Network errors.",
   "unsupportedType": "Unsupportedtype",
+  "error.E211.title": "Validation error",
+  "error.E211.description": "Existing records have duplicate values for the proposed fields.",
+  "error.E212.title": "Validation error",
+  "error.E212.description": "Protected storage prevents enforcing the selected fields.",
+  "error.E213.title": "Validation error",
+  "error.E213.description": "The proposed index declaration is invalid.",
+  "error.E214.title": "Index storage conflict",
+  "error.E214.description": "Installed index storage differs from its published definition.",
   "error.W210.title": "Archive dependency unresolved",
   "error.W210.description": "Review the affected archive references and the selected sections."
 }

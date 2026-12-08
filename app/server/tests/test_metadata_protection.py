@@ -9,6 +9,7 @@ import pytest
 
 from mp_crm.records.definitions import parse_definition
 from mp_crm.records.errors import DefinitionError
+from mp_crm.records.field_catalogue import readable_field
 from mp_crm.records.metadata_protection import (
     repair_metadata,
     validate_generated_fields,
@@ -249,3 +250,29 @@ def test_relation_overrides_only_accept_declared_target_list() -> None:
     assert repair_metadata(_bundle(candidate), _bundle(raw), _bundle(raw)) == _bundle(
         allowed
     )
+
+
+def test_record_uuid_uses_the_protected_envelope() -> None:
+    original = _object("Product")
+    definition = parse_definition(original)
+    field = readable_field(definition, "recordId")
+    assert field.storage == "envelope"
+    assert field.api_read
+    assert not field.api_write
+    assert not field.inline_editable
+    assert field.query_filter
+    assert field.presentation_create
+    assert not any(item.key == field.key for item in definition.fields)
+
+    catalogue = SystemCatalogue()
+    policy = catalogue.field_settings_policy([definition])["*"][field.key]
+    assert policy["visible"] is True
+    assert policy["archive"] is False
+    assert policy["delete"] is False
+    assert "type" not in cast("list[str]", policy["allowedPaths"])
+    with pytest.raises(DefinitionError, match="managed by the application"):
+        catalogue.require_lifecycle([definition], "Product", "field", field.key)
+
+    _fields(original)[field.key] = {"type": "integer", "storage": "envelope"}
+    with pytest.raises(DefinitionError, match="managed by the application"):
+        parse_definition(original)

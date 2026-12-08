@@ -10,8 +10,10 @@ import { RecordsApi } from '@core/records/records-api';
 import { RelationsApi } from '@core/relations/relations-api';
 import { MetadataApi } from '@core/metadata/metadata-api';
 import { recordsPort, relationsPort, metadataPort } from '@core/runtime/ports';
+import RecordForm from '@core/forms/RecordForm.vue';
 import RecordTable from '@core/records/views/RecordTable.vue';
-import type { RecordEnvelope } from '@core/records/contracts';
+import FilterBuilderEditor from '@core/filters/FilterBuilderEditor.vue';
+import type { Filter, RecordEnvelope } from '@core/records/contracts';
 import type { IHttpClient } from '@core/http/i-http-client';
 import { field, object } from '../unit/fixtures';
 
@@ -32,15 +34,51 @@ const rows = ref([row(1, 'Первая запись'), row(2, 'Пустая за
 const targets = Array.from({ length: 8 }, (_, index) =>
   row(index + 10, `Связанная запись ${index + 1}`),
 );
+const params = new URLSearchParams(location.search);
+const filterMode = params.has('filters');
+const ruleForm = params.has('formRules');
+const polymorphicMode = params.has('polymorphic');
+const otherTargets = targets.map((item, index) => ({
+  ...item,
+  objectKey: 'OtherItem',
+  values: { name: `Другая запись ${index + 1}` },
+}));
+const reference = (target: RecordEnvelope) => ({
+  objectKey: target.objectKey,
+  recordId: target.id,
+});
+const filters = ref<Filter[]>(
+  polymorphicMode
+    ? [{ field: 'single', op: 'in', value: [reference(targets[0]!), reference(otherTargets[0]!)] }]
+    : [
+        { field: 'single', op: 'eq', value: reference(targets[0]!) },
+        { field: 'single', op: 'in', value: targets.slice(0, 2).map(reference) },
+        { field: 'many', op: 'has', value: reference(targets[1]!) },
+      ],
+);
+
 let selected = targets.map((item) => item.id);
-const metadata = object([field(), field('single', 'relation'), field('many', 'relation_many')]);
+const metadata = object([
+  field(),
+  field('single', 'relation'),
+  field('many', 'relation_many', { filterOperators: ['has', 'not_has', 'is_null'] }),
+]);
+if (ruleForm) {
+  for (const field of metadata.fields.filter((item) => item.key !== 'name')) {
+    field.rules = {
+      visible: [{ field: 'name', op: 'eq', value: 'hidden' }],
+      editable: [{ field: 'name', op: 'eq', value: 'locked' }],
+      required: [{ field: 'name', op: 'eq', value: 'required' }],
+    };
+  }
+}
 metadata.relations = ['single', 'many'].map((key) => ({
   sourceObject: 'WorkItem',
   key,
   field: key,
-  kind: key === 'many' ? 'many_to_many' : 'many_to_one',
+  kind: key === 'many' ? 'many_to_many' : polymorphicMode ? 'polymorphic_to_one' : 'many_to_one',
   direction: 'forward',
-  relatedObjects: ['WorkItem'],
+  relatedObjects: polymorphicMode && key === 'single' ? ['WorkItem', 'OtherItem'] : ['WorkItem'],
   cardinality: key === 'many' ? 'many' : 'one',
 }));
 const saved = ref('Ничего не сохранено');
@@ -52,7 +90,9 @@ const http: IHttpClient = {
           anchors?: { recordId: string }[];
           anchor?: { recordId: string };
           ids?: string[];
+          relatedObject?: string;
           values?: Record<string, unknown>;
+          query?: { search?: string };
         }
       | undefined;
     const related = (recordId?: string) =>
@@ -74,16 +114,27 @@ const http: IHttpClient = {
       );
     }
     if (path.endsWith('/query')) return decoder.parse(page(related(body?.anchor?.recordId)));
+    if (path === '/api/relations/filter-candidates')
+      return decoder.parse(
+        page(
+          (body?.relatedObject === 'OtherItem' ? otherTargets : targets).filter((item) =>
+            String(item.values['name']).includes(body?.query?.search ?? ''),
+          ),
+        ),
+      );
     if (path.endsWith('/candidates'))
       return decoder.parse(page(targets.filter((item) => !selected.includes(item.id))));
     if (path.endsWith('/labels'))
       return decoder.parse({
-        items: targets
+        items: (path.includes('/OtherItem/') ? otherTargets : targets)
           .filter((item) => body?.ids?.includes(item.id))
           .map((item) => ({ id: item.id, label: item.values['name'] })),
       });
     if (path.includes('/changes?')) return decoder.parse({ record: rows.value[0], fields: [] });
-    if (path.includes('/metadata/objects/')) return decoder.parse(metadata);
+    if (path.includes('/metadata/objects/'))
+      return decoder.parse(
+        path.endsWith('/OtherItem') ? { ...metadata, key: 'OtherItem' } : metadata,
+      );
     if (options?.method === 'PATCH') {
       saved.value = JSON.stringify(body?.values);
       if (Array.isArray(body?.values?.['many']))
@@ -105,18 +156,30 @@ const app = createApp(
           default: () =>
             h('main', { class: 'page', style: 'max-width:1000px' }, [
               h('h1', 'Связи в таблице'),
-              h(RecordTable, {
-                metadata,
-                records: rows.value,
-                layout: {
-                  formatVersion: 3,
-                  entity: 'WorkItem',
-                  kind: 'list',
-                  fields: ['single', 'many'],
-                },
-              }),
+              ruleForm
+                ? h(RecordForm, {
+                    descriptor: metadata,
+                    onSave: (values: Record<string, unknown>) =>
+                      (saved.value = JSON.stringify(values)),
+                  })
+                : filterMode
+                  ? h(FilterBuilderEditor<never>, {
+                      metadata,
+                      modelValue: filters.value,
+                      'onUpdate:modelValue': (value) => (filters.value = value),
+                    })
+                  : h(RecordTable, {
+                      metadata,
+                      records: rows.value,
+                      layout: {
+                        formatVersion: 3,
+                        entity: 'WorkItem',
+                        kind: 'list',
+                        fields: ['single', 'many'],
+                      },
+                    }),
               h('p', `Пакетных запросов: ${requests.value}`),
-              h('output', saved.value),
+              h('output', filterMode ? JSON.stringify(filters.value) : saved.value),
             ]),
         },
       ),

@@ -63,10 +63,10 @@ function remove(index: number) {
     <div
       v-for="(entry, index) in entries"
       :key="entry.id"
-      class="http-field-row grid min-w-0 items-start gap-2"
+      class="http-field-row flex min-w-0 flex-wrap items-start gap-2"
     >
       <WorkflowValue
-        class="http-field-key"
+        class="http-field-key w-(--settings-field-width) max-w-full"
         :model-value="entry.row.key"
         :sources="sources"
         text-only
@@ -77,7 +77,7 @@ function remove(index: number) {
         @invalid="setInvalid(entry.id, 'key', $event)"
       />
       <WorkflowValue
-        class="http-field-value"
+        class="http-field-value w-(--settings-field-width) max-w-full"
         :model-value="entry.row.value"
         :sources="sources"
         :text-only="headers"
@@ -114,11 +114,3 @@ function remove(index: number) {
     </UButton>
   </section>
 </template>
-<style scoped>
-.http-fields {
-  container-type: inline-size;
-}
-.http-field-row {
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
-}
-</style>

@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
-import { mount } from '@vue/test-utils';
+import { computed } from 'vue';
+import { flushPromises, mount } from '@vue/test-utils';
 import { expect, it, vi } from 'vitest';
 import TaskCrmOwner from '@core/records/views/TaskCrmOwner.vue';
 import type { RecordEnvelope } from '@core/records/contracts';
@@ -10,13 +11,15 @@ vi.mock(import('@core/i18n/ui-text'), async (original) => ({
   useUiText: () => (key: string) => key,
 }));
 vi.mock('@core/metadata/use-object-definitions', () => ({
-  useObjectDefinitions: () => ({
-    Contact: { ui: { color: '#8443aa' } },
-    Order: { ui: { color: '#27a755' } },
-  }),
+  useObjectDefinitions: () =>
+    computed(() => ({
+      Contact: { ui: { color: '#8443aa' } },
+      Order: { ui: { color: '#27a755' } },
+    })),
 }));
+const move = vi.hoisted(() => vi.fn());
 vi.mock('@core/records/use-crm-branch-move', () => ({
-  useCrmBranchMove: () => ({ move: vi.fn(), disclosure: {} }),
+  useCrmBranchMove: () => ({ move, disclosure: {} }),
 }));
 vi.mock('@core/ui/use-notifications', () => ({ useNotifications: () => ({ error: vi.fn() }) }));
 
@@ -50,7 +53,11 @@ it('colors each CRM chip by its own object and restricts unlink to editable task
     id: String(index),
     referenceLabel: objectKey,
     referenceReadable: index === 0,
-    referencePresentation: { open: index === 0 ? ('record' as const) : null, hasImage: false },
+    referencePresentation: {
+      open: index === 0 ? ('record' as const) : null,
+      hasImage: false,
+      ...(index === 0 && { color: '#9240d1' }),
+    },
     values: {},
   }));
   const record = {
@@ -72,22 +79,38 @@ it('colors each CRM chip by its own object and restricts unlink to editable task
     global: { stubs: { AppIcon: true, ConfirmDialog: true, RecordPicker: true } },
   });
   try {
-    const chips = wrapper.findAll<HTMLElement>('[data-relation-link]');
-    expect(chips.map((chip) => chip.element.style.getPropertyValue('--relation-color'))).toEqual([
-      '#8443aa',
+    const tags = wrapper.findAll<HTMLElement>('[data-slot=item]');
+    expect(tags.map((tag) => tag.element.style.getPropertyValue('--reference-color'))).toEqual([
+      '#9240d1',
       '#27a755',
     ]);
-    expect(chips[0]!.findAll('button')).toHaveLength(2);
-    expect(chips[1]!.findAll('button')).toHaveLength(0);
+    expect(tags).toHaveLength(2);
+    expect(tags[0]!.attributes('data-disabled')).toBeUndefined();
+    expect(tags[1]!.attributes('data-disabled')).toBe('');
+    await tags[1]!.get('[data-slot=itemDelete]').trigger('click');
+    expect(move).not.toHaveBeenCalled();
+    move.mockResolvedValueOnce(false);
+    await tags[0]!.get('[data-slot=itemDelete]').trigger('click');
+    expect(move).toHaveBeenCalledWith(record, descriptor.modelRevision, {
+      linkOnly: true,
+      crmObject: 'Contact',
+      crmRecordId: undefined,
+      detachRecord: true,
+    });
+    await flushPromises();
+    expect(wrapper.findAll('[data-slot=itemText]').map((node) => node.text())).toEqual([
+      'Contact',
+      'Order',
+    ]);
     for (const patch of [{ values: { isCrmRoot: true } }, { deletedAt: '2026-03-01' }]) {
       await wrapper.setProps({ record: { ...record, ...patch } });
-      expect(wrapper.findAll('button[aria-label]')).toHaveLength(0);
+      expect(wrapper.findAll('[data-slot=itemDelete]:not(:disabled)')).toHaveLength(0);
     }
     await wrapper.setProps({
       record,
       metadata: { ...descriptor, actions: { ...descriptor.actions, update: false } },
     });
-    expect(wrapper.findAll('button[aria-label]')).toHaveLength(0);
+    expect(wrapper.findAll('[data-slot=itemDelete]:not(:disabled)')).toHaveLength(0);
   } finally {
     wrapper.unmount();
   }

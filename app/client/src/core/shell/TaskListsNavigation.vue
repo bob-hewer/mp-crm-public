@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import UFormField from '@nuxt/ui/components/FormField.vue';
+import NumericInput from '@core/fields/views/NumericInput.vue';
 import { translateUi, useUiText } from '@core/i18n/ui-text';
 import { computed, inject, ref } from 'vue';
 import { RouterLink, useRoute, useRouter } from 'vue-router';
@@ -12,6 +14,7 @@ import USelect from '@nuxt/ui/components/Select.vue';
 import AppIcon from '@core/ui/AppIcon.vue';
 import AppearancePicker from '@core/ui/AppearancePicker.vue';
 import ConfirmDialog from '@core/ui/ConfirmDialog.vue';
+import { useRecordValidation } from '@core/forms/record-validation';
 import { useNotifications } from '@core/ui/use-notifications';
 import { createCommandKey } from '@core/http/idempotency-key';
 import { invalidateRecords } from '@core/query/invalidation';
@@ -61,6 +64,7 @@ const subtaskDepth = ref(4);
 const bookingEnabled = ref(false);
 const folder = ref('');
 const creating = ref(false);
+const moving = ref(false);
 const step = 1024;
 let attempt: { fingerprint: string; key: string } | undefined;
 const isFolder = (record: RecordEnvelope) => record.objectKey === taskFolderObjectKey;
@@ -97,7 +101,8 @@ const folderOptions = computed(() => [
   { label: translateUi('shellNoFolder'), value: 'root' },
   ...scope.folders.items.value.map((record) => ({ label: title(record), value: record.id })),
 ]);
-const busy = computed(() => creating.value || actions.busy.value);
+const busy = computed(() => creating.value || moving.value || actions.busy.value);
+const validation = useRecordValidation(() => dialog.value?.key ?? taskListObjectKey);
 const dialogIsFolder = computed(() => dialog.value?.key === taskFolderObjectKey);
 const dialogTitle = computed(() =>
   dialog.value?.record
@@ -110,6 +115,7 @@ const dialogTitle = computed(() =>
 );
 
 function edit(key: string, record?: RecordEnvelope) {
+  validation.clear();
   attempt = undefined;
   name.value = record ? title(record) : '';
   icon.value = (record && listIcon(record)) || '';
@@ -124,6 +130,7 @@ function edit(key: string, record?: RecordEnvelope) {
 async function save() {
   const change = dialog.value;
   if (!change || busy.value || !name.value.trim()) return;
+  validation.clear();
   const descriptor = model(change.key);
   if (!descriptor) return;
   const destination = folder.value === 'root' ? '' : folder.value;
@@ -141,36 +148,45 @@ async function save() {
   }
   if (!change.record || (!dialogIsFolder.value && originalFolder !== destination))
     values['position'] = (siblings.length ? taskListPosition(siblings.at(-1)!) : 0) + step;
-  if (change.record) {
-    const fields = descriptor.valuesSchemas.patch.properties;
-    const patch = Object.fromEntries(
-      Object.entries(values).filter(
-        ([key, value]) =>
-          Object.hasOwn(fields, key) && (key === 'folder' || change.record?.values[key] !== value),
+  try {
+    if (change.record) {
+      const fields = descriptor.valuesSchemas.patch.properties;
+      const patch = Object.fromEntries(
+        Object.entries(values).filter(
+          ([key, value]) =>
+            Object.hasOwn(fields, key) &&
+            (key === 'folder' || change.record?.values[key] !== value),
+        ),
+      );
+      if (
+        !Object.keys(patch).length ||
+        (await actions.update(
+          change.record,
+          patch,
+          descriptor.modelRevision,
+          true,
+          undefined,
+          undefined,
+          { errorMode: 'throw' },
+        ))
+      )
+        dialog.value = undefined;
+      return;
+    }
+    const initial = Object.fromEntries(
+      Object.entries(values).filter(([key]) =>
+        Object.hasOwn(descriptor.valuesSchemas.create.properties, key),
       ),
     );
-    if (
-      !Object.keys(patch).length ||
-      (await actions.update(change.record, patch, descriptor.modelRevision))
-    )
-      dialog.value = undefined;
-    return;
-  }
-  const initial = Object.fromEntries(
-    Object.entries(values).filter(([key]) =>
-      Object.hasOwn(descriptor.valuesSchemas.create.properties, key),
-    ),
-  );
-  const fingerprint = JSON.stringify([change.key, descriptor.modelRevision, initial]);
-  if (attempt?.fingerprint !== fingerprint) attempt = { fingerprint, key: createCommandKey() };
-  creating.value = true;
-  try {
+    const fingerprint = JSON.stringify([change.key, descriptor.modelRevision, initial]);
+    if (attempt?.fingerprint !== fingerprint) attempt = { fingerprint, key: createCommandKey() };
+    creating.value = true;
     const result = await api.create(change.key, descriptor.modelRevision, initial, attempt.key);
     await invalidateRecords(cache, { [change.key]: [result.id] });
     dialog.value = undefined;
     if (destination) folders.setOpen(destination, true);
   } catch (error) {
-    notices.error(error);
+    if (!validation.report(error)) notices.error(error);
   } finally {
     creating.value = false;
   }
@@ -186,16 +202,25 @@ async function remove() {
   });
 }
 
-const { targetId, startDrag, endDrag, allowDrop, finishDrop } = useSidebarRowDrag<RecordEnvelope>({
-  writable: (record) => !busy.value && Boolean(writable(record)),
+const { targetId, startDrag } = useSidebarRowDrag(taskDrag, {
+  rows: () => rows.value.map(({ record }) => record),
+  writable: (record: RecordEnvelope) => !busy.value && Boolean(writable(record)),
   isGroup: isFolder,
   parent,
+  commit: (source, target) => void move(source, target),
 });
 
-async function move(over?: RecordEnvelope) {
-  const drop = finishDrop(over);
-  if (!drop) return;
-  const { source, target } = drop;
+async function move(source: RecordEnvelope, target: { parentId: string; before?: string }) {
+  if (busy.value || !writable(source)) return;
+  moving.value = true;
+  try {
+    await persistMove(source, target);
+  } finally {
+    moving.value = false;
+  }
+}
+
+async function persistMove(source: RecordEnvelope, target: { parentId: string; before?: string }) {
   const descriptor = model(source.objectKey);
   if (!descriptor) return;
   const siblings = (target.parentId ? children(target.parentId) : root.value).filter(
@@ -301,13 +326,13 @@ function rowItems(record: RecordEnvelope) {
 <template>
   <section
     v-if="scope.lists.descriptor.value || scope.folders.descriptor.value"
+    data-task-list-nav
     class="mt-3 border-t border-border pt-2"
   >
     <div
       class="flex items-center justify-between gap-1 rounded-md pl-2 pr-1"
       :class="{ 'bg-[var(--brand-soft)]': targetId === 'root' }"
-      @dragover="allowDrop($event)"
-      @drop.prevent="move()"
+      data-task-list-root-drop
     >
       <h2 class="text-xs font-semibold text-muted">{{ uiText('shellLists') }}</h2>
       <SidebarMenuActions
@@ -331,11 +356,8 @@ function rowItems(record: RecordEnvelope) {
       }"
       :data-task-drop="isFolder(record) ? undefined : record.id"
       data-task-drop-kind="list"
-      :draggable="!busy && Boolean(writable(record))"
-      @dragstart="startDrag($event, record)"
-      @dragend="endDrag"
-      @dragover="allowDrop($event, record)"
-      @drop.stop.prevent="move(record)"
+      :data-task-list-row="record.id"
+      @pointerdown="startDrag($event, record)"
     >
       <button
         v-if="isFolder(record)"
@@ -385,6 +407,7 @@ function rowItems(record: RecordEnvelope) {
       <form class="grid gap-3" @submit.prevent="save">
         <UInput
           v-model="name"
+          v-bind="validation.control('name')"
           :placeholder="uiText('label')"
           :aria-label="uiText('label')"
           required
@@ -395,34 +418,49 @@ function rowItems(record: RecordEnvelope) {
           <AppearancePicker
             :icon="icon || (privateList ? 'lock' : 'list')"
             v-model:color="color"
+            :aria-invalid="Boolean(validation.issues.color || validation.issues.icon) || undefined"
+            :class="{
+              'ring ring-inset ring-error': validation.issues.color || validation.issues.icon,
+            }"
             :disabled="busy"
             @update:icon="icon = $event"
           />
           <USelect
             v-model="folder"
+            v-bind="validation.control('folder')"
             :items="folderOptions"
             :aria-label="uiText('folder')"
             :disabled="busy"
           />
-          <label
+          <UFormField
             v-if="
               dialog &&
               model(dialog.key)?.fields.some((f) => f.key === 'subtaskDepth' && f.api.write)
             "
-            class="grid gap-1 text-sm"
-            >{{ uiText('shellSubtaskLevels') }}
-            <UInput v-model="subtaskDepth" type="number" min="1" max="32" step="1" required />
-          </label>
+            :label="uiText('shellSubtaskLevels')"
+          >
+            <NumericInput
+              :model-value="String(subtaskDepth)"
+              :invalid="Boolean(validation.issues.subtaskDepth)"
+              min="1"
+              max="32"
+              step="1"
+              required
+              @update:model-value="subtaskDepth = Number($event)"
+            />
+          </UFormField>
           <UCheckbox
             v-if="
               dialog &&
               model(dialog.key)?.fields.some((f) => f.key === 'bookingEnabled' && f.api.write)
             "
             v-model="bookingEnabled"
+            v-bind="validation.control('bookingEnabled')"
             :label="uiText('shellShowThisListWhenBookingManually')"
           />
           <UCheckbox
             :model-value="privateList"
+            v-bind="validation.control('isPrivate')"
             :label="uiText('shellPrivateList')"
             :disabled="busy"
             @update:model-value="privateList = $event === true"

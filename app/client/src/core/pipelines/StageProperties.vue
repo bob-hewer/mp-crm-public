@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import UFormField from '@nuxt/ui/components/FormField.vue';
 import { useUiText } from '@core/i18n/ui-text';
 import UInput from '@nuxt/ui/components/Input.vue';
 import USelect from '@nuxt/ui/components/Select.vue';
@@ -30,13 +31,13 @@ const roles = computed(() =>
 );
 </script>
 <template>
-  <label class="grid gap-1 text-sm"
-    >{{ uiText('pipelinesStageName')
-    }}<UInput
+  <UFormField :label="uiText('pipelinesStageName')">
+    <UInput
       :model-value="stage.label"
       @update:model-value="update({ label: String($event) })"
       maxlength="120"
-  /></label>
+    />
+  </UFormField>
   <div class="flex items-center gap-2 text-sm">
     {{ uiText('pipelinesStageColor')
     }}<ColorPicker
@@ -45,11 +46,11 @@ const roles = computed(() =>
       :label="uiText('pipelinesStageColor')"
     />
   </div>
-  <label class="grid gap-1 text-sm"
-    >{{ uiText('pipelinesStageRole')
-    }}<USelect
+  <UFormField :label="uiText('pipelinesStageRole')">
+    <USelect
       :model-value="stage.role"
       :items="roles"
       @update:model-value="update({ role: $event })"
-  /></label>
+    />
+  </UFormField>
 </template>

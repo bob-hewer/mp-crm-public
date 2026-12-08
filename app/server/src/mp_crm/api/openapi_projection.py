@@ -10,8 +10,8 @@ from typing import cast
 
 from mp_crm.api.access_schemas import (
     CreateRecordRequest,
+    RecordCreationRequest,
     UpdateValuesRequest,
-    ValuesRequest,
 )
 from mp_crm.api.error_contract import document_errors
 from mp_crm.api.openapi_values import query_schema, record_schema
@@ -20,7 +20,9 @@ from mp_crm.records.field_catalogue import ENVELOPE_KEYS
 
 PREFIX = "/api/records/{object_key}"
 METHODS = frozenset({"get", "post", "put", "patch", "delete", "head", "options"})
+_PURGE_PATHS = {"/trash/empty", "/trash/{record_id}/purge"}
 _ACTION = {
+    **{(suffix, "post"): "delete" for suffix in _PURGE_PATHS},
     ("", "post"): "create",
     ("/{record_id}", "patch"): "update",
     ("/{record_id}", "delete"): "delete",
@@ -51,7 +53,7 @@ def _schemas(item: dict[str, object]) -> dict[str, object]:
     key = str(item["key"])
     prefix = "MpEntity_" + key + "_"
     values = cast("dict[str, dict[str, object]]", item["valuesSchemas"])
-    create_model = CreateRecordRequest if key == "Task" else ValuesRequest
+    create_model = CreateRecordRequest if key == "Task" else RecordCreationRequest
     create = create_model.model_json_schema(by_alias=True)
     patch = UpdateValuesRequest.model_json_schema(by_alias=True)
     for operation, mode in ((create, "create"), (patch, "patch")):
@@ -96,7 +98,11 @@ def build_openapi(
     for item in cast("list[dict[str, object]]", catalogue["objects"]):
         if item["persistence"] == "physical":
             schemas.update(_schemas(item))
-            paths.update(_entity_paths(item, templates))
+            paths.update(
+                _entity_paths(
+                    item, templates, administrator=bool(catalogue["administrator"])
+                )
+            )
     result["x-mp-relations"] = _relations(catalogue)
     result["x-mp-actions"] = list(actions)
     result["x-mp-event-types"] = {
@@ -130,12 +136,17 @@ def build_openapi(
 
 
 def _entity_paths(
-    item: dict[str, object], templates: dict[str, dict[str, object]]
+    item: dict[str, object],
+    templates: dict[str, dict[str, object]],
+    *,
+    administrator: bool,
 ) -> dict[str, dict[str, object]]:
     result: dict[str, dict[str, object]] = {}
     actions = cast("dict[str, bool]", item["actions"])
     for path, template in templates.items():
         suffix = path[len(PREFIX) :]
+        if suffix in _PURGE_PATHS and not administrator:
+            continue
         operations: dict[str, object] = {}
         for method, raw in template.items():
             if method in METHODS and actions.get(
@@ -235,7 +246,10 @@ def _record_operation(
         )
     elif suffix == "/count":
         _request(operation, names + "Count")
-    elif method != "delete" and suffix not in {"/delete-many", "/{record_id}/delete"}:
+    elif method != "delete" and suffix not in _PURGE_PATHS | {
+        "/delete-many",
+        "/{record_id}/delete",
+    }:
         response_name = "TrashRecord" if suffix == "/trash/{record_id}" else "Record"
         _response(operation, {"$ref": "#/components/schemas/" + names + response_name})
         if suffix == "" and method == "post":

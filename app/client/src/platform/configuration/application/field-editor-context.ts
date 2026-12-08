@@ -12,6 +12,7 @@ export interface FieldEditorContext {
   unique: Ref<boolean>;
   uniqueAvailable: ComputedRef<boolean>;
   fieldKey: ComputedRef<string | undefined>;
+  publishedOptionKeys: ComputedRef<readonly string[]>;
   catalogs: ComputedRef<readonly CatalogSource[]>;
   types: readonly { key: string; formula?: boolean }[];
   hasDefault: Ref<boolean>;
@@ -23,7 +24,9 @@ export interface FieldEditorContext {
   derived: ComputedRef<boolean>;
   computedField: ComputedRef<boolean>;
   formulaAllowed: ComputedRef<boolean>;
-  formulaFields: ComputedRef<readonly { value: string; label: string }[]>;
+  expressionType: Ref<string | undefined>;
+  expressionResultLocked: ComputedRef<string | undefined>;
+  formulaFields: ComputedRef<readonly { value: string; label: string; type?: string }[]>;
   calculationFilterFields: ComputedRef<readonly RollupFilterField[]>;
   calculationFilterValid: Ref<boolean>;
   calculationPaths: ComputedRef<readonly { value: string; label: string }[]>;
@@ -32,7 +35,7 @@ export interface FieldEditorContext {
   presentation: ComputedRef<Record<string, unknown>>;
   t: (key: string) => string;
   canEdit: (path: string) => boolean;
-  changedType: () => void;
+  changedType: (type: string) => void;
   resetDefaultInput: () => void;
   setEditability: (value: unknown) => void;
   setFormula: (enabled: boolean) => void;

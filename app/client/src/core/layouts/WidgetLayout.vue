@@ -677,7 +677,11 @@ provide(widgetFieldDrag, {
             class="flex items-center gap-2 border-t border-default py-2"
             :data-card-section="tab.id"
           >
-            <button
+            <UButton
+              color="neutral"
+              variant="link"
+              size="sm"
+              :ui="{ base: 'p-0 focus-visible:outline-1' }"
               type="button"
               class="cursor-grab! touch-none text-muted"
               :title="uiText('layoutsMoveSection')"
@@ -685,7 +689,7 @@ provide(widgetFieldDrag, {
               @pointerdown="beginSection($event, tab, index)"
             >
               <AppIcon name="grip-vertical" :size="16" />
-            </button>
+            </UButton>
             <UInput
               :key="sectionTitle(tab, index)"
               :default-value="sectionTitle(tab, index)"

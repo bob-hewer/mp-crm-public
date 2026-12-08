@@ -13,7 +13,11 @@ import TaskValidationFixture from './TaskValidationFixture.vue';
 const runtime = createRuntime();
 runtime.cache.setQueryData(['preferences'], {
   version: 1,
-  values: { ...initialAppearance, language: 'en', timeZone: 'America/New_York' },
+  values: {
+    ...initialAppearance,
+    language: new URLSearchParams(location.search).get('language') === 'ru' ? 'ru' : 'en',
+    timeZone: 'America/New_York',
+  },
 });
 addCollection(tabler);
 const app = createApp(TaskValidationFixture);

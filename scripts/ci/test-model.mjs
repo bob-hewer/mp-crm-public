@@ -159,6 +159,7 @@ const frozenBenchmarks = new Set([
 ]);
 const liveBrowser = new Set([
   'app/client/tests/e2e/live-stack.spec.ts',
+  'app/client/tests/e2e/payment-allocation.spec.ts',
   'app/client/tests/e2e/login-form.spec.ts',
 ]);
 const secondaryChecks = new Set([

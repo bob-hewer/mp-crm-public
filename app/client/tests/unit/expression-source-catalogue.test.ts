@@ -12,7 +12,7 @@ import {
   expressionSources,
 } from '@platform/automations/application/reference-options';
 import { compileFieldRule, validateFieldRule } from '@core/filters/field-rules';
-import { conditionsSchema } from '@core/filters/conditions-schema';
+import { conditionsSchema, linkedConditionsSchema } from '@core/filters/conditions-schema';
 import { viewFilter } from '@core/layouts/widget-contracts';
 import { analyticsFields } from '@core/analytics/analytics-field-paths';
 import { field, object } from './fixtures';
@@ -32,6 +32,7 @@ const source = object([
   field('day', 'date'),
   field('contact', 'relation'),
   field('projects', 'relation_many'),
+  field('recordId', 'short_text', { storage: 'envelope' }),
 ]);
 const contact = {
   ...object([field('amount', 'integer'), field('email', 'email')]),
@@ -76,13 +77,11 @@ describe('condition and analytics source catalogues', () => {
   });
   it('offers the current year for equality and suppresses session context in field rules', async () => {
     const view = await editor(source, 1, 'eq');
-    // Mount the contextual slot by opening the field list.
-    await view.get('button[aria-expanded]').trigger('click');
-    await flushPromises();
     const context = () =>
-      [...document.querySelectorAll<HTMLButtonElement>('button[data-source]')].map(
-        (button) => button.dataset.source ?? '',
-      );
+      view
+        .getComponent(ExpressionInput)
+        .props('menuItems')
+        ?.flatMap((item) => item.source ?? '') ?? [];
     expect(context().some((item) => item.includes('current_year'))).toBe(true);
     await view.setProps({ operator: 'lt' });
     expect(context().some((item) => item.includes('current_year'))).toBe(false);
@@ -118,6 +117,12 @@ describe('condition and analytics source catalogues', () => {
     expect(
       expressionSources(refs, { kind: 'short_text', many: true }).map((item) => item.value),
     ).toContain(emails);
+    expect(refs.find((item) => item.value === 'steps.read.recordId')?.type).toMatchObject({
+      kind: 'short_text',
+    });
+    expect(refs.find((item) => item.value === 'steps.read.id')?.type).toMatchObject({
+      kind: 'record_id',
+    });
     expect(refs.find((item) => item.value === 'steps.read.values.contact.id')?.type).toMatchObject({
       kind: 'record_id',
       objects: ['Contact'],
@@ -183,6 +188,21 @@ describe('condition and analytics source catalogues', () => {
       )({ amount: 4, factor: 3 }),
     ).toBe(true);
     view.unmount();
+  });
+  it('preserves computed left operands only in linked conditions, including grouped predicates', () => {
+    const left = { $expr: { source: 'currentRecord.values.amount + 10', version: 2 } };
+    for (const leaf of [
+      { field: 'amount', op: 'gt', left, value: { $field: 'limit', $scope: 'owner' } },
+      { field: 'amount', op: 'is_null', left },
+    ]) {
+      for (const conditions of [[leaf], [{ logic: 'or', filters: [leaf] }]]) {
+        expect(linkedConditionsSchema.parse(conditions)).toEqual(conditions);
+        expect(conditionsSchema.safeParse(conditions).success).toBe(false);
+      }
+    }
+    const saved = [{ field: 'amount', op: 'gt', value: 3 }];
+    expect(conditionsSchema.parse(saved)).toEqual(saved);
+    expect(linkedConditionsSchema.parse(saved)).toEqual(saved);
   });
   it('preserves the many-relation chart drilldown marker through navigation and saved layouts', () => {
     for (const predicate of [

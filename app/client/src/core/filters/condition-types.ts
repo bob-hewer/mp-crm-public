@@ -4,10 +4,20 @@ import { fieldReferenceTarget } from '@core/metadata/field-reference';
 import program from './predicate-program.json';
 export interface ConditionSourceField {
   value: string;
+  objectKey?: string;
+  scope?: 'owner';
   label: string;
   type?: string;
 }
+export interface ValidationSubjectChoice {
+  value: string;
+  tokenLabel?: string;
+  label: string;
+  scope: string;
+  field: FieldDescriptor;
+}
 export interface ConditionMetadata {
+  subjectPicker?: { scope: string; choices: ValidationSubjectChoice[] };
   key: string;
   fields: FieldDescriptor[];
   relations: RelationDescriptor[];
@@ -20,12 +30,19 @@ export interface ConditionMetadata {
     maxDepth?: number;
     dynamicValues?: boolean;
     localFieldsOnly?: boolean;
+    versionedExpressions?: boolean;
+    /** Validation operands refer to the current snapshot and can traverse a single to-one link. */
+    recordValidation?: boolean;
+    ownerOperands?: boolean;
+    defaultExpressionVersion?: 2;
   };
 }
 /** A query must be able to find an invalid legacy value without rewriting its literal. */
 export function conditionValueField(field: FieldDescriptor): FieldDescriptor {
   const type = (
     {
+      uuid: 'short_text',
+      auto_number: 'short_text',
       email: 'short_text',
       phone: 'short_text',
       multi_email: 'string_array',

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import UFormField from '@nuxt/ui/components/FormField.vue';
 import { translateUi, useUiText } from '@core/i18n/ui-text';
 import { useDraftUnloadGuard } from '@core/forms/use-draft-unload-guard';
 import { useLabels } from '@core/i18n/use-labels';
@@ -36,7 +37,12 @@ import {
   type ValueType,
 } from '../application/reference-options';
 import { graphIssues } from '../application/graph-issues';
-import { workflowValueType } from '../application/workflow-expression';
+import {
+  bindingError,
+  workflowBinding,
+  workflowValueType,
+  type WorkflowBinding,
+} from '../application/workflow-expression';
 import { workflowValidationAttemptKey } from '../application/workflow-validation';
 import WorkflowCanvas from './WorkflowCanvas.vue';
 import WorkflowNodeConfig from './WorkflowNodeConfig.vue';
@@ -304,12 +310,26 @@ async function invoke() {
     notices.error(translateUi('automationsEnterUniqueInputParameterNames'));
     return;
   }
+  const literal: [string, unknown][] = [];
+  const bindings: [string, WorkflowBinding][] = [];
+  for (const { key, value } of inputs.value) {
+    const binding = workflowBinding(value);
+    if (binding) {
+      const error = bindingError(binding, []);
+      if (error) {
+        notices.error(error);
+        return;
+      }
+      bindings.push([key, binding]);
+    } else literal.push([key, value]);
+  }
   busy.value = true;
   try {
     await api.invoke(
       id.value,
       invocationKey.value,
-      Object.fromEntries(inputs.value.map((row) => [row.key, row.value])),
+      Object.fromEntries(literal),
+      Object.fromEntries(bindings),
     );
     inputOpen.value = false;
     invocationKey.value = crypto.randomUUID();
@@ -500,9 +520,8 @@ const { t } = labels;
           :key="index"
           class="mb-3 rounded border border-default p-3"
         >
-          <label class="text-xs"
-            >{{ uiText('workflowCallInputName')
-            }}<UInput v-model="row.key" class="my-2 w-full" /></label
+          <UFormField class="text-xs" :label="uiText('workflowCallInputName')">
+            <UInput v-model="row.key" class="my-2 w-full" /> </UFormField
           ><WorkflowValue v-model="row.value" :sources="[]" :label="uiText('value')" /><UButton
             class="mt-2"
             color="error"
@@ -525,7 +544,7 @@ const { t } = labels;
 
 <style scoped>
 .workflow-page {
-  height: 100dvh;
+  height: 100%;
   width: 100%;
   max-width: none;
   display: flex;
@@ -567,7 +586,6 @@ details {
 }
 @media (max-width: 1023px) {
   .workflow-page {
-    height: calc(100dvh - 56px);
     padding: 12px;
   }
 }

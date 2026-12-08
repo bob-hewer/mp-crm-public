@@ -1,13 +1,18 @@
 <script setup lang="ts">
-import { RouterLink } from 'vue-router';
 import { computed } from 'vue';
 import { useQuery } from '@tanstack/vue-query';
 import { recordsPort } from '@core/runtime/ports';
 import { requireInjection } from '@core/runtime/injection';
 import { useViewActivity } from '@core/runtime/view-activity';
 import UInput from '@nuxt/ui/components/Input.vue';
+import ULink from '@nuxt/ui/components/Link.vue';
+import UUser from '@nuxt/ui/components/User.vue';
 import ImageValue from '@core/fields/views/ImageValue.vue';
-const props = defineProps<{ value: unknown; objectKey?: string; recordId?: string }>();
+import { fieldFocusClasses, type FieldSize } from '@core/fields/field-theme';
+const props = withDefaults(
+  defineProps<{ value: unknown; objectKey?: string; recordId?: string; size?: FieldSize }>(),
+  { size: 'sm' },
+);
 const records = requireInjection(recordsPort);
 const active = useViewActivity();
 const id = computed(() => (typeof props.value === 'string' ? props.value : ''));
@@ -48,37 +53,48 @@ const labels = useQuery({
 });
 const author = computed(() => (labels.isError.value ? undefined : labels.data.value?.[id.value]));
 const title = computed(() => author.value?.label);
+const readable = computed(() => author.value?.readable && !author.value.virtual);
+const integrationAvatar = computed(() => {
+  const item = author.value;
+  return item?.virtual && item.avatar === `/api/iam/integrations/${id.value}/avatar.svg`
+    ? item.avatar
+    : undefined;
+});
 </script>
 <template>
-  <UInput
-    :model-value="title ?? ''"
-    size="md"
-    variant="none"
-    readonly
-    class="field-input-control"
-    data-quiet="true"
-    :ui="{ base: 'text-transparent' }"
+  <ULink
+    v-if="title && readable"
+    :to="{ name: 'user-detail', params: { userId: id } }"
+    class="field-link flex w-fit min-w-0 max-w-full text-primary"
+    raw
   >
-    <span class="relation-reference-label">
-      <RouterLink
-        v-if="title && author?.readable && !author.virtual"
-        :to="{ name: 'user-detail', params: { userId: id } }"
-        class="field-link inline-flex items-center gap-2 font-semibold text-primary"
-        ><ImageValue :value="author.image" object-key="User" :title="title" /><span>{{
-          title
-        }}</span></RouterLink
-      >
-      <span v-else-if="title" class="inline-flex items-center gap-1.5 font-semibold"
-        ><img
-          v-if="author?.virtual && author.avatar === `/api/iam/integrations/${id}/avatar.svg`"
-          :src="author.avatar"
-          alt=""
-          width="24"
-          height="24"
-          class="rounded-full"
-        />{{ title }}</span
-      >
-      <span v-else></span>
-    </span>
-  </UInput>
+    <UUser :name="title" :size="size" :ui="{ wrapper: 'min-w-0', name: 'truncate text-inherit' }">
+      <template #avatar>
+        <ImageValue
+          :reference-size="size"
+          :value="author?.image"
+          object-key="User"
+          :title="title"
+          aria-hidden="true"
+        />
+      </template>
+    </UUser>
+  </ULink>
+  <UUser
+    v-else-if="title && integrationAvatar"
+    :name="title"
+    :avatar="{ src: integrationAvatar, as: { img: 'img' } }"
+    :size="size"
+    :ui="{ wrapper: 'min-w-0', name: 'truncate' }"
+  />
+  <UInput
+    v-else
+    :model-value="title ?? ''"
+    :size="size"
+    variant="none"
+    disabled
+    class="w-full min-w-0"
+    :aria-label="title"
+    :ui="{ base: fieldFocusClasses.dormant }"
+  />
 </template>

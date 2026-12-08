@@ -538,9 +538,12 @@ watch(
           class="group flex min-h-8 items-center gap-1 rounded-md pl-2 pr-1 text-[13px] hover:bg-[var(--surface-hover)]"
           :class="{ 'bg-[var(--brand-soft)]': board.id === selected?.id }"
         >
-          <button
+          <UButton
             type="button"
-            class="flex min-h-8 min-w-0 flex-1 items-center gap-2 text-left"
+            variant="link"
+            color="neutral"
+            size="sm"
+            class="min-h-8 min-w-0 flex-1 gap-2 px-0 text-left"
             :aria-current="board.id === selected?.id ? 'page' : undefined"
             :class="
               drag.target?.kind === 'board' &&
@@ -567,7 +570,7 @@ watch(
                 }}</small
               ></span
             >
-          </button>
+          </UButton>
           <UButton
             v-if="available?.canConfigure"
             icon="i-tabler-dots-vertical"
@@ -694,10 +697,13 @@ watch(
           :reorder="reorderColumn"
         >
           <template #default="{ column, index, headerBindings }">
-            <button
+            <UButton
               v-if="!column.stage && !backlogOpen"
               type="button"
-              class="kanban-column flex w-9 shrink-0 flex-col items-center gap-2 rounded-md border border-border bg-muted/30 py-2 text-sm"
+              variant="outline"
+              color="neutral"
+              size="sm"
+              class="kanban-column w-9 shrink-0 flex-col gap-2 p-2"
               :data-task-drop="column.model.canDrop ? listId : undefined"
               data-task-drop-kind="backlog"
               :data-task-list="listId"
@@ -708,7 +714,7 @@ watch(
               <AppIcon name="layout-sidebar-right-expand" class="size-4" />
               <span class="[writing-mode:vertical-rl]">{{ uiText('tasksNoBoard') }}</span>
               <span class="text-xs text-muted">{{ column.model.count }}</span>
-            </button>
+            </UButton>
             <KanbanColumn
               v-else
               :key="column.key"

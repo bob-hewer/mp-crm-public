@@ -24,6 +24,7 @@ from mp_crm.orm.resource_calendar import ResourceStore
 from mp_crm.pipelines.runtime import PipelineRuntime
 from mp_crm.presentation.i_preference_repository import IPreferenceRepository
 from mp_crm.records.field_editing import RecordEditGate
+from mp_crm.records.field_validation import FieldValidation
 from mp_crm.relations.writer import RelationWriter
 
 
@@ -34,9 +35,16 @@ def _writer(  # noqa: PLR0913 - composed relation mutation collaborators
     editing: RecordEditGate,
     pipelines: PipelineRuntime,
     roots: CrmTaskRootRepository,
+    validation: FieldValidation,
 ) -> RelationWriter:
     return RelationWriter(
-        uow, repository, calculations, editing=editing, pipelines=pipelines, roots=roots
+        uow,
+        repository,
+        calculations,
+        editing=editing,
+        pipelines=pipelines,
+        roots=roots,
+        validation=validation,
     )
 
 

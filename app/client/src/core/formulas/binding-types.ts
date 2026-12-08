@@ -45,7 +45,9 @@ export function compatible(source: ValueType | undefined, target: ValueType): bo
       source.objects!.every((key) => target.objects?.includes(key))
     );
   const normalize = (kind: string) =>
-    ['short_text', 'long_text', 'text', 'url', 'email', 'phone'].includes(kind)
+    ['short_text', 'long_text', 'text', 'url', 'email', 'phone', 'uuid', 'auto_number'].includes(
+      kind,
+    )
       ? 'text'
       : ['currency', 'decimal'].includes(kind)
         ? 'decimal'

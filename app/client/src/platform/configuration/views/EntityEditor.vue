@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import UFormField from '@nuxt/ui/components/FormField.vue';
 import { copyEntities, copyEntityTranslation } from '../application/source-operations';
 import { computed, defineAsyncComponent, ref, watch } from 'vue';
 import UBadge from '@nuxt/ui/components/Badge.vue';
@@ -7,6 +8,7 @@ import UCheckbox from '@nuxt/ui/components/Checkbox.vue';
 import UInput from '@nuxt/ui/components/Input.vue';
 import USelect from '@nuxt/ui/components/Select.vue';
 import RecordOpeningSettings from './RecordOpeningSettings.vue';
+import { isGeneratedField } from '@core/fields/generated-field';
 import type { RecordOpeningPolicy } from '@core/records/record-opening';
 import UTabs from '@nuxt/ui/components/Tabs.vue';
 import { cloneJson } from '../application/contracts';
@@ -15,6 +17,7 @@ import type { ConfigurationBundle, EntitySource, FieldSource } from '../applicat
 import { setEntity, setEntityImage, type ImageMode } from '../application/source-operations';
 import FieldDialog from './FieldDialog.vue';
 import MetadataLifecycleActions from './MetadataLifecycleActions.vue';
+import IndexesEditor from './IndexesEditor.vue';
 import RelationsEditor from './RelationsEditor.vue';
 import ViewSettingsEditor from './ViewSettingsEditor.vue';
 import PipelineSettings from './PipelineSettings.vue';
@@ -113,7 +116,7 @@ const systemFields = computed(() => [
     type:
       source.config?.['referenceTarget'] === 'User'
         ? labels.t('user')
-        : labels.t('fieldType_datetime'),
+        : labels.t(`fieldType_${source.type}`),
   })),
 ]);
 const activeFields = computed(() =>
@@ -267,7 +270,7 @@ function toggleRequired(key: string, value: boolean) {
   const bundle = copyEntities(props.bundle, props.entity.key);
   const entity = bundle.entities.find((item) => item.key === props.entity.key);
   const field = entity?.fields[key];
-  if (!field) return;
+  if (!field || isGeneratedField(field.type)) return;
   field.required = value;
   emit('save', bundle);
 }
@@ -276,7 +279,13 @@ function toggleInlineEditable(key: string, value: boolean) {
   const bundle = copyEntities(props.bundle, props.entity.key);
   const entity = bundle.entities.find((item) => item.key === props.entity.key);
   const field = entity?.fields[key];
-  if (!field || field.formula?.enabled || ['lookup', 'rollup'].includes(field.type)) return;
+  if (
+    !field ||
+    field.formula?.enabled ||
+    ['lookup', 'rollup'].includes(field.type) ||
+    isGeneratedField(field.type)
+  )
+    return;
   const current = field['presentation'];
   const presentation =
     current && typeof current === 'object' && !Array.isArray(current)
@@ -323,8 +332,11 @@ function inlineEditable(field: FieldSource): boolean {
           :description="labels.t('changeFeedHelp')"
           @update:model-value="setFeed($event === true)"
         />
-        <label v-if="entity.persistence !== 'system' && !entity.serviceManaged" class="field mt-4">
-          <span>{{ labels.t('fieldType_image') }}</span>
+        <UFormField
+          v-if="entity.persistence !== 'system' && !entity.serviceManaged"
+          class="field mt-4"
+          :label="labels.t('fieldType_image')"
+        >
           <USelect
             :model-value="String(entity.fields['recordImage']?.config?.['mode'] ?? 'none')"
             :items="[
@@ -336,26 +348,23 @@ function inlineEditable(field: FieldSource): boolean {
             :disabled="saving"
             @update:model-value="setImage($event as ImageMode)"
           />
-        </label>
+        </UFormField>
         <div v-if="!entity.serviceManaged" class="settings-grid settings-grid--two mt-4">
-          <label class="field">
-            <span>{{ labels.t('label') }}</span>
+          <UFormField :label="labels.t('label')">
             <UInput
               v-model="singularDraft"
               @update:model-value="setTranslation('singular', String($event))"
             />
-          </label>
-          <label class="field">
-            <span>{{ labels.t('pluralName') }}</span>
+          </UFormField>
+          <UFormField :label="labels.t('pluralName')">
             <UInput
               v-model="pluralDraft"
               @update:model-value="setTranslation('plural', String($event))"
             />
-          </label>
-          <label class="field">
-            <span>{{ labels.t('key') }}</span>
+          </UFormField>
+          <UFormField :label="labels.t('key')">
             <UInput :model-value="entity.key" disabled />
-          </label>
+          </UFormField>
           <div class="field">
             <span>{{ labels.t('metadataTitleField') }}</span>
             <USelect
@@ -426,6 +435,13 @@ function inlineEditable(field: FieldSource): boolean {
           </template>
         </div>
 
+        <IndexesEditor
+          v-if="entity.persistence !== 'system' && objectSettingAllowed('indexes')"
+          :entity="entity"
+          :field-label="fieldLabel"
+          :saving="saving"
+          :persist="(next: EntitySource) => draft.saveIndexes(entity, next)"
+        />
         <fieldset :disabled="!objectSettingAllowed('ui.recordOpening')">
           <RecordOpeningSettings
             class="mt-4"
@@ -468,12 +484,12 @@ function inlineEditable(field: FieldSource): boolean {
         <table>
           <thead>
             <tr>
-              <th>{{ labels.t('label') }}</th>
+              <th class="w-1/4">{{ labels.t('label') }}</th>
               <th>{{ t('key') }}</th>
               <th>{{ t('type') }}</th>
               <th>{{ labels.t('requiredField') }}</th>
               <th>{{ labels.t('inlineEditing') }}</th>
-              <th>{{ t('state') }}</th>
+              <th class="w-24">{{ t('state') }}</th>
               <th />
             </tr>
           </thead>
@@ -535,6 +551,7 @@ function inlineEditable(field: FieldSource): boolean {
               <td>{{ fieldType(String(key), field) }}</td>
               <td>
                 <UCheckbox
+                  v-if="!isGeneratedField(field.type)"
                   :model-value="field.required ?? false"
                   :disabled="
                     saving ||
@@ -552,7 +569,11 @@ function inlineEditable(field: FieldSource): boolean {
               </td>
               <td>
                 <UCheckbox
-                  v-if="!field.formula?.enabled && !['lookup', 'rollup'].includes(field.type)"
+                  v-if="
+                    !field.formula?.enabled &&
+                    !['lookup', 'rollup'].includes(field.type) &&
+                    !isGeneratedField(field.type)
+                  "
                   :model-value="
                     !field.formula?.enabled &&
                     !['lookup', 'rollup'].includes(field.type) &&
@@ -581,24 +602,12 @@ function inlineEditable(field: FieldSource): boolean {
                   v-else-if="field.formula?.enabled || ['lookup', 'rollup'].includes(field.type)"
                   >{{ t('formula') }}</span
                 >
-                <span v-else>{{ t(field.editability ?? 'editable') }}</span>
+                <span v-else>{{
+                  t(isGeneratedField(field.type) ? 'read_only' : (field.editability ?? 'editable'))
+                }}</span>
               </td>
               <td class="table-action">
                 <div class="row-actions">
-                  <UButton
-                    v-if="!field.archived && settingsPolicy(String(key))?.editor !== false"
-                    color="neutral"
-                    variant="ghost"
-                    class="more-button"
-                    :aria-label="
-                      labels
-                        .t('configureNamedResource')
-                        .replace('{name}', () => fieldLabel(String(key)))
-                    "
-                    @click="editField(String(key))"
-                  >
-                    <AppIcon name="pencil" :size="16" />
-                  </UButton>
                   <MetadataLifecycleActions
                     :target="{ kind: 'field', objectKey: entity.key, key: String(key) }"
                     :archived="field.archived"

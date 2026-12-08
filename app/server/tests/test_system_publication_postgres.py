@@ -42,6 +42,9 @@ def scalar_cases() -> tuple[ScalarCase, ...]:
     options = [{"key": value, "label": value} for value in ("ok", option)]
     cases = [
         ScalarCase("integer", {"min": 0, "max": 3}, 1, (0, 3), (-1, 4)),
+        ScalarCase("uuid", {}, str(uuid4()), (str(uuid4()),)),
+        ScalarCase("auto_number", {}, "INV-001", ("INV-002",)),
+        ScalarCase("expression", {}, "computed", ("result",)),
         ScalarCase("duration", {}, 1, (0, 315576000), (-1, 315576001)),
         ScalarCase("boolean", {"nullable": False}, default=False, accepted=(True,)),
         ScalarCase(

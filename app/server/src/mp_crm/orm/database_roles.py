@@ -131,6 +131,9 @@ _PUBLISHER_WRITE = frozenset(
         "mp_runtime_cache_revision",
         "mp_durable_job",
         "mp_crm_task_root_backfill",
+        "mp_record_number_counter",
+        "mp_record_expression_state",
+        "mp_record_expression_revision",
         "mp_blob_deletion",
         "mp_kanban_position",
         "mp_kanban_board",
@@ -160,7 +163,7 @@ def _runtime_access(name: str) -> str:
         "mp_workflow_action",
     }:
         return "SELECT"
-    if name == "mp_phone_defaults":
+    if name in {"mp_phone_defaults", "mp_record_number_counter"}:
         return "SELECT, UPDATE"
     if name == "mp_execution_runtime":
         return "SELECT, INSERT, UPDATE"
@@ -183,11 +186,18 @@ def _runtime_access(name: str) -> str:
     return "SELECT, INSERT, UPDATE, DELETE"
 
 
+_PUBLISHER_SPECIAL_ACCESS = {
+    "mp_push_vapid_key": "SELECT (singleton)",
+    "mp_execution_runtime": "SELECT, INSERT, UPDATE",
+    "mp_calculation_pending": "SELECT, INSERT, DELETE",
+    "mp_record_generated_draft": "SELECT, UPDATE (allocations), REFERENCES",
+}
+
+
 def _publisher_access(name: str) -> str:
-    if name == "mp_push_vapid_key":
-        return "SELECT (singleton)"
-    if name == "mp_execution_runtime":
-        return "SELECT, INSERT, UPDATE"
+    special = _PUBLISHER_SPECIAL_ACCESS.get(name)
+    if special is not None:
+        return special
     if name in {"mp_factory_schema", "mp_deployment_contract", "mp_deployment_state"}:
         return "SELECT"
     if name in _APPEND_ONLY:
@@ -195,6 +205,17 @@ def _publisher_access(name: str) -> str:
     if name in _PUBLISHER_WRITE:
         return "SELECT, INSERT, UPDATE, DELETE, REFERENCES"
     return "SELECT, REFERENCES"
+
+
+def _grant_runtime_access(
+    connection: Connection, name: str, table: str, runtime: str
+) -> None:
+    if re.fullmatch(r"rel_unique_[0-9a-f]{32}", name):
+        # Only the owning trigger functions maintain unique field projections.
+        return
+    connection.exec_driver_sql(
+        f"GRANT {_runtime_access(name)} ON TABLE {table} TO {runtime}"
+    )
 
 
 def _grant_workflow_authoring(
@@ -249,9 +270,7 @@ def _table_grants(  # noqa: PLR0913 - one deployment ownership/grant context.
     )
     if not publish_owned:
         connection.exec_driver_sql(f"REVOKE ALL ON TABLE {table} FROM {publisher}")
-    connection.exec_driver_sql(
-        f"GRANT {_runtime_access(name)} ON TABLE {table} TO {runtime}"
-    )
+    _grant_runtime_access(connection, name, table, runtime)
     if name == "mp_registry_object":
         connection.exec_driver_sql(
             f"GRANT UPDATE (untitled_counter) ON TABLE {table} TO {runtime}"

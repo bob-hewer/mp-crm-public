@@ -7,7 +7,9 @@ import { requireInjection } from '@core/runtime/injection';
 import { useLabels } from '@core/i18n/use-labels';
 import { effectiveZone } from '@core/fields/handlers/temporal-handler';
 import { bookingInstant } from '@core/resources/booking-time';
-import UInput from '@nuxt/ui/components/Input.vue';
+import UFormField from '@nuxt/ui/components/FormField.vue';
+import DateEditor from '@core/fields/views/DateEditor.vue';
+import { configuredFieldDescriptor } from '@core/fields/configured-field';
 import { Temporal } from 'temporal-polyfill';
 import { taskSchedulesPort } from '../task-schedules';
 const uiText = useUiText();
@@ -51,11 +53,15 @@ const choices = {
 };
 const manual = ref(''),
   invalid = ref(false);
+const incomplete = ref(false);
+const bookingField = configuredFieldDescriptor('bookingTime', { type: 'datetime', required: true });
 watch(conflict, () => {
   manual.value = '';
   invalid.value = false;
+  incomplete.value = false;
 });
 function custom() {
+  if (incomplete.value) return;
   try {
     prompt.value?.resolve({
       action: 'moveBooking',
@@ -142,15 +148,27 @@ const reasons: Record<string, string> = {
             >· {{ date(option.after.startAt) }} — {{ date(option.after.scheduledEndAt) }}</span
           >
         </UButton>
-        <label v-if="conflict.choices.some((c) => c.key === 'moveBooking')" class="grid gap-1"
-          >{{ uiText('recordsAnotherTime') }}
-          <UInput v-model="manual" type="datetime-local" /><small v-if="invalid">{{
-            uiText('recordsSpecifyAnUnambiguousLocalTime')
-          }}</small
-          ><UButton :disabled="!manual" @click="custom">{{
+        <div v-if="conflict.choices.some((c) => c.key === 'moveBooking')" class="grid gap-1">
+          <UFormField
+            size="sm"
+            :label="uiText('recordsAnotherTime')"
+            :error="invalid ? uiText('recordsSpecifyAnUnambiguousLocalTime') : undefined"
+          >
+            <DateEditor
+              :field="bookingField"
+              :input="manual"
+              size="sm"
+              @change="
+                manual = String($event);
+                invalid = false;
+              "
+              @incomplete="incomplete = $event"
+            />
+          </UFormField>
+          <UButton :disabled="!manual || incomplete" size="sm" @click="custom">{{
             uiText('recordsCheckTime')
-          }}</UButton></label
-        >
+          }}</UButton>
+        </div>
       </div>
       <ul v-else class="grid max-h-80 gap-3 overflow-auto">
         <li v-for="row in prompt?.preview.changes" :key="row.id" class="grid gap-1">

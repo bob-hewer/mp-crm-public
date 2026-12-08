@@ -94,6 +94,15 @@ describe('relation drafts and inherited context', () => {
       resolveRelationFilters([{ field: 'status', op: 'eq', value: { $field: 'hidden' } }], {}),
     ).toThrow();
   });
+  it('resolves a relation filter from the linked draft field', () => {
+    const filters = [{ field: 'order', op: 'has', value: { $field: 'payment.order' } }] as const;
+    const ownerOrder = { objectKey: 'Order', recordId: id };
+    expect(
+      resolveRelationFilters([...filters], {}, [], (path) =>
+        path === 'payment.order' ? ownerOrder : undefined,
+      ),
+    ).toEqual([{ field: 'order', op: 'has', value: ownerOrder }]);
+  });
   it('keeps polymorphic inverse edits and inherited drafts in the ordinary UUID collection shape', () => {
     const source = object([field('services', 'relation_many')]);
     source.relations = [

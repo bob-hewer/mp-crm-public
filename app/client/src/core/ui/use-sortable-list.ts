@@ -7,7 +7,7 @@ export function useSortableList(options: {
   list: Ref<HTMLElement | undefined>;
   order: () => readonly string[];
   change: (order: string[], movedId: string) => void;
-  axis?: 'horizontal' | 'vertical';
+  axis?: 'horizontal' | 'vertical' | 'any';
   disabled: () => boolean;
   threshold?: number;
 }) {

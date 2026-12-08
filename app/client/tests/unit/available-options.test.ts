@@ -158,16 +158,16 @@ function fixture(
   closers.push(() => cache.clear());
   return { global, calls, cache };
 }
-async function menu(view: ReturnType<typeof mount>, label = 'choice:') {
-  const selector = `button[aria-label^="${label}"]`;
-  const trigger = () => view.get<HTMLButtonElement>(selector);
+async function menu(view: ReturnType<typeof mount>, label = 'choice') {
+  const selector = `[role="combobox"][aria-label^="${label}"], button[aria-haspopup="listbox"][aria-label^="${label}"]`;
+  const trigger = () => view.get<HTMLInputElement | HTMLButtonElement>(selector);
   await expect.poll(() => trigger().element.disabled).toBe(false);
   trigger().element.focus();
-  await trigger().trigger('keydown', { key: 'ArrowDown' });
+  if (trigger().element instanceof HTMLButtonElement) await trigger().trigger('click');
   const items = () => {
     const id = trigger().attributes('aria-controls') ?? '';
     return [
-      ...(document.getElementById(id)?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? []),
+      ...(document.getElementById(id)?.querySelectorAll<HTMLElement>('[role="option"]') ?? []),
     ];
   };
   await expect.poll(() => items().length).toBeGreaterThan(0);
@@ -204,10 +204,14 @@ describe('shared available options in real controls', () => {
       expect(calls).toHaveLength(0);
       expect(view.text()).not.toContain('недоступно');
       expect(view.find('[role="status"]').exists()).toBe(false);
-      expect(view.getComponent(OptionPill).props()).toMatchObject({
-        label: 'Прежний',
-        color: '#112233',
-      });
+      if (type === 'multi_enum') {
+        expect(view.get('[data-slot="item"]').text()).toContain('Прежний');
+      } else {
+        expect(view.getComponent(OptionPill).props()).toMatchObject({
+          label: 'Прежний',
+          color: '#112233',
+        });
+      }
       expect(view.emitted('change')).toBeUndefined();
     },
   );
@@ -232,11 +236,15 @@ describe('shared available options in real controls', () => {
       color: '#334455',
     });
     expect(view.find('[role="status"]').exists()).toBe(false);
-    expect(view.get('button[aria-label^="choice:"]').attributes('disabled')).toBeDefined();
+    expect(view.get('[role="combobox"][aria-label^="choice"]').attributes('aria-busy')).toBe(
+      'true',
+    );
     finish(result(['a']));
     await flushPromises();
     expect(view.find('[role="status"]').exists()).toBe(false);
-    expect(view.get('button[aria-label^="choice:"]').attributes('disabled')).toBeUndefined();
+    expect(
+      view.get('[role="combobox"][aria-label^="choice"]').attributes('aria-busy'),
+    ).toBeUndefined();
     expect(view.emitted('change')).toBeUndefined();
   });
 
@@ -257,8 +265,8 @@ describe('shared available options in real controls', () => {
     expect(view.get('[role="status"]').text()).toContain('недоступно для нового выбора');
     const items = await menu(view);
     expect(
-      items.find((item) => item.textContent?.includes('Первый'))?.getAttribute('aria-disabled'),
-    ).toBe('true');
+      items.find((item) => item.textContent?.includes('Первый'))?.hasAttribute('data-disabled'),
+    ).toBe(true);
     expect(view.emitted('change')).toBeUndefined();
   });
 
@@ -269,18 +277,18 @@ describe('shared available options in real controls', () => {
     expect(view.text()).toContain('недоступно для нового выбора');
     const items = await menu(view);
     const old = items.find((item) => item.textContent?.includes('Прежний'))!;
-    expect(old.getAttribute('aria-disabled')).toBe('true');
+    expect(old.hasAttribute('data-disabled')).toBe(true);
     old.click();
     await flushPromises();
     expect(view.emitted('change')).toBeUndefined();
     const before = calls.length;
     await view.setProps({ optionsPurpose: 'filter' });
     await vi.waitFor(() => {
-      const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((item) =>
+      const item = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((item) =>
         item.textContent?.includes('Прежний'),
       );
       expect(item).toBeDefined();
-      expect(item?.getAttribute('aria-disabled')).not.toBe('true');
+      expect(item?.hasAttribute('data-disabled')).not.toBe(true);
     });
     expect(calls).toHaveLength(before);
     expect(view.emitted('change')).toBeUndefined();
@@ -313,6 +321,36 @@ describe('shared available options in real controls', () => {
     expect(labels.join()).toContain('Второй');
     expect(labels.join()).not.toContain('Первый');
     expect(view.emitted('save')).toBeUndefined();
+  });
+
+  it('passes the draft identity without echoing reserved generated values as writable fields', async () => {
+    const setup = fixture();
+    const option = choice();
+    option.config['optionRules'] = [
+      { conditions: [{ field: 'serial', op: 'eq', value: '000001' }], optionKeys: ['a'] },
+    ];
+    const model = object([
+      field('serial', 'auto_number', { writable: false, uiEditable: false }),
+      option,
+    ]);
+    const draftRecordId = crypto.randomUUID();
+    const view = mount(RecordForm, {
+      global: setup.global,
+      props: {
+        descriptor: model,
+        draftRecordId,
+        generatedDraft: { values: { serial: '000001' }, expressionNumbers: {} },
+        draftPending: true,
+      },
+    });
+    closers.push(() => view.unmount());
+    await flushPromises();
+    expect(setup.calls).toEqual([]);
+    await view.setProps({ draftPending: false });
+    await flushPromises();
+    expect(setup.calls).toHaveLength(1);
+    expect(setup.calls[0]?.draftRecordId).toBe(draftRecordId);
+    expect(setup.calls[0]?.values).not.toHaveProperty('serial');
   });
 
   it('deduplicates identical mounted choices and refreshes only declared related dependencies', async () => {
@@ -360,14 +398,45 @@ describe('shared available options in real controls', () => {
   it('keeps a multi-enum historical member while offering only allowed additions', async () => {
     const { view } = mountEditor('multi_enum', {}, async () => result(['b'], ['old']));
     await flushPromises();
-    const items = await menu(view);
+    const input = view.get('[role=combobox]');
+    expect(view.get('[data-slot=itemText]').text()).toBe('Прежний');
+    await input.trigger('click');
+    const items = () => [...document.querySelectorAll<HTMLElement>('[role=option]')];
+    await expect
+      .poll(() => items().map((option) => option.textContent?.trim()))
+      .toContain('Второй');
     expect(
-      items.find((item) => item.textContent?.includes('Прежний'))?.getAttribute('aria-disabled'),
-    ).toBe('true');
-    expect(items.some((item) => item.textContent?.includes('Первый'))).toBe(false);
-    items.find((item) => item.textContent?.includes('Второй'))!.click();
+      items().some(
+        (item) => item.textContent?.includes('Первый') || item.textContent?.includes('Прежний'),
+      ),
+    ).toBe(false);
+    items()
+      .find((item) => item.textContent?.includes('Второй'))!
+      .click();
     await flushPromises();
     expect(view.emitted('change')?.at(-1)).toEqual(['["old","b"]']);
+  });
+
+  it('preserves row order while replacing one multi-enum member', async () => {
+    const { view } = mountEditor('multi_enum', {
+      pills: false,
+      input: '["a","old"]',
+      optionsPurpose: 'default',
+    });
+    const row = view.get('[data-collection-row]');
+    const trigger = row.get<HTMLButtonElement>('[role="combobox"]');
+    await trigger.trigger('click');
+    const items = document.getElementById(trigger.attributes('aria-controls')!);
+    expect(items?.querySelector('[role="option"][aria-selected="true"]')?.textContent).toContain(
+      'Первый',
+    );
+    const next = [...(items?.querySelectorAll<HTMLElement>('[role="option"]') ?? [])].find((item) =>
+      item.textContent?.includes('Второй'),
+    );
+    expect(next?.hasAttribute('data-disabled')).toBe(false);
+    next!.click();
+    await flushPromises();
+    expect(view.emitted('change')?.at(-1)).toEqual(['["b","old"]']);
   });
 
   it('fails closed on resolver denial without clearing a persisted value', async () => {
@@ -379,7 +448,9 @@ describe('shared available options in real controls', () => {
       'У вас нет прав для выполнения этого действия.',
     );
     expect(view.text()).not.toContain('Нет доступа к вариантам');
-    expect(view.get('button[aria-label^="choice:"]').attributes('disabled')).toBeDefined();
+    expect(
+      view.get('[role="combobox"][aria-label^="choice"]').attributes('disabled'),
+    ).toBeDefined();
     expect(view.text()).toContain('Прежний');
     expect(view.find('[role="status"]').exists()).toBe(false);
     expect(view.emitted('change')).toBeUndefined();
@@ -398,11 +469,11 @@ describe('shared available options in real controls', () => {
     expect(calls).toHaveLength(0);
     const items = await menu(view);
     expect(
-      items.find((item) => item.textContent?.includes('Прежний'))?.getAttribute('aria-disabled'),
-    ).toBe('true');
+      items.find((item) => item.textContent?.includes('Прежний'))?.hasAttribute('data-disabled'),
+    ).toBe(true);
     expect(
-      items.find((item) => item.textContent?.includes('Второй'))?.getAttribute('aria-disabled'),
-    ).not.toBe('true');
+      items.find((item) => item.textContent?.includes('Второй'))?.hasAttribute('data-disabled'),
+    ).not.toBe(true);
     expect(view.emitted('change')).toBeUndefined();
   });
 
@@ -432,7 +503,7 @@ describe('shared available options in real controls', () => {
     expect(setup.calls).toHaveLength(0);
     view.get<HTMLButtonElement>('button[aria-label="choice"]').element.focus();
     await flushPromises();
-    const editor = view.get<HTMLButtonElement>('button[aria-label^="choice:"]');
+    const editor = view.get<HTMLButtonElement>('[role="combobox"][aria-label^="choice"]');
     expect(document.activeElement).toBe(editor.element);
     expect(setup.calls.at(-1)).toMatchObject({ recordId: record.id, expectedVersion: 7 });
     expect(view.emitted('dirty')?.at(-1)).toEqual([false]);
@@ -489,6 +560,31 @@ describe('shared available options in real controls', () => {
     expect(setup.calls[0]?.purpose).toBe('suggest');
   });
 
+  it('appends the same suggestion twice to a tag array and resets the selector', async () => {
+    const setup = fixture(async () => result(['a']));
+    const view = mount(ArrayEditor, {
+      attachTo: document.body,
+      global: setup.global,
+      props: {
+        field: choice('string_array'),
+        objectKey: 'WorkItem',
+        modelRevision: 'model-revision',
+        input: '[]',
+        segmented: true,
+      },
+    });
+    closers.push(() => view.unmount());
+    await flushPromises();
+    for (const expected of [['Первый'], ['Первый', 'Первый']]) {
+      const items = await menu(view, 'choose');
+      items.find((item) => item.textContent?.includes('Первый'))!.click();
+      await flushPromises();
+      expect(view.emitted('change')?.at(-1)).toEqual([JSON.stringify(expected)]);
+      await view.setProps({ input: JSON.stringify(expected) });
+      expect(view.get('button[aria-label="choose"]').text()).not.toContain('Первый');
+    }
+  });
+
   it('keeps the multiline editor while selecting a suggestion label', async () => {
     const setup = fixture(async () => result(['a']));
     const view = mount(LongTextEditor, {
@@ -504,7 +600,7 @@ describe('shared available options in real controls', () => {
     closers.push(() => view.unmount());
     await flushPromises();
     expect((view.get('textarea').element as HTMLTextAreaElement).value).toBe('Первая\nВторая');
-    const items = await menu(view, 'Подсказки для choice:');
+    const items = await menu(view, 'Подсказки для choice');
     items.find((item) => item.textContent?.includes('Первый'))!.click();
     await flushPromises();
     expect(view.emitted('change')?.at(-1)).toEqual(['Первый']);

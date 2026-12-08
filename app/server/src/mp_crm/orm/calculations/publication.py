@@ -137,7 +137,12 @@ async def finish_calculations(
         for address in catalogue.nodes
         if address[0] in affected and not catalogue.field(*address).virtual
     )
-    objects = frozenset(object_key for object_key, _ in stored_fields)
+    expressions = frozenset(
+        address
+        for address in stored_fields
+        if catalogue.nodes[address].spec.template is not None
+    )
+    objects = frozenset(object_key for object_key, _ in stored_fields - expressions)
     default_objects = frozenset(
         change.definition.key
         for change in plan.changes
@@ -155,7 +160,7 @@ async def finish_calculations(
             .values(version=identity_table.c.version + 1, updated_at=func.now())
         )
     preserved = set(frozen_changes)
-    frozen_fields = await _freeze_mode_changes(plan, catalogue, source)
+    frozen_fields = expressions | await _freeze_mode_changes(plan, catalogue, source)
     try:
         for object_key in sorted(objects & default_objects):
             preserved.update(await source.records(object_key))

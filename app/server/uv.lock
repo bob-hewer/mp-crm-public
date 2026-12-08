@@ -400,6 +400,21 @@ wheels = [
 ]
 
 [[package]]
+name = "formualizer"
+version = "0.17.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/cc/60/92ce32af4554d3d7d79870f3ddf8d2a69c058f4abfc30863d55eff10d6cc/formualizer-0.17.0.tar.gz", hash = "sha256:a928da3119876798a14bb9ed3763b0d90139aaf5f9e2829bbad3794f607ea931", size = 4098135, upload-time = "2026-12-04T11:49:33.143Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/9a/31/5b0427053dc19387a5e98cf118d63cbfc9a799cb4d234d072977857b6da1/formualizer-0.17.0-cp310-abi3-macosx_10_12_x86_64.whl", hash = "sha256:262170d014609bf79c549ea1b2de47021e7185194eafa3188f6e347d50a76f4d", size = 9550222, upload-time = "2026-12-04T11:49:14.395Z" },
+    { url = "https://files.pythonhosted.org/packages/06/4d/0ec703aed27cc4ef74b00a20367f6fa3c84ea7db69dca30c7e97c358ffff/formualizer-0.17.0-cp310-abi3-macosx_11_0_arm64.whl", hash = "sha256:3bf8087cd046ba10990c57ee6c0e18aeed15b2487368590f85688f5ad5ba400c", size = 8893565, upload-time = "2026-12-04T11:49:16.99Z" },
+    { url = "https://files.pythonhosted.org/packages/45/62/bb052b06cf3765fd388f3217e8463742444cdb9435cdb3d0a6915a90cfa6/formualizer-0.17.0-cp310-abi3-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:57693cb43323fa874c045e38a818da47814d61bf578e3a8f740344519255ea37", size = 9320354, upload-time = "2026-12-04T11:49:19.329Z" },
+    { url = "https://files.pythonhosted.org/packages/6d/4d/94696e11c71e85264665a5baceb9b94cdb448adf34c84fd541725d975fd1/formualizer-0.17.0-cp310-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:ae1c60aa8b05edd59f5bb8e81a35f5b78fb6f4e77c2c01aefa2e19e9235d1462", size = 9960604, upload-time = "2026-12-04T11:49:21.976Z" },
+    { url = "https://files.pythonhosted.org/packages/ba/81/0a297d53fc488490fd468896293d91b66291f0fe993937180162862787fd/formualizer-0.17.0-cp310-abi3-musllinux_1_2_aarch64.whl", hash = "sha256:d5c45615d9df11e5e528899fd0718d1a22788eb99a94fd1f8302c505f0570383", size = 9523322, upload-time = "2026-12-04T11:49:24.972Z" },
+    { url = "https://files.pythonhosted.org/packages/ab/e8/80cd622dbb6507449877b24bc2e92199d02cde0ebfaf7001cd044d2ae407/formualizer-0.17.0-cp310-abi3-musllinux_1_2_x86_64.whl", hash = "sha256:3f5d005c3f046b6e6c89ba71753e90fa91a37d3dd55c4d73d36bc0c7e59fa20a", size = 10208092, upload-time = "2026-12-04T11:49:27.752Z" },
+    { url = "https://files.pythonhosted.org/packages/bb/82/760743ac0c1fa39e6fcf71d48efa7858f9e02102d5a22d892eb254ec4992/formualizer-0.17.0-cp310-abi3-win_amd64.whl", hash = "sha256:6cc5786a0361cc7c3d5dead72c38333ad50b41c8e36dc15d4fb943a6c8f95b48", size = 9787976, upload-time = "2026-12-04T11:49:30.474Z" },
+]
+
+[[package]]
 name = "frozenlist"
 version = "1.8.0"
 source = { registry = "https://pypi.org/simple" }
@@ -576,7 +591,7 @@ wheels = [
 
 [[package]]
 name = "mp-crm-server"
-version = "0.1.0a1"
+version = "0.1.0a2"
 source = { editable = "." }
 dependencies = [
     { name = "aiobotocore", extra = ["httpx2"] },
@@ -585,6 +600,7 @@ dependencies = [
     { name = "dishka" },
     { name = "email-validator" },
     { name = "fastapi" },
+    { name = "formualizer" },
     { name = "httpx", extra = ["http2"] },
     { name = "phonenumbers" },
     { name = "psycopg", extra = ["binary"] },
@@ -617,6 +633,7 @@ requires-dist = [
     { name = "dishka", specifier = ">=1.10.1,<2" },
     { name = "email-validator", specifier = ">=2.3,<3" },
     { name = "fastapi", specifier = ">=0.165.1,<0.166" },
+    { name = "formualizer", specifier = "==0.17.0" },
     { name = "httpx", extras = ["http2"], specifier = ">=0.29.0,<1" },
     { name = "phonenumbers", specifier = ">=9.0.45,<10" },
     { name = "psycopg", extras = ["binary"], specifier = ">=3.3.9,<3.4" },

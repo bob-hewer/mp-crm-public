@@ -75,6 +75,27 @@
       "ruleSource": false,
       "literalOperators": []
     },
+    "auto_number": {
+      "operators": [
+        "eq",
+        "ne",
+        "contains",
+        "not_contains",
+        "starts_with",
+        "not_starts_with",
+        "ends_with",
+        "not_ends_with",
+        "in",
+        "not_in",
+        "is_null",
+        "is_not_null"
+      ],
+      "aggregates": ["count"],
+      "ruleSource": false,
+      "literalOperators": [],
+      "family": "text",
+      "accepts": ["number", "text"]
+    },
     "boolean": {
       "operators": ["eq", "ne", "in", "not_in", "is_null", "is_not_null"],
       "aggregates": ["count"],
@@ -249,6 +270,27 @@
         "is_null",
         "is_not_null"
       ],
+      "family": "text",
+      "accepts": ["number", "text"]
+    },
+    "expression": {
+      "operators": [
+        "eq",
+        "ne",
+        "contains",
+        "not_contains",
+        "starts_with",
+        "not_starts_with",
+        "ends_with",
+        "not_ends_with",
+        "in",
+        "not_in",
+        "is_null",
+        "is_not_null"
+      ],
+      "aggregates": ["count"],
+      "ruleSource": false,
+      "literalOperators": [],
       "family": "text",
       "accepts": ["number", "text"]
     },
@@ -494,6 +536,27 @@
         "is_null",
         "is_not_null"
       ],
+      "family": "text",
+      "accepts": ["number", "text"]
+    },
+    "uuid": {
+      "operators": [
+        "eq",
+        "ne",
+        "contains",
+        "not_contains",
+        "starts_with",
+        "not_starts_with",
+        "ends_with",
+        "not_ends_with",
+        "in",
+        "not_in",
+        "is_null",
+        "is_not_null"
+      ],
+      "aggregates": ["count"],
+      "ruleSource": false,
+      "literalOperators": [],
       "family": "text",
       "accepts": ["number", "text"]
     }

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import UFormField from '@nuxt/ui/components/FormField.vue';
 import { useUiText } from '@core/i18n/ui-text';
 import { computed, ref, watch } from 'vue';
 import UPopover from '@nuxt/ui/components/Popover.vue';
@@ -93,19 +94,18 @@ async function submit() {
     </UButton>
     <template #content
       ><div class="grid w-72 gap-3 p-3">
-        <label class="grid gap-1 text-sm"
-          >{{ uiText('recordsBoard')
-          }}<USelect
+        <UFormField :label="uiText('recordsBoard')">
+          <USelect
             v-model="boardId"
             :items="[
               { value: 'backlog', label: uiText('recordsListBacklog') },
               ...(catalog.data.value?.boards ?? []).map((b) => ({ value: b.id, label: b.name })),
             ]"
-        /></label>
+          />
+        </UFormField>
         <template v-if="board">
-          <label class="grid gap-1 text-sm"
-            >{{ uiText('analyticsStage')
-            }}<USelect
+          <UFormField :label="uiText('analyticsStage')">
+            <USelect
               v-model="stageId"
               :items="
                 [
@@ -113,15 +113,16 @@ async function submit() {
                   ...stages.filter((s) => s.id !== activeStage?.id),
                 ].map((s) => ({ value: s.id, label: s.label }))
               "
-          /></label>
-          <label class="grid gap-1 text-sm"
-            >{{ uiText('recordsTaskType')
-            }}<USelect
+            />
+          </UFormField>
+          <UFormField :label="uiText('recordsTaskType')">
+            <USelect
               v-model="typeId"
               :disabled="types.length === 1"
               :items="types.map((t) => ({ value: t.id, label: t.name }))"
               :placeholder="uiText('recordsSelectType')"
-          /></label>
+            />
+          </UFormField>
         </template>
         <UButton
           :loading="busy"

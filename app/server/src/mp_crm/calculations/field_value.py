@@ -7,7 +7,9 @@ from mp_crm.records.models import FieldDefinition
 
 
 def value_field(field: FieldDefinition) -> FieldDefinition:
-    if field.type not in {"lookup", "rollup"}:
+    if field.type not in {"lookup", "rollup", "expression"}:
+        return field
+    if field.type == "expression" and field.result_type is None:
         return field
     if field.result_type is None:
         fail_value("Derived field requires a compiled metadata catalogue")

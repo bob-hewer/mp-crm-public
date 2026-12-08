@@ -31,6 +31,16 @@ it('prevents enqueueing with an unfinished run time until the same value is rest
   const editor = shallowMount(JobEditor, {
     global: {
       plugins: [[VueQueryPlugin, { queryClient: cache }]],
+      stubs: {
+        UFormField: { template: '<div><slot /></div>' },
+        RecordForm: {
+          props: ['saveDisabled'],
+          emits: ['save'],
+          expose: ['validation'],
+          data: () => ({ validation: { issues: {} } }),
+          template: '<div />',
+        },
+      },
       provide: {
         [metadataPort as symbol]: {
           catalogue: async () => ({ objects: [descriptor] }),

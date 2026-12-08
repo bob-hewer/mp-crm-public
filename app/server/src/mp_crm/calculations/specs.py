@@ -1,7 +1,17 @@
 """Source-owned calculation settings, independent of storage and transport."""
 
 from dataclasses import dataclass
+from typing import Literal
 
+from mp_crm.calculations.errors import CalculationError
+from mp_crm.calculations.expression_source import (
+    ExpressionSource,
+    parse_expression_source,
+)
+from mp_crm.calculations.expression_template import (
+    ExpressionTemplate,
+    expression_template,
+)
 from mp_crm.calculations.legacy_conditions import legacy_conditions
 from mp_crm.core.contracts.value_shapes import is_object_array, is_string_object
 from mp_crm.records.errors import fail_definition
@@ -39,6 +49,12 @@ class CalculationSpec:
     aggregate: str = ""
     filters: tuple[object, ...] = ()
     mode: str = "sync"
+    template: ExpressionTemplate | None = None
+    expression_version: Literal[1, 2] = 1
+
+    @property
+    def authored_expression(self) -> ExpressionSource:
+        return ExpressionSource(self.expression, self.expression_version)
 
 
 MAX_EXPRESSION_LENGTH = 4096
@@ -93,6 +109,10 @@ def calculation_spec(
     formula: object,
     config: dict[str, object],
 ) -> CalculationSpec | None:
+    if field_type == "expression":
+        if formula is not None:
+            fail_definition("Expression fields cannot also declare a formula")
+        return CalculationSpec("expression", template=expression_template(config))
     if field_type in DERIVED_TYPES:
         if formula is not None:
             fail_definition("Lookup/Rollup cannot also declare a formula")
@@ -101,11 +121,26 @@ def calculation_spec(
         return None
     if field_type not in FORMULA_TYPES or not is_string_object(formula):
         fail_definition("Formula is not supported for this field type")
+    return _formula_spec(formula)
+
+
+def _formula_spec(formula: dict[str, object]) -> CalculationSpec:
     if set(formula) != {"enabled", "expression"}:
         fail_definition("Formula requires only enabled and expression")
     enabled, expression = formula["enabled"], formula["expression"]
-    if not isinstance(enabled, bool) or not isinstance(expression, str):
+    if not isinstance(enabled, bool):
         fail_definition("Invalid formula settings")
-    if len(expression) > MAX_EXPRESSION_LENGTH or (enabled and not expression.strip()):
+    try:
+        source = parse_expression_source(expression)
+    except CalculationError as error:
+        fail_definition(str(error))
+    if len(source.source) > MAX_EXPRESSION_LENGTH or (
+        enabled and not source.program_source.strip()
+    ):
         fail_definition("Formula expression is empty or exceeds 4096 characters")
-    return CalculationSpec("formula", enabled=enabled, expression=expression)
+    return CalculationSpec(
+        "formula",
+        enabled=enabled,
+        expression=source.source,
+        expression_version=source.version,
+    )

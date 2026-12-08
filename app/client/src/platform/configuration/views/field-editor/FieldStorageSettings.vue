@@ -1,11 +1,15 @@
 <script setup lang="ts">
+import UFormField from '@nuxt/ui/components/FormField.vue';
 import USelect from '@nuxt/ui/components/Select.vue';
 import { useFieldEditorContext } from '../../application/field-editor-context';
 const model = useFieldEditorContext();
 </script>
 <template>
-  <label v-if="model.computedField.value" class="grid gap-1.5 text-sm">
-    <span class="font-medium">{{ model.t('storage') }}</span>
+  <UFormField
+    v-if="model.computedField.value"
+    class="grid gap-1.5 text-sm"
+    :label="model.t('storage')"
+  >
     <USelect
       v-model="model.field.value.storage"
       :disabled="
@@ -18,5 +22,5 @@ const model = useFieldEditorContext();
         { value: 'virtual', label: model.t('virtual') },
       ]"
     />
-  </label>
+  </UFormField>
 </template>

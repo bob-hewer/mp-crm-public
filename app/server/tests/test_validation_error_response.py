@@ -19,7 +19,7 @@ from mp_crm.core.auth.errors import (
 from mp_crm.core.configuration.errors import ConfigurationInvalidError
 from mp_crm.core.identity.errors import IdentityValidationError
 from mp_crm.records.definitions import parse_definition
-from mp_crm.records.errors import fail_rule
+from mp_crm.records.errors import UniqueSetProtectedError, fail_rule
 from tests.test_calculations_metadata import scalar_document
 
 
@@ -53,6 +53,72 @@ def test_request_validation_is_safe_and_does_not_raise_in_handler() -> None:
         }
     ]
     assert "private-secret" not in response.text
+
+
+def test_protected_unique_set_reports_its_fields() -> None:
+    app = FastAPI()
+    install_error_handlers(app)
+
+    @app.post("/validate")
+    def validate() -> None:
+        raise UniqueSetProtectedError(("assignee",))
+
+    response = TestClient(app).post("/validate")
+    assert response.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
+    error = response.json()["error"]
+    assert error["code"] == "UNIQUE_SET_PROTECTED"
+    assert error["title"] == "Validation error"
+    assert error["severity"] == "error"
+    assert error["description"] == error["message"]
+    assert "assignee" in error["message"]
+    assert error["details"] == {
+        "fields": ["assignee"],
+        "validationMessage": {
+            "key": "uniqueSetProtectedFields",
+            "values": ["assignee"],
+            "row": None,
+            "field": "indexes",
+        },
+    }
+
+
+@pytest.mark.parametrize(
+    ("members", "reason", "affected"),
+    [
+        (["name", "ghostField"], "indexUnknownField", ["ghostField"]),
+        (["name", "name"], "indexRepeatedField", ["name"]),
+        ([], "indexEmptyFields", []),
+        (["name", "private-unsafe-input!"], "indexInvalidMember", []),
+    ],
+)
+def test_invalid_set_identifies_the_rejected_input(
+    members: list[str], reason: str, affected: list[str]
+) -> None:
+    app = FastAPI()
+    install_error_handlers(app)
+
+    @app.post("/validate")
+    def validate() -> None:
+        document = scalar_document()
+        document["indexes"] = [{"key": "uniqueLine", "unique": True, "fields": members}]
+        parse_definition(document)
+
+    response = TestClient(app).post("/validate")
+    assert response.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
+    error = response.json()["error"]
+    assert error["code"] == "UNIQUE_SET_INVALID"
+    assert error["description"] == error["message"]
+    assert error["details"] == {
+        "fields": affected,
+        "validationMessage": {
+            "key": reason,
+            "values": [", ".join(affected)] if affected else [],
+            "row": None,
+            "field": "indexes",
+        },
+    }
+    assert all(field in error["message"] for field in affected)
+    assert "private-unsafe-input" not in response.text
 
 
 class NestedInput(BaseModel):
@@ -116,6 +182,10 @@ def test_domain_field_rule_is_copyable_without_the_submitted_value() -> None:
             "field": "expected_version",
         }
     ]
+    error = response.json()["error"]
+    assert error["title"] == "Validation error"
+    assert error["severity"] == "error"
+    assert error["description"] == error["message"]
     assert "-923" not in response.text
 
 

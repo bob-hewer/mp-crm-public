@@ -25,7 +25,11 @@ from mp_crm.core.configuration.projection import (
     project_navigation,
     project_translations,
 )
-from mp_crm.core.configuration.resource_validation import navigation, safe_target
+from mp_crm.core.configuration.resource_validation import (
+    navigation,
+    safe_target,
+    translations,
+)
 from mp_crm.resources.metadata_file_io import (
     encode_resource,
     read_bytes,
@@ -176,6 +180,158 @@ def test_navigation_rejects_unsafe_links(target: str) -> None:
 )
 def test_navigation_accepts_explicit_allowed_targets(target: str) -> None:
     assert safe_target(target) == target
+
+
+_FOLDER_ID = "00000000000000000000000000000001"
+_FOLDER = {"id": _FOLDER_ID, "kind": "folder", "label": " Records ", "parentId": None}
+
+
+@pytest.mark.parametrize(
+    ("raw", "message"),
+    [
+        ({"id": 1, "extra": "private"}, "Invalid configuration bundle"),
+        ({"id": 1, "kind": "other"}, "Navigation identifier must be a UUID"),
+        ({"kind": [], "label": 1}, "Unknown navigation kind"),
+        (
+            {"label": "a\tb", "parentId": 1, "target": None},
+            "Resource label contains control characters",
+        ),
+        (
+            {"parentId": 1, "target": None, "icon": None},
+            "Navigation identifier must be a UUID",
+        ),
+        ({"icon": None, "color": 10}, "Folder icon is invalid"),
+        ({"color": 10}, "Folder color is invalid"),
+        (
+            {"target": None, "icon": None},
+            "Navigation groups cannot reference objects or links",
+        ),
+        ({"kind": "section", "color": None}, "Only folders support icon and color"),
+        ({"kind": "object", "objectKey": 1}, "Navigation references an unknown entity"),
+        (
+            {"kind": "object", "objectKey": "Missing", "color": None},
+            "Navigation references an unknown entity",
+        ),
+        (
+            {"kind": "object", "objectKey": "Example", "icon": None},
+            "Only folders support icon and color",
+        ),
+        (
+            {"kind": "link", "objectKey": None, "target": 1},
+            "Invalid configuration bundle",
+        ),
+        ({"kind": "link", "icon": None}, "Navigation target is invalid"),
+        (
+            {"kind": "link", "target": "example.com", "icon": None},
+            "Navigation requires an allowed link scheme",
+        ),
+    ],
+)
+def test_navigation_resource_reports_safe_errors_in_validation_order(
+    raw: dict[str, object], message: str
+) -> None:
+    with pytest.raises(ConfigurationInvalidError) as error:
+        navigation([_FOLDER | raw], {"Example"})
+    assert str(error.value) == message
+
+
+def test_navigation_rejects_missing_common_fields_before_validating_values() -> None:
+    raw = {"id": 1, "kind": "unsupported", "label": None}
+    with pytest.raises(
+        ConfigurationInvalidError, match=r"^Invalid configuration bundle$"
+    ):
+        navigation([raw], {"Example"})
+
+
+@pytest.mark.parametrize(
+    ("raw", "message"),
+    [
+        (
+            {"common": {"invalid": 2, "wrong key": "private"}, "entities": {}},
+            "Resource label is invalid",
+        ),
+        (
+            {"common": {"invalid": "private"}, "entities": []},
+            "Common translations use the ui. namespace",
+        ),
+        (
+            {"common": {"ui.save": 2}, "entities": {}, "extra": "private"},
+            "Invalid configuration bundle",
+        ),
+        (
+            {"common": {}, "entities": {"Missing": None, "Example": 2}},
+            "Translation references an unknown entity",
+        ),
+        (
+            {
+                "common": {},
+                "entities": {
+                    "Example": {"fields": {"missing": "Private"}, "singular": None}
+                },
+            },
+            "Translation references an unknown field",
+        ),
+        (
+            {"common": {}, "entities": {"Example": {"fields": {}, "singular": None}}},
+            "Resource label is invalid",
+        ),
+        (
+            {"common": {}, "entities": {"Example": {"singular": "Private"}}},
+            "Invalid configuration bundle",
+        ),
+        (
+            {
+                "common": {},
+                "entities": {"Example": {"fields": {}, "plural": ["private"]}},
+            },
+            "Resource label is invalid",
+        ),
+    ],
+)
+def test_translation_resource_reports_safe_errors_in_validation_order(
+    raw: dict[str, object], message: str
+) -> None:
+    with pytest.raises(ConfigurationInvalidError) as error:
+        translations({"en": raw}, {"Example": {"name"}})
+    assert str(error.value) == message
+
+
+def test_resource_defaults_and_omissions_share_the_canonical_digest() -> None:
+    raw = _bundle() | {
+        "navigation": [_FOLDER],
+        "translations": {
+            "en": {
+                "common": {"ui.save": " Save "},
+                "entities": {
+                    "Example": {"fields": {"name": " Name "}, "plural": " Entries "}
+                },
+            }
+        },
+    }
+    parsed = ConfigurationBundle.parse(raw)
+    expected = raw | {
+        "navigation": [
+            {
+                "id": "00000000-0000-0000-0000-000000000001",
+                "kind": "folder",
+                "label": "Records",
+                "parentId": None,
+                "icon": "folder",
+                "color": "#71717a",
+            }
+        ],
+        "translations": {
+            "en": {
+                "common": {"ui.save": "Save"},
+                "entities": {
+                    "Example": {"fields": {"name": "Name"}, "plural": "Entries"}
+                },
+            }
+        },
+    }
+    assert parsed.digest == ConfigurationBundle.parse(expected).digest
+    assert parsed.payload()["navigation"] == expected["navigation"]
+    assert parsed.payload()["translations"] == expected["translations"]
 
 
 def test_navigation_rejects_nested_or_missing_parents() -> None:

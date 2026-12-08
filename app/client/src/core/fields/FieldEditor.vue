@@ -1,13 +1,17 @@
 <script setup lang="ts">
 import { computed, ref, useId } from 'vue';
 import UBadge from '@nuxt/ui/components/Badge.vue';
+import UFormField from '@nuxt/ui/components/FormField.vue';
 import type { FieldDescriptor } from '@core/metadata/contracts';
 import type { ControlDraft, DraftEntry } from '@core/forms/record-draft';
-import { fieldsPort } from '@core/runtime/ports';
-import { requireInjection } from '@core/runtime/injection';
 import { useLabels } from '@core/i18n/use-labels';
 import { focusFieldControl } from '@core/ui/focus-field-control';
+import FieldControl from './FieldControl.vue';
 import FieldErrorTooltip from '@core/ui/FieldErrorTooltip.vue';
+import CopyValueButton from '@core/ui/CopyValueButton.vue';
+import FieldTheme from './FieldTheme.vue';
+import type { FieldSize } from './field-theme';
+defineOptions({ inheritAttrs: false });
 const props = defineProps<{
   field: FieldDescriptor;
   label: string;
@@ -27,13 +31,16 @@ const props = defineProps<{
   allDay?: boolean;
   hideLabel?: boolean;
   placeholder?: string;
+  size?: FieldSize;
+  orientation?: 'vertical' | 'horizontal';
 }>();
 const emit = defineEmits<{
   change: [entry: DraftEntry];
 }>();
-const registry = requireInjection(fieldsPort);
 const { t } = useLabels();
 const id = useId();
+const controlRoot = ref<HTMLElement>();
+const errorId = `${id}-error`;
 const focused = ref(false);
 function focusout(event: FocusEvent) {
   if (
@@ -43,7 +50,6 @@ function focusout(event: FocusEvent) {
   )
     focused.value = false;
 }
-const registration = computed(() => registry.resolve(props.field));
 const itemError = computed(() =>
   Boolean(
     props.entry.controls?.invalid &&
@@ -58,41 +64,62 @@ function pending(controls?: ControlDraft) {
 }
 </script>
 <template>
-  <div
-    :class="compactActions ? 'record-field-editor' : 'grid gap-2'"
-    @focusin="focused = true"
-    @focusout="focusout"
-  >
-    <div
-      v-if="!hideLabel"
-      :class="compactActions ? 'record-field-heading' : 'flex items-center gap-2'"
+  <FieldTheme :size="size">
+    <UFormField
+      v-bind="$attrs"
+      :class="compactActions ? 'record-field-editor' : 'min-w-0'"
+      :label="hideLabel ? undefined : label"
+      :required="field.required"
+      :orientation="orientation"
+      :size="size"
+      :error="!itemError ? error : undefined"
+      :ui="
+        compactActions
+          ? { wrapper: 'record-field-heading', container: 'mt-0 min-w-0', error: 'sr-only' }
+          : undefined
+      "
+      @focusin="focused = true"
+      @focusout="focusout"
     >
-      <label :for="id" class="text-sm font-medium" :title="label" @click.prevent
-        >{{ label }}<span v-if="field.required" class="text-error"> *</span></label
-      ><UBadge v-if="field.computed" color="neutral" variant="subtle" size="xs">{{
-        t('computed')
-      }}</UBadge
-      ><UBadge
-        v-else-if="!['editable', 'read_only_after_create'].includes(field.editability)"
-        color="neutral"
-        variant="subtle"
-        size="xs"
-        >{{ t(field.editability === 'api_only' ? 'apiOnly' : 'readOnly') }}</UBadge
+      <template v-if="error && !itemError" #error="{ error: message }">
+        <FieldErrorTooltip
+          v-if="compactActions"
+          :target="controlRoot"
+          :error="String(message)"
+          :error-id="errorId"
+        />
+        <span v-else :id="errorId" role="alert" data-field-error>{{ message }}</span>
+      </template>
+      <template
+        v-if="
+          !hideLabel &&
+          (field.computed || !['editable', 'read_only_after_create'].includes(field.editability))
+        "
+        #hint
       >
-    </div>
-    <div
-      :class="compactActions ? 'record-control' : 'contents'"
-      :data-field-type="field.resultType"
-      @click="focusFieldControl"
-    >
-      <FieldErrorTooltip
-        :error="error && !itemError ? t(error) : undefined"
-        :error-id="`${id}-error`"
+        <UBadge v-if="field.computed" color="neutral" variant="subtle" :size="size">{{
+          t('computed')
+        }}</UBadge
+        ><UBadge
+          v-else-if="!['editable', 'read_only_after_create'].includes(field.editability)"
+          color="neutral"
+          variant="subtle"
+          :size="size"
+          >{{ t(field.editability === 'api_only' ? 'apiOnly' : 'readOnly') }}</UBadge
+        >
+      </template>
+      <div
+        ref="controlRoot"
+        :class="heading ? 'record-heading-editor' : compactActions ? 'record-control' : 'contents'"
+        :data-field-type="field.resultType"
+        :role="error && !itemError ? 'group' : undefined"
+        :aria-describedby="error && !itemError ? errorId : undefined"
+        @click="focusFieldControl"
       >
-        <component
-          :is="registration.edit"
+        <FieldControl
           :id="id"
           :label="label"
+          :size="size"
           :field="field"
           :quiet="quiet"
           :dormant="false"
@@ -104,8 +131,8 @@ function pending(controls?: ControlDraft) {
           :input="entry.state === 'null' ? '' : entry.input"
           :disabled="disabled"
           :aria-invalid="error && !itemError ? true : undefined"
+          :described-by="error && !itemError ? errorId : undefined"
           :invalid="Boolean(error) && !itemError"
-          :described-by="error && !itemError ? `${id}-error` : undefined"
           :object-key="objectKey"
           :record-id="recordId"
           :model-revision="modelRevision"
@@ -114,8 +141,18 @@ function pending(controls?: ControlDraft) {
           :control-draft="entry.controls"
           @change="change"
           @pending="pending"
+        >
+          <template v-for="(_, name) in $slots" #[name]="slotProps">
+            <slot :name="name" v-bind="slotProps ?? {}" />
+          </template>
+        </FieldControl>
+        <CopyValueButton
+          v-if="heading && field.copyable && entry.state === 'value' && entry.input"
+          :size="size"
+          :value="String(entry.input)"
+          always-visible
         />
-      </FieldErrorTooltip>
-    </div>
-  </div>
+      </div>
+    </UFormField>
+  </FieldTheme>
 </template>

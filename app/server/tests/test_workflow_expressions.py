@@ -36,6 +36,7 @@ if TYPE_CHECKING:
 def test_expression_calculates_instead_of_returning_mapping_json() -> None:
     expected = 101
     assert resolve({"$expr": "100 + 1"}, {}) == expected
+    assert resolve({"$expr": "IF(true, ROUND(SUM(50,50)+1,0), 1/0)"}, {}) == expected
 
 
 def test_template_interpolates_while_plain_text_remains_literal() -> None:
@@ -49,6 +50,38 @@ def test_template_interpolates_while_plain_text_remains_literal() -> None:
     assert (
         resolve("Привет, {{ trigger.name }}!", context) == "Привет, {{ trigger.name }}!"
     )
+
+
+def test_versioned_mappings_keep_legacy_and_strict_arithmetic_distinct() -> None:
+    literal: JsonValue = {"$expr": "1 / 0", "version": 2}
+    expected = 8
+    assert resolve(literal, {}) == literal
+    assert resolve({"$expr": "null + 8"}, {}) is None
+    assert (
+        resolve({"$expr": {"source": "{{ null + 8 }}", "version": 2}}, {}) == expected
+    )
+    assert (
+        resolve({"$expr": {"source": '"{{ text }}"', "version": 2}}, {}) == "{{ text }}"
+    )
+    assert resolve({"$template": 'Status: {{ null . "new" }}!'}, {}) == "Status: !"
+    assert (
+        resolve(
+            {"$template": {"source": 'Status: {{ null . "new" }}!', "version": 2}},
+            {},
+        )
+        == "Status: new!"
+    )
+    assert resolve({"$expr": "1 / null"}, {}) is None
+    with pytest.raises(WorkflowConfigurationError, match="Division by zero"):
+        resolve({"$expr": {"source": "1 / null", "version": 2}}, {})
+
+
+def test_versioned_mappings_validate_versions_and_keep_dependencies() -> None:
+    assert references(
+        {"$expr": {"source": "{{ trigger.amount + 1 }}", "version": 2}}
+    ) == ("trigger.amount",)
+    with pytest.raises(WorkflowConfigurationError):
+        references({"$expr": {"source": "1", "version": 3}})
 
 
 def test_expression_dependencies_include_quoted_node_paths() -> None:

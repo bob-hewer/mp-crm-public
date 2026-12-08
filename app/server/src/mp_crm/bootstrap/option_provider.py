@@ -7,12 +7,14 @@ from mp_crm.options.queries import OptionQueries
 from mp_crm.options.runtime import OptionRuntime
 from mp_crm.pipelines.options import PipelineOptions
 from mp_crm.records.condition_inputs import ConditionInputs
+from mp_crm.records.field_validation import FieldValidation
 
 
 def create_option_provider() -> Provider:
     provider = Provider(scope=Scope.APP)
     provider.provide_all(
         ConditionInputs,
+        FieldValidation,
         PipelineOptions,
         OptionAvailability,
         OptionRuntime,

@@ -27,7 +27,7 @@ test('table values fit their clipped previews at every density without shrinking
       expect(geometry.center).toBeLessThanOrEqual(1);
     }
   }
-  await expect(page.locator('#card-control input')).toHaveCSS('height', '32px');
+  await expect(page.locator('#card-control input')).toHaveCSS('height', '28px');
 });
 
 test('all scalar table values and boolean modes stay centered and unclipped', async ({ page }) => {
@@ -38,7 +38,7 @@ test('all scalar table values and boolean modes stay centered and unclipped', as
     cells.map((cell) => {
       const preview = cell.querySelector('.record-table-cell')!.getBoundingClientRect();
       const control = cell
-        .querySelector('.table-value-preview__text, .option-pill, .array-editor__row')!
+        .querySelector('.table-value-preview__text, [data-collection-row], .array-editor__row')!
         .getBoundingClientRect();
       const row = cell.getBoundingClientRect();
       return {

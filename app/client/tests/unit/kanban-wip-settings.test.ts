@@ -64,7 +64,7 @@ it('saves independent CRM board and column caps and mirrors stage membership wit
   const common = { objectKey: 'Deal', statusField: 'status', label: pipeline.name };
   const board = mount(ColumnRuleDialog, { props: { ...common, rule: 'boardWip' }, global });
   await flushPromises();
-  const boardInputs = board.findAll('input[type="number"]');
+  const boardInputs = board.findAll('input[inputmode="numeric"]');
   await boardInputs[0]!.setValue('10');
   await boardInputs[1]!.setValue('3');
   await board.findAll('input[type="checkbox"]')[0]!.setValue(true);
@@ -84,7 +84,7 @@ it('saves independent CRM board and column caps and mirrors stage membership wit
   const checks = column.findAll<HTMLInputElement>('input[type="checkbox"]');
   expect(checks.map((check) => check.element.checked)).toEqual([true, true]);
   await checks[0]!.setValue(false);
-  const columnInputs = column.findAll('input[type="number"]');
+  const columnInputs = column.findAll('input[inputmode="numeric"]');
   await columnInputs[0]!.setValue('0');
   expect(column.find('[role="alert"]').exists()).toBe(true);
   const save = column.findAll('button').find((b) => b.text() === 'Сохранить')!;
@@ -144,7 +144,7 @@ it('preserves task column caps when editing the board-wide cap and toggling part
       },
     },
   });
-  await wrapper.findAll('input[type="number"]')[1]!.setValue('');
+  await wrapper.findAll('input[inputmode="numeric"]')[1]!.setValue('');
   await wrapper.findAll('input[type="checkbox"]')[0]!.setValue(true);
   await wrapper
     .findAll('button')

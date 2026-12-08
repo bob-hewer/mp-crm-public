@@ -31,6 +31,7 @@ class CheckedProgram:
     program: Program
     result: str
     references: tuple[str, ...]
+    clock_dependent: bool = False
 
 
 def compatible(left: str, right: str) -> bool:
@@ -47,7 +48,16 @@ def merge(left: str, right: str) -> str:
 def kind(field_type: str) -> str:
     if field_type in {"integer", "decimal", "currency"}:
         return "number"
-    if field_type in {"short_text", "long_text", "enum", "url", "email", "phone"}:
+    if field_type in {
+        "short_text",
+        "long_text",
+        "enum",
+        "url",
+        "email",
+        "phone",
+        "uuid",
+        "auto_number",
+    }:
         return "string"
     if field_type in {
         "string_array",
@@ -68,6 +78,7 @@ class TypeChecker:
         self.resolve = resolve
         self.references: set[str] = set()
         self.work = 0
+        self.clock_dependent = False
 
     def expression(self, node: Expression, locals_: dict[str, tuple[str, bool]]) -> str:
         self.work += 1
@@ -78,6 +89,8 @@ class TypeChecker:
             return self._literal_type(node)
         if node.kind == "reference":
             return self._reference_type(node, locals_)
+        if node.kind == "call" and node.value == "elapsedSeconds":
+            self.clock_dependent = True
         args = tuple(self.expression(child, locals_) for child in node.children)
         return self._composite_type(node, args)
 
@@ -276,4 +289,6 @@ def check(program: Program, resolve: TypeResolver) -> CheckedProgram:
     checker = TypeChecker(resolve)
     returned, last, always = checker.block(program.statements, {})
     result = merge(returned, "null" if always else last)
-    return CheckedProgram(program, result, tuple(sorted(checker.references)))
+    return CheckedProgram(
+        program, result, tuple(sorted(checker.references)), checker.clock_dependent
+    )

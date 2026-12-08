@@ -35,7 +35,10 @@ export function userCreation(
       )
       .map((field) => ({ ...field, required: field.key === source.titleField && field.required })),
     ...source.fields
-      .filter((field) => field.type === 'image')
+      .filter(
+        (field) =>
+          field.type === 'image' || (field.storage === 'envelope' && field.key === 'recordId'),
+      )
       .map((field) => ({
         ...field,
         editability: 'read_only' as const,
@@ -49,10 +52,14 @@ export function userCreation(
     descriptor,
     layout: userCardLayout(descriptor),
     result,
-    async execute(values: RecordValues, titleLocale?: string): Promise<RecordEnvelope> {
+    async execute(
+      values: RecordValues,
+      titleLocale?: string,
+      recordId?: string,
+    ): Promise<RecordEnvelope> {
       const { email, ...profile } = values;
       if (typeof email !== 'string') throw new LocalizedError('identityEmailIsRequired');
-      const grant = await api.createInvitation(email, profile, titleLocale);
+      const grant = await api.createInvitation(email, profile, titleLocale, recordId);
       await new Promise<void>((resolve) => {
         result.value = {
           component: InvitationResult,

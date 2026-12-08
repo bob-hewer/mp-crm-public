@@ -25,7 +25,12 @@ def prepared_fixture() -> tuple[AppliedPublicationStamp, CalculationCatalogue]:
         parse_definition(document)
         for document in [
             *relation_documents(),
-            scalar_document({"enabled": True, "expression": "quantity * 1.25"}),
+            scalar_document(
+                {
+                    "enabled": True,
+                    "expression": {"source": "{{ quantity * 1.25 }}", "version": 2},
+                }
+            ),
         ]
     ]
     catalogue = CalculationCatalogue(definitions)

@@ -377,7 +377,7 @@ it('keeps local typing after dismissing the remote notice and saves the local va
 it('lets title IME consume Enter and Escape before the explicit save key', async () => {
   const test = setup(false, false, true, true);
   test.receive(test.snapshot('name'));
-  const title = view.get<HTMLTextAreaElement>('textarea.record-heading-input');
+  const title = view.get<HTMLInputElement>('input.record-heading-input');
   title.element.focus();
   await title.setValue('日本語');
   test.acknowledge();
@@ -406,7 +406,7 @@ it.each(['Enter', 'blur'] as const)(
   async (save) => {
     const test = setup(false, false, true, true);
     test.receive(test.snapshot('name'));
-    const title = view.get<HTMLTextAreaElement>('textarea.record-heading-input');
+    const title = view.get<HTMLInputElement>('input.record-heading-input');
     title.element.focus();
     await title.setValue('Мой несохранённый заголовок');
     test.acknowledge();
@@ -424,7 +424,7 @@ it.each(['Enter', 'blur'] as const)(
       ],
     });
     await flushPromises();
-    expect(view.get('textarea.record-heading-input').element).toBe(title.element);
+    expect(view.get('input.record-heading-input').element).toBe(title.element);
     expect(title.element.value).toBe('Мой несохранённый заголовок');
     const keep = view.findAll('button').find((button) => button.text() === 'Оставить своё');
     expect(keep).toBeDefined();

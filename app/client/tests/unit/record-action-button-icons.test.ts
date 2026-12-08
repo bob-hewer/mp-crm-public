@@ -18,7 +18,7 @@ it('loads a newly selected optional icon without reload and replaces it with exa
     versionId: 'version',
     key: 'start',
     label: 'Start',
-    icon: 'air-balloon',
+    icon: 'i-lucide-air-balloon',
     color: '#efb100',
     variant: 'solid',
     iconOnly: true,
@@ -39,8 +39,10 @@ it('loads a newly selected optional icon without reload and replaces it with exa
     global: { plugins: [ui], provide: { [recordActionsPort as symbol]: { invoke } } },
   });
   const button = wrapper.get<HTMLButtonElement>('button[aria-label="Start"]');
-  await vi.waitFor(() => expect(button.find('svg.tabler-icon-air-balloon').exists()).toBe(true));
-  catalogue.value = { items: [{ ...action, icon: 'zodiac-aquarius' }] };
+  await vi.waitFor(() =>
+    expect(button.get('svg.tabler-icon-air-balloon path').attributes('d')).toMatch(/^M9 21/),
+  );
+  catalogue.value = { items: [{ ...action, icon: 'i-tabler-zodiac-aquarius' }] };
   await vi.waitFor(() =>
     expect(button.find('svg.tabler-icon-zodiac-aquarius').exists()).toBe(true),
   );

@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { useRelationFieldRules } from '@core/forms/field-rule-context';
+import UButton from '@nuxt/ui/components/Button.vue';
 import { translateUi, useUiText } from '@core/i18n/ui-text';
 import { computed, inject, provide, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import { cloneJson } from '@core/value/clone-json';
@@ -34,6 +36,7 @@ import RecordFieldShell from '@core/ui/RecordFieldShell.vue';
 import { relationPanelPosition } from '@core/relations/relation-panel-position';
 import { blocksCachedData } from '@core/http/errors';
 import FieldErrorTooltip from '@core/ui/FieldErrorTooltip.vue';
+import { useInlineRecordValidation } from '@core/forms/record-validation';
 import { publicErrorDescription } from '@core/ui/notification-diagnostics';
 const uiText = useUiText();
 
@@ -102,7 +105,7 @@ async function finishFocus(event?: FocusEvent) {
     await pendingSave;
     return;
   }
-  if (inputError.value) return;
+  if (inputError.value || validation.issues[props.relation.field]) return;
   if (controls.value?.invalid) await save();
   else if (pending.value === undefined || sameValue(pending.value, original.value)) cancelEdit();
   else await save();
@@ -164,6 +167,7 @@ async function beginEdit() {
   }
   editing.value = true;
   inputError.value = '';
+  validation.clear(props.relation.field);
   await nextTick();
   const element: HTMLElement | undefined = root.value?.$el;
   const editor = expanded.value ? modalBody.value : element;
@@ -180,6 +184,7 @@ function cancelEdit() {
   draft?.clear(props.relation.field);
   controls.value = undefined;
   inputError.value = '';
+  validation.clear(props.relation.field);
   editing.value = false;
   pending.value = undefined;
   resetKey.value++;
@@ -240,6 +245,7 @@ watch(
 );
 const controls = ref<ControlDraft | undefined>(restored?.entry?.controls);
 let inputRevision = 0;
+const validation = useInlineRecordValidation(() => props.metadata.key);
 const inputError = ref('');
 function pendingControl(value: ControlDraft) {
   if (!editing.value || !writable.value) return;
@@ -312,9 +318,7 @@ onBeforeUnmount(() => {
   unregisterAutosave?.();
   draft?.setBusy?.(props.relation.field, false);
 });
-const field = computed(() =>
-  props.metadata.fields.find((item) => item.key === props.relation.field),
-);
+const { field, state } = useRelationFieldRules(props, () => props.relation.field);
 const incompatible = computed(() => {
   const sourceType = draft?.get?.(props.relation.field)?.entry?.sourceType;
   return (
@@ -329,7 +333,8 @@ function save(): Promise<boolean> {
   pendingSave = Promise.resolve()
     .then(performSave)
     .catch((reason: unknown) => {
-      inputError.value = publicErrorDescription(reason);
+      if (!validation.report(reason, props.relation.field))
+        inputError.value = publicErrorDescription(reason);
       return false;
     })
     .finally(() => {
@@ -346,9 +351,13 @@ function saveCreatedSelection() {
 }
 async function performSave() {
   if (actions.busy.value) return false;
-  if (!field.value?.uiEditable || incompatible.value) return false;
+  if (!writable.value || incompatible.value) return false;
   if (controls.value?.invalid) {
     inputError.value = translateUi('relationsSelectARecordOrClearTheSearch');
+    validation.show(
+      [{ field: props.relation.field, text: inputError.value }],
+      props.relation.field,
+    );
     return false;
   }
   if (pending.value === undefined || sameValue(pending.value, original.value)) {
@@ -362,6 +371,10 @@ async function performSave() {
     props.relation.cardinality === 'many' ? relationDelta(original.value, submitted) : submitted;
   if (intent === undefined) {
     inputError.value = labels.t('invalidValue');
+    validation.show(
+      [{ field: props.relation.field, text: inputError.value }],
+      props.relation.field,
+    );
     return false;
   }
   const result = await actions.updateQueued(
@@ -374,6 +387,7 @@ async function performSave() {
   );
   if (result) {
     inputError.value = '';
+    validation.accepted(props.relation.field);
     original.value = Object.hasOwn(result.values, props.relation.field)
       ? cloneJson(result.values[props.relation.field])
       : submitted;
@@ -428,6 +442,7 @@ const address = computed(() => ({
 }));
 const writable = computed(
   () =>
+    state.value?.editable === true &&
     field.value?.uiEditable === true &&
     field.value.inlineEditable === true &&
     props.metadata.actions['update'] === true &&
@@ -435,6 +450,21 @@ const writable = computed(
     !summary.value?.unavailable &&
     props.relation.relatedObjects.length > 0,
 );
+// A hydrated prefix is enough for the bounded list. Native tags render the whole
+// current page, so read that page when hydration supplied only its first few records.
+const displaySummary = computed(() => {
+  const snapshot = summary.value;
+  if (collectionExpanded.value || offset.value || relationSearch.value) return undefined;
+  if (
+    showChips.value &&
+    !props.compact &&
+    !snapshot?.error &&
+    snapshot?.page &&
+    snapshot.page.items.length < Math.min(50, snapshot.page.total)
+  )
+    return undefined;
+  return snapshot;
+});
 const query = useRelationPage(
   () => address.value,
   () => offset.value,
@@ -446,10 +476,7 @@ const query = useRelationPage(
         !expanded.value &&
         !summary.value)) &&
     !summary.value?.unavailable &&
-    (!summary.value ||
-      collectionExpanded.value ||
-      offset.value > 0 ||
-      Boolean(relationSearch.value)),
+    !displaySummary.value,
   () => relationSearch.value.trim(),
 );
 const targetMetadata = useObjectDefinitions(
@@ -462,24 +489,19 @@ const targetMetadata = useObjectDefinitions(
       (showChips.value && !writable.value)),
 );
 const displayed = computed(() =>
-  !collectionExpanded.value && offset.value === 0 && summary.value && !relationSearch.value
-    ? summary.value.page
-    : query.data.value,
+  displaySummary.value ? displaySummary.value.page : query.data.value,
 );
 const displayError = computed(() =>
-  !collectionExpanded.value && offset.value === 0 && summary.value && !relationSearch.value
-    ? summary.value.error
-    : query.error.value,
+  displaySummary.value ? displaySummary.value.error : query.error.value,
 );
 const displayPending = computed(() =>
-  !collectionExpanded.value && offset.value === 0 && summary.value && !relationSearch.value
-    ? summary.value.pending
-    : query.isPending.value,
+  displaySummary.value ? displaySummary.value.pending : query.isPending.value,
 );
 </script>
 
 <template>
   <RecordFieldShell
+    v-if="state?.visible !== false"
     :data-label-position="placement?.labelPosition"
     :data-hide-title="placement?.hideTitle || undefined"
     :address="{ objectKey: metadata.key, recordId: record.id, fieldKey: relation.field }"
@@ -518,7 +540,11 @@ const displayPending = computed(() =>
       "
       class="relation-table-field__preview min-w-0 grow"
     >
-      <button
+      <UButton
+        color="neutral"
+        variant="link"
+        size="sm"
+        :ui="{ base: 'p-0 focus-visible:outline-1' }"
         v-if="passiveSingle && writable"
         type="button"
         class="table-value-preview__edit"
@@ -566,14 +592,15 @@ const displayPending = computed(() =>
         <FieldErrorTooltip
           v-else-if="field && writable"
           v-slot="{ invalid, describedBy }"
-          :error="inputError"
+          :error="validation.issues[relation.field] || inputError"
         >
           <RelationInput
+            size="sm"
             class="record-control min-w-0 grow"
             :metadata="metadata"
             :record="record"
             :relation="relation"
-            :field="field"
+            :field="{ ...field, required: state?.required ?? field.required }"
             :compact="showChips"
             :chips="showChips"
             quiet
@@ -591,6 +618,7 @@ const displayPending = computed(() =>
             @update:model-value="
               inputRevision++;
               inputError = '';
+              validation.clear(relation.field);
               controls = undefined;
               pending = $event;
             "
@@ -618,14 +646,13 @@ const displayPending = computed(() =>
           <ErrorState
             v-else-if="displayError && (!displayed || blocksCachedData(displayError))"
             :error="displayError"
-            @retry="summary && !collectionExpanded ? summary.retry() : query.refetch()"
+            @retry="displaySummary ? displaySummary.retry() : query.refetch()"
           />
           <LoadingState v-else-if="displayPending && !displayed" />
           <template v-else-if="displayed">
             <RelationLinks
               :control="!showChips"
               :chips="showChips"
-              :class="{ 'collection-chips': showChips }"
               :items="displayed.items"
               :total="displayed.total"
               :metadata="targetMetadata"

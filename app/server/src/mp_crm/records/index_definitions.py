@@ -1,16 +1,25 @@
-"""Validation of metadata-declared scalar indexes."""
+"""Validation of metadata-declared indexes and unique field sets."""
 
+import hashlib
 import re
-from typing import cast
+from typing import Never
+from uuid import UUID, uuid5
 
 from mp_crm.core.contracts.value_shapes import is_object_array, is_string_object
-from mp_crm.fields.catalogue import ARRAY_TYPES, RELATION_TYPES
-from mp_crm.records.errors import fail_definition
-from mp_crm.records.models import FieldDefinition, IndexDefinition
+from mp_crm.fields.catalogue import ARRAY_TYPES, TEXT_TYPES
+from mp_crm.records.errors import UniqueSetDefinitionError
+from mp_crm.records.models import FieldDefinition, IndexDefinition, ObjectDefinition
 
 _KEY = re.compile(r"^[a-z][A-Za-z0-9]{0,62}$")
 _PROPERTIES = frozenset({"key", "fields", "unique", "method"})
-_TRIGRAM_TYPES = frozenset({"short_text", "long_text", "url", "email", "phone"})
+_POSTGRES_IDENTIFIER_LIMIT = 63
+_POSTGRES_INDEX_COLUMNS = 32
+_GENERATED_INDEX_PREFIX = "generatedUuid"
+_GENERATED_KEY = re.compile(_GENERATED_INDEX_PREFIX + r"[0-9a-f]{32}")
+
+
+def fail_index(key: str, diagnostic: str, fields: tuple[str, ...] = ()) -> Never:
+    raise UniqueSetDefinitionError(key, diagnostic, fields)
 
 
 def parse_indexes(
@@ -18,53 +27,171 @@ def parse_indexes(
     fields: tuple[FieldDefinition, ...],
 ) -> tuple[IndexDefinition, ...]:
     if not is_object_array(raw):
-        fail_definition("indexes must be an array")
-    indexes = tuple(
-        _parse(
-            item,
-            frozenset(
-                f.key
-                for f in fields
-                if not f.archived
-                and not f.computed
-                and f.type not in RELATION_TYPES | ARRAY_TYPES
-            ),
-            frozenset(
-                f.key
-                for f in fields
-                if not f.archived and not f.computed and f.type in _TRIGRAM_TYPES
-            ),
-        )
-        for item in raw
-    )
-    if len({item.key for item in indexes}) != len(indexes):
-        fail_definition("Index keys must be unique")
+        fail_index("indexListType", "The indexes property must be an array.")
+    by_key = {field.key: field for field in fields}
+    indexes = tuple(_parse(item, by_key) for item in raw)
+    seen_keys: set[str] = set()
+    for index in indexes:
+        if index.key in seen_keys:
+            fail_index(
+                "indexDuplicateKey",
+                "The index for {0} repeats another index key.",
+                index.fields,
+            )
+        seen_keys.add(index.key)
     return indexes
 
 
-def _parse(
-    raw: object, fields: frozenset[str], text_fields: frozenset[str]
-) -> IndexDefinition:
+def has_relation_member(definition: ObjectDefinition, index: IndexDefinition) -> bool:
+    return any(definition.field(key).type == "relation" for key in index.fields)
+
+
+def native_indexes(
+    definition: ObjectDefinition, indexes: tuple[IndexDefinition, ...]
+) -> tuple[IndexDefinition, ...]:
+    return tuple(
+        index for index in indexes if not has_relation_member(definition, index)
+    )
+
+
+def storage_indexes(definition: ObjectDefinition) -> tuple[IndexDefinition, ...]:
+    """Use the same native index and migration path for declared and UUID indexes."""
+    generated: list[IndexDefinition] = []
+    for field in definition.fields:
+        if field.type == "uuid" and field.config["unique"] is True:
+            digest = hashlib.sha256(
+                f"{definition.key}.{field.key}".encode()
+            ).hexdigest()
+            generated.append(
+                IndexDefinition(
+                    _GENERATED_INDEX_PREFIX + digest[:32], (field.key,), unique=True
+                )
+            )
+    return (*definition.indexes, *generated)
+
+
+def relation_unique_table_name(object_id: UUID, index_key: str) -> str:
+    return "rel_unique_" + uuid5(object_id, "unique:" + index_key).hex
+
+
+def physical_index_name(object_key: str, index_key: str) -> str:
+    declared = f"ix_{object_key}_{index_key}"
+    if (
+        _GENERATED_KEY.fullmatch(index_key)
+        and len(declared) > _POSTGRES_IDENTIFIER_LIMIT
+    ):
+        # The generated index key already encodes the complete schema and field.
+        return f"ix_{index_key}"
+    return declared
+
+
+def _validate_member(
+    key: str, fields: dict[str, FieldDefinition], *, allow_relation: bool
+) -> None:
+    field = fields.get(key)
+    if field is None:
+        fail_index(
+            "indexUnknownField", "Field {0} does not exist on this object.", (key,)
+        )
+    if field.archived:
+        fail_index(
+            "indexArchivedField", "Archived field {0} cannot be indexed.", (key,)
+        )
+    if field.computed:
+        fail_index(
+            "indexCalculatedField", "Calculated field {0} cannot be indexed.", (key,)
+        )
+    if field.type in ARRAY_TYPES or field.type == "relation_many":
+        fail_index(
+            "indexCollectionField",
+            "Field {0} contains multiple values; each member must have a single value.",
+            (key,),
+        )
+    if field.type == "relation" and not allow_relation:
+        fail_index(
+            "indexSingleRelation",
+            "Relation field {0} requires a unique set with at least one other field.",
+            (key,),
+        )
+
+
+def _parse_members(
+    raw: object,
+    fields: dict[str, FieldDefinition],
+    *,
+    unique: bool,
+) -> tuple[str, ...]:
+    if not is_object_array(raw) or not raw:
+        fail_index(
+            "indexEmptyFields", "Each index requires a nonempty array of field keys."
+        )
+    if len(raw) > _POSTGRES_INDEX_COLUMNS:
+        fail_index(
+            "indexTooManyFields", "A PostgreSQL index supports at most 32 fields."
+        )
+    keys: list[str] = []
+    for key in raw:
+        if not isinstance(key, str) or not _KEY.fullmatch(key):
+            fail_index(
+                "indexInvalidMember",
+                "A member must be a field key of at most 63 ASCII letters or digits, "
+                "starting with a lowercase letter.",
+            )
+        if key in keys:
+            fail_index(
+                "indexRepeatedField",
+                "Field {0} occurs more than once in the same index.",
+                (key,),
+            )
+        _validate_member(key, fields, allow_relation=unique and len(raw) > 1)
+        keys.append(key)
+    return tuple(keys)
+
+
+def _parse(raw: object, fields: dict[str, FieldDefinition]) -> IndexDefinition:
     if not is_string_object(raw):
-        fail_definition("Index must be an object")
-    document = raw
-    if set(document) - _PROPERTIES:
-        fail_definition("Unknown index property")
-    key = document.get("key")
-    keys = document.get("fields")
-    unique = document.get("unique", False)
-    method = document.get("method", "btree")
+        fail_index("indexObjectType", "Each index must be an object.")
+    if set(raw) - _PROPERTIES:
+        fail_index(
+            "indexUnknownProperty",
+            "An index supports only key, fields, unique and method.",
+        )
+    key = raw.get("key")
+    unique = raw.get("unique", False)
+    method = raw.get("method", "btree")
     if method not in ("btree", "gin_trgm"):
-        fail_definition("Index method must be btree or gin_trgm")
+        fail_index("indexUnknownMethod", "The index method must be btree or gin_trgm.")
     if not isinstance(key, str) or not _KEY.fullmatch(key):
-        fail_definition("Invalid index key")
-    if not is_object_array(keys) or not keys:
-        fail_definition("Index fields must be a non-empty array")
-    if not all(isinstance(item, str) and item in fields for item in keys):
-        fail_definition("Index references an unknown field")
-    field_keys = tuple(cast("list[str]", keys))
-    if len(set(field_keys)) != len(field_keys) or not isinstance(unique, bool):
-        fail_definition("Invalid index fields or unique flag")
-    if method == "gin_trgm" and (unique or not set(field_keys) <= text_fields):
-        fail_definition("Trigram indexes require non-unique native scalar text fields")
-    return IndexDefinition(key, field_keys, unique, method)
+        fail_index(
+            "indexInvalidKey",
+            "An index key must start with a lowercase ASCII letter and contain "
+            "up to 63 letters and digits.",
+        )
+    if _GENERATED_KEY.fullmatch(key):
+        fail_index(
+            "indexReservedKey", "This index key is reserved for generated UUIDs."
+        )
+    if not isinstance(unique, bool):
+        fail_index("indexUniqueType", "The unique property must be true or false.")
+    keys = _parse_members(raw.get("fields"), fields, unique=unique)
+    if method == "gin_trgm":
+        _validate_trigram(keys, fields, unique=unique)
+    return IndexDefinition(key, keys, unique, method)
+
+
+def _validate_trigram(
+    keys: tuple[str, ...], fields: dict[str, FieldDefinition], *, unique: bool
+) -> None:
+    if unique:
+        fail_index(
+            "indexTrigramUnique",
+            "The gin_trgm method cannot enforce uniqueness for {0}.",
+            keys,
+        )
+    for field in keys:
+        if fields[field].type not in TEXT_TYPES:
+            fail_index(
+                "indexTrigramText",
+                "Field {0} is not text and cannot use gin_trgm.",
+                (field,),
+            )

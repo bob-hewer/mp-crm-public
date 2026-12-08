@@ -2,6 +2,7 @@
 import { useUiText } from '@core/i18n/ui-text';
 import { Handle, Position } from '@vue-flow/core';
 import AppIcon from '@core/ui/AppIcon.vue';
+import UButton from '@nuxt/ui/components/Button.vue';
 import { nodeIcons, nodeLabels, type WorkflowNode } from '../application/graph';
 const uiText = useUiText();
 defineProps<{ data: WorkflowNode; selected?: boolean; scopeLabel?: string }>();
@@ -33,15 +34,17 @@ const emit = defineEmits<{ iterate: [] }>();
     <template v-else-if="data.kind === 'foreach'">
       <Handle id="return" type="target" :position="Position.Left" />
       <span class="workflow-node__return">{{ uiText('automationsReturn') }}</span>
-      <button
+      <UButton
         type="button"
+        color="neutral"
+        variant="ghost"
+        size="md"
+        icon="i-tabler-plus"
         class="workflow-node__add nodrag nopan"
         :aria-label="uiText('automationsAddLoopStep')"
         :title="uiText('automationsAddAStepAtTheBeginningOf')"
         @click.stop="emit('iterate')"
-      >
-        <AppIcon name="plus" :size="14" />
-      </button>
+      />
       <span class="workflow-node__branch workflow-node__branch--each">{{
         uiText('automationsEachItem')
       }}</span>
@@ -160,18 +163,6 @@ const emit = defineEmits<{ iterate: [] }>();
   position: absolute;
   right: 5px;
   top: 5px;
-  display: grid;
-  place-items: center;
-  width: 22px;
-  height: 22px;
-  border-radius: 5px;
-  color: #7c3aed;
-  cursor: pointer;
-}
-.workflow-node__add:hover,
-.workflow-node__add:focus-visible {
-  background: #f5f3ff;
-  outline: 1px solid #a78bfa;
 }
 .workflow-node__branch {
   position: absolute;

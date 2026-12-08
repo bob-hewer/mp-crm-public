@@ -15,7 +15,11 @@ from sqlalchemy.exc import ProgrammingError
 from mp_crm.orm.presentation.tables import marker
 from mp_crm.orm.record_schema_ddl import ensure_trigram_extension
 from mp_crm.records.definitions import parse_definition
-from mp_crm.records.errors import DefinitionError, RecordError
+from mp_crm.records.errors import (
+    DefinitionError,
+    IndexStorageConflictError,
+    RecordError,
+)
 from mp_crm.records.reader import RecordReader
 from mp_crm.records.registry import Registry
 from mp_crm.records.schema import SchemaApplier
@@ -202,12 +206,12 @@ def test_preflight_rejects_wrong_access_method_without_repairing_or_publishing()
         before = await native_index(harness)
         applier = await harness.container.get(SchemaApplier)
         with statements(harness) as observed:
-            with pytest.raises(DefinitionError, match="metadata index"):
+            with pytest.raises(IndexStorageConflictError, match="name, notes, website"):
                 async with harness.database.engine.begin() as connection:
                     await applier.preview_definitions(
                         connection, [parse_definition(raw)]
                     )
-            with pytest.raises(DefinitionError, match="metadata index"):
+            with pytest.raises(IndexStorageConflictError, match="name, notes, website"):
                 await apply_test_definitions(harness, [raw])
         assert await native_index(harness) == before
         assert not any(
@@ -283,7 +287,7 @@ def test_preflight_rejects_identically_named_opclass_in_another_namespace() -> N
             )
         before = await native_index(harness)
         assert before[1] == "gin"
-        with pytest.raises(DefinitionError, match="metadata index"):
+        with pytest.raises(IndexStorageConflictError, match="name, notes, website"):
             await apply_test_definitions(harness, [raw])
         assert await native_index(harness) == before
 

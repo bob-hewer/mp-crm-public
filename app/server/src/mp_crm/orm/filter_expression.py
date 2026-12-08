@@ -31,7 +31,10 @@ from mp_crm.records.filter_expression import PREFIX
 
 
 def compile_expression(  # noqa: PLR0911 - exhaustive closed AST dispatch
-    node: Expression, source: Callable[[str], ColumnElement[Any]]
+    node: Expression,
+    source: Callable[[str], ColumnElement[Any]],
+    *,
+    strict_arithmetic: bool = False,
 ) -> ColumnElement[Any]:
     if node.kind == "reference":
         return source(str(node.value).removeprefix(PREFIX))
@@ -44,26 +47,64 @@ def compile_expression(  # noqa: PLR0911 - exhaustive closed AST dispatch
                 )
                 return literal(Decimal(value.numerator) / Decimal(value.denominator))
         return literal(value)
-    args = [compile_expression(child, source) for child in node.children]
+    args = [
+        compile_expression(child, source, strict_arithmetic=strict_arithmetic)
+        for child in node.children
+    ]
     key = str(node.value)
     if node.kind == "array":
         return array(args)
     if node.kind == "conditional":
         return case((args[0], args[1]), else_=args[2])
     if node.kind == "unary":
-        return not_(args[0]) if key == "!" else -args[0] if key == "-" else args[0]
+        return _unary(key, args[0], strict_arithmetic=strict_arithmetic)
     if node.kind == "binary":
-        if key == "+" and (
-            isinstance(args[0].type, String) or isinstance(args[1].type, String)
-        ):
-            return args[0].concat(args[1])
-        return _binary(key, args[0], args[1])
+        return _binary(key, args[0], args[1], strict_arithmetic=strict_arithmetic)
+    return _strict_call(key, args) if strict_arithmetic else _call(key, args)
+
+
+def _strict_number(value: ColumnElement[Any]) -> ColumnElement[Any]:
+    # Widen integer arithmetic before it can overflow PostgreSQL bigint.
+    return func.coalesce(cast(value, Numeric()), 0)
+
+
+def _strict_concat(args: list[ColumnElement[Any]]) -> ColumnElement[Any]:
+    return func.concat(*(cast(arg, String()) for arg in args), type_=String())
+
+
+def _unary(
+    key: str, value: ColumnElement[Any], *, strict_arithmetic: bool
+) -> ColumnElement[Any]:
+    if key == "!":
+        return not_(value)
+    if strict_arithmetic:
+        value = _strict_number(value)
+    return -value if key == "-" else value
+
+
+def _strict_call(key: str, args: list[ColumnElement[Any]]) -> ColumnElement[Any]:
+    if key == "concat":
+        return _strict_concat(args)
+    if key == "abs":
+        return func.abs(cast(args[0], Numeric()))
     return _call(key, args)
 
 
 def _binary(
-    key: str, left: ColumnElement[Any], right: ColumnElement[Any]
+    key: str,
+    left: ColumnElement[Any],
+    right: ColumnElement[Any],
+    *,
+    strict_arithmetic: bool,
 ) -> ColumnElement[Any]:
+    if key == "." or (
+        key == "+" and (isinstance(left.type, String) or isinstance(right.type, String))
+    ):
+        return (
+            _strict_concat([left, right]) if strict_arithmetic else left.concat(right)
+        )
+    if strict_arithmetic and key in {"+", "-", "*"}:
+        left, right = _strict_number(left), _strict_number(right)
     ops: dict[str, Callable[[], ColumnElement[Any]]] = {
         "+": lambda: left + right,
         "-": lambda: left - right,
@@ -73,7 +114,6 @@ def _binary(
             / cast(func.nullif(right, 0), Numeric(asdecimal=True))
         ),
         "%": lambda: func.mod(left, func.nullif(right, 0), type_=Numeric()),
-        ".": lambda: left.concat(right),
         "??": lambda: func.coalesce(left, right),
         "&&": lambda: and_(left.is_(True), right.is_(True)),
         "||": lambda: or_(left.is_(True), right.is_(True)),

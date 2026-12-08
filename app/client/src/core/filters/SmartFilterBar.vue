@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import UFormField from '@nuxt/ui/components/FormField.vue';
 import { useUiText } from '@core/i18n/ui-text';
 import { computed, ref, watch } from 'vue';
 import { Temporal } from 'temporal-polyfill';
@@ -265,9 +266,9 @@ watch(modal, (value) => {
           @retry="catalog.refetch()"
         />
         <template v-if="editor">
-          <label class="grid gap-1"
-            >{{ uiText('label') }}<UInput v-model="editor.name" maxlength="120"
-          /></label>
+          <UFormField :label="uiText('label')">
+            <UInput v-model="editor.name" maxlength="120" />
+          </UFormField>
           <UCheckbox :label="uiText('filtersIncremental')" v-model="editor.incremental" />
           <UCheckbox
             v-if="catalog.data.value?.canManageShared"
@@ -290,15 +291,20 @@ watch(modal, (value) => {
           </div>
         </template>
         <template v-else-if="share">
-          <label class="grid gap-1"
-            >{{ uiText('filtersRecipientOfAnIndependentCopyOf') }}{{ share.name }}»<USelectMenu
+          <UFormField
+            :label="`${uiText('filtersRecipientOfAnIndependentCopyOf')}${share.name}»`"
+            size="md"
+          >
+            <USelectMenu
               v-model="recipient"
               v-model:search-term="search"
               :ignore-filter="true"
               :items="users.data.value?.items ?? []"
               label-key="label"
+              class="w-full"
               :placeholder="uiText('filtersSelectAUser')"
-          /></label>
+            />
+          </UFormField>
           <ErrorState
             v-if="users.error.value"
             :error="users.error.value"

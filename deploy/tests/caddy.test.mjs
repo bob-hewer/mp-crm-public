@@ -115,7 +115,7 @@ async function startCaddy(
     }).catch(() => undefined);
     if (status?.ok) {
       await status.body.cancel();
-      return { address, storage };
+      return { address, storage, stderr: () => logs };
     }
     await status?.body.cancel();
     await delay(50);
@@ -191,7 +191,16 @@ function websocketEcho(base, path, upgrade = 'websocket') {
   });
 }
 
-function backupRequest(base, action, { hasSession, expectContinue }) {
+const backupDiagnosticHeaders = [
+  'connection',
+  'content-length',
+  'content-type',
+  'server',
+  'transfer-encoding',
+  'via',
+];
+
+function backupRequest(base, action, { hasSession, expectContinue, trace }) {
   return new Promise((resolve, reject) => {
     let continued = false;
     const client = request(`${base}/api/admin/backup/${action}?verify=1`, {
@@ -207,6 +216,9 @@ function backupRequest(base, action, { hasSession, expectContinue }) {
       client.destroy(new Error('Backup request timed out')),
     );
     client.on('error', reject);
+    client.on('information', ({ statusCode }) =>
+      trace.informationalStatuses.push(statusCode),
+    );
     client.once('continue', () => {
       continued = true;
       if (hasSession && !client.writableEnded) client.end(archive);
@@ -215,6 +227,17 @@ function backupRequest(base, action, { hasSession, expectContinue }) {
       try {
         let body = '';
         for await (const chunk of response) body += chunk;
+        trace.response = {
+          status: response.statusCode,
+          body: body.slice(0, 512),
+          complete: response.complete,
+          continued,
+          headers: Object.fromEntries(
+            backupDiagnosticHeaders
+              .filter((name) => response.headers[name] !== undefined)
+              .map((name) => [name, response.headers[name]]),
+          ),
+        };
         resolve({ status: response.statusCode, body, continued });
       } catch (error) {
         reject(error);
@@ -258,7 +281,7 @@ test(
       const csp = response.headers.get('content-security-policy');
       for (const directive of [
         "default-src 'self'",
-        "script-src 'self'",
+        "script-src 'self' 'wasm-unsafe-eval'",
         "connect-src 'self'",
         "object-src 'none'",
         "frame-ancestors 'none'",
@@ -510,13 +533,44 @@ test(
     t.after(() => rm(root, { recursive: true, force: true }));
     await writeFile(join(root, 'index.html'), spa);
     const uploads = [];
-    const backend = createServer((_incoming, response) => {
+    const upstream = [];
+    function trackUpstream(incoming, response, event) {
+      const entry = {
+        event,
+        method: incoming.method,
+        path: incoming.url,
+        hasTestSession: incoming.headers.cookie === 'session=test',
+        expectsContinue: incoming.headers.expect === '100-continue',
+        requestEnded: false,
+        requestClosed: false,
+        responseFinished: false,
+        responseClosed: false,
+      };
+      upstream.push(entry);
+      incoming.once('end', () => {
+        entry.requestEnded = true;
+      });
+      incoming.once('close', () => {
+        entry.requestClosed = true;
+      });
+      response.once('finish', () => {
+        entry.responseFinished = true;
+      });
+      response.once('close', () => {
+        entry.responseClosed = true;
+      });
+      return entry;
+    }
+    const backend = createServer((incoming, response) => {
+      trackUpstream(incoming, response, 'request').status = 500;
       response
         .writeHead(500)
         .end('Expected an upstream 100 Continue handshake');
     });
     backend.on('checkContinue', async (incoming, response) => {
+      const entry = trackUpstream(incoming, response, 'checkContinue');
       const upload = { path: incoming.url, earlyBytes: 0 };
+      entry.upload = upload;
       uploads.push(upload);
       let authorized = false;
       let size = 0;
@@ -529,6 +583,7 @@ test(
       incoming.on('error', () => {});
       await delay(60);
       if (incoming.headers.cookie !== 'session=test') {
+        entry.status = 401;
         response
           .writeHead(401, {
             // Match Uvicorn's upstream behavior: mirror a request's close option.
@@ -540,44 +595,59 @@ test(
         return;
       }
       authorized = true;
+      entry.continued = true;
       response.writeContinue();
       incoming.on('end', () => {
+        entry.status = 200;
         response.end(JSON.stringify({ size, checksum: hash.digest('hex') }));
       });
     });
-    const { address: base } = await startCaddy(t, {
+    const { address: base, stderr } = await startCaddy(t, {
       api: await listen(t, backend),
       root,
     });
-    for (const action of ['preview', 'restore']) {
-      for (const expectContinue of [false, true]) {
-        const denied = await backupRequest(base, action, {
-          hasSession: false,
-          expectContinue,
-        });
-        assert.equal(denied.status, 401);
-        assert.equal(denied.body, 'Unauthorized');
-        const accepted = await backupRequest(base, action, {
-          hasSession: true,
-          expectContinue,
-        });
-        assert.equal(accepted.status, 200);
-        if (expectContinue) assert.equal(accepted.continued, true);
-        assert.deepEqual(JSON.parse(accepted.body), {
-          size: archive.length,
-          checksum: archiveChecksum,
-        });
+    const requests = [];
+    const runBackup = (action, hasSession, expectContinue) => {
+      const phase = hasSession ? 'allowed' : 'denied';
+      const expect = expectContinue ? 'Expect' : 'no Expect';
+      const trace = {
+        method: 'POST',
+        scenario: `${action} / ${expect} / ${phase}`,
+        informationalStatuses: [],
+      };
+      requests.push(trace);
+      return backupRequest(base, action, { hasSession, expectContinue, trace });
+    };
+    try {
+      for (const action of ['preview', 'restore']) {
+        for (const expectContinue of [false, true]) {
+          const denied = await runBackup(action, false, expectContinue);
+          assert.equal(denied.status, 401);
+          assert.equal(denied.body, 'Unauthorized');
+          const accepted = await runBackup(action, true, expectContinue);
+          assert.equal(accepted.status, 200);
+          if (expectContinue) assert.equal(accepted.continued, true);
+          assert.deepEqual(JSON.parse(accepted.body), {
+            size: archive.length,
+            checksum: archiveChecksum,
+          });
+        }
       }
+      assert.deepEqual(
+        uploads,
+        ['preview', 'restore'].flatMap((action) =>
+          Array.from({ length: 4 }, () => ({
+            path: `/api/admin/backup/${action}?verify=1`,
+            earlyBytes: 0,
+          })),
+        ),
+      );
+    } catch (error) {
+      t.diagnostic(JSON.stringify({ requests, upstream }, null, 2));
+      t.diagnostic(`Caddy stderr:
+${stderr().slice(-12000)}`);
+      throw error;
     }
-    assert.deepEqual(
-      uploads,
-      ['preview', 'restore'].flatMap((action) =>
-        Array.from({ length: 4 }, () => ({
-          path: `/api/admin/backup/${action}?verify=1`,
-          earlyBytes: 0,
-        })),
-      ),
-    );
   },
 );
 

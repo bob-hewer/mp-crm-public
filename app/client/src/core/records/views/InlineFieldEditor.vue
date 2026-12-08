@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import FieldControl from '@core/fields/FieldControl.vue';
+import FieldTheme from '@core/fields/FieldTheme.vue';
 import { computed, inject, nextTick, ref, shallowRef, useId, watch } from 'vue';
 import UButton from '@nuxt/ui/components/Button.vue';
 import AppIcon from '@core/ui/AppIcon.vue';
@@ -17,9 +19,12 @@ import type { RecordValues } from '../contracts';
 import type { InlineFieldEditorProps } from '../inline-field-editor-props';
 import InlineFieldSession from './InlineFieldSession.vue';
 import { publicErrorDescription } from '@core/ui/notification-diagnostics';
+import { useInlineRecordValidation, recordValidationContext } from '@core/forms/record-validation';
+import { provide } from 'vue';
 import FieldErrorTooltip from '@core/ui/FieldErrorTooltip.vue';
 
 const props = defineProps<InlineFieldEditorProps>();
+defineOptions({ inheritAttrs: false });
 const emit = defineEmits<{
   save: [
     values: RecordValues,
@@ -28,6 +33,7 @@ const emit = defineEmits<{
   ];
   cancel: [];
   settled: [];
+  status: [value: 'saving' | 'saved' | undefined];
 }>();
 const root = ref<HTMLFormElement>();
 const session = shallowRef<InstanceType<typeof InlineFieldSession>>();
@@ -40,7 +46,8 @@ const active = computed(
 );
 const runtime = requireInjection(fieldsPort);
 const labels = useLabels();
-const registration = computed(() => runtime.resolve(props.field));
+const validation = useInlineRecordValidation(() => props.objectKey);
+provide(recordValidationContext, validation);
 const entry = computed(
   () =>
     session.value?.entry ??
@@ -52,7 +59,7 @@ const incompatible = computed(() => session.value?.incompatible ?? false);
 // Cancellation must remain observable after a quiet session disappears.
 const cancelledGeneration = ref(0);
 const resetKey = computed(() => cancelledGeneration.value + (session.value?.resetKey ?? 0));
-const error = computed(() => session.value?.error ?? '');
+const error = computed(() => validation.issues[props.field.key] || session.value?.error || '');
 const itemError = computed(() =>
   Boolean(
     entry.value.controls?.invalid &&
@@ -92,6 +99,7 @@ const dormant = computed(
     !['pending', 'saving'].includes(autosaving.value?.status.value ?? ''),
 );
 const saveIndicator = ref<'saving' | 'saved'>();
+watch(saveIndicator, (value) => emit('status', value));
 watch(
   () => autosaving.value?.status.value,
   (status, previous, cleanup) => {
@@ -196,6 +204,7 @@ watch(
 </script>
 <template>
   <form
+    v-bind="$attrs"
     ref="root"
     :id="formId"
     class="inline-field-editor relative"
@@ -209,112 +218,121 @@ watch(
     @keydown="keydown"
     @keydown.capture="captureKeydown"
   >
-    <InlineFieldSession
-      v-if="active"
-      ref="session"
-      v-bind="props"
-      :element="root"
-      :initial-focus="initialFocus"
-      @save="(values, saved, finished) => emit('save', values, saved, finished)"
-      @cancel="cancelled"
-      @settled="settled"
-    />
-    <div
-      class="inline-field-editor__row"
-      :class="{ 'inline-field-editor__row--full': externalActions }"
-    >
+    <FieldTheme :size="size ?? 'sm'">
+      <InlineFieldSession
+        v-if="active"
+        ref="session"
+        v-bind="props"
+        :element="root"
+        :initial-focus="initialFocus"
+        @save="(values, saved, finished) => emit('save', values, saved, finished)"
+        @cancel="cancelled"
+        @settled="settled"
+      />
       <div
-        class="record-control"
-        :data-field-type="field.resultType"
-        @click="!readOnly && focusFieldControl($event)"
+        class="inline-field-editor__row"
+        :class="{ 'inline-field-editor__row--full': externalActions }"
       >
-        <FieldErrorTooltip
-          interactive
-          :error="(error || incompatible) && !itemError ? errorMessage : undefined"
-          :error-id="errorId"
+        <div
+          class="record-control"
+          :data-field-type="field.resultType"
+          @click="!readOnly && focusFieldControl($event)"
         >
-          <component
-            v-if="!incompatible"
-            :is="control?.component ?? registration.edit"
-            v-bind="control?.props"
-            class="min-w-0 flex-1"
-            :field="field"
-            :id="formId ? `${formId}-input` : undefined"
-            :label="labels.field(objectKey, field.key)"
-            :quiet="quiet"
-            :invalid="Boolean(error) && !itemError"
-            :described-by="error && !itemError ? errorId : undefined"
-            :dormant="dormant"
-            :heading="heading"
-            :placeholder="placeholder"
-            :all-day="allDay"
-            :variant="quiet ? (focused || error ? 'outline' : 'ghost') : undefined"
-            :reset-key="resetKey"
-            :input="entry.input"
-            :disabled="readOnly || (!automatic && busy)"
-            :object-key="objectKey"
-            :record-id="record?.id"
-            :record-version="record?.version"
-            :model-revision="modelRevision"
-            :control-draft="entry.controls"
-            @change="change"
-            @pending="pending"
-            @activate="activateControl"
-            @commit="confirm"
-            ><template #trailing><slot name="trailing" :focused="focused" /></template
-          ></component>
-          <div v-else>
-            <pre
-              class="whitespace-pre-wrap"
-              data-field-error-anchor
-              tabindex="0"
-              aria-invalid="true"
-              :aria-describedby="errorId"
-              >{{ entry.input }}</pre>
-          </div>
-          <template #actions>
-            <UButton
-              v-if="error && (automatic || error instanceof Error)"
-              type="button"
-              color="neutral"
-              variant="link"
-              size="xs"
-              class="justify-self-start p-0 text-white underline hover:text-white"
-              :disabled="busy || autosaving?.saving.value"
-              data-retry-field
-              @click="save"
-              >{{ labels.t('retry') }}</UButton
-            >
-          </template>
-        </FieldErrorTooltip>
+          <FieldErrorTooltip
+            interactive
+            :error="(error || incompatible) && !itemError ? errorMessage : undefined"
+            :error-id="errorId"
+          >
+            <FieldControl
+              v-if="!incompatible"
+              :editor="control?.component"
+              v-bind="control?.props"
+              class="min-w-0 flex-1"
+              :field="field"
+              :size="size ?? 'sm'"
+              :id="formId ? `${formId}-input` : undefined"
+              :label="labels.field(objectKey, field.key)"
+              :quiet="quiet"
+              :invalid="Boolean(error) && !itemError"
+              :described-by="error && !itemError ? errorId : undefined"
+              :dormant="dormant"
+              :hide-value-link="
+                touched || Boolean(automatic && focused) || autosaving?.saving.value
+              "
+              :heading="heading"
+              :placeholder="placeholder"
+              :all-day="allDay"
+              :variant="
+                readOnly ? 'none' : quiet ? (focused || error ? 'outline' : 'ghost') : undefined
+              "
+              :reset-key="resetKey"
+              :input="entry.input"
+              :disabled="readOnly || (!automatic && busy)"
+              :object-key="objectKey"
+              :record-id="record?.id"
+              :record-version="record?.version"
+              :model-revision="modelRevision"
+              :control-draft="entry.controls"
+              @change="change"
+              @pending="pending"
+              @activate="activateControl"
+              @commit="confirm"
+              ><template #trailing><slot name="trailing" :focused="focused" /></template
+            ></FieldControl>
+            <div v-else>
+              <pre
+                class="whitespace-pre-wrap"
+                data-field-error-anchor
+                tabindex="0"
+                aria-invalid="true"
+                :aria-describedby="errorId"
+                >{{ entry.input }}</pre>
+            </div>
+            <template #actions>
+              <UButton
+                v-if="error && (automatic || error instanceof Error)"
+                type="button"
+                color="neutral"
+                variant="link"
+                size="xs"
+                class="justify-self-start p-0 text-white underline hover:text-white"
+                :disabled="busy || autosaving?.saving.value"
+                data-retry-field
+                @click="save"
+                >{{ labels.t('retry') }}</UButton
+              >
+            </template>
+          </FieldErrorTooltip>
+        </div>
+        <slot name="after-control" :input="entry.input" />
+        <FieldEditingNotice
+          :participant="participant"
+          :state="editingState"
+          :message="editingMessage"
+          :field="field"
+          @accept="cancel"
+        />
+        <InlineEditActions
+          v-if="!quiet && !automatic && !externalActions"
+          :busy="busy"
+          submit
+          @cancel="cancel"
+        />
       </div>
-      <FieldEditingNotice
-        :participant="participant"
-        :state="editingState"
-        :message="editingMessage"
-        :field="field"
-        @accept="cancel"
-      />
-      <InlineEditActions
-        v-if="!quiet && !automatic && !externalActions"
-        :busy="busy"
-        submit
-        @cancel="cancel"
-      />
-    </div>
-    <div
-      v-if="automatic && saveIndicator"
-      class="pointer-events-none absolute end-0 top-0 z-10 flex rounded-full bg-default p-1 text-xs text-muted"
-      role="status"
-      aria-live="polite"
-    >
-      <AppIcon
-        :size="14"
-        :name="saveIndicator === 'saving' ? 'loader-circle' : 'check'"
-        :class="saveIndicator === 'saving' ? 'animate-spin' : 'text-success'"
-        aria-hidden="true"
-      />
-      <span class="sr-only">{{ labels.t(saveIndicator) }}</span>
-    </div>
+      <div
+        v-if="automatic && saveIndicator && !externalActions"
+        class="pointer-events-none absolute end-0 top-0 z-10 flex rounded-full bg-default p-1 text-xs text-muted"
+        role="status"
+        aria-live="polite"
+      >
+        <AppIcon
+          :size="14"
+          :name="saveIndicator === 'saving' ? 'loader-circle' : 'check'"
+          :class="saveIndicator === 'saving' ? 'animate-spin' : 'text-success'"
+          aria-hidden="true"
+        />
+        <span class="sr-only">{{ labels.t(saveIndicator) }}</span>
+      </div>
+    </FieldTheme>
   </form>
 </template>

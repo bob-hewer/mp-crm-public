@@ -1,29 +1,32 @@
 <script setup lang="ts">
-import { useUiText } from '@core/i18n/ui-text';
-import { computed, ref, watch } from 'vue';
+import FieldTheme from '@core/fields/FieldTheme.vue';
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import { useQuery } from '@tanstack/vue-query';
-import UPopover from '@nuxt/ui/components/Popover.vue';
-import USelect from '@nuxt/ui/components/Select.vue';
-import LocalSearch from '@core/ui/LocalSearch.vue';
 import UButton from '@nuxt/ui/components/Button.vue';
+import UFieldGroup from '@nuxt/ui/components/FieldGroup.vue';
+import USelectMenu from '@nuxt/ui/components/SelectMenu.vue';
 import type { RelationAddress, RecordReference } from '../contracts';
 import { metadataPort, relationsPort } from '@core/runtime/ports';
 import { requireInjection } from '@core/runtime/injection';
 import { useLabels } from '@core/i18n/use-labels';
 import { recordTitle } from '@core/records/record-title';
 import type { Filter } from '@core/records/contracts';
-import AppIcon from '@core/ui/AppIcon.vue';
-import LoadingState from '@core/ui/LoadingState.vue';
 import ErrorState from '@core/ui/ErrorState.vue';
-import EmptyState from '@core/ui/EmptyState.vue';
-import PaginationBar from '@core/ui/PaginationBar.vue';
-const uiText = useUiText();
-const props = defineProps<{
-  open: boolean;
-  address: RelationAddress;
-  busy?: boolean;
-  addLabel?: string;
-}>();
+import type { RecordSearchOption } from '@core/ui/record-picker';
+import RecordSearchMenu from '@core/ui/RecordSearchMenu.vue';
+import RecordSearchPopover from '@core/ui/RecordSearchPopover.vue';
+
+defineOptions({ inheritAttrs: false });
+const props = withDefaults(
+  defineProps<{
+    open: boolean;
+    address: RelationAddress;
+    busy?: boolean;
+    addLabel?: string;
+    size?: 'sm' | 'md';
+  }>(),
+  { size: 'sm' },
+);
 const emit = defineEmits<{
   'update:open': [value: boolean];
   choose: [reference: RecordReference];
@@ -32,16 +35,25 @@ const relations = requireInjection(relationsPort);
 const metadata = requireInjection(metadataPort);
 const labels = useLabels();
 const target = ref(props.address.descriptor.relatedObjects[0] ?? '');
+const targetOptions = computed(() =>
+  props.address.descriptor.relatedObjects.map((value) => ({ value, label: labels.entity(value) })),
+);
+const quickOpen = ref(false);
+const group = ref<InstanceType<typeof UFieldGroup>>();
+const menu = ref<InstanceType<typeof RecordSearchMenu>>();
+const reference = computed<HTMLElement | undefined>(() => group.value?.$el);
 const offset = ref(0);
 const text = ref('');
 const search = ref('');
+const limit = 50;
+let delay: ReturnType<typeof setTimeout> | undefined;
 
 watch(
   () => props.open,
-  () => {
+  (open) => {
+    if (!open) return;
+    quickOpen.value = false;
     offset.value = 0;
-    text.value = '';
-    search.value = '';
     if (!props.address.descriptor.relatedObjects.includes(target.value))
       target.value = props.address.descriptor.relatedObjects[0] ?? '';
   },
@@ -51,10 +63,18 @@ watch(target, () => {
   text.value = '';
   search.value = '';
 });
+watch(text, (value) => {
+  clearTimeout(delay);
+  delay = setTimeout(() => {
+    search.value = value.trim();
+    offset.value = 0;
+  }, 180);
+});
+onBeforeUnmount(() => clearTimeout(delay));
 
 const definition = useQuery({
   queryKey: computed(() => ['metadata', 'object', target.value]),
-  enabled: computed(() => props.open && Boolean(target.value)),
+  enabled: computed(() => (props.open || quickOpen.value) && Boolean(target.value)),
   queryFn: ({ signal }) => metadata.object(target.value, signal),
 });
 const titleField = computed(() => {
@@ -77,7 +97,7 @@ const page = useQuery({
     offset.value,
     filters.value,
   ]),
-  enabled: computed(() => props.open && Boolean(definition.data.value)),
+  enabled: computed(() => (props.open || quickOpen.value) && Boolean(definition.data.value)),
   queryFn: ({ signal }) =>
     relations.candidates(
       {
@@ -85,7 +105,7 @@ const page = useQuery({
         relatedObject: target.value,
         query: {
           offset: offset.value,
-          limit: 50,
+          limit,
           filters: filters.value,
           ...(titleField.value ? { sortField: titleField.value.key, sortDirection: 'asc' } : {}),
         },
@@ -93,107 +113,118 @@ const page = useQuery({
       signal,
     ),
 });
-function applySearch() {
-  search.value = text.value.trim();
-  offset.value = 0;
+const loading = computed(
+  () => text.value.trim() !== search.value || definition.isPending.value || page.isFetching.value,
+);
+const error = computed(() => page.error.value ?? definition.error.value);
+const records = computed(
+  () =>
+    new Map(
+      (page.data.value?.items ?? []).map((record) => [`${record.objectKey}:${record.id}`, record]),
+    ),
+);
+const items = computed<RecordSearchOption[]>(() =>
+  [...records.value].map(([id, record]) => ({
+    id,
+    label: recordTitle(record, definition.data.value?.titleField),
+    disabled: props.busy,
+  })),
+);
+function choose(id: string) {
+  const record = records.value.get(id);
+  if (props.busy || !record) return;
+  emit('choose', { objectKey: record.objectKey, recordId: record.id });
+  emit('update:open', false);
+  quickOpen.value = false;
+  text.value = '';
+  void nextTick(() => menu.value?.focus());
+}
+function retry() {
+  if (definition.error.value) void definition.refetch();
+  else void page.refetch();
 }
 </script>
 
 <template>
-  <UPopover
-    :open="open"
-    :content="{ align: 'start', side: 'bottom', sideOffset: 5 }"
-    @update:open="emit('update:open', $event)"
-  >
-    <UButton
-      v-if="addLabel"
-      type="button"
-      size="xs"
-      color="neutral"
-      variant="outline"
-      icon="i-tabler-plus"
-      :aria-label="addLabel"
-      :disabled="busy"
-      @click="emit('update:open', true)"
-    />
-    <UButton
-      v-else
-      type="button"
-      color="neutral"
-      variant="outline"
-      class="w-full justify-between"
-      :disabled="busy"
-      @click="emit('update:open', true)"
+  <FieldTheme :size="size">
+    <UFieldGroup
+      v-bind="$attrs"
+      ref="group"
+      :size="size"
+      :class="addLabel ? undefined : 'w-full items-stretch'"
     >
-      <span class="truncate">{{ labels.t('choose') }}</span>
-      <AppIcon name="selector" :size="16" />
-    </UButton>
-    <template #content>
-      <div
-        class="w-96 max-w-[var(--reka-popper-available-width)] max-h-[var(--reka-popper-available-height)] space-y-3 overflow-auto p-3"
+      <USelectMenu
+        v-if="!addLabel && targetOptions.length > 1"
+        v-model="target"
+        :items="targetOptions"
+        value-key="value"
+        :size="size"
+        :search-input="false"
+        :aria-label="labels.t('object')"
+      />
+      <RecordSearchMenu
+        v-if="!addLabel"
+        ref="menu"
+        v-model:search-term="text"
+        :open="quickOpen && !open"
+        :items="items"
+        :size="size"
+        :loading="quickOpen && loading"
+        :disabled="busy"
+        :placeholder="labels.t('choose')"
+        :aria-label="labels.t('choose')"
+        class="min-w-0 flex-1"
+        @update:open="quickOpen = $event && !open"
+        @update:model-value="(value) => value && !Array.isArray(value) && choose(value.id)"
       >
-        <USelect
-          v-if="address.descriptor.relatedObjects.length > 1"
-          v-model="target"
-          :items="
-            address.descriptor.relatedObjects.map((value) => ({
-              value,
-              label: labels.entity(value),
-            }))
-          "
-          class="w-full"
-        />
-        <form v-if="titleField" class="flex gap-2" @submit.prevent="applySearch">
-          <LocalSearch
-            v-model="text"
-            :placeholder="uiText('relationsSearchByName')"
-            :applied="Boolean(search)"
-            @clear="applySearch"
-          >
-            <UButton type="submit" :aria-label="labels.t('searchExact')">
-              <AppIcon name="search" :size="16" />
-            </UButton>
-          </LocalSearch>
-        </form>
-        <ErrorState
-          v-if="page.error.value || definition.error.value"
-          :error="page.error.value ?? definition.error.value"
-          @retry="
-            definition.refetch();
-            page.refetch();
-          "
-        />
-        <LoadingState v-else-if="page.isPending.value || definition.isPending.value" />
-        <template v-else-if="page.data.value">
-          <EmptyState v-if="!page.data.value.items.length" />
-          <ul class="divide-y divide-default">
-            <li v-for="record in page.data.value.items" :key="record.id">
-              <button
-                type="button"
-                :disabled="busy"
-                class="w-full rounded-md p-3 text-left hover:bg-elevated disabled:opacity-50"
-                @click="
-                  emit('choose', {
-                    objectKey: record.objectKey,
-                    recordId: record.id,
-                  })
-                "
-              >
-                <span class="block font-medium">{{
-                  recordTitle(record, definition.data.value?.titleField)
-                }}</span>
-              </button>
-            </li>
-          </ul>
-          <PaginationBar
-            :offset="offset"
-            :limit="50"
-            :total="page.data.value.total"
-            :busy="page.isFetching.value || busy"
-            @change="offset = $event"
-          />
+        <template v-if="error" #content-top>
+          <ErrorState :error="error" @retry="retry" />
         </template>
-      </div>
-    </template>
-  </UPopover>
+      </RecordSearchMenu>
+      <UButton
+        type="button"
+        color="neutral"
+        :variant="addLabel ? 'ghost' : 'outline'"
+        :size="size"
+        square
+        class="shrink-0 self-stretch"
+        icon="i-tabler-list-search"
+        :aria-label="addLabel ?? labels.t('choose')"
+        :disabled="busy"
+        aria-haspopup="dialog"
+        :aria-expanded="open"
+        @click="emit('update:open', !open)"
+      />
+    </UFieldGroup>
+    <RecordSearchPopover
+      :open="open"
+      v-model:search-term="text"
+      :reference="reference"
+      :size="size"
+      :label="addLabel ?? labels.t('choose')"
+      :items="items"
+      :loading="loading"
+      :disabled="busy"
+      :error="error"
+      :offset="offset"
+      :limit="limit"
+      :total="page.data.value?.total ?? 0"
+      @update:open="emit('update:open', $event)"
+      @choose="choose"
+      @retry="retry"
+      @page="offset = $event"
+    >
+      <template v-if="targetOptions.length > 1" #tools>
+        <USelectMenu
+          v-model="target"
+          :items="targetOptions"
+          value-key="value"
+          :size="size"
+          :search-input="false"
+          :ui="{ content: 'z-60' }"
+          :aria-label="labels.t('object')"
+        />
+      </template>
+    </RecordSearchPopover>
+  </FieldTheme>
 </template>

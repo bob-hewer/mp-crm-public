@@ -21,11 +21,14 @@ const emit = defineEmits<{ 'update:modelValue': [unknown]; invalid: [boolean] }>
     @update:model-value="emit('update:modelValue', $event)"
     @invalid="emit('invalid', $event)"
   >
-    <template #literal="{ value, update }">
+    <template #segmented-literal="{ value, update, fxLabel, toggleExpression, invalid }">
       <WorkflowRecordPicker
         :objects="objectKey ? [objectKey] : []"
         :model-value="value"
         :scope="scope"
+        :invalid="invalid"
+        :fx-label="fxLabel"
+        @toggle-expression="toggleExpression"
         @update:model-value="update"
       />
     </template>

@@ -1,6 +1,8 @@
 <script setup lang="ts">
+import UFormField from '@nuxt/ui/components/FormField.vue';
 import { translateUi, useUiText } from '@core/i18n/ui-text';
-import { computed, ref, shallowRef, watch } from 'vue';
+import { computed, ref, shallowRef, watch, type ComponentPublicInstance } from 'vue';
+import { Feedback } from '@dnd-kit/dom';
 import { VueFlow, useVueFlow, MarkerType, type Connection, type Edge } from '@vue-flow/core';
 import { Background } from '@vue-flow/background';
 import { Controls } from '@vue-flow/controls';
@@ -8,6 +10,7 @@ import UButton from '@nuxt/ui/components/Button.vue';
 import UInput from '@nuxt/ui/components/Input.vue';
 import USelect from '@nuxt/ui/components/Select.vue';
 import AppIcon from '@core/ui/AppIcon.vue';
+import { usePointerDrag } from '@core/ui/use-pointer-drag';
 import { cloneJson } from '@core/value/clone-json';
 import WorkflowConnection from './WorkflowConnection.vue';
 import WorkflowNodeView from './WorkflowNode.vue';
@@ -15,7 +18,6 @@ import { taskNodePresets, taskPresetConfig } from '../application/task-node-pres
 import {
   availableSources,
   emptyGraph,
-  type nodeKinds,
   nodeLabels,
   nodeIcons,
   type WorkflowGraph,
@@ -186,7 +188,7 @@ interface PaletteItem {
   icon: string;
   preset?: (typeof taskNodePresets)[number];
 }
-const ordinary = (kinds: (typeof nodeKinds)[number][]): PaletteItem[] =>
+const ordinary = (kinds: Exclude<NodeKind, 'trigger'>[]): PaletteItem[] =>
   kinds.map((kind) => ({ id: kind, kind, label: nodeLabels[kind], icon: nodeIcons[kind] }));
 const palette = [
   {
@@ -229,7 +231,7 @@ const palette = [
     get label() {
       return translateUi('automationsUtilities');
     },
-    items: ordinary(['http']),
+    items: ordinary(['http', 'end']),
   },
 ];
 function add(item: PaletteItem, position?: WorkflowNode['position']) {
@@ -284,13 +286,27 @@ function add(item: PaletteItem, position?: WorkflowNode['position']) {
     insertion.value = undefined;
   }
 }
-function drop(event: DragEvent) {
-  const id = event.dataTransfer?.getData('application/workflow-node');
-  const item = palette.flatMap((group) => group.items).find((entry) => entry.id === id);
-  if (item) add(item, screenToFlowCoordinate({ x: event.clientX, y: event.clientY }));
-}
-function drag(event: DragEvent, id: string) {
-  event.dataTransfer?.setData('application/workflow-node', id);
+const canvas = ref<HTMLElement>();
+const paletteDrag = usePointerDrag(
+  (_event, id) => {
+    const target = canvas.value;
+    const item = palette.flatMap((group) => group.items).find((entry) => entry.id === id);
+    if (!target || !item) return;
+    return {
+      accepts(event) {
+        const hit = target.ownerDocument.elementFromPoint(event.clientX, event.clientY);
+        return target.contains(hit);
+      },
+      finish(release) {
+        if (release) add(item, screenToFlowCoordinate({ x: release.clientX, y: release.clientY }));
+      },
+    };
+  },
+  'any',
+  { plugins: [Feedback.configure({ feedback: 'clone', dropAnimation: null })] },
+);
+function bindPaletteItem(id: string, value: Element | ComponentPublicInstance | null) {
+  paletteDrag.bind(id, value instanceof Element ? value : (value?.$el ?? null));
 }
 function remove() {
   if (selectedId.value) apply(removeWorkflowNode(current.value, selectedId.value));
@@ -308,8 +324,7 @@ function arrange() {
     <aside class="workflow-palette">
       <h3>{{ uiText('automationsAddStep') }}</h3>
       <p>{{ uiText('automationsDragOntoTheDiagramOrClickOn') }}</p>
-      <label class="workflow-scope-picker"
-        >{{ uiText('automationsAddTo') }}
+      <UFormField class="workflow-scope-picker" :label="uiText('automationsAddTo')">
         <USelect
           v-model="scopeKey"
           :aria-label="uiText('automationsNewStepScope')"
@@ -322,7 +337,7 @@ function arrange() {
             }))
           "
         />
-      </label>
+      </UFormField>
       <div v-if="insertion" class="workflow-insertion" role="status">
         <strong>{{ uiText('automationsInsertOnConnection') }}</strong
         ><span>{{ insertionLabel }}</span>
@@ -335,19 +350,18 @@ function arrange() {
         <UButton
           v-for="item in group.items"
           :key="item.id"
-          draggable="true"
+          :ref="(element) => bindPaletteItem(item.id, element)"
           color="neutral"
           variant="ghost"
           size="sm"
           class="workflow-palette-item"
-          @dragstart="drag($event, item.id)"
           @click="add(item)"
         >
           <AppIcon :name="item.icon" :size="15" /><span>{{ item.label }}</span>
         </UButton>
       </template>
     </aside>
-    <div class="workflow-canvas" @drop.prevent="drop" @dragover.prevent>
+    <div ref="canvas" class="workflow-canvas">
       <VueFlow
         v-model:nodes="nodes"
         v-model:edges="edges"
@@ -423,12 +437,12 @@ function arrange() {
             : uiText('automationsMainWorkflow')
         }}
       </p>
-      <label
-        >{{ uiText('label')
-        }}<UInput
+      <UFormField :label="uiText('label')">
+        <UInput
           :model-value="selected.data.node.label"
           @update:model-value="rename(String($event))"
-      /></label>
+        />
+      </UFormField>
       <slot
         name="configuration"
         :node="selected.data.node"
@@ -483,7 +497,8 @@ function arrange() {
   border-right: 1px solid var(--ui-border);
 }
 .workflow-inspector {
-  width: 600px;
+  --workflow-inspector-width: 720px;
+  width: var(--workflow-inspector-width);
   max-width: 100%;
   border-left: 1px solid var(--ui-border);
 }
@@ -493,6 +508,7 @@ function arrange() {
   justify-content: flex-start;
   gap: 8px;
   cursor: grab;
+  touch-action: none;
   text-align: left;
   white-space: nowrap;
 }
@@ -522,6 +538,14 @@ p {
   flex: 1;
   min-width: 0;
   background: var(--ui-bg-muted);
+}
+.workflow-canvas :deep(.vue-flow__controls-button) {
+  color: var(--ui-text);
+  background-color: var(--ui-bg);
+  border-bottom-color: var(--ui-border);
+}
+.workflow-canvas :deep(.vue-flow__controls-button:hover:not(:disabled)) {
+  background-color: var(--ui-bg-elevated);
 }
 .workflow-arrange {
   position: absolute;
@@ -588,13 +612,13 @@ label {
     right: 0;
     top: 0;
     bottom: 0;
-    width: min(600px, calc(100% - 220px));
+    width: min(var(--workflow-inspector-width), calc(100% - 220px));
     box-shadow: -4px 0 16px #0001;
   }
 }
 @media (max-width: 700px) {
   .workflow-inspector {
-    width: min(600px, 100%);
+    width: min(var(--workflow-inspector-width), 100%);
   }
 }
 </style>

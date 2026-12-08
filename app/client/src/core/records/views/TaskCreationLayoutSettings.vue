@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import FieldTheme from '@core/fields/FieldTheme.vue';
 import { useUiText } from '@core/i18n/ui-text';
 
 import { computed, inject, ref, shallowRef, watch } from 'vue';
@@ -51,18 +52,20 @@ watch([open, () => props.list, () => props.board, () => !!base.value], () => {
     @retry="query.refetch()"
   />
   <LoadingState v-else-if="open && !edited" />
-  <component
-    v-if="open && edited && authoring"
-    :is="authoring"
-    :key="list + '/' + board"
-    :metadata="metadata"
-    :layout="edited"
-    :base-layout="base"
-    :selected="edited.main?.id"
-    :task-template="list"
-    :task-board-id="board"
-    :fixed-fields="taskFixedFields"
-    v-model:panel-open="open"
-    @update:layout="edited = $event"
-  />
+  <FieldTheme size="md" settings>
+    <component
+      v-if="open && edited && authoring"
+      :is="authoring"
+      :key="list + '/' + board"
+      :metadata="metadata"
+      :layout="edited"
+      :base-layout="base"
+      :selected="edited.main?.id"
+      :task-template="list"
+      :task-board-id="board"
+      :fixed-fields="taskFixedFields"
+      v-model:panel-open="open"
+      @update:layout="edited = $event"
+    />
+  </FieldTheme>
 </template>

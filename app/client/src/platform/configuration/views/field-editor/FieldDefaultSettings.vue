@@ -1,27 +1,25 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import UCheckbox from '@nuxt/ui/components/Checkbox.vue';
-import { fieldsPort } from '@core/runtime/ports';
-import { requireInjection } from '@core/runtime/injection';
+import FieldEditor from '@core/fields/FieldEditor.vue';
+import type { DraftEntry } from '@core/forms/record-draft';
+import { booleanNullable } from '@core/fields/handlers/boolean-handler';
 import { useFieldEditorContext } from '../../application/field-editor-context';
 import { sourceFieldDescriptor } from '../../application/source-field-descriptor';
-import { booleanNullable } from '@core/fields/handlers/boolean-handler';
-import FieldErrorTooltip from '@core/ui/FieldErrorTooltip.vue';
+
 const model = useFieldEditorContext();
-const fields = requireInjection(fieldsPort);
 const descriptor = computed(() =>
   sourceFieldDescriptor(model.key.value, model.field.value, model.catalogs.value),
 );
-const editor = computed(() => fields.resolve(descriptor.value).edit);
-const itemError = computed(() =>
-  Boolean(
-    model.defaultControls.value?.invalid &&
-    (model.defaultControls.value.rows || model.defaultControls.value.addition !== undefined),
-  ),
-);
+function change(entry: DraftEntry) {
+  model.defaultInput.value = entry.input;
+  model.defaultControls.value = entry.controls;
+  if (entry.controls) model.defaultError.value = '';
+}
 </script>
+
 <template>
-  <section v-if="!model.computedField.value" class="space-y-2">
+  <section v-if="!model.computedField.value" class="field-settings-grid">
     <UCheckbox
       v-model="model.hasDefault.value"
       :label="model.t('hasDefault')"
@@ -30,29 +28,20 @@ const itemError = computed(() =>
         (model.field.value.type === 'boolean' && !booleanNullable(model.field.value))
       "
     />
-    <FieldErrorTooltip
-      v-slot="{ invalid, describedBy }"
-      :error="itemError ? undefined : model.defaultError.value"
-    >
-      <component
-        v-if="model.hasDefault.value"
-        :is="editor"
-        :field="descriptor"
-        :input="model.defaultInput.value"
-        :control-draft="model.defaultControls.value"
-        :disabled="!model.canEdit('defaultValue')"
-        :invalid="invalid"
-        :described-by="describedBy"
-        options-purpose="default"
-        @change="
-          model.defaultControls.value = undefined;
-          model.defaultInput.value = $event;
-        "
-        @pending="
-          model.defaultControls.value = $event;
-          model.defaultError.value = '';
-        "
-      />
-    </FieldErrorTooltip>
+    <FieldEditor
+      v-if="model.hasDefault.value"
+      :field="descriptor"
+      :label="model.t('hasDefault')"
+      :entry="{
+        state: 'value',
+        input: model.defaultInput.value,
+        controls: model.defaultControls.value,
+      }"
+      :disabled="!model.canEdit('defaultValue')"
+      :error="model.defaultError.value"
+      options-purpose="default"
+      hide-label
+      @change="change"
+    />
   </section>
 </template>

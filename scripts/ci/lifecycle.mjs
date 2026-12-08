@@ -700,6 +700,7 @@ try {
   await hours.press('1');
   await minutes.press('2');
   await minutes.press('3');
+  await durationInput.locator('[data-segment="second"]').press('0');
   assert.equal(await hours.getAttribute('aria-valuenow'), '1');
   assert.equal(await minutes.getAttribute('aria-valuenow'), '23');
   const recordCreated = memberPage.waitForResponse(
@@ -717,11 +718,18 @@ try {
   assert.equal(durationRecord.values.elapsed, 4980);
   browserStep = 'verify saved duration in full card';
   await memberPage.goto(`${origin}/records/IconProbe/${durationRecord.id}`);
-  const savedCard = memberPage.getByRole('complementary', {
-    name: 'Карточка записи',
+  const savedCard = memberPage
+    .getByRole('complementary', { name: 'Карточка записи' })
+    .locator('.record-card-host');
+  const durationSection = savedCard.getByRole('button', {
+    name: 'Подробности',
+    exact: true,
   });
+  await durationSection.waitFor();
+  if ((await durationSection.getAttribute('aria-expanded')) === 'false')
+    await durationSection.click();
   await savedCard
-    .getByRole('button', { name: 'Подробности', exact: true })
+    .getByRole('textbox', { name: durationLabel, exact: true })
     .click();
   const savedDuration = savedCard.getByRole('group', {
     name: durationLabel,
@@ -1213,15 +1221,11 @@ try {
     .getByRole('button', { name: 'Подробности', exact: true })
     .click();
   const singleRelation = relationCard.locator('[data-field-key="timedProbe"]');
-  await singleRelation
-    .getByText('Berlin DST browser probe', { exact: true })
-    .waitFor();
-  assert.equal(await singleRelation.locator('input').count(), 1);
-  assert.equal(
-    await singleRelation.locator('[data-collection-addition]').count(),
-    0,
-  );
-  assert.equal(await singleRelation.getByRole('combobox').count(), 0);
+  const relationInput = singleRelation.getByRole('combobox');
+  await expect(relationInput).toHaveValue('Berlin DST browser probe');
+  await expect(
+    singleRelation.locator('[data-collection-addition]'),
+  ).toHaveCount(0);
   const commandsForSingle = (type) =>
     fieldCommands.filter(
       (command) =>
@@ -1246,10 +1250,18 @@ try {
   };
   page.on('request', watchRelationWrites);
   for (let attempt = 0; attempt < 3; attempt++) {
-    const input = singleRelation.locator('input');
-    await input.focus();
-    await input.evaluate((element) => element.blur());
-    await setTimeout(100);
+    await relationInput.click();
+    await expect
+      .poll(() => commandsForSingle('field.begin').length)
+      .toBe(attempt + 1);
+    // A real outside click dismisses the combobox popover as well as blurring its input.
+    await relationCard
+      .getByRole('textbox', { name: 'name', exact: true })
+      .first()
+      .click();
+    await expect
+      .poll(() => commandsForSingle('field.end').length)
+      .toBe(attempt + 1);
     assert.equal(
       await page.getByText(/^Это поле редактирует /).count(),
       0,
@@ -1266,18 +1278,26 @@ try {
   page.off('request', watchRelationWrites);
   browserStep =
     'clear single relation, save and reload without a cancellation error';
-  const clearedRelation = page.waitForResponse(
-    (response) =>
-      new URL(response.url()).pathname ===
-        `/api/records/IconProbe/${browserEvent.id}` &&
-      response.request().method() === 'PATCH',
-  );
-  await singleRelation.locator('input').focus();
-  await singleRelation
-    .getByRole('button', { name: 'Убрать связь', exact: true })
-    .click();
-  await singleRelation.getByRole('combobox').press('Enter');
-  const clearedResponse = await clearedRelation;
+  const clearRelation = singleRelation.getByRole('button', {
+    name: 'Убрать связь: Berlin DST browser probe',
+    exact: true,
+  });
+  await expect(clearRelation).toBeVisible();
+  const [clearedResponse] = await Promise.all([
+    page.waitForResponse(
+      (response) =>
+        new URL(response.url()).pathname ===
+          `/api/records/IconProbe/${browserEvent.id}` &&
+        response.request().method() === 'PATCH',
+    ),
+    (async () => {
+      await clearRelation.click();
+      await relationCard
+        .getByRole('textbox', { name: 'name', exact: true })
+        .first()
+        .click();
+    })(),
+  ]);
   assert.equal(clearedResponse.status(), 200, await clearedResponse.text());
   assert.equal(
     clearedResponse.request().postDataJSON().values.timedProbe,
@@ -1297,9 +1317,7 @@ try {
     await details.click();
   await expect(details).toHaveAttribute('aria-expanded', 'true');
   await singleRelation.waitFor();
-  await expect(
-    singleRelation.getByText('Berlin DST browser probe', { exact: true }),
-  ).toHaveCount(0);
+  await expect(relationInput).toHaveValue('');
   const reloaded = await fetch(
     `${origin}/api/relations/IconProbe/timedProbe/query`,
     {
@@ -1363,6 +1381,7 @@ export default defineConfig(${JSON.stringify({
       stdio: 'inherit',
       env: {
         ...process.env,
+        MP_CRM_DISPOSABLE_BROWSER: '1',
         MP_CRM_BROWSER_EMAIL: 'admin@ci.example.org',
         MP_CRM_BROWSER_PASSWORD: password,
       },

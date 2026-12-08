@@ -3,7 +3,7 @@ import type { IHttpClient } from '@core/http/i-http-client';
 import type { PipelineInputs } from '@core/pipelines/pipeline-inputs';
 import { segment } from '@core/http/paths';
 import { createCommandKey } from '@core/http/idempotency-key';
-import type { Filter, RecordValues, RecordQuery } from '@core/records/contracts';
+import type { Filter, RecordValues, RecordQuery, RelatedDraftInput } from '@core/records/contracts';
 import { recordSchema } from '@core/records/contracts';
 import type { CalendarSpec } from '@core/metadata/contracts';
 import {
@@ -95,6 +95,8 @@ export class PresentationsApi {
     idempotencyKey: string,
     timeZone?: string,
     titleLocale?: string,
+    recordId?: string,
+    relatedDrafts?: RelatedDraftInput[],
   ) {
     return this.http.request(`/api/views/${segment(key)}/kanban/create`, recordSchema, {
       method: 'POST',
@@ -102,6 +104,8 @@ export class PresentationsApi {
         modelRevision,
         optionKey,
         values,
+        ...(relatedDrafts?.length && { relatedDrafts }),
+        ...(recordId ? { recordId } : {}),
         ...(timeZone ? { timeZone } : {}),
         ...(titleLocale ? { titleLocale } : {}),
       },

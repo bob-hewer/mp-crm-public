@@ -74,6 +74,23 @@ def test_snapshot_comparisons_use_record_sources_and_explicit_clock() -> None:
     )
 
 
+def test_query_filters_reject_linked_left_operands() -> None:
+    model = definition()
+    predicate = {"field": "amount", "op": "gt", "value": 3}
+    ordinary = parse_filters([predicate], model)
+    assert not matches_filters(ordinary, {"amount": 2}, model)
+    assert matches_filters(ordinary, {"amount": 4}, model)
+
+    # Ignoring the expression would silently change (2 + 10) > 3 to 2 > 3.
+    linked = {
+        **predicate,
+        "left": {"$expr": {"source": "currentRecord.values.amount + 10", "version": 2}},
+    }
+    for filters in ([linked], [{"logic": "and", "filters": [linked]}]):
+        with pytest.raises(ValueValidationError):
+            parse_filters(filters, model)
+
+
 def test_collection_sources_require_membership_and_reject_incompatible_types() -> None:
     model = definition()
     filters = parse_filters(
@@ -332,6 +349,42 @@ def test_filter_expression_shared_snapshot_contract() -> None:
     ):
         with pytest.raises(ValueValidationError):
             parse_filters([{**predicate, "value": {"$expr": invalid}}], model)
+
+
+@pytest.mark.parametrize(
+    ("field", "source", "values"),
+    [
+        ("amount", "currentRecord.values.other + 1", {"amount": 1}),
+        ("name", 'concat("prefix", null)', {"name": "prefix"}),
+        ("name", 'null . "suffix"', {"name": "suffix"}),
+    ],
+)
+def test_versioned_condition_snapshot_preserves_the_legacy_contract(
+    field: str, source: str, values: dict[str, object]
+) -> None:
+    model = definition()
+    legacy = {"field": field, "op": "eq", "value": {"$expr": source}}
+    strict = {
+        **legacy,
+        "value": {"$expr": {"source": "{{ " + source + " }}", "version": 2}},
+    }
+    assert not matches_filters(parse_filters([legacy], model), values, model)
+    assert matches_filters(parse_filters([strict], model), values, model)
+
+
+@pytest.mark.parametrize("source", ["2 / 3", "2 % 0", 'number("1")', "1.5 + 2"])
+def test_versioned_condition_rejects_unverified_sql_operations(source: str) -> None:
+    with pytest.raises(ValueValidationError):
+        parse_filters(
+            [
+                {
+                    "field": "amount",
+                    "op": "eq",
+                    "value": {"$expr": {"source": source, "version": 2}},
+                }
+            ],
+            definition(),
+        )
 
 
 @pytest.mark.parametrize(

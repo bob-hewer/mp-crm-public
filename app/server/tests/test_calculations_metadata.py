@@ -63,6 +63,46 @@ def scalar_document(formula: object | None = None) -> dict[str, object]:
     }
 
 
+def test_versioned_formula_finds_clock_calls_in_the_checked_program() -> None:
+    document = scalar_document()
+    fields = cast("dict[str, object]", document["fields"])
+    fields.update(
+        {
+            "enteredAt": {"type": "datetime"},
+            "stageDuration": {
+                "type": "duration",
+                "storage": "virtual",
+                "formula": {
+                    "enabled": True,
+                    "expression": {
+                        "source": "{{ elapsedSeconds(enteredAt) }}",
+                        "version": 2,
+                    },
+                },
+            },
+            "caption": {
+                "type": "short_text",
+                "formula": {
+                    "enabled": True,
+                    "expression": {"source": '"elapsedSeconds"', "version": 2},
+                },
+            },
+        }
+    )
+    definition = parse_definition(document)
+    catalogue = CalculationCatalogue((definition,))
+    duration = catalogue.field(definition.key, "stageDuration")
+    assert duration.virtual
+    assert duration.clock_dependent
+    assert duration.dependencies == ((definition.key, "enteredAt"),)
+    assert not catalogue.field(definition.key, "caption").clock_dependent
+
+    cast("dict[str, object]", fields["stageDuration"])["storage"] = "column"
+    invalid = parse_definition(document)
+    with pytest.raises(CalculationError, match="virtual"):
+        CalculationCatalogue((invalid,)).field(invalid.key, "stageDuration")
+
+
 def relation_documents(*, owner: bool = False) -> list[dict[str, object]]:
     project: dict[str, object] = {
         "formatVersion": 2,

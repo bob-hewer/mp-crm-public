@@ -92,3 +92,24 @@ test('previous release resolves real published metadata, peeled remote tag, ance
     null,
   );
 });
+
+test('the first published alpha is a forward upgrade base until a stable base exists', () => {
+  const alpha = release('v0.1.0-alpha.1', { prerelease: true });
+  const stable = release('v0.1.0', { prerelease: true });
+  const otherAlpha = release('v0.1.0-alpha.2', { prerelease: true });
+  assert.equal(previousRelease([alpha, otherAlpha], '0.1.0-alpha.1'), null);
+  assert.equal(previousRelease([alpha, otherAlpha], '0.1.0-alpha.2'), alpha);
+  assert.equal(previousRelease([alpha, otherAlpha], '0.1.0'), alpha);
+  assert.equal(previousRelease([alpha, stable], '0.1.1'), stable);
+  assert.equal(previousRelease([{ ...alpha, draft: true }], '0.1.0'), null);
+  assert.equal(
+    validatePreviousRelease({
+      tag: alpha.tag_name,
+      publishedAt: alpha.published_at,
+      commit,
+      image: `ghcr.io/example/crm@${digest}`,
+      digest,
+    }).tag,
+    alpha.tag_name,
+  );
+});

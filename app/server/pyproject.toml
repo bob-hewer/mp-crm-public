@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "mp-crm-server"
-version = "0.1.0a1"
+version = "0.1.0a2"
 description = "MP CRM Python backend platform"
 readme = "README.md"
 requires-python = ">=3.15,<3.16"
@@ -26,6 +26,7 @@ dependencies = [
   "py-vapid>=1.9,<2",
   "phonenumbers>=9.0.45,<10",
   "email-validator>=2.3,<3",
+  "formualizer==0.17.0",
 ]
 
 [project.scripts]

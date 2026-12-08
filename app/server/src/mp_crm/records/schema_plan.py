@@ -12,6 +12,7 @@ from mp_crm.calculations.catalogue import CalculationCatalogue
 from mp_crm.fields.contact_migration import is_contact_projection
 from mp_crm.presentation.entity_ui import entity_ui
 from mp_crm.records.errors import fail_conflict, fail_definition
+from mp_crm.records.field_validation_metadata import validate_validation_paths
 from mp_crm.records.naming import physical_table_name
 from mp_crm.records.polymorphic_inverses import (
     incoming_polymorphic_fields,
@@ -135,6 +136,14 @@ class SchemaPlan:
                         not change.definition.archived and change.before.archived
                     ),
                     "addFields": [field.key for field in change.additions],
+                    "expressionRetypes": [
+                        {
+                            "field": item.after.key,
+                            "archive": item.archive.key,
+                            "type": item.after.value_type,
+                        }
+                        for item in change.expression_retypes
+                    ],
                     "changeFields": [field.after.key for field in change.updates],
                     "deleteFields": [field.key for field in change.deletions],
                     "archiveFields": [
@@ -238,6 +247,55 @@ def _validate_inverse_retirements(
         )
 
 
+def _expression_retypes(
+    applied: CalculationCatalogue,
+    candidate: CalculationCatalogue,
+    key: str,
+) -> dict[str, str]:
+    before, after = applied.objects[key], candidate.objects[key]
+    old = {field.key: field for field in before.fields}
+    new = {field.key: field for field in after.fields}
+    result: dict[str, str] = {}
+    for field in after.fields:
+        previous = old.get(field.key)
+        if (
+            previous is None
+            or previous.type != field.type
+            or field.type != "expression"
+        ):
+            continue
+        if previous.value_type == field.value_type:
+            continue
+        used = applied.dependents(key, field.key)
+        if used:
+            names = ", ".join(sorted({".".join(item.output) for item in used}))
+            fail_definition(f"Expression '{key}.{field.key}' is used by {names}")
+        archive_key = field.config.get("archivePrevious")
+        archive = new.get(archive_key) if isinstance(archive_key, str) else None
+        if (
+            previous.archived
+            or field.archived
+            or before.persistence != "physical"
+            or field.key in {before.title_field, before.owner_field, before.group_field}
+            or archive is None
+            or archive.key in old
+            or archive.key in result.values()
+            or archive.type != previous.value_type
+            or archive.config != previous.result_config
+            or archive.computed
+            or archive.storage != "column"
+            or archive.required
+            or archive.has_default
+            or archive.effective_editability != "read_only"
+            or archive.api_write
+        ):
+            fail_definition(
+                "Confirm the type change and preserve the previous expression values"
+            )
+        result[field.key] = archive.key
+    return result
+
+
 def prepare_plan(  # noqa: PLR0913 - explicit publication inputs
     existing: Sequence[ObjectDefinition],
     requested: Sequence[ObjectDefinition],
@@ -254,7 +312,8 @@ def prepare_plan(  # noqa: PLR0913 - explicit publication inputs
     if not requested or len({item.key for item in requested}) != len(requested):
         fail_definition("Schema batch must contain unique object definitions")
     applied_by_key = {item.key: item for item in existing}
-    existing = CalculationCatalogue(existing).definitions
+    applied = CalculationCatalogue(existing)
+    existing = applied.definitions
     removed = _removed_objects(existing, removals, catalogue.protected_removals())
     before = {item.key: item for item in existing if item.id not in removals.objects}
     proposed = before | {item.key: item for item in requested}
@@ -274,7 +333,8 @@ def prepare_plan(  # noqa: PLR0913 - explicit publication inputs
             *(item.key for item in tagged if item is not proposed[item.key]),
         )
     )
-    compiled = {item.key: item for item in CalculationCatalogue(tagged).definitions}
+    calculated = CalculationCatalogue(tagged)
+    compiled = {item.key: item for item in calculated.definitions}
     changed_keys.update(
         dict.fromkeys(
             _contact_projection_keys(before, compiled, contact_conversion_ids)
@@ -297,6 +357,7 @@ def prepare_plan(  # noqa: PLR0913 - explicit publication inputs
                     archived_relation_fields=frozenset(archived_fields.get(key, ())),
                     removed_relation_targets=frozenset(item.key for item in removed),
                     contact_conversion_ids=contact_conversion_ids,
+                    retype_archives=_expression_retypes(applied, calculated, key),
                 )
             )
         else:
@@ -312,11 +373,10 @@ def prepare_plan(  # noqa: PLR0913 - explicit publication inputs
         for item in CalculationCatalogue(tuple(candidates.values())).definitions
     }
     _validate_views(tuple(candidates.values()))
-    RelationGraph(tuple(candidates.values()))
+    graph = RelationGraph(tuple(candidates.values()))
+    validate_validation_paths(tuple(candidates.values()), graph)
     old_relations = RelationGraph(existing).declared()
-    new_relation_ids = {
-        item.id for item in RelationGraph(tuple(candidates.values())).declared()
-    }
+    new_relation_ids = {item.id for item in graph.declared()}
     deleted_relations = frozenset(
         item.id for item in old_relations if item.id not in new_relation_ids
     )

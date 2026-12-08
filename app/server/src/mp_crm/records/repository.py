@@ -13,12 +13,14 @@ from sqlalchemy import (
     func,
     literal,
     select,
+    tuple_,
     update,
 )
 from sqlalchemy.engine import RowMapping
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from mp_crm.core.execution.context import current_context
+from mp_crm.fields.generated import format_record_number, generate_record_uuid
 from mp_crm.orm import SqlAlchemyUnitOfWork
 from mp_crm.orm.calculations.operation_locks import (
     require_record_target,
@@ -35,6 +37,10 @@ from mp_crm.orm.record_filter_compiler import (
     compile_record_filters,
     compile_record_search,
 )
+from mp_crm.orm.record_number_counters import (
+    backfill_record_numbers,
+    next_record_number,
+)
 from mp_crm.orm.record_retention import retention_job_key, retention_visibility
 from mp_crm.orm.record_selection import selection_predicate, task_list_rank
 from mp_crm.orm.relation_previews import ranked_relation_rows
@@ -43,6 +49,7 @@ from mp_crm.records.errors import fail_not_found
 from mp_crm.records.filters import FilterNode
 from mp_crm.records.lifecycle import TRASH_RETENTION, ExpiredTrash
 from mp_crm.records.models import (
+    FieldDefinition,
     ObjectDefinition,
     RecordResult,
     RelatedRecordPage,
@@ -134,6 +141,26 @@ class RecordRepository:
         )
         return bool(await self.session.scalar(select(predicate)))
 
+    async def lock_trash_ids(
+        self, definition: ObjectDefinition, selection: RecordSelection
+    ) -> tuple[UUID, ...]:
+        """Freeze authorized trash membership before unlinking the first row."""
+        statement = (
+            select(identity_table.c.id)
+            .where(
+                identity_table.c.object_id == definition.id,
+                identity_table.c.deleted_at.is_not(None),
+                selection_predicate(
+                    definition,
+                    selection,
+                    tables=self._registry.query_tables(self.session),
+                ),
+            )
+            .order_by(identity_table.c.id)
+            .with_for_update(of=identity_table)
+        )
+        return tuple(await self.session.scalars(statement))
+
     async def expired_trash(
         self, definitions: tuple[ObjectDefinition, ...], *, limit: int
     ) -> tuple[ExpiredTrash, ...]:
@@ -208,6 +235,68 @@ class RecordRepository:
             raise TypeError(message)
         return number
 
+    async def generate_values(
+        self,
+        definition: ObjectDefinition,
+        values: dict[str, ScalarValue],
+        allocations: dict[str, str],
+    ) -> None:
+        require_scope(self.session, definition.key, write=True)
+        for field in sorted(definition.fields, key=lambda item: item.id):
+            if field.archived:
+                continue
+            reserved = allocations.get(str(field.id))
+            if field.type == "uuid":
+                values[field.key] = reserved or generate_record_uuid(field)
+            elif field.type == "auto_number":
+                number = (
+                    int(reserved)
+                    if reserved is not None
+                    else await next_record_number(self.session, field)
+                )
+                values[field.key] = format_record_number(field, number)
+
+    async def generated_fill_page(
+        self,
+        definition: ObjectDefinition,
+        field: FieldDefinition,
+        *,
+        after: tuple[datetime, UUID] | None,
+        limit: int,
+    ) -> tuple[tuple[tuple[RecordResult, str], ...], bool]:
+        require_scope(self.session, definition.key, write=True)
+        require_structural_scope(self.session)
+        table = await self._registry.table(self.session, definition)
+        order = (identity_table.c.created_at, identity_table.c.id)
+        statement = (
+            select(
+                identity_table,
+                *[column for column in table.c if column.key != "record_id"],
+            )
+            .join(table, table.c.record_id == identity_table.c.id)
+            .where(
+                identity_table.c.object_id == definition.id,
+                table.c[field.key].is_(None),
+            )
+            .order_by(*order)
+            .limit(limit + 1)
+            .with_for_update(of=identity_table)
+        )
+        if after is not None:
+            statement = statement.where(tuple_(*order) > tuple_(*after))
+        rows = (await self.session.execute(statement)).mappings().all()
+        records = tuple(_record_result(definition, row) for row in rows[:limit])
+        if field.type == "uuid":
+            values = tuple(generate_record_uuid(field) for _ in records)
+        elif records:
+            numbers = await backfill_record_numbers(self.session, field, len(records))
+            values = tuple(format_record_number(field, number) for number in numbers)
+        else:
+            values = ()
+        for record in records:
+            remember(self.session, definition, record)
+        return tuple(zip(records, values, strict=True)), len(rows) <= limit
+
     async def delete(
         self,
         definition: ObjectDefinition,
@@ -276,11 +365,15 @@ class RecordRepository:
         *,
         actor_id: UUID | None = None,
         record_id: UUID | None = None,
+        imported_timestamps: tuple[datetime | None, datetime | None] | None = None,
     ) -> RecordResult:
         """Insert the identity and typed row atomically in the active transaction."""
         require_scope(self.session, definition.key, write=True)
         require_structural_scope(self.session)
         record_id, now = record_id or uuid4(), datetime.now(UTC)
+        created, updated = imported_timestamps or (None, None)
+        created_at = created or min(now, updated or now)
+        updated_at = updated or max(now, created or now)
         session = self._unit_of_work.session
         table = await self._registry.table(session, definition)
         identity = (
@@ -289,8 +382,8 @@ class RecordRepository:
                 id=record_id,
                 object_id=definition.id,
                 version=1,
-                created_at=now,
-                updated_at=now,
+                created_at=created_at,
+                updated_at=updated_at,
                 deleted_at=None,
                 created_by_user_id=actor_id,
                 updated_by_user_id=actor_id,
@@ -314,8 +407,8 @@ class RecordRepository:
             definition.key,
             record_id,
             1,
-            now,
-            now,
+            created_at,
+            updated_at,
             None,
             values,
             created_by=actor_id,

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import UFormField from '@nuxt/ui/components/FormField.vue';
 import { translateUi, useUiText } from '@core/i18n/ui-text';
 
 import RecordSectionSummary from '@core/records/views/RecordSectionSummary.vue';
@@ -79,16 +80,17 @@ const yesNo = [
       class="min-w-0"
       :class="{ 'sm:col-span-2': field.key === 'name' }"
     >
-      <label
+      <UFormField
         v-if="field.key === 'timeZone' || field.key === 'showInCalendar'"
-        class="grid gap-1 py-1"
+        size="sm"
+        class="py-1"
+        :label="labels.field(objectKey, field.key)"
+        :required="field.required"
+        :error="issues[field.key]"
         :data-field-key="field.key"
       >
-        <span class="text-sm font-medium"
-          >{{ labels.field(objectKey, field.key)
-          }}<span v-if="field.required" class="ml-1 text-error">*</span></span
-        >
         <USelectMenu
+          class="w-full"
           v-if="field.key === 'timeZone'"
           :model-value="String(values[field.key] ?? '')"
           :items="supportedTimeZones"
@@ -97,6 +99,7 @@ const yesNo = [
           @update:model-value="setFieldValue(field, $event)"
         />
         <USelect
+          class="w-full"
           v-else
           :items="yesNo"
           :model-value="values[field.key] ? 'yes' : 'no'"
@@ -104,10 +107,7 @@ const yesNo = [
           :aria-label="labels.field(objectKey, field.key)"
           @update:model-value="setFieldValue(field, $event === 'yes')"
         />
-        <span v-if="issues[field.key]" class="text-sm text-error">{{
-          labels.t(issues[field.key]!)
-        }}</span>
-      </label>
+      </UFormField>
       <slot v-else :field="field" />
     </div>
     <details

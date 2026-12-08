@@ -1,9 +1,10 @@
 <script setup lang="ts" generic="TBinding = never">
+import { expressionProgramText } from '@core/formulas/expression-source';
 import { LocalizedError } from '@core/i18n/localized-error';
 import { FieldInputError } from '@core/fields/contracts';
 
 import { isTextConditionOperator } from './condition-types';
-import { ref, type Ref } from 'vue';
+import { computed, ref, watch, type Ref } from 'vue';
 import UModal from '@nuxt/ui/components/Modal.vue';
 import UButton from '@nuxt/ui/components/Button.vue';
 import type { ConditionMetadata, ConditionSourceField } from './condition-types';
@@ -12,11 +13,18 @@ import { fieldsPort } from '@core/runtime/ports';
 import { requireInjection } from '@core/runtime/injection';
 import { useLabels } from '@core/i18n/use-labels';
 import { useNotifications } from '@core/ui/use-notifications';
-import { compileFilters, type FilterDraft, type FilterValueSlot } from './filter-draft';
+import {
+  initialConditionField,
+  newFilterRow,
+  compileFilters,
+  type FilterDraft,
+  type FilterValueSlot,
+} from './filter-draft';
 import type { VNodeChild } from 'vue';
 import type { FilterTreeDraft } from './filter-tree';
 import FilterGroupEditor from './FilterGroupEditor.vue';
 import { readDynamicValue } from './dynamic-value';
+defineOptions({ inheritAttrs: false });
 const props = defineProps<{
   metadata: ConditionMetadata;
   modelValue: Filter<NoInfer<TBinding>>[];
@@ -26,9 +34,17 @@ const props = defineProps<{
   label?: string;
   size?: 'sm' | 'md';
   embedded?: boolean;
+  invalid?: boolean;
 }>();
-const emit = defineEmits<{ 'update:modelValue': [filters: Filter<TBinding>[]] }>();
-defineSlots<{ value?: (props: FilterValueSlot<TBinding>) => VNodeChild }>();
+const emit = defineEmits<{
+  'update:modelValue': [filters: Filter<TBinding>[]];
+  closed: [];
+  subjectScope: [scope: string];
+}>();
+defineSlots<{
+  value?: (props: FilterValueSlot<TBinding>) => VNodeChild;
+  settings?: () => VNodeChild;
+}>();
 const registry = requireInjection(fieldsPort);
 const labels = useLabels();
 const notifications = useNotifications();
@@ -38,6 +54,29 @@ const open = ref(false);
 const root = ref<FilterTreeDraft<TBinding>>({ id: '', logic: 'and', children: [] }) as Ref<
   FilterTreeDraft<TBinding>
 >;
+watch(open, (active) => {
+  if (!active) {
+    // The modal stays mounted during its closing transition; release the old
+    // scoped rows before the owner restores its saved metadata.
+    root.value.children = [];
+    emit('closed');
+  }
+});
+// A linked validation rule has one record scope shared by all leaves.
+function leafCount(group: FilterTreeDraft<TBinding>): number {
+  return group.children.reduce((sum, item) => sum + ('logic' in item ? leafCount(item) : 1), 0);
+}
+const editorMetadata = computed(() => {
+  const picker = props.metadata.subjectPicker;
+  if (!picker || leafCount(root.value) < 2) return props.metadata;
+  return {
+    ...props.metadata,
+    subjectPicker: {
+      ...picker,
+      choices: picker.choices.filter((item) => item.scope === picker.scope),
+    },
+  };
+});
 function rowFor(filter: FilterCondition<TBinding>): FilterDraft<TBinding> {
   if (filter.op === 'has_blocking')
     throw new LocalizedError('filtersTheTaskWidgetDefinesTheBlockingCondition');
@@ -52,9 +91,21 @@ function rowFor(filter: FilterCondition<TBinding>): FilterDraft<TBinding> {
         : filter.op;
   let input: string | boolean = '';
   const binding = 'value' in filter ? props.bindingParser?.(filter.value) : undefined;
+  if (
+    'value' in filter &&
+    filter.value &&
+    typeof filter.value === 'object' &&
+    '$scope' in filter.value &&
+    filter.value.$scope === 'owner' &&
+    !props.metadata.filterCapabilities?.ownerOperands
+  )
+    throw new LocalizedError('filtersInvalidSubstitutionInCondition');
   if (binding !== undefined)
     return { id: crypto.randomUUID(), field: filter.field, op: operator, input: '', binding };
-  const dynamic = 'value' in filter ? readDynamicValue(filter.value) : undefined;
+  const dynamic =
+    'value' in filter
+      ? readDynamicValue(filter.value, props.metadata.filterCapabilities?.ownerOperands)
+      : undefined;
   if (dynamic)
     return { id: crypto.randomUUID(), field: filter.field, op: operator, input: '', dynamic };
   if (
@@ -88,12 +139,19 @@ function read(filters: Filter<TBinding>[]): FilterTreeDraft<TBinding>['children'
   return filters.map((filter) =>
     'logic' in filter
       ? { id: crypto.randomUUID(), logic: filter.logic, children: read(filter.filters) }
-      : rowFor(filter),
+      : {
+          ...rowFor(filter),
+          ...(props.metadata.subjectPicker && filter.left && { left: filter.left }),
+        },
   );
 }
 function show() {
   try {
     root.value = { id: crypto.randomUUID(), logic: 'and', children: read(props.modelValue) };
+    if (props.metadata.subjectPicker && !root.value.children.length) {
+      const field = initialConditionField(props.metadata);
+      if (field) root.value.children.push(newFilterRow(field));
+    }
     open.value = true;
   } catch (error) {
     notifications.error(error);
@@ -116,6 +174,11 @@ function compile(
       return filters.length ? [{ logic: item.logic, filters }] : [];
     }
     if (++count.value > 20) throw new LocalizedError('collaborationUpTo20ConditionsAreAllowed');
+    if (
+      item.left &&
+      (!props.metadata.subjectPicker || !expressionProgramText(item.left.$expr).trim())
+    )
+      throw new LocalizedError('filtersInvalidSubstitutionInCondition');
     return compileFilters(
       [item],
       props.metadata,
@@ -123,7 +186,7 @@ function compile(
       labels.timeZone.value,
       labels.locale.value,
       props.bindingParser,
-    );
+    ).map((leaf) => (item.left ? { ...leaf, left: item.left } : leaf));
   });
 }
 function apply() {
@@ -140,12 +203,26 @@ function apply() {
 }
 </script>
 <template>
-  <UButton :size="size" color="neutral" variant="outline" icon="i-tabler-filter" @click="show"
+  <UButton
+    v-bind="$attrs"
+    :size="size"
+    :color="invalid ? 'error' : 'neutral'"
+    :aria-invalid="invalid || undefined"
+    variant="outline"
+    icon="i-tabler-filter"
+    @click="show"
     >{{ label ?? labels.t('filters')
     }}<span v-if="modelValue.length"> · {{ modelValue.length }}</span></UButton
   >
   <section v-if="embedded && open" class="grid gap-3">
-    <FilterGroupEditor v-model="root" :metadata="metadata" :source-fields="sourceFields" :depth="0">
+    <slot name="settings" />
+    <FilterGroupEditor
+      v-model="root"
+      :metadata="editorMetadata"
+      @subject-scope="emit('subjectScope', $event)"
+      :source-fields="sourceFields"
+      :depth="0"
+    >
       <template v-if="$slots.value" #value="slotProps">
         <slot name="value" v-bind="slotProps" />
       </template>
@@ -166,10 +243,12 @@ function apply() {
     :title="label ?? labels.t('filters')"
     :ui="{ content: 'sm:max-w-4xl' }"
   >
-    <template #body
-      ><FilterGroupEditor
+    <template #body>
+      <slot name="settings" />
+      <FilterGroupEditor
         v-model="root"
-        :metadata="metadata"
+        :metadata="editorMetadata"
+        @subject-scope="emit('subjectScope', $event)"
         :source-fields="sourceFields"
         :depth="0"
       >

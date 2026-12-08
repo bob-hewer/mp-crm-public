@@ -2,9 +2,57 @@
 
 ## Unreleased
 
+## 0.1.0-alpha.2
+
+### Added
+
+- Create first-level related records inside a creation form. Related drafts inherit the parent reference, participate in previews and save with the parent.
+
+- Define when a field value is invalid and specify the reason shown on a rejected save. Conditions compare that field with a literal, a related value or a supported expression. Relation rules can check the selected rows against the values being saved on the owner, including when a payment enters its completed state. Record forms retain rejected input and identify the affected fields.
+
+- Administrators can permanently delete a single record from the trash or empty the selected object’s trash. Unique field set validation identifies duplicates in the trash.
+
+- Configure unique combinations of scalar fields and single-valued relations on an object. Concurrent writes and changes from the inverse relation obey the same constraint.
+
+- Show the system UUID in field settings and make it available in tables, cards, filters and expressions, including before a new record is saved.
+- Add read-only UUID and Numerator fields with configurable generation and an action to fill empty values in existing records. Backups preserve Numerator counters.
+- Add Expression fields with Excel-style arithmetic and functions, editable tags, draft previews and background recalculation that retains assigned numbers.
+- Reserve generated UUIDs and numbers when a creation draft opens so the preview matches the saved record. Cancelling a draft leaves a gap in its number sequence.
+- Use versioned calculations in formulas, filters, field conditions and workflow bindings. Workflow forms and approvals can insert values from the trigger and earlier steps. The workflow invocation API accepts optional expression and template bindings.
+
+### Changed
+
+- Allow single, multiple and polymorphic links to use conditional visibility, editability and requiredness. Field rules now use the shared expression editor on the left, with access to the existing rule sources. Align field settings on a four-column grid with a single row per enum option.
+
+- Standardize card, settings, filter and workflow fields on Nuxt UI, including segmented expression controls and native tags for collections. Settings fields and their dropdowns share a responsive 320 px width.
+- Reorganize task scheduling around the date range, duration and a combined deadline picker. Keep linear phone fields stable during editing, hide the handset action and give empty single-line inputs room for entry.
+
+- Show dashboard widgets in one full-width column on mobile and in narrow windows while preserving the saved desktop layout.
+- Reduce rendering work when opening and scrolling record tables, keep unfinished edits while moving through the table and reuse results when reopening the same filtered view.
+- Apply row color changes to open tables without reloading their records.
+- Verify attachment size and checksums before uploading to S3-compatible storage. Uploads use temporary disk space on the application host.
+- Load more icons as users scroll through the icon picker.
+- Show password requirements when accepting an invitation or resetting a password.
+- Validate email addresses for new accounts, including the first administrator and new invitees, while preserving existing sign-in credentials and pending invitations.
+
 ### Fixed
 
-- Show monthly task charts at their intended height and keep chart tooltips within compact widgets.
+- Preserve the selection when a unique field set is rejected. Object settings highlight the field and show the server’s reason below the page header.
+
+- Bound expression-block parsing time on the client and server when an unfinished expression contains quoted text.
+- Keep card fields and working-hours controls in place when showing validation errors. Contact links use the saved value after editing.
+- Show monthly task charts at their intended height and keep tooltip labels and values readable in compact widgets.
+- Use the configured date format in both display and editing. Keep table values aligned and preserve the row background while editing.
+- Reverse a column or card layout drag using the displaced item's current position.
+- Show related-record fields in normal card layouts and keep them read-only.
+- Keep task lists visible when opening the mobile task workspace.
+- Recover from transient database sampling failures during authentication startup.
+- Let Vite hot updates apply without showing a second reload prompt.
+
+### Upgrade and rollback
+
+- Back up the `0.1.0-alpha.1` installation before updating. To roll back, restore the matching pre-upgrade data and configuration and use the original image. New field types, versioned expressions and saved table color rules can make the updated configuration incompatible with `0.1.0-alpha.1`.
+- If a reverse proxy supplies its own Content Security Policy, allow `'wasm-unsafe-eval'` in `script-src` for the browser formula engine. The bundled Caddy configuration includes this setting.
 
 ## 0.1.0-alpha.1
 

@@ -1,8 +1,15 @@
 import '../../src/styles/main.css';
-import { createApp, h } from 'vue';
+import '@core/shell/card-shell.css';
+import { createApp, h, type VNode } from 'vue';
 import { createPinia } from 'pinia';
 import { VueQueryPlugin } from '@tanstack/vue-query';
-import { createRouter, createMemoryHistory, RouterView, RouterLink } from 'vue-router';
+import {
+  createRouter,
+  createMemoryHistory,
+  RouterView,
+  RouterLink,
+  type RouteLocationNormalizedLoaded,
+} from 'vue-router';
 import ui from '@nuxt/ui/vue-plugin';
 import UApp from '@nuxt/ui/components/App.vue';
 import { createRuntime } from '../../src/bootstrap/runtime';
@@ -34,6 +41,9 @@ import ActionControls from './ActionControls.vue';
 import { sessionKey } from '@core/auth/contracts';
 import { routeNames, routePaths } from '@core/routing/routes';
 import { initialAppearance } from '@core/preferences/contracts';
+import { provideMobileLayout } from '@core/layouts/use-mobile-layout';
+import SettingsShell from '@core/shell/SettingsShell.vue';
+import ShellModeSwitch from '@core/shell/ShellModeSwitch.vue';
 const id = '00000000-0000-4000-8000-000000000010';
 const publicationFailure = new URLSearchParams(location.search).has('publication-error');
 const inlineLoops = new URLSearchParams(location.search).has('inline-loops');
@@ -209,7 +219,9 @@ const task = {
                 ]
               : [
                   { key: 'name', label: 'Song', kind: 'short_text', required: true },
-                  { key: 'note', label: 'Note', kind: 'short_text', required: false },
+                  new URLSearchParams(location.search).has('numeric-rows')
+                    ? { key: 'note', label: 'Count', kind: 'integer', required: false }
+                    : { key: 'note', label: 'Note', kind: 'short_text', required: false },
                   { key: 'composer', label: 'Composer', kind: 'short_text', required: false },
                   { key: 'comment', label: 'Comment', kind: 'short_text', required: false },
                 ],
@@ -221,7 +233,9 @@ const task = {
             {
               key: 'record',
               label: 'Связанная запись',
-              kind: 'relation',
+              kind: new URLSearchParams(location.search).has('multiple-relation')
+                ? 'relation_many'
+                : 'relation',
               required: true,
               allowedObjects: ['WorkItem'],
             },
@@ -324,7 +338,12 @@ const http: IHttpClient = {
             : {};
         if (new URLSearchParams(location.search).has('typed')) {
           const reply = task.response as Record<string, unknown>;
-          if (reply['quantity'] !== 3 || reply['record'] !== id)
+          const record = new URLSearchParams(location.search).has('multiple-relation')
+            ? Array.isArray(reply['record']) &&
+              reply['record'].length === 1 &&
+              reply['record'][0] === id
+            : reply['record'] === id;
+          if (reply['quantity'] !== 3 || !record)
             throw new Error('Typed response was not preserved');
         }
         task.completedAt = new Date().toISOString();
@@ -335,6 +354,22 @@ const http: IHttpClient = {
       });
     }
     if (path.includes('/runs')) return decoder.parse({ items: [] });
+    if (path.endsWith('/invoke') && options?.method === 'POST') {
+      Object.assign(window, { workflowFixtureInvocation: () => options.body });
+      return decoder.parse({
+        id,
+        workflowId: id,
+        versionId: id,
+        actorId: id,
+        revision: 1,
+        status: 'queued',
+        transitions: 0,
+        jobId: id,
+        result: null,
+        createdAt: new Date().toISOString(),
+        finishedAt: null,
+      });
+    }
     if (path.endsWith('/publish')) {
       if (publicationFailure)
         throw new ApiError(
@@ -413,27 +448,60 @@ runtime.cache.setQueryData(['translations', initialAppearance.language], {
   entities: {},
 });
 const app = createApp({
-  render: () =>
-    h(UApp, null, {
-      default: () => [
-        h(
-          'nav',
-          {
-            'aria-label': 'Fixture navigation',
-            style: 'position: fixed; bottom: 0; left: 0; z-index: 10',
-          },
-          [
-            h(
-              RouterLink,
-              { to: { name: routeNames.workflows } },
-              { default: () => 'Автоматизации' },
-            ),
-          ],
-        ),
-        h(RouterView),
-        inlineForm ? h(InlineWorkflowForms) : null,
-      ],
-    }),
+  setup() {
+    const mobile = provideMobileLayout(() =>
+      new URLSearchParams(location.search).has('mobile') ? 'mobile' : undefined,
+    );
+    return () =>
+      h(UApp, null, {
+        default: () => [
+          h(
+            'nav',
+            {
+              'aria-label': 'Fixture navigation',
+              style: 'position: fixed; bottom: 0; left: 0; z-index: 10',
+            },
+            [
+              h(
+                RouterLink,
+                { to: { name: routeNames.workflows } },
+                { default: () => 'Автоматизации' },
+              ),
+            ],
+          ),
+          h(RouterView, null, {
+            default: ({
+              Component,
+              route,
+            }: {
+              Component: VNode;
+              route: RouteLocationNormalizedLoaded;
+            }) =>
+              route.name === routeNames.workflowEditor
+                ? h('div', { class: { 'app-shell--mobile': mobile.value } }, [
+                    mobile.value
+                      ? h(ShellModeSwitch, {
+                          active: 'settings',
+                          class: 'app-mobile-modes',
+                          mobile: true,
+                          settings: { name: routeNames.settings },
+                        })
+                      : null,
+                    h('main', { class: 'app-main' }, [
+                      h('header', { class: 'app-header' }),
+                      h('div', { class: 'app-body' }, [
+                        h('div', { class: 'app-content' }, [
+                          h(SettingsShell, null, { default: () => h(Component) }),
+                        ]),
+                      ]),
+                    ]),
+                  ])
+                : h(Component),
+          }),
+          inlineForm ? h(InlineWorkflowForms) : null,
+        ],
+      });
+  },
 });
 app.use(createPinia());
 app.use(VueQueryPlugin, { queryClient: runtime.cache });

@@ -32,6 +32,7 @@ export interface DraftResult {
   values: RecordValues;
   issues: DraftIssue[];
 }
+export const requiredFieldError = 'required';
 const collections = new Set([
   'string_array',
   'multi_enum',
@@ -68,7 +69,7 @@ export function draftValue(
     (value === null ||
       (field.type === 'relation_many' && Array.isArray(value) && value.length === 0))
   )
-    throw new FieldInputError('required');
+    throw new FieldInputError(requiredFieldError);
   return value;
 }
 
@@ -174,12 +175,20 @@ export function compileDraft(
       const state = fieldRuleState(field, finalValues, descriptor.fields);
       if (Object.hasOwn(values, field.key) && !state.editable)
         issues.push({ field: field.key, code: 'notEditable' });
+      const value = finalValues[field.key];
       if (
         field.rules?.required &&
         state.required &&
-        (finalValues[field.key] === null ||
-          finalValues[field.key] === undefined ||
-          finalValues[field.key] === '')
+        // Unloaded links on a PATCH belong to the server's transaction snapshot.
+        !(
+          original &&
+          ['relation', 'relation_many'].includes(field.type) &&
+          !Object.hasOwn(finalValues, field.key)
+        ) &&
+        (value === null ||
+          value === undefined ||
+          value === '' ||
+          (field.type === 'relation_many' && Array.isArray(value) && value.length === 0))
       )
         issues.push({ field: field.key, code: 'required' });
     }

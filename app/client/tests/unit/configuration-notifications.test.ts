@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, expect, it, vi } from 'vitest';
-import { mount } from '@vue/test-utils';
+import { flushPromises, mount } from '@vue/test-utils';
 import FormulaEditor from '@platform/configuration/views/FormulaEditor.vue';
 
 const notificationError = vi.hoisted(() => vi.fn());
@@ -19,8 +19,9 @@ afterEach(() => notificationError.mockClear());
 it('describes formula syntax and server errors without an in-flow error paragraph', async () => {
   const view = mount(FormulaEditor, { props: { modelValue: '(', fields: [] } });
   try {
-    expect(view.get('textarea').attributes('aria-invalid')).toBe('true');
-    const status = view.get('textarea').attributes('aria-describedby');
+    await flushPromises();
+    expect(view.get('[role="textbox"]').attributes('aria-invalid')).toBe('true');
+    const status = view.get('[role="textbox"]').attributes('aria-describedby');
     expect(view.get(`[id="${status}"]`).text()).toBe('Введите выражение.');
     expect(view.get(`[id="${status}"]`).classes()).toContain('sr-only');
 
@@ -28,12 +29,12 @@ it('describes formula syntax and server errors without an in-flow error paragrap
     expect(view.get(`[id="${status}"]`).text()).toBe('Неизвестная функция «unknownFunction».');
 
     await view.setProps({ modelValue: '1 + 2', error: 'Выберите числовой тип поля' });
-    expect(view.get('textarea').attributes('aria-invalid')).toBe('true');
+    expect(view.get('[role="textbox"]').attributes('aria-invalid')).toBe('true');
     expect(view.get(`[id="${status}"]`).text()).toBe('Выберите числовой тип поля');
 
     await view.setProps({ error: undefined });
-    expect(view.get('textarea').attributes('aria-invalid')).not.toBe('true');
-    const validStatus = view.get('textarea').attributes('aria-describedby');
+    expect(view.get('[role="textbox"]').attributes('aria-invalid')).not.toBe('true');
+    const validStatus = view.get('[role="textbox"]').attributes('aria-describedby');
     expect(view.get(`[id="${validStatus}"]`).text()).toBe('syntaxValid');
     expect(notificationError).not.toHaveBeenCalled();
   } finally {
@@ -41,7 +42,7 @@ it('describes formula syntax and server errors without an in-flow error paragrap
   }
 });
 
-it('accepts server-supported functions and separate branch scopes', () => {
+it('accepts server-supported functions and separate branch scopes', async () => {
   const view = mount(FormulaEditor, {
     props: {
       modelValue: `if (true) { let _Value = elapsedSeconds(startAt); return _Value; }
@@ -49,6 +50,7 @@ it('accepts server-supported functions and separate branch scopes', () => {
       fields: [],
     },
   });
-  expect(view.get('textarea').attributes('aria-invalid')).not.toBe('true');
+  await flushPromises();
+  expect(view.get('[role="textbox"]').attributes('aria-invalid')).not.toBe('true');
   view.unmount();
 });

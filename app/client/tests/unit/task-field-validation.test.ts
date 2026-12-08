@@ -3,7 +3,8 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { DOMWrapper, flushPromises, mount } from '@vue/test-utils';
 import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query';
 import { createMemoryHistory, createRouter } from 'vue-router';
-import { parseTime } from '@internationalized/date';
+import { parseDateTime, parseTime } from '@internationalized/date';
+import UInputDate from '@nuxt/ui/components/InputDate.vue';
 import UInputTime from '@nuxt/ui/components/InputTime.vue';
 import UDropdownMenu, { type DropdownMenuItem } from '@nuxt/ui/components/DropdownMenu.vue';
 import DateEditor from '@core/fields/views/DateEditor.vue';
@@ -110,7 +111,11 @@ it('keeps invalid and rejected calendar ranges on the controls and retries the r
     global: await setup(),
   });
   cleanups.push(() => view.unmount());
-  const finish = view.findAllComponents(UInputTime)[1]!;
+  const finish = view
+    .findAllComponents(UInputTime)
+    .find(
+      (component) => component.get('[data-slot=base]').attributes('aria-label') === 'endTimeField',
+    )!;
   finish.vm.$emit('update:modelValue', parseTime('08:00'));
   await flushPromises();
   expect(finish.get('[data-slot="base"]').attributes('aria-invalid')).toBe('true');
@@ -158,22 +163,22 @@ it('keeps an invalid repeat interval and retries a rejected custom rule without 
   };
   await menu.find((item) => item.label === 'scheduleRepeatCustom')!.onSelect?.(new Event('select'));
   await flushPromises();
-  const input = view.get('input[type="number"]');
-  (input.element as HTMLInputElement).focus();
+  const input = view.get<HTMLInputElement>('input[inputmode="numeric"]');
+  input.element.focus();
   await input.setValue('0');
   await flushPromises();
   expect(input.attributes('aria-invalid')).toBe('true');
-  expect((input.element as HTMLInputElement).value).toBe('0');
+  expect(input.element.value).toBe('0');
   expect(view.get('[data-field-error]').classes()).toContain('sr-only');
   expect(api.configureTaskRepeat).not.toHaveBeenCalled();
   await input.setValue('2');
   await flushPromises();
-  expect((input.element as HTMLInputElement).value).toBe('2');
+  expect(input.element.value).toBe('2');
   expect(view.get('[data-field-error]').text()).toBe(
     'Повторите попытку или передайте диагностику администратору.',
   );
   expect(effects.notify).not.toHaveBeenCalled();
-  (input.element as HTMLInputElement).focus();
+  input.element.focus();
   await retry('[data-retry-task-repeat]');
   expect(api.configureTaskRepeat).toHaveBeenCalledTimes(2);
   expect(api.configureTaskRepeat.mock.calls[1]?.[1].rule.interval).toBe(2);
@@ -203,22 +208,22 @@ it('keeps invalid reminder minutes and retries a rejected correction without a n
   });
   cleanups.push(() => view.unmount());
   await flushPromises();
-  const input = view.get('input[type="number"]');
-  (input.element as HTMLInputElement).focus();
+  const input = view.get<HTMLInputElement>('input[inputmode="numeric"]');
+  input.element.focus();
   await input.setValue('-1');
   await flushPromises();
   expect(input.attributes('aria-invalid')).toBe('true');
-  expect((input.element as HTMLInputElement).value).toBe('-1');
+  expect(input.element.value).toBe('-1');
   expect(view.get('[data-field-error]').classes()).toContain('sr-only');
   expect(api.saveTaskReminders).not.toHaveBeenCalled();
   await input.setValue('10');
   await flushPromises();
-  expect((input.element as HTMLInputElement).value).toBe('10');
+  expect(input.element.value).toBe('10');
   expect(view.get('[data-field-error]').text()).toBe(
     'Повторите попытку или передайте диагностику администратору.',
   );
   expect(effects.notify).not.toHaveBeenCalled();
-  (input.element as HTMLInputElement).focus();
+  input.element.focus();
   await retry('[data-retry-task-reminders]');
   expect(api.saveTaskReminders).toHaveBeenCalledTimes(2);
   expect(api.saveTaskReminders.mock.calls[1]?.[2]).toEqual([{ kind: 'before_start', minutes: 10 }]);
@@ -266,8 +271,8 @@ it('retains a deadline clock in a DST gap until it is corrected and uses a field
     global: await setup(),
   });
   cleanups.push(() => view.unmount());
-  const clock = view.getComponent(UInputTime);
-  clock.vm.$emit('update:modelValue', parseTime('02:30'));
+  const clock = view.getComponent(UInputDate);
+  clock.vm.$emit('update:modelValue', parseDateTime('2026-03-08T02:30'));
   await flushPromises();
   expect(clock.get('[data-slot="base"]').attributes('aria-invalid')).toBe('true');
   expect(clock.get('[data-segment="hour"]').attributes('aria-valuenow')).toBe('2');
@@ -275,8 +280,9 @@ it('retains a deadline clock in a DST gap until it is corrected and uses a field
   expect(view.get('[data-field-error]').text()).toBe('invalidDate');
   expect(view.get('[data-field-error]').classes()).toContain('sr-only');
   expect(effects.notify).not.toHaveBeenCalled();
-  clock.vm.$emit('update:modelValue', parseTime('03:30'));
+  clock.vm.$emit('update:modelValue', parseDateTime('2026-03-08T03:30'));
   await flushPromises();
   expect(view.emitted('change')).toEqual([['2026-03-08T07:30:00Z']]);
-  expect(clock.get('[data-slot="base"]').attributes('aria-invalid')).toBeUndefined();
+  expect(clock.get('[data-slot="base"]').attributes('aria-invalid')).not.toBe('true');
+  expect(view.find('[data-field-error]').exists()).toBe(false);
 });

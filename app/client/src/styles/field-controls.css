@@ -1,256 +1,3 @@
-/* A field's frame belongs to the control, never its label/layout wrapper.
-   Leading and trailing controls participate in intrinsic width calculation. */
-.field-input-control {
-  position: relative;
-  display: inline-grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  align-items: center;
-  width: 100%;
-  min-width: 0;
-  max-width: 100%;
-  min-height: var(--field-control-height, 32px);
-  border-radius: var(--radius-sm);
-  background: var(--surface);
-  box-shadow: none;
-}
-.field-input-control > input[data-slot='base'] {
-  grid-area: 1 / 2;
-  width: 100%;
-  min-width: 0;
-  height: var(--field-control-height, 32px);
-  min-height: 0;
-  padding: 0 5px;
-  border: 0;
-  border-radius: inherit;
-  background: inherit;
-  box-shadow: none !important;
-  outline: none;
-  line-height: 20px;
-}
-.field-input-control > :is(input, textarea)[readonly]:disabled {
-  opacity: 1;
-  pointer-events: none;
-}
-.field-input-control > [data-slot='leading'],
-.field-input-control > [data-slot='trailing'] {
-  position: relative;
-  inset: auto;
-  display: flex;
-  align-items: center;
-  align-self: stretch;
-  gap: 0;
-  padding: 0;
-  min-width: 0;
-  z-index: 1;
-}
-.field-input-control > [data-slot='leading'] {
-  grid-area: 1 / 1;
-  padding-inline-start: 5px;
-}
-.field-input-control > [data-slot='trailing'] {
-  grid-area: 1 / 3;
-  min-width: 29px;
-  padding-inline-end: 5px;
-}
-:is(.field-input-control, .field-suggestion-control, .phone-control, .field-temporal-control)
-  :is([data-copy-value], [data-clear-value]) {
-  flex: 0 0 24px;
-  width: 24px;
-  height: 24px;
-  min-width: 24px;
-  min-height: 0;
-  padding: 0;
-  justify-content: center;
-  box-shadow: none;
-}
-.field-input-control > :is(.field-link, .relation-reference-label, .field-input-label) {
-  position: relative;
-  inset: auto;
-  grid-area: 1 / 2;
-  display: flex;
-  align-items: center;
-  width: max-content;
-  min-width: 0;
-  max-width: 100%;
-  min-height: 100%;
-  padding-inline: 5px;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-.field-input-control > .field-link {
-  display: block;
-  align-self: center;
-  min-height: 0;
-  line-height: 20px;
-}
-.field-input-control:is([data-quiet='true'], :has(> [data-quiet='true'])) {
-  background: transparent;
-}
-.field-input-control:is([data-quiet='true'], :has(> [data-quiet='true'])):is(
-    :hover,
-    :focus-within
-  ) {
-  background: var(--field-hover-background, var(--surface));
-}
-.field-input-control::after,
-.field-suggestion-control::after,
-.phone-control::after,
-.rich-text-editor::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  border: 1px solid var(--line);
-  border-radius: inherit;
-  pointer-events: none;
-  z-index: 2;
-}
-.field-input-control:is([data-quiet='true'], :has(> [data-quiet='true']))::after,
-.field-suggestion-control[data-quiet='true']::after,
-.phone-control[data-quiet='true']::after,
-.rich-text-editor[data-quiet='true']::after {
-  border-color: transparent;
-}
-.field-input-control:focus-within::after,
-.field-suggestion-control:focus-within::after,
-.phone-control:focus-within::after,
-.rich-text-editor:focus-within::after {
-  border: 2px solid var(--ui-primary);
-}
-.field-input-control:has(> [aria-invalid='true'])::after,
-.phone-control--invalid::after,
-.rich-text-editor:has([aria-invalid='true'])::after,
-.field-error-control[data-field-invalid='true']
-  :is(.field-input-control, .field-suggestion-control, .phone-control, .rich-text-editor)::after {
-  border: 2px solid var(--ui-error);
-}
-.rich-text-editor {
-  border: 0;
-  background: var(--surface);
-  box-shadow: none;
-}
-.rich-text-editor[data-quiet='true'] {
-  background: transparent;
-}
-.rich-text-editor[data-quiet='true']:is(:hover, :focus-within) {
-  background: var(--field-hover-background, var(--surface));
-}
-.rich-text-editor [contenteditable] {
-  outline: none;
-  box-shadow: none;
-}
-.task-markdown .cm-editor {
-  border-radius: var(--radius-sm);
-}
-.task-markdown .cm-editor:is(:hover, :focus-within) {
-  background: var(--field-hover-background, var(--surface));
-}
-.task-markdown .cm-editor:focus-within {
-  outline: none;
-  box-shadow: inset 0 0 0 2px var(--ui-primary);
-}
-.task-markdown .cm-editor:has([aria-invalid='true']) {
-  box-shadow: inset 0 0 0 2px var(--ui-error);
-}
-.task-markdown .cm-content {
-  outline: none;
-  box-shadow: none;
-}
-.field-suggestion-control {
-  position: relative;
-  display: inline-grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-  width: 100%;
-  min-width: 0;
-  max-width: 100%;
-  border-radius: var(--radius-sm);
-  background: var(--surface);
-}
-.field-suggestion-control[data-quiet='true'] {
-  background: transparent;
-}
-.field-suggestion-control[data-quiet='true']:is(:hover, :focus-within) {
-  background: var(--field-hover-background, var(--surface));
-}
-.field-suggestion-control > .field-input-control--embedded {
-  background: transparent;
-}
-.field-input-control--embedded::after {
-  display: none;
-}
-.field-suggestion-control__actions {
-  display: flex;
-  align-items: center;
-  min-width: 29px;
-  padding-inline-end: 5px;
-}
-.phone-control > :is(input, [role='combobox']) {
-  box-shadow: none !important;
-  outline: none;
-}
-
-/* Native and library inputs in cards and settings share an inward focus frame. */
-:is(
-  input:not([type='checkbox'], [type='radio'], [type='range']),
-  textarea,
-  select,
-  [role='combobox'],
-  .pill-menu-trigger,
-  .boolean-control [role='checkbox'],
-  .boolean-control [role='switch'],
-  [data-slot='base']:has(> [data-slot='segment'])
-):is(:focus, :focus-visible),
-[data-slot='base']:has(> [data-slot='segment']):focus-within,
-.field-temporal-control:focus-within {
-  outline: none;
-  outline-width: 0;
-  box-shadow: inset 0 0 0 2px var(--ui-primary);
-}
-:is(
-  input,
-  textarea,
-  select,
-  button,
-  [role='combobox'],
-  [contenteditable='true'],
-  [data-field-error-anchor]
-)[aria-invalid='true'],
-[data-slot='base']:has(> [data-slot='segment'])[aria-invalid='true'],
-.field-error-control[data-field-invalid='true']
-  :is(
-    .field-temporal-control,
-    .field-segments,
-    .pill-menu-trigger,
-    .boolean-control,
-    .rich-text-editor,
-    [data-slot='base']:has(> [data-slot='segment'])
-  ),
-.field-error-control[data-field-invalid='true']
-  :is(input:not([type='checkbox'], [type='radio']), textarea, select, [role='combobox']) {
-  outline: none;
-  outline-width: 0;
-  box-shadow: inset 0 0 0 2px var(--ui-error);
-}
-.field-error-control[data-field-invalid='true'] .field-input-control > input,
-.field-error-control[data-field-invalid='true'] .field-input-control > textarea,
-.field-error-control[data-field-invalid='true'] .phone-control > input {
-  box-shadow: none !important;
-}
-.field-textarea-control > textarea[data-slot='base'] {
-  grid-area: 1 / 2;
-  align-self: center;
-  width: 100%;
-  min-width: 0;
-  min-height: var(--field-control-height, 32px);
-  padding: 4px 5px;
-  border: 0;
-  border-radius: inherit;
-  outline: none;
-  box-shadow: none !important;
-  background: inherit;
-  line-height: 20px;
-}
 .field-error-tooltip {
   color: white;
   background: var(--ui-error);
@@ -267,9 +14,9 @@
 }
 
 .card-layout-v5 {
-  --field-control-height: 28px;
   --field-text-min-width: 160px;
   --field-default-width: 200px;
+  --linear-entry-width: 220px;
 }
 .card-layout-v5 .record-field-shell :is(.record-control, .record-value) {
   overflow-wrap: normal;
@@ -297,9 +44,11 @@
     .inline-field-editor__row,
     .field-control-stack,
     .field-input-control,
+    .field-text-input,
+    .field-text-suggestions,
     .field-temporal-control,
     .field-suggestion-control,
-    .phone-control
+    [data-phone-control]
   ):not(.record-table *) {
   width: max-content;
   min-width: 0;
@@ -308,7 +57,18 @@
 }
 .card-layout-v5
   :is(.record-flow-field, .record-widget-field)[data-presentation='column']
-  :is(.field-input-control, .field-temporal-control):not(.record-table *) {
+  :is([data-phone-control], .linear-input-empty):not(.record-table *) {
+  width: var(--linear-entry-width);
+  max-width: 100%;
+}
+[data-phone-control]:not(.record-table *) > [data-slot='root'] > input[data-slot='base'] {
+  padding-inline-end: var(--phone-end-padding);
+}
+.card-layout-v5
+  :is(.record-flow-field, .record-widget-field)[data-presentation='column']
+  :is(.record-control:has(> .field-text-input), .field-input-control, .field-temporal-control):not(
+    .record-table *
+  ) {
   min-width: min(var(--field-default-width), 100%);
 }
 .card-layout-v5
@@ -320,81 +80,56 @@
   min-width: calc(var(--field-text-min-width) + 10px);
   max-width: 100%;
 }
-.card-layout-v5 .field-temporal-control:not(.record-table *) {
-  min-height: 28px;
-  height: 28px;
-  align-items: center;
-  padding-block: 0;
-  padding-inline: 5px;
+.field-text-input {
+  --text-control-padding: 0.625rem;
+  --text-action-width: 1.75rem;
+  --text-trailing-padding: var(--text-control-padding);
 }
-.field-temporal-control > [data-slot='trailing'] {
-  position: relative;
-  inset: auto;
-  display: inline-flex;
-  align-items: center;
-  align-self: stretch;
-  flex: none;
-  min-width: 24px;
-  padding: 0;
-  margin-inline-start: auto;
+.field-text-input--md {
+  --text-action-width: 2rem;
 }
-:is(.record-control, .field-control-stack) button[role='combobox'] > [data-slot='trailing'] {
-  position: relative;
-  inset: auto;
-  display: inline-flex;
-  align-items: center;
-  align-self: stretch;
-  flex: none;
-  min-width: 16px;
-  padding: 0;
-  margin-inline-start: auto;
+.field-text-input:not(.record-table *):has(> [data-slot='trailing'] > :is(a, button)),
+.field-text-suggestions-menu:not(.record-table *) {
+  --text-trailing-padding: calc(var(--text-control-padding) + var(--text-action-width) + 0.25rem);
 }
-.card-layout-v5 .field-temporal-control:is(:hover, :focus-within),
-.card-layout-v5
-  .record-field-shell
-  :is(textarea[data-slot='base'], .pill-menu-trigger, button[role='combobox']):hover {
-  background-color: var(--field-hover-background, var(--surface));
+.field-text-input:not(.record-table *):has(
+    > [data-slot='trailing'] > :is(a, button) ~ :is(a, button)
+  ) {
+  --text-trailing-padding: calc(
+    var(--text-control-padding) + 2 * var(--text-action-width) + 0.25rem
+  );
 }
-.card-layout-v5 .field-temporal-control [data-slot='segment'] {
-  line-height: 20px;
+.field-text-input:not(.record-table *) > input[data-slot='base'] {
+  padding-inline-end: var(--text-trailing-padding);
 }
-.card-layout-v5
-  :is(.record-flow-field, .record-widget-field)[data-presentation='column']
-  .record-control[data-field-type='long_text']:not(.record-table *)
-  textarea {
-  field-sizing: content;
-  width: max-content;
-  min-width: min(200px, 100%);
-  max-width: 100%;
-  min-height: 28px;
-  max-height: 28px;
-  height: 28px;
-  padding-block: 4px;
-  padding-inline: 5px;
-  white-space: pre;
-  overflow: hidden;
+.field-text-input:not(.record-table *) > input[data-slot='base']:not(:focus) {
   text-overflow: ellipsis;
 }
-.card-layout-v5 .boolean-control:not(.record-table *) {
-  min-height: 28px;
-  height: 28px;
-  padding-inline: 5px;
-}
-.card-layout-v5 .record-field-shell .pill-menu-trigger:not(.record-table *) {
-  min-height: 28px;
-  padding-block: 0;
-  align-items: center;
-}
-.card-layout-v5 .record-field-shell button[role='combobox']:not(.record-table *, .phone-control *) {
-  height: 28px;
-  min-height: 28px;
-  padding-block: 0;
-  padding-inline: 5px;
-  align-items: center;
+.card-layout-v5
+  :is(.record-flow-field, .record-widget-field)[data-presentation='column']
+  .field-text-input:not(.record-table *)
+  > input[data-slot='base'] {
+  field-sizing: content;
+  width: auto;
+  min-width: min(
+    calc(var(--field-text-min-width) + var(--text-control-padding) + var(--text-trailing-padding)),
+    100%
+  );
+  max-width: 100%;
 }
 .card-layout-v5
   :is(.record-flow-field, .record-widget-field)[data-presentation='column']
-  :is(button[role='combobox'], .pill-menu-trigger):not(.record-table *, .phone-control *) {
+  .linear-input-empty:not(.record-table *)
+  > input[data-slot='base'] {
+  width: 100%;
+}
+.card-layout-v5
+  :is(.record-flow-field, .record-widget-field)[data-presentation='column']
+  :is(
+    button[role='combobox'],
+    button[data-slot='base'][aria-haspopup='listbox'],
+    .pill-menu-trigger
+  ):not(.record-table *, [data-phone-control] *) {
   width: max-content;
   min-width: var(--field-default-width);
   max-width: 100%;
@@ -450,7 +185,7 @@
   :is(
     .field-input-control,
     .field-suggestion-control,
-    .phone-control,
+    [data-phone-control],
     .field-temporal-control,
     .field-segments,
     .pill-menu-trigger,

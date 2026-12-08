@@ -1,9 +1,11 @@
 // @vitest-environment happy-dom
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { defineComponent, h, ref } from 'vue';
 import { DOMWrapper, flushPromises, mount, type VueWrapper } from '@vue/test-utils';
 import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query';
 import { createMemoryHistory, createRouter } from 'vue-router';
+import type { Editor } from '@tiptap/vue-3';
+import { expressionSource } from '@core/ui/expression-document';
 import DateEditor from '@core/fields/views/DateEditor.vue';
 import { field, object, runtime } from './fixtures';
 import { createFieldRuntime } from '../../src/bootstrap/register-fields';
@@ -47,8 +49,16 @@ vi.mock('@core/ui/use-notifications', () => ({
 vi.mock('@iconify/vue', () => ({ Icon: { template: '<span />' }, iconLoaded: () => true }));
 vi.mock('@core/ui/AppIcon.vue', () => ({ default: { template: '<span />' } }));
 const cleanup: (() => void)[] = [];
+function ignoreSynchronousSelectionChange(event: Event) {
+  // Happy DOM delivers selection changes synchronously inside editor transactions.
+  event.stopImmediatePropagation();
+}
+beforeEach(() => {
+  document.addEventListener('selectionchange', ignoreSynchronousSelectionChange, true);
+});
 afterEach(async () => {
   for (const close of cleanup.splice(0).reverse()) close();
+  document.removeEventListener('selectionchange', ignoreSynchronousSelectionChange, true);
   await flushPromises();
   notificationError.mockClear();
 });
@@ -109,9 +119,28 @@ async function select(view: VueWrapper, label: string, itemLabel: string) {
   await expect.poll(() => trigger.getAttribute('aria-expanded')).not.toBe('true');
 }
 async function insertSource(view: VueWrapper, label: string, path: string) {
+  await flushPromises();
   await view.get(`button[aria-label="${label}: вставить поле"]`).trigger('click');
   await flushPromises();
-  await new DOMWrapper(document.body).get(`button[data-source="${path}"]`).trigger('click');
+  const body = new DOMWrapper(document.body);
+  await body.get('.expression-catalog input[type="search"]').setValue(path);
+  await body.get(`[data-source="${path}"]`).trigger('click');
+  await flushPromises();
+}
+function expressionSurface(view: VueWrapper, label: string) {
+  return view.get<HTMLElement>(`[role="textbox"][aria-label="${label}: текст выражения"]`);
+}
+function expressionEditor(view: VueWrapper, label: string) {
+  return Reflect.get(expressionSurface(view, label).element, 'editor') as Editor;
+}
+async function readExpression(view: VueWrapper, label: string) {
+  await flushPromises();
+  return expressionSource(expressionEditor(view, label).state.doc);
+}
+async function editExpression(view: VueWrapper, label: string, insert: string) {
+  await flushPromises();
+  const { state, view: target } = expressionEditor(view, label);
+  target.dispatch(state.tr.replaceWith(1, state.doc.content.size - 1, state.schema.text(insert)));
   await flushPromises();
 }
 
@@ -130,17 +159,17 @@ it('retains typed zero, false and null without a separate literal type selector'
             },
           }),
       }),
-      { attachTo: document.body },
+      { attachTo: document.body, global: global() },
     ),
   );
   expect(view.find('[aria-label="Input: тип значения"]').exists()).toBe(false);
   expect(value.value).toBe(0);
-  await view.get('input[type="number"]').setValue('12.5');
+  await view.get('input[inputmode="decimal"], input[inputmode="numeric"]').setValue('12.5');
   expect(value.value).toBe(12.5);
-  await view.get('input[type="number"]').setValue('');
+  await view.get('input[inputmode="decimal"], input[inputmode="numeric"]').setValue('');
   expect(value.value).toBeNull();
-  expect(view.find('input[type="number"]').exists()).toBe(true);
-  await view.get('input[type="number"]').setValue('0');
+  expect(view.find('input[inputmode="decimal"], input[inputmode="numeric"]').exists()).toBe(true);
+  await view.get('input[inputmode="decimal"], input[inputmode="numeric"]').setValue('0');
   expect(value.value).toBe(0);
   value.value = false;
   await flushPromises();
@@ -156,8 +185,8 @@ it('retains typed zero, false and null without a separate literal type selector'
   expect(value.value).toBe(false);
   await view.get('button[aria-label="Input: выражение"]').trigger('click');
   await insertSource(view, 'Input', 'steps.read.count');
-  expect(value.value).toEqual({ $expr: 'steps.read.count' });
-  expect(view.get('textarea').element.value).toBe('{{ steps.read.count }}');
+  expect(value.value).toEqual({ $expr: { source: 'steps.read.count', version: 2 } });
+  expect(await readExpression(view, 'Input')).toBe('{{ steps.read.count }}');
 });
 
 it('opens legacy record references in fx and changes them through the compatible field picker', async () => {
@@ -216,8 +245,8 @@ it('edits an arithmetic field expression through the shared fx control without c
       },
     }),
   );
-  expect(view.get('textarea').element.value).toBe('{{ trigger.price + 100 }}');
-  await view.get('textarea').setValue('{{ trigger.price * 2 }}');
+  expect(await readExpression(view, 'price')).toBe('{{ trigger.price + 100 }}');
+  await editExpression(view, 'price', '{{ trigger.price * 2 }}');
   expect(view.emitted('update:modelValue')?.at(-1)).toEqual([{ $expr: 'trigger.price * 2' }]);
   expect(view.emitted('invalid')?.at(-1)).toEqual([false]);
 });
@@ -246,11 +275,11 @@ it('clears a failed literal edit when switching the typed field to a valid expre
       { attachTo: document.body, global: global({ [fieldsPort as symbol]: createFieldRuntime() }) },
     ),
   );
-  await view.get('input[aria-label="quantity"]').setValue('wrong');
+  await view.get('input[aria-label="quantity"]').setValue('-');
   expect(invalid.value).toBe(true);
   expect(value.value).toBe(1);
   await view.get('button[aria-label="quantity: выражение"]').trigger('click');
-  expect(value.value).toEqual({ $expr: '1' });
+  expect(value.value).toEqual({ $expr: { source: '1', version: 2 } });
   expect(invalid.value).toBe(false);
 });
 
@@ -276,7 +305,7 @@ it('retains a typed record expression in the ordinary record selector', async ()
       },
     }),
   );
-  expect(view.get('textarea').element.value).toBe('{{ ref("steps.read-user.id") }}');
+  expect(await readExpression(view, 'Исполнитель')).toBe('{{ ref("steps.read-user.id") }}');
   expect(view.emitted('update:modelValue')).toBeUndefined();
   expect(view.emitted('invalid')?.at(-1)).toEqual([false]);
 });
@@ -303,11 +332,9 @@ it('binds a human task assignee to a typed previous User result without losing t
       props: { node, sources: [source], objects: [{ ...object(), key: 'User' }], nested: false },
     }),
   );
-  const input = view.get<HTMLTextAreaElement>(
-    'textarea[aria-label="Кому отправить задание: текст выражения"]',
-  );
-  expect(input.element.value).toBe('{{ ref("steps.read-user.id") }}');
-  await input.setValue('{{ coalesce(ref("steps.read-user.id"), null) }}');
+  const label = 'Кому отправить задание';
+  expect(await readExpression(view, label)).toBe('{{ ref("steps.read-user.id") }}');
+  await editExpression(view, label, '{{ coalesce(ref("steps.read-user.id"), null) }}');
   expect(view.emitted('change')?.at(-1)?.[0]).toMatchObject({
     assigneeId: { $expr: 'coalesce(ref("steps.read-user.id"), null)' },
     title: 'Задание',
@@ -342,13 +369,8 @@ it('preserves computed read pagination as expressions rather than converting bin
       },
     }),
   );
-  expect(
-    view.get<HTMLTextAreaElement>('textarea[aria-label="Максимум записей: текст выражения"]')
-      .element.value,
-  ).toBe('{{ trigger.quantity + 10 }}');
-  await view
-    .get('textarea[aria-label="Пропустить записей: текст выражения"]')
-    .setValue('{{ trigger.quantity * 3 }}');
+  expect(await readExpression(view, 'Максимум записей')).toBe('{{ trigger.quantity + 10 }}');
+  await editExpression(view, 'Пропустить записей', '{{ trigger.quantity * 3 }}');
   expect(view.emitted('change')?.at(-1)?.[0]).toMatchObject({
     offset: { $expr: 'trigger.quantity * 3' },
     limit: { $expr: 'trigger.quantity + 10' },
@@ -412,7 +434,7 @@ it('uses the common temporal control and zone conversion while retaining invalid
   date.vm.$emit('change', '2026-10-17T15:00:00');
   await flushPromises();
   expect(invalid).toHaveBeenLastCalledWith(false);
-  await view.get('input[type="number"]').setValue('20');
+  await view.get('input[inputmode="decimal"], input[inputmode="numeric"]').setValue('20');
   expect(trigger.value.config['timer']).toMatchObject({ intervalSeconds: 1200 });
   expect(trigger.value.config['enabled']).toBe(false);
 });
@@ -450,7 +472,7 @@ it('preserves field-date units and timezone offset through the shared inputs', a
     ),
   );
   await select(view, 'Поле даты', 'birthday');
-  const inputs = view.findAll('input[type="number"]');
+  const inputs = view.findAll('input[inputmode="decimal"], input[inputmode="numeric"]');
   await inputs[0]!.setValue('-10');
   await inputs[1]!.setValue('-60');
   expect(trigger.value.config['timer']).toMatchObject({
@@ -527,7 +549,7 @@ it.each(['enum', 'multi_enum'] as const)(
     await expect.poll(() => options().map((option) => option.key)).toEqual(['reject', 'accepted']);
     expect(options()[1]).toMatchObject({ id: itemId, key: 'accepted', label: 'Approved' });
     expect(field().required).toBe(true);
-    expect(view.find('textarea[aria-label$="текст выражения"]').exists()).toBe(false);
+    expect(view.find('[role="textbox"][aria-label$="текст выражения"]').exists()).toBe(false);
   },
 );
 
@@ -630,10 +652,9 @@ it('retains legacy task choice strings instead of changing their stored value fo
       { global: global() },
     ),
   );
+  const optionsLabel = view.findAll('label').find((label) => label.text().startsWith('Варианты'));
   await view
-    .findAll('label')
-    .find((label) => label.text().startsWith('Варианты'))!
-    .get('textarea')
+    .get(`textarea[id="${optionsLabel!.attributes('for')}"]`)
     .setValue('One\nRenamed\nThree');
   expect((config.value['fields'] as HumanField[])[0]!.options).toEqual(['One', 'Renamed', 'Three']);
 });
@@ -784,7 +805,7 @@ it('uses the existing object and record selectors for restore nodes', async () =
   expect(view.getComponent(WorkflowRecordSelector).props('modelValue')).toEqual({
     $ref: 'input.recordId',
   });
-  expect(view.get('textarea').element.value).toBe('{{ input.recordId }}');
+  expect(await readExpression(view, 'Запись')).toBe('{{ input.recordId }}');
 });
 
 it('retains historical blocked actors as disabled while using the existing allowed-actor query', async () => {
@@ -901,14 +922,14 @@ it('keeps an unavailable legacy reference and shows its error only after a valid
     }),
   );
   expect(notificationError).not.toHaveBeenCalled();
-  expect(view.get('textarea').element.value).toBe('{{ steps.read.removed }}');
-  expect(view.find('[role="alert"]').exists()).toBe(false);
+  expect(await readExpression(view, 'quantity')).toBe('{{ steps.read.removed }}');
+  expect(view.find('[data-slot="error"]').exists()).toBe(false);
   expect(view.emitted('update:modelValue')).toBeUndefined();
   expect(view.emitted('invalid')).toEqual([[true]]);
   attempted.value = true;
   await flushPromises();
-  expect(view.get('[role="alert"]').text()).toContain('Источник недоступен');
-  expect(view.get('textarea').attributes('aria-invalid')).toBe('true');
+  expect(view.get('[data-slot="error"]').text()).toContain('Источник недоступен');
+  expect(expressionSurface(view, 'quantity').attributes('aria-invalid')).toBe('true');
   expect(notificationError).not.toHaveBeenCalled();
 });
 

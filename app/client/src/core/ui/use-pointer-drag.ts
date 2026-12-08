@@ -88,7 +88,7 @@ class DragPointerSensor extends PointerSensor {
   }
 }
 
-interface DragGesture {
+export interface DragGesture {
   hold?: DragHold;
   stopEscapePropagation?: boolean;
   move?(event: PointerEvent): void;

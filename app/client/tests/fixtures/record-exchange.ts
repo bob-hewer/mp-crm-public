@@ -48,6 +48,7 @@ const enumFixture = {
       default: () => [
         h(EnumOptionsEditor, {
           config: enumConfig.value,
+          publishedKeys: ['todo', 'doing', 'done'],
           onChange: (config) => {
             enumConfig.value = config;
             enumCommits.value += 1;

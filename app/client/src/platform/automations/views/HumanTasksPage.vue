@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import UCard from '@nuxt/ui/components/Card.vue';
 import { computed, ref } from 'vue';
 import { useQuery, useQueryClient } from '@tanstack/vue-query';
 import { requireInjection } from '@core/runtime/injection';
@@ -39,10 +40,12 @@ async function completed() {
     <ErrorState v-else-if="tasks.error.value" :error="tasks.error.value" @retry="tasks.refetch" />
     <template v-else>
       <div class="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
-        <button
+        <UCard
           v-for="task in tasks.data.value?.items ?? []"
           :key="task.id"
-          class="rounded-xl border border-default p-5 text-left hover:border-primary focus-visible:outline-primary"
+          as="button"
+          type="button"
+          class="text-left hover:ring-primary focus-visible:outline-primary"
           @click="select(task)"
         >
           <span class="text-xs text-muted">{{
@@ -55,7 +58,7 @@ async function completed() {
           <span class="mt-4 block text-xs text-muted">{{
             new Date(task.createdAt).toLocaleString()
           }}</span>
-        </button>
+        </UCard>
       </div>
       <p v-if="!tasks.data.value?.items.length" class="py-12 text-center text-muted">
         {{ t('noWorkflowTasks') }}

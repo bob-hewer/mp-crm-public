@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import UFormField from '@nuxt/ui/components/FormField.vue';
 import { publicErrorDescription } from '@core/ui/notification-diagnostics';
 import { translateUi, useUiText } from '@core/i18n/ui-text';
 import { computed, ref, watch } from 'vue';
@@ -80,9 +81,15 @@ function toggle(enabled: boolean) {
         :description="uiText('settingsAssignAUserAndApplyAccessRules')"
         @update:model-value="toggle($event === true)"
       />
-      <label v-if="owner || choices.length" class="field max-w-md">
-        <span>{{ uiText('settingsAssigneeField') }}</span>
+      <UFormField
+        v-if="owner || choices.length"
+        class="max-w-md"
+        :label="uiText('settingsAssigneeField')"
+        :error="error || undefined"
+        :ui="{ error: 'sr-only' }"
+      >
         <USelect
+          class="w-full"
           v-model="selected"
           :items="items"
           :disabled="disabled || Boolean(owner)"
@@ -90,7 +97,7 @@ function toggle(enabled: boolean) {
           :aria-describedby="describedBy"
           :aria-label="uiText('settingsAssigneeField')"
         />
-      </label>
+      </UFormField>
     </FieldErrorTooltip>
     <p class="m-0 text-xs text-muted">
       {{

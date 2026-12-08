@@ -1,5 +1,16 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref, shallowRef, useId, watch } from 'vue';
+import {
+  computed,
+  inject,
+  nextTick,
+  onBeforeUnmount,
+  provide,
+  ref,
+  shallowRef,
+  useId,
+  watch,
+} from 'vue';
+import { formFieldInjectionKey } from '@nuxt/ui/composables/useFormField';
 import { TooltipProvider } from 'reka-ui';
 import UTooltip from '@nuxt/ui/components/Tooltip.vue';
 import UPopover from '@nuxt/ui/components/Popover.vue';
@@ -12,6 +23,21 @@ const props = defineProps<{
 }>();
 const generatedId = useId();
 const descriptionId = computed(() => props.errorId ?? `field-error-${generatedId}`);
+const formField = inject(formFieldInjectionKey, undefined);
+const formErrorId = computed(() =>
+  formField && !formField.value.error ? `${descriptionId.value}-error` : undefined,
+);
+if (formField) {
+  // Keep the floating validation message and give native Nuxt inputs its error state.
+  provide(
+    formFieldInjectionKey,
+    computed(() => ({
+      ...formField.value,
+      ariaId: props.error && formErrorId.value ? descriptionId.value : formField.value.ariaId,
+      error: formField.value.error || Boolean(props.error),
+    })),
+  );
+}
 const root = ref<HTMLElement>();
 const owner = computed(() => props.target ?? root.value);
 const anchor = shallowRef<HTMLElement>();
@@ -174,7 +200,10 @@ watch(
         onOpenAutoFocus: keepFocus,
         onCloseAutoFocus: keepFocus,
       }"
-      :ui="{ content: 'field-error-tooltip', text: 'whitespace-pre-line' }"
+      :ui="{
+        content: 'field-error-tooltip h-auto',
+        text: 'whitespace-pre-line',
+      }"
     >
       <div
         ref="root"
@@ -191,6 +220,9 @@ watch(
         <span v-if="error" :id="descriptionId" class="sr-only" role="alert" data-field-error>
           {{ error }}
         </span>
+        <span v-if="error && formErrorId" :id="formErrorId" class="sr-only" hidden>{{
+          error
+        }}</span>
       </div>
       <template #content>
         <div

@@ -25,6 +25,7 @@ from mp_crm.orm.workflows.schema_guard import validate_workflow_candidates
 from mp_crm.pipelines.runtime import PipelineRuntime
 from mp_crm.records import RecordReader, RecordWriter, SchemaApplier
 from mp_crm.records.field_editing import RecordEditGate
+from mp_crm.records.field_validation import FieldValidation
 from mp_crm.records.registry import Registry
 from mp_crm.records.repository import RecordRepository
 from mp_crm.records.system_catalogue import SystemCatalogue
@@ -87,6 +88,7 @@ def record_writer(  # noqa: PLR0913 - compose common writer dependencies
     editing: RecordEditGate,
     pipelines: PipelineRuntime,
     options: OptionRuntime,
+    validation: FieldValidation,
     relations: AuthorizedRelations,
     crm_roots: CrmTaskRoots,
 ) -> RecordWriter:
@@ -100,6 +102,7 @@ def record_writer(  # noqa: PLR0913 - compose common writer dependencies
         editing=editing,
         pipelines=pipelines,
         options=options,
+        validation=validation,
         relations=relations,
         crm_roots=crm_roots,
     )

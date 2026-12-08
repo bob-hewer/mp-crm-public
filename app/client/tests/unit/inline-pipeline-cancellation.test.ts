@@ -199,11 +199,11 @@ async function fixture(networkAbort = false) {
       preview.element.focus();
       await flushPromises();
     }
-    const trigger = view.get<HTMLButtonElement>('button[aria-label^="status:"]');
+    const trigger = view.get<HTMLButtonElement>('button[role="combobox"][aria-label="status"]');
     trigger.element.focus();
     await trigger.trigger('click', { button: 0, ctrlKey: false });
     await flushPromises();
-    const option = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+    const option = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(
       (item) => item.textContent?.trim() === label,
     );
     expect(option).toBeDefined();
@@ -250,7 +250,7 @@ it('cancels one inline pipeline intent once, resets its draft and lets a later u
   expect(test.inputs.current.value).toBeUndefined();
   expect(document.querySelector('[role="dialog"][data-state="open"]')).toBeNull();
   expect(test.view.get('.table-value-preview__text').text()).toBe(test.start.label);
-  expect(test.view.find('button[aria-label^="status:"]').exists()).toBe(false);
+  expect(test.view.find('button[role="combobox"][aria-label="status"]').exists()).toBe(false);
   expect(test.dirty.value).toBe(false);
   expect(test.view.getComponent(RecordDraftScope).vm.snapshot().entries).toEqual({});
   expect(test.row.values).toMatchObject({ name: 'QAinline', status: test.start.key });
@@ -264,7 +264,9 @@ it('retains a draft after an ordinary network AbortError with no explicit comman
   await test.chooseWork();
   expect(test.patches).toHaveLength(1);
   expect(test.prompts()).toBe(0);
-  expect(test.view.get('button[aria-label^="status:"]').text()).toBe(test.work.label);
+  expect(test.view.get('button[role="combobox"][aria-label="status"]').text()).toBe(
+    test.work.label,
+  );
   expect(test.dirty.value).toBe(true);
   expect(test.view.getComponent(RecordDraftScope).vm.snapshot().entries.status?.input).toBe(
     test.work.key,

@@ -1,6 +1,10 @@
 """Localized presentation of declared validation fields and fixed reasons."""
 
 _RULE_KEYS = {
+    "must be a UUID": "Uuid",
+    "has no available numbers": "NumbersExhausted",
+    "is generated and cannot be supplied": "CalculatedField",
+    "is not editable under its current rule": "ConditionReadOnly",
     "cannot be null": "Required",
     "must be an integer": "Integer",
     "must be a string": "Text",
@@ -70,4 +74,8 @@ def validation_message(key: str, field: str | None) -> dict[str, object]:
 
 
 def rule_message(rule: str, field: str | None) -> dict[str, object]:
-    return validation_message(f"apiValidation{_RULE_KEYS.get(rule, 'General')}", field)
+    key = _RULE_KEYS.get(rule)
+    if key is not None:
+        return validation_message(f"apiValidation{key}", field)
+    # ValidationRuleError accepts developer-authored diagnostics only.
+    return {**validation_message("recordFieldValidation", field), "values": [rule]}

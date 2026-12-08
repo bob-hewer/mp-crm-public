@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import UFormField from '@nuxt/ui/components/FormField.vue';
 import { publicErrorDescription } from '@core/ui/notification-diagnostics';
 import { translateUi, useUiText } from '@core/i18n/ui-text';
 import { useDraftUnloadGuard } from '@core/forms/use-draft-unload-guard';
@@ -131,10 +132,10 @@ async function submit() {
     </PageHeader>
 
     <form class="settings-grid" @submit.prevent="submit">
-      <label class="field">
-        <span>{{ uiText('key') }}</span>
+      <UFormField :label="uiText('key')" :error="keyError || undefined" :ui="{ error: 'sr-only' }">
         <FieldErrorTooltip v-slot="{ invalid, describedBy }" :error="keyError">
           <UInput
+            class="w-full"
             ref="keyInput"
             v-model="key"
             required
@@ -144,19 +145,26 @@ async function submit() {
             @blur="key = normalizeKey(key)"
           />
         </FieldErrorTooltip>
-      </label>
-      <label class="field">
-        <span>{{ uiText('label') }}</span>
-        <UInput v-model="singular" required :placeholder="uiText('settingsContact')" />
-      </label>
-      <label class="field">
-        <span>{{ uiText('pluralName') }}</span>
-        <UInput v-model="plural" required :placeholder="uiText('settingsContacts')" />
-      </label>
-      <label class="field">
-        <span>{{ uiText('settingsTitleFieldLabel') }}</span>
-        <UInput v-model="titleFieldLabel" required />
-      </label>
+      </UFormField>
+      <UFormField :label="uiText('label')">
+        <UInput
+          class="w-full"
+          v-model="singular"
+          required
+          :placeholder="uiText('settingsContact')"
+        />
+      </UFormField>
+      <UFormField :label="uiText('pluralName')">
+        <UInput
+          class="w-full"
+          v-model="plural"
+          required
+          :placeholder="uiText('settingsContacts')"
+        />
+      </UFormField>
+      <UFormField :label="uiText('settingsTitleFieldLabel')">
+        <UInput class="w-full" v-model="titleFieldLabel" required />
+      </UFormField>
       <div class="field">
         <span>{{ uiText('iconAndColor') }}</span>
         <AppearancePicker v-model:icon="icon" v-model:color="color" />

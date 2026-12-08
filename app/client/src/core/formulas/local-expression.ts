@@ -1,4 +1,5 @@
 import { Temporal } from 'temporal-polyfill';
+import { LocalizedError } from '@core/i18n/localized-error';
 import { formulaFunctions, parseFormula } from './expression-parser';
 import { FormulaNumber as Numeric } from './formula-number';
 
@@ -22,12 +23,18 @@ function invalid(): never {
   throw new TypeError('Invalid expression operand');
 }
 const number = (v: Value): Numeric => (v instanceof Numeric ? v : invalid());
+const zero = new Numeric(0n);
+export const versionedConditionFunctions = ['abs', 'ABS', 'concat', 'coalesce', 'IF'];
+const versionedConditionOperators = new Set(['+', '-', '*', '.', '??', '==', '!=', '&&', '||']);
+function unsupportedCondition(): never {
+  throw new LocalizedError('filtersVersionedOperationUnavailable');
+}
 const text = (v: Value): string => (typeof v === 'string' && v.length <= 100_000 ? v : invalid());
 const whole = (v: Value): number => {
   const n = number(v);
   return n.denominator === 1n && n.numerator >= 0n ? Number(n.numerator) : invalid();
 };
-function binary(op: string, a: Value, b: Value): Value {
+function binary(op: string, a: Value, b: Value, strictArithmetic: boolean): Value {
   if (['==', '!='].includes(op)) {
     const same =
       a instanceof FormulaDate && b instanceof FormulaDate
@@ -37,7 +44,16 @@ function binary(op: string, a: Value, b: Value): Value {
           : a === b;
     return op === '==' ? same : !same;
   }
-  if (a === null || b === null) return null;
+  if (a === null || b === null) {
+    if (!strictArithmetic) return null;
+    if (op === '.' || (op === '+' && (typeof a === 'string' || typeof b === 'string'))) {
+      a ??= '';
+      b ??= '';
+    } else if (['+', '-', '*', '/', '%'].includes(op)) {
+      a ??= zero;
+      b ??= zero;
+    } else return null;
+  }
   if (op === '.' || (op === '+' && typeof a === 'string')) return text(text(a) + text(b));
   if (['<', '<=', '>', '>='].includes(op)) {
     const c =
@@ -56,9 +72,11 @@ function binary(op: string, a: Value, b: Value): Value {
               : 0;
     return op === '<' ? c < 0 : op === '<=' ? c <= 0 : op === '>' ? c > 0 : c >= 0;
   }
-  return number(a).calculate(op, number(b));
+  const result = number(a).calculate(op, number(b));
+  if (result === null && strictArithmetic) throw new RangeError('Division by zero');
+  return result;
 }
-function call(op: string, args: Value[]): Value {
+function call(op: string, args: Value[], strictArithmetic: boolean): Value {
   const a = args[0]!,
     b = args[1]!;
   if (op === 'string')
@@ -70,6 +88,7 @@ function call(op: string, args: Value[]): Value {
           ? a.raw
           : String(a);
   if (op === 'array') return Array.isArray(a) ? a : invalid();
+  if (op === 'concat' && strictArithmetic) args = args.map((value) => value ?? '');
   if (args.includes(null)) return null;
   switch (op) {
     case 'number':
@@ -133,18 +152,40 @@ function literal(token: string): Value {
         : ({ r: '\r', n: '\n', t: '\t', b: '\b', f: '\f' }[c] ?? c),
     );
 }
-export function compileLocalExpression(source: string) {
+export function compileLocalExpression(
+  source: string,
+  scope: 'condition' | 'record' = 'condition',
+  strictArithmetic = false,
+) {
   const stack: Resolve[] = [];
   const keys = new Set<string>();
+  const versionedCondition = strictArithmetic && scope === 'condition';
   function reference(path: string): Resolve {
-    const key = /^currentRecord\.values\.([a-z][A-Za-z0-9]{0,62})$/.exec(path)?.[1];
+    const key =
+      scope === 'record'
+        ? /^[a-z][A-Za-z0-9]{0,62}$/.exec(path)?.[0]
+        : /^currentRecord\.values\.([a-z][A-Za-z0-9]{0,62})$/.exec(path)?.[1];
     if (!key) return invalid();
     keys.add(key);
     return (read) => read(key);
   }
   parseFormula(source, {
-    functions: { ...formulaFunctions, ref: [1, 1], number: [1, 1], string: [1, 1], array: [1, 1] },
+    functions: {
+      ...formulaFunctions,
+      ...(scope === 'condition' ? { ABS: [1, 1], IF: [3, 3] } : {}),
+      ref: [1, 1],
+      number: [1, 1],
+      string: [1, 1],
+      array: [1, 1],
+    },
     emit({ kind, token, arity }) {
+      if (
+        versionedCondition &&
+        (kind === 'array' ||
+          (kind === 'binary' && !versionedConditionOperators.has(token)) ||
+          (kind === 'call' && token !== 'ref' && !versionedConditionFunctions.includes(token)))
+      )
+        unsupportedCondition();
       const args = stack.splice(stack.length - arity, arity);
       const left = args[0]!,
         right = args[1]!;
@@ -154,6 +195,13 @@ export function compileLocalExpression(source: string) {
           break;
         case 'literal': {
           const v = literal(token);
+          if (
+            versionedCondition &&
+            (v instanceof Numeric
+              ? v.denominator !== 1n || v.numerator > 9223372036854775807n
+              : typeof v === 'string' && v.includes('\0'))
+          )
+            unsupportedCondition();
           stack.push(() => v);
           break;
         }
@@ -165,7 +213,9 @@ export function compileLocalExpression(source: string) {
           break;
         case 'call':
           if (token === 'elapsedSeconds') invalid();
-          if (token === 'ref') stack.push(reference(text(left(invalid))));
+          if (token === 'IF')
+            stack.push((read) => (left(read) === true ? right(read) : args[2]!(read)));
+          else if (token === 'ref') stack.push(reference(text(left(invalid))));
           else if (token === 'coalesce')
             stack.push((read) => {
               for (const arg of args) {
@@ -177,15 +227,16 @@ export function compileLocalExpression(source: string) {
           else
             stack.push((read) =>
               call(
-                token,
+                token === 'ABS' ? 'abs' : token,
                 args.map((a) => a(read)),
+                strictArithmetic,
               ),
             );
           break;
         case 'unary':
           stack.push((read) => {
             const v = left(read);
-            if (v === null) return null;
+            if (v === null) return strictArithmetic && token !== '!' ? zero : null;
             if (token === '!') return !v;
             return token === '+'
               ? number(v)
@@ -198,7 +249,7 @@ export function compileLocalExpression(source: string) {
             if (token === '??') return a ?? right(read);
             if (token === '&&') return a === true && right(read) === true;
             if (token === '||') return a === true || right(read) === true;
-            return binary(token, a, right(read));
+            return binary(token, a, right(read), strictArithmetic);
           });
       }
     },

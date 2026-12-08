@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, expect, it, vi } from 'vitest';
 import { ref } from 'vue';
-import { flushPromises, mount } from '@vue/test-utils';
+import { DOMWrapper, flushPromises, mount } from '@vue/test-utils';
 import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query';
 import EnumEditor from '@core/fields/views/EnumEditor.vue';
 import MultiEnumEditor from '@core/fields/views/MultiEnumEditor.vue';
@@ -30,9 +30,13 @@ afterEach(() => {
   notify.mockClear();
 });
 
-it.each(['enum', 'multi_enum'] as const)(
-  'keeps rejected custom %s options in their field without a toast',
-  async (type) => {
+it.each([
+  { type: 'enum', pills: true },
+  { type: 'multi_enum', pills: false },
+  { type: 'multi_enum', pills: true },
+] as const)(
+  'keeps a rejected custom $type option with pills=$pills in the field without a toast',
+  async ({ type, pills }) => {
     const api = {
       addCustomOption: vi
         .fn()
@@ -50,6 +54,7 @@ it.each(['enum', 'multi_enum'] as const)(
       props: {
         field: field('status', type, { config: { allowCustomOptions: true, options: [] } }),
         input: type === 'enum' ? '' : '[]',
+        pills,
         objectKey: 'Contact',
         modelRevision: 'a'.repeat(64),
       },
@@ -65,21 +70,41 @@ it.each(['enum', 'multi_enum'] as const)(
       view.unmount();
       cache.clear();
     });
-    const input = view.get('input[placeholder="newOption"]');
+    const trigger = view.get<HTMLInputElement | HTMLButtonElement>('[role="combobox"]');
+    trigger.element.focus();
+    if (trigger.element instanceof HTMLButtonElement) await trigger.trigger('click');
+    await flushPromises();
+    const input =
+      trigger.element instanceof HTMLInputElement
+        ? new DOMWrapper(trigger.element)
+        : new DOMWrapper(
+            document.querySelector<HTMLInputElement>('input[placeholder="newOption"]')!,
+          );
     await input.setValue('Новый вариант');
-    await view.get('form').trigger('submit');
+    async function create() {
+      if (type === 'multi_enum' && pills) {
+        await input.trigger('keydown', { key: 'Enter' });
+        return;
+      }
+      const item = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((entry) =>
+        entry.textContent?.includes('Новый вариант'),
+      );
+      expect(item).toBeDefined();
+      await new DOMWrapper(item!).trigger('click');
+    }
+    await create();
     await flushPromises();
     expect((input.element as HTMLInputElement).value).toBe('Новый вариант');
     expect(input.attributes('aria-invalid')).toBe('true');
-    expect(view.get(`[id="${input.attributes('aria-describedby')}"]`).text()).toBe(
+    expect(view.get('[role="alert"]').text()).toBe(
       'Проверьте введённые значения и повторите попытку.',
     );
     expect(view.emitted('change')).toBeUndefined();
     expect(notify).not.toHaveBeenCalled();
     api.addCustomOption.mockResolvedValueOnce({ key: 'new', label: 'Новый вариант' });
-    await view.get('form').trigger('submit');
+    await create();
     await flushPromises();
-    expect(input.attributes('aria-invalid')).toBeUndefined();
+    expect(view.find('[role="alert"]').exists()).toBe(false);
     expect(view.emitted('change')).toEqual([[type === 'enum' ? 'new' : '["new"]']]);
   },
 );

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import UFormField from '@nuxt/ui/components/FormField.vue';
 import { useUiText } from '@core/i18n/ui-text';
 import { computed, onScopeDispose, ref, watch } from 'vue';
 import { useQueryClient } from '@tanstack/vue-query';
@@ -218,16 +219,15 @@ async function submit(approved?: boolean) {
           >
         </template>
         <template v-else>
-          <label class="block space-y-1 text-sm"
-            ><span>{{ t('comment') }}</span
-            ><UTextarea
+          <UFormField class="block space-y-1 text-sm" :label="t('comment')">
+            <UTextarea
               v-model="comment"
               maxlength="4000"
               :disabled="busy"
               :rows="3"
               class="w-full"
             />
-          </label>
+          </UFormField>
           <div class="flex flex-wrap justify-end gap-2">
             <UButton
               v-for="choice in task.spec.approvalChoices?.length

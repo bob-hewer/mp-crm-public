@@ -328,7 +328,7 @@ class RecordImport:
             if (
                 key not in mapped
                 or relation is None
-                or relation.required
+                or relation.always_required
                 or relation.type not in {"relation", "relation_many"}
             ):
                 fail_localized_value(
@@ -450,7 +450,7 @@ class RecordImport:
     async def _fallback(
         self, plan: _Preparation, row: _Prepared, key: str, original: str
     ) -> None:
-        if plan.known[key].required:
+        if plan.known[key].always_required:
             await self._require_related(plan, key)
         policy = (plan.table.relation_fallbacks or {}).get(key)
         if policy is not None and policy.mode == "skip":
@@ -503,7 +503,7 @@ class RecordImport:
             )
         for item in decision.definition.fields:
             if (
-                item.required
+                item.always_required
                 and item.type in {"relation", "relation_many"}
                 and not item.archived
                 and item.key != decision.definition.owner_field

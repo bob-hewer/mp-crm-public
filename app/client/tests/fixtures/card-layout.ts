@@ -28,8 +28,11 @@ import type { IHttpClient } from '@core/http/i-http-client';
 import { createRuntime } from '../../src/bootstrap/runtime';
 import CardLayoutFixture from './CardLayoutFixture.vue';
 import { applyFixtureResources } from './configuration-resources';
-import { owner, target, record, bundle, relatedRows } from './card-layout-data';
+import { owner, target, record, bundle, relatedRows as allRelatedRows } from './card-layout-data';
 
+const relatedRows = new URLSearchParams(location.search).has('oneRelation')
+  ? allRelatedRows.slice(0, 1)
+  : allRelatedRows;
 const runtime = createRuntime();
 runtime.cache.setQueryData(sessionKey, {
   authenticated: true,
@@ -165,6 +168,24 @@ const http: IHttpClient = {
         policyRevision: 1,
       });
     }
+    if (path === '/api/field-values/snapshot')
+      return decoder.parse({
+        ...(options?.body as object),
+        atVersion: record.version,
+        value: relatedRows.map((item) => item.id),
+      });
+    if (path === '/api/relations/Order/services/candidates')
+      return decoder.parse({
+        items: [
+          {
+            ...relatedRows[0],
+            id: '00000000-0000-4000-8000-000000000020',
+            values: { name: 'Свободная услуга' },
+          },
+        ],
+        total: 1,
+        policyRevision: 1,
+      });
     if (path.endsWith('/preview'))
       return decoder.parse({ values: record.values, pendingCalculations: [] });
     if (path.endsWith('/actions')) return decoder.parse({ actions: [] });

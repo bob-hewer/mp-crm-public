@@ -319,7 +319,19 @@ def test_import_matches_visible_labels_and_preserves_ambiguous_names(
                             "fields": {
                                 "name": {"type": "short_text", "required": True},
                                 "customer": {"type": "relation", "required": True},
-                                "backup": {"type": "relation"},
+                                "backup": {
+                                    "type": "relation",
+                                    "required": True,
+                                    "rules": {
+                                        "required": [
+                                            {
+                                                "field": "name",
+                                                "op": "ne",
+                                                "value": "Needs backup",
+                                            }
+                                        ]
+                                    },
+                                },
                                 "originalBackup": {"type": "long_text"},
                             },
                             "relations": {
@@ -381,6 +393,13 @@ def test_import_matches_visible_labels_and_preserves_ambiguous_names(
         assert preview.status_code == HTTPStatus.OK, preview.text
         assert preview.json()["matches"] == {"matched": 1, "missing": 0, "ambiguous": 1}
         assert preview.json()["invalidRows"] == 0
+        mandatory = explicit | {"rows": [["Needs backup", "Unique", "Duplicate"]]}
+        invalid = await client.post(
+            url + "/import/preview", headers=case.admin_headers, json=mandatory
+        )
+        assert invalid.status_code == HTTPStatus.OK, invalid.text
+        assert invalid.json()["invalidRows"] == 1
+        assert invalid.json()["errors"][0]["field"] == "backup"
         assert (
             await client.post(url + "/query", headers=case.admin_headers, json={})
         ).json()["total"] == 0

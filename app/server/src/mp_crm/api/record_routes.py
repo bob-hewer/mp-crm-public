@@ -15,6 +15,7 @@ from mp_crm.api.access_schemas import (
     DeleteRecordsRequest,
     ExplicitRelationHydrationRequest,
     FilterRequest,
+    GeneratedDraftRequest,
     LabelsRequest,
     PageResponse,
     PreviewRequest,
@@ -31,8 +32,14 @@ from mp_crm.api.access_schemas import (
     VersionRequest,
 )
 from mp_crm.api.auth_schemas import HydratedRecordResponse, RecordResponse
+from mp_crm.api.integrity_errors import record_write_diagnostics
 from mp_crm.api.record_services import RecordHttpServices
-from mp_crm.api.trash_schemas import TrashPageResponse, TrashRecordResponse
+from mp_crm.api.trash_schemas import (
+    EmptyTrashRequest,
+    TrashPageResponse,
+    TrashPurgeResponse,
+    TrashRecordResponse,
+)
 from mp_crm.core.access.record_changes import AuthorizedRecordChanges
 from mp_crm.core.access.record_preview import AuthorizedRecordPreview
 from mp_crm.core.access.record_requests import (
@@ -406,6 +413,40 @@ async def record_authors(
     )
 
 
+@router.post("/{object_key}/generated-draft")
+async def reserve_generated_draft(
+    object_key: str,
+    payload: GeneratedDraftRequest,
+    request: Request,
+    services: FromDishka[RecordHttpServices],
+) -> dict[str, object]:
+    return await services.boundary.execute(
+        request,
+        lambda actor: services.commands.reserve_generated_draft(
+            actor, object_key, payload.record_id, payload.model_revision
+        ),
+        record_objects=frozenset({object_key}),
+        mutation=True,
+    )
+
+
+@router.delete("/{object_key}/generated-draft/{record_id}", status_code=204)
+async def discard_generated_draft(
+    object_key: str,
+    record_id: UUID,
+    request: Request,
+    services: FromDishka[RecordHttpServices],
+) -> None:
+    await services.boundary.execute(
+        request,
+        lambda actor: services.commands.discard_generated_draft(
+            actor, object_key, record_id
+        ),
+        record_objects=frozenset({object_key}),
+        mutation=True,
+    )
+
+
 @router.post("/{object_key}/preview")
 async def preview_record(
     object_key: str,
@@ -424,8 +465,17 @@ async def preview_record(
             payload.record_id,
             payload.expected_version,
             payload.time_zone,
+            draft_record_id=payload.draft_record_id,
+            related_drafts=tuple(draft.command() for draft in payload.related_drafts),
+            parent_draft=payload.parent_draft.command()
+            if payload.parent_draft
+            else None,
         ),
-        record_objects=frozenset({object_key}),
+        record_objects=frozenset(
+            {object_key}
+            | {draft.object_key for draft in payload.related_drafts}
+            | ({payload.parent_draft.object_key} if payload.parent_draft else set())
+        ),
         mutation=True,
         read=True,
     )
@@ -555,6 +605,46 @@ async def query_trash(
     return TrashPageResponse.from_page(page)
 
 
+@router.post("/{object_key}/trash/empty")
+async def empty_trash(
+    object_key: str,
+    payload: EmptyTrashRequest,
+    request: Request,
+    services: FromDishka[RecordHttpServices],
+) -> TrashPurgeResponse:
+    count = await services.boundary.execute(
+        request,
+        lambda actor: services.commands.purge_trash(
+            actor, object_key, payload.model_revision
+        ),
+        record_objects=None if object_key == "Tag" else frozenset({object_key}),
+        mutation=True,
+    )
+    return TrashPurgeResponse(purged=count)
+
+
+@router.post("/{object_key}/trash/{record_id}/purge")
+async def purge_trashed_record(
+    object_key: str,
+    record_id: UUID,
+    payload: VersionRequest,
+    request: Request,
+    services: FromDishka[RecordHttpServices],
+) -> TrashPurgeResponse:
+    count = await services.boundary.execute(
+        request,
+        lambda actor: services.commands.purge_trash(
+            actor,
+            object_key,
+            payload.model_revision,
+            target=(record_id, payload.expected_version),
+        ),
+        record_objects=None if object_key == "Tag" else frozenset({object_key}),
+        mutation=True,
+    )
+    return TrashPurgeResponse(purged=count)
+
+
 @router.get("/{object_key}/trash/{record_id}")
 async def get_trashed_record(
     object_key: str,
@@ -589,6 +679,7 @@ async def update_records(
                 dict(payload.values),
                 payload.time_zone,
                 payload.title_locale,
+                on_authorized=record_write_diagnostics(request, payload.values),
             ),
         ),
         record_objects=(
@@ -677,9 +768,22 @@ async def create_record(
                 payload.title_locale,
                 payload.crm_object,
                 payload.task_reminders,
+                record_id=payload.record_id,
+                related_drafts=tuple(
+                    draft.command() for draft in payload.related_drafts
+                ),
+                on_authorized=record_write_diagnostics(
+                    request,
+                    {
+                        *payload.values,
+                        *(draft.field_key for draft in payload.related_drafts),
+                    },
+                ),
             ),
         ),
-        record_objects=frozenset({object_key}),
+        record_objects=frozenset(
+            {object_key, *(draft.object_key for draft in payload.related_drafts)}
+        ),
         mutation=True,
     )
     return RecordResponse.from_record(record)
@@ -706,6 +810,7 @@ async def update_record(
                 payload.time_zone,
                 payload.title_locale,
                 release_future_reservations=payload.release_future_reservations,
+                on_authorized=record_write_diagnostics(request, payload.values),
             ),
         ),
         record_objects=(

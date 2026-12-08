@@ -74,9 +74,12 @@ it('renders canonical audit author card fields from the calendar projection', as
     },
   });
   try {
-    await vi.waitFor(() => expect(view.text()).toContain('Calendar Author'));
+    const author = () => view.get<HTMLInputElement>('input[aria-label="Calendar Author"]');
+    await vi.waitFor(() => expect(author().element.value).toBe('Calendar Author'));
+    expect(author().element.disabled).toBe(true);
     expect(authors).toHaveBeenCalledWith('WorkItem', recordId, expect.any(AbortSignal));
     expect(view.text()).not.toContain(authorId);
+    expect(view.findAll('input').map(({ element }) => element.value)).not.toContain(authorId);
   } finally {
     view.unmount();
     cache.clear();

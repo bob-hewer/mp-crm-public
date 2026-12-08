@@ -38,19 +38,25 @@ class CacheRevisionObserver:
         self._next_sample = asyncio.Event()
         self._sample_requested = asyncio.Event()
         self._failed = False
+        self._stopping = False
         self._worker: asyncio.Task[None] | None = None
 
     async def start(self) -> None:
         if self._worker is not None:
             message = "Cache revision observer is already running"
             raise RuntimeError(message)
+        self._stopping = False
+        self._sample_requested.clear()
         await self._sample()
         self._worker = asyncio.create_task(self._run())
 
     async def close(self) -> None:
         if self._worker is not None:
-            self._worker.cancel()
-            await asyncio.gather(self._worker, return_exceptions=True)
+            # Let the bounded checkout/read and its connection cleanup finish
+            # before the engine owner disposes the pool.
+            self._stopping = True
+            self._sample_requested.set()
+            await self._worker
             self._worker = None
         self._snapshot = None
         self._next_sample.set()
@@ -64,19 +70,25 @@ class CacheRevisionObserver:
             while self._snapshot is None or self._snapshot[0] < committed:
                 await self._next_sample.wait()
 
-    async def current(self) -> Mapping[CacheDomain, int]:
+    async def current(
+        self, *, wait_for_recovery: bool = False
+    ) -> Mapping[CacheDomain, int]:
         snapshot = self._snapshot
         if snapshot is not None and time.monotonic() - snapshot[0] <= _MAX_AGE_SECONDS:
             return snapshot[1]
 
-        if snapshot is None or self._worker is None or self._failed:
+        if (
+            snapshot is None
+            or self._worker is None
+            or (self._failed and not wait_for_recovery)
+        ):
             raise ConfigurationUnavailableError
 
         # A healthy owner may still be obtaining a connection. Wait for its
         # next fresh sample without issuing SQL or accepting an expired proof.
         try:
             async with asyncio.timeout(_WAIT_FOR_FRESH_SECONDS):
-                while not self._failed:
+                while wait_for_recovery or not self._failed:
                     snapshot = self._snapshot
                     if snapshot is None:
                         break
@@ -119,6 +131,8 @@ class CacheRevisionObserver:
                         await self._sample_requested.wait()
                 except TimeoutError:
                     pass
+                if self._stopping:
+                    return
                 self._sample_requested.clear()
                 try:
                     if self._reserve_connection and connection is None:

@@ -154,12 +154,24 @@ describe('shared settings navigation and existing action execution', () => {
     expect(wrapper.findAll('nav')).toHaveLength(1);
     wrapper.unmount();
   });
-  it('keeps settings content full width without a second navigation column', () => {
+  it('chooses the compact layout for personal settings without a second navigation column', async () => {
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        { path: '/', name: 'settings-general', component: { template: '<div />' } },
+        { path: '/users', name: 'users', component: { template: '<div />' } },
+      ],
+    });
+    await router.push('/');
     const wrapper = mount(SettingsShell, {
+      global: { plugins: [router] },
       slots: { default: '<section>Settings content</section>' },
     });
     expect(wrapper.find('nav').exists()).toBe(false);
     expect(wrapper.get('#settings-content').text()).toBe('Settings content');
+    expect(wrapper.classes()).toContain('settings-shell--compact');
+    await router.push('/users');
+    expect(wrapper.classes()).not.toContain('settings-shell--compact');
     wrapper.unmount();
   });
   it('keeps action context, target guards and retry keys while changing cosmetics and grouping', async () => {

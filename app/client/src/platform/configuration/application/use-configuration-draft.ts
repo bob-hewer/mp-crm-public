@@ -13,6 +13,7 @@ import { DraftConflictError } from './draft-session';
 import { sameConfiguration } from './configuration-snapshot';
 import type {
   ConfigurationBundle,
+  EntitySource,
   FieldSource,
   LifecycleTarget,
   LifecycleOperation,
@@ -23,7 +24,7 @@ import { ApiError } from '@core/http/errors';
 import type { ConfigurationConflict } from './configuration-rebase';
 
 import type { LayoutField } from './configuration-api';
-import { setEntityField } from './source-operations';
+import { setEntity, setEntityField } from './source-operations';
 
 type SaveStatus = 'idle' | 'pending' | 'saving' | 'saved' | 'error';
 
@@ -37,7 +38,7 @@ interface AutosaveCoordinator {
     publishEditor?: boolean,
   ): Promise<boolean>;
   recover(): Promise<boolean>;
-  saveField(
+  saveConfirmed(
     update: (published: ConfigurationBundle) => ConfigurationBundle,
     expectedRevision?: string,
     layoutField?: LayoutField,
@@ -230,7 +231,7 @@ export const useConfigurationDraft = sharedQueryState((queryGeneration) => {
       timer = setTimeout(() => void flush(), 180);
     };
 
-    const saveField: AutosaveCoordinator['saveField'] = async (
+    const saveConfirmed: AutosaveCoordinator['saveConfirmed'] = async (
       update,
       expectedRevision,
       layoutField,
@@ -358,7 +359,7 @@ export const useConfigurationDraft = sharedQueryState((queryGeneration) => {
       }
     };
 
-    coordinator = { status, error, schedule, flush, recover, lifecycle, saveField };
+    coordinator = { status, error, schedule, flush, recover, lifecycle, saveConfirmed };
     coordinators.set(state, coordinator);
   }
   const autosave = coordinator;
@@ -534,6 +535,14 @@ export const useConfigurationDraft = sharedQueryState((queryGeneration) => {
     preview,
     publish,
     save,
+    saveIndexes(previous: EntitySource, next: EntitySource) {
+      return autosave.saveConfirmed((published) => {
+        const owner = published.entities.find((entity) => entity.key === previous.key);
+        if (!owner || !sameConfiguration(owner.indexes ?? [], previous.indexes ?? []))
+          throw new LocalizedError('metadataFieldChanged');
+        return setEntity(published, { ...owner, indexes: next.indexes });
+      }, state.session.value?.revision);
+    },
     saveField(
       objectKey: string,
       key: string,
@@ -542,7 +551,7 @@ export const useConfigurationDraft = sharedQueryState((queryGeneration) => {
       locale: string,
       options: { revision?: string; layoutField?: boolean; unique?: boolean } = {},
     ) {
-      return autosave.saveField(
+      return autosave.saveConfirmed(
         (published) => setEntityField(published, objectKey, key, field, label, locale, options),
         options.revision,
         options.layoutField ? [objectKey, key] : undefined,

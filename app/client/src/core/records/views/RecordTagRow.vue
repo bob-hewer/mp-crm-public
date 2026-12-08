@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useRelationFieldRules } from '@core/forms/field-rule-context';
 import { computed, nextTick, ref, watch } from 'vue';
 import { useQuery, useQueryClient } from '@tanstack/vue-query';
 import UButton from '@nuxt/ui/components/Button.vue';
@@ -14,6 +15,7 @@ import { requireInjection } from '@core/runtime/injection';
 import { recordsPort, relationsPort } from '@core/runtime/ports';
 import OptionPill from '@core/ui/OptionPill.vue';
 import ErrorState from '@core/ui/ErrorState.vue';
+import { useRecordValidation, useInlineRecordValidation } from '@core/forms/record-validation';
 import { useNotifications } from '@core/ui/use-notifications';
 import type { RecordEnvelope } from '../contracts';
 import { recordTitle } from '../record-title';
@@ -30,6 +32,12 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{ 'update:draftTags': [tags: RecordEnvelope[]] }>();
 const labels = useLabels();
+const { state: rules } = useRelationFieldRules(props, () => props.relation.field);
+const validation = useInlineRecordValidation(() => props.metadata.key);
+const tagValidation = useRecordValidation(() => tagObjectKey);
+const invalid = computed(() =>
+  Boolean(tagValidation.issues.name || validation.issues[props.relation.field]),
+);
 const cache = useQueryClient();
 const notices = useNotifications();
 const records = requireInjection(recordsPort);
@@ -71,6 +79,7 @@ const address = computed(() => ({
 const writable = computed(
   () =>
     !props.disabled &&
+    rules.value?.editable !== false &&
     (props.record
       ? props.metadata.actions['update'] === true &&
         props.metadata.actions['relate'] === true &&
@@ -179,10 +188,13 @@ function changeLink(item: RecordEnvelope, add: boolean) {
     { [props.relation.field]: { add: add ? [id] : [], remove: add ? [] : [id] } },
     props.metadata.modelRevision,
     () => writable.value,
+    undefined,
+    { errorMode: 'throw' },
   );
 }
 async function select(item?: RecordEnvelope, add = true) {
   if (busy.value || !writable.value || item?.referenceReadable === false) return;
+  if (!add && rules.value?.required && selected.value.length === 1) return;
   const recordId = props.record?.id;
   const model = tag.data.value;
   if (!item && (!canCreate.value || !model)) return;
@@ -193,7 +205,9 @@ async function select(item?: RecordEnvelope, add = true) {
     color: item ? (tagColor(item) ?? undefined) : undefined,
     removeId: add ? undefined : item?.id,
   };
-  if (add) closeInput();
+  tagValidation.clear();
+  validation.clear(props.relation.field);
+  const creatingTag = !item;
   try {
     if (!item && model) {
       if (creation?.name !== name.value) creation = { name: name.value, key: createCommandKey() };
@@ -218,7 +232,9 @@ async function select(item?: RecordEnvelope, add = true) {
       creation = undefined;
     }
   } catch (error) {
-    notices.error(error);
+    const owner = creatingTag && !item ? tagValidation : validation;
+    if (!owner.report(error)) notices.error(error);
+    else if (add) editing.value = true;
   } finally {
     pendingPill.value = undefined;
     busy.value = false;
@@ -254,7 +270,7 @@ function submitInput(event: KeyboardEvent) {
 </script>
 
 <template>
-  <div class="pill-list min-w-0">
+  <div v-if="rules?.visible !== false" class="pill-list min-w-0">
     <OptionPill
       v-for="item in selected.filter((tag) => tag.id !== pendingPill?.removeId)"
       :key="item.id"
@@ -262,7 +278,7 @@ function submitInput(event: KeyboardEvent) {
       :label="recordTitle(item, 'name')"
       :color="tagColor(item)"
       :remove-label="
-        writable && item.referenceReadable !== false
+        writable && item.referenceReadable !== false && (!rules?.required || selected.length > 1)
           ? labels.t('taskRemoveTag') + ' ' + recordTitle(item, 'name')
           : undefined
       "
@@ -292,8 +308,13 @@ function submitInput(event: KeyboardEvent) {
         :disabled="busy"
         :placeholder="labels.t('taskTagInput')"
         :aria-label="labels.t('taskTagInput')"
+        :aria-invalid="invalid || undefined"
+        :color="invalid ? 'error' : undefined"
+        :highlight="invalid"
         :ui="{
-          base: 'h-5 rounded-full px-2 py-0 ring-primary/50 focus-visible:outline-0 focus-visible:ring-primary/50',
+          base: invalid
+            ? 'h-5 rounded-full px-2 py-0'
+            : 'h-5 rounded-full px-2 py-0 ring-primary/50 focus-visible:outline-0 focus-visible:ring-primary/50',
           trailing: 'hidden',
           content: 'min-w-40 max-w-[var(--reka-popper-available-width)]',
         }"
@@ -318,7 +339,8 @@ function submitInput(event: KeyboardEvent) {
         v-else
         icon="i-tabler-plus"
         size="xs"
-        color="primary"
+        :color="invalid ? 'error' : 'primary'"
+        :aria-invalid="invalid || undefined"
         variant="outline"
         class="h-5 min-w-7 justify-center rounded-full px-1.5 py-0"
         :aria-label="labels.t('taskAddTag')"

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import UFormField from '@nuxt/ui/components/FormField.vue';
 import UInput from '@nuxt/ui/components/Input.vue';
 import USelect from '@nuxt/ui/components/Select.vue';
 import FieldErrorTooltip from '@core/ui/FieldErrorTooltip.vue';
@@ -14,8 +15,7 @@ const type = defineModel<string>('type', { required: true });
 const { t } = useLabels();
 </script>
 <template>
-  <label class="grid gap-1.5 text-sm">
-    <span class="font-medium">{{ t('label') }}</span>
+  <UFormField class="grid gap-1.5 text-sm" :label="t('label')">
     <FieldErrorTooltip v-slot="{ invalid, describedBy }" :error="errors?.label">
       <UInput
         v-model="label"
@@ -26,9 +26,8 @@ const { t } = useLabels();
         :aria-describedby="describedBy"
       />
     </FieldErrorTooltip>
-  </label>
-  <label class="grid gap-1.5 text-sm">
-    <span class="font-medium">{{ t('key') }}</span>
+  </UFormField>
+  <UFormField class="grid gap-1.5 text-sm" :label="t('key')">
     <FieldErrorTooltip v-slot="{ invalid, describedBy }" :error="errors?.key">
       <UInput
         v-model="fieldKey"
@@ -40,9 +39,8 @@ const { t } = useLabels();
         :aria-describedby="describedBy"
       />
     </FieldErrorTooltip>
-  </label>
-  <label class="grid gap-1.5 text-sm">
-    <span class="font-medium">{{ t('type') }}</span>
+  </UFormField>
+  <UFormField class="grid gap-1.5 text-sm" :label="t('type')">
     <USelect v-model="type" :aria-label="t('type')" :disabled="locked" :items="types" />
-  </label>
+  </UFormField>
 </template>

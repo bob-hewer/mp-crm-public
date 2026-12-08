@@ -21,11 +21,15 @@ test('workflow ui: validation waits for Save and wide settings fit two HTTP fiel
   await row.getByRole('textbox', { name: 'Ключ 1', exact: true }).fill('X-Request');
   await row.getByRole('textbox', { name: 'Значение 1', exact: true }).fill('example');
   const inspector = page.locator('.workflow-inspector');
-  expect((await inspector.boundingBox())!.width).toBe(600);
+  await expect(inspector.getByRole('textbox', { name: 'Название', exact: true })).toHaveCSS(
+    'width',
+    '320px',
+  );
   const key = (await row.locator('.http-field-key').boundingBox())!;
   const value = (await row.locator('.http-field-value').boundingBox())!;
   expect(key.y).toBe(value.y);
-  expect(key.width).toBeGreaterThan(200);
+  expect(key.width).toBe(320);
+  expect(value.width).toBe(320);
   expect(value.x).toBeGreaterThan(key.x + key.width);
   await page.getByRole('button', { name: 'Сохранить черновик', exact: true }).click();
   await expect(page.getByText('Сохранено · редакция 2')).toBeVisible();
@@ -39,6 +43,22 @@ test('workflow ui: validation waits for Save and wide settings fit two HTTP fiel
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
     true,
   );
+  const method = inspector
+    .locator('.field-segments')
+    .filter({ has: page.getByRole('combobox') })
+    .first();
+  for (const width of [1600, 360]) {
+    await page.setViewportSize({ width, height: 900 });
+    const trigger = (await method.boundingBox())!;
+    await method.getByRole('combobox').click();
+    const list = page.getByRole('listbox');
+    await expect.poll(async () => (await list.boundingBox())!.width).toBeCloseTo(trigger.width, 0);
+    await page.keyboard.press('Escape');
+  }
+  expect((await row.locator('.http-field-value').boundingBox())!.y).toBeGreaterThan(
+    (await row.locator('.http-field-key').boundingBox())!.y,
+  );
+  expect((await row.locator('.http-field-key').boundingBox())!.width).toBeLessThan(320);
   expect(errors).toEqual([]);
 });
 
@@ -77,6 +97,36 @@ test('workflow ui: activation is shared by the editor and table without publishi
   await expect(page.getByText('Сохранено · редакция 6')).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath('workflow-activation.png'), fullPage: true });
   expect(errors).toEqual([]);
+});
+
+test('manual workflow invocation sends fx values as explicit input bindings', async ({ page }) => {
+  await page.goto(`${fixture}/tests/fixtures/workflow-editor.html`);
+  await page.getByRole('button', { name: 'Опубликовать', exact: true }).click();
+  await page.getByRole('button', { name: 'Запустить', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Запустить опубликованную версию' });
+  for (const [key, value] of [
+    ['title', 'Обычный текст'],
+    ['count', '{{ SUM(3, 5) }}'],
+  ] as const) {
+    await dialog.getByRole('button', { name: 'Добавить параметр', exact: true }).click();
+    await dialog.getByRole('textbox', { name: 'Имя параметра', exact: true }).last().fill(key);
+    if (key === 'title') {
+      await dialog.getByRole('textbox', { name: 'Значение', exact: true }).last().fill(value);
+    } else {
+      await dialog.getByRole('button', { name: 'Значение: выражение', exact: true }).last().click();
+      await dialog
+        .getByRole('textbox', { name: 'Значение: текст выражения', exact: true })
+        .fill(value);
+    }
+  }
+  await dialog.getByRole('button', { name: 'Запустить', exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(
+    await page.evaluate(() => Reflect.get(window, 'workflowFixtureInvocation')()),
+  ).toMatchObject({
+    inputs: { title: 'Обычный текст' },
+    inputBindings: { count: { $expr: { source: 'SUM(3, 5)', version: 2 } } },
+  });
 });
 
 test('record actions fit between interaction and settings at every card width', async ({
@@ -253,7 +303,7 @@ test('action settings survive draft reopen and action buttons respect position',
   await page.getByLabel('Ключ экшена', { exact: true }).fill('approve');
   await page.getByLabel('Текст кнопки', { exact: true }).fill('Согласовать');
   await choose(page, 'Область действия', 'Объект');
-  await page.getByRole('spinbutton', { name: 'Положение', exact: true }).fill('-25');
+  await page.getByLabel('Положение', { exact: true }).fill('-25');
   await page.getByRole('button', { name: 'Сохранить экшен', exact: true }).click();
   await expect(page.getByRole('combobox', { name: 'Экшен триггера', exact: true })).toContainText(
     'Согласовать',
@@ -265,7 +315,7 @@ test('action settings survive draft reopen and action buttons respect position',
   await expect(page.getByRole('combobox', { name: 'Область действия', exact: true })).toHaveText(
     'Объект',
   );
-  await expect(page.getByRole('spinbutton', { name: 'Положение', exact: true })).toHaveValue('-25');
+  await expect(page.getByLabel('Положение', { exact: true })).toHaveValue('-25');
   await page.goto(`${fixture}/tests/fixtures/workflow-editor.html?actions`);
   await expect(page.getByRole('button')).toHaveText(['До создания', 'Создать', 'После создания']);
   await page.getByRole('button', { name: 'До создания', exact: true }).click();
@@ -307,6 +357,31 @@ test('assigned approval opens a modal and leaves the inbox after answering', asy
   await expect(page.getByText('Нет заданий, ожидающих вашего ответа')).toBeVisible();
 });
 
+test('adds an end node from Utilities and publishes an explicit result', async ({ page }) => {
+  await page.goto(`${fixture}/tests/fixtures/workflow-editor.html`);
+  const end = page
+    .locator('.workflow-palette')
+    .getByRole('button', { name: 'Завершение', exact: true });
+  await expect(end.locator('xpath=preceding-sibling::h4[1]')).toHaveText('Вспомогательное');
+  await end.click();
+
+  const node = page.locator('.workflow-node--end');
+  await expect(node.locator('.source')).toHaveCount(0);
+  await page.getByRole('textbox', { name: 'Результат', exact: true }).fill('Готово');
+  await page.getByRole('button', { name: 'Закрыть настройки', exact: true }).click();
+  await page.locator('.workflow-node--trigger .source').dragTo(node.locator('.target'));
+  await expect(page.locator('.vue-flow__edge')).toHaveCount(1);
+  await page.getByRole('button', { name: 'Опубликовать', exact: true }).click();
+  await expect(page.getByText('Сохранено · редакция 3')).toBeVisible();
+  const saved = await page.evaluate(() => Reflect.get(window, 'workflowFixtureSnapshot')());
+  expect(saved).toMatchObject({
+    graph: {
+      nodes: [{ kind: 'trigger' }, { kind: 'end', config: { result: 'Готово' } }],
+      edges: [{ source: 'trigger', port: 'next' }],
+    },
+  });
+});
+
 test('connects ports, publishes a valid graph and preserves dragged positions', async ({
   page,
 }) => {
@@ -346,6 +421,21 @@ test('connects ports, publishes a valid graph and preserves dragged positions', 
 test('title, trigger fields and separate history fill the viewport', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(`${fixture}/tests/fixtures/workflow-editor.html`);
+  const content = page.locator('.app-content');
+  const editor = page.locator('.workflow-page');
+  async function expectEditorToFit() {
+    await expect
+      .poll(() => content.evaluate((element) => element.scrollHeight - element.clientHeight))
+      .toBe(0);
+    await expect
+      .poll(() => editor.evaluate((element) => element.getBoundingClientRect().bottom))
+      .toBe(await content.evaluate((element) => element.getBoundingClientRect().bottom));
+  }
+  await expectEditorToFit();
+  await expect(editor).toHaveCSS(
+    'width',
+    await content.evaluate((element) => getComputedStyle(element).width),
+  );
   await page.getByRole('button', { name: 'Изменить название', exact: true }).click();
   await page.getByLabel('Название автоматизации', { exact: true }).fill('Edited workflow');
   await page.getByLabel('Название автоматизации', { exact: true }).press('Enter');
@@ -360,21 +450,52 @@ test('title, trigger fields and separate history fill the viewport', async ({ pa
   );
   await page.getByRole('tab', { name: 'История запусков', exact: true }).click();
   await expect(page.locator('.workflow-editor')).toHaveCount(0);
+  await expectEditorToFit();
   await page.getByRole('tab', { name: 'Редактор', exact: true }).click();
-  await expect(page.locator('[data-slot=tagsItemText]').filter({ hasText: 'name' })).toBeVisible();
-  await page.locator('[data-slot=tagsItemDelete]').click();
-  await expect(page.locator('[data-slot=tagsItemText]')).toHaveCount(0);
+  await expect(page.locator('[data-slot=itemText]').filter({ hasText: 'name' })).toBeVisible();
+  await page.locator('[data-slot=itemDelete]').click();
+  await expect(page.locator('[data-slot=itemText]')).toHaveCount(0);
   expect(
     await page.evaluate(() => document.documentElement.scrollHeight <= window.innerHeight),
   ).toBe(true);
   await page.screenshot({ path: 'client/.reports/workflow-editor-desktop.png' });
   await page.setViewportSize({ width: 720, height: 650 });
+  await expectEditorToFit();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
     true,
   );
   expect(
     await page.evaluate(() => document.documentElement.scrollHeight <= window.innerHeight),
   ).toBe(true);
+  await page.setViewportSize({ width: 390, height: 650 });
+  await page.goto(`${fixture}/tests/fixtures/workflow-editor.html?mobile`);
+  await expectEditorToFit();
+  const dockTop = await page
+    .locator('.app-mobile-modes')
+    .evaluate((element) => element.getBoundingClientRect().top);
+  expect(
+    await page
+      .locator('.workflow-editor')
+      .evaluate((element) => element.getBoundingClientRect().bottom),
+  ).toBeLessThanOrEqual(dockTop);
+});
+
+test('canvas controls follow the light and dark themes', async ({ page }) => {
+  await page.goto(`${fixture}/tests/fixtures/workflow-editor.html`);
+  const controls = page.locator('.vue-flow__controls button');
+  await expect(controls).toHaveCount(4);
+  for (const theme of ['dark', 'light']) {
+    await page.locator('html').evaluate((element, theme) => {
+      element.dataset['theme'] = theme;
+      element.classList.toggle('dark', theme === 'dark');
+    }, theme);
+    await expect(controls.first()).toHaveCSS(
+      'background-color',
+      await page
+        .locator('.workflow-palette')
+        .evaluate((element) => getComputedStyle(element).backgroundColor),
+    );
+  }
 });
 
 test('edge hover exposes a delete button and deletion survives saving', async ({ page }) => {
@@ -412,9 +533,20 @@ test('record nodes hide versions and use a picker for relation fields', async ({
   await choose(page, 'Объект шага', 'WorkItem');
   await expect(page.getByText('Версия записи', { exact: true })).toHaveCount(0);
   await choose(page, 'Добавить поле шага', 'parent');
+  const field = page.locator('[data-relation-row]').filter({
+    has: page.getByRole('combobox', { name: 'parent', exact: true }),
+  });
+  const actions = field.getByRole('button');
+  await expect(actions.nth(0)).toHaveAccessibleName(/Выбрать/);
+  await expect(actions.nth(1)).toHaveAccessibleName('parent: выражение');
+  await actions.nth(0).click();
+  const picker = page.getByRole('dialog', { name: /^Выбрать:/ });
+  await expect(picker.getByRole('option', { name: 'Запись для выбора' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(picker).toBeHidden();
   await page.getByRole('combobox', { name: 'parent', exact: true }).fill('Запись');
   await page.getByRole('option', { name: 'Запись для выбора', exact: true }).click();
-  await expect(page.getByRole('textbox', { name: 'parent 1', exact: true })).toHaveValue(
+  await expect(page.getByRole('combobox', { name: 'parent', exact: true })).toHaveValue(
     'Запись для выбора',
   );
   await expect(page.getByRole('textbox', { name: 'Путь к результату', exact: true })).toHaveCount(
@@ -435,18 +567,25 @@ test('approval config offers standard field types and relation targets', async (
   await expect(page.getByText('Сохранено · редакция 2')).toBeVisible();
 });
 
-test('approval modal submits standard numeric values and a selected relation', async ({ page }) => {
-  const errors: string[] = [];
-  page.on('pageerror', (error) => errors.push(error.message));
-  await page.goto(`${fixture}/tests/fixtures/workflow-editor.html?tasks&typed`);
-  await page.getByRole('button', { name: /Согласовать тестовый запрос/ }).click();
-  await page.getByLabel('Количество', { exact: false }).fill('3');
-  await page.getByRole('button', { name: 'Выбрать запись…', exact: true }).click();
-  await page.getByRole('button', { name: 'Запись для выбора', exact: true }).click();
-  await page.getByRole('button', { name: 'Согласовать', exact: true }).click();
-  await expect(page.getByRole('dialog')).toHaveCount(0);
-  expect(errors).toEqual([]);
-});
+for (const multiple of [false, true]) {
+  test(`approval modal submits standard numeric values and a selected ${multiple ? 'multi-' : ''}relation`, async ({
+    page,
+  }) => {
+    const errors: string[] = [];
+    page.on('pageerror', (error) => errors.push(error.message));
+    const query = multiple ? 'tasks&typed&multiple-relation' : 'tasks&typed';
+    await page.goto(`${fixture}/tests/fixtures/workflow-editor.html?${query}`);
+    await page.getByRole('button', { name: /Согласовать тестовый запрос/ }).click();
+    await page.getByLabel('Количество', { exact: false }).fill('3');
+    const picker = page.getByRole('button', { name: 'Выбрать запись…', exact: true });
+    await expect(picker).toBeVisible();
+    await picker.click();
+    await page.getByRole('option', { name: 'Запись для выбора', exact: true }).click();
+    await page.getByRole('button', { name: 'Согласовать', exact: true }).click();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    expect(errors).toEqual([]);
+  });
+}
 
 test('numeric mappings offer only compatible predecessor results', async ({ page }) => {
   await page.goto(`${fixture}/tests/fixtures/workflow-editor.html`);
@@ -467,15 +606,71 @@ test('numeric mappings offer only compatible predecessor results', async ({ page
   await choose(page, 'Добавить поле шага', 'quantity');
   await page.getByRole('button', { name: 'quantity: выражение', exact: true }).click();
   await page.getByRole('button', { name: 'quantity: вставить поле', exact: true }).click();
-  const available = page.getByRole('region', { name: 'Доступные поля', exact: true });
-  await available.getByRole('textbox').fill('Создать запись');
-  await expect(available.locator('button[data-source]')).toHaveText([
+  const available = page.locator('.expression-catalog');
+  await available.getByRole('searchbox').fill('Создать запись');
+  await expect(available.locator('[data-source]')).toHaveText([
     'Создать запись → Служебные поля → Версия записи',
     'Создать запись → quantity',
   ]);
-  await available.getByRole('button', { name: 'Создать запись → quantity', exact: true }).click();
+  await available.getByRole('treeitem', { name: 'Создать запись → quantity', exact: true }).click();
   await expect(
     page.getByRole('textbox', { name: 'quantity: текст выражения', exact: true }),
-  ).not.toHaveValue('null');
+  ).toContainText('quantity');
   await expect(page.getByRole('textbox', { name: /путь к значению/ })).toHaveCount(0);
+});
+
+test('workflow palette applies one accepted touch drag and preserves click to add', async ({
+  browser,
+}) => {
+  const page = await browser.newPage({ hasTouch: true, viewport: { width: 1400, height: 900 } });
+  try {
+    await page.goto(`${fixture}/tests/fixtures/workflow-editor.html`);
+    const palette = page.locator('.workflow-palette');
+    const source = palette.getByRole('button', { name: 'HTTP-запрос', exact: true });
+    const pane = page.locator('.vue-flow__pane');
+    const graph = page.locator('.vue-flow__node');
+    await expect(graph).toHaveCount(1);
+    const original = await graph.count();
+    await page.getByRole('button', { name: 'Закрыть настройки', exact: true }).click();
+    await source.scrollIntoViewIfNeeded();
+    const from = (await source.boundingBox())!;
+    const to = (await pane.boundingBox())!;
+    const session = await page.context().newCDPSession(page);
+    const start = { x: from.x + from.width / 2, y: from.y + from.height / 2 };
+    const end = { x: to.x + to.width / 2, y: to.y + to.height / 2 };
+    expect(
+      await source.evaluate(
+        (element, center) => element.contains(document.elementFromPoint(center.x, center.y)),
+        start,
+      ),
+    ).toBe(true);
+    expect(
+      await page.evaluate(
+        (center) =>
+          Boolean(document.elementFromPoint(center.x, center.y)?.closest('.workflow-canvas')),
+        end,
+      ),
+    ).toBe(true);
+    async function touch(
+      type: 'touchStart' | 'touchMove' | 'touchEnd' | 'touchCancel',
+      point?: { x: number; y: number },
+    ) {
+      await session.send('Input.dispatchTouchEvent', {
+        type,
+        touchPoints: point ? [{ ...point, id: 1 }] : [],
+      });
+    }
+    await touch('touchStart', start);
+    await touch('touchMove', end);
+    await touch('touchCancel');
+    await expect(graph).toHaveCount(original);
+    await touch('touchStart', start);
+    await touch('touchMove', end);
+    await touch('touchEnd');
+    await expect(graph).toHaveCount(original + 1);
+    await palette.getByRole('button', { name: 'HTTP-запрос', exact: true }).click();
+    await expect(graph).toHaveCount(original + 2);
+  } finally {
+    await page.close();
+  }
 });

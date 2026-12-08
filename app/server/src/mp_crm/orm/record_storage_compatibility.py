@@ -1,4 +1,4 @@
-"""Exact record-owner proof for the additive trash expiry index on reinstall."""
+"""Exact record-owner proofs for compatible storage changes on reinstall."""
 
 from __future__ import annotations
 
@@ -28,7 +28,7 @@ type IdentityContract = tuple[
     list[ContractValue],
 ]
 
-_LEGACY: IdentityContract = (
+_PUBLIC_BASELINE: IdentityContract = (
     [
         ("id", "UUID", False, None),
         ("object_id", "UUID", False, None),
@@ -80,6 +80,16 @@ _LEGACY: IdentityContract = (
             },
         },
         {
+            "name": "ix_record_identity_trash_expiry",
+            "unique": False,
+            "column_names": ["deleted_at", "id"],
+            "include_columns": [],
+            "dialect_options": {
+                "postgresql_where": "(deleted_at IS NOT NULL)",
+                "postgresql_include": [],
+            },
+        },
+        {
             "name": "uq_record_identity_object_id_id",
             "unique": True,
             "column_names": ["object_id", "id"],
@@ -89,43 +99,35 @@ _LEGACY: IdentityContract = (
         },
     ],
 )
-_TRASH_INDEX: dict[str, ContractValue] = {
-    "name": "ix_record_identity_trash_expiry",
+_GENERATED_FILL_INDEX: dict[str, ContractValue] = {
+    "name": "ix_record_identity_generated_fill_order",
     "unique": False,
-    "column_names": ["deleted_at", "id"],
+    "column_names": ["object_id", "created_at", "id"],
     "include_columns": [],
-    "dialect_options": {
-        "postgresql_where": "(deleted_at IS NOT NULL)",
-        "postgresql_include": [],
-    },
+    "dialect_options": {"postgresql_include": []},
 }
 _CURRENT: IdentityContract = (
-    _LEGACY[0],
-    _LEGACY[1],
-    _LEGACY[2],
-    _LEGACY[3],
-    _LEGACY[4],
-    [
-        _LEGACY[5][0],
-        _TRASH_INDEX,
-        _LEGACY[5][1],
-    ],
+    _PUBLIC_BASELINE[0],
+    _PUBLIC_BASELINE[1],
+    _PUBLIC_BASELINE[2],
+    _PUBLIC_BASELINE[3],
+    _PUBLIC_BASELINE[4],
+    [_PUBLIC_BASELINE[5][0], _GENERATED_FILL_INDEX, *_PUBLIC_BASELINE[5][1:]],
 )
 
 
-def _trash_index_changes(
+def _record_identity_index_changes(
     expected: Mapping[str, str], current: Mapping[str, str]
 ) -> tuple[CompatibleServiceChange, ...]:
-    """Allow only the exact known index addition, retaining immutable receipts."""
+    """Allow only the known additive index changes, retaining immutable receipts."""
     before, after = expected.get("record_identity"), current.get("record_identity")
     if before is None or after is None:
         return ()
     try:
-        valid = (
-            ast.literal_eval(before) == _LEGACY and ast.literal_eval(after) == _CURRENT
-        )
+        installed, upgraded = ast.literal_eval(before), ast.literal_eval(after)
     except ValueError, SyntaxError:
         return ()
+    valid = installed == _PUBLIC_BASELINE and upgraded == _CURRENT
     return (CompatibleServiceChange("record_identity", before, after),) if valid else ()
 
 
@@ -143,7 +145,7 @@ def _board_defaults_change(
     if not isinstance(raw, tuple):
         return ()
     parts = cast("tuple[object, ...]", raw)
-    if len(parts) != len(_LEGACY) or not isinstance(parts[0], list):
+    if len(parts) != len(_PUBLIC_BASELINE) or not isinstance(parts[0], list):
         return ()
     columns = cast("list[object]", parts[0])
     expected_columns: list[tuple[str, str, bool, str | None]] = [
@@ -179,6 +181,6 @@ def compatible_record_storage_changes(
     expected: Mapping[str, str], current: Mapping[str, str]
 ) -> tuple[CompatibleServiceChange, ...]:
     return (
-        *_trash_index_changes(expected, current),
+        *_record_identity_index_changes(expected, current),
         *_board_defaults_change(expected, current),
     )

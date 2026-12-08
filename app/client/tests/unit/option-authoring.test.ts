@@ -246,7 +246,7 @@ it('keeps malformed JSON in the field editor and marks the settings invalid', as
   expect(view.emitted('change')).toBeUndefined();
   expect(notificationError).not.toHaveBeenCalled();
   await source.setValue('{"maxLength": 20}');
-  expect(source.attributes('aria-invalid')).toBeUndefined();
+  expect(source.attributes('aria-invalid')).not.toBe('true');
   expect(view.emitted('validity')).toEqual([[true], [false], [true]]);
 });
 
@@ -285,10 +285,10 @@ it('authors ordered allowlists with explicit current/persisted input and an empt
   const trigger = view.get('[aria-label="Контекст правила 1"]');
   await select(trigger.element as HTMLElement, 'Сохранённые значения');
   expect((source.value.config?.['optionRules'] as { input: string }[])[0]?.input).toBe('persisted');
-  await view.get('button[aria-label^="Разрешённые варианты правила 1:"]').trigger('click');
+  await view.get('[role=combobox][aria-label="Разрешённые варианты правила 1"]').trigger('click');
   await flushPromises();
-  const clear = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((item) =>
-    item.textContent?.includes('Очистить'),
+  const clear = [...document.querySelectorAll<HTMLButtonElement>('[role=dialog] button')].find(
+    (item) => item.textContent?.trim() === 'Очистить',
   )!;
   clear.click();
   await flushPromises();

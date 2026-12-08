@@ -1,6 +1,7 @@
 <script setup lang="ts">
+import UFormField from '@nuxt/ui/components/FormField.vue';
+import NumericInput from '@core/fields/views/NumericInput.vue';
 import { translateUi, useUiText } from '@core/i18n/ui-text';
-import UInput from '@nuxt/ui/components/Input.vue';
 import UCheckbox from '@nuxt/ui/components/Checkbox.vue';
 import FieldErrorTooltip from '@core/ui/FieldErrorTooltip.vue';
 import { validWipLimits, type WipLimits, type PipelineStage } from './pipelines-api';
@@ -33,12 +34,10 @@ function include(id: string, enabled: boolean) {
     <legend class="mb-2 text-sm font-medium">
       {{ stages ? uiText('settingsBoardWIPLimits') : uiText('pipelinesColumnWIPLimit') }}
     </legend>
-    <div class="grid gap-2 sm:grid-cols-2">
-      <label class="grid gap-1 text-sm"
-        >{{ uiText('total') }}
+    <div class="grid gap-2 settings-field-grid">
+      <UFormField :label="uiText('total')">
         <FieldErrorTooltip v-slot="{ invalid, describedBy }" :error="limitError('wipLimit')">
-          <UInput
-            type="number"
+          <NumericInput
             min="1"
             step="1"
             :placeholder="uiText('pipelinesUnlimited')"
@@ -50,15 +49,13 @@ function include(id: string, enabled: boolean) {
             "
           />
         </FieldErrorTooltip>
-      </label>
-      <label class="grid gap-1 text-sm"
-        >{{ uiText('pipelinesPerAssignee') }}
+      </UFormField>
+      <UFormField :label="uiText('pipelinesPerAssignee')">
         <FieldErrorTooltip
           v-slot="{ invalid, describedBy }"
           :error="limitError('wipLimitPerPerformer')"
         >
-          <UInput
-            type="number"
+          <NumericInput
             min="1"
             step="1"
             :placeholder="uiText('pipelinesUnlimited')"
@@ -70,7 +67,7 @@ function include(id: string, enabled: boolean) {
             "
           />
         </FieldErrorTooltip>
-      </label>
+      </UFormField>
     </div>
     <fieldset v-if="stages?.length" class="grid gap-1">
       <legend class="mb-1 text-sm">{{ uiText('pipelinesColumnsIncludedInBoardLimits') }}</legend>

@@ -106,9 +106,9 @@ async function retry(job: JobRecord) {
               class="border-t border-default"
             >
               <td class="p-3">
-                <button class="text-primary hover:underline" @click="selected = job">
+                <UButton type="button" variant="link" @click="selected = job">
                   {{ job.handler }}@{{ job.handlerVersion }}
-                </button>
+                </UButton>
                 <p class="mt-1 font-mono text-xs text-muted">{{ job.id }}</p>
               </td>
               <td class="p-3">

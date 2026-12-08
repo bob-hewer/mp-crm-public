@@ -96,6 +96,7 @@ export const fieldSchema = z.object({
   sortable: z.boolean(),
   searchable: z.boolean(),
   valueSchema: valueSchemaSchema.optional(),
+  expressionRetypeAllowed: z.boolean().optional(),
 });
 export function isPolymorphicRelation(kind: string): boolean {
   return kind === 'polymorphic_to_one' || kind === 'polymorphic_to_many';
@@ -132,6 +133,7 @@ export const objectSchema = z
     ownerField: z.string().nullish(),
     fields: z.array(fieldSchema),
     relations: z.array(relationDescriptorSchema),
+    uniqueFieldSets: z.array(z.array(z.string())).optional(),
     ui: entityUiSchema,
     actions: z.record(z.string(), z.boolean()),
     policyRevision: z.number().int(),

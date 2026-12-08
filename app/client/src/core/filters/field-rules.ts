@@ -1,9 +1,11 @@
 import { compileLocalExpression, FormulaDate } from '@core/formulas/local-expression';
 import { FormulaNumber } from '@core/formulas/formula-number';
+import { expressionProgramText, versionedExpressionSource } from '@core/formulas/expression-source';
 import { translateUi } from '@core/i18n/ui-text';
 import { z } from 'zod';
 import type { Filter } from '@core/records/contracts';
 import { bindingError } from '@core/formulas/binding-expression';
+import { supportsVersionedCondition, versionedConditionTypes } from './dynamic-value';
 import { conditionTypes, isTextConditionOperator } from './condition-types';
 import program from './predicate-program.json';
 import { compileValuePredicate, evaluateGroup } from './value-predicate';
@@ -32,19 +34,22 @@ export interface RuleField {
 }
 const field = z.string().regex(/^[a-z][A-Za-z0-9]{0,62}$/);
 const literal = z.union([z.string(), z.number().finite(), z.boolean()]);
-const dynamic = z.union([
-  z.object({ $field: field }).strict(),
-  z.object({ $expr: z.string().min(1).max(4096) }).strict(),
-]);
+const leftExpression = z
+  .object({ $expr: z.union([z.string().min(1).max(4096), versionedExpressionSource]) })
+  .strict();
+const dynamic = z.union([z.object({ $field: field }).strict(), leftExpression]);
 const nodeSchema: z.ZodType<Filter> = z.lazy(() =>
   z.union([
     z
       .object({ logic: z.enum(['and', 'or']), filters: z.array(nodeSchema).min(1).max(20) })
       .strict(),
-    z.object({ field, op: z.enum(['is_null', 'is_not_null']) }).strict(),
+    z
+      .object({ field, left: leftExpression.optional(), op: z.enum(['is_null', 'is_not_null']) })
+      .strict(),
     z
       .object({
         field,
+        left: leftExpression.optional(),
         op: z.enum(['eq', 'ne', 'lt', 'lte', 'gt', 'gte']),
         value: z.union([literal, dynamic]),
       })
@@ -52,6 +57,7 @@ const nodeSchema: z.ZodType<Filter> = z.lazy(() =>
     z
       .object({
         field,
+        left: leftExpression.optional(),
         op: z.enum(['in', 'not_in']),
         value: z.union([z.array(literal).max(100), dynamic]),
       })
@@ -59,6 +65,7 @@ const nodeSchema: z.ZodType<Filter> = z.lazy(() =>
     z
       .object({
         field,
+        left: leftExpression.optional(),
         op: z.enum([
           'contains',
           'not_contains',
@@ -72,7 +79,7 @@ const nodeSchema: z.ZodType<Filter> = z.lazy(() =>
       .strict(),
   ]),
 );
-const filtersSchema = z
+export const fieldRuleConditionsSchema = z
   .array(nodeSchema)
   .min(1)
   .max(20)
@@ -91,9 +98,9 @@ const filtersSchema = z
   });
 export const fieldRulesSchema = z
   .object({
-    required: filtersSchema.optional(),
-    visible: filtersSchema.optional(),
-    editable: filtersSchema.optional(),
+    required: fieldRuleConditionsSchema.optional(),
+    visible: fieldRuleConditionsSchema.optional(),
+    editable: fieldRuleConditionsSchema.optional(),
   })
   .strict();
 
@@ -180,20 +187,37 @@ function compare(
   }
   return left < right ? -1 : left > right ? 1 : 0;
 }
+function predicateNumber(value: unknown): FormulaNumber | null {
+  if (value === null || value instanceof FormulaNumber) return value;
+  if (typeof value === 'string' || typeof value === 'bigint' || typeof value === 'number')
+    return FormulaNumber.parse(value);
+  throw new TypeError('Invalid numeric operand');
+}
+
 function dynamicRule(
   value: unknown,
   fields: readonly RuleField[],
   target: RuleField,
   operator: string,
+  side: 'left' | 'right' = 'right',
 ) {
   const operand = dynamic.safeParse(value);
   if (!operand.success) return;
   const raw = operand.data;
-  const expression = compileLocalExpression(
-    '$expr' in raw ? raw.$expr : 'currentRecord.values.' + raw.$field,
-  );
+  const source =
+    '$expr' in raw ? expressionProgramText(raw.$expr) : 'currentRecord.values.' + raw.$field;
+  const strict = '$expr' in raw && typeof raw.$expr !== 'string';
+  const expression = compileLocalExpression(source, 'condition', strict);
   const sources = new Map(fields.filter(fieldRuleSource).map((field) => [field.key, field]));
-  const membership = ['in', 'not_in'].includes(operator);
+  const membership = side === 'right' && ['in', 'not_in'].includes(operator);
+  if (
+    strict &&
+    (!supportsVersionedCondition(target.type, operator) ||
+      [...expression.keys].some(
+        (key) => !versionedConditionTypes.has(sources.get(key)?.type ?? ''),
+      ))
+  )
+    throw new Error(translateUi('filtersVersionedOperationUnavailable'));
   if ('$field' in raw) {
     const source = sources.get(raw.$field);
     if (
@@ -227,7 +251,7 @@ function dynamicRule(
     });
 }
 export function validateFieldRule(raw: unknown, fields: readonly RuleField[]): Filter[] {
-  const nodes = filtersSchema.parse(raw);
+  const nodes = fieldRuleConditionsSchema.parse(raw);
   function visit(items: Filter[]) {
     for (const item of items) {
       if ('logic' in item) {
@@ -243,6 +267,7 @@ export function validateFieldRule(raw: unknown, fields: readonly RuleField[]): F
         !catalog[source.type]?.literalOperators.includes(item.op)
       )
         throw new Error(translateUi('filtersTheConditionMustReferenceAnAvailableOrdinary'));
+      if (item.left) dynamicRule(item.left, fields, source, item.op, 'left');
       if (!('value' in item)) continue;
       if (dynamicRule(item.value, fields, source, item.op) || isTextConditionOperator(item.op))
         continue;
@@ -279,60 +304,60 @@ export function compileFieldRule(raw: unknown, fields: readonly RuleField[]): Ru
       if ('logic' in item) return group(item.filters, item.logic);
       const source = sources.get(item.field)!;
       const resolve = 'value' in item && dynamicRule(item.value, fields, source, item.op);
-      if (resolve)
-        return (values) => {
-          try {
-            const left = typedValue(source, values[item.field]);
-            if (left === undefined) return undefined;
-            const operand = resolve(values);
-            const input = Array.isArray(operand) ? operand : [operand];
-            if (['integer', 'duration', 'currency', 'decimal'].includes(source.type)) {
-              if (input.some((v) => v !== null && !(v instanceof FormulaNumber))) return undefined;
-              return compileValuePredicate(
-                item.op,
-                input.filter((v) => v instanceof FormulaNumber),
-                (a, b) => a.compare(b),
-                undefined,
-                { rightNull: operand === null, hasNull: input.includes(null) },
-              )(left === null ? null : FormulaNumber.parse(String(left)));
-            }
-            const right = input.map((v) =>
-              v instanceof FormulaNumber
-                ? v.toString()
-                : typedValue(source, v instanceof FormulaDate ? v.raw : v),
-            );
-            if (right.some((v) => v === undefined)) return undefined;
-            const scalars = right.filter(
-              (v): v is Exclude<Scalar, null> => v !== null && v !== undefined,
-            );
+      const resolveLeft = item.left && dynamicRule(item.left, fields, source, item.op, 'left');
+      const operands =
+        'value' in item ? (Array.isArray(item.value) ? item.value : [item.value]) : [];
+      const literals = operands.map((value) => typedValue(source, value));
+      const numeric = ['integer', 'duration', 'currency', 'decimal'].includes(source.type);
+      const scalarPredicate = (right: (Scalar | undefined)[], text: unknown, rightNull = false) =>
+        compileValuePredicate(
+          item.op,
+          right.filter((v): v is Exclude<Scalar, null> => v !== null && v !== undefined),
+          (a, b) => compare(source, a, b),
+          typeof text === 'string' ? text : undefined,
+          { rightNull, hasNull: right.includes(null) },
+        );
+      const literalPredicate = scalarPredicate(literals, 'value' in item && item.value);
+      return (values) => {
+        try {
+          const left = resolveLeft ? resolveLeft(values) : typedValue(source, values[item.field]);
+          if (left === undefined || Array.isArray(left)) return undefined;
+          if (numeric && (resolveLeft || resolve)) {
+            const operand = resolve ? resolve(values) : literals;
+            const parts = Array.isArray(operand) ? operand : [operand];
+            if (
+              resolve &&
+              parts.some((value) => value !== null && !(value instanceof FormulaNumber))
+            )
+              return undefined;
+            if (resolveLeft && left !== null && !(left instanceof FormulaNumber)) return undefined;
+            const right = parts.map(predicateNumber);
             return compileValuePredicate(
               item.op,
-              scalars,
-              (a, b) => compare(source, a, b),
-              typeof operand === 'string' ? operand : undefined,
+              right.filter((v): v is FormulaNumber => v !== null),
+              (a, b) => a.compare(b),
+              undefined,
               { rightNull: operand === null, hasNull: right.includes(null) },
-            )(left);
-          } catch {
-            return undefined;
+            )(predicateNumber(left));
           }
-        };
-      const literals =
-        'value' in item
-          ? (Array.isArray(item.value) ? item.value : [item.value]).map((value) =>
-              typedValue(source, value),
-            )
-          : [];
-      const evaluate = compileValuePredicate(
-        item.op,
-        literals.filter(
-          (value): value is Exclude<Scalar, null> => value !== null && value !== undefined,
-        ),
-        (left, right) => compare(source, left, right),
-        'value' in item && isTextConditionOperator(item.op) ? String(item.value) : undefined,
-      );
-      return (values) => {
-        const left = typedValue(source, values[item.field]);
-        return left === undefined ? undefined : evaluate(left);
+          // Calculated text (including an empty string) is already a value. Only
+          // draft inputs pass through field normalization before evaluation.
+          const scalar = left instanceof FormulaDate ? typedValue(source, left.raw) : left;
+          if (scalar instanceof FormulaNumber) return undefined;
+          if (scalar === undefined) return undefined;
+          if (!resolve) return literalPredicate(scalar);
+          const operand = resolve(values);
+          const right = (Array.isArray(operand) ? operand : [operand]).map((v) =>
+            v instanceof FormulaNumber
+              ? v.toString()
+              : typedValue(source, v instanceof FormulaDate ? v.raw : v),
+          );
+          return right.some((v) => v === undefined)
+            ? undefined
+            : scalarPredicate(right, operand, operand === null)(scalar);
+        } catch {
+          return undefined;
+        }
       };
     }
     const root = group(nodes, 'and');

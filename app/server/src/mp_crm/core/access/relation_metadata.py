@@ -69,7 +69,7 @@ def relation_value_schema(
         collection: dict[str, object] = {
             "type": "array",
             "items": reference,
-            "minItems": 1 if field.required else 0,
+            "minItems": 1 if field.always_required else 0,
             "description": (
                 "Complete visible membership; duplicate references are normalized."
             ),
@@ -95,4 +95,6 @@ def relation_value_schema(
                 },
             ]
         }
-    return reference if field.required else {"anyOf": [reference, {"type": "null"}]}
+    return (
+        reference if field.always_required else {"anyOf": [reference, {"type": "null"}]}
+    )

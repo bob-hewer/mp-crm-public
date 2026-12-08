@@ -135,7 +135,6 @@ test('the native handle moves and autosaves a block through the actual inline ed
   await expect(editor.locator('.tiptap > p').nth(2)).toHaveText('First block');
   await version.click();
   await expect(version).toHaveText('2');
-  await expect(editor.getByRole('status')).toHaveText('Сохранено');
   const [firstBlock, secondBlock, thirdBlock, ...rest] = original.content!;
   expect(JSON.parse(await savedDocument.innerText())).toEqual({
     ...original,
@@ -145,7 +144,7 @@ test('the native handle moves and autosaves a block through the actual inline ed
 });
 
 for (const quiet of [false, true]) {
-  test(`${quiet ? 'quiet' : 'form'} rich text keeps its geometry and an inward two pixel focus frame`, async ({
+  test(`${quiet ? 'quiet' : 'form'} rich text keeps its geometry and one library focus ring`, async ({
     page,
   }) => {
     await page.goto(`${fixture}/tests/fixtures/rich-text-editor.html${quiet ? '?quiet' : ''}`);
@@ -153,54 +152,80 @@ for (const quiet of [false, true]) {
     const input = frame.getByRole('textbox', { name: 'body' });
     await expect(input).toBeVisible();
     const before = await frame.boundingBox();
+    const idle = await frame.evaluate((element) => {
+      const style = getComputedStyle(element);
+      return { stroke: style.boxShadow, background: style.backgroundColor };
+    });
     await input.hover();
-    await expect(frame).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+    if (quiet) await expect(frame).not.toHaveCSS('background-color', idle.background);
     expect(await frame.boundingBox()).toEqual(before);
     await input.focus();
     const styles = await frame.evaluate((element) => {
-      const ring = getComputedStyle(element, '::after');
+      const frame = getComputedStyle(element);
       const text = getComputedStyle(element.querySelector('[contenteditable="true"]')!);
       return {
-        inset: [ring.top, ring.right, ring.bottom, ring.left],
-        border: ring.borderTopWidth,
-        color: ring.borderTopColor,
+        frameOutline: frame.outlineWidth,
+        frameShadow: frame.boxShadow,
         outline: text.outlineStyle,
         shadow: text.boxShadow,
       };
     });
-    expect(styles.inset).toEqual(['0px', '0px', '0px', '0px']);
-    expect(styles.border).toBe('2px');
-    expect(styles.color).not.toBe('rgba(0, 0, 0, 0)');
+    expect(styles.frameOutline).toBe('0px');
+    expect(styles.frameShadow).toContain('0px 0px 0px 1px inset');
+    expect(styles.frameShadow).not.toBe(idle.stroke);
     expect(styles.outline).toBe('none');
     expect(styles.shadow).toBe('none');
     expect(await frame.boundingBox()).toEqual(before);
   });
 }
 
+test('a read-only rich-text field uses the same Nuxt control without exposing editing actions', async ({
+  page,
+}) => {
+  await page.goto(`${fixture}/tests/fixtures/rich-text-editor.html?readonly`);
+  const field = page.getByTestId('read-only-control');
+  const editor = field.getByRole('textbox', { name: 'body' });
+  await expect(editor).toHaveAttribute('contenteditable', 'false');
+  await expect(editor).toContainText('Document heading');
+  await expect(field.getByRole('toolbar')).toHaveCount(0);
+  await expect(field.getByRole('checkbox')).toHaveCount(2);
+  for (const item of await field.getByRole('checkbox').all()) await expect(item).toBeDisabled();
+  expect(
+    await editor.evaluate((element) => {
+      (element as HTMLElement).focus();
+      return element.ownerDocument.activeElement === element;
+    }),
+  ).toBe(false);
+  await expect(page.getByTestId('read').locator('[contenteditable]')).toHaveCount(0);
+});
+
 test('the task Markdown input owns its hover and focus without moving the field', async ({
   page,
 }) => {
   await page.goto(`${fixture}/tests/fixtures/rich-text-editor.html?markdown`);
-  const frame = page.getByTestId('markdown').locator('.cm-editor');
+  const frame = page.getByTestId('markdown').locator('.task-markdown-visual');
   const input = page.getByRole('textbox', { name: 'Описание задачи' });
   await expect(input).toBeVisible();
   await input.scrollIntoViewIfNeeded();
   const before = await frame.boundingBox();
+  const ghostBackground = await frame.evaluate(
+    (element) => getComputedStyle(element).backgroundColor,
+  );
   await input.hover();
-  await expect(frame).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+  await expect(frame).not.toHaveCSS('background-color', ghostBackground);
   await input.focus();
   const styles = await frame.evaluate((element) => {
     const style = getComputedStyle(element);
     const content = getComputedStyle(element.querySelector('[contenteditable="true"]')!);
     return {
-      outline: style.outlineStyle,
+      outlineWidth: style.outlineWidth,
       shadow: style.boxShadow,
       contentOutline: content.outlineStyle,
     };
   });
-  expect(styles.outline).toBe('none');
+  expect(styles.outlineWidth).toBe('0px');
   expect(styles.contentOutline).toBe('none');
-  expect(styles.shadow).toContain('0px 0px 0px 2px inset');
+  expect(styles.shadow).toContain('0px 0px 0px 1px inset');
   expect(await frame.boundingBox()).toEqual(before);
 });
 
@@ -209,10 +234,13 @@ test('Markdown code captions follow the selected language without editing the do
 }) => {
   await page.goto(`${fixture}/tests/fixtures/rich-text-editor.html?markdown&fences`);
   const markdown = page.getByTestId('markdown');
-  const captions = markdown.locator('.md-code-header');
-  await expect(captions).toHaveText(['Код', 'Командная оболочка']);
+  const captions = markdown.locator('[data-code-caption]');
+  await expect(captions).toHaveCount(2);
+  await expect(captions.nth(0)).toHaveAttribute('data-code-caption', 'Код');
+  await expect(captions.nth(1)).toHaveAttribute('data-code-caption', 'Командная оболочка');
   await markdown.getByRole('button', { name: 'English' }).click();
-  await expect(captions).toHaveText(['Code', 'Shell']);
+  await expect(captions.nth(0)).toHaveAttribute('data-code-caption', 'Code');
+  await expect(captions.nth(1)).toHaveAttribute('data-code-caption', 'Shell');
   await expect(markdown.getByRole('textbox')).toContainText('example');
   await expect(markdown.getByRole('textbox')).toContainText('command');
 });

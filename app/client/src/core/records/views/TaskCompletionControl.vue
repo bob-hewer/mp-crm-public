@@ -2,6 +2,8 @@
 import { translateUi } from '@core/i18n/ui-text';
 
 import { computed } from 'vue';
+import UCheckbox from '@nuxt/ui/components/Checkbox.vue';
+import { fieldFocusClasses } from '@core/fields/field-theme';
 
 const props = defineProps<{
   completed: boolean;
@@ -20,50 +22,16 @@ const accessibleLabel = computed(() =>
 );
 </script>
 <template>
-  <button
-    type="button"
-    role="checkbox"
-    class="task-completion"
-    :aria-checked="cancelled ? 'mixed' : completed"
+  <UCheckbox
+    :model-value="cancelled ? 'indeterminate' : completed"
+    size="sm"
+    color="neutral"
+    indeterminate-icon="i-tabler-check"
+    :ui="{ base: fieldFocusClasses.button }"
+    class="shrink-0"
     :disabled="disabled"
     :aria-label="accessibleLabel"
     :title="accessibleLabel"
-    @click="emit('change', cancelled ? false : !completed)"
-  >
-    <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
-      <rect
-        x=".5"
-        y=".5"
-        width="15"
-        height="15"
-        rx="4"
-        :fill="completed || cancelled ? '#999999' : 'none'"
-        :stroke="completed || cancelled ? '#999999' : 'var(--line-strong)'"
-      />
-      <path
-        v-if="completed || cancelled"
-        d="m4 8 2.6 2.6 5.4-5.4"
-        fill="none"
-        stroke="#000000"
-        stroke-width="1.8"
-        stroke-linecap="round"
-        stroke-linejoin="round"
-      />
-    </svg>
-  </button>
+    @update:model-value="emit('change', !cancelled && $event === true)"
+  />
 </template>
-<style scoped>
-.task-completion {
-  display: inline-grid;
-  place-items: center;
-  flex: none;
-  padding: 0;
-  background: transparent;
-  border: 0;
-  border-radius: 4px;
-}
-.task-completion:focus-visible {
-  outline: 2px solid var(--ui-primary);
-  outline-offset: 2px;
-}
-</style>

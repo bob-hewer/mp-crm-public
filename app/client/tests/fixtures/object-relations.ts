@@ -8,8 +8,11 @@ import ui from '@nuxt/ui/vue-plugin';
 import UApp from '@nuxt/ui/components/App.vue';
 import EntityEditor from '@platform/configuration/views/EntityEditor.vue';
 import ConfigurationSaveStatus from '@platform/configuration/views/ConfigurationSaveStatus.vue';
+import PageMessageHost from '@core/ui/PageMessageHost.vue';
+import NotificationHost from '@core/ui/NotificationHost.vue';
 import { createRuntime } from '../../src/bootstrap/runtime';
 import { field, object } from '../unit/fixtures';
+import { ApiError } from '@core/http/errors';
 import type { IHttpClient } from '@core/http/i-http-client';
 import { metadataPort, preferencesPort, resourcesPort } from '@core/runtime/ports';
 import { MetadataApi } from '@core/metadata/metadata-api';
@@ -34,7 +37,7 @@ import {
 
 // This fixture owns its entire transport and persists only in this browser tab.
 const storageKey = 'object-relations-authoring';
-const initial: ConfigurationBundle = {
+let initial: ConfigurationBundle = {
   formatVersion: 1,
   entities: [
     {
@@ -110,7 +113,44 @@ const initial: ConfigurationBundle = {
     },
   },
 };
-if (new URLSearchParams(location.search).has('legacy-polymorphic')) {
+const scenario = new URLSearchParams(location.search);
+if (scenario.has('option-catalog')) {
+  initial = {
+    ...initial,
+    formatVersion: 2,
+    catalogs: [
+      {
+        id: '00000000-0000-4000-8000-000000000001',
+        key: 'urgency',
+        label: 'Urgency',
+        active: true,
+        items: [
+          {
+            id: '00000000-0000-4000-8000-000000000002',
+            key: 'high',
+            label: 'High',
+            active: true,
+            order: 0,
+          },
+        ],
+      },
+    ],
+  };
+}
+if (scenario.has('duplicate-set')) {
+  const order = initial.entities.find((entity) => entity.key === 'Order')!;
+  order.fields['code'] = { type: 'short_text' };
+  initial.translations['ru']!.entities.Order!.fields['code'] = 'Код';
+}
+if (scenario.has('legacy-formula')) {
+  const contact = initial.entities.find((entity) => entity.key === 'Contact')!;
+  contact.fields['duration'] = {
+    type: 'integer',
+    formula: { enabled: true, expression: 'elapsedSeconds(datetimeValue("2026-12-07T10:00:00Z"))' },
+  };
+  initial.translations['ru']!.entities.Contact!.fields['duration'] = 'Длительность';
+}
+if (scenario.has('legacy-polymorphic')) {
   const service = initial.entities.find((entity) => entity.key === 'ServiceItem')!;
   service.fields['context'] = { type: 'relation', storage: 'relation' };
   service.relations = {
@@ -120,6 +160,52 @@ if (new URLSearchParams(location.search).has('legacy-polymorphic')) {
       allowedTargets: ['Order', 'Project'],
     },
   };
+}
+if (scenario.has('expression-rollup')) {
+  const order = initial.entities.find((entity) => entity.key === 'Order')!;
+  const service = initial.entities.find((entity) => entity.key === 'ServiceItem')!;
+  order.fields['serviceItems'] = { type: 'relation_many', storage: 'relation' };
+  order.relations!['serviceItems'] = {
+    kind: 'one_to_many',
+    sourceField: 'serviceItems',
+    target: 'ServiceItem',
+  };
+  service.fields['netPrice'] = { type: 'expression', config: { source: '7 / 2' } };
+  service.fields['code'] = { type: 'expression', config: { source: '"service"' } };
+  initial.translations['ru']!.entities.Order!.fields['serviceItems'] = 'Работы по заказу';
+  initial.translations['ru']!.entities.ServiceItem!.fields['netPrice'] = 'Цена без налога';
+  initial.translations['ru']!.entities.ServiceItem!.fields['code'] = 'Код услуги';
+}
+if (scenario.has('allocation-validation')) {
+  const serviceItem = initial.entities.find((entity) => entity.key === 'ServiceItem')!;
+  serviceItem.fields['amount'] = { type: 'currency' };
+  serviceItem.fields['dueAmount'] = { type: 'expression', config: { source: '[amount]' } };
+  initial.entities.push(
+    {
+      formatVersion: 2,
+      key: 'PaymentItem',
+      titleField: 'name',
+      fields: {
+        name: { type: 'short_text' },
+        amount: { type: 'currency' },
+        serviceItem: { type: 'relation', storage: 'relation' },
+      },
+      relations: {
+        serviceItem: { kind: 'many_to_one', sourceField: 'serviceItem', target: 'ServiceItem' },
+      },
+    },
+    {
+      formatVersion: 2,
+      key: 'Payment',
+      titleField: 'name',
+      fields: {
+        name: { type: 'short_text' },
+        status: { type: 'enum', config: { options: ['DRAFT', 'COMPLETED'] } },
+        items: { type: 'relation_many', storage: 'relation' },
+      },
+      relations: { items: { kind: 'one_to_many', sourceField: 'items', target: 'PaymentItem' } },
+    },
+  );
 }
 const stored = sessionStorage.getItem(storageKey);
 let current = stored ? exportSchema.parse(JSON.parse(stored)) : { revision: '1', bundle: initial };
@@ -134,6 +220,13 @@ const http: IHttpClient = {
         fieldSettingsPolicy: {},
         types: [
           { key: 'short_text', formula: false },
+          { key: 'string_array', formula: false },
+          { key: 'multi_url', formula: false },
+          { key: 'integer', formula: true },
+          { key: 'uuid', formula: false },
+          { key: 'auto_number', formula: false },
+          { key: 'expression', formula: false },
+          { key: 'rollup', formula: false },
           { key: 'relation', formula: false },
           { key: 'relation_many', formula: false },
         ],
@@ -174,9 +267,20 @@ const http: IHttpClient = {
       if (!entity) throw new Error(`Unknown fixture object ${key}`);
       return decoder.parse({
         ...object(
-          Object.entries(entity.fields).map(([key, source]) =>
-            field(key, source.type, { config: source.config ?? {} }),
-          ),
+          Object.entries(entity.fields).map(([fieldKey, source]) => {
+            const numericExpression = key === 'ServiceItem' && fieldKey === 'netPrice';
+            return field(fieldKey, source.type, {
+              resultType:
+                key === 'ServiceItem' && fieldKey === 'dueAmount'
+                  ? 'currency'
+                  : numericExpression
+                    ? 'decimal'
+                    : source.type === 'expression'
+                      ? 'short_text'
+                      : source.type,
+              config: { ...source.config, ...(numericExpression ? { precision: 12 } : {}) },
+            });
+          }),
         ),
         key,
         titleField: entity.titleField,
@@ -197,6 +301,34 @@ const http: IHttpClient = {
     const body = options?.body;
     if (path.endsWith('/configuration/resources')) {
       const bundle = applyFixtureResources(current, body);
+      if (
+        scenario.has('duplicate-set') &&
+        bundle.entities
+          .find((entity) => entity.key === 'Order')
+          ?.indexes?.some(
+            (index) =>
+              index.unique &&
+              index.fields.length === 2 &&
+              index.fields.includes('name') &&
+              index.fields.includes('assignee'),
+          )
+      ) {
+        throw new ApiError(
+          422,
+          'UNIQUE_SET_DUPLICATE',
+          'Existing records have the same combination of values for name, assignee.',
+          undefined,
+          {
+            fields: ['name', 'assignee'],
+            validationMessage: {
+              field: 'indexes',
+              row: null,
+              key: 'uniqueSetDuplicateValues',
+              values: ['name, assignee'],
+            },
+          },
+        );
+      }
       current = { revision: String(Number(current.revision) + 1), bundle: cloneJson(bundle) };
       sessionStorage.setItem(storageKey, JSON.stringify(current));
       return decoder.parse({
@@ -298,7 +430,10 @@ runtime.cache.setQueryData(sessionKey, {
     values: { displayName: 'Проверка редактора', isSystemAdministrator: true },
   },
 });
-const app = createApp({ render: () => h(UApp, {}, { default: () => h(Harness) }) });
+const app = createApp({
+  render: () =>
+    h(UApp, {}, { default: () => h(NotificationHost, {}, () => [h(Harness), h(PageMessageHost)]) }),
+});
 app.use(createPinia());
 app.use(VueQueryPlugin, { queryClient: runtime.cache });
 runtime.install(app);
@@ -308,7 +443,10 @@ app.provide(resourcesPort, new ResourcesApi(http));
 app.provide(preferencesPort, new PreferencesApi(http));
 const router = createRouter({
   history: createMemoryHistory(),
-  routes: [{ path: '/', component: Harness }],
+  routes: [
+    { path: '/', component: Harness },
+    { path: '/catalogs', name: 'catalogs', component: Harness },
+  ],
 });
 app.use(router);
 app.use(ui);

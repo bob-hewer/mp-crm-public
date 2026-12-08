@@ -5,18 +5,23 @@ import { defineComponent, h, ref } from 'vue';
 import { QueryClient, VueQueryPlugin } from '@tanstack/vue-query';
 import { resourcesPort } from '@core/runtime/ports';
 import { useLabels } from '@core/i18n/use-labels';
+import { fieldTextForLocale, provideUiText, translateUi, useUiText } from '@core/i18n/ui-text';
+import { presentationFilters, refreshPresentation } from '@core/query/presentation-invalidation';
 import { translationsSchema } from '@core/resources/contracts';
 import { objectSchema } from '@core/metadata/contracts';
 import { field, object } from './fixtures';
 
 const state = vi.hoisted(() => ({
+  authenticated: { value: true },
   preferences: { value: undefined as unknown },
   values: { value: { language: 'ru', timeZone: 'UTC' } },
 }));
 vi.mock('@core/preferences/use-preferences', () => ({
   usePreferences: () => ({ data: state.preferences, values: state.values }),
 }));
-vi.mock('@core/auth/use-session', () => ({ useSession: () => ({ authenticated: ref(true) }) }));
+vi.mock('@core/auth/use-session', () => ({
+  useSession: () => ({ authenticated: state.authenticated }),
+}));
 afterEach(() => vi.restoreAllMocks());
 
 it('accepts optional default label keys in published field metadata', () => {
@@ -111,6 +116,80 @@ it('loads the chosen language once, reuses it across views and refreshes on publ
   first.unmount();
   second.unmount();
   cache.clear();
+});
+
+it('shares text interpolation, locale and published overrides with component and non-component callers', async () => {
+  state.authenticated = ref(false);
+  state.preferences = ref({ version: 1 });
+  state.values = ref({ language: 'ru-RU', timeZone: 'Europe/Moscow' });
+  const cache = new QueryClient();
+  const value = '<em>$& {value3} @:app</em>';
+  let published: Record<string, string> = {
+    'ui.authSignInToMPCRM':
+      'Sign in | @:app \\ {{ expression }} with {value2} and {value1}; {value3}',
+    'ui.queue.outcome.checkpoint': '',
+    arbitrary: 'Not a UI key',
+  };
+  // The endpoint may serve the English projection for an unpublished locale.
+  const translations = vi.fn(async () => ({ locale: 'en', common: published, entities: {} }));
+  const Child = defineComponent({
+    setup() {
+      const t = useUiText();
+      return () => h('p', t('authSignInToMPCRM', value, '$1'));
+    },
+  });
+  const root = mount(
+    defineComponent({
+      setup() {
+        const labels = useLabels();
+        provideUiText(labels.t, () => labels.locale.value);
+        return () =>
+          h('section', { 'data-time-zone': labels.timeZone.value }, [
+            h(Child),
+            h('span', labels.t('authSignInToMPCRM', value, '$1')),
+          ]);
+      },
+    }),
+    {
+      global: {
+        plugins: [[VueQueryPlugin, { queryClient: cache }]],
+        provide: { [resourcesPort as symbol]: { translations } },
+      },
+    },
+  );
+  try {
+    expect(translations).not.toHaveBeenCalled();
+    expect(root.get('p').text()).toBe(`Авторизация ${value}`);
+    expect(root.get('span').text()).toBe(root.get('p').text());
+    expect(root.attributes('data-time-zone')).toBe('Europe/Moscow');
+    state.authenticated.value = true;
+    await flushPromises();
+    const expected = `Sign in | @:app \\ {{ expression }} with $1 and ${value}; {value3}`;
+    expect(root.get('p').text()).toBe(expected);
+    expect(root.find('em').exists()).toBe(false);
+    expect(translateUi('authSignInToMPCRM', value, '$1')).toBe(expected);
+    expect(fieldTextForLocale('ru', 'authSignInToMPCRM', value, '$1')).toBe(expected);
+    expect(fieldTextForLocale('en-US', 'authSignInToMPCRM', 'CRM')).toBe('Sign in to CRM');
+    expect(translateUi('automationsExpression')).toBe('{{ выражение }}');
+    expect(translateUi('queue.outcome.checkpoint')).toBe('');
+    expect(translateUi('arbitrary')).toBe('arbitrary');
+
+    const englishPublication = presentationFilters(['i18n/en/common.json'])!;
+    published = { 'ui.authSignInToMPCRM': 'Published {value1}' };
+    await refreshPresentation(cache, englishPublication);
+    await flushPromises();
+    expect(root.get('p').text()).toBe(`Published ${value}`);
+    expect(translateUi('queue.outcome.checkpoint')).toBe('Контрольная точка сохранена');
+
+    state.authenticated.value = false;
+    await flushPromises();
+    expect(root.get('p').text()).toBe(`Авторизация ${value}`);
+    expect(translateUi('authSignInToMPCRM', 'CRM')).toBe('Авторизация CRM');
+  } finally {
+    root.unmount();
+    cache.clear();
+    state.authenticated = { value: true };
+  }
 });
 
 it('localizes managed schedule defaults across languages without renaming colliding user fields', async () => {

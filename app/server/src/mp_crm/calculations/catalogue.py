@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 
 from mp_crm.calculations.condition_contract import calculation_conditions
 from mp_crm.calculations.errors import CalculationError, CalculationLimitError
+from mp_crm.calculations.excel import compile_excel
 from mp_crm.calculations.parser import parse
 from mp_crm.calculations.paths import resolve_path
 from mp_crm.calculations.type_checker import check, compatible, kind
@@ -18,8 +19,10 @@ from mp_crm.relations.active_targets import active_targets
 from mp_crm.relations.graph import PreparedRelations, RelationGraph
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Callable, Sequence
 
+    from mp_crm.calculations.excel import ExcelExpression
+    from mp_crm.calculations.expression_template import ExpressionTemplate
     from mp_crm.calculations.paths import CalculationPath, PathStep
     from mp_crm.calculations.specs import CalculationSpec
     from mp_crm.calculations.type_checker import CheckedProgram
@@ -46,6 +49,8 @@ class CalculationNode:
     dependencies: frozenset[tuple[str, str]]
     filter_definition: ObjectDefinition | None = None
     filters: tuple[FilterNode, ...] = ()
+    tag_programs: tuple[tuple[str, CheckedProgram], ...] = ()
+    excel: ExcelExpression | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -240,7 +245,14 @@ class CalculationCatalogue(PublishedGraph):
         self._visiting.add(address)
         result, node = self._compile_field(object_key, field)
         expanded = set(node.dependencies)
-        clock_dependent = ("elapsedSeconds" in node.spec.expression) or any(
+        formula_source = node.spec.authored_expression
+        # Older publications inferred clock dependence from their source spelling.
+        has_clock_call = (
+            node.program is not None and node.program.clock_dependent
+            if formula_source.strict_arithmetic
+            else "elapsedSeconds" in formula_source.source
+        )
+        clock_dependent = has_clock_call or any(
             isinstance(item, DynamicFilter)
             and item.operand.context
             in {"current_date", "current_datetime", "current_year"}
@@ -312,8 +324,20 @@ class CalculationCatalogue(PublishedGraph):
         path: CalculationPath | None = None
         filter_definition: ObjectDefinition | None = None
         filters: tuple[FilterNode, ...] = ()
-        if spec.kind == "formula":
-            program = check(parse(spec.expression), reference)
+        tag_programs: dict[str, CheckedProgram] = {}
+        excel = None
+        if spec.template is not None:
+            tag_programs = _expression_programs(spec.template, reference, paths)
+            excel = _compile_excel_template(spec.template, reference, tag_programs)
+            result_type = excel.result if excel is not None else "short_text"
+            result = replace(
+                field,
+                result_type=result_type,
+                result_config={"precision": 12} if result_type == "decimal" else {},
+                query_search=field.query_search and result_type == "short_text",
+            )
+        elif spec.kind == "formula":
+            program = check(parse(spec.authored_expression.program_source), reference)
             if not compatible(program.result, kind(field.type)):
                 error_message = "Formula result type differs from the field type"
                 raise CalculationError(error_message)
@@ -353,6 +377,8 @@ class CalculationCatalogue(PublishedGraph):
             frozenset(dependencies),
             filter_definition,
             filters,
+            tuple(tag_programs.items()),
+            excel,
         )
         return result, node
 
@@ -445,6 +471,54 @@ class CalculationCatalogue(PublishedGraph):
         return frozenset(key for key, _ in self.nodes if key in result)
 
 
+def _compile_excel_template(
+    template: ExpressionTemplate,
+    reference: Callable[[str], str],
+    programs: dict[str, CheckedProgram],
+) -> ExcelExpression | None:
+    if template.source is None:
+        return None
+    tag_types = {
+        tag.id: kind(reference(tag.path))
+        if tag.kind == "field"
+        else programs[tag.id].result
+        if tag.kind == "formula"
+        else "number"
+        if tag.kind == "number"
+        else "string"
+        for tag in template.tags
+    }
+    return compile_excel(template.source, tag_types)
+
+
+def _expression_programs(
+    template: ExpressionTemplate,
+    reference: Callable[[str], str],
+    paths: dict[str, CalculationPath],
+) -> dict[str, CheckedProgram]:
+    programs: dict[str, CheckedProgram] = {}
+    for tag in template.tags:
+        if tag.kind == "date":
+            reference("createdAt")
+        elif tag.kind == "field":
+            if kind(reference(tag.path)) == "array":
+                message = "Expression tags require scalar values"
+                raise CalculationError(message)
+            if tag.mode == "copy_on_relation_change" and not paths[tag.path].steps:
+                message = "A relation-change tag requires a relation path"
+                raise CalculationError(message)
+        elif tag.kind == "formula":
+            if "elapsedSeconds" in tag.expression:
+                message = "A stored expression cannot use elapsedSeconds"
+                raise CalculationError(message)
+            program = check(parse(tag.expression), reference)
+            if program.result == "array":
+                message = "Expression tags require scalar values"
+                raise CalculationError(message)
+            programs[tag.id] = program
+    return programs
+
+
 def _index_dependents(
     nodes: dict[tuple[str, str], CalculationNode],
 ) -> dict[tuple[str, str], tuple[CalculationDependent, ...]]:
@@ -509,7 +583,9 @@ def derived_result(
         raise CalculationError(error_message)
     field_type = source.value_type
     config = dict(
-        source.result_config if source.type in {"lookup", "rollup"} else source.config
+        source.result_config
+        if source.type in {"lookup", "rollup", "expression"}
+        else source.config
     )
     if spec.kind == "lookup":
         return _lookup_result(path, field_type, config)
@@ -523,6 +599,8 @@ def _lookup_result(
         return field_type, config
     result = {
         "short_text": "string_array",
+        "uuid": "string_array",
+        "auto_number": "string_array",
         "long_text": "string_array",
         "url": "multi_url",
         "email": "multi_email",

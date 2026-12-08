@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import URadioGroup from '@nuxt/ui/components/RadioGroup.vue';
+import UFormField from '@nuxt/ui/components/FormField.vue';
+import NumericInput from '@core/fields/views/NumericInput.vue';
 import { translateUi, useUiText } from '@core/i18n/ui-text';
 import { computed, ref, useId, watch } from 'vue';
 import { useQuery, useQueryClient } from '@tanstack/vue-query';
@@ -398,13 +401,12 @@ defineExpose({ dirty, save });
                 />
               </td>
               <td>
-                <input
-                  type="radio"
-                  name="default-pipeline"
-                  :checked="model.isDefault"
+                <URadioGroup
+                  :model-value="model.isDefault ? model.id : undefined"
+                  :items="[{ value: model.id, label: uiText('settingsDefaultValue1', model.name) }]"
+                  :ui="{ label: 'sr-only' }"
                   :disabled="!model.active"
-                  :aria-label="uiText('settingsDefaultValue1', model.name)"
-                  @change="makeDefault(model.id)"
+                  @update:model-value="makeDefault(model.id)"
                 />
               </td>
               <td>{{ model.stages.length }}</td>
@@ -415,31 +417,36 @@ defineExpose({ dirty, save });
       </div>
       <template v-else-if="selected">
         <div class="pipeline-model-settings">
-          <label class="field">
-            <span>{{ uiText('label') }}</span>
+          <UFormField
+            :label="uiText('label')"
+            :error="!selected.name.trim() ? validationError : undefined"
+            :ui="{ error: 'sr-only' }"
+          >
             <UInput
+              class="w-full"
               v-model="selected.name"
               :aria-invalid="!selected.name.trim() || undefined"
               :aria-describedby="!selected.name.trim() ? validationId : undefined"
             />
-          </label>
+          </UFormField>
           <WipSettings
             :target="selected"
             v-model:stages="selected.stages"
             @change="Object.assign(selected!, $event)"
           />
-          <label class="field"
-            ><span>{{ uiText('settingsSuccessButton') }}</span
-            ><UInput v-model="selected.successLabel"
-          /></label>
-          <label class="field"
-            ><span>{{ uiText('settingsCancellationButton') }}</span
-            ><UInput v-model="selected.failureLabel"
-          /></label>
-          <label class="field"
-            ><span>{{ uiText('settingsReopenButton') }}</span
-            ><UInput v-model="selected.reopenLabel" :aria-label="uiText('settingsReopenButton')"
-          /></label>
+          <UFormField :label="uiText('settingsSuccessButton')">
+            <UInput class="w-full" v-model="selected.successLabel" />
+          </UFormField>
+          <UFormField :label="uiText('settingsCancellationButton')">
+            <UInput class="w-full" v-model="selected.failureLabel" />
+          </UFormField>
+          <UFormField :label="uiText('settingsReopenButton')">
+            <UInput
+              class="w-full"
+              v-model="selected.reopenLabel"
+              :aria-label="uiText('settingsReopenButton')"
+            />
+          </UFormField>
         </div>
         <div class="pipeline-toolbar">
           <div class="flex gap-1">
@@ -564,30 +571,35 @@ defineExpose({ dirty, save });
           />
           <section v-if="stage" class="pipeline-details">
             <h3 class="font-semibold">{{ uiText('settingsGeneralInformation') }}</h3>
-            <label class="field"
-              ><span>{{ uiText('pipelinesStageName') }}</span
-              ><UInput v-model="stage.label" :aria-label="uiText('pipelinesStageName')"
-            /></label>
+            <UFormField :label="uiText('pipelinesStageName')">
+              <UInput
+                class="w-full"
+                v-model="stage.label"
+                :aria-label="uiText('pipelinesStageName')"
+              />
+            </UFormField>
             <div class="pipeline-form-pair">
               <div class="field">
                 <span>{{ uiText('color') }}</span
                 ><ColorPicker v-model="stage.color" :label="uiText('pipelinesStageColor')" />
               </div>
-              <label class="field"
-                ><span>{{ uiText('order') }}</span
-                ><UInput
-                  v-model.number="stage.order"
-                  type="number"
+              <UFormField :label="uiText('order')">
+                <NumericInput
+                  class="w-full"
+                  :model-value="String(stage.order)"
+                  @update:model-value="stage.order = Number($event)"
                   :aria-label="uiText('settingsStageOrder')"
-              /></label>
+                />
+              </UFormField>
             </div>
-            <label class="field"
-              ><span>{{ uiText('settingsStatusValue') }}</span
-              ><UInput
+            <UFormField :label="uiText('settingsStatusValue')">
+              <UInput
+                class="w-full"
                 :model-value="stage.key"
                 :aria-label="uiText('settingsStatusValue')"
                 disabled
-            /></label>
+              />
+            </UFormField>
             <div class="pipeline-option-row">
               <UCheckbox
                 :model-value="stage.role === 'start'"
@@ -599,39 +611,54 @@ defineExpose({ dirty, save });
             </div>
           </section>
           <section v-else-if="transition && selected" class="pipeline-details">
-            <label class="field">
-              <span
-                >{{ uiText('settingsTransitionName') }}
-                <small class="font-normal text-muted">{{ uiText('settingsOptional') }}</small></span
-              >
+            <UFormField
+              size="md"
+              :label="uiText('settingsTransitionName')"
+              :hint="uiText('settingsOptional')"
+              :help="uiText('settingsLeaveBlankToUseTheNamesOf')"
+            >
               <UInput
+                class="w-full"
                 v-model="transition.name"
                 :placeholder="automaticTransitionName(selected, transition)"
                 :aria-label="uiText('settingsTransitionName')"
               />
-              <small class="text-muted">{{ uiText('settingsLeaveBlankToUseTheNamesOf') }}</small>
-            </label>
+            </UFormField>
             <div
               class="pipeline-form-pair"
               role="group"
               :aria-label="uiText('settingsTransitionStages')"
             >
-              <label class="field"
-                ><span>{{ uiText('settingsFromStage') }}</span
-                ><USelect
+              <UFormField
+                :label="uiText('settingsFromStage')"
+                :error="
+                  transition.fromStageId === transition.toStageId ? validationError : undefined
+                "
+                :ui="{ error: 'sr-only' }"
+              >
+                <USelect
+                  class="w-full"
                   v-model="transition.fromStageId"
                   :items="sourceStageOptions"
                   :aria-describedby="validationError ? itemValidationId : undefined"
                   :aria-label="uiText('settingsFromStage')"
-              /></label>
-              <label class="field"
-                ><span>{{ uiText('settingsToStage') }}</span
-                ><USelect
+                />
+              </UFormField>
+              <UFormField
+                :label="uiText('settingsToStage')"
+                :error="
+                  transition.fromStageId === transition.toStageId ? validationError : undefined
+                "
+                :ui="{ error: 'sr-only' }"
+              >
+                <USelect
+                  class="w-full"
                   v-model="transition.toStageId"
                   :items="stageOptions"
                   :aria-describedby="validationError ? itemValidationId : undefined"
                   :aria-label="uiText('settingsToStage')"
-              /></label>
+                />
+              </UFormField>
             </div>
             <div class="pipeline-option-row">
               <UCheckbox v-model="transition.active" :label="uiText('settingsActiveTransition')" />
@@ -659,16 +686,16 @@ defineExpose({ dirty, save });
               @update:model-value="addRequirement(String($event))"
             />
           </section>
-          <label v-if="stage" class="field">
-            <span>{{ uiText('settingsRequiredFieldsForExit') }}</span>
+          <UFormField v-if="stage" :label="uiText('settingsRequiredFieldsForExit')">
             <USelect
+              class="w-full"
               multiple
               :model-value="stage.exitRequiredFields ?? []"
               :items="fieldOptions"
               :placeholder="uiText('settingsSelectFields')"
               @update:model-value="stage.exitRequiredFields = $event"
             />
-          </label>
+          </UFormField>
           <section v-if="metadata.data.value" class="space-y-2">
             <h3 class="font-semibold">
               {{ uiText('settingsConditionsFor') }}
@@ -735,16 +762,16 @@ defineExpose({ dirty, save });
               size="sm"
               ><AppIcon name="plus" :size="14" />{{ uiText('pipelinesCreateAutomation') }}</UButton
             >
-            <label v-if="stage" class="field">
-              <span>{{ uiText('settingsAutomationsOnExit') }}</span>
+            <UFormField v-if="stage" :label="uiText('settingsAutomationsOnExit')">
               <USelect
+                class="w-full"
                 multiple
                 :model-value="stage.exitWorkflowIds ?? []"
                 :items="workflowOptions"
                 :placeholder="uiText('settingsSelectAutomations')"
                 @update:model-value="stage.exitWorkflowIds = $event"
               />
-            </label>
+            </UFormField>
           </section></div
       ></template>
       <template #footer
@@ -817,7 +844,7 @@ defineExpose({ dirty, save });
 }
 .pipeline-model-settings {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  grid-template-columns: repeat(auto-fit, min(100%, var(--settings-field-width)));
   gap: 16px;
   padding: 8px 20px 20px;
 }
@@ -833,7 +860,7 @@ defineExpose({ dirty, save });
 }
 .pipeline-form-pair {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, min(100%, var(--settings-field-width)));
   gap: 16px;
 }
 .pipeline-option-row {

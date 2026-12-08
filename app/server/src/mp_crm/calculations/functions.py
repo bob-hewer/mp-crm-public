@@ -58,12 +58,14 @@ def _right(values: tuple[object, ...]) -> str:
     return value[-size:] if size else ""
 
 
-def _elapsed_seconds(values: tuple[object, ...]) -> int:
+def _elapsed_seconds(
+    values: tuple[object, ...], evaluation_time: datetime | None = None
+) -> int:
     value = values[0]
     if not isinstance(value, datetime) or value.tzinfo is None:
         message = "elapsedSeconds requires a timezone-aware datetime"
         raise CalculationError(message)
-    return max(0, int((datetime.now(UTC) - value).total_seconds()))
+    return max(0, int(((evaluation_time or datetime.now(UTC)) - value).total_seconds()))
 
 
 _HANDLERS: dict[str, Callable[[tuple[object, ...]], object]] = {
@@ -92,11 +94,15 @@ _HANDLERS: dict[str, Callable[[tuple[object, ...]], object]] = {
 FUNCTIONS = frozenset(_HANDLERS)
 
 
-def invoke(name: str, values: tuple[object, ...]) -> object:
+def invoke(
+    name: str, values: tuple[object, ...], *, evaluation_time: datetime | None = None
+) -> object:
     handler = _HANDLERS.get(name)
     if handler is None:
         message = "Unknown formula function"
         raise CalculationError(message)
     if name != "coalesce" and any(value is None for value in values):
         return None
+    if name == "elapsedSeconds":
+        return _elapsed_seconds(values, evaluation_time)
     return handler(values)

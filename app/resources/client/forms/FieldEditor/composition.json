@@ -1,5 +1,8 @@
 {
   "default": ["general", "formula", "storage", "typeConfig", "defaultValue"],
+  "uuid": ["general", "typeConfig"],
+  "auto_number": ["general", "typeConfig"],
+  "expression": ["general", "typeConfig"],
   "lookup": ["general", "calculation", "storage"],
   "rollup": ["general", "calculation", "storage"],
   "relation": ["general"],

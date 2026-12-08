@@ -90,7 +90,7 @@ for (const mobile of [false, true])
       ).toBe(true);
       await expect(credentials).not.toBeChecked();
       await page.getByText('Поля объекта', { exact: true }).click();
-      const fields = page.locator('details');
+      const fields = page.getByRole('group', { name: 'Поля объекта', exact: true });
       await expect(fields.getByRole('checkbox').first()).toBeDisabled();
       await fields.getByRole('checkbox').last().uncheck();
       await conflict.check();
@@ -260,7 +260,7 @@ for (const mobile of [false, true])
         buffer: Buffer.from('zip'),
       });
       await page.getByText('Поля объекта', { exact: true }).click();
-      const fields = page.locator('details');
+      const fields = page.getByRole('group', { name: 'Поля объекта', exact: true });
       const local = fields.getByRole('checkbox', { name: 'localName' }),
         archived = fields.getByRole('checkbox', { name: 'archivedName' });
       await expect(local).toBeDisabled();

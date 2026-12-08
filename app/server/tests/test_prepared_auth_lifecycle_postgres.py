@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import logging
 import os
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 from datetime import timedelta
 from http import HTTPStatus
 from typing import TYPE_CHECKING, cast
@@ -22,10 +23,13 @@ from mp_crm.core.cache.i_backend import CacheBackendError
 from mp_crm.core.config import Settings
 from mp_crm.core.configuration.backup_archive import encode_archive
 from mp_crm.core.configuration.backup_resources import pack_json
+from mp_crm.core.configuration.errors import ConfigurationUnavailableError
 from mp_crm.core.contracts import IUnitOfWork
 from mp_crm.core.execution.profiling import request_profile
 from mp_crm.core.identity.i_account_repository import IAccountRepository
+from mp_crm.orm.auth.prepared_runtime import PreparedAuthRuntime
 from mp_crm.orm.auth.session_repository import SessionRepository
+from mp_crm.orm.execution.tables import cache_revisions
 from mp_crm.security.auth_tokens import token_digest
 from mp_crm.security.utc_clock import UtcClock
 from tests.prepared_cache_support import capture_request_sql
@@ -39,11 +43,13 @@ from tests.test_collaboration_http import KEY, definition
 from tests.test_identity_postgres import password_value, run_identity_scenario
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncGenerator, Sequence
+    from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping, Sequence
 
     from dishka import AsyncContainer
 
     from mp_crm.core.auth.models import StoredSession
+    from mp_crm.orm.cache_revision_observer import RevisionReader
+    from mp_crm.orm.execution.cache_revisions import CacheDomain
     from tests.test_identity_postgres import IdentityHarness
 
 pytestmark = pytest.mark.integration
@@ -161,6 +167,71 @@ async def stored_session(h: IdentityHarness, token: str) -> StoredSession:
         return value
 
     return await uow.execute(read, read=True)
+
+
+@pytest.mark.parametrize("recover", [True, False], ids=["transient", "persistent"])
+def test_prepared_auth_startup_requires_a_fresh_revision_after_timeout(
+    *, recover: bool
+) -> None:
+    configure = PreparedAuthRuntime.configure_revision_reader
+
+    async def scenario(harness: IdentityHarness) -> None:
+        sampled_timeout = asyncio.Event()
+        logger = logging.getLogger("mp_crm.orm.cache_revision_observer")
+
+        class SampleTimeoutHandler(logging.Handler):
+            def emit(self, record: logging.LogRecord) -> None:
+                if record.exc_info and isinstance(record.exc_info[1], TimeoutError):
+                    sampled_timeout.set()
+
+        handler = SampleTimeoutHandler()
+        logger.addHandler(handler)
+        try:
+            async with AsyncExitStack() as locks:
+
+                async def await_sample_timeout() -> None:
+                    if sampled_timeout.is_set():
+                        return
+                    connection = await locks.enter_async_context(
+                        harness.database.engine.begin()
+                    )
+                    await connection.exec_driver_sql(
+                        f"LOCK TABLE {cache_revisions.fullname} "
+                        "IN ACCESS EXCLUSIVE MODE"
+                    )
+                    await asyncio.wait_for(sampled_timeout.wait(), timeout=6)
+                    if recover:
+                        await locks.aclose()
+
+                def configure_with_delay(
+                    runtime: PreparedAuthRuntime,
+                    reader: RevisionReader,
+                    *,
+                    observe_commit: Callable[[], Awaitable[None]] | None = None,
+                ) -> None:
+                    async def delayed_read() -> Mapping[CacheDomain, int]:
+                        await await_sample_timeout()
+                        return await reader()
+
+                    configure(runtime, delayed_read, observe_commit=observe_commit)
+
+                with patch.object(
+                    PreparedAuthRuntime,
+                    "configure_revision_reader",
+                    configure_with_delay,
+                ):
+                    if recover:
+                        async with prepared_client(harness) as client:
+                            await login_client(client)
+                    else:
+                        with pytest.raises(ConfigurationUnavailableError):
+                            async with prepared_client(harness):
+                                pass
+                    assert sampled_timeout.is_set()
+        finally:
+            logger.removeHandler(handler)
+
+    run_identity_scenario(scenario)
 
 
 def test_rotation_logout_reject_old_prepared_tokens_without_source_reads() -> None:
