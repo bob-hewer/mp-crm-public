@@ -163,9 +163,12 @@ async function browserLogin(page, email) {
   await page.waitForURL((url) => !url.pathname.includes('/login'));
 }
 
+// Compose restarts the HTTP endpoint while synchronous commands block Node's
+// event loop. Close the direct API connections before crossing that boundary.
+const bootstrapHeaders = { Origin: origin, Connection: 'close' };
 const setupStatus = async () => {
   const response = await fetch(`${origin}/api/auth/setup`, {
-    headers: { Origin: origin },
+    headers: bootstrapHeaders,
   });
   assert.equal(response.status, 200, 'Initial administrator setup status');
   return (await response.json()).pending;
@@ -180,7 +183,7 @@ try {
   );
   const setup = await fetch(`${origin}/api/auth/setup`, {
     method: 'POST',
-    headers: { Origin: origin, 'Content-Type': 'application/json' },
+    headers: { ...bootstrapHeaders, 'Content-Type': 'application/json' },
     body: JSON.stringify({
       email: 'admin@ci.example.org',
       displayName: 'CI Administrator',
@@ -191,7 +194,7 @@ try {
   assert.equal(await setupStatus(), false, 'Registration closes after success');
   const login = await fetch(`${origin}/api/auth/login`, {
     method: 'POST',
-    headers: { Origin: origin, 'Content-Type': 'application/json' },
+    headers: { ...bootstrapHeaders, 'Content-Type': 'application/json' },
     body: JSON.stringify({ email: 'admin@ci.example.org', password }),
   });
   assert.equal(login.status, 200, 'Clean bootstrap login');
@@ -201,7 +204,7 @@ try {
     .map((value) => value.split(';')[0])
     .join('; ');
   const headers = {
-    Origin: origin,
+    ...bootstrapHeaders,
     Cookie: cookie,
     'X-CSRF-Token': session.csrfToken,
     'Content-Type': 'application/json',
@@ -222,7 +225,7 @@ try {
   assert.ok(invitationToken, 'One-use invitation token');
   const accepted = await fetch(`${origin}/api/auth/invitations/accept`, {
     method: 'POST',
-    headers: { Origin: origin, 'Content-Type': 'application/json' },
+    headers: { ...bootstrapHeaders, 'Content-Type': 'application/json' },
     body: JSON.stringify({
       token: invitationToken,
       expectedVersion: grant.user.version,
@@ -247,12 +250,14 @@ try {
   docker(['up', '-d', '--wait', '--wait-timeout', '180']);
   docker(['restart', 'app', 'worker', 'web']);
   docker(['up', '-d', '--wait', '--wait-timeout', '180']);
+  browserStep = 'check administrator setup after restart';
   assert.equal(
     await setupStatus(),
     false,
     'Setup stays closed after same-image runs',
   );
-  // Restart closes the original HTTP pool's sockets; retry only this safe read.
+  browserStep = 'verify persisted accounts after restart';
+  // Retry this safe read while the API settles after restart.
   let persisted;
   for (let attempt = 0; attempt < 10; attempt++) {
     try {

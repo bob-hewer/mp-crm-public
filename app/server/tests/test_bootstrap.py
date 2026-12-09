@@ -4,6 +4,7 @@ import asyncio
 from collections.abc import Callable
 from contextlib import nullcontext
 from unittest.mock import AsyncMock, Mock
+from uuid import UUID
 
 import pytest
 from fastapi import status
@@ -22,9 +23,13 @@ from mp_crm.orm.execution.unit_of_work import ExecutionUnitOfWork
 
 def test_liveness_and_container_shutdown(monkeypatch: pytest.MonkeyPatch) -> None:
     def prepared(
-        _: object, *, on_runtime_lost: Callable[[], None] | None = None
+        _: object,
+        *,
+        on_runtime_lost: Callable[[], None] | None = None,
+        deployment: UUID | None = None,
     ) -> nullcontext[None]:
         assert on_runtime_lost is None
+        assert deployment is None
         return nullcontext()
 
     monkeypatch.setattr("mp_crm.bootstrap.application.prepared_caches", prepared)
