@@ -18,54 +18,19 @@ Options:
   --https                 Publish the built-in Caddy TLS listener
   --external-proxy-network Connect web to an existing Docker proxy network
   --external-data-network  Connect database and cache clients to an existing Docker network
-  --release VERSION       Upgrade a managed installation to an exact release
-  --release-assets DIR    Read release assets from a local directory
   --storage-hook FILE     Executable provider snapshot hook for an S3 instance
   --local-image          Use an already loaded image for update
-Commands: initialize EMAIL [USERNAME DISPLAY_NAME], start, stop, status, diagnose, check-services, reload, update, backup, verify, restore
-  initialize reads one administrator password line on stdin.
+Commands: start, stop, status, diagnose, check-services, reload, update, backup, verify, restore
   compose ARGS... runs Docker Compose with the instance settings.
-  reload and update require a backup directory; reload builds the checkout.
+  reload rebuilds and restarts the development stack.
+  update pulls and applies the release selected in the environment file.
+  backup, verify, and restore require a backup directory.
   backup stops the application and leaves it stopped.
   restore requires a fresh project and the original application image.
 HELP
 }
 
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
-# Publish the entire release as one unit. Relative links survive relocation.
-if [[ ${1:-} == link-release ]]; then
-  [[ $# == 2 ]] || fail 'link-release requires an instance directory'
-  instance=$(realpath -e -- "$2")
-  [[ $(dirname "$root") == "$instance/.runtime/releases" && -f $root/deploy/release.json ]] || fail 'Expected a staged release below the instance'
-  for item in deploy compose.yaml compose.https.yaml compose.external-postgres.yaml compose.external-proxy.yaml compose.external-data.yaml LICENSE; do
-    [[ -e $root/$item && ! -e $instance/$item && ! -L $instance/$item ]] || fail "Missing release file or occupied destination: $item"
-  done
-  ln -s -- "releases/$(basename "$root")" "$instance/.runtime/current-release"
-  for item in deploy compose.yaml compose.https.yaml compose.external-postgres.yaml compose.external-proxy.yaml compose.external-data.yaml LICENSE; do
-    ln -s -- ".runtime/current-release/$item" "$instance/$item"
-  done
-  exit
-fi
-# Do not follow the public deploy symlink when determining the instance root.
-instance=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -L)
-managed=false
-if [[ -L $instance/.runtime/current-release ]]; then
-  managed=true
-  root=$(realpath -e -- "$instance")
-  # Serialize manifest resolution, updates, and migration across all launchers.
-  # A release update passes the same open lock to its successor on exec.
-  if [[ ! /proc/$$/fd/8 -ef "$root/.runtime/release.lock" ]]; then
-    exec 8>"$root/.runtime/release.lock"
-    flock -w 120 8 || fail 'Another release operation is still running'
-    # Bash opened the public launcher before waiting. Reopen it under the
-    # lock so its implementation, Compose files and image all match.
-    exec bash "$root/deploy/crm.sh" "$@"
-  fi
-  flock -w 120 8 || fail 'Another release operation is still running'
-  pinned_image() { python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["image"])' "$1/deploy/release.json"; }
-  export MP_CRM_IMAGE
-  MP_CRM_IMAGE=$(pinned_image "$root")
-fi
 env_file="$root/.env"
 development=false
 external_postgres=false
@@ -73,13 +38,10 @@ local_cache=false
 https=false
 external_proxy_network=false
 external_data_network=false
-release_version=
-release_assets=
 storage_hook=
 publish_postgres=false
 local_image=false
 overrides=()
-explicit_options=()
 project_override=
 if [[ -f $root/.crm-options ]]; then
   options=()
@@ -103,8 +65,6 @@ while [[ ${1:-} == --* ]]; do
     --https) https=true ;;
     --external-proxy-network) external_proxy_network=true ;;
     --external-data-network) external_data_network=true ;;
-    --release) release_version=${2:?Missing release version}; shift ;;
-    --release-assets) release_assets=${2:?Missing asset directory}; shift ;;
     --local-image) local_image=true ;;
     --storage-hook)
       storage_hook=$(realpath -e -- "${2:?Missing provider snapshot hook}")
@@ -112,7 +72,6 @@ while [[ ${1:-} == --* ]]; do
       shift ;;
     --override)
       overlay=$(realpath -e -- "${2:?Missing overlay file}")
-      explicit_options+=(--override "$overlay")
       overrides+=(-f "$overlay"); shift ;;
 
     --help) usage; exit 0 ;;
@@ -124,13 +83,10 @@ command=${1:-}
 backup_path=${2:-}
 case $command in
   compose) shift; (( $# )) || fail 'Expected Docker Compose arguments' ;;
-  initialize) (( $# == 2 || $# == 4 )) || fail 'Expected EMAIL [USERNAME DISPLAY_NAME] and password on stdin' ;;
-  start|stop|status|diagnose|check-services) (( $# == 1 )) || fail 'Unexpected arguments' ;;
-  reload|update|backup|verify|restore) (( $# == 2 )) || fail 'A backup directory is required' ;;
+  start|stop|status|diagnose|check-services|reload|update) (( $# == 1 )) || fail 'Unexpected arguments' ;;
+  backup|verify|restore) (( $# == 2 )) || fail 'A backup directory is required' ;;
   *) usage >&2; exit 2 ;;
 esac
-if [[ -n $release_assets && -z $release_version ]]; then fail '--release-assets requires --release'; fi
-if [[ -n $release_version && ( $command != update || $managed != true ) ]]; then fail '--release requires an image installation and the update command'; fi
 if $local_image && [[ $command != update ]]; then fail '--local-image is an update option'; fi
 
 verify_snapshot() (
@@ -140,6 +96,10 @@ verify_snapshot() (
   done
   local format expected actual
   local files=(configuration.tar.gz database.dump files.tar.gz settings.env snapshot.meta)
+  if [[ -e packages.tar.gz || -L packages.tar.gz ]]; then
+    [[ -f packages.tar.gz && ! -L packages.tar.gz ]] || fail 'Invalid deployment package archive'
+    files+=(packages.tar.gz)
+  fi
   format=$(sed -n 's/^format=//p' snapshot.meta)
   case $format in
     1) [[ ! -e storage.json && ! -L storage.json ]] || fail 'Unexpected storage record for disk backup' ;;
@@ -187,25 +147,14 @@ setting() {
 for key in sys.argv[1:]: node = node.get(key, {})
 if isinstance(node, (str, int)): print(node)' "$@" <<< "$configuration"
 }
-check_image_pin() {
-  python3 -c '
-import json, sys
-services = json.load(sys.stdin)["services"]
-if any(services[name]["image"] != sys.argv[1] for name in ("app", "publisher", "worker", "restore", "install", "web")):
-    raise SystemExit("Managed services must all use the image from the active release manifest")
-' "$1" <<< "$2"
-}
 if $local_cache; then compose+=(--profile cache); fi
+if $development; then export MP_CRM_IMAGE_REF=mp-crm:local; fi
 configuration=$("${compose[@]}" --profile tools config --format json)
-if $managed; then
-  ! $development || fail 'Development mode requires a source checkout'
-  check_image_pin "$MP_CRM_IMAGE" "$configuration"
-fi
 project=$(setting name)
 [[ $project =~ ^[a-z0-9][a-z0-9_-]*$ ]] || fail 'Invalid Compose project name'
 database_host=$(setting services app environment MP_CRM_DATABASE_HOST)
 if $external_postgres; then
-  [[ -n $database_host && $database_host != db && $database_host != "$project-internal-db" ]] || fail 'Set MP_CRM_DATABASE_HOST to the external PostgreSQL host'
+  [[ -n $database_host && $database_host != db && $database_host != "$project-internal-db" ]] || fail 'Set DB_HOST to the external PostgreSQL host'
 else
   bundled_pg_port=$(setting services db environment PGPORT)
   [[ ( $database_host == db || $database_host == "$project-internal-db" ) && $(setting services app environment MP_CRM_DATABASE_PORT) == "${bundled_pg_port:-5432}" ]] || fail 'Select --external-postgres for a custom PostgreSQL endpoint'
@@ -223,7 +172,7 @@ for endpoint, variable in names.items():
     runtime_key = "MP_CRM_DATABASE_" + endpoint
     if application[runtime_key] != tools[variable]:
         raise SystemExit("The PostgreSQL tools must use the application database endpoint")
-    for service in ("install", "publisher", "restore", "worker"):
+    for service in ("install", "worker"):
         if services[service]["environment"][runtime_key] != application[runtime_key]:
             raise SystemExit("The installer and runtime services must use the same PostgreSQL endpoint")
 for variable in ("PGSSLMODE", "PGSSLROOTCERT"):
@@ -232,21 +181,34 @@ for variable in ("PGSSLMODE", "PGSSLROOTCERT"):
 ' <<< "$1"
 }
 case $command in
-  initialize|backup|reload|update|restore) check_database_configuration "$configuration" ;;
+  backup|reload|update|restore) check_database_configuration "$configuration" ;;
 esac
 cache_url=$(setting services app environment MP_CRM_CACHE_REDIS_URL)
+cache_host=$(setting services app environment MP_CRM_CACHE_REDIS_HOST)
+cache_port=$(setting services app environment MP_CRM_CACHE_REDIS_PORT)
 if $local_cache; then
   bundled_redis_port=$(setting services redis environment REDIS_PORT)
+  private_redis_host="$project-internal-redis"
   bundled_cache_url="redis://redis:${bundled_redis_port:-6379}/0"
-  private_cache_url="redis://$project-internal-redis:${bundled_redis_port:-6379}/0"
-  [[ -z $cache_url || $cache_url == "$bundled_cache_url" || $cache_url == "$private_cache_url" ]] || fail 'Choose either the bundled cache or an external Redis URL'
-  export MP_CRM_CACHE_REDIS_URL="${cache_url:-$bundled_cache_url}"
-elif [[ $cache_url == redis://redis:* ]] && ! $external_data_network; then
+  private_cache_url="redis://$private_redis_host:${bundled_redis_port:-6379}/0"
+  if [[ -n $cache_host ]]; then
+    [[ -z $cache_url && ( $cache_host == redis || $cache_host == "$private_redis_host" ) && $cache_port == "$bundled_redis_port" ]] || fail 'Choose either the bundled cache or an external Redis connection'
+  elif [[ -n $(setting services redis environment REDIS_PASSWORD) ]]; then
+    [[ -z $cache_url ]] || fail 'Use REDIS_HOST and REDIS_PASSWORD together for the bundled cache'
+    export REDIS_HOST=redis REDIS_PORT="$bundled_redis_port"
+  else
+    [[ -z $cache_url || $cache_url == "$bundled_cache_url" || $cache_url == "$private_cache_url" ]] || fail 'Choose either the bundled cache or an external Redis connection'
+    export MP_CRM_CACHE_REDIS_URL="${cache_url:-$bundled_cache_url}"
+  fi
+elif [[ $cache_url == redis://redis:* || $cache_host == redis || $cache_host == "$project-internal-redis" ]] && ! $external_data_network; then
   fail 'Select --cache to start the bundled Redis service'
 fi
 if $development; then
   # Separate per-project tags protect parallel checkouts. Build before stopping writers.
   export MP_CRM_IMAGE="$project-development:local"
+  export MP_CRM_IMAGE_REF="$MP_CRM_IMAGE"
+fi
+if $development || $local_cache; then
   configuration=$("${compose[@]}" --profile tools config --format json)
 fi
 
@@ -314,7 +276,7 @@ fi
 mkdir -p -m 0700 -- "$root/.runtime"
 exec 9>"$root/.runtime/compose-$project.lock"
 flock -w 120 9
-writers=(web worker app publisher restore install)
+writers=(web worker app install)
 if $development; then writers+=(vite); fi
 wait_args=(-d --wait --wait-timeout 240)
 
@@ -362,40 +324,17 @@ with tarfile.open(fileobj=sys.stdin.buffer, mode="r|gz") as archive:
         archive.extract(member, root, filter="data")
 ' "/data/$1"
 }
-retain_development_image() {
-  local container image reference existing
-  container=$("${compose[@]}" ps -a -q app)
+installed_app_container() {
+  local container
+  container=$("${compose[@]}" ps -a -q app) || return
   [[ $container =~ ^[0-9a-f]{12,64}$ ]] || fail 'Expected exactly one installed app container'
-  image=$(docker inspect --format '{{.Image}}' "$container")
-  [[ $image =~ ^sha256:[0-9a-f]{64}$ ]] || fail 'Cannot identify the running application image'
-  reference="$project-development:backup-${image#sha256:}"
-
-  if existing=$(image_id "$reference" 2>/dev/null); then
-    [[ $existing == "$image" ]] || fail 'Backup image tag references another image'
-  else
-    [[ $(image_id "$image") == "$image" ]] || fail 'Original application image is unavailable'
-    docker image tag "$image" "$reference" >&2
-  fi
-
-  [[ $(image_id "$reference") == "$image" ]] || fail 'Cannot retain the original application image'
-  backup_image_ref=$reference
+  printf '%s\n' "$container"
 }
-
-backup_image_ref=
-backup() {
-  local app_container image source_container backup_destination format archive_image
-  local files=(settings.env snapshot.meta database.dump configuration.tar.gz files.tar.gz)
-  format=$(storage_format)
-  app_container=$("${compose[@]}" ps -a -q app)
-  [[ $app_container =~ ^[0-9a-f]{12,64}$ ]] || fail 'Expected exactly one installed app container'
-  image=$(docker inspect --format '{{.Image}}' "$app_container")
-  [[ $image =~ ^sha256:[0-9a-f]{64}$ ]] || fail 'Cannot identify the running application image'
-  archive_image=${backup_image_ref:-$image}
-  [[ $(image_id "$archive_image") == "$image" ]] || fail 'Original backup image is unavailable'
+check_installed_storage() {
+  local container=$1 proposed_configuration=$2 source_container
   # Reject a different database or storage target before stopping anything.
-  source_container=$(docker inspect --type container --format '{{json .}}' "$app_container")
-  # A release update also checks the candidate's endpoint and mounts before downtime.
-  printf '%s\n%s\n' "$source_container" "${1:-$configuration}" | python3 -c '
+  source_container=$(docker inspect --type container --format '{{json .}}' "$container")
+  printf '%s\n%s\n' "$source_container" "$proposed_configuration" | python3 -c '
 import json
 import os
 import sys
@@ -407,11 +346,11 @@ actual = dict(entry.split("=", 1) for entry in container["Config"]["Env"])
 proposed = app["environment"]
 keys = ("MP_CRM_DATABASE_HOST", "MP_CRM_DATABASE_PORT", "MP_CRM_DATABASE_NAME", "MP_CRM_DATABASE_USER", "MP_CRM_S3_BUCKET", "MP_CRM_S3_ENDPOINT", "MP_CRM_S3_REGION")
 if any(actual.get(key, "") != proposed.get(key, "") for key in keys):
-    raise SystemExit("Backup requires the settings of the running database and storage")
+    raise SystemExit("Keep the existing database and storage settings")
 
 for variable, path in {"MP_CRM_CONFIGURATION_SOURCE_ROOT": "/data/configuration", "MP_CRM_FILE_STORAGE_ROOT": "/data/files"}.items():
     if actual.get(variable) != path or proposed.get(variable) != path:
-        raise SystemExit("Backup requires the standard configuration and file paths")
+        raise SystemExit("Use the standard configuration and file paths")
 
 actual_mounts = {mount["Destination"]: mount for mount in container["Mounts"]}
 proposed_mounts = {mount["target"]: mount for mount in app.get("volumes", [])}
@@ -427,8 +366,18 @@ for destination in ("/data/configuration", "/data/files"):
     if kind == "bind" and original.get("Type") == "bind":
         if os.path.realpath(candidate["source"]) == os.path.realpath(original["Source"]):
             continue
-    raise SystemExit(f"Keep the running storage mount for {destination} when backing up")
+    raise SystemExit(f"Keep the existing storage mount for {destination}")
 '
+}
+backup() {
+  local app_container image backup_destination format
+  local files=(settings.env snapshot.meta database.dump configuration.tar.gz files.tar.gz)
+  format=$(storage_format)
+  app_container=$(installed_app_container)
+  image=$(docker inspect --format '{{.Image}}' "$app_container")
+  [[ $image =~ ^sha256:[0-9a-f]{64}$ ]] || fail 'Cannot identify the running application image'
+  [[ $(image_id "$image") == "$image" ]] || fail 'Original backup image is unavailable'
+  check_installed_storage "$app_container" "$configuration"
   backup_destination=$(realpath -m -- "$backup_path")
   [[ $backup_destination != "$root" && $backup_destination != "$root/"* ]] || fail 'Keep backups outside the checkout'
   mkdir -m 0700 -- "$backup_path"
@@ -436,19 +385,23 @@ for destination in ("/data/configuration", "/data/files"):
   chmod 0600 "$backup_path/settings.env"
   printf 'format=%s\nproject=%s\nimage=%s\ndatabase_host=%s\nexternal_postgres=%s\n' \
     "$format" "$project" "$image" "$database_host" "$external_postgres" > "$backup_path/snapshot.meta"
-  if $managed; then
-    python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); print("release="+m["version"]); print("image_ref="+m["image"])' \
-      "$root/deploy/release.json" >> "$backup_path/snapshot.meta"
-  fi
   "${compose[@]}" stop "${writers[@]}"
   if [[ $format == 2 ]]; then
     python3 "$root/deploy/storage_snapshot.py" backup "$storage_hook" "$backup_path/storage.json" <<< "$configuration"
     files+=(storage.json)
   fi
-  db_tool pg_dump --format=custom > "$backup_path/database.dump"
+  db_tool pg_dump --format=custom --exclude-table=mp_crm_deployment.redis_instance > "$backup_path/database.dump"
   # Archive only the existing container's storage, using the image that wrote it.
-  archive "$app_container" "$archive_image" configuration > "$backup_path/configuration.tar.gz"
-  archive "$app_container" "$archive_image" files > "$backup_path/files.tar.gz"
+  archive "$app_container" "$image" configuration > "$backup_path/configuration.tar.gz"
+  archive "$app_container" "$image" files > "$backup_path/files.tar.gz"
+  if [[ -d $root/deploy/packages ]]; then
+    local install_container
+    install_container=$("${compose[@]}" ps -a -q install)
+    [[ $install_container =~ ^[0-9a-f]{12,64}$ ]] || fail 'Expected one installer container for deployment packages'
+    docker run --rm --pull never --network none --volumes-from "$install_container:ro" \
+      --entrypoint tar "$image" -czf - -C /data/deploy packages > "$backup_path/packages.tar.gz"
+    files+=(packages.tar.gz)
+  fi
   (cd -- "$backup_path" && sha256sum "${files[@]}" > SHA256SUMS)
   verify_snapshot "$backup_path"
   printf 'Backup complete at %s. Writers are stopped.\n' "$backup_path"
@@ -479,140 +432,52 @@ restore() {
   if [[ $format == 2 ]]; then
     python3 "$root/deploy/storage_snapshot.py" restore "$storage_hook" "$backup_path/storage.json" <<< "$configuration"
   fi
-  "${compose[@]}" run --rm --no-deps -T install mp-crm-database-roles --prepare
-  db_tool pg_restore --single-transaction --exit-on-error --dbname="$(setting services app environment MP_CRM_DATABASE_NAME)" < "$backup_path/database.dump"
+  db_tool pg_restore --single-transaction --exit-on-error --no-owner --no-acl \
+    --dbname="$(setting services app environment MP_CRM_DATABASE_NAME)" < "$backup_path/database.dump"
+  db_tool psql -X -w -v ON_ERROR_STOP=1 -c 'DROP TABLE IF EXISTS mp_crm_deployment.redis_instance;'
   extract configuration < "$backup_path/configuration.tar.gz"
   extract files < "$backup_path/files.tar.gz"
+  if [[ -f $backup_path/packages.tar.gz ]]; then
+    "${compose[@]}" run --rm --no-deps -T install python -c '
+import sys
+import tarfile
+from pathlib import Path
+
+root = Path("/data/deploy")
+packages = root / "packages"
+if packages.exists() or packages.is_symlink():
+    raise SystemExit("Restore requires an unused deploy/packages directory")
+with tarfile.open(fileobj=sys.stdin.buffer, mode="r|gz") as archive:
+    for member in archive:
+        parts = Path(member.name).parts
+        if not parts or parts[0] != "packages" or not (member.isfile() or member.isdir()):
+            raise SystemExit("The deployment package archive contains an unexpected entry")
+        archive.extract(member, root, filter="data")
+' < "$backup_path/packages.tar.gz"
+  fi
   start_application
   printf 'Recovery complete in project %s. Verify application data before cutover.\n' "$project"
 }
-initialize() {
-  local email=$1 username=${2:-} display_name=${3:-} password install_args=() fingerprint marker empty lock_result db_input db_output db_pid
-  local install_status=0 release_status=0
-  local pg_options=(-X -qAt -v ON_ERROR_STOP=1)
-  IFS= read -r password || fail 'Expected a password line on stdin'
-  [[ -n $password ]] || fail 'Empty administrator password'
-  if $development; then
-    docker build -f "$root/Dockerfile" --target development -t "$MP_CRM_IMAGE" "$root" </dev/null
-  fi
-  start_dependencies
-  if $external_postgres; then
-    # Hold a database-scoped lock through bootstrap. Different projects (even
-    # on different Docker hosts) must not both claim the same empty database.
-    coproc EXTERNAL_CLAIM { db_tool psql "${pg_options[@]}"; }
-    db_pid=$EXTERNAL_CLAIM_PID
-    db_input=${EXTERNAL_CLAIM[1]}
-    db_output=${EXTERNAL_CLAIM[0]}
-    printf '%s\n' "SELECT pg_try_advisory_lock(hashtextextended('mp-crm/first-install', 0));" >&"$db_input"
-    IFS= read -r -t 45 lock_result <&"$db_output" || fail 'Cannot claim the external database for installation'
-    [[ $lock_result == t ]] || fail 'Another installer is already initializing this database'
-    # Bind recovery after interruption to this exact resolved database and its roles.
-    marker="$root/.runtime/initialize-$project"
-    fingerprint=$(python3 -c 'import hashlib,json,sys
-env=json.load(sys.stdin)["services"]["install"]["environment"]
-binding={k:v for k,v in env.items() if k.startswith(("MP_CRM_DATABASE_", "MP_CRM_RUNTIME_DATABASE_", "MP_CRM_PUBLISHER_DATABASE_", "PGSSL"))}
-print(hashlib.sha256(json.dumps(binding, sort_keys=True).encode()).hexdigest())' <<< "$configuration")
-    if [[ ! -f $marker || $(<"$marker") != "$fingerprint" ]]; then
-      empty=$(db_tool psql "${pg_options[@]}" \
-        -v runtime="$(setting services install environment MP_CRM_RUNTIME_DATABASE_USER)" \
-        -v publisher="$(setting services install environment MP_CRM_PUBLISHER_DATABASE_USER)" <<'SQL'
-SELECT NOT EXISTS (
-  SELECT FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
-  WHERE n.nspname !~ '^pg_' AND n.nspname <> 'information_schema'
-) AND NOT EXISTS (
-  -- Role provisioning transactionally checks the derived restore role's
-  -- membership before committing. A new publisher cannot have any members.
-  SELECT FROM pg_roles WHERE rolname IN (:'runtime', :'publisher')
-);
-SQL
-)
-      [[ $empty == t ]] || fail 'First installation requires an empty external database and unused role names'
-      printf '%s\n' "$fingerprint" > "$marker"
-    fi
-  fi
-  # Reuse the effective install command, including the development migration flags.
-  mapfile -t install_args < <(python3 -c 'import json,sys; print(*json.load(sys.stdin)["services"]["install"]["command"], sep="\n")' <<< "$configuration")
-  (( ${#install_args[@]} )) || fail 'Missing installation command'
-  printf '%s\n' "$password" | "${compose[@]}" run --rm --no-deps -T --entrypoint sh install -ec '
-    IFS= read -r BOOTSTRAP_ADMIN_PASSWORD
-    BOOTSTRAP_ADMIN_EMAIL=$1
-    export BOOTSTRAP_ADMIN_EMAIL BOOTSTRAP_ADMIN_PASSWORD
-    if [ -n "$2" ]; then export BOOTSTRAP_ADMIN_USERNAME="$2"; fi
-    if [ -n "$3" ]; then export BOOTSTRAP_ADMIN_DISPLAY_NAME="$3"; fi
-    shift 3
-    exec "$@"
-  ' sh "$email" "$username" "$display_name" "${install_args[@]}" || install_status=$?
-  unset password
-  if $external_postgres; then
-    # Finish releasing the claim before a wizard can retry a rejected email.
-    printf '\\q\n' >&"$db_input" || release_status=$?
-    wait "$db_pid" || release_status=$?
-    (( release_status == 0 )) || fail 'Cannot release the external database installation lock'
-  fi
-  (( install_status == 0 )) || return "$install_status"
-  start_application
-}
-upgrade_release() (
-  local stage image relative index target_configuration
-  local candidate_compose=("${compose[@]}")
-  stage=$(mktemp -d "$root/.runtime/releases/candidate.XXXXXXXX")
-  # Before activation this private staging directory contains only downloaded files.
-  trap 'rm -rf -- "$stage"' EXIT
-  if [[ -n $release_assets ]]; then
-    image=$(python3 "$root/deploy/release.py" unpack "$release_version" "$release_assets" "$stage")
-  else
-    image=$(python3 "$root/deploy/release.py" fetch "$release_version" "$stage")
-  fi
-  [[ $image == "$(pinned_image "$stage")" ]] || fail 'Staged image differs from the release manifest'
-  if ! $local_image; then docker pull "$image"; fi
-  image_id "$image" >/dev/null
-  for index in "${!candidate_compose[@]}"; do
-    case ${candidate_compose[index]} in
-      "$root/compose.yaml"|"$root/compose.https.yaml"|"$root/compose.external-postgres.yaml"|"$root/compose.external-proxy.yaml"|"$root/compose.external-data.yaml")
-        candidate_compose[index]="$stage/${candidate_compose[index]##*/}" ;;
-    esac
-  done
-  target_configuration=$(MP_CRM_IMAGE="$image" "${candidate_compose[@]}" --profile tools config --format json)
-  check_database_configuration "$target_configuration"
-  check_image_pin "$image" "$target_configuration"
-  backup "$target_configuration"
-  relative="releases/$(basename "$stage")"
-  ln -s -- "$relative" "$stage/activate"
-  # Keep the stage on interruption once activation can become visible.
-  trap - EXIT
-  mv -Tf -- "$stage/activate" "$root/.runtime/current-release"
-  # The updated launcher owns the new version's migration and start procedures.
-  # Release the old process lock when replacing the process.
-  if $https; then explicit_options+=(--https); fi
-  if $external_proxy_network; then explicit_options+=(--external-proxy-network); fi
-  if $external_data_network; then explicit_options+=(--external-data-network); fi
-  if $external_postgres; then explicit_options+=(--external-postgres); fi
-  if $local_cache; then explicit_options+=(--cache); fi
-  flock -u 9
-  exec bash "$root/deploy/crm.sh" --env-file "$env_file" --project-name "$project" "${explicit_options[@]}" start 9>&-
-)
 case $command in
-  initialize) shift; initialize "$@" ;;
-  start)
+  start|reload)
+    if [[ $command == reload ]] && ! $development; then
+      fail 'Reload applies to a development checkout'
+    fi
     if $development; then docker build -f "$root/Dockerfile" --target development -t "$MP_CRM_IMAGE" "$root"; fi
+    if [[ $command == reload ]]; then "${compose[@]}" stop "${writers[@]}"; fi
     start_application
     ;;
   stop) "${compose[@]}" stop ;;
   backup) backup ;;
-  reload)
-    $development || fail 'Reload applies to a development checkout'
-    retain_development_image
-    docker build -f "$root/Dockerfile" --target development -t "$MP_CRM_IMAGE" "$root"
-    backup
-    start_application
-    ;;
   update)
-    if [[ -n $release_version ]]; then upgrade_release; exit; fi
     ! $development || fail 'Use reload to rebuild a development checkout'
-    if ! $local_image; then "${compose[@]}" pull app; fi
-    image_id "$(setting services app image)" >/dev/null
-    backup
-    start_application
+    check_installed_storage "$(installed_app_container)" "$configuration"
+    if $local_image; then
+      "${compose[@]}" up "${wait_args[@]}" --pull never
+    else
+      "${compose[@]}" pull
+      "${compose[@]}" up "${wait_args[@]}"
+    fi
     ;;
   restore) restore ;;
 esac

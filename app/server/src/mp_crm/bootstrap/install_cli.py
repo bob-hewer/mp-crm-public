@@ -1,4 +1,4 @@
-"""Production installation/upgrade entry point; bootstrap secrets stay in env."""
+"""Install the selected release and reconcile its deployment state."""
 
 import argparse
 import asyncio
@@ -6,12 +6,14 @@ import json
 import sys
 from dataclasses import asdict
 from importlib.metadata import version
+from pathlib import Path
 
 from pydantic import SecretStr, ValidationError
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.exc import SQLAlchemyError
 
 from mp_crm.bootstrap.container import create_container
+from mp_crm.bootstrap.deployment_lifecycle import managed_deployment, run_transition
 from mp_crm.core.access.errors import AccessError
 from mp_crm.core.config import Environment, load_settings
 from mp_crm.core.configuration.administration import ConfigurationAdministration
@@ -54,8 +56,12 @@ async def install(
     rollback: bool = False,
     rollback_plan: bool = False,
     refresh_local_factory: bool = False,
+    transition: bool = False,
 ) -> dict[str, object]:
     settings = load_settings()
+    if managed_deployment() and not transition:
+        message = "Use mp-crm-install --transition for the managed deployment"
+        raise IdentitySchemaError(message)
     if refresh_local_factory and (
         settings.env is not Environment.DEVELOPMENT or rollback or rollback_plan
     ):
@@ -65,13 +71,20 @@ async def install(
         raise IdentitySchemaError(message)
     container = create_container(settings)
     try:
+        release = product_version(version("mp-crm-server"))
+        if transition:
+            return await run_transition(
+                container,
+                release,
+                local_refresh=refresh_local_factory,
+                deploy_root=Path("/data/deploy"),
+            )
         database = await container.get(Database)
         schemas = DeploymentSchema(
             database.engine,
             await container.get(IdentitySchema),
             await container.get(Registry),
         )
-        release = product_version(version("mp-crm-server"))
         if rollback or rollback_plan:
             return asdict(await schemas.rollback(release, plan=rollback_plan))
         if plan:
@@ -117,6 +130,9 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument(
+        "--transition", action="store_true", help="Run the managed Compose transition"
+    )
+    modes.add_argument(
         "--plan", action="store_true", help="Inspect actual migrations and roll back"
     )
     modes.add_argument(
@@ -144,6 +160,7 @@ def main() -> None:
                     rollback=arguments.rollback,
                     rollback_plan=arguments.rollback_plan,
                     refresh_local_factory=arguments.refresh_local_factory,
+                    transition=arguments.transition,
                 )
             )
     except InvalidAccountEmailError as error:
@@ -162,7 +179,7 @@ def main() -> None:
         ExecutionError,
     ):
         message = (
-            "Installation failed; check schema compatibility and bootstrap env settings"
+            "Installation failed; check deployment settings and schema compatibility"
         )
         raise SystemExit(message) from None
     sys.stdout.write(json.dumps(result) + "\n")

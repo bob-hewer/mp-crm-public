@@ -24,6 +24,8 @@ services:
         UV_VERSION: 0.13.12
     environment:
       MP_CRM_TEST_DATABASE_URL: postgresql+psycopg://mp_crm_test:test_only@postgres:5432/mp_crm_test
+    volumes:
+      - ../../deploy/adopt-legacy-database.sql:/deploy/adopt-legacy-database.sql:ro
     depends_on:
       postgres:
         condition: service_healthy

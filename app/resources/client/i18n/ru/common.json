@@ -218,6 +218,7 @@
   "users": "Пользователи",
   "value": "Значение",
   "version": "Версия",
+  "versionUpdateAvailable": "Доступна версия {value1} · новых выпусков {value2}",
   "view": "Представление",
   "viewSettings": "Представления",
   "views": "Представления",

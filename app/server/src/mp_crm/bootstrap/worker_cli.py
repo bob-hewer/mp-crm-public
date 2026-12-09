@@ -13,6 +13,10 @@ from pydantic import ValidationError
 from sqlalchemy.exc import SQLAlchemyError
 
 from mp_crm.bootstrap.container import create_container
+from mp_crm.bootstrap.deployment_lifecycle import (
+    admitted_runtime,
+    runtime_process_lease,
+)
 from mp_crm.bootstrap.metadata_startup import load_startup_metadata
 from mp_crm.bootstrap.prepared_cache import prepared_caches
 from mp_crm.core.config import load_settings
@@ -59,31 +63,36 @@ async def run_worker(settings: Settings, *, once: bool, poll_seconds: float) -> 
             task.cancel()
 
         try:
-            await load_startup_metadata(settings, container)
-            async with prepared_caches(
-                container, role="worker", on_runtime_lost=runtime_lost
-            ):
-                host = await container.get(WorkerRuntime)
-                if once:
-                    result = await host.once()
-                    sys.stdout.write(json.dumps(result.public()) + "\n")
-                    return 1 if result.status in {"failed", "lease_lost"} else 0
-                wake = asyncio.Event()
-                async with asyncio.TaskGroup() as group:
-                    listener = group.create_task(
-                        listen_workflow_ready(
-                            settings.database_url.get_secret_value(), wake
+            async with admitted_runtime(container) as deployment:
+                if deployment is None:
+                    await load_startup_metadata(settings, container)
+                async with prepared_caches(
+                    container,
+                    role="worker",
+                    on_runtime_lost=runtime_lost,
+                    deployment=deployment,
+                ):
+                    host = await container.get(WorkerRuntime)
+                    if once:
+                        result = await host.once()
+                        sys.stdout.write(json.dumps(result.public()) + "\n")
+                        return 1 if result.status in {"failed", "lease_lost"} else 0
+                    wake = asyncio.Event()
+                    async with asyncio.TaskGroup() as group:
+                        listener = group.create_task(
+                            listen_workflow_ready(
+                                settings.database_url.get_secret_value(), wake
+                            )
                         )
-                    )
-                    try:
-                        await host.run(
-                            asyncio.Event(),
-                            poll_seconds=poll_seconds,
-                            workflow_ready=wake,
-                        )
-                    finally:
-                        listener.cancel()
-                return 0
+                        try:
+                            await host.run(
+                                asyncio.Event(),
+                                poll_seconds=poll_seconds,
+                                workflow_ready=wake,
+                            )
+                        finally:
+                            listener.cancel()
+                    return 0
         except asyncio.CancelledError:
             if runtime.lost:
                 raise RuntimeNotReadyError from None
@@ -100,7 +109,10 @@ def main(argv: Sequence[str] | None = None) -> None:
 
         # Psycopg async connections require a selector loop on Windows too.
         loop_factory = asyncio.SelectorEventLoop if sys.platform == "win32" else None
-        with asyncio.Runner(loop_factory=loop_factory) as runner:
+        with (
+            runtime_process_lease(settings),
+            asyncio.Runner(loop_factory=loop_factory) as runner,
+        ):
             code = runner.run(
                 run_worker(
                     settings, once=arguments.once, poll_seconds=arguments.poll_seconds

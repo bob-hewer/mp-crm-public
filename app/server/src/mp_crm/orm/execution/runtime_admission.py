@@ -16,7 +16,7 @@ from mp_crm.core.execution.errors import RuntimeNotReadyError
 from mp_crm.orm.execution.tables import runtime_state
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Awaitable, Callable
 
     from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, AsyncSession
 
@@ -50,6 +50,9 @@ class RuntimeAdmission:
         self._lost = False
         self._owner_lock = asyncio.Lock()
         self._on_lost: Callable[[], None] | None = None
+        self._deployment_ready: Callable[[AsyncConnection], Awaitable[bool]] | None = (
+            None
+        )
         self._worker = False
 
     @property
@@ -80,7 +83,11 @@ class RuntimeAdmission:
             _ = self.ticket
 
     async def start(
-        self, on_lost: Callable[[], None] | None = None, *, worker: bool = False
+        self,
+        on_lost: Callable[[], None] | None = None,
+        *,
+        worker: bool = False,
+        deployment_ready: Callable[[AsyncConnection], Awaitable[bool]] | None = None,
     ) -> RuntimeTicket:
         async with self._owner_lock:
             if self._required:
@@ -92,6 +99,7 @@ class RuntimeAdmission:
                 )
                 raise ValueError(message)
             self._on_lost = on_lost
+            self._deployment_ready = deployment_ready
             self._worker = worker
             connection = await self._engine.connect()
             self._connection = connection
@@ -114,6 +122,10 @@ class RuntimeAdmission:
 
     async def _admit(self, connection: AsyncConnection) -> RuntimeTicket:
         async with connection.begin():
+            if self._deployment_ready is not None and not await self._deployment_ready(
+                connection
+            ):
+                raise RuntimeNotReadyError
             owner = (
                 (
                     await connection.execute(
@@ -272,7 +284,11 @@ class RuntimeAdmission:
                 try:
                     async with asyncio.timeout(OWNER_PROBE_TIMEOUT_SECONDS):
                         async with connection.begin():
-                            await connection.execute(text("SELECT 1"))
+                            if self._deployment_ready is None:
+                                await connection.execute(text("SELECT 1"))
+                            elif not await self._deployment_ready(connection):
+                                self._mark_lost("deployment admission closed")
+                                return
                 except TimeoutError:
                     self._mark_lost(
                         f"owner probe exceeded {OWNER_PROBE_TIMEOUT_SECONDS:g} seconds"

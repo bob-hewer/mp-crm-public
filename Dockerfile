@@ -37,6 +37,7 @@ RUN groupadd --gid 1000 crm && useradd --uid 1000 --gid crm --create-home crm \
 COPY --from=server-build /opt/venv /opt/venv
 COPY --from=caddy /usr/bin/caddy /usr/bin/caddy
 COPY deploy/Caddyfile /etc/caddy/Caddyfile
+COPY --chmod=0555 deploy/prepare-install.py /opt/mp-crm/prepare-install
 COPY deploy/licenses/Caddy.txt /usr/local/share/licenses/caddy/LICENSE
 WORKDIR /app
 COPY --from=client-build /workspace/app/client/dist ./client/dist

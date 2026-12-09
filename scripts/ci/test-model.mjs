@@ -119,6 +119,7 @@ const operations = {
     ['deployment'],
   ],
   'deploy/tests/compose-contract.sh': ['bash', 'compose', ['deployment']],
+  'deploy/tests/compose-single-owner.sh': ['bash', 'compose', ['deployment']],
   'deploy/tests/launcher-development.sh': ['bash', 'compose', ['deployment']],
   'deploy/tests/caddy.test.mjs': ['node', 'caddy', ['edge']],
   'scripts/ci/lifecycle.mjs': [

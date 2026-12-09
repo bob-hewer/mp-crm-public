@@ -47,6 +47,7 @@ from mp_crm.api.record_export_routes import router as record_export_router
 from mp_crm.api.record_import_routes import router as record_import_router
 from mp_crm.api.record_routes import router as record_router
 from mp_crm.api.relation_routes import router as relation_router
+from mp_crm.api.release_notice import router as release_notice_router
 from mp_crm.api.resource_calendar_routes import router as resource_calendar_router
 from mp_crm.api.resource_routes import router as resource_router
 from mp_crm.api.role_policy_routes import router as role_policy_router
@@ -62,6 +63,7 @@ from mp_crm.api.workflow_human_routes import router as workflow_human_router
 from mp_crm.api.workflow_routes import router as workflow_router
 from mp_crm.api.workflow_webhook_routes import router as workflow_webhook_router
 from mp_crm.bootstrap.container import create_container
+from mp_crm.bootstrap.deployment_lifecycle import admitted_runtime
 from mp_crm.bootstrap.metadata_startup import load_startup_metadata
 from mp_crm.bootstrap.prepared_cache import prepared_caches
 from mp_crm.core.config import Settings
@@ -89,23 +91,22 @@ def create_app(
     async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
         nonlocal sync_publication
         try:
-            if apply_metadata:
-                await load_startup_metadata(settings, container)
-            async with prepared_caches(
-                container, on_runtime_lost=on_runtime_lost
-            ) as sync:
-                sync_publication = sync
-                # Contact migration reports run in the worker. This shared
-                # lifespan also uses the publisher's restricted database role.
-                hub = await container.get(LiveUpdateHub)
-                listener = asyncio.create_task(
-                    listen_changes(settings.database_url.get_secret_value(), hub)
-                )
-                try:
-                    yield
-                finally:
-                    listener.cancel()
-                    await asyncio.gather(listener, return_exceptions=True)
+            async with admitted_runtime(container) as deployment:
+                if apply_metadata and deployment is None:
+                    await load_startup_metadata(settings, container)
+                async with prepared_caches(
+                    container, on_runtime_lost=on_runtime_lost, deployment=deployment
+                ) as sync:
+                    sync_publication = sync
+                    hub = await container.get(LiveUpdateHub)
+                    listener = asyncio.create_task(
+                        listen_changes(settings.database_url.get_secret_value(), hub)
+                    )
+                    try:
+                        yield
+                    finally:
+                        listener.cancel()
+                        await asyncio.gather(listener, return_exceptions=True)
         finally:
             await container.close()
             app.state.dishka_container_closed = True
@@ -147,6 +148,7 @@ def create_app(
     _include_routers(app)
     for router in (
         health_router,
+        release_notice_router,
         backup_router,
         configuration_router,
         field_retirement_router,

@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+### Added
+
+- Store verified forward and reverse migration packages in a persistent `./deploy` directory. Supported rollbacks apply reverse migrations to the current database, preserving data saved after the upgrade.
+- Show the latest relevant release and the number of published updates in the application version label.
+
+### Changed
+
+- **Breaking deployment change.** `0.1.0-alpha.3` starts a new compatibility chain. The legacy Compose files, `.env` settings and split-role database layout from `alpha.1` and `alpha.2` are incompatible with it. For an existing installation, use the [one-time conversion or a fresh installation with configuration import](docs/OPERATIONS.md#upgrading-from-alpha1-or-alpha2). `alpha.3` has no supported rollback target.
+- Use one database owner for the installer, application and worker. Fresh bundled PostgreSQL volumes create the configured owner and database. For external PostgreSQL, supply the existing database and owner.
+- Start the application after the one-shot installer succeeds. Register the first administrator in the browser on a fresh installation. Existing accounts remain available after supported transitions.
+- Configure the image repository and version tag separately. The grouped `.env` template includes the public URL, required database settings, and optional Redis and S3 settings.
+- Assign a persistent Redis namespace and clean up a replaced namespace after writers stop. Correct or revert a failed Redis configuration in `.env`, then rerun the installer. Credential or TLS changes on the same endpoint use the new connection.
+- Run development reloads and deployment updates with the current data. Use the separate `backup` command to create a snapshot.
+
+### Removed
+
+- Remove the separate publisher and restore services from the maintained Compose deployment. The application handles authorized configuration publication and restoration directly.
+
 ## 0.1.0-alpha.2
 
 ### Added

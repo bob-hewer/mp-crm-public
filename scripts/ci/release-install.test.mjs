@@ -68,47 +68,50 @@ sys.stdout.buffer.write((base / file).read_bytes())
   const digest = 'sha256:' + 'b'.repeat(64);
   const candidate = `ghcr.io/${project}@${digest}`;
   const commit = 'a'.repeat(40);
-  writeFileSync(join(temp, '.env.example'), 'MP_CRM_IMAGE=' + candidate + '\n');
   // Archive only the operational files, using the same relative paths as a release.
   const archive = join(temp, name);
   writeFileSync(
     join(temp, 'release.json'),
     JSON.stringify({ version, commit, image: candidate }),
   );
-  execFileSync('tar', [
-    '-czf',
-    archive,
-    'compose.yaml',
-    'compose.https.yaml',
-    'compose.external-postgres.yaml',
-    'compose.external-proxy.yaml',
-    'compose.external-data.yaml',
-    'deploy/INSTALL.md',
-    'deploy/crm.sh',
-    'deploy/release.py',
-    'deploy/storage_snapshot.py',
-    'LICENSE',
-    '-C',
-    temp,
-    '--transform=s#^release.json$#deploy/release.json#',
-    'release.json',
-    '.env.example',
-  ]);
-  const checksum = sha256(readFileSync(archive));
-  writeFileSync(
-    join(temp, name + '.sha256'),
-    checksum.slice(7) + '  ' + name + '\n',
-  );
-  writeFileSync(
-    join(temp, 'release-artifact.json'),
-    JSON.stringify({
-      version,
-      commit,
-      digest,
-      candidate,
-      deployment: { name, checksum },
-    }),
-  );
+  const packageWithTemplate = (template) => {
+    writeFileSync(join(temp, '.env.example'), template);
+    execFileSync('tar', [
+      '-czf',
+      archive,
+      'compose.yaml',
+      'compose.https.yaml',
+      'compose.external-postgres.yaml',
+      'compose.external-proxy.yaml',
+      'compose.external-data.yaml',
+      'deploy/INSTALL.md',
+      'deploy/crm.sh',
+      'deploy/release.py',
+      'deploy/storage_snapshot.py',
+      'LICENSE',
+      '-C',
+      temp,
+      '--transform=s#^release.json$#deploy/release.json#',
+      'release.json',
+      '.env.example',
+    ]);
+    const checksum = sha256(readFileSync(archive));
+    writeFileSync(
+      join(temp, name + '.sha256'),
+      checksum.slice(7) + '  ' + name + '\n',
+    );
+    writeFileSync(
+      join(temp, 'release-artifact.json'),
+      JSON.stringify({
+        version,
+        commit,
+        digest,
+        candidate,
+        deployment: { name, checksum },
+      }),
+    );
+  };
+  packageWithTemplate('MP_CRM_IMAGE=' + candidate + '\n');
   const files = [name, name + '.sha256', 'release-artifact.json'];
   const tag = {
     ...releases(version),
@@ -151,4 +154,26 @@ sys.stdout.buffer.write((base / file).read_bytes())
     command('unpack', '2.0.0', temp, destination).stderr,
     /evidence does not match/,
   );
+
+  const blankTemplate = 'MP_CRM_IMAGE=\nMP_CRM_IMAGE_TAG=\n\nDB_PASSWORD=\n';
+  packageWithTemplate(blankTemplate);
+  const modernDestination = join(temp, 'modern');
+  const modern = command('unpack', version, temp, modernDestination);
+  assert.equal(modern.status, 0, modern.stderr);
+  assert.equal(modern.stdout.trim(), candidate);
+  assert.equal(
+    readFileSync(join(modernDestination, '.env.example'), 'utf8'),
+    blankTemplate,
+  );
+
+  for (const invalidTemplate of [
+    blankTemplate + 'MP_CRM_IMAGE=\n',
+    blankTemplate.replace('DB_PASSWORD=', 'DB_PASSWORD=filled'),
+    'MP_CRM_IMAGE=mp-crm:latest\n',
+  ]) {
+    packageWithTemplate(invalidTemplate);
+    const invalid = command('unpack', version, temp, join(temp, 'invalid'));
+    assert.notEqual(invalid.status, 0);
+    assert.match(invalid.stderr, /Production template/);
+  }
 });

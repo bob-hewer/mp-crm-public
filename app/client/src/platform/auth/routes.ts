@@ -10,6 +10,12 @@ export function authRoutes(): RouteRecordRaw[] {
       meta: { public: true },
     },
     {
+      name: routeNames.initialSetup,
+      path: routePaths.initialSetup,
+      component: () => import('./views/InitialSetupPage.vue'),
+      meta: { public: true },
+    },
+    {
       name: 'invite',
       path: '/invite',
       component: () => import('./views/InvitationPage.vue'),

@@ -1,10 +1,11 @@
 """Validated runtime settings for the Python server."""
 
+import re
 from enum import StrEnum
 from ipaddress import IPv4Address, IPv6Address, ip_network
 from pathlib import Path
 from typing import cast
-from urllib.parse import SplitResult, urlsplit
+from urllib.parse import SplitResult, quote, urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import (
@@ -13,6 +14,7 @@ from pydantic import (
     SecretStr,
     TypeAdapter,
     ValidationError,
+    ValidationInfo,
     field_validator,
     model_validator,
 )
@@ -25,6 +27,8 @@ from pydantic_settings import (
 from sqlalchemy.engine import URL
 
 from mp_crm.core.auth.origin import normalized_origin
+
+MAX_DNS_HOSTNAME_LENGTH = 253
 
 
 def split_cache_redis_url(raw: str) -> SplitResult:
@@ -148,9 +152,13 @@ class Settings(BaseSettings):
             raise ValueError(message)
         return value.rstrip("/")
 
+    cache_redis_host: str = ""
+    cache_redis_port: int = Field(default=6379, ge=1, le=65535)
+    cache_redis_password: SecretStr = Field(default=SecretStr(""), repr=False)
+    # URL validation uses the already validated structured connection fields.
     cache_redis_url: SecretStr = Field(default=SecretStr(""), repr=False)
     cache_namespace: str = Field(
-        default="default", pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$"
+        default="", pattern=r"^([A-Za-z0-9][A-Za-z0-9_-]{0,63})?$"
     )
     cache_timeout_seconds: float = Field(default=0.1, gt=0, le=5)
     cache_max_connections: int = Field(default=10, ge=1, le=100)
@@ -161,10 +169,45 @@ class Settings(BaseSettings):
 
     @field_validator("cache_redis_url")
     @classmethod
-    def validate_cache_url(cls, value: SecretStr) -> SecretStr:
+    def resolve_cache_url(cls, value: SecretStr, info: ValidationInfo) -> SecretStr:
+        host = info.data.get("cache_redis_host")
         raw = value.get_secret_value()
         if raw:
+            if host:
+                message = "Redis URL conflicts with structured Redis host"
+                raise ValueError(message)
             split_cache_redis_url(raw)
+            return value
+        port = info.data.get("cache_redis_port")
+        password = info.data.get("cache_redis_password")
+        if not host or port is None or password is None:
+            return value
+        secret = password.get_secret_value()
+        credentials = f":{quote(secret, safe='')}@" if secret else ""
+        return SecretStr(f"redis://{credentials}{host}:{port}/0")
+
+    @field_validator("cache_redis_host")
+    @classmethod
+    def validate_cache_host(cls, value: str) -> str:
+        if not value:
+            return value
+        message = "Redis host must be a hostname or IP address without a port"
+        if ":" in value:
+            if value.startswith("[") and value.endswith("]"):
+                value = value[1:-1]
+            try:
+                address = IPv6Address(value)
+            except ValueError:
+                raise ValueError(message) from None
+            if address.scope_id is not None:
+                raise ValueError(message)
+            return f"[{address}]"
+        hostname = value.removesuffix(".")
+        if len(hostname) > MAX_DNS_HOSTNAME_LENGTH or not all(
+            re.fullmatch(r"[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?", label)
+            for label in hostname.split(".")
+        ):
+            raise ValueError(message)
         return value
 
     auth_web_origin: str = "http://127.0.0.1:3201"
@@ -250,19 +293,21 @@ class Settings(BaseSettings):
             if not password:
                 message = "database password must not be empty"
                 raise ValueError(message)
+            url = URL.create(
+                "postgresql+psycopg",
+                username=self.database_user,
+                password=password,
+                host=self.database_host,
+                port=self.database_port,
+                database=self.database_name,
+            )
+            # SQLAlchemy leaves spaces literal, but native PostgreSQL listeners
+            # pass the same URI to libpq, which requires percent-encoded spaces.
+            uri = url.render_as_string(hide_password=False).replace(" ", "%20")
             object.__setattr__(
                 self,
                 "database_url",
-                SecretStr(
-                    URL.create(
-                        "postgresql+psycopg",
-                        username=self.database_user,
-                        password=password,
-                        host=self.database_host,
-                        port=self.database_port,
-                        database=self.database_name,
-                    ).render_as_string(hide_password=False)
-                ),
+                SecretStr(uri),
             )
         if self.session_idle_minutes > self.session_absolute_hours * 60:
             message = "Session idle timeout must not exceed its absolute timeout"

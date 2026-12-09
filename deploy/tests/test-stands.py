@@ -5,6 +5,7 @@ import os
 import sys
 import tempfile
 import unittest
+from contextlib import nullcontext
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -23,6 +24,9 @@ class TestStandContracts(unittest.TestCase):
             "PATH": "/usr/bin",
             "MP_CRM_DATABASE_HOST": "production.example.test",
             "MP_CRM_S3_BUCKET": "production",
+            "DB_HOST": "production.example.test",
+            "REDIS_HOST": "production.example.test",
+            "S3_BUCKET": "production",
             "POSTGRES_PASSWORD": "private",
             "BOOTSTRAP_ADMIN_PASSWORD": "private",
             "COMPOSE_PROJECT_NAME": "mp-crm",
@@ -49,7 +53,7 @@ class TestStandContracts(unittest.TestCase):
                 )
 
             self.assertEqual(
-                values["MP_CRM_AUTH_WEB_ORIGIN"],
+                values["MP_CRM_URL"],
                 "http://127.0.0.1:43210",
             )
 
@@ -63,7 +67,40 @@ class TestStandContracts(unittest.TestCase):
 
             config["volumes"]["postgres-data"]["external"] = True
             with self.assertRaisesRegex(ValueError, "Non-isolated"):
-                stands.validate_configuration(config, IDENTIFIER, 43210)
+                stands.validate_configuration(config, IDENTIFIER, 43210, directory)
+
+    def test_creation_registers_first_administrator_through_browser_endpoint(self):
+        docker = Mock(engine="test-engine")
+        origin = "http://127.0.0.1:3300"
+        opener = Mock()
+        opener.open.side_effect = [
+            nullcontext(Mock(status=status)) for status in (200, 200, 204)
+        ]
+        with (
+            tempfile.TemporaryDirectory() as temporary,
+            patch.object(stands.secrets, "token_hex", return_value=IDENTIFIER),
+            patch.object(stands, "free_port", return_value=3300),
+            patch.object(stands, "git", return_value="test"),
+            patch.object(stands, "prepare", return_value=({"MP_CRM_URL": origin}, {})),
+            patch.object(stands, "ensure_unused"),
+            patch.object(stands, "build_opener", return_value=opener),
+            patch("builtins.print"),
+        ):
+            stands.start(docker, Path(temporary), None)
+            password_file = Path(temporary) / IDENTIFIER / "administrator-password"
+            self.assertEqual(password_file.stat().st_mode & 0o777, 0o600)
+            password = password_file.read_text().strip()
+
+        docker.output.assert_not_called()
+        request = opener.open.call_args.args[0]
+        self.assertEqual(request.full_url, origin + "/api/auth/setup")
+        self.assertEqual(request.get_method(), "POST")
+        self.assertEqual(request.get_header("Origin"), origin)
+        self.assertEqual(json.loads(request.data), {
+            "email": stands.ADMIN_EMAIL,
+            "displayName": "Test Administrator",
+            "password": password,
+        })
 
     def test_foreign_resources_block_destruction(self):
         docker = Mock()

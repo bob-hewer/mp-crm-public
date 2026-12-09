@@ -3,7 +3,7 @@
 from collections.abc import Sequence
 
 from redis.asyncio import BlockingConnectionPool, Redis
-from redis.asyncio.connection import parse_url
+from redis.asyncio.connection import ConnectKwargs, parse_url
 from redis.asyncio.retry import Retry
 from redis.backoff import NoBackoff
 from redis.exceptions import RedisError
@@ -43,20 +43,24 @@ return 1
 """
 
 
+def connection_options(raw: str) -> ConnectKwargs:
+    url = split_cache_redis_url(raw)
+    endpoint = parse_url(url.geturl())
+    # redis-py omits db when a nonempty path cannot be converted to an integer.
+    if url.path not in {"", "/"} and "db" not in endpoint:
+        message = "Invalid Redis database in cache URL"
+        raise ValueError(message)
+    # Preserve the literal host, including any IPv6 scope, through pool creation.
+    host = url.hostname
+    if host and "%" in host:
+        endpoint["host"] = host
+    return endpoint
+
+
 class RedisCacheBackend:
     def __init__(self, settings: Settings) -> None:
-        url = split_cache_redis_url(settings.cache_redis_url.get_secret_value())
-        endpoint = parse_url(url.geturl())
-        # redis-py omits db when a nonempty path cannot be converted to an integer.
-        if url.path not in {"", "/"} and "db" not in endpoint:
-            message = "Invalid Redis database in cache URL"
-            raise ValueError(message)
-        # Preserve the literal host, including any IPv6 scope, through pool creation.
-        host = url.hostname
-        if host and "%" in host:
-            endpoint["host"] = host
         self._pool = BlockingConnectionPool(
-            **endpoint,
+            **connection_options(settings.cache_redis_url.get_secret_value()),
             timeout=settings.cache_timeout_seconds,
             decode_responses=False,
             socket_connect_timeout=settings.cache_timeout_seconds,

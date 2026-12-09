@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -12,6 +13,7 @@ import { pathToFileURL } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { setTimeout } from 'node:timers/promises';
 import { browserFileFilters, verifyBrowserReport } from './browser-results.mjs';
+import { clearFixtureDeploymentState } from './deployment-transition-proof.mjs';
 import { inventory } from './test-selection.mjs';
 import { loopbackPort } from './loopback-port.mjs';
 import {
@@ -47,20 +49,15 @@ const commandKey = () =>
   `v1.${Math.floor(Date.now() / 1000)}.${randomUUID().replaceAll('-', '')}`;
 const databasePassword = 'p@ss:/#?% with space';
 const settings = {
-  BOOTSTRAP_ADMIN_EMAIL: 'admin@ci.example.org',
-  BOOTSTRAP_ADMIN_DISPLAY_NAME: 'CI Administrator',
-  BOOTSTRAP_ADMIN_PASSWORD: password,
   COMPOSE_PROJECT_NAME: project,
-  MP_CRM_IMAGE: image,
+  MP_CRM_IMAGE_REF: image,
   MP_CRM_ENV: 'development',
-  POSTGRES_DB: 'mp_crm_test',
-  POSTGRES_USER: 'mp_crm_test',
-  POSTGRES_PASSWORD: databasePassword,
-  MP_CRM_RUNTIME_DATABASE_USER: `runtime_${project.slice(-8)}`,
-  MP_CRM_RUNTIME_DATABASE_PASSWORD: randomUUID(),
-  MP_CRM_PUBLISHER_DATABASE_USER: `publisher_${project.slice(-8)}`,
-  MP_CRM_PUBLISHER_DATABASE_PASSWORD: randomUUID(),
-  MP_CRM_AUTH_WEB_ORIGIN: origin,
+  DB_HOST: 'db',
+  DB_PORT: '5432',
+  DB_NAME: 'mp_crm_test',
+  DB_USER: 'mp_crm_test',
+  DB_PASSWORD: databasePassword,
+  MP_CRM_URL: origin,
   MP_CRM_AUTH_COOKIE_NAME: `mp_crm_${project.slice(-8)}`,
   MP_CRM_CACHE_NAMESPACE: project,
   WEB_HOST: '127.0.0.1',
@@ -83,6 +80,26 @@ const args = [
   'compose.yaml',
 ];
 if (mode === 'development') args.push('-f', 'compose.development.yaml');
+const deployPath = resolve(directory, 'deploy');
+const mountOverride = resolve(directory, 'deployment.json');
+writeFileSync(
+  mountOverride,
+  JSON.stringify({
+    services: {
+      install: {
+        volumes: [
+          {
+            type: 'bind',
+            source: deployPath,
+            target: '/data/deploy',
+            bind: { create_host_path: true },
+          },
+        ],
+      },
+    },
+  }),
+);
+args.push('-f', mountOverride);
 function docker(command, input) {
   const result = spawnSync('docker', [...args, ...command], {
     input,
@@ -92,14 +109,14 @@ function docker(command, input) {
   assert.ifError(result.error);
   assert.equal(result.status, 0, `Compose command failed: ${command[0]}`);
 }
-function dockerOutput(command) {
+function dockerOutput(command, { includeStderr = false } = {}) {
   const result = spawnSync('docker', [...args, ...command], {
     encoding: 'utf8',
     maxBuffer: 16 * 1024 * 1024,
   });
   assert.ifError(result.error);
   assert.equal(result.status, 0, `Compose command failed: ${command[0]}`);
-  return result.stdout + result.stderr;
+  return includeStderr ? result.stdout + result.stderr : result.stdout;
 }
 let browser;
 let diagnosticPage;
@@ -145,12 +162,39 @@ async function browserLogin(page, email) {
   );
   await page.waitForURL((url) => !url.pathname.includes('/login'));
 }
+
+// Compose restarts the HTTP endpoint while synchronous commands block Node's
+// event loop. Close the direct API connections before crossing that boundary.
+const bootstrapHeaders = { Origin: origin, Connection: 'close' };
+const setupStatus = async () => {
+  const response = await fetch(`${origin}/api/auth/setup`, {
+    headers: bootstrapHeaders,
+  });
+  assert.equal(response.status, 200, 'Initial administrator setup status');
+  return (await response.json()).pending;
+};
 try {
   docker(['config', '--quiet']);
   docker(['up', '-d', '--wait', '--wait-timeout', '180']);
+  assert.equal(
+    await setupStatus(),
+    true,
+    'Fresh installation needs an administrator',
+  );
+  const setup = await fetch(`${origin}/api/auth/setup`, {
+    method: 'POST',
+    headers: { ...bootstrapHeaders, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      email: 'admin@ci.example.org',
+      displayName: 'CI Administrator',
+      password,
+    }),
+  });
+  assert.equal(setup.status, 204, 'Register first administrator through HTTP');
+  assert.equal(await setupStatus(), false, 'Registration closes after success');
   const login = await fetch(`${origin}/api/auth/login`, {
     method: 'POST',
-    headers: { Origin: origin, 'Content-Type': 'application/json' },
+    headers: { ...bootstrapHeaders, 'Content-Type': 'application/json' },
     body: JSON.stringify({ email: 'admin@ci.example.org', password }),
   });
   assert.equal(login.status, 200, 'Clean bootstrap login');
@@ -160,7 +204,7 @@ try {
     .map((value) => value.split(';')[0])
     .join('; ');
   const headers = {
-    Origin: origin,
+    ...bootstrapHeaders,
     Cookie: cookie,
     'X-CSRF-Token': session.csrfToken,
     'Content-Type': 'application/json',
@@ -181,7 +225,7 @@ try {
   assert.ok(invitationToken, 'One-use invitation token');
   const accepted = await fetch(`${origin}/api/auth/invitations/accept`, {
     method: 'POST',
-    headers: { Origin: origin, 'Content-Type': 'application/json' },
+    headers: { ...bootstrapHeaders, 'Content-Type': 'application/json' },
     body: JSON.stringify({
       token: invitationToken,
       expectedVersion: grant.user.version,
@@ -203,19 +247,17 @@ try {
     '-c',
     "from pathlib import Path; Path('/data/configuration/ci-sentinel').write_text('preserved')",
   ]);
-  docker([
-    'run',
-    '--rm',
-    '--no-deps',
-    '-e',
-    'BOOTSTRAP_ADMIN_EMAIL=other@ci.test',
-    '-e',
-    'BOOTSTRAP_ADMIN_PASSWORD=',
-    'install',
-  ]);
+  docker(['up', '-d', '--wait', '--wait-timeout', '180']);
   docker(['restart', 'app', 'worker', 'web']);
   docker(['up', '-d', '--wait', '--wait-timeout', '180']);
-  // Restart closes the original HTTP pool's sockets; retry only this safe read.
+  browserStep = 'check administrator setup after restart';
+  assert.equal(
+    await setupStatus(),
+    false,
+    'Setup stays closed after same-image runs',
+  );
+  browserStep = 'verify persisted accounts after restart';
+  // Retry this safe read while the API settles after restart.
   let persisted;
   for (let attempt = 0; attempt < 10; attempt++) {
     try {
@@ -946,6 +988,7 @@ try {
       })
     );
   });
+  browserStep = 'disable calendar and observe live metadata update';
   const stale = await configuration('export');
   const staleEntity = stale.bundle.entities.find(
     (entity) => entity.key === 'IconProbe',
@@ -1389,7 +1432,7 @@ export default defineConfig(${JSON.stringify({
   );
   assert.equal(liveResult.status, 0, 'Authenticated live browser contracts');
   verifyBrowserReport(reportFile, liveSpecs);
-  const logs = dockerOutput(['logs', '--no-color']);
+  const logs = dockerOutput(['logs', '--no-color'], { includeStderr: true });
   assert.ok(
     !logs.includes(databasePassword),
     'Database password leaked in logs',
@@ -1398,19 +1441,11 @@ export default defineConfig(${JSON.stringify({
     !logs.includes(encodeURIComponent(databasePassword)),
     'Encoded database password leaked in logs',
   );
-  for (const secret of [
-    settings.MP_CRM_RUNTIME_DATABASE_PASSWORD,
-    settings.MP_CRM_PUBLISHER_DATABASE_PASSWORD,
-  ]) {
-    assert.ok(
-      !logs.includes(secret),
-      'Dedicated database role password leaked in logs',
-    );
-    assert.ok(
-      !logs.includes(encodeURIComponent(secret)),
-      'Encoded database role password leaked in logs',
-    );
-  }
+  assert.ok(!logs.includes(password), 'Administrator password leaked in logs');
+  assert.ok(
+    !logs.includes(encodeURIComponent(password)),
+    'Encoded administrator password leaked in logs',
+  );
   console.info(
     `${mode}: bootstrap, login, mutation, OpenAPI, restart, configuration, worker and browser passed`,
   );
@@ -1422,7 +1457,9 @@ export default defineConfig(${JSON.stringify({
   console.error('Pending browser requests:', [...pendingBrowserRequests]);
   console.error('Browser network errors:', browserNetworkErrors);
   try {
-    let webLogs = dockerOutput(['logs', '--no-color', '--tail', '30', 'web']);
+    let webLogs = dockerOutput(['logs', '--no-color', '--tail', '30', 'web'], {
+      includeStderr: true,
+    });
     for (const [key, secret] of Object.entries(settings)) {
       if (key.includes('PASSWORD') && secret)
         webLogs = webLogs
@@ -1482,6 +1519,10 @@ export default defineConfig(${JSON.stringify({
   throw error;
 } finally {
   await browser?.close();
-  docker(['down', '--volumes', '--remove-orphans']);
-  rmSync(directory, { recursive: true, force: true });
+  try {
+    if (existsSync(deployPath)) docker(clearFixtureDeploymentState);
+  } finally {
+    docker(['down', '--volumes', '--remove-orphans']);
+    rmSync(directory, { recursive: true, force: true });
+  }
 }

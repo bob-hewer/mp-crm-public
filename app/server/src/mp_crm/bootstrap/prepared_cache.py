@@ -5,9 +5,11 @@ from contextlib import AsyncExitStack, asynccontextmanager
 from functools import partial
 from importlib.metadata import version
 from typing import Literal
+from uuid import UUID
 
 from dishka import AsyncContainer
 
+from mp_crm.bootstrap.deployment_redis import CacheNamespace
 from mp_crm.bootstrap.execution_runtime import prepared_execution
 from mp_crm.bootstrap.system_resources import system_catalogue
 from mp_crm.cache.redis_backend import RedisCacheBackend
@@ -167,6 +169,7 @@ async def prepared_caches(
     *,
     role: Literal["api", "worker"] = "api",
     on_runtime_lost: Callable[[], None] | None = None,
+    deployment: UUID | None = None,
 ) -> AsyncGenerator[Callable[[], Awaitable[None]] | None]:
     """No request path invokes startup, compilation or publication recovery."""
     binary_version = product_version(version("mp-crm-server"))
@@ -180,16 +183,15 @@ async def prepared_caches(
     backend = await container.get(ICacheBackend)
     if not isinstance(backend, RedisCacheBackend):
         async with prepared_execution(
-            container, on_runtime_lost, worker=role == "worker"
+            container, on_runtime_lost, worker=role == "worker", deployment=deployment
         ):
             yield
         return
     settings = await container.get(Settings)
     cache = await container.get(SharedCache)
+    namespace = await container.get(CacheNamespace)
     registry = await container.get(Registry)
-    publication = PublicationStore(
-        backend, settings.cache_namespace, settings.cache_timeout_seconds
-    )
+    publication = PublicationStore(backend, namespace, settings.cache_timeout_seconds)
     async with AsyncExitStack() as cleanup:
         observer = CacheRevisionObserver(
             database.engine,
@@ -211,7 +213,9 @@ async def prepared_caches(
             # Record/step ACL continues through its current database owner.
             await _bind_changes(container, metadata)
             await cleanup.enter_async_context(
-                prepared_execution(container, on_runtime_lost, worker=True)
+                prepared_execution(
+                    container, on_runtime_lost, worker=True, deployment=deployment
+                )
             )
             yield
             return
@@ -239,7 +243,7 @@ async def prepared_caches(
             container, metadata, presentation, authentication, preferences
         )
         await cleanup.enter_async_context(
-            prepared_execution(container, on_runtime_lost)
+            prepared_execution(container, on_runtime_lost, deployment=deployment)
         )
 
         yield partial(

@@ -14,6 +14,7 @@ from pydantic import ValidationError
 from sqlalchemy.exc import SQLAlchemyError
 
 from mp_crm.bootstrap.container import create_container
+from mp_crm.bootstrap.deployment_lifecycle import managed_deployment
 from mp_crm.bootstrap.identity_password_input import read_password
 from mp_crm.core.access.errors import AccessSchemaError
 from mp_crm.core.access.system_roles import SystemRoles
@@ -195,6 +196,9 @@ def main(argv: Sequence[str] | None = None) -> None:
     try:
         settings = load_settings(arguments.env_file)
         password = None
+        if arguments.command == "bootstrap-admin" and managed_deployment():
+            message = "Open CRM in the browser to register the first administrator"
+            raise IdentityValidationError(message)
         if arguments.command in {"bootstrap-admin", "create-user", "reset-password"}:
             password = read_password(from_stdin=arguments.password_stdin)
 

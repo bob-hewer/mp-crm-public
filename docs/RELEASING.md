@@ -123,7 +123,7 @@ Migrations are classified according to their impact on data, existing contracts,
 
 Compatible migrations with a verified, safe rollback path are permitted in PATCH releases if the remaining changes meet the PATCH release criteria.
 
-Migrations that require restoring a backup to roll back, or that may irreversibly modify or destroy data, require at least a MINOR version increment.
+Migrations that prevent data-preserving rollback or may irreversibly modify or destroy data require at least a MINOR version increment.
 
 ### Release Classification
 
@@ -336,13 +336,33 @@ Version compatibility and migration execution order must not be inferred solely 
 
 Within supported upgrade scenarios, the upgrade process must account for all necessary transitions between the installed and target versions, regardless of how many releases the user has skipped.
 
-Before performing irreversible migrations, the necessary backups must be created and verified.
+Deployment rollback preserves the current database, configuration, and attachments. A rollback is supported only when every change made after the upgrade can be retained. Restoring a historical backup is a separate recovery procedure. Recovery instructions account for changes made after the backup was created.
 
-Rollback may be performed through reversible migrations or by restoring a compatible state of the data, configuration, and application from a backup.
+The maintained Compose installer uses separate operator-managed backups. A
+future forward installer may take one verified snapshot of the database and
+current system state before installation work begins. If the operation is
+retried, it keeps the original snapshot. A successful installation deletes that
+snapshot. An operator can take a separate backup before an irreversible migration.
 
-Running a previous application version against an incompatible data state is not an acceptable rollback method.
+`0.1.0-alpha.3` establishes the first compatibility chain with an empty
+rollback matrix. `alpha.1` and `alpha.2` require the
+[legacy upgrade procedure](OPERATIONS.md#upgrading-from-alpha1-or-alpha2).
+Before releasing `0.1.0-alpha.4`, verify the first supported pair. Upgrade from
+`alpha.3`, exercise the application and save changes on `alpha.4`, then roll back
+to `alpha.3`. Verify that the required migrations apply in each direction, the
+selected image becomes ready, and the earlier version can read and write the
+current data. For each later release, verify both directions for every supported
+pair in the chain, including skipped versions. See the
+[release test procedure](TESTING.md#pre-release-builds).
 
-If a safe rollback is impossible without restoring data, this limitation must be explicitly documented. Recovery procedures must account for the potential loss of changes made after the backup was created.
+If a feature changes schema or metadata in a way that prevents a data-preserving
+rollback, document the forward transition and decide the rollback policy during
+feature design. An incompatible change may begin a new chain. Publish each
+release's supported paths with its release notes. The artifact evidence records
+the protocol, rollback floor, catalog checksum and declared compatibility graph.
+The selected image provides executable packages and the installed directory
+retains them for older installers. See
+[deployment transactions](architecture/TRANSACTIONS.md).
 
 Technical migration contracts are described in the corresponding architectural documentation. Upgrade, backup, and recovery procedures are defined in [OPERATIONS.md](OPERATIONS.md).
 
@@ -367,7 +387,7 @@ A verified release artifact must not be rebuilt and replaced with a new, unverif
 
 Docker images must be identified by their immutable digests in addition to version tags.
 
-The deployment archive contains the canonical production Compose file, its HTTPS and external service network overlays, a production environment template pinned to the verified image digest, manual installation instructions, the release's management and verification tools, and the license. Caddy reads its configuration from the matching image. The generated `deploy/release.json` binds those files to the product version, Git commit and immutable image reference. No checkout or development tools are required on the production host.
+The deployment archive contains the canonical production Compose file, its HTTPS and external service network overlays, the blank `.env.example`, manual installation instructions, the release's management and verification tools, and the license. Caddy reads its configuration from the matching image. The generated `deploy/release.json` records the product version, Git commit and immutable image reference. Operators select the repository and version tag in `.env`. No checkout or development tools are required on the production host.
 
 The installer obtains the list of published versions from GitHub Releases. The default `latest` resolves to the newest published stable version and pins its verified digest. When only public betas or previews are available, the operator selects an exact version. A version with an `alpha.N`, `beta.N` or `rc.N` suffix requires explicit selection. An empty catalogue means that installation from published images is unavailable.
 

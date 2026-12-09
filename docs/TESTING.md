@@ -338,7 +338,33 @@ Pre-release builds may be used for targeted, experimental, and extended verifica
 
 Release validation resolves the preceding applicable public version and derives the release type from the candidate manifests. PATCH selects baseline and affected checks, MINOR also includes all P0 checks and operational coverage, and MAJOR selects the full applicable inventory. The first public release always selects the full applicable suite. The pre-release purpose defaults to targeted verification for alpha, integration with P0 coverage for beta, and full qualification for a release candidate. The manual workflow can specify the purpose of a pre-release build. To inspect these plans locally, pass `--release-type=patch|minor|major|prerelease`, `--purpose=targeted|integration|qualification` (for pre-releases), or `--first-public` to the release selector.
 
-The release workflow verifies the pushed candidate digest and its commit label, then runs the planned operations on that digest before producing publication evidence. The upgrade drill uses the immutable image of the preceding published version without a pre-release suffix when available. Until then, later candidates must pass the forward upgrade from the published `v0.1.0-alpha.1` image. The first public alpha itself has no preceding public upgrade source. The frozen F7 measurement programs require their own experiment manifest, while their measurement logic and SQL performance regressions run with the source suite.
+The release workflow verifies the pushed candidate digest and commit, then
+checks that the image contains the catalog from that source revision. It uses a
+fresh directory with only `compose.yaml` and `.env` to verify installation,
+writable deployment state, and first administrator registration on the exact
+candidate. `0.1.0-alpha.3` starts the maintained protocol with no rollback
+target. Its qualification runs the bounded one-time conversion from the
+published `alpha.2` with its legacy services running, then verifies administrator
+access, volume data, removal of old writers and roles, and retry.
+
+The image catalog defines the compatible release paths. Each declared
+historical version resolves to a published Git tag and immutable image digest.
+For each supported forward and reverse pair, the workflow selects the exact
+image and runs Compose `pull` and `up -d` with the same project and volumes.
+After the upgrade, it runs representative application operations on the newer
+release. It creates, edits and deletes records, changes relationships, adds an
+attachment, publishes configuration, creates a user, and changes an existing
+password. It then rolls back against that live state. When an earlier source is
+available, it also exercises rollback to an intermediate version that the
+instance has yet to run. Check the applied transition and verify the selected
+image and release become ready. The older version must read and update the
+current state successfully. The verification report records the candidate,
+historical image identities and qualified paths. An unavailable image or a
+failed path blocks release publication.
+
+When a candidate has a forward path, one scenario pauses the selected installer at the last phase update of its SQL transaction. A second installer must be rejected. The workflow kills the first installer, checks that the active version and receipts still describe the source, removes the test trigger, and repeats `up -d`. The same scenario then verifies that the application can write and preserve current data.
+
+The frozen F7 measurement programs require their own experiment manifest. Their measurement logic and SQL performance regressions run with the source suite.
 
 Before retaining release evidence, the release workflow installs the verified deployment archive in an empty directory and checks administrator initialization, frontend, API and login over HTTPS. Run `node scripts/ci/installed-release.mjs <asset-directory>` to repeat this check with a local release kit.
 
@@ -376,7 +402,8 @@ Operational checks are performed in environments that reproduce supported instal
 Mandatory scenarios include:
 
 - Clean application installation.
-- Upgrading from the previous public release.
+- Upgrading from the previous public release using the applicable supported
+  procedure, including a one-time conversion when required.
 - Upgrading from all supported migration checkpoints.
 - Upgrading through required intermediate versions.
 - Correct identification and execution of required migrations.
@@ -387,11 +414,15 @@ Mandatory scenarios include:
 
 Supported source versions, migration checkpoints, and recovery methods are determined according to [OPERATIONS.md](OPERATIONS.md) and release metadata.
 
-Rollback testing must account for the actual compatibility of the application, database, configuration, and other persistent storage states.
+Rollback testing must account for the actual compatibility of the application,
+database, configuration, and other persistent storage states. Exercise writes on
+the newer release before rolling back and verify the earlier release against
+the resulting state. Check the required reverse migrations and confirm that the
+selected version is ready and can read and write the retained data.
 
 For irreversible migrations, verify the intended mechanism for restoring a compatible state from a backup.
 
-Starting a previous application version without confirming its correct operation against the restored or migrated data state does not constitute a successful rollback.
+Exercise historical backup restoration as a separate recovery scenario.
 
 Run `uv run --project app/server --locked python app/server/scripts/verify_database_recovery.py` to verify PostgreSQL outage handling in an independent backend test project. The test installs a disposable database, verifies readiness, stops PostgreSQL, and observes API shutdown after loss of runtime ownership. It then starts PostgreSQL and checks that a newly admitted API process is healthy in the same container.
 

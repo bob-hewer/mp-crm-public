@@ -62,6 +62,10 @@ Feedback, bug reports, and suggestions are very much appreciated.
 
 ### Production Setup
 
+For an existing `0.1.0-alpha.1` or `0.1.0-alpha.2` installation, read the
+[legacy upgrade instructions](docs/OPERATIONS.md#upgrading-from-alpha1-or-alpha2)
+before applying the maintained Compose deployment.
+
 Run the following command:
 
 ```bash
@@ -69,7 +73,7 @@ curl -fsSL https://raw.githubusercontent.com/bob-hewer/\
 mp-crm-public/main/deploy/install-prod.sh | bash
 ```
 
-The interactive installer prepares the required infrastructure, installs a published release or builds from source, configures the instance, creates the administrator account, and starts the services.
+The interactive installer prepares the infrastructure, installs a published release or builds from source, configures the instance, and starts the services. For a fresh installation using the maintained deployment, open the site in your browser to register the first administrator. See [Creating the first administrator](docs/OPERATIONS.md#creating-the-first-administrator).
 
 The installer supports both bundled infrastructure and existing PostgreSQL, Redis, reverse proxy, and S3-compatible storage services.
 
@@ -138,12 +142,10 @@ Stops the development instance without deleting its data or configuration.
 #### 5. Rebuild the development stack
 
 ```bash
-mkdir -p -m 700 "$HOME/mp-crm-backups"
-pnpm dev:reload \
-    "$HOME/mp-crm-backups/dev-$(date +%Y%m%d-%H%M%S)"
+pnpm dev:reload
 ```
 
-Builds an updated image, backs up the existing instance, and applies the changes while preserving its data. Use this after changing backend code or other image build inputs.
+Rebuilds the image and restarts the development services with their existing data. The command takes no backup. Use it after changing backend code or other image build inputs.
 
 #### 6. Check your changes
 

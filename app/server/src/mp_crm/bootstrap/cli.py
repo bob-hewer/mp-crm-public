@@ -9,7 +9,9 @@ from fastapi import FastAPI
 from pydantic import ValidationError
 
 from mp_crm.bootstrap.application import create_app
+from mp_crm.bootstrap.deployment_lifecycle import runtime_process_lease
 from mp_crm.core.config import Settings, load_settings
+from mp_crm.core.identity.errors import IdentitySchemaError
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -58,7 +60,11 @@ def run_server(
         forwarded_allow_ips=list(settings.trusted_proxies),
     )
     server = uvicorn.Server(configuration)
-    server.run()
+    try:
+        with runtime_process_lease(settings):
+            server.run()
+    except IdentitySchemaError as error:
+        raise SystemExit(str(error)) from None
 
 
 if __name__ == "__main__":

@@ -13,6 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { candidateReference } from './release-artifact.mjs';
 import { publicationVersion } from './publish-release.mjs';
 import { deploymentName, sha256 } from './deployment-artifact.mjs';
+import { catalogPath, releaseCompatibility } from './upgrade-drill.mjs';
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const [record, output, option] = process.argv.slice(2);
@@ -46,6 +47,10 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const version = publicationVersion((file) =>
     execFileSync('git', ['show', head + ':' + file], { encoding: 'utf8' }),
   );
+  const compatibility = releaseCompatibility(
+    version,
+    execFileSync('git', ['show', head + ':' + catalogPath]),
+  );
   if (local) {
     const [image] = JSON.parse(
       execFileSync('docker', ['image', 'inspect', reference]),
@@ -63,6 +68,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const directory = mkdtempSync(join(tmpdir(), 'mp-crm-deployment-'));
   try {
     const paths = [
+      '.env.example',
       'compose.yaml',
       'compose.https.yaml',
       'compose.external-postgres.yaml',
@@ -72,6 +78,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       'deploy/crm.sh',
       'deploy/release.py',
       'deploy/storage_snapshot.py',
+      'deploy/legacy-convert.py',
+      'deploy/adopt-legacy-database.sql',
       ...['LICENSE', 'THIRD_PARTY_NOTICES.md'].filter(existsSync),
     ];
     const source = execFileSync('git', ['archive', head, '--', ...paths], {
@@ -79,18 +87,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     });
     execFileSync('tar', ['-xf', '-', '-C', directory], { input: source });
     const manifest = 'deploy/release.json';
-    const template = execFileSync(
-      'git',
-      ['show', head + ':deploy/prod.env.example'],
-      { encoding: 'utf8' },
-    );
-    if (template.match(/^MP_CRM_IMAGE=.*$/gm)?.length !== 1)
-      throw new Error('Production template must declare exactly one image');
-    writeFileSync(
-      join(directory, '.env.example'),
-      template.replace(/^MP_CRM_IMAGE=.*$/m, `MP_CRM_IMAGE=${reference}`),
-    );
-    paths.push(manifest, '.env.example');
+    paths.push(manifest);
     writeFileSync(
       join(directory, manifest),
       JSON.stringify({ version, commit: head, image: reference }, null, 2) +
@@ -127,6 +124,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
         {
           ...evidence,
           version,
+          compatibility,
           deployment: { name, checksum },
         },
         null,
