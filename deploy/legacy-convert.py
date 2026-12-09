@@ -56,6 +56,7 @@ def docker(arguments, *, cwd, data=None, capture=False, environment=None):
 
 
 def compose(directory):
+    settings = dotenv(directory)
     command = [
         "compose",
         "--project-directory",
@@ -63,6 +64,7 @@ def compose(directory):
         "--env-file",
         str(directory / ".env"),
     ]
+    profiles = []
     options = directory / ".crm-options"
     if options.is_file():
         command.extend(("-f", str(directory / "compose.yaml")))
@@ -70,13 +72,20 @@ def compose(directory):
             if option in OVERLAYS:
                 command.extend(("-f", str(directory / OVERLAYS[option])))
             elif option == "--cache":
-                command.extend(("--profile", "cache"))
+                profiles.append("cache")
             elif option:
                 raise ValueError(f"Unrecognized saved Compose option: {option}")
     else:
-        paths = dotenv(directory).get("COMPOSE_FILE") or "compose.yaml"
+        paths = settings.get("COMPOSE_FILE") or "compose.yaml"
         for path in paths.split(":"):
             command.extend(("-f", str(directory / path)))
+    # Explicit profile flags override .env profiles. Materialize the selected
+    # profiles so effective_config can add tools without hiding Redis.
+    if not profiles:
+        profiles = settings.get("COMPOSE_PROFILES", "").split(",")
+    for profile in profiles:
+        if profile := profile.strip():
+            command.extend(("--profile", profile))
     return command
 
 
