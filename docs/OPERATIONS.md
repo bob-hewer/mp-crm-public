@@ -204,8 +204,9 @@ working settings and rerun Compose. A newly reserved prefix has a ten-minute
 TTL until the installation confirms ownership. The installer can restore an
 evicted ownership marker for the endpoint and namespace already registered in
 PostgreSQL. A marker belonging to another installation blocks that prefix.
-Version changes invalidate the existing cache even when Redis credentials change
-in the same deployment.
+Changing only Redis credentials or TLS mode keeps the same Redis database and
+uses the new connection. A concurrent version change still invalidates the
+existing cache.
 
 Leave the connection settings blank to disable caching. When recovering into a different instance, use a fresh namespace
 or leave Redis disabled until validation is complete. Redis is derived state and

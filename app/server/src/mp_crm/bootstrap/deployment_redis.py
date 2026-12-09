@@ -11,7 +11,6 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from itertools import batched
 from typing import TYPE_CHECKING, NewType, cast
-from urllib.parse import urlsplit
 from uuid import UUID, uuid4
 
 from cryptography.fernet import InvalidToken
@@ -82,7 +81,9 @@ if redis.call('GET', KEYS[1]) ~= ARGV[1] then return 0 end
 return redis.call('DEL', KEYS[1])
 """
 _CONFIRM = """
-if redis.call('GET', KEYS[1]) ~= ARGV[1] then return 0 end
+local current = redis.call('GET', KEYS[1])
+if current == ARGV[2] then return 1 end
+if current ~= ARGV[1] then return 0 end
 redis.call('SET', KEYS[1], ARGV[2])
 return 1
 """
@@ -391,14 +392,10 @@ async def _reserve_target(
     raise IdentitySchemaError(message)
 
 
-def _redis_address(url: str) -> tuple[str, str | None, int, int]:
+def _redis_address(url: str) -> tuple[str | None, int, int]:
     options = connection_options(url)
-    return (
-        urlsplit(url).scheme,
-        options.get("host"),
-        options.get("port", 6379),
-        options.get("db", 0),
-    )
+    # TLS and authentication are connection settings for this Redis database.
+    return options.get("host"), options.get("port", 6379), options.get("db", 0)
 
 
 def _same_redis_database(old: str, selected: str) -> bool:
@@ -419,7 +416,7 @@ async def _clear_old(
     same_address = _same_redis_database(old.url, selected.url)
     if same_prefix and same_address and not invalidate_current:
         return
-    # Refresh the connection for the same database when authentication changes.
+    # Use the validated target connection for the same database.
     async with _client(selected.url if same_address else old.url) as client:
         marker = await _reserve_namespace(
             client, old.namespace, instance.owner, allow_populated=True
