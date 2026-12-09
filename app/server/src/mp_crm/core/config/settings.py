@@ -293,19 +293,21 @@ class Settings(BaseSettings):
             if not password:
                 message = "database password must not be empty"
                 raise ValueError(message)
+            url = URL.create(
+                "postgresql+psycopg",
+                username=self.database_user,
+                password=password,
+                host=self.database_host,
+                port=self.database_port,
+                database=self.database_name,
+            )
+            # SQLAlchemy leaves spaces literal, but native PostgreSQL listeners
+            # pass the same URI to libpq, which requires percent-encoded spaces.
+            uri = url.render_as_string(hide_password=False).replace(" ", "%20")
             object.__setattr__(
                 self,
                 "database_url",
-                SecretStr(
-                    URL.create(
-                        "postgresql+psycopg",
-                        username=self.database_user,
-                        password=password,
-                        host=self.database_host,
-                        port=self.database_port,
-                        database=self.database_name,
-                    ).render_as_string(hide_password=False)
-                ),
+                SecretStr(uri),
             )
         if self.session_idle_minutes > self.session_absolute_hours * 60:
             message = "Session idle timeout must not exceed its absolute timeout"

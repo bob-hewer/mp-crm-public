@@ -988,6 +988,7 @@ try {
       })
     );
   });
+  browserStep = 'disable calendar and observe live metadata update';
   const stale = await configuration('export');
   const staleEntity = stale.bundle.entities.find(
     (entity) => entity.key === 'IconProbe',
