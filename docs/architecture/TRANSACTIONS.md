@@ -39,12 +39,13 @@ checks. The format accepts a single transactional PostgreSQL statement per
 entry and supports the documented operation types in the
 [executor](../../app/server/src/mp_crm/bootstrap/deployment_packages.py).
 A release that cannot preserve current logical data omits its reverse direction
-and may raise the rollback floor. Package authors write compatibility checks for
-the live state and preserve all current logical data during representation
-changes. New supported operation types require an explicit executor compatibility
-boundary. Application-driven factory DDL and publication keep their existing
-schema owners. The package runner uses their locks and the product version
-parser without introducing a second migration ledger or version grammar.
+and may raise the rollback floor. A declared floor takes effect with the
+committed database receipt of its release. Package authors write compatibility
+checks for the live state and preserve current logical data during representation
+changes. New operation types require an explicit executor compatibility boundary.
+Application-driven factory DDL and publication keep their existing schema owners.
+The package runner uses their locks and the product version parser without
+introducing a second migration ledger or version grammar.
 
 The installer checks the first step in a read-only transaction before closing
 admission. After writers drain, all SQL for the route runs in one transaction.

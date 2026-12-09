@@ -11,6 +11,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from itertools import batched
 from typing import TYPE_CHECKING, NewType, cast
+from urllib.parse import urlsplit
 from uuid import UUID, uuid4
 
 from cryptography.fernet import InvalidToken
@@ -65,6 +66,8 @@ _BATCH = 200
 _RESERVATION_ATTEMPTS = 16
 _CLEANUP_SWEEPS = 3
 _LEGACY_BUNDLED_OWNER = UUID(int=0)
+_PROVISIONAL_TTL_SECONDS = 600
+_PROVISIONAL_SUFFIX = b":pending"
 
 # This reservation is deliberately outside `mp-crm:<namespace>:`. A retired
 # namespace still belongs to the same installation, including after a retry.
@@ -77,6 +80,11 @@ return 1
 _RELEASE = """
 if redis.call('GET', KEYS[1]) ~= ARGV[1] then return 0 end
 return redis.call('DEL', KEYS[1])
+"""
+_CONFIRM = """
+if redis.call('GET', KEYS[1]) ~= ARGV[1] then return 0 end
+redis.call('SET', KEYS[1], ARGV[2])
+return 1
 """
 
 
@@ -163,23 +171,15 @@ def _desired(instance: _Instance, settings: Settings) -> _Selection:
     )
 
 
-def _require_pending_settings(instance: _Instance, desired: _Selection) -> None:
-    if instance.pending is not None and instance.pending != desired:
-        message = (
-            "Restore the selected Redis settings to finish the interrupted deployment"
-        )
-        raise IdentitySchemaError(message)
-
-
 async def redis_transition_required(
     connection: AsyncConnection, settings: Settings
 ) -> bool:
     instance = await _instance(connection, settings)
     if instance is None:
         return True
-    desired = _desired(instance, settings)
-    _require_pending_settings(instance, desired)
-    return instance.pending is not None or instance.active != desired
+    return instance.pending is not None or instance.active != _desired(
+        instance, settings
+    )
 
 
 def _generated_namespace(owner: UUID, attempt: int = 0) -> str:
@@ -208,13 +208,15 @@ async def prepare_deployment_redis(
             )
         )
         return
+    # Keep the committed endpoint and prefix available until all cleanup
+    # finishes. A failed target can be replaced without contacting its Redis.
     desired = _desired(instance, settings)
-    _require_pending_settings(instance, desired)
-    if instance.pending is None and instance.active != desired:
+    pending = None if instance.active == desired else desired
+    if instance.pending != pending:
         await connection.execute(
             update(_INSTANCE).values(
-                pending_namespace=desired.namespace,
-                pending_url=_protect(settings, desired.url),
+                pending_namespace=pending.namespace if pending else None,
+                pending_url=_protect(settings, pending.url) if pending else None,
             )
         )
 
@@ -284,24 +286,40 @@ def _owned_marker(value: object, owner: UUID) -> bytes:
 
 
 async def _reserve_namespace(
-    client: Redis, namespace: str, owner: UUID, *, allow_populated: bool = False
+    client: Redis,
+    namespace: str,
+    owner: UUID,
+    *,
+    allow_populated: bool = False,
+    provisional: bool = False,
 ) -> bytes:
     key = _owner_key(namespace)
     current = await client.get(key)
-    if current is not None:
-        return _owned_marker(current, owner)
-    if not allow_populated and await _has_keys(client, _prefix(namespace)):
-        message = (
-            "Redis namespace contains existing keys and cannot establish "
-            "exclusive ownership"
-        )
-        raise _NamespaceOccupiedError(message)
-    # The second UUID identifies a particular Redis database even when it is
-    # reachable through multiple host aliases and authentication settings.
-    marker = f"{owner.hex}:{uuid4().hex}".encode("ascii")
-    if await client.set(key, marker, nx=True):
+    if current is None:
+        if not allow_populated and await _has_keys(client, _prefix(namespace)):
+            message = (
+                "Redis namespace contains existing keys and cannot establish "
+                "exclusive ownership"
+            )
+            raise _NamespaceOccupiedError(message)
+        # The second UUID identifies a particular Redis database even when it
+        # is reachable through multiple host aliases or credentials.
+        marker = f"{owner.hex}:{uuid4().hex}".encode("ascii")
+        if provisional:
+            marker += _PROVISIONAL_SUFFIX
+        if await client.set(
+            key, marker, nx=True, ex=_PROVISIONAL_TTL_SECONDS if provisional else None
+        ):
+            return marker
+        current = await client.get(key)
+    marker = _owned_marker(current, owner)
+    if provisional or not marker.endswith(_PROVISIONAL_SUFFIX):
         return marker
-    return _owned_marker(await client.get(key), owner)
+    confirmed = marker.removesuffix(_PROVISIONAL_SUFFIX)
+    if await client.eval(_CONFIRM, 1, key, marker, confirmed) != 1:
+        message = "Redis namespace ownership changed during confirmation"
+        raise _NamespaceOccupiedError(message)
+    return confirmed
 
 
 async def _unlink_owned(
@@ -352,7 +370,18 @@ async def _reserve_target(
                 else _generated_namespace(instance.owner, attempt)
             )
             try:
-                marker = await _reserve_namespace(client, namespace, instance.owner)
+                known_prefix = (
+                    instance.active is not None
+                    and instance.active.namespace == namespace
+                    and _same_redis_database(instance.active.url, selected.url)
+                )
+                marker = await _reserve_namespace(
+                    client,
+                    namespace,
+                    instance.owner,
+                    allow_populated=known_prefix,
+                    provisional=not known_prefix,
+                )
             except _NamespaceOccupiedError:
                 if attempt + 1 == attempts:
                     raise
@@ -362,27 +391,45 @@ async def _reserve_target(
     raise IdentitySchemaError(message)
 
 
-def _redis_address(url: str) -> tuple[str | None, int, int]:
+def _redis_address(url: str) -> tuple[str, str | None, int, int]:
     options = connection_options(url)
-    return options.get("host"), options.get("port", 6379), options.get("db", 0)
+    return (
+        urlsplit(url).scheme,
+        options.get("host"),
+        options.get("port", 6379),
+        options.get("db", 0),
+    )
+
+
+def _same_redis_database(old: str, selected: str) -> bool:
+    return bool(old and selected) and _redis_address(old) == _redis_address(selected)
 
 
 async def _clear_old(
-    instance: _Instance, selected: _Selection, reserved: _Reservation
+    instance: _Instance,
+    selected: _Selection,
+    reserved: _Reservation,
+    *,
+    invalidate_current: bool,
 ) -> None:
     old = instance.active
     if old is None or not old.url:
         return
     same_prefix = old.namespace == reserved.namespace
-    same_address = bool(selected.url) and _redis_address(old.url) == _redis_address(
-        selected.url
-    )
-    if same_prefix and same_address:
+    same_address = _same_redis_database(old.url, selected.url)
+    if same_prefix and same_address and not invalidate_current:
         return
     # Refresh the connection for the same database when authentication changes.
     async with _client(selected.url if same_address else old.url) as client:
-        marker = await _reserve_namespace(client, old.namespace, instance.owner)
-        if same_prefix and marker == reserved.marker:
+        marker = await _reserve_namespace(
+            client, old.namespace, instance.owner, allow_populated=True
+        )
+        if (
+            not invalidate_current
+            and same_prefix
+            and reserved.marker is not None
+            and marker == reserved.marker.removesuffix(_PROVISIONAL_SUFFIX)
+        ):
             return
         await _purge(client, old.namespace, marker)
 
@@ -396,22 +443,25 @@ async def reconcile_deployment_redis(
         message = "Redis deployment was not prepared"
         raise IdentitySchemaError(message)
     selected = _desired(instance, settings)
-    _require_pending_settings(instance, selected)
+    expected = instance.pending if instance.pending is not None else instance.active
+    if expected != selected:
+        message = "Redis deployment settings changed before installation"
+        raise IdentitySchemaError(message)
     if instance.pending is None:
-        if instance.active != selected:
-            message = "Redis deployment settings changed before installation"
-            raise IdentitySchemaError(message)
-        if invalidate_current and selected.url:
+        if selected.url:
             async with _client(selected.url) as client:
                 marker = await _reserve_namespace(
-                    client, selected.namespace, instance.owner
+                    client, selected.namespace, instance.owner, allow_populated=True
                 )
-                await _purge(client, selected.namespace, marker)
+                if invalidate_current:
+                    await _purge(client, selected.namespace, marker)
         return
     reserved = await _reserve_target(
         instance, selected, automatic=not settings.cache_namespace
     )
-    await _clear_old(instance, selected, reserved)
+    await _clear_old(
+        instance, selected, reserved, invalidate_current=invalidate_current
+    )
     await connection.execute(
         update(_INSTANCE).values(
             generated_namespace=instance.generated_namespace
@@ -442,7 +492,9 @@ async def installed_redis_namespace(
         raise IdentitySchemaError(message)
     if verify_reservation and instance.active.url:
         async with _client(instance.active.url) as client:
-            await _reserve_namespace(client, instance.active.namespace, instance.owner)
+            await _reserve_namespace(
+                client, instance.active.namespace, instance.owner, allow_populated=True
+            )
     return instance.active.namespace
 
 

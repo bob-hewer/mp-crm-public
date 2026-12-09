@@ -197,7 +197,17 @@ restore the instance's CRM objects. Use a separate PostgreSQL cluster for extern
 
 ### Redis
 
-For bundled Redis, set `REDIS_HOST=redis` and enable the `cache` Compose profile or use `--cache` with the launcher. For external Redis, set the connection fields or use `MP_CRM_CACHE_REDIS_URL` for advanced DSNs such as `rediss://`. Managed installs automatically persist a short hexadecimal cache namespace. Set `MP_CRM_CACHE_NAMESPACE` only to override it explicitly. The installer checks ownership on shared Redis and cleans the complete previous prefix, including permanent keys, when the configured cache changes. It saves the previous endpoint and retries interrupted cleanup before admitting writers. Leave the connection settings blank to disable caching. When recovering into a different instance, use a fresh namespace
+For bundled Redis, set `REDIS_HOST=redis` and enable the `cache` Compose profile or use `--cache` with the launcher. For external Redis, set the connection fields or use `MP_CRM_CACHE_REDIS_URL` for advanced DSNs such as `rediss://`. Managed installs automatically persist a short hexadecimal cache namespace. Set `MP_CRM_CACHE_NAMESPACE` only to override it explicitly. The installer checks ownership on shared Redis and cleans the complete previous prefix, including permanent keys, when the endpoint or namespace changes. It saves the previous endpoint and retries interrupted cleanup before admitting writers.
+
+If the new Redis settings fail, correct them in `.env` or restore the last
+working settings and rerun Compose. A newly reserved prefix has a ten-minute
+TTL until the installation confirms ownership. The installer can restore an
+evicted ownership marker for the endpoint and namespace already registered in
+PostgreSQL. A marker belonging to another installation blocks that prefix.
+Version changes invalidate the existing cache even when Redis credentials change
+in the same deployment.
+
+Leave the connection settings blank to disable caching. When recovering into a different instance, use a fresh namespace
 or leave Redis disabled until validation is complete. Redis is derived state and
 is excluded from the backup.
 

@@ -18,6 +18,7 @@ from mp_crm.bootstrap.deployment_packages import (
 from mp_crm.core.contracts.value_shapes import is_object_array
 from mp_crm.core.identity.errors import IdentitySchemaError
 from mp_crm.core.product_version import version_parts
+from mp_crm.orm.deployment_state import CONTRACTS
 from mp_crm.resources.metadata_file_io import encode_json
 
 if TYPE_CHECKING:
@@ -79,8 +80,13 @@ class TransitionPackages:
     async def floor(self, connection: AsyncConnection) -> str:
         if await connection.scalar(select(func.to_regclass(_FLOORS.fullname))) is None:
             return PROTOCOL_FLOOR
-        floors = await connection.scalars(select(_FLOORS.c.rollback_floor))
-        # An intermediate image cannot lower a boundary this database crossed.
+        floors = await connection.scalars(
+            select(_FLOORS.c.rollback_floor).join(
+                CONTRACTS, CONTRACTS.c.version == _FLOORS.c.release
+            )
+        )
+        # A committed release receipt makes its declared floor effective. An
+        # intermediate image cannot lower a boundary this database crossed.
         return max(floors.all(), key=version_parts, default=PROTOCOL_FLOOR)
 
     async def prepare(
