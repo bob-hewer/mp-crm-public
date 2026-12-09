@@ -208,9 +208,16 @@ Changing only Redis credentials or TLS mode keeps the same Redis database and
 uses the new connection. A concurrent version change still invalidates the
 existing cache.
 
-Leave the connection settings blank to disable caching. When recovering into a different instance, use a fresh namespace
-or leave Redis disabled until validation is complete. Redis is derived state and
-is excluded from the backup.
+For an external Redis login with a restricted ACL, allow cache keys under
+`mp-crm:<namespace>:*` and the ownership marker at
+`mp-crm-namespace-owner:v1:<namespace>`. The installer uses `GET`, `SET`,
+`SCAN`, `EVAL` and `UNLINK` to verify ownership and clear the affected prefix.
+Keep the corresponding rights on the previous namespace until cleanup succeeds.
+
+To disable caching, remove the connection settings and deselect the `cache`
+profile or `--cache` launcher option if enabled. When recovering into a
+different instance, use a fresh namespace or leave Redis disabled until
+validation is complete. Redis is derived state and is excluded from the backup.
 
 ### Attachment storage
 

@@ -182,6 +182,21 @@ class InstallTests(unittest.TestCase):
             self.assertEqual((path / ".env").stat().st_mode & 0o777, 0o600)
             self.assertFalse((path / "unexpected").exists())
 
+    def test_legacy_converter_keeps_cache_active_with_db_tools(self):
+        converter = runpy.run_path(str(DEPLOY / "legacy-convert.py"))
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)
+            (path / ".env").write_text("COMPOSE_PROFILES=cache\n")
+            (path / "compose.yaml").write_text(
+                "services:\n"
+                "  app:\n    image: test\n"
+                "  redis:\n    image: redis\n    profiles: [cache]\n"
+                "  db-tools:\n    image: postgres\n    profiles: [tools]\n"
+            )
+            command = converter["compose"](path)
+            config = converter["effective_config"](command, path)
+            self.assertEqual(set(config["services"]), {"app", "redis", "db-tools"})
+
     def test_write_env_groups_related_settings(self):
         settings = {
             "S3_BUCKET": "attachments",
