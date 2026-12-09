@@ -226,8 +226,9 @@ and archiving the configuration and attachment volumes. It checks that the
 configured database endpoint and data mounts agree with the running application
 before pausing it. Keep those bindings stable during an update. Allow a
 maintenance window and quiesce any out-of-band writers first. PostgreSQL stays available
-for the dump. A verified backup includes the local environment and the identity
-of the application image that wrote the state.
+for the dump. A verified backup includes the local environment, the identity
+of the application image that wrote the state, and any stored deployment
+packages under `./deploy/packages`.
 
 ```sh
 backup="$HOME/mp-crm-backups/crm-$(date +%Y%m%d-%H%M%S)"
@@ -245,8 +246,9 @@ exact application image or its pullable digest. Keep any private Compose
 overlays and trust certificates needed to rebuild the configuration. The
 checksum verifies file integrity. Restore only snapshots from trusted storage.
 
-Recover into a **new Compose project** using an environment file derived from
-`settings.env`. Keep the CRM database name. Set a new
+Recover into a **new Compose project** in a separate installation directory
+using an environment file derived from `settings.env`. Keep the CRM database
+name. Set a new
 project name, web port, origin and cookie name, and point at the exact source
 image. When using external dependencies, choose a separate empty PostgreSQL
 cluster and a fresh cache namespace. Never use the active installation as a
@@ -260,7 +262,11 @@ bash deploy/crm.sh --env-file /path/to/recovery.env status
 
 The restore command verifies the backup and source image before writing. It
 rejects a project with existing containers or volumes and requires a database
-without application tables. It restores the dump in one transaction using the new database owner, expands configuration and attachments into empty volumes, and starts the application. Confirm readiness, existing sign-in, metadata publication, attachment
+without application tables. It restores the dump in one transaction using the
+new database owner and expands configuration and attachments into empty
+volumes. If the backup contains deployment packages, it restores them into an
+unused `./deploy/packages` directory before starting the application. Confirm
+readiness, existing sign-in, metadata publication, attachment
 reads, expected record counts and a representative write before switching the
 proxy. Leave the old instance stopped during the switch to prevent divergence.
 If recovery fails, diagnose the isolated target and repeat in another clean
@@ -297,6 +303,9 @@ entire instance.
 
 ## Updating and rolling back
 
+For `alpha.1` and `alpha.2`, first follow the
+[legacy upgrade procedure](#upgrading-from-alpha1-or-alpha2).
+
 Read the target release's compatibility notes and keep the same Compose project, overlays, database, configuration and attachment volumes. Change `MP_CRM_IMAGE_TAG` in the installed `.env` and run these commands from the installation directory.
 
 ```sh
@@ -305,8 +314,30 @@ docker compose ps -a
 docker compose logs install
 ```
 
-Use the same procedure with the earlier tag for a supported rollback. The installer checks the selected version against the live database. A failed installation leaves dependent services stopped. Resolve the installer error and retry with the required image. Check public readiness and account access after startup.
+Use the same procedure with the earlier tag for a supported rollback. Keep the
+installation's `./deploy` directory along with its live volumes. The installer
+checks the selected version against the live database and applies the supported
+migrations before the application starts. Resolve any installer error and retry
+with the required image. Check public readiness and account access after startup.
 
-A regular deploy preserves the current data. Backups and recovery are [separate operations](#backup-and-recovery). Recovery uses a new project and can restore an older snapshot for a deliberate recovery. The first release of this deployment contract is `0.1.0-alpha.3`. The published `alpha.2` and earlier releases use the legacy installer and are outside the rollback chain. A fresh setup followed by a configuration import is one option for that changeover. The bounded legacy conversion is documented in the [installation guide](../deploy/INSTALL.md). Configuration import transfers configuration according to its [archive contract](architecture/CONFIGURATION_TRANSFER.md).
+A regular deploy and supported rollback preserve the current data, including
+changes made since the previous deployment. Routine updates run without an
+automatic snapshot or a backup path. Use the separate
+[backup and recovery procedures](#backup-and-recovery) to create a snapshot or
+restore one into a new project.
 
 The installed version label in the application includes update availability and the number of newer published releases in its stable, beta, or preview channel when the release feed is available. The application leaves image selection and Compose operations to the administrator.
+
+### Upgrading from alpha.1 or alpha.2
+
+`0.1.0-alpha.3` starts the maintained deployment chain and has no supported
+rollback target. The Compose files, `.env` settings and split-role PostgreSQL
+layout from `alpha.1` and `alpha.2` are incompatible with the new deployment.
+Switching only the image tag from one of those legacy installations is unsupported.
+
+For a standard legacy installation, use the
+[one-time conversion to alpha.3](../deploy/INSTALL.md#converting-alpha1-or-alpha2).
+Alternatively, create a fresh instance and import supported configuration
+sections using a [configuration archive](architecture/CONFIGURATION_TRANSFER.md).
+Review which records and related data the selected archive contains before
+retiring the old installation.

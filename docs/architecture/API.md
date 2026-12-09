@@ -11,7 +11,9 @@ field identifier and an optional row. In object settings, the rejected control
 is `indexes`. The separate `details.fields` array identifies the affected
 metadata fields so clients can present their display labels without exposing
 values from any record. A duplicate combination and an unsupported field have
-different reasons. Preserve this detail across the publisher HTTP boundary.
+different reasons. Preserve the reason through the application service and the
+HTTP error envelope, including when a standalone deployment uses the optional
+publication proxy.
 
 Record writes identify the rejected record field in the same envelope. A
 single diagnostic can be carried in `validationMessage` or the existing
