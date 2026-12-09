@@ -17,7 +17,11 @@ DB_USER=mp_crm
 DB_PASSWORD=<operator-supplied-password>
 ```
 
-The bundled PostgreSQL creates the configured database and login on an empty volume. For external PostgreSQL, add `compose.external-postgres.yaml` and supply the existing database and login authorised to own CRM objects and create new ones.
+The bundled PostgreSQL creates the configured database and login on an empty
+volume. Use a dedicated login such as `mp_crm` for a new bundled database.
+The bundled image reserves `postgres` for its cluster administrator. For
+external PostgreSQL, add `compose.external-postgres.yaml` and supply the
+existing database and login authorised to own CRM objects and create new ones.
 
 ## Bundled HTTPS
 
