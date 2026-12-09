@@ -147,6 +147,35 @@ may be useful for local tools. Run the following to find the published port.
 bash deploy/crm.sh --development --publish-postgres compose port db 5432
 ```
 
+### PostgreSQL and Redis Only
+
+Use the launcher’s Compose command to start PostgreSQL and Redis for local
+development without building the CRM image or starting the installer or web
+services. In a private `.env.data`, set the bundled PostgreSQL connection
+described above, including `MP_CRM_URL` for Compose configuration. Set a
+unique `COMPOSE_PROJECT_NAME` for the checkout, `POSTGRES_PORT=5432`, and
+optionally `REDIS_PUBLISH_PORT=6379` and `REDIS_PASSWORD`.
+
+```sh
+bash deploy/crm.sh --env-file .env.data --development --publish-postgres --cache \
+  --override compose.redis-port.yaml compose up -d --wait db redis
+```
+
+Connect to `127.0.0.1:5432` and `127.0.0.1:6379` from local clients, including
+Windows clients when WSL localhost forwarding is available. If either host
+port is already in use, change `POSTGRES_PORT` or `REDIS_PUBLISH_PORT` in
+`.env.data`. This command leaves the CRM web port available for other checkouts.
+PostgreSQL creates the configured database and owner on first startup, and
+its project-specific volume retains the data between launches. Redis runs
+without persistence.
+
+To stop the two services and keep the PostgreSQL data:
+
+```sh
+bash deploy/crm.sh --env-file .env.data --development --publish-postgres --cache \
+  --override compose.redis-port.yaml compose stop db redis
+```
+
 ### Parallel Development
 
 Reuse an assigned Git worktree when it is idle and has no pending changes.
