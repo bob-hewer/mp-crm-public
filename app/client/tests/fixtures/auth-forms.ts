@@ -17,6 +17,7 @@ import { ApiError } from '@core/http/errors';
 import { useLabels } from '@core/i18n/use-labels';
 import { provideUiText } from '@core/i18n/ui-text';
 import { keys } from '@core/query/keys';
+import AppVersion from '@core/ui/AppVersion.vue';
 import { initialAppearance } from '@core/preferences/contracts';
 import { field, object } from '../unit/fixtures';
 
@@ -41,6 +42,7 @@ const setupClaim = z.strictObject({
 });
 const http: IHttpClient = {
   async request(path, decoder, options) {
+    if (path === '/api/version') return decoder.parse({ latest: '1.2.0', behind: 3 });
     if (path === '/api/auth/setup') {
       if (options?.method !== 'POST') return decoder.parse({ pending: setupPending });
       if (!setupClaim.safeParse(options.body).success) {
@@ -98,16 +100,22 @@ const api = new AuthApi(http);
 const coordinator = new SessionCoordinator(api, runtime.cache, new RequestEpoch());
 const router = createRouter({
   history: createMemoryHistory(),
-  routes: [...authRoutes(), { path: '/', component: { template: '<p>Проверка завершена</p>' } }],
+  routes: [
+    ...authRoutes(),
+    { path: '/version-fixture', component: AppVersion },
+    { path: '/', component: { template: '<p>Проверка завершена</p>' } },
+  ],
 });
 await router.push(
-  scenario === 'reset'
-    ? '/reset-password#token=fixture-only'
-    : scenario === 'setup-closed'
-      ? '/setup'
-      : ['login', 'setup', 'setup-race'].includes(scenario ?? '')
-        ? '/login'
-        : '/invite#token=fixture-only',
+  scenario === 'version'
+    ? '/version-fixture'
+    : scenario === 'reset'
+      ? '/reset-password#token=fixture-only'
+      : scenario === 'setup-closed'
+        ? '/setup'
+        : ['login', 'setup', 'setup-race'].includes(scenario ?? '')
+          ? '/login'
+          : '/invite#token=fixture-only',
 );
 const app = createApp({
   setup() {

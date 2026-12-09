@@ -8,6 +8,10 @@ cat > "$temporary/.env" <<'ENV'
 MP_CRM_IMAGE=registry.example.test/mp-crm
 MP_CRM_IMAGE_TAG=alpha
 MP_CRM_URL=http://localhost:3200
+DB_HOST=db
+DB_PORT=5432
+DB_NAME=mp_crm
+DB_USER=mp_crm
 DB_PASSWORD=test-owner-only
 ENV
 
@@ -181,8 +185,9 @@ export MP_CRM_S3_BUCKET=launcher-test
 export CRM_TEST_INSTALLED_CONTAINER="$temporary/installed-app.json"
 installed_container "${production[@]}" > "$CRM_TEST_INSTALLED_CONTAINER"
 updated=$("${production[@]}" update)
-[[ $updated == 'pull app'$'\n''stop web worker app install'$'\n'* ]]
-[[ " $updated " == *' web worker app install '* ]]
+[[ $updated == 'pull '$'
+'* ]]
+[[ $updated == *'start -d --wait --wait-timeout 240'* && $updated != *'stop '* ]]
 
 # The same storage check must reject a changed target before stopping any service.
 status=0
@@ -190,69 +195,24 @@ mismatched_update=$(MP_CRM_S3_BUCKET=different "${production[@]}" --local-image 
 [[ $status == 1 && -z $mismatched_update ]]
 [[ $(<"$temporary/update-error") == *'existing database and storage settings'* ]]
 
-# Resolve a relocated, source-free bundle through the same public launcher path
-# used after an atomic update. An ambient image override cannot replace its pin.
+# A source-free installed directory, including after relocation, still uses
+# the selected tag and the same Compose files as the native command.
 instance="$temporary/new-instance"
-kit="$instance/.runtime/releases/v1"
-mkdir -p "$kit/deploy"
-cp "$root"/{compose.yaml,compose.https.yaml,compose.external-postgres.yaml,compose.external-proxy.yaml,compose.external-data.yaml,LICENSE} "$kit"
-cp "$root/deploy/crm.sh" "$kit/deploy"
-pinned="ghcr.io/example/mp-crm@sha256:$(printf '%064d' 1)"
-printf '{"version":"1.0.0","image":"%s"}\n' "$pinned" > "$kit/deploy/release.json"
-bash "$kit/deploy/crm.sh" link-release "$instance"
+mkdir -p "$instance/deploy"
+cp "$root"/{compose.yaml,compose.https.yaml,compose.external-postgres.yaml,compose.external-proxy.yaml,compose.external-data.yaml} "$instance"
+cp "$root/deploy/crm.sh" "$instance/deploy"
 cp "$temporary/.env" "$instance/.env"
-printf '%s\n' --cache > "$instance/.crm-options"
+printf '%s
+' --cache > "$instance/.crm-options"
 mv -- "$instance" "$temporary/relocated"
 instance="$temporary/relocated"
-kit=$(realpath -e "$instance/.runtime/current-release")
 MP_CRM_IMAGE=other MP_CRM_IMAGE_TAG=local bash "$instance/deploy/crm.sh" compose config --format json |
-  python3 -c 'import json,sys; s=json.load(sys.stdin)["services"]; assert s["app"]["image"]==sys.argv[1] and "redis" in s' "$pinned"
-printf '%s\n' '--cache; echo invalid' > "$instance/.crm-options"
+  python3 -c 'import json,sys; s=json.load(sys.stdin)["services"]; assert s["app"]["image"]=="other:local" and "redis" in s'
+printf '%s
+' '--cache; echo invalid' > "$instance/.crm-options"
 if bash "$instance/deploy/crm.sh" compose config --quiet >/dev/null 2>&1; then
   echo 'Launcher accepted an unknown persistent option' >&2
   exit 1
 fi
-# Staging a managed release must use the same path without a backup.
-: > "$instance/.crm-options"
-cat > "$kit/deploy/release.py" <<'PYTHON'
-import json, shutil, sys
-from pathlib import Path
-
-assert sys.argv[1:3] == ["unpack", "1.1.0"]
-shutil.copytree(sys.argv[3], sys.argv[4], dirs_exist_ok=True)
-print(json.loads((Path(sys.argv[4]) / "deploy/release.json").read_text())["image"])
-PYTHON
-release_assets="$temporary/release-assets"
-mkdir -p "$release_assets/deploy"
-cp "$kit"/compose*.yaml "$release_assets"
-cp "$root/deploy/crm.sh" "$release_assets/deploy"
-printf '{"version":"1.1.0","image":"%s"}\n' "ghcr.io/example/mp-crm@sha256:$(printf '%064d' 2)" > "$release_assets/deploy/release.json"
-installed_container bash "$instance/deploy/crm.sh" > "$CRM_TEST_INSTALLED_CONTAINER"
-managed_update=$(bash "$instance/deploy/crm.sh" --release 1.1.0 --release-assets "$release_assets" --local-image update)
-[[ $managed_update == 'stop web worker app install'$'\n'* ]]
-[[ " $managed_update " == *' web worker app install '* ]]
-cmp "$instance/deploy/release.json" "$release_assets/deploy/release.json"
-
-# A command that opened the previous launcher before an update must run the
-# next version's code once its lock becomes available.
-exec 8>"$instance/.runtime/release.lock"
-flock -x 8
-(
-  exec 8>&-
-  : > "$temporary/wait-ready"
-  exec bash "$instance/deploy/crm.sh" status
-) > "$temporary/wait-result" &
-waiter=$!
-for ((i=0;i<200;i++)); do
-  [[ -f $temporary/wait-ready && /proc/$waiter/fd/8 -ef "$instance/.runtime/release.lock" ]] && break
-  sleep 0.025
-done
-[[ -f $temporary/wait-ready && /proc/$waiter/fd/8 -ef "$instance/.runtime/release.lock" ]]
-mkdir -p "$instance/.runtime/releases/v2/deploy"
-printf '#!/usr/bin/env bash\nprintf "updated launcher\\n"\n' > "$instance/.runtime/releases/v2/deploy/crm.sh"
-ln -s releases/v2 "$instance/.runtime/next-release"
-mv -Tf "$instance/.runtime/next-release" "$instance/.runtime/current-release"
-flock -u 8
-wait "$waiter"
-[[ $(<"$temporary/wait-result") == 'updated launcher' ]]
-printf 'Development routing and installed release launcher passed.\n'
+printf 'Development routing and Compose launcher passed.
+'

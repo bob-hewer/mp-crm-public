@@ -5,6 +5,7 @@
 !.env.example
 !.env.*.example
 .runtime/
+/deploy/packages/
 .deploy/
 var/
 *.log

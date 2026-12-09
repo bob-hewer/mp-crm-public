@@ -1,6 +1,7 @@
 """The first managed deployment retains its gate across interrupted work."""
 
 import asyncio
+import json
 import os
 from collections.abc import Generator
 from contextlib import contextmanager
@@ -15,10 +16,14 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.schema import CreateSchema
 
 from mp_crm.bootstrap import deployment_lifecycle as deployment
+from mp_crm.bootstrap.deployment_packages import Catalog, service_hashes
 from mp_crm.bootstrap.execution_runtime import prepared_execution
 from mp_crm.core.configuration.administration import ConfigurationAdministration
 from mp_crm.core.identity.errors import IdentitySchemaError
+from mp_crm.core.identity.user_state import account_email
+from mp_crm.orm.deployment import storage_contract
 from mp_crm.orm.execution.runtime_admission import RuntimeAdmission
+from mp_crm.orm.factory_schema import read_factory_digest
 from tests.identity_database import owned_database
 from tests.test_deployment_postgres import migrator
 from tests.test_identity_postgres import identity_harness
@@ -83,22 +88,16 @@ def _ordinary_database() -> Generator[str]:
 
 
 @pytest.mark.integration
-def test_install_rejects_privileged_database_owner_before_any_change() -> None:
+def test_install_accepts_supplied_postgresql_superuser() -> None:
     async def scenario(url: str) -> None:
         namespace = "install_test_" + uuid4().hex
         async with identity_harness(url, namespace) as harness:
             engine = harness.database.engine
             async with engine.begin() as connection:
                 await connection.execute(CreateSchema(namespace))
-            with pytest.raises(IdentitySchemaError, match="ordinary PostgreSQL login"):
-                await deployment.run_transition(harness.container, RELEASE)
+            await deployment.run_transition(harness.container, RELEASE)
             async with engine.connect() as connection:
-                assert (
-                    await connection.scalar(
-                        text("SELECT to_regnamespace('mp_crm_deployment')")
-                    )
-                    is None
-                )
+                assert await deployment.completed_operation(connection, RELEASE)
 
     with owned_database(_integration_url()) as url:
         asyncio.run(scenario(url))
@@ -161,7 +160,7 @@ def test_publication_retry_retains_operation_and_completed_install_is_read_only(
                     == operation
                 )
 
-            with pytest.raises(IdentitySchemaError, match="No supported rollback"):
+            with pytest.raises(IdentitySchemaError, match="Unsupported rollback"):
                 await deployment.run_transition(harness.container, "0.1.0-alpha.2")
             async with engine.connect() as connection:
                 assert (
@@ -234,7 +233,9 @@ def test_install_closes_runtime_admission_and_waits_for_existing_writer(
 
 
 @pytest.mark.integration
-def test_legacy_adoption_rejects_live_runtime_and_keeps_history() -> None:
+def test_legacy_adoption_rejects_live_runtime_and_keeps_history(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     legacy = "0.1.0-alpha.2"
 
     async def scenario(url: str) -> None:
@@ -267,12 +268,11 @@ def test_legacy_adoption_rejects_live_runtime_and_keeps_history() -> None:
             # runtime leaves. A lost or closed runtime cannot be made an installer.
             async with identity_harness(url, namespace) as installer:
                 with pytest.raises(
-                    IdentitySchemaError, match="development ownership handoff"
+                    IdentitySchemaError, match=r"alpha\.1/alpha\.2 ownership"
                 ):
                     await deployment.run_transition(installer.container, RELEASE)
-                await deployment.run_transition(
-                    installer.container, RELEASE, local_refresh=True
-                )
+                monkeypatch.setenv("MP_CRM_LEGACY_ADOPTION", "1")
+                await deployment.run_transition(installer.container, RELEASE)
                 assert (await installer.bootstrap()).id == original.id
                 async with installer.database.engine.connect() as connection:
                     assert await deployment.completed_operation(connection, RELEASE)
@@ -286,46 +286,173 @@ def test_legacy_adoption_rejects_live_runtime_and_keeps_history() -> None:
 
 
 @pytest.mark.integration
-def test_identical_registered_release_receipts_allow_reversible_switch() -> None:
-    newer = "0.1.0-alpha.4"
+def test_skipped_release_rolls_back_with_saved_sql_and_current_data(  # noqa: PLR0915 - share one actual multi-version instance.
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    middle, newest = "0.1.0-alpha.4", "0.1.0-alpha.5"
+    base = deployment.image_catalog()
+    deploy_root = tmp_path / "deploy"
 
-    async def scenario(url: str) -> None:
+    async def scenario(url: str) -> None:  # noqa: PLR0915 - multiple transitions on one database.
         namespace = "install_test_" + uuid4().hex
         async with identity_harness(url, namespace) as harness:
             engine = harness.database.engine
             async with engine.begin() as connection:
                 await connection.execute(CreateSchema(namespace))
-            await deployment.run_transition(harness.container, RELEASE)
+            await deployment.run_transition(
+                harness.container, RELEASE, deploy_root=deploy_root
+            )
             original = await harness.bootstrap()
-
-            # A future installer can register an identical storage receipt and
-            # open its own admission. The older image reads these real receipts.
-            await (await migrator(harness)).migrate(newer)
-            async with engine.begin() as connection:
-                await connection.execute(
-                    text("UPDATE mp_crm_deployment.operation SET target=:target"),
-                    {"target": newer},
-                )
-
-            for target in (RELEASE, newer):
-                assert not (await deployment.run_transition(harness.container, target))[
-                    "migrated"
-                ]
-                async with engine.connect() as connection:
-                    assert await deployment.completed_operation(connection, target)
-                assert (await harness.bootstrap()).id == original.id
-
-            async with engine.begin() as connection:
-                await connection.execute(
-                    text(
-                        "ALTER TABLE mp_initial_setup "
-                        "DROP CONSTRAINT ck_initial_setup_singleton"
-                    )
-                )
-            with pytest.raises(IdentitySchemaError, match="service tables"):
-                await deployment.run_transition(harness.container, RELEASE)
             async with engine.connect() as connection:
-                assert await deployment.completed_operation(connection, newer)
+                hashes = service_hashes(await connection.run_sync(storage_contract))
+                initial_factory = await read_factory_digest(connection)
+            shape = {
+                "factory": initial_factory,
+                "service": hashes,
+            }
+
+            def edge(
+                source: str, target: str, forward: str, reverse: str
+            ) -> dict[str, object]:
+                return {
+                    "from": source,
+                    "to": target,
+                    "before": shape,
+                    "after": shape,
+                    "forward": {"checks": [], "statements": [forward]},
+                    "reverse": {"checks": [], "statements": [reverse]},
+                }
+
+            async def fail_if_drafts_are_published(
+                _self: ConfigurationAdministration,
+                *,
+                upgrade: bool = False,  # noqa: ARG001 - replacement keeps the public signature.
+            ) -> dict[str, object]:
+                pytest.fail(
+                    "Version transitions must not publish unapplied editor files"
+                )
+
+            monkeypatch.setattr(
+                ConfigurationAdministration,
+                "load_on_start",
+                fail_if_drafts_are_published,
+            )
+            mid_edge = edge(
+                RELEASE,
+                middle,
+                "CREATE TABLE IF NOT EXISTS mp_transition_example (value integer)",
+                "SELECT true",
+            )
+            upper_edge = edge(
+                middle,
+                newest,
+                "CREATE INDEX IF NOT EXISTS mp_transition_example_value "
+                "ON mp_transition_example (value)",
+                "DROP INDEX IF EXISTS mp_transition_example_value",
+            )
+            candidate = Catalog.model_validate_json(
+                json.dumps(
+                    {
+                        "format": 1,
+                        "rollback_floor": RELEASE,
+                        "transitions": [mid_edge, upper_edge],
+                    }
+                )
+            )
+            monkeypatch.setattr(deployment, "image_catalog", lambda: candidate)
+            await deployment.run_transition(
+                harness.container, newest, deploy_root=deploy_root
+            )
+            async with engine.begin() as connection:
+                await connection.execute(
+                    text("INSERT INTO mp_transition_example VALUES (42)")
+                )
+            member = await harness.bootstrap()
+            assert member.id == original.id
+            assert account_email(member) == account_email(original)
+
+            # The intermediate image ships only the lower edge. Its reverse SQL
+            # for the newer version must come from persisted, authenticated bytes.
+            historical = Catalog.model_validate_json(
+                json.dumps(
+                    {
+                        "format": 1,
+                        "rollback_floor": RELEASE,
+                        "transitions": [mid_edge],
+                    }
+                )
+            )
+            monkeypatch.setattr(deployment, "image_catalog", lambda: historical)
+            payload = (
+                deploy_root / "packages" / (candidate.transitions[1].checksum + ".json")
+            )
+            raw = payload.read_bytes()
+            payload.write_text("damaged")
+            with pytest.raises(IdentitySchemaError, match="checksum"):
+                await deployment.run_transition(
+                    harness.container, middle, deploy_root=deploy_root
+                )
+            payload.write_bytes(raw)
+            await deployment.run_transition(
+                harness.container, middle, deploy_root=deploy_root
+            )
+            async with engine.connect() as connection:
+                assert await deployment.completed_operation(connection, middle)
+                assert (
+                    await connection.scalars(
+                        text("SELECT value FROM mp_transition_example")
+                    )
+                ).all() == [42]
+                assert (
+                    await connection.scalar(
+                        text("SELECT to_regclass('mp_transition_example_value')")
+                    )
+                    is None
+                )
+            assert (await harness.bootstrap()).id == original.id
+            monkeypatch.setattr(deployment, "image_catalog", lambda: base)
+            await deployment.run_transition(
+                harness.container, RELEASE, deploy_root=deploy_root
+            )
+            async with engine.connect() as connection:
+                assert await deployment.completed_operation(connection, RELEASE)
+                assert (
+                    await connection.scalars(
+                        text("SELECT value FROM mp_transition_example")
+                    )
+                ).all() == [42]
+
+            later = "0.1.0-alpha.6"
+            boundary = Catalog.model_validate_json(
+                json.dumps(
+                    {
+                        "format": 1,
+                        "rollback_floor": middle,
+                        "transitions": [
+                            mid_edge,
+                            upper_edge,
+                            edge(newest, later, "SELECT true", "SELECT true"),
+                        ],
+                    }
+                )
+            )
+            monkeypatch.setattr(deployment, "image_catalog", lambda: boundary)
+            await deployment.run_transition(
+                harness.container, later, deploy_root=deploy_root
+            )
+            monkeypatch.setattr(deployment, "image_catalog", lambda: historical)
+            await deployment.run_transition(
+                harness.container, middle, deploy_root=deploy_root
+            )
+            monkeypatch.setattr(deployment, "image_catalog", lambda: base)
+            with pytest.raises(
+                IdentitySchemaError,
+                match=r"minimum supported target is 0\.1\.0-alpha\.4",
+            ):
+                await deployment.run_transition(
+                    harness.container, RELEASE, deploy_root=deploy_root
+                )
 
     with _ordinary_database() as url:
         asyncio.run(scenario(url))

@@ -12,6 +12,7 @@ from psycopg import sql
 from sqlalchemy.engine import make_url
 
 from mp_crm.bootstrap.system_resources import system_catalogue
+from mp_crm.orm.backup_roles import configure_restore_login, restore_role
 from mp_crm.orm.database_roles import ApplicationRoles, apply_grants, prepare_roles
 from mp_crm.records.definitions import parse_definition
 from mp_crm.records.schema import SchemaApplier
@@ -67,93 +68,116 @@ async def install_bundled_legacy_storage(raw_url: str, roles: ApplicationRoles) 
             )
 
 
-def test_bundled_legacy_database_transfers_only_crm_ownership() -> None:
+@pytest.mark.parametrize(
+    ("shared_runtime", "external_owner"),
+    [(False, False), (True, False), (False, True)],
+)
+def test_legacy_adoption_retains_owner_and_only_drops_dedicated_roles(
+    *,
+    shared_runtime: bool,
+    external_owner: bool,
+) -> None:
     raw_url = os.environ.get("MP_CRM_TEST_DATABASE_URL")
     if raw_url is None:
         pytest.skip("MP_CRM_TEST_DATABASE_URL must name the disposable PostgreSQL")
     roles = ApplicationRoles("legacy_rt_" + uuid4().hex, "legacy_pub_" + uuid4().hex)
-    login = "crm_owner_" + uuid4().hex
-    migration_path = Path(__file__).resolve().parents[3] / "deploy/migrate-database.sql"
-    # Repository SQL with the two psql arguments quoted as PostgreSQL literals.
-    migration = cast(
-        "LiteralString",
-        migration_path.read_text(encoding="utf-8")
-        .replace(":'new_owner'", sql.Literal(login).as_string())
-        .replace(":'legacy_publisher'", sql.Literal(roles.publisher).as_string()),
-    )
+    restore = restore_role(roles.publisher)
+    retained = "legacy_owner_" + uuid4().hex
+    script = (
+        Path(__file__).resolve().parents[3] / "deploy/adopt-legacy-database.sql"
+    ).read_text(encoding="utf-8")
+    for key, name in (
+        ("legacy_runtime", roles.runtime),
+        ("legacy_publisher", roles.publisher),
+        ("legacy_restore", restore),
+    ):
+        script = script.replace(f":'{key}'", sql.Literal(name).as_string())
+    migration = cast("LiteralString", script)
+
+    async def create_restore(raw_database: str) -> None:
+        async with (
+            identity_harness(raw_database, "public") as owner,
+            owner.database.engine.begin() as connection,
+        ):
+            await connection.run_sync(configure_restore_login, roles, "c" * 64)
+
     cluster = make_url(raw_url).set(drivername="postgresql", database="postgres")
     with psycopg.connect(
         cluster.render_as_string(hide_password=False), autocommit=True
     ) as maintenance:
         try:
-            with owned_database(raw_url) as dedicated_db:
-                asyncio.run(install_bundled_legacy_storage(dedicated_db, roles))
-                url = make_url(dedicated_db).set(drivername="postgresql")
-                with psycopg.connect(
-                    url.render_as_string(hide_password=False), autocommit=True
-                ) as admin:
-                    admin.execute("CREATE TABLE mp_unrelated_data (id int)")
-                    with pytest.raises(
-                        psycopg.errors.RaiseException, match="CRM tables"
-                    ):
-                        admin.execute(migration)
-                    admin.rollback()
-                    assert (
-                        admin.execute(
-                            "SELECT 1 FROM pg_roles WHERE rolname=%s", (login,)
-                        ).fetchone()
-                        is None
+            with (
+                owned_database(raw_url) as external_db,
+                owned_database(raw_url) as legacy_db,
+            ):
+                shared = make_url(external_db).set(drivername="postgresql")
+                legacy = make_url(legacy_db).set(drivername="postgresql")
+                if external_owner:
+                    maintenance.execute(
+                        sql.SQL("CREATE ROLE {} LOGIN CREATEROLE PASSWORD {}").format(
+                            sql.Identifier(retained),
+                            sql.Literal(role_password(retained)),
+                        )
                     )
-                    admin.execute("DROP TABLE mp_unrelated_data")
-                    admin.execute(
-                        sql.SQL("CREATE ROLE {}").format(sql.Identifier(login))
+                    assert legacy.database is not None
+                    maintenance.execute(
+                        sql.SQL("ALTER DATABASE {} OWNER TO {}").format(
+                            sql.Identifier(legacy.database), sql.Identifier(retained)
+                        )
                     )
-                    with pytest.raises(
-                        psycopg.errors.RaiseException, match="already exists"
-                    ):
-                        admin.execute(migration)
-                    admin.rollback()
-                    admin.execute(sql.SQL("DROP ROLE {}").format(sql.Identifier(login)))
-                    admin.execute(migration)
-                    admin.execute(migration)
+                    legacy = legacy.set(
+                        username=retained, password=role_password(retained)
+                    )
+                setup_url = legacy.set(
+                    drivername="postgresql+psycopg"
+                ).render_as_string(hide_password=False)
+                if shared_runtime:
+                    # This role will receive a grant after the normal alpha role setup.
+                    with psycopg.connect(
+                        shared.render_as_string(hide_password=False), autocommit=True
+                    ) as other:
+                        other.execute("CREATE TABLE unrelated_records (id int)")
+                asyncio.run(install_bundled_legacy_storage(setup_url, roles))
+                asyncio.run(create_restore(setup_url))
+                if shared_runtime:
+                    with psycopg.connect(
+                        shared.render_as_string(hide_password=False), autocommit=True
+                    ) as other:
+                        other.execute(
+                            sql.SQL("GRANT SELECT ON unrelated_records TO {}").format(
+                                sql.Identifier(roles.runtime)
+                            )
+                        )
                 with psycopg.connect(
-                    url.set(username=login).render_as_string(hide_password=False)
+                    legacy.render_as_string(hide_password=False), autocommit=True
                 ) as owner:
-                    assert owner.execute("""
-                        SELECT rolcanlogin AND NOT (rolsuper OR rolcreaterole
-                            OR rolcreatedb OR rolreplication OR rolbypassrls)
-                        FROM pg_roles WHERE rolname=current_user
-                    """).fetchone() == (True,)
-                    assert owner.execute("""
-                        SELECT d.datdba = r.oid AND n.nspowner = r.oid
-                        FROM pg_database d, pg_namespace n, pg_roles r
-                        WHERE d.datname=current_database() AND n.nspname='public'
-                            AND r.rolname=current_user
-                    """).fetchone() == (True,)
+                    original = owner.execute("SELECT current_user").fetchone()
+                    owner.execute(migration)
+                    owner.execute(migration)
                     assert owner.execute(
                         'SELECT count(*) FROM "record_User"'
                     ).fetchone() == (1,)
-                    assert owner.execute("""
-                        SELECT bool_and(pg_get_userbyid(relowner) = current_user)
-                        FROM pg_class WHERE relnamespace = 'public'::regnamespace
-                            AND relkind = 'r' AND relname LIKE 'rel_config_item_owner_%'
-                    """).fetchone() == (True,)
-                    assert owner.execute("""
-                        SELECT pg_get_userbyid(relowner) = current_user FROM pg_class
-                        WHERE oid = 'public.mp_workflow_name_sequence'::regclass
-                    """).fetchone() == (True,)
-                    assert owner.execute("""
-                        SELECT pg_get_userbyid(proowner) = current_user FROM pg_proc
-                        WHERE oid = to_regprocedure(
-                            'public.mp_publish_delete_identity(uuid)'
-                        )
-                    """).fetchone() == (True,)
-                    owner.execute(
-                        'ALTER TABLE "record_ConfigItem" ADD COLUMN migration_probe int'
+                    assert (
+                        owner.execute("""
+                        SELECT pg_get_userbyid(relowner)
+                        FROM pg_class WHERE oid = 'public."record_ConfigItem"'::regclass
+                    """).fetchone()
+                        == original
                     )
-                    owner.rollback()
+                    assert owner.execute(
+                        "SELECT rolname FROM pg_roles WHERE rolname=ANY(%s)",
+                        ([roles.runtime, roles.publisher, restore],),
+                    ).fetchall() == ([(roles.runtime,)] if shared_runtime else [])
+                if shared_runtime:
+                    with psycopg.connect(
+                        shared.render_as_string(hide_password=False)
+                    ) as other:
+                        assert other.execute(
+                            "SELECT has_table_privilege(%s, 'unrelated_records', 'SELECT')",  # noqa: E501 - SQL fixture.
+                            (roles.runtime,),
+                        ).fetchone() == (True,)
         finally:
-            for name in (login, roles.runtime, roles.publisher):
+            for name in (restore, roles.runtime, roles.publisher, retained):
                 maintenance.execute(
                     sql.SQL("DROP ROLE IF EXISTS {}").format(sql.Identifier(name))
                 )

@@ -18,11 +18,11 @@ Use ↑ and ↓ to highlight an option and Enter to confirm. On a basic terminal
 
 The wizard asks for the public URL, reverse proxy, PostgreSQL, optional Redis and attachment storage. Production uses HTTPS. Development offers HTTP or HTTPS and prepares configuration without starting services. The wizard assigns a dedicated Compose project and uses `mp-crm` in production and a unique `mp-crm-dev-` name for development. It saves topology options in `.crm-options`. The launcher applies them to each command. For direct Compose commands, keep the same overlays and profiles in `COMPOSE_FILE` and `COMPOSE_PROFILES`.
 
-A [manual installation](../deploy/INSTALL.md) uses the verified deployment archive and the same [`.env.example`](../.env.example). Set `MP_CRM_IMAGE` to the repository, `MP_CRM_IMAGE_TAG` to an exact release tag and `MP_CRM_URL` to the public browser URL. Include the scheme and any non-default port. Leave the path and trailing slash out. `DB_PASSWORD` is required. The bundled database defaults are `DB_HOST=db`, `DB_PORT=5432`, `DB_NAME=mp_crm` and `DB_USER=mp_crm`. The first boot of a new PostgreSQL volume creates that database and its ordinary owner. The application, installer and worker all connect with that owner. For an external database, supply an existing dedicated database and owner as described below.
+A [manual installation](../deploy/INSTALL.md) uses the verified deployment archive and the same [`.env.example`](../.env.example). Set `MP_CRM_IMAGE` to the repository, `MP_CRM_IMAGE_TAG` to an exact release tag and `MP_CRM_URL` to the public browser URL. Include the scheme and any non-default port. Leave the path and trailing slash out. Set all five database values. For bundled PostgreSQL, use `DB_HOST=db`, `DB_PORT=5432`, `DB_NAME=mp_crm` and `DB_USER=mp_crm` with your own `DB_PASSWORD`. The first boot of a new PostgreSQL volume creates that database and its ordinary owner. The application, installer and worker all connect with that owner. For an external database, supply an existing dedicated database and owner as described below.
 
 Redis is optional. Configure `REDIS_HOST`, `REDIS_PORT` and `REDIS_PASSWORD` together for a typical connection. The port defaults to `6379`. For S3 attachments, fill in `S3_ENDPOINT`, `S3_BUCKET`, `S3_REGION`, `S3_ACCESS_KEY` and `S3_SECRET_KEY`. Blank S3 settings keep attachments in the local volume.
 
-The `install` service waits for PostgreSQL, applies installation changes and exits. Compose starts the app only after a successful exit. The web service and worker wait for the application's readiness check. The Compose volume named `deploy` binds the installed `./deploy` directory on the host and mounts it read-only in `install`. Run direct Compose commands in the installation directory. The PostgreSQL, configuration and attachment volumes hold the live data.
+The `install` service waits for PostgreSQL, applies installation changes and exits. Compose starts the app only after a successful exit. The web service and worker wait for the application's readiness check. Compose creates `./deploy` and mounts it writable in `install`. The directory holds immutable transition packages and stays visible on the host. Keep it with the instance across transitions. Run direct Compose commands in the installation directory. The PostgreSQL, configuration and attachment volumes hold the live data.
 
 ### Creating the first administrator
 
@@ -159,7 +159,7 @@ are not created, connected or removed by the installer.
 
 ### PostgreSQL
 
-For external PostgreSQL, ask the database administrator to create a dedicated PostgreSQL 18 database and an ordinary login that owns that database. The login must be able to create objects in the application schema and use `pg_trgm`. Set `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER` and `DB_PASSWORD`. Keep the connection on a trusted private network or use verified TLS. Choose the external database option in the wizard or include `compose.external-postgres.yaml` with direct Compose.
+For external PostgreSQL, ask the database administrator to create a dedicated PostgreSQL 18 database and a login with sufficient privileges to create and own CRM objects and use `pg_trgm`. A database owner or an existing superuser can supply those capabilities. Set `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER` and `DB_PASSWORD`. Keep the connection on a trusted private network or use verified TLS. Choose the external database option in the wizard or include `compose.external-postgres.yaml` with direct Compose.
 
 ```sh
 bash deploy/crm.sh --external-postgres start
@@ -197,7 +197,7 @@ restore the instance's CRM objects. Use a separate PostgreSQL cluster for extern
 
 ### Redis
 
-For bundled Redis, set `REDIS_HOST=redis` and enable the `cache` Compose profile or use `--cache` with the launcher. For external Redis, set the connection fields or use `MP_CRM_CACHE_REDIS_URL` for advanced DSNs such as `rediss://`. Give external instances distinct cache namespaces with `MP_CRM_CACHE_NAMESPACE`. Leave the connection settings blank to disable caching. When recovering into a different instance, use a fresh namespace
+For bundled Redis, set `REDIS_HOST=redis` and enable the `cache` Compose profile or use `--cache` with the launcher. For external Redis, set the connection fields or use `MP_CRM_CACHE_REDIS_URL` for advanced DSNs such as `rediss://`. Managed installs automatically persist a short hexadecimal cache namespace. Set `MP_CRM_CACHE_NAMESPACE` only to override it explicitly. The installer checks ownership on shared Redis and cleans the complete previous prefix, including permanent keys, when the configured cache changes. It saves the previous endpoint and retries interrupted cleanup before admitting writers. Leave the connection settings blank to disable caching. When recovering into a different instance, use a fresh namespace
 or leave Redis disabled until validation is complete. Redis is derived state and
 is excluded from the backup.
 
@@ -296,4 +296,6 @@ docker compose logs install
 
 Use the same procedure with the earlier tag for a supported rollback. The installer checks the selected version against the live database. A failed installation leaves dependent services stopped. Resolve the installer error and retry with the required image. Check public readiness and account access after startup.
 
-A regular deploy preserves the current data. Backups and recovery are [separate operations](#backup-and-recovery). Recovery uses a new project and can restore an older snapshot for a deliberate recovery. The first release of this deployment contract is `0.1.0-alpha.3`. The published `alpha.2` and earlier releases use the legacy installer and are outside the rollback chain. A fresh setup followed by a configuration import is supported for that changeover. Configuration import transfers configuration according to its [archive contract](architecture/CONFIGURATION_TRANSFER.md).
+A regular deploy preserves the current data. Backups and recovery are [separate operations](#backup-and-recovery). Recovery uses a new project and can restore an older snapshot for a deliberate recovery. The first release of this deployment contract is `0.1.0-alpha.3`. The published `alpha.2` and earlier releases use the legacy installer and are outside the rollback chain. A fresh setup followed by a configuration import is one option for that changeover. The bounded legacy conversion is documented in the [installation guide](../deploy/INSTALL.md). Configuration import transfers configuration according to its [archive contract](architecture/CONFIGURATION_TRANSFER.md).
+
+The installed version label in the application includes update availability and the number of newer published releases in its stable, beta, or preview channel when the release feed is available. The application leaves image selection and Compose operations to the administrator.

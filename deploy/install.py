@@ -440,8 +440,8 @@ def dependencies(env, options, *, single_owner=False):
             env["MP_CRM_DATABASE_SSLROOTCERT"] = "system"
         if single_owner:
             env["DB_NAME"] = ask("PostgreSQL database", "mp_crm", valid=bool)
-            env["DB_USER"] = ask("PostgreSQL database owner", "mp_crm", valid=bool)
-            env["DB_PASSWORD"] = ask("PostgreSQL database owner password", secret=True, valid=bool)
+            env["DB_USER"] = ask("PostgreSQL database login", "mp_crm", valid=bool)
+            env["DB_PASSWORD"] = ask("PostgreSQL database login password", secret=True, valid=bool)
         else:
             database_admin = database_administrator()
 
@@ -496,9 +496,10 @@ def dependencies(env, options, *, single_owner=False):
             env.update(REDIS_HOST="redis", REDIS_PORT="6379", REDIS_PASSWORD=token())
         else:
             env["MP_CRM_CACHE_REDIS_URL"] = "redis://redis:6379/0"
-        env["MP_CRM_CACHE_NAMESPACE"] = ""
+        if not single_owner:
+            env["MP_CRM_CACHE_NAMESPACE"] = ""
 
-    elif cache == "external":
+    elif cache == "external" and not single_owner:
         env["MP_CRM_CACHE_NAMESPACE"] = "mp-crm-" + instance_id
 
     return db, cache, database_admin
@@ -948,16 +949,15 @@ def check_external_services(root, database_admin=None, *, env_file=None, options
                 crm + ["compose", "run", "--rm", "--no-deps", "-T", "db-tools", "psql",
                        "-X", "-w", "-qAt", "-v", "ON_ERROR_STOP=1", "-c", """
                 SELECT current_setting('server_version_num')::integer / 10000 = 18
-                    AND pg_get_userbyid(datdba) = current_user
-                    AND NOT (rolsuper OR rolcreaterole OR rolcreatedb OR rolreplication OR rolbypassrls)
-                FROM pg_database, pg_roles
-                WHERE datname=current_database() AND rolname=current_user
+                    AND has_database_privilege(current_database(), 'CREATE')
+                    AND has_schema_privilege(current_schema(), 'USAGE')
+                    AND has_schema_privilege(current_schema(), 'CREATE')
                 """], cwd=root, capture_output=True, text=True,
             )
             if result.returncode:
                 raise ValueError(external_connection_error("PostgreSQL", result))
             if result.stdout.strip() != "t":
-                raise ValueError(tr("Use a dedicated PostgreSQL 18 database and an ordinary login that owns it."))
+                raise ValueError(tr("Use a dedicated PostgreSQL 18 database and a login allowed to create schemas and CRM objects."))
         if external_redis:
             endpoint = urlsplit(redis_url)
             host = endpoint.hostname if redis_url else redis_host

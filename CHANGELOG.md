@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Deployment
+
+- Create a writable `./deploy` automatically and require the complete database connection tuple. External deployments can use a supplied login with the necessary database and schema capabilities.
+- Keep portable, verified forward and reverse SQL packages for supported Compose transitions. A rollback preserves current user data, including work saved after the upgrade. The maintained rollback chain begins at `0.1.0-alpha.3`.
+- Assign a persistent short Redis namespace automatically and remove keys belonging to a replaced namespace after writers stop.
+- Show the latest relevant release and the number of published updates in the application version label.
+
 ### Changed
 
 - Use one ordinary database owner for the application, installer and worker. The application handles configuration publication and archive recovery directly.

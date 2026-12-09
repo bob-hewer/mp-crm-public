@@ -8,6 +8,10 @@ cat > "$temporary/.env" <<'ENV'
 MP_CRM_IMAGE=registry.example.test/mp-crm
 MP_CRM_IMAGE_TAG=alpha
 MP_CRM_URL=http://localhost:3200
+DB_HOST=db
+DB_PORT=5432
+DB_NAME=mp_crm
+DB_USER=mp_crm
 DB_PASSWORD=test-owner-only
 ENV
 compose=(docker compose --env-file "$temporary/.env" -f "$root/compose.yaml")
@@ -15,6 +19,8 @@ compose=(docker compose --env-file "$temporary/.env" -f "$root/compose.yaml")
 DB_HOST=postgres.example.test MP_CRM_CACHE_REDIS_URL=rediss://redis.example.test:6379/0 \
   MP_CRM_DATABASE_SSLMODE=verify-full MP_CRM_DATABASE_SSLROOTCERT=system \
   "${compose[@]}" -f "$root/compose.external-postgres.yaml" config --format json > "$temporary/external.json"
+DB_HOST=postgres.example.test REDIS_HOST=redis "${compose[@]}" --profile cache \
+  -f "$root/compose.external-postgres.yaml" config --format json > "$temporary/external-cache.json"
 "${compose[@]}" --profile cache -f "$root/compose.development.yaml" \
   config --format json > "$temporary/development.json"
 DB_PORT=15441 REDIS_PORT=16381 bash "$root/deploy/crm.sh" \
@@ -56,7 +62,12 @@ assert json.loads(default["app"]["environment"]["MP_CRM_WORKFLOW_HTTP_ORIGINS"])
 assert json.loads(default["app"]["environment"]["MP_CRM_WORKFLOW_HTTP_BEARER_TOKENS"]) == {}
 external = load("external")
 assert set(external) == set(default) - {"db"}
-assert not external["install"].get("depends_on")
+assert "db" not in external["install"].get("depends_on", {})
+external_cache = load("external-cache")
+assert set(external_cache) == set(external) | {"redis"}
+assert external_cache["install"]["depends_on"] == {
+    "redis": {"condition": "service_healthy", "required": False}
+}
 for name in ("app", "install", "worker"):
     assert external[name]["environment"]["MP_CRM_DATABASE_HOST"] == "postgres.example.test"
     assert external[name]["environment"]["PGSSLMODE"] == "verify-full"

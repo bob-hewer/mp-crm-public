@@ -42,7 +42,7 @@ export function previousRelease(releases, candidateVersion) {
   );
 }
 
-export function resolvePreviousRelease(run, repository, candidateVersion) {
+export function publishedReleaseRecords(run, repository) {
   if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository))
     throw new Error('Invalid repository');
   const pages = JSON.parse(
@@ -53,8 +53,18 @@ export function resolvePreviousRelease(run, repository, candidateVersion) {
       `repos/${repository}/releases?per_page=100`,
     ]),
   );
-  const previous = previousRelease(pages.flat(), candidateVersion);
-  if (!previous) return null;
+  return pages.flat();
+}
+
+export function resolvePublishedRelease(run, repository, previous) {
+  if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository))
+    throw new Error('Invalid repository');
+  if (
+    typeof previous.tag_name !== 'string' ||
+    !previous.tag_name.startsWith('v')
+  )
+    throw new Error('Invalid published release tag');
+  parseVersion(previous.tag_name.slice(1));
   const output = run('git', [
     'ls-remote',
     '--tags',
@@ -84,6 +94,14 @@ export function resolvePreviousRelease(run, repository, candidateVersion) {
     image: `${image}@${digest}`,
     digest,
   };
+}
+
+export function resolvePreviousRelease(run, repository, candidateVersion) {
+  const previous = previousRelease(
+    publishedReleaseRecords(run, repository),
+    candidateVersion,
+  );
+  return previous ? resolvePublishedRelease(run, repository, previous) : null;
 }
 
 export function validatePreviousRelease(value) {

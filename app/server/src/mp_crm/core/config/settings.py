@@ -158,7 +158,7 @@ class Settings(BaseSettings):
     # URL validation uses the already validated structured connection fields.
     cache_redis_url: SecretStr = Field(default=SecretStr(""), repr=False)
     cache_namespace: str = Field(
-        default="default", pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$"
+        default="", pattern=r"^([A-Za-z0-9][A-Za-z0-9_-]{0,63})?$"
     )
     cache_timeout_seconds: float = Field(default=0.1, gt=0, le=5)
     cache_max_connections: int = Field(default=10, ge=1, le=100)

@@ -47,6 +47,7 @@ from mp_crm.api.record_export_routes import router as record_export_router
 from mp_crm.api.record_import_routes import router as record_import_router
 from mp_crm.api.record_routes import router as record_router
 from mp_crm.api.relation_routes import router as relation_router
+from mp_crm.api.release_notice import router as release_notice_router
 from mp_crm.api.resource_calendar_routes import router as resource_calendar_router
 from mp_crm.api.resource_routes import router as resource_router
 from mp_crm.api.role_policy_routes import router as role_policy_router
@@ -147,6 +148,7 @@ def create_app(
     _include_routers(app)
     for router in (
         health_router,
+        release_notice_router,
         backup_router,
         configuration_router,
         field_retirement_router,

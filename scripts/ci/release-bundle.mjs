@@ -13,6 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { candidateReference } from './release-artifact.mjs';
 import { publicationVersion } from './publish-release.mjs';
 import { deploymentName, sha256 } from './deployment-artifact.mjs';
+import { catalogPath, releaseCompatibility } from './upgrade-drill.mjs';
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const [record, output, option] = process.argv.slice(2);
@@ -46,6 +47,10 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const version = publicationVersion((file) =>
     execFileSync('git', ['show', head + ':' + file], { encoding: 'utf8' }),
   );
+  const compatibility = releaseCompatibility(
+    version,
+    execFileSync('git', ['show', head + ':' + catalogPath]),
+  );
   if (local) {
     const [image] = JSON.parse(
       execFileSync('docker', ['image', 'inspect', reference]),
@@ -73,6 +78,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       'deploy/crm.sh',
       'deploy/release.py',
       'deploy/storage_snapshot.py',
+      'deploy/legacy-convert.py',
+      'deploy/adopt-legacy-database.sql',
       ...['LICENSE', 'THIRD_PARTY_NOTICES.md'].filter(existsSync),
     ];
     const source = execFileSync('git', ['archive', head, '--', ...paths], {
@@ -117,6 +124,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
         {
           ...evidence,
           version,
+          compatibility,
           deployment: { name, checksum },
         },
         null,

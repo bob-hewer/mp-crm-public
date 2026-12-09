@@ -3,6 +3,17 @@ import { expect, test } from '@playwright/test';
 const fixture = process.env['MP_CRM_AUTH_FORMS_FIXTURE_URL'];
 test.skip(!fixture, 'Requires the auth forms browser fixture');
 
+test('shows the available update and release distance next to the installed version', async ({
+  page,
+}) => {
+  const url = new URL('/tests/fixtures/auth-forms.html', fixture);
+  url.searchParams.set('page', 'version');
+  url.searchParams.set('language', 'en');
+  await page.goto(url.href);
+  await expect(page.getByText('Update 1.2.0 available · 3 newer releases')).toBeVisible();
+  await expect(page.getByText(/^v\d+\.\d+\.\d+(?:-\w+\.\d+)?(?:-dev)?$/)).toBeVisible();
+});
+
 test('discovers and claims first administrator setup from sign-in', async ({ page }) => {
   const url = new URL('/tests/fixtures/auth-forms.html', fixture);
   url.searchParams.set('page', 'setup');

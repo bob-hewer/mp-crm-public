@@ -9,6 +9,7 @@ from uuid import UUID
 
 from dishka import AsyncContainer
 
+from mp_crm.bootstrap.deployment_redis import CacheNamespace
 from mp_crm.bootstrap.execution_runtime import prepared_execution
 from mp_crm.bootstrap.system_resources import system_catalogue
 from mp_crm.cache.redis_backend import RedisCacheBackend
@@ -188,10 +189,9 @@ async def prepared_caches(
         return
     settings = await container.get(Settings)
     cache = await container.get(SharedCache)
+    namespace = await container.get(CacheNamespace)
     registry = await container.get(Registry)
-    publication = PublicationStore(
-        backend, settings.cache_namespace, settings.cache_timeout_seconds
-    )
+    publication = PublicationStore(backend, namespace, settings.cache_timeout_seconds)
     async with AsyncExitStack() as cleanup:
         observer = CacheRevisionObserver(
             database.engine,

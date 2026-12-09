@@ -160,7 +160,7 @@ class DeploymentSchema:
         async with self._engine.connect() as connection:
             transaction = await connection.begin()
             try:
-                await self._lock(connection)
+                await self.lock_schema(connection)
                 before = await connection.run_sync(storage_contract)
                 installed = await self._installed(connection, set(before))
                 _migrated, factory = await self._migrate(
@@ -196,7 +196,7 @@ class DeploymentSchema:
         async with self._engine.connect() as connection:
             transaction = await connection.begin()
             try:
-                await self._lock(connection)
+                await self.lock_schema(connection)
                 active = await active_deployment(connection)
                 if active is None:
                     message = "No active deployment contract to roll back"
@@ -235,7 +235,7 @@ class DeploymentSchema:
                     await transaction.rollback()
 
     @staticmethod
-    async def _lock(connection: AsyncConnection) -> None:
+    async def lock_schema(connection: AsyncConnection) -> None:
         await lock_calculations(connection)
         await connection.execute(select(func.pg_advisory_xact_lock(SCHEMA_LOCK)))
         await connection.execute(select(func.pg_advisory_xact_lock(RECORD_SCHEMA_LOCK)))
@@ -268,7 +268,7 @@ class DeploymentSchema:
         setup_fresh: bool | None = None,
     ) -> tuple[bool, FactorySchemaResult]:
         target = version_parts(version)
-        await self._lock(connection)
+        await self.lock_schema(connection)
         names = set(
             await connection.run_sync(lambda sync: inspect(sync).get_table_names())
         )

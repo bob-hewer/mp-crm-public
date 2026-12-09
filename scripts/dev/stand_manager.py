@@ -184,10 +184,7 @@ def validate_configuration(config, identifier, port, directory):
             if (
                 resource.get("external")
                 or resource.get("name") != f"{project}_{key}"
-                or resource.get("driver_opts", {}) != (
-                    {"type": "none", "o": "bind", "device": str(directory / "deploy")}
-                    if section == "volumes" and key == "deploy" else {}
-                )
+                or resource.get("driver_opts")
             ):
                 raise ValueError(f"Non-isolated {section} resource: {key}")
 
@@ -195,10 +192,22 @@ def validate_configuration(config, identifier, port, directory):
         forbidden = (
             "container_name", "network_mode", "privileged", "pid",
             "ipc", "volumes_from", "devices", "build", "env_file",
-            "secrets", "cap_add", "userns_mode",
+            "secrets", "userns_mode",
         )
         if any(service.get(key) for key in forbidden):
             raise ValueError(f"Unexpected service configuration: {name}")
+        if name == "install":
+            if (
+                service.get("user") != "0:0"
+                or service.get("entrypoint") != ["/opt/mp-crm/prepare-install"]
+                or service.get("cap_drop") != ["ALL"]
+                or set(service.get("cap_add", ())) != {
+                    "CHOWN", "DAC_OVERRIDE", "FOWNER", "SETGID", "SETUID",
+                }
+            ):
+                raise ValueError("Unexpected install privilege setup")
+        elif service.get("cap_add") or service.get("user") == "0:0":
+            raise ValueError(f"Unexpected service privileges: {name}")
         configs = service.get("configs", [])
         if name == "db":
             if len(configs) != 1 or configs[0].get("source") != "initialize-crm-database":
@@ -207,11 +216,14 @@ def validate_configuration(config, identifier, port, directory):
             raise ValueError(f"Unexpected configuration mount in {name}")
 
         for mount in service.get("volumes", []):
-            if (
-                mount["type"] != "volume"
-                or mount.get("source") not in config["volumes"]
-                or (mount.get("source") == "deploy" and (name != "install" or not mount["read_only"]))
-            ):
+            if name == "install" and mount.get("target") == "/data/deploy":
+                if (
+                    mount["type"] != "bind"
+                    or Path(mount["source"]).resolve() != directory / "deploy"
+                    or mount.get("read_only")
+                ):
+                    raise ValueError("Deployment directory must be private to this stand")
+            elif mount["type"] != "volume" or mount.get("source") not in config["volumes"]:
                 raise ValueError(f"Non-isolated mount in {name}")
 
         if name != "web" and service.get("ports"):
@@ -248,9 +260,6 @@ def validate_configuration(config, identifier, port, directory):
 
 def prepare(docker, directory, identifier, port):
     values = settings(identifier, port)
-    (directory / "deploy").mkdir()
-    values["MP_CRM_DEPLOY_PATH"] = "'" + str(directory / "deploy").replace("'", "\\'") + "'"
-
     fd = os.open(
         directory / ".env",
         os.O_WRONLY | os.O_CREAT | os.O_EXCL,

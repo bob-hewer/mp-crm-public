@@ -28,7 +28,7 @@ import {
   releaseContext,
 } from './test-selection.mjs';
 import { validatePreviousRelease } from './previous-release.mjs';
-import { upgradeQualification } from './upgrade-drill.mjs';
+import { releaseCatalog, upgradeQualification } from './upgrade-drill.mjs';
 import {
   partsFor,
   shardFiles,
@@ -257,11 +257,17 @@ async function preflight(
 ) {
   if (!['local', 'main', 'develop', 'release'].includes(target))
     throw new Error('Expected local, main, develop or release');
-  if (target === 'release')
-    upgradeQualification(candidateVersion(), previous ?? null);
   const release =
     target === 'release'
-      ? releaseContext(candidateVersion(), previous?.tag ?? null)
+      ? (() => {
+          const version = candidateVersion();
+          const cases = upgradeQualification(version, releaseCatalog());
+          return {
+            ...releaseContext(version, previous?.tag ?? null),
+            requireUpgrade: cases.length > 0,
+            skipUpgrade: cases.length === 0,
+          };
+        })()
       : {};
   const plan = planChecks(changedPaths(root, base), {
     target,
@@ -334,7 +340,7 @@ async function preflight(
 }
 
 function executePart(bundle, part, directory) {
-  const { plan, previous } = bundle;
+  const { plan } = bundle;
   const ops = plan.operations;
 
   if (!partsFor(bundle).includes(part))
@@ -443,7 +449,6 @@ function executePart(bundle, part, directory) {
               executeRuntime(
                 selected,
                 image,
-                previous,
                 directory,
                 plan.browser.lifecycle,
               ),
@@ -565,16 +570,25 @@ async function cli() {
         );
       const previous = JSON.parse(process.env.PREVIOUS_RELEASE);
       if (previous !== null) validatePreviousRelease(previous);
-      upgradeQualification(candidateVersion(), previous);
+      if (
+        upgradeQualification(candidateVersion(), releaseCatalog()).length &&
+        !operations.includes('upgrade')
+      )
+        throw new Error(
+          'The requested release omits its required Compose transition matrix',
+        );
       client('install', '--frozen-lockfile');
       const temp = mkdtempSync(join(tmpdir(), 'mp-crm-release-'));
       try {
         executeRuntime(
           operations,
           image,
-          previous,
           temp,
           JSON.parse(process.env.RELEASE_LIVE_SPECS),
+          resolve(
+            process.env.MP_CRM_TRANSITION_REPORT_ROOT ??
+              join(temp, 'transitions'),
+          ),
         );
       } finally {
         rmSync(temp, { recursive: true, force: true });
