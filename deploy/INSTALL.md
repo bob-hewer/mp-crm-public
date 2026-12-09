@@ -49,10 +49,30 @@ To update or roll back within a supported release chain, change `MP_CRM_IMAGE_TA
 
 ## Converting alpha.1 or alpha.2
 
-The optional converter handles a standard legacy split-role installation once. Keep the old Compose files and `.env` in their original directory. Prepare the maintained Compose definition and a `.env` selecting `0.1.0-alpha.3` in a separate directory. Select the same bundled or external PostgreSQL topology. Keep any existing HTTPS, external proxy and network overlays needed by the instance. The converter reads the live legacy configuration, retains the database credentials and volumes, and starts the maintained definition using the same Compose project.
+`0.1.0-alpha.3` starts the maintained deployment chain. `alpha.1` and
+`alpha.2` use incompatible Compose files, `.env` settings and database roles.
+For a standard legacy split-role installation, use this one-time conversion.
+
+Keep the legacy project available and leave its Compose files and `.env` in
+their original directory. In a separate directory, prepare the maintained
+Compose definition and a `.env` selecting `0.1.0-alpha.3`. Select the same
+bundled or external PostgreSQL topology and retain the HTTPS, reverse proxy and
+network overlays needed by the instance. The converter reads the live legacy
+configuration, writes the existing database owner credentials into the target
+`.env`, and uses the original Compose project name and volumes.
 
 ```sh
 python3 /path/to/maintained/deploy/legacy-convert.py /path/to/legacy /path/to/maintained
 ```
 
-The converter stops legacy CRM services during the handoff. If interrupted, rerun it with the same directories. Custom database or storage layouts, or an external Redis prefix whose ownership cannot be verified, require a separate conversion. The old directory remains the record of the original configuration. Use the maintained directory for subsequent Compose operations.
+The converter stops legacy CRM services, transfers ownership to the retained
+database login, retires the legacy application roles, and starts the maintained
+deployment. If interrupted, rerun it with the same directories. Custom database
+or storage layouts, or an external Redis prefix whose ownership cannot be
+verified, require a separate conversion.
+
+This is a one-way conversion. Keep the old directory as a record of the
+original configuration. Use the maintained directory for subsequent Compose
+operations. The converted database requires the maintained deployment. To
+recover an earlier installation, use a matching pre-conversion backup and
+image as a separate recovery operation.

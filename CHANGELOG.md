@@ -2,19 +2,23 @@
 
 ## Unreleased
 
-### Deployment
+### Added
 
-- Create a writable `./deploy` automatically and require the complete database connection tuple. External deployments can use a supplied login with the necessary database and schema capabilities.
-- Keep portable, verified forward and reverse SQL packages for supported Compose transitions. A rollback preserves current user data, including work saved after the upgrade. The maintained rollback chain begins at `0.1.0-alpha.3`.
-- Assign a persistent short Redis namespace automatically and remove keys belonging to a replaced namespace after writers stop.
+- Store verified forward and reverse migration packages in a persistent `./deploy` directory. Supported rollbacks apply reverse migrations to the current database, preserving data saved after the upgrade.
 - Show the latest relevant release and the number of published updates in the application version label.
 
 ### Changed
 
-- Use one ordinary database owner for the application, installer and worker. The application handles configuration publication and archive recovery directly.
-- Gate application startup on the one-shot installer and show first-administrator registration in the browser on a fresh installation.
-- Accept a separate image tag and structured PostgreSQL endpoints, Redis credentials, and S3 settings in Compose. Group installer-generated `.env` settings with blank lines.
-- Run development reloads and deployment updates without a backup directory. The separate `backup` command creates snapshots.
+- **Breaking deployment change.** `0.1.0-alpha.3` starts a new compatibility chain. The legacy Compose files, `.env` settings and split-role database layout from `alpha.1` and `alpha.2` are incompatible with it. For an existing installation, use the [one-time conversion or a fresh installation with configuration import](docs/OPERATIONS.md#upgrading-from-alpha1-or-alpha2). `alpha.3` has no supported rollback target.
+- Use one database owner for the installer, application and worker. Fresh bundled PostgreSQL volumes create the configured owner and database. For external PostgreSQL, supply the existing database and owner.
+- Start the application after the one-shot installer succeeds. Register the first administrator in the browser on a fresh installation. Existing accounts remain available after supported transitions.
+- Configure the image repository and version tag separately. The grouped `.env` template includes the public URL, required database settings, and optional Redis and S3 settings.
+- Assign a persistent Redis namespace and clean up a replaced namespace after writers stop. Correct or revert a failed Redis configuration in `.env`, then rerun the installer. Credential or TLS changes on the same endpoint use the new connection.
+- Run development reloads and deployment updates with the current data. Use the separate `backup` command to create a snapshot.
+
+### Removed
+
+- Remove the separate publisher and restore services from the maintained Compose deployment. The application handles authorized configuration publication and restoration directly.
 
 ## 0.1.0-alpha.2
 

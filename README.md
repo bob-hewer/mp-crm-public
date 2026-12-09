@@ -62,6 +62,10 @@ Feedback, bug reports, and suggestions are very much appreciated.
 
 ### Production Setup
 
+For an existing `0.1.0-alpha.1` or `0.1.0-alpha.2` installation, read the
+[legacy upgrade instructions](docs/OPERATIONS.md#upgrading-from-alpha1-or-alpha2)
+before applying the maintained Compose deployment.
+
 Run the following command:
 
 ```bash
@@ -69,7 +73,7 @@ curl -fsSL https://raw.githubusercontent.com/bob-hewer/\
 mp-crm-public/main/deploy/install-prod.sh | bash
 ```
 
-The interactive installer prepares the infrastructure, installs a published release or builds from source, configures the instance, and starts the services. On a fresh installation, open the site in your browser to register the first administrator. See [Creating the first administrator](docs/OPERATIONS.md#creating-the-first-administrator).
+The interactive installer prepares the infrastructure, installs a published release or builds from source, configures the instance, and starts the services. For a fresh installation using the maintained deployment, open the site in your browser to register the first administrator. See [Creating the first administrator](docs/OPERATIONS.md#creating-the-first-administrator).
 
 The installer supports both bundled infrastructure and existing PostgreSQL, Redis, reverse proxy, and S3-compatible storage services.
 

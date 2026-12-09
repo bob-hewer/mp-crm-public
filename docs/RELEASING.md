@@ -338,9 +338,31 @@ Within supported upgrade scenarios, the upgrade process must account for all nec
 
 Deployment rollback preserves the current database, configuration, and attachments. A rollback is supported only when every change made after the upgrade can be retained. Restoring a historical backup is a separate recovery procedure. Recovery instructions account for changes made after the backup was created.
 
-A forward installation may take one verified snapshot of the database and current system state before installation work begins. If the operation is retried, it keeps the original snapshot. A successful installation deletes that snapshot. An operator can also take a separate backup before an irreversible migration.
+The maintained Compose installer uses separate operator-managed backups. A
+future forward installer may take one verified snapshot of the database and
+current system state before installation work begins. If the operation is
+retried, it keeps the original snapshot. A successful installation deletes that
+snapshot. An operator can take a separate backup before an irreversible migration.
 
-The first compatibility chain begins at `0.1.0-alpha.3`. Before releasing `0.1.0-alpha.4`, exercise the upgrade from `alpha.3` and the rollback to `alpha.3`, with writes after the upgrade to verify that rollback preserves them. For each later release, verify both directions for every supported pair in the chain, including skipped versions. If a feature changes schema or metadata in a way that prevents a data-preserving rollback, document the forward transition and decide the rollback policy during feature design. An incompatible change may begin a new chain. Publish each release's supported paths with its release notes. The artifact evidence records the protocol, rollback floor, catalog checksum and declared compatibility graph. The selected image provides executable packages and the installed directory retains them for older installers. See [deployment transactions](architecture/TRANSACTIONS.md).
+`0.1.0-alpha.3` establishes the first compatibility chain with an empty
+rollback matrix. `alpha.1` and `alpha.2` require the
+[legacy upgrade procedure](OPERATIONS.md#upgrading-from-alpha1-or-alpha2).
+Before releasing `0.1.0-alpha.4`, verify the first supported pair. Upgrade from
+`alpha.3`, exercise the application and save changes on `alpha.4`, then roll back
+to `alpha.3`. Verify that the required migrations apply in each direction, the
+selected image becomes ready, and the earlier version can read and write the
+current data. For each later release, verify both directions for every supported
+pair in the chain, including skipped versions. See the
+[release test procedure](TESTING.md#pre-release-builds).
+
+If a feature changes schema or metadata in a way that prevents a data-preserving
+rollback, document the forward transition and decide the rollback policy during
+feature design. An incompatible change may begin a new chain. Publish each
+release's supported paths with its release notes. The artifact evidence records
+the protocol, rollback floor, catalog checksum and declared compatibility graph.
+The selected image provides executable packages and the installed directory
+retains them for older installers. See
+[deployment transactions](architecture/TRANSACTIONS.md).
 
 Technical migration contracts are described in the corresponding architectural documentation. Upgrade, backup, and recovery procedures are defined in [OPERATIONS.md](OPERATIONS.md).
 
