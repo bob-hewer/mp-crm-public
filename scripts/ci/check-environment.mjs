@@ -5,7 +5,6 @@ import {
   openSync,
   readFileSync,
   realpathSync,
-  writeFileSync,
   mkdirSync,
 } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -264,9 +263,9 @@ function lifecycle(image, liveSpecs) {
 export function executeRuntime(
   operations,
   image,
-  previous,
   directory,
   liveSpecs,
+  transitionReport,
 ) {
   collectChecks((check) => {
     if (operations.includes('lifecycle'))
@@ -275,15 +274,17 @@ export function executeRuntime(
       check('Restore', () =>
         run(process.execPath, ['scripts/ci/restore-drill.mjs', image]),
       );
-    if (operations.includes('upgrade'))
-      check('Upgrade', () => {
-        const evidence = join(directory, 'previous.json');
-        writeFileSync(evidence, JSON.stringify(previous ?? null));
-        run(process.execPath, [
-          'scripts/ci/upgrade-drill.mjs',
-          image,
-          evidence,
-        ]);
-      });
+    if (operations.includes('upgrade') || transitionReport)
+      check('Compose transitions', () =>
+        run(
+          process.execPath,
+          [
+            'scripts/ci/upgrade-drill.mjs',
+            image,
+            transitionReport ?? join(directory, 'transitions'),
+          ],
+          { minutes: 120 },
+        ),
+      );
   });
 }

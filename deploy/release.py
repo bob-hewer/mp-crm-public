@@ -226,7 +226,7 @@ def unpack(version, assets, destination, allow_local):
                     not member.isfile()
                     or path in members
                     or not re.fullmatch(
-                        r"(?:compose(?:\.[a-z0-9_-]+)?\.yaml|deploy/[a-zA-Z0-9_-]+\.(?:json|py|sh)|\.env\.example|deploy/INSTALL\.md|LICENSE|THIRD_PARTY_NOTICES\.md)",
+                        r"(?:compose(?:\.[a-z0-9_-]+)?\.yaml|deploy/[a-zA-Z0-9_-]+\.(?:json|py|sh)|\.env\.example|deploy/INSTALL\.md|deploy/adopt-legacy-database\.sql|LICENSE|THIRD_PARTY_NOTICES\.md)",
                         path,
                     )
                 ):

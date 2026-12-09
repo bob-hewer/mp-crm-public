@@ -6,6 +6,7 @@ import json
 import sys
 from dataclasses import asdict
 from importlib.metadata import version
+from pathlib import Path
 
 from pydantic import SecretStr, ValidationError
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -76,6 +77,7 @@ async def install(
                 container,
                 release,
                 local_refresh=refresh_local_factory,
+                deploy_root=Path("/data/deploy"),
             )
         database = await container.get(Database)
         schemas = DeploymentSchema(

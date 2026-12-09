@@ -392,12 +392,25 @@ class ConfigurationAdministration:
 
         return await self._uow.execute(operation)
 
+    async def _rebase_installed_bundle(self) -> str:
+        installed = await self._repository.export()
+        await self._sources.rebase_install(installed)
+        await self._repository.mark_source_digest(installed.digest)
+        return installed.digest
+
+    async def rebase_after_deploy(self) -> dict[str, object]:
+        """Synchronize committed configuration without applying editable drafts."""
+
+        async def operation() -> dict[str, object]:
+            revision = await self._rebase_installed_bundle()
+            return {"revision": revision, "changed": False, "repairs": []}
+
+        return await self._uow.execute(operation)
+
     async def load_on_start(self, *, upgrade: bool = False) -> dict[str, object]:
         async def operation() -> dict[str, object]:
             if upgrade:
-                installed = await self._repository.export()
-                await self._sources.rebase_install(installed)
-                await self._repository.mark_source_digest(installed.digest)
+                await self._rebase_installed_bundle()
             return await self._apply_files(SYSTEM_USER_ID, rebuild=upgrade)
 
         return await self._uow.execute(operation)

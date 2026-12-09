@@ -218,6 +218,7 @@
   "users": "Users",
   "value": "Value",
   "version": "Version",
+  "versionUpdateAvailable": "Update {value1} available · {value2} newer releases",
   "view": "View",
   "viewSettings": "Viewsettings",
   "views": "Views",

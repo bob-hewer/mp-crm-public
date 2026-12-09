@@ -11,6 +11,16 @@ export class AuthApi {
       signal,
     });
   }
+  releaseNotice(signal?: AbortSignal) {
+    return this.http.request(
+      '/api/version',
+      z.object({
+        latest: z.string().nullable(),
+        behind: z.number().int().nonnegative().nullable(),
+      }),
+      { authentication: 'public', signal },
+    );
+  }
   initialSetupStatus(signal?: AbortSignal) {
     return this.http.request('/api/auth/setup', z.object({ pending: z.boolean() }), {
       authentication: 'public',

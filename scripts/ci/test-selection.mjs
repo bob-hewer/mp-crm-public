@@ -297,7 +297,10 @@ export function planChecks(paths, options = {}) {
     const affected =
       direct.has(path) || test.areas.some((area) => areas.has(area));
     let reason = prerequisite;
-    if (operation === 'upgrade' && (!release || firstPublic))
+    if (
+      operation === 'upgrade' &&
+      (!release || (firstPublic && !requireUpgrade))
+    )
       reason = firstPublic
         ? 'No preceding public release exists.'
         : 'Verified against a previous public release during release qualification.';

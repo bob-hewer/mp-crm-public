@@ -88,6 +88,14 @@ test('release validation produces evidence only after exact candidate lifecycle 
     workflow,
     /PREVIOUS_RELEASE: \$\{\{ needs\.verify\.outputs\.previous \}\}/,
   );
+  assert.match(
+    workflow,
+    /MP_CRM_TRANSITION_REPORT_ROOT: \.runtime\/release-transitions/,
+  );
+  assert.match(
+    workflow,
+    /name: release-transitions-\$\{\{ github\.sha \}\}-\$\{\{ github\.run_attempt \}\}/,
+  );
   assert.match(workflow, /needs: \[candidate, runtime\]/);
   assert.doesNotMatch(
     workflow,

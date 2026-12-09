@@ -110,7 +110,14 @@ jobs:
           RELEASE_LIVE_SPECS: ${{ needs.verify.outputs.live_specs }}
           RELEASE_OPERATIONS: ${{ needs.verify.outputs.operations }}
           PREVIOUS_RELEASE: ${{ needs.verify.outputs.previous }}
+          GH_TOKEN: ${{ github.token }}
+          MP_CRM_TRANSITION_REPORT_ROOT: .runtime/release-transitions
         run: node scripts/ci/check.mjs release-runtime "$CANDIDATE" "$GITHUB_SHA"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-transitions-${{ github.sha }}-${{ github.run_attempt }}
+          path: .runtime/release-transitions/result.json
+          if-no-files-found: error
 
   image:
     needs: [candidate, runtime]

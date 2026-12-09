@@ -5,6 +5,7 @@ import sys
 import os
 from pathlib import Path
 import pty
+import runpy
 import select
 import shlex
 import subprocess
@@ -113,8 +114,8 @@ class InstallTests(unittest.TestCase):
                         else:
                             self.fail("The isolated service fixture did not become ready")
 
-                    def query(sql):
-                        return docker("exec", containers[0], "psql", "-X", "-w", "-qAt", "-U", admin.username, "-d", "postgres", "-v", "ON_ERROR_STOP=1", "-c", sql)
+                    def query(sql, database="postgres"):
+                        return docker("exec", containers[0], "psql", "-X", "-w", "-qAt", "-U", admin.username, "-d", database, "-v", "ON_ERROR_STOP=1", "-c", sql)
 
                     def settings(**changes):
                         (root / ".env").unlink()
@@ -130,6 +131,8 @@ class InstallTests(unittest.TestCase):
                     query(f"CREATE ROLE {env['DB_USER']} LOGIN PASSWORD '{env['DB_PASSWORD']}'")
                     query(f"CREATE DATABASE {env['DB_NAME']} OWNER {env['DB_USER']}")
                     installer.check_external_services(root)
+                    settings(DB_USER=admin.username, DB_PASSWORD=admin.password)
+                    installer.check_external_services(root)
                     settings(DB_HOST="missing-postgres.invalid")
                     with self.assertRaisesRegex(ValueError, "hostname does not resolve") as failure:
                         installer.check_external_services(root)
@@ -139,8 +142,13 @@ class InstallTests(unittest.TestCase):
                         installer.check_external_services(root)
                     settings()
                     query(f"ALTER ROLE {env['DB_USER']} CREATEROLE")
-                    with self.assertRaisesRegex(ValueError, "ordinary login"):
+                    installer.check_external_services(root)
+                    query(f"ALTER DATABASE {env['DB_NAME']} OWNER TO {admin.username}")
+                    with self.assertRaisesRegex(ValueError, "create schemas"):
                         installer.check_external_services(root)
+                    query(f"GRANT CREATE ON DATABASE {env['DB_NAME']} TO {env['DB_USER']}")
+                    query(f"GRANT USAGE, CREATE ON SCHEMA public TO {env['DB_USER']}", env["DB_NAME"])
+                    installer.check_external_services(root)
                     for secret in (admin.password, redis_password, env["DB_PASSWORD"]):
                         self.assertNotIn(secret, terminal.getvalue())
                 finally:
@@ -159,6 +167,20 @@ class InstallTests(unittest.TestCase):
                 ["docker", "compose", "config", "--environment"], cwd=root, text=True
             )
             self.assertIn("OPERATOR_VALUE=" + value, output.splitlines())
+
+    def test_legacy_converter_reads_credentials_as_literal_dotenv_data(self):
+        converter = runpy.run_path(str(DEPLOY / "legacy-convert.py"))
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)
+            values = {
+                "DB_PASSWORD": 'fixture " \' # \\ $DB_PASSWORD $(touch unexpected)',
+                "COMPOSE_FILE": "compose.yaml:compose.external-postgres.yaml",
+                "REDIS_PASSWORD": "",
+            }
+            converter["write_private"](path / ".env", converter["render_env"](values))
+            self.assertEqual(converter["dotenv"](path), values)
+            self.assertEqual((path / ".env").stat().st_mode & 0o777, 0o600)
+            self.assertFalse((path / "unexpected").exists())
 
     def test_write_env_groups_related_settings(self):
         settings = {

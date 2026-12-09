@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { clearFixtureDeploymentState } from './deployment-transition-proof.mjs';
 import { loopbackPort } from './loopback-port.mjs';
 
 const assets = resolve(process.argv[2]);
@@ -42,6 +43,8 @@ try {
         }),
     ),
     COMPOSE_PROJECT_NAME: project,
+    DB_HOST: 'db',
+    DB_PORT: '5432',
     DB_NAME: 'mp_crm',
     DB_USER: 'mp_crm_owner',
     DB_PASSWORD: randomUUID(),
@@ -126,11 +129,32 @@ with request("login", {"email": account["email"], "password": account["password"
     'Installed release archive passed client, API, first administrator setup and login checks',
   );
 } finally {
-  if (composeEnvironment)
-    execFileSync(
-      'bash',
-      [crm, 'compose', 'down', '--volumes', '--remove-orphans'],
-      { env: composeEnvironment, stdio: 'inherit' },
-    );
-  rmSync(instance, { recursive: true, force: true });
+  try {
+    if (composeEnvironment) {
+      const compose = (...args) =>
+        execFileSync(
+          'docker',
+          [
+            'compose',
+            '--project-name',
+            project,
+            '--env-file',
+            join(instance, '.env'),
+            '-f',
+            join(instance, 'compose.yaml'),
+            '-f',
+            join(instance, 'compose.https.yaml'),
+            ...args,
+          ],
+          { env: composeEnvironment, stdio: 'inherit' },
+        );
+      try {
+        compose(...clearFixtureDeploymentState);
+      } finally {
+        compose('down', '--volumes', '--remove-orphans');
+      }
+    }
+  } finally {
+    rmSync(instance, { recursive: true, force: true });
+  }
 }

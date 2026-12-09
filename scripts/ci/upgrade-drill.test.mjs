@@ -1,37 +1,130 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { upgradeQualification } from './upgrade-drill.mjs';
+import {
+  releaseCompatibility,
+  transitionImages,
+  upgradeQualification,
+} from './upgrade-drill.mjs';
 
-const previous = (tag) => ({
-  tag,
-  publishedAt: '2026-10-07T19:30:20Z',
-  commit: 'a'.repeat(40),
-  image: `ghcr.io/example/crm@sha256:${'b'.repeat(64)}`,
-  digest: `sha256:${'b'.repeat(64)}`,
+const v3 = '0.1.0-alpha.3';
+const v4 = '0.1.0-alpha.4';
+const v5 = '0.1.0-alpha.5';
+const catalog = (transitions, floor = v3) => ({
+  format: 1,
+  rollback_floor: floor,
+  transitions,
+});
+const edge = (from, to, reversible = true) => ({
+  from,
+  to,
+  forward: {},
+  reverse: reversible ? {} : null,
 });
 
-test('qualifying the first Compose protocol release does not launch a legacy image', () => {
-  for (const old of [
-    null,
-    previous('v0.1.0-alpha.1'),
-    previous('v0.1.0-alpha.2'),
-  ]) {
-    assert.match(
-      upgradeQualification('0.1.0-alpha.3', old),
-      /deployment protocol/,
-    );
-  }
+test('the first Compose protocol release advertises no legacy rollback paths', () => {
+  assert.deepEqual(upgradeQualification(v3, catalog([])), []);
+  assert.deepEqual(upgradeQualification('0.1.0-alpha.2', catalog([])), []);
 });
 
-test('qualifying later releases requires a data-preserving bidirectional matrix', () => {
-  for (const old of [
-    null,
-    previous('v0.1.0-alpha.1'),
-    previous('v0.1.0-alpha.3'),
-  ]) {
-    assert.throws(
-      () => upgradeQualification('0.1.0-alpha.4', old),
-      /both directions/,
-    );
-  }
+test('qualification covers every forward and reverse pair, including a skipped intermediate', () => {
+  const cases = upgradeQualification(v5, catalog([edge(v3, v4), edge(v4, v5)]));
+  assert.deepEqual(cases, [
+    { source: v3, forward: v4, rollback: v3 },
+    { source: v3, forward: v5, rollback: v3 },
+    { source: v3, forward: v5, rollback: v4 },
+    { source: v4, forward: v5, rollback: null },
+  ]);
+});
+
+test('forward-only edges and a raised rollback floor constrain matrix routes', () => {
+  const edges = [edge(v3, v4), edge(v4, v5, false)];
+  assert.deepEqual(upgradeQualification(v5, catalog(edges, v4)), [
+    { source: v3, forward: v4, rollback: null },
+    { source: v3, forward: v5, rollback: null },
+    { source: v4, forward: v5, rollback: null },
+  ]);
+});
+
+test('a later release may not silently omit its declared compatibility route', () => {
+  assert.throws(() => upgradeQualification(v4, catalog([])), /must reach/);
+  assert.throws(
+    () => upgradeQualification(v4, catalog([edge(v3, v5)])),
+    /Invalid transition/,
+  );
+  assert.throws(
+    () => upgradeQualification(v4, catalog([edge(v3, v4), edge(v3, v4)])),
+    /Duplicate transition/,
+  );
+  assert.throws(
+    () => upgradeQualification(v5, catalog([edge(v3, v4), edge(v3, v5)])),
+    /one linear release chain/,
+  );
+  assert.deepEqual(upgradeQualification(v5, catalog([], v5)), []);
+});
+
+test('historical preview images resolve only from matching published tags and immutable digests', () => {
+  const commit = 'a'.repeat(40);
+  const digest = `sha256:${'b'.repeat(64)}`;
+  const tag = `v${v3}`;
+  const firstPreview = {
+    tag_name: tag,
+    draft: false,
+    prerelease: true,
+    published_at: '2026-01-02T00:00:00Z',
+  };
+  const cases = upgradeQualification(v4, catalog([edge(v3, v4)]));
+  const candidate = 'ghcr.io/example/crm@sha256:' + 'c'.repeat(64);
+  const published = [firstPreview];
+  const run = (command, args) => {
+    if (command === 'git' && args[0] === 'remote')
+      return 'https://github.com/example/crm.git';
+    if (command === 'git' && args[0] === 'ls-remote') {
+      assert.deepEqual(args.slice(3), [
+        `refs/tags/${tag}`,
+        `refs/tags/${tag}^{}`,
+      ]);
+      return `${commit}\trefs/tags/${tag}^{}`;
+    }
+    if (command === 'git' && args[0] === 'merge-base') {
+      assert.deepEqual(args, ['merge-base', '--is-ancestor', commit, 'HEAD']);
+      return '';
+    }
+    if (command === 'gh') return JSON.stringify([published]);
+    assert.equal(command, 'docker');
+    assert.equal(args[3], `ghcr.io/example/crm:${v3}`);
+    return JSON.stringify({ digest });
+  };
+  const images = transitionImages(run, candidate, v4, cases);
+  assert.deepEqual(images.get(v3), {
+    version: v3,
+    tag,
+    image: `ghcr.io/example/crm@${digest}`,
+    digest,
+    commit,
+    publishedAt: firstPreview.published_at,
+  });
+  assert.equal(images.get(v4).image, candidate);
+  published[0] = { ...firstPreview, draft: true };
+  assert.throws(
+    () => transitionImages(run, candidate, v4, cases),
+    /requires a published image/,
+  );
+});
+
+test('publication metadata exposes declared boundaries, route support, and a digest of the complete catalog', () => {
+  const bytes = JSON.stringify(
+    catalog([edge(v3, v4), edge(v4, v5, false)], v4),
+  );
+  const metadata = releaseCompatibility(v5, bytes);
+  assert.equal(metadata.format, 1);
+  assert.equal(metadata.rollbackFloor, v4);
+  assert.match(metadata.catalogDigest, /^sha256:[a-f0-9]{64}$/);
+  assert.deepEqual(metadata.transitions, [
+    { from: v3, to: v4, rollback: false },
+    { from: v4, to: v5, rollback: false },
+  ]);
+  assert.notEqual(
+    metadata.catalogDigest,
+    releaseCompatibility(v5, bytes + '\n').catalogDigest,
+  );
 });

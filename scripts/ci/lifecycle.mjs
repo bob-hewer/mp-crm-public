@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -12,6 +13,7 @@ import { pathToFileURL } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { setTimeout } from 'node:timers/promises';
 import { browserFileFilters, verifyBrowserReport } from './browser-results.mjs';
+import { clearFixtureDeploymentState } from './deployment-transition-proof.mjs';
 import { inventory } from './test-selection.mjs';
 import { loopbackPort } from './loopback-port.mjs';
 import {
@@ -50,6 +52,8 @@ const settings = {
   COMPOSE_PROJECT_NAME: project,
   MP_CRM_IMAGE_REF: image,
   MP_CRM_ENV: 'development',
+  DB_HOST: 'db',
+  DB_PORT: '5432',
   DB_NAME: 'mp_crm_test',
   DB_USER: 'mp_crm_test',
   DB_PASSWORD: databasePassword,
@@ -76,6 +80,26 @@ const args = [
   'compose.yaml',
 ];
 if (mode === 'development') args.push('-f', 'compose.development.yaml');
+const deployPath = resolve(directory, 'deploy');
+const mountOverride = resolve(directory, 'deployment.json');
+writeFileSync(
+  mountOverride,
+  JSON.stringify({
+    services: {
+      install: {
+        volumes: [
+          {
+            type: 'bind',
+            source: deployPath,
+            target: '/data/deploy',
+            bind: { create_host_path: true },
+          },
+        ],
+      },
+    },
+  }),
+);
+args.push('-f', mountOverride);
 function docker(command, input) {
   const result = spawnSync('docker', [...args, ...command], {
     input,
@@ -1489,6 +1513,10 @@ export default defineConfig(${JSON.stringify({
   throw error;
 } finally {
   await browser?.close();
-  docker(['down', '--volumes', '--remove-orphans']);
-  rmSync(directory, { recursive: true, force: true });
+  try {
+    if (existsSync(deployPath)) docker(clearFixtureDeploymentState);
+  } finally {
+    docker(['down', '--volumes', '--remove-orphans']);
+    rmSync(directory, { recursive: true, force: true });
+  }
 }

@@ -6,7 +6,7 @@ x-server: &server
   image: *image
   extra_hosts:
     - 'host.docker.internal:host-gateway'
-  environment:
+  environment: &server-environment
     MP_CRM_ENV: ${MP_CRM_ENV:-production}
     MP_CRM_LOG_LEVEL: ${MP_CRM_LOG_LEVEL:-INFO}
     MP_CRM_TIME_ZONE: ${MP_CRM_TIME_ZONE:-UTC}
@@ -16,10 +16,10 @@ x-server: &server
     MP_CRM_TRUSTED_PROXIES: ${MP_CRM_TRUSTED_PROXIES:-[]}
     PGSSLMODE: ${MP_CRM_DATABASE_SSLMODE:-prefer}
     PGSSLROOTCERT: ${MP_CRM_DATABASE_SSLROOTCERT:-}
-    MP_CRM_DATABASE_HOST: ${DB_HOST:-db}
-    MP_CRM_DATABASE_PORT: ${DB_PORT:-5432}
-    MP_CRM_DATABASE_NAME: ${DB_NAME:-mp_crm}
-    MP_CRM_DATABASE_USER: ${DB_USER:-mp_crm}
+    MP_CRM_DATABASE_HOST: ${DB_HOST:?Set DB_HOST}
+    MP_CRM_DATABASE_PORT: ${DB_PORT:?Set DB_PORT}
+    MP_CRM_DATABASE_NAME: ${DB_NAME:?Set DB_NAME}
+    MP_CRM_DATABASE_USER: ${DB_USER:?Set DB_USER}
     MP_CRM_DATABASE_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD}
     MP_CRM_SINGLE_DATABASE_OWNER: '1'
     MP_CRM_DATABASE_POOL_SIZE: ${MP_CRM_DATABASE_POOL_SIZE:-5}
@@ -34,7 +34,7 @@ x-server: &server
     MP_CRM_CACHE_REDIS_HOST: ${REDIS_HOST:-}
     MP_CRM_CACHE_REDIS_PORT: ${REDIS_PORT:-${MP_CRM_REDIS_PORT:-6379}}
     MP_CRM_CACHE_REDIS_PASSWORD: ${REDIS_PASSWORD:-}
-    MP_CRM_CACHE_NAMESPACE: ${MP_CRM_CACHE_NAMESPACE:-default}
+    MP_CRM_CACHE_NAMESPACE: ${MP_CRM_CACHE_NAMESPACE:-}
     MP_CRM_CACHE_TIMEOUT_SECONDS: ${MP_CRM_CACHE_TIMEOUT_SECONDS:-0.1}
     MP_CRM_CACHE_MAX_CONNECTIONS: ${MP_CRM_CACHE_MAX_CONNECTIONS:-10}
     MP_CRM_CACHE_POLICY_INPUTS_ENABLED: ${MP_CRM_CACHE_POLICY_INPUTS_ENABLED:-false}
@@ -85,7 +85,7 @@ services:
       - -ec
       - |
         set -- redis-server --port "$$REDIS_PORT" --save '' --appendonly no \
-          --maxmemory 128mb --maxmemory-policy allkeys-lru
+          --maxmemory 128mb --maxmemory-policy volatile-lru
         if [ -n "$$REDIS_PASSWORD" ]; then
           set -- "$$@" --requirepass "$$REDIS_PASSWORD"
         fi
@@ -105,9 +105,9 @@ services:
         export POSTGRES_PASSWORD="$$(od -An -N32 -tx1 /dev/urandom | tr -d '[:space:]')"
         exec docker-entrypoint.sh postgres -p "$$PGPORT"
     environment:
-      PGPORT: ${DB_PORT:-5432}
-      POSTGRES_DB: ${DB_NAME:-mp_crm}
-      DB_USER: ${DB_USER:-mp_crm}
+      PGPORT: ${DB_PORT:?Set DB_PORT}
+      POSTGRES_DB: ${DB_NAME:?Set DB_NAME}
+      DB_USER: ${DB_USER:?Set DB_USER}
       DB_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD}
     configs:
       - source: initialize-crm-database
@@ -132,25 +132,40 @@ services:
     profiles: [tools]
     command: ['true']
     environment:
-      PGHOST: ${DB_HOST:-db}
+      PGHOST: ${DB_HOST:?Set DB_HOST}
       PGSSLMODE: ${MP_CRM_DATABASE_SSLMODE:-prefer}
       PGSSLROOTCERT: ${MP_CRM_DATABASE_SSLROOTCERT:-}
-      PGPORT: ${DB_PORT:-5432}
-      PGDATABASE: ${DB_NAME:-mp_crm}
-      PGUSER: ${DB_USER:-mp_crm}
+      PGPORT: ${DB_PORT:?Set DB_PORT}
+      PGDATABASE: ${DB_NAME:?Set DB_NAME}
+      PGUSER: ${DB_USER:?Set DB_USER}
       PGPASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD}
 
   install:
     <<: *server
+    user: '0:0'
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
+    security_opt: ['no-new-privileges:true']
+    entrypoint: [/opt/mp-crm/prepare-install]
+    environment:
+      <<: *server-environment
+      MP_CRM_LEGACY_ADOPTION: ${MP_CRM_LEGACY_ADOPTION:-}
     command: [mp-crm-install, --transition]
     restart: 'no'
     volumes:
       - attachment-data:/data/files
       - configuration-data:/data/configuration
-      - deploy:/data/deploy:ro
+      - type: bind
+        source: ./deploy
+        target: /data/deploy
+        bind:
+          create_host_path: true
     depends_on:
       db:
         condition: service_healthy
+      redis:
+        condition: service_healthy
+        required: false
 
   app:
     networks:
@@ -215,12 +230,6 @@ volumes:
   attachment-data:
   postgres-data:
   configuration-data:
-  deploy:
-    driver: local
-    driver_opts:
-      type: none
-      o: bind
-      device: ${MP_CRM_DEPLOY_PATH:-${PWD}/deploy}
 
 configs:
   initialize-crm-database:
