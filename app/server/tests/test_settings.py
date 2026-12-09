@@ -4,6 +4,7 @@ from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
 import pytest
+from psycopg.conninfo import conninfo_to_dict
 from pydantic import ValidationError
 from sqlalchemy.engine import make_url
 
@@ -217,6 +218,9 @@ def test_structured_database_connection_encodes_password_and_target() -> None:
     assert parsed.database == "mp_crm"
     assert parsed.username == "operator"
     assert parsed.password == raw_value
+    # The API and worker use the same credentials for their native listeners.
+    listener_url = url.replace("postgresql+psycopg://", "postgresql://", 1)
+    assert conninfo_to_dict(listener_url)["password"] == raw_value
     assert raw_value not in repr(settings)
 
 
