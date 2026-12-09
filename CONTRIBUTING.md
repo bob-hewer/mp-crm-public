@@ -78,7 +78,7 @@ Direct commits and pushes to `main` and `develop` are prohibited. Changes to the
 
 ### Working Branches
 
-Create every working branch from the current `main` branch. Creating a working branch from another working branch is prohibited.
+Use the current `main` as the base for independent work. When a change depends on work in progress, you may branch from the working branch that contains that dependency. Use the parent working branch as the pull request base when submitting the dependent change to it.
 
 A working branch should contain logically related changes within the scope of a specific task or an agreed set of changes.
 
@@ -90,7 +90,7 @@ Merging a working branch into `develop` does not constitute acceptance of its ch
 
 ### Combining Related Working Branches
 
-For a large feature or a development stage with an agreed shared goal, create a working branch from the current `main` to combine its related changes. Merge the smaller working branches into this branch with merge commits. These merges can be done locally. The combined branch provides a single revision for reviewing and testing the changes together.
+For a large feature or a development stage with an agreed shared goal, create a working branch from the current `main` to combine its related changes. Related working branches may start from the combined branch and are merged back into it with merge commits. These merges can be done locally. The combined branch provides a single revision for reviewing and testing the changes together.
 
 Before opening the final pull request into `main`, fetch the current `main` and check for commits missing from the combined branch. With the combined branch checked out, `git rev-list --count HEAD..origin/main` gives that count. Merge `main` only when the count is nonzero and resolve conflicts in the combined branch.
 
