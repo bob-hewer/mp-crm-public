@@ -6,16 +6,22 @@ import os
 from collections.abc import Generator
 from contextlib import contextmanager
 from pathlib import Path
+from typing import TYPE_CHECKING
+from unittest.mock import AsyncMock
+from urllib.parse import urlsplit
 from uuid import uuid4
 
 import psycopg
 import pytest
 from psycopg import sql
+from pydantic import SecretStr
 from sqlalchemy import text
 from sqlalchemy.engine import make_url
 from sqlalchemy.schema import CreateSchema
 
 from mp_crm.bootstrap import deployment_lifecycle as deployment
+from mp_crm.bootstrap import system_resources
+from mp_crm.bootstrap.container import create_container
 from mp_crm.bootstrap.deployment_packages import Catalog, service_hashes
 from mp_crm.bootstrap.execution_runtime import prepared_execution
 from mp_crm.core.configuration.administration import ConfigurationAdministration
@@ -24,9 +30,13 @@ from mp_crm.core.identity.user_state import account_email
 from mp_crm.orm.deployment import storage_contract
 from mp_crm.orm.execution.runtime_admission import RuntimeAdmission
 from mp_crm.orm.factory_schema import read_factory_digest
+from mp_crm.records.definitions import parse_definition
 from tests.identity_database import owned_database
 from tests.test_deployment_postgres import migrator
 from tests.test_identity_postgres import identity_harness
+
+if TYPE_CHECKING:
+    from mp_crm.records.models import ObjectDefinition
 
 RELEASE = "0.1.0-alpha.3"
 
@@ -167,6 +177,105 @@ def test_publication_retry_retains_operation_and_completed_install_is_read_only(
                     await deployment.completed_operation(connection, RELEASE)
                     == operation
                 )
+
+    with _ordinary_database() as url:
+        asyncio.run(scenario(url))
+
+
+@pytest.mark.integration
+def test_local_factory_refresh_retries_publication_after_schema_commit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    original_load = system_resources.load_definitions
+    original_publish = ConfigurationAdministration.load_on_start
+
+    def updated_catalogue(directory: Path) -> list[ObjectDefinition]:
+        definitions = original_load(directory)
+        for index, definition in enumerate(definitions):
+            if definition.key == "Task":
+                document = json.loads(definition.snapshot)
+                document["fields"]["refreshProof"] = {"type": "short_text"}
+                definitions[index] = parse_definition(document)
+        return definitions
+
+    publish = AsyncMock(side_effect=RuntimeError("Local publication interrupted"))
+
+    async def scenario(url: str) -> None:
+        namespace = "install_test_" + uuid4().hex
+        async with identity_harness(url, namespace) as harness:
+            engine = harness.database.engine
+            async with engine.begin() as connection:
+                await connection.execute(CreateSchema(namespace))
+            await deployment.run_transition(harness.container, RELEASE)
+            monkeypatch.setattr(system_resources, "load_definitions", updated_catalogue)
+            monkeypatch.setattr(ConfigurationAdministration, "load_on_start", publish)
+            async with create_container(harness.settings) as updated:
+                with pytest.raises(RuntimeError, match="Local publication interrupted"):
+                    await deployment.run_transition(
+                        updated, RELEASE, local_refresh=True
+                    )
+                async with engine.connect() as connection:
+                    assert (
+                        await connection.scalar(
+                            text("SELECT phase FROM mp_crm_deployment.operation")
+                        )
+                        == "schema_committed"
+                    )
+                publish.side_effect = RuntimeError(
+                    "Local publication still interrupted"
+                )
+                with pytest.raises(
+                    RuntimeError, match="Local publication still interrupted"
+                ):
+                    await deployment.run_transition(
+                        updated, RELEASE, local_refresh=True
+                    )
+                monkeypatch.setattr(
+                    ConfigurationAdministration, "load_on_start", original_publish
+                )
+                await deployment.run_transition(updated, RELEASE, local_refresh=True)
+                async with engine.connect() as connection:
+                    assert await deployment.completed_operation(connection, RELEASE)
+
+    with _ordinary_database() as url:
+        asyncio.run(scenario(url))
+
+
+@pytest.mark.integration
+def test_failed_redis_change_can_resume_with_previous_settings() -> None:
+    redis_url = os.environ.get("MP_CRM_TEST_REDIS_URL")
+    if not redis_url:
+        pytest.skip("MP_CRM_TEST_REDIS_URL must name the disposable Redis")
+    endpoint = urlsplit(redis_url)
+    rejected_url = endpoint._replace(
+        netloc="missing_fixture_user:invalid@" + endpoint.netloc.rsplit("@", 1)[-1]
+    ).geturl()
+
+    async def scenario(url: str) -> None:
+        namespace = "install_test_" + uuid4().hex
+        async with identity_harness(url, namespace) as harness:
+            engine = harness.database.engine
+            async with engine.begin() as connection:
+                await connection.execute(CreateSchema(namespace))
+            previous = harness.settings.model_copy(
+                update={"cache_redis_url": SecretStr(redis_url)}
+            )
+            rejected = previous.model_copy(
+                update={"cache_redis_url": SecretStr(rejected_url)}
+            )
+            async with create_container(previous) as installed:
+                await deployment.run_transition(installed, RELEASE)
+                async with create_container(rejected) as invalid:
+                    with pytest.raises(
+                        IdentitySchemaError, match="Redis deployment could not"
+                    ):
+                        await deployment.run_transition(invalid, RELEASE)
+                async with engine.connect() as connection:
+                    with pytest.raises(IdentitySchemaError, match="has not completed"):
+                        await deployment.completed_operation(connection, RELEASE)
+                await deployment.run_transition(installed, RELEASE)
+                async with engine.connect() as connection:
+                    assert await deployment.completed_operation(connection, RELEASE)
 
     with _ordinary_database() as url:
         asyncio.run(scenario(url))
@@ -437,6 +546,30 @@ def test_skipped_release_rolls_back_with_saved_sql_and_current_data(  # noqa: PL
                     }
                 )
             )
+            monkeypatch.setattr(deployment, "image_catalog", lambda: candidate)
+            await deployment.run_transition(
+                harness.container, newest, deploy_root=deploy_root
+            )
+            with monkeypatch.context() as interrupted:
+                interrupted.setattr(deployment, "image_catalog", lambda: boundary)
+                interrupted.setattr(
+                    deployment,
+                    "_apply_packages",
+                    AsyncMock(side_effect=RuntimeError("Stopped before migration")),
+                )
+                with pytest.raises(RuntimeError, match="Stopped before migration"):
+                    await deployment.run_transition(
+                        harness.container, later, deploy_root=deploy_root
+                    )
+            # Abandoning a prepared-only target leaves the original rollback floor.
+            await deployment.run_transition(
+                harness.container, newest, deploy_root=deploy_root
+            )
+            monkeypatch.setattr(deployment, "image_catalog", lambda: base)
+            await deployment.run_transition(
+                harness.container, RELEASE, deploy_root=deploy_root
+            )
+
             monkeypatch.setattr(deployment, "image_catalog", lambda: boundary)
             await deployment.run_transition(
                 harness.container, later, deploy_root=deploy_root

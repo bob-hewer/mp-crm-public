@@ -715,7 +715,8 @@ async def run_transition(
                         ),
                     )
                     if (
-                        operation.source == target
+                        operation.phase == "prepared"
+                        and operation.source == target
                         and await read_factory_digest(connection) == factory
                     ):
                         await verify_deployment_runtime(connection, target, factory)

@@ -5,8 +5,8 @@ from __future__ import annotations
 import asyncio
 import os
 import re
-from typing import TYPE_CHECKING
-from urllib.parse import urlsplit
+from typing import TYPE_CHECKING, cast
+from urllib.parse import quote, urlsplit
 from uuid import uuid4
 
 import pytest
@@ -24,10 +24,14 @@ from mp_crm.core.identity.errors import IdentitySchemaError
 from tests.identity_database import owned_database
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Awaitable, Sequence
     from pathlib import Path
+    from typing import Protocol
 
     from sqlalchemy.ext.asyncio import AsyncEngine
+
+    class _RedisCommands(Protocol):
+        def execute_command(self, *args: str) -> Awaitable[object]: ...
 
 
 def _url(variable: str) -> str:
@@ -62,9 +66,11 @@ async def _verify_runtime_invalidation(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     key = CacheKey("deployment-test", "record", "1")
-    # An empty volatile cache can lose all reservations during restart.
+    marker_key = f"mp-crm-namespace-owner:v1:{namespace}"
     async with _redis(_url("MP_CRM_TEST_REDIS_URL")) as client:
-        await client.delete(f"mp-crm-namespace-owner:v1:{namespace}")
+        # An allkeys eviction policy can evict the marker before the cache data.
+        await client.set(key.storage_key(namespace), b"still cached", ex=60)
+        await client.delete(marker_key)
     with monkeypatch.context() as environment:
         environment.setenv("MP_CRM_SINGLE_DATABASE_OWNER", "1")
         container = create_container(settings)
@@ -74,8 +80,18 @@ async def _verify_runtime_invalidation(
         finally:
             await container.close()
     async with _redis(_url("MP_CRM_TEST_REDIS_URL")) as client:
-        assert await client.get(f"mp-crm-namespace-owner:v1:{namespace}") is not None
+        assert await client.get(marker_key) is not None
         assert await client.get(key.storage_key(namespace)) == b"value"
+        foreign_marker = f"{uuid4().hex}:{uuid4().hex}"
+        await client.set(marker_key, foreign_marker)
+        with pytest.raises(
+            IdentitySchemaError, match="belongs to another installation"
+        ):
+            async with engine.begin() as connection:
+                await deployment.verify_deployment_redis(connection, settings)
+        assert await client.get(marker_key) == foreign_marker.encode()
+        assert await client.get(key.storage_key(namespace)) == b"value"
+        await client.delete(marker_key)
         async with engine.begin() as connection:
             await deployment.reconcile_deployment_redis(
                 connection, settings, invalidate_current=True
@@ -156,8 +172,9 @@ def test_redis_deployment_allocates_a_stable_namespace_and_rejects_another_owner
 
 
 @pytest.mark.integration
+@pytest.mark.parametrize("replace_target", [False, True])
 def test_redis_cleanup_resumes_against_the_old_database_after_interruption(  # noqa: PLR0915 - full cleanup lifecycle with failure injection
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, replace_target: bool
 ) -> None:
     from sqlalchemy.ext.asyncio import create_async_engine  # noqa: PLC0415
 
@@ -166,9 +183,11 @@ def test_redis_cleanup_resumes_against_the_old_database_after_interruption(  # n
         new_url = urlsplit(old_url)._replace(path="/7").geturl()
         old_namespace = "old-" + uuid4().hex
         new_namespace = "new-" + uuid4().hex
+        retry_namespace = "retry-" + uuid4().hex if replace_target else new_namespace
         old_prefix = f"mp-crm:{old_namespace}:"
         old_settings = _settings(database_url, tmp_path, old_url, old_namespace)
         new_settings = _settings(database_url, tmp_path, new_url, new_namespace)
+        retry_settings = _settings(database_url, tmp_path, new_url, retry_namespace)
         engine = create_async_engine(database_url)
         async with _redis(old_url) as old, _redis(new_url) as new:
             try:
@@ -223,21 +242,29 @@ def test_redis_cleanup_resumes_against_the_old_database_after_interruption(  # n
 
                 new_key = f"mp-crm:{new_namespace}:new-only"
                 await new.set(new_key, b"new")
+                # This reservation is still provisional and can expire if the
+                # operator chooses a different namespace on the retry.
+                assert await new.ttl(f"mp-crm-namespace-owner:v1:{new_namespace}") > 0
+                await old.delete(f"mp-crm-namespace-owner:v1:{old_namespace}")
                 async with engine.begin() as connection:
                     assert await deployment.redis_transition_required(
-                        connection, new_settings
+                        connection, retry_settings
                     )
+                    await deployment.prepare_deployment_redis(
+                        connection, retry_settings
+                    )
+                async with engine.begin() as connection:
                     await deployment.reconcile_deployment_redis(
-                        connection, new_settings
+                        connection, retry_settings, invalidate_current=True
                     )
                     assert (
                         await deployment.installed_redis_namespace(
-                            connection, new_settings
+                            connection, retry_settings
                         )
-                        == new_namespace
+                        == retry_namespace
                     )
                     assert not await deployment.redis_transition_required(
-                        connection, new_settings
+                        connection, retry_settings
                     )
                     encrypted = await connection.scalar(
                         text("SELECT active_url FROM mp_crm_deployment.redis_instance")
@@ -251,9 +278,21 @@ def test_redis_cleanup_resumes_against_the_old_database_after_interruption(  # n
                     b"peer",
                 ]
                 assert await new.get(new_key) == b"new"
+                async with engine.connect() as connection:
+                    await deployment.verify_deployment_redis(connection, retry_settings)
+                assert (
+                    await new.ttl(f"mp-crm-namespace-owner:v1:{retry_namespace}") == -1
+                )
+                if replace_target:
+                    assert (
+                        await new.ttl(f"mp-crm-namespace-owner:v1:{new_namespace}") > 0
+                    )
             finally:
                 await old.delete(f"mp-crm-namespace-owner:v1:{old_namespace}")
-                await new.delete(f"mp-crm-namespace-owner:v1:{new_namespace}")
+                await new.delete(
+                    f"mp-crm-namespace-owner:v1:{new_namespace}",
+                    f"mp-crm-namespace-owner:v1:{retry_namespace}",
+                )
                 for client, prefix in (
                     (old, old_namespace),
                     (old, new_namespace),
@@ -263,6 +302,140 @@ def test_redis_cleanup_resumes_against_the_old_database_after_interruption(  # n
                     if keys:
                         await client.unlink(*keys)
                 await old.delete(f"other:{old_namespace}")
+                await engine.dispose()
+
+    with owned_database(_url("MP_CRM_TEST_DATABASE_URL")) as url:
+        asyncio.run(scenario(url))
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("cancel", [False, True])
+def test_redis_target_with_invalid_credentials_can_be_corrected_or_canceled(
+    tmp_path: Path, *, cancel: bool
+) -> None:
+    from sqlalchemy.ext.asyncio import create_async_engine  # noqa: PLC0415
+
+    async def scenario(database_url: str) -> None:
+        endpoint = urlsplit(_url("MP_CRM_TEST_REDIS_URL"))
+        attempted_endpoint = endpoint._replace(path="/9")
+        wrong_url = attempted_endpoint._replace(
+            netloc=f"unconfigured-{uuid4().hex}:wrong@{endpoint.netloc.split('@')[-1]}"
+        ).geturl()
+        namespace = f"retry-{uuid4().hex}"
+        old = _settings(database_url, tmp_path, endpoint.geturl(), namespace)
+        wrong = _settings(database_url, tmp_path, wrong_url, namespace)
+        corrected = _settings(
+            database_url, tmp_path, attempted_endpoint.geturl(), namespace
+        )
+        desired = old if cancel else corrected
+        engine = create_async_engine(database_url)
+        key = f"mp-crm:{namespace}:persistent"
+        marker_key = f"mp-crm-namespace-owner:v1:{namespace}"
+        async with (
+            _redis(endpoint.geturl()) as cache,
+            _redis(corrected.cache_redis_url.get_secret_value()) as target,
+        ):
+            try:
+                async with engine.begin() as connection:
+                    await connection.execute(CreateSchema("mp_crm_deployment"))
+                    await deployment.prepare_deployment_redis(connection, old)
+                async with engine.begin() as connection:
+                    await deployment.reconcile_deployment_redis(connection, old)
+                async with engine.connect() as connection:
+                    await deployment.verify_deployment_redis(connection, old)
+                await cache.set(key, b"cached")
+
+                async with engine.begin() as connection:
+                    await deployment.prepare_deployment_redis(connection, wrong)
+                with pytest.raises(
+                    IdentitySchemaError, match="prefix reservation or cleanup"
+                ):
+                    async with engine.begin() as connection:
+                        await deployment.reconcile_deployment_redis(connection, wrong)
+                assert await cache.get(key) == b"cached"
+                if cancel:
+                    await cache.delete(marker_key)
+
+                async with engine.begin() as connection:
+                    assert await deployment.redis_transition_required(
+                        connection, desired
+                    )
+                    await deployment.prepare_deployment_redis(connection, desired)
+                async with engine.begin() as connection:
+                    await deployment.reconcile_deployment_redis(connection, desired)
+                    assert (
+                        await deployment.installed_redis_namespace(connection, desired)
+                        == namespace
+                    )
+                    assert not await deployment.redis_transition_required(
+                        connection, desired
+                    )
+                assert await cache.get(key) == (b"cached" if cancel else None)
+                if cancel:
+                    assert await cache.get(marker_key) is not None
+            finally:
+                await cache.delete(key, marker_key)
+                await target.delete(marker_key)
+                await engine.dispose()
+
+    with owned_database(_url("MP_CRM_TEST_DATABASE_URL")) as url:
+        asyncio.run(scenario(url))
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("evicted", [False, True])
+def test_redis_version_invalidation_uses_new_credentials_for_the_same_prefix(
+    tmp_path: Path, *, evicted: bool
+) -> None:
+    from sqlalchemy.ext.asyncio import create_async_engine  # noqa: PLC0415
+
+    async def scenario(database_url: str) -> None:
+        endpoint = urlsplit(_url("MP_CRM_TEST_REDIS_URL"))
+        username = f"deployment-test-{uuid4().hex}"
+        password = uuid4().hex
+        address = endpoint.netloc.split("@")[-1]
+        authenticated_url = endpoint._replace(
+            netloc=f"{username}:{quote(password, safe='')}@{address}"
+        ).geturl()
+        namespace = f"credentials-{uuid4().hex}"
+        old = _settings(database_url, tmp_path, endpoint.geturl(), namespace)
+        new = _settings(database_url, tmp_path, authenticated_url, namespace)
+        engine = create_async_engine(database_url)
+        persistent = f"mp-crm:{namespace}:persistent"
+        expiring = f"mp-crm:{namespace}:expiring"
+        similar = f"mp-crm:{namespace}-other:unrelated"
+        marker_key = f"mp-crm-namespace-owner:v1:{namespace}"
+        async with _redis(endpoint.geturl()) as cache:
+            admin = cast("_RedisCommands", cache)
+            try:
+                await admin.execute_command(
+                    "ACL SETUSER", username, "on", f">{password}", "+@all", "~*"
+                )
+                async with engine.begin() as connection:
+                    await connection.execute(CreateSchema("mp_crm_deployment"))
+                    await deployment.prepare_deployment_redis(connection, old)
+                async with engine.begin() as connection:
+                    await deployment.reconcile_deployment_redis(connection, old)
+                async with engine.connect() as connection:
+                    await deployment.verify_deployment_redis(connection, old)
+                await cache.mset({persistent: b"fence", similar: b"other"})
+                await cache.set(expiring, b"ttl", ex=60)
+                if evicted:
+                    await cache.delete(marker_key)
+                async with engine.begin() as connection:
+                    await deployment.prepare_deployment_redis(connection, new)
+                async with engine.begin() as connection:
+                    await deployment.reconcile_deployment_redis(
+                        connection, new, invalidate_current=True
+                    )
+                assert await cache.mget(persistent, expiring, similar) == [
+                    None,
+                    None,
+                    b"other",
+                ]
+            finally:
+                await cache.delete(persistent, expiring, similar, marker_key)
+                await admin.execute_command("ACL DELUSER", username)
                 await engine.dispose()
 
     with owned_database(_url("MP_CRM_TEST_DATABASE_URL")) as url:
