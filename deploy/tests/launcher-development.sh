@@ -206,6 +206,21 @@ printf '%s
 ' --cache > "$instance/.crm-options"
 mv -- "$instance" "$temporary/relocated"
 instance="$temporary/relocated"
+# The rewrite launcher targets the two data services from any working directory.
+cp "$root"/{compose.development.yaml,compose.database-port.yaml,compose.redis-port.yaml} "$instance"
+cp "$root/deploy/refactor.sh" "$instance/deploy"
+cp "$temporary/.env" "$instance/.env.data"
+(
+  cd -- "$temporary"
+  export COMPOSE_PROJECT_NAME="$project"
+  refactor=(bash "$instance/deploy/refactor.sh")
+  [[ $("${refactor[@]}" up) == $'api-private\nstart -d --wait db redis' ]]
+  [[ $("${refactor[@]}" down) == 'stop db redis' ]]
+  status=0
+  "${refactor[@]}" down web >"$temporary/refactor-error" 2>&1 || status=$?
+  [[ $status == 2 && $(<"$temporary/refactor-error") == Usage:* ]]
+)
+
 MP_CRM_IMAGE=other MP_CRM_IMAGE_TAG=local bash "$instance/deploy/crm.sh" compose config --format json |
   python3 -c 'import json,sys; s=json.load(sys.stdin)["services"]; assert s["app"]["image"]=="other:local" and "redis" in s'
 printf '%s
