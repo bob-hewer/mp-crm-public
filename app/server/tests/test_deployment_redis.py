@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import os
 import re
+from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING, cast
 from urllib.parse import quote, urlsplit
 from uuid import uuid4
@@ -24,7 +25,7 @@ from mp_crm.core.identity.errors import IdentitySchemaError
 from tests.identity_database import owned_database
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Sequence
+    from collections.abc import AsyncGenerator, Awaitable, Sequence
     from pathlib import Path
     from typing import Protocol
 
@@ -436,6 +437,116 @@ def test_redis_version_invalidation_uses_new_credentials_for_the_same_prefix(
             finally:
                 await cache.delete(persistent, expiring, similar, marker_key)
                 await admin.execute_command("ACL DELUSER", username)
+                await engine.dispose()
+
+    with owned_database(_url("MP_CRM_TEST_DATABASE_URL")) as url:
+        asyncio.run(scenario(url))
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("invalidate_current", [False, True])
+def test_redis_tls_switch_reuses_confirmed_namespace(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, invalidate_current: bool
+) -> None:
+    from sqlalchemy.ext.asyncio import create_async_engine  # noqa: PLC0415
+
+    async def scenario(database_url: str) -> None:
+        plain_url = _url("MP_CRM_TEST_REDIS_URL")
+        tls_url = urlsplit(plain_url)._replace(scheme="rediss").geturl()
+        namespace = f"tls-{uuid4().hex}"
+        old = _settings(database_url, tmp_path, plain_url, namespace)
+        new = _settings(database_url, tmp_path, tls_url, namespace)
+        engine = create_async_engine(database_url)
+        key = f"mp-crm:{namespace}:persistent"
+        neighbor = f"mp-crm:{namespace}-other:unrelated"
+        marker_key = f"mp-crm-namespace-owner:v1:{namespace}"
+
+        @asynccontextmanager
+        async def tls_only(url: str) -> AsyncGenerator[Redis]:
+            # Model the transport change on the shared plaintext CI fixture.
+            assert url == tls_url
+            async with _redis(plain_url) as client:
+                yield client
+
+        async with _redis(plain_url) as cache:
+            try:
+                async with engine.begin() as connection:
+                    await connection.execute(CreateSchema("mp_crm_deployment"))
+                    await deployment.prepare_deployment_redis(connection, old)
+                async with engine.begin() as connection:
+                    await deployment.reconcile_deployment_redis(connection, old)
+                async with engine.connect() as connection:
+                    await deployment.verify_deployment_redis(connection, old)
+                marker = await cache.get(marker_key)
+                assert marker is not None
+                await cache.mset({key: b"cached", neighbor: b"other"})
+
+                monkeypatch.setattr(deployment, "_client", tls_only)
+                async with engine.begin() as connection:
+                    await deployment.prepare_deployment_redis(connection, new)
+                async with engine.begin() as connection:
+                    await deployment.reconcile_deployment_redis(
+                        connection, new, invalidate_current=invalidate_current
+                    )
+                    assert not await deployment.redis_transition_required(
+                        connection, new
+                    )
+                assert await cache.get(marker_key) == marker
+                expected_cache = None if invalidate_current else b"cached"
+                assert await cache.get(key) == expected_cache
+                assert await cache.get(neighbor) == b"other"
+            finally:
+                await cache.delete(key, neighbor, marker_key)
+                await engine.dispose()
+
+    with owned_database(_url("MP_CRM_TEST_DATABASE_URL")) as url:
+        asyncio.run(scenario(url))
+
+
+@pytest.mark.integration
+def test_redis_concurrent_confirmation_accepts_the_same_marker(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from sqlalchemy.ext.asyncio import create_async_engine  # noqa: PLC0415
+
+    async def scenario(database_url: str) -> None:
+        url = _url("MP_CRM_TEST_REDIS_URL")
+        namespace = f"concurrent-{uuid4().hex}"
+        settings = _settings(database_url, tmp_path, url, namespace)
+        engine = create_async_engine(database_url)
+        key = f"mp-crm-namespace-owner:v1:{namespace}"
+        both_read_pending = asyncio.Barrier(2)
+        evaluate = Redis.eval
+
+        async def concurrent_eval(
+            client: Redis, script: str, numkeys: int, *keys_and_args: str | bytes
+        ) -> object:
+            await both_read_pending.wait()
+            return await evaluate(client, script, numkeys, *keys_and_args)
+
+        async def confirm() -> None:
+            async with engine.connect() as connection:
+                await deployment.verify_deployment_redis(connection, settings)
+
+        async with _redis(url) as client:
+            try:
+                async with engine.begin() as connection:
+                    await connection.execute(CreateSchema("mp_crm_deployment"))
+                    await deployment.prepare_deployment_redis(connection, settings)
+                    await deployment.reconcile_deployment_redis(connection, settings)
+                pending = await client.get(key)
+                assert isinstance(pending, bytes)
+                assert pending.endswith(b":pending")
+                confirmed = pending.removesuffix(b":pending")
+                with monkeypatch.context() as patch:
+                    patch.setattr(Redis, "eval", concurrent_eval)
+                    async with asyncio.timeout(5):
+                        await asyncio.gather(confirm(), confirm())
+                assert await client.get(key) == confirmed
+                assert await client.ttl(key) == -1
+            finally:
+                await client.delete(key)
                 await engine.dispose()
 
     with owned_database(_url("MP_CRM_TEST_DATABASE_URL")) as url:
