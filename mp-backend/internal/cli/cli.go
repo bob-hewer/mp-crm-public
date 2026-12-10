@@ -1,4 +1,4 @@
-// Package cli interprets the embedded catalog without contacting the application.
+// Package cli parses operator commands and presents their results.
 package cli
 
 import (

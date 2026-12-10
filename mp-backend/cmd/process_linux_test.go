@@ -22,7 +22,7 @@ import (
 // detached parent re-execs itself. This also instruments the child under -race.
 func TestMain(m *testing.M) {
 	if os.Getenv("MPCRM_PROCESS_TEST") == "1" {
-		os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
+		main()
 	}
 	os.Exit(m.Run())
 }
