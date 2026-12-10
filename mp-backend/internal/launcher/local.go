@@ -8,14 +8,14 @@ import (
 	"os"
 
 	"mpcrm/internal/app"
-	"mpcrm/internal/protocol"
+	"mpcrm/internal/cli"
 )
 
-type localHandler func(context.Context, *protocol.Catalog, string, map[string]any, io.Writer, io.Writer) (int, error)
+type localHandler func(context.Context, *cli.Catalog, string, map[string]any, io.Writer, io.Writer) (int, error)
 
 var localCommands = map[string]localHandler{"start": start}
 
-func checkLocal(c *protocol.Catalog, local map[string]localHandler) error {
+func checkLocal(c *cli.Catalog, local map[string]localHandler) error {
 	for _, name := range c.Names() {
 		cmd, _ := c.Command(name)
 		if cmd.Execution == "local" && local[name] == nil {
@@ -31,8 +31,8 @@ func checkLocal(c *protocol.Catalog, local map[string]localHandler) error {
 	return nil
 }
 
-func start(ctx context.Context, c *protocol.Catalog, socket string, params map[string]any, out, logs io.Writer) (int, error) {
-	detach, err := protocol.Value[bool](params, "detach")
+func start(ctx context.Context, c *cli.Catalog, socket string, params map[string]any, out, logs io.Writer) (int, error) {
+	detach, err := cli.Value[bool](params, "detach")
 	if err != nil {
 		return clientExitCode(ctx, err), err
 	}

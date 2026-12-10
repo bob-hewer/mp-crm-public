@@ -1,5 +1,4 @@
-// Package protocol interprets the shared CLI and control protocol catalog.
-package protocol
+package cli
 
 import (
 	"bytes"

@@ -1,4 +1,4 @@
-package protocol
+package cli
 
 import (
 	"errors"
@@ -21,41 +21,35 @@ type FlagSpec struct {
 }
 
 type Field struct {
-	Type       string           `json:"type" presence:"required"`
-	Required   bool             `json:"required,omitempty"`
-	Default    any              `json:"default,omitempty"`
-	Enum       []any            `json:"enum,omitempty"`
-	Min        *int64           `json:"min,omitempty"`
-	Max        *int64           `json:"max,omitempty"`
-	MinLength  *int64           `json:"minLength,omitempty"`
-	Properties map[string]Field `json:"properties,omitempty"`
-	Items      *Field           `json:"items,omitempty"`
-	CLI        *FlagSpec        `json:"cli,omitempty"`
+	Type      string    `json:"type" presence:"required"`
+	Required  bool      `json:"required,omitempty"`
+	Default   any       `json:"default,omitempty"`
+	Enum      []any     `json:"enum,omitempty"`
+	Min       *int64    `json:"min,omitempty"`
+	Max       *int64    `json:"max,omitempty"`
+	MinLength *int64    `json:"minLength,omitempty"`
+	CLI       *FlagSpec `json:"cli" presence:"required"`
 }
+
 type Example struct {
 	Argv        []string `json:"argv" presence:"required"`
 	Description string   `json:"description" presence:"required"`
 }
-type Message struct {
-	Schema   Field   `json:"schema" presence:"required"`
-	Text     *string `json:"text,omitempty"`
-	template []segment
+
+type CommandSpec struct {
+	Execution           string           `json:"execution" presence:"required"`
+	Summary             string           `json:"summary" presence:"required"`
+	Description         string           `json:"description" presence:"required"`
+	Params              map[string]Field `json:"params" presence:"required"`
+	Examples            []Example        `json:"examples,omitempty"`
+	AllowDuringShutdown bool             `json:"allowDuringShutdown,omitempty"`
 }
-type Command struct {
-	Execution           string             `json:"execution" presence:"required"`
-	Summary             string             `json:"summary" presence:"required"`
-	Description         string             `json:"description" presence:"required"`
-	Params              map[string]Field   `json:"params" presence:"required"`
-	Events              map[string]Message `json:"events,omitempty"`
-	Result              *Message           `json:"result,omitempty"`
-	Examples            []Example          `json:"examples,omitempty"`
-	AllowDuringShutdown bool               `json:"allowDuringShutdown,omitempty"`
-}
+
 type catalogFile struct {
-	Version  int                `json:"protocolVersion" presence:"required"`
-	CLI      CLIInfo            `json:"cli" presence:"required"`
-	Globals  map[string]Field   `json:"globals" presence:"required"`
-	Commands map[string]Command `json:"commands" presence:"required"`
+	Version  int                    `json:"protocolVersion" presence:"required"`
+	CLI      CLIInfo                `json:"cli" presence:"required"`
+	Globals  map[string]Field       `json:"globals" presence:"required"`
+	Commands map[string]CommandSpec `json:"commands" presence:"required"`
 }
 
 type Catalog struct{ data catalogFile }
@@ -77,7 +71,7 @@ func Load(raw []byte) (*Catalog, error) {
 	}
 	root := tree.(map[string]any)
 	reserved := map[string]bool{"-h": true, "--help": true}
-	if err = checkInputs(file.Globals, root["globals"], reserved); err != nil {
+	if err = checkInputs(file.Globals, reserved); err != nil {
 		return nil, fmt.Errorf("globals: %w", err)
 	}
 	commands := root["commands"].(map[string]any)
@@ -88,7 +82,6 @@ func Load(raw []byte) (*Catalog, error) {
 		if err := cmd.check(commands[name].(map[string]any), reserved); err != nil {
 			return nil, fmt.Errorf("command %s: %w", name, err)
 		}
-		file.Commands[name] = cmd
 	}
 	return &Catalog{file}, nil
 }
@@ -96,11 +89,11 @@ func Load(raw []byte) (*Catalog, error) {
 var validName = regexp.MustCompile(`^[[:alpha:]_][[:alnum:]_.-]*$`)
 var validFlag = regexp.MustCompile(`^(--[[:alnum:]][[:alnum:]_-]*|-[[:alnum:]])$`)
 
-func (c *Command) check(raw map[string]any, globals map[string]bool) error {
+func (c CommandSpec) check(raw map[string]any, globals map[string]bool) error {
 	if strings.TrimSpace(c.Summary) == "" {
 		return errors.New("empty summary")
 	}
-	if err := checkInputs(c.Params, raw["params"], maps.Clone(globals)); err != nil {
+	if err := checkInputs(c.Params, maps.Clone(globals)); err != nil {
 		return fmt.Errorf("params: %w", err)
 	}
 	for _, example := range c.Examples {
@@ -108,39 +101,21 @@ func (c *Command) check(raw map[string]any, globals map[string]bool) error {
 			return errors.New("example argv must include a command")
 		}
 	}
-	switch c.Execution {
-	case "local":
-		if c.Events != nil || c.Result != nil || raw["allowDuringShutdown"] != nil {
-			return errors.New("local commands cannot define RPC events, result or shutdown policy")
-		}
-	case "remote":
-		if c.Result == nil {
-			return errors.New("remote command requires a result schema")
-		}
-		if err := c.Result.check(raw["result"]); err != nil {
-			return fmt.Errorf("result: %w", err)
-		}
-		for name, event := range c.Events {
-			if !validName.MatchString(name) {
-				return fmt.Errorf("invalid event name %q", name)
-			}
-			if err := event.check(raw["events"].(map[string]any)[name]); err != nil {
-				return fmt.Errorf("event %s: %w", name, err)
-			}
-			c.Events[name] = event
-		}
-	default:
+	if c.Execution != "local" && c.Execution != "remote" {
 		return fmt.Errorf("unknown execution mode %q", c.Execution)
+	}
+	if c.Execution == "local" && raw["allowDuringShutdown"] != nil {
+		return errors.New("shutdown policy applies only to remote commands")
 	}
 	return nil
 }
 
-func checkInputs(fields map[string]Field, raw any, used map[string]bool) error {
+func checkInputs(fields map[string]Field, used map[string]bool) error {
 	for name, field := range fields {
 		if !validName.MatchString(name) {
 			return fmt.Errorf("invalid parameter name %q", name)
 		}
-		if err := field.check(raw.(map[string]any)[name], inputField); err != nil {
+		if err := field.check(); err != nil {
 			return fmt.Errorf("%s: %w", name, err)
 		}
 		if len(field.CLI.Flags) == 0 {
@@ -161,20 +136,12 @@ func (c *Catalog) Version() int              { return c.data.Version }
 func (c *Catalog) CLI() CLIInfo              { return c.data.CLI }
 func (c *Catalog) Names() []string           { return slices.Sorted(maps.Keys(c.data.Commands)) }
 func (c *Catalog) Globals() map[string]Field { return cloneFields(c.data.Globals) }
-func (c *Catalog) Command(name string) (Command, bool) {
+func (c *Catalog) Command(name string) (CommandSpec, bool) {
 	cmd, ok := c.data.Commands[name]
 	if !ok {
-		return Command{}, false
+		return CommandSpec{}, false
 	}
 	cmd.Params = cloneFields(cmd.Params)
-	cmd.Events = maps.Clone(cmd.Events)
-	for name, event := range cmd.Events {
-		cmd.Events[name] = event.clone()
-	}
-	if cmd.Result != nil {
-		msg := cmd.Result.clone()
-		cmd.Result = &msg
-	}
 	cmd.Examples = slices.Clone(cmd.Examples)
 	for i, example := range cmd.Examples {
 		cmd.Examples[i].Argv = slices.Clone(example.Argv)
@@ -189,6 +156,7 @@ func cloneFields(fields map[string]Field) map[string]Field {
 	}
 	return out
 }
+
 func copyPtr[T any](p *T) *T {
 	if p == nil {
 		return nil
@@ -196,6 +164,7 @@ func copyPtr[T any](p *T) *T {
 	v := *p
 	return &v
 }
+
 func (f Field) clone() Field {
 	f.Min = copyPtr(f.Min)
 	f.Max = copyPtr(f.Max)
@@ -205,15 +174,5 @@ func (f Field) clone() Field {
 	if f.CLI != nil {
 		f.CLI.Flags = slices.Clone(f.CLI.Flags)
 	}
-	f.Properties = cloneFields(f.Properties)
-	if f.Items != nil {
-		item := f.Items.clone()
-		f.Items = &item
-	}
 	return f
-}
-func (m Message) clone() Message {
-	m.Schema = m.Schema.clone()
-	m.Text = copyPtr(m.Text)
-	return m
 }

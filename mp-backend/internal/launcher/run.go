@@ -7,7 +7,6 @@ import (
 
 	"mpcrm/internal/app"
 	"mpcrm/internal/cli"
-	"mpcrm/internal/protocol"
 	"mpcrm/resources"
 )
 
@@ -21,7 +20,7 @@ func Run(args []string, out, diagnostics io.Writer) int {
 }
 
 func execute(args []string, out, diagnostics io.Writer) (int, error) {
-	catalog, err := protocol.Load(resources.Protocol())
+	catalog, err := cli.Load(resources.Protocol())
 	if err != nil {
 		return 1, err
 	}
@@ -42,7 +41,7 @@ func execute(args []string, out, diagnostics io.Writer) (int, error) {
 
 	var override string
 	if _, ok := in.Globals["runtimeDir"]; ok {
-		override, err = protocol.Value[string](in.Globals, "runtimeDir")
+		override, err = cli.Value[string](in.Globals, "runtimeDir")
 		if err != nil {
 			return 1, err
 		}
@@ -58,5 +57,12 @@ func execute(args []string, out, diagnostics io.Writer) (int, error) {
 		return handler(ctx, catalog, socket, in.Params, out, diagnostics)
 	}
 	err = in.Call(ctx, catalog, socket, out)
+	if in.Command == "status" && cli.IsOffline(err) && ctx.Err() == nil {
+		active, probeErr := app.InstanceActive(socket)
+		if probeErr != nil {
+			return 1, probeErr
+		}
+		err = in.LocalStatus(out, active)
+	}
 	return clientExitCode(ctx, err), err
 }

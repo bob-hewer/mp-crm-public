@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+
 	"errors"
 	"fmt"
 	"os"
@@ -10,13 +11,12 @@ import (
 	"syscall"
 	"time"
 
-	"mpcrm/internal/control"
-	"mpcrm/internal/protocol"
+	"mpcrm/internal/cli"
 )
 
 // Detach transfers ownership of a child only after status identifies that
 // exact process. Failed starts may signal this child, never a PID from status.
-func Detach(ctx context.Context, c *protocol.Catalog, socket string) (string, error) {
+func Detach(ctx context.Context, c *cli.Catalog, socket string) (string, error) {
 	dir := filepath.Dir(socket)
 	logPath := filepath.Join(dir, "app.log")
 	exe, err := os.Executable()
@@ -30,7 +30,7 @@ func Detach(ctx context.Context, c *protocol.Catalog, socket string) (string, er
 	return msg, nil
 }
 
-func detach(ctx context.Context, c *protocol.Catalog, socket, logPath, exe string) (string, error) {
+func detach(ctx context.Context, c *cli.Catalog, socket, logPath, exe string) (string, error) {
 	startup, finish := context.WithTimeout(ctx, startupTimeout)
 	defer finish()
 	dir := filepath.Dir(socket)
@@ -40,7 +40,7 @@ func detach(ctx context.Context, c *protocol.Catalog, socket, logPath, exe strin
 	if err := startup.Err(); err != nil {
 		return "", err
 	}
-	args, err := foregroundArgs(c, dir)
+	args, err := c.ForegroundArgs(dir)
 	if err != nil {
 		return "", err
 	}
@@ -48,7 +48,7 @@ func detach(ctx context.Context, c *protocol.Catalog, socket, logPath, exe strin
 	cmd.Env = append(os.Environ(), "MPCRM_DETACHED_START=1")
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	// A nil Cmd.Stdin reads from the null device.
-	output, err := openPrivateFile(logPath, os.O_WRONLY|os.O_APPEND)
+	output, err := openPrivateFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND)
 	if err != nil {
 		return "", err
 	}
@@ -91,67 +91,23 @@ func detach(ctx context.Context, c *protocol.Catalog, socket, logPath, exe strin
 	return fmt.Sprintf("Application ready (PID %d, instance %s). Log: %s", cmd.Process.Pid, status, logPath), nil
 }
 
-// Use catalog aliases for re-execution. A valid future catalog may change
-// the defaults for background execution and output.
-func foregroundArgs(c *protocol.Catalog, dir string) ([]string, error) {
-	globals := c.Globals()
-	runtimeField := globals["runtimeDir"]
-	if runtimeField.CLI == nil || len(runtimeField.CLI.Flags) == 0 {
-		return nil, errors.New("missing runtime directory flag in catalog")
-	}
-	args := []string{runtimeField.CLI.Flags[0], dir}
-	output := globals["output"]
-	if output.Default != "text" {
-		if output.CLI == nil || len(output.CLI.Flags) == 0 {
-			return nil, errors.New("missing output format flag in catalog")
-		}
-		args = append(args, output.CLI.Flags[0], "text")
-	}
-	args = append(args, "start")
-	start, _ := c.Command("start")
-	detach := start.Params["detach"]
-	if detach.Default != false {
-		if detach.CLI == nil || len(detach.CLI.Flags) == 0 {
-			return nil, errors.New("missing detach flag in catalog")
-		}
-		args = append(args, detach.CLI.Flags[0]+"=false")
-	}
-	return args, nil
-}
-
-func readyInstance(ctx context.Context, c *protocol.Catalog, socket string, pid int) (string, error) {
-	client := control.NewClient(socket, c)
+func readyInstance(ctx context.Context, c *cli.Catalog, socket string, pid int) (string, error) {
+	client := cli.NewClient(socket, c)
 	for {
-		var result map[string]any
-		err := client.Call(ctx, "status", map[string]any{}, func(e control.Event) error {
-			if e.Type == "result" {
-				result = e.Data
-			}
-			return nil
-		})
+		instance, err := client.Instance(ctx)
 		if err == nil {
-			id, idErr := protocol.Value[string](result, "instanceId")
-			gotPID, pidErr := protocol.Value[int64](result, "pid")
-			version, versionErr := protocol.Value[int64](result, "protocolVersion")
-			state, stateErr := protocol.Value[string](result, "applicationState")
-			if e := errors.Join(idErr, pidErr, versionErr, stateErr); e != nil {
-				return "", e
-			}
-			if version != int64(c.Version()) || id == "" {
-				return "", errors.New("incompatible status response")
-			}
-			if gotPID != int64(pid) {
+			if instance.PID != int64(pid) {
 				return "", ErrAlreadyRunning
 			}
-			if state != "ready" {
-				return "", fmt.Errorf("child application is %s", state)
+			if instance.State != "ready" {
+				return "", fmt.Errorf("child application is %s", instance.State)
 			}
-			return id, nil
+			return instance.ID, nil
 		}
 		if ctx.Err() != nil {
 			return "", ctx.Err()
 		}
-		if !errors.Is(err, os.ErrNotExist) && !errors.Is(err, syscall.ECONNREFUSED) {
+		if !cli.IsOffline(err) {
 			return "", err
 		}
 		select {

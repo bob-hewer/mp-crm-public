@@ -60,7 +60,7 @@ func ensureDirectory(dir string) error {
 // Check the opened descriptor: a path check alone cannot identify the file
 // that receives a subsequent flock or a child's logs.
 func openPrivateFile(path string, flags int) (*os.File, error) {
-	file, err := os.OpenFile(path, flags|os.O_CREATE|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0600)
+	file, err := os.OpenFile(path, flags|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0600)
 	if err != nil {
 		return nil, err
 	}
@@ -75,12 +75,47 @@ func openPrivateFile(path string, flags int) (*os.File, error) {
 	return file, nil
 }
 
+// InstanceActive distinguishes an offline application from a process that
+// owns the directory but cannot currently serve status (startup or drain).
+// A shared flock tests the daemon's exclusive lock without creating a file.
+func InstanceActive(socket string) (bool, error) {
+	dir := filepath.Dir(socket)
+	if err := checkDirectory(dir); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return false, nil
+		}
+		return false, err
+	}
+	info, err := os.Lstat(socket)
+	switch {
+	case err == nil:
+		if info.Mode() != os.ModeSocket|0600 || !owned(info) {
+			return false, fmt.Errorf("unsafe control socket: %s", socket)
+		}
+	case !errors.Is(err, os.ErrNotExist):
+		return false, err
+	}
+	lock, err := openPrivateFile(filepath.Join(dir, "daemon.lock"), os.O_RDONLY)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	defer lock.Close()
+	err = syscall.Flock(int(lock.Fd()), syscall.LOCK_SH|syscall.LOCK_NB)
+	if errors.Is(err, syscall.EWOULDBLOCK) {
+		return true, nil
+	}
+	return false, err
+}
+
 func listenPrivate(socket string) (*os.File, net.Listener, error) {
 	dir := filepath.Dir(socket)
 	if err := ensureDirectory(dir); err != nil {
 		return nil, nil, err
 	}
-	lock, err := openPrivateFile(filepath.Join(dir, "daemon.lock"), os.O_RDWR)
+	lock, err := openPrivateFile(filepath.Join(dir, "daemon.lock"), os.O_CREATE|os.O_RDWR)
 	if err != nil {
 		return nil, nil, err
 	}

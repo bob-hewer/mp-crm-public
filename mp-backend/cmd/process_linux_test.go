@@ -54,6 +54,27 @@ func expectExit(t *testing.T, ctx context.Context, dir string, want int, args ..
 	return string(output)
 }
 
+// A held lock distinguishes an unavailable control socket from a stopped instance.
+func TestStatusDuringStartup(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	lock, err := os.OpenFile(filepath.Join(dir, "daemon.lock"), os.O_CREATE|os.O_RDWR, 0600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	if got := expectExit(t, ctx, dir, 0, "status"); got != "Server is running, control interface unavailable\n" {
+		t.Fatal(got)
+	}
+}
+
 func TestDetachedLifecycleAndClientSignals(t *testing.T) {
 	// Keep sockaddr_un short regardless of the length of t.Name() or the checkout.
 	dir, err := os.MkdirTemp("", "mp-cli-")
@@ -66,6 +87,18 @@ func TestDetachedLifecycleAndClientSignals(t *testing.T) {
 	expectExit(t, ctx, dir, 0, "help", "echo")
 	expectExit(t, ctx, dir, 2, "echo")
 	expectExit(t, ctx, dir, 1, "shutdown")
+	if got := expectExit(t, ctx, dir, 0, "status"); got != "Server is not running\n" {
+		t.Fatalf("offline status: %q", got)
+	}
+	raw := expectExit(t, ctx, dir, 0, "--output", "ndjson", "status")
+	var offline struct {
+		Type string
+		OK   bool
+		Data struct{ ApplicationState string }
+	}
+	if err := json.Unmarshal([]byte(raw), &offline); err != nil || offline.Type != "result" || !offline.OK || offline.Data.ApplicationState != "stopped" {
+		t.Fatalf("invalid offline status: %q", raw)
+	}
 	if _, err := os.Stat(filepath.Join(dir, "daemon.lock")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("offline CLI created a lock: %v", err)
 	}
@@ -145,9 +178,9 @@ func TestDetachedLifecycleAndClientSignals(t *testing.T) {
 		}
 	}
 
-	ack := expectExit(t, ctx, dir, 0, "shutdown")
-	if strings.TrimSpace(ack) != "Shutdown request accepted" {
-		t.Fatalf("unexpected shutdown ACK: %q", ack)
+	progress := expectExit(t, ctx, dir, 0, "shutdown")
+	if !strings.HasPrefix(progress, "Stopping components\n") || !strings.HasSuffix(progress, "Shutting down\n") {
+		t.Fatalf("unexpected shutdown progress: %q", progress)
 	}
 	deadline := time.Now().Add(4 * time.Second)
 	for time.Now().Before(deadline) {
@@ -195,7 +228,7 @@ func TestForegroundSignalDrainsProcess(t *testing.T) {
 		if err := ctx.Err(); err != nil {
 			t.Fatal(err)
 		}
-		if process(ctx, dir, "status").Run() == nil {
+		if output, err := process(ctx, dir, "--output", "ndjson", "status").Output(); err == nil && bytes.Contains(output, []byte(`"applicationState":"ready"`)) {
 			break
 		}
 		time.Sleep(20 * time.Millisecond)

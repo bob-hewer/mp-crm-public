@@ -1,128 +1,117 @@
-// Package cli parses operator commands and presents their results.
+// Package cli binds typed commands to service methods and streams their output.
 package cli
 
 import (
-	"encoding/json"
-	"fmt"
-	"strings"
-
-	"mpcrm/internal/protocol"
+	"context"
+	"errors"
+	"io"
+	"log"
+	"net"
+	"net/http"
+	"sync"
 )
 
-// Invocation contains canonical names and normalized scalar values.
-type Invocation struct {
-	Command         string
-	Globals, Params map[string]any
-	Help            bool
+// Reply is the single terminal result. Data carries optional machine-readable
+// fields independently of the text intended for an operator.
+type Reply struct {
+	Message string
+	Data    map[string]any
 }
 
-func Parse(c *protocol.Catalog, args []string) (Invocation, error) {
-	var in Invocation
-	globals := c.Globals()
-	globalValues, globalHelp, rest, err := readFlags(globals, args)
+// CLI binds typed commands to service methods and routes their output.
+// Components share this instance. A context selects the destination of a line.
+type CLI struct {
+	catalog    *Catalog
+	console    *log.Logger
+	handlers   map[string]wireHandler
+	dispatcher *dispatcher
+	server     *http.Server
+
+	mu        sync.Mutex
+	observers map[*Observation]struct{}
+}
+
+func New(c *Catalog, console io.Writer) *CLI {
+	return &CLI{
+		catalog:   c,
+		console:   log.New(console, "", log.LstdFlags),
+		handlers:  make(map[string]wireHandler),
+		observers: make(map[*Observation]struct{}),
+	}
+}
+
+func (bus *CLI) Version() int { return bus.catalog.Version() }
+
+// Prepare checks that every remote command has exactly one subscriber before
+// the application opens its socket.
+func (bus *CLI) Prepare(ordinary context.Context) error {
+	dispatcher, err := newDispatcher(bus.catalog, bus.handlers, ordinary)
 	if err != nil {
-		return in, err
+		return err
 	}
-
-	in.Help = globalHelp || len(rest) == 0
-	if len(rest) > 0 && rest[0] == "help" {
-		in.Help = true
-		rest = rest[1:]
-		if len(rest) > 1 {
-			return in, fmt.Errorf("help expects at most one command")
-		}
-	}
-	var command protocol.Command
-	if len(rest) > 0 {
-		in.Command, rest = rest[0], rest[1:]
-		var ok bool
-		command, ok = c.Command(in.Command)
-		if !ok {
-			return in, fmt.Errorf("unknown command %q", in.Command)
-		}
-		values, help, extra, err := readFlags(command.Params, rest)
-		if err != nil {
-			return in, err
-		}
-		if len(extra) > 0 {
-			return in, fmt.Errorf("unexpected argument %q", extra[0])
-		}
-		in.Help = in.Help || help
-		in.Params, err = normalize(command.Params, values, in.Help)
-		if err != nil {
-			return in, err
-		}
-	}
-	in.Globals, err = normalize(globals, globalValues, in.Help)
-	if err != nil {
-		return in, err
-	}
-	if !in.Help && command.Execution == "local" && in.Globals["output"] != "text" {
-		return in, fmt.Errorf("%s requires text output", in.Command)
-	}
-	return in, nil
+	bus.dispatcher = dispatcher
+	bus.server = newServer(dispatcher)
+	bus.server.ErrorLog = bus.console
+	return nil
 }
 
-// Help may omit required arguments. Explicit values still have to be valid.
-func normalize(fields map[string]protocol.Field, values map[string]any, help bool) (map[string]any, error) {
-	if help {
-		for name, field := range fields {
-			field.Required = false
-			fields[name] = field
-		}
+func (bus *CLI) Serve(listener net.Listener) error {
+	err := bus.server.Serve(listener)
+	if errors.Is(err, http.ErrServerClosed) {
+		return nil
 	}
-	return protocol.Normalize(fields, values)
+	return err
 }
 
-// readFlags stops at the first positional argument. A value consumed by a
-// string or integer option is always data, even if it looks like another flag.
-func readFlags(fields map[string]protocol.Field, args []string) (map[string]any, bool, []string, error) {
-	aliases := make(map[string]string)
-	for name, field := range fields {
-		for _, alias := range field.CLI.Flags {
-			aliases[alias] = name
-		}
+// Shutdown allows the last reply to flush and bounds the lifetime of stalled connections.
+func (bus *CLI) Shutdown(ctx context.Context) error {
+	if err := bus.server.Shutdown(ctx); err != nil {
+		return errors.Join(err, bus.server.Close())
 	}
-	values := make(map[string]any)
-	help := false
-	for len(args) > 0 && strings.HasPrefix(args[0], "-") {
-		arg := args[0]
-		args = args[1:]
-		if arg == "--help" || arg == "-h" {
-			help = true
-			continue
-		}
-		option, value, assigned := strings.Cut(arg, "=")
-		name, ok := aliases[option]
-		if !ok {
-			return nil, false, nil, fmt.Errorf("unknown flag %q", option)
-		}
-		if _, ok := values[name]; ok {
-			return nil, false, nil, fmt.Errorf("parameter %q was supplied more than once", name)
-		}
-		field := fields[name]
-		if field.Type == "boolean" {
-			switch {
-			case !assigned || value == "true":
-				values[name] = true
-			case value == "false":
-				values[name] = false
-			default:
-				return nil, false, nil, fmt.Errorf("%s expects true or false", option)
-			}
-			continue
-		}
-		if !assigned {
-			if len(args) == 0 {
-				return nil, false, nil, fmt.Errorf("%s requires a value", option)
-			}
-			value, args = args[0], args[1:]
-		}
-		if field.Type == "integer" {
-			values[name] = json.Number(value)
-		} else {
-			values[name] = value
-		}
+	return nil
+}
+
+// Drain waits for ordinary requests, including their last writes. Shutdown
+// subscribers remain live to receive cleanup progress and their own result.
+func (bus *CLI) Drain(ctx context.Context) error { return bus.dispatcher.Drain(ctx) }
+
+type outputKey struct{}
+type outputRoute struct {
+	bus  *CLI
+	send emitFrame
+}
+
+// LifecycleContext marks output from host-owned work, including cleanup after
+// a component's own lifetime context has been cancelled.
+func (bus *CLI) LifecycleContext(parent context.Context) context.Context {
+	return context.WithValue(parent, outputKey{}, outputRoute{bus: bus})
+}
+
+func (bus *CLI) Echo(ctx context.Context, message string) error {
+	return bus.EchoItem(ctx, "log", message, nil)
+}
+
+// Summary records a service's last line locally and returns it for the
+// caller's terminal frame. A shared operation may log once and return the
+// same Reply to several observers.
+func (bus *CLI) Summary(message string, data map[string]any) Reply {
+	bus.console.Print(message)
+	return Reply{Message: message, Data: data}
+}
+
+// EchoItem adds structured fields to the same line in machine-readable output.
+// The caller owns data until EchoItem returns.
+func (bus *CLI) EchoItem(ctx context.Context, name, message string, data map[string]any) error {
+	bus.console.Print(message)
+	r, ok := ctx.Value(outputKey{}).(outputRoute)
+	if !ok || r.bus != bus {
+		return nil
 	}
-	return values, help, args, nil
+	if data == nil {
+		data = map[string]any{}
+	}
+	if r.send != nil {
+		return r.send(name, message, data)
+	}
+	return bus.publishProgress(name, message, data)
 }

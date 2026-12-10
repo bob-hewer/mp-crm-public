@@ -12,7 +12,7 @@ func TestExplicitComponentLifetime(t *testing.T) {
 	canStart := make(chan struct{})
 	entered := make(chan struct{})
 	ended := make(chan struct{})
-	manager := NewComponentManager(map[string]Component{
+	manager := NewComponentManager(context.Background(), map[string]Component{
 		"worker": func(ctx context.Context, ready func()) error {
 			count.Add(1)
 			close(entered)

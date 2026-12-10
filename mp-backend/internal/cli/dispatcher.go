@@ -1,4 +1,4 @@
-package control
+package cli
 
 import (
 	"context"
@@ -7,24 +7,25 @@ import (
 	"log"
 	"sync"
 	"time"
-
-	"mpcrm/internal/protocol"
 )
 
-// Dispatcher binds a validated catalog to services. Stopping the application
+// dispatcher binds a validated catalog to services. Stopping the application
 // cancels ordinary operations while lifecycle requests can finish their reply.
-type Dispatcher struct {
-	catalog     *protocol.Catalog
-	handlers    map[string]Handler
+type dispatcher struct {
+	catalog     *Catalog
+	handlers    map[string]wireHandler
 	ordinary    context.Context
 	writeBudget time.Duration
+	mu          sync.Mutex
+	active      int
+	drained     chan struct{}
 }
 
-func NewDispatcher(c *protocol.Catalog, handlers map[string]Handler, ordinary context.Context) (*Dispatcher, error) {
+func newDispatcher(c *Catalog, handlers map[string]wireHandler, ordinary context.Context) (*dispatcher, error) {
 	if c == nil || ordinary == nil {
 		return nil, errors.New("dispatcher requires a catalog and application context")
 	}
-	bound := make(map[string]Handler)
+	bound := make(map[string]wireHandler)
 	for _, name := range c.Names() {
 		cmd, _ := c.Command(name)
 		if cmd.Execution != "remote" {
@@ -40,14 +41,52 @@ func NewDispatcher(c *protocol.Catalog, handlers map[string]Handler, ordinary co
 			return nil, fmt.Errorf("handler %q has no remote command", name)
 		}
 	}
-	return &Dispatcher{catalog: c, handlers: bound, ordinary: ordinary, writeBudget: writeTimeout}, nil
+	return &dispatcher{catalog: c, handlers: bound, ordinary: ordinary, writeBudget: writeTimeout}, nil
+}
+
+// Drain seals ordinary admission and waits for every admitted handler's final
+// write. Lifecycle requests stay available until the HTTP server shuts down.
+func (d *dispatcher) Drain(ctx context.Context) error {
+	d.mu.Lock()
+	if d.drained == nil {
+		d.drained = make(chan struct{})
+		if d.active == 0 {
+			close(d.drained)
+		}
+	}
+	done := d.drained
+	d.mu.Unlock()
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (d *dispatcher) admitOrdinary() bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.drained != nil || d.ordinary.Err() != nil {
+		return false
+	}
+	d.active++
+	return true
+}
+
+func (d *dispatcher) finishOrdinary() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.active--
+	if d.active == 0 && d.drained != nil {
+		close(d.drained)
+	}
 }
 
 // One stream serializes Emit and terminal writes. Remembering the first error
 // prevents a handler from returning success after ignoring an Emit error.
 type stream struct {
 	mu       sync.Mutex
-	command  protocol.Command
 	ctx      context.Context
 	cancel   context.CancelFunc
 	send     func([]byte) error
@@ -69,7 +108,7 @@ func (s *stream) write(e Event) error {
 	return nil
 }
 
-func (s *stream) emit(code string, data map[string]any) error {
+func (s *stream) emit(code, message string, data map[string]any) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.finished {
@@ -81,27 +120,11 @@ func (s *stream) emit(code string, data map[string]any) error {
 	if err := s.ctx.Err(); err != nil {
 		return err
 	}
-	msg, ok := s.command.Events[code]
-	if !ok {
-		s.firstErr = fmt.Errorf("undeclared event %q", code)
-	} else {
-		var values map[string]any
-		values, s.firstErr = validate(msg, data)
-		if s.firstErr == nil {
-			s.firstErr = s.write(Event{Type: "event", Event: code, Data: values})
-		}
-	}
+	s.firstErr = s.write(Event{Type: "event", Event: code, Message: message, Data: data})
 	return s.firstErr
 }
 
-func validate(msg protocol.Message, data map[string]any) (map[string]any, error) {
-	if data == nil {
-		return nil, errors.New("data must be an object")
-	}
-	return msg.Validate(data)
-}
-
-func (s *stream) finish(data map[string]any, handlerErr error) {
+func (s *stream) finish(reply Reply, handlerErr error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.finished = true
@@ -114,13 +137,9 @@ func (s *stream) finish(data map[string]any, handlerErr error) {
 		handlerErr = s.ctx.Err()
 	}
 	if handlerErr == nil {
-		var values map[string]any
-		values, handlerErr = validate(*s.command.Result, data)
-		if handlerErr == nil {
-			handlerErr = s.write(success(values))
-			if handlerErr == nil || s.broken {
-				return
-			}
+		handlerErr = s.write(success(reply))
+		if handlerErr == nil || s.broken {
+			return
 		}
 	}
 
@@ -141,7 +160,7 @@ func (s *stream) finish(data map[string]any, handlerErr error) {
 	}
 }
 
-func invoke(ctx context.Context, handler Handler, params Params, emit Emit) (data map[string]any, err error) {
+func invoke(ctx context.Context, handler wireHandler, params map[string]any, emit emitFrame) (data Reply, err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			err = fmt.Errorf("handler panicked: %v", r)

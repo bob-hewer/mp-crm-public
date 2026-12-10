@@ -1,4 +1,4 @@
-package control
+package cli
 
 import (
 	"bufio"
@@ -10,22 +10,21 @@ import (
 	"mime"
 	"net"
 	"net/http"
-
-	"mpcrm/internal/protocol"
+	"syscall"
 )
 
 type Client struct {
 	http    *http.Client
-	catalog *protocol.Catalog
+	catalog *Catalog
 }
 
-func NewClient(socket string, c *protocol.Catalog) *Client {
+func NewClient(socket string, c *Catalog) *Client {
 	dialer := net.Dialer{Timeout: connectTimeout}
 	transport := &http.Transport{
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 			return dialer.DialContext(ctx, "unix", socket)
 		},
-		ResponseHeaderTimeout: RequestTimeout, DisableKeepAlives: true, DisableCompression: true,
+		ResponseHeaderTimeout: requestTimeout, DisableKeepAlives: true, DisableCompression: true,
 	}
 	return &Client{http: &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, catalog: c}
 }
@@ -69,7 +68,7 @@ func (c *Client) Call(ctx context.Context, name string, params map[string]any, o
 		if err != nil {
 			return fmt.Errorf("%w: %w", errNoResult, err)
 		}
-		e, err := decodeEvent(frame, cmd)
+		e, err := decodeEvent(frame)
 		if err != nil {
 			return fmt.Errorf("%w: %w", errNoResult, err)
 		}
@@ -90,51 +89,47 @@ func (c *Client) Call(ctx context.Context, name string, params map[string]any, o
 	}
 }
 
-func decodeEvent(frame []byte, cmd protocol.Command) (Event, error) {
+// IsOffline identifies connections that never reached an application. Errors
+// after connection (including EOF before the terminal) carry no such guarantee.
+func IsOffline(err error) bool {
+	var op *net.OpError
+	return errors.As(err, &op) && op.Op == "dial" && op.Net == "unix" &&
+		(errors.Is(op.Err, syscall.ENOENT) || errors.Is(op.Err, syscall.ECONNREFUSED))
+}
+
+func decodeEvent(frame []byte) (Event, error) {
 	var obj map[string]any
-	if err := protocol.Decode(frame, &obj); err != nil {
+	if err := Decode(frame, &obj); err != nil {
 		return Event{}, err
 	}
-	if len(obj) != 3 {
-		return Event{}, errors.New("invalid event envelope")
-	}
-	data, _ := obj["data"].(map[string]any)
-	var schema protocol.Message
-	var e Event
+	message, hasMessage := obj["message"].(string)
+	data, hasData := obj["data"].(map[string]any)
 	switch obj["type"] {
 	case "event":
-		name, ok := obj["event"].(string)
-		if !ok {
-			return Event{}, errors.New("missing event name")
+		name, _ := obj["event"].(string)
+		if len(obj) != 4 || name == "" || !hasMessage || !hasData {
+			return Event{}, errors.New("invalid event envelope")
 		}
-		schema, ok = cmd.Events[name]
-		if !ok {
-			return Event{}, fmt.Errorf("undeclared event %q", name)
-		}
-		e = Event{Type: "event", Event: name}
+		return Event{Type: "event", Event: name, Message: message, Data: data}, nil
 	case "result":
 		ok, present := obj["ok"].(bool)
 		if !present {
 			return Event{}, errors.New("result requires boolean ok")
 		}
-		if !ok {
-			fault, _ := obj["error"].(map[string]any)
-			code, _ := fault["code"].(string)
-			message, _ := fault["message"].(string)
-			if len(fault) != 2 || code == "" || message == "" {
-				return Event{}, errors.New("invalid command error")
+		if ok {
+			if len(obj) != 4 || !hasMessage || !hasData {
+				return Event{}, errors.New("invalid success envelope")
 			}
-			return failure(code, message), nil
+			return success(Reply{Message: message, Data: data}), nil
 		}
-		schema = *cmd.Result
-		e = success(nil)
+		fault, _ := obj["error"].(map[string]any)
+		code, _ := fault["code"].(string)
+		detail, _ := fault["message"].(string)
+		if len(obj) != 3 || len(fault) != 2 || code == "" || detail == "" {
+			return Event{}, errors.New("invalid error envelope")
+		}
+		return failure(code, detail), nil
 	default:
 		return Event{}, errors.New("unknown event type")
 	}
-	values, err := validate(schema, data)
-	if err != nil {
-		return Event{}, err
-	}
-	e.Data = values
-	return e, nil
 }

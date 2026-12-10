@@ -133,3 +133,38 @@ func TestPrivateLogRefusesUnsafeFiles(t *testing.T) {
 		t.Fatal("original content changed", err)
 	}
 }
+
+func TestInstanceActiveReadsTheExistingLock(t *testing.T) {
+	dir := privateDir(t)
+	socket := filepath.Join(dir, "control.sock")
+	if active, err := InstanceActive(socket); err != nil || active {
+		t.Fatalf("new directory: active=%v error=%v", active, err)
+	}
+	path := filepath.Join(dir, "daemon.lock")
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("probe created a lock: %v", err)
+	}
+	lock, listener, err := listenPrivate(socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	defer listener.Close()
+	if active, err := InstanceActive(socket); err != nil || !active {
+		t.Fatalf("running: active=%v error=%v", active, err)
+	}
+	listener.Close()
+	if active, err := InstanceActive(socket); err != nil || !active {
+		t.Fatalf("draining without socket: active=%v error=%v", active, err)
+	}
+	lock.Close()
+	if active, err := InstanceActive(socket); err != nil || active {
+		t.Fatalf("stopped: active=%v error=%v", active, err)
+	}
+	if err := os.Chmod(path, 0644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := InstanceActive(socket); err == nil {
+		t.Fatal("untrusted lock accepted")
+	}
+}

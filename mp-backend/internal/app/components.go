@@ -18,10 +18,11 @@ type ComponentState struct {
 }
 
 type activation struct {
-	cancel context.CancelFunc
-	ready  chan struct{}
-	done   chan struct{}
-	err    error
+	stopped func(string) error // installed under mu for shutdown progress
+	cancel  context.CancelFunc
+	ready   chan struct{}
+	done    chan struct{}
+	err     error
 }
 
 type componentSlot struct {
@@ -33,13 +34,14 @@ type componentSlot struct {
 // ComponentManager takes ownership of activations, independently of the
 // request that started them. Creating the manager starts no goroutines.
 type ComponentManager struct {
+	owner   context.Context
 	mu      sync.Mutex
 	slots   map[string]*componentSlot
 	closing bool
 }
 
-func NewComponentManager(components map[string]Component) *ComponentManager {
-	m := &ComponentManager{slots: make(map[string]*componentSlot, len(components))}
+func NewComponentManager(owner context.Context, components map[string]Component) *ComponentManager {
+	m := &ComponentManager{owner: owner, slots: make(map[string]*componentSlot, len(components))}
 	for name, run := range components {
 		m.slots[name] = &componentSlot{run: run, state: "stopped"}
 	}
@@ -76,7 +78,7 @@ func (m *ComponentManager) Start(request context.Context, name string) error {
 	}
 	if s.active == nil {
 		// Only the manager may cancel the lifetime of an independent component.
-		life, cancel := context.WithCancel(context.Background())
+		life, cancel := context.WithCancel(m.owner)
 		s.active = &activation{cancel: cancel, ready: make(chan struct{}), done: make(chan struct{})}
 		s.state = "starting"
 		go m.run(life, s, s.active)
@@ -111,17 +113,24 @@ func (m *ComponentManager) run(ctx context.Context, s *componentSlot, a *activat
 			err = fmt.Errorf("component panic: %v", r)
 		}
 		m.mu.Lock()
-		defer m.mu.Unlock()
 		if ctx.Err() != nil && errors.Is(err, ctx.Err()) {
 			err = nil
 		}
-		a.err = err
-		s.state = "stopped"
+		state := "stopped"
 		if err != nil {
-			s.state = "failed"
+			state = "failed"
 		}
+		s.state = state
 		s.active = nil
+		report := a.stopped
+		m.mu.Unlock()
 		a.cancel()
+		// Publish the transition before notifying waiters. The manager lock
+		// must not be held across the reporter's output.
+		if report != nil {
+			err = errors.Join(err, report(state))
+		}
+		a.err = err
 		close(a.done)
 	}()
 	err = s.run(ctx, ready)
@@ -159,13 +168,14 @@ func waitForStop(ctx context.Context, a *activation) error {
 	}
 }
 
-func (m *ComponentManager) beginShutdown() map[string]*activation {
+func (m *ComponentManager) beginShutdown(report func(ComponentState) error) map[string]*activation {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.closing = true
 	pending := make(map[string]*activation)
 	for name, s := range m.slots {
 		if a := stopSlot(s); a != nil {
+			a.stopped = func(state string) error { return report(ComponentState{name, state}) }
 			pending[name] = a
 		}
 	}

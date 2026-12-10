@@ -7,15 +7,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
 	"net"
-	"net/http"
 	"os"
 	"sync"
 	"time"
 
-	"mpcrm/internal/control"
-	"mpcrm/internal/protocol"
+	"mpcrm/internal/cli"
 )
 
 var ErrAlreadyRunning = errors.New("already_running: another instance owns the runtime directory")
@@ -25,109 +22,138 @@ var ErrAlreadyRunning = errors.New("already_running: another instance owns the r
 const ChildCollisionExit = 73
 
 const (
+	shuttingDown   = "Shutting down"
 	shutdownGrace  = 10 * time.Second
 	startupTimeout = 30 * time.Second
 	statusInterval = 100 * time.Millisecond
 )
 
-// ApplicationHost serves one process instance. Its registry can be extended
-// with service methods that use the same manager as status and shutdown.
+// ApplicationHost owns the control server, component registry and one
+// shutdown operation shared by signals and command subscribers.
 type ApplicationHost struct {
-	catalog        *protocol.Catalog
-	components     *ComponentManager
-	server         *http.Server
-	logger         *log.Logger
+	bus        *cli.CLI
+	components *ComponentManager
+
 	instanceID     string
 	started        time.Time
 	cancelOrdinary context.CancelFunc
+	lifecycle      context.Context
 	stopping       chan struct{}
+	finished       chan struct{}
 	grace          time.Duration
 
-	mu       sync.Mutex
-	deadline time.Time
-	pending  map[string]*activation
+	mu          sync.Mutex
+	deadline    time.Time
+	shutdownErr error // published by closing finished
 }
 
-func NewApplicationHost(c *protocol.Catalog, m *ComponentManager, additional map[string]control.Handler, logs io.Writer) (*ApplicationHost, error) {
+func NewApplicationHost(bus *cli.CLI, m *ComponentManager) (*ApplicationHost, error) {
 	ordinary, cancel := context.WithCancel(context.Background())
 	host := &ApplicationHost{
-		catalog:        c,
-		components:     m,
-		logger:         log.New(logs, "", log.LstdFlags),
-		instanceID:     rand.Text(),
-		started:        time.Now(),
-		cancelOrdinary: cancel,
-		stopping:       make(chan struct{}),
-		grace:          shutdownGrace,
+		bus: bus, components: m, instanceID: rand.Text(), started: time.Now(),
+		cancelOrdinary: cancel, lifecycle: bus.LifecycleContext(context.Background()),
+		stopping: make(chan struct{}), finished: make(chan struct{}), grace: shutdownGrace,
 	}
-	handlers := map[string]control.Handler{"status": host.status, "shutdown": host.shutdown, "echo": echo}
-	for name, h := range additional {
-		if _, ok := handlers[name]; ok {
-			cancel()
-			return nil, fmt.Errorf("duplicate command handler: %s", name)
-		}
-		handlers[name] = h
-	}
-	dispatcher, err := control.NewDispatcher(c, handlers, ordinary)
-	if err != nil {
+	if err := errors.Join(
+		cli.Status.Subscribe(bus, host.status),
+		cli.Shutdown.Subscribe(bus, host.shutdown),
+		registerEchoService(bus),
+	); err != nil {
 		cancel()
 		return nil, err
 	}
-	host.server = control.NewServer(dispatcher)
-	host.server.ErrorLog = host.logger
+	if err := bus.Prepare(ordinary); err != nil {
+		cancel()
+		return nil, err
+	}
 	return host, nil
 }
 
-// RequestShutdown records one deadline and starts cancellation. The HTTP
-// handler can still deliver its acknowledgement while Serve drains.
-func (h *ApplicationHost) RequestShutdown() {
+// RequestShutdown records one deadline. Cleanup is independent of the client
+// that initiated it; every later request observes the same operation.
+func (h *ApplicationHost) RequestShutdown() bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if !h.deadline.IsZero() {
-		return
+		return false
 	}
 	h.deadline = time.Now().Add(h.grace)
 	h.cancelOrdinary()
-	h.pending = h.components.beginShutdown()
 	close(h.stopping)
+	go h.stopComponentsAndCommands()
+	return true
 }
 
-func (h *ApplicationHost) status(_ context.Context, _ map[string]any, emit control.Emit) (map[string]any, error) {
+func (h *ApplicationHost) stopComponentsAndCommands() {
+	// Reserve the last slice of the existing deadline for the terminal reply
+	// and HTTP drain, including delivery of a failure on cleanup timeout.
+	reserve := min(h.grace/4, time.Second)
+	cleanup, cancel := context.WithDeadline(h.lifecycle, h.deadline.Add(-reserve))
+	defer cancel()
+	defer close(h.finished)
+	err := h.bus.Echo(h.lifecycle, "Stopping components")
+	pending := h.components.beginShutdown(func(state ComponentState) error { return h.reportComponent(h.lifecycle, state) })
+	for name, a := range pending {
+		if stopErr := waitForStop(cleanup, a); stopErr != nil {
+			err = errors.Join(err, fmt.Errorf("stop component %s: %w", name, stopErr))
+		}
+	}
+	err = errors.Join(err, h.bus.Echo(h.lifecycle, "Waiting for active commands"), h.bus.Drain(cleanup))
+	if err == nil {
+		// The terminal reply carries this final line to every observer, including
+		// clients that connect after cleanup. Log it once for this instance.
+		err = h.bus.Echo(context.Background(), shuttingDown)
+	}
+	h.shutdownErr = err
+}
+
+func (h *ApplicationHost) status(ctx context.Context, _ cli.StatusArgs) (cli.Reply, error) {
 	h.mu.Lock()
 	state := "ready"
 	if !h.deadline.IsZero() {
 		state = "stopping"
 	}
 	components := h.components.Snapshot()
-	result := map[string]any{
-		"instanceId":       h.instanceID,
-		"pid":              int64(os.Getpid()),
-		"protocolVersion":  int64(h.catalog.Version()),
-		"applicationState": state,
-		"uptimeMs":         time.Since(h.started).Milliseconds(),
-		"componentCount":   int64(len(components)),
-	}
+	uptime := time.Since(h.started).Milliseconds()
 	h.mu.Unlock()
 	for _, s := range components {
-		if err := emit("component", map[string]any{"name": s.Name, "state": s.State}); err != nil {
-			return nil, err
+		if err := h.reportComponent(ctx, s); err != nil {
+			return cli.Reply{}, err
 		}
 	}
-	return result, nil
+	message := fmt.Sprintf("Application %s | PID %d | Protocol %d | Uptime %d ms | Components %d", state, os.Getpid(), h.bus.Version(), uptime, len(components))
+	return h.bus.Summary(message, map[string]any{
+		"instanceId": h.instanceID, "pid": os.Getpid(), "protocolVersion": h.bus.Version(),
+		"applicationState": state, "uptimeMs": uptime, "componentCount": len(components),
+	}), nil
 }
 
-func (h *ApplicationHost) shutdown(context.Context, map[string]any, control.Emit) (map[string]any, error) {
-	h.RequestShutdown()
-	return map[string]any{"state": "stopping", "pid": int64(os.Getpid()), "instanceId": h.instanceID}, nil
+func (h *ApplicationHost) reportComponent(ctx context.Context, s ComponentState) error {
+	return h.bus.EchoItem(ctx, "component", fmt.Sprintf("Component %s: %s", s.Name, s.State), map[string]any{"name": s.Name, "state": s.State})
+}
+
+func (h *ApplicationHost) shutdown(ctx context.Context, _ cli.ShutdownArgs) (cli.Reply, error) {
+	observer := h.bus.ObserveShutdown(ctx)
+	defer observer.Close()
+	if !h.RequestShutdown() {
+		if err := h.bus.Echo(ctx, "Shutdown already in progress"); err != nil {
+			return cli.Reply{}, err
+		}
+	}
+	if err := observer.Forward(ctx, h.finished); err != nil {
+		return cli.Reply{}, err
+	}
+	if h.shutdownErr != nil {
+		return cli.Reply{}, &cli.CommandError{Code: "SHUTDOWN_FAILED", Message: h.shutdownErr.Error()}
+	}
+	return cli.Reply{Message: shuttingDown, Data: map[string]any{"state": "stopping", "pid": os.Getpid(), "instanceId": h.instanceID}}, nil
 }
 
 func (h *ApplicationHost) Serve(ctx context.Context, listener net.Listener) error {
-	lifecycle, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	h.server.BaseContext = func(net.Listener) context.Context { return lifecycle }
 	serving := make(chan error, 1)
-	go func() { serving <- h.server.Serve(listener) }()
-	h.logger.Printf("Control interface ready on %s", listener.Addr())
+	go func() { serving <- h.bus.Serve(listener) }()
+	_ = h.bus.Echo(context.Background(), fmt.Sprintf("Control interface ready on %s", listener.Addr()))
+
 	var serveErr error
 	select {
 	case <-ctx.Done():
@@ -137,39 +163,36 @@ func (h *ApplicationHost) Serve(ctx context.Context, listener net.Listener) erro
 		serving = nil
 		h.RequestShutdown()
 	}
-	// Receiving from stopping publishes both the deadline and the activation
-	// list. All independent components have already received cancellation.
 	<-h.stopping
 	drain, finish := context.WithDeadline(context.Background(), h.deadline)
 	defer finish()
-	cancelAtDeadline := context.AfterFunc(drain, cancel)
-	defer cancelAtDeadline()
-	err := h.server.Shutdown(drain)
-	for name, a := range h.pending {
-		if stopErr := waitForStop(drain, a); stopErr != nil {
-			err = errors.Join(err, fmt.Errorf("stop component %s: %w", name, stopErr))
-		}
+	var err error
+	select {
+	case <-h.finished:
+		err = h.shutdownErr
+	case <-drain.Done():
+		err = drain.Err()
 	}
+	// The shutdown handler waits only for business work above. It may now
+	// finish writing its reply while http.Server.Shutdown drains all requests.
+	err = errors.Join(err, h.bus.Shutdown(drain))
 	if drain.Err() != nil {
-		cancel()
-		err = errors.Join(err, fmt.Errorf("shutdown budget exhausted: %w", drain.Err()), h.server.Close())
+		err = errors.Join(err, fmt.Errorf("shutdown budget exhausted: %w", drain.Err()))
 	}
 	if serving != nil {
 		serveErr = <-serving
 	}
-	if !errors.Is(serveErr, http.ErrServerClosed) {
-		err = errors.Join(err, serveErr)
-	}
+	err = errors.Join(err, serveErr)
 	if err != nil {
-		h.logger.Printf("Shutdown incomplete: %v", err)
-	} else {
-		h.logger.Print("Application stopped")
+		_ = h.bus.Echo(context.Background(), fmt.Sprintf("Shutdown incomplete: %v", err))
 	}
 	return err
 }
 
-func Run(ctx context.Context, c *protocol.Catalog, socket string, logs io.Writer) error {
-	host, err := NewApplicationHost(c, NewComponentManager(nil), nil, logs)
+func Run(ctx context.Context, c *cli.Catalog, socket string, logs io.Writer) error {
+	bus := cli.New(c, logs)
+	manager := NewComponentManager(bus.LifecycleContext(context.Background()), nil)
+	host, err := NewApplicationHost(bus, manager)
 	if err != nil {
 		return err
 	}

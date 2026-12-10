@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"mpcrm/internal/cli"
-	"mpcrm/internal/protocol"
 	"mpcrm/resources"
 )
 
@@ -21,12 +20,12 @@ func TestChildArgumentsSelectForegroundWhenCatalogDefaultsChange(t *testing.T) {
 	raw := bytes.Replace(resources.Protocol(), []byte(`"default": false`), []byte(`"default": true`), 1)
 	raw = bytes.ReplaceAll(raw, []byte(`"--detach"`), []byte(`"--background"`))
 	raw = bytes.Replace(raw, []byte(`"default": "text"`), []byte(`"default": "ndjson"`), 1)
-	c, err := protocol.Load(raw)
+	c, err := cli.Load(raw)
 	if err != nil {
 		t.Fatal(err)
 	}
 	// The service only becomes ready if re-execution parses as foreground start.
-	args, err := foregroundArgs(c, "/tmp/example-instance")
+	args, err := c.ForegroundArgs("/tmp/example-instance")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -40,7 +39,7 @@ func TestChildArgumentsSelectForegroundWhenCatalogDefaultsChange(t *testing.T) {
 }
 
 func TestInterruptedStartupReapsItsUnreadyChild(t *testing.T) {
-	c, err := protocol.Load(resources.Protocol())
+	c, err := cli.Load(resources.Protocol())
 	if err != nil {
 		t.Fatal(err)
 	}

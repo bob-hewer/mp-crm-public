@@ -5,14 +5,12 @@ import (
 	"strings"
 	"testing"
 
-	"mpcrm/internal/control"
-	"mpcrm/internal/protocol"
 	"mpcrm/resources"
 )
 
-func testCatalog(t *testing.T, data []byte) *protocol.Catalog {
+func testCatalog(t *testing.T, data []byte) *Catalog {
 	t.Helper()
-	catalog, err := protocol.Load(data)
+	catalog, err := Load(data)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -74,51 +72,9 @@ func TestCatalogChangesCLIWithoutChangingHandler(t *testing.T) {
 		t.Fatal(in, err)
 	}
 	help := Help(c, "echo")
-	for _, part := range []string{"--payload", "Payload for this invocation", "default {text}", "item", "count", "10000"} {
+	for _, part := range []string{"--payload", "Payload for this invocation", "default {text}", "count", "10000"} {
 		if !strings.Contains(help, part) {
 			t.Fatalf("missing %q in help:\n%s", part, help)
 		}
-	}
-}
-
-func TestRenderUsesEventTemplateAndPreservesWireValues(t *testing.T) {
-	raw := resources.Protocol()
-	var source map[string]any
-	if err := json.Unmarshal(raw, &source); err != nil {
-		t.Fatal(err)
-	}
-	echo := source["commands"].(map[string]any)["echo"].(map[string]any)
-	echo["events"].(map[string]any)["item"].(map[string]any)["text"] = "[{index}] {text}"
-	raw, err := json.Marshal(source)
-	if err != nil {
-		t.Fatal(err)
-	}
-	catalog := testCatalog(t, raw)
-	cmd, _ := catalog.Command("echo")
-	value := "line 1\nline 2 with {index} and 'quotes'"
-	event := control.Event{Type: "event", Event: "item", Data: map[string]any{"index": int64(1), "text": value}}
-	var output strings.Builder
-	if err := Render(&output, "text", cmd)(event); err != nil {
-		t.Fatal(err)
-	}
-	if got := output.String(); got != "[1] "+value+"\n" {
-		t.Fatalf("rendered %q", got)
-	}
-	output.Reset()
-	if err := Render(&output, "ndjson", cmd)(event); err != nil {
-		t.Fatal(err)
-	}
-	var wire struct {
-		Type, Event string
-		Data        struct {
-			Text  string
-			Index int
-		}
-	}
-	if err := json.Unmarshal([]byte(output.String()), &wire); err != nil {
-		t.Fatal(err)
-	}
-	if strings.Count(output.String(), "\n") != 1 || wire.Type != "event" || wire.Event != "item" || wire.Data.Text != value || wire.Data.Index != 1 {
-		t.Fatal(output.String())
 	}
 }

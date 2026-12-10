@@ -7,12 +7,10 @@ import (
 	"slices"
 	"strings"
 	"unicode"
-
-	"mpcrm/internal/protocol"
 )
 
 // Help renders metadata in a stable order and preserves example argument boundaries.
-func Help(c *protocol.Catalog, name string) string {
+func Help(c *Catalog, name string) string {
 	var out strings.Builder
 	bin := c.CLI().Name
 	if name == "" {
@@ -38,15 +36,6 @@ func Help(c *protocol.Catalog, name string) string {
 	fmt.Fprintln(&out, "\nFlags:")
 	writeFlags(&out, cmd.Params)
 	fmt.Fprintln(&out, "  -h, --help  Show help")
-	if len(cmd.Events) > 0 {
-		fmt.Fprintln(&out, "\nEvents:")
-		for _, key := range slices.Sorted(maps.Keys(cmd.Events)) {
-			fmt.Fprintf(&out, "  %s  %s\n", key, describe(cmd.Events[key].Schema))
-		}
-	}
-	if cmd.Result != nil {
-		fmt.Fprintf(&out, "\nResult:\n  %s\n", describe(cmd.Result.Schema))
-	}
 	if len(cmd.Examples) > 0 {
 		fmt.Fprintln(&out, "\nExamples:")
 		for _, example := range cmd.Examples {
@@ -60,7 +49,7 @@ func Help(c *protocol.Catalog, name string) string {
 	return out.String()
 }
 
-func writeFlags(out *strings.Builder, fields map[string]protocol.Field) {
+func writeFlags(out *strings.Builder, fields map[string]Field) {
 	for _, name := range slices.Sorted(maps.Keys(fields)) {
 		field := fields[name]
 		label := strings.Join(field.CLI.Flags, ", ")
@@ -71,18 +60,8 @@ func writeFlags(out *strings.Builder, fields map[string]protocol.Field) {
 	}
 }
 
-func describe(field protocol.Field) string {
+func describe(field Field) string {
 	desc := []string{field.Type}
-	switch field.Type {
-	case "object":
-		var members []string
-		for _, key := range slices.Sorted(maps.Keys(field.Properties)) {
-			members = append(members, key+": "+describe(field.Properties[key]))
-		}
-		desc[0] = "{" + strings.Join(members, ", ") + "}"
-	case "array":
-		desc[0] = "[" + describe(*field.Items) + "]"
-	}
 	if field.Required {
 		desc = append(desc, "required")
 	}

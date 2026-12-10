@@ -2,39 +2,34 @@ package app
 
 import (
 	"context"
+	"fmt"
 	"time"
 
-	"mpcrm/internal/control"
-	"mpcrm/internal/protocol"
+	"mpcrm/internal/cli"
 )
 
-func echo(ctx context.Context, params map[string]any, emit control.Emit) (map[string]any, error) {
-	text, err := protocol.Value[string](params, "text")
-	if err != nil {
-		return nil, err
-	}
-	count, err := protocol.Value[int64](params, "count")
-	if err != nil {
-		return nil, err
-	}
-	interval, err := protocol.Value[int64](params, "intervalMs")
-	if err != nil {
-		return nil, err
-	}
-	for i := int64(1); i <= count; i++ {
+type echoService struct{ bus *cli.CLI }
+
+func registerEchoService(bus *cli.CLI) error {
+	service := echoService{bus}
+	return cli.EchoCommand.Subscribe(bus, service.handle)
+}
+
+func (s echoService) handle(ctx context.Context, args cli.EchoArgs) (cli.Reply, error) {
+	for i := int64(1); i <= args.Count; i++ {
 		if err := ctx.Err(); err != nil {
-			return nil, err
+			return cli.Reply{}, err
 		}
-		if i > 1 && interval > 0 {
+		if i > 1 && args.IntervalMs > 0 {
 			select {
 			case <-ctx.Done():
-				return nil, ctx.Err()
-			case <-time.After(time.Duration(interval) * time.Millisecond):
+				return cli.Reply{}, ctx.Err()
+			case <-time.After(time.Duration(args.IntervalMs) * time.Millisecond):
 			}
 		}
-		if err := emit("item", map[string]any{"index": i, "text": text}); err != nil {
-			return nil, err
+		if err := s.bus.EchoItem(ctx, "item", args.Text, map[string]any{"index": i, "text": args.Text}); err != nil {
+			return cli.Reply{}, err
 		}
 	}
-	return map[string]any{"count": count}, nil
+	return s.bus.Summary(fmt.Sprintf("Items sent: %d", args.Count), map[string]any{"count": args.Count}), nil
 }

@@ -1,5 +1,5 @@
 {
-  "protocolVersion": 1,
+  "protocolVersion": 2,
   "cli": {
     "name": "mpcrm",
     "summary": "Manage the MP CRM application and its components"
@@ -68,75 +68,8 @@
     "status": {
       "execution": "remote",
       "summary": "Show application and component status",
-      "description": "Read one snapshot of the application and its registered components. Each component produces a separate event.",
+      "description": "Show a snapshot of the application and its registered components. If the application is offline, report that the server is not running.",
       "params": {},
-      "events": {
-        "component": {
-          "schema": {
-            "type": "object",
-            "properties": {
-              "name": {
-                "type": "string",
-                "required": true,
-                "minLength": 1
-              },
-              "state": {
-                "type": "string",
-                "required": true,
-                "enum": [
-                  "stopped",
-                  "starting",
-                  "running",
-                  "stopping",
-                  "failed"
-                ]
-              }
-            }
-          },
-          "text": "Component {name}: {state}"
-        }
-      },
-      "result": {
-        "schema": {
-          "type": "object",
-          "properties": {
-            "instanceId": {
-              "type": "string",
-              "required": true,
-              "minLength": 1
-            },
-            "pid": {
-              "type": "integer",
-              "required": true,
-              "min": 1
-            },
-            "protocolVersion": {
-              "type": "integer",
-              "required": true,
-              "min": 1
-            },
-            "applicationState": {
-              "type": "string",
-              "required": true,
-              "enum": [
-                "ready",
-                "stopping"
-              ]
-            },
-            "uptimeMs": {
-              "type": "integer",
-              "required": true,
-              "min": 0
-            },
-            "componentCount": {
-              "type": "integer",
-              "required": true,
-              "min": 0
-            }
-          }
-        },
-        "text": "Application {applicationState} | PID {pid} | Protocol {protocolVersion} | Uptime {uptimeMs} ms | Components {componentCount}"
-      },
       "examples": [
         {
           "argv": [
@@ -192,38 +125,6 @@
           }
         }
       },
-      "events": {
-        "item": {
-          "schema": {
-            "type": "object",
-            "properties": {
-              "index": {
-                "type": "integer",
-                "required": true,
-                "min": 1
-              },
-              "text": {
-                "type": "string",
-                "required": true
-              }
-            }
-          },
-          "text": "{text}"
-        }
-      },
-      "result": {
-        "schema": {
-          "type": "object",
-          "properties": {
-            "count": {
-              "type": "integer",
-              "required": true,
-              "min": 0
-            }
-          }
-        },
-        "text": "Items sent: {count}"
-      },
       "examples": [
         {
           "argv": [
@@ -249,35 +150,9 @@
     },
     "shutdown": {
       "execution": "remote",
-      "summary": "Request application shutdown",
-      "description": "Request an orderly shutdown of active components and the application. The reply acknowledges that shutdown has been accepted.",
+      "summary": "Shut down the application",
+      "description": "Stop active components and show their progress. After cleanup finishes, the application reports that it is shutting down.",
       "params": {},
-      "events": {},
-      "result": {
-        "schema": {
-          "type": "object",
-          "properties": {
-            "state": {
-              "type": "string",
-              "required": true,
-              "enum": [
-                "stopping"
-              ]
-            },
-            "instanceId": {
-              "type": "string",
-              "required": true,
-              "minLength": 1
-            },
-            "pid": {
-              "type": "integer",
-              "required": true,
-              "min": 1
-            }
-          }
-        },
-        "text": "Shutdown request accepted"
-      },
       "examples": [
         {
           "argv": [

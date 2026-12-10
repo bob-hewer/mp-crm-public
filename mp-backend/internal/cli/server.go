@@ -1,4 +1,4 @@
-package control
+package cli
 
 import (
 	"context"
@@ -8,14 +8,12 @@ import (
 	"mime"
 	"net/http"
 	"time"
-
-	"mpcrm/internal/protocol"
 )
 
-// NewServer limits the request read, while streaming responses use fresh
+// newServer limits the request read, while streaming responses use fresh
 // per-frame deadlines. A command may legitimately stay silent for a long time.
-func NewServer(h http.Handler) *http.Server {
-	return &http.Server{Handler: h, ReadHeaderTimeout: RequestTimeout, ReadTimeout: RequestTimeout, MaxHeaderBytes: 64 << 10}
+func newServer(h http.Handler) *http.Server {
+	return &http.Server{Handler: h, ReadHeaderTimeout: requestTimeout, ReadTimeout: requestTimeout, MaxHeaderBytes: 64 << 10}
 }
 
 type response struct {
@@ -55,14 +53,14 @@ func (r response) reject(status int, code, message string) {
 }
 
 type request struct {
-	ProtocolVersion int    `json:"protocolVersion" presence:"required"`
-	Command         string `json:"command" presence:"required"`
-	Params          Params `json:"params" presence:"required"`
+	ProtocolVersion int            `json:"protocolVersion" presence:"required"`
+	Command         string         `json:"command" presence:"required"`
+	Params          map[string]any `json:"params" presence:"required"`
 }
 
 func decodeRequest(raw []byte) (request, error) {
 	var req request
-	if err := protocol.Decode(raw, &req); err != nil {
+	if err := Decode(raw, &req); err != nil {
 		return request{}, err
 	}
 	if req.ProtocolVersion < 1 || req.Command == "" || req.Params == nil {
@@ -71,7 +69,7 @@ func decodeRequest(raw []byte) (request, error) {
 	return req, nil
 }
 
-func (d *Dispatcher) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+func (d *dispatcher) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path != "/command" {
 		http.NotFound(w, r)
 		return
@@ -116,7 +114,7 @@ func (d *Dispatcher) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		out.reject(404, "UNKNOWN_COMMAND", "Unknown remote command")
 		return
 	}
-	params, err := protocol.Normalize(cmd.Params, req.Params)
+	params, err := Normalize(cmd.Params, req.Params)
 	if err != nil {
 		out.reject(400, "INVALID_PARAMS", err.Error())
 		return
@@ -124,17 +122,18 @@ func (d *Dispatcher) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
 	if !cmd.AllowDuringShutdown {
-		stop := context.AfterFunc(d.ordinary, cancel)
-		defer stop()
-		if d.ordinary.Err() != nil {
+		if !d.admitOrdinary() {
 			out.reject(503, "APPLICATION_STOPPING", "Application is stopping")
 			return
 		}
+		defer d.finishOrdinary()
+		stop := context.AfterFunc(d.ordinary, cancel)
+		defer stop()
 	}
 	if err := out.flush(http.StatusOK, nil); err != nil {
 		return
 	}
-	s := stream{command: cmd, ctx: ctx, cancel: cancel, send: func(frame []byte) error { return out.flush(0, frame) }}
+	s := stream{ctx: ctx, cancel: cancel, send: func(frame []byte) error { return out.flush(0, frame) }}
 	data, err := invoke(ctx, d.handlers[req.Command], params, s.emit)
 	s.finish(data, err)
 }

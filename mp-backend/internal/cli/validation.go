@@ -1,4 +1,4 @@
-package protocol
+package cli
 
 import (
 	"encoding/json"
@@ -10,25 +10,9 @@ import (
 	"unicode/utf8"
 )
 
-type fieldScope int
-
-const (
-	inputField fieldScope = iota
-	outputProperty
-	schemaRoot
-	arrayElement
-)
-
-func (f *Field) check(raw any, scope fieldScope) error {
-	keys := raw.(map[string]any)
-	if scope != inputField && (f.CLI != nil || f.Default != nil) {
-		return errors.New("cli and default belong only to input parameters")
-	}
-	if scope == inputField && (f.CLI == nil || !f.scalar()) {
-		return errors.New("input parameters require a scalar type and cli flags")
-	}
-	if (scope == arrayElement || scope == schemaRoot) && keys["required"] != nil {
-		return errors.New("required applies only to named fields")
+func (f *Field) check() error {
+	if f.Type != "string" && f.Type != "boolean" && f.Type != "integer" {
+		return fmt.Errorf("unsupported input type %q", f.Type)
 	}
 	if f.Min != nil && f.Max != nil && *f.Min > *f.Max {
 		return errors.New("min exceeds max")
@@ -42,34 +26,8 @@ func (f *Field) check(raw any, scope fieldScope) error {
 	if f.MinLength != nil && f.Type != "string" {
 		return errors.New("minLength applies only to strings")
 	}
-	if (f.Properties != nil) != (f.Type == "object") {
-		return errors.New("object fields require properties, other fields cannot have properties")
-	}
-	if (f.Items != nil) != (f.Type == "array") {
-		return errors.New("array fields require items, other fields cannot have items")
-	}
-	switch f.Type {
-	case "object":
-		for name, property := range f.Properties {
-			if !validName.MatchString(name) {
-				return fmt.Errorf("invalid property name %q", name)
-			}
-			if err := property.check(keys["properties"].(map[string]any)[name], outputProperty); err != nil {
-				return fmt.Errorf("%s: %w", name, err)
-			}
-			f.Properties[name] = property
-		}
-	case "array":
-		if err := f.Items.check(keys["items"], arrayElement); err != nil {
-			return fmt.Errorf("items: %w", err)
-		}
-	case "string", "integer", "boolean":
-	default:
-		return fmt.Errorf("unknown field type %q", f.Type)
-	}
-
 	if f.Enum != nil {
-		if len(f.Enum) == 0 || !f.scalar() {
+		if len(f.Enum) == 0 {
 			return errors.New("enum requires one or more scalar values")
 		}
 		seen := map[any]bool{}
@@ -89,36 +47,30 @@ func (f *Field) check(raw any, scope fieldScope) error {
 		if f.Required {
 			return errors.New("a required field cannot have a default")
 		}
-		value, err := f.normalize(f.Default, "default")
+		value, err := f.normalize(f.Default)
 		if err != nil {
-			return err
+			return fmt.Errorf("default: %w", err)
 		}
 		f.Default = value
 	}
 	return nil
 }
 
-func (f Field) scalar() bool { return f.Type == "string" || f.Type == "boolean" || f.Type == "integer" }
-
 // Normalize returns a fresh object with defaults applied only to absent keys.
 // Integer values are always represented as int64 at the handler boundary.
 func Normalize(fields map[string]Field, data map[string]any) (map[string]any, error) {
-	return normalizeObject(fields, data, "params")
-}
-
-func normalizeObject(fields map[string]Field, data map[string]any, path string) (map[string]any, error) {
 	if data == nil {
-		return nil, fmt.Errorf("%s: expected an object", path)
+		return nil, errors.New("params: expected an object")
 	}
 	result := make(map[string]any, len(data))
 	for name, value := range data {
 		field, ok := fields[name]
 		if !ok {
-			return nil, fmt.Errorf("%s.%s: unknown field", path, name)
+			return nil, fmt.Errorf("params.%s: unknown field", name)
 		}
-		checked, err := field.normalize(value, path+"."+name)
+		checked, err := field.normalize(value)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("params.%s: %w", name, err)
 		}
 		result[name] = checked
 	}
@@ -127,7 +79,7 @@ func normalizeObject(fields map[string]Field, data map[string]any, path string) 
 			continue
 		}
 		if field.Required {
-			return nil, fmt.Errorf("%s.%s: required field is missing", path, name)
+			return nil, fmt.Errorf("params.%s: required field is missing", name)
 		}
 		if field.Default != nil {
 			result[name] = field.Default
@@ -136,38 +88,17 @@ func normalizeObject(fields map[string]Field, data map[string]any, path string) 
 	return result, nil
 }
 
-func (f Field) normalize(value any, path string) (any, error) {
-	switch f.Type {
-	case "object":
-		obj, ok := value.(map[string]any)
-		if !ok {
-			return nil, fmt.Errorf("%s: expected an object", path)
-		}
-		return normalizeObject(f.Properties, obj, path)
-	case "array":
-		list, ok := value.([]any)
-		if !ok || list == nil {
-			return nil, fmt.Errorf("%s: expected an array", path)
-		}
-		out := make([]any, len(list))
-		for i, item := range list {
-			checked, err := f.Items.normalize(item, fmt.Sprintf("%s[%d]", path, i))
-			if err != nil {
-				return nil, err
-			}
-			out[i] = checked
-		}
-		return out, nil
-	}
+func (f Field) normalize(value any) (any, error) {
 	checked, err := f.normalizeScalar(value)
 	if err != nil {
-		return nil, fmt.Errorf("%s: %w", path, err)
+		return nil, err
 	}
 	if f.Enum != nil && !slices.Contains(f.Enum, checked) {
-		return nil, fmt.Errorf("%s: expected one of %v", path, f.Enum)
+		return nil, fmt.Errorf("expected one of %v", f.Enum)
 	}
 	return checked, nil
 }
+
 func (f Field) normalizeScalar(v any) (any, error) {
 	switch f.Type {
 	case "string":
