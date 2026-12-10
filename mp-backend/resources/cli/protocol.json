@@ -1,0 +1,292 @@
+{
+  "protocolVersion": 1,
+  "cli": {
+    "name": "mpcrm",
+    "summary": "Manage the MP CRM application and its components"
+  },
+  "globals": {
+    "runtimeDir": {
+      "type": "string",
+      "cli": {
+        "flags": [
+          "--runtime-dir"
+        ],
+        "metavar": "DIR",
+        "description": "Directory for the control socket and instance lock"
+      }
+    },
+    "output": {
+      "type": "string",
+      "default": "text",
+      "enum": [
+        "text",
+        "ndjson"
+      ],
+      "cli": {
+        "flags": [
+          "--output"
+        ],
+        "metavar": "MODE",
+        "description": "Output format for remote commands"
+      }
+    }
+  },
+  "commands": {
+    "start": {
+      "execution": "local",
+      "summary": "Start the application",
+      "description": "Run the application in the foreground with console logs. Use detached mode to run it in the background and wait for the control socket to accept commands. Start working components separately.",
+      "params": {
+        "detach": {
+          "type": "boolean",
+          "default": false,
+          "cli": {
+            "flags": [
+              "--detach",
+              "-d"
+            ],
+            "description": "Run in the background and wait for readiness"
+          }
+        }
+      },
+      "examples": [
+        {
+          "argv": [
+            "start"
+          ],
+          "description": "Run in the foreground"
+        },
+        {
+          "argv": [
+            "start",
+            "-d"
+          ],
+          "description": "Run in the background with working components stopped"
+        }
+      ]
+    },
+    "status": {
+      "execution": "remote",
+      "summary": "Show application and component status",
+      "description": "Read one snapshot of the application and its registered components. Each component produces a separate event.",
+      "params": {},
+      "events": {
+        "component": {
+          "schema": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "required": true,
+                "minLength": 1
+              },
+              "state": {
+                "type": "string",
+                "required": true,
+                "enum": [
+                  "stopped",
+                  "starting",
+                  "running",
+                  "stopping",
+                  "failed"
+                ]
+              }
+            }
+          },
+          "text": "Component {name}: {state}"
+        }
+      },
+      "result": {
+        "schema": {
+          "type": "object",
+          "properties": {
+            "instanceId": {
+              "type": "string",
+              "required": true,
+              "minLength": 1
+            },
+            "pid": {
+              "type": "integer",
+              "required": true,
+              "min": 1
+            },
+            "protocolVersion": {
+              "type": "integer",
+              "required": true,
+              "min": 1
+            },
+            "applicationState": {
+              "type": "string",
+              "required": true,
+              "enum": [
+                "ready",
+                "stopping"
+              ]
+            },
+            "uptimeMs": {
+              "type": "integer",
+              "required": true,
+              "min": 0
+            },
+            "componentCount": {
+              "type": "integer",
+              "required": true,
+              "min": 0
+            }
+          }
+        },
+        "text": "Application {applicationState} | PID {pid} | Protocol {protocolVersion} | Uptime {uptimeMs} ms | Components {componentCount}"
+      },
+      "examples": [
+        {
+          "argv": [
+            "status"
+          ],
+          "description": "Read the current status"
+        }
+      ],
+      "allowDuringShutdown": true
+    },
+    "echo": {
+      "execution": "remote",
+      "summary": "Stream text items",
+      "description": "Send the supplied text unchanged in each item. The interval applies between items. Disconnecting cancels the rest of the stream.",
+      "params": {
+        "text": {
+          "type": "string",
+          "required": true,
+          "cli": {
+            "flags": [
+              "--text",
+              "-t"
+            ],
+            "metavar": "TEXT",
+            "description": "Text to send in each item"
+          }
+        },
+        "count": {
+          "type": "integer",
+          "default": 3,
+          "min": 1,
+          "max": 10000,
+          "cli": {
+            "flags": [
+              "--count",
+              "-n"
+            ],
+            "metavar": "N",
+            "description": "Number of items"
+          }
+        },
+        "intervalMs": {
+          "type": "integer",
+          "default": 100,
+          "min": 0,
+          "max": 5000,
+          "cli": {
+            "flags": [
+              "--interval-ms"
+            ],
+            "metavar": "MS",
+            "description": "Delay between items in milliseconds"
+          }
+        }
+      },
+      "events": {
+        "item": {
+          "schema": {
+            "type": "object",
+            "properties": {
+              "index": {
+                "type": "integer",
+                "required": true,
+                "min": 1
+              },
+              "text": {
+                "type": "string",
+                "required": true
+              }
+            }
+          },
+          "text": "{text}"
+        }
+      },
+      "result": {
+        "schema": {
+          "type": "object",
+          "properties": {
+            "count": {
+              "type": "integer",
+              "required": true,
+              "min": 0
+            }
+          }
+        },
+        "text": "Items sent: {count}"
+      },
+      "examples": [
+        {
+          "argv": [
+            "echo",
+            "--text",
+            "Hello, world",
+            "--count",
+            "3"
+          ],
+          "description": "Stream three items"
+        },
+        {
+          "argv": [
+            "--output",
+            "ndjson",
+            "echo",
+            "--text",
+            "C:\\tmp\\archive \"demo\" {name}.zip"
+          ],
+          "description": "Stream a quoted path as NDJSON"
+        }
+      ]
+    },
+    "shutdown": {
+      "execution": "remote",
+      "summary": "Request application shutdown",
+      "description": "Request an orderly shutdown of active components and the application. The reply acknowledges that shutdown has been accepted.",
+      "params": {},
+      "events": {},
+      "result": {
+        "schema": {
+          "type": "object",
+          "properties": {
+            "state": {
+              "type": "string",
+              "required": true,
+              "enum": [
+                "stopping"
+              ]
+            },
+            "instanceId": {
+              "type": "string",
+              "required": true,
+              "minLength": 1
+            },
+            "pid": {
+              "type": "integer",
+              "required": true,
+              "min": 1
+            }
+          }
+        },
+        "text": "Shutdown request accepted"
+      },
+      "examples": [
+        {
+          "argv": [
+            "shutdown"
+          ],
+          "description": "Request an orderly shutdown"
+        }
+      ],
+      "allowDuringShutdown": true
+    }
+  }
+}
