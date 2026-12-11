@@ -1,8 +1,55 @@
 # Records
 
+## Go record API
+
+The web and v1 adapters use the same [PostgreSQL record repository](../../mp-backend/internal/postgres/records.go). The Go record API is opt-in during infrastructure testing. See the [environment reference](../../mp-backend/README.md#environment-variables). There are no per-object, per-record or ownership ACLs in this phase. Use it only with trusted testers on an isolated installation. Human sessions and integration keys remain separate credentials. Audit values and credential fields are server-owned. Generic mutations cannot modify the User object.
+
+Record URLs are relative to either `/api/web` or `/api/v1`. See the [integration OpenAPI document](../../mp-backend/internal/api/v1/openapi.json) for request schemas and status codes. Web mutations require the trusted origin, session cookie and CSRF header.
+
+| Operation | Behavior |
+| --- | --- |
+| `POST /records/{object}/drafts` | Returns a new UUIDv4. No business record exists yet. The ID can be used as a link in the eventual request. |
+| `POST /records/{object}` | Creates the record with the supplied draft `id`, or generates one. Returns the committed `{id, version, values}`. |
+| `GET /records/{object}` and `GET /records/{object}/{id}` | Read a page ordered by ID or a single active record. The default `limit` is 50, with a maximum of 100. |
+| `PATCH /records/{object}/{id}` | Applies the supplied `values` against the supplied record `version`. Omitted fields keep their values. |
+| `DELETE /records/{object}/{id}?version=N` | Hides the record from lists, reads and active links. Existing storage is retained. A required relation cannot lose its last target. |
+| `GET`, `PUT`, `DELETE` on `/records/{object}/{id}/relations/{field}` | Read, replace or clear the endpoint. PUT takes the record version and only that field's writable values. DELETE takes the version in the query. |
+| `PUT` or `DELETE` on `/records/{object}/{id}/relations/{field}/{targetObject}/{targetId}?version=N` | Set or remove one member atomically. Other members of a collection are preserved. |
+
+### Saving a draft graph
+
+A create or update command may carry up to 127 new related records and 2,048 submitted reference items within a 1 MiB JSON body. Declare each UUID once in `related` and refer to it in field values from any node. All new nodes must be reachable from the root, including through inverse links. A draft ID is not a reservation or a saved form. A UUID collision at creation or a stale version at update returns 409. Identical retries of a create do not create a second record.
+
+For example, given a Ticket with a single team, multiple tags and a currency field, the following body can be submitted to `POST /api/web/records/Ticket` after obtaining draft IDs. The same body is valid for v1.
+
+```json
+{
+  "id": "09aa57a3-82d0-468c-9091-95706e6c6d15",
+  "values": {
+    "name": "Repair",
+    "budgetValue": "12345.67",
+    "budgetCurrency": "RUB",
+    "teamId": "c0ae1cd1-47bb-4972-a236-c3fc28fe763b",
+    "tags": [
+      {"id": "ae41ed96-147a-4e77-a45a-a6909cd0a91a"},
+      {"id": "f74e1602-497e-40a5-b80e-36ca481afba1"}
+    ]
+  },
+  "related": [
+    {"object": "Team", "id": "c0ae1cd1-47bb-4972-a236-c3fc28fe763b", "values": {"name": "Workshop"}},
+    {"object": "Tag", "id": "ae41ed96-147a-4e77-a45a-a6909cd0a91a", "values": {"name": "Mechanical"}},
+    {"object": "Tag", "id": "f74e1602-497e-40a5-b80e-36ca481afba1", "values": {"name": "Urgent"}}
+  ]
+}
+```
+
+The repository validates the published endpoints, field values and target types. One serializable transaction writes the identities, object rows, physical links, audit values and record versions. Publication cannot change the active SQL bindings during that transaction. A missing required value anywhere in the graph returns 400. A rejected request creates no new record or partial link, even when a database constraint fails on the last write. After correcting the problem, the caller may reuse the draft UUIDs. Conditional rules and calculated field execution remain outside this repository. Ordinary compound fields and collections work directly from their stored attribute declarations. A custom type that needs its own resolver, such as a contact link with an extra stored role, requires a record codec. The repository excludes these fields from reads and rejects submitted values before writing any node.
+
+Names of relation targets are derived from the current title field during reads. On write send a single link ID (and `ParentType` for a polymorphic link), or a collection of items containing `id` and, where required, `parentType`. Linked display names and audit fields cannot be authored in this payload. An ordinary compound value such as currency must be supplied or cleared as a whole.
+
 ## Go read projection
 
-The [Go projector](../../mp-backend/internal/core/records/projection.go) converts loaded record values to their JSON response shape. A reader must authorize the object, each field and any linked display values before calling it. The projector does not read storage or grant access. No Go record endpoint exposes this operation yet.
+The [Go projector](../../mp-backend/internal/core/records/projection.go) converts loaded record values to their JSON response shape. A reader must authorize the object, each field and any linked display values before calling it. The projector does not read storage or grant access. Both Go record transports use this projection.
 
 Construct a projector once for a compiled metadata revision. Supply values by logical field key, as an ordered list of items for each field. Each item must contain exactly the visible roles declared for its field type. Keeping roles together preserves the association between the ID, display name and object type of a reference.
 

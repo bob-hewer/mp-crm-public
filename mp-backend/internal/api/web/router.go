@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 
+	"mpcrm/internal/api/recordhttp"
 	"mpcrm/internal/iam"
 )
 
@@ -35,19 +36,23 @@ type Registration interface {
 
 // Providers are independent so restored sessions work before account provisioning is available.
 type Providers struct {
+	RecordAPI         *recordhttp.Handler
 	Ready             func() bool
 	Sessions          Sessions
 	Login             PasswordLogin
 	Registration      Registration
 	Metadata          Metadata
+	RecordKeys        RecordKeys
 	CanManageMetadata func(context.Context, iam.Principal) (bool, error)
 }
 
 type Router struct {
+	records           *recordhttp.Handler
 	ready             func() bool
 	passwords         PasswordLogin
 	registration      Registration
 	metadataProvider  Metadata
+	recordKeys        RecordKeys
 	canManageMetadata func(context.Context, iam.Principal) (bool, error)
 	cookieSuffix      string
 	origin            string
@@ -58,10 +63,10 @@ type Router struct {
 func NewRouter(trustedOrigin string, p Providers) *Router {
 	// Browser cookies do not distinguish ports. Scope their names to this deployment.
 	sum := sha256.Sum256([]byte(trustedOrigin))
-	return &Router{
+	return &Router{records: p.RecordAPI,
 		origin: trustedOrigin, secure: !strings.HasPrefix(trustedOrigin, "http://"), cookieSuffix: "-" + hex.EncodeToString(sum[:8]),
 		ready: p.Ready, passwords: p.Login, registration: p.Registration, sessions: p.Sessions,
-		metadataProvider: p.Metadata, canManageMetadata: p.CanManageMetadata,
+		metadataProvider: p.Metadata, canManageMetadata: p.CanManageMetadata, recordKeys: p.RecordKeys,
 	}
 }
 
@@ -87,8 +92,18 @@ func (rt *Router) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "/iam/logout":
 		method, action = "POST", rt.logout
 	default:
-		reject(w, 404, "not_found")
-		return
+		var matched bool
+		method, action, matched = rt.recordKeyRoute(r.URL.Path)
+		if !matched && rt.records != nil {
+			if route, ok := recordhttp.Match(r.URL.Path); ok {
+				method, matched = route.Methods, true
+				action = func(w http.ResponseWriter, r *http.Request) { rt.serveRecord(w, r, route) }
+			}
+		}
+		if !matched {
+			reject(w, 404, "not_found")
+			return
+		}
 	}
 	if r.Method == "OPTIONS" {
 		rt.preflight(w, r, method)
@@ -107,7 +122,7 @@ func (rt *Router) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		reject(w, 401, "unauthorized")
 		return
 	}
-	if r.Method == "POST" && !rt.sameOrigin(r) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead && !rt.sameOrigin(r) {
 		reject(w, 403, "untrusted_origin")
 		return
 	}

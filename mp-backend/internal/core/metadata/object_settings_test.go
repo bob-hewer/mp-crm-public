@@ -30,7 +30,11 @@ func TestEmptyObjectDiscoversTypedSettingsWithProtectedFieldChoices(t *testing.T
 		case "Empty":
 			for _, key := range []string{"label", "description", "titleField"} {
 				p := properties["/settings/"+key]
-				if p.Kind != "text" || p.Declaration == nil || !p.Editable || p.Value != nil {
+				want := ""
+				if key == "titleField" {
+					want = `"name"`
+				}
+				if p.Kind != "text" || p.Declaration == nil || !p.Editable || string(p.Value) != want {
 					t.Errorf("%s unavailable: %+v", key, p)
 				}
 			}
@@ -43,7 +47,7 @@ func TestEmptyObjectDiscoversTypedSettingsWithProtectedFieldChoices(t *testing.T
 				t.Fatal("hidden unset setting disclosed")
 			}
 			title := properties["/settings/titleField"]
-			if title.Value != nil || title.Declaration == nil || !slices.Equal(title.Declaration.Choices, []string{"address", "caption"}) {
+			if title.Value != nil || title.Declaration == nil || !slices.Equal(title.Declaration.Choices, []string{"address", "caption", "name"}) {
 				t.Errorf("title leaked hidden field or has wrong eligible choices: %+v", title)
 			}
 		}

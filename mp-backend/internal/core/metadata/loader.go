@@ -56,6 +56,27 @@ func readObjectDefinitions(factory, custom fs.FS, objects map[string]json.RawMes
 	if err != nil {
 		return sourceDefinitions{}, fmt.Errorf("factory metadata: %w", err)
 	}
+	// The generated factory field must participate in the ordinary field protection
+	// checks. Otherwise an object that permits new fields could treat a replacement
+	// of its protected name as a newly created field.
+	if _, ok := base.definitions["field-types/short_text.json"]; ok {
+		for file, source := range base.definitions {
+			if !strings.HasPrefix(file, "objects/") {
+				continue
+			}
+			raw, provided := source["fields"]
+			fields, ok := raw.(document)
+			if !provided {
+				fields = document{}
+				source["fields"] = fields
+			} else if !ok {
+				continue
+			} // strict decoding reports malformed input below
+			if _, exists := fields["name"]; !exists {
+				fields["name"] = document{"type": "short_text"}
+			}
+		}
+	}
 	instance, err := readLayer(custom, false)
 	if err != nil {
 		return sourceDefinitions{}, fmt.Errorf("custom metadata: %w", err)
@@ -202,7 +223,11 @@ func checkFieldTypeOverrides(d Definitions, before, after Object, patch document
 					for i, t := range r.Targets {
 						targets[i] = t
 					}
-					prior["relation"] = document{"targets": targets}
+					priorRelation := document{"targets": targets}
+					if r.InverseOf != "" {
+						priorRelation["inverseOf"] = r.InverseOf
+					}
+					prior["relation"] = priorRelation
 				}
 			}
 			// A type default applies only to actual field properties. It is

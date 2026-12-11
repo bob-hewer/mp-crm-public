@@ -176,7 +176,11 @@ func (c *Catalog) fieldProperties(typ string, access func(string) SettingAccess,
 	properties.collect("/type", "fieldType", nil, typeValue, nil)
 	if ft.Relation != "" {
 		shape := SettingShape{Kind: "object", Properties: map[string]SettingShape{"targets": {Kind: "array", Items: &SettingShape{Kind: "objectKey"}}}}
-		properties.collect("/relation", "relation", &shape, relationValue, nil)
+		if ft.Relation == "many" {
+			shape.Properties["inverseOf"] = SettingShape{Kind: "fieldKey"}
+		}
+		declaration := SettingDescription{SettingDefinition: SettingDefinition{Kind: "relation"}, Shape: &shape}
+		properties.collect("/relation", "relation", &shape, relationValue, &declaration)
 	}
 	declarations, _ := c.AvailableTypeSettings(typ)
 	for name, description := range declarations {

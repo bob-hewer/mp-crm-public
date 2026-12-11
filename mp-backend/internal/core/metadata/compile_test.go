@@ -61,6 +61,7 @@ func TestCompilerAuditAndGeneratedAttributes(t *testing.T) {
 		{Key: "createdAt", Field: "createdAt", Role: "value", Kind: "datetime", Storage: "column"},
 		{Key: "createdById", Field: "createdBy", Role: "id", Kind: "uuid", Storage: "reference"},
 		{Key: "createdByName", Field: "createdBy", Role: "name", Kind: "text", Storage: "derived"},
+		{Key: "name", Field: "name", Role: "value", Kind: "text", Storage: "column"},
 		{Key: "ownerId", Field: "owner", Role: "id", Kind: "uuid", Storage: "reference"},
 		{Key: "ownerName", Field: "owner", Role: "name", Kind: "text", Storage: "derived"},
 		{Key: "ownerParentType", Field: "owner", Role: "type", Kind: "text", Storage: "reference"},

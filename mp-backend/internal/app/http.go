@@ -4,22 +4,35 @@ import (
 	"context"
 
 	"mpcrm/internal/api"
+	"mpcrm/internal/api/recordhttp"
 	"mpcrm/internal/api/v1"
 	"mpcrm/internal/api/web"
 	"mpcrm/internal/config"
+	"mpcrm/internal/core/metadata"
+	"mpcrm/internal/core/records"
 	"mpcrm/internal/iam"
 	"mpcrm/internal/postgres"
 )
 
+type recordAPI struct {
+	repository records.Repository
+	keys       v1.APIKeys
+	snapshot   func() *metadata.Catalog
+}
+
 // Browser account services and versioned API keys have independent trust boundaries.
-func openHTTP(cfg config.Config, sessions *iam.SessionManager, p web.Providers) (*api.Server, error) {
+func openHTTP(cfg config.Config, sessions *iam.SessionManager, p web.Providers, data recordAPI) (*api.Server, error) {
 	if sessions != nil {
 		if p.Sessions == nil {
 			p.Sessions = sessions
 		}
 		p.Ready = sessions.Ready
 	}
-	return api.Listen(cfg.HTTPAddress, web.NewRouter(cfg.HTTPTrustedOrigin, p), v1.NewRouter(nil))
+	if data.repository != nil {
+		p.RecordAPI = &recordhttp.Handler{Repository: data.repository, Snapshot: data.snapshot}
+	}
+
+	return api.Listen(cfg.HTTPAddress, web.NewRouter(cfg.HTTPTrustedOrigin, p), v1.NewRecordRouter(data.keys, p.RecordAPI))
 }
 
 // A browser session remains usable only while its subject is a human CRM user.
@@ -46,10 +59,10 @@ func (s accountSessions) AuthenticateSession(ctx context.Context, token string) 
 
 func webProviders(accounts *postgres.AccountRepository, sessions *iam.SessionManager, catalog *catalogService) web.Providers {
 	return web.Providers{
-		Sessions:          accountSessions{sessions, accounts},
-		Login:             iam.NewPasswordLogin(accounts.Credential, sessions.Issue),
-		Registration:      iam.NewRegistration(accounts),
-		Metadata:          catalog,
+		Sessions:     accountSessions{sessions, accounts},
+		Login:        iam.NewPasswordLogin(accounts.Credential, sessions.Issue),
+		Registration: iam.NewRegistration(accounts),
+		Metadata:     catalog, RecordKeys: accounts,
 		CanManageMetadata: accounts.CanManageMetadata,
 	}
 }

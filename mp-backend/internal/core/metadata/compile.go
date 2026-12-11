@@ -51,6 +51,7 @@ func Compile(input Definitions) (*Catalog, error) {
 			return nil, fmt.Errorf("invalid object key %q", name)
 		}
 		object := defs.Objects[name]
+		installTitle(&object, defs.FieldTypes)
 		if err := installAudit(&object); err != nil {
 			return nil, fmt.Errorf("object %q: %w", name, err)
 		}
@@ -64,7 +65,11 @@ func Compile(input Definitions) (*Catalog, error) {
 	if err := prepareProtection(&defs); err != nil {
 		return nil, fmt.Errorf("metadata protection: %w", err)
 	}
-	catalog := &Catalog{definitions: defs, attributes: attributes}
+	bindings, err := compileRelationBindings(defs)
+	if err != nil {
+		return nil, err
+	}
+	catalog := &Catalog{definitions: defs, attributes: attributes, bindings: bindings}
 	for _, object := range slices.Sorted(maps.Keys(defs.Objects)) {
 		relations := defs.Objects[object].Relations
 		for _, field := range slices.Sorted(maps.Keys(relations)) {

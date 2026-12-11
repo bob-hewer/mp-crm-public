@@ -42,12 +42,13 @@ The three session settings are optional. A root `.env` copied from the template 
 | `SESSION_TTL_MINUTES` | Positive whole number of minutes, default `1440`. Determines the lifetime of newly issued sessions. |
 | `SESSION_IDLE_MINUTES` | Nonnegative whole number of minutes, default `60`. Reserved for a future PIN prompt. It does not expire or lock sessions today. |
 | `SESSION_SLIDING_EXPIRATION` | `true` (default) or `false`. A sliding session renews from its latest activity. A fixed session expires relative to issuance. |
+| `RECORDS_ENABLED` | Boolean, default `false`. Set `true` on an isolated test installation to enable web and v1 record and relation routes. Authenticated humans can access business records without per-record ACLs. Changes require restarting the backend. |
 | `HTTP_ENABLED` | Native Go daemon HTTP switch, defaults to false. The Compose server sets it to true |
 | `HTTP_TRUSTED_ORIGIN` | Optional exact public origin for browser mutations, for example `https://crm.example.com` behind TLS termination |
 
 For example, adding just `SESSION_SLIDING_EXPIRATION=false` uses the default one-day lifetime measured from sign-in. Existing sessions keep the policy under which they were issued. See [session storage and renewal](../docs/ARCHITECTURE.md#durable-browser-sessions) for minute rounding and cache recovery.
 
-With the default configuration the browser API is available at `http://localhost:3200`. Set up the first administrator before exposing a new installation to other people. The preinstalled System user can never sign in and does not occupy that slot. Register and then sign in using the [web IAM contract](../docs/ARCHITECTURE.md#browser-and-integration-api-contracts). The anonymous entry state changes from `setup_required` to `login_required` after setup. An anonymous `GET /api/web/iam/session` returns 401. The integration API has no key issuance or structure-management routes.
+With the default configuration the browser API is available at `http://localhost:3200`. Set up the first administrator before exposing a new installation to other people. The preinstalled System user can never sign in and does not occupy that slot. Register and then sign in using the [web IAM contract](../docs/ARCHITECTURE.md#browser-and-integration-api-contracts). The anonymous entry state changes from `setup_required` to `login_required` after setup. An anonymous `GET /api/web/iam/session` returns 401. Administrators issue integration keys through the web API. The public API has no structure-management routes. See the [record API](../docs/architecture/RECORDS.md#go-record-api) for draft IDs, atomic saves and link operations.
 
 Use `mpcrm status` for the daemon itself. Use `mpcrm postgres status` or `mpcrm redis status` for an up-to-date connection check. A failed service probe exits nonzero.
 
@@ -124,6 +125,6 @@ go test -race -count=1 ./...
 go test -v -count=1 ./cmd
 ```
 
-With `MPCRM_TEST_METADATA_DATABASE_URL` set to a disposable PostgreSQL cluster, `go test -race -count=1 ./internal/migrations ./internal/postgres ./internal/app` also exercises migration integrity, registration, real browser login and an administrator save through to the files, database and cache. The test role needs `CREATEDB`. Each database test creates and removes its own database.
+With `MPCRM_TEST_METADATA_DATABASE_URL` set to a disposable PostgreSQL cluster, `go test -race -count=1 ./internal/migrations ./internal/postgres ./internal/app` also exercises migration integrity, registration, real browser login, metadata publication and record graph transactions through both authenticated HTTP APIs. The test role needs `CREATEDB`. Each database test creates and removes its own database.
 
 Offline tests cover local commands, the TCP listener and the Unix control protocol. The Compose integration suite also runs `go test -count=1 ./cmd -services` against its fixture databases in an isolated container. With isolated PostgreSQL and Redis, `MPCRM_TEST_SESSION_STORAGE=1 go test -count=1 ./internal/app ./internal/postgres ./internal/redis` exercises real persistence, restart recovery, cache expiry and revocation. These tests write fixture sessions. The CLI process tests exercise foreground and detached startup, failed credentials, HTTP bind conflicts, signals and shutdown.

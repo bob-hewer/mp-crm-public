@@ -47,7 +47,11 @@ func openApplication(ctx context.Context) (*App, error) {
 	var web *api.Server
 	if cfg.HTTPEnabled {
 		accounts := db.Accounts()
-		web, err = openHTTP(cfg, sessions, webProviders(accounts, sessions, catalog))
+		data := recordAPI{keys: accounts, snapshot: catalog.active.Load}
+		if cfg.RecordsEnabled {
+			data.repository = db.Records(catalog.active.Load)
+		}
+		web, err = openHTTP(cfg, sessions, webProviders(accounts, sessions, catalog), data)
 		if err != nil {
 			stopSessions()
 			return nil, errors.Join(fmt.Errorf("listen for HTTP: %w", err), cache.Close(), db.Close())

@@ -81,7 +81,7 @@ func TestSessionIncidentAcrossRestart(t *testing.T) {
 			t.Fatal(err)
 		}
 		mgr, end := openSessions(ctx, db, cache, cfg, dir)
-		srv, err := openHTTP(cfg, mgr, web.Providers{})
+		srv, err := openHTTP(cfg, mgr, web.Providers{}, recordAPI{})
 		if err != nil {
 			end()
 			cache.Close()

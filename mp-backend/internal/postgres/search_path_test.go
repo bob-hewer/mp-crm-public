@@ -30,7 +30,7 @@ func TestSessionSchemaSurvivesMetadataPublicationWithConflictingSearchPath(t *te
 	if _, err := db.Exec(ctx, "CREATE SCHEMA "+extra); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(ctx, "ALTER DATABASE "+pgx.Identifier{cfg.Database}.Sanitize()+" SET search_path TO mpcrm_data, mpcrm_iam, "+name+", "+extra+", public"); err != nil {
+	if _, err := db.Exec(ctx, "ALTER DATABASE "+pgx.Identifier{cfg.Database}.Sanitize()+" SET search_path TO mpcrm_records, mpcrm_data, mpcrm_iam, "+name+", "+extra+", public"); err != nil {
 		t.Fatal(err)
 	}
 	svc, err := Open(ctx, config.PostgresConfig{Host: cfg.Host, Port: int(cfg.Port), Password: cfg.Password, User: cfg.User, Database: cfg.Database})
@@ -51,7 +51,7 @@ func TestSessionSchemaSurvivesMetadataPublicationWithConflictingSearchPath(t *te
 		t.Fatal(err)
 	}
 	defer before.Release()
-	if _, err := db.Exec(ctx, "CREATE SCHEMA mpcrm_iam"); err != nil {
+	if _, err := db.Exec(ctx, "CREATE SCHEMA mpcrm_iam; CREATE SCHEMA mpcrm_records"); err != nil {
 		t.Fatal(err)
 	}
 	model := migrations.Model{Tables: map[string]map[string]string{"obj_event": {}}}

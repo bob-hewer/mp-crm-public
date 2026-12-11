@@ -43,7 +43,7 @@ The [React client runtime](architecture/CLIENT_RUNTIME.md#react-development-clie
 
 The initial public operation is `GET /api/v1`. Its successful representation is `{"version":"v1"}`. It authenticates an integration without exposing account or CRM data. An absent, malformed or rejected key yields 401 with a Bearer challenge. If the key service is unavailable, a well-formed credential yields 503. Integration clients get no cross-origin browser grants by default. There are no public login, IAM, metadata or layout routes.
 
-The [web IAM adapter](../mp-backend/internal/api/web/session.go) uses the PostgreSQL account repository for registration and password sign-in. A successful login issues a durable session for a human User. A short-lived, single-use challenge binds the login request to the browser. The public integration API has no key issuer yet.
+The [web IAM adapter](../mp-backend/internal/api/web/session.go) uses the PostgreSQL account repository for registration and password sign-in. A successful login issues a durable session for a human User. A short-lived, single-use challenge binds the login request to the browser. A human administrator can issue a key at `POST /api/web/admin/api-keys` with a name and a list of scopes. Each key has a dedicated credential-free API user and its secret is returned once. The database retains the secret digest. Revocation uses `DELETE /api/web/admin/api-keys/{id}` and preserves the actor identity used in audit fields.
 
 | Web operation | Browser contract |
 | --- | --- |
@@ -67,7 +67,7 @@ Session identifiers stay in host-only HttpOnly cookies with path `/` and SameSit
 
 Registration uses no ambient credential. It requires JSON and a trusted source, and never needs a login challenge. Cookie-authenticated mutations also require the CSRF token bound to the session. Web mutations compare the Origin exactly with the configured external origin. Only if Origin is absent may the Referer supply the origin. Unknown sources and `Origin: null` are rejected. Proxied request headers never establish trust. The trusted origin defaults to HTTP with the configured public hostname and published port. Use `HTTP_TRUSTED_ORIGIN` for an external TLS terminator. When Docker allocates a host port dynamically and no exact override is supplied, browser mutations are denied. A web preflight checks the known route, configured origin, method and permitted headers without invoking IAM. A CORS grant alone never authorizes a mutation.
 
-The two authentication ports only return [IAM values](../mp-backend/internal/iam/principal.go). A session identifies the account. A key also carries its ID and scopes. Future data operations for both transports must call the same application service, passing the principal explicitly. That service must invoke common ACL enforcement for operations, records and fields and intersect account rights with key scopes. No data route ships before that enforcement exists. Web IAM routes operate on registration and the caller’s own sign-in state. The client must use `/api/web` exclusively, including when an operation is absent. Version 1 is not a frontend fallback.
+Both transports pass a verified [IAM principal](../mp-backend/internal/iam/principal.go) to the same [record repository](architecture/RECORDS.md#go-record-api). The opt-in test API rechecks the human identity or live key inside each transaction. Keys carry `records:read` and/or `records:write` scopes. An empty scope set permits only the version resource. Writes that return a record require read access as well. System field restrictions remain effective on both transports. Per-object and per-record ACLs are pending. Keep the record endpoints disabled on shared installations until those checks exist. The client uses `/api/web`. Integration endpoints remain a separate contract.
 
 ### Durable browser sessions
 
@@ -161,7 +161,7 @@ The revision digest covers the copied Go sources, embedded factory metadata and 
 
 The [Go metadata catalog and migrations](architecture/GO_METADATA.md) publish factory and instance definitions and own the CRM data schema. Keep instance definitions and installation state out of Git. Membership belongs to identity data. Future actor-specific ACLs belong with the operations and objects they govern.
 
-A normal Compose shutdown retains named volumes and bind-mounted files. Removing volumes destroys database and installation state. Upload handling, scheduled backups and general record APIs remain future work in the Go stack.
+A normal Compose shutdown retains named volumes and bind-mounted files. Removing volumes destroys database and installation state. Upload handling and scheduled backups remain future work in the Go stack.
 
 There is no Go worker container or durable job queue. The daemon can already handle concurrent operator requests. Goroutines provide concurrency inside that process. They do not provide persistence across a crash, independent deployment, resource isolation or scaling jobs separately from HTTP. A worker boundary would become useful when a real job requires one of those properties. The [Python job system](architecture/JOBS.md) remains specific to the earlier stack.
 

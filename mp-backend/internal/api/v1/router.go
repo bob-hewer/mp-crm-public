@@ -9,7 +9,9 @@ import (
 	"regexp"
 	"strings"
 
+	"mpcrm/internal/api/recordhttp"
 	"mpcrm/internal/iam"
+	"slices"
 )
 
 // APIKeys resolves a bearer credential to its owner and the key's restrictions.
@@ -31,11 +33,38 @@ type errorResponse struct {
 }
 
 // NewRouter expects the mounting listener to strip the /api/v1 prefix.
-func NewRouter(keys APIKeys) http.Handler {
+func NewRouter(keys APIKeys) http.Handler { return NewRecordRouter(keys, nil) }
+func NewRecordRouter(keys APIKeys, repo *recordhttp.Handler) http.Handler {
 	version := requireKey(keys, func(w http.ResponseWriter, _ *http.Request, _ iam.Principal) {
 		writeJSON(w, http.StatusOK, versionResponse{Version: "v1"})
 	})
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if route, ok := recordhttp.Match(r.URL.Path); ok && repo != nil {
+			if !slices.Contains(strings.Split(route.Methods, ", "), r.Method) {
+				w.Header().Set("Allow", route.Methods)
+				writeError(w, 405, "METHOD_NOT_ALLOWED", "Method not allowed.")
+				return
+			}
+			requireKey(keys, func(w http.ResponseWriter, r *http.Request, p iam.Principal) {
+				result, err := repo.Execute(w, r, p, route)
+				if err != nil {
+					if errors.Is(err, iam.ErrInvalidCredential) {
+						unauthorized(w)
+						return
+					}
+					problem := recordhttp.Failure(err)
+					writeError(w, problem.Status, problem.Code, problem.Message)
+					return
+				}
+				if result.Status == 204 {
+					w.Header().Set("Cache-Control", "no-store")
+					w.WriteHeader(204)
+					return
+				}
+				writeJSON(w, result.Status, result.Body)
+			}).ServeHTTP(w, r)
+			return
+		}
 		switch {
 		case r.URL.Path != "/":
 			writeError(w, http.StatusNotFound, "NOT_FOUND", "Route not found.")

@@ -55,7 +55,7 @@ func TestBrowserAdministratorPublishesDurableMetadata(t *testing.T) {
 		}
 		sessions := iam.NewSessionManager(repo, nil, time.Hour, false)
 		accounts = db.Accounts()
-		srv, err := openHTTP(config.Config{HTTPAddress: "127.0.0.1:0", HTTPTrustedOrigin: origin}, sessions, webProviders(accounts, sessions, store))
+		srv, err := openHTTP(config.Config{HTTPAddress: "127.0.0.1:0", HTTPTrustedOrigin: origin}, sessions, webProviders(accounts, sessions, store), recordAPI{})
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -32,6 +32,38 @@ func canTitleObject(f Field, types map[string]FieldType) bool {
 	return a.Kind == "text" && a.Storage == "column" && a.Suffix == ""
 }
 
+// Install the ordinary title field during compilation so authoring, direct file
+// publication and restart see the same definition. A compatible name field
+// defaults to required, but callers can explicitly opt out before publication.
+func installTitle(o *Object, types map[string]FieldType) {
+	if _, available := types["short_text"]; !available {
+		return
+	}
+	if o.Fields == nil {
+		o.Fields = map[string]Field{}
+	}
+	f, exists := o.Fields["name"]
+	if !exists {
+		f = Field{Type: "short_text"}
+	}
+	if f.Type == "short_text" && canTitleObject(f, types) && types["short_text"].Settings["required"].Kind == "boolean" {
+		if _, explicit := f.Settings["required"]; !explicit {
+			if f.Settings == nil {
+				f.Settings = map[string]json.RawMessage{}
+			}
+			f.Settings["required"] = json.RawMessage("true")
+		}
+	}
+	o.Fields["name"] = f
+	if _, chosen := o.Settings["titleField"]; chosen || !canTitleObject(f, types) {
+		return
+	}
+	if o.Settings == nil {
+		o.Settings = map[string]json.RawMessage{}
+	}
+	o.Settings["titleField"] = json.RawMessage(`"name"`)
+}
+
 func validateObjectTitle(o Object, types map[string]FieldType) error {
 	raw, ok := o.Settings["titleField"]
 	if !ok {

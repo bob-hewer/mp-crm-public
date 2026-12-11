@@ -1,0 +1,192 @@
+package postgres
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"errors"
+	"slices"
+	"strings"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+	"mpcrm/internal/core/records"
+	"mpcrm/internal/core/schema"
+	"mpcrm/internal/iam"
+)
+
+const recordKeys = accountNamespace + ".record_keys"
+
+// A pre-key installation has no api_key_store marker. Install the key repository
+// under the catalog publication lock once. Retain its identity so loss of the
+// credential store on a later startup cannot be mistaken for an upgrade.
+func reconcileRecordKeys(ctx context.Context, tx pgx.Tx) error {
+	var installed bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT FROM pg_catalog.pg_attribute
+ WHERE attrelid=$1::regclass AND attname='api_key_store' AND NOT attisdropped)`, accountRegistration).Scan(&installed); err != nil {
+		return err
+	}
+	if !installed {
+		_, err := tx.Exec(ctx, `CREATE TABLE `+recordKeys+` (
+      id uuid PRIMARY KEY DEFAULT pg_catalog.gen_random_uuid(),
+      user_id uuid UNIQUE NOT NULL REFERENCES `+accountUsers+`(id) ON DELETE CASCADE,
+      digest bytea UNIQUE NOT NULL CHECK(octet_length(digest)=32),
+      scopes text[] NOT NULL CHECK (scopes <@ ARRAY['records:read','records:write']::text[] AND array_position(scopes,NULL) IS NULL),
+      revoked_at timestamptz);
+    ALTER TABLE `+accountRegistration+` ADD COLUMN api_key_store oid;
+    UPDATE `+accountRegistration+` SET api_key_store='`+recordKeys+`'::regclass::oid WHERE singleton;
+    ALTER TABLE `+accountRegistration+` ALTER COLUMN api_key_store SET NOT NULL`)
+		if err != nil {
+			return err
+		}
+	}
+	var valid bool
+	if err := tx.QueryRow(ctx, `SELECT coalesce(api_key_store=pg_catalog.to_regclass($1)::oid,false) FROM `+accountRegistration+` WHERE singleton`, recordKeys).Scan(&valid); err != nil {
+		return err
+	}
+	if !valid {
+		return errors.New("API credential store is missing or was replaced")
+	}
+	_, err := tx.Exec(ctx, `SELECT id,user_id,digest,scopes,revoked_at FROM `+recordKeys+` LIMIT 0`)
+	return err
+}
+
+func lockKeyAdministrator(ctx context.Context, tx pgx.Tx, p iam.Principal) error {
+	id, ok := humanPrincipal(p)
+	if !ok {
+		return iam.ErrKeyForbidden
+	}
+	var allowed bool
+	err := tx.QueryRow(ctx, "SELECT EXISTS ("+adminQuery()+" FOR SHARE OF a,u,i)", id, iam.SystemUserID).Scan(&allowed)
+	if err != nil {
+		return err
+	}
+	if !allowed {
+		return iam.ErrKeyForbidden
+	}
+	return nil
+}
+
+func (r *AccountRepository) IssueRecordKey(ctx context.Context, issuer iam.Principal, name string, scopes []string) (iam.RecordKeyGrant, error) {
+	name, scopes, err := iam.NormalizeKeySettings(name, scopes)
+	if err != nil {
+		return iam.RecordKeyGrant{}, err
+	}
+	var raw [32]byte
+	rand.Read(raw[:])
+	token := "mpk_" + base64.RawURLEncoding.EncodeToString(raw[:])
+	digest := sha256.Sum256([]byte(token))
+	grant := iam.RecordKeyGrant{Token: token, Scopes: scopes}
+	err = pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
+		if err := lockKeyAdministrator(ctx, tx, issuer); err != nil {
+			return err
+		}
+		if err := tx.QueryRow(ctx, `INSERT INTO `+accountIdentities+` (id,object_key) VALUES(pg_catalog.gen_random_uuid(),'User') RETURNING id::text`).Scan(&grant.UserID); err != nil {
+			return err
+		}
+		col := schema.AttributeColumn
+		if _, err := tx.Exec(ctx, `INSERT INTO `+accountUsers+` (id,`+col("name")+","+col("userType")+","+col("createdAt")+","+col("updatedAt")+","+col("createdById")+","+col("updatedById")+`) VALUES ($1,$2,'api',now(),now(),$3,$3)`, grant.UserID, name, issuer.SubjectID); err != nil {
+			return err
+		}
+		return tx.QueryRow(ctx, `INSERT INTO `+recordKeys+` (user_id,digest,scopes) VALUES ($1,$2,$3) RETURNING id::text`, grant.UserID, digest[:], scopes).Scan(&grant.ID)
+	})
+	if err != nil {
+		return iam.RecordKeyGrant{}, err
+	}
+	return grant, nil
+}
+
+func (r *AccountRepository) RevokeRecordKey(ctx context.Context, issuer iam.Principal, keyID string) error {
+	var id pgtype.UUID
+	if err := id.Scan(keyID); err != nil || !id.Valid {
+		return iam.ErrInvalidKeyRequest
+	}
+	return pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
+		if err := lockKeyAdministrator(ctx, tx, issuer); err != nil {
+			return err
+		}
+		// Keep the API User and its UUID for audit references after revocation.
+		tag, err := tx.Exec(ctx, `UPDATE `+recordKeys+` SET revoked_at=coalesce(revoked_at,clock_timestamp()) WHERE id=$1`, id)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() != 1 {
+			return iam.ErrKeyNotFound
+		}
+		return nil
+	})
+}
+
+func keyPrincipalQuery() string {
+	return `SELECT k.id::text,u.id::text,k.scopes FROM ` + recordKeys + ` k
+ JOIN ` + accountUsers + ` u ON u.id=k.user_id
+ JOIN ` + accountIdentities + ` i ON i.id=u.id AND i.object_key='User'
+ WHERE k.revoked_at IS NULL AND u.` + schema.AttributeColumn("userType") + `='api' AND u.id<>$2`
+}
+
+func queryKeyPrincipal(ctx context.Context, db rowReader, stmt string, args ...any) (iam.Principal, error) {
+	var p iam.Principal
+	err := db.QueryRow(ctx, stmt, args...).Scan(&p.KeyID, &p.SubjectID, &p.KeyScopes)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return iam.Principal{}, iam.ErrInvalidCredential
+	}
+	return p, err
+}
+
+func (r *AccountRepository) AuthenticateKey(ctx context.Context, token string) (iam.Principal, error) {
+	text, ok := strings.CutPrefix(token, "mpk_")
+	if !ok || len(text) != base64.RawURLEncoding.EncodedLen(32) {
+		return iam.Principal{}, iam.ErrInvalidCredential
+	}
+	if _, err := base64.RawURLEncoding.Strict().DecodeString(text); err != nil {
+		return iam.Principal{}, iam.ErrInvalidCredential
+	}
+	digest := sha256.Sum256([]byte(token))
+	return queryKeyPrincipal(ctx, r.pool, keyPrincipalQuery()+" AND k.digest=$1", digest[:], iam.SystemUserID)
+}
+
+// authorizeRecord is a transaction boundary, shared by both transports. A
+// revoked credential or changed account cannot authorize the next operation.
+// FOR SHARE orders in-flight record work against revoke/retype until commit.
+func authorizeRecord(ctx context.Context, tx pgx.Tx, p iam.Principal, object, action string) error {
+	var scope string
+	switch action {
+	case "read", "list":
+		scope = iam.RecordReadScope
+	case "create", "update", "delete", "draft", "link", "unlink":
+		scope = iam.RecordWriteScope
+	default:
+		return records.ErrForbidden
+	}
+	if p.KeyID == "" {
+		id, ok := humanPrincipal(p)
+		if !ok {
+			return iam.ErrInvalidCredential
+		}
+		var allowed bool
+		err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM `+accountUsers+` u JOIN `+accountIdentities+` i ON i.id=u.id AND i.object_key='User' WHERE u.id=$1 AND u.id<>$2 AND u.`+schema.AttributeColumn("userType")+`='user' FOR SHARE OF u,i)`, id, iam.SystemUserID).Scan(&allowed)
+		if err != nil {
+			return err
+		}
+		if !allowed {
+			return iam.ErrInvalidCredential
+		}
+	} else {
+		var id, subject pgtype.UUID
+		if id.Scan(p.KeyID) != nil || subject.Scan(p.SubjectID) != nil || !id.Valid || !subject.Valid {
+			return iam.ErrInvalidCredential
+		}
+		live, err := queryKeyPrincipal(ctx, tx, keyPrincipalQuery()+" AND k.id=$1 AND u.id=$3 FOR SHARE OF k,u,i", id, iam.SystemUserID, subject)
+		if err != nil {
+			return err
+		}
+		if !slices.Contains(live.KeyScopes, scope) || !slices.Contains(p.KeyScopes, scope) {
+			return records.ErrForbidden
+		}
+	}
+	if scope == iam.RecordWriteScope && object == "User" {
+		return records.ErrForbidden
+	}
+	return nil
+}

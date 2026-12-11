@@ -175,7 +175,7 @@ func validProperty(kind string, ft FieldType, a []string) bool {
 		}
 		// Targets are an unordered set; their canonical order cannot convey authority.
 		if a[0] == "relation" {
-			return ft.Relation != "" && (len(a) == 1 || len(a) == 2 && a[1] == "targets")
+			return ft.Relation != "" && (len(a) == 1 || len(a) == 2 && (a[1] == "targets" || a[1] == "inverseOf" && ft.Relation == "many"))
 		}
 		return validInstanceSetting(ft, a)
 	}
@@ -203,6 +203,11 @@ func defaultCustomObject(o Object, d Definitions) ManagerProtection {
 	}
 	for k, f := range o.Fields {
 		p.Fields[k] = defaultCustomField(d.FieldTypes[f.Type])
+	}
+	if _, exists := o.Fields["name"]; !exists {
+		if ft, ok := d.FieldTypes["short_text"]; ok {
+			p.Fields["name"] = defaultCustomField(ft)
+		}
 	}
 	for _, k := range auditFields {
 		p.Fields[k] = ManagerProtection{Visible: true}

@@ -312,7 +312,7 @@ for path in ("/api", "/api/missing"):
     assert request(path, 404) == b"404 page not found\n"
 request("/command", 404, method="POST")
 request("/api/v1", 401, headers={"Cookie": "mpcrm-session=irrelevant"})
-request("/api/v1", 503, headers={"Authorization": "Bearer unavailable"})
+request("/api/v1", 401, headers={"Authorization": "Bearer unavailable"})
 request("/api/web/iam/session", 401, headers={"Authorization": "Bearer unavailable"})
 assert json.loads(request("/api/web/iam/auth", 200)) == {"state": "setup_required"}
 trusted_headers = {"Host": "crm.test", "Origin": "http://crm.test"}

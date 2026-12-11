@@ -1,0 +1,43 @@
+package iam
+
+import (
+	"errors"
+	"slices"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+)
+
+const RecordReadScope = "records:read"
+const RecordWriteScope = "records:write"
+
+var (
+	ErrKeyForbidden      = errors.New("key management requires a human administrator")
+	ErrInvalidKeyRequest = errors.New("invalid API key request")
+	ErrKeyNotFound       = errors.New("API key was not found")
+)
+
+// RecordKeyGrant is returned once after the new API identity and key commit.
+type RecordKeyGrant struct {
+	ID     string   `json:"id"`
+	UserID string   `json:"userId"`
+	Token  string   `json:"token"`
+	Scopes []string `json:"scopes"`
+}
+
+// NormalizeKeySettings accepts an explicit empty scope set for clients that
+// only probe the API version. No scope authorizes configuration operations.
+func NormalizeKeySettings(name string, scopes []string) (string, []string, error) {
+	name = strings.TrimSpace(name)
+	if name == "" || !utf8.ValidString(name) || utf8.RuneCountInString(name) > 160 || strings.IndexFunc(name, unicode.IsControl) >= 0 || scopes == nil {
+		return "", nil, ErrInvalidKeyRequest
+	}
+	normalized := slices.Clone(scopes)
+	slices.Sort(normalized)
+	for i, scope := range normalized {
+		if scope != RecordReadScope && scope != RecordWriteScope || i > 0 && normalized[i-1] == scope {
+			return "", nil, ErrInvalidKeyRequest
+		}
+	}
+	return name, normalized, nil
+}

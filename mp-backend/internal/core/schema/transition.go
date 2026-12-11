@@ -53,7 +53,11 @@ func CheckTransition(previous, next []byte) error {
 			}
 		}
 		for name, r := range old.Relations {
-			targets := updated.Relations[name].Targets
+			current := updated.Relations[name]
+			if r.InverseOf != current.InverseOf {
+				return fmt.Errorf("changing the storage owner of %s.%s requires a migration", key, name)
+			}
+			targets := current.Targets
 			for _, target := range r.Targets {
 				if !slices.Contains(targets, target) {
 					return fmt.Errorf("removing target %s from %s.%s requires a migration", target, key, name)

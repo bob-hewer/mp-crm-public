@@ -52,7 +52,8 @@ type Field struct {
 }
 
 type Relation struct {
-	Targets []string `json:"targets"`
+	InverseOf string   `json:"inverseOf,omitempty"`
+	Targets   []string `json:"targets"`
 }
 
 // Attribute is a generated value owned by a logical field. Storage distinguishes
@@ -70,6 +71,7 @@ type Attribute struct {
 type Catalog struct {
 	definitions Definitions
 	digest      string
+	bindings    map[relationKey]RelationBinding
 	attributes  map[string][]Attribute
 }
 

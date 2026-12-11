@@ -14,7 +14,7 @@ const credentials = "DB_USER=app\nDB_PASSWORD='file value!$'\nDB_NAME=crm\nREDIS
 
 func cleanEnvironment(t *testing.T) {
 	t.Helper()
-	for _, key := range strings.Fields("DB_HOST DB_PORT DB_USER DB_PASSWORD DB_NAME POSTGRES_PORT REDIS_HOST REDIS_PORT REDIS_PASSWORD HTTP_ENABLED HTTP_HOST HTTP_PORT HTTP_TRUSTED_ORIGIN MP_CRM_HOST MPCRM_ENV_FILE METADATA_DIR SESSION_TTL_MINUTES SESSION_IDLE_MINUTES SESSION_SLIDING_EXPIRATION") {
+	for _, key := range strings.Fields("DB_HOST DB_PORT DB_USER DB_PASSWORD DB_NAME POSTGRES_PORT REDIS_HOST REDIS_PORT REDIS_PASSWORD RECORDS_ENABLED HTTP_ENABLED HTTP_HOST HTTP_PORT HTTP_TRUSTED_ORIGIN MP_CRM_HOST MPCRM_ENV_FILE METADATA_DIR SESSION_TTL_MINUTES SESSION_IDLE_MINUTES SESSION_SLIDING_EXPIRATION") {
 		t.Setenv(key, "")
 		if err := os.Unsetenv(key); err != nil {
 			t.Fatal(err)
@@ -72,14 +72,14 @@ func TestDefaultsAndProcessOverrides(t *testing.T) {
 		t.Fatal(err)
 	}
 	if cfg.Postgres != (PostgresConfig{Host: "db", Port: 5432, Database: "crm", User: "app", Password: "file value!$"}) ||
-		cfg.Redis != (RedisConfig{Host: "redis", Port: 6379, Password: "cache"}) || cfg.HTTPEnabled || cfg.HTTPAddress != "" {
+		cfg.Redis != (RedisConfig{Host: "redis", Port: 6379, Password: "cache"}) || cfg.HTTPEnabled || cfg.RecordsEnabled || cfg.HTTPAddress != "" {
 		t.Fatal("file values or network defaults were lost")
 	}
 
 	for k, v := range map[string]string{
 		"DB_HOST": "p.example", "DB_PORT": "5543", "DB_USER": "other", "DB_NAME": "override", "DB_PASSWORD": " process$ ",
 		"REDIS_HOST": "2001:db8::1", "REDIS_PORT": "6378", "REDIS_PASSWORD": "process",
-		"HTTP_ENABLED": "true", "HTTP_HOST": "::1", "HTTP_PORT": "4000",
+		"RECORDS_ENABLED": "true", "HTTP_ENABLED": "true", "HTTP_HOST": "::1", "HTTP_PORT": "4000",
 	} {
 		t.Setenv(k, v)
 	}
@@ -88,7 +88,7 @@ func TestDefaultsAndProcessOverrides(t *testing.T) {
 		t.Fatal(err)
 	}
 	if cfg.Postgres != (PostgresConfig{Host: "p.example", Port: 5543, Database: "override", User: "other", Password: " process$ "}) ||
-		cfg.Redis != (RedisConfig{Host: "2001:db8::1", Port: 6378, Password: "process"}) || cfg.HTTPAddress != "[::1]:3200" {
+		cfg.Redis != (RedisConfig{Host: "2001:db8::1", Port: 6378, Password: "process"}) || !cfg.RecordsEnabled || cfg.HTTPAddress != "[::1]:3200" {
 		t.Fatal("process overrides lost or trimmed")
 	}
 }

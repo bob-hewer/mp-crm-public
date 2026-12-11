@@ -3,7 +3,7 @@
   "info": {
     "title": "MP CRM integration API",
     "version": "v1",
-    "description": "The integration API authenticates a key for every operation. Browser sessions are ignored. Unknown paths return 404 (NotFound). Unsupported methods on a known path return 405 (MethodNotAllowed). Routing errors are returned before authentication. The version resource also accepts a trailing slash."
+    "description": "The integration API authenticates a key for every operation. Browser sessions are ignored. Unknown paths return 404 (NotFound). Unsupported methods on a known path return 405 (MethodNotAllowed). Routing errors are returned before authentication. The version resource also accepts a trailing slash. Record and relation routes operate on the published CRM model. They do not expose its configuration. Record scopes are independent of browser login. Record routes are available in deployments with RECORDS_ENABLED enabled. A disabled route returns 404."
   },
   "paths": {
     "/api/v1": {
@@ -25,6 +25,575 @@
           },
           "503": {
             "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/records/{object}": {
+      "get": {
+        "operationId": "listRecords",
+        "summary": "List records of an object",
+        "description": "Required data scopes: records:read.",
+        "security": [
+          {
+            "apiKeyBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ObjectKey"
+          },
+          {
+            "$ref": "#/components/parameters/Limit"
+          },
+          {
+            "$ref": "#/components/parameters/Offset"
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/RecordPage"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRecord"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/RecordForbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/MissingRecord"
+          },
+          "405": {
+            "$ref": "#/components/responses/RecordMethodNotAllowed"
+          },
+          "503": {
+            "$ref": "#/components/responses/RecordUnavailable"
+          }
+        }
+      },
+      "post": {
+        "operationId": "createRecord",
+        "summary": "Create a record and its related drafts atomically",
+        "description": "Required data scopes: records:read and records:write.",
+        "security": [
+          {
+            "apiKeyBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ObjectKey"
+          }
+        ],
+        "responses": {
+          "201": {
+            "$ref": "#/components/responses/Record"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRecord"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/RecordForbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/MissingRecord"
+          },
+          "405": {
+            "$ref": "#/components/responses/RecordMethodNotAllowed"
+          },
+          "409": {
+            "$ref": "#/components/responses/RecordConflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/RequestTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "503": {
+            "$ref": "#/components/responses/RecordUnavailable"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateRecord"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/records/{object}/drafts": {
+      "post": {
+        "operationId": "createDraft",
+        "summary": "Allocate an ID for an unsaved draft",
+        "description": "Required data scopes: records:write.",
+        "security": [
+          {
+            "apiKeyBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ObjectKey"
+          }
+        ],
+        "responses": {
+          "201": {
+            "$ref": "#/components/responses/Draft"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRecord"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/RecordForbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/MissingRecord"
+          },
+          "405": {
+            "$ref": "#/components/responses/RecordMethodNotAllowed"
+          },
+          "409": {
+            "$ref": "#/components/responses/RecordConflict"
+          },
+          "503": {
+            "$ref": "#/components/responses/RecordUnavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/records/{object}/{id}": {
+      "get": {
+        "operationId": "getRecord",
+        "summary": "Read one record",
+        "description": "Required data scopes: records:read.",
+        "security": [
+          {
+            "apiKeyBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ObjectKey"
+          },
+          {
+            "$ref": "#/components/parameters/RecordID"
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Record"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRecord"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/RecordForbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/MissingRecord"
+          },
+          "405": {
+            "$ref": "#/components/responses/RecordMethodNotAllowed"
+          },
+          "503": {
+            "$ref": "#/components/responses/RecordUnavailable"
+          }
+        }
+      },
+      "patch": {
+        "operationId": "updateRecord",
+        "summary": "Update a record and create related drafts atomically",
+        "description": "Required data scopes: records:read and records:write.",
+        "security": [
+          {
+            "apiKeyBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ObjectKey"
+          },
+          {
+            "$ref": "#/components/parameters/RecordID"
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Record"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRecord"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/RecordForbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/MissingRecord"
+          },
+          "405": {
+            "$ref": "#/components/responses/RecordMethodNotAllowed"
+          },
+          "409": {
+            "$ref": "#/components/responses/RecordConflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/RequestTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "503": {
+            "$ref": "#/components/responses/RecordUnavailable"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateRecord"
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteRecord",
+        "summary": "Delete a record at its observed version",
+        "description": "Marks the record deleted and removes it from normal reads. Requires records:write.",
+        "security": [
+          {
+            "apiKeyBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ObjectKey"
+          },
+          {
+            "$ref": "#/components/parameters/RecordID"
+          },
+          {
+            "$ref": "#/components/parameters/Version"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The change was committed."
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRecord"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/RecordForbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/MissingRecord"
+          },
+          "405": {
+            "$ref": "#/components/responses/RecordMethodNotAllowed"
+          },
+          "409": {
+            "$ref": "#/components/responses/RecordConflict"
+          },
+          "503": {
+            "$ref": "#/components/responses/RecordUnavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/records/{object}/{id}/relations/{field}": {
+      "get": {
+        "operationId": "getRecordRelation",
+        "summary": "Read the selected relation",
+        "description": "Required data scopes: records:read.",
+        "security": [
+          {
+            "apiKeyBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ObjectKey"
+          },
+          {
+            "$ref": "#/components/parameters/RecordID"
+          },
+          {
+            "$ref": "#/components/parameters/RelationKey"
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Record"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRecord"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/RecordForbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/MissingRecord"
+          },
+          "405": {
+            "$ref": "#/components/responses/RecordMethodNotAllowed"
+          },
+          "503": {
+            "$ref": "#/components/responses/RecordUnavailable"
+          }
+        }
+      },
+      "put": {
+        "operationId": "setRecordRelation",
+        "summary": "Replace the selected relation",
+        "description": "Required data scopes: records:read and records:write.",
+        "security": [
+          {
+            "apiKeyBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ObjectKey"
+          },
+          {
+            "$ref": "#/components/parameters/RecordID"
+          },
+          {
+            "$ref": "#/components/parameters/RelationKey"
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Record"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRecord"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/RecordForbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/MissingRecord"
+          },
+          "405": {
+            "$ref": "#/components/responses/RecordMethodNotAllowed"
+          },
+          "409": {
+            "$ref": "#/components/responses/RecordConflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/RequestTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "503": {
+            "$ref": "#/components/responses/RecordUnavailable"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetRelation"
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "clearRecordRelation",
+        "summary": "Clear the selected relation",
+        "description": "Clearing a relation uses the versioned record update. Requires both records:read and records:write.",
+        "security": [
+          {
+            "apiKeyBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ObjectKey"
+          },
+          {
+            "$ref": "#/components/parameters/RecordID"
+          },
+          {
+            "$ref": "#/components/parameters/RelationKey"
+          },
+          {
+            "$ref": "#/components/parameters/Version"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The change was committed."
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRecord"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/RecordForbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/MissingRecord"
+          },
+          "405": {
+            "$ref": "#/components/responses/RecordMethodNotAllowed"
+          },
+          "409": {
+            "$ref": "#/components/responses/RecordConflict"
+          },
+          "503": {
+            "$ref": "#/components/responses/RecordUnavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/records/{object}/{id}/relations/{field}/{targetObject}/{targetId}": {
+      "put": {
+        "operationId": "linkRecord",
+        "summary": "Link the selected target in one versioned update",
+        "description": "Send the observed record version in the query and no request body. The target object must be allowed by the relation, including for non-polymorphic fields. Requires records:read and records:write.",
+        "security": [
+          {
+            "apiKeyBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ObjectKey"
+          },
+          {
+            "$ref": "#/components/parameters/RecordID"
+          },
+          {
+            "$ref": "#/components/parameters/RelationKey"
+          },
+          {
+            "$ref": "#/components/parameters/TargetObject"
+          },
+          {
+            "$ref": "#/components/parameters/TargetID"
+          },
+          {
+            "$ref": "#/components/parameters/Version"
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Record"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRecord"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/RecordForbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/MissingRecord"
+          },
+          "405": {
+            "$ref": "#/components/responses/RecordMethodNotAllowed"
+          },
+          "409": {
+            "$ref": "#/components/responses/RecordConflict"
+          },
+          "503": {
+            "$ref": "#/components/responses/RecordUnavailable"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "unlinkRecord",
+        "summary": "Unlink the selected target in one versioned update",
+        "description": "Send the observed record version in the query and no request body. The target object must be allowed by the relation, including for non-polymorphic fields. Requires records:read and records:write.",
+        "security": [
+          {
+            "apiKeyBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ObjectKey"
+          },
+          {
+            "$ref": "#/components/parameters/RecordID"
+          },
+          {
+            "$ref": "#/components/parameters/RelationKey"
+          },
+          {
+            "$ref": "#/components/parameters/TargetObject"
+          },
+          {
+            "$ref": "#/components/parameters/TargetID"
+          },
+          {
+            "$ref": "#/components/parameters/Version"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The change was committed."
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRecord"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/RecordForbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/MissingRecord"
+          },
+          "405": {
+            "$ref": "#/components/responses/RecordMethodNotAllowed"
+          },
+          "409": {
+            "$ref": "#/components/responses/RecordConflict"
+          },
+          "503": {
+            "$ref": "#/components/responses/RecordUnavailable"
           }
         }
       }
@@ -78,11 +647,217 @@
               "UNAUTHORIZED",
               "AUTH_UNAVAILABLE",
               "NOT_FOUND",
-              "METHOD_NOT_ALLOWED"
+              "METHOD_NOT_ALLOWED",
+              "INVALID_RECORD",
+              "RECORD_FORBIDDEN",
+              "RECORD_NOT_FOUND",
+              "RECORD_CONFLICT",
+              "REQUEST_TOO_LARGE",
+              "UNSUPPORTED_MEDIA_TYPE",
+              "RECORDS_UNAVAILABLE"
             ]
           },
           "message": {
             "type": "string"
+          }
+        }
+      },
+      "RecordId": {
+        "type": "string",
+        "format": "uuid",
+        "description": "A canonical lowercase, nonzero UUID."
+      },
+      "RecordVersion": {
+        "type": "integer",
+        "format": "int64",
+        "minimum": 1
+      },
+      "RecordValues": {
+        "type": "object",
+        "additionalProperties": true,
+        "description": "Properties are determined by the published object and the credential. Singular fields use flat attribute names such as amountValue, amountCurrency, payerId and payerParentType. Multiple compound fields are arrays of items, for example contacts containing id and name. Title attributes and names in relation items are server outputs. Submit only the relation ID and, for polymorphic links, its parent type."
+      },
+      "Record": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "version",
+          "values"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/RecordId"
+          },
+          "version": {
+            "$ref": "#/components/schemas/RecordVersion"
+          },
+          "values": {
+            "$ref": "#/components/schemas/RecordValues"
+          }
+        },
+        "examples": [
+          {
+            "id": "843c85fd-e4f7-49ca-a033-8da8ed9c65e7",
+            "version": 1,
+            "values": {
+              "name": "Invoice 15",
+              "amountCurrency": "RUB",
+              "amountValue": "125.50",
+              "contacts": [
+                {
+                  "id": "1ab9f7fe-b1a3-4f98-8577-595e578efe31",
+                  "name": "Supplier"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "Draft": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/RecordId"
+          }
+        }
+      },
+      "RecordPage": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "items",
+          "limit",
+          "offset"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Record"
+            }
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "RelatedRecord": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "object",
+          "values"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/RecordId"
+          },
+          "object": {
+            "type": "string",
+            "description": "The published object key."
+          },
+          "values": {
+            "$ref": "#/components/schemas/RecordValues"
+          }
+        }
+      },
+      "CreateRecord": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "values"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/RecordId"
+          },
+          "values": {
+            "$ref": "#/components/schemas/RecordValues"
+          },
+          "related": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RelatedRecord"
+            },
+            "description": "New records connected to the root through submitted relations. IDs link nodes in this request, including nodes from different object types. All changes commit together. An invalid node or link rolls back the entire graph.",
+            "maxItems": 127
+          }
+        },
+        "examples": [
+          {
+            "id": "843c85fd-e4f7-49ca-a033-8da8ed9c65e7",
+            "values": {
+              "name": "Invoice 15",
+              "amountCurrency": "RUB",
+              "amountValue": "125.50",
+              "contacts": [
+                {
+                  "id": "1ab9f7fe-b1a3-4f98-8577-595e578efe31"
+                }
+              ]
+            },
+            "related": [
+              {
+                "id": "1ab9f7fe-b1a3-4f98-8577-595e578efe31",
+                "object": "Contact",
+                "values": {
+                  "name": "Supplier"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "UpdateRecord": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "version",
+          "values"
+        ],
+        "properties": {
+          "version": {
+            "$ref": "#/components/schemas/RecordVersion"
+          },
+          "values": {
+            "$ref": "#/components/schemas/RecordValues"
+          },
+          "related": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RelatedRecord"
+            },
+            "description": "New records connected to the root through submitted relations. IDs link nodes in this request, including nodes from different object types. All changes commit together. An invalid node or link rolls back the entire graph.",
+            "maxItems": 127
+          }
+        }
+      },
+      "SetRelation": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "version",
+          "values"
+        ],
+        "properties": {
+          "version": {
+            "$ref": "#/components/schemas/RecordVersion"
+          },
+          "values": {
+            "$ref": "#/components/schemas/RecordValues",
+            "description": "Include only the selected logical relation. Supply its flat ID and optional parent type for a single link, or an array of grouped IDs and optional parent types for multiple links."
           }
         }
       }
@@ -182,6 +957,199 @@
             }
           }
         }
+      },
+      "BadRecord": {
+        "description": "The command or a record value is invalid.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            }
+          }
+        }
+      },
+      "RecordForbidden": {
+        "description": "The key scopes or protected object and field rules do not permit the requested operation.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            }
+          }
+        }
+      },
+      "MissingRecord": {
+        "description": "The requested record, object or relation is unavailable. An unknown or disabled route instead returns NOT_FOUND.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            }
+          }
+        }
+      },
+      "RecordConflict": {
+        "description": "The supplied version is stale, an identity conflicts, or a database constraint prevents this change.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            }
+          }
+        }
+      },
+      "RequestTooLarge": {
+        "description": "The request body exceeds the accepted size.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            }
+          }
+        }
+      },
+      "UnsupportedMediaType": {
+        "description": "Send the command as application/json.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            }
+          }
+        }
+      },
+      "RecordUnavailable": {
+        "description": "Record services are unavailable, or credential verification could not complete.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            }
+          }
+        }
+      },
+      "Record": {
+        "description": "The resulting record. A relation resource contains only values of that relation.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Record"
+            }
+          }
+        }
+      },
+      "Draft": {
+        "description": "A generated ID for a new record. The draft is not a saved business record.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Draft"
+            }
+          }
+        }
+      },
+      "RecordPage": {
+        "description": "A page of saved records.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/RecordPage"
+            }
+          }
+        }
+      },
+      "RecordMethodNotAllowed": {
+        "description": "Unsupported method for this record route.",
+        "headers": {
+          "Allow": {
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            }
+          }
+        }
+      }
+    },
+    "parameters": {
+      "ObjectKey": {
+        "name": "object",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "type": "string"
+        },
+        "description": "Published technical object key."
+      },
+      "RecordID": {
+        "name": "id",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "$ref": "#/components/schemas/RecordId"
+        }
+      },
+      "RelationKey": {
+        "name": "field",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "type": "string"
+        },
+        "description": "The logical relation field key."
+      },
+      "Limit": {
+        "name": "limit",
+        "in": "query",
+        "schema": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100,
+          "default": 50
+        }
+      },
+      "Offset": {
+        "name": "offset",
+        "in": "query",
+        "schema": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 0,
+          "maximum": 2147483647
+        }
+      },
+      "Version": {
+        "name": "version",
+        "in": "query",
+        "required": true,
+        "schema": {
+          "$ref": "#/components/schemas/RecordVersion"
+        },
+        "description": "Last observed version of the record."
+      },
+      "TargetObject": {
+        "name": "targetObject",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "type": "string"
+        },
+        "description": "Published target object key."
+      },
+      "TargetID": {
+        "name": "targetId",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "$ref": "#/components/schemas/RecordId"
+        },
+        "description": "Record ID of the specified target object."
       }
     }
   }

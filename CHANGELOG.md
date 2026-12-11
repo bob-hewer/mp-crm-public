@@ -4,6 +4,8 @@
 
 ### Added
 
+- The Go backend offers an opt-in record API for isolated testing. Browser sessions and integration keys can save a draft graph in one transaction, read both ends of a relation and update a single link. New objects receive a configurable, required title field. See the [Go record API](docs/architecture/RECORDS.md#go-record-api).
+
 - Store verified forward and reverse migration packages in a persistent `./deploy` directory. Supported rollbacks apply reverse migrations to the current database, preserving data saved after the upgrade.
 - Show the latest relevant release and the number of published updates in the application version label.
 

@@ -26,8 +26,8 @@ func (c *Catalog) canAuthorTarget(key string) bool {
 
 type relationKey struct{ object, field string }
 type factoryBinding struct {
-	fieldType, cardinality string
-	targets                map[string]bool
+	fieldType, cardinality, inverseOf string
+	targets                           map[string]bool
 }
 
 // Provenance is needed only while loading source files. A published definition
@@ -46,7 +46,7 @@ func factoryRelationBindings(d Definitions) map[relationKey]factoryBinding {
 			for _, target := range r.Targets {
 				targets[target] = true
 			}
-			bindings[relationKey{object, field}] = factoryBinding{fieldType: typ, cardinality: d.FieldTypes[typ].Relation, targets: targets}
+			bindings[relationKey{object, field}] = factoryBinding{fieldType: typ, cardinality: d.FieldTypes[typ].Relation, inverseOf: r.InverseOf, targets: targets}
 		}
 	}
 	return bindings
@@ -63,7 +63,7 @@ func (c *Catalog) checkRelationAuthoring(factory map[relationKey]factoryBinding)
 			}
 			old := factory[relationKey{object, field}]
 			typ := o.Fields[field].Type
-			sameBinding := old.fieldType == typ && old.cardinality == c.definitions.FieldTypes[typ].Relation
+			sameBinding := old.fieldType == typ && old.cardinality == c.definitions.FieldTypes[typ].Relation && old.inverseOf == o.Relations[field].InverseOf
 			for _, target := range o.Relations[field].Targets {
 				if sameBinding && old.targets[target] {
 					continue

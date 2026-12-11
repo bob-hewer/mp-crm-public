@@ -46,7 +46,10 @@ CREATE TABLE `+invitations+` (digest bytea PRIMARY KEY CHECK(octet_length(digest
 		return fmt.Errorf("verify account registration seal: %w", err)
 	}
 	_, err = tx.Exec(ctx, `SELECT a.user_id,i.digest,i.login,i.expires_at,i.issuer FROM `+administrators+` a CROSS JOIN `+invitations+` i LIMIT 0`)
-	return err
+	if err != nil {
+		return err
+	}
+	return reconcileRecordKeys(ctx, tx)
 }
 
 type AccountRepository struct{ pool *pgxpool.Pool }

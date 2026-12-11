@@ -1,0 +1,255 @@
+package postgres
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"maps"
+	"slices"
+	"sync"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"mpcrm/internal/core/metadata"
+	"mpcrm/internal/core/records"
+	"mpcrm/internal/core/schema"
+	"mpcrm/internal/iam"
+	"mpcrm/internal/migrations"
+)
+
+const lifecycle = recordNamespace + ".lifecycle"
+
+// Keep technical record state outside the metadata-owned model. Adding this
+// store can upgrade the previous release without changing the catalog digest.
+func reconcileRecordStore(ctx context.Context, tx pgx.Tx) error {
+	var present bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM pg_catalog.pg_attribute WHERE attrelid=$1::regclass AND attname='record_lifecycle_store' AND NOT attisdropped)`, accountRegistration).Scan(&present); err != nil {
+		return err
+	}
+	if !present {
+		if _, err := tx.Exec(ctx, `CREATE SCHEMA `+recordNamespace+`;
+CREATE TABLE `+lifecycle+`(id uuid PRIMARY KEY REFERENCES `+accountIdentities+`(id) ON DELETE CASCADE, version bigint NOT NULL CHECK(version>0), deleted_at timestamptz);
+INSERT INTO `+lifecycle+` (id,version) SELECT id,1 FROM `+accountIdentities+` WHERE object_key<>'User';
+ALTER TABLE `+accountRegistration+` ADD COLUMN record_lifecycle_store oid;
+UPDATE `+accountRegistration+` SET record_lifecycle_store='`+lifecycle+`'::regclass::oid WHERE singleton;
+ALTER TABLE `+accountRegistration+` ALTER COLUMN record_lifecycle_store SET NOT NULL`); err != nil {
+			return err
+		}
+	}
+	// Fail closed on loss or partial restoration. A missing lifecycle row must
+	// never reactivate a trashed business record.
+	var accepted bool
+	if err := tx.QueryRow(ctx, `SELECT coalesce(record_lifecycle_store=pg_catalog.to_regclass($1)::oid,false) FROM `+accountRegistration+` WHERE singleton`, lifecycle).Scan(&accepted); err != nil {
+		return err
+	}
+	if !accepted {
+		return errors.New("record lifecycle storage was lost or replaced")
+	}
+	var missing bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT FROM `+accountIdentities+` i LEFT JOIN `+lifecycle+` l ON l.id=i.id WHERE i.object_key<>'User' AND (l.version IS NULL OR l.version<1))`).Scan(&missing); err != nil {
+		return err
+	}
+	if missing {
+		return errors.New("incomplete record lifecycle storage")
+	}
+	return nil
+}
+
+type RecordRepository struct {
+	pool     *pgxpool.Pool
+	snapshot func() *metadata.Catalog
+	mu       sync.Mutex
+	model    *recordModel
+}
+type recordModel struct {
+	cat       *metadata.Catalog
+	defs      metadata.Definitions
+	projector *records.Projector
+}
+
+func (r *RecordRepository) modelFor(c *metadata.Catalog) *recordModel {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.model == nil || r.model.cat != c {
+		r.model = &recordModel{c, c.Definitions(), records.NewProjector(c)}
+	}
+	return r.model
+}
+
+func (s *Service) Records(snapshot func() *metadata.Catalog) *RecordRepository {
+	return &RecordRepository{pool: s.sessionPool, snapshot: snapshot}
+}
+
+type recordTx struct {
+	pgx.Tx
+	ctx context.Context
+	*recordModel
+	actor       iam.Principal
+	permissions map[[2]string]bool
+}
+
+func (r *RecordRepository) run(ctx context.Context, p iam.Principal, op func(*recordTx) error) error {
+	err := pgx.BeginTxFunc(ctx, r.pool, pgx.TxOptions{IsoLevel: pgx.Serializable}, func(tx pgx.Tx) error {
+		digest, err := migrations.RecordPublication(ctx, tx)
+		if err != nil {
+			return err
+		}
+		c := r.snapshot()
+		if c == nil || c.Digest() != digest {
+			return records.ErrUnavailable
+		}
+		t := &recordTx{tx, ctx, r.modelFor(c), p, make(map[[2]string]bool)}
+		return op(t)
+	})
+	var cause *pgconn.PgError
+	if errors.As(err, &cause) {
+		switch cause.Code {
+		case "40001", "40P01", "23505":
+			return fmt.Errorf("%w: concurrent or conflicting record change", records.ErrConflict)
+		case "23502", "23503", "23514", "22003", "22007", "22008", "22P02":
+			return fmt.Errorf("%w: stored value does not satisfy the field definition", records.ErrInvalid)
+		}
+	}
+	if errors.Is(err, pgx.ErrNoRows) {
+		return records.ErrNotFound
+	}
+	return err
+}
+func (t *recordTx) allow(object, action string) error {
+	if _, ok := t.defs.Objects[object]; !ok || !t.cat.ObjectUse(object).Visible {
+		return records.ErrNotFound
+	}
+	if object == "User" && action != "read" {
+		return records.ErrForbidden
+	}
+	if t.permissions[[2]string{object, action}] {
+		return nil
+	}
+	if err := authorizeRecord(t.ctx, t.Tx, t.actor, object, action); err != nil {
+		return err
+	}
+	t.permissions[[2]string{object, action}] = true
+	return nil
+}
+func (r *RecordRepository) Draft(ctx context.Context, p iam.Principal, object string) (string, error) {
+	err := r.run(ctx, p, func(t *recordTx) error { return t.allow(object, "create") })
+	if err != nil {
+		return "", err
+	}
+	return records.NewID(), nil
+}
+func objectTable(object string) string {
+	return pgx.Identifier{migrations.Namespace, schema.ObjectTable(object)}.Sanitize()
+}
+func attr(key string) string { return pgx.Identifier{schema.AttributeColumn(key)}.Sanitize() }
+func edgeTable(object, field string) string {
+	return pgx.Identifier{migrations.Namespace, schema.RelationTable(object, field)}.Sanitize()
+}
+func activeClause(object string) string {
+	if object == "User" {
+		return "l.deleted_at IS NULL"
+	}
+	return "l.version IS NOT NULL AND l.deleted_at IS NULL"
+}
+func (r *RecordRepository) Get(ctx context.Context, p iam.Principal, object, id string) (records.Row, error) {
+	var row records.Row
+	err := r.run(ctx, p, func(t *recordTx) error {
+		var err error
+		row, err = t.read(records.Ref{Object: object, ID: id})
+		return err
+	})
+	if err != nil {
+		return records.Row{}, err
+	}
+	return row, nil
+}
+func (r *RecordRepository) List(ctx context.Context, p iam.Principal, object string, limit, offset int) ([]records.Row, error) {
+	if limit < 1 || limit > 100 || offset < 0 {
+		return nil, records.ErrInvalid
+	}
+	out := []records.Row{}
+	err := r.run(ctx, p, func(t *recordTx) error {
+		if err := t.allow(object, "read"); err != nil {
+			return err
+		}
+		rows, err := t.Query(ctx, "SELECT o.id::text FROM "+objectTable(object)+" o LEFT JOIN "+lifecycle+" l ON l.id=o.id WHERE "+activeClause(object)+" ORDER BY o.id LIMIT $1 OFFSET $2", limit, offset)
+		if err != nil {
+			return err
+		}
+		ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		if err != nil {
+			return err
+		}
+		out, err = t.readMany(object, ids)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+func (r *RecordRepository) Delete(ctx context.Context, p iam.Principal, object, id string, version int64) error {
+	if !records.ValidID(id) || version < 1 {
+		return records.ErrInvalid
+	}
+	return r.run(ctx, p, func(t *recordTx) error {
+		if err := t.allow(object, "delete"); err != nil {
+			return err
+		}
+		ref := records.Ref{Object: object, ID: id}
+		if err := t.checkVersion(ref, version); err != nil {
+			return err
+		}
+		// Only active incident records with an exposed logical endpoint see
+		// their membership change. Preserve their optimistic concurrency fence.
+		incident := map[records.Ref]bool{}
+		for object, o := range t.defs.Objects {
+			for key, rel := range o.Relations {
+				if !slices.Contains(rel.Targets, ref.Object) {
+					continue
+				}
+				binding, _ := t.cat.RelationBinding(object, key)
+				binding.Reversed = !binding.Reversed
+				others, err := t.boundMembers(ref, binding)
+				if err != nil {
+					return err
+				}
+				for _, other := range others {
+					if other != ref {
+						incident[other] = true
+					}
+				}
+			}
+		}
+		if _, err := t.Exec(ctx, "UPDATE "+lifecycle+" SET version=version+1, deleted_at=transaction_timestamp() WHERE id=$1", id); err != nil {
+			return err
+		}
+		for other := range incident {
+			if err := t.requireRelations(other); err != nil {
+				return err
+			}
+			if err := t.bump(other); err != nil {
+				return err
+			}
+		}
+		return t.audit(ref)
+	})
+}
+func (t *recordTx) checkVersion(ref records.Ref, expected int64) error {
+	var got int64
+	err := t.QueryRow(t.ctx, "SELECT l.version FROM "+lifecycle+" l JOIN "+objectTable(ref.Object)+" o USING(id) WHERE o.id=$1 AND l.deleted_at IS NULL FOR UPDATE OF l", ref.ID).Scan(&got)
+	if err != nil {
+		return err
+	}
+	if got != expected {
+		return records.ErrConflict
+	}
+	return nil
+}
+func (t *recordTx) audit(ref records.Ref) error {
+	_, err := t.Exec(t.ctx, "UPDATE "+objectTable(ref.Object)+" SET "+attr("updatedAt")+"=transaction_timestamp(),"+attr("updatedById")+"=$2 WHERE id=$1", ref.ID, t.actor.SubjectID)
+	return err
+}
+
+func sortedKeys[V any](m map[string]V) []string { return slices.Sorted(maps.Keys(m)) }

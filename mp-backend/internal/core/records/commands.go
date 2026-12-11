@@ -1,0 +1,63 @@
+// The record command contract is shared by the browser and integration adapters.
+package records
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"regexp"
+
+	"mpcrm/internal/iam"
+)
+
+var (
+	ErrInvalid     = errors.New("invalid record command")
+	ErrNotFound    = errors.New("record not found")
+	ErrForbidden   = errors.New("record operation is forbidden")
+	ErrConflict    = errors.New("record conflict")
+	ErrUnavailable = errors.New("record storage unavailable")
+)
+
+// MaxRelated bounds newly attached nodes per transaction in both transports and storage.
+const MaxRelated = 127
+
+type Row struct {
+	ID      string         `json:"id"`
+	Version int64          `json:"version"`
+	Values  map[string]any `json:"values"`
+}
+type Node struct {
+	Object string         `json:"object"`
+	ID     string         `json:"id"`
+	Values map[string]any `json:"values"`
+}
+type Change struct {
+	ID      string
+	Version int64
+	Values  map[string]any
+	Related []Node
+}
+type Repository interface {
+	ChangeLink(context.Context, iam.Principal, string, string, string, Ref, bool, int64) (Row, error)
+	Draft(context.Context, iam.Principal, string) (string, error)
+	List(context.Context, iam.Principal, string, int, int) ([]Row, error)
+	Get(context.Context, iam.Principal, string, string) (Row, error)
+	Create(context.Context, iam.Principal, string, Change) (Row, error)
+	Update(context.Context, iam.Principal, string, string, Change) (Row, error)
+	Delete(context.Context, iam.Principal, string, string, int64) error
+}
+
+var idPattern = regexp.MustCompile(`^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$`)
+
+func ValidID(id string) bool {
+	return idPattern.MatchString(id) && id != "00000000-0000-0000-0000-000000000000"
+}
+func NewID() string {
+	var raw [16]byte
+	rand.Read(raw[:])
+	raw[6] = raw[6]&15 | 64
+	raw[8] = raw[8]&63 | 128
+	v := hex.EncodeToString(raw[:])
+	return v[:8] + "-" + v[8:12] + "-" + v[12:16] + "-" + v[16:20] + "-" + v[20:]
+}

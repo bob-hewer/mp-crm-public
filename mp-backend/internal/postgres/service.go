@@ -75,8 +75,10 @@ func unavailable() error {
 	return &cli.CommandError{Code: "POSTGRES_UNAVAILABLE", Message: "PostgreSQL is unavailable.", ExitCode: 1}
 }
 
-// Metadata and account SQL qualify their tables. Keep their private namespaces
-// out of unqualified lookup, including before either schema has been created.
+const recordNamespace = "mpcrm_records"
+
+// Exclude private CRM namespaces before and after the tables are installed.
+// Otherwise creation can silently change the schema used by existing sessions.
 func configureSearchPath(ctx context.Context, conn *pgconn.PgConn) error {
 	result := conn.ExecParams(ctx, "SELECT pg_catalog.current_setting('search_path'), CURRENT_USER", nil, nil, nil, nil).Read()
 	if result.Err != nil {
@@ -109,7 +111,7 @@ func excludeMetadataSearchPath(path, user string) string {
 		token := strings.Trim(path[start:i], " \t\n\r\f\v")
 		start = i + 1
 		reserved := false
-		for _, ns := range []string{migrations.Namespace, accountNamespace} {
+		for _, ns := range []string{migrations.Namespace, accountNamespace, recordNamespace} {
 			if strings.EqualFold(token, ns) || token == `"`+ns+`"` ||
 				(user == ns && (strings.EqualFold(token, "$user") || token == `"$user"`)) {
 				reserved = true

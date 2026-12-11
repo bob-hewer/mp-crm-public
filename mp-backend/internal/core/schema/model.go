@@ -82,6 +82,9 @@ func Project(c *metadata.Catalog) (migrations.Model, error) {
 		for _, name := range slices.Sorted(maps.Keys(o.Fields)) {
 			f := o.Fields[name]
 			ft := d.FieldTypes[f.Type]
+			if b, ok := c.RelationBinding(key, name); ok && b.Reversed {
+				continue
+			}
 			if err := bindField(&m, key, name, ft, fields[name], o.Relations[name], f.Settings); err != nil {
 				return m, fmt.Errorf("%s.%s: %w", key, name, err)
 			}

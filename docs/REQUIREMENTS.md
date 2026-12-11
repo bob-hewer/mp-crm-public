@@ -26,6 +26,10 @@ Factory policies must independently control whether an object or field appears i
 
 An object's eligibility for navigation, relations, manual relation configuration, filters and calculations must be independently configurable. In particular, administrators may choose User as a relation target even though User cannot appear in the navigation menu. System-managed task relationships must remain possible while the task object is excluded from manual target selection. The [Go metadata contract](architecture/GO_METADATA.md) describes the implemented scope and the separate record-access boundary.
 
+### Record drafts and atomic saves in the Go backend
+
+A draft must have a usable identity before its first persistent write. The browser and integration APIs must share the record and relation operations. Saving a root and its new related records must either persist the whole connected graph or leave no changes. Required values, including the default title field, must be checked on every new node. Administrators may make the title optional. Concurrent edits must not silently overwrite an accepted change. The [Go record API](architecture/RECORDS.md#go-record-api) defines the exchange and the current access limits during testing.
+
 ### Extensibility
 
 The platform aims to evolve into a general-purpose environment for building business applications, combining no-code and low-code capabilities, external integrations, and programmatic extensibility.

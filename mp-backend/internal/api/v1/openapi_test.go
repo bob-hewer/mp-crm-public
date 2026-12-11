@@ -36,8 +36,8 @@ func TestOpenAPIRoutesAndSchemas(t *testing.T) {
 	doc := openAPI(t)
 	paths := objectAt(t, doc, "paths")
 	ops := objectAt(t, paths, "/api/v1")
-	if doc["openapi"] != "3.1.0" || len(paths) != 1 || len(ops) != 1 {
-		t.Fatal("expected a single versioned operation in the OpenAPI 3.1 contract")
+	if doc["openapi"] != "3.1.0" || len(ops) != 1 {
+		t.Fatal("expected the version probe in the OpenAPI 3.1 contract")
 	}
 	get := objectAt(t, ops, "get")
 	wantSecurity := []any{map[string]any{"apiKeyBearer": []any{}}}
@@ -59,5 +59,65 @@ func TestOpenAPIRoutesAndSchemas(t *testing.T) {
 	}
 	if v := objectAt(t, schemas, "Version", "properties", "version"); v["const"] != "v1" || v["type"] != "string" {
 		t.Errorf("unexpected version property: %v", v)
+	}
+}
+
+func TestOpenAPIDescribesRecordCommandsOnly(t *testing.T) {
+	doc := openAPI(t)
+	const collection = "/api/v1/records/{object}"
+	specs := map[string]map[string][]string{
+		"/api/v1":                              {"get": {"200", "Version", ""}},
+		collection:                             {"get": {"200", "RecordPage", ""}, "post": {"201", "Record", "CreateRecord"}},
+		collection + "/drafts":                 {"post": {"201", "Draft", ""}},
+		collection + "/{id}":                   {"get": {"200", "Record", ""}, "patch": {"200", "Record", "UpdateRecord"}, "delete": {"204", "", ""}},
+		collection + "/{id}/relations/{field}": {"get": {"200", "Record", ""}, "put": {"200", "Record", "SetRelation"}, "delete": {"204", "", ""}},
+		collection + "/{id}/relations/{field}/{targetObject}/{targetId}": {"put": {"200", "Record", ""}, "delete": {"204", "", ""}},
+	}
+	paths := objectAt(t, doc, "paths")
+	if len(paths) != len(specs) {
+		t.Fatalf("public paths %v", reflect.ValueOf(paths).MapKeys())
+	}
+	for path, methods := range specs {
+		group := objectAt(t, paths, path)
+		if len(group) != len(methods) {
+			t.Errorf("unexpected operations at %s", path)
+		}
+		for method, want := range methods {
+			op := objectAt(t, group, method)
+			if !reflect.DeepEqual(op["security"], []any{map[string]any{"apiKeyBearer": []any{}}}) {
+				t.Errorf("%s %s lacks bearer security", method, path)
+			}
+			response := objectAt(t, op, "responses", want[0])
+			if want[1] != "" && response["$ref"] != "#/components/responses/"+want[1] {
+				t.Errorf("wrong %s %s success schema", method, path)
+			}
+			_, hasBody := op["requestBody"]
+			if (want[2] != "") != hasBody {
+				t.Errorf("%s %s request body mismatch", method, path)
+			}
+			if want[2] != "" && objectAt(t, op, "requestBody", "content", "application/json", "schema")["$ref"] != "#/components/schemas/"+want[2] {
+				t.Errorf("%s %s missing request schema", method, path)
+			}
+			for _, code := range []string{"401", "503"} {
+				objectAt(t, op, "responses", code)
+			}
+		}
+	}
+	targets := objectAt(t, paths, collection+"/{id}/relations/{field}/{targetObject}/{targetId}")
+	for _, method := range []string{"put", "delete"} {
+		params := objectAt(t, targets, method)["parameters"]
+		want := []any{}
+		for _, p := range []string{"ObjectKey", "RecordID", "RelationKey", "TargetObject", "TargetID", "Version"} {
+			want = append(want, map[string]any{"$ref": "#/components/parameters/" + p})
+		}
+		if !reflect.DeepEqual(params, want) {
+			t.Errorf("%s target path parameters: %v", method, params)
+		}
+	}
+	schemas := objectAt(t, doc, "components", "schemas")
+	for name, required := range map[string][]any{"Record": {"id", "version", "values"}, "Draft": {"id"}, "RelatedRecord": {"id", "object", "values"}, "SetRelation": {"version", "values"}, "UpdateRecord": {"version", "values"}} {
+		if s := objectAt(t, schemas, name); !reflect.DeepEqual(s["required"], required) || s["additionalProperties"] != false {
+			t.Errorf("wrong %s schema", name)
+		}
 	}
 }
