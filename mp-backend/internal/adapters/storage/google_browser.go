@@ -66,20 +66,11 @@ func (p *GoogleDrive) ListFolders(ctx context.Context, c storage.Config, parent,
 	if err != nil {
 		return storage.FolderPage{}, err
 	}
-	// An empty page may omit its repeated items while still carrying a cursor.
-	rawItems, present := page[key]
-	items, ok := rawItems.([]any)
-	if (present && !ok) || len(items) > 50 || page["incompleteSearch"] == true {
-		return storage.FolderPage{}, storage.ErrUnavailable
+	items, next, err := googlePage(page, key, cursor, 50)
+	if err != nil {
+		return storage.FolderPage{}, err
 	}
-	out := storage.FolderPage{Folders: make([]storage.Folder, 0, len(items))}
-	if token, present := page["nextPageToken"]; present {
-		next, ok := token.(string)
-		if !ok || !validGoogleCursor(next) || (next != "" && next == cursor) {
-			return storage.FolderPage{}, storage.ErrUnavailable
-		}
-		out.NextCursor = next
-	}
+	out := storage.FolderPage{Folders: make([]storage.Folder, 0, len(items)), NextCursor: next}
 	for _, raw := range items {
 		item, ok := raw.(map[string]any)
 		if !ok {

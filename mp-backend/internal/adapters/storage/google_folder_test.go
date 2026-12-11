@@ -122,7 +122,9 @@ func TestGoogleFolderProbeChecksOnlyConfiguredSubfolders(t *testing.T) {
 		ok           bool
 	}{
 		{"valid", `{"files":[` + folder("b") + `]}`, true},
+		{"omitted on intermediate page", `{"files":[` + folder("b") + `]}`, true},
 		{"missing", `{"files":[]}`, false},
+		{"malformed cursor", `{"files":[` + folder("b") + `],"nextPageToken":42}`, false},
 		{"duplicate", `{"files":[` + folder("b") + "," + folder("c") + `]}`, false},
 		{"cannot list", `{"files":[` + strings.Replace(folder("b"), "true", "false", 1) + `]}`, false},
 		{"incomplete search", `{"incompleteSearch":true,"files":[` + folder("b") + `]}`, false},
@@ -147,6 +149,9 @@ func TestGoogleFolderProbeChecksOnlyConfiguredSubfolders(t *testing.T) {
 							t.Fatal("wrong first folder", q)
 						}
 						body = `{"files":[],"nextPageToken":"continue"}`
+						if tc.name == "omitted on intermediate page" {
+							body = `{"nextPageToken":"continue"}`
+						}
 					} else if calls == 4 {
 						if q.Get("pageToken") != "continue" {
 							t.Fatal("lost pagination")

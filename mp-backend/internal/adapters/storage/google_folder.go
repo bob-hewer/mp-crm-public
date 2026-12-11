@@ -45,9 +45,9 @@ func (p *GoogleDrive) googleFolderAccess(ctx context.Context, c storage.Config) 
 			if err != nil {
 				return storage.ErrUnavailable
 			}
-			files, ok := page["files"].([]any)
-			if !ok || page["incompleteSearch"] == true {
-				return storage.ErrUnavailable
+			files, next, err := googlePage(page, "files", params.Get("pageToken"), 2)
+			if err != nil {
+				return err
 			}
 			for _, entry := range files {
 				folder, ok := entry.(map[string]any)
@@ -59,12 +59,8 @@ func (p *GoogleDrive) googleFolderAccess(ctx context.Context, c storage.Config) 
 					return storage.ErrUnavailable
 				}
 			}
-			next, _ := page["nextPageToken"].(string)
 			if next == "" {
 				break
-			}
-			if next == params.Get("pageToken") {
-				return storage.ErrUnavailable
 			}
 			params.Set("pageToken", next)
 		}
@@ -78,4 +74,20 @@ func (p *GoogleDrive) googleFolderAccess(ctx context.Context, c storage.Config) 
 func listableDriveFolder(doc map[string]any) bool {
 	caps, _ := doc["capabilities"].(map[string]any)
 	return doc["mimeType"] == driveFolderMIME && doc["trashed"] == false && caps["canListChildren"] == true
+}
+
+// Drive can return an empty page with a continuation token. Accept omitted
+// items, but reject malformed pages so a partial lookup cannot prove uniqueness.
+func googlePage(page map[string]any, key, cursor string, limit int) ([]any, string, error) {
+	raw, present := page[key]
+	items, ok := raw.([]any)
+	if (present && !ok) || len(items) > limit || page["incompleteSearch"] == true {
+		return nil, "", storage.ErrUnavailable
+	}
+	token, present := page["nextPageToken"]
+	next, ok := token.(string)
+	if present && (!ok || !validGoogleCursor(next) || (next != "" && next == cursor)) {
+		return nil, "", storage.ErrUnavailable
+	}
+	return items, next, nil
 }
