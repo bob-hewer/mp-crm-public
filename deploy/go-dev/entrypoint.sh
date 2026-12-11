@@ -50,7 +50,6 @@ install_stack() {
     fi
     echo "$action ($revision)."
     record_revision "$state/requested"
-    touch /run/install/approved
     # The backend owns all three processes. Never accept readiness from an
     # older container during Compose replacement.
     local deadline=$((SECONDS + 120))
@@ -70,6 +69,10 @@ install_stack() {
 backend() {
     local deadline=$((SECONDS + 120))
     until same_revision "$state/requested"; do
+        if [[ -e $state/history/$revision ]] && ! same_revision "$state/installed"; then
+            echo 'Rollback is unavailable for this development version.' >&2
+            return 1
+        fi
         if (( SECONDS >= deadline )); then
             echo 'Installer did not approve this revision.' >&2
             return 1

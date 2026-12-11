@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Exercises the same launcher used for the Go development stand.
+# Exercises the native Compose lifecycle in a disposable checkout.
 set -euo pipefail
 
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)
@@ -34,7 +34,7 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 
 mkdir -p "$fixture"
 cd "$root"
-cp --parents Dockerfile .dockerignore docker-compose.yaml scripts/dev/test-up.sh deploy/refactor.sh "$fixture"
+cp --parents Dockerfile .dockerignore docker-compose.yaml scripts/dev/test-up.sh "$fixture"
 # Copy only build inputs, never a developer's .env, runtime files, binaries or caches.
 find deploy/go-dev -type f \( -name '*.sh' -o -name '*.sql' -o -name mpcrm \) -print0 |
     xargs -0 -r cp --parents -t "$fixture" --
@@ -81,7 +81,22 @@ for port in services["backend"]["ports"]:
     assert port["host_ip"] == "127.0.0.1" and str(port.get("published", "0")) == "0", "unsafe port"
 PY
 
-launch() { bash scripts/dev/test-up.sh; }
+# Detached startup returns before the installer exits and before the first
+# health probe. Wait for those independent results before making assertions.
+launch() {
+    bash scripts/dev/test-up.sh "$@"
+    local installer
+    installer=$(docker compose ps -aq install)
+    if [[ $(timeout 150 docker wait "$installer") != 0 ]]; then
+        docker compose logs install >&2
+        return 1
+    fi
+    local deadline=$((SECONDS + 45))
+    until [[ $(docker inspect -f '{{.State.Health.Status}}' "$(docker compose ps -aq backend)") == healthy ]]; do
+        (( SECONDS < deadline )) || return 1
+        sleep 1
+    done
+}
 backend() { "${compose[@]}" exec -T backend "$@"; }
 
 check_services() {
@@ -134,8 +149,21 @@ check_data() {
 
 started=true
 echo "Testing fresh installation in $COMPOSE_PROJECT_NAME"
+[[ ! -e custom ]] || fail "fixture already has a custom directory"
 launch
 check_services
+[[ -d custom ]] || fail "Compose did not create ./custom"
+# The local Docker daemon may create a missing bind directory as root.
+# Only adjust ownership inside this disposable test fixture.
+backend chown "$(id -u):$(id -g)" /workspace/custom
+printf 'from the host\n' >custom/marker
+[[ $(backend cat /workspace/custom/marker) == 'from the host' ]] || fail "backend cannot see host files"
+backend sh -c 'printf "from the container\n" >> /workspace/custom/marker'
+check_custom() {
+    [[ $(cat custom/marker) == $'from the host\nfrom the container' ]] || fail "host file changed"
+    [[ $(backend cat /workspace/custom/marker) == "$(cat custom/marker)" ]] || fail "bind mount changed"
+}
+check_custom
 # No host toolchain, module cache or network may be required after the build.
 docker run --rm --network none --entrypoint sh "$backend_image" -ec '
     go version
@@ -172,7 +200,11 @@ launch
 check_services
 [[ $(identity) == "$first_identity" ]] || fail "repeated startup replaced the daemon"
 
-bash deploy/refactor.sh down
+docker compose restart backend
+launch
+check_custom
+docker compose down
+[[ -f custom/marker ]] || fail "down removed host data"
 [[ -z $("${compose[@]}" ps -q backend) ]] || fail "backend still running after stop"
 launch
 check_services
@@ -185,24 +217,13 @@ source_file=mp-backend/cmd/main.go
 cp -p "$source_file" "$temporary/original.go"
 printf '\n// Go development container integration fixture.\n' >>"$source_file"
 previous_image=$backend_image
-launch
+launch --build
 check_services
 updated_identity=$(identity)
 [[ $backend_image != "$previous_image" && ${updated_identity% *} != "${restarted_identity% *}" ]] ||
     fail "updated source did not replace the running image and instance"
-updated_backend=$backend_id
 check_data
-cp -p "$temporary/original.go" "$source_file"
-if launch >"$temporary/rollback.log" 2>&1; then
-    fail "rollback unexpectedly succeeded"
-fi
-if ! grep -Fq 'Rollback' "$temporary/rollback.log"; then
-    cat "$temporary/rollback.log" >&2
-    fail "startup failed for a reason other than rollback protection"
-fi
-[[ $("${compose[@]}" ps -q backend) == "$updated_backend" && $(identity) == "$updated_identity" ]] ||
-    fail "rejected rollback disturbed the running daemon"
-check_data
+check_custom
 
 echo "Testing graceful shutdown"
 backend mpcrm --output ndjson shutdown | python3 -I -c '
@@ -214,6 +235,14 @@ data = terminal["data"]
 assert data["state"] == "stopping"
 assert "{} {}".format(data["instanceId"], data["pid"]) == sys.argv[1]
 ' "$updated_identity"
-exit_code=$(timeout 120 docker wait "$updated_backend")
+exit_code=$(timeout 120 docker wait "$backend_id")
 [[ $exit_code == 0 ]] || fail "backend exited with code $exit_code after shutdown"
+# Compose can replace the old container before the installer rejects a rollback.
+cp -p "$temporary/original.go" "$source_file"
+if launch --build >"$temporary/rollback.log" 2>&1; then
+    fail "rollback unexpectedly succeeded"
+fi
+grep -Fq 'Rollback' "$temporary/rollback.log" || { cat "$temporary/rollback.log" >&2; fail "wrong failure"; }
+[[ $(timeout 30 docker wait "$(docker compose ps -aq backend)") != 0 ]] || fail "rejected revision started"
+[[ -f custom/marker ]] || fail "rollback removed host data"
 echo "Go development container integration checks passed."

@@ -1,5 +1,4 @@
 x-dev: &dev
-  build: .
   image: ${COMPOSE_PROJECT_NAME:?Compose project name is required}-go-dev:local
   env_file: ./.env
   init: true
@@ -7,21 +6,22 @@ x-dev: &dev
 services:
   install:
     <<: *dev
+    build: .
+    pull_policy: never
     command: [install]
     restart: "no"
     volumes:
       - install-state:/var/lib/mpcrm
       - control:/run/mpcrm
-    tmpfs:
-      - /run/install
     healthcheck:
-      test: ["CMD", "test", "-f", "/run/install/approved"]
+      test: ["CMD-SHELL", "cmp -s /etc/mpcrm-revision /var/lib/mpcrm/requested"]
       interval: 1s
       timeout: 2s
       retries: 180
 
   backend:
     <<: *dev
+    pull_policy: never
     command: [backend]
     depends_on:
       # Install waits for this backend to become healthy before exiting.
@@ -32,6 +32,7 @@ services:
     volumes:
       - install-state:/var/lib/mpcrm
       - control:/run/mpcrm
+      - ./custom:/workspace/custom
       - postgres-data:/var/lib/postgresql
       - redis-data:/var/lib/redis
     networks:

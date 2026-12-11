@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
 set -euo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)
-exec bash "$root/deploy/refactor.sh" up "$@"
+cd "$root"
+exec docker compose up -d "$@"
