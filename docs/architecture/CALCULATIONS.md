@@ -156,3 +156,30 @@ witnesses. Each aggregate would declare its own dependencies, including all
 relation edges and filter inputs, before the enclosing expression could be
 published. It would also require a decision about copy and synchronization
 modes, since membership can change while the scalar result stays the same.
+
+
+## Numerator as an Expression input
+
+The [stored template](../../app/server/src/mp_crm/calculations/expression_template.py) separates the source string from tag definitions. For example, an Expression field can use this configuration in the Python backend.
+
+```json
+{
+  "type": "expression",
+  "config": {
+    "source": "[@prefix][@serial] / {{ [@serial] * 2 }}",
+    "tags": [
+      {"id":"prefix","kind":"text","text":"INV-"},
+      {"id":"serial","kind":"number","digits":5}
+    ],
+    "start": 42
+  }
+}
+```
+
+The [evaluator](../../app/server/src/mp_crm/calculations/engine.py) prepares a raw numeric value and a formatted string for the same tag ID. The [template renderer](../../app/server/src/mp_crm/calculations/excel.py) selects the string for a direct insertion in text and the number for a formula. With sequence 42 this gives `INV-00042 / 84`. A standalone calculation such as `[@serial] * 2` returns the number 84. Without a source, the ordered tags are concatenated as text. See [type inference cases](../../app/server/tests/test_generated_fields.py).
+
+In a text template, a Numerator tag can appear alongside ordinary text and fields. Keep the sequence identity and raw value separate from the rendered text so that repeated evaluation never advances a counter. The tag is an input to evaluation. It does not belong in the catalog of callable math functions.
+
+The [existing reservation lifecycle](FIELDS.md) describes the creation draft, reuse on repeated previews and consumption on save. The [existing Expression state](#expression-templates) retains the assigned number across supported rebuilds. Keep allocation out of query planning, validation, previews and client-side recalculation. A client must never generate the next number from the visible list of records.
+
+The [Go query functions](QUERY_FILTERS_GO.md#functions-and-aggregation) currently evaluate numeric comparisons. They do not allocate sequence numbers or provide materialized Expression templates. The Numerator input contract concerns that subsequent integration. It imposes no specific tag appearance or text encoding on the editor.

@@ -74,7 +74,7 @@ Groups can contain other groups. For example, `(region = "north" or region = "we
 
 ## Numeric expressions in the filter editor
 
-A comparison has two independently editable operands. Keep the operator and parent group when switching a numeric operand to Fx. Initialize the expression from the attribute path, prefixing an open-card reference with `$source.`. Keep the prior selection locally so switching back does not discard the user's formula. Send only the active representation. Mode flags, editor IDs and incomplete rows have no place in the request.
+A comparison has two independently editable operands. Keep the operator and parent group when switching a numeric operand to Fx. An expression can refer to an attribute path, prefixing an open-card reference with `$source.`. Keep the prior selection locally so switching back does not discard the user's formula. Send only the active representation. Mode flags, editor IDs and incomplete rows have no place in the request.
 
 | Editor state | JSON comparison |
 | --- | --- |
@@ -87,16 +87,16 @@ For the last example, a quantity of 3 at 4.25 gives 12.75. With 2 already used a
 
 ### Selecting compatible operations
 
-1. Start with readable, filterable attributes from the current catalog. Use keys, including the component key of a compound field. Display labels can change independently. Offer collection membership on projected values even when there is no aggregate operator.
+1. Start with readable, filterable attributes from the current catalog. Use keys, including the component key of a compound field. Display labels can change independently. Offer membership on projected values separately from numeric aggregates.
 2. With either Fx enabled, offer only `eq`, `ne`, `lt`, `lte`, `gt`, `gte`. Both sides must be numeric. Fields of kind `integer` and `decimal` can mix here because the comparison promotes both to exact decimal. Ordinary field comparisons retain their same-kind rule. Text containing digits, dates, booleans and lists are invalid Fx inputs. Amount attributes supply numbers without currency conversion.
 3. For an ordinary right operand in an Fx comparison, send a decimal string, a JSON number, `{"field":"price"}` or `{"source":"limit"}`. Preserve decimal input as text through editing and serialization. A JavaScript binary float can lose digits before the request reaches Go.
 4. Use the JSON `filter` tree for Fx, including inside nested groups. The standalone `filterText` language only handles ordinary conditions. Do not flatten groups or rewrite a formula into text comparisons.
 
 ### Grammar and evaluation
 
-The [formula parser](../../mp-backend/internal/core/expressions/formula.go) accepts numeric literals, scalar paths, `$source.` paths, parentheses, unary minus, multiplication, addition and subtraction. Unary minus binds first, then multiplication, then addition and subtraction from left to right. Whitespace between tokens is insignificant. Write `0.5`, with a leading digit and a period. Exponents, thousands separators, leading zeroes on multi-digit integers, unary plus, division, function calls, inline Rollup and template braces are unsupported. A numeric token uses the record decimal codec with at most 1,000 characters.
+The [formula parser](../../mp-backend/internal/core/expressions/formula.go) accepts numeric literals, scalar paths, `$source.` paths, parentheses, unary minus, multiplication, addition and subtraction. Unary minus binds first, then multiplication, then addition and subtraction from left to right. Whitespace between tokens is insignificant. Write `0.5`, with a leading digit and a period. Exponents, thousands separators, leading zeroes on multi-digit integers, unary plus and division are unsupported. Function arguments are separated by commas. See [functions and aggregation](#functions-and-aggregation). A numeric token uses the record decimal codec with at most 1,000 characters.
 
-A formula has up to 31 nodes and depth 10. Its nodes count toward the 64-node budget for the entire filter. Each literal, path or binary operation counts once. Unary minus expands to subtraction from zero. Parentheses also consume parser nesting depth. These limits bound both planning and the scale of a product of up to 16 decimal inputs.
+A formula has up to 31 nodes, 16 leaves and depth 10. Its nodes count toward the 64-node budget for the entire filter. Each literal, path, call or binary operation counts once. Literals and paths are leaves. Unary minus expands to subtraction from zero. Parentheses also consume parser nesting depth. These limits bound both planning and the scale of a product of up to 16 decimal inputs.
 
 The [Go evaluator](../../mp-backend/internal/core/expressions/formula_evaluate.go) and [SQL compiler](../../mp-backend/internal/postgres/query_formula.go) share parsed operands. SQL casts before multiplication so even large integer products remain exact. Neither side rounds intermediate results to display precision.
 
@@ -106,6 +106,50 @@ The [Go evaluator](../../mp-backend/internal/core/expressions/formula_evaluate.g
 | Hidden price on this row | Even `price * 0` gives an unknown comparison. Negation preserves unknown. A separate true branch in an OR can admit the row. |
 | Missing client dependency | Keep evaluation pending until the client has the input. Omission from a page projection says nothing about the stored value. |
 | Invalid path, unsupported syntax or incompatible type | The server rejects the request. The current error envelope cannot identify a node or character range. Preserve the editor state and show a query-level error unless local validation can locate the problem. |
+
+## Functions and aggregation
+
+[Discover the signatures](QUERY_API_GO.md#discover-functions-for-an-expression-editor) before suggesting a call. The [registry](../../mp-backend/internal/core/expressions/functions.go) supplies the same ordered arguments and constraints to validation and to both HTTP APIs. Function names are case-insensitive. Paths are case-sensitive. All function results currently participate in numeric comparisons as exact decimals, including integer-valued counts.
+
+### Input representation
+
+The wire format accepts `qty * price`, `[qty] * [price]` and `{{ [qty] * [price] }}` as the same calculation. An opening and closing double brace must surround the entire input, with no text outside. Both `$source.limit` and `[$source.limit]` read the supplied card. Brackets delimit one complete path. They do not address cells or introduce array indexing.
+
+These spellings produce the same field references and operations in the parsed tree. They do not prescribe how a client displays a field or stores an editor document. An editor can use plain function names and display resolved fields as tags. Keep the path independent of its translated label. The [static type check](../../mp-backend/internal/core/expressions/formula.go) uses declared types even when current values are empty. A direct reference retains its field kind, including inside a single block. An arithmetic operation produces a decimal. The query API only accepts numeric Fx comparisons. Mixed text and interpolation, stored Expression attributes and choosing a display format are outside that contract.
+
+### Function behavior
+
+| Call | Inputs and result |
+| --- | --- |
+| `ABS([balance])` | One number. Returns its magnitude or null for a null input. |
+| `ROUND([price], 2)` | One number and an optional literal integer from 0 to 24. Default 0. Ties round away from zero. A null value stays null. |
+| `SUM([price], [delivery])` | Adds present numbers. Returns zero if none are present. |
+| `AVG([deals.price])` | Divides the sum by the number of present values. Rounds once to 24 decimal places, ties away from zero. No present values gives null. |
+| `MIN([deals.price])`, `MAX([deals.price])` | Smallest or largest present number, null if absent. Dates are not yet supported here. |
+| `COUNT([deals])` | Number of visible related records. An empty relation gives zero. |
+| `COUNT([deals.price])` | Number of present prices, including zero and repetitions. |
+| `COUNT_DISTINCT([deals.price])` | Number of different present values. Decimal 1.20 and 1.2 count once. Text comparison is case-sensitive. |
+| `COUNTBLANK([deals.price])` | Number of accessible null values. Zero, false and empty text are present. An empty relation gives zero. |
+
+Each aggregate accepts one collection or one or more compatible scalar arguments. Do not mix a collection with another argument. Use `SUM([deals.price]) + [delivery]` to add delivery once. Integer and decimal scalars can mix. The three counting functions also accept a single other supported scalar kind across their arguments. A projected value contributes once per visible member, even if multiple members point to the same target. Hidden members and inaccessible projected values contribute nothing, including to the blank count. A hidden collection on a candidate makes the comparison unknown.
+
+For three visible deals with prices 15, null and 15, the record count is 3, the price count is 2, the distinct count and blank count are both 1, the sum is 30 and the average is 15. A null passed directly to an aggregate is skipped by SUM. Passing it through arithmetic first, as in `AVG([a] + 0, [b])`, turns it into a present zero.
+
+### Query execution
+
+A company query can test a maximum together with an ordinary membership check.
+
+```json
+{
+  "fields": ["name"],
+  "filter": {"op":"and","args":[
+    {"expr":"MAX([deals.price])","op":"gt","value":"100000"},
+    {"field":"deals.stage","op":"contains","value":"open"}
+  ]}
+}
+```
+
+The most expensive deal and the open deal may be different records. An aggregate uses the whole accessible collection. There is no inner filter argument. The [SQL adapter](../../mp-backend/internal/postgres/query_calls.go) reduces each collection in its own correlated subquery, sharing [relation visibility](../../mp-backend/internal/postgres/query_collection.go) with membership checks. This avoids multiplying the root rows or changing pagination. For AVG it retains one extra truncated decimal digit before rounding so PostgreSQL's automatic division scale cannot change a tie. The [Go evaluator](../../mp-backend/internal/core/expressions/formula_calls.go) consumes preloaded data, retaining a set only for distinct counts. See [stored and draft cases](../../mp-backend/internal/postgres/query_aggregate_input_test.go).
 
 ### Browser parity examples
 
@@ -122,7 +166,7 @@ The compiler requires visible, filterable metadata, record readability and a rea
 
 [Core expressions](../../mp-backend/internal/core/expressions/expression.go) owns condition syntax, valid type pairs and literal conversion. Field references are typed inputs, never string substitutions into SQL. The [in-memory evaluator](../../mp-backend/internal/core/expressions/evaluate.go) consumes a resolver over preloaded values. It cannot issue database queries. An authorized caller supplies the value kind and distinguishes an empty value from an inaccessible input. SQL uses a guarded comparison and three-valued logic for the same distinction. Equality handles null explicitly. Text ordering in predicates uses byte order and case-insensitive operations use PostgreSQL's built-in `pg_c_utf8` simple case mapping. The [parity test](../../mp-backend/internal/postgres/query_filter_test.go) checks the same expressions against stored and in-memory inputs.
 
-The shared condition tree is the basis for field rules, relation selection and aggregate predicates. Consumers must bind and authorize all dependencies before evaluation, including branches skipped by short-circuit evaluation. A collection requires explicit semantics for which rows contribute to a comparison or aggregate. Keep collection reduction in a separate scoped query so multiple child sets cannot multiply the root rows. Numeric comparisons use the same tree. Saved computed fields, aggregate operators and local browser execution are separate integrations and are unavailable through the query API.
+The shared condition tree is the basis for field rules, relation selection and aggregate predicates. Consumers must bind and authorize all dependencies before evaluation, including branches skipped by short-circuit evaluation. A collection requires explicit semantics for which rows contribute to a comparison or aggregate. Keep collection reduction in a separate scoped query so multiple child sets cannot multiply the root rows. Numeric comparisons use the same tree. Saved computed fields, text templates and local browser execution are separate integrations and are unavailable through the query API.
 
 ## Comparing values from multiple related records
 

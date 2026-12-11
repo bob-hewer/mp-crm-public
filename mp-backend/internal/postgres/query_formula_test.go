@@ -26,6 +26,15 @@ func TestQueryNumericExpressions(t *testing.T) {
 	parent := create(map[string]any{"name": "a", "qty": 3})
 	child := create(map[string]any{"name": "b", "price": "0.1", "parentId": parent})
 	for _, tc := range []struct{ raw, want string }{
+		{`{"expr":"{{ ABS([qty]) }}","op":"eq","value":3}`, parent},
+		{`{"expr":"COUNT(price)","op":"eq","value":1}`, child},
+		{`{"expr":"SUM(qty,price)","op":"eq","value":"3"}`, parent},
+		{`{"expr":"ROUND(ABS(-price) * 2.5, 1)","op":"eq","value":"0.3"}`, child},
+		{`{"expr":"AVG(qty, 1, 0)","op":"eq","value":"1.333333333333333333333333"}`, parent},
+		{`{"expr":"AVG(-qty, 0, 1)","op":"eq","value":"-0.666666666666666666666667"}`, parent},
+		{`{"expr":"COUNT_DISTINCT(qty, 3.0, price)","op":"eq","value":2}`, child},
+		{`{"expr":"COUNTBLANK(qty, parent.qty, price)","op":"eq","value":2}`, parent},
+		{`{"expr":"MAX(price, MIN(qty, 2) * qty)","op":"eq","value":6}`, parent},
 		{`{"expr":"price * parent.qty","op":"eq","value":{"expr":"0.4 - 0.1"}}`, child},
 		{`{"field":"qty","op":"gt","value":{"expr":"price + 2.9"}}`, parent},
 		{`{"expr":"qty * 9007199254740991","op":"eq","value":"27021597764222973"}`, parent},

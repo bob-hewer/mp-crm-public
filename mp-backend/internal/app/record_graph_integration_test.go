@@ -145,6 +145,11 @@ func checkQueryTransports(t *testing.T, web recordHTTPFixture, expected records.
 	query := body{"fields": []string{"name"}, "filterText": `name contains "oth"`, "sort": []body{{"field": "name"}}, "includeTotal": true}
 	verify := func(client recordHTTPFixture, prefix string, want int) {
 		t.Helper()
+		var catalog struct{ Functions []struct{ Name string } }
+		client.call("GET", prefix+"/expressions/functions", nil, want, &catalog)
+		if want == 200 && len(catalog.Functions) == 0 {
+			t.Fatal("empty expression catalog")
+		}
 		var page records.QueryPage
 		client.call("POST", prefix+"/records/Tag/query", query, want, &page)
 		var hits records.SearchPage
@@ -263,7 +268,19 @@ func checkNumericQuery(t *testing.T, client recordHTTPFixture) {
 	if len(precise.Items) != 1 || precise.Items[0].ID != first.Items[0].ID {
 		t.Fatal(precise)
 	}
+	var called records.QueryPage
+	client.call("POST", path+"/query", body{
+		"source":    source,
+		"filter":    body{"expr": "ROUND([qty] * [price], 2)", "op": "gt", "value": body{"expr": "ABS([$source.limit] - [used])"}},
+		"countOnly": true,
+	}, 200, &called)
+	if called.Total == nil || *called.Total != 2 {
+		t.Fatal(called)
+	}
 	for _, condition := range []body{
+		{"expr": "ROUND(price, 25)", "op": "gt", "value": 0},
+		{"expr": "ABS(name)", "op": "gt", "value": 0},
+		{"expr": "UNKNOWN(price)", "op": "gt", "value": 0},
 		{"expr": "qty / price", "op": "gt", "value": 0},
 		{"expr": "qty + name", "op": "eq", "value": 0},
 		{"expr": "qty + 2", "op": "contains", "value": 1},

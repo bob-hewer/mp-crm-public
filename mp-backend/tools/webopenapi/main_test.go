@@ -18,9 +18,9 @@ func TestWebContract(t *testing.T) {
 		t.Fatal(err)
 	}
 	paths := doc["paths"].(obj)
-	for _, p := range []string{"/iam/auth", "/admin/metadata", "/admin/acl/{object}", "/admin/acl/roles/{key}", "/jobs/imports", "/admin/storage/assignments/{purpose}", "/records/{object}/drafts/{id}/save"} {
+	for _, p := range []string{"/expressions/functions", "/iam/auth", "/admin/metadata", "/admin/acl/{object}", "/admin/acl/roles/{key}", "/jobs/imports", "/admin/storage/assignments/{purpose}", "/records/{object}/drafts/{id}/save"} {
 		if paths["/api/web"+p] == nil {
-			t.Errorf("missing %s", p)
+			t.Fatalf("missing %s", p)
 		}
 	}
 	op := func(p, method string) obj { return paths["/api/web"+p].(obj)[method].(obj) }
@@ -52,6 +52,10 @@ func TestWebContract(t *testing.T) {
 	}
 	if !strings.Contains(dump(schemas["QueryFilter"]), "QueryNumericComparison") || !strings.Contains(dump(schemas["QueryNumericComparison"]), "QueryExpression") || schemas["QueryExpression"] == nil {
 		t.Fatal("browser queries lack numeric comparisons")
+	}
+	functions := op("/expressions/functions", "get")
+	if dump(functions["security"]) != `[{"session":[]}]` || !strings.Contains(dump(functions["responses"]), "ExpressionFunctions") || schemas["ExpressionFunction"] == nil || schemas["ExpressionArgument"] == nil {
+		t.Fatal("missing session-protected function catalog")
 	}
 	spec := dump(doc)
 	if strings.Contains(spec, "apiKeyBearer") || strings.Contains(spec, "/api/v1") || !strings.Contains(spec, "X-CSRF-Token") || !strings.Contains(spec, "__Host-mpcrm-session-") {

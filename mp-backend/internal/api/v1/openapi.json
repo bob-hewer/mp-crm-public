@@ -1041,6 +1041,39 @@
           }
         }
       }
+    },
+    "/api/v1/expressions/functions": {
+      "get": {
+        "operationId": "listExpressionFunctions",
+        "summary": "List built-in expression functions for a formula editor",
+        "description": "Requires records:read. Omit the body, query parameters and Idempotency-Key.",
+        "security": [
+          {
+            "apiKeyBearer": []
+          }
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/ExpressionFunctions"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRecord"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/RecordForbidden"
+          },
+          "405": {
+            "$ref": "#/components/responses/RecordMethodNotAllowed"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -1962,10 +1995,12 @@
         "type": "string",
         "minLength": 1,
         "pattern": "\\S",
-        "description": "An arithmetic operand composed of integer or decimal paths, $source paths, base-ten literals, +, -, *, parentheses and unary minus. Maximum 31 nodes and depth 10 per operand. Nodes count toward the filter budget.",
+        "description": "A numeric operand composed of field and $source paths, base-ten literals, function calls, +, -, *, parentheses and unary minus. GET /expressions/functions under the current API prefix lists signatures and examples. Optional brackets delimit field paths. One pair of {{ }} may enclose the entire expression. Maximum 31 nodes, 16 leaves and depth 10 per operand. Nodes count toward the filter budget.",
         "examples": [
           "qty * price",
-          "$source.limit - used"
+          "$source.limit - used",
+          "ROUND([qty] * [price], 2)",
+          "SUM([deals.price])"
         ]
       },
       "QueryExpressionValue": {
@@ -2091,7 +2126,130 @@
             "expr": "(qty * price) - used",
             "op": "gte",
             "value": "1.50"
+          },
+          {
+            "expr": "ROUND([qty] * [price], 2)",
+            "op": "gt",
+            "value": {
+              "expr": "ABS([$source.limit] - [used])"
+            }
           }
+        ]
+      },
+      "ExpressionArgument": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "kinds": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "Accepted operand kinds. A [] suffix denotes a collection."
+          },
+          "required": {
+            "type": "boolean",
+            "description": "The call needs at least one argument at this position."
+          },
+          "variadic": {
+            "type": "boolean",
+            "description": "The last scalar argument can repeat within the function's arity and type rules."
+          },
+          "hintKey": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Localization key for an argument hint in the formula editor."
+          },
+          "minimum": {
+            "type": "number",
+            "description": "Inclusive lower bound for a constrained literal."
+          },
+          "maximum": {
+            "type": "number",
+            "description": "Inclusive upper bound for a constrained literal."
+          }
+        },
+        "required": [
+          "name",
+          "kinds",
+          "required",
+          "variadic",
+          "hintKey"
+        ]
+      },
+      "ExpressionFunction": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Canonical name for display and insertion into an expression."
+          },
+          "arguments": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "$ref": "#/components/schemas/ExpressionArgument"
+            }
+          },
+          "result": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Result kind."
+          },
+          "example": {
+            "type": "string",
+            "minLength": 1,
+            "description": "An illustrative call. The user's object may have different fields."
+          },
+          "empty": {
+            "enum": [
+              "zero",
+              "null"
+            ],
+            "description": "Result when no input contributes a value."
+          },
+          "executors": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "enum": [
+                "go",
+                "sql"
+              ]
+            }
+          }
+        },
+        "required": [
+          "name",
+          "arguments",
+          "result",
+          "example",
+          "empty",
+          "executors"
+        ]
+      },
+      "ExpressionFunctions": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "functions": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "$ref": "#/components/schemas/ExpressionFunction"
+            }
+          }
+        },
+        "required": [
+          "functions"
         ]
       }
     },
@@ -2432,6 +2590,16 @@
           "application/json": {
             "schema": {
               "$ref": "#/components/schemas/ErrorResponse"
+            }
+          }
+        }
+      },
+      "ExpressionFunctions": {
+        "description": "Built-in expression functions and ordered argument hints. The catalog contains no installation or record data.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ExpressionFunctions"
             }
           }
         }

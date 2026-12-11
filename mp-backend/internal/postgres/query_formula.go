@@ -28,6 +28,8 @@ func (c *filterCompiler) numericOperand(f *expressions.Formula) (operand, error)
 	var v operand
 	var err error
 	switch f.Op {
+	case "call":
+		return c.numericCall(f)
 	case "number":
 		return operand{addArg(c.args, f.Number) + "::text::numeric", "TRUE", "decimal"}, nil
 	case "field":

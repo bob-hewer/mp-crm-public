@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 
 	"mpcrm/internal/api/recordhttp"
@@ -38,5 +39,27 @@ func TestSearchRequiresSessionAndCSRF(t *testing.T) {
 	}
 	if store.actor.SubjectID != "account" || store.actor.KeyID != "" {
 		t.Fatal(store.actor)
+	}
+}
+
+func TestExpressionFunctionsUseSession(t *testing.T) {
+	const path = "/expressions/functions"
+	rt := NewRouter(origin, Providers{Sessions: new(testIAM), RecordAPI: new(recordhttp.Handler)})
+	cookie := rt.cookie(sessionCookie, "signed-in").Name + "=signed-in"
+	if w := call(rt, "GET", path, ""); w.Code != 401 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	if w := call(rt, "GET", path, "", "Cookie", cookie, "Authorization", "Bearer key"); w.Code != 401 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	w := call(rt, "GET", path, "", "Cookie", cookie)
+	var catalog struct{ Functions []struct{ Name string } }
+	if w.Code != 200 || w.Header().Get("Cache-Control") != "no-store" || json.Unmarshal(w.Body.Bytes(), &catalog) != nil || len(catalog.Functions) == 0 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	for _, tc := range []struct{ path, body string }{{path + "?object=Tag", ""}, {path, "{}"}} {
+		if w := call(rt, "GET", tc.path, tc.body, "Cookie", cookie); w.Code != 400 {
+			t.Fatal(w.Code, w.Body.String())
+		}
 	}
 }

@@ -11,6 +11,18 @@
   },
   "cases": [
     {
+      "filter":{"expr":"{{ ROUND([qty] * [price], 2) }}","op":"eq","value":"0.30"},
+      "expected":"true"
+    },
+    {
+      "filter":{"expr":"SUM([deals.price])","op":"eq","value":"30.1"},
+      "expected":"true"
+    },
+    {
+      "filter":{"expr":"COUNT([emptyDeals.price])","op":"eq","value":0},
+      "expected":"true"
+    },
+    {
       "filter":{"expr":"qty * price","op":"eq","value":{"expr":"$source.limit - $source.used"}},
       "expected":"true"
     },

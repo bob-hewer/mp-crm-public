@@ -66,6 +66,7 @@ func TestOpenAPIDescribesEveryPublicOperation(t *testing.T) {
 	doc := openAPI(t)
 	const collection = "/api/v1/records/{object}"
 	specs := map[string]map[string][]string{
+		"/api/v1/expressions/functions":        {"get": {"200", "ExpressionFunctions", ""}},
 		collection + "/query":                  {"post": {"200", "QueryPage", "RecordQuery"}},
 		"/api/v1/search":                       {"post": {"200", "SearchPage", "RecordSearch"}},
 		"/api/v1/storage/{purpose}":            {"post": {"201", "StoredFile", "binary"}},
@@ -184,4 +185,24 @@ func TestOpenAPINumericComparisons(t *testing.T) {
 		}
 	}
 	t.Fatal("numeric comparison is unreachable from query filter")
+}
+
+func TestExpressionFunctionContract(t *testing.T) {
+	schemas := objectAt(t, openAPI(t), "components", "schemas")
+	for name, required := range map[string][]any{
+		"ExpressionFunctions": {"functions"},
+		"ExpressionFunction":  {"name", "arguments", "result", "example", "empty", "executors"},
+		"ExpressionArgument":  {"name", "kinds", "required", "variadic", "hintKey"},
+	} {
+		schema := objectAt(t, schemas, name)
+		if !reflect.DeepEqual(schema["required"], required) || schema["additionalProperties"] != false {
+			t.Fatal(name, schema)
+		}
+	}
+	props := objectAt(t, schemas, "ExpressionArgument", "properties")
+	for _, bound := range []string{"minimum", "maximum"} {
+		if objectAt(t, props, bound)["type"] != "number" {
+			t.Fatal(bound)
+		}
+	}
 }

@@ -64,14 +64,12 @@ func (f *Formula) evaluate(resolve func(string) (Value, error)) (numericValue, e
 		return numericValue{}, records.ErrInvalid
 	}
 	switch f.Op {
+	case "call":
+		return f.call(resolve)
 	case "number":
 		return numberValue(Value{Kind: "decimal", Data: f.Number})
 	case "field", "source":
-		path := f.Field
-		if f.Op == "source" {
-			path = "$source." + f.Source
-		}
-		v, err := resolve(path)
+		v, err := f.resolveValue(resolve)
 		if err != nil {
 			return numericValue{}, err
 		}

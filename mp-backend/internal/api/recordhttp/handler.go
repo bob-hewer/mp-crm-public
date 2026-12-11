@@ -11,9 +11,11 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
+	"mpcrm/internal/core/expressions"
 	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
 	"mpcrm/internal/iam"
@@ -28,12 +30,15 @@ type Route struct {
 	Object, ID, Field, Methods string
 	Target                     records.Ref
 	draft, saveDraft           bool
-	query, search              bool
+	query, search, functions   bool
 }
 
 var fieldKey = regexp.MustCompile(`^[a-z][A-Za-z0-9]{0,127}$`)
 
 func Match(path string) (Route, bool) {
+	if path == "/expressions/functions" {
+		return Route{Methods: "GET", functions: true}, true
+	}
 	if path == "/search" {
 		return Route{Methods: "POST", search: true}, true
 	}
@@ -92,6 +97,19 @@ func (h *Handler) Execute(w http.ResponseWriter, r *http.Request, p iam.Principa
 	q, err := url.ParseQuery(r.URL.RawQuery)
 	if err != nil {
 		return Result{}, records.ErrInvalid
+	}
+	if route.functions {
+		// The registry contains only built-in signatures. No object or row
+		// participates in this read, so there is no object ACL to evaluate.
+		if p.KeyID != "" && !slices.Contains(p.KeyScopes, iam.RecordReadScope) {
+			return Result{}, records.ErrForbidden
+		}
+		if len(q) != 0 || len(r.Header.Values("Idempotency-Key")) != 0 || !emptyBody(r) {
+			return Result{}, records.ErrInvalid
+		}
+		return Result{http.StatusOK, struct {
+			Functions []expressions.Function `json:"functions"`
+		}{expressions.Functions()}}, nil
 	}
 	if route.query || route.search {
 		if len(q) != 0 || len(r.Header.Values("Idempotency-Key")) != 0 {

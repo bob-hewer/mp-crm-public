@@ -140,21 +140,66 @@ func (c *filterCompiler) includes(list queryList, item operand) (string, error) 
 	if list.object != "" {
 		return c.memberOfLink(list, item.sql)
 	}
-	cast, ok := elementCast[item.kind]
-	if !ok {
-		return "", records.ErrInvalid
+	rows, err := jsonListRows(list)
+	if err != nil {
+		return "", err
 	}
 	if item.kind == "text" {
 		// The JSONB existence operator checks whole strings in a top-level array.
 		return "COALESCE((" + list.sql + ") ? (" + item.sql + ")::text,FALSE)", nil
 	}
-	return "COALESCE(" + item.sql + " IN (SELECT element::" + cast + " FROM jsonb_array_elements_text(" + list.sql + ") AS valueset(element)),FALSE)", nil
+	return "COALESCE(" + item.sql + " IN (" + rows + "),FALSE)", nil
+}
+
+func jsonListRows(list queryList) (string, error) {
+	cast, ok := elementCast[strings.TrimSuffix(list.kind, "[]")]
+	if !ok {
+		return "", records.ErrInvalid
+	}
+	return "SELECT element::" + cast + " AS value FROM jsonb_array_elements_text(" + list.sql + ") AS valueset(element)", nil
+}
+
+// A scalar argument belongs to the caller's ordinary expression path.
+func (c *filterCompiler) aggregateInput(key string, source bool) (rowsSQL, kind, guard string, err error) {
+	object := c.object
+	if source {
+		if c.plan.source == nil {
+			return "", "", "", records.ErrInvalid
+		}
+		object = c.plan.source.Object
+	}
+	if _, err := expressions.ResolveCollection(c.tx.cat, object, key); err != nil {
+		return "", "", "", nil
+	}
+	var list queryList
+	if source {
+		list.operand, err = c.source(key)
+	} else {
+		list, err = c.listField(key)
+	}
+	if err != nil {
+		return "", "", "", err
+	}
+	if list.object != "" {
+		rowsSQL, err = c.linkRows(list)
+	} else {
+		rowsSQL, err = jsonListRows(list)
+	}
+	return rowsSQL, list.kind, list.guard, err
 }
 
 // Match only a visible, live target. The target subquery has its own o/i/l
 // aliases so it can reuse the ordinary row policy without alias rewriting.
 // Compare the needle outside that subquery so o refers to the candidate.
 func (c *filterCompiler) memberOfLink(list queryList, needle string) (string, error) {
+	rows, err := c.linkRows(list)
+	if err != nil {
+		return "", err
+	}
+	return "EXISTS (SELECT FROM (" + rows + ") members WHERE members.value=" + needle + ")", nil
+}
+
+func (c *filterCompiler) linkRows(list queryList) (string, error) {
 	t := c.tx
 	b, ok := t.cat.RelationBinding(list.object, list.field)
 	if !ok || b.TargetObject == "" || !t.cat.ObjectUse(b.TargetObject).Filterable {
@@ -198,6 +243,6 @@ func (c *filterCompiler) memberOfLink(list queryList, needle string) (string, er
 	if b.Reversed {
 		key, value = value, key
 	}
-	return "EXISTS (SELECT FROM " + from + " e JOIN (" + visible + ") v ON v.id=e." + value +
-		" WHERE e." + key + "=" + list.alias + ".id AND v.member=" + needle + ")", nil
+	return "SELECT v.member AS value FROM " + from + " e JOIN (" + visible + ") v ON v.id=e." + value +
+		" WHERE e." + key + "=" + list.alias + ".id", nil
 }

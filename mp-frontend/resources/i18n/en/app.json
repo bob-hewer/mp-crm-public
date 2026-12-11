@@ -17,5 +17,15 @@
   "auth.signInFailed": "Could not sign in. Please try again.",
   "auth.registrationFailed": "Could not create the account. Check the details and try again.",
   "route.notFound": "Page not found",
-  "route.home": "Go to workspace"
+  "route.home": "Go to workspace",
+  "expression.ABS.value": "Number to return without its sign.",
+  "expression.ROUND.value": "Number to round. Halfway values round away from zero.",
+  "expression.ROUND.places": "Decimal places from 0 to 24. Omit to round to an integer.",
+  "expression.AVG.value": "Numbers or one numeric collection. Empty values are skipped.",
+  "expression.MIN.value": "Numbers or one numeric collection to find the smallest value in.",
+  "expression.MAX.value": "Numbers or one numeric collection to find the largest value in.",
+  "expression.SUM.value": "Numbers or one numeric collection to add. An empty collection gives zero.",
+  "expression.COUNT.value": "Use a relation to count records or a field to count nonempty values.",
+  "expression.COUNT_DISTINCT.value": "Values or one collection. Count each distinct nonempty value once.",
+  "expression.COUNTBLANK.value": "Values or one collection. Count only nulls. Empty strings are present."
 }

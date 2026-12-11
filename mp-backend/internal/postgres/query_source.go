@@ -151,11 +151,11 @@ func (in *queryInputs) value(t *recordTx, path expressions.Path) (any, error) {
 		if path.Projection != nil {
 			return in.projectMembers(t, refs, *path.Projection)
 		}
-		ids := make([]string, 0, len(refs))
-		for _, ref := range refs {
-			ids = append(ids, ref.ID)
+		b, ok := t.cat.RelationBinding(path.Object, a.Field)
+		if !ok || b.TargetObject == "" {
+			return nil, records.ErrInvalid
 		}
-		return ids, nil
+		return in.memberValues(t, refs, b.TargetObject, nil)
 	}
 	if strings.HasSuffix(path.Kind, "[]") {
 		value, _, err := g.Value(rec.Ref(), a.Field)
@@ -176,13 +176,18 @@ func (in *queryInputs) value(t *recordTx, path expressions.Path) (any, error) {
 // each step over stored rows. A tracked row instead contributes its current
 // graph value, including any pending assignments in the private draft.
 func (in *queryInputs) projectMembers(t *recordTx, refs []records.Ref, path expressions.Path) ([]any, error) {
+	var blanks []any
 	for _, step := range path.Steps {
-		ids, err := in.memberValues(t, refs, step.Object, step.Link)
+		ids, err := in.memberValues(t, refs, step.Object, &step.Link)
 		if err != nil {
 			return nil, err
 		}
 		refs = make([]records.Ref, 0, len(ids))
 		for _, value := range ids {
+			if value == nil {
+				blanks = append(blanks, nil)
+				continue
+			}
 			id, ok := value.(string)
 			if !ok || !records.ValidID(id) {
 				return nil, records.ErrInvalid
@@ -190,18 +195,28 @@ func (in *queryInputs) projectMembers(t *recordTx, refs []records.Ref, path expr
 			refs = append(refs, records.Ref{Object: step.Target, ID: id})
 		}
 	}
-	return in.memberValues(t, refs, path.Object, path.Attribute)
+	values, err := in.memberValues(t, refs, path.Object, &path.Attribute)
+	return append(values, blanks...), err
 }
 
-func (in *queryInputs) memberValues(t *recordTx, refs []records.Ref, object string, a metadata.Attribute) ([]any, error) {
+// A nil attribute selects the IDs of visible members. Only actual SQL NULLs
+// and unset, readable draft fields are blanks. A hidden value emits no row.
+func (in *queryInputs) memberValues(t *recordTx, refs []records.Ref, object string, a *metadata.Attribute) ([]any, error) {
+	if !t.cat.ObjectUse(object).Filterable {
+		return nil, records.ErrInvalid
+	}
 	if err := t.allow(object, "read"); err != nil {
 		return nil, err
 	}
-	// Check eligibility even if the collection is empty. Per-row grants are
-	// applied below by the graph checks or the standard projection.
-	var args []any
-	if _, err := t.queryVisibility(object, a, &args); err != nil {
-		return nil, err
+	plan := t.baseSelection(object)
+	column := "o.id"
+	if a != nil {
+		guard, err := t.visibleAt(object, *a, plan.mask, &plan.args)
+		if err != nil {
+			return nil, err
+		}
+		plan.from += " AND " + guard
+		column = "o." + attr(a.Key)
 	}
 	values := make([]any, 0, len(refs))
 	var ids []string
@@ -210,47 +225,70 @@ func (in *queryInputs) memberValues(t *recordTx, refs []records.Ref, object stri
 			return nil, records.ErrInvalid
 		}
 		rec, ok := in.graph.Lookup(ref)
-		if !ok {
+		// Read a stored FK before target projection. An inaccessible target
+		// must not look like a missing link to COUNTBLANK.
+		if !ok || (!rec.IsDraft() && (a == nil || !rec.IsAssigned(a.Key))) {
 			ids = append(ids, ref.ID)
 			continue
 		}
-		if err := in.check(t, rec, a); err != nil {
+		var err error
+		if a == nil {
+			_, _, err = t.draftReadScope(in.graph, rec)
+		} else {
+			err = in.check(t, rec, *a)
+		}
+		if err != nil {
 			if errors.Is(err, records.ErrForbidden) || errors.Is(err, records.ErrNotFound) {
 				continue
 			}
 			return nil, err
+		}
+		if a == nil {
+			values = append(values, ref.ID)
+			continue
 		}
 		if a.Storage == "reference" {
 			links, err := in.graph.Links(ref, a.Field)
 			if err != nil || len(links) > 1 {
 				return nil, records.ErrInvalid
 			}
-			if len(links) == 1 {
+			if len(links) == 0 {
+				values = append(values, nil)
+			} else {
 				values = append(values, links[0].ID)
 			}
 			continue
 		}
-		if value := rec.Current()[a.Key]; value != nil {
-			normalized, ok := records.QueryScalar(a.Kind, value)
+		value := rec.Current()[a.Key]
+		if value != nil {
+			value, ok = records.QueryScalar(a.Kind, value)
 			if !ok {
 				return nil, records.ErrInvalid
 			}
-			values = append(values, normalized)
 		}
+		values = append(values, value)
 	}
-	if len(ids) > 0 {
-		plan := t.baseSelection(object)
-		plan.fields = map[string]bool{a.Field: true}
-		plan.from += " AND o.id=ANY(" + addArg(&plan.args, ids) + "::text[]::uuid[])"
-		rows, err := t.loadSelection(object, &plan, false)
-		if err != nil {
+	if len(ids) == 0 {
+		return values, nil
+	}
+	// A shared target contributes once per incoming edge, even if several
+	// members have the same FK. An IN lookup would discard repetitions.
+	plan.tables += " JOIN unnest(" + addArg(&plan.args, ids) + "::text[]::uuid[]) AS members(id) ON members.id=o.id"
+	rows, err := t.Query(t.ctx, "SELECT "+column+"::text"+plan.tables+plan.from, plan.args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var value *string
+		if err := rows.Scan(&value); err != nil {
 			return nil, err
 		}
-		for _, row := range rows {
-			if value := row.Values[a.Key]; value != nil {
-				values = append(values, value)
-			}
+		if value == nil {
+			values = append(values, nil)
+		} else {
+			values = append(values, *value)
 		}
 	}
-	return values, nil
+	return values, rows.Err()
 }

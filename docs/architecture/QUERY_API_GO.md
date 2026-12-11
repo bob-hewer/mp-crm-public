@@ -1,20 +1,53 @@
 # Reading CRM records over HTTP
 
-A table needs a specific set of columns, a stable sort and the option to defer counting. Use a **query** for this, including when a filter only needs a count. Use **search** for a single list of title matches across objects. The original [GET collection](RECORDS.md#go-record-api) keeps its ID order and limit/offset format for existing clients. The new read operations use POST so clients can send typed predicates and long continuation tokens in a JSON body.
+A table needs a specific set of columns, a stable sort and the option to defer counting. Use a **query** for this, including when a filter only needs a count. Use **search** for a single list of title matches across objects. The original [GET collection](RECORDS.md#go-record-api) keeps its ID order and limit/offset format for existing clients. Queries and searches use POST so clients can send typed predicates and long continuation tokens in a JSON body.
 
 ## Endpoints and credentials
 
 | Browser | Integration | Result |
 | --- | --- | --- |
 | `POST /api/web/records/{object}/query` | `POST /api/v1/records/{object}/query` | A page or a count for one published object |
+| `GET /api/web/expressions/functions` | `GET /api/v1/expressions/functions` | Built-in function signatures and argument hints |
 | `POST /api/web/search` | `POST /api/v1/search` | A bounded list of title matches across visible objects |
 
-* The browser sends the session cookie, a trusted Origin (or same-origin Referer) and `X-CSRF-Token` from the session. All browser POSTs require this check, including reads. The browser API rejects Authorization headers.
+* The browser sends the session cookie. Every browser POST, including a read, also requires a trusted Origin (or same-origin Referer) and `X-CSRF-Token` from the session. The browser API rejects Authorization headers.
 * The integration sends `Authorization: Bearer <key>` with the `records:read` scope. The credential identifies its own API user. Browser cookies grant no access here.
-* Both adapters pass the authenticated identity to the same repository. [Object, row and attribute grants](ACL.md#go-record-api) apply on every call, including calls with a valid cursor. Hiding a column in a table is independent of permission to read it.
-* Send one UTF-8 JSON object with `Content-Type: application/json`, up to 1 MiB. Omit query parameters and Idempotency-Key. Property names are case-sensitive. Duplicate names, null options, unknown properties and trailing documents are rejected.
+* For queries and searches both adapters pass the authenticated identity to the same repository. [Object, row and attribute grants](ACL.md#go-record-api) apply on every call, including calls with a valid cursor. Hiding a column in a table is independent of permission to read it.
+* Omit query parameters and Idempotency-Key. Send GET without a body. For POST send one UTF-8 JSON object with `Content-Type: application/json`, up to 1 MiB. Property names are case-sensitive. Duplicate names, null options, unknown properties and trailing documents are rejected.
 
 The [v1 OpenAPI contract](../../mp-backend/internal/api/v1/openapi.json) defines the shared request and success schemas. The [browser generator](../ARCHITECTURE.md#browser-and-integration-api-contracts) uses these schemas and supplies the browser authentication and error contracts. Update both route tests and regenerate the browser description when adding a shared operation.
+
+## Discover functions for an expression editor
+
+Fetch `GET /api/web/expressions/functions` with the browser session or `GET /api/v1/expressions/functions` with a Bearer key scoped to `records:read`. The catalog is shared across objects. It describes the [built-in functions](../../mp-backend/internal/core/expressions/functions.go) available on this server. It contains no records, installation schema or user-defined values. The examples illustrate syntax. Check available paths against the current object and caller when offering field suggestions.
+
+A successful response has a `functions` array. The following excerpt shows one entry.
+
+```json
+{
+  "functions": [
+    {
+      "name": "ROUND",
+      "arguments": [
+        {"name":"value","hintKey":"expression.ROUND.value","kinds":["integer","decimal"],"required":true,"variadic":false},
+        {"name":"places","hintKey":"expression.ROUND.places","kinds":["integer"],"required":false,"variadic":false,"minimum":0,"maximum":24}
+      ],
+      "result": "decimal",
+      "example": "ROUND(price, 2)",
+      "empty": "null",
+      "executors": ["go","sql"]
+    }
+  ]
+}
+```
+
+Use the function `name` for insertion and its ordered `arguments` for completion. Look up `hintKey` in the client's translations. Suggest compatible `kinds` at each position. The suffix `[]` denotes a collection. A variadic parameter can accept repeated compatible scalars. A collection, when allowed, occupies the entire argument list. For a bounded literal such as `ROUND`'s optional `places`, use the inclusive `minimum` and `maximum`. The server validates the final call.
+
+For example, when editing `ROUND(SUM([deals.price]), 2)`, keep a stack of open calls. A comma advances the argument only within its own call. After the closing parenthesis of SUM, the next comma selects ROUND's `places` hint. Once a collection is selected for SUM, the call has no further argument slot. This can run locally from the catalog without sending unfinished text to the API. The [English](../../mp-frontend/resources/i18n/en/app.json) and [Russian](../../mp-frontend/resources/i18n/ru/app.json) catalogs provide the argument explanations. A client missing a translation can still show the parameter name and accepted kinds.
+
+The `result` identifies the result kind. The `empty` policy describes the result for empty input, either `zero` or `null`. The `executors` list names supported evaluation contexts. A query filter requires SQL support. The catalog itself never executes a formula.
+
+Missing or invalid credentials return 401. A valid key without `records:read` returns 403. A body, query parameters or Idempotency-Key returns 400. An unsupported method returns 405. A temporary authentication outage returns 503.
 
 ## Query one object
 
@@ -132,6 +165,8 @@ The absence of `nextCursor` ends pagination. An omitted `total` means the server
 ```
 
 A filter editor can also use an expression on just one side. Use `{"expr":"qty * price","op":"gte","value":"10.50"}` for a fixed threshold. Use `{"field":"used","op":"gt","value":{"expr":"$source.limit - qty * price"}}` for a plain field on the left. The latter is a different query even if it happens to select the same rows. Drop the previous cursor on any expression edit. The [filter language](QUERY_FILTERS_GO.md) defines allowed arithmetic, type checks and evaluation limits.
+
+To compare rounded prices with the absolute difference on the source card, replace the condition with `{"expr":"ROUND([qty] * [price], 2)","op":"gt","value":{"expr":"ABS([$source.limit] - [used])"}}`. Use the same `source` and restart from the first page. For a count alone send `countOnly: true` without a cursor. For the two matching rows above the response is `{"items":[],"total":2}`. Unknown functions, invalid argument types and out-of-range literal arguments return HTTP 400.
 
 For a scrolling client, keep pages and counts under the current identity, catalog revision, object, source (including draft revision), projection, condition, search and sort. Cancel superseded requests and discard late responses that belong to an earlier selection. When the draft or selection changes, reset the cursor and request the first page. Keep pending card edits independent of the list.
 
