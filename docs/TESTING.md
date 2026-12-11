@@ -2,6 +2,12 @@
 
 For CLI changes, run the [Go module checks](../mp-backend/README.md#verification), including process tests over real Unix sockets. The same guide describes the disposable PostgreSQL fixture for Go metadata, accounts and record transactions. The draft HTTP integration tests also use a disposable Redis namespace. To exercise the Go backend with PostgreSQL and Redis, use the [Go development container](../mp-backend/README.md#development-container). For the React client, run the [focused frontend checks](../mp-frontend/README.md#checks). The pnpm preflight and Compose deployment drills below target the [Python/Vue checkout](../README.md#quick-start).
 
+For Go queues and bulk jobs, run `go test -race -count=1 ./internal/core/jobs/... ./internal/postgres ./internal/api/web ./internal/app ./internal/core/storage/...` from `mp-backend`. Set `MPCRM_TEST_METADATA_DATABASE_URL` to a disposable PostgreSQL cluster to exercise concurrent claims, recovery, scheduling and real record permissions.
+
+For Go file storage, run `go test -race -count=1 ./internal/core/storage/... ./internal/adapters/storage ./internal/api/v1 ./internal/api/web` from `mp-backend`. Set `MPCRM_TEST_METADATA_DATABASE_URL` to a disposable PostgreSQL cluster and include `./internal/postgres ./internal/app` to exercise encrypted credentials, repair leases, role boundaries and HTTP transfer to real directories. The adapter tests can run against a local protocol fixture when rclone is installed. No live cloud account is required.
+
+With `rclone` on PATH, the adapter tests use local protocol fixtures for S3, WebDAV and the Google service-account token exchange and Drive transfer. Yandex tests exercise the OAuth header, signed data transfers and verification of the account on credential rotation. To check a separate S3 implementation, set `MPCRM_TEST_S3_ENDPOINT` (HTTPS), `MPCRM_TEST_S3_BUCKET`, `MPCRM_TEST_S3_KEY` and `MPCRM_TEST_S3_SECRET`, optionally `MPCRM_TEST_S3_REGION` and `MPCRM_TEST_S3_CA` (PEM file). Run `go test -race -v -count=1 -run '^TestS3CompatibleServerRoundTrip$' ./internal/adapters/storage`. Use a disposable bucket with authenticated access. This check writes uniquely named test objects for all three purposes and expects an invalid signature to fail. Dispose of the bucket and its contents with the fixture.
+
 ## General Guidelines
 
 Testing verifies that the implementation complies with established requirements, architectural contracts, and expected system behavior, and helps prevent regressions.

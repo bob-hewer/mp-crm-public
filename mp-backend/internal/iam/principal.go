@@ -3,18 +3,15 @@
 // will use the CRM object layer. HTTP transports cannot create a trusted identity.
 package iam
 
-import "errors"
+import (
+	"mpcrm/internal/core/access"
+)
 
 // ErrInvalidCredential covers unknown, expired and revoked credentials.
-var ErrInvalidCredential = errors.New("invalid credential")
+var ErrInvalidCredential = access.ErrInvalidCredential
 
-// Principal identifies an authenticated account. For API keys the service
-// layer must intersect account rights with KeyScopes, even when it is empty.
-type Principal struct {
-	SubjectID string
-	KeyID     string
-	KeyScopes []string
-}
+// Principal is the trusted subject issued by IAM and consumed by access checks.
+type Principal = access.Principal
 
 // Session is server-verified state, local to the current request.
 type Session struct {

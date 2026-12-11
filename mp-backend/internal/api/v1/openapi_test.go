@@ -62,10 +62,12 @@ func TestOpenAPIRoutesAndSchemas(t *testing.T) {
 	}
 }
 
-func TestOpenAPIDescribesRecordCommandsOnly(t *testing.T) {
+func TestOpenAPIDescribesEveryPublicOperation(t *testing.T) {
 	doc := openAPI(t)
 	const collection = "/api/v1/records/{object}"
 	specs := map[string]map[string][]string{
+		"/api/v1/storage/{purpose}":            {"post": {"201", "StoredFile", "binary"}},
+		"/api/v1/storage/{purpose}/{id}":       {"get": {"200", "FileBytes", ""}},
 		"/api/v1":                              {"get": {"200", "Version", ""}},
 		collection:                             {"get": {"200", "RecordPage", ""}, "post": {"201", "Record", "CreateRecord"}},
 		collection + "/drafts":                 {"post": {"201", "Draft", ""}},
@@ -97,7 +99,11 @@ func TestOpenAPIDescribesRecordCommandsOnly(t *testing.T) {
 			if (want[2] != "") != hasBody {
 				t.Errorf("%s %s request body mismatch", method, path)
 			}
-			if want[2] != "" && objectAt(t, op, "requestBody", "content", "application/json", "schema")["$ref"] != "#/components/schemas/"+want[2] {
+			if want[2] == "binary" {
+				if objectAt(t, op, "requestBody", "content", "application/octet-stream", "schema")["format"] != "binary" {
+					t.Fatal("missing binary upload schema")
+				}
+			} else if want[2] != "" && objectAt(t, op, "requestBody", "content", "application/json", "schema")["$ref"] != "#/components/schemas/"+want[2] {
 				t.Errorf("%s %s missing request schema", method, path)
 			}
 			for _, code := range []string{"401", "503"} {

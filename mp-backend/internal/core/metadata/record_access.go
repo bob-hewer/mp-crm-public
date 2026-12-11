@@ -1,0 +1,133 @@
+package metadata
+
+import (
+	"slices"
+
+	"mpcrm/internal/core/access"
+)
+
+// RecordAccess combines the published object grants with live membership for a request.
+// Adapters use Scopes to filter rows and pass the matched scope bits to the field checks.
+type RecordAccess struct {
+	Admin  bool
+	Groups []string
+	ObjectACL
+}
+
+// Each bit denotes a predicate satisfied by THIS row. Keep fields paired with
+// their role's predicate; independently unioning scopes and fields leaks values.
+type RowScopes int
+
+const (
+	ScopeAll RowScopes = 1 << iota
+	ScopeOwn
+	ScopeGroup
+	AnyScope = ScopeAll | ScopeOwn | ScopeGroup
+)
+
+// matchingScopes lists the row predicates that independently satisfy this level.
+func matchingScopes(scope string) RowScopes {
+	switch scope {
+	case "all":
+		return ScopeAll
+	case "own":
+		return ScopeOwn
+	case "group":
+		return ScopeOwn | ScopeGroup
+	}
+	return 0
+}
+
+func (d RecordAccess) Permits(action string, matched RowScopes, field string) bool {
+	return d.PermitsValue(action, matched, field, "")
+}
+func (d RecordAccess) PermitsValue(action string, matched RowScopes, field, attribute string) bool {
+	if d.Admin {
+		return true
+	}
+	for _, g := range d.Grants {
+		if g.Action != action || matched&matchingScopes(g.Scope) == 0 {
+			continue
+		}
+		if field == "" {
+			return attribute == ""
+		}
+		if level, explicit := g.FieldAccess[field]; explicit {
+			if !level.allows(matched) {
+				continue
+			}
+		} else if g.Fields != nil && !slices.Contains(g.Fields, field) {
+			continue
+		}
+		if v, set := g.AttributeAccess[attribute]; attribute != "" && set && !v.allows(matched) {
+			continue
+		}
+		return true
+	}
+	return false
+}
+func (d RecordAccess) Scopes(action string) RowScopes {
+	if d.Admin {
+		return ScopeAll
+	}
+	var scopes RowScopes
+	for _, grant := range d.Grants {
+		if grant.Action == action {
+			scopes |= matchingScopes(grant.Scope)
+		}
+	}
+	return scopes
+}
+
+// RequiredScopes includes predicates needed for projection and writes on
+// admitted rows. Only Scopes may decide whether the row itself is admitted.
+func (d RecordAccess) RequiredScopes(action string) RowScopes {
+	if d.Admin {
+		return ScopeAll
+	}
+	var scopes RowScopes
+	for _, grant := range d.Grants {
+		if grant.Action == action {
+			scopes |= grant.requiredScopes()
+		}
+	}
+	return scopes
+}
+
+func (grant RoleGrant) requiredScopes() RowScopes {
+	scopes := matchingScopes(grant.Scope)
+	for _, exceptions := range [...]map[string]AccessLevel{grant.FieldAccess, grant.AttributeAccess} {
+		for _, level := range exceptions {
+			scopes |= matchingScopes(string(level))
+		}
+	}
+	return scopes
+}
+
+// AllowsObject covers the authority required before applying row- and field-specific grants.
+func (d RecordAccess) AllowsObject(object, action string) bool {
+	if action != "read" {
+		switch object {
+		case "User":
+			return false
+		case "Role", "Group":
+			if !d.Admin {
+				return false
+			}
+		}
+	}
+	return d.Permits(action, AnyScope, "")
+}
+
+// RecordPermissions selects just the role grants needed to serve this actor.
+func (c *Catalog) RecordPermissions(object string, actor access.Membership) (RecordAccess, bool) {
+	roles := actor.Roles
+	if actor.Administrator {
+		roles = nil
+	}
+	policy, ok := c.RecordACL(object, roles)
+	if !ok {
+		return RecordAccess{}, false
+	}
+	return RecordAccess{Admin: actor.Administrator, Groups: actor.Groups, ObjectACL: policy}, true
+}

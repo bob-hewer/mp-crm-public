@@ -9,6 +9,7 @@ import (
 )
 
 type Definitions struct {
+	RoleDefinitionsDigest string `json:"roleDefinitionsDigest,omitempty"`
 	// Only the effective ACL fingerprint belongs in the schema acceptance receipt.
 	ACLDigest  string                       `json:"aclDigest,omitempty"`
 	Protection map[string]ManagerProtection `json:"protection,omitempty"`
@@ -71,12 +72,22 @@ type Attribute struct {
 // Catalog is an immutable compiled snapshot. Its digest covers normalized
 // definitions, including the templates used to derive every attribute.
 type Catalog struct {
-	factoryPolicies map[string]ObjectACL
-	policies        map[string]ObjectACL
-	definitions     Definitions
-	digest          string
-	bindings        map[relationKey]RelationBinding
-	attributes      map[string][]Attribute
+	roleDefinitions                       map[string]RoleTemplate
+	initializedRoles                      map[string]string
+	onlyRoleACL                           bool
+	sourceFiles                           map[string][]byte
+	roleKeys                              roleKeyIndex
+	resourcePolicies                      resourcePolicies
+	installationObjects                   map[string]bool
+	missingObjectPolicies                 []string
+	factoryObjectRoles, customObjectRoles map[string]map[string]bool
+	factoryACLDefaults                    ObjectACL
+	factoryPolicies                       map[string]ObjectACL
+	policies                              map[string]ObjectACL
+	definitions                           Definitions
+	digest                                string
+	bindings                              map[relationKey]RelationBinding
+	attributes                            map[string][]Attribute
 }
 
 func (c *Catalog) Definitions() Definitions             { return cloneDefinitions(c.definitions) }
@@ -138,7 +149,7 @@ func cloneDefinitions(d Definitions) Definitions {
 		}
 		objects[name] = object
 	}
-	return Definitions{ACLDigest: d.ACLDigest, FieldTypes: types, Objects: objects, Protection: cloneProtection(d.Protection)}
+	return Definitions{RoleDefinitionsDigest: d.RoleDefinitionsDigest, ACLDigest: d.ACLDigest, FieldTypes: types, Objects: objects, Protection: cloneProtection(d.Protection)}
 }
 
 func cloneSettings(in map[string]json.RawMessage) map[string]json.RawMessage {

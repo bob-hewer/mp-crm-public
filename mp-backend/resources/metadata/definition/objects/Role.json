@@ -1,4 +1,6 @@
 {
+  "FormatVersion": 1,
+  "RevisionVersion": 1,
   "settings": {
     "titleField": "name"
   },
@@ -7,6 +9,14 @@
       "type": "short_text",
       "settings": {
         "required": true
+      }
+    },
+    "key": {
+      "type": "short_text",
+      "settings": {
+        "required": true,
+        "unique": true,
+        "editability": "read_only_after_create"
       }
     },
     "users": {

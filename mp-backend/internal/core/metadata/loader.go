@@ -1,6 +1,8 @@
 package metadata
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,14 +13,17 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-
-	"mpcrm/internal/jsonutil"
 )
 
 // Load compiles a fresh catalogue from packaged factory files and optional instance overrides.
 // Callers choose the two filesystem roots independently; only factory files can grant changes.
 func Load(factory, custom fs.FS) (*Catalog, error) {
-	return LoadObjects(factory, custom, nil)
+	return LoadWithRoleKeys(factory, custom, nil)
+}
+
+// LoadWithRoleKeys resolves authored role names once while loading the catalogue.
+func LoadWithRoleKeys(factory, custom fs.FS, roles RoleKeys) (*Catalog, error) {
+	return LoadChangesWithRoleKeys(factory, custom, nil, nil, roles)
 }
 
 // LoadObjects compiles proposed instance object documents without modifying their files.
@@ -29,17 +34,36 @@ func LoadObjects(factory, custom fs.FS, objects map[string]json.RawMessage) (*Ca
 // LoadChanges overlays proposed file deltas on disk without writing them. A
 // present nil entry removes that override and exposes its factory baseline.
 func LoadChanges(factory, custom fs.FS, objects, policies map[string]json.RawMessage) (*Catalog, error) {
-	definitions, err := readChanges(factory, custom, objects, policies)
-	if err != nil {
-		return nil, err
-	}
-	return definitions.compileCatalog()
+	return LoadChangesWithRoleKeys(factory, custom, objects, policies, nil)
 }
 
-func (definitions sourceDefinitions) compileCatalog() (*Catalog, error) {
+// LoadChangesWithRoleKeys resolves both persisted and proposed ACL files against one role directory.
+func LoadChangesWithRoleKeys(factory, custom fs.FS, objects, policies map[string]json.RawMessage, roles RoleKeys) (*Catalog, error) {
+	return LoadPublication(factory, custom, objects, policies, nil, nil, nil, roles)
+}
+
+func (definitions sourceDefinitions) compileCatalog(roles RoleKeys) (*Catalog, error) {
+	if len(definitions.roleDefinitions) > 0 {
+		b, err := json.Marshal(definitions.roleDefinitions)
+		if err != nil {
+			return nil, err
+		}
+		sum := sha256.Sum256(b)
+		definitions.RoleDefinitionsDigest = hex.EncodeToString(sum[:])
+	}
 	catalog, err := Compile(definitions.Definitions)
 	if err != nil {
 		return nil, err
+	}
+	catalog.installationObjects = definitions.installationObjects
+	catalog.roleKeys, err = indexRoleKeys(roles)
+	if err != nil {
+		return nil, err
+	}
+	for key := range definitions.roleDefinitions {
+		if catalog.roleKeys.byKey[key] == "" {
+			return nil, &SourceFileError{File: RoleDefinitionPath(key), Err: fmt.Errorf("role has no registered identity")}
+		}
 	}
 	if err := catalog.checkRelationAuthoring(definitions.factoryBindings); err != nil {
 		return nil, err
@@ -48,19 +72,25 @@ func (definitions sourceDefinitions) compileCatalog() (*Catalog, error) {
 	if err != nil {
 		return nil, err
 	}
+	catalog.resourcePolicies, err = catalog.combineResourceACL(definitions.factoryResources, definitions.instanceResources)
+	if err != nil {
+		return nil, err
+	}
 	if err := catalog.installACL(policies); err != nil {
 		return nil, err
 	}
-	return catalog, nil
+	return catalog.WithRoleDefinitions(definitions.roleDefinitions), nil
 }
 
 type document = map[string]any
 
 type sourceLayer struct {
-	defaults    document
-	definitions map[string]document
-	protection  map[string]document
-	policies    map[string]document
+	roleDefinitions map[string]RoleTemplate
+	defaults        document
+	definitions     map[string]document
+	protection      map[string]document
+	policies        map[string]document
+	resources       map[string]document
 }
 
 func readDefinitions(factory, custom fs.FS) (sourceDefinitions, error) {
@@ -113,7 +143,7 @@ func readChanges(factory, custom fs.FS, objects, policies map[string]json.RawMes
 			delete(instance.definitions, "objects/"+key+".json")
 			continue
 		}
-		doc, err := jsonutil.ParseObject(objects[key])
+		doc, err := parseSourceDocument(objects[key])
 		if err != nil {
 			return sourceDefinitions{}, fmt.Errorf("%w: %s: %v", ErrInvalidChange, key, err)
 		}
@@ -128,7 +158,7 @@ func readChanges(factory, custom fs.FS, objects, policies map[string]json.RawMes
 			delete(instance.policies, key)
 			continue
 		}
-		doc, err := jsonutil.ParseObject(policies[key])
+		doc, err := parseFileDocument(ObjectACLPath(key), policies[key])
 		if err != nil {
 			return sourceDefinitions{}, fmt.Errorf("%w: invalid ACL override: %w", ErrInvalidChange, err)
 		}
@@ -170,13 +200,13 @@ func readChanges(factory, custom fs.FS, objects, policies map[string]json.RawMes
 			added[file] = map[string]bool{}
 			filtered, delta, err := filterObjectDocument(base.definitions[file], patch, result, name, added[file])
 			if err != nil {
-				return sourceDefinitions{}, fmt.Errorf("custom definition/%s: %w", file, err)
+				return sourceDefinitions{}, fmt.Errorf("custom %w", &SourceFileError{"definition/" + file, err})
 			}
 			overrides[name] = delta
 			patch = filtered
 		}
 		if err := decodeDefinition(file, patch, &result); err != nil {
-			return sourceDefinitions{}, fmt.Errorf("custom definition/%s: %w", file, err)
+			return sourceDefinitions{}, fmt.Errorf("custom %w", &SourceFileError{"definition/" + file, err})
 		}
 	}
 	// Ownership of added fields is resolved after all type declarations have
@@ -201,11 +231,17 @@ func readChanges(factory, custom fs.FS, objects, policies map[string]json.RawMes
 		}
 		result.Protection[key] = p
 	}
-	return sourceDefinitions{Definitions: result, factoryBindings: factoryBindings, defaultACL: base.defaults, factoryACL: base.policies, instanceACL: instance.policies, overrides: overrides}, nil
+	installationObjects := map[string]bool{}
+	for name := range result.Objects {
+		if _, shipped := base.definitions["objects/"+name+".json"]; !shipped {
+			installationObjects[name] = true
+		}
+	}
+	return sourceDefinitions{roleDefinitions: instance.roleDefinitions, installationObjects: installationObjects, Definitions: result, factoryBindings: factoryBindings, defaultACL: base.defaults, factoryACL: base.policies, instanceACL: instance.policies, factoryResources: base.resources, instanceResources: instance.resources, overrides: overrides}, nil
 }
 
 func readLayer(root fs.FS, factory bool) (sourceLayer, error) {
-	layer := sourceLayer{definitions: map[string]document{}, protection: map[string]document{}, policies: map[string]document{}}
+	layer := sourceLayer{roleDefinitions: map[string]RoleTemplate{}, definitions: map[string]document{}, protection: map[string]document{}, policies: map[string]document{}, resources: map[string]document{}}
 	if root == nil {
 		return layer, nil
 	}
@@ -217,8 +253,11 @@ func readLayer(root fs.FS, factory bool) (sourceLayer, error) {
 			return fmt.Errorf("%s: symlink is not a metadata entry", file)
 		}
 		if entry.IsDir() {
+			if resourceACLDirectory(file) {
+				return nil
+			}
 			switch file {
-			case ".", "acl", "definition", "definition/field-types", "definition/objects":
+			case ".", "acl", RoleDefinitionDirectory, ObjectACLDirectory, "definition", "definition/field-types", "definition/objects":
 				return nil
 			case "protection", "protection/field-types", "protection/objects":
 				if factory {
@@ -240,11 +279,49 @@ func readLayer(root fs.FS, factory bool) (sourceLayer, error) {
 			}
 			return errors.New(".gitkeep must be empty")
 		}
+		if resourceACLDirectory(path.Dir(file)) {
+			key, ok := strings.CutSuffix(path.Base(file), ".json")
+			if !ok || !validIdentifier(key, fieldName) {
+				return fmt.Errorf("%s: expected a named resource ACL", file)
+			}
+			layer.resources[file], err = readDocument(root, file)
+			return err
+		}
+		if file == GeneralRoleTemplatePath && factory {
+			if layer.defaults != nil {
+				return fmt.Errorf("multiple General role templates")
+			}
+			template, err := ReadGeneralRoleTemplate(root)
+			if err != nil {
+				return err
+			}
+			layer.defaults = template.ObjectPolicy(GeneralRoleKey)
+			return nil
+		}
+		if !factory && path.Dir(file) == RoleDefinitionDirectory {
+			key, ok := strings.CutSuffix(path.Base(file), ".json")
+			if !ok || !ValidRoleKey(key) {
+				return fmt.Errorf("invalid role definition path %s", file)
+			}
+			raw, err := fs.ReadFile(root, file)
+			if err != nil {
+				return err
+			}
+			t, err := DecodeRoleDefinition(key, raw)
+			if err != nil {
+				return err
+			}
+			layer.roleDefinitions[key] = t
+			return nil
+		}
 		if file == defaultACLPath && factory {
+			if layer.defaults != nil {
+				return fmt.Errorf("multiple General role templates")
+			}
 			layer.defaults, err = readDocument(root, file)
 			return err
 		}
-		if key, ok := strings.CutPrefix(file, "acl/"); ok {
+		if key, ok := strings.CutPrefix(file, ObjectACLDirectory+"/"); ok {
 			key, ok = strings.CutSuffix(key, ".json")
 			if !ok || !ValidObjectKey(key) {
 				return fmt.Errorf("%s: expected an object ACL", file)
@@ -271,9 +348,9 @@ func readLayer(root fs.FS, factory bool) (sourceLayer, error) {
 		if err != nil {
 			return err
 		}
-		obj, err := jsonutil.ParseObject(data)
+		obj, err := parseSourceDocument(data)
 		if err != nil {
-			return fmt.Errorf("%s: %w", file, err)
+			return &SourceFileError{file, err}
 		}
 		if policy {
 			layer.protection[definition] = obj
@@ -324,7 +401,7 @@ func checkMembers(value any, typ reflect.Type, location string) error {
 		return nil
 	}
 	if value == nil {
-		return fmt.Errorf("%s: unexpected null", location)
+		return AtSourcePath(location, errors.New("unexpected null"))
 	}
 	if typ.Kind() == reflect.Pointer {
 		return checkMembers(value, typ.Elem(), location)
@@ -333,7 +410,7 @@ func checkMembers(value any, typ reflect.Type, location string) error {
 	case reflect.Struct:
 		props, ok := value.(document)
 		if !ok {
-			return fmt.Errorf("%s: expected an object", location)
+			return AtSourcePath(location, errors.New("expected an object"))
 		}
 		fields := make(map[string]reflect.Type, typ.NumField())
 		for field := range typ.Fields() {
@@ -344,7 +421,7 @@ func checkMembers(value any, typ reflect.Type, location string) error {
 			child := location + "/" + escapePointer(k)
 			field, ok := fields[k]
 			if !ok {
-				return fmt.Errorf("%s: unknown member", child)
+				return AtSourcePath(child, errors.New("unknown member"))
 			}
 			if err := checkMembers(props[k], field, child); err != nil {
 				return err
@@ -353,17 +430,36 @@ func checkMembers(value any, typ reflect.Type, location string) error {
 	case reflect.Map:
 		props, ok := value.(document)
 		if !ok {
-			return fmt.Errorf("%s: expected an object", location)
+			return AtSourcePath(location, errors.New("expected an object"))
 		}
 		for _, k := range slices.Sorted(maps.Keys(props)) {
 			if err := checkMembers(props[k], typ.Elem(), location+"/"+escapePointer(k)); err != nil {
 				return err
 			}
 		}
+	case reflect.String:
+		if typ.Implements(reflect.TypeFor[json.Unmarshaler]()) || reflect.PointerTo(typ).Implements(reflect.TypeFor[json.Unmarshaler]()) {
+			return nil
+		}
+		if _, ok := value.(string); !ok {
+			return AtSourcePath(location, errors.New("expected a string"))
+		}
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		n, ok := value.(json.Number)
+		if !ok {
+			return AtSourcePath(location, errors.New("expected an integer"))
+		}
+		if _, err := strconv.ParseInt(string(n), 10, typ.Bits()); err != nil {
+			return AtSourcePath(location, errors.New("expected an in-range integer"))
+		}
+	case reflect.Bool:
+		if _, ok := value.(bool); !ok {
+			return AtSourcePath(location, errors.New("expected a boolean"))
+		}
 	case reflect.Slice:
 		values, ok := value.([]any)
 		if !ok {
-			return fmt.Errorf("%s: expected an array", location)
+			return AtSourcePath(location, errors.New("expected an array"))
 		}
 		for i, v := range values {
 			if err := checkMembers(v, typ.Elem(), location+"/"+strconv.Itoa(i)); err != nil {

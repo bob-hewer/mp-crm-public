@@ -6,8 +6,8 @@ import (
 	"maps"
 	"slices"
 
+	"mpcrm/internal/core/access"
 	"mpcrm/internal/core/metadata"
-	"mpcrm/internal/iam"
 )
 
 type Ref struct{ Object, ID string }
@@ -58,7 +58,7 @@ func hasValueCodec(t metadata.FieldType) bool {
 	}
 	return true
 }
-func readable(c *metadata.Catalog, p iam.Principal, object, key string, f metadata.Field, t metadata.FieldType) bool {
+func readable(c *metadata.Catalog, p access.Principal, object, key string, f metadata.Field, t metadata.FieldType) bool {
 	if !hasValueCodec(t) || !c.FieldUse(object, key).Visible || f.IsCredential() || flag(f, "hidden") || flag(f, "archived") || flag(f, "deleted") || p.KeyID != "" && !apiAllows(f, "read") {
 		return false
 	}
@@ -69,18 +69,18 @@ func readable(c *metadata.Catalog, p iam.Principal, object, key string, f metada
 	}
 	return false
 }
-func ReadableField(c *metadata.Catalog, p iam.Principal, object, key string) bool {
+func ReadableField(c *metadata.Catalog, p access.Principal, object, key string) bool {
 	f, t, ok := c.RecordField(object, key)
 	return ok && readable(c, p, object, key, f, t)
 }
-func WritableField(c *metadata.Catalog, p iam.Principal, object, key string, create bool) bool {
+func WritableField(c *metadata.Catalog, p access.Principal, object, key string, create bool) bool {
 	f, t, ok := c.RecordField(object, key)
 	if !ok {
 		return false
 	}
 	return writable(c, p, object, key, f, t, create)
 }
-func writable(c *metadata.Catalog, p iam.Principal, object, key string, f metadata.Field, t metadata.FieldType, create bool) bool {
+func writable(c *metadata.Catalog, p access.Principal, object, key string, f metadata.Field, t metadata.FieldType, create bool) bool {
 	if !hasValueCodec(t) || !c.FieldUse(object, key).Visible || f.IsCredential() || flag(f, "hidden") || flag(f, "archived") || flag(f, "deleted") || flag(f, "systemManaged") || p.KeyID != "" && !apiAllows(f, "write") {
 		return false
 	}
@@ -110,11 +110,11 @@ func writable(c *metadata.Catalog, p iam.Principal, object, key string, f metada
 
 // DecodeValues translates a command without a record identity (e.g. validation
 // of a field editor). Graph saves use DecodeValuesFor to retain the draft UUID.
-func DecodeValues(c *metadata.Catalog, p iam.Principal, object string, values map[string]any, create bool) (Input, error) {
+func DecodeValues(c *metadata.Catalog, p access.Principal, object string, values map[string]any, create bool) (Input, error) {
 	return DecodeValuesFor(c, p, Ref{Object: object}, values, create)
 }
 
-func DecodeValuesFor(c *metadata.Catalog, p iam.Principal, ref Ref, values map[string]any, create bool) (Input, error) {
+func DecodeValuesFor(c *metadata.Catalog, p access.Principal, ref Ref, values map[string]any, create bool) (Input, error) {
 	in, err := decodeCommand(c, p, ref, values, create, create)
 	if err != nil {
 		return Input{}, err
@@ -124,11 +124,11 @@ func DecodeValuesFor(c *metadata.Catalog, p iam.Principal, ref Ref, values map[s
 
 // DecodeDraftValues validates the explicitly edited fields of an incomplete
 // record. Only preview may use a partial result alongside field diagnostics.
-func DecodeDraftValues(c *metadata.Catalog, p iam.Principal, ref Ref, values map[string]any, create bool) (Input, error) {
+func DecodeDraftValues(c *metadata.Catalog, p access.Principal, ref Ref, values map[string]any, create bool) (Input, error) {
 	return decodeCommand(c, p, ref, values, create, false)
 }
 
-func decodeCommand(c *metadata.Catalog, p iam.Principal, ref Ref, values map[string]any, create, checkMissing bool) (Input, error) {
+func decodeCommand(c *metadata.Catalog, p access.Principal, ref Ref, values map[string]any, create, checkMissing bool) (Input, error) {
 	fields, ok := c.RecordFields(ref.Object)
 	if !ok {
 		return Input{}, ErrNotFound
@@ -170,6 +170,13 @@ func decodeCommand(c *metadata.Catalog, p iam.Principal, ref Ref, values map[str
 		if e != nil {
 			issues = append(issues, e)
 			continue
+		}
+		// ACL files identify roles by this immutable metadata identifier.
+		if ref.Object == "Role" && key == "key" {
+			if s, ok := values[key].(string); !ok || !metadata.ValidRoleKey(s) {
+				issues = append(issues, issue(key, "invalid_role_key"))
+				continue
+			}
 		}
 		out.Values[key] = value
 		value.materialize(key, t, &out)

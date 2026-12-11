@@ -32,7 +32,7 @@ func TestSystemUserInstallationAndReplay(t *testing.T) {
 	}
 	apply := func() {
 		t.Helper()
-		if _, err := migrations.Apply(ctx, pool, model, def, schema.CheckTransition, reconcileSystemUser); err != nil {
+		if _, err := (migrations.Executor{Pool: pool, Reconcile: reconcileSystemUser}).Apply(ctx, schema.Publication{Model: model, Definition: def, CheckTransition: schema.CheckTransition}); err != nil {
 			t.Fatal(err)
 		}
 	}

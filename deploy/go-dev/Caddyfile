@@ -7,6 +7,9 @@
 	handle @crm {
 		@api path /api /api/*
 		handle @api {
+			# This is the ingress proxy. Its reverse_proxy handler supplies
+			# the TCP client address in a fresh X-Forwarded-For header.
+			request_header -X-Forwarded-For
 			reverse_proxy server:3200
 		}
 

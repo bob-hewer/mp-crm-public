@@ -1,0 +1,9 @@
+{
+  "FormatVersion": 1,
+  "RevisionVersion": 1,
+  "$actions": ["create", "read", "delete"],
+  "general": {
+    "create": {},
+    "read": {}
+  }
+}

@@ -1,0 +1,282 @@
+package postgres
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"mpcrm/internal/core/access"
+	"mpcrm/internal/core/jobs"
+	"mpcrm/internal/core/jobs/bulk"
+	"mpcrm/internal/core/records/identity"
+	"mpcrm/internal/utils/jsonutil"
+)
+
+const jobNamespace = "mpcrm_jobs"
+const jobSchema = `CREATE SCHEMA mpcrm_jobs;
+ CREATE TABLE mpcrm_jobs.groups(id text PRIMARY KEY,enabled boolean NOT NULL DEFAULT true,
+ cron text NOT NULL DEFAULT '',timezone text NOT NULL DEFAULT 'UTC',next_run timestamptz,cutoff timestamptz,last_claim timestamptz);
+ CREATE TABLE mpcrm_jobs.queues(id uuid PRIMARY KEY DEFAULT pg_catalog.gen_random_uuid(),group_id text NOT NULL REFERENCES mpcrm_jobs.groups, created_at timestamptz NOT NULL DEFAULT clock_timestamp());
+ CREATE INDEX queues_by_group ON mpcrm_jobs.queues(group_id);
+ CREATE TABLE mpcrm_jobs.jobs(id uuid PRIMARY KEY DEFAULT pg_catalog.gen_random_uuid(),group_id text NOT NULL REFERENCES mpcrm_jobs.groups,kind text NOT NULL,
+ subject_id text NOT NULL,dedup_key text NOT NULL,payload json NOT NULL CHECK(octet_length(payload::text)<=1048576),payload_digest bytea,
+ checkpoint json CHECK(octet_length(checkpoint::text)<=1048576),processed bigint NOT NULL DEFAULT 0 CHECK(processed>=0),
+ state text NOT NULL DEFAULT 'queued' CHECK(state IN ('queued','running','succeeded','failed')),queue_id uuid REFERENCES mpcrm_jobs.queues,
+ token text,lease_until timestamptz,attempts integer NOT NULL DEFAULT 0,admitted boolean NOT NULL DEFAULT false,
+ last_error text NOT NULL DEFAULT '',last_failure_at timestamptz,
+ requested_start timestamptz,due timestamptz NOT NULL DEFAULT clock_timestamp(),created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+ CHECK((state='running')=(token IS NOT NULL)),CHECK((state='running')=(lease_until IS NOT NULL)),CHECK(state<>'running' OR queue_id IS NOT NULL));
+ CREATE UNIQUE INDEX jobs_active_dedup ON mpcrm_jobs.jobs(group_id,kind,subject_id,dedup_key) WHERE dedup_key<>'' AND state IN ('queued','running');
+ CREATE UNIQUE INDEX jobs_active_lane ON mpcrm_jobs.jobs(queue_id) WHERE state='running';
+ CREATE INDEX jobs_due ON mpcrm_jobs.jobs(group_id,kind,due,id) WHERE state='queued';
+ CREATE INDEX jobs_expired ON mpcrm_jobs.jobs(group_id,lease_until) WHERE state='running';
+ CREATE INDEX jobs_history ON mpcrm_jobs.jobs(created_at DESC,id DESC);
+ CREATE TABLE mpcrm_jobs.results(job_id uuid NOT NULL REFERENCES mpcrm_jobs.jobs,page bigint NOT NULL,data json NOT NULL CHECK(octet_length(data::text)<=1048576),PRIMARY KEY(job_id,page));
+ CREATE TABLE mpcrm_jobs.import_pages(job_id uuid NOT NULL REFERENCES mpcrm_jobs.jobs ON DELETE CASCADE,
+ ordinal integer NOT NULL CHECK(ordinal>=0),data json NOT NULL CHECK(octet_length(data::text)<=1048576),PRIMARY KEY(job_id,ordinal));
+ CREATE TABLE mpcrm_jobs.schedules(id uuid PRIMARY KEY DEFAULT pg_catalog.gen_random_uuid(),group_id text NOT NULL REFERENCES mpcrm_jobs.groups,kind text NOT NULL,subject_id text NOT NULL,
+ cron text NOT NULL,timezone text NOT NULL,enabled boolean NOT NULL,payload json NOT NULL CHECK(octet_length(payload::text)<=1048576),next_run timestamptz);
+ CREATE INDEX scheduled_runs_due ON mpcrm_jobs.schedules(next_run,id) WHERE enabled;
+ INSERT INTO mpcrm_jobs.groups(id) VALUES('workflows'),('webhooks'),('mail'),('bulk'),('storage');
+ INSERT INTO mpcrm_jobs.queues(group_id) SELECT id FROM mpcrm_jobs.groups UNION ALL SELECT 'workflows';`
+
+// Keep the originating schedule ID with its run even after the schedule is deleted.
+// Earlier installations cannot reconstruct provenance from an owner, kind and time.
+const jobHistorySchema = `ALTER TABLE mpcrm_jobs.jobs ADD COLUMN schedule_id uuid;
+ CREATE INDEX jobs_owner_history ON mpcrm_jobs.jobs(subject_id,created_at DESC,id DESC) WHERE group_id='bulk';
+ CREATE INDEX jobs_schedule_history ON mpcrm_jobs.jobs(subject_id,schedule_id,created_at DESC,id DESC) WHERE schedule_id IS NOT NULL;`
+
+type JobRepository struct {
+	db           pgConnection
+	catalog      catalogSnapshot
+	readOnly     bool
+	adminSubject string
+}
+
+var _ jobs.Store = (*JobRepository)(nil)
+var _ jobs.Administration = (*JobRepository)(nil)
+
+func (s *Service) OpenJobs(ctx context.Context) (*JobRepository, error) {
+	r := &JobRepository{db: s.sessionPool}
+	err := pgx.BeginFunc(ctx, r.db, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `SET LOCAL search_path=pg_catalog; SELECT pg_advisory_xact_lock(hashtextextended('mpcrm_jobs.schema',0))`); err != nil {
+			return err
+		}
+		var installed bool
+		if err := tx.QueryRow(ctx, `SELECT to_regnamespace('mpcrm_jobs') IS NOT NULL`).Scan(&installed); err != nil {
+			return err
+		}
+		if installed {
+			// Do not replace missing jobs or reset the operator's settings on restart.
+			var hasHistory bool
+			if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM pg_attribute WHERE attrelid='mpcrm_jobs.jobs'::regclass AND attname='schedule_id' AND NOT attisdropped)`).Scan(&hasHistory); err != nil {
+				return err
+			}
+			if !hasHistory {
+				if _, err := tx.Exec(ctx, jobHistorySchema); err != nil {
+					return err
+				}
+			}
+			_, err := tx.Exec(ctx, `SELECT g.id,q.id,j.id,j.payload_digest,j.requested_start,s.id,r.page,i.ordinal FROM mpcrm_jobs.groups g,mpcrm_jobs.queues q,mpcrm_jobs.jobs j,mpcrm_jobs.schedules s,mpcrm_jobs.results r,mpcrm_jobs.import_pages i LIMIT 0`)
+			return err
+		}
+		if _, err := tx.Exec(ctx, jobSchema+jobHistorySchema); err != nil {
+			return err
+		}
+		var now time.Time
+		if err := tx.QueryRow(ctx, `SELECT clock_timestamp()`).Scan(&now); err != nil {
+			return err
+		}
+		next, err := jobs.Next("*/5 * * * *", "UTC", now)
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, `UPDATE mpcrm_jobs.groups SET cron='*/5 * * * *',next_run=$1 WHERE id='mail'`, next)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return r, nil
+}
+
+func (r *JobRepository) WithCatalog(snapshot catalogSnapshot) *JobRepository {
+	out := *r
+	out.catalog = snapshot
+	return &out
+}
+func (r *JobRepository) WithSettingsAccess(ctx context.Context, p access.Principal, action string, fn func(jobs.Administration) error) error {
+	if fn == nil {
+		return jobs.ErrInvalid
+	}
+	if action != "read" && action != "update" {
+		return access.ErrForbidden
+	}
+	return pgx.BeginFunc(ctx, r.db, func(tx pgx.Tx) error {
+		if err := requireSettings(ctx, tx, r.catalog, p, "jobs", action, access.ErrForbidden); err != nil {
+			return err
+		}
+		scoped := *r
+		scoped.db = tx
+		scoped.readOnly = action == "read"
+		scoped.adminSubject = p.SubjectID
+		return fn(&scoped)
+	})
+}
+func jobError(err error) error {
+	if errors.Is(err, pgx.ErrNoRows) {
+		return jobs.ErrNotFound
+	}
+	var pe *pgconn.PgError
+	if errors.As(err, &pe) {
+		switch pe.Code {
+		case "23503":
+			return jobs.ErrNotFound
+		case "23505":
+			return jobs.ErrConflict
+		case "22P02", "22003", "22021", "22P05", "23514":
+			return jobs.ErrInvalid
+		}
+	}
+	return err
+}
+func jobField(s string, max int, empty bool) bool {
+	return len(s) <= max && (empty || s != "") && strings.IndexByte(s, 0) < 0 && utf8.ValidString(s)
+}
+
+const maxJobJSON = 1 << 20
+
+func validJobJSON(b json.RawMessage) bool {
+	return len(b) <= maxJobJSON && (len(b) == 0 || json.Valid(b))
+}
+
+// Keep the submitted representation for readers. Hash a strict, stable encoding
+// only for active deduplication: object order and whitespace are immaterial,
+// while numbers retain their exact spelling and are never expanded.
+func jobInput(raw json.RawMessage, deduplicate bool) (json.RawMessage, []byte, error) {
+	if len(raw) == 0 {
+		raw = json.RawMessage(`{}`)
+	}
+	if len(raw) > maxJobJSON {
+		return nil, nil, jobs.ErrInvalid
+	}
+	value, err := jsonutil.ParseValue(raw)
+	if err != nil {
+		return nil, nil, jobs.ErrInvalid
+	}
+	if !deduplicate {
+		return raw, nil, nil
+	}
+	canonical, err := json.Marshal(value)
+	if err != nil {
+		return nil, nil, jobs.ErrInvalid
+	}
+	h := sha256.Sum256(canonical)
+	return raw, h[:], nil
+}
+
+const expiredJob = `state='running' AND lease_until<=statement_timestamp()`
+const visibleJobState = `CASE WHEN ` + expiredJob + ` THEN 'queued' ELSE state END`
+const jobBaseFields = `id::text,group_id,kind,subject_id,CASE WHEN ` + expiredJob + ` THEN '' ELSE coalesce(queue_id::text,'') END,` + visibleJobState + `,attempts,processed,created_at,last_error,last_failure_at,coalesce(schedule_id::text,'')`
+
+func jobFields(j *jobs.Job) []any {
+	return []any{&j.ID, &j.Group, &j.Kind, &j.SubjectID, &j.QueueID, &j.State, &j.Attempts, &j.Processed, &j.CreatedAt, &j.LastError, &j.LastFailureAt, &j.ScheduleID}
+}
+func readJob(row pgx.Row) (jobs.Job, error) {
+	var j jobs.Job
+	err := row.Scan(jobFields(&j)...)
+	return j, jobError(err)
+}
+
+// PostgreSQL timestamps have microsecond precision. A zero value means that
+// the producer did not request a specific time, including for deduplication.
+func requestedStart(when time.Time) *time.Time {
+	if when.IsZero() {
+		return nil
+	}
+	u := when.UTC().Truncate(time.Microsecond)
+	return &u
+}
+
+func (r *JobRepository) Enqueue(ctx context.Context, req jobs.Request) (jobs.Job, error) {
+	var j jobs.Job
+	err := pgx.BeginFunc(ctx, r.db, func(tx pgx.Tx) error { var err error; j, err = EnqueueJobTx(ctx, tx, req); return err })
+	return j, err
+}
+
+// EnqueueJobTx joins the producer's transaction. Active deduplication is scoped
+// by owner and kind. Immutable input cannot change on a repeated submission.
+func EnqueueJobTx(ctx context.Context, tx pgx.Tx, req jobs.Request) (jobs.Job, error) {
+	if !jobField(req.Group, 64, false) || !jobField(req.Kind, 128, false) || !jobField(req.SubjectID, 128, true) || !jobField(req.DedupKey, 512, true) {
+		return jobs.Job{}, jobs.ErrInvalid
+	}
+	payload, digest, err := jobInput(req.Payload, req.DedupKey != "")
+	if err != nil {
+		return jobs.Job{}, err
+	}
+	var j jobs.Job
+	err = tx.QueryRow(ctx, `INSERT INTO mpcrm_jobs.jobs AS existing(group_id,kind,subject_id,dedup_key,payload,requested_start,due,payload_digest) VALUES($1,$2,$3,$4,$5,$6,greatest(clock_timestamp(),$6::timestamptz),$7)
+ ON CONFLICT(group_id,kind,subject_id,dedup_key) WHERE dedup_key<>'' AND state IN ('queued','running')
+ DO UPDATE SET dedup_key=existing.dedup_key WHERE existing.payload_digest=excluded.payload_digest AND existing.requested_start IS NOT DISTINCT FROM excluded.requested_start RETURNING `+jobBaseFields, req.Group, req.Kind, req.SubjectID, req.DedupKey, payload, requestedStart(req.NotBefore), digest).Scan(jobFields(&j)...)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return j, jobs.ErrConflict
+	}
+	return j, jobError(err)
+}
+func (r *JobRepository) GetJob(ctx context.Context, id string) (jobs.Job, error) {
+	if !identity.Valid(id) {
+		return jobs.Job{}, jobs.ErrNotFound
+	}
+	return readJob(r.db.QueryRow(ctx, `SELECT `+jobBaseFields+` FROM mpcrm_jobs.jobs WHERE id=$1`, id))
+}
+func (r *JobRepository) GetOwnedJob(ctx context.Context, id, owner string) (jobs.Job, error) {
+	if owner == "" || !identity.Valid(id) {
+		return jobs.Job{}, jobs.ErrNotFound
+	}
+	return readJob(r.db.QueryRow(ctx, `SELECT `+jobBaseFields+` FROM mpcrm_jobs.jobs WHERE id=$1 AND subject_id=$2`, id, owner))
+}
+
+// ListOwnedBulkJobs covers the owner's manual and scheduled runs. No private input
+// or checkpoint is loaded for monitoring, including for large streamed imports.
+func (r *JobRepository) ListOwnedBulkJobs(ctx context.Context, owner, scheduleID string, limit, offset int) ([]jobs.Job, error) {
+	if owner == "" || (scheduleID != "" && !identity.Valid(scheduleID)) || limit < 1 || limit > 100 || offset < 0 || offset > 1_000_000 {
+		return nil, jobs.ErrInvalid
+	}
+	query := `SELECT ` + jobBaseFields + ` FROM mpcrm_jobs.jobs WHERE subject_id=$1 AND group_id='bulk' AND kind IN ($2,$3)`
+	args := []any{owner, bulk.ImportKind, bulk.ExportKind, limit, offset}
+	if scheduleID != "" {
+		query += " AND schedule_id=$6"
+		args = append(args, scheduleID)
+	}
+	rows, err := r.db.Query(ctx, query+" ORDER BY created_at DESC,id DESC LIMIT $4 OFFSET $5", args...)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (jobs.Job, error) { return readJob(row) })
+}
+func (r *JobRepository) JobResult(ctx context.Context, id, owner string, after int64, limit int) ([]jobs.ResultPage, error) {
+	if after < 0 || limit < 0 || limit > 100 {
+		return nil, jobs.ErrInvalid
+	}
+	if limit == 0 {
+		limit = 1
+	}
+	j, err := r.GetOwnedJob(ctx, id, owner)
+	if err != nil {
+		return nil, err
+	}
+	if j.State != "succeeded" {
+		return nil, jobs.ErrConflict
+	}
+	rows, err := r.db.Query(ctx, `SELECT page,data FROM mpcrm_jobs.results WHERE job_id=$1 AND page>$2 ORDER BY page LIMIT $3`, id, after, limit)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[jobs.ResultPage])
+}

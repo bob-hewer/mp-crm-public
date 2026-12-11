@@ -120,21 +120,12 @@ func (t *recordTx) persistGraph(input *records.Graph, refreshAll bool) (map[reco
 			if !ok {
 				return nil, records.ErrInvalid
 			}
-			act := "update"
-			if r.IsDraft() {
-				act = "create"
-			}
 			// A misspelled field supplied by this caller discloses no stored
 			// value. For real fields, verify access on the addressed row.
 			if _, _, ok := t.cat.RecordField(ref.Object, problem.Field); !ok {
 				continue
 			}
-			if r.IsDraft() {
-				err = t.checkFields(ref.Object, t.decisions[ref.Object], act, anyScope, []string{problem.Field})
-			} else {
-				err = t.checkAccess(ref, act, []string{problem.Field})
-			}
-			if err != nil {
+			if err := t.checkGraphFields(graph, r, []string{problem.Field}); err != nil {
 				return nil, err
 			}
 		}
@@ -144,16 +135,10 @@ func (t *recordTx) persistGraph(input *records.Graph, refreshAll bool) (map[reco
 	root := graph.Root().Ref()
 	g := t.newGraph(root)
 	for _, rec := range graph.Records() {
-		ref, act := rec.Ref(), "update"
+		ref := rec.Ref()
 		data := values[ref]
 		fields := t.writtenFields(ref.Object, data)
-		if rec.IsDraft() {
-			act = "create"
-			err = t.checkFields(ref.Object, t.decisions[ref.Object], act, anyScope, fields)
-		} else {
-			err = t.checkAccess(ref, act, fields)
-		}
-		if err != nil {
+		if err := t.checkGraphFields(graph, rec, fields); err != nil {
 			return nil, err
 		}
 		g.nodes[ref.ID] = &plannedRecord{ref: ref, create: rec.IsDraft(), data: data}

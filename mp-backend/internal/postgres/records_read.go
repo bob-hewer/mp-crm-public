@@ -10,7 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
-	"mpcrm/internal/jsonutil"
+	"mpcrm/internal/utils/jsonutil"
 )
 
 // members reads the same physical FK or edge table for either public endpoint.
@@ -92,22 +92,22 @@ func (t *recordTx) linkItems(ids []string, object, field string, attrs []metadat
 			}
 		}
 		labelColumn := "NULL::text"
-		if title != "" && records.ReadableField(t.cat, t.actor, obj, title) && t.cat.AttributeUse(obj, title).Visible && decision.permitsValue("read", anyScope, title, title) {
+		if title != "" && records.ReadableField(t.cat, t.actor, obj, title) && t.cat.AttributeUse(obj, title).Visible && decision.PermitsValue("read", metadata.AnyScope, title, title) {
 			labelColumn = "o." + attr(title)
 		}
 		args := []any{sortedKeys(grouped[obj])}
-		mask := t.scopeExpr(obj, decision, "read", &args)
+		mask := t.scopeExpr(obj, decision, decision.RequiredScopes("read"), &args)
 		rows, err := t.Query(t.ctx, "SELECT o.id::text,"+labelColumn+","+mask+" FROM "+objectTable(obj)+" o WHERE o.id IN (SELECT unnest($1::text[])::uuid)", args...)
 		if err != nil {
 			return nil, err
 		}
 		var id string
 		var label *string
-		var matched rowScopes
+		var matched metadata.RowScopes
 		_, err = pgx.ForEachRow(rows, []any{&id, &label, &matched}, func() error {
-			if decision.permits("read", matched, "") {
+			if decision.Permits("read", matched, "") {
 				visible[id] = true
-				if title != "" && decision.permitsValue("read", matched, title, title) {
+				if title != "" && decision.PermitsValue("read", matched, title, title) {
 					names[id] = label
 				}
 			}
@@ -164,7 +164,7 @@ func (t *recordTx) readRecord(ref records.Ref, warnings bool) (records.Row, erro
 type recordPageRow struct {
 	row    records.Row
 	values map[string]any
-	scopes rowScopes
+	scopes metadata.RowScopes
 }
 
 func (t *recordTx) readMany(object string, ids []string) ([]records.Row, error) {
@@ -183,11 +183,11 @@ func (t *recordTx) projectRows(object string, ids []string, warnings bool) ([]re
 	keys := []string{}
 	d := t.decisions[object]
 	args := []any{ids, object}
-	mask := t.scopeExpr(object, d, "read", &args)
+	mask := t.scopeExpr(object, d, d.RequiredScopes("read"), &args)
 	expr := []string{"o.id::text", "COALESCE(l.version,1)", mask}
 	columns := map[string]bool{}
 	for _, a := range t.cat.Attributes(object) {
-		if !d.permits("read", anyScope, a.Field) || !records.ReadableField(t.cat, t.actor, object, a.Field) || !t.cat.AttributeUse(object, a.Key).Visible || a.Kind == "result" {
+		if !d.Permits("read", metadata.AnyScope, a.Field) || !records.ReadableField(t.cat, t.actor, object, a.Field) || !t.cat.AttributeUse(object, a.Key).Visible || a.Kind == "result" {
 			continue
 		}
 		ft := t.defs.FieldTypes[obj.Fields[a.Field].Type]
@@ -213,7 +213,7 @@ func (t *recordTx) projectRows(object string, ids []string, warnings bool) ([]re
 		keys = append(keys, k)
 		expr = append(expr, "to_jsonb("+col+")")
 	}
-	q := "SELECT " + strings.Join(expr, ",") + " FROM " + objectTable(object) + " o JOIN " + accountIdentities + " i ON i.id=o.id AND i.object_key=$2 LEFT JOIN " + lifecycle + " l ON l.id=o.id WHERE o.id IN (SELECT unnest($1::text[])::uuid) AND " + activeClause(object) + fmt.Sprintf(" AND (%s & %d) <> 0 ORDER BY o.id", mask, d.scopes("read"))
+	q := "SELECT " + strings.Join(expr, ",") + " FROM " + objectTable(object) + " o JOIN " + accountIdentities + " i ON i.id=o.id AND i.object_key=$2 LEFT JOIN " + lifecycle + " l ON l.id=o.id WHERE o.id IN (SELECT unnest($1::text[])::uuid) AND " + activeClause(object) + fmt.Sprintf(" AND (%s & %d) <> 0 ORDER BY o.id", mask, d.Scopes("read"))
 	rows, err := t.Query(t.ctx, q, args...)
 	if err != nil {
 		return nil, err
@@ -249,7 +249,7 @@ func (t *recordTx) projectRows(object string, ids []string, warnings bool) ([]re
 		if t.defs.FieldTypes[obj.Fields[field].Type].Relation != "" {
 			allowed := make([]string, 0, len(scanned))
 			for _, r := range scanned {
-				if d.permits("read", r.scopes, field) {
+				if d.Permits("read", r.scopes, field) {
 					allowed = append(allowed, r.row.ID)
 				}
 			}
@@ -268,7 +268,7 @@ func (t *recordTx) projectRows(object string, ids []string, warnings bool) ([]re
 		loaded := records.AuthorizedValues{}
 		values := r.values
 		for _, field := range sortedKeys(attrs) {
-			if !d.permits("read", r.scopes, field) {
+			if !d.Permits("read", r.scopes, field) {
 				continue
 			}
 			ft := t.defs.FieldTypes[obj.Fields[field].Type]
@@ -312,7 +312,7 @@ func (t *recordTx) projectRows(object string, ids []string, warnings bool) ([]re
 				loaded[field] = []records.Item{item}
 			}
 		}
-		wire, err := t.projector.ProjectFields(object, loaded, func(field, attribute string) bool { return d.permitsValue("read", r.scopes, field, attribute) })
+		wire, err := t.projector.ProjectFields(object, loaded, func(field, attribute string) bool { return d.PermitsValue("read", r.scopes, field, attribute) })
 		if err != nil {
 			return nil, err
 		}

@@ -1,0 +1,120 @@
+package main
+
+// These are the wire projections returned by the browser handlers. The
+// scheduler's internal Job and the adapter configuration contain private data.
+func jobAndStorageSchemas() map[string]obj {
+	stringType := obj{"type": "string"}
+	boolean := obj{"type": "boolean"}
+	count := obj{"type": "integer", "minimum": 0}
+	uuid := obj{"type": "string", "format": "uuid"}
+	nullableTime := obj{"type": []string{"string", "null"}, "format": "date-time"}
+	purpose := obj{"enum": []string{"files", "backups", "logs"}}
+	adapter := obj{"enum": []string{"local", "s3", "webdav", "google_drive", "yandex_disk"}}
+	state := obj{"enum": []string{"queued", "running", "succeeded", "failed"}}
+	dt := obj{"type": "string", "format": "date-time"}
+	batch := obj{"type": "integer", "minimum": 1, "maximum": 100, "default": 50}
+	object := func(props obj, required ...string) obj {
+		return obj{"type": "object", "properties": props, "required": required, "additionalProperties": false}
+	}
+	config := func(create bool) obj {
+		props := obj{"type": adapter, "root": stringType, "options": obj{"type": "object", "writeOnly": true, "additionalProperties": stringType, "description": "Adapter-specific connection settings. Consult the storage adapter guide for required options and credentials."}}
+		if create {
+			props["name"] = stringType
+			return object(props, "name", "type")
+		}
+		return object(props, "type")
+	}
+	binding := func(withPurpose bool) obj {
+		props := obj{"primaryId": stringType, "replicaId": obj{"type": []string{"string", "null"}}}
+		if withPurpose {
+			props["purpose"] = purpose
+			return object(props, "purpose", "primaryId", "replicaId")
+		}
+		return object(props, "primaryId", "replicaId")
+	}
+	folderInput := func(create bool) obj {
+		variants := []obj{}
+		for _, kind := range []string{"google_drive", "yandex_disk"} {
+			opts := object(obj{"service_account_credentials": stringType}, "service_account_credentials")
+			if kind == "yandex_disk" {
+				opts = object(obj{"access_token": stringType, "user_id": stringType}, "access_token")
+			}
+			opts["writeOnly"] = true
+			props := obj{"type": obj{"const": kind}, "options": opts, "parent": stringType}
+			required := []string{"type", "options"}
+			if create {
+				props["name"] = stringType
+				required = append(required, "name")
+			} else {
+				props["cursor"] = stringType
+			}
+			variants = append(variants, object(props, required...))
+		}
+		return obj{"oneOf": variants}
+	}
+	return map[string]obj{
+		"StorageFolderList": folderInput(false), "StorageFolderCreate": folderInput(true),
+		"StorageFolder":          object(obj{"id": stringType, "name": stringType}, "id", "name"),
+		"StorageFolderPage":      object(obj{"folders": obj{"type": "array", "items": ref("StorageFolder")}, "nextCursor": stringType}, "folders"),
+		"StorageConnectionInput": config(true), "StorageCredentials": config(false), "StorageSelection": binding(false), "StorageAssignment": binding(true),
+		"StorageConnection": object(obj{"id": stringType, "name": stringType, "type": adapter}, "id", "name", "type"),
+		"JobGroupSettings":  object(obj{"cron": stringType, "timezone": stringType, "enabled": boolean}, "cron", "enabled"),
+		"JobGroup":          object(obj{"id": stringType, "cron": stringType, "timezone": stringType, "enabled": boolean, "queues": count, "nextRun": nullableTime}, "id", "cron", "timezone", "enabled", "queues", "nextRun"),
+		"JobQueue":          object(obj{"id": uuid, "group": stringType, "jobId": uuid}, "id", "group"),
+		"JobStatistics":     object(obj{"group": stringType, "queued": count, "running": count, "succeeded": count, "failed": count, "oldestAgeSeconds": count, "oldestQueuedAt": dt}, "group", "queued", "running", "succeeded", "failed", "oldestAgeSeconds"),
+		"JobRun":            object(obj{"id": uuid, "scheduleId": uuid, "queueId": uuid, "group": stringType, "kind": stringType, "state": state, "attempts": count, "processed": count, "createdAt": dt, "lastError": stringType, "lastFailureAt": dt}, "id", "group", "kind", "state", "attempts", "processed", "createdAt"),
+		"JobSchedule":       object(obj{"id": uuid, "group": stringType, "kind": stringType, "subjectId": stringType, "cron": stringType, "timezone": stringType, "enabled": boolean, "nextRun": nullableTime}, "id", "group", "kind", "subjectId", "cron", "timezone", "enabled", "nextRun"),
+		"JobScheduleInput":  object(obj{"group": obj{"const": "bulk"}, "kind": obj{"const": "record_export"}, "cron": stringType, "timezone": stringType, "enabled": boolean, "payload": ref("ExportInput")}, "group", "kind", "cron", "enabled", "payload"),
+		"ImportInput":       object(obj{"object": stringType, "batchSize": batch, "rows": obj{"type": "array", "minItems": 1, "maxItems": 10000, "items": object(obj{"values": obj{"type": "object"}}, "values")}}, "object", "rows"),
+		"ExportInput":       object(obj{"object": stringType, "batchSize": batch, "ids": obj{"type": "array", "minItems": 1, "maxItems": 10000, "uniqueItems": true, "items": uuid}}, "object"),
+		"JobResultPage":     object(obj{"number": obj{"type": []string{"integer", "null"}, "minimum": 1}, "rows": obj{"type": "array", "items": ref("Record")}}, "number", "rows"),
+	}
+}
+
+func addJobOrStorageSuccess(r endpoint, success obj) {
+	var schema string
+	var list bool
+	switch r.path {
+	case "/admin/storage/folders/list":
+		schema = "StorageFolderPage"
+	case "/admin/storage/folders/create":
+		schema = "StorageFolder"
+	case "/admin/storage/connections":
+		schema = "StorageConnection"
+		list = r.method == "GET"
+	case "/admin/storage/assignments":
+		schema = "StorageAssignment"
+		list = true
+	case "/admin/jobs/groups":
+		schema = "JobGroup"
+		list = true
+	case "/admin/jobs/groups/{group}/queues":
+		schema = "JobQueue"
+	case "/admin/jobs/queues":
+		schema = "JobQueue"
+		list = true
+	case "/admin/jobs/statistics":
+		schema = "JobStatistics"
+		list = true
+	case "/admin/jobs/runs", "/jobs":
+		schema = "JobRun"
+		list = true
+	case "/admin/jobs/schedules", "/admin/jobs/schedules/{id}":
+		schema = "JobSchedule"
+		list = r.method == "GET"
+	case "/jobs/imports", "/jobs/exports":
+		schema = "JobRun"
+		success["headers"] = obj{"Location": obj{"description": "Path to the owner's run summary", "schema": obj{"type": "string", "format": "uri-reference"}}}
+	case "/jobs/{id}":
+		schema = "JobRun"
+	case "/jobs/{id}/result":
+		schema = "JobResultPage"
+	}
+	if schema != "" && r.status != "204" {
+		shape := ref(schema)
+		if list {
+			shape = obj{"type": "array", "items": shape}
+		}
+		success["content"] = jsonContent(shape)
+	}
+}

@@ -2,7 +2,6 @@ package postgres
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 
@@ -30,20 +29,48 @@ func (s *Service) PublishObjectACL(ctx context.Context, c *metadata.Catalog, exp
 	return s.publishCatalog(ctx, c, false, expected, func(ctx context.Context, tx pgx.Tx) error { return validateAdminPolicy(ctx, tx, c, p, object) })
 }
 
+func (s *Service) PublishRoleDefinition(ctx context.Context, c *metadata.Catalog, expected string, p iam.Principal, key string) error {
+	return s.publishCatalog(ctx, c, false, expected, func(ctx context.Context, tx pgx.Tx) error {
+		if err := lockAdministrator(ctx, tx, p, records.ErrForbidden); err != nil {
+			return err
+		}
+		var exists bool
+		err := tx.QueryRow(ctx, "SELECT EXISTS(SELECT FROM "+objectTable("Role")+" r JOIN "+lifecycle+" l ON l.id=r.id AND l.deleted_at IS NULL WHERE r."+attr("key")+"=$1)", key).Scan(&exists)
+		if err != nil {
+			return err
+		}
+		if !exists {
+			return records.ErrNotFound
+		}
+		return nil
+	})
+}
+
+// PublishObjectDefinitions authorizes a browser definition save against the
+// previous publication while its lock is held, before the next digest is installed.
+func (s *Service) PublishObjectDefinitions(ctx context.Context, c *metadata.Catalog, expected string, p iam.Principal) error {
+	if expected == "" {
+		return metadata.ErrRevisionConflict
+	}
+	return s.publishCatalog(ctx, c, false, expected, func(ctx context.Context, tx pgx.Tx) error {
+		// The migration executor matched expected under the exclusive
+		// publication lock. Grants introduced by c cannot authorize this save.
+		prior := s.recordModel.Load()
+		if prior == nil || prior.cat.Digest() != expected {
+			return records.ErrUnavailable
+		}
+		if err := requirePublishedSettings(ctx, tx, prior.cat, p, "metadata", "update", records.ErrForbidden); err != nil {
+			return err
+		}
+		if !c.HasSameACLOverrides(prior.cat) {
+			return records.ErrForbidden
+		}
+		return nil
+	})
+}
+
 func (s *Service) publishCatalog(ctx context.Context, c *metadata.Catalog, allowInstall bool, expected string, authorize func(context.Context, pgx.Tx) error) error {
-	if c == nil {
-		return fmt.Errorf("%w: missing catalog", metadata.ErrInvalidChange)
-	}
-	model, err := schema.Project(c)
-	if err != nil {
-		return fmt.Errorf("%w: %w", metadata.ErrInvalidChange, err)
-	}
-	defs := c.Definitions()
-	definition, err := json.Marshal(defs)
-	if err != nil {
-		return fmt.Errorf("%w: %w", metadata.ErrInvalidChange, err)
-	}
-	_, err = migrations.ApplyExpected(ctx, s.sessionPool, model, definition, checkCatalogChange, func(ctx context.Context, tx pgx.Tx, first bool) error {
+	reconcile := func(ctx context.Context, tx pgx.Tx, first bool) error {
 		if first && !allowInstall {
 			return errors.New("installed CRM schema is missing; restore the database")
 		}
@@ -64,7 +91,11 @@ func (s *Service) publishCatalog(ctx context.Context, c *metadata.Catalog, allow
 				return err
 			}
 		}
+		defs := c.Definitions()
 		roles := map[string]bool{}
+		for _, id := range c.ResourceRoleIDs() {
+			roles[id] = true
+		}
 		for object := range defs.Objects {
 			policy, _ := c.ObjectACL(object)
 			for _, grant := range policy.Grants {
@@ -80,6 +111,14 @@ func (s *Service) publishCatalog(ctx context.Context, c *metadata.Catalog, allow
 		if err := ensureRecordACL(ctx, tx, c); err != nil {
 			return err
 		}
+		var priorACLRevision int64
+		if len(c.InitializedRoles()) != 0 {
+			var err error
+			priorACLRevision, err = recordACLRevision(ctx, tx)
+			if err != nil {
+				return err
+			}
+		}
 		if !first {
 			// A later edit may restore the same effective digest. A receipt must
 			// still see the intervening change of authorization.
@@ -88,11 +127,17 @@ func (s *Service) publishCatalog(ctx context.Context, c *metadata.Catalog, allow
 				return err
 			}
 			if changed {
-				return bumpRecordACLRevision(ctx, tx)
+				if err := bumpRecordACLRevision(ctx, tx); err != nil {
+					return err
+				}
 			}
 		}
-		return nil
-	}, expected)
+		if err := completeRolePublication(ctx, tx, c, expected, priorACLRevision); err != nil {
+			return err
+		}
+		return storeCatalogSources(ctx, tx, c)
+	}
+	err := schema.Publish(ctx, c, expected, migrations.Executor{Pool: s.sessionPool, Reconcile: reconcile}.Apply)
 	switch {
 	case !allowInstall && errors.Is(err, migrations.ErrMissingPublication):
 		return errors.New("installed CRM schema is missing; restore the database")
@@ -103,17 +148,6 @@ func (s *Service) publishCatalog(ctx context.Context, c *metadata.Catalog, allow
 	default:
 		return err
 	}
-}
-
-func checkCatalogChange(previous, next []byte) error {
-	if err := schema.CheckTransition(previous, next); err != nil {
-		// A stored definition from an unsupported version is an installation failure.
-		if _, storedErr := metadata.DecodeDefinitions(previous); storedErr != nil {
-			return fmt.Errorf("unreadable accepted catalog: %w", storedErr)
-		}
-		return fmt.Errorf("%w: %w", metadata.ErrInvalidChange, err)
-	}
-	return nil
 }
 
 // CatalogPublication returns the current global digest without applying source files or DDL.

@@ -35,13 +35,14 @@ func aclFactoryFiles(t *testing.T) fstest.MapFS {
 	}
 	files["definition/objects/Invoice.json"] = &fstest.MapFile{Data: []byte(`{"fields":{"amount":{"type":"currency"}}}`)}
 	files["protection/objects/Invoice.json"] = &fstest.MapFile{Data: []byte(`{"visible":true,"objectUse":{"visible":true,"relatable":true},"fields":{"createdBy":{"visible":true}}}`)}
-	files["acl/Invoice.json"] = &fstest.MapFile{Data: []byte(`{"ownerField":"createdBy","grants":{"` + readKey + `":{"fieldAccess":{"name":false},"attributeAccess":{"amountCurrency":false}},"` + deleteKey + `":{}}}`)}
+	files["acl/objects/Invoice.json"] = &fstest.MapFile{Data: []byte(`{"ownerField":"createdBy","grants":{"` + readKey + `":{"fieldAccess":{"name":false},"attributeAccess":{"amountCurrency":false}},"` + deleteKey + `":{}}}`)}
 	return files
 }
 
-func TestFileACLInheritsAndStoresOnlyOverriddenGrantProperties(t *testing.T) {
+func TestFileACLStoresChangedRoleIndependentlyOfFactory(t *testing.T) {
 	factory := aclFactoryFiles(t)
-	inherited, err := Load(factory, nil)
+	roles := RoleKeys{"sales": roleKey}
+	inherited, err := LoadWithRoleKeys(factory, nil, roles)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -67,17 +68,17 @@ func TestFileACLInheritsAndStoresOnlyOverriddenGrantProperties(t *testing.T) {
 		t.Fatal(err)
 	}
 	var got, want map[string]any
-	if err := json.Unmarshal(diff, &got); err != nil {
+	if err := json.Unmarshal([]byte(policyMembers(t, diff)), &got); err != nil {
 		t.Fatal(err)
 	}
-	if err := json.Unmarshal([]byte(`{"grants":{"`+deleteKey+`":null,"`+readKey+`":{"attributeAccess":{"amountCurrency":null},"fields":[]}}}`), &want); err != nil {
+	if err := json.Unmarshal([]byte(`{"sales":{"read":{"all":{"fieldAccess":{"name":"none"},"fields":[]}}}}`), &want); err != nil {
 		t.Fatal(err)
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("override %#v want %#v", got, want)
 	}
-	custom := sourceFiles(map[string]string{"acl/Invoice.json": string(diff)})
-	active, err := Load(factory, custom)
+	custom := sourceFiles(map[string]string{"acl/objects/Invoice.json": string(diff)})
+	active, err := LoadWithRoleKeys(factory, custom, roles)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,19 +86,19 @@ func TestFileACLInheritsAndStoresOnlyOverriddenGrantProperties(t *testing.T) {
 	if p2.OwnerField != "createdBy" || len(p2.Grants) != len(p.Grants) || !reflect.DeepEqual(p2.Grants[len(p2.Grants)-1], r) {
 		t.Fatalf("effective %#v", p2)
 	}
-	// An untouched factory member takes later changes without editing the override.
-	factory["acl/Invoice.json"].Data = bytes.Replace(factory["acl/Invoice.json"].Data, []byte(`"name":false`), []byte(`"name":true`), 1)
-	next, err := Load(factory, custom)
+	// Future edits to this factory role cannot expand a role already customized in full.
+	factory["acl/objects/Invoice.json"].Data = bytes.Replace(factory["acl/objects/Invoice.json"].Data, []byte(`"name":false`), []byte(`"name":true`), 1)
+	next, err := LoadWithRoleKeys(factory, custom, roles)
 	if err != nil {
 		t.Fatal(err)
 	}
 	p3, _ := next.ObjectACL("Invoice")
-	if !p3.Grants[len(p3.Grants)-1].FieldAccess["name"] || next.Digest() == active.Digest() {
+	if p3.Grants[len(p3.Grants)-1].FieldAccess["name"] != AccessNone || next.Digest() != active.Digest() {
 		t.Fatal(p3, next.Digest())
 	}
-	p3.Grants[len(p3.Grants)-1].FieldAccess["name"] = false
+	p3.Grants[len(p3.Grants)-1].FieldAccess["name"] = AccessAll
 	p4, _ := next.ObjectACL("Invoice")
-	if !p4.Grants[len(p4.Grants)-1].FieldAccess["name"] {
+	if p4.Grants[len(p4.Grants)-1].FieldAccess["name"] != AccessNone {
 		t.Fatal("reader mutated active policy")
 	}
 	receipt, err := json.Marshal(next.Definitions())
@@ -107,7 +108,7 @@ func TestFileACLInheritsAndStoresOnlyOverriddenGrantProperties(t *testing.T) {
 	if bytes.Contains(receipt, []byte(roleKey)) || next.Definitions().ACLDigest == "" || fmt.Sprintf("%x", sha256.Sum256(receipt)) != next.Digest() {
 		t.Fatal("invalid schema-only receipt")
 	}
-	reset, err := LoadChanges(factory, custom, nil, map[string]json.RawMessage{"Invoice": nil})
+	reset, err := LoadChangesWithRoleKeys(factory, custom, nil, map[string]json.RawMessage{"Invoice": nil}, roles)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -161,13 +162,13 @@ func TestNormalizeOverridesRemovesInheritedFilesAndPreservesCustomFormatting(t *
 	custom := sourceFiles(map[string]string{
 		"definition/objects/User.json": `{"fields":{"name":{"type":"short_text"}}}`,
 		"definition/objects/Note.json": formatted,
-		"acl/User.json":                `{}`,
+		"acl/objects/User.json":        `{}`,
 	})
 	objs, policies, err := NormalizeOverrides(resources.Factory(), custom)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(objs) != 1 || len(policies) != 1 {
+	if len(objs) != 1 || len(policies) != 2 || policyMembers(t, policies["Note"]) != `{"$ownerField":"createdBy"}` {
 		t.Fatalf("unnecessary replacements: %v %v", objs, policies)
 	}
 	if raw, ok := objs["User"]; !ok || raw != nil {
@@ -204,11 +205,10 @@ func TestInvalidFileACLPreventsPublication(t *testing.T) {
 		`{"grants":{"` + readKey + `":{"fieldAccess":{"missingKey":true}}}}`,
 		`{"grants":{"` + readKey + `":{"fields":["name","name"]}}}`,
 		`{"grants":{"` + readKey + `":{"fields":["bogus"]}}}`,
-		`{"grants":{"` + roleKey + `/read/group":{}}}`,
 		`{"grants":{"` + readKey + `":{"extra":null}}}`,
 		`{"ownerField":"name"}`,
 	} {
-		c, err := Load(resources.Factory(), sourceFiles(map[string]string{"acl/User.json": doc}))
+		c, err := Load(resources.Factory(), sourceFiles(map[string]string{"acl/objects/User.json": doc}))
 		if err == nil || c != nil {
 			t.Fatalf("bad ACL accepted: %s", doc)
 		}

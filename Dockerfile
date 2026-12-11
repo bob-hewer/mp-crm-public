@@ -1,6 +1,7 @@
 FROM golang:1.27.5-alpine AS development
 
 ENV GOTOOLCHAIN=local CGO_ENABLED=0 GOMODCACHE=/opt/go-mod GOCACHE=/home/crm/.cache/go-build
+RUN apk add --no-cache ca-certificates rclone
 RUN addgroup -g 10001 crm && adduser -D -u 10001 -G crm crm \
     && install -d -o crm -g crm -m 0700 /run/mpcrm \
     && mkdir -p /var/lib/mpcrm

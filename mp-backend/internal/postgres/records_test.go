@@ -79,8 +79,23 @@ func recordFixture(t *testing.T, files fstest.MapFS) (*RecordRepository, *pgxpoo
 		t.Fatal(err)
 	}
 	p := iam.Principal{SubjectID: user}
-	repo := db.Records(func() *metadata.Catalog { return c })
+	read := func() *metadata.Catalog { return c }
+	repo := db.Records(read).WithRolePublication(fixtureRoleAcceptance(db, read))
 	return repo, pool, p
+}
+
+// These SQL-only fixtures install each case's chosen grants explicitly. Drive
+// the real acknowledgment transaction, keeping per-role policy choices with
+// the fixture. The app integration suite exercises the filesystem publisher.
+func fixtureRoleAcceptance(db *Service, snapshot func() *metadata.Catalog) func(context.Context) error {
+	return func(ctx context.Context) error {
+		pending, err := db.PendingRoleKeys(ctx)
+		if err != nil || len(pending) == 0 {
+			return err
+		}
+		c := snapshot()
+		return db.PublishCatalogExpected(ctx, c.WithInitializedRoles(pending, true), false, c.Digest())
+	}
 }
 
 func TestInverseRequiredMembershipAndAtomicConstraints(t *testing.T) {

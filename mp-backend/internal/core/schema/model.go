@@ -11,7 +11,6 @@ import (
 	"strings"
 
 	"mpcrm/internal/core/metadata"
-	"mpcrm/internal/migrations"
 )
 
 const IdentityTable = "record_identity"
@@ -64,16 +63,17 @@ func flag(settings map[string]json.RawMessage, key string) (bool, error) {
 
 // Project emits columns only for stored values. A polymorphic target's
 // identity row owns its type, so the record does not store a second type value.
-func Project(c *metadata.Catalog) (migrations.Model, error) {
-	m := migrations.Model{
-		Version:    migrations.RelationIndexVersion,
+func Project(c *metadata.Catalog) (Model, error) { return project(c, c.Definitions()) }
+
+func project(c *metadata.Catalog, d metadata.Definitions) (Model, error) {
+	m := Model{
+		Version:    RelationIndexVersion,
 		Tables:     map[string]map[string]string{IdentityTable: {"object_key": "text"}},
 		Required:   map[string][]string{IdentityTable: {"object_key"}},
 		References: map[string]map[string]string{},
 		Unique:     map[string][][]string{},
 		Indexes:    map[string][][]string{},
 	}
-	d := c.Definitions()
 	for _, key := range slices.Sorted(maps.Keys(d.Objects)) {
 		table := ObjectTable(key)
 		if _, exists := m.Tables[table]; exists {
@@ -156,10 +156,10 @@ func UniqueFieldConstraint(c *metadata.Catalog, object, field string) (string, b
 	if len(cols) == 0 {
 		return "", false
 	}
-	return migrations.UniqueConstraintName(ObjectTable(object), cols...), true
+	return IndexName(ObjectTable(object), "unique", cols...), true
 }
 
-func bindField(m *migrations.Model, object, key string, ft metadata.FieldType, attrs []metadata.Attribute, r metadata.Relation, settings map[string]json.RawMessage) error {
+func bindField(m *Model, object, key string, ft metadata.FieldType, attrs []metadata.Attribute, r metadata.Relation, settings map[string]json.RawMessage) error {
 	table := ObjectTable(object)
 	target := IdentityTable
 	if ft.Relation == "one" || ft.Relation == "many" {

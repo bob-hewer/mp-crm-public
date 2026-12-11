@@ -39,7 +39,7 @@ func (s *metadataSpy) View(context.Context) (metadata.ManagerView, error) {
 	s.views++
 	return metadata.ManagerView{Revision: previousRevision}, s.err
 }
-func (s *metadataSpy) Submit(_ context.Context, expected string, objects map[string]json.RawMessage) (string, error) {
+func (s *metadataSpy) SubmitAs(_ context.Context, _ iam.Principal, expected string, objects map[string]json.RawMessage) (string, error) {
 	s.submits++
 	s.expected, s.objects = expected, objects
 	return savedRevision, s.err
@@ -48,9 +48,9 @@ func (s *metadataSpy) Submit(_ context.Context, expected string, objects map[str
 func TestAdminMetadataGETAndSingleExplicitSave(t *testing.T) {
 	service := new(metadataSpy)
 	var grants int
-	h := NewRouter(origin, Providers{Sessions: new(testIAM), Metadata: service, CanManageMetadata: func(_ context.Context, p iam.Principal) (bool, error) {
+	h := NewRouter(origin, Providers{Sessions: new(testIAM), Metadata: service, CanAccessResource: func(_ context.Context, p iam.Principal, namespace, resource, action string) (bool, error) {
 		grants++
-		if p.SubjectID != "account" || p.KeyID != "" {
+		if p.SubjectID != "account" || p.KeyID != "" || namespace != "admin" || resource != "metadata" || (grants == 1 && action != "read") || (grants == 2 && action != "update") {
 			t.Fatal("wrong principal", p)
 		}
 		return true, nil
@@ -86,7 +86,7 @@ func TestAdminMetadataGuardsBeforeServiceOrBody(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			svc := new(metadataSpy)
-			h := NewRouter(origin, Providers{Sessions: new(testIAM), Metadata: svc, CanManageMetadata: func(context.Context, iam.Principal) (bool, error) {
+			h := NewRouter(origin, Providers{Sessions: new(testIAM), Metadata: svc, CanAccessResource: func(context.Context, iam.Principal, string, string, string) (bool, error) {
 				if tc.unavailable {
 					return true, errors.New("private marker")
 				}
@@ -101,7 +101,7 @@ func TestAdminMetadataGuardsBeforeServiceOrBody(t *testing.T) {
 	}
 	for _, p := range []Providers{
 		{Sessions: new(testIAM), Metadata: new(metadataSpy)},
-		{Sessions: new(testIAM), CanManageMetadata: func(context.Context, iam.Principal) (bool, error) { return true, nil }},
+		{Sessions: new(testIAM), CanAccessResource: func(context.Context, iam.Principal, string, string, string) (bool, error) { return true, nil }},
 	} {
 		h := NewRouter(origin, p)
 		if w := call(h, "GET", adminPath, "", "Cookie", h.cookie(sessionCookie, "").Name+"=signed-in"); w.Code != 503 {
@@ -111,7 +111,7 @@ func TestAdminMetadataGuardsBeforeServiceOrBody(t *testing.T) {
 }
 func TestAdminMetadataRejectsMalformedBatches(t *testing.T) {
 	service := new(metadataSpy)
-	h := NewRouter(origin, Providers{Sessions: new(testIAM), Metadata: service, CanManageMetadata: func(context.Context, iam.Principal) (bool, error) { return true, nil }})
+	h := NewRouter(origin, Providers{Sessions: new(testIAM), Metadata: service, CanAccessResource: func(context.Context, iam.Principal, string, string, string) (bool, error) { return true, nil }})
 	prefix := `{"revision":"` + previousRevision + `","objects":`
 	for _, tc := range []struct {
 		name, body, media string
@@ -139,7 +139,7 @@ func TestAdminMetadataRejectsMalformedBatches(t *testing.T) {
 }
 func TestAdminMetadataPublicationFailuresNeverExposeDiagnostics(t *testing.T) {
 	service := new(metadataSpy)
-	h := NewRouter(origin, Providers{Sessions: new(testIAM), Metadata: service, CanManageMetadata: func(context.Context, iam.Principal) (bool, error) { return true, nil }})
+	h := NewRouter(origin, Providers{Sessions: new(testIAM), Metadata: service, CanAccessResource: func(context.Context, iam.Principal, string, string, string) (bool, error) { return true, nil }})
 	for _, tc := range []struct {
 		err  error
 		want int

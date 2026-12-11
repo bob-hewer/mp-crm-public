@@ -69,11 +69,11 @@ func TestAccountRegistrationAndInvitations(t *testing.T) {
 			t.Fatal(account.id, human, err)
 		}
 	}
-	if allowed, err := repo.CanManageMetadata(ctx, admin); err != nil || !allowed {
+	if allowed, err := repo.IsAdministrator(ctx, admin); err != nil || !allowed {
 		t.Fatal(allowed, err)
 	}
 	for _, p := range []iam.Principal{{}, {SubjectID: iam.SystemUserID}, {SubjectID: id, KeyID: "api-key"}, {SubjectID: "bad"}} {
-		if allowed, err := repo.CanManageMetadata(ctx, p); err != nil || allowed {
+		if allowed, err := repo.IsAdministrator(ctx, p); err != nil || allowed {
 			t.Fatal(p, allowed, err)
 		}
 	}
@@ -103,7 +103,7 @@ func TestAccountRegistrationAndInvitations(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if allowed, err := repo.CanManageMetadata(ctx, iam.Principal{SubjectID: invited}); err != nil || allowed {
+	if allowed, err := repo.IsAdministrator(ctx, iam.Principal{SubjectID: invited}); err != nil || allowed {
 		t.Fatal("invite granted admin", allowed, err)
 	}
 	if _, err = repo.IssueInvitation(ctx, iam.Principal{SubjectID: invited}, "nextuser0", time.Now().Add(time.Hour)); err == nil {
@@ -122,7 +122,7 @@ func TestAccountRegistrationAndInvitations(t *testing.T) {
 	if _, err := pool.Exec(ctx, `UPDATE mpcrm_data.obj_user SET a_user_type='api' WHERE id=$1`, id); err != nil {
 		t.Fatal(err)
 	}
-	if ok, err := repo.CanManageMetadata(ctx, admin); err != nil || ok {
+	if ok, err := repo.IsAdministrator(ctx, admin); err != nil || ok {
 		t.Fatal("API account kept manager access", ok, err)
 	}
 	if human, err := repo.IsHumanUser(ctx, id); err != nil || human {

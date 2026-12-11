@@ -7,8 +7,8 @@ import (
 	"testing"
 	"testing/fstest"
 
+	"mpcrm/internal/core/access"
 	"mpcrm/internal/core/metadata"
-	"mpcrm/internal/iam"
 	"mpcrm/resources"
 )
 
@@ -52,7 +52,7 @@ func TestDraftGraphKeepsIdentityPresenceAndInverseMembership(t *testing.T) {
 	if v, ok, err := g.Value(root.Ref(), "amount"); err != nil || !ok || v.Type() != "currency" {
 		t.Fatalf("compound value: %v %v %v", v, ok, err)
 	}
-	_, err = g.Validate(iam.Principal{})
+	_, err = g.Validate(access.Principal{})
 	if !errors.Is(err, ErrInvalid) || len(ValidationIssues(err)) != 2 {
 		t.Fatalf("expected independent draft errors: %v", err)
 	}
@@ -76,11 +76,11 @@ func TestDraftGraphKeepsIdentityPresenceAndInverseMembership(t *testing.T) {
 	if !loaded.Root().IsAssigned("name") || loaded.Root().Changed("name") {
 		t.Fatal("presence and equality were conflated")
 	}
-	if _, err = loaded.Validate(iam.Principal{}); !errors.Is(err, ErrInvalid) {
+	if _, err = loaded.Validate(access.Principal{}); !errors.Is(err, ErrInvalid) {
 		t.Fatal("explicit null did not validate")
 	}
 	loaded.Root().Revert()
-	if _, err = loaded.Validate(iam.Principal{}); err != nil {
+	if _, err = loaded.Validate(access.Principal{}); err != nil {
 		t.Fatal("untouched historical value prevented PATCH", err)
 	}
 	lineA, lineB := NewID(), NewID()
@@ -109,7 +109,7 @@ func TestDraftGraphKeepsIdentityPresenceAndInverseMembership(t *testing.T) {
 
 type rejectGraph struct{}
 
-func (rejectGraph) WriteGraph(_ context.Context, _ iam.Principal, g *Graph) (map[Ref]Row, error) {
+func (rejectGraph) WriteGraph(_ context.Context, _ access.Principal, g *Graph) (map[Ref]Row, error) {
 	_ = g.Root().Assign(map[string]any{"name": "internal attempt"})
 	return nil, ErrUnavailable
 }
@@ -119,7 +119,7 @@ func TestUnconfirmedGraphCommitPreservesCallerDraft(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = g.Root().Assign(map[string]any{"name": "retry me"})
-	if err = g.Save(t.Context(), iam.Principal{}, rejectGraph{}); !errors.Is(err, ErrUnavailable) {
+	if err = g.Save(t.Context(), access.Principal{}, rejectGraph{}); !errors.Is(err, ErrUnavailable) {
 		t.Fatal(err)
 	}
 	if g.Root().Version() != 0 || g.Root().Current()["name"] != "retry me" {

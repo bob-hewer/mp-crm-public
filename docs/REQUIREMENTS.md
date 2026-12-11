@@ -20,7 +20,7 @@ Data structures, relations, views, layouts, behavior rules, access permissions, 
 
 ### Metadata protection in the Go backend
 
-An explicit save must publish the affected object definitions, apply compatible schema changes and make the result visible through the metadata cache. The definition files are authoritative. Protected object or field settings in an instance override must be discarded while permitted settings in the same file remain effective. A failed validation must preserve the prior publication. The browser object manager requires administrative access and the public API must not expose structure management.
+An explicit save must publish the affected object definitions, apply compatible schema changes and make the result visible through the metadata cache. The definition files are authoritative. Protected object or field settings in an instance override must be discarded while permitted settings in the same file remain effective. Each metadata file must identify its format and edit revision. Operator publication must preserve valid manual edits when a damaged fragment can be restored unambiguously from the last accepted source. A failed validation must preserve the prior publication. The browser object manager requires administrative access and the public API must not expose structure management.
 
 Factory policies must independently control whether an object or field appears in its metadata manager, whether its settings can be opened, and whether an individual setting can be seen or changed. Each field type declares its available settings and can restrict access to the settings of every field of that type. An object can further restrict a particular field. The composition of each shipped type can be inspected and is read-only. Independently, the manager must support separate access to the field and to each of its generated attributes. Only trusted system definitions can grant these capabilities. For ordinary CRM use, field and attribute visibility, filtering and participation in calculations are separate permissions.
 
@@ -32,7 +32,17 @@ A new creation form must have an independent server-side draft and a usable UUID
 
 ### Record permissions in the Go backend
 
-Both APIs must enforce the same additive role grants. A user obtains roles directly and through group membership. Each object's policy must be independently retrievable. Factory object definitions and ACLs provide inherited defaults. Saving a change to a factory definition or a policy must persist only the installation's overrides in its per-object metadata files. Role assignments and group memberships remain transactional CRM data. General must be available on every object and apply only after explicit assignment to the user or one of their groups. A human administrator retains full access regardless of role membership. An ordinary operation requires a grant for the affected row and values. Field and attribute access inherit unless customized. Own and group scopes require a selected, compatible relation on the object. Scope selection and validation must not infer group ownership from the responsible user's memberships. See [authorization](architecture/ACL.md).
+Both APIs must enforce the same additive role grants. A user obtains roles directly and through group membership. Each object's policy must be independently retrievable. Factory object definitions and ACLs provide inherited defaults. Factory definition overrides remain sparse. Object ACLs must explicitly store the roles generated for the object. Installation, role creation and object creation must publish the appropriate rights. A factory role migration must preserve operations previously customized by the administrator. Role assignments and group memberships remain transactional CRM data. General must be available on every object and apply only after explicit assignment to the user or one of their groups. A human administrator retains full access regardless of role membership. An ordinary operation requires a grant for the affected row and values. Field and attribute access inherit unless customized. Ownership covers the record's creator and its assigned responsible user, when one is configured. Group access covers owned records and records that share a group with the actor. It is available only for objects with an eligible Group relation. Scope selection and validation must not infer group ownership from the responsible user's memberships. See [authorization](architecture/ACL.md).
+
+File content and administrative settings must have separate role grants. The [resource ACL contract](architecture/ACL.md#file-and-administration-permissions) defines the built-in grants, independent storage purposes and administrative operations that may be delegated.
+
+### Background execution in the Go backend
+
+Administrators must be able to inspect queue groups, add capacity without routing individual jobs and configure immediate or scheduled release for a group. Recurring jobs must use their group's existing queues. Accepted work, its owner and progress must survive a daemon restart. Ordinary record reads and writes remain synchronous. Import and export must process bounded batches under the initiating user's current record permissions. See [Go background jobs](architecture/GO_JOBS.md).
+
+### File storage in the Go backend
+
+Files, backups and logs must each have a primary destination and may have one parallel replica. All three can reuse any configured connection with isolated directories. With two destinations either successful write is sufficient once the missing copy is durably scheduled. Log the first failure and alert the administrator in the log after an unresolved hour. Access to upload and download must be authorized independently for each purpose. During Google Drive and Yandex Disk setup, a storage administrator must be able to browse nested folders, select a destination and create a folder using the provider credentials. See [file storage](architecture/GO_STORAGE.md) for the API, adapter and CLI contracts.
 
 ### Extensibility
 
@@ -64,6 +74,8 @@ Configuration flexibility must not compromise data integrity, access restriction
 ### Browser sign-in
 
 When a browser opens a CRM page, a valid session keeps the original address. When sign-in is required, successful sign-in returns the user to the intended page within this CRM. A fresh installation directs the visitor to first administrator registration. An identity service failure leaves the address unchanged and allows the user to retry. The server independently checks access to each protected resource.
+
+Password sign-in must limit consecutive failures per login and per client IP, including unknown logins. Operators can configure the thresholds and reset an IP. The [password sign-in policy](architecture/AUTHENTICATION.md#password-sign-in-limits-in-go) specifies the default thresholds, escalation and recovery.
 
 Active browser sessions must survive daemon restarts and loss of cached state. Each login has its own persistent session linked to the account, so ending one session leaves the others usable. Operators can select expiry from the latest activity or a fixed lifetime from sign-in. A configurable idle threshold is reserved for a future PIN check. The [session storage contract](ARCHITECTURE.md#durable-browser-sessions) specifies renewal and recovery.
 

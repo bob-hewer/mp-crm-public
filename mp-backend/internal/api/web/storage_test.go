@@ -1,0 +1,112 @@
+package web
+
+import (
+	"context"
+	"strings"
+	"testing"
+
+	"mpcrm/internal/core/access"
+	"mpcrm/internal/core/storage"
+	"mpcrm/internal/iam"
+)
+
+type storageAdminSpy struct {
+	storage.Administration
+	config            storage.Config
+	prepareErr        error
+	settings          []string
+	denyInTransaction bool
+}
+
+func (s *storageAdminSpy) Prepare(_ context.Context, c storage.Config) (storage.Config, error) {
+	return c, s.prepareErr
+}
+func (s *storageAdminSpy) WithSettingsAccess(ctx context.Context, p iam.Principal, action string, fn func(storage.Administration) error) error {
+	s.settings = append(s.settings, action)
+	if p.SubjectID != "account" || s.denyInTransaction {
+		return access.ErrForbidden
+	}
+	return fn(s)
+}
+func (s *storageAdminSpy) CreateConnection(_ context.Context, name string, c storage.Config) (storage.Connection, error) {
+	s.config = c
+	return storage.Connection{ID: "x", Name: name, Type: c.Type, Config: c}, nil
+}
+func TestStorageAdminBoundariesAndSecrets(t *testing.T) {
+	spy := new(storageAdminSpy)
+	admin := true
+	h := NewRouter(origin, Providers{Sessions: new(testIAM), Storage: spy, CanAccessResource: func(context.Context, iam.Principal, string, string, string) (bool, error) { return admin, nil }})
+	const path = "/admin/storage/connections"
+	const body = `{"name":"Reports","type":"webdav","root":"crm","options":{"url":"https://dav.example.test/storage","user":"crm","password":"secret-value"}}`
+	cookie := h.cookie(sessionCookie, "signed-in").String()
+	headers := []string{"Cookie", cookie, "Origin", origin, "X-CSRF-Token", "session-csrf", "Content-Type", "application/json"}
+	for _, tc := range []struct {
+		headers []string
+		want    int
+	}{{nil, 403}, {headers[:4], 403}, {append(append([]string{}, headers...), "Authorization", "Bearer external"), 401}, {headers, 201}} {
+		w := call(h, "POST", path, body, tc.headers...)
+		if w.Code != tc.want || strings.Contains(w.Body.String(), "secret-value") {
+			t.Fatal(w.Code, w.Body.String())
+		}
+	}
+	if spy.config.Options["password"] != "secret-value" {
+		t.Fatal("missing write-only input")
+	}
+	for _, bad := range []string{`{"primaryId":"local"}`, `{"primaryId":"local","ReplicaId":null}`, `{"primaryId":"local","replicaId":null,"replicaId":"extra"}`} {
+		if w := call(h, "PUT", "/admin/storage/assignments/backups", bad, headers...); w.Code != 400 {
+			t.Fatalf("invalid replacement accepted: %s (%d)", bad, w.Code)
+		}
+	}
+	spy.prepareErr = storage.ErrUnavailable
+	if w := call(h, "POST", path, body, headers...); w.Code != 503 || !strings.Contains(w.Body.String(), "provider_unavailable") {
+		t.Fatal("provider preparation unavailable:", w.Code, w.Body.String())
+	}
+	admin = false
+	if w := call(h, "POST", path, body, headers...); w.Code != 403 {
+		t.Fatal(w.Code)
+	}
+}
+
+func (s *storageAdminSpy) ListAssignments(context.Context) ([]storage.Assignment, error) {
+	return []storage.Assignment{{Purpose: "backups", PrimaryID: "local"}}, nil
+}
+func (s *storageAdminSpy) ListConnections(context.Context) ([]storage.Connection, error) {
+	return []storage.Connection{{ID: "local", Type: "local"}}, nil
+}
+func TestStorageSettingsReadAndUpdateAreAuthorizedInTransaction(t *testing.T) {
+	spy := new(storageAdminSpy)
+	granted := "read"
+	var lookedUp string
+	h := NewRouter(origin, Providers{Sessions: new(testIAM), Storage: spy, CanAccessResource: func(_ context.Context, p iam.Principal, domain, resource, action string) (bool, error) {
+		if p.SubjectID != "account" || domain != "admin" || resource != "storage" {
+			t.Fatal("wrong ACL scope", domain, resource)
+		}
+		lookedUp = action
+		return granted == action, nil
+	}})
+	cookie := h.cookie(sessionCookie, "signed-in").String()
+	headers := []string{"Cookie", cookie, "Origin", origin, "X-CSRF-Token", "session-csrf", "Content-Type", "application/json"}
+	for _, path := range []string{"/admin/storage/assignments", "/admin/storage/connections"} {
+		spy.settings = nil
+		w := call(h, "GET", path, "", headers...)
+		if w.Code != 200 || lookedUp != "read" || len(spy.settings) != 1 || spy.settings[0] != "read" {
+			t.Fatal("delegated read did not check both grants", w.Code, lookedUp, spy.settings)
+		}
+	}
+	const path = "/admin/storage/connections"
+	const body = `{"name":"example","type":"local"}`
+	spy.settings = nil
+	if w := call(h, "POST", path, body, headers...); w.Code != 403 || lookedUp != "update" || len(spy.settings) != 0 {
+		t.Fatal("used a read grant to write", w.Code, lookedUp, spy.settings)
+	}
+	// The preliminary lookup passed, but the settings grant was revoked before the database transaction.
+	spy.denyInTransaction = true
+	for _, tt := range []struct{ method, body, grant string }{{"GET", "", "read"}, {"POST", body, "update"}} {
+		granted = tt.grant
+		spy.settings = nil
+		w := call(h, tt.method, path, tt.body, headers...)
+		if w.Code != 403 || len(spy.settings) != 1 || spy.settings[0] != tt.grant {
+			t.Fatal("failed to apply current settings ACL", tt.method, w.Code, spy.settings)
+		}
+	}
+}

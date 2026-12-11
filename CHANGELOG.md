@@ -4,6 +4,15 @@
 
 ### Added
 
+- The Go [storage settings API](docs/architecture/GO_STORAGE.md#browse-and-create-cloud-folders) can browse and create folders on Google Drive and Yandex Disk before saving a connection.
+
+- The Go backend stores files, backups and logs on reusable connections with an optional parallel replica. A failed copy can be repaired in the background. See the [transfer API, administration and status command](docs/architecture/GO_STORAGE.md).
+- The Go daemon runs durable background jobs, configurable queues and scheduled exports. A user can submit a bulk import or export and find their own runs and results through the [jobs web API](docs/architecture/GO_JOBS_API.md).
+
+- File access and delegable administration settings now use published per-resource role grants. The General role can upload and download ordinary files after assignment. See [file and administration permissions](docs/architecture/ACL.md#file-and-administration-permissions).
+
+- Go password sign-in now limits consecutive failures per login and IP. Operators can override the four attempt thresholds and reset an IP through the web administration API or the local CLI. See [password sign-in limits](docs/architecture/AUTHENTICATION.md#password-sign-in-limits-in-go).
+
 - The Go backend provides record operations through its web and public APIs. Browser sessions and integration keys can save a draft graph in one transaction, read both ends of a relation and update a single link. New objects receive a configurable, required title field. See the [Go record API](docs/architecture/RECORDS.md#go-record-api).
 
 - Store verified forward and reverse migration packages in a persistent `./deploy` directory. Supported rollbacks apply reverse migrations to the current database, preserving data saved after the upgrade.
@@ -14,7 +23,15 @@
 
 ### Changed
 
+- General and newly created roles now have [materialized permissions](docs/architecture/ACL.md#role-templates-creation-and-migration). New objects receive explicit role entries. Template upgrades preserve permissions customized on existing objects.
+
+- Go metadata files carry [format and edit versions](docs/architecture/GO_METADATA.md#file-versions-and-manual-recovery). Object ACL saves reject stale edits. A definite rollback of a draft save allows further edits. The [browser API documentation generator](docs/ARCHITECTURE.md#browser-and-integration-api-contracts) produces an offline OpenAPI document.
+
+- In the Go record APIs, creators and assigned users both own a record. Group access includes owned records and any record sharing a group with the caller. A user without groups can create and read their own records with group-level grants.
+
 - Making a CRM field required no longer forces existing records to be backfilled. Saving another field remains possible. Go migrations index both directions of ordinary record relationships.
+
+- Go roles now require a unique key on creation. ACL files group permissions by this key. Fields and attributes can inherit their parent access or restrict it to owned records, group records or no records. Existing role assignments and ACL files remain usable.
 
 - Go installations publish record permissions from per-object metadata files. Saving a factory object or its ACL keeps only the local overrides. Existing PostgreSQL policies are imported during upgrade. Preserve the instance’s custom metadata directory with its database and installation state. See [authorization](docs/architecture/ACL.md#managing-a-policy).
 

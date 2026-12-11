@@ -13,7 +13,7 @@ import (
 	"unicode/utf8"
 
 	"mpcrm/internal/core/metadata"
-	"mpcrm/internal/jsonutil"
+	"mpcrm/internal/utils/jsonutil"
 )
 
 // Item contains the roles of one loaded value. CRM readers must

@@ -14,16 +14,16 @@ import (
 	"strings"
 
 	"mpcrm/internal/core/records/identity"
-	"mpcrm/internal/jsonutil"
+	"mpcrm/internal/utils/jsonutil"
 )
 
 // Keys stay stable when a second role or a new operation is introduced.
 // Actions and scopes belong to the key; duplicating them in the body could
 // give one override two incompatible identities.
 type fileGrant struct {
-	Fields          []string        `json:"fields,omitzero"`
-	FieldAccess     map[string]bool `json:"fieldAccess,omitempty"`
-	AttributeAccess map[string]bool `json:"attributeAccess,omitempty"`
+	Fields          []string               `json:"fields,omitzero"`
+	FieldAccess     map[string]AccessLevel `json:"fieldAccess,omitempty"`
+	AttributeAccess map[string]AccessLevel `json:"attributeAccess,omitempty"`
 }
 type aclDocument struct {
 	OwnerField string               `json:"ownerField,omitempty"`
@@ -32,9 +32,14 @@ type aclDocument struct {
 }
 
 func grantKey(g RoleGrant) string { return g.RoleID + "/" + g.Action + "/" + g.Scope }
+
+var objectActions = [...]string{"create", "read", "update", "delete", "archive", "restore", "relate", "assign", "read_feed", "comment", "attach"}
+
+func validGrantAction(action string) bool { return slices.Contains(objectActions[:], action) }
+
 func parseGrantKey(key string) (RoleGrant, error) {
 	parts := strings.Split(key, "/")
-	if len(parts) != 3 || !identity.Valid(parts[0]) || !slices.Contains([]string{"create", "read", "update", "delete", "archive", "restore", "relate", "assign", "read_feed", "comment", "attach"}, parts[1]) || !slices.Contains([]string{"all", "own", "group"}, parts[2]) {
+	if len(parts) != 3 || !identity.Valid(parts[0]) || !validGrantAction(parts[1]) || !slices.Contains([]string{"all", "own", "group"}, parts[2]) {
 		return RoleGrant{}, fmt.Errorf("invalid role/action/scope key %q", key)
 	}
 	return RoleGrant{RoleID: parts[0], Action: parts[1], Scope: parts[2]}, nil
@@ -103,24 +108,25 @@ func (c *Catalog) ObjectACL(object string) (ObjectACL, bool) {
 		return ObjectACL{}, false
 	}
 	p := CanonicalACL(c.policies[object])
-	p.AvailableScopes = c.AvailableScopes(object, p)
+	p.AvailableScopes = c.AvailableScopes(object)
 	p.DefaultRoleID = GeneralRoleID
 	return p, true
 }
 
-func (c *Catalog) AvailableScopes(object string, p ObjectACL) []string {
-	scopes := []string{"all"}
-	if c.ValidScopeField(object, p.OwnerField, "User") {
-		scopes = append(scopes, "own")
-	}
-	if c.ValidScopeField(object, p.GroupField, "Group") {
+func (c *Catalog) AvailableScopes(object string) []string {
+	// Every published object carries the immutable createdBy relation.
+	scopes := []string{"all", "own"}
+	if len(c.groupScopeFields(object)) != 0 {
 		scopes = append(scopes, "group")
 	}
 	return scopes
 }
 func (c *Catalog) ValidScopeField(object, field, target string) bool {
 	b, ok := c.RelationBinding(object, field)
-	if !ok || b.Reversed || b.TargetObject != target || field == "updatedBy" || !c.FieldUse(object, field).Visible {
+	if !ok || b.TargetObject != target || field == "updatedBy" || !c.FieldUse(object, field).Visible {
+		return false
+	}
+	if b.Reversed && (target != "Group" || b.OwnerCardinality != "many") {
 		return false
 	}
 	f := c.definitions.Objects[object].Fields[field]
@@ -157,7 +163,7 @@ func (c *Catalog) validateObjectACL(object string, p ObjectACL) error {
 		attrs[a.Key] = true
 	}
 	for _, g := range p.Grants {
-		if g.Scope == "own" && p.OwnerField == "" || g.Scope == "group" && p.GroupField == "" {
+		if !p.supportsScope(g.Scope) {
 			return fmt.Errorf("missing ownership field for %s", g.Scope)
 		}
 		if g.Action == "delete" && (g.Fields != nil || len(g.FieldAccess) > 0 || len(g.AttributeAccess) > 0) {
@@ -174,10 +180,16 @@ func (c *Catalog) validateObjectACL(object string, p ObjectACL) error {
 			if _, ok := o.Fields[f]; !ok {
 				return fmt.Errorf("unknown grant field %q", f)
 			}
+			if !p.supportsLevel(g.FieldAccess[f]) {
+				return fmt.Errorf("unsupported fieldAccess level %q for %s", g.FieldAccess[f], f)
+			}
 		}
 		for _, a := range slices.Sorted(maps.Keys(g.AttributeAccess)) {
 			if !attrs[a] {
 				return fmt.Errorf("unknown grant attribute %q", a)
+			}
+			if !p.supportsLevel(g.AttributeAccess[a]) {
+				return fmt.Errorf("unsupported attributeAccess level %q for %s", g.AttributeAccess[a], a)
 			}
 		}
 	}
@@ -190,15 +202,18 @@ func (c *Catalog) validateObjectACL(object string, p ObjectACL) error {
 func (c *Catalog) installACL(policies map[string]ObjectACL) error {
 	c.policies = map[string]ObjectACL{}
 	for _, object := range slices.Sorted(maps.Keys(policies)) {
-		p := policies[object]
+		p, err := c.resolveGroupField(object, policies[object], "")
+		if err != nil {
+			return fmt.Errorf("%s: %w", ObjectACLPath(object), err)
+		}
 		if err := c.validateObjectACL(object, p); err != nil {
-			return fmt.Errorf("acl/%s.json: %w", object, err)
+			return fmt.Errorf("%s: %w", ObjectACLPath(object), err)
 		}
 		if p.OwnerField != "" || p.GroupField != "" || len(p.Grants) > 0 {
 			c.policies[object] = p
 		}
 	}
-	raw, err := json.Marshal(c.policies)
+	raw, err := c.aclReceiptBytes()
 	if err != nil {
 		return err
 	}
@@ -208,40 +223,69 @@ func (c *Catalog) installACL(policies map[string]ObjectACL) error {
 }
 
 func (c *Catalog) combineACL(defaults document, base, custom map[string]document) (map[string]ObjectACL, error) {
+	defaults, err := c.roleKeys.flattenACL(defaults, objectACLFile)
+	if err != nil {
+		return nil, fmt.Errorf("factory %s: %w", defaultACLPath, err)
+	}
+	template, err := decodeACL(defaults)
+	if err != nil {
+		return nil, fmt.Errorf("factory %s: %w", defaultACLPath, err)
+	}
+	c.factoryACLDefaults = template
 	out := map[string]ObjectACL{}
 	names := maps.Clone(base)
 	maps.Copy(names, custom)
 	c.factoryPolicies = map[string]ObjectACL{}
+	c.factoryObjectRoles = map[string]map[string]bool{}
+	c.customObjectRoles = map[string]map[string]bool{}
 	for object := range c.definitions.Objects {
 		if _, ok := names[object]; !ok {
 			names[object] = nil
 		}
 	}
 	for _, key := range slices.Sorted(maps.Keys(names)) {
-		doc := base[key]
-		if doc == nil {
-			doc = document{}
-		}
-		p, err := c.factoryPolicy(key, defaults, doc)
+		doc, absolute, err := c.roleKeys.flattenObjectPolicy(base[key])
 		if err != nil {
-			return nil, fmt.Errorf("factory acl/%s.json: %w", key, err)
+			return nil, fmt.Errorf("factory %s: %w", ObjectACLPath(key), err)
+		}
+		p, err := c.factoryPolicy(key, doc, absolute)
+		if err != nil {
+			return nil, fmt.Errorf("factory %s: %w", ObjectACLPath(key), err)
 		}
 		c.factoryPolicies[key] = p
+		c.factoryObjectRoles[key] = c.roleKeys.authoredObjectRoles(base[key], doc)
+		for _, g := range p.Grants {
+			c.factoryObjectRoles[key][g.RoleID] = true
+		}
 		if patch, ok := custom[key]; ok {
 			// Validate every named operation before applying removal markers, even
 			// when there is currently no inherited value at that location.
+			patch, absolute, err = c.roleKeys.flattenObjectPolicy(patch)
+			if err != nil {
+				return nil, &SourceFileError{File: ObjectACLPath(key), Err: err}
+			}
+			c.customObjectRoles[key] = c.roleKeys.authoredObjectRoles(custom[key], patch)
 			if err := validateACLDelta(patch); err != nil {
-				return nil, fmt.Errorf("custom acl/%s.json: %w", key, err)
+				return nil, c.roleKeys.grantSourceError(ObjectACLPath(key), custom[key], objectACLFile, err)
 			}
 			doc, err = encodeACL(p)
 			if err != nil {
 				return nil, err
 			}
+			if absolute {
+				if c.installationObjects[key] {
+					doc = document{}
+				} else {
+					removeRoleGrants(doc, c.customObjectRoles[key])
+				}
+			}
 			mergeACLDocument(doc, patch)
 			p, err = decodeACL(doc)
 			if err != nil {
-				return nil, fmt.Errorf("custom acl/%s.json: %w", key, err)
+				return nil, fmt.Errorf("custom %s: %w", ObjectACLPath(key), err)
 			}
+		} else if c.installationObjects[key] {
+			c.missingObjectPolicies = append(c.missingObjectPolicies, key)
 		}
 		out[key] = p
 	}
@@ -254,7 +298,7 @@ func validateACLDelta(p document) error {
 		case "ownerField", "groupField":
 			if v != nil {
 				if _, ok := v.(string); !ok {
-					return fmt.Errorf("expected a field name for %s", k)
+					return AtSourcePath("/"+escapePointer(k), errors.New("expected field name"))
 				}
 			}
 		case "grants":
@@ -263,9 +307,10 @@ func validateACLDelta(p document) error {
 			}
 			grants, ok := v.(document)
 			if !ok {
-				return errors.New("expected grants keyed by role/action/scope")
+				return AtSourcePath("/grants", errors.New("expected grants keyed by role/action/scope"))
 			}
 			for key, body := range grants {
+				path := "/grants/" + escapePointer(key)
 				if _, err := parseGrantKey(key); err != nil {
 					return err
 				}
@@ -274,37 +319,44 @@ func validateACLDelta(p document) error {
 				}
 				changes, ok := body.(document)
 				if !ok {
-					return fmt.Errorf("expected a grant object for %q", key)
+					return AtSourcePath(path, errors.New("expected grant object"))
 				}
 				for setting, change := range changes {
+					member := path + "/" + escapePointer(setting)
 					switch setting {
 					case "fields":
 						if change != nil {
-							if _, ok := change.([]any); !ok {
-								return errors.New("expected field list")
+							items, ok := change.([]any)
+							if !ok {
+								return AtSourcePath(member, errors.New("expected field list"))
+							}
+							for i, val := range items {
+								if _, ok := val.(string); !ok {
+									return AtSourcePath(fmt.Sprintf("%s/%d", member, i), errors.New("expected field name"))
+								}
 							}
 						}
 					case "fieldAccess", "attributeAccess":
 						if change != nil {
 							entries, ok := change.(document)
 							if !ok {
-								return fmt.Errorf("expected %s map", setting)
+								return AtSourcePath(member, fmt.Errorf("expected %s map", setting))
 							}
-							for _, value := range entries {
+							for entry, value := range entries {
 								if value != nil {
-									if _, ok := value.(bool); !ok {
-										return fmt.Errorf("expected %s boolean", setting)
+									if _, ok := parseAccessLevel(value); !ok {
+										return AtSourcePath(member+"/"+escapePointer(entry), fmt.Errorf("invalid %s access level", setting))
 									}
 								}
 							}
 						}
 					default:
-						return fmt.Errorf("unknown grant property %q", setting)
+						return AtSourcePath(member, errors.New("unknown grant property"))
 					}
 				}
 			}
 		default:
-			return fmt.Errorf("unknown ACL property %q", k)
+			return AtSourcePath("/"+escapePointer(k), errors.New("unknown ACL property"))
 		}
 	}
 	return nil
@@ -334,9 +386,9 @@ func readDocument(root fs.FS, file string) (document, error) {
 	if err != nil {
 		return nil, err
 	}
-	doc, err := jsonutil.ParseObject(raw)
+	doc, err := parseFileDocument(file, raw)
 	if err != nil {
-		return nil, fmt.Errorf("%s: %w", file, err)
+		return nil, &SourceFileError{file, err}
 	}
 	return doc, nil
 }
@@ -383,12 +435,32 @@ func difference(base, next document, removals bool) document {
 	return d
 }
 
-// ACLOverride accepts the administrator's complete effective policy. The
-// on-disk grant key keeps unrelated factory operations independently inheritable.
+// ACLOverride encodes the administrator's complete effective policy. Each
+// role present in a format-2 file owns its entire grant set.
 func (c *Catalog) ACLOverride(object string, p ObjectACL) (json.RawMessage, error) {
+	return c.aclOverride(object, p, c.roleKeys)
+}
+
+// ACLOverrideWithRoleKeys also permits roles created since the active snapshot.
+func (c *Catalog) ACLOverrideWithRoleKeys(object string, p ObjectACL, roles RoleKeys) (json.RawMessage, error) {
+	idx, err := indexRoleKeys(roles)
+	if err != nil {
+		return nil, err
+	}
+	return c.aclOverride(object, p, idx)
+}
+
+func (c *Catalog) aclOverride(object string, p ObjectACL, roles roleKeyIndex, required ...string) (json.RawMessage, error) {
 	inherited, ok := c.factoryPolicies[object]
 	if !ok || p.Grants == nil || p.DefaultRoleID != "" && p.DefaultRoleID != GeneralRoleID {
 		return nil, ErrInvalidChange
+	}
+	p, err := c.resolveGroupField(object, p, c.policies[object].GroupField)
+	if err != nil {
+		return nil, err
+	}
+	if err := c.validateObjectACL(object, p); err != nil {
+		return nil, err
 	}
 	b, err := encodeACL(inherited)
 	if err != nil {
@@ -398,29 +470,62 @@ func (c *Catalog) ACLOverride(object string, p ObjectACL) (json.RawMessage, erro
 	if err != nil {
 		return nil, err
 	}
-	// Revoking every current grant records removed keys individually.
-	if _, ok := n["grants"]; !ok {
-		n["grants"] = document{}
+	// Keep object headers sparse. A role is the indivisible unit of format 2:
+	// once present, its complete grant set is persisted, including an empty set.
+	previous, _ := b["grants"].(document)
+	desired, _ := n["grants"].(document)
+	delete(b, "grants")
+	delete(n, "grants")
+	d := difference(b, n, true)
+	if c.installationObjects[object] {
+		d = n
+		previous = nil
 	}
-	if _, ok := b["grants"]; !ok {
-		b["grants"] = document{}
+	included := map[string]bool{}
+	for _, id := range required {
+		included[id] = true
 	}
-	for key, prev := range b["grants"].(document) {
-		if next, ok := n["grants"].(document)[key]; ok {
-			// Remove only the inherited exceptions that exist today. A new
-			// factory attribute gets its new factory rule on the next release.
-			for _, k := range []string{"fieldAccess", "attributeAccess"} {
-				if _, had := prev.(document)[k]; had {
-					if _, has := next.(document)[k]; !has {
-						next.(document)[k] = document{}
-					}
-				}
-			}
+	for id := range c.customObjectRoles[object] {
+		_, materialized := c.roleDefinitions[roles.byID[id]]
+		if materialized || !c.factoryObjectRoles[object][id] {
+			included[id] = true
 		}
 	}
-	d := difference(b, n, true)
-	if len(d) == 0 {
+	for key, body := range previous {
+		if next, ok := desired[key]; !ok || !reflect.DeepEqual(body, next) {
+			id, _, _ := strings.Cut(key, "/")
+			included[id] = true
+		}
+	}
+	for key, body := range desired {
+		if prev, ok := previous[key]; !ok || !reflect.DeepEqual(body, prev) {
+			id, _, _ := strings.Cut(key, "/")
+			included[id] = true
+		}
+	}
+	if len(d) == 0 && len(included) == 0 && !c.installationObjects[object] {
 		return nil, nil
 	}
+	included[GeneralRoleID] = true
+	grants := document{}
+	for key, v := range desired {
+		id, _, _ := strings.Cut(key, "/")
+		if included[id] {
+			grants[key] = v
+		}
+	}
+	d["grants"] = grants
+	d, err = roles.groupObjectACL(d)
+	if err != nil {
+		return nil, err
+	}
+	for id := range included {
+		key := roles.byID[id]
+		if key == "" {
+			return nil, fmt.Errorf("cannot write ACL for unknown role %q", id)
+		}
+		childDocument(d, key)
+	}
+	d["FormatVersion"] = 2
 	return json.Marshal(d)
 }

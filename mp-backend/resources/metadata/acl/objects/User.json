@@ -1,0 +1,34 @@
+{
+  "FormatVersion": 2,
+  "RevisionVersion": 2,
+  "$ownerField": "createdBy",
+  "general": {
+    "create": {
+      "all": {}
+    },
+    "read": {
+      "all": {}
+    },
+    "update": {
+      "all": {}
+    },
+    "delete": {
+      "own": {}
+    },
+    "relate": {
+      "all": {}
+    },
+    "assign": {
+      "all": {}
+    },
+    "read_feed": {
+      "all": {}
+    },
+    "comment": {
+      "all": {}
+    },
+    "attach": {
+      "all": {}
+    }
+  }
+}

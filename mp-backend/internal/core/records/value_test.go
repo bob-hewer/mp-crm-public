@@ -8,8 +8,8 @@ import (
 	"testing"
 	"testing/fstest"
 
+	"mpcrm/internal/core/access"
 	"mpcrm/internal/core/metadata"
-	"mpcrm/internal/iam"
 	"mpcrm/resources"
 )
 
@@ -24,7 +24,7 @@ func valueCatalog(t *testing.T) *metadata.Catalog {
 func TestLogicalValuesAndAddressedValidation(t *testing.T) {
 	c := valueCatalog(t)
 	r := Ref{"Invoice", firstID}
-	p := iam.Principal{SubjectID: firstID}
+	p := access.Principal{SubjectID: firstID}
 	in, err := DecodeValuesFor(c, p, r, map[string]any{"amountValue": "100.50", "amountCurrency": "EUR", "title": "ёж", "choices": []any{"custom"}}, false)
 	if err != nil {
 		t.Fatal(err)
@@ -66,7 +66,7 @@ func TestLogicalValuesAndAddressedValidation(t *testing.T) {
 }
 func TestIntegerBoundaryIsSharedByWritesReadsAndOperations(t *testing.T) {
 	c := valueCatalog(t)
-	p := iam.Principal{}
+	p := access.Principal{}
 	pr := NewProjector(c)
 	for _, n := range []any{json.Number("9007199254740991"), int64(-9007199254740991), uint64(9007199254740991)} {
 		in, e := DecodeValues(c, p, "Invoice", map[string]any{"count": n}, false)
@@ -138,7 +138,7 @@ func TestValueFormatsAndEmptiness(t *testing.T) {
 		t.Fatal(e)
 	}
 	decode := func(key string, value any) (Input, error) {
-		return DecodeValues(c, iam.Principal{}, "Foo", map[string]any{key: value}, false)
+		return DecodeValues(c, access.Principal{}, "Foo", map[string]any{key: value}, false)
 	}
 	valid := []struct {
 		k               string
@@ -183,7 +183,7 @@ func TestStoredLinksCanOutgrowReplacementLimit(t *testing.T) {
 		list[i] = map[string]any{"id": NewID()}
 	}
 	raw := map[string]any{"watchers": list}
-	if _, err := DecodeValues(c, iam.Principal{}, "Ticket", raw, false); !errors.Is(err, ErrInvalid) {
+	if _, err := DecodeValues(c, access.Principal{}, "Ticket", raw, false); !errors.Is(err, ErrInvalid) {
 		t.Fatal("oversized replacement accepted", err)
 	}
 	v, ok, err := ReadFieldValue(c, "Ticket", "watchers", raw)
@@ -198,7 +198,7 @@ func TestIntegerFormatAndRangeFailuresHaveDistinctCodes(t *testing.T) {
 		n    any
 		code string
 	}{{uint64(math.MaxUint64), "integer_range"}, {json.Number("-9007199254740992"), "integer_range"}, {json.Number("9223372036854775808"), "integer_range"}, {json.Number("1.0"), "invalid_integer"}, {"1", "invalid_integer"}} {
-		_, e := DecodeValues(c, iam.Principal{}, "Invoice", map[string]any{"count": tc.n}, false)
+		_, e := DecodeValues(c, access.Principal{}, "Invoice", map[string]any{"count": tc.n}, false)
 		issues := ValidationIssues(e)
 		if len(issues) != 1 || issues[0].Code != tc.code {
 			t.Error(tc, issues)

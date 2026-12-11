@@ -14,7 +14,7 @@ const credentials = "DB_USER=app\nDB_PASSWORD='file value!$'\nDB_NAME=crm\nREDIS
 
 func cleanEnvironment(t *testing.T) {
 	t.Helper()
-	for _, key := range strings.Fields("DB_HOST DB_PORT DB_USER DB_PASSWORD DB_NAME POSTGRES_PORT REDIS_HOST REDIS_PORT REDIS_PASSWORD HTTP_ENABLED HTTP_HOST HTTP_PORT HTTP_TRUSTED_ORIGIN MP_CRM_HOST MPCRM_ENV_FILE METADATA_DIR SESSION_TTL_MINUTES SESSION_IDLE_MINUTES SESSION_SLIDING_EXPIRATION") {
+	for _, key := range strings.Fields("DB_HOST DB_PORT DB_USER DB_PASSWORD DB_NAME POSTGRES_PORT REDIS_HOST REDIS_PORT REDIS_PASSWORD HTTP_ENABLED HTTP_HOST HTTP_PORT HTTP_TRUSTED_ORIGIN HTTP_TRUSTED_PROXY MP_CRM_HOST MPCRM_ENV_FILE STORAGE_DIR METADATA_DIR SESSION_TTL_MINUTES SESSION_IDLE_MINUTES SESSION_SLIDING_EXPIRATION LOGIN_ACCOUNT_ATTEMPTS LOGIN_IP_INITIAL_ATTEMPTS LOGIN_IP_AFTER_HOUR_ATTEMPTS LOGIN_IP_AFTER_DAY_ATTEMPTS") {
 		t.Setenv(key, "")
 		if err := os.Unsetenv(key); err != nil {
 			t.Fatal(err)
@@ -138,7 +138,7 @@ func TestOutsideCheckoutUsesEnvironment(t *testing.T) {
 func TestInvalidSettingsNameOnly(t *testing.T) {
 	for _, tc := range []struct{ key, value string }{
 		{"DB_USER", ""}, {"DB_NAME", ""}, {"DB_PASSWORD", ""}, {"REDIS_PASSWORD", ""},
-		{"DB_HOST", ""}, {"REDIS_HOST", "redis:9090"}, {"HTTP_ENABLED", "sensitive-value-must-be-redacted"},
+		{"STORAGE_DIR", "relative-dir"}, {"DB_HOST", ""}, {"REDIS_HOST", "redis:9090"}, {"HTTP_ENABLED", "sensitive-value-must-be-redacted"},
 		{"DB_PORT", "0"}, {"DB_PORT", "-1"}, {"REDIS_PORT", "65536"},
 	} {
 		t.Run(tc.key, func(t *testing.T) {
@@ -171,6 +171,7 @@ func TestDisabledHTTPDoesNotValidateUnusedWebSettings(t *testing.T) {
 	writeFile(t, "settings", credentials)
 	t.Setenv("HTTP_HOST", "not a host")
 	t.Setenv("HTTP_TRUSTED_ORIGIN", "not an origin")
+	t.Setenv("HTTP_TRUSTED_PROXY", "not a proxy")
 	t.Setenv("HTTP_PORT", "-1")
 	cfg, err := Load("settings")
 	if err != nil || cfg.HTTPEnabled || cfg.HTTPTrustedOrigin != "" || cfg.HTTPAddress != "" {
@@ -308,5 +309,30 @@ func TestMetadataDirectory(t *testing.T) {
 		check(filepath.Join(cwd, "mpcrm-data", "custom", "metadata"))
 	} else {
 		t.Fatal(err)
+	}
+}
+
+func TestTrustedLoginProxySetting(t *testing.T) {
+	for _, tc := range []struct {
+		raw   string
+		valid bool
+	}{
+		{"", true}, {"proxy", true}, {"192.0.2.1", true}, {"2001:db8::1", true},
+		{"192.0.2.0/24", false}, {"*", false}, {"fe80::1%eth0", false}, {"proxy:8080", false}, {"proxy,other", false},
+	} {
+		t.Run(tc.raw, func(t *testing.T) {
+			cleanEnvironment(t)
+			writeFile(t, "settings", credentials)
+			t.Setenv("HTTP_ENABLED", "true")
+			t.Setenv("HTTP_TRUSTED_PROXY", tc.raw)
+			c, err := Load("settings")
+			if tc.valid {
+				if err != nil || c.HTTPTrustedProxy != tc.raw {
+					t.Fatal(c.HTTPTrustedProxy, err)
+				}
+			} else if err == nil || !strings.Contains(err.Error(), "HTTP_TRUSTED_PROXY") {
+				t.Fatal("invalid proxy accepted", tc.raw, err)
+			}
+		})
 	}
 }

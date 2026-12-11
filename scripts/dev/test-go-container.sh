@@ -10,7 +10,8 @@ export COMPOSE_PROJECT_NAME="${project,,}"
 
 # Only the disposable project may supply ports, credentials and Compose options.
 unset DB_HOST DB_PORT DB_USER DB_NAME DB_PASSWORD REDIS_HOST REDIS_PORT REDIS_PASSWORD
-unset MPCRM_ENV_FILE MP_CRM_HOST HTTP_HOST HTTP_PORT HTTP_ENABLED HTTP_TRUSTED_ORIGIN
+unset MPCRM_ENV_FILE MP_CRM_HOST HTTP_HOST HTTP_PORT HTTP_ENABLED HTTP_TRUSTED_ORIGIN HTTP_TRUSTED_PROXY
+unset LOGIN_ACCOUNT_ATTEMPTS LOGIN_IP_INITIAL_ATTEMPTS LOGIN_IP_AFTER_HOUR_ATTEMPTS LOGIN_IP_AFTER_DAY_ATTEMPTS
 unset POSTGRES_PORT REDIS_PUBLISH_PORT COMPOSE_FILE COMPOSE_ENV_FILES COMPOSE_PROFILES
 compose=(docker compose --env-file "$fixture/.env" -p "$COMPOSE_PROJECT_NAME" -f "$fixture/docker-compose.yaml")
 started=false
@@ -232,7 +233,7 @@ for directory in "$config_root" "$config_root/metadata" "$config_root/metadata/d
     as_crm sh -ec 'test -r "$1" && test -x "$1" && test ! -w "$1"' sh "$directory" ||
         fail "unexpected daemon access to $directory"
 done
-for directory in "$config_root/metadata/definition/objects" "$config_root/metadata/acl"; do
+for directory in "$config_root/metadata/definition/objects" "$config_root/metadata/acl" "$config_root/metadata/acl/objects" "$config_root/metadata/acl/admin" "$config_root/metadata/acl/files"; do
     [[ $(server stat -c '%a:%u:%g' "$directory") == "2770:$(as_crm id -u):$container_group" ]] ||
         fail "$directory must be writable by crm and the host group"
 done
@@ -317,7 +318,9 @@ request("/api/v1", 401, headers={"Authorization": "Bearer unavailable"})
 request("/api/web/iam/session", 401, headers={"Authorization": "Bearer unavailable"})
 assert json.loads(request("/api/web/iam/auth", 200)) == {"state": "setup_required"}
 trusted_headers = {"Host": "crm.test", "Origin": "http://crm.test"}
-challenge = json.loads(request("/api/web/iam/login/challenge", 200, method="POST", headers=trusted_headers))
+# The public proxy must replace an inbound address chain before IAM reads it.
+challenge = json.loads(request("/api/web/iam/login/challenge", 200, method="POST",
+                               headers={**trusted_headers, "X-Forwarded-For": "192.0.2.17, 198.51.100.27"}))
 assert challenge.get("csrfToken"), "login challenge did not issue a CSRF token"
 request("/api/web/iam/login/challenge", 403, method="POST", headers={"Origin": "https://foreign.test"})
 request("/api/v1/iam/login", 404, method="POST")

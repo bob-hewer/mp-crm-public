@@ -13,7 +13,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"mpcrm/internal/jsonutil"
+	"mpcrm/internal/utils/jsonutil"
 )
 
 type executeFunc = func(context.Context, Request, io.Writer, io.Writer) error

@@ -1,0 +1,135 @@
+package drafts
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"time"
+
+	"mpcrm/internal/core/access"
+	"mpcrm/internal/core/metadata"
+	"mpcrm/internal/core/records"
+)
+
+type Backend interface {
+	CanOpenDraft(context.Context, access.Principal, string) error
+	PreviewDraft(context.Context, access.Principal, records.Node, []records.Node, map[records.Ref]map[string]any) ([]records.FieldError, error)
+	// ReplayDraft reports the outcome of the whole transaction, including its receipt.
+	ReplayDraft(context.Context, access.Principal, records.Ref, int64, records.Mutation) (records.MutationResponse, Outcome, error)
+}
+
+type Service struct {
+	cache   Store
+	backend Backend
+}
+
+func NewService(cache Store, backend Backend) *Service { return &Service{cache, backend} }
+func view(s Snapshot, issues []records.FieldError) records.DraftView {
+	return records.DraftView{ID: s.ID, Revision: s.Revision, Values: s.Root.Values, Related: s.Related, Issues: issues}
+}
+func (s *Service) Open(ctx context.Context, p access.Principal, object, key string) (records.DraftView, error) {
+	if err := s.backend.CanOpenDraft(ctx, p, object); err != nil {
+		return records.DraftView{}, err
+	}
+	state, err := s.cache.Allocate(ctx, ForPrincipal(p), object, key)
+	return view(state, nil), err
+}
+func (s *Service) Get(ctx context.Context, p access.Principal, ref records.Ref) (records.DraftView, error) {
+	state, err := s.cache.Get(ctx, ForPrincipal(p), ref)
+	if err != nil {
+		return records.DraftView{}, err
+	}
+	issues, err := s.backend.PreviewDraft(ctx, p, state.Root, state.Related, map[records.Ref]map[string]any{})
+	if err != nil {
+		return records.DraftView{}, err
+	}
+	return view(state, issues), nil
+}
+func (s *Service) Patch(ctx context.Context, p access.Principal, ref records.Ref, revision int64, delta records.DraftPatch) (records.DraftView, error) {
+	owner := ForPrincipal(p)
+	state, err := s.cache.Get(ctx, owner, ref)
+	if err != nil {
+		return records.DraftView{}, err
+	}
+	if state.Revision != revision {
+		return records.DraftView{}, ErrRevision
+	}
+	changes := Patch(delta)
+	candidate, err := Proposed(state, changes)
+	if err != nil {
+		return records.DraftView{}, err
+	}
+	selected := map[records.Ref]map[string]any{ref: delta.Values}
+	for _, n := range delta.Related {
+		selected[records.Ref{Object: n.Object, ID: n.ID}] = n.Values
+	}
+	issues, err := s.backend.PreviewDraft(ctx, p, candidate.Root, candidate.Related, selected)
+	if err != nil {
+		return records.DraftView{}, err
+	}
+	if len(issues) > 0 {
+		errs := make([]error, len(issues))
+		for i := range issues {
+			errs[i] = &issues[i]
+		}
+		return records.DraftView{}, errors.Join(errs...)
+	}
+	state, err = s.cache.Patch(ctx, owner, ref, revision, changes)
+	return view(state, nil), err
+}
+func (s *Service) Discard(ctx context.Context, p access.Principal, ref records.Ref, revision int64) error {
+	if err := s.backend.CanOpenDraft(ctx, p, ref.Object); err != nil {
+		return err
+	}
+	return s.cache.Discard(ctx, ForPrincipal(p), ref, revision)
+}
+func (s *Service) Save(ctx context.Context, p access.Principal, ref records.Ref, revision int64) (records.Row, error) {
+	owner := ForPrincipal(p)
+	var frozen Frozen
+	result, outcome, err := s.backend.ReplayDraft(ctx, p, ref, revision, func(tx records.Repository, _ *metadata.Catalog) (records.MutationResponse, error) {
+		var err error
+		// Replay reserves the receipt before the graph is frozen. A retry
+		// that finds a committed receipt needs no surviving Redis state.
+		frozen, err = s.cache.BeginCommit(ctx, owner, ref, revision)
+		if err != nil {
+			return records.MutationResponse{}, err
+		}
+		row, err := tx.Create(ctx, p, ref.Object, records.Change{ID: ref.ID, Values: frozen.Root.Values, Related: frozen.Related})
+		if err != nil {
+			return records.MutationResponse{}, err
+		}
+		raw, err := json.Marshal(row)
+		return records.MutationResponse{Status: 201, Body: raw}, err
+	})
+	if err != nil {
+		if outcome == RolledBack && frozen.Token != "" {
+			// A later finalizer may already have taken over. The token comparison
+			// prevents thawing its graph. Finish even if the request was canceled.
+			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			defer cancel()
+			if thaw := s.cache.FinishCommit(cleanup, frozen, RolledBack); thaw != nil &&
+				!errors.Is(thaw, ErrFrozen) && !errors.Is(thaw, ErrRevision) && !errors.Is(thaw, records.ErrNotFound) {
+				return records.Row{}, thaw
+			}
+		}
+		return records.Row{}, err
+	}
+	// A crash between databases must never turn a committed record into a
+	// mutable draft. A receipt replay can complete cleanup after that crash.
+	if frozen.Token == "" {
+		frozen, _ = s.cache.BeginCommit(ctx, owner, ref, revision)
+	}
+	if frozen.Token != "" {
+		// Once the receipt exists the outcome is known even if Redis is down.
+		// The frozen input cannot be edited; retry or TTL handles cleanup.
+		_ = s.cache.FinishCommit(ctx, frozen, Committed)
+	}
+	var row records.Row
+	decoder := json.NewDecoder(bytes.NewReader(result.Body))
+	decoder.UseNumber()
+	if decoder.Decode(&row) != nil {
+		return records.Row{}, records.ErrUnavailable
+	}
+	return row, nil
+}

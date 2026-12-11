@@ -9,7 +9,7 @@ import (
 	"strconv"
 	"time"
 
-	"mpcrm/internal/jsonutil"
+	"mpcrm/internal/utils/jsonutil"
 )
 
 const (

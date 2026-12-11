@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgconn"
+
+	"mpcrm/internal/core/schema"
 	"mpcrm/internal/testutil/metadata"
 )
 
@@ -15,7 +17,7 @@ func TestApplyUpdatesConstraintsWithCompatibleRecords(t *testing.T) {
 	spec := peopleModel()
 	save := func(revision string) {
 		t.Helper()
-		_, err := Apply(ctx, pool, spec, []byte(revision), func([]byte, []byte) error { return nil }, nil)
+		_, err := (Executor{Pool: pool}).Apply(ctx, schema.Publication{Model: spec, Definition: []byte(revision), CheckTransition: func([]byte, []byte) error { return nil }})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -67,7 +69,7 @@ func TestIncompatibleConstraintsRollBackWithoutRepairingRecords(t *testing.T) {
 			pool := metadata.Database(t)
 			ctx := t.Context()
 			old := peopleModel()
-			first, err := Apply(ctx, pool, old, []byte(`"original"`), nil, nil)
+			first, err := (Executor{Pool: pool}).Apply(ctx, schema.Publication{Model: old, Definition: []byte(`"original"`)})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -89,7 +91,7 @@ func TestIncompatibleConstraintsRollBackWithoutRepairingRecords(t *testing.T) {
 			}
 			next.Required = map[string][]string{"people": {required}}
 			next.Unique = map[string][][]string{"people": {{"label"}}}
-			_, err = ApplyExpected(ctx, pool, next, []byte(`"proposed"`), func([]byte, []byte) error { return nil }, nil, first)
+			_, err = (Executor{Pool: pool}).Apply(ctx, schema.Publication{Model: next, Definition: []byte(`"proposed"`), CheckTransition: func([]byte, []byte) error { return nil }, Expected: first})
 			var cause *pgconn.PgError
 			if !errors.Is(err, ErrInvalidModel) || !errors.As(err, &cause) || cause.Code != tc.code {
 				t.Fatalf("expected invalid model with SQLSTATE %s, got %v", tc.code, err)
@@ -109,7 +111,7 @@ func TestReplayChecksNameBeforeDroppingAUniqueConstraint(t *testing.T) {
 	ctx := t.Context()
 	m := peopleModel()
 	m.Unique = map[string][][]string{"people": {{"label"}}}
-	if _, err := Apply(ctx, pool, m, []byte(`"base"`), nil, nil); err != nil {
+	if _, err := (Executor{Pool: pool}).Apply(ctx, schema.Publication{Model: m, Definition: []byte(`"base"`)}); err != nil {
 		t.Fatal(err)
 	}
 	execSQL(t, pool, `ALTER TABLE mpcrm_data.people RENAME CONSTRAINT `+constraint(t, pool, "mpcrm_data.people", "u")+` TO operator_key`)
@@ -130,13 +132,13 @@ func TestReplayChecksAcceptedRelationIndexes(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			pool := metadata.Database(t)
 			model := peopleModel()
-			model.Version = RelationIndexVersion
+			model.Version = schema.RelationIndexVersion
 			model.Indexes = map[string][][]string{"people": {{"label", "boss"}}}
 			def := []byte(`"indexed"`)
-			if _, err := Apply(t.Context(), pool, model, def, nil, nil); err != nil {
+			if _, err := (Executor{Pool: pool}).Apply(t.Context(), schema.Publication{Model: model, Definition: def}); err != nil {
 				t.Fatal(err)
 			}
-			idx := rawIndexName("people", "lookup", "label", "boss")
+			idx := schema.IndexName("people", "lookup", "label", "boss")
 			execSQL(t, pool, "DROP INDEX "+qualified(idx))
 			if damage != "" {
 				execSQL(t, pool, fmt.Sprintf(damage, quoted(idx)))
@@ -144,7 +146,7 @@ func TestReplayChecksAcceptedRelationIndexes(t *testing.T) {
 			if _, err := CurrentPublication(t.Context(), pool); err == nil {
 				t.Fatal("accepted altered index")
 			}
-			if _, err := Apply(t.Context(), pool, model, def, nil, nil); err == nil {
+			if _, err := (Executor{Pool: pool}).Apply(t.Context(), schema.Publication{Model: model, Definition: def}); err == nil {
 				t.Fatal("replay repaired altered index")
 			}
 		})
@@ -156,22 +158,22 @@ func TestPhysicalUpgradeCannotRebindUnchangedMetadata(t *testing.T) {
 	pool := metadata.Database(t)
 	initial := peopleModel()
 	d := []byte(`"same"`)
-	expected, err := Apply(ctx, pool, initial, d, nil, nil)
+	expected, err := (Executor{Pool: pool}).Apply(ctx, schema.Publication{Model: initial, Definition: d})
 	if err != nil {
 		t.Fatal(err)
 	}
 	next := peopleModel()
-	next.Version = RelationIndexVersion
+	next.Version = schema.RelationIndexVersion
 	next.Tables["people"]["new_column"] = "uuid"
-	if _, err := ApplyExpected(ctx, pool, next, d, nil, nil, expected); err == nil {
+	if _, err := (Executor{Pool: pool}).Apply(ctx, schema.Publication{Model: next, Definition: d, Expected: expected}); err == nil {
 		t.Fatal("unrelated same-digest DDL accepted during a version upgrade")
 	}
 	delete(next.Tables["people"], "new_column")
 	next.Indexes = map[string][][]string{"people": {{"boss"}}}
-	if _, err := ApplyExpected(ctx, pool, next, d, nil, nil, expected); err != nil {
+	if _, err := (Executor{Pool: pool}).Apply(ctx, schema.Publication{Model: next, Definition: d, Expected: expected}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := ApplyExpected(ctx, pool, initial, d, nil, nil, expected); err == nil {
+	if _, err := (Executor{Pool: pool}).Apply(ctx, schema.Publication{Model: initial, Definition: d, Expected: expected}); err == nil {
 		t.Fatal("implicitly downgraded relation storage version")
 	}
 	if got, err := CurrentPublication(ctx, pool); err != nil || got != expected {

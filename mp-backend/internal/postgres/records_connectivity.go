@@ -49,7 +49,7 @@ func (g *recordGraph) checkConnectivity(final graphNeighbors) error {
 	if count < 2 {
 		return disconnected
 	}
-	visible := map[string]map[string]rowScopes{}
+	visible := map[string]map[string]metadata.RowScopes{}
 	for object, ids := range existing {
 		rows, err := g.t.readableTrackedRows(object, ids)
 		if err != nil {
@@ -110,14 +110,14 @@ func (g *recordGraph) checkConnectivity(final graphNeighbors) error {
 }
 
 // A projected label alone cannot disclose a relation's ID or type.
-func (t *recordTx) relationIdentityVisible(object, field string, mask rowScopes) bool {
+func (t *recordTx) relationIdentityVisible(object, field string, mask metadata.RowScopes) bool {
 	_, ft, _ := t.cat.RecordField(object, field)
 	for _, a := range ft.Attributes {
 		if a.Role != "id" && a.Role != "type" {
 			continue
 		}
 		attribute := field + a.Suffix
-		if !t.cat.AttributeUse(object, attribute).Visible || !t.decisions[object].permitsValue("read", mask, field, attribute) {
+		if !t.cat.AttributeUse(object, attribute).Visible || !t.decisions[object].PermitsValue("read", mask, field, attribute) {
 			return false
 		}
 	}
@@ -140,8 +140,8 @@ func (g *recordGraph) retained(b metadata.RelationBinding, anchor, target record
 
 // authorizeGraphNode already checked lifecycle and optimistic versions. Limit
 // the stored-link search to endpoints visible in this transaction's row scopes.
-func (t *recordTx) readableTrackedRows(obj string, ids []string) (map[string]rowScopes, error) {
-	out := map[string]rowScopes{}
+func (t *recordTx) readableTrackedRows(obj string, ids []string) (map[string]metadata.RowScopes, error) {
+	out := map[string]metadata.RowScopes{}
 	if err := t.allow(obj, "read"); errors.Is(err, records.ErrForbidden) || errors.Is(err, records.ErrNotFound) {
 		return out, nil
 	} else if err != nil {
@@ -150,20 +150,20 @@ func (t *recordTx) readableTrackedRows(obj string, ids []string) (map[string]row
 	d := t.decisions[obj]
 	if d.Admin {
 		for _, id := range ids {
-			out[id] = scopeAll
+			out[id] = metadata.ScopeAll
 		}
 		return out, nil
 	}
 	args := []any{ids}
-	mask := t.scopeExpr(obj, d, "read", &args)
+	mask := t.scopeExpr(obj, d, d.RequiredScopes("read"), &args)
 	rows, err := t.Query(t.ctx, "SELECT o.id::text,"+mask+" FROM "+objectTable(obj)+" o WHERE o.id IN (SELECT unnest($1::text[])::uuid)", args...)
 	if err != nil {
 		return nil, err
 	}
 	var id string
-	var matched rowScopes
+	var matched metadata.RowScopes
 	_, err = pgx.ForEachRow(rows, []any{&id, &matched}, func() error {
-		if d.permits("read", matched, "") {
+		if d.Permits("read", matched, "") {
 			out[id] = matched
 		}
 		return nil

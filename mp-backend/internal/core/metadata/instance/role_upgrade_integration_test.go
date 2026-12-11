@@ -1,0 +1,218 @@
+package instance_test
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io/fs"
+	"maps"
+	"os"
+	"path/filepath"
+	"testing"
+	"testing/fstest"
+
+	"mpcrm/internal/config"
+	"mpcrm/internal/core/metadata"
+	"mpcrm/internal/core/metadata/instance"
+	"mpcrm/internal/core/metadata/publication"
+	"mpcrm/internal/core/records"
+	"mpcrm/internal/iam"
+	"mpcrm/internal/postgres"
+	testmetadata "mpcrm/internal/testutil/metadata"
+	"mpcrm/resources"
+)
+
+// Build the files shipped by the next binary, including one previously unknown
+// factory object. The installation cannot infer its role keys from embedded ACLs.
+func releaseWithDelivery(t *testing.T, original fs.FS, recipe metadata.RoleTemplate) fs.FS {
+	t.Helper()
+	next := fstest.MapFS{}
+	if err := fs.WalkDir(original, ".", func(name string, e fs.DirEntry, err error) error {
+		if err != nil || e.IsDir() {
+			return err
+		}
+		raw, err := fs.ReadFile(original, name)
+		if err == nil {
+			next[name] = &fstest.MapFile{Data: raw}
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	put := func(path string, data map[string]any, format, revision int) {
+		raw, err := json.Marshal(data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(data) > 0 {
+			raw = append([]byte(","), raw[1:]...)
+		} else {
+			raw = []byte("}")
+		}
+		prefix := fmt.Sprintf(`{"FormatVersion":%d,"RevisionVersion":%d`, format, revision)
+		next[path] = &fstest.MapFile{Data: append([]byte(prefix), raw...)}
+	}
+	put(metadata.GeneralRoleTemplatePath, map[string]any{"objects": recipe.Objects, "admin": recipe.Admin, "files": recipe.Files}, 1, 2)
+	put("definition/objects/Delivery.json", map[string]any{}, 1, 1)
+	put("protection/objects/Delivery.json", map[string]any{"visible": true, "objectUse": map[string]any{"visible": true, "relatable": true}, "fields": map[string]any{"createdBy": map[string]any{"visible": true}}}, 1, 1)
+	put(metadata.ObjectACLPath("Delivery"), recipe.ObjectPolicy(metadata.GeneralRoleKey), 2, 1)
+	return next
+}
+
+func TestFactoryRoleUpgradePreservesIndependentObjectPolicies(t *testing.T) {
+	ctx := t.Context()
+	pool := testmetadata.Database(t)
+	conn := pool.Config().ConnConfig
+	db, err := postgres.Open(ctx, config.PostgresConfig{User: conn.User, Password: conn.Password, Host: conn.Host, Port: int(conn.Port), Database: conn.Database})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	root, state := t.TempDir(), filepath.Join(t.TempDir(), "state")
+	original := resources.Factory()
+	launch := func(factory fs.FS) *publication.Service {
+		t.Helper()
+		s := publication.New(factory, instance.NewFiles(root, state), publication.Acceptance{Apply: db.PublishCatalogExpected, RoleKeys: db.RoleKeys, PendingRoleKeys: db.PendingRoleKeys, Current: db.CatalogPublication, SourceFiles: db.CatalogSourceFiles, LegacyACL: db.LegacyRecordACL, PublishObjectACL: db.PublishObjectACL, PublishObjectDefinitions: db.PublishObjectDefinitions, PublishRoleDefinition: db.PublishRoleDefinition}, db.PrepareRecordModel)
+		if err := s.Publish(ctx); err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	s := launch(original)
+	accounts := db.Accounts()
+	if err := iam.NewRegistration(accounts).Register(ctx, "migrationadmin", "role migration test pass!", nil); err != nil {
+		t.Fatal(err)
+	}
+	uid, _, err := accounts.Credential(ctx, "migrationadmin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	actor := iam.Principal{SubjectID: uid}
+	create := func(names ...string) {
+		t.Helper()
+		defs := map[string]json.RawMessage{}
+		for _, name := range names {
+			defs[name] = json.RawMessage(`{}`)
+		}
+		if _, err := s.SubmitAs(ctx, actor, s.Snapshot().Digest(), defs); err != nil {
+			t.Fatal(err)
+		}
+	}
+	create("Invoice", "Receipt")
+	repo := db.Records(s.Snapshot).WithRolePublication(s.PublishPendingRoles)
+	sales, err := repo.Create(ctx, actor, "Role", records.Change{Values: map[string]any{"name": "Sales", "key": "sales"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	policy, err := s.ObjectACL(ctx, "Invoice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, g := range policy.Grants {
+		if g.RoleID == metadata.GeneralRoleID && g.Action == "read" {
+			policy.Grants[i].Fields = []string{"name"}
+		}
+	}
+	if err := s.SubmitACL(ctx, actor, "Invoice", policy.Revision, policy.ObjectACL); err != nil {
+		t.Fatal(err)
+	}
+	role, err := s.RoleDefinition(ctx, metadata.GeneralRoleKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	role.Definition.Objects.Actions["attach"] = "none"
+	edited, err := json.Marshal(role.Definition)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = s.SubmitRoleDefinition(ctx, actor, metadata.GeneralRoleKey, role.Revision, edited); err != nil {
+		t.Fatal(err)
+	}
+	recipe, err := metadata.ReadGeneralRoleTemplate(original)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if recipe.Objects.Actions["attach"] != "all" {
+		t.Fatal("local role edit changed factory")
+	}
+	recipe.Objects.Actions["read"] = "own"
+	recipe.Objects.Actions["archive"] = "all"
+	next := releaseWithDelivery(t, original, recipe)
+	s = launch(next)
+	check := func(object string, restricted, fresh bool) {
+		t.Helper()
+		active, ok := s.Snapshot().ObjectACL(object)
+		if !ok {
+			t.Fatal(object)
+		}
+		action := func(id, name string) (string, []string) {
+			t.Helper()
+			var scope string
+			var fields []string
+			for _, g := range active.Grants {
+				if g.RoleID == id && g.Action == name {
+					if scope != "" {
+						t.Fatalf("duplicate %s %s %s", object, id, name)
+					}
+					scope, fields = g.Scope, g.Fields
+				}
+			}
+			return scope, fields
+		}
+		read, fields := action(metadata.GeneralRoleID, "read")
+		if restricted {
+			if read != "all" || len(fields) != 1 || fields[0] != "name" {
+				t.Fatalf("lost local read rule: %s %v", read, fields)
+			}
+		} else if read != "own" || fields != nil {
+			t.Fatalf("expected updated read on %s: %s %v", object, read, fields)
+		}
+		if got, _ := action(metadata.GeneralRoleID, "archive"); got != "all" {
+			t.Fatalf("factory archive missing on %s", object)
+		}
+		attach, _ := action(metadata.GeneralRoleID, "attach")
+		if fresh && attach != "all" || !fresh && attach != "" {
+			t.Fatalf("wrong General attach on %s: %s", object, attach)
+		}
+		if got, _ := action(sales.ID, "read"); got != "all" {
+			t.Fatalf("sales read changed to %s on %s", got, object)
+		}
+		if got, _ := action(sales.ID, "archive"); got != "" {
+			t.Fatalf("sales gained archive on %s", object)
+		}
+		if got, _ := action(sales.ID, "attach"); got != "all" {
+			t.Fatalf("sales lost attach on %s", object)
+		}
+		file := metadata.ObjectACLPath(object)
+		raw, err := os.ReadFile(filepath.Join(root, file))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var d map[string]json.RawMessage
+		if err = json.Unmarshal(raw, &d); err != nil || d["general"] == nil || d["sales"] == nil {
+			t.Fatalf("missing explicit role in %s: %s (%v)", file, raw, err)
+		}
+		digest, accepted, err := db.CatalogSourceFiles(ctx)
+		if err != nil || digest != s.Snapshot().Digest() || !bytes.Equal(accepted[file], raw) {
+			t.Fatalf("source not committed with publication for %s: %v", object, err)
+		}
+	}
+	check("Invoice", true, false)
+	check("Receipt", false, false)
+	check("Delivery", false, true)
+	revised, err := s.RoleDefinition(ctx, metadata.GeneralRoleKey)
+	if err != nil || revised.Definition.Objects.Actions["attach"] != "none" || revised.Definition.Objects.Actions["read"] != "own" {
+		t.Fatal("role migration", revised, err)
+	}
+	create("Shipment")
+	check("Shipment", false, true)
+	digest, files, err := db.CatalogSourceFiles(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s = launch(next)
+	current, unchanged, err := db.CatalogSourceFiles(ctx)
+	if err != nil || current != digest || !maps.EqualFunc(unchanged, files, bytes.Equal) {
+		t.Fatalf("reapplying factory release changed source bytes or revision: %v", err)
+	}
+}

@@ -7,12 +7,13 @@ import (
 	"errors"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 
 	"mpcrm/internal/api/recordhttp"
 	"mpcrm/internal/core/records"
+	"mpcrm/internal/core/storage/httpapi"
 	"mpcrm/internal/iam"
-	"slices"
 )
 
 // APIKeys resolves a bearer credential to its owner and the key's restrictions.
@@ -37,10 +38,23 @@ type errorResponse struct {
 // NewRouter expects the mounting listener to strip the /api/v1 prefix.
 func NewRouter(keys APIKeys) http.Handler { return NewRecordRouter(keys, nil) }
 func NewRecordRouter(keys APIKeys, repo *recordhttp.Handler) http.Handler {
+	return NewStorageRouter(keys, repo, httpapi.Public{})
+}
+func NewStorageRouter(keys APIKeys, repo *recordhttp.Handler, storage httpapi.Public) http.Handler {
+	responses := httpapi.PublicResponses{JSON: writeJSON, Error: writeError, Unauthorized: unauthorized}
 	version := requireKey(keys, func(w http.ResponseWriter, _ *http.Request, _ iam.Principal) {
 		writeJSON(w, http.StatusOK, versionResponse{Version: "v1"})
 	})
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if method, action, ok := storage.Match(r.URL.Path, responses); ok {
+			if r.Method != method {
+				w.Header().Set("Allow", method)
+				writeError(w, 405, "METHOD_NOT_ALLOWED", "Method not allowed.")
+				return
+			}
+			requireKey(keys, action).ServeHTTP(w, r)
+			return
+		}
 		if route, ok := recordhttp.Match(r.URL.Path); ok && repo != nil {
 			if !slices.Contains(strings.Split(route.Methods, ", "), r.Method) {
 				w.Header().Set("Allow", route.Methods)

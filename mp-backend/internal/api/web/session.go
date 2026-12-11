@@ -10,8 +10,8 @@ import (
 )
 
 type loginRequest struct {
-	Login    string `json:"login"`
-	Password string `json:"password"`
+	Login    *string `json:"login"`
+	Password *string `json:"password"`
 }
 type csrfResponse struct {
 	CSRFToken string `json:"csrfToken"`
@@ -57,7 +57,12 @@ func (rt *Router) loginChallenge(w http.ResponseWriter, r *http.Request) {
 		reject(w, 503, "iam_unavailable")
 		return
 	}
-	g, err := rt.passwords.PrepareLogin(r.Context())
+	ip, err := rt.clientIP.Addr(r)
+	if err != nil {
+		iamError(w, err)
+		return
+	}
+	g, err := rt.passwords.PrepareLogin(r.Context(), ip)
 	if err != nil {
 		iamError(w, err)
 		return
@@ -97,11 +102,16 @@ func (rt *Router) login(w http.ResponseWriter, r *http.Request) {
 	if !decodeBody(w, r, &in, "invalid_login_request") {
 		return
 	}
-	if in.Login == "" || in.Password == "" {
+	if in.Login == nil || in.Password == nil {
 		reject(w, 400, "invalid_login_request")
 		return
 	}
-	g, err := rt.passwords.Login(r.Context(), token, in.Login, in.Password)
+	ip, err := rt.clientIP.Addr(r)
+	if err != nil {
+		iamError(w, err)
+		return
+	}
+	g, err := rt.passwords.Login(r.Context(), ip, token, *in.Login, *in.Password)
 	if err != nil {
 		iamError(w, err)
 		return

@@ -16,9 +16,12 @@ import (
 	"time"
 
 	"github.com/joho/godotenv"
+	"mpcrm/internal/iam"
 )
 
 type Config struct {
+	LoginLimits              iam.LoginLimits
+	StorageDir               string
 	MetadataDir              string
 	SessionTTL               time.Duration
 	SessionIdleTimeout       time.Duration
@@ -28,6 +31,7 @@ type Config struct {
 	HTTPEnabled              bool
 	HTTPAddress              string
 	HTTPTrustedOrigin        string
+	HTTPTrustedProxy         string
 }
 
 type PostgresConfig struct {
@@ -88,6 +92,9 @@ func Load(path string) (Config, error) {
 		return Config{}, err
 	}
 	cfg := Config{Postgres: pg, Redis: redis, MetadataDir: value("METADATA_DIR", "")}
+	if cfg.LoginLimits, err = loadLoginLimits(value); err != nil {
+		return Config{}, err
+	}
 	if cfg.MetadataDir == "" {
 		const mounted = "/data/mpcrm"
 		if _, e := os.Stat(mounted); e == nil {
@@ -99,6 +106,10 @@ func Load(path string) (Config, error) {
 		} else if checkout != "" {
 			cfg.MetadataDir = filepath.Join(filepath.Dir(checkout), "mpcrm-data", "custom", "metadata")
 		}
+	}
+	cfg.StorageDir = value("STORAGE_DIR", "")
+	if cfg.StorageDir != "" && !filepath.IsAbs(cfg.StorageDir) {
+		return Config{}, errors.New("STORAGE_DIR must be an absolute directory")
 	}
 	cfg.SessionTTL, err = parseMinutes("SESSION_TTL_MINUTES", value("SESSION_TTL_MINUTES", "1440"), 1)
 	if err != nil {
@@ -122,6 +133,10 @@ func Load(path string) (Config, error) {
 	}
 	if !cfg.HTTPEnabled {
 		return cfg, nil
+	}
+	cfg.HTTPTrustedProxy = value("HTTP_TRUSTED_PROXY", "")
+	if cfg.HTTPTrustedProxy != "" && !validOriginHost(cfg.HTTPTrustedProxy) {
+		return Config{}, errors.New("HTTP_TRUSTED_PROXY must be one proxy hostname or IP address")
 	}
 	host := value("HTTP_HOST", "127.0.0.1")
 	if !validHost(host) {

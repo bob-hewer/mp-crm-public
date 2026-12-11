@@ -5,7 +5,7 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"mpcrm/internal/jsonutil"
+	"mpcrm/internal/utils/jsonutil"
 	"mpcrm/resources"
 )
 

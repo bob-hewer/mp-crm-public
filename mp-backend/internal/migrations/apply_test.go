@@ -9,11 +9,13 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"mpcrm/internal/core/schema"
 	"mpcrm/internal/testutil/metadata"
 )
 
-func peopleModel() Model {
-	return Model{Tables: map[string]map[string]string{"people": {"label": "text", "boss": "uuid"}}, References: map[string]map[string]string{"people": {"boss": "people"}}}
+func peopleModel() schema.Model {
+	return schema.Model{Tables: map[string]map[string]string{"people": {"label": "text", "boss": "uuid"}}, References: map[string]map[string]string{"people": {"boss": "people"}}}
 }
 func execSQL(t *testing.T, pool *pgxpool.Pool, sql string) {
 	t.Helper()
@@ -37,21 +39,21 @@ func TestApplyPersistsOneVerifiedPublication(t *testing.T) {
 		firstCalls++
 		return nil
 	}
-	digest, err := Apply(ctx, pool, initial, v1, nil, reconcile)
+	digest, err := (Executor{Pool: pool, Reconcile: reconcile}).Apply(ctx, schema.Publication{Model: initial, Definition: v1})
 	if err != nil {
 		t.Fatal(err)
 	}
-	again, err := Apply(ctx, pool, initial, v1, nil, reconcile)
+	again, err := (Executor{Pool: pool, Reconcile: reconcile}).Apply(ctx, schema.Publication{Model: initial, Definition: v1})
 	if err != nil || digest != again || len(digest) != 64 || firstCalls != 2 {
 		t.Fatalf("replay: %q, %v, calls=%d", again, err, firstCalls)
 	}
 	execSQL(t, pool, `INSERT INTO mpcrm_data.people (id,label) VALUES ('00000000-0000-0000-0000-000000000001','Ada')`)
 	next := peopleModel()
 	next.Tables["people"]["birthday"] = "date"
-	if _, err := Apply(ctx, pool, next, v1, nil, nil); err == nil {
+	if _, err := (Executor{Pool: pool}).Apply(ctx, schema.Publication{Model: next, Definition: v1}); err == nil {
 		t.Fatal("definition replay accepted a different physical model")
 	}
-	if _, err := Apply(ctx, pool, next, v2, nil, nil); err == nil {
+	if _, err := (Executor{Pool: pool}).Apply(ctx, schema.Publication{Model: next, Definition: v2}); err == nil {
 		t.Fatal("changed definition accepted without semantic check")
 	}
 	check := func(prev, next []byte) error {
@@ -61,18 +63,18 @@ func TestApplyPersistsOneVerifiedPublication(t *testing.T) {
 		return nil
 	}
 	refused := errors.New("requires explicit conversion")
-	if _, err := Apply(ctx, pool, next, v2, func([]byte, []byte) error { return refused }, nil); !errors.Is(err, refused) {
+	if _, err := (Executor{Pool: pool}).Apply(ctx, schema.Publication{Model: next, Definition: v2, CheckTransition: func([]byte, []byte) error { return refused }}); !errors.Is(err, refused) {
 		t.Fatal("semantic mismatch was not reported", err)
 	}
 	failed := errors.New("seed failed")
-	if _, err := Apply(ctx, pool, next, v2, check, func(context.Context, pgx.Tx, bool) error { return failed }); !errors.Is(err, failed) {
+	if _, err := (Executor{Pool: pool, Reconcile: func(context.Context, pgx.Tx, bool) error { return failed }}).Apply(ctx, schema.Publication{Model: next, Definition: v2, CheckTransition: check}); !errors.Is(err, failed) {
 		t.Fatal("expected seed rollback", err)
 	}
 	var columns, revisions int
 	if err := pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM information_schema.columns WHERE table_schema='mpcrm_data' AND table_name='people' AND column_name='birthday'),(SELECT count(*) FROM mpcrm_data.publication_state)`).Scan(&columns, &revisions); err != nil || columns != 0 || revisions != 1 {
 		t.Fatal("partial migration persisted", columns, revisions, err)
 	}
-	if _, err := Apply(ctx, pool, next, v2, check, nil); err != nil {
+	if _, err := (Executor{Pool: pool}).Apply(ctx, schema.Publication{Model: next, Definition: v2, CheckTransition: check}); err != nil {
 		t.Fatal(err)
 	}
 	var ok bool
@@ -84,7 +86,7 @@ func TestApplyPersistsOneVerifiedPublication(t *testing.T) {
 func TestApplyRefusesAdoption(t *testing.T) {
 	pool := metadata.Database(t)
 	execSQL(t, pool, `CREATE SCHEMA mpcrm_data; CREATE TABLE mpcrm_data.people(id uuid PRIMARY KEY)`)
-	if _, err := Apply(t.Context(), pool, peopleModel(), []byte(`{}`), nil, nil); err == nil {
+	if _, err := (Executor{Pool: pool}).Apply(t.Context(), schema.Publication{Model: peopleModel(), Definition: []byte(`{}`)}); err == nil {
 		t.Fatal("adopted unmanaged table")
 	}
 	var untouched bool
@@ -109,14 +111,14 @@ func TestApplyRejectsDriftOnReplay(t *testing.T) {
 			pool := metadata.Database(t)
 			m := peopleModel()
 			d := []byte(`{"n":1}`)
-			if _, err := Apply(t.Context(), pool, m, d, nil, nil); err != nil {
+			if _, err := (Executor{Pool: pool}).Apply(t.Context(), schema.Publication{Model: m, Definition: d}); err != nil {
 				t.Fatal(err)
 			}
 			if label == "removed primary key" {
 				sql = fmt.Sprintf(sql, constraint(t, pool, "mpcrm_data.people", "p"))
 			}
 			execSQL(t, pool, sql)
-			if _, err := Apply(t.Context(), pool, m, d, nil, nil); err == nil {
+			if _, err := (Executor{Pool: pool}).Apply(t.Context(), schema.Publication{Model: m, Definition: d}); err == nil {
 				t.Fatal("replay accepted schema drift")
 			}
 		})
@@ -126,9 +128,9 @@ func TestApplyRejectsDriftOnReplay(t *testing.T) {
 func TestApplyCreatesReferenceIntegrity(t *testing.T) {
 	pool := metadata.Database(t)
 	ctx := t.Context()
-	m := Model{Tables: map[string]map[string]string{"identities": {"kind": "text"}, "people": {}, "edges": {"source": "uuid", "target": "uuid"}},
+	m := schema.Model{Tables: map[string]map[string]string{"identities": {"kind": "text"}, "people": {}, "edges": {"source": "uuid", "target": "uuid"}},
 		References: map[string]map[string]string{"people": {"id": "identities"}, "edges": {"source": "people", "target": "identities"}}, Required: map[string][]string{"edges": {"source", "target"}, "identities": {"kind"}}, Unique: map[string][][]string{"edges": {{"source", "target"}}}}
-	if _, err := Apply(ctx, pool, m, []byte(`{}`), nil, nil); err != nil {
+	if _, err := (Executor{Pool: pool}).Apply(ctx, schema.Publication{Model: m, Definition: []byte(`{}`)}); err != nil {
 		t.Fatal(err)
 	}
 	id := "'00000000-0000-0000-0000-000000000001'"
@@ -145,7 +147,7 @@ func TestApplyCreatesReferenceIntegrity(t *testing.T) {
 		t.Fatal("duplicate edge accepted")
 	}
 	execSQL(t, pool, "ALTER TABLE mpcrm_data.edges DROP CONSTRAINT "+constraint(t, pool, "mpcrm_data.edges", "u"))
-	if _, err := Apply(ctx, pool, m, []byte(`{}`), nil, nil); err == nil {
+	if _, err := (Executor{Pool: pool}).Apply(ctx, schema.Publication{Model: m, Definition: []byte(`{}`)}); err == nil {
 		t.Fatal("missing unique key accepted on replay")
 	}
 }
@@ -163,7 +165,7 @@ func TestConcurrentApplySeesCommittedDefinition(t *testing.T) {
 	release := make(chan struct{})
 	result := make(chan error, 2)
 	go func() {
-		_, err := Apply(ctx, pool, initial, first, nil, func(context.Context, pgx.Tx, bool) error {
+		_, err := (Executor{Pool: pool, Reconcile: func(context.Context, pgx.Tx, bool) error {
 			close(entered)
 			select {
 			case <-release:
@@ -171,7 +173,7 @@ func TestConcurrentApplySeesCommittedDefinition(t *testing.T) {
 			case <-ctx.Done():
 				return ctx.Err()
 			}
-		})
+		}}).Apply(ctx, schema.Publication{Model: initial, Definition: first})
 		result <- err
 	}()
 	select {
@@ -182,12 +184,12 @@ func TestConcurrentApplySeesCommittedDefinition(t *testing.T) {
 		t.Fatal(ctx.Err())
 	}
 	go func() {
-		_, err := Apply(ctx, pool, updated, second, func(previous, desired []byte) error {
+		_, err := (Executor{Pool: pool}).Apply(ctx, schema.Publication{Model: updated, Definition: second, CheckTransition: func(previous, desired []byte) error {
 			if string(previous) != string(first) || string(desired) != string(second) {
 				return fmt.Errorf("incorrect baseline")
 			}
 			return nil
-		}, nil)
+		}})
 		result <- err
 	}()
 	// Observe the second transaction waiting on our database-scoped lock. A
@@ -222,15 +224,15 @@ func TestConcurrentApplySeesCommittedDefinition(t *testing.T) {
 
 func TestUserTablesCanUsePostgresDefaultIndexNames(t *testing.T) {
 	pool := metadata.Database(t)
-	m := Model{Tables: map[string]map[string]string{"obj_user": {"a_login": "text"}}, Unique: map[string][][]string{"obj_user": {{"a_login"}}}}
-	if _, err := Apply(t.Context(), pool, m, []byte(`{"revision":1}`), nil, nil); err != nil {
+	m := schema.Model{Tables: map[string]map[string]string{"obj_user": {"a_login": "text"}}, Unique: map[string][][]string{"obj_user": {{"a_login"}}}}
+	if _, err := (Executor{Pool: pool}).Apply(t.Context(), schema.Publication{Model: m, Definition: []byte(`{"revision":1}`)}); err != nil {
 		t.Fatal(err)
 	}
 	// UserPkey and UserALoginKey are legal logical object keys.
 	m.Tables["obj_user_pkey"] = map[string]string{}
 	m.Tables["obj_user_a_login_key"] = map[string]string{}
 	m.Tables["publication_state_pkey"] = map[string]string{}
-	if _, err := Apply(t.Context(), pool, m, []byte(`{"revision":2}`), func([]byte, []byte) error { return nil }, nil); err != nil {
+	if _, err := (Executor{Pool: pool}).Apply(t.Context(), schema.Publication{Model: m, Definition: []byte(`{"revision":2}`), CheckTransition: func([]byte, []byte) error { return nil }}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -250,14 +252,14 @@ func TestApplyRejectsUnrecognizedOrDamagedPublication(t *testing.T) {
 			pool := metadata.Database(t)
 			m := peopleModel()
 			d := []byte(`{}`)
-			if _, err := Apply(t.Context(), pool, m, d, nil, nil); err != nil {
+			if _, err := (Executor{Pool: pool}).Apply(t.Context(), schema.Publication{Model: m, Definition: d}); err != nil {
 				t.Fatal(err)
 			}
 			if name == "removed state primary key" {
 				sql = fmt.Sprintf(sql, constraint(t, pool, "mpcrm_data.publication_state", "p"))
 			}
 			execSQL(t, pool, sql)
-			if _, err := Apply(t.Context(), pool, m, d, nil, nil); err == nil {
+			if _, err := (Executor{Pool: pool}).Apply(t.Context(), schema.Publication{Model: m, Definition: d}); err == nil {
 				t.Fatal("replay accepted unsupported or damaged publication")
 			}
 			if _, err := CurrentPublication(t.Context(), pool); err == nil {
@@ -279,10 +281,10 @@ func TestOnePublicationStateReplacesPreviousDefinition(t *testing.T) {
 	pool := metadata.Database(t)
 	ctx := t.Context()
 	first, second := []byte(`{"name":"old"}`), []byte(`{"name":"new"}`)
-	if _, err := Apply(ctx, pool, peopleModel(), first, nil, nil); err != nil {
+	if _, err := (Executor{Pool: pool}).Apply(ctx, schema.Publication{Model: peopleModel(), Definition: first}); err != nil {
 		t.Fatal(err)
 	}
-	want, err := Apply(ctx, pool, peopleModel(), second, func([]byte, []byte) error { return nil }, nil)
+	want, err := (Executor{Pool: pool}).Apply(ctx, schema.Publication{Model: peopleModel(), Definition: second, CheckTransition: func([]byte, []byte) error { return nil }})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -305,7 +307,7 @@ func TestExpectedPublicationAllowsOnlyOneSaveFromTheSameDigest(t *testing.T) {
 		t.Fatal("reading created a namespace", err)
 	}
 	m := peopleModel()
-	accepted, err := Apply(ctx, pool, m, []byte(`{"label":"base"}`), nil, nil)
+	accepted, err := (Executor{Pool: pool}).Apply(ctx, schema.Publication{Model: m, Definition: []byte(`{"label":"base"}`)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -315,7 +317,7 @@ func TestExpectedPublicationAllowsOnlyOneSaveFromTheSameDigest(t *testing.T) {
 	for _, s := range documents {
 		go func() {
 			<-start
-			_, err := ApplyExpected(ctx, pool, m, []byte(s), func(before, after []byte) error { return nil }, nil, accepted)
+			_, err := (Executor{Pool: pool}).Apply(ctx, schema.Publication{Model: m, Definition: []byte(s), CheckTransition: func(before, after []byte) error { return nil }, Expected: accepted})
 			result <- err
 		}()
 	}
@@ -331,7 +333,7 @@ func TestExpectedPublicationAllowsOnlyOneSaveFromTheSameDigest(t *testing.T) {
 	if got, err := CurrentPublication(ctx, pool); err != nil || got != digestOf([]byte(raw)) {
 		t.Fatal("recovery digest", got, err)
 	}
-	if _, err := ApplyExpected(ctx, pool, m, []byte(raw), nil, nil, accepted); !errors.Is(err, ErrPublicationConflict) {
+	if _, err := (Executor{Pool: pool}).Apply(ctx, schema.Publication{Model: m, Definition: []byte(raw), Expected: accepted}); !errors.Is(err, ErrPublicationConflict) {
 		t.Fatal("stale exact replay accepted", err)
 	}
 	if _, err := pool.Exec(ctx, `INSERT INTO mpcrm_data.publication_state SELECT false,digest,definition,model,catalog_fingerprint FROM mpcrm_data.publication_state`); err == nil {

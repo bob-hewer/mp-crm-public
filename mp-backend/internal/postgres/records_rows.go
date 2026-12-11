@@ -88,7 +88,21 @@ func (g *recordGraph) writeRecords() error {
 			return g.scalarError(r, err)
 		}
 	}
-	return results.Close()
+	if err := results.Close(); err != nil {
+		return err
+	}
+	for _, r := range fresh {
+		if r.ref.Object == "Role" {
+			if !g.t.rolePublisher {
+				return records.ErrUnavailable
+			}
+			if _, err := g.t.Exec(g.t.ctx, "INSERT INTO "+pendingRoleACL+" (role_id,actor,replay_key) VALUES($1,$2,NULLIF($3,''))", r.ref.ID, g.t.actor.SubjectID, g.t.replayKey); err != nil {
+				return err
+			}
+			g.t.pendingRoles = true
+		}
+	}
+	return nil
 }
 
 func (g *recordGraph) queueScalars(batch *pgx.Batch, node *plannedRecord) error {

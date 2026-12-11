@@ -9,9 +9,12 @@ import (
 	"os"
 
 	"github.com/spf13/cobra"
+
 	"mpcrm/internal/cli"
+	"mpcrm/internal/cli/metadatacmd"
+	"mpcrm/internal/core/storage"
+	storagecmd "mpcrm/internal/core/storage/command"
 	"mpcrm/internal/diagnostic"
-	"mpcrm/internal/metadata"
 	"mpcrm/internal/postgres"
 	"mpcrm/internal/redis"
 )
@@ -63,7 +66,7 @@ func Run(args []string, out, diagnostics io.Writer) int {
 
 func clientCommands(forward func(*cobra.Command) error) []*cobra.Command {
 	return commandTree(forward, forward, []CommandProvider{
-		diagnostic.ClientCommands(forward), postgres.ClientCommands(forward), redis.ClientCommands(forward), metadata.ClientCommands(forward),
+		diagnostic.ClientCommands(forward), postgres.ClientCommands(forward), redis.ClientCommands(forward), metadatacmd.ClientCommands(forward), jobsOperator{forward: forward}, storageOperator{forward: forward}, loginOperator{forward: forward},
 	})
 }
 
@@ -76,4 +79,28 @@ func commandTree(status, shutdown func(*cobra.Command) error, providers []Comman
 		cmds = append(cmds, p.Commands())
 	}
 	return cmds
+}
+
+// storageOperator binds the core status command to Cobra and the daemon socket.
+type storageOperator struct {
+	files   *storage.Service
+	forward func(*cobra.Command) error
+}
+
+func (op storageOperator) Commands() *cobra.Command {
+	group := &cobra.Command{Use: "storage", Short: "File storage commands"}
+	purposes := storage.Purposes()
+	group.AddCommand(&cobra.Command{Use: "status [files|backups|logs]", Short: "Check assigned storage connections and pending copies", ValidArgs: purposes[:],
+		Args: func(_ *cobra.Command, args []string) error { return storagecmd.Validate(args) },
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if op.forward != nil {
+				return op.forward(cmd)
+			}
+			result, err := storagecmd.Status(cmd.Context(), op.files, cmd.OutOrStdout(), args)
+			if err != nil {
+				return err
+			}
+			return cli.SetResult(cmd.Context(), result)
+		}})
+	return group
 }

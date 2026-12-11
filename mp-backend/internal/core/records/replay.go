@@ -4,8 +4,8 @@ import (
 	"context"
 	"encoding/json"
 
+	"mpcrm/internal/core/access"
 	"mpcrm/internal/core/metadata"
-	"mpcrm/internal/iam"
 )
 
 // ReplayCommand identifies a mutation in the authenticated actor's key space.
@@ -29,7 +29,7 @@ type MutationResponse struct {
 type Mutation func(Repository, *metadata.Catalog) (MutationResponse, error)
 
 type ReplayRepository interface {
-	Replay(context.Context, iam.Principal, ReplayCommand, Mutation) (MutationResponse, error)
+	Replay(context.Context, access.Principal, ReplayCommand, Mutation) (MutationResponse, error)
 }
 
 func ValidReplayKey(key string) bool {

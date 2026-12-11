@@ -2,17 +2,21 @@ package iam
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"mpcrm/internal/core/access"
+	"mpcrm/internal/core/storage"
 )
 
 const RecordReadScope = "records:read"
 const RecordWriteScope = "records:write"
 
 var (
-	ErrKeyForbidden      = errors.New("key management requires a human administrator")
+	ErrKeyForbidden      = fmt.Errorf("%w: API key management", access.ErrForbidden)
 	ErrInvalidKeyRequest = errors.New("invalid API key request")
 	ErrKeyNotFound       = errors.New("API key was not found")
 )
@@ -35,7 +39,7 @@ func NormalizeKeySettings(name string, scopes []string) (string, []string, error
 	normalized := slices.Clone(scopes)
 	slices.Sort(normalized)
 	for i, scope := range normalized {
-		if scope != RecordReadScope && scope != RecordWriteScope || i > 0 && normalized[i-1] == scope {
+		if scope != RecordReadScope && scope != RecordWriteScope && !storage.ValidKeyScope(scope) || i > 0 && normalized[i-1] == scope {
 			return "", nil, ErrInvalidKeyRequest
 		}
 	}

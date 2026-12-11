@@ -2,75 +2,12 @@ package postgres
 
 import (
 	"fmt"
-	"slices"
 	"strings"
 
+	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
 )
 
-// Each bit denotes a predicate satisfied by THIS row. Keep fields paired with
-// their role's predicate; independently unioning scopes and fields leaks values.
-type rowScopes int
-
-const (
-	scopeAll rowScopes = 1 << iota
-	scopeOwn
-	scopeGroup
-	anyScope = scopeAll | scopeOwn | scopeGroup
-)
-
-func scopeBit(scope string) rowScopes {
-	switch scope {
-	case "all":
-		return scopeAll
-	case "own":
-		return scopeOwn
-	case "group":
-		return scopeGroup
-	}
-	return 0
-}
-
-func (d recordACLDecision) permits(action string, matched rowScopes, field string) bool {
-	return d.permitsValue(action, matched, field, "")
-}
-func (d recordACLDecision) permitsValue(action string, matched rowScopes, field, attribute string) bool {
-	if d.Admin {
-		return true
-	}
-	for _, g := range d.Grants {
-		if g.Action != action || matched&scopeBit(g.Scope) == 0 {
-			continue
-		}
-		if field == "" {
-			return true
-		}
-		allowed, explicit := g.FieldAccess[field]
-		if !explicit {
-			allowed = g.Fields == nil || slices.Contains(g.Fields, field)
-		}
-		if !allowed {
-			continue
-		}
-		if v, set := g.AttributeAccess[attribute]; attribute != "" && set && !v {
-			continue
-		}
-		return true
-	}
-	return false
-}
-func (d recordACLDecision) scopes(action string) rowScopes {
-	if d.Admin {
-		return scopeAll
-	}
-	var scopes rowScopes
-	for _, grant := range d.Grants {
-		if grant.Action == action {
-			scopes |= scopeBit(grant.Scope)
-		}
-	}
-	return scopes
-}
 func addArg(args *[]any, value any) string {
 	*args = append(*args, value)
 	return fmt.Sprintf("$%d", len(*args))
@@ -78,37 +15,42 @@ func addArg(args *[]any, value any) string {
 
 // Build predicates only from the published relation binding. Values are bound
 // parameters. Group membership is resolved once per object in this transaction.
-func (t *recordTx) scopeExpr(object string, d recordACLDecision, action string, args *[]any) string {
-	scopes := d.scopes(action)
-	parts := []string{"1"}
-	if scopes&scopeOwn != 0 {
-		b, ok := t.cat.RelationBinding(object, d.OwnerField)
-		if ok && !b.Reversed && b.TargetObject == "User" && b.OwnerCardinality == "one" {
-			parts = append(parts, "CASE WHEN o."+attr(b.OwnerField+"Id")+"="+addArg(args, t.actor.SubjectID)+"::uuid THEN 2 ELSE 0 END")
+func (t *recordTx) scopeExpr(object string, d metadata.RecordAccess, scopes metadata.RowScopes, args *[]any) string {
+	parts := []string{fmt.Sprint(metadata.ScopeAll)}
+	if scopes&metadata.ScopeOwn != 0 {
+		subject := addArg(args, t.actor.SubjectID) + "::uuid"
+		owner := "o." + attr("createdById") + "=" + subject
+		if field := d.AssigneeField(); field != "" {
+			owner += " OR o." + attr(field+"Id") + "=" + subject
 		}
+		parts = append(parts, fmt.Sprintf("CASE WHEN %s THEN %d ELSE 0 END", owner, metadata.ScopeOwn))
 	}
-	if scopes&scopeGroup != 0 && len(d.Groups) > 0 {
+	if scopes&metadata.ScopeGroup != 0 && len(d.Groups) > 0 {
 		b, ok := t.cat.RelationBinding(object, d.GroupField)
-		if ok && !b.Reversed && b.TargetObject == "Group" {
+		if ok && b.TargetObject == "Group" {
 			var condition string
-			switch b.OwnerCardinality {
-			case "one":
+			switch {
+			case b.OwnerCardinality == "one" && !b.Reversed:
 				condition = "o." + attr(b.OwnerField+"Id") + " IN (SELECT unnest(" + addArg(args, d.Groups) + "::text[])::uuid)"
-			case "many":
-				condition = "EXISTS(SELECT FROM " + edgeTable(object, b.OwnerField) + " gm WHERE gm.source_id=o.id AND gm.target_id IN (SELECT unnest(" + addArg(args, d.Groups) + "::text[])::uuid))"
+			case b.OwnerCardinality == "many":
+				anchor, group := "source_id", "target_id"
+				if b.Reversed {
+					anchor, group = group, anchor
+				}
+				condition = "EXISTS(SELECT FROM " + edgeTable(b.OwnerObject, b.OwnerField) + " gm WHERE gm." + anchor + "=o.id AND gm." + group + " IN (SELECT unnest(" + addArg(args, d.Groups) + "::text[])::uuid))"
 			}
 			if condition != "" {
-				parts = append(parts, "CASE WHEN "+condition+" THEN 4 ELSE 0 END")
+				parts = append(parts, fmt.Sprintf("CASE WHEN %s THEN %d ELSE 0 END", condition, metadata.ScopeGroup))
 			}
 		}
 	}
 	return "(" + strings.Join(parts, " + ") + ")"
 }
-func (t *recordTx) scopeFilter(object string, d recordACLDecision, action string, args *[]any) string {
-	if d.scopes(action)&scopeAll != 0 {
+func (t *recordTx) scopeFilter(object string, d metadata.RecordAccess, action string, args *[]any) string {
+	if d.Scopes(action)&metadata.ScopeAll != 0 {
 		return "TRUE"
 	}
-	return fmt.Sprintf("(%s & %d) <> 0", t.scopeExpr(object, d, action, args), d.scopes(action))
+	return fmt.Sprintf("(%s & %d) <> 0", t.scopeExpr(object, d, d.Scopes(action), args), d.Scopes(action))
 }
 func (t *recordTx) checkAccess(ref records.Ref, action string, fields []string) error {
 	if err := t.allow(ref.Object, action); err != nil {
@@ -118,25 +60,29 @@ func (t *recordTx) checkAccess(ref records.Ref, action string, fields []string) 
 	if d.Admin {
 		return nil
 	}
-	matched := scopeAll
-	if d.scopes(action)&(scopeOwn|scopeGroup) != 0 {
+	matched := metadata.ScopeAll
+	needed := d.Scopes(action)
+	if len(fields) != 0 {
+		needed = d.RequiredScopes(action)
+	}
+	if needed&(metadata.ScopeOwn|metadata.ScopeGroup) != 0 {
 		args := []any{ref.ID}
-		expr := t.scopeExpr(ref.Object, d, action, &args)
+		expr := t.scopeExpr(ref.Object, d, needed, &args)
 		if err := t.QueryRow(t.ctx, "SELECT "+expr+" FROM "+objectTable(ref.Object)+" o WHERE o.id=$1", args...).Scan(&matched); err != nil {
 			return err
 		}
 	}
-	if !d.permits(action, matched, "") {
+	if !d.Permits(action, matched, "") {
 		return records.ErrNotFound
 	}
 	return t.checkFields(ref.Object, d, action, matched, fields)
 }
-func (t *recordTx) checkFields(object string, d recordACLDecision, action string, matched rowScopes, fields []string) error {
+func (t *recordTx) checkFields(object string, d metadata.RecordAccess, action string, matched metadata.RowScopes, fields []string) error {
 	if d.Admin {
 		return nil
 	}
 	for _, f := range fields {
-		if !d.permits(action, matched, f) {
+		if !d.Permits(action, matched, f) {
 			return records.ErrForbidden
 		}
 		if action == "read" {
@@ -148,7 +94,7 @@ func (t *recordTx) checkFields(object string, d recordACLDecision, action string
 			return records.ErrInvalid
 		}
 		for _, a := range ft.Attributes {
-			if a.Storage != "derived" && !d.permitsValue(action, matched, f, f+a.Suffix) {
+			if a.Storage != "derived" && !d.PermitsValue(action, matched, f, f+a.Suffix) {
 				return records.ErrForbidden
 			}
 		}
@@ -185,63 +131,94 @@ func (t *recordTx) checkRelationMutation(ep endpoint) error {
 	if err != nil {
 		return err
 	}
-	action := "relate"
-	if ep.field == d.OwnerField || ep.field == d.GroupField {
-		action = "assign"
+	return t.checkAccess(ep.anchor, relationAction(d, ep.field), []string{ep.field})
+}
+
+func relationAction(d metadata.RecordAccess, field string) string {
+	if field == d.OwnerField || field == d.GroupField {
+		return "assign"
 	}
-	return t.checkAccess(ep.anchor, action, []string{ep.field})
+	return "relate"
+}
+
+// An inverse edit changes the physical owner's field. A physical edit can also
+// change a logical group assignment on its opposite, many-to-many endpoint.
+func (t *recordTx) oppositeWriteField(anchor endpoint, target records.Ref) (string, error) {
+	b, _ := t.cat.RelationBinding(anchor.anchor.Object, anchor.field)
+	if b.Reversed {
+		return b.OwnerField, nil
+	}
+	if b.InverseField != "" && b.OwnerCardinality == "many" && anchor.anchor.Object == "Group" {
+		d, err := t.decision(target.Object)
+		if err != nil {
+			return "", err
+		}
+		if b.InverseField == d.GroupField {
+			return b.InverseField, nil
+		}
+	}
+	return "", nil
 }
 
 // A retained member of an inverse assignment is still explicitly submitted.
 // Validate it even when no physical UPDATE or edge insertion will be emitted.
 func (t *recordTx) checkRetainedInverse(anchor endpoint, target records.Ref) error {
-	b, _ := t.cat.RelationBinding(anchor.anchor.Object, anchor.field)
-	if !b.Reversed {
-		return nil
-	}
-	if !records.WritableField(t.cat, t.actor, target.Object, b.OwnerField, false) {
-		return records.ErrForbidden
-	}
-	if err := t.checkAccess(target, "update", []string{b.OwnerField}); err != nil {
-		return err
-	}
-	return t.checkRelationMutation(endpoint{target, b.OwnerField})
+	return t.checkOtherEndpoint(anchor, target, false)
 }
 
-// A retained or absent inverse delta may coexist with a change to its
-// physical owner's ownership fields. Verify that endpoint in its final scope.
+func (t *recordTx) checkOtherEndpoint(anchor endpoint, target records.Ref, fresh bool) error {
+	field, err := t.oppositeWriteField(anchor, target)
+	if err != nil || field == "" {
+		return err
+	}
+	if !records.WritableField(t.cat, t.actor, target.Object, field, fresh) {
+		return records.ErrForbidden
+	}
+	action := "update"
+	if fresh {
+		action = "create"
+	}
+	if err := t.checkAccess(target, action, []string{field}); err != nil {
+		return err
+	}
+	return t.checkRelationMutation(endpoint{target, field})
+}
+
+// A retained membership may coexist with a change to the same target's ownership.
 func (g *recordGraph) checkFinalInverse(anchor endpoint, target records.Ref) error {
 	if !g.changed[target] {
 		return nil
 	}
-	b, _ := g.t.cat.RelationBinding(anchor.anchor.Object, anchor.field)
-	if !b.Reversed {
-		return nil
+	return g.t.checkOtherEndpoint(anchor, target, g.isNew(target))
+}
+
+func (g *recordGraph) writtenEndpoints() (map[endpoint]bool, error) {
+	out := make(map[endpoint]bool)
+	for ep := range g.single {
+		out[ep] = true
 	}
-	if !g.isNew(target) {
-		return g.t.checkRetainedInverse(anchor, target)
+	for e := range g.edges {
+		out[e.owner] = true
+		field, err := g.t.oppositeWriteField(e.owner, e.target)
+		if err != nil {
+			return nil, err
+		}
+		if field != "" {
+			out[endpoint{e.target, field}] = true
+		}
 	}
-	if !records.WritableField(g.t.cat, g.t.actor, target.Object, b.OwnerField, true) {
-		return records.ErrForbidden
-	}
-	if err := g.t.checkAccess(target, "create", []string{b.OwnerField}); err != nil {
-		return err
-	}
-	return g.t.checkRelationMutation(endpoint{target, b.OwnerField})
+	return out, nil
 }
 
 // Check the submitted logical endpoint and the physical owner of an inverse
 // write. A submitted empty/no-op replacement needs the same authorization.
 func (g *recordGraph) checkRelationMutations(before bool) error {
-	endpoints := map[endpoint]bool{}
+	endpoints, err := g.writtenEndpoints()
+	if err != nil {
+		return err
+	}
 	for ep := range g.scopes {
 		endpoints[ep] = true
-	}
-	for ep := range g.single {
-		endpoints[ep] = true
-	}
-	for e := range g.edges {
-		endpoints[e.owner] = true
 	}
 	for ep := range endpoints {
 		if before && g.isNew(ep.anchor) {
@@ -266,12 +243,9 @@ func (g *recordGraph) authorizeResult() error {
 			return err
 		}
 	}
-	endpoints := make(map[endpoint]bool)
-	for ep := range g.single {
-		endpoints[ep] = true
-	}
-	for e := range g.edges {
-		endpoints[e.owner] = true
+	endpoints, err := g.writtenEndpoints()
+	if err != nil {
+		return err
 	}
 	invalidate := false
 	changedMembership := false

@@ -50,12 +50,21 @@ CREATE TABLE `+invitations+` (digest bytea PRIMARY KEY CHECK(octet_length(digest
 	if err != nil {
 		return err
 	}
-	return reconcileRecordKeys(ctx, tx)
+	if err := reconcileRecordKeys(ctx, tx); err != nil {
+		return err
+	}
+	return reconcileLoginGuard(ctx, tx)
 }
 
-type AccountRepository struct{ pool *pgxpool.Pool }
+type AccountRepository struct {
+	catalog     catalogSnapshot
+	pool        *pgxpool.Pool
+	loginLimits iam.LoginLimits
+}
 
-func (s *Service) Accounts() *AccountRepository { return &AccountRepository{s.sessionPool} }
+func (s *Service) Accounts() *AccountRepository {
+	return &AccountRepository{pool: s.sessionPool, loginLimits: iam.DefaultLoginLimits()}
+}
 
 var _ iam.RegistrationStore = (*AccountRepository)(nil)
 
@@ -100,7 +109,7 @@ func (a accountTransaction) SealRegistration(ctx context.Context) error {
 	return err
 }
 func (a accountTransaction) createHuman(ctx context.Context, login, password string) (string, error) {
-	verifier, err := iam.HashPassword(password)
+	verifier, err := iam.HashPassword(ctx, password)
 	if err != nil {
 		return "", err
 	}
@@ -147,9 +156,13 @@ func (a accountTransaction) CreateInvitedAccount(ctx context.Context, login, pas
 
 // Credential is used only by the browser password verifier after normalization.
 func (r *AccountRepository) Credential(ctx context.Context, normalizedLogin string) (string, string, error) {
+	return lookupCredential(ctx, r.pool, normalizedLogin)
+}
+
+func lookupCredential(ctx context.Context, db rowReader, normalizedLogin string) (string, string, error) {
 	var id, verifier string
 	col := schema.AttributeColumn
-	err := r.pool.QueryRow(ctx, `SELECT u.id::text,u.`+col("passwordHash")+` FROM `+accountUsers+` u JOIN `+accountIdentities+` i ON i.id=u.id AND i.object_key='User' WHERE u.`+col("login")+`=$1 AND u.`+col("userType")+`='user' AND u.`+col("passwordHash")+` IS NOT NULL AND u.id<>$2`, normalizedLogin, iam.SystemUserID).Scan(&id, &verifier)
+	err := db.QueryRow(ctx, `SELECT u.id::text,u.`+col("passwordHash")+` FROM `+accountUsers+` u JOIN `+accountIdentities+` i ON i.id=u.id AND i.object_key='User' WHERE u.`+col("login")+`=$1 AND u.`+col("userType")+`='user' AND u.`+col("passwordHash")+` IS NOT NULL AND u.id<>$2`, normalizedLogin, iam.SystemUserID).Scan(&id, &verifier)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", "", iam.ErrInvalidCredential
 	}
@@ -177,7 +190,25 @@ func (r *AccountRepository) IsHumanUser(ctx context.Context, subjectID string) (
 func adminQuery() string {
 	return `SELECT FROM ` + administrators + ` a JOIN ` + accountUsers + ` u ON a.user_id=u.id JOIN ` + accountIdentities + ` i ON i.id=u.id AND i.object_key='User' WHERE a.user_id=$1 AND u.` + schema.AttributeColumn("userType") + `='user' AND u.id<>$2`
 }
-func (r *AccountRepository) CanManageMetadata(ctx context.Context, p iam.Principal) (bool, error) {
+
+// Keep a live human administrator grant locked until the protected mutation commits.
+func lockAdministrator(ctx context.Context, tx pgx.Tx, p iam.Principal, denied error) error {
+	id, ok := humanPrincipal(p)
+	if !ok {
+		return denied
+	}
+	var allowed bool
+	err := tx.QueryRow(ctx, "SELECT EXISTS ("+adminQuery()+" FOR SHARE OF a,u,i)", id, iam.SystemUserID).Scan(&allowed)
+	if err != nil {
+		return err
+	}
+	if !allowed {
+		return denied
+	}
+	return nil
+}
+
+func (r *AccountRepository) IsAdministrator(ctx context.Context, p iam.Principal) (bool, error) {
 	id, ok := humanPrincipal(p)
 	if !ok {
 		return false, nil

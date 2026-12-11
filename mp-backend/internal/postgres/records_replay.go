@@ -6,9 +6,11 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"mpcrm/internal/core/drafts"
 	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
 	"mpcrm/internal/iam"
@@ -54,37 +56,61 @@ func (r *RecordRepository) Replay(ctx context.Context, p iam.Principal, cmd reco
 	if !records.ValidReplayKey(cmd.Key) || execute == nil {
 		return records.MutationResponse{}, records.ErrInvalid
 	}
-	return r.replayRecord(ctx, p, cmd, execute)
+	result, _, err := r.replayRecord(ctx, p, cmd, execute)
+	return result, err
 }
 
 // ReplayDraft has a server-owned key space outside printable HTTP replay keys.
 // (actor, transport, object, root UUID, revision) identifies one immutable save.
 // The receipt remains usable if Redis expired after a successful commit.
-func (r *RecordRepository) ReplayDraft(ctx context.Context, p iam.Principal, ref records.Ref, revision int64, execute records.Mutation) (records.MutationResponse, error) {
+func (r *RecordRepository) ReplayDraft(ctx context.Context, p iam.Principal, ref records.Ref, revision int64, execute records.Mutation) (records.MutationResponse, drafts.Outcome, error) {
 	if !records.ValidID(ref.ID) || !metadata.ValidObjectKey(ref.Object) || revision < 1 || execute == nil {
-		return records.MutationResponse{}, records.ErrInvalid
+		return records.MutationResponse{}, drafts.RolledBack, records.ErrInvalid
 	}
 	key := fmt.Sprintf("\x01draft:%s:%s", p.KeyID, ref.ID)
 	fp := sha256.Sum256([]byte(fmt.Sprintf("%s/%s/%d", ref.Object, ref.ID, revision)))
 	return r.replayRecord(ctx, p, records.ReplayCommand{Key: key, Fingerprint: fp, Object: ref.Object, Action: "create", ReadRequired: true}, execute)
 }
 
-func (r *RecordRepository) replayRecord(ctx context.Context, p iam.Principal, cmd records.ReplayCommand, execute records.Mutation) (records.MutationResponse, error) {
+func (r *RecordRepository) replayRecord(ctx context.Context, p iam.Principal, cmd records.ReplayCommand, execute records.Mutation) (records.MutationResponse, drafts.Outcome, error) {
 	for attempt := 1; ; attempt++ {
 		var result records.MutationResponse
+		var readyToCommit bool
 		err := r.runOnce(ctx, p, func(t *recordTx) error {
 			var err error
 			result, err = t.replay(cmd, execute)
+			readyToCommit = err == nil
 			return err
 		})
 		if err == nil {
-			return result, nil
+			return result, drafts.Committed, nil
+		}
+		var published *rolePublicationError
+		if errors.As(err, &published) {
+			return records.MutationResponse{}, drafts.Committed, err
 		}
 		var cause *pgconn.PgError
 		if attempt >= 4 || !errors.As(err, &cause) || (cause.Code != "40001" && cause.Code != "40P01") {
-			return records.MutationResponse{}, recordError(err)
+			return records.MutationResponse{}, replayFailureOutcome(readyToCommit, err), recordError(err)
 		}
 	}
+}
+
+// A callback error prevents pgx from sending COMMIT. Once it sends COMMIT,
+// transport failures cannot distinguish a lost reply from a lost transaction.
+func replayFailureOutcome(readyToCommit bool, err error) drafts.Outcome {
+	if !readyToCommit || pgconn.SafeToRetry(err) || errors.Is(err, pgx.ErrTxCommitRollback) {
+		return drafts.RolledBack
+	}
+	var pgErr *pgconn.PgError
+	// A server rejection of COMMIT (including a deferred trigger) differs from
+	// a broken session or an explicitly unknown completion. PostgreSQL sends
+	// the unlocalized severity independently of the installation language.
+	if errors.As(err, &pgErr) && pgErr.SeverityUnlocalized == "ERROR" &&
+		!strings.HasPrefix(pgErr.Code, "08") && pgErr.Code != "40003" {
+		return drafts.RolledBack
+	}
+	return drafts.Unknown
 }
 
 func (t *recordTx) replay(cmd records.ReplayCommand, execute records.Mutation) (records.MutationResponse, error) {
@@ -134,8 +160,15 @@ func (t *recordTx) replay(cmd records.ReplayCommand, execute records.Mutation) (
 		if digest != t.cat.Digest() || revision != current || storedKind != kind {
 			return records.MutationResponse{}, records.ErrForbidden
 		}
+		if err := t.QueryRow(ctx, "SELECT EXISTS(SELECT FROM "+pendingRoleACL+" WHERE actor=$1 AND replay_key=$2)", t.actor.SubjectID, cmd.Key).Scan(&t.pendingRoles); err != nil {
+			return records.MutationResponse{}, err
+		}
+		if t.pendingRoles && !t.rolePublisher {
+			return records.MutationResponse{}, records.ErrUnavailable
+		}
 		return result, nil
 	}
+	t.replayKey = cmd.Key
 	result, err = execute(&RecordRepository{transaction: t}, t.cat)
 	if err != nil {
 		return records.MutationResponse{}, err

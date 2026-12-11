@@ -51,7 +51,7 @@ func TestFactoryMembershipUpgradeAndAdministration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = migrations.Apply(ctx, pool, model, def, schema.CheckTransition, func(ctx context.Context, tx pgx.Tx, first bool) error {
+	_, err = (migrations.Executor{Pool: pool, Reconcile: func(ctx context.Context, tx pgx.Tx, first bool) error {
 		if err := reconcileSystemUser(ctx, tx, first); err != nil {
 			return err
 		}
@@ -59,7 +59,7 @@ func TestFactoryMembershipUpgradeAndAdministration(t *testing.T) {
 			return err
 		}
 		return reconcileRecordStore(ctx, tx)
-	})
+	}}).Apply(ctx, schema.Publication{Model: model, Definition: def, CheckTransition: schema.CheckTransition})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -137,7 +137,7 @@ func TestFactoryMembershipUpgradeAndAdministration(t *testing.T) {
 			t.Fatal("preexisting identity received membership on upgrade", user.ID)
 		}
 	}
-	role, err := repo.Create(ctx, admin, "Role", records.Change{Values: map[string]any{"name": "Readers", "users": values(userID)}})
+	role, err := repo.Create(ctx, admin, "Role", records.Change{Values: map[string]any{"name": "Readers", "key": "readers", "users": values(userID)}})
 	if err != nil {
 		t.Fatal(err)
 	}

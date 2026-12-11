@@ -1,0 +1,184 @@
+package postgres
+
+import (
+	"context"
+	"crypto/rand"
+	"errors"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"mpcrm/internal/core/jobs"
+	"mpcrm/internal/core/jobs/bulk"
+	"mpcrm/internal/core/records/identity"
+)
+
+// Select groups by their least recent dispatch. The short group lock reserves
+// the shared choice of lane. The worker releases every SQL lock before I/O.
+// A schedule's due time is its logical occurrence. Another scheduler may
+// already have released its group before this run was materialized.
+const releasedJob = `(g.cron='' OR j.admitted OR ((j.schedule_id IS NOT NULL OR j.created_at<=g.cutoff) AND j.due<=g.cutoff))`
+
+const claimGroupSQL = `SELECT g.id FROM mpcrm_jobs.groups g WHERE g.enabled AND NOT(g.id=ANY($2::text[]))
+ AND EXISTS(SELECT FROM mpcrm_jobs.jobs j WHERE j.group_id=g.id AND j.kind=ANY($1::text[]) AND
+ ((j.state='queued' AND j.due<=statement_timestamp() AND ` + releasedJob + `) OR (j.state='running' AND j.lease_until<=statement_timestamp())))
+ AND EXISTS(SELECT FROM mpcrm_jobs.queues q WHERE q.group_id=g.id AND NOT EXISTS(SELECT FROM mpcrm_jobs.jobs j WHERE j.queue_id=q.id AND j.state='running' AND j.lease_until>statement_timestamp()))
+ ORDER BY g.last_claim NULLS FIRST,g.id LIMIT 1 FOR NO KEY UPDATE OF g SKIP LOCKED`
+
+func (r *JobRepository) Claim(ctx context.Context, kinds []string, lease time.Duration) (jobs.Job, error) {
+	var j jobs.Job
+	if lease <= 0 {
+		return j, jobs.ErrInvalid
+	}
+	if len(kinds) == 0 {
+		return j, jobs.ErrEmpty
+	}
+	err := pgx.BeginFunc(ctx, r.db, func(tx pgx.Tx) error {
+		visited := []string{}
+		for {
+			var group string
+			if err := tx.QueryRow(ctx, claimGroupSQL, kinds, visited).Scan(&group); err != nil {
+				return err
+			}
+			visited = append(visited, group)
+			// Expired attempts still holding an in-flight effects transaction are skipped;
+			// a committed effects transaction is visible before a replacement can claim.
+			if _, err := tx.Exec(ctx, `UPDATE mpcrm_jobs.jobs j SET state='queued',queue_id=NULL,token=NULL,lease_until=NULL,last_error=$2,last_failure_at=clock_timestamp() FROM (
+  SELECT id FROM mpcrm_jobs.jobs WHERE group_id=$1 AND state='running' AND lease_until<=statement_timestamp() FOR UPDATE SKIP LOCKED) x WHERE j.id=x.id`, group, jobs.FailureLeaseExpired); err != nil {
+				return err
+			}
+			var lane string
+			if err := tx.QueryRow(ctx, `SELECT q.id::text FROM mpcrm_jobs.queues q WHERE q.group_id=$1 AND NOT EXISTS(SELECT FROM mpcrm_jobs.jobs j WHERE j.queue_id=q.id AND j.state='running')
+   ORDER BY q.created_at,q.id LIMIT 1`, group).Scan(&lane); errors.Is(err, pgx.ErrNoRows) {
+				continue
+			} else if err != nil {
+				return err
+			}
+			const claim = `WITH candidate AS (SELECT j.id FROM mpcrm_jobs.jobs j JOIN mpcrm_jobs.groups g ON g.id=j.group_id
+   WHERE j.group_id=$1 AND j.kind=ANY($2::text[]) AND j.state='queued' AND j.due<=statement_timestamp() AND ` + releasedJob + `
+   ORDER BY j.due,j.created_at,j.id LIMIT 1 FOR UPDATE OF j SKIP LOCKED)
+   UPDATE mpcrm_jobs.jobs SET state='running',queue_id=$3,admitted=true,attempts=attempts+1,token=$4,lease_until=clock_timestamp()+$5::interval
+   WHERE id=(SELECT id FROM candidate) RETURNING ` + jobBaseFields + `,payload,checkpoint,token`
+			if err := tx.QueryRow(ctx, claim, group, kinds, lane, rand.Text(), lease).Scan(append(jobFields(&j), &j.Payload, &j.Checkpoint, &j.Token)...); errors.Is(err, pgx.ErrNoRows) {
+				continue
+			} else if err != nil {
+				return err
+			}
+			_, err := tx.Exec(ctx, `UPDATE mpcrm_jobs.groups SET last_claim=clock_timestamp() WHERE id=$1`, group)
+			return err
+		}
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return jobs.Job{}, jobs.ErrEmpty
+	}
+	if err != nil {
+		return jobs.Job{}, err
+	}
+	return j, nil
+}
+
+// LockJobTx fences a domain effect by the live lease. Recovery and terminal
+// transitions take FOR UPDATE and wait until this transaction ends. The
+// KEY SHARE lock is compatible with updating just the lease deadline.
+func LockJobTx(ctx context.Context, tx pgx.Tx, j jobs.Job) error {
+	if !identity.Valid(j.ID) || j.Token == "" {
+		return jobs.ErrLeaseLost
+	}
+	var ok bool
+	err := tx.QueryRow(ctx, `SELECT true FROM mpcrm_jobs.jobs WHERE id=$1 AND state='running' AND token=$2 AND lease_until>clock_timestamp() FOR KEY SHARE`, j.ID, j.Token).Scan(&ok)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return jobs.ErrLeaseLost
+	}
+	return err
+}
+func (r *JobRepository) Renew(ctx context.Context, j jobs.Job, lease time.Duration) error {
+	if lease <= 0 {
+		return jobs.ErrInvalid
+	}
+	if !identity.Valid(j.ID) || j.Token == "" {
+		return jobs.ErrLeaseLost
+	}
+	tag, err := r.db.Exec(ctx, `UPDATE mpcrm_jobs.jobs SET lease_until=clock_timestamp()+$3::interval WHERE id=$1 AND state='running' AND token=$2 AND lease_until>clock_timestamp()`, j.ID, j.Token, lease)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() != 1 {
+		return jobs.ErrLeaseLost
+	}
+	return nil
+}
+
+// Ownership changes must conflict with the KEY SHARE lock held by effects.
+// A heartbeat updates only lease_until and does not change ownership.
+const ownsJob = `WITH owned AS (SELECT id FROM mpcrm_jobs.jobs WHERE id=$1 AND state='running' AND token=$2 AND lease_until>clock_timestamp() FOR UPDATE) `
+
+func (r *JobRepository) Finish(ctx context.Context, j jobs.Job, step jobs.Step) error {
+	return pgx.BeginFunc(ctx, r.db, func(tx pgx.Tx) error { return FinishJobTx(ctx, tx, j, step) })
+}
+
+// FinishJobTx commits progress within the caller's transaction, including
+// domain writes that must become visible at exactly the same checkpoint.
+func FinishJobTx(ctx context.Context, tx pgx.Tx, j jobs.Job, step jobs.Step) error {
+	if (step.Done && !step.NotBefore.IsZero()) || step.Processed < 0 || !validJobJSON(step.Checkpoint) || !validJobJSON(step.Result) {
+		return jobs.ErrInvalid
+	}
+	if !identity.Valid(j.ID) || j.Token == "" {
+		return jobs.ErrLeaseLost
+	}
+	// A checkpoint yields the lane. Its due time moves to the back of the ready
+	// work, and the next step starts with its own attempt budget.
+	tag, err := tx.Exec(ctx, ownsJob+`UPDATE mpcrm_jobs.jobs SET state=CASE WHEN $3 THEN 'succeeded' ELSE 'queued' END,processed=processed+$4,checkpoint=coalesce($5::json,checkpoint),
+   due=greatest(clock_timestamp(),$6::timestamptz),lease_until=NULL,token=NULL,queue_id=CASE WHEN $3 THEN queue_id END,attempts=CASE WHEN $3 THEN attempts ELSE 0 END
+   WHERE id=(SELECT id FROM owned) AND token=$2 AND lease_until>clock_timestamp()`, j.ID, j.Token, step.Done, step.Processed, step.Checkpoint, requestedStart(step.NotBefore))
+	if err != nil {
+		return jobError(err)
+	}
+	if tag.RowsAffected() != 1 {
+		return jobs.ErrLeaseLost
+	}
+	if len(step.Result) > 0 {
+		_, err = tx.Exec(ctx, `INSERT INTO mpcrm_jobs.results(job_id,page,data) SELECT $1,coalesce(max(page),0)+1,$2 FROM mpcrm_jobs.results WHERE job_id=$1`, j.ID, step.Result)
+	}
+	if err != nil {
+		return jobError(err)
+	}
+	if step.Done {
+		return discardTerminalImport(ctx, tx, j.ID)
+	}
+	return nil
+}
+
+// Completed imports keep their progress and diagnostics. The inline input and
+// streamed pages are needed for replay only while the job remains active.
+func discardTerminalImport(ctx context.Context, tx pgx.Tx, id string) error {
+	_, err := tx.Exec(ctx, `WITH finished AS (
+ UPDATE mpcrm_jobs.jobs SET payload='{}'::json,payload_digest=NULL WHERE id=$1 AND group_id=$2 AND kind=$3 AND state IN ('succeeded','failed') RETURNING id)
+ DELETE FROM mpcrm_jobs.import_pages p USING finished f WHERE p.job_id=f.id`, id, bulk.Group, bulk.ImportKind)
+	return err
+}
+
+func (r *JobRepository) Fail(ctx context.Context, j jobs.Job, delay time.Duration, terminal bool, code string) error {
+	if !jobs.ValidFailureCode(code) {
+		return jobs.ErrInvalid
+	}
+	if delay < 0 {
+		return jobs.ErrInvalid
+	}
+	if !identity.Valid(j.ID) || j.Token == "" {
+		return jobs.ErrLeaseLost
+	}
+	return pgx.BeginFunc(ctx, r.db, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, ownsJob+`UPDATE mpcrm_jobs.jobs SET state=CASE WHEN $3 THEN 'failed' ELSE 'queued' END,
+  last_error=$5,last_failure_at=clock_timestamp(),due=clock_timestamp()+$4::interval,lease_until=NULL,token=NULL,queue_id=CASE WHEN $3 THEN queue_id END
+  WHERE id=(SELECT id FROM owned) AND token=$2 AND lease_until>clock_timestamp()`, j.ID, j.Token, terminal, delay, code)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() != 1 {
+			return jobs.ErrLeaseLost
+		}
+		if terminal {
+			return discardTerminalImport(ctx, tx, j.ID)
+		}
+		return nil
+	})
+}

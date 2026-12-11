@@ -120,8 +120,12 @@ func (g *recordGraph) prepareMembership(e records.MembershipEdit) error {
 		return err
 	}
 	if slices.Contains(current, e.Target) == e.Add {
-		if b.Reversed && g.isNew(e.Target) {
-			if !records.WritableField(t.cat, t.actor, e.Target.Object, b.OwnerField, true) {
+		if g.isNew(e.Target) {
+			field, err := t.oppositeWriteField(ep, e.Target)
+			if err != nil || field == "" {
+				return err
+			}
+			if !records.WritableField(t.cat, t.actor, e.Target.Object, field, true) {
 				return records.ErrForbidden
 			}
 			return t.allow(e.Target.Object, "create")

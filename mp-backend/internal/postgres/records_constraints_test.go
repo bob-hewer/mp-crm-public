@@ -277,7 +277,7 @@ func TestInverseReplacementAddressesRequiredFieldOnlyWhenVisible(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	role, err := f.Create(ctx, p, "Role", records.Change{Values: map[string]any{"name": "Writer", "users": []any{map[string]any{"id": actor.SubjectID}}}})
+	role, err := f.Create(ctx, p, "Role", records.Change{Values: map[string]any{"name": "Writer", "key": "writer", "users": []any{map[string]any{"id": actor.SubjectID}}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -286,7 +286,7 @@ func TestInverseReplacementAddressesRequiredFieldOnlyWhenVisible(t *testing.T) {
 		for _, action := range []string{"read", "update", "relate"} {
 			g := records.RoleGrant{RoleID: role.ID, Action: action, Scope: "all"}
 			if action == "read" && object == "Item" {
-				g.AttributeAccess = map[string]bool{"containerId": false, "containerName": false}
+				g.AttributeAccess = map[string]metadata.AccessLevel{"containerId": metadata.AccessNone, "containerName": metadata.AccessNone}
 			}
 			policy.Grants = append(policy.Grants, g)
 		}

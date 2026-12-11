@@ -1,0 +1,93 @@
+# File storage adapters
+
+The [file storage service](GO_STORAGE.md) owns assignments, file metadata, checksums and repair. An adapter receives a connection and a service-generated key such as `backups/12055ab7-447a-4db4-b988-e918b52116aa`. It transfers that single object and provides a read-only connectivity check. A connection has one root for all purposes. The first upload for a purpose creates its directory as needed. S3 represents these directories as key prefixes.
+
+To choose a Google Drive or Yandex Disk destination before saving a connection, use the [folder navigation and creation endpoints](GO_STORAGE.md#browse-and-create-cloud-folders).
+
+## Connection input
+
+The administration API accepts `type`, an optional `root` string (default `""`) and an `options` object with string values. Creating a connection also takes a display `name`. See the [administration routes](GO_STORAGE.md#administrator-web-api). The following table lists all allowed adapter options. Omit unused optional values. Each supplied value must be nonempty and at most 16 KiB.
+
+| Type | Required options | Optional options | Destination |
+| --- | --- | --- | --- |
+| `local` | None | None | Relative to the daemon's private storage directory. An empty root denotes the built-in location. |
+| `s3` | `bucket`, `access_key_id`, `secret_access_key` | `region`, `endpoint` | Existing S3 bucket plus the relative root. |
+| `webdav` | `url`, `user`, `password` | None | WebDAV collection URL plus the relative root. |
+| `google_drive` | `root_folder_id`, `service_account_credentials` | None | Explicit Google Drive folder ID plus the relative root. |
+| `yandex_disk` | `access_token` | `user_id` | Token owner's verified Disk ID plus the relative root. |
+
+A nonempty root consists of slash-separated directory names. For local storage, S3, WebDAV and Google Drive, start each name with a letter, number or underscore. The remaining characters can also include combining marks, hyphens, dots and spaces. A name cannot end in a space or dot. Names have at most 128 characters and the full UTF-8 path has at most 512 bytes. Absolute paths, empty components and parent traversal are rejected. The default empty root places `files`, `backups` and `logs` immediately inside the selected destination.
+
+For Yandex Disk, the relative path may contain Unicode display names such as `Office/Отчёты (2026)` or `📁 Архив`. The full path is limited to 512 UTF-8 bytes. The browser accepts new names of up to 255 bytes and rejects empty components, separators, control characters, `.` and `..`. Supply paths relative to the disk, without a `disk:/` prefix.
+
+For example, the following create request addresses objects under the `office/archive` prefix of a pre-existing bucket. Values enclosed in angle brackets stand for secrets supplied at deployment.
+
+```json
+{
+  "name": "Office archive",
+  "type": "s3",
+  "root": "office/archive",
+  "options": {
+    "bucket": "crm-archive",
+    "endpoint": "https://objects.example.org",
+    "region": "us-east-1",
+    "access_key_id": "<access key>",
+    "secret_access_key": "<secret key>"
+  }
+}
+```
+
+### Local disk
+
+Run the daemon under an account that owns its storage and staging directories. A local connection cannot select an absolute host path. Rooted directory handles reject symlinks in the connection and purpose path, and opening an object refuses symbolic links. Keep other accounts from creating links, mounts or special files in the tree. Uploads use a private temporary file, synchronize its contents, rename it within the target directory and synchronize the directory. A failed transfer cannot expose a partial object under the requested name.
+
+### S3 and WebDAV
+
+The [S3 adapter in rclone](https://rclone.org/s3/) uses explicit credentials and path-style addressing. The default endpoint is AWS S3 and the default region is `us-east-1`. Set the bucket's actual region when necessary. A custom HTTPS origin selects rclone's `Other` S3 provider. For both AWS and compatible services, rclone signs path-style requests with [AWS Signature Version 4](https://docs.aws.amazon.com/AmazonS3/latest/developerguide/sig-v4-authenticating-requests.html). The application transfers the staged bytes over HTTPS without applying client-side encryption to the object. Configure server-side encryption in the provider's bucket policy when needed. The CRM database protects the connection credentials separately with AES-GCM as described in the [file storage architecture](GO_STORAGE.md). Give the service permission to list the selected prefix and read and write its objects. Larger uploads may require the bucket's multipart upload permissions. The adapter does not create buckets. Instance profiles, session tokens and anonymous access are outside the accepted input.
+
+The [WebDAV adapter in rclone](https://rclone.org/webdav/) uses the generic vendor setting and username/password authentication. Supply the HTTPS URL of a private WebDAV collection. Its path may contain directory names with the same syntax as the root. Reject URLs containing credentials, query strings, fragments, encoded separators or traversal. The probe requests the [WebDAV resource type](https://www.rfc-editor.org/rfc/rfc4918#section-15.9) for the exact URL and relative root, then lists that collection with rclone. Use its final HTTPS address because the authenticated metadata request does not follow redirects. Collections must permit listing, creating subcollections, uploading and reading. Configure trusted endpoints only. When the deployment needs network isolation, restrict daemon egress to the intended storage services.
+
+### Google Drive
+
+Enable the Drive API for the Google Cloud project, create a service account, and grant it access to a folder on a shared drive. Give it permission to create files there. MP CRM uses Google's [service account OAuth flow](https://developers.google.com/identity/protocols/oauth2/service-account). It signs a request with the private key to obtain a short-lived access token. This setup needs no browser consent, redirect URI or refresh token. Domain-wide delegation and user impersonation are outside this adapter. Google documents why [service accounts cannot own files in personal My Drive storage](https://developers.google.com/workspace/drive/api/guides/handle-errors#storageQuotaExceeded).
+
+Supply the content of the downloaded Google service account JSON as the string `service_account_credentials`. The required JSON members are `type` set to `service_account`, `client_email` ending in `.gserviceaccount.com`, an RSA PKCS#8 PEM `private_key`, and `token_uri` set to `https://oauth2.googleapis.com/token`. The parser also accepts the standard string members `project_id`, `private_key_id`, `client_id`, `auth_uri`, `auth_provider_x509_cert_url`, `client_x509_cert_url` and `universe_domain`. If supplied, the universe must be `googleapis.com`. Other members and credential types are rejected.
+
+Use the actual folder ID from its Drive URL. The account-relative aliases `root` and `appDataFolder` are rejected. The [Drive adapter](https://rclone.org/drive/#service-account-support) obtains access tokens from Google using the private key and ignores shortcuts. Provision a private folder without duplicate names. To rotate the key, create a new service account key and submit its JSON through the administrator credentials route with the same folder ID and relative root. Check connectivity before retiring the old key.
+
+The read-only probe checks the folder ID with [Drive `files.get`](https://developers.google.com/workspace/drive/api/reference/rest/v3/files/get), with shared-drive support enabled. It requires a folder on a shared drive that is outside the trash and whose children the account can list. For a nonempty relative root it [searches the selected shared drive](https://developers.google.com/workspace/drive/api/guides/enable-shareddrives#search_for_content_on_a_shared_drive) for each folder name under its expected parent. A missing, inaccessible or ambiguous folder is unavailable. An empty shared folder is a valid destination. The check also requires the rclone executable on the daemon's PATH.
+
+To create the connection through the internal API, keep the service account JSON in a private file. The following example reads it directly into the string expected by the adapter. `CRM_URL` must match the trusted browser origin. `COOKIE_JAR` and `CSRF_TOKEN` belong to a CRM session with the `admin/storage` update grant.
+
+```sh
+jq -n --arg folder "$DRIVE_FOLDER_ID" --rawfile account "$GOOGLE_CREDENTIALS_FILE" \
+  '{name:"Shared Drive",type:"google_drive",options:{root_folder_id:$folder,service_account_credentials:$account}}' |
+  curl --fail-with-body --cookie "$COOKIE_JAR" --header "Origin: $CRM_URL" \
+    --header "X-CSRF-Token: $CSRF_TOKEN" --json @- "$CRM_URL/api/web/admin/storage/connections"
+```
+
+### Yandex Disk
+
+Obtain a [Yandex Disk OAuth token](https://yandex.com/dev/disk/rest/) with the [Disk permissions](https://yandex.ru/support/yandex-360/business/admin/en/security-service-applications) `cloud_api:disk.info`, `cloud_api:disk.read` and `cloud_api:disk.write` for disk information and file transfers. Only the full disk namespace is supported. To [obtain a token manually](https://yandex.com/dev/id/doc/ru/tokens/debug-token), set the application's Redirect URI to `https://oauth.yandex.ru/verification_code` in Yandex OAuth. Sign in as the Disk owner, authorize the Yandex OAuth application with its client ID, and copy the returned `access_token` into the connection. The response includes the token lifetime as `expires_in` in seconds. MP CRM does not host a Yandex OAuth callback.
+
+On connection creation and credential rotation, the daemon sends an authenticated GET to the [Disk API](https://www.yandex.ru/support/yandex-360/business/admin/en/security-service-applications) at `https://cloud-api.yandex.net/v1/disk?fields=user.uid`. The returned numeric account ID identifies the disk. If `user_id` is supplied, it must be a positive decimal string and match that response. A different account requires a new connection.
+
+With the session variables above, submit the token from a private file. The daemon obtains the account ID itself. The application client ID and secret are not connection options.
+
+```sh
+jq -Rs '{name:"Yandex Disk",type:"yandex_disk",options:{access_token:(rtrimstr("\n") | rtrimstr("\r"))}}' < "$YANDEX_TOKEN_FILE" |
+  curl --fail-with-body --cookie "$COOKIE_JAR" --header "Origin: $CRM_URL" \
+    --header "X-CSRF-Token: $CSRF_TOKEN" --json @- "$CRM_URL/api/web/admin/storage/connections"
+```
+
+The native adapter uses the Disk REST API to obtain a signed upload or download link. The OAuth token goes only to the API. Signed transfers use HTTPS Yandex hosts in the `yandex.net`, `yandex.ru` and `yandex.com` domains. The adapter confirms the uploaded size and SHA-256 through the API, allowing up to 30 seconds for the provider's metadata to become visible. An unconfirmed write is reported as a failure and can be verified again by repair.
+
+An access token lasts until the issuer expires or revokes it. Replace it through the credentials route with another token for the same disk. There is no browser consent flow, automatic refresh or operator-managed rclone profile. The native implementation allows this credential lifecycle without the refresh token required by [rclone's Yandex backend](https://github.com/rclone/rclone/blob/v1.60.1/backend/yandex/yandex.go#L239-L245).
+
+## Deployment and failure behaviour
+
+The daemon needs a trusted `rclone` executable on its PATH for S3, WebDAV and Google Drive. The Go development container installs rclone and CA certificates. Install both in native deployments. Local disk and Yandex Disk do not require the executable. Commands run without a shell or a user configuration file. Each child receives only that connection's typed settings and the operator's `SSL_CERT_FILE` or `SSL_CERT_DIR`, if set. It cannot inherit unrelated rclone profiles or flags. WebDAV passes the plaintext password to [rclone obscure](https://rclone.org/commands/rclone_obscure/) through stdin. The resulting representation is reversible and must be protected as a secret. Process environments are visible to privileged local users. Run the daemon under a dedicated account and restrict host access accordingly.
+
+Downloads stage into a new private file. The adapter enforces the service's size limit even if the remote reports an incorrect length. The service verifies the expected checksum before consumers receive bytes. Transfers respect caller cancellation and have a ten-minute upper bound. The adapter's read-only probe has a 15-second upper bound and callers can impose a shorter deadline. S3 probes list the configured prefix. WebDAV and Google Drive probes check that the configured collection can be listed. For a useful pre-upload status on WebDAV or Drive, provision that directory in advance. Missing S3 prefixes can be listed inside an existing bucket. Yandex Disk checks the nearest readable ancestor when the provider confirms that the selected subdirectory is missing. Local probes can likewise use the nearest existing directory beneath the configured storage base. A missing base reports unavailable. Probe success does not establish available quota, write permission or the presence of a specific file.
+
+A connection's destination identity excludes credentials. URL comparisons normalize DNS host case, default HTTPS ports and trailing collection slashes. WebDAV combines the endpoint path and the relative root before comparison. Google uses the folder ID and Yandex uses its verified account ID. Provider DNS aliases, alternate API hosts, alternate Drive paths to the same folder, filesystem mounts and case folding on a particular server can still identify the same underlying data. Administrators choosing a replica must use physically independent destinations appropriate to their failure model.

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"strings"
 	"testing"
 
@@ -17,7 +18,7 @@ const origin = "https://crm.example.test"
 
 type testIAM struct{ prepared, loggedIn, revoked int }
 
-func (s *testIAM) PrepareLogin(context.Context) (iam.Grant, error) {
+func (s *testIAM) PrepareLogin(context.Context, netip.Addr) (iam.Grant, error) {
 	s.prepared++
 	return iam.Grant{Token: "pre", CSRFToken: "pre-csrf"}, nil
 }
@@ -27,7 +28,7 @@ func (s *testIAM) ChallengeCSRF(_ context.Context, token string) (string, error)
 	}
 	return "pre-csrf", nil
 }
-func (s *testIAM) Login(_ context.Context, challenge, login, password string) (iam.Grant, error) {
+func (s *testIAM) Login(_ context.Context, _ netip.Addr, challenge, login, password string) (iam.Grant, error) {
 	s.loggedIn++
 	if challenge != "pre" || login != "a" || password != "b" {
 		return iam.Grant{}, iam.ErrInvalidCredential

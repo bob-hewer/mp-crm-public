@@ -7,7 +7,7 @@ import (
 	"strings"
 
 	"mpcrm/internal/iam"
-	"mpcrm/internal/jsonutil"
+	"mpcrm/internal/utils/jsonutil"
 )
 
 // The implementation verifies the issuer's current administrative grant in the

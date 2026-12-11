@@ -1,0 +1,107 @@
+package main
+
+import (
+	"encoding/json"
+	"mpcrm/internal/api/web"
+	"os"
+	"strings"
+	"testing"
+)
+
+func TestWebContract(t *testing.T) {
+	raw, err := os.ReadFile("../../internal/api/v1/openapi.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc, err := generate("https://crm.example", raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	paths := doc["paths"].(obj)
+	for _, p := range []string{"/iam/auth", "/admin/metadata", "/admin/acl/{object}", "/admin/acl/roles/{key}", "/jobs/imports", "/admin/storage/assignments/{purpose}", "/records/{object}/drafts/{id}/save"} {
+		if paths["/api/web"+p] == nil {
+			t.Errorf("missing %s", p)
+		}
+	}
+	op := func(p, method string) obj { return paths["/api/web"+p].(obj)[method].(obj) }
+	dump := func(v any) string {
+		b, e := json.Marshal(v)
+		if e != nil {
+			t.Fatal(e)
+		}
+		return string(b)
+	}
+	if dump(op("/iam/register", "post")["security"]) != "[]" || !strings.Contains(dump(op("/iam/login", "post")["security"]), "challenge") {
+		t.Fatal("incorrect login boundary")
+	}
+	if !strings.Contains(dump(op("/records/{object}/drafts/{id}/save", "post")), "SaveDraft") || !strings.Contains(dump(op("/admin/acl/{object}", "put")["requestBody"]), "ObjectPolicy") {
+		t.Fatal("missing mutation schemas")
+	}
+	spec := dump(doc)
+	if strings.Contains(spec, "apiKeyBearer") || strings.Contains(spec, "/api/v1") || !strings.Contains(spec, "X-CSRF-Token") || !strings.Contains(spec, "__Host-mpcrm-session-") {
+		t.Fatal("invalid web transport")
+	}
+	if _, err := generate("https://crm.example", []byte("{}")); err == nil {
+		t.Fatal("a missing shared contract was accepted")
+	}
+}
+
+func TestRouterDisagreementFailsGeneration(t *testing.T) {
+	router := web.NewRouter("http://localhost:3300", web.Providers{})
+	for _, tc := range []struct {
+		path       string
+		operations obj
+	}{
+		{"/missing", obj{"get": obj{}}},
+		{"/iam/register", obj{"get": obj{}}},
+		{"/iam/login", obj{"get": obj{}, "post": obj{}}},
+	} {
+		if verifyMethods(router, tc.path, tc.operations) == nil {
+			t.Errorf("accepted incorrect documentation of %s", tc.path)
+		}
+	}
+}
+
+func TestStorageAndJobDocumentsExposePublicWireTypes(t *testing.T) {
+	raw, err := os.ReadFile("../../internal/api/v1/openapi.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc, err := generate("https://crm.example", raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	paths := doc["paths"].(obj)
+	op := func(p, m string) obj { return paths["/api/web"+p].(obj)[m].(obj) }
+	dump := func(x any) string {
+		b, err := json.Marshal(x)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	runs := op("/jobs", "get")
+	if got := dump(runs["parameters"]); !strings.Contains(got, "scheduleId") || !strings.Contains(got, "offset") || !strings.Contains(got, "limit") {
+		t.Fatal(got)
+	}
+	for _, test := range []struct{ path, method, field, want string }{
+		{"/jobs", "get", "responses", "JobRun"}, {"/jobs/{id}/result", "get", "responses", "JobResultPage"},
+		{"/jobs/imports", "post", "requestBody", "application/x-ndjson"}, {"/jobs/imports", "post", "requestBody", "ImportInput"}, {"/jobs/exports", "post", "responses", "Location"},
+		{"/admin/storage/connections", "post", "requestBody", "StorageConnectionInput"}, {"/admin/storage/connections", "get", "responses", "StorageConnection"},
+		{"/admin/storage/folders/list", "post", "responses", "StorageFolderPage"}, {"/admin/storage/folders/create", "post", "requestBody", "StorageFolderCreate"},
+		{"/admin/storage/assignments/{purpose}", "put", "requestBody", "StorageSelection"}, {"/admin/jobs/schedules", "post", "requestBody", "JobScheduleInput"},
+	} {
+		if got := dump(op(test.path, test.method)[test.field]); !strings.Contains(got, test.want) {
+			t.Errorf("%s %s: %s", test.method, test.path, got)
+		}
+	}
+	schemas := doc["components"].(map[string]map[string]obj)["schemas"]
+	for _, name := range []string{"JobRun", "JobSchedule", "StorageConnection"} {
+		props := schemas[name]["properties"].(obj)
+		for _, private := range []string{"options", "payload", "checkpoint", "token"} {
+			if props[private] != nil {
+				t.Fatalf("%s exposes %s", name, private)
+			}
+		}
+	}
+}

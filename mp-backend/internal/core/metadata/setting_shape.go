@@ -190,19 +190,19 @@ func (s SettingShape) validate(v any) error {
 		}
 		for _, k := range s.Required {
 			if _, ok := o[k]; !ok {
-				return fmt.Errorf("missing property %q", k)
+				return AtSourcePath("/"+escapePointer(k), fmt.Errorf("missing property %q", k))
 			}
 		}
 		for _, k := range slices.Sorted(maps.Keys(o)) {
 			member, ok := s.Properties[k]
 			if !ok {
 				if s.Values == nil {
-					return fmt.Errorf("unknown property %q", k)
+					return AtSourcePath("/"+escapePointer(k), fmt.Errorf("unknown property %q", k))
 				}
 				member = *s.Values
 			}
 			if err := member.validate(o[k]); err != nil {
-				return fmt.Errorf("%s: %w", k, err)
+				return prefixSourcePath("/"+escapePointer(k), err)
 			}
 		}
 		return nil
@@ -212,19 +212,31 @@ func (s SettingShape) validate(v any) error {
 			break
 		}
 		if len(a) < s.MinItems || s.MaxItems > 0 && len(a) > s.MaxItems {
-			return errors.New("setting list length is out of bounds")
+			return fmt.Errorf("%w: setting list length is out of bounds", ambiguousSource)
 		}
 		for i, item := range a {
 			if err := s.Items.validate(item); err != nil {
-				return fmt.Errorf("item %d: %w", i, err)
+				return prefixSourcePath(fmt.Sprintf("/%d", i), err)
 			}
 		}
 		return nil
 	case "oneOf":
+		var nested []error
 		for _, a := range s.Alternatives {
-			if a.validate(v) == nil {
+			err := a.validate(v)
+			if err == nil {
 				return nil
 			}
+			var precise *SourcePathError
+			if errors.As(err, &precise) {
+				nested = append(nested, err)
+			}
+		}
+		if len(nested) == 1 {
+			return nested[0]
+		}
+		if len(nested) > 1 {
+			return fmt.Errorf("%w: value matches no declared form", ambiguousSource)
 		}
 		return errors.New("value does not match any declared form")
 	}

@@ -3,13 +3,14 @@ package postgres
 import (
 	"errors"
 
+	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
 )
 
 // Only the detail representation includes nonblocking warnings. A filtered
 // relation can look empty even though a hidden target exists. In that case
 // silence is the only result that is independent of the hidden membership.
-func (t *recordTx) requiredWarnings(ref records.Ref, row records.Row, matched rowScopes) ([]records.FieldError, error) {
+func (t *recordTx) requiredWarnings(ref records.Ref, row records.Row, matched metadata.RowScopes) ([]records.FieldError, error) {
 	var warnings []records.FieldError
 	fields, _ := t.cat.RecordFields(ref.Object)
 	for _, key := range fields {
@@ -20,7 +21,7 @@ func (t *recordTx) requiredWarnings(ref records.Ref, row records.Row, matched ro
 		_, ft, _ := t.cat.RecordField(ref.Object, key)
 		complete := true
 		for _, a := range ft.Attributes {
-			if a.Storage != "derived" && (!t.cat.AttributeUse(ref.Object, key+a.Suffix).Visible || !t.decisions[ref.Object].permitsValue("read", matched, key, key+a.Suffix)) {
+			if a.Storage != "derived" && (!t.cat.AttributeUse(ref.Object, key+a.Suffix).Visible || !t.decisions[ref.Object].PermitsValue("read", matched, key, key+a.Suffix)) {
 				complete = false
 				break
 			}
@@ -38,7 +39,7 @@ func (t *recordTx) requiredWarnings(ref records.Ref, row records.Row, matched ro
 					}
 					return nil, err
 				}
-				if t.decisions[object].scopes("read")&scopeAll == 0 {
+				if t.decisions[object].Scopes("read")&metadata.ScopeAll == 0 {
 					visible = false
 					break
 				}

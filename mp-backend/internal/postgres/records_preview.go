@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 
+	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
 	"mpcrm/internal/iam"
 )
@@ -25,8 +26,25 @@ func (r *RecordRepository) PreviewDraft(ctx context.Context, p iam.Principal, ro
 		}
 		decoded := map[records.Ref]records.Input{}
 		chosen := map[records.Ref]map[string]bool{}
+		proposed := map[records.Ref]metadata.RowScopes{}
 		for _, rec := range g.Records() {
-			in, fields, invalid, err := t.previewDraftNode(rec, selected[rec.Ref()])
+			if err := t.authorizeGraphNode(rec); err != nil {
+				return err
+			}
+			if err := t.allow(rec.Ref().Object, "read"); err != nil {
+				return err
+			}
+			action := "update"
+			if rec.IsDraft() {
+				action = "create"
+			}
+			d := t.decisions[rec.Ref().Object]
+			mask, err := t.proposedScopes(g, rec.Ref(), rec.IsDraft(), d, d.RequiredScopes(action)|d.RequiredScopes("read")|d.RequiredScopes("assign")|d.RequiredScopes("relate"))
+			if err != nil {
+				return err
+			}
+			proposed[rec.Ref()] = mask
+			in, fields, invalid, err := t.previewDraftNode(rec, selected[rec.Ref()], mask)
 			if err != nil {
 				return err
 			}
@@ -37,7 +55,7 @@ func (r *RecordRepository) PreviewDraft(ctx context.Context, p iam.Principal, ro
 		total := 0
 		for _, rec := range g.Records() {
 			ref := rec.Ref()
-			if err := t.checkDraftRelations(g, rec, decoded[ref], &total); err != nil {
+			if err := t.checkDraftRelations(g, rec, decoded[ref], proposed[ref], &total); err != nil {
 				return err
 			}
 			links, err := t.previewGraphLinks(g, decoded, ref, chosen[ref])
@@ -59,17 +77,10 @@ func (r *RecordRepository) PreviewDraft(ctx context.Context, p iam.Principal, ro
 	return issues, nil
 }
 
-func (t *recordTx) previewDraftNode(rec *records.Record, selected map[string]any) (records.Input, map[string]bool, []records.FieldError, error) {
+func (t *recordTx) previewDraftNode(rec *records.Record, selected map[string]any, proposed metadata.RowScopes) (records.Input, map[string]bool, []records.FieldError, error) {
 	ref := rec.Ref()
 	var issues []records.FieldError
-	var err error
-	if err := t.authorizeGraphNode(rec); err != nil {
-		return records.Input{}, nil, nil, err
-	}
-	if err := t.allow(ref.Object, "read"); err != nil {
-		return records.Input{}, nil, nil, err
-	}
-	mask := anyScope
+	mask := proposed
 	if !rec.IsDraft() {
 		visible, err := t.readableTrackedRows(ref.Object, []string{ref.ID})
 		if err != nil {
@@ -101,7 +112,10 @@ func (t *recordTx) previewDraftNode(rec *records.Record, selected map[string]any
 		if _, touched := selected[key]; touched {
 			chosenFields[a.Field] = true
 		}
-		if !records.ReadableField(t.cat, t.actor, ref.Object, a.Field) || !t.cat.AttributeUse(ref.Object, a.Key).Visible || !t.decisions[ref.Object].permitsValue("read", mask, a.Field, a.Key) {
+		canRead := func(m metadata.RowScopes) bool {
+			return t.decisions[ref.Object].PermitsValue("read", m, a.Field, a.Key)
+		}
+		if !records.ReadableField(t.cat, t.actor, ref.Object, a.Field) || !t.cat.AttributeUse(ref.Object, a.Key).Visible || !canRead(mask) || !canRead(proposed) {
 			// A stored member is echoed back by the editor. Derived names do not occur in draft input.
 			if a.Storage != "derived" {
 				return records.Input{}, nil, nil, records.ErrForbidden
@@ -109,12 +123,13 @@ func (t *recordTx) previewDraftNode(rec *records.Record, selected map[string]any
 		}
 	}
 
-	if rec.IsDraft() {
-		err = t.checkFields(ref.Object, t.decisions[ref.Object], action, anyScope, sortedKeys(fields))
-	} else {
-		err = t.checkAccess(ref, action, sortedKeys(fields))
+	written := sortedKeys(fields)
+	if !rec.IsDraft() {
+		if err := t.checkAccess(ref, action, written); err != nil {
+			return records.Input{}, nil, nil, err
+		}
 	}
-	if err != nil {
+	if err := t.checkFields(ref.Object, t.decisions[ref.Object], action, proposed, written); err != nil {
 		return records.Input{}, nil, nil, err
 	}
 	in, err := records.DecodeDraftValues(t.cat, t.actor, ref, raw, rec.IsDraft())
@@ -134,7 +149,7 @@ func (t *recordTx) previewDraftNode(rec *records.Record, selected map[string]any
 	}
 	return in, chosenFields, issues, nil
 }
-func (t *recordTx) checkDraftRelations(g *records.Graph, rec *records.Record, in records.Input, total *int) error {
+func (t *recordTx) checkDraftRelations(g *records.Graph, rec *records.Record, in records.Input, proposed metadata.RowScopes, total *int) error {
 	ref := rec.Ref()
 	for _, key := range sortedKeys(in.Relations) {
 		targets := in.Relations[key]
@@ -143,20 +158,41 @@ func (t *recordTx) checkDraftRelations(g *records.Graph, rec *records.Record, in
 			return records.ErrInvalid
 		}
 		ep := endpoint{ref, key}
-		if rec.IsDraft() {
-			d := t.decisions[ref.Object]
-			act := "relate"
-			if key == d.OwnerField || key == d.GroupField {
-				act = "assign"
-			}
-			if err := t.allow(ref.Object, act); err != nil {
+		if !rec.IsDraft() {
+			if err := t.checkRelationMutation(ep); err != nil {
 				return err
 			}
-			if err := t.checkFields(ref.Object, d, act, anyScope, []string{key}); err != nil {
-				return err
-			}
-		} else if err := t.checkRelationMutation(ep); err != nil {
+		}
+		d := t.decisions[ref.Object]
+		act := relationAction(d, key)
+		if err := t.allow(ref.Object, act); err != nil {
 			return err
+		}
+		if err := t.checkFields(ref.Object, d, act, proposed, []string{key}); err != nil {
+			return err
+		}
+		// Check changes from either direction. A replacement can discard
+		// previous members as well as add or retain explicitly named ones.
+		binding, _ := t.cat.RelationBinding(ref.Object, key)
+		if binding.Reversed || ref.Object == "Group" && binding.InverseField != "" && binding.OwnerCardinality == "many" {
+			affected := map[records.Ref]bool{}
+			if !rec.IsDraft() {
+				stored, err := t.members(ref, key)
+				if err != nil {
+					return err
+				}
+				for _, other := range stored {
+					affected[other] = true
+				}
+			}
+			for _, other := range targets {
+				affected[other] = true
+			}
+			for other := range affected {
+				if err := t.checkDraftOtherEndpoint(g, ep, other); err != nil {
+					return err
+				}
+			}
 		}
 		for _, dst := range targets {
 			if linked, ok := g.Lookup(dst); ok && linked.IsDraft() {
@@ -168,4 +204,42 @@ func (t *recordTx) checkDraftRelations(g *records.Graph, rec *records.Record, in
 		}
 	}
 	return nil
+}
+
+func (t *recordTx) checkDraftOtherEndpoint(g *records.Graph, anchor endpoint, target records.Ref) error {
+	field, err := t.oppositeWriteField(anchor, target)
+	if err != nil || field == "" {
+		return err
+	}
+	r, tracked := g.Lookup(target)
+	fresh := tracked && r.IsDraft()
+	if !records.WritableField(t.cat, t.actor, target.Object, field, fresh) {
+		return records.ErrForbidden
+	}
+	operation := "create"
+	if !fresh {
+		operation = "update"
+		if err := t.checkOtherEndpoint(anchor, target, false); err != nil {
+			return err
+		}
+	}
+	d, err := t.decision(target.Object)
+	if err != nil {
+		return err
+	}
+	change := relationAction(d, field)
+	if err := t.allow(target.Object, operation); err != nil {
+		return err
+	}
+	if err := t.allow(target.Object, change); err != nil {
+		return err
+	}
+	mask, err := t.proposedScopes(g, target, fresh, d, d.RequiredScopes(operation)|d.RequiredScopes(change))
+	if err != nil {
+		return err
+	}
+	if err := t.checkFields(target.Object, d, operation, mask, []string{field}); err != nil {
+		return err
+	}
+	return t.checkFields(target.Object, d, change, mask, []string{field})
 }

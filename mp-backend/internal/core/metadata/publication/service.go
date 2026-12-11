@@ -1,0 +1,223 @@
+package publication
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"maps"
+	"reflect"
+	"sync"
+	"sync/atomic"
+
+	"mpcrm/internal/core/metadata"
+)
+
+// A daemon publishes only committed models. Holding the lock through activation
+// prevents a slower local publisher from reinstalling an older in-memory copy.
+type Service struct {
+	factory        fs.FS
+	instance       Instance
+	db             Acceptance
+	prepareRecords func(*metadata.Catalog)
+	publishLock    sync.Mutex
+	active         atomic.Pointer[metadata.Catalog]
+}
+
+func New(factory fs.FS, instance Instance, db Acceptance, prepareRecords func(*metadata.Catalog)) *Service {
+	return &Service{factory: factory, instance: instance, db: db, prepareRecords: prepareRecords}
+}
+
+// Activation keeps every request-time metadata view ready before exposing
+// the new digest, whether publication or journal recovery supplied it.
+func (s *Service) activate(c *metadata.Catalog) {
+	if c != nil && s.prepareRecords != nil {
+		s.prepareRecords(c)
+	}
+	s.active.Store(c)
+}
+
+func (s *Service) Snapshot() *metadata.Catalog { return s.active.Load() }
+
+func (s *Service) Publish(ctx context.Context) error {
+	_, err := s.PublishCatalog(ctx)
+	return err
+}
+
+// PublishCatalog returns the catalog accepted by this invocation, even if a
+// later publication has already replaced it when a caller sends its response.
+func (s *Service) PublishCatalog(ctx context.Context) (*metadata.Catalog, error) {
+	s.publishLock.Lock()
+	defer s.publishLock.Unlock()
+	if err := s.recoverPending(ctx); err != nil {
+		return nil, err
+	}
+	if err := s.instance.PrepareSources(); err != nil {
+		return nil, fmt.Errorf("prepare instance metadata sources: %w", err)
+	}
+	src, err := s.sources(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := src.repair(); err != nil {
+		return nil, fmt.Errorf("read metadata for publication: %w", err)
+	}
+	c, err := src.candidate(Changes{})
+	if err != nil {
+		return nil, fmt.Errorf("load CRM definitions: %w", err)
+	}
+	firstAllowed, err := s.instance.NeedsInstall()
+	if err != nil {
+		return nil, err
+	}
+	var expected string
+	if active := s.active.Load(); active != nil {
+		expected = active.Digest()
+	}
+	changes, err := src.normalizeSource()
+	if err != nil {
+		return nil, err
+	}
+	legacy, legacyBase, err := s.importLegacyACL(ctx, c)
+	if err != nil {
+		return nil, err
+	}
+	if len(legacy) > 0 {
+		if changes.ACL == nil {
+			changes.ACL = legacy
+		} else {
+			maps.Copy(changes.ACL, legacy)
+		}
+	}
+	src.freshInstall = firstAllowed && src.accepted == "" && legacyBase == ""
+	pending, err := s.pendingRoles(ctx)
+	if err != nil {
+		return nil, err
+	}
+	newObjects := map[string]bool{}
+	// A previous release may have an accepted catalog without source snapshots.
+	// In that case materialize existing grants without promoting older roles.
+	for name := range c.Definitions().Objects {
+		if active := s.Snapshot(); active != nil {
+			_, exists := active.ObjectACL(name)
+			newObjects[name] = !exists
+		} else if src.prior[metadata.GeneralRoleTemplatePath] != nil {
+			// Every previously installed object has a materialized ACL in the accepted
+			// source snapshot. This also detects objects shipped for the first time.
+			newObjects[name] = src.prior[metadata.ObjectACLPath(name)] == nil
+		} else if firstAllowed || src.prior != nil {
+			file := "definition/objects/" + name + ".json"
+			newObjects[name] = src.observed[file] != nil && src.prior[file] == nil
+		}
+		if !newObjects[name] {
+			delete(newObjects, name)
+		}
+	}
+	onlyRoleACL := len(pending) > 0 && src.accepted == c.Digest() && legacyBase == "" && maps.EqualFunc(src.prior, src.observed, bytes.Equal)
+	if onlyRoleACL {
+		// A changed factory recipe can leave the pre-migration effective ACL
+		// unchanged. Its migration must still invalidate the creating graph's receipt.
+		baseline, err := previousRecipe(src.prior[metadata.GeneralRoleTemplatePath])
+		if err != nil {
+			return nil, err
+		}
+		shipped, err := metadata.ReadGeneralRoleTemplate(src.factory)
+		if err != nil {
+			return nil, err
+		}
+		onlyRoleACL = baseline != nil && reflect.DeepEqual(*baseline, shipped) && changes.count() == 0
+		for key := range src.roles {
+			if pending[key] == "" && src.prior[metadata.RoleDefinitionPath(key)] == nil {
+				onlyRoleACL = false
+			}
+		}
+	}
+	if err := src.seedRoles(c, &changes, pending, newObjects, true); err != nil {
+		return nil, err
+	}
+	acceptedFiles, err := src.versionChanges(&changes)
+	if err != nil {
+		return nil, err
+	}
+	files := changes.count() > 0
+	if files {
+		c, err = src.candidate(changes)
+		if err != nil {
+			return nil, err
+		}
+	}
+	c = c.WithSourceFiles(acceptedFiles).WithInitializedRoles(pending, onlyRoleACL)
+	base := legacyBase
+	if files && base == "" {
+		if s.db.Current == nil {
+			return nil, errors.New("missing metadata publication reader")
+		}
+		base, err = s.db.Current(ctx)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if src.prior != nil && src.accepted != "" {
+		if expected != "" && src.accepted != expected {
+			return nil, metadata.ErrRevisionConflict
+		}
+		expected = src.accepted
+	}
+	if files || legacyBase != "" {
+		if expected != "" && expected != base {
+			s.activate(nil)
+			return nil, metadata.ErrRevisionConflict
+		}
+		expected = base
+	}
+	stage := func() error { return src.stage(changes, base, c.Digest()) }
+	if files && base != c.Digest() {
+		if err = stage(); err != nil {
+			return nil, err
+		}
+	}
+	if !files {
+		if err := src.verifyObserved(); err != nil {
+			return nil, err
+		}
+	}
+	if err = s.db.Apply(ctx, c, firstAllowed, expected); err != nil {
+		// A definitive rollback keeps the last accepted snapshot available.
+		// Leave an uncertain journal for recovery after PostgreSQL becomes readable.
+		accepted, readErr := s.committedAfterError(ctx)
+		if files && base != c.Digest() && readErr == nil && accepted == base {
+			if cleanup := s.instance.Recover(base); cleanup != nil {
+				s.activate(nil)
+				return nil, errors.Join(err, cleanup)
+			}
+		}
+		if prior := s.Snapshot(); prior != nil && (readErr != nil || accepted != prior.Digest()) {
+			s.activate(nil)
+		}
+		return nil, err
+	}
+	if files {
+		// With equal digests the receipt cannot distinguish rollback from
+		// commit. Authorize and verify SQL first, then journal the file cleanup.
+		if base == c.Digest() {
+			if err = stage(); err != nil {
+				s.activate(nil)
+				return nil, err
+			}
+		}
+		if err = s.instance.Recover(c.Digest()); err != nil {
+			s.activate(nil)
+			return nil, err
+		}
+	}
+	// A crash between database commit and marker creation is safe: the database
+	// already contains a receipt and its schema and factory rows must verify.
+	if firstAllowed {
+		if err = s.instance.MarkInstalled(); err != nil {
+			return nil, err
+		}
+	}
+	s.activate(c)
+	return c, nil
+}

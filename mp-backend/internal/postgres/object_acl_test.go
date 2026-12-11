@@ -8,6 +8,7 @@ import (
 	"testing/fstest"
 
 	"github.com/jackc/pgx/v5"
+	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
 	"mpcrm/internal/iam"
 )
@@ -15,15 +16,19 @@ import (
 func TestObjectACLResolvesOnlyLiveMembershipsAndPreservesScopeFieldPairs(t *testing.T) {
 	ctx := t.Context()
 	repo, pool, admin := aclRecordFixture(t, fstest.MapFS{"definition/objects/Invoice.json": {Data: []byte(`{"fields":{"teams":{"type":"relation_many"},"archivedOwner":{"type":"relation","settings":{"archived":true}}},"relations":{"teams":{"targets":["Group"]},"archivedOwner":{"targets":["User"]}}}`)}})
-	makeRecord := func(obj string) string {
+	makeRecord := func(obj, name string) string {
 		t.Helper()
-		row, err := repo.Create(ctx, admin, obj, records.Change{Values: map[string]any{"name": obj}})
+		values := map[string]any{"name": name}
+		if obj == "Role" {
+			values["key"] = name
+		}
+		row, err := repo.Create(ctx, admin, obj, records.Change{Values: values})
 		if err != nil {
 			t.Fatal(err)
 		}
 		return row.ID
 	}
-	direct, inherited, stale, group := makeRecord("Role"), makeRecord("Role"), makeRecord("Role"), makeRecord("Group")
+	direct, inherited, stale, group := makeRecord("Role", "direct"), makeRecord("Role", "inherited"), makeRecord("Role", "stale"), makeRecord("Group", "team")
 	account := (&Service{sessionPool: pool}).Accounts()
 	key, err := account.IssueRecordKey(ctx, admin, "Client", []string{iam.RecordReadScope})
 	if err != nil {
@@ -33,17 +38,17 @@ func TestObjectACLResolvesOnlyLiveMembershipsAndPreservesScopeFieldPairs(t *test
 	if err != nil {
 		t.Fatal(err)
 	}
-	if canManage, err := account.CanManageMetadata(ctx, api); err != nil || canManage {
+	if canManage, err := account.IsAdministrator(ctx, api); err != nil || canManage {
 		t.Fatalf("real API key was accepted for metadata administration: %v", err)
 	}
 	grant := func(id, scope string, fields []string) records.RoleGrant {
 		return records.RoleGrant{RoleID: id, Action: "read", Scope: scope, Fields: fields}
 	}
 	policy := records.ObjectACL{OwnerField: "createdBy", GroupField: "teams", Grants: []records.RoleGrant{grant(direct, "own", []string{"name"}), grant(inherited, "group", []string{}), grant(stale, "all", nil)}}
-	policy.Grants[0].FieldAccess = map[string]bool{"teams": false}
-	policy.Grants[0].AttributeAccess = map[string]bool{"createdById": true, "createdByName": false}
+	policy.Grants[0].FieldAccess = map[string]metadata.AccessLevel{"teams": metadata.AccessNone}
+	policy.Grants[0].AttributeAccess = map[string]metadata.AccessLevel{"createdById": metadata.AccessAll, "createdByName": metadata.AccessNone}
 	empty, ok := repo.catalog.ObjectACL("Invoice")
-	if !ok || empty.OwnerField != "createdBy" || !slices.Equal(empty.AvailableScopes, []string{"all", "own"}) {
+	if !ok || empty.OwnerField != "createdBy" || !slices.Equal(empty.AvailableScopes, []string{"all", "own", "group"}) {
 		t.Fatalf("factory ownership options: %#v %v", empty, err)
 	}
 	if err := repo.publishACL(ctx, api, "Invoice", policy); !errors.Is(err, records.ErrForbidden) {
@@ -83,8 +88,8 @@ func TestObjectACLResolvesOnlyLiveMembershipsAndPreservesScopeFieldPairs(t *test
 		}
 	}
 	for _, extra := range []records.RoleGrant{
-		{RoleID: direct, Action: "read", Scope: "all", FieldAccess: map[string]bool{"createdById": false}},
-		{RoleID: direct, Action: "read", Scope: "all", AttributeAccess: map[string]bool{"createdBy": false}},
+		{RoleID: direct, Action: "read", Scope: "all", FieldAccess: map[string]metadata.AccessLevel{"createdById": metadata.AccessNone}},
+		{RoleID: direct, Action: "read", Scope: "all", AttributeAccess: map[string]metadata.AccessLevel{"createdBy": metadata.AccessNone}},
 	} {
 		if err := repo.publishACL(ctx, admin, "Invoice", records.ObjectACL{Grants: []records.RoleGrant{extra}}); err == nil {
 			t.Fatalf("invalid exception %+v: %v", extra, err)
@@ -95,7 +100,7 @@ func TestObjectACLResolvesOnlyLiveMembershipsAndPreservesScopeFieldPairs(t *test
 		{OwnerField: "archivedOwner", Grants: []records.RoleGrant{}},
 		{OwnerField: "teams", Grants: policy.Grants},
 		{GroupField: "createdBy", Grants: policy.Grants},
-		{Grants: []records.RoleGrant{grant(direct, "own", nil)}},
+		{OwnerField: "unknownUserRelation", Grants: []records.RoleGrant{grant(direct, "own", nil)}},
 		{Grants: []records.RoleGrant{grant(direct, "all", []string{"missing"})}},
 		{Grants: []records.RoleGrant{grant(direct, "all", nil), grant(direct, "all", nil)}},
 		{Grants: []records.RoleGrant{grant(group, "all", nil)}},
@@ -119,12 +124,12 @@ func TestObjectACLResolvesOnlyLiveMembershipsAndPreservesScopeFieldPairs(t *test
 	if _, err := pool.Exec(ctx, "UPDATE "+lifecycle+" SET deleted_at=now() WHERE id=$1", stale); err != nil {
 		t.Fatal(err)
 	}
-	decision := func(p iam.Principal) recordACLDecision {
+	decision := func(p iam.Principal) metadata.RecordAccess {
 		t.Helper()
-		var d recordACLDecision
+		var d metadata.RecordAccess
 		err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
 			var err error
-			t := &recordTx{Tx: tx, ctx: ctx, actor: p, recordModel: repo.modelFor(repo.catalog), decisions: map[string]recordACLDecision{}}
+			t := &recordTx{Tx: tx, ctx: ctx, actor: p, recordModel: repo.modelFor(repo.catalog), decisions: map[string]metadata.RecordAccess{}}
 			d, err = t.decision("Invoice")
 			return err
 		})

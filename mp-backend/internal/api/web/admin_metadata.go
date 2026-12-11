@@ -10,14 +10,16 @@ import (
 	"net/http"
 
 	"mpcrm/internal/core/metadata"
-	"mpcrm/internal/jsonutil"
+	"mpcrm/internal/core/records"
+	"mpcrm/internal/iam"
+	"mpcrm/internal/utils/jsonutil"
 )
 
 // Metadata supplies the manager's filtered view and commits a batch against the
 // revision the administrator saw. GET must never stage or publish a change.
 type Metadata interface {
 	View(context.Context) (metadata.ManagerView, error)
-	Submit(ctx context.Context, expectedRevision string, objects map[string]json.RawMessage) (string, error)
+	SubmitAs(ctx context.Context, actor iam.Principal, expectedRevision string, objects map[string]json.RawMessage) (string, error)
 }
 
 func (rt *Router) adminMetadata(w http.ResponseWriter, r *http.Request) {
@@ -30,11 +32,11 @@ func (rt *Router) adminMetadata(w http.ResponseWriter, r *http.Request) {
 		reject(w, 403, "invalid_csrf")
 		return
 	}
-	if rt.canManageMetadata == nil {
+	if rt.canAccessResource == nil {
 		reject(w, 503, "metadata_unavailable")
 		return
 	}
-	permitted, err := rt.canManageMetadata(r.Context(), session.Principal)
+	permitted, err := rt.canAccessResource(r.Context(), session.Principal, "admin", "metadata", settingsAction(r.Method))
 	if err != nil {
 		reject(w, 503, "metadata_unavailable")
 		return
@@ -65,7 +67,7 @@ func (rt *Router) adminMetadata(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	revision, err := rt.metadataProvider.Submit(r.Context(), change.revision, change.objects)
+	revision, err := rt.metadataProvider.SubmitAs(r.Context(), session.Principal, change.revision, change.objects)
 	if err != nil {
 		metadataError(w, err)
 		return
@@ -79,11 +81,18 @@ func (rt *Router) adminMetadata(w http.ResponseWriter, r *http.Request) {
 	}{revision})
 }
 
+func settingsAction(method string) string {
+	if method == http.MethodGet {
+		return "read"
+	}
+	return "update"
+}
+
 func metadataError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, metadata.ErrInvalidChange):
 		reject(w, 400, "invalid_metadata_change")
-	case errors.Is(err, metadata.ErrChangeForbidden):
+	case errors.Is(err, metadata.ErrChangeForbidden), errors.Is(err, records.ErrForbidden):
 		reject(w, 403, "metadata_forbidden")
 	case errors.Is(err, metadata.ErrRevisionConflict):
 		reject(w, 409, "metadata_revision_conflict")

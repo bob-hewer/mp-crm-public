@@ -83,11 +83,17 @@ services:
     pull_policy: never
     command: [server]
     environment:
+      LOGIN_ACCOUNT_ATTEMPTS:
+      LOGIN_IP_INITIAL_ATTEMPTS:
+      LOGIN_IP_AFTER_HOUR_ATTEMPTS:
+      LOGIN_IP_AFTER_DAY_ATTEMPTS:
+      STORAGE_DIR: /data/mpcrm/storage
       HTTP_ENABLED: "true"
       HTTP_HOST: 0.0.0.0
       MP_CRM_HOST: ${MP_CRM_HOST:-localhost}
       HTTP_PORT: ${HTTP_PORT:-3200}
       HTTP_TRUSTED_ORIGIN: ${HTTP_TRUSTED_ORIGIN:-}
+      HTTP_TRUSTED_PROXY: proxy
     depends_on:
       # Install finishes only after contacting the running server over its socket.
       install:

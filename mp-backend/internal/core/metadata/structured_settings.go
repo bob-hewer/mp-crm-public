@@ -1,7 +1,6 @@
 package metadata
 
 import (
-	"errors"
 	"fmt"
 
 	"mpcrm/internal/core/fieldtypes"
@@ -88,18 +87,25 @@ func validateStructuredSetting(decl SettingDefinition, value any) error {
 	case "fieldRules":
 		props, _ := value.(map[string]any)["validation"].(map[string]any)
 		if _, ok := props["onEnter"]; ok && props["relatedObject"] == nil {
-			return errors.New("validation.onEnter requires relatedObject")
+			return fmt.Errorf("%w: validation.onEnter requires relatedObject", ambiguousSource)
 		}
 	case "optionList":
 		// Referencing an option by key is ambiguous when two items share it.
 		keys := map[string]bool{}
-		for _, raw := range value.([]any) {
+		for i, raw := range value.([]any) {
 			key, ok := raw.(string)
 			if !ok {
 				key = raw.(map[string]any)["key"].(string)
 			}
-			if !fieldtypes.ValidOption(key) || keys[key] {
-				return fmt.Errorf("invalid or duplicate option key %q", key)
+			if !fieldtypes.ValidOption(key) {
+				p := fmt.Sprintf("/%d", i)
+				if !ok {
+					p += "/key"
+				}
+				return AtSourcePath(p, fmt.Errorf("invalid option key"))
+			}
+			if keys[key] {
+				return fmt.Errorf("%w: duplicate option key", ambiguousSource)
 			}
 			keys[key] = true
 		}

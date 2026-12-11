@@ -11,6 +11,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+
 	"mpcrm/internal/core/records"
 	"mpcrm/internal/core/schema"
 	"mpcrm/internal/iam"
@@ -48,24 +49,36 @@ func reconcileRecordKeys(ctx context.Context, tx pgx.Tx) error {
 	if !valid {
 		return errors.New("API credential store is missing or was replaced")
 	}
+	// The original unnamed column check was generated as record_keys_scopes_check.
+	// The catalog publication lock serializes this additive upgrade. Keep ordinary
+	// record credentials unchanged, and validate all rows before replacing it.
+	var current bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM pg_catalog.pg_constraint WHERE conrelid=$1::regclass AND conname='record_keys_storage_scopes')`, recordKeys).Scan(&current); err != nil {
+		return err
+	}
+	if !current {
+		_, err := tx.Exec(ctx, `ALTER TABLE `+recordKeys+` ADD CONSTRAINT record_keys_storage_scopes CHECK (scopes <@ ARRAY['records:read','records:write','storage:files:read','storage:files:write','storage:backups:read','storage:backups:write','storage:logs:read','storage:logs:write']::text[] AND array_position(scopes,NULL) IS NULL), DROP CONSTRAINT record_keys_scopes_check`)
+		if err != nil {
+			return err
+		}
+	}
 	_, err := tx.Exec(ctx, `SELECT id,user_id,digest,scopes,revoked_at FROM `+recordKeys+` LIMIT 0`)
 	return err
 }
 
-func lockKeyAdministrator(ctx context.Context, tx pgx.Tx, p iam.Principal) error {
-	id, ok := humanPrincipal(p)
-	if !ok {
-		return iam.ErrKeyForbidden
+// WithCatalog enables published role-based access to API-key administration.
+// A standalone account repository retains the original administrator-only contract.
+func (r *AccountRepository) WithCatalog(snapshot catalogSnapshot) *AccountRepository {
+	configured := *r
+	configured.catalog = snapshot
+	return &configured
+}
+
+func (r *AccountRepository) requireKeyManager(ctx context.Context, tx pgx.Tx, p iam.Principal) error {
+	if r.catalog == nil {
+		return lockAdministrator(ctx, tx, p, iam.ErrKeyForbidden)
 	}
-	var allowed bool
-	err := tx.QueryRow(ctx, "SELECT EXISTS ("+adminQuery()+" FOR SHARE OF a,u,i)", id, iam.SystemUserID).Scan(&allowed)
-	if err != nil {
-		return err
-	}
-	if !allowed {
-		return iam.ErrKeyForbidden
-	}
-	return nil
+	return requireSettings(ctx, tx, r.catalog, p, "apiKeys", "update", iam.ErrKeyForbidden)
 }
 
 func (r *AccountRepository) IssueRecordKey(ctx context.Context, issuer iam.Principal, name string, scopes []string) (iam.RecordKeyGrant, error) {
@@ -79,7 +92,7 @@ func (r *AccountRepository) IssueRecordKey(ctx context.Context, issuer iam.Princ
 	digest := sha256.Sum256([]byte(token))
 	grant := iam.RecordKeyGrant{Token: token, Scopes: scopes}
 	err = pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
-		if err := lockKeyAdministrator(ctx, tx, issuer); err != nil {
+		if err := r.requireKeyManager(ctx, tx, issuer); err != nil {
 			return err
 		}
 		if err := tx.QueryRow(ctx, `INSERT INTO `+accountIdentities+` (id,object_key) VALUES(pg_catalog.gen_random_uuid(),'User') RETURNING id::text`).Scan(&grant.UserID); err != nil {
@@ -103,7 +116,7 @@ func (r *AccountRepository) RevokeRecordKey(ctx context.Context, issuer iam.Prin
 		return iam.ErrInvalidKeyRequest
 	}
 	return pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
-		if err := lockKeyAdministrator(ctx, tx, issuer); err != nil {
+		if err := r.requireKeyManager(ctx, tx, issuer); err != nil {
 			return err
 		}
 		// Keep the API User and its UUID for audit references after revocation.
@@ -159,6 +172,18 @@ func authorizeRecord(ctx context.Context, tx pgx.Tx, p iam.Principal, object, ac
 	default:
 		return records.ErrForbidden
 	}
+	if err := authorizePrincipal(ctx, tx, p, scope); err != nil {
+		return err
+	}
+	if scope == iam.RecordWriteScope && object == "User" {
+		return records.ErrForbidden
+	}
+	return nil
+}
+
+// Revalidate the credential in the same transaction that checks the published
+// policy. A submitted key's scopes can only further restrict its live scopes.
+func authorizePrincipal(ctx context.Context, tx pgx.Tx, p iam.Principal, scope string) error {
 	if p.KeyID == "" {
 		id, ok := humanPrincipal(p)
 		if !ok {
@@ -184,9 +209,6 @@ func authorizeRecord(ctx context.Context, tx pgx.Tx, p iam.Principal, object, ac
 		if !slices.Contains(live.KeyScopes, scope) || !slices.Contains(p.KeyScopes, scope) {
 			return records.ErrForbidden
 		}
-	}
-	if scope == iam.RecordWriteScope && object == "User" {
-		return records.ErrForbidden
 	}
 	return nil
 }

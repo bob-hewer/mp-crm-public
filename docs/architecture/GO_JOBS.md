@@ -1,0 +1,53 @@
+# Background jobs in the Go daemon
+
+The [jobs core](../../mp-backend/internal/core/jobs) owns the handler registry, retry rules, schedule validation and in-process execution. The [PostgreSQL adapter](../../mp-backend/internal/postgres/jobs.go) stores queue objects, settings, runs, leases, checkpoints and result pages in the private `mpcrm_jobs` schema. The daemon starts the dispatcher whether or not its HTTP listener is enabled. It requires no additional worker process, container or broker. Ordinary CRM reads and writes keep their synchronous APIs.
+
+## Groups and queues
+
+A group selects which work can run and when it is eligible. A queue is a service object with a stable UUID, a group and at most one active job. The internal [web API](GO_JOBS_API.md) lists the queues, their current jobs and group statistics. Only the settings API manages these objects. Generic CRM record mutations cannot edit them.
+
+| Group | Initial queues | Initial release policy | Consumers in this backend |
+| --- | ---: | --- | --- |
+| `workflows` | 2 | Immediate | Reserved for workflow and automation execution |
+| `webhooks` | 1 | Immediate | Reserved for webhook delivery |
+| `mail` | 1 | Every five minutes, UTC | Reserved for mailbox polling |
+| `bulk` | 1 | Immediate | Record import and export |
+| `storage` | 1 | Immediate | Recovery of missing or corrupt file copies |
+
+Multiple jobs can wait for the same group. The dispatcher takes a free queue from that group and gives preference to groups that have waited longest since their last dispatch. Additional queues allow more jobs from one group to run concurrently, subject to a daemon-wide limit. Producers supply a group and handler kind. No producer or administrator assigns individual jobs to queue IDs. Pending work survives a restart even in immediate mode.
+
+The local operator can run `mpcrm jobs status` for all groups or `mpcrm jobs status bulk` for one. The command displays queued, running, successful and failed counts plus the age in seconds of the oldest queued run. `mpcrm --output ndjson jobs status` emits control-protocol frames over the private socket. Read `data.groups` from the successful terminal result frame. Text mode reports one line per group, for example `bulk  queued=2  running=1  succeeded=8  failed=0  oldest=12s`. A group name that does not exist returns a nonzero exit code. These read-only commands never include job input or exported records. Use the web settings API to change capacity or scheduling.
+
+## Two uses of cron
+
+A **group release** makes already submitted work eligible. For example, configuring `webhooks` with `* * * * *` releases the accumulated work once a minute. Every queue in the group shares the cutoff. Adding capacity cannot trigger a second release. Admitted work can finish its remaining batches or retry after the cutoff. Pausing a group stops new claims. A worker already executing a step may finish it.
+
+A **job schedule** creates a run for a registered operation on behalf of its owner. A recurring record export uses the existing bulk queues. The same mechanism lets a future workflow start on a timer and enter the existing workflow queues. Each schedule has its own identity, time zone and next occurrence. The scheduler records a run and advances the cursor in one transaction. If the daemon was down for several occurrences, it creates one catch-up run, then resumes at the next future occurrence. A group can accumulate submitted runs while waiting for its own release. Administrators can inspect the next release and next scheduled runs separately. The owner can find past exports by schedule UUID in [their run list](GO_JOBS_API.md#bulk-imports-and-exports), even after the schedule has been deleted.
+
+A producer can also submit a single job with a `NotBefore` time. An unfinished handler can return a checkpoint with its own `NotBefore` time and release the queue. For example, a future payment-check handler can wait five minutes between checks while unrelated work continues in the same queues. Deferred jobs use PostgreSQL time to establish when they may run. No per-payment queue or repeating cron entry is needed.
+
+Expressions use five cron fields with minute precision and a separate IANA time zone. Database timestamps are authoritative. Due events are checked about once per second while the daemon is running. Finishing a step also wakes the dispatcher so short batches can continue without an extra polling delay.
+
+## Execution and recovery
+
+1. A producer persists its request, optionally within the transaction that creates the corresponding business state. PostgreSQL chooses a free queue and commits a time-limited claim before execution.
+2. The daemon runs a bounded number of handlers in goroutines. The cap follows the application connection pool size and never exceeds eight. Other CRM requests continue to use their normal pool. A worker renews its claim while it runs and cancels its handler if it loses the lease.
+3. A step either completes the job or commits a checkpoint and releases its queue. Each incomplete job returns to the end of the ready work. A result page, progress count and checkpoint commit together. The next step can run in another queue of the same group.
+4. An abandoned run can be claimed after its lease expires. A previous token cannot acknowledge it or commit a fenced domain effect after another worker has taken over. While a database-only step commits its writes and checkpoint together, the execution lock prevents takeover even if the displayed lease expires. Handlers must still tolerate replay after an external side effect or an acknowledged database commit followed by a crash.
+5. Transient errors back off from five seconds to five minutes. Ordinary jobs fail after eight unsuccessful attempts at the same step. If a worker repeatedly disappears before it can record a failure, the next valid claim closes the exhausted job. A permanent rejection ends the run immediately. Successful checkpoints reset the step attempt count. [Storage repair](GO_STORAGE.md#replication-and-recovery) keeps retrying, including after the separate hour-old incident warning. Queue inspection exposes safe failure codes and times. Provider errors and input data stay out of administrative summaries.
+
+## Bulk records
+
+An import accepts a bounded JSON request or a streamed NDJSON source of up to 100 MiB. The server validates the stream in a private temporary file before atomically queuing the complete input. No database connection is held while a browser sends the stream. The worker reads one stored input page at a time.
+
+An import creates records in pages of 50 by default, with a configurable maximum of 100. A page is atomic. Invalid data in a later page leaves earlier committed pages intact. Record creation and its job checkpoint use the same fenced transaction. A crash or lost acknowledgment cannot create the same source row twice or leave the reported progress behind the committed records. Imports run under the originating human user's current permissions.
+
+An export with no selection walks readable records in UUID order. An explicit selection respects the submitted order. Each step reads a bounded page and records references to the exported projections. Result retrieval compares versions and projected contents and enforces current access. An edited record or a changed grant can make an old page unavailable. A long-running export is not a point-in-time database snapshot. See the [request limits, pagination and response codes](GO_JOBS_API.md).
+
+## Adding a consumer
+
+Implement one bounded, cancellable step as a `jobs.Handler`. Register its stable kind and group at [application assembly](../../mp-backend/internal/app/jobs.go). A kind becomes available for user-created schedules only when it has a validator for its payload and the owner's rights. Authorize the real operation during execution too. Handlers for internal maintenance remain inaccessible to user-created schedules.
+
+A database producer can call `postgres.EnqueueJobTx` in its existing transaction. For business writes, lock the live lease and call `postgres.FinishJobTx` inside the effects transaction. Report `Step.Committed` only after that transaction has committed. For external calls, use a stable provider idempotency key if the provider supports one. The dispatcher alone cannot guarantee exactly-once delivery to an external system.
+
+Back up the jobs schema with the rest of the CRM database, including records, storage metadata and the accepted metadata revision. Restore them to the same recovery point. The database contains job history, pending input, and export result references. Terminal record imports discard their input. History and export manifests currently have no automated retention policy. Restrict access to database backups accordingly.

@@ -2,6 +2,8 @@
 
 The installation, upgrade and recovery procedures here cover the Python/Vue release stack. For local work on the Go rewrite, follow the [Go development container guide](../mp-backend/README.md#development-container). Source installation of the earlier stack requires its [matching Compose files](../README.md#quick-start).
 
+For the Go daemon, use the [storage operator commands and recovery procedure](architecture/GO_STORAGE.md#operator-commands) and the [queue status and scheduling guide](architecture/GO_JOBS.md#groups-and-queues). Storage configuration and queue administration are available through the internal browser API.
+
 ## Installation and topology
 
 Start with the [production installer](../README.md#production-setup) in an interactive Linux or WSL 2 terminal. Run it as the account that will own the instance. The host check identifies the distribution and architecture, checks Compose and the local Linux daemon, and requests consent for any Ubuntu package or permission changes. Docker Desktop users can enable WSL integration and use the existing Engine. Source builds require Git and Buildx. Image installs use the published runtime and require neither tool.

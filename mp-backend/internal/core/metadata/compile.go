@@ -11,7 +11,7 @@ import (
 	"slices"
 	"strings"
 
-	"mpcrm/internal/jsonutil"
+	"mpcrm/internal/utils/jsonutil"
 )
 
 const maxIdentifierBytes = 128

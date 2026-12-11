@@ -8,6 +8,8 @@ import (
 	"strings"
 
 	"github.com/jackc/pgx/v5"
+
+	"mpcrm/internal/core/schema"
 )
 
 // A same-shaped replacement can still have lost all its records or a column's
@@ -55,11 +57,11 @@ type tableShape struct {
 	unique     map[string]bool
 }
 
-func (m Model) shape(table string) tableShape {
-	shape := tableShape{primary: "id", types: map[string]string{"id": "uuid"}, required: requiredSet(m.Required[table]), references: m.References[table], unique: uniqueGroups(m.Unique[table])}
+func expectedShape(m schema.Model, table string) tableShape {
+	shape := tableShape{primary: "id", types: map[string]string{"id": "uuid"}, required: m.RequiredColumns(table), references: m.References[table], unique: m.UniqueKeys(table)}
 	shape.required["id"] = true
 	for col, kind := range m.Tables[table] {
-		shape.types[col] = columnTypes[kind]
+		shape.types[col] = sqlTypeName(kind)
 	}
 	return shape
 }
@@ -67,16 +69,20 @@ func (m Model) shape(table string) tableShape {
 func verifyPublicationTable(ctx context.Context, tx pgx.Tx) error {
 	var oid uint32
 	err := tx.QueryRow(ctx, `SELECT c.oid FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
- WHERE n.nspname=$1 AND c.relname=$2 AND `+ordinaryRelation, Namespace, publicationName).Scan(&oid)
+ WHERE n.nspname=$1 AND c.relname=$2 AND `+ordinaryRelation, Namespace, schema.PublicationTable).Scan(&oid)
 	if err != nil {
 		return fmt.Errorf("invalid metadata publication table: %w", err)
 	}
 	types := map[string]string{"singleton": "boolean", "digest": "text", "definition": "json", "model": "jsonb", "catalog_fingerprint": "text"}
-	shape := tableShape{singleton: true, primary: "singleton", types: types, required: requiredSet(sortedKeys(types))}
-	if _, err := verifyColumns(ctx, tx, publicationName, oid, shape); err != nil {
+	required := make(map[string]bool, len(types))
+	for col := range types {
+		required[col] = true
+	}
+	shape := tableShape{singleton: true, primary: "singleton", types: types, required: required}
+	if _, err := verifyColumns(ctx, tx, schema.PublicationTable, oid, shape); err != nil {
 		return err
 	}
-	return verifyConstraints(ctx, tx, publicationName, oid, shape)
+	return verifyConstraints(ctx, tx, schema.PublicationTable, oid, shape)
 }
 
 func verifyColumns(ctx context.Context, tx pgx.Tx, table string, oid uint32, shape tableShape) (map[string]int16, error) {
@@ -148,13 +154,13 @@ func verifyConstraints(ctx context.Context, tx pgx.Tx, table string, oid uint32,
 
 // Lock the accepted relations before resolving their identities, closing the
 // window between validation and DDL/commit. Concurrent data writes remain possible.
-func verifyCatalog(ctx context.Context, tx pgx.Tx, model Model) (string, error) {
+func verifyCatalog(ctx context.Context, tx pgx.Tx, model schema.Model) (string, error) {
 	for _, table := range sortedKeys(model.Tables) {
 		if _, err := tx.Exec(ctx, "LOCK TABLE ONLY "+qualified(table)+" IN ACCESS SHARE MODE"); err != nil {
 			return "", err
 		}
 	}
-	rows, err := tx.Query(ctx, relationSQL, Namespace, publicationName)
+	rows, err := tx.Query(ctx, relationSQL, Namespace, schema.PublicationTable)
 	if err != nil {
 		return "", err
 	}
@@ -177,7 +183,7 @@ func verifyCatalog(ctx context.Context, tx pgx.Tx, model Model) (string, error) 
 	}
 	for _, table := range sortedKeys(identities) {
 		identity := identities[table]
-		shape := model.shape(table)
+		shape := expectedShape(model, table)
 		identity.Attributes, err = verifyColumns(ctx, tx, table, identity.OID, shape)
 		if err != nil {
 			return "", err
@@ -187,7 +193,7 @@ func verifyCatalog(ctx context.Context, tx pgx.Tx, model Model) (string, error) 
 		}
 		identities[table] = identity
 	}
-	if model.Version >= RelationIndexVersion {
+	if model.Version >= schema.RelationIndexVersion {
 		if err := verifyIndexes(ctx, tx, model); err != nil {
 			return "", err
 		}

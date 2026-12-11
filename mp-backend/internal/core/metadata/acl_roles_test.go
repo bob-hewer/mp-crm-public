@@ -11,9 +11,9 @@ func TestRecordACLSelectsOnlyAssignedRolesAndKeepsCatalogImmutable(t *testing.T)
 	if !ok || len(selected.Grants) != 2 || selected.Grants[1].RoleID != roleKey || selected.OwnerField != "createdBy" {
 		t.Fatal(selected)
 	}
-	selected.Grants[1].FieldAccess["name"] = true
+	selected.Grants[1].FieldAccess["name"] = AccessAll
 	again, _ := c.RecordACL("Invoice", map[string]bool{roleKey: true})
-	if again.Grants[1].FieldAccess["name"] {
+	if again.Grants[1].FieldAccess["name"] != AccessNone {
 		t.Fatal("actor changed catalog grant")
 	}
 	none, _ := c.RecordACL("Invoice", nil)

@@ -6,6 +6,7 @@ import (
 	"testing/fstest"
 	"time"
 
+	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
 	"mpcrm/internal/iam"
 )
@@ -41,8 +42,8 @@ func TestRecordScopesPairFieldsWithTheirRows(t *testing.T) {
 		}
 		return r
 	}
-	own := create("Role", "", map[string]any{"name": "Seller", "users": refs(id)})
-	groupRole := create("Role", "", map[string]any{"name": "Group reader"})
+	own := create("Role", "", map[string]any{"name": "Seller", "key": "seller", "users": refs(id)})
+	groupRole := create("Role", "", map[string]any{"name": "Group reader", "key": "group_reader"})
 	group := create("Group", "", map[string]any{"name": "Sales", "users": refs(id), "roles": refs(groupRole.ID)})
 	put := func(obj string, acl records.ObjectACL) {
 		t.Helper()
@@ -51,9 +52,9 @@ func TestRecordScopesPairFieldsWithTheirRows(t *testing.T) {
 		}
 	}
 	policy := records.ObjectACL{OwnerField: "owner", GroupField: "teams", Grants: []records.RoleGrant{
-		{RoleID: own.ID, Action: "read", Scope: "own", AttributeAccess: map[string]bool{"amountCurrency": false, "peersIds": false}},
-		{RoleID: own.ID, Action: "update", Scope: "own", AttributeAccess: map[string]bool{"amountCurrency": false}},
-		{RoleID: groupRole.ID, Action: "read", Scope: "group", Fields: []string{"peers", "amount"}, AttributeAccess: map[string]bool{"amountValue": false}},
+		{RoleID: own.ID, Action: "read", Scope: "own", AttributeAccess: map[string]metadata.AccessLevel{"amountCurrency": metadata.AccessNone, "peersIds": metadata.AccessNone}},
+		{RoleID: own.ID, Action: "update", Scope: "own", AttributeAccess: map[string]metadata.AccessLevel{"amountCurrency": metadata.AccessNone}},
+		{RoleID: groupRole.ID, Action: "read", Scope: "group", Fields: []string{"peers", "amount"}, AttributeAccess: map[string]metadata.AccessLevel{"amountValue": metadata.AccessNone, "peersIds": metadata.AccessNone}},
 		{RoleID: groupRole.ID, Action: "update", Scope: "group", Fields: []string{"name"}},
 	}}
 	put("Deal", policy)
@@ -82,8 +83,8 @@ func TestRecordScopesPairFieldsWithTheirRows(t *testing.T) {
 		t.Fatal(rows, err)
 	}
 	ownValues := rows[0].Values
-	if _, ok := ownValues["amountCurrency"]; ok || ownValues["amountValue"] != "100.01" {
-		t.Fatal("individual scope leaked field", ownValues)
+	if ownValues["amountCurrency"] != "RUB" || ownValues["amountValue"] != "100.01" {
+		t.Fatal("own row did not combine direct and group attribute grants", ownValues)
 	}
 	links := ownValues["peers"].([]any)
 	if len(links) != 1 {
@@ -156,7 +157,7 @@ func TestCreateAndDeleteUseTheActualOwnershipRelation(t *testing.T) {
 		}
 		return r
 	}
-	role := makeRow("Role", map[string]any{"name": "Staff"})
+	role := makeRow("Role", map[string]any{"name": "Staff", "key": "staff"})
 	team := makeRow("Group", map[string]any{"name": "Staff", "roles": refs(role.ID), "users": refs(actor.SubjectID)})
 	foreign := makeRow("Group", map[string]any{"name": "Other"})
 	policy := records.ObjectACL{GroupField: "group", Grants: []records.RoleGrant{}}
@@ -171,25 +172,24 @@ func TestCreateAndDeleteUseTheActualOwnershipRelation(t *testing.T) {
 	}
 	root, child := records.NewID(), records.NewID()
 	cmd := records.Change{ID: root, Values: map[string]any{"name": "parent", "groupId": team.ID, "entries": refs(child)}, Related: []records.Node{{Object: "Request", ID: child, Values: map[string]any{"name": "child", "groupId": foreign.ID}}}}
-	if _, err = repo.Create(ctx, actor, "Request", cmd); err == nil {
-		t.Fatal("child escaped create scope")
-	}
-	for _, id := range []string{root, child} {
-		if _, err = repo.Get(ctx, admin, "Request", id); !errors.Is(err, records.ErrNotFound) {
-			t.Fatal(id, err)
-		}
-	}
-	cmd.Related[0].Values["groupId"] = team.ID
+	// Both new rows belong to their creator, even though the child was assigned
+	// to a different group and the role contains only group-scoped grants.
 	row, err := repo.Create(ctx, actor, "Request", cmd)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("creator could not save the graph: %v", err)
 	}
-	if _, err = repo.Update(ctx, actor, "Request", root, records.Change{Version: row.Version, Values: map[string]any{"groupId": foreign.ID}}); err == nil {
-		t.Fatal("ownership changed outside grant")
+	if saved, err := repo.Get(ctx, actor, "Request", child); err != nil || saved.Values["groupId"] != foreign.ID {
+		t.Fatalf("child did not keep its assigned foreign group: %v, %v", saved, err)
 	}
-	kept, err := repo.Get(ctx, actor, "Request", root)
-	if err != nil || kept.Version != row.Version || kept.Values["groupId"] != team.ID {
-		t.Fatal(kept, err)
+	// A non-creator who only shares the original group cannot transfer a
+	// record away from that group and retain authority as its last editor.
+	groupOnly := makeRow("Request", map[string]any{"name": "shared", "groupId": team.ID})
+	if _, err = repo.Update(ctx, actor, "Request", groupOnly.ID, records.Change{Version: groupOnly.Version, Values: map[string]any{"groupId": foreign.ID}}); err == nil {
+		t.Fatal("group member moved a foreign record outside their grant")
+	}
+	kept, err := repo.Get(ctx, actor, "Request", groupOnly.ID)
+	if err != nil || kept.Version != groupOnly.Version || kept.Values["groupId"] != team.ID {
+		t.Fatalf("denied change affected stored row: %v, %v", kept, err)
 	}
 	other := makeRow("Request", map[string]any{"name": "belongs elsewhere", "groupId": foreign.ID})
 	if err = repo.Delete(ctx, actor, "Request", other.ID, other.Version); !errors.Is(err, records.ErrNotFound) {
@@ -212,7 +212,7 @@ func TestGraphAndSingleLinkRequireDistinctRelationOrAssignmentGrants(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	role, err := f.Create(ctx, p, "Role", records.Change{Values: map[string]any{"name": "Writer", "users": []any{map[string]any{"id": actor.SubjectID}}}})
+	role, err := f.Create(ctx, p, "Role", records.Change{Values: map[string]any{"name": "Writer", "key": "writer", "users": []any{map[string]any{"id": actor.SubjectID}}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -283,7 +283,7 @@ func TestInverseRelationNoOpRequiresPhysicalOwnerPermission(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	role, err := f.Create(ctx, p, "Role", records.Change{Values: map[string]any{"name": "Box writer", "users": []any{map[string]any{"id": actor.SubjectID}}}})
+	role, err := f.Create(ctx, p, "Role", records.Change{Values: map[string]any{"name": "Box writer", "key": "box_writer", "users": []any{map[string]any{"id": actor.SubjectID}}}})
 	if err != nil {
 		t.Fatal(err)
 	}

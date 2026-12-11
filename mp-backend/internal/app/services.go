@@ -4,17 +4,27 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
+	"os"
 	"path/filepath"
+	"sync"
 	"time"
 
+	storageadapter "mpcrm/internal/adapters/storage"
 	"mpcrm/internal/api"
+	"mpcrm/internal/cli/metadatacmd"
 	"mpcrm/internal/config"
+	"mpcrm/internal/core/drafts"
+	"mpcrm/internal/core/jobs"
+	"mpcrm/internal/core/metadata/instance"
+	"mpcrm/internal/core/metadata/publication"
+	"mpcrm/internal/core/storage"
+	"mpcrm/internal/core/storage/httpapi"
 	"mpcrm/internal/diagnostic"
-	"mpcrm/internal/drafts"
 	"mpcrm/internal/iam"
-	"mpcrm/internal/metadata"
 	"mpcrm/internal/postgres"
 	"mpcrm/internal/redis"
+	"mpcrm/resources"
 )
 
 // Called only after taking the instance lock. A command client never loads
@@ -38,37 +48,93 @@ func openApplication(ctx context.Context) (*App, error) {
 	if err != nil {
 		return nil, errors.Join(err, cache.Close(), db.Close())
 	}
-	catalog := databaseCatalogService(cfg.MetadataDir, filepath.Join(stateDir, "metadata"), db)
+	sourceDir := cfg.MetadataDir
+	if sourceDir == "" {
+		// A standalone installation also needs a durable home for materialized roles.
+		sourceDir = filepath.Join(stateDir, "custom", "metadata")
+		if err := os.MkdirAll(sourceDir, 0700); err != nil {
+			return nil, errors.Join(err, cache.Close(), db.Close())
+		}
+	}
+	catalog := databaseCatalogService(sourceDir, filepath.Join(stateDir, "metadata"), db)
 	// Database discovery and DDL have a separate budget from connection probes.
 	migration, stopMigration := context.WithTimeout(ctx, 90*time.Second)
 	defer stopMigration()
 	if err = catalog.Publish(migration); err != nil {
 		return nil, errors.Join(fmt.Errorf("initialize CRM metadata: %w", err), cache.Close(), db.Close())
 	}
+	storageState := filepath.Join(stateDir, "filestore")
+	key, err := storage.CredentialKey(storageState)
+	if err != nil {
+		return nil, errors.Join(err, cache.Close(), db.Close())
+	}
+	localRoot := cfg.StorageDir
+	if localRoot == "" {
+		localRoot = filepath.Join(stateDir, "storage-data")
+	}
+	local := storageadapter.NewLocal(localRoot, storageState, key)
+	adapters := storage.NewAdapters(local, storageadapter.S3{}, storageadapter.WebDAV{}, storageadapter.GoogleDrive{}, storageadapter.YandexDisk{})
+	queue, err := db.OpenJobs(migration)
+	if err != nil {
+		return nil, errors.Join(err, cache.Close(), db.Close())
+	}
+	storageRepo, err := db.OpenFileStore(migration, key, adapters)
+	if err != nil {
+		return nil, errors.Join(err, cache.Close(), db.Close())
+	}
+	// A missing disk cannot prevent cloud writes or recovery on another destination.
+	if err := local.InitializeLocalVolume(); err != nil {
+		log.Print("file storage: local data volume unavailable or not recognized")
+	}
+	files := storage.NewService(storageRepo, adapters, nil)
 	sessions, stopSessions := openSessions(ctx, db, cache, cfg, filepath.Join(stateDir, "sessions"))
+	store := db.Records(catalog.Snapshot).WithRolePublication(catalog.PublishPendingRoles)
+	adminJobs, handlers := jobServices(queue, store, catalog.Snapshot, files.RepairJob)
 	var web *api.Server
 	if cfg.HTTPEnabled {
-		accounts := db.Accounts()
-		store := db.Records(catalog.Snapshot)
+		accounts := db.Accounts().WithLoginLimits(cfg.LoginLimits)
 		// Controllers using the same database endpoint share drafts across restarts.
 		// No credentials or per-process session cache generation belong to this key.
 		namespace := fmt.Sprintf("%s:%d/%s", cfg.Postgres.Host, cfg.Postgres.Port, cfg.Postgres.Database)
 		data := recordAPI{repository: store, drafts: drafts.NewService(cache.NewDraftStore(namespace), store), keys: accounts, snapshot: catalog.Snapshot}
-		web, err = openHTTP(cfg, sessions, webProviders(accounts, sessions, catalog), data)
+		providers := webProviders(accounts, sessions, catalog, store)
+		providers.Jobs = adminJobs
+		providers.StorageFolders = adapters
+		providers.Storage = storageRepo.WithCatalog(catalog.Snapshot)
+		data.storage = httpapi.Public{Files: files, Allowed: store.CanAccessStorage}
+		web, err = openHTTP(cfg, sessions, providers, data)
 		if err != nil {
 			stopSessions()
 			return nil, errors.Join(fmt.Errorf("listen for HTTP: %w", err), cache.Close(), db.Close())
 		}
 	}
 
-	app := New([]CommandProvider{diagnostic.Service{}, db, cache, catalog}, func(ctx context.Context) error {
+	jobCtx, stopJobs := context.WithCancel(ctx)
+	jobsDone := make(chan struct{})
+	runner := jobs.NewRunner(queue, handlers, db.BackgroundSlots())
+	go func() {
+		defer close(jobsDone)
+		var workers sync.WaitGroup
+		workers.Go(func() { runner.Run(jobCtx) })
+		workers.Go(func() { files.MonitorWarnings(jobCtx) })
+		workers.Wait()
+	}()
+	app := New([]CommandProvider{diagnostic.Service{}, db, cache, metadatacmd.Operator{Publisher: catalog}, jobsOperator{queues: queue}, storageOperator{files: files}, loginOperator{reset: db.Accounts().ResetLoginIPAsOperator}}, func(ctx context.Context) error {
 		// In web mode, drain the HTTP handlers before releasing their clients.
 		var webErr error
 		if web != nil {
 			webErr = errors.Join(web.Shutdown(ctx), web.Err())
 		}
+		stopJobs()
+		// A diagnostic writer can stall. Respect the daemon shutdown budget.
+		var jobErr error
+		select {
+		case <-jobsDone:
+		case <-ctx.Done():
+			jobErr = ctx.Err()
+		}
 		stopSessions()
-		return errors.Join(webErr, cache.Close(), db.Close())
+		return errors.Join(webErr, jobErr, cache.Close(), db.Close())
 	})
 	if web != nil {
 		go func() {
@@ -81,12 +147,18 @@ func openApplication(ctx context.Context) (*App, error) {
 	return app, nil
 }
 
-func databaseCatalogService(directory, state string, db *postgres.Service) *metadata.Service {
-	s := metadata.NewService(directory, state, db.PublishCatalogExpected, db.CatalogPublication)
-	s.PrepareRecords(db.PrepareRecordModel)
-	s.PublishObjectACL = db.PublishObjectACL
-	s.LegacyACL = db.LegacyRecordACL
-	return s
+func databaseCatalogService(directory, state string, db *postgres.Service) *publication.Service {
+	return publication.New(resources.Factory(), instance.NewFiles(directory, state), publication.Acceptance{
+		Apply:                    db.PublishCatalogExpected,
+		RoleKeys:                 db.RoleKeys,
+		PendingRoleKeys:          db.PendingRoleKeys,
+		Current:                  db.CatalogPublication,
+		SourceFiles:              db.CatalogSourceFiles,
+		LegacyACL:                db.LegacyRecordACL,
+		PublishObjectACL:         db.PublishObjectACL,
+		PublishRoleDefinition:    db.PublishRoleDefinition,
+		PublishObjectDefinitions: db.PublishObjectDefinitions,
+	}, db.PrepareRecordModel)
 }
 
 // Keep session recovery running until all web requests have drained.

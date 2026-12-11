@@ -1,5 +1,11 @@
 package metadata
 
+// ACLView pairs an editable policy with the publication it was read from.
+type ACLView struct {
+	Revision string `json:"revision"`
+	ObjectACL
+}
+
 // ObjectACL is the independent access policy for one CRM object.
 // A grant's field set applies only to rows matched by that grant's scope.
 type ObjectACL struct {
@@ -14,13 +20,22 @@ type ObjectACL struct {
 	Grants          []RoleGrant `json:"grants"`
 }
 
+// AssigneeField returns the optional user relation that confers ownership
+// alongside createdBy. Older policies may select createdBy itself.
+func (p ObjectACL) AssigneeField() string {
+	if p.OwnerField == "createdBy" {
+		return ""
+	}
+	return p.OwnerField
+}
+
 type RoleGrant struct {
 	RoleID string `json:"roleId"`
 	Action string `json:"action"`
 	Scope  string `json:"scope"`
 	// An absent set grants all otherwise accessible fields. An explicitly
 	// empty set grants the operation on the row without granting its fields.
-	Fields          []string        `json:"fields,omitzero"`
-	FieldAccess     map[string]bool `json:"fieldAccess,omitempty"`
-	AttributeAccess map[string]bool `json:"attributeAccess,omitempty"`
+	Fields          []string               `json:"fields,omitzero"`
+	FieldAccess     map[string]AccessLevel `json:"fieldAccess,omitempty"`
+	AttributeAccess map[string]AccessLevel `json:"attributeAccess,omitempty"`
 }

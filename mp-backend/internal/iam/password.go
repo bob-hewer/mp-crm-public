@@ -1,6 +1,7 @@
 package iam
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/base64"
@@ -64,12 +65,24 @@ func NormalizeLogin(raw string) (string, error) {
 const passwordHeader = "$argon2id$v=19$m=19456,t=2,p=1$"
 
 // Bound process memory spent on password hashing independently of request concurrency.
-var hashSlots = make(chan struct{}, 4)
+const maxPasswordWorkers = 4
 
-func computePassword(password string, salt []byte) []byte {
-	hashSlots <- struct{}{}
+var hashSlots = make(chan struct{}, maxPasswordWorkers)
+
+func computePassword(ctx context.Context, password string, salt []byte) ([]byte, error) {
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case hashSlots <- struct{}{}:
+	}
+
 	defer func() { <-hashSlots }()
-	return argon2.IDKey([]byte(password), salt, 2, 19456, 1, 32)
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	// In-flight Argon2id cannot be interrupted. Always return its actual
+	// result so a completed credential check can be recorded.
+	return argon2.IDKey([]byte(password), salt, 2, 19456, 1, 32), nil
 }
 func usablePassword(password string, min int) bool {
 	if len(password) > 4*1024 || !utf8.ValidString(password) {
@@ -78,32 +91,40 @@ func usablePassword(password string, min int) bool {
 	n := utf8.RuneCountInString(password)
 	return n >= min && n <= 1024
 }
-func HashPassword(password string) (string, error) {
+func HashPassword(ctx context.Context, password string) (string, error) {
 	if !usablePassword(password, 14) {
 		return "", ErrInvalidRegistration
 	}
 	var salt [16]byte
 	rand.Read(salt[:])
 	b64 := base64.RawStdEncoding
-	return passwordHeader + b64.EncodeToString(salt[:]) + "$" + b64.EncodeToString(computePassword(password, salt[:])), nil
+	hash, err := computePassword(ctx, password, salt[:])
+	if err != nil {
+		return "", err
+	}
+	return passwordHeader + b64.EncodeToString(salt[:]) + "$" + b64.EncodeToString(hash), nil
 }
-func verifyPassword(password, encoded string) bool {
+func verifyPassword(ctx context.Context, password, encoded string) (bool, error) {
 	if !usablePassword(password, 1) || len(encoded) > 160 {
-		return false
+		return false, nil
 	}
 	parts, ok := strings.CutPrefix(encoded, passwordHeader)
 	if !ok {
-		return false
+		return false, nil
 	}
 	a, b, ok := strings.Cut(parts, "$")
 	if !ok {
-		return false
+		return false, nil
 	}
 	decode := base64.RawStdEncoding.Strict()
 	salt, e1 := decode.DecodeString(a)
 	expected, e2 := decode.DecodeString(b)
 	if e1 != nil || e2 != nil || len(salt) != 16 || len(expected) != 32 || decode.EncodeToString(salt) != a || decode.EncodeToString(expected) != b {
-		return false
+		return false, nil
 	}
-	return subtle.ConstantTimeCompare(computePassword(password, salt), expected) == 1
+	hash, err := computePassword(ctx, password, salt)
+	if err != nil {
+		return false, err
+	}
+	return subtle.ConstantTimeCompare(hash, expected) == 1, nil
 }

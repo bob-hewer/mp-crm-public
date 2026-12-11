@@ -1,0 +1,295 @@
+package app
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/cookiejar"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"mpcrm/internal/config"
+	"mpcrm/internal/core/jobs"
+	"mpcrm/internal/core/records"
+	"mpcrm/internal/iam"
+	"mpcrm/internal/postgres"
+	testmetadata "mpcrm/internal/testutil/metadata"
+)
+
+// Each test database, HTTP listener and worker belongs solely to this fixture.
+// Job registration, HTTP session checks and record permissions are the same as in the daemon.
+func TestBrowserRunsPagedImportAndExportWithCurrentRecordAccess(t *testing.T) {
+	pool := testmetadata.Database(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
+	defer cancel()
+	conn := pool.Config().ConnConfig
+	db, err := postgres.Open(ctx, config.PostgresConfig{User: conn.User, Password: conn.Password, Host: conn.Host, Port: int(conn.Port), Database: conn.Database})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	configDir := t.TempDir()
+	catalog := databaseCatalogService(configDir, filepath.Join(t.TempDir(), "state"), db)
+	if err = catalog.Publish(ctx); err != nil {
+		t.Fatal(err)
+	}
+	repo := db.SessionRepository()
+	if err = repo.Prepare(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	sessions := iam.NewSessionManager(repo, nil, time.Hour, false)
+	accounts := db.Accounts()
+	recordsRepo := db.Records(catalog.Snapshot).WithRolePublication(catalog.PublishPendingRoles)
+	queue, err := db.OpenJobs(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	configured, handlers := jobServices(queue, recordsRepo, catalog.Snapshot, nil)
+	providers := webProviders(accounts, sessions, catalog, recordsRepo)
+	providers.Jobs = configured
+	server, err := openHTTP(config.Config{HTTPAddress: "127.0.0.1:0", HTTPTrustedOrigin: graphOrigin}, sessions, providers, recordAPI{repository: recordsRepo, snapshot: catalog.Snapshot})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer server.Shutdown(context.Background())
+	workerCtx, stopWorker := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() { defer close(done); jobs.NewRunner(queue, handlers, 2).Run(workerCtx) }()
+	defer func() { stopWorker(); <-done }()
+	register := func(login, invite string) (recordHTTPFixture, string) {
+		t.Helper()
+		jar, err := cookiejar.New(nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		client := recordHTTPFixture{T: t, addr: "http://" + server.Addr().String(), client: &http.Client{Jar: jar, Timeout: 10 * time.Second}}
+		creds := map[string]string{"login": login, "password": rand.Text()}
+		if invite != "" {
+			creds["invitationKey"] = invite
+		}
+		const auth = "/api/web/iam/"
+		client.call("POST", auth+"register", creds, 201, nil)
+		delete(creds, "invitationKey")
+		var challenge struct{ CSRFToken string }
+		client.call("POST", auth+"login/challenge", nil, 200, &challenge)
+		client.csrf = challenge.CSRFToken
+		client.call("POST", auth+"login", creds, 200, &challenge)
+		client.csrf = challenge.CSRFToken
+		var session struct{ SubjectID string }
+		client.call("GET", auth+"session", nil, 200, &session)
+		return client, session.SubjectID
+	}
+	admin, adminID := register("jobs-admin@example.com", "")
+	invite, err := accounts.IssueInvitation(ctx, iam.Principal{SubjectID: adminID}, "jobs-reader@example.com", time.Now().Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	member, memberID := register("jobs-reader@example.com", invite)
+	type object = map[string]any
+	const manager = "/api/web/admin/metadata"
+	const aclPath = "/api/web/admin/acl/JobSample"
+	var published struct{ Revision string }
+	admin.call("GET", manager, nil, 200, &published)
+	admin.call("POST", manager, object{"revision": published.Revision, "objects": map[string]json.RawMessage{"JobSample": json.RawMessage(`{"fields":{"memo":{"type":"short_text"}}}`)}}, 200, nil)
+	var role records.Row
+	admin.call("POST", admin.recordsPath("Role"), object{"values": object{"name": "Batch reader", "key": "batchReader", "users": []object{{"id": memberID}}}}, 201, &role)
+	setRead := func(grant bool) {
+		t.Helper()
+		rows := []records.RoleGrant{}
+		if grant {
+			rows = append(rows, records.RoleGrant{RoleID: role.ID, Action: "read", Scope: "all"})
+		}
+		var policy struct{ Revision string }
+		admin.call("GET", aclPath, nil, 200, &policy)
+		admin.call("PUT", aclPath, object{"revision": policy.Revision, "grants": rows}, 204, nil)
+	}
+	setRead(true)
+	const settings = "/api/web/admin/jobs/"
+	member.call("GET", settings+"queues", nil, 403, nil)
+	var added jobs.Queue
+	admin.call("POST", settings+"groups/bulk/queues", nil, 201, &added)
+	if added.Group != "bulk" || !records.ValidID(added.ID) {
+		t.Fatal("wrong overflow queue", added)
+	}
+	schedule := object{"group": "bulk", "kind": "record_export", "cron": "0 0 1 1 *", "timezone": "UTC", "enabled": true, "payload": object{"object": "JobSample"}}
+	var saved struct{ ID, SubjectID string }
+	admin.call("POST", settings+"schedules", schedule, 201, &saved)
+	if !records.ValidID(saved.ID) || saved.SubjectID != adminID {
+		t.Fatal("schedule missing actor", saved)
+	}
+	// Advance only the disposable schedule and discover its run using the
+	// same owner endpoint a browser uses. No administrator history is needed.
+	ownedURL := func(scheduleID string) string { return "/api/web/jobs?scheduleId=" + scheduleID }
+	awaitScheduled := func(owner recordHTTPFixture, scheduleID string) string {
+		t.Helper()
+		if _, err := pool.Exec(ctx, "UPDATE mpcrm_jobs.schedules SET next_run=clock_timestamp()-interval '1 minute' WHERE id=$1", scheduleID); err != nil {
+			t.Fatal(err)
+		}
+		poll := time.NewTicker(35 * time.Millisecond)
+		defer poll.Stop()
+		for {
+			var runs []jobs.Job
+			owner.call("GET", ownedURL(scheduleID), nil, 200, &runs)
+			if len(runs) > 0 {
+				if len(runs) != 1 || runs[0].ScheduleID != scheduleID || runs[0].Kind != "record_export" || runs[0].State == "failed" {
+					t.Fatalf("unexpected scheduled run: %+v", runs)
+				}
+				if runs[0].State == "succeeded" {
+					return runs[0].ID
+				}
+			}
+			select {
+			case <-ctx.Done():
+				t.Fatal("durable schedule did not submit the export")
+			case <-poll.C:
+			}
+		}
+	}
+	scheduledRun := awaitScheduled(admin, saved.ID)
+	var visible []jobs.Job
+	member.call("GET", ownedURL(saved.ID), nil, 200, &visible)
+	if len(visible) != 0 {
+		t.Fatal("another owner's scheduled work was listed")
+	}
+	member.call("GET", "/api/v1/jobs", nil, 404, nil)
+	admin.call("GET", "/api/web/jobs/"+scheduledRun, nil, 200, nil)
+	member.call("GET", "/api/web/jobs/"+scheduledRun, nil, 404, nil)
+	// Grant a different account only settings/update. It can retire a user's
+	// schedule but cannot take ownership or read administrative history.
+	policyDir := filepath.Join(configDir, "acl", "admin")
+	if err = os.MkdirAll(policyDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(filepath.Join(policyDir, "jobs.json"), []byte(`{"batchReader":{"update":{}}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err = catalog.Publish(ctx); err != nil {
+		t.Fatal(err)
+	}
+	member.call("GET", settings+"schedules", nil, 403, nil)
+	member.call("PUT", settings+"schedules/"+saved.ID, schedule, 404, nil)
+	member.call("DELETE", settings+"schedules/"+saved.ID, nil, 204, nil)
+	admin.call("GET", ownedURL(saved.ID), nil, 200, &visible)
+	if len(visible) != 1 || visible[0].ID != scheduledRun {
+		t.Fatal("deleting the schedule lost its run history", visible)
+	}
+	var delegated struct{ ID, SubjectID string }
+	member.call("POST", settings+"schedules", schedule, 201, &delegated)
+	if delegated.SubjectID != memberID {
+		t.Fatal("created schedule for wrong owner")
+	}
+	delegatedRun := awaitScheduled(member, delegated.ID)
+	member.call("GET", "/api/web/jobs/"+delegatedRun+"/result", nil, 200, nil)
+	admin.call("GET", ownedURL(delegated.ID), nil, 200, &visible)
+	if len(visible) != 0 {
+		t.Fatal("administrator saw another user's work through the owner endpoint")
+	}
+	const path = "/api/web/jobs/"
+	rows := make([]object, 101)
+	for i := range rows {
+		rows[i] = object{"values": object{"name": fmt.Sprintf("row %03d", i), "memo": "imported"}}
+	}
+	payload := object{"object": "JobSample", "rows": rows, "batchSize": 40}
+	member.call("POST", path+"imports", payload, 403, nil)
+	var imp jobs.Job
+	admin.call("POST", path+"imports", payload, 202, &imp)
+	if !records.ValidID(imp.ID) {
+		t.Fatal("missing import ID")
+	}
+	member.call("GET", path+imp.ID, nil, 404, nil)
+	wait := func(client recordHTTPFixture, id string, want int64) {
+		t.Helper()
+		tick := time.NewTicker(35 * time.Millisecond)
+		defer tick.Stop()
+		for {
+			var j jobs.Job
+			client.call("GET", path+id, nil, 200, &j)
+			switch j.State {
+			case "succeeded":
+				if j.Processed != want {
+					t.Fatalf("processed %d, want %d", j.Processed, want)
+				}
+				return
+			case "failed":
+				t.Fatalf("job %s failed after %d rows", id, j.Processed)
+			}
+			select {
+			case <-ctx.Done():
+				t.Fatalf("job %s remained %s", id, j.State)
+			case <-tick.C:
+			}
+		}
+	}
+	wait(admin, imp.ID, 101)
+	var exp jobs.Job
+	member.call("POST", path+"exports", object{"object": "JobSample", "batchSize": 40}, 202, &exp)
+	wait(member, exp.ID, 101)
+	admin.call("GET", path+exp.ID+"/result", nil, 404, nil)
+	type page struct {
+		Number *int64
+		Rows   []records.Row
+	}
+	seen := map[string]bool{}
+	for cursor, want := range []int{40, 40, 21, 0} {
+		var p page
+		member.call("GET", fmt.Sprintf("%s%s/result?after=%d", path, exp.ID, cursor), nil, 200, &p)
+		if len(p.Rows) != want || (p.Number == nil) != (want == 0) || (p.Number != nil && *p.Number != int64(cursor+1)) {
+			t.Fatalf("page after %d: number %v, %d rows", cursor, p.Number, len(p.Rows))
+		}
+		for _, row := range p.Rows {
+			if seen[row.ID] || row.Values["memo"] != "imported" {
+				t.Fatal("duplicated or incorrect export row", row.ID)
+			}
+			seen[row.ID] = true
+		}
+	}
+	if len(seen) != 101 {
+		t.Fatal("lost rows across page boundaries")
+	}
+	setRead(false)
+	member.call("GET", path+exp.ID+"/result", nil, 403, nil)
+	member.call("POST", path+"exports", object{"object": "JobSample"}, 403, nil)
+	// Use the browser cookie and CSRF token for a second representation of the
+	// same import route. A malformed final line must never enqueue the first row.
+	stream := func(client recordHTTPFixture, input string, want int) jobs.Job {
+		t.Helper()
+		req, err := http.NewRequestWithContext(ctx, "POST", client.addr+path+"imports?object=JobSample&batchSize=1", strings.NewReader(input))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Origin", graphOrigin)
+		req.Header.Set("X-CSRF-Token", client.csrf)
+		req.Header.Set("Content-Type", "application/x-ndjson")
+		resp, err := client.client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != want {
+			t.Fatalf("streamed import returned %d, want %d", resp.StatusCode, want)
+		}
+		var result jobs.Job
+		if want == 202 {
+			if err = json.NewDecoder(resp.Body).Decode(&result); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return result
+	}
+	const line = `{"values":{"name":"Streamed row","memo":"imported"}}` + "\n"
+	var before, after []jobs.Job
+	admin.call("GET", settings+"runs?group=bulk", nil, 200, &before)
+	stream(member, line, 403)
+	stream(admin, line+`{"values":false}`, 400)
+	admin.call("GET", settings+"runs?group=bulk", nil, 200, &after)
+	if len(after) != len(before) {
+		t.Fatal("rejected stream enqueued a job")
+	}
+	streamed := stream(admin, line+line, 202)
+	wait(admin, streamed.ID, 2)
+}

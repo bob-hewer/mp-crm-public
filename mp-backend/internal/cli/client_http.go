@@ -12,7 +12,7 @@ import (
 	"net/http"
 	"syscall"
 
-	"mpcrm/internal/jsonutil"
+	"mpcrm/internal/utils/jsonutil"
 )
 
 type Client struct{ http *http.Client }

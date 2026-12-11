@@ -1,0 +1,54 @@
+{
+  "FormatVersion": 1,
+  "RevisionVersion": 1,
+  "objects": {
+    "ownerField": "createdBy",
+    "actions": {
+      "create": "all",
+      "read": "all",
+      "update": "all",
+      "delete": "own",
+      "relate": "all",
+      "assign": "all",
+      "read_feed": "all",
+      "comment": "all",
+      "attach": "all",
+      "archive": "none",
+      "restore": "none"
+    }
+  },
+  "admin": {
+    "apiKeys": {
+      "update": false
+    },
+    "jobs": {
+      "read": false,
+      "update": false
+    },
+    "metadata": {
+      "read": false,
+      "update": false
+    },
+    "storage": {
+      "read": false,
+      "update": false
+    }
+  },
+  "files": {
+    "backups": {
+      "create": false,
+      "read": false,
+      "delete": false
+    },
+    "files": {
+      "create": true,
+      "read": true,
+      "delete": false
+    },
+    "logs": {
+      "create": false,
+      "read": false,
+      "delete": false
+    }
+  }
+}

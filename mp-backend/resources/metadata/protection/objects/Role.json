@@ -1,4 +1,6 @@
 {
+  "FormatVersion": 1,
+  "RevisionVersion": 1,
   "visible": true,
   "open": false,
   "objectUse": {
@@ -11,6 +13,10 @@
   },
   "fields": {
     "name": {
+      "visible": true,
+      "open": false
+    },
+    "key": {
       "visible": true,
       "open": false
     },

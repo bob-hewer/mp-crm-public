@@ -43,27 +43,32 @@ func newACLFixture(s *Service, c *metadata.Catalog, files fstest.MapFS) *aclFixt
 		files = fstest.MapFS{}
 	}
 	f := &aclFixture{service: s, catalog: c, files: maps.Clone(files)}
-	f.RecordRepository = s.Records(func() *metadata.Catalog { return f.catalog })
+	snapshot := func() *metadata.Catalog { return f.catalog }
+	f.RecordRepository = s.Records(snapshot).WithRolePublication(fixtureRoleAcceptance(s, snapshot))
 	return f
 }
-func (f *aclFixture) candidate(object string, p records.ObjectACL) (*metadata.Catalog, json.RawMessage, error) {
+func (f *aclFixture) candidate(ctx context.Context, object string, p records.ObjectACL) (*metadata.Catalog, json.RawMessage, error) {
 	factory := resources.Factory()
-	raw, err := f.catalog.ACLOverride(object, p)
+	keys, err := f.service.RoleKeys(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
-	c, err := metadata.LoadChanges(factory, f.files, nil, map[string]json.RawMessage{object: raw})
+	raw, err := f.catalog.ACLOverrideWithRoleKeys(object, p, keys)
+	if err != nil {
+		return nil, nil, err
+	}
+	c, err := metadata.LoadChangesWithRoleKeys(factory, f.files, nil, map[string]json.RawMessage{object: raw}, keys)
 	return c, raw, err
 }
 func (f *aclFixture) publishACL(ctx context.Context, p iam.Principal, object string, policy records.ObjectACL) error {
-	c, raw, err := f.candidate(object, policy)
+	c, raw, err := f.candidate(ctx, object, policy)
 	if err != nil {
 		return err
 	}
 	if err = f.service.PublishObjectACL(ctx, c, f.catalog.Digest(), p, object); err != nil {
 		return err
 	}
-	path := "acl/" + object + ".json"
+	path := "acl/objects/" + object + ".json"
 	if len(raw) == 0 {
 		delete(f.files, path)
 	} else {
@@ -77,7 +82,11 @@ func (f *aclFixture) publishACL(ctx context.Context, p iam.Principal, object str
 func TestFilePublicationRejectsUnknownRoleBeforeAcceptingRevision(t *testing.T) {
 	f, _, _ := aclRecordFixture(t, fstest.MapFS{"definition/objects/Note.json": {Data: []byte(`{}`)}})
 	ctx := t.Context()
-	c, _, err := f.candidate("Note", records.ObjectACL{Grants: []records.RoleGrant{{RoleID: records.NewID(), Action: "read", Scope: "all"}}})
+	// The source was decoded against a stale role directory. The publishing
+	// transaction must still reject an identity that does not exist in storage.
+	files := maps.Clone(f.files)
+	files["acl/objects/Note.json"] = &fstest.MapFile{Data: []byte(`{"removed":{"read":{"all":{}}}}`)}
+	c, err := metadata.LoadWithRoleKeys(resources.Factory(), files, metadata.RoleKeys{"removed": records.NewID()})
 	if err != nil {
 		t.Fatal(err)
 	}

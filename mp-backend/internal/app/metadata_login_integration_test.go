@@ -17,7 +17,9 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"mpcrm/internal/config"
+	"mpcrm/internal/core/access"
 	"mpcrm/internal/core/metadata"
+	"mpcrm/internal/core/records"
 	"mpcrm/internal/core/schema"
 	"mpcrm/internal/iam"
 	"mpcrm/internal/migrations"
@@ -38,6 +40,7 @@ func TestBrowserAdministratorPublishesDurableMetadata(t *testing.T) {
 	const auth = "/api/web/iam/"
 	root, state := t.TempDir(), filepath.Join(t.TempDir(), "state")
 	var accounts *postgres.AccountRepository
+	var publish func(context.Context) error
 	start := func(first bool) (string, func()) {
 		t.Helper()
 		db, err := postgres.Open(ctx, dbCfg)
@@ -46,6 +49,7 @@ func TestBrowserAdministratorPublishesDurableMetadata(t *testing.T) {
 		}
 		t.Cleanup(func() { db.Close() })
 		store := databaseCatalogService(root, state, db)
+		publish = store.Publish
 		if err := store.Publish(ctx); err != nil {
 			t.Fatal(err)
 		}
@@ -54,8 +58,9 @@ func TestBrowserAdministratorPublishesDurableMetadata(t *testing.T) {
 			t.Fatal(err)
 		}
 		sessions := iam.NewSessionManager(repo, nil, time.Hour, false)
-		accounts = db.Accounts()
-		srv, err := openHTTP(config.Config{HTTPAddress: "127.0.0.1:0", HTTPTrustedOrigin: origin}, sessions, webProviders(accounts, sessions, store), recordAPI{})
+		accounts = db.Accounts().WithLoginLimits(iam.LoginLimits{Name: 2, IPInitial: 3, IPAfterHour: 2, IPAfterDay: 2})
+		recordRepository := db.Records(store.Snapshot).WithRolePublication(store.PublishPendingRoles)
+		srv, err := openHTTP(config.Config{HTTPAddress: "127.0.0.1:0", HTTPTrustedOrigin: origin, HTTPTrustedProxy: "127.0.0.1"}, sessions, webProviders(accounts, sessions, store, recordRepository), recordAPI{repository: recordRepository, snapshot: store.Snapshot})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -74,35 +79,8 @@ func TestBrowserAdministratorPublishesDurableMetadata(t *testing.T) {
 		t.Fatal(err)
 	}
 	client := &http.Client{Jar: jar, Timeout: 10 * time.Second}
-	call := func(method, path, csrf string, body []byte, want int, out any) {
-		t.Helper()
-		req, err := http.NewRequestWithContext(ctx, method, base+path, bytes.NewReader(body))
-		if err != nil {
-			t.Fatal(err)
-		}
-		req.Header.Set("Origin", origin)
-		if body != nil {
-			req.Header.Set("Content-Type", "application/json")
-		}
-		if csrf != "" {
-			req.Header.Set("X-CSRF-Token", csrf)
-		}
-		resp, err := client.Do(req)
-		if err != nil {
-			t.Fatalf("%s %s: %v", method, path, err)
-		}
-		defer resp.Body.Close()
-		if resp.StatusCode != want {
-			t.Fatalf("%s %s returned %d, want %d", method, path, resp.StatusCode, want)
-		}
-		if out != nil {
-			if err := json.NewDecoder(resp.Body).Decode(out); err != nil {
-				t.Fatal(err)
-			}
-		} else if _, err := io.Copy(io.Discard, resp.Body); err != nil {
-			t.Fatal(err)
-		}
-	}
+	browser := &browserIAMClient{t: t, ctx: ctx, base: base, origin: origin, address: "192.0.2.1", client: client}
+	call := browser.call
 	marshal := func(in any) []byte {
 		t.Helper()
 		body, err := json.Marshal(in)
@@ -182,9 +160,10 @@ func TestBrowserAdministratorPublishesDurableMetadata(t *testing.T) {
 	readSpec := func() {
 		t.Helper()
 		data, err := os.ReadFile(path)
-		if err != nil || string(data) != spec {
-			t.Fatalf("persisted source = %q, error %v", data, err)
+		if err != nil {
+			t.Fatal(err)
 		}
+		testmetadata.AssertSource(t, data, 1, []byte(spec))
 	}
 	readSpec()
 	var physical bool
@@ -217,6 +196,7 @@ func TestBrowserAdministratorPublishesDurableMetadata(t *testing.T) {
 	// browser retains its original cookie and the target files stay in place.
 	stop()
 	base, stop = start(false)
+	browser.base = base
 	call("GET", auth+"session", "", nil, 200, &who)
 	if who.SubjectID != uid {
 		t.Fatal("restored session lost its durable subject")
@@ -245,11 +225,91 @@ func TestBrowserAdministratorPublishesDurableMetadata(t *testing.T) {
 	if who.SubjectID == "" || who.SubjectID == uid || who.SubjectID == iam.SystemUserID {
 		t.Fatal("invited account did not receive its own browser session")
 	}
+	call("GET", "/api/web/admin/acl/roles/general", "", nil, 403, nil)
+	call("PUT", "/api/web/admin/acl/roles/general", session.CSRFToken, []byte(`{}`), 403, nil)
 	call("GET", manager, "", nil, 403, nil)
 	call("POST", manager, session.CSRFToken, save(saved.Revision, "UnpublishedByMember", spec), 403, nil)
 	if _, err := os.Lstat(filepath.Join(filepath.Dir(path), "UnpublishedByMember.json")); !os.IsNotExist(err) {
 		t.Fatal("unprivileged save created an object", err)
 	}
+	t.Run("group rights for a creator without groups", func(t *testing.T) {
+		admin, creator, peer := *browser, *browser, *browser
+		admin.t, creator.t, peer.t = t, t, t
+		admin.client = &http.Client{Jar: jar, Timeout: client.Timeout}
+		peerJar, err := cookiejar.New(nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		peer.client = &http.Client{Jar: peerJar, Timeout: client.Timeout}
+
+		const peerLogin = "group-peer@example.com"
+		peerInvite, err := accounts.IssueInvitation(ctx, iam.Principal{SubjectID: uid}, peerLogin, time.Now().Add(time.Hour))
+		if err != nil {
+			t.Fatal(err)
+		}
+		password := rand.Text()
+		peer.call("POST", auth+"register", "", marshal(map[string]string{"login": peerLogin, "password": password, "invitationKey": peerInvite}), 201, nil)
+		var challenge struct{ CSRFToken string }
+		peer.call("POST", auth+"login/challenge", "", nil, 200, &challenge)
+		peer.call("POST", auth+"login", challenge.CSRFToken, marshal(map[string]string{"login": peerLogin, "password": password}), 200, nil)
+		var peerSession, adminSession struct{ SubjectID, CSRFToken string }
+		peer.call("GET", auth+"session", "", nil, 200, &peerSession)
+		admin.call("GET", auth+"session", "", nil, 200, &adminSession)
+		for _, id := range []string{who.SubjectID, peerSession.SubjectID} {
+			var row records.Row
+			admin.call("GET", "/api/web/records/User/"+id, "", nil, 200, &row)
+			assertLinks(t, row, "groups", nil)
+		}
+
+		const name = "GroupProposal"
+		const collection = "/api/web/records/" + name
+		const acl = "/api/web/admin/acl/" + name
+		var policy metadata.ACLView
+		admin.call("GET", "/api/web/admin/acl/ProjectSite", "", nil, 200, &policy)
+		if slices.Contains(policy.AvailableScopes, "group") {
+			t.Fatal("group offered without a Group relation")
+		}
+		var view metadata.ManagerView
+		admin.call("GET", manager, "", nil, 200, &view)
+		admin.call("POST", manager, adminSession.CSRFToken, save(view.Revision, name, `{"fields":{"teams":{"type":"relation_many"},"assignee":{"type":"relation"}},"relations":{"teams":{"targets":["Group"]},"assignee":{"targets":["User"]}}}`), 200, nil)
+		admin.call("GET", acl, "", nil, 200, &policy)
+		if !slices.Contains(policy.AvailableScopes, "group") {
+			t.Fatal("group missing for M:M Group relation")
+		}
+
+		var role records.Row
+		admin.call("POST", "/api/web/records/Role", adminSession.CSRFToken, []byte(fmt.Sprintf(`{"values":{"key":"groupContributor","name":"Group contributor","users":[{"id":%q},{"id":%q}]}}`, who.SubjectID, peerSession.SubjectID)), 201, &role)
+		admin.call("GET", acl, "", nil, 200, &policy) // Creating the role published its initial grants.
+		admin.call("PUT", acl, adminSession.CSRFToken, marshal(metadata.ACLView{Revision: policy.Revision, ObjectACL: metadata.ObjectACL{OwnerField: "assignee", Grants: []metadata.RoleGrant{{RoleID: role.ID, Action: "create", Scope: "group"}, {RoleID: role.ID, Action: "read", Scope: "group"}}}}), 204, nil)
+		var created, fetched records.Row
+		creator.call("POST", collection, session.CSRFToken, []byte(`{"values":{"name":"Proposal"}}`), 201, &created)
+		creator.call("GET", collection+"/"+created.ID, "", nil, 200, &fetched)
+		if !records.ValidID(created.ID) || fetched.ID != created.ID || fetched.Values["name"] != "Proposal" {
+			t.Fatalf("creator cannot read their saved record: %#v", fetched)
+		}
+		assertLinks(t, fetched, "teams", nil)
+		peer.call("GET", collection+"/"+created.ID, "", nil, 404, nil)
+		var own, other struct{ Items []records.Row }
+		creator.call("GET", collection, "", nil, 200, &own)
+		peer.call("GET", collection, "", nil, 200, &other)
+		if len(own.Items) != 1 || own.Items[0].ID != created.ID || len(other.Items) != 0 {
+			t.Fatalf("unexpected group-scoped lists: creator=%v peer=%v", own.Items, other.Items)
+		}
+	})
+	t.Run("delegated administrative settings", func(t *testing.T) {
+		admin, member := *browser, *browser
+		admin.t, member.t = t, t
+		admin.client = &http.Client{Jar: jar, Timeout: 10 * time.Second}
+		testDelegatedSettings(t, admin, member, publish, root)
+	})
+	t.Run("password admission and administrative reset", func(t *testing.T) {
+		admin := *browser
+		admin.t = t
+		admin.client = &http.Client{Jar: jar, Timeout: 10 * time.Second}
+		member := *browser
+		member.t = t
+		testLoginRestrictions(t, admin, member, credentials, marshal(map[string]string{"login": invitedLogin, "password": memberPassword}), uid)
+	})
 	// An existing browser cookie cannot continue authenticating a User whose
 	// stored identity type no longer permits browser login.
 	tag, err := pool.Exec(ctx, fmt.Sprintf("UPDATE %s SET %s='api' WHERE id=$1", users, schema.AttributeColumn("userType")), who.SubjectID)
@@ -259,4 +319,104 @@ func TestBrowserAdministratorPublishesDurableMetadata(t *testing.T) {
 	call("GET", auth+"session", "", nil, 401, nil)
 	call("GET", manager, "", nil, 401, nil)
 
+}
+
+// browserIAMClient exercises the actual listener. The fixture configures its
+// immediate loopback peer as the reverse proxy to represent distinct clients.
+type browserIAMClient struct {
+	t                     *testing.T
+	ctx                   context.Context
+	base, origin, address string
+	client                *http.Client
+}
+
+func (b *browserIAMClient) call(method, path, csrf string, body []byte, want int, out any) {
+	b.t.Helper()
+	req, err := http.NewRequestWithContext(b.ctx, method, b.base+path, bytes.NewReader(body))
+	if err != nil {
+		b.t.Fatal(err)
+	}
+	req.Header.Set("Origin", b.origin)
+	req.Header.Set("X-Forwarded-For", b.address)
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if csrf != "" {
+		req.Header.Set("X-CSRF-Token", csrf)
+	}
+	resp, err := b.client.Do(req)
+	if err != nil {
+		b.t.Fatalf("%s %s: %v", method, path, err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != want {
+		b.t.Fatalf("%s %s returned %d, want %d", method, path, resp.StatusCode, want)
+	}
+	if out != nil {
+		if err := json.NewDecoder(resp.Body).Decode(out); err != nil {
+			b.t.Fatal(err)
+		}
+	} else if _, err := io.Copy(io.Discard, resp.Body); err != nil {
+		b.t.Fatal(err)
+	}
+}
+
+func TestResourcePolicySourcesSurvivePublisherRestart(t *testing.T) {
+	pool := testmetadata.Database(t)
+	ctx := t.Context()
+	conn := pool.Config().ConnConfig
+	cfg := config.PostgresConfig{User: conn.User, Password: conn.Password, Host: conn.Host, Port: int(conn.Port), Database: conn.Database}
+	root, state := t.TempDir(), filepath.Join(t.TempDir(), "state")
+	const admin = "acl/admin/metadata.json"
+	const files = "acl/files/logs.json"
+	write := func(path, data string) {
+		t.Helper()
+		full := filepath.Join(root, filepath.FromSlash(path))
+		if err := os.MkdirAll(filepath.Dir(full), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run := func(wantAdminRevision int, allowUpdate bool) {
+		t.Helper()
+		db, err := postgres.Open(ctx, cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		service := databaseCatalogService(root, state, db)
+		if err := service.Publish(ctx); err != nil {
+			t.Fatal(err)
+		}
+		c := service.Snapshot()
+		digest, sources, err := db.CatalogSourceFiles(ctx)
+		if err != nil || c == nil || digest != c.Digest() {
+			t.Fatalf("inconsistent active publication: digest %q, err %v", digest, err)
+		}
+		for path, rev := range map[string]int{admin: wantAdminRevision, files: 1} {
+			b, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(path)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var header struct{ FormatVersion, RevisionVersion int }
+			if err = json.Unmarshal(b, &header); err != nil || header.FormatVersion != 1 || header.RevisionVersion != rev || !bytes.Equal(b, sources[path]) {
+				t.Fatalf("source %s: header %+v, want revision %d, cached bytes match %t, err %v", path, header, rev, bytes.Equal(b, sources[path]), err)
+			}
+		}
+		actor := access.Membership{Roles: map[string]bool{metadata.GeneralRoleID: true}}
+		if !c.AllowsResource("files", "logs", "read", actor) || !c.AllowsResource("admin", "metadata", "read", actor) || c.AllowsResource("admin", "metadata", "update", actor) != allowUpdate {
+			t.Fatal("unexpected permissions in active catalog")
+		}
+	}
+	write(admin, `{"general":{"read":{}}}`)
+	write(files, `{"general":{"read":{}}}`)
+	run(1, false)
+	write(admin, `{"general":{"read":{},"update":{}}}`)
+	run(2, true)
+	// Restart again with a damaged file. The accepted bytes for this resource
+	// are available even after all publisher instances were closed.
+	write(files, "{broken")
+	run(2, true)
 }

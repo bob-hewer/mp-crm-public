@@ -8,19 +8,23 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"slices"
 	"strings"
 
 	"mpcrm/internal/api/recordhttp"
+	"mpcrm/internal/clientip"
+	"mpcrm/internal/core/storage"
+	"mpcrm/internal/core/storage/httpapi"
 	"mpcrm/internal/iam"
 )
 
 // PasswordLogin owns the one-use login challenge and credential verification.
 type PasswordLogin interface {
-	PrepareLogin(context.Context) (iam.Grant, error)
+	PrepareLogin(context.Context, netip.Addr) (iam.Grant, error)
 	ChallengeCSRF(context.Context, string) (string, error)
-	Login(ctx context.Context, challenge, login, password string) (iam.Grant, error)
+	Login(ctx context.Context, ip netip.Addr, challenge, login, password string) (iam.Grant, error)
 }
 
 // Sessions validates issued sessions and durably revokes them on logout.
@@ -36,6 +40,11 @@ type Registration interface {
 
 // Providers are independent so restored sessions work before account provisioning is available.
 type Providers struct {
+	Jobs              JobServices
+	ClientIP          *clientip.Resolver
+	LoginRestrictions LoginRestrictions
+	StorageFolders    storage.FolderBrowser
+	Storage           httpapi.AdminProvider
 	RecordAPI         *recordhttp.Handler
 	Ready             func() bool
 	Sessions          Sessions
@@ -44,10 +53,15 @@ type Providers struct {
 	Metadata          Metadata
 	RecordKeys        RecordKeys
 	RecordACL         RecordACL
-	CanManageMetadata func(context.Context, iam.Principal) (bool, error)
+	CanAccessResource func(context.Context, iam.Principal, string, string, string) (bool, error)
+	IsAdministrator   func(context.Context, iam.Principal) (bool, error)
 }
 
 type Router struct {
+	jobs              JobServices
+	clientIP          *clientip.Resolver
+	loginRestrictions LoginRestrictions
+	storage           httpapi.Admin
 	records           *recordhttp.Handler
 	ready             func() bool
 	passwords         PasswordLogin
@@ -55,7 +69,8 @@ type Router struct {
 	metadataProvider  Metadata
 	recordKeys        RecordKeys
 	acl               RecordACL
-	canManageMetadata func(context.Context, iam.Principal) (bool, error)
+	canAccessResource func(context.Context, iam.Principal, string, string, string) (bool, error)
+	isAdministrator   func(context.Context, iam.Principal) (bool, error)
 	cookieSuffix      string
 	origin            string
 	sessions          Sessions
@@ -65,10 +80,15 @@ type Router struct {
 func NewRouter(trustedOrigin string, p Providers) *Router {
 	// Browser cookies do not distinguish ports. Scope their names to this deployment.
 	sum := sha256.Sum256([]byte(trustedOrigin))
-	return &Router{records: p.RecordAPI,
-		origin: trustedOrigin, secure: !strings.HasPrefix(trustedOrigin, "http://"), cookieSuffix: "-" + hex.EncodeToString(sum[:8]),
+	return &Router{jobs: p.Jobs, clientIP: p.ClientIP, loginRestrictions: p.LoginRestrictions,
+		storage: httpapi.Admin{
+			Provider: p.Storage, Folders: p.StorageFolders, CanAccessResource: p.CanAccessResource, SettingsAction: settingsAction,
+			Decode: decodeLimitedBody, JSON: reply, Error: reject,
+		},
+		records: p.RecordAPI,
+		origin:  trustedOrigin, secure: !strings.HasPrefix(trustedOrigin, "http://"), cookieSuffix: "-" + hex.EncodeToString(sum[:8]),
 		ready: p.Ready, passwords: p.Login, registration: p.Registration, sessions: p.Sessions,
-		metadataProvider: p.Metadata, canManageMetadata: p.CanManageMetadata, recordKeys: p.RecordKeys, acl: p.RecordACL,
+		metadataProvider: p.Metadata, canAccessResource: p.CanAccessResource, isAdministrator: p.IsAdministrator, recordKeys: p.RecordKeys, acl: p.RecordACL,
 	}
 }
 
@@ -79,6 +99,8 @@ func (rt *Router) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	var method string
 	var action http.HandlerFunc
 	switch r.URL.Path {
+	case "/admin/iam/login-ip/reset":
+		method, action = "POST", rt.resetLoginIP
 	case "/admin/metadata":
 		method, action = "GET, POST", rt.adminMetadata
 	case "/iam/register":
@@ -97,7 +119,19 @@ func (rt *Router) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		var matched bool
 		method, action, matched = rt.recordKeyRoute(r.URL.Path)
 		if !matched {
-			if object, ok := strings.CutPrefix(r.URL.Path, aclPrefix); ok && object != "" && !strings.Contains(object, "/") {
+			method, action, matched = rt.jobRoute(r.URL.Path)
+		}
+		if !matched {
+			var operation func(http.ResponseWriter, *http.Request, iam.Principal)
+			method, operation, matched = rt.storage.Match(r.URL.Path)
+			if matched {
+				action = rt.sessionAction(operation)
+			}
+		}
+		if !matched {
+			if key, ok := strings.CutPrefix(r.URL.Path, roleACLPrefix); ok && key != "" && !strings.Contains(key, "/") {
+				method, action, matched = "GET, PUT", rt.adminACL, true
+			} else if object, ok := strings.CutPrefix(r.URL.Path, aclPrefix); ok && object != "" && !strings.Contains(object, "/") {
 				method, action, matched = "GET, PUT", rt.adminACL, true
 			}
 		}
@@ -139,6 +173,23 @@ func (rt *Router) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	action(w, r)
 }
+
+// sessionAction authenticates the browser and checks its CSRF token before mutation.
+func (rt *Router) sessionAction(operation func(http.ResponseWriter, *http.Request, iam.Principal)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		_, sess, err := rt.lookupSession(r)
+		if err != nil {
+			iamError(w, err)
+			return
+		}
+		if r.Method != http.MethodGet && !csrfOK(r, sess.CSRFToken) {
+			reject(w, 403, "invalid_csrf")
+			return
+		}
+		operation(w, r, sess.Principal)
+	}
+}
+
 func single(h http.Header, name string) string {
 	values := h.Values(name)
 	if len(values) != 1 {
@@ -193,6 +244,10 @@ func reject(w http.ResponseWriter, status int, code string) {
 	}{code})
 }
 func iamError(w http.ResponseWriter, err error) {
+	if errors.Is(err, iam.ErrLoginThrottled) {
+		reject(w, http.StatusTooManyRequests, "too_many_login_attempts")
+		return
+	}
 	if errors.Is(err, iam.ErrInvalidCredential) {
 		reject(w, 401, "unauthorized")
 		return

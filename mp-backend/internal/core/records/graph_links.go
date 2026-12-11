@@ -76,12 +76,15 @@ func linkValues(key string, ft metadata.FieldType, targets []Ref) (map[string]an
 	return values, nil
 }
 
-func (g *Graph) directLinks(r *Record, key string, ft metadata.FieldType) ([]Ref, bool, error) {
-	data := r.Current()
+func (g *Graph) directLinks(r *Record, key string, ft metadata.FieldType, stored []Ref, useStored bool) ([]Ref, bool, error) {
 	set := false
 	for _, k := range inputKeys(key, ft) {
 		set = set || r.IsAssigned(k)
 	}
+	if !set && useStored {
+		return slices.Clone(stored), false, nil
+	}
+	data := r.Current()
 	if !set {
 		value, known, err := ReadFieldValue(g.catalog, r.ref.Object, key, data)
 		if !known || err != nil {
@@ -97,11 +100,31 @@ func (g *Graph) directLinks(r *Record, key string, ft metadata.FieldType) ([]Ref
 // opposite side by other records in the graph. Contradictory explicit endpoint
 // replacements are rejected. Unloaded records remain references.
 func (g *Graph) Links(ref Ref, key string) ([]Ref, error) {
+	return g.links(ref, key, nil, false)
+}
+
+// LinksFrom applies the graph's direct and inverse edits to a storage-supplied
+// baseline. Authorization of an owner or group uses this method because an
+// editable projection may omit membership or carry untrusted original values.
+func (g *Graph) LinksFrom(ref Ref, key string, stored []Ref) ([]Ref, error) {
+	return g.links(ref, key, stored, true)
+}
+
+func (g *Graph) links(ref Ref, key string, stored []Ref, useStored bool) ([]Ref, error) {
 	r, ft, err := g.relation(ref, key)
+	if err == ErrNotFound && useStored {
+		// A tracked inverse endpoint can edit an existing member by reference
+		// without submitting any of that member's own fields.
+		_, t, ok := g.catalog.RecordField(ref.Object, key)
+		if !ok || t.Relation == "" {
+			return nil, ErrInvalid
+		}
+		r, ft, err = &Record{catalog: g.catalog, ref: ref}, t, nil
+	}
 	if err != nil {
 		return nil, err
 	}
-	targets, explicit, err := g.directLinks(r, key, ft)
+	targets, explicit, err := g.directLinks(r, key, ft, stored, useStored)
 	if err != nil {
 		return nil, err
 	}
@@ -125,7 +148,7 @@ func (g *Graph) Links(ref Ref, key string) ([]Ref, error) {
 		if !slices.ContainsFunc(inputKeys(otherKey, otherType), other.IsAssigned) {
 			continue
 		}
-		members, changed, err := g.directLinks(other, otherKey, otherType)
+		members, changed, err := g.directLinks(other, otherKey, otherType, nil, false)
 		if err != nil {
 			return nil, err
 		}

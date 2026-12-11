@@ -176,20 +176,24 @@ func (g *recordGraph) edit(local endpoint, dst records.Ref, add bool) error {
 			return err
 		}
 	}
-	if b.Reversed {
-		fresh := g.nodes[owner.ID] != nil && g.nodes[owner.ID].create
-		if !records.WritableField(g.t.cat, g.t.actor, owner.Object, b.OwnerField, fresh) {
+	field, err := g.t.oppositeWriteField(local, dst)
+	if err != nil {
+		return err
+	}
+	if field != "" {
+		fresh := g.isNew(dst)
+		if !records.WritableField(g.t.cat, g.t.actor, dst.Object, field, fresh) {
 			return records.ErrForbidden
 		}
 		act := "update"
 		if fresh {
 			act = "create"
 		}
-		if err := g.t.allow(owner.Object, act); err != nil {
+		if err := g.t.allow(dst.Object, act); err != nil {
 			return err
 		}
 		if !fresh {
-			if err := g.t.checkAccess(owner, act, []string{b.OwnerField}); err != nil {
+			if err := g.t.checkAccess(dst, act, []string{field}); err != nil {
 				return err
 			}
 		}

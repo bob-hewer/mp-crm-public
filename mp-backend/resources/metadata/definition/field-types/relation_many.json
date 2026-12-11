@@ -1,4 +1,6 @@
 {
+  "FormatVersion": 1,
+  "RevisionVersion": 1,
   "relation": "many",
   "attributes": [
     {

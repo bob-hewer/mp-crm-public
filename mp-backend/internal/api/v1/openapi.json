@@ -836,6 +836,100 @@
           }
         }
       }
+    },
+    "/api/v1/storage/{purpose}": {
+      "post": {
+        "operationId": "uploadFile",
+        "summary": "Upload one file",
+        "description": "Requires both the storage:<purpose>:write key scope and the published create grant for files/<purpose>. A repeat POST creates another file. Send the bytes directly without multipart encoding. Maximum 104857600 bytes.",
+        "security": [
+          {
+            "apiKeyBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/StoragePurpose"
+          }
+        ],
+        "responses": {
+          "201": {
+            "$ref": "#/components/responses/StoredFile"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/StorageForbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/FileMissing"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "413": {
+            "$ref": "#/components/responses/FileLimit"
+          },
+          "415": {
+            "$ref": "#/components/responses/FileFormat"
+          },
+          "503": {
+            "$ref": "#/components/responses/StorageUnavailable"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/storage/{purpose}/{id}": {
+      "get": {
+        "operationId": "downloadFile",
+        "summary": "Download one file",
+        "description": "Requires both the storage:<purpose>:read key scope and the published read grant for files/<purpose>. A file UUID from another purpose cannot retrieve that file. A successful response contains the original bytes.",
+        "security": [
+          {
+            "apiKeyBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/StoragePurpose"
+          },
+          {
+            "$ref": "#/components/parameters/FileID"
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/FileBytes"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/StorageForbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/FileMissing"
+          },
+          "405": {
+            "$ref": "#/components/responses/MethodNotAllowed"
+          },
+          "503": {
+            "$ref": "#/components/responses/StorageUnavailable"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -1222,6 +1316,42 @@
             "$ref": "#/components/schemas/DraftRevision"
           }
         }
+      },
+      "StoragePurpose": {
+        "type": "string",
+        "enum": [
+          "files",
+          "backups",
+          "logs"
+        ]
+      },
+      "FileReceipt": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "purpose",
+          "size",
+          "sha256"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "purpose": {
+            "$ref": "#/components/schemas/StoragePurpose"
+          },
+          "size": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 104857600
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          }
+        }
       }
     },
     "responses": {
@@ -1437,6 +1567,97 @@
             }
           }
         }
+      },
+      "StoredFile": {
+        "description": "At least one selected destination was written and the file location was committed. Any missing configured copy has a durable repair job.",
+        "headers": {
+          "Location": {
+            "schema": {
+              "type": "string"
+            },
+            "description": "Download path in this installation."
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/FileReceipt"
+            }
+          }
+        }
+      },
+      "FileBytes": {
+        "description": "Verified content. The body is downloaded as an attachment named by its UUID.",
+        "headers": {
+          "Content-Length": {
+            "schema": {
+              "type": "integer"
+            }
+          },
+          "Content-Disposition": {
+            "schema": {
+              "type": "string"
+            }
+          }
+        },
+        "content": {
+          "application/octet-stream": {
+            "schema": {
+              "type": "string",
+              "format": "binary"
+            }
+          }
+        }
+      },
+      "StorageForbidden": {
+        "description": "The key scope or the API user’s metadata rights do not grant the requested operation on this purpose.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            }
+          }
+        }
+      },
+      "FileMissing": {
+        "description": "The file does not exist in this purpose, or the route is unknown.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            }
+          }
+        }
+      },
+      "FileLimit": {
+        "description": "The upload is larger than 100 MiB.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            }
+          }
+        }
+      },
+      "FileFormat": {
+        "description": "Send a raw application/octet-stream body.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            }
+          }
+        }
+      },
+      "StorageUnavailable": {
+        "description": "Key verification, metadata authorization, storage or durable file metadata is unavailable.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            }
+          }
+        }
       }
     },
     "parameters": {
@@ -1554,6 +1775,26 @@
           "maxLength": 128,
           "pattern": "^[ -~]+$"
         }
+      },
+      "StoragePurpose": {
+        "in": "path",
+        "name": "purpose",
+        "required": true,
+        "schema": {
+          "$ref": "#/components/schemas/StoragePurpose"
+        },
+        "description": "Logical storage namespace. A key scope and a metadata grant for the requested purpose and operation are required."
+      },
+      "FileID": {
+        "in": "path",
+        "name": "id",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$"
+        },
+        "description": "Nonzero canonical lowercase UUID returned by upload."
       }
     }
   }

@@ -7,6 +7,8 @@ import (
 	"strings"
 
 	"github.com/jackc/pgx/v5"
+
+	"mpcrm/internal/core/schema"
 )
 
 // Constraint-backed indexes are verified with their owning constraints.
@@ -48,7 +50,7 @@ func loadIndexes(ctx context.Context, tx pgx.Tx) ([]lookupIndex, error) {
 	})
 }
 
-func verifyIndexes(ctx context.Context, tx pgx.Tx, m Model) error {
+func verifyIndexes(ctx context.Context, tx pgx.Tx, m schema.Model) error {
 	actual, err := loadIndexes(ctx, tx)
 	if err != nil {
 		return err
@@ -56,11 +58,11 @@ func verifyIndexes(ctx context.Context, tx pgx.Tx, m Model) error {
 	expected := map[string]bool{}
 	for table, groups := range m.Indexes {
 		for _, group := range groups {
-			expected[rawIndexName(table, "lookup", group...)] = true
+			expected[schema.IndexName(table, "lookup", group...)] = true
 		}
 	}
 	for _, idx := range actual {
-		if !idx.plain || !expected[idx.name] || rawIndexName(idx.table, "lookup", idx.columns...) != idx.name {
+		if !idx.plain || !expected[idx.name] || schema.IndexName(idx.table, "lookup", idx.columns...) != idx.name {
 			return fmt.Errorf("unexpected index %s on metadata table %s", idx.name, idx.table)
 		}
 		delete(expected, idx.name)
@@ -74,13 +76,13 @@ func verifyIndexes(ctx context.Context, tx pgx.Tx, m Model) error {
 // These two pre-versioned indexes were created outside the former model. The
 // old fingerprint excluded independent indexes. Verify their exact shape
 // before transferring them to the new model without rebuilding them.
-func adoptMembershipIndexes(ctx context.Context, tx pgx.Tx, previous Model) (Model, error) {
+func adoptMembershipIndexes(ctx context.Context, tx pgx.Tx, previous schema.Model) (schema.Model, error) {
 	actual, err := loadIndexes(ctx, tx)
 	if err != nil {
 		return previous, err
 	}
 	legacy := map[string]string{"acl_role_users_by_user": "rel_role__users", "acl_group_users_by_user": "rel_group__users"}
-	previous.Version = RelationIndexVersion
+	previous.Version = schema.RelationIndexVersion
 	previous.Indexes = map[string][][]string{}
 	for _, idx := range actual {
 		if !idx.plain || legacy[idx.name] != idx.table || !slices.Equal(idx.columns, []string{"target_id", "source_id"}) {

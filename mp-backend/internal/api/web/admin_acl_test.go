@@ -5,8 +5,6 @@ import (
 	"net/http"
 	"strings"
 	"testing"
-
-	"mpcrm/internal/core/records"
 )
 
 func TestACLRequiresBrowserSessionAndCSRFFromTrustedOrigin(t *testing.T) {
@@ -42,18 +40,20 @@ func TestACLWireOmitsUnrestrictedSetAndPreservesEmptySet(t *testing.T) {
 		{`,"fields":null`, false, false}, {`,"Fields":[]`, false, false}, {`,"fields":[null]`, false, false},
 		{`,"fields":[],"fields":["name"]`, false, false},
 		{`,"fieldAccess":{"title":false},"attributeAccess":{"createdById":true}`, true, false},
+		{`,"fieldAccess":{"title":"own","internal":"none"},"attributeAccess":{"amountCurrency":"group","amountValue":"all"}`, true, false},
+		{`,"fieldAccess":{"title":"bogus"}`, false, false}, {`,"attributeAccess":{"amountCurrency":1}`, false, false},
 		{`,"fieldAccess":null`, false, false}, {`,"attributeAccess":{"ownerId":null}`, false, false},
 		{`,"fieldAccess":{"name":false,"name":true}`, false, false},
 	} {
 		var doc aclRequest
-		err := json.Unmarshal([]byte(`{"grants":[{`+base+tc.fields+`}]}`), &doc)
+		err := json.Unmarshal([]byte(`{"revision":"current","grants":[{`+base+tc.fields+`}]}`), &doc)
 		if (err == nil) != tc.valid {
 			t.Fatalf("fields %s: %v", tc.fields, err)
 		}
 		if err != nil {
 			continue
 		}
-		encoded, err := json.Marshal(records.ObjectACL(doc))
+		encoded, err := json.Marshal(doc.ObjectACL)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -62,13 +62,24 @@ func TestACLWireOmitsUnrestrictedSetAndPreservesEmptySet(t *testing.T) {
 		}
 	}
 	var echoed aclRequest
-	if err := json.Unmarshal([]byte(`{"availableScopes":["all","own"],"grants":[]}`), &echoed); err != nil {
+	if err := json.Unmarshal([]byte(`{"revision":"current","availableScopes":["all","own"],"grants":[]}`), &echoed); err != nil {
 		t.Fatal("reading back a valid GET response failed", err)
 	}
-	for _, raw := range []string{`{"availableScopes":[{}],"grants":[]}`, `{"availableScopes":["bogus"],"grants":[]}`, `{"grants":null}`, `{}`, `{"grants":[],"ownerField":null}`, `{"Grants":[]}`, `{"grants":[{"roleId":"x","scope":"all"}]}`} {
+	for _, raw := range []string{`{"revision":"current","availableScopes":[{}],"grants":[]}`, `{"revision":"current","availableScopes":["bogus"],"grants":[]}`, `{"revision":"current","grants":null}`, `{"revision":"current"}`, `{"revision":"current","grants":[],"ownerField":null}`, `{"revision":"current","Grants":[]}`, `{"revision":"current","grants":[{"roleId":"x","scope":"all"}]}`} {
 		var doc aclRequest
 		if json.Unmarshal([]byte(raw), &doc) == nil {
 			t.Fatalf("invalid policy accepted: %s", raw)
+		}
+	}
+}
+
+func TestACLWriteRequiresRevisionFromRead(t *testing.T) {
+	for _, raw := range []string{
+		`{"grants":[]}`, `{"revision":"","grants":[]}`, `{"revision":null,"grants":[]}`,
+	} {
+		var doc aclRequest
+		if err := json.Unmarshal([]byte(raw), &doc); err == nil {
+			t.Errorf("accepted a full replacement without a revision: %s", raw)
 		}
 	}
 }

@@ -1,0 +1,93 @@
+# Go jobs web API
+
+These routes live under `/api/web` on the Go daemon. The browser sends its CRM session cookie. Mutating requests also require a trusted Origin or Referer and the session’s `X-CSRF-Token`. The web router rejects bearer credentials. The versioned integration API does not publish these routes. The examples below assume the installation has published an `Invoice` object with a writable `name` field.
+
+## Operating the queues
+
+The published `admin/jobs` resource has `read` and `update` actions. GET requests require `read`. Creating, updating and deleting settings require `update`. The two grants are independent. The factory grants neither to the General role. A human with the administrative bypass or the corresponding delegated grant can use the settings endpoints. The server checks the current grant again inside the database transaction that performs the operation.
+
+| Method and path relative to `/api/web` | Request | Success |
+| --- | --- | --- |
+| `GET /admin/jobs/groups` | No body | `200` with an array of groups |
+| `PUT /admin/jobs/groups/{group}` | Full settings object with required `cron` and `enabled`, optional `timezone` | `204` |
+| `GET /admin/jobs/queues` | No body | `200` with an array of queues |
+| `POST /admin/jobs/groups/{group}/queues` | No body | `201` with the new queue |
+| `GET /admin/jobs/statistics` | No body | `200` with one statistics object per group |
+| `GET /admin/jobs/runs` | Optional `group`, `state`, `limit` and `offset` query parameters | `200` with an array of run summaries, newest first |
+
+A **group** has `id`, `enabled`, `cron`, `timezone`, `nextRun` and `queues` (the number of queues). Group IDs in this installation include `workflows`, `webhooks`, `mail`, `bulk` and `storage`. A group’s existence does not imply a consumer has been registered. A **queue** has `id`, `group` and, while occupied, `jobId`. New queues supply additional capacity for the same group. The dispatcher selects an available queue automatically. The client cannot pin an import, export or scheduled run to a queue.
+
+Group settings apply to all its queues. An empty `cron` enables immediate dispatch while the group is enabled. A nonempty expression gates dispatch by the group’s schedule. `enabled: false` suspends new dispatches. For example, `{"enabled":true,"cron":"0 2 * * *","timezone":"Europe/Moscow"}` configures the whole group to release work at 02:00 Moscow time. Cron expressions use five fields (minute, hour, day of month, month, day of week). `timezone` is an IANA zone, and omission defaults to UTC. The response represents an absent next release with `nextRun: null`.
+
+Each **statistics** object reports `group`, `queued`, `running`, `succeeded`, `failed`, `oldestAgeSeconds` and, when there is pending work, `oldestQueuedAt`. Queued counts include retries and work awaiting recovery after a lease expires. Running counts include live leases. The age and timestamp describe the oldest pending job in the group.
+
+A **run summary** contains `id`, `group`, `kind`, `state`, `attempts`, `processed`, `createdAt` and optional `queueId`. Jobs created by a recurring schedule also have `scheduleId`, which remains part of the run after the schedule is deleted. When a previous attempt failed, `lastError` and `lastFailureAt` report the failure class and timestamp. The supported classes are `handler_failed`, `permanent_failure`, `retry_exhausted`, `repair_pending` and `lease_expired`. Exception text and provider output stay private. `processed` counts completed items reported by the handler. `attempts` applies to the current step. `state` is one of `queued`, `running`, `succeeded` or `failed`. The list accepts any one of these states. Its default page size is 50, its supported range is 1–100, and `offset` defaults to 0 and supports values through 1,000,000. Run summaries exclude input data, intermediate progress data, lease tokens and result contents, even for an administrator.
+
+## Scheduling a consumer
+
+A per-task schedule submits a new job at matching times. The group’s dispatch settings then govern when that job can run. Both settings persist in PostgreSQL.
+
+| Method and path | Request | Success |
+| --- | --- | --- |
+| `GET /admin/jobs/schedules` | No body | `200` with an array of schedule summaries |
+| `POST /admin/jobs/schedules` | Schedule definition | `201` with the created summary |
+| `PUT /admin/jobs/schedules/{id}` | Complete replacement definition | `200` with the updated summary |
+| `DELETE /admin/jobs/schedules/{id}` | No body | `204` |
+
+The definition requires `group`, `kind`, `cron`, `enabled` and `payload`. `timezone` is optional and defaults to UTC. A schedule needs a nonempty cron expression. Unknown, duplicated and incorrectly cased properties are rejected. Use `enabled: false` to retain the schedule without new occurrences. The maximum request body is 1 MiB. A summary contains `id`, `group`, `kind`, `subjectId`, `cron`, `timezone`, `enabled` and nullable `nextRun`. It omits `payload`.
+
+A user-created schedule requires an explicitly registered scheduling validator. The `bulk` group accepts `record_export`, with the same input and current record read permission as a manual export. The session determines the owner, and each scheduled job executes under that account. A settings administrator can view schedule summaries. An update to another account’s schedule returns `404`. An administrator with `admin/jobs:update` can delete any user-created schedule, including one whose owner can no longer sign in. System schedules cannot be edited or deleted through the web API. The manual import and internal storage repair handlers cannot be scheduled through this endpoint.
+
+For example, the following definition requests a weekday export of the records the owner can read in `Invoice`.
+
+```json
+{"group":"bulk","kind":"record_export","cron":"15 3 * * 1-5","timezone":"UTC","enabled":true,"payload":{"object":"Invoice","batchSize":50}}
+```
+
+## Bulk imports and exports
+
+A human session can list its own imports and exports and inspect their progress without an `admin/jobs` grant. Submission and execution require record permissions. Downloading a populated result page checks current access to the records and fields on that page. Access to queue settings or global history gives no access to another user’s result.
+
+| Method and path | Request | Success |
+| --- | --- | --- |
+| `POST /jobs/imports` | Import JSON object, or streamed NDJSON with `object` and optional `batchSize` query parameters | `202` with the run summary and a `Location` pointing to `/api/web/jobs/{id}` |
+| `POST /jobs/exports` | Export JSON object | `202` with the run summary and `Location` |
+| `GET /jobs` | Optional `scheduleId`, `limit` and `offset` | `200` with the signed-in user’s import and export summaries, newest first |
+| `GET /jobs/{id}` | No body | `200` with the owner’s import or export summary |
+| `GET /jobs/{id}/result` | Optional `after`, a nonnegative page number, default 0 | `200` with one result page, available after successful completion |
+
+To find the output of a recurring export, keep the `id` returned when creating its schedule and call `GET /api/web/jobs?scheduleId={id}`. Use each run’s `id` for the status and result routes. The optional filter takes a canonical lowercase UUID. It returns an empty array when the owner has no matching runs, including for another user's schedule. Deleting a schedule stops future submissions and leaves its existing runs discoverable. Runs created before the daemon began recording schedule IDs remain in the owner's unfiltered history. Their originating schedule cannot be reconstructed. Owner lists have the same `limit` and `offset` bounds as the administrative run list. Clients cannot supply a different owner. A successful manual submission also exposes its polling `Location` to the trusted browser origin.
+
+An **import** requires `object` and `rows`. Each row contains exactly one `values` object for ordinary record creation. The array length is 1–10,000. For example, `{"object":"Invoice","rows":[{"values":{"name":"July invoice"}}]}` creates one record. Imports commit in batches. A failure in a later batch can leave earlier batches committed. Use the run’s `processed` count to see durable progress. An import does not generate downloadable record pages. If a run fails after committing some rows, submit only the remaining rows after `processed`. Resubmitting the entire input can create duplicate records.
+
+An **export** requires `object`. An optional `ids` array selects 1–10,000 distinct canonical UUIDs. Omitting it enumerates readable records in ID order. Both JSON requests accept `batchSize` (1–100, default 50) and are limited to 1 MiB. The server selects the handler, group and effective user. An import requires both record create and read permissions. An export requires read permission. The consumer rechecks current access on every batch and uses the ordinary row and field rules. A multi-batch export does not guarantee a transaction-wide snapshot. For example, `{"object":"Invoice","batchSize":25}` exports the records this user can read. A supplied `ids` array preserves selection order. An inaccessible or missing selected record fails the run.
+
+For larger imports, use `POST /api/web/jobs/imports?object=Invoice&batchSize=50` with `Content-Type: application/x-ndjson`. Each line contains one JSON object with a `values` property. The stream contains no array or header line.
+
+```jsonl
+{"values":{"name":"July invoice"}}
+{"values":{"name":"August invoice"}}
+```
+
+The `object` query parameter is required, and `batchSize` is optional (1–100, default 50). The consumer checks the initiating account’s record access before reading any rows. Both the stream and its normalized temporary representation are limited to 100 MiB. Each input line and each stored page must fit within 1 MiB. There is no separate 10,000-row cap on NDJSON. The daemon accepts up to two concurrent streams. Waiting for an upload slot, reading the body and staging the input share a two-minute submission deadline. The server stages the stream privately and publishes the job and its input pages in one transaction. Invalid or interrupted input publishes no runnable job. Once accepted, the worker commits records batch by batch, as with JSON imports. The ordinary `202` summary, owner checks and optional active-submission key apply to both import representations.
+
+The two manual submission routes accept an optional `Idempotency-Key` header of 1–128 printable ASCII characters. The other jobs routes reject this header. A matching active submission from the same user for the same operation returns its existing run. JSON whitespace and object member order do not affect the comparison. Number literals retain their spelling. Retry with the original representation and parameters. Switching between JSON and NDJSON does not reproduce the same input. A different payload with the same active key returns `409`. After that run finishes, the same key can create a new run. Omitting the header creates independent jobs.
+
+For an export, read `GET /jobs/{id}/result` and pass the returned `number` as `after` on the next request. Each populated response is `{"number":1,"rows":[...]}`. The worker fits at most the requested batch size and 1 MiB of serialized rows on a page. An individual record that cannot fit fails the run. Rows use the standard record response with `id`, `version`, `values` and optional `warnings`. When no page remains, including after a successful import, the response is `{"number":null,"rows":[]}`. Each populated page is rebuilt under the current owner’s permissions. If a record’s version or visible contents have changed since processing, an affected page cannot be retrieved and the client should start a fresh export. Private execution manifests are never sent to the browser.
+
+## Failure responses
+
+The shared web response is a JSON object with an `error` code. A known route supports the standard browser preflight (`OPTIONS`, `204`). Query parameters may occur once and must be supported by that endpoint. Group updates accept at most 16 KiB of JSON. Success responses with `204` have no body.
+
+| Status | Meaning |
+| --- | --- |
+| `400` | `invalid_job` for invalid input, query, unknown or nonschedulable consumer, bad cron/timezone, unsupported fields, or an `Idempotency-Key` on other routes |
+| `401` | `unauthorized` when the browser session is missing, invalid or revoked, or an Authorization header is supplied |
+| `403` | `jobs_forbidden` when the current jobs or record grant denies the action. The shared router may return `untrusted_origin`, `invalid_csrf` or `preflight_denied` |
+| `404` | `job_not_found` for an unknown or inaccessible run, schedule or other addressed job resource, including an unavailable referenced record. Unknown paths or malformed UUID routes use `not_found` |
+| `405` | `method_not_allowed`, with an `Allow` header |
+| `408` | `request_timeout` when a streamed import exceeds its submission deadline |
+| `409` | `job_conflict` for conflicting active deduplication keys, results requested before success, or changed export data |
+| `413` | `request_too_large` |
+| `415` | `unsupported_media_type` when the representation is unsupported. JSON bodies require `application/json`, and only the import route accepts `application/x-ndjson` |
+| `503` | `jobs_unavailable` or `iam_unavailable` when a required service cannot complete the operation |

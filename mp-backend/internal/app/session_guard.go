@@ -14,7 +14,7 @@ import (
 
 	"mpcrm/internal/iam"
 	"mpcrm/internal/postgres"
-	"mpcrm/internal/statefile"
+	"mpcrm/internal/utils/statefile"
 )
 
 // Keep the installation identity and pending recovery outside the database being checked.

@@ -1,0 +1,300 @@
+// Command webopenapi prints the browser API description without starting CRM.
+package main
+
+import (
+	"encoding/json"
+	"flag"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"slices"
+	"strconv"
+	"strings"
+
+	"mpcrm/internal/api/recordhttp"
+	"mpcrm/internal/api/web"
+)
+
+type obj = map[string]any
+
+func main() {
+	origin := flag.String("origin", "http://localhost:3300", "installation's configured trusted origin (used for cookie names)")
+	flag.Parse()
+	raw, err := os.ReadFile("internal/api/v1/openapi.json")
+	if err == nil {
+		var doc obj
+		doc, err = generate(*origin, raw)
+		if err == nil {
+			enc := json.NewEncoder(os.Stdout)
+			enc.SetIndent("", "  ")
+			err = enc.Encode(doc)
+		}
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+}
+
+type publicContract struct {
+	Paths      map[string]map[string]obj
+	Components map[string]map[string]obj
+}
+
+func generate(origin string, raw []byte) (obj, error) {
+	u, e := url.Parse(origin)
+	if e != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil || u.Scheme+"://"+u.Host != origin {
+		return nil, fmt.Errorf("expected a trusted HTTP or HTTPS origin")
+	}
+	var shared publicContract
+	if e := json.Unmarshal(raw, &shared); e != nil {
+		return nil, e
+	}
+	if shared.Paths["/api/v1/records/{object}"] == nil {
+		return nil, fmt.Errorf("missing shared record contract")
+	}
+	rt := web.NewRouter(origin, web.Providers{RecordAPI: new(recordhttp.Handler)})
+	session, challenge := rt.CredentialCookieNames()
+	components := map[string]map[string]obj{
+		"securitySchemes": {
+			"session":   {"type": "apiKey", "in": "cookie", "name": session},
+			"challenge": {"type": "apiKey", "in": "cookie", "name": challenge},
+			"csrf":      {"type": "apiKey", "in": "header", "name": "X-CSRF-Token"},
+		},
+		"schemas": browserSchemas(),
+	}
+	for name, schema := range jobAndStorageSchemas() {
+		components["schemas"][name] = schema
+	}
+	paths := obj{}
+	for _, r := range browserOperations {
+		path := "/api/web" + r.path
+		if paths[path] == nil {
+			paths[path] = obj{}
+		}
+		group := paths[path].(obj)
+		method := strings.ToLower(r.method)
+		if group[method] != nil {
+			return nil, fmt.Errorf("duplicate %s %s", r.method, path)
+		}
+		group[method] = browserOperation(r)
+	}
+	for path, methods := range shared.Paths {
+		if !strings.HasPrefix(path, "/api/v1/records/") {
+			continue
+		}
+		group := obj{}
+		for method, op := range methods {
+			// Shared handlers own inputs and successful responses. Authentication,
+			// credential scopes and all error envelopes belong to each transport.
+			out := obj{"summary": op["summary"], "operationId": op["operationId"], "parameters": op["parameters"]}
+			if body, ok := op["requestBody"]; ok {
+				out["requestBody"] = body
+			}
+			responses := obj{}
+			from, ok := op["responses"].(obj)
+			if !ok {
+				return nil, fmt.Errorf("missing responses at %s %s", method, path)
+			}
+			for code, val := range from {
+				if strings.HasPrefix(code, "2") {
+					responses[code] = val
+				} else {
+					responses[code] = webError(code)
+				}
+			}
+			out["responses"] = responses
+			secure(out, method, "/records")
+			group[method] = out
+		}
+		paths["/api/web"+strings.TrimPrefix(path, "/api/v1")] = group
+	}
+	if err := copyReferences(paths, components, shared.Components); err != nil {
+		return nil, err
+	}
+	for path, group := range paths {
+		if err := verifyMethods(rt, strings.TrimPrefix(path, "/api/web"), group.(obj)); err != nil {
+			return nil, err
+		}
+	}
+	return obj{"openapi": "3.1.0", "info": obj{"title": "MP CRM browser API", "version": "development", "description": "Browser mutations require the configured trusted Origin (or same-origin Referer). Authorization headers are rejected. Record values depend on the active metadata and caller permissions. Storage provider options and record values depend on the selected adapter and object."}, "servers": []obj{{"url": origin}}, "paths": paths, "components": components}, nil
+}
+
+func secure(op obj, method, path string) {
+	auth := obj{"session": []string{}}
+	switch path {
+	case "/iam/auth":
+		op["security"] = []obj{{}, auth}
+		return
+	case "/iam/register", "/iam/login/challenge":
+		op["security"] = []obj{}
+		return
+	case "/iam/login":
+		auth = obj{"challenge": []string{}}
+	}
+	if method != "get" {
+		auth["csrf"] = []string{}
+	}
+	op["security"] = []obj{auth}
+}
+
+func verifyMethods(router http.Handler, template string, operations obj) error {
+	const uuid = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+	path := strings.NewReplacer("{id}", uuid, "{targetId}", uuid, "{object}", "Account", "{targetObject}", "User", "{field}", "owner", "{purpose}", "files", "{group}", "bulk", "{key}", "general").Replace(template)
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, httptest.NewRequest("CHECK", path, nil))
+	if w.Code != 405 {
+		return fmt.Errorf("documented path %s not recognized by router (HTTP %d)", template, w.Code)
+	}
+	methods := strings.Split(w.Header().Get("Allow"), ", ")
+	for m := range operations {
+		if !slices.Contains(methods, strings.ToUpper(m)) {
+			return fmt.Errorf("documented %s %s not allowed by router", m, template)
+		}
+	}
+	for _, m := range methods {
+		if m != "OPTIONS" && operations[strings.ToLower(m)] == nil {
+			return fmt.Errorf("missing operation %s %s", m, template)
+		}
+	}
+	return nil
+}
+
+// Follow local component references from the projected operations. This keeps
+// the result standalone and excludes public API credentials and error schemas.
+func copyReferences(value any, dst, src map[string]map[string]obj) error {
+	switch v := value.(type) {
+	case obj:
+		if ref, ok := v["$ref"].(string); ok {
+			p := strings.Split(ref, "/")
+			if len(p) != 4 || p[0] != "#" || p[1] != "components" {
+				return fmt.Errorf("unsupported reference %s", ref)
+			}
+			kind, key := p[2], p[3]
+			if dst[kind][key] != nil {
+				return nil
+			}
+			schema := src[kind][key]
+			if schema == nil {
+				return fmt.Errorf("missing component %s", ref)
+			}
+			if dst[kind] == nil {
+				dst[kind] = map[string]obj{}
+			}
+			dst[kind][key] = schema
+			return copyReferences(schema, dst, src)
+		}
+		for _, item := range v {
+			if err := copyReferences(item, dst, src); err != nil {
+				return err
+			}
+		}
+	case []any:
+		for _, item := range v {
+			if err := copyReferences(item, dst, src); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func webError(code string) obj {
+	text := "Browser API error"
+	if status, err := strconv.Atoi(code); err == nil {
+		text = http.StatusText(status)
+	}
+	return obj{"description": text, "content": jsonContent(ref("WebError"))}
+}
+func ref(schema string) obj      { return obj{"$ref": "#/components/schemas/" + schema} }
+func jsonContent(schema obj) obj { return obj{"application/json": obj{"schema": schema}} }
+
+func browserSchemas() map[string]obj {
+	str := obj{"type": "string"}
+	stringsArray := obj{"type": "array", "items": str}
+	object := func(required []string, properties obj) obj {
+		return obj{"type": "object", "required": required, "properties": properties}
+	}
+	return map[string]obj{
+		"WebError":     object([]string{"error"}, obj{"error": str, "message": str, "issues": obj{"type": "array", "items": obj{"type": "object"}}}),
+		"Login":        object([]string{"login", "password"}, obj{"login": str, "password": str}),
+		"Registration": object([]string{"login", "password"}, obj{"login": str, "password": str, "invitationKey": str}),
+		"Publication":  object([]string{"revision", "objects"}, obj{"revision": str, "objects": obj{"type": "object", "additionalProperties": obj{"type": "object"}}}),
+		"RoleDefinition": object([]string{"revision", "definition"}, obj{"revision": str, "definition": object([]string{"objects", "admin", "files"}, obj{
+			"objects": object([]string{"ownerField", "actions"}, obj{"ownerField": str, "actions": obj{"type": "object", "additionalProperties": str}}),
+			"admin":   obj{"type": "object", "additionalProperties": obj{"type": "object", "additionalProperties": obj{"type": "boolean"}}},
+			"files":   obj{"type": "object", "additionalProperties": obj{"type": "object", "additionalProperties": obj{"type": "boolean"}}},
+		})}),
+		"ObjectPolicy": object([]string{"revision", "grants"}, obj{"revision": str, "grants": obj{"type": "array", "items": object([]string{"roleId", "action", "scope"}, obj{"roleId": str, "action": str, "scope": str, "fields": stringsArray, "fieldAccess": obj{"type": "object"}, "attributeAccess": obj{"type": "object"}})}, "defaultRoleId": str, "ownerField": str, "groupField": str, "availableScopes": stringsArray}),
+		"KeyRequest":   object([]string{"name", "scopes"}, obj{"name": str, "scopes": stringsArray}),
+		"IPReset":      object([]string{"ip"}, obj{"ip": str}),
+	}
+}
+
+func browserOperation(r endpoint) obj {
+	success := obj{"description": "Success"}
+	if r.path == "/admin/acl/{object}" && r.method == "GET" {
+		success["content"] = jsonContent(ref("ObjectPolicy"))
+	}
+	if r.path == "/admin/acl/roles/{key}" && r.method == "GET" {
+		success["content"] = jsonContent(ref("RoleDefinition"))
+	}
+	addJobOrStorageSuccess(r, success)
+	responses := obj{r.status: success, "default": webError("default")}
+	if r.path == "/admin/storage/folders/list" || r.path == "/admin/storage/folders/create" {
+		for _, code := range []string{"400", "401", "403", "404", "413", "415", "503"} {
+			responses[code] = webError(code)
+		}
+		if r.path == "/admin/storage/folders/create" {
+			responses["409"] = webError("409")
+		}
+	}
+
+	if (r.path == "/admin/acl/{object}" || r.path == "/admin/metadata" || r.path == "/admin/acl/roles/{key}") && r.method != "GET" {
+		responses["409"] = webError("409")
+	}
+	op := obj{"summary": r.summary, "responses": responses}
+	var params []any
+	for _, part := range strings.Split(r.path, "/") {
+		if strings.HasPrefix(part, "{") {
+			params = append(params, obj{"name": part[1 : len(part)-1], "in": "path", "required": true, "schema": obj{"type": "string"}})
+		}
+	}
+	parameter := func(name, location, kind, desc string) obj {
+		return obj{"name": name, "in": location, "description": desc, "schema": obj{"type": kind}}
+	}
+	switch r.path {
+	case "/jobs/imports":
+		params = append(params, parameter("object", "query", "string", "Required for NDJSON input. Omit for JSON."), parameter("batchSize", "query", "integer", "Optional NDJSON batch size from 1 to 100. Omit for JSON."))
+		fallthrough
+	case "/jobs/exports":
+		params = append(params, parameter("Idempotency-Key", "header", "string", "Optional key for submission retries."))
+	case "/jobs/{id}/result":
+		params = append(params, parameter("after", "query", "integer", "Page cursor. Defaults to zero."))
+	case "/jobs", "/admin/jobs/runs":
+		names := []string{"group", "state"}
+		if r.path == "/jobs" {
+			names = []string{"scheduleId"}
+		}
+		for _, q := range names {
+			params = append(params, parameter(q, "query", "string", "Optional run filter."))
+		}
+		for _, q := range []string{"limit", "offset"} {
+			params = append(params, parameter(q, "query", "integer", "Optional pagination setting."))
+		}
+	}
+	if len(params) > 0 {
+		op["parameters"] = params
+	}
+	if r.body != "" {
+		content := jsonContent(ref(r.body))
+		if r.path == "/jobs/imports" {
+			content["application/x-ndjson"] = obj{"schema": obj{"type": "string", "description": "One JSON object per line. Supply object and optional batchSize query parameters for streaming import."}}
+		}
+		op["requestBody"] = obj{"required": true, "content": content}
+	}
+	secure(op, strings.ToLower(r.method), r.path)
+	return op
+}

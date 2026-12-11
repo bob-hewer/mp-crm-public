@@ -2,6 +2,8 @@ package postgres
 
 import (
 	"errors"
+	"reflect"
+	"strings"
 	"testing"
 	"testing/fstest"
 
@@ -95,4 +97,85 @@ func TestCRMPublicationPreservesSessionsAndExistingRecords(t *testing.T) {
 	if err = pool.QueryRow(ctx, "SELECT to_regnamespace('mpcrm_data') IS NOT NULL").Scan(&exists); err != nil || exists {
 		t.Fatal("failed publication left partial schema", exists, err)
 	}
+}
+
+func TestCatalogSourcesFollowAcceptedPublication(t *testing.T) {
+	ctx := t.Context()
+	pool := testmetadata.Database(t)
+	db := &Service{sessionPool: pool}
+	load := func(file string) *metadata.Catalog {
+		t.Helper()
+		var custom fstest.MapFS
+		if file != "" {
+			custom = fstest.MapFS{"definition/objects/Project.json": {Data: []byte(file)}}
+		}
+		c, err := metadata.Load(resources.Factory(), custom)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	check := func(wantDigest string, want map[string][]byte) {
+		t.Helper()
+		digest, files, err := db.CatalogSourceFiles(ctx)
+		if err != nil || digest != wantDigest || !reflect.DeepEqual(files, want) {
+			t.Fatalf("cached sources = %q, %q, %v; want %q, %q", digest, files, err, wantDigest, want)
+		}
+	}
+	check("", nil)
+	first := load("").WithSourceFiles(nil)
+	if err := db.PublishCatalog(ctx, first, true); err != nil {
+		t.Fatal(err)
+	}
+	// An existing installation can have a valid publication but no source snapshot yet.
+	check(first.Digest(), nil)
+	empty := map[string][]byte{}
+	if err := db.PublishCatalog(ctx, first.WithSourceFiles(empty), false); err != nil {
+		t.Fatal(err)
+	}
+	check(first.Digest(), empty)
+	const filename = "definition/objects/Project.json"
+	const raw = "{\n  \"RevisionVersion\": 1, \"fields\": {}\n}\n"
+	files := map[string][]byte{filename: []byte(raw)}
+	next := load(`{"fields":{}}`).WithSourceFiles(files)
+	if err := db.PublishCatalogExpected(ctx, next, false, first.Digest()); err != nil {
+		t.Fatal(err)
+	}
+	check(next.Digest(), files)
+	if err := db.PublishCatalogExpected(ctx, next.WithSourceFiles(empty), false, first.Digest()); !errors.Is(err, metadata.ErrRevisionConflict) {
+		t.Fatal(err)
+	}
+	check(next.Digest(), files)
+	// Cause a failure in the final acceptance write, after source reconciliation.
+	if _, err := pool.Exec(ctx, `CREATE FUNCTION mpcrm_data.reject_acceptance() RETURNS trigger LANGUAGE plpgsql AS
+		$$ BEGIN RAISE EXCEPTION 'fixture refused acceptance'; END $$;
+		CREATE TRIGGER reject_acceptance BEFORE UPDATE ON mpcrm_data.publication_state
+		FOR EACH ROW EXECUTE FUNCTION mpcrm_data.reject_acceptance()`); err != nil {
+		t.Fatal(err)
+	}
+	failed := load(`{"fields":{"note":{"type":"short_text"}}}`).WithSourceFiles(empty)
+	if err := db.PublishCatalogExpected(ctx, failed, false, next.Digest()); err == nil || !strings.Contains(err.Error(), "fixture refused acceptance") {
+		t.Fatalf("expected refusal after reconciliation, got %v", err)
+	}
+	check(next.Digest(), files)
+	if _, err := pool.Exec(ctx, "DROP TRIGGER reject_acceptance ON mpcrm_data.publication_state"); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.PublishCatalog(ctx, next.WithSourceFiles(nil), false); err != nil {
+		t.Fatal(err)
+	}
+	check(next.Digest(), files)
+	// A mismatched cached digest can never supply bytes for active files.
+	if _, err := pool.Exec(ctx, "UPDATE "+catalogSources+" SET digest='stale'"); err != nil {
+		t.Fatal(err)
+	}
+	check(next.Digest(), nil)
+	if err := db.PublishCatalog(ctx, next, false); err != nil {
+		t.Fatal(err)
+	}
+	check(next.Digest(), files)
+	if err := db.PublishCatalog(ctx, failed.WithSourceFiles(nil), false); err != nil {
+		t.Fatal(err)
+	}
+	check(failed.Digest(), nil)
 }

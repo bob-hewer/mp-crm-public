@@ -121,10 +121,13 @@ func validateSetting(declared map[string]SettingDefinition, name string, value a
 			return fmt.Errorf("expected a list of strings")
 		}
 		seen := make(map[string]bool, len(items))
-		for _, item := range items {
+		for i, item := range items {
 			s, ok := item.(string)
-			if !ok || s == "" || seen[s] {
-				return fmt.Errorf("expected distinct nonempty strings")
+			if !ok || s == "" {
+				return AtSourcePath(fmt.Sprintf("/%d", i), fmt.Errorf("expected nonempty string"))
+			}
+			if seen[s] {
+				return fmt.Errorf("%w: expected distinct strings", ambiguousSource)
 			}
 			seen[s] = true
 		}

@@ -12,8 +12,10 @@ import (
 
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+
 	"mpcrm/internal/cli"
 	"mpcrm/internal/config"
+	storagepg "mpcrm/internal/core/storage/postgres"
 	"mpcrm/internal/migrations"
 )
 
@@ -113,7 +115,7 @@ func excludeMetadataSearchPath(path, user string) string {
 		token := strings.Trim(path[start:i], " \t\n\r\f\v")
 		start = i + 1
 		reserved := false
-		for _, ns := range []string{migrations.Namespace, accountNamespace, recordNamespace} {
+		for _, ns := range []string{migrations.Namespace, accountNamespace, recordNamespace, storagepg.Namespace, jobNamespace} {
 			if strings.EqualFold(token, ns) || token == `"`+ns+`"` ||
 				(user == ns && (strings.EqualFold(token, "$user") || token == `"$user"`)) {
 				reserved = true

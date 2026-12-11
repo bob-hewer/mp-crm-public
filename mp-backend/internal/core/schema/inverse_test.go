@@ -7,7 +7,6 @@ import (
 	"testing/fstest"
 
 	"mpcrm/internal/core/metadata"
-	"mpcrm/internal/migrations"
 	"mpcrm/resources"
 )
 
@@ -126,7 +125,7 @@ func TestRelationLookupIndexesAndUniqueFieldNames(t *testing.T) {
 	}
 	for i, field := range []string{"cost", "leader"} {
 		got, ok := UniqueFieldConstraint(c, "Member", field)
-		if !ok || got != migrations.UniqueConstraintName(member, m.Unique[member][i]...) {
+		if !ok || got != IndexName(member, "unique", m.Unique[member][i]...) {
 			t.Fatalf("unknown constraint %s, %q", field, got)
 		}
 	}

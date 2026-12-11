@@ -2,9 +2,9 @@ package postgres
 
 import (
 	"context"
-	"errors"
 
 	"github.com/jackc/pgx/v5"
+	"mpcrm/internal/core/access"
 	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
 	"mpcrm/internal/iam"
@@ -24,21 +24,9 @@ func bumpRecordACLRevision(ctx context.Context, tx pgx.Tx) error {
 	return err
 }
 
-type recordACLDecision struct {
-	Admin  bool
-	Groups []string
-	records.ObjectACL
-}
-
-type actorMembership struct {
-	admin  bool
-	groups []string
-	roles  map[string]bool
-}
-
 // Membership is transactional CRM data. Only the authenticated user's active
 // groups and roles cross this boundary. Policy comes from the pinned catalog.
-func loadActorMembership(ctx context.Context, tx pgx.Tx, p iam.Principal) (*actorMembership, error) {
+func loadActorMembership(ctx context.Context, tx pgx.Tx, p iam.Principal) (*access.Membership, error) {
 	_, human := humanPrincipal(p)
 	query := `WITH groups AS (
  SELECT e.source_id AS id FROM ` + edgeTable("Group", "users") + ` e JOIN ` + lifecycle + ` l ON l.id=e.source_id AND l.deleted_at IS NULL WHERE e.target_id=$1
@@ -48,40 +36,34 @@ func loadActorMembership(ctx context.Context, tx pgx.Tx, p iam.Principal) (*acto
  )
  SELECT $3 AND EXISTS (` + adminQuery() + ` FOR SHARE OF a,u,i),
  ARRAY(SELECT id::text FROM groups ORDER BY id),
- ARRAY(SELECT r.id::text FROM roles r JOIN ` + lifecycle + ` l ON l.id=r.id AND l.deleted_at IS NULL)`
-	var m actorMembership
+ ARRAY(SELECT r.id::text FROM roles r JOIN ` + lifecycle + ` l ON l.id=r.id AND l.deleted_at IS NULL WHERE NOT EXISTS(SELECT FROM ` + pendingRoleACL + ` p WHERE p.role_id=r.id))`
+	var m access.Membership
 	var roleIDs []string
-	if err := tx.QueryRow(ctx, query, p.SubjectID, iam.SystemUserID, human).Scan(&m.admin, &m.groups, &roleIDs); err != nil {
+	if err := tx.QueryRow(ctx, query, p.SubjectID, iam.SystemUserID, human).Scan(&m.Administrator, &m.Groups, &roleIDs); err != nil {
 		return nil, err
 	}
-	m.roles = make(map[string]bool, len(roleIDs))
+	m.Roles = make(map[string]bool, len(roleIDs))
 	for _, id := range roleIDs {
-		m.roles[id] = true
+		m.Roles[id] = true
 	}
 	return &m, nil
 }
 
-func (t *recordTx) decision(object string) (recordACLDecision, error) {
+func (t *recordTx) decision(object string) (metadata.RecordAccess, error) {
 	if d, ok := t.decisions[object]; ok {
 		return d, nil
 	}
 	if t.membership == nil {
 		m, err := loadActorMembership(t.ctx, t.Tx, t.actor)
 		if err != nil {
-			return recordACLDecision{}, err
+			return metadata.RecordAccess{}, err
 		}
 		t.membership = m
 	}
-	m := t.membership
-	roles := m.roles
-	if m.admin {
-		roles = nil
-	}
-	policy, ok := t.cat.RecordACL(object, roles)
+	d, ok := t.cat.RecordPermissions(object, *t.membership)
 	if !ok {
-		return recordACLDecision{}, records.ErrNotFound
+		return metadata.RecordAccess{}, records.ErrNotFound
 	}
-	d := recordACLDecision{Admin: m.admin, Groups: m.groups, ObjectACL: policy}
 	t.decisions[object] = d
 	return d, nil
 }
@@ -107,11 +89,7 @@ func validatePolicyRoles(ctx context.Context, tx pgx.Tx, roleIDs map[string]bool
 // The common publication lock conflicts with record writes. Grant references
 // and administrator status are checked before the candidate can be accepted.
 func validateAdminPolicy(ctx context.Context, tx pgx.Tx, c *metadata.Catalog, p iam.Principal, object string) error {
-	err := lockKeyAdministrator(ctx, tx, p)
-	if errors.Is(err, iam.ErrKeyForbidden) {
-		return records.ErrForbidden
-	}
-	if err != nil {
+	if err := lockAdministrator(ctx, tx, p, records.ErrForbidden); err != nil {
 		return err
 	}
 	acl, ok := c.ObjectACL(object)

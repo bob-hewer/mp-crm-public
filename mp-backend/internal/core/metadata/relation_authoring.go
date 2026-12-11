@@ -33,9 +33,12 @@ type factoryBinding struct {
 // Provenance is needed only while loading source files. A published definition
 // can use its factory edges without retaining a permission to author those edges.
 type sourceDefinitions struct {
-	overrides               map[string]document
-	defaultACL              document
-	factoryACL, instanceACL map[string]document
+	roleDefinitions                     map[string]RoleTemplate
+	installationObjects                 map[string]bool
+	overrides                           map[string]document
+	factoryResources, instanceResources map[string]document
+	defaultACL                          document
+	factoryACL, instanceACL             map[string]document
 	Definitions
 	factoryBindings map[relationKey]factoryBinding
 }

@@ -23,14 +23,15 @@ func addLegacyACLStores(t *testing.T, pool *pgxpool.Pool) {
 func TestLegacyACLTransferIsAtomicAndRetainsInactiveRoles(t *testing.T) {
 	f, pool, p := aclRecordFixture(t, fstest.MapFS{"definition/objects/Note.json": {Data: []byte(`{}`)}})
 	ctx := t.Context()
-	addLegacyACLStores(t, pool)
-	role, err := f.Create(ctx, p, "Role", records.Change{Values: map[string]any{"name": "Past role"}})
+	role, err := f.Create(ctx, p, "Role", records.Change{Values: map[string]any{"name": "Past role", "key": "past_role"}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err = f.Delete(ctx, p, "Role", role.ID, role.Version); err != nil {
 		t.Fatal(err)
 	}
+	// The old SQL stores represent the state immediately before the upgrade.
+	addLegacyACLStores(t, pool)
 	if _, err = pool.Exec(ctx, "INSERT INTO "+aclObjects+" VALUES('Note','createdBy','')"); err != nil {
 		t.Fatal(err)
 	}
@@ -43,7 +44,7 @@ func TestLegacyACLTransferIsAtomicAndRetainsInactiveRoles(t *testing.T) {
 	}
 	base, _ := f.catalog.ObjectACL("Note")
 	desired := metadata.NormalizeLegacyACL(legacy["Note"], base)
-	candidate, _, err := f.candidate("Note", desired)
+	candidate, _, err := f.candidate(ctx, "Note", desired)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,7 +63,7 @@ func TestLegacyACLTransferIsAtomicAndRetainsInactiveRoles(t *testing.T) {
 	if err != nil || legacy["Note"].Grants[0].Fields == nil || len(legacy["Note"].Grants[0].Fields) != 0 {
 		t.Fatal("failed transfer lost a changed grant", legacy, err)
 	}
-	candidate, _, err = f.candidate("Note", metadata.NormalizeLegacyACL(legacy["Note"], base))
+	candidate, _, err = f.candidate(ctx, "Note", metadata.NormalizeLegacyACL(legacy["Note"], base))
 	if err != nil {
 		t.Fatal(err)
 	}

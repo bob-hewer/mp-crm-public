@@ -94,7 +94,8 @@ func TestRelationTargetCandidatesExcludeUnusableObjects(t *testing.T) {
 
 func TestGeneratedAuditTargetsDoNotRequireManualAuthoringPermission(t *testing.T) {
 	base := relationAuthoringFactory(t)
-	base["protection/objects/User.json"] = &fstest.MapFile{Data: []byte(`{"objectUse":{"relatable":true,"manualRelationTarget":false}}`)}
+	rule := base["protection/objects/User.json"]
+	rule.Data = []byte(strings.Replace(string(rule.Data), `"manualRelationTarget": true`, `"manualRelationTarget": false`, 1))
 	c, err := Load(base, sourceFiles(map[string]string{"definition/objects/Custom.json": `{}`}))
 	if err != nil {
 		t.Fatal(err)

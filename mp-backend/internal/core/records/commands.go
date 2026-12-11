@@ -3,13 +3,11 @@ package records
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"errors"
 	"fmt"
 
+	"mpcrm/internal/core/access"
 	"mpcrm/internal/core/records/identity"
-	"mpcrm/internal/iam"
 )
 
 var (
@@ -44,20 +42,13 @@ type Change struct {
 	Related []Node
 }
 type Repository interface {
-	ChangeLink(context.Context, iam.Principal, string, string, string, Ref, bool, int64) (Row, error)
-	List(context.Context, iam.Principal, string, int, int) ([]Row, error)
-	Get(context.Context, iam.Principal, string, string) (Row, error)
-	Create(context.Context, iam.Principal, string, Change) (Row, error)
-	Update(context.Context, iam.Principal, string, string, Change) (Row, error)
-	Delete(context.Context, iam.Principal, string, string, int64) error
+	ChangeLink(context.Context, access.Principal, string, string, string, Ref, bool, int64) (Row, error)
+	List(context.Context, access.Principal, string, int, int) ([]Row, error)
+	Get(context.Context, access.Principal, string, string) (Row, error)
+	Create(context.Context, access.Principal, string, Change) (Row, error)
+	Update(context.Context, access.Principal, string, string, Change) (Row, error)
+	Delete(context.Context, access.Principal, string, string, int64) error
 }
 
 func ValidID(id string) bool { return identity.Valid(id) }
-func NewID() string {
-	var raw [16]byte
-	rand.Read(raw[:])
-	raw[6] = raw[6]&15 | 64
-	raw[8] = raw[8]&63 | 128
-	v := hex.EncodeToString(raw[:])
-	return v[:8] + "-" + v[8:12] + "-" + v[12:16] + "-" + v[16:20] + "-" + v[20:]
-}
+func NewID() string          { return identity.New() }

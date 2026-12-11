@@ -1,0 +1,364 @@
+package publication
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"maps"
+	"time"
+
+	"mpcrm/internal/core/access"
+	"mpcrm/internal/core/metadata"
+	"mpcrm/internal/core/records"
+)
+
+// Pin the role identities across candidate compilation, journal verification and
+// delta encoding. A live role created since the last publication is visible here.
+type sources struct {
+	sourceImages
+	factory  fs.FS
+	instance Instance
+	roles    metadata.RoleKeys
+}
+
+func (s *Service) sources(ctx context.Context) (sources, error) {
+	src := sources{factory: s.factory, instance: s.instance}
+	if s.db.RoleKeys != nil {
+		roles, err := s.db.RoleKeys(ctx)
+		if err != nil {
+			return sources{}, fmt.Errorf("load role keys for metadata: %w", err)
+		}
+		src.roles = roles
+	}
+	var err error
+	src.observed, err = readSources(src.instance, collectFiles)
+	if err != nil {
+		return sources{}, err
+	}
+	src.overlay = map[string][]byte{}
+	if s.db.SourceFiles != nil {
+		src.accepted, src.prior, err = s.db.SourceFiles(ctx)
+		if err != nil {
+			return sources{}, err
+		}
+	} else if c := s.Snapshot(); c != nil {
+		src.accepted = c.Digest()
+		src.prior = c.SourceFiles()
+	}
+	return src, nil
+}
+
+func (s sources) candidate(changes Changes) (*metadata.Catalog, error) {
+	return readSources(s.instance, func(custom fs.FS) (*metadata.Catalog, error) {
+		return metadata.LoadPublication(s.factory, s.view(custom), changes.Objects, changes.ACL, changes.Admin, changes.Files, changes.Roles, s.roles)
+	})
+}
+
+func (s sources) normalizeSource() (Changes, error) {
+	if !s.instance.HasCustom() {
+		return Changes{}, nil
+	}
+	return readSources(s.instance, func(custom fs.FS) (Changes, error) {
+		objects, policies, err := metadata.NormalizeOverridesWithRoleKeys(s.factory, s.view(custom), s.roles)
+		return Changes{Objects: objects, ACL: policies}, err
+	})
+}
+
+// Check the source again after capturing the journal's preimages, before it
+// becomes recoverable. This also protects equal-digest file normalization.
+func (s sources) verifyObserved() error {
+	now, err := readSources(s.instance, collectFiles)
+	if err != nil {
+		return err
+	}
+	if !maps.EqualFunc(now, s.observed, bytes.Equal) {
+		return metadata.ErrRevisionConflict
+	}
+	return nil
+}
+func (s sources) stage(changes Changes, base, next string) error {
+	return s.instance.Stage(changes, base, next, s.verifyObserved)
+}
+
+// Readers only acquire a committed immutable snapshot. The files are never
+// parsed on the GET path and an unsuccessful validation cannot poison the cache.
+func (s *Service) View(ctx context.Context) (metadata.ManagerView, error) {
+	if err := ctx.Err(); err != nil {
+		return metadata.ManagerView{}, err
+	}
+	c := s.active.Load()
+	if c == nil {
+		return metadata.ManagerView{}, errors.New("CRM metadata unavailable")
+	}
+	return c.ManagerView(), nil
+}
+func (s *Service) recoverPending(ctx context.Context) error {
+	pending, err := s.instance.Pending()
+	if err != nil {
+		s.activate(nil)
+		return err
+	}
+	if !pending {
+		return nil
+	}
+	committed, err := s.db.Current(ctx)
+	if err != nil {
+		s.activate(nil)
+		return err
+	}
+	if err = s.instance.Recover(committed); err != nil {
+		s.activate(nil)
+		return err
+	}
+	if active := s.active.Load(); active == nil || active.Digest() != committed {
+		// A previous attempt may have lost the COMMIT reply and withdrawn its
+		// cache. A retry can recover without a restart or a second SQL migration.
+		// Leave manually edited definitions to explicit operator publication.
+		s.activate(nil)
+		src, err := s.sources(ctx)
+		if err != nil {
+			return err
+		}
+		recovered, err := src.candidate(Changes{})
+		if err == nil && recovered.Digest() == committed {
+			s.activate(recovered.WithSourceFiles(src.prior))
+		}
+	}
+	return nil
+}
+
+// Submit takes complete instance documents for the objects in this explicit save.
+// Factory definitions remain immutable. The private journal bridges the SQL
+// transaction and filesystem replacement in case the daemon loses the commit reply.
+func (s *Service) Submit(ctx context.Context, expected string, objects map[string]json.RawMessage) (string, error) {
+	return s.submitObjects(ctx, expected, objects, nil)
+}
+
+// SubmitAs publishes from the browser using the caller's live authority. The
+// private operator command uses Submit under its separate trust boundary.
+func (s *Service) SubmitAs(ctx context.Context, p access.Principal, expected string, objects map[string]json.RawMessage) (string, error) {
+	if s.db.PublishObjectDefinitions == nil {
+		return "", records.ErrUnavailable
+	}
+	return s.submitObjects(ctx, expected, objects, func(next *metadata.Catalog, expected string) error {
+		return s.db.PublishObjectDefinitions(ctx, next, expected, p)
+	})
+}
+func (s *Service) submitObjects(ctx context.Context, expected string, objects map[string]json.RawMessage, publish func(*metadata.Catalog, string) error) (string, error) {
+	s.publishLock.Lock()
+	defer s.publishLock.Unlock()
+	if err := s.recoverPending(ctx); err != nil {
+		return "", err
+	}
+	if active := s.Snapshot(); active == nil {
+		return "", records.ErrUnavailable
+	} else if expected == "" || active.Digest() != expected {
+		return "", metadata.ErrRevisionConflict
+	}
+	if len(objects) == 0 {
+		return "", metadata.ErrInvalidChange
+	}
+	if !s.instance.HasCustom() {
+		return "", errors.New("instance metadata directory is not configured")
+	}
+	minimal, err := readSources(s.instance, func(custom fs.FS) (map[string]json.RawMessage, error) {
+		minimal, err := metadata.ObjectOverrides(s.factory, custom, objects)
+		if err != nil {
+			return nil, invalidChange(err)
+		}
+		return minimal, nil
+	})
+	if err != nil {
+		return "", err
+	}
+	src, err := s.sources(ctx)
+	if err != nil {
+		return "", err
+	}
+	changes := Changes{Objects: minimal}
+	candidate, err := src.candidate(changes)
+	if err != nil {
+		return "", invalidChange(err)
+	}
+	newObjects := map[string]bool{}
+	for name := range objects {
+		if _, exists := s.Snapshot().ObjectACL(name); !exists {
+			newObjects[name] = true
+		}
+	}
+	if err := src.seedRoles(candidate, &changes, nil, newObjects, false); err != nil {
+		return "", err
+	}
+	return s.save(ctx, src, expected, changes, publish)
+}
+
+// SubmitACL replaces the effective policy of one object under the same lock as
+// schema changes. The SQL callback rechecks the administrator and live roles.
+func (s *Service) SubmitACL(ctx context.Context, p access.Principal, object, expected string, policy records.ObjectACL) error {
+	s.publishLock.Lock()
+	defer s.publishLock.Unlock()
+	if err := s.recoverPending(ctx); err != nil {
+		return err
+	}
+	c := s.Snapshot()
+	if c == nil || s.db.PublishObjectACL == nil {
+		return records.ErrUnavailable
+	}
+	if !metadata.ValidObjectKey(object) {
+		return records.ErrNotFound
+	}
+	if expected == "" || expected != c.Digest() {
+		return metadata.ErrRevisionConflict
+	}
+	if _, found := c.ObjectACL(object); !found {
+		return records.ErrNotFound
+	}
+	src, err := s.sources(ctx)
+	if err != nil {
+		return err
+	}
+	minimal, err := c.ACLOverrideWithRoleKeys(object, policy, src.roles)
+	if err != nil {
+		return errors.Join(records.ErrInvalid, err)
+	}
+	_, err = s.save(ctx, src, expected, Changes{ACL: map[string]json.RawMessage{object: minimal}}, func(next *metadata.Catalog, expected string) error {
+		return s.db.PublishObjectACL(ctx, next, expected, p, object)
+	})
+	if errors.Is(err, metadata.ErrInvalidChange) {
+		return errors.Join(records.ErrInvalid, err)
+	}
+	return err
+}
+
+func (s *Service) committedAfterError(ctx context.Context) (string, error) {
+	if s.db.Current == nil {
+		return "", errors.New("missing metadata publication reader")
+	}
+	recovery, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	return s.db.Current(recovery)
+}
+
+func invalidChange(err error) error {
+	if errors.Is(err, metadata.ErrChangeForbidden) {
+		return err
+	}
+	return fmt.Errorf("%w: %v", metadata.ErrInvalidChange, err)
+}
+
+func (s *Service) save(ctx context.Context, src sources, expected string, changes Changes, publishAuthorized func(*metadata.Catalog, string) error) (string, error) {
+	c := s.Snapshot()
+	if c == nil {
+		return "", records.ErrUnavailable
+	}
+	if expected == "" || expected != c.Digest() {
+		return "", metadata.ErrRevisionConflict
+	}
+	if !s.instance.HasCustom() {
+		return "", errors.New("instance metadata directory is not configured")
+	}
+	disk, err := src.candidate(Changes{})
+	if err != nil {
+		return "", err
+	}
+	if disk.Digest() != expected {
+		return "", metadata.ErrRevisionConflict
+	}
+	next, err := src.candidate(changes)
+	if err != nil {
+		return "", invalidChange(err)
+	}
+	files, err := src.versionChanges(&changes)
+	if err != nil {
+		return "", err
+	}
+	next = next.WithSourceFiles(files)
+	if next.Digest() == expected {
+		// When the digest is unchanged, an earlier accepted receipt cannot
+		// establish that this particular administrator operation succeeded.
+		if publishAuthorized != nil {
+			if err := publishAuthorized(next, expected); err != nil {
+				if errors.Is(err, metadata.ErrRevisionConflict) {
+					s.activate(nil)
+				}
+				return "", err
+			}
+		} else if changes.count() > 0 && s.db.SourceFiles != nil {
+			if err = s.db.Apply(ctx, next, false, expected); err != nil {
+				return "", err
+			}
+		} else {
+			accepted, err := s.db.Current(ctx)
+			if err != nil {
+				return "", err
+			}
+			if accepted != expected {
+				s.activate(nil)
+				return "", metadata.ErrRevisionConflict
+			}
+		}
+		// Older files may redundantly record factory values. Persist only a
+		// real source change after the accepted equal-digest operation.
+		if changes.count() > 0 {
+			if err := src.stage(changes, expected, expected); err != nil {
+				return "", err
+			}
+			if err := s.instance.Recover(expected); err != nil {
+				s.activate(nil)
+				return "", err
+			}
+		}
+		s.activate(next)
+		return expected, nil
+	}
+	if err = src.stage(changes, expected, next.Digest()); err != nil {
+		return "", err
+	}
+	if publishAuthorized != nil {
+		err = publishAuthorized(next, expected)
+	} else {
+		err = s.db.Apply(ctx, next, false, expected)
+	}
+	if err != nil {
+		// SQL commit acknowledgement can be lost. Trust only the accepted database
+		// fingerprint when deciding whether to publish a pending set of files.
+		accepted, readErr := s.committedAfterError(ctx)
+		if readErr != nil {
+			s.activate(nil)
+			return "", fmt.Errorf("cannot determine publication after save failed (%v): %w", err, readErr)
+		}
+		// A definite SQL rejection cannot be acknowledged as a successful
+		// write, even if a concurrent publisher accepted the same digest.
+		if accepted != expected && (errors.Is(err, metadata.ErrRevisionConflict) || errors.Is(err, metadata.ErrInvalidChange) ||
+			errors.Is(err, records.ErrForbidden) || errors.Is(err, records.ErrInvalid) || errors.Is(err, records.ErrNotFound) || errors.Is(err, access.ErrForbidden)) {
+			s.activate(nil)
+			if cleanupErr := s.instance.Recover(expected); cleanupErr != nil {
+				return "", errors.Join(err, cleanupErr)
+			}
+			fresh, loadErr := src.candidate(Changes{})
+			if loadErr == nil && fresh.Digest() == accepted {
+				s.activate(fresh)
+			}
+			return "", err
+		}
+		if accepted != next.Digest() {
+			if accepted != expected {
+				s.activate(nil)
+			}
+			if cleanupErr := s.instance.Recover(accepted); cleanupErr != nil {
+				s.activate(nil)
+				return "", fmt.Errorf("recover pending publication: %w", cleanupErr)
+			}
+			return "", err
+		}
+	}
+	if err = s.instance.Recover(next.Digest()); err != nil {
+		s.activate(nil)
+		return "", err
+	}
+	s.activate(next)
+	return next.Digest(), nil
+}

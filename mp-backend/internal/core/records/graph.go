@@ -11,8 +11,8 @@ import (
 	"slices"
 	"strings"
 
+	"mpcrm/internal/core/access"
 	"mpcrm/internal/core/metadata"
-	"mpcrm/internal/iam"
 )
 
 // Record is one editable projection of one identity. The baseline and explicit
@@ -186,7 +186,7 @@ func (g *Graph) Clone() *Graph {
 
 // Validate evaluates the shared field codecs for the supplied graph. Required
 // inverse membership can depend on stored rows and is finalized in the transaction.
-func (g *Graph) Validate(p iam.Principal) (map[Ref]Input, error) {
+func (g *Graph) Validate(p access.Principal) (map[Ref]Input, error) {
 	values := make(map[Ref]Input, len(g.order))
 	var problems []error
 	for _, r := range g.order {
@@ -251,10 +251,10 @@ func (g *Graph) FieldChanged(ref Ref, key string) (bool, error) {
 // GraphRepository returns a refreshed projection for every explicitly edited
 // record after commit. A failed or unacknowledged commit leaves the draft intact.
 type GraphRepository interface {
-	WriteGraph(context.Context, iam.Principal, *Graph) (map[Ref]Row, error)
+	WriteGraph(context.Context, access.Principal, *Graph) (map[Ref]Row, error)
 }
 
-func (g *Graph) Save(ctx context.Context, p iam.Principal, repo GraphRepository) error {
+func (g *Graph) Save(ctx context.Context, p access.Principal, repo GraphRepository) error {
 	rows, err := repo.WriteGraph(ctx, p, g.Clone())
 	if err != nil {
 		return err
@@ -306,6 +306,6 @@ func (g *Graph) Save(ctx context.Context, p iam.Principal, repo GraphRepository)
 // BeforeSave must avoid external side effects. Committed is a local notification
 // after acknowledged commit only. Durable external delivery requires an outbox.
 type GraphRules struct {
-	BeforeSave func(context.Context, iam.Principal, *Graph) error
-	Committed  func(iam.Principal, Ref)
+	BeforeSave func(context.Context, access.Principal, *Graph) error
+	Committed  func(access.Principal, Ref)
 }

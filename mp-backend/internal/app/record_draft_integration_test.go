@@ -160,6 +160,19 @@ func testRecordDraftLifecycle(t *testing.T, pool *pgxpool.Pool, owner, other rec
 	assertBusinessCount(0)
 	finalCode := "final-" + id
 	patch(obj{"code": finalCode})
+	// The receipt is written after the whole graph. Reject it in PostgreSQL
+	// to exercise rollback outside the mutation callback.
+	const receipts = "mpcrm_records.command_replays"
+	if _, err := pool.Exec(t.Context(), "ALTER TABLE "+receipts+" ADD CONSTRAINT reject_draft_receipt CHECK (status IS NULL) NOT VALID"); err != nil {
+		t.Fatal(err)
+	}
+	owner.call("POST", path+"/save", rev(), 400, nil)
+	assertBusinessCount(0)
+	if _, err := pool.Exec(t.Context(), "ALTER TABLE "+receipts+" DROP CONSTRAINT reject_draft_receipt"); err != nil {
+		t.Fatal(err)
+	}
+	unchanged()
+	patch(obj{"reference": "edited after receipt rollback"})
 	var saved, retry records.Row
 	owner.call("POST", path+"/save", rev(), 201, &saved)
 	owner.call("POST", path+"/save", rev(), 201, &retry)

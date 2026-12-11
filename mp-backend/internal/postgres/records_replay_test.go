@@ -3,12 +3,16 @@ package postgres
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"testing/fstest"
 
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"mpcrm/internal/api/recordhttp"
+	"mpcrm/internal/core/drafts"
 	"mpcrm/internal/core/records"
 	"mpcrm/internal/iam"
 )
@@ -196,7 +200,7 @@ func TestReplayRechecksIntegrationCredentialAndRowOwnership(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	role, err := repo.Create(ctx, admin, "Role", records.Change{Values: map[string]any{"name": "Writer", "users": []any{map[string]any{"id": actor.SubjectID}}}})
+	role, err := repo.Create(ctx, admin, "Role", records.Change{Values: map[string]any{"name": "Writer", "key": "writer", "users": []any{map[string]any{"id": actor.SubjectID}}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -263,5 +267,29 @@ func TestReplayRechecksIntegrationCredentialAndRowOwnership(t *testing.T) {
 	}
 	if result, err := patch(); !errors.Is(err, iam.ErrInvalidCredential) || result != "" {
 		t.Fatal("revoked credential reached receipt", result, err)
+	}
+}
+
+func TestReplayFailureOutcome(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		ready bool
+		err   error
+		want  drafts.Outcome
+	}{
+		{"disconnect before commit", false, io.ErrUnexpectedEOF, drafts.RolledBack},
+		{"disconnect awaiting commit reply", true, io.ErrUnexpectedEOF, drafts.Unknown},
+		{"commit replied ROLLBACK", true, pgx.ErrTxCommitRollback, drafts.RolledBack},
+		{"deferred constraint failed", true, &pgconn.PgError{Code: "23503", SeverityUnlocalized: "ERROR"}, drafts.RolledBack},
+		{"deferred trigger rejected commit", true, &pgconn.PgError{Code: "P0001", SeverityUnlocalized: "ERROR"}, drafts.RolledBack},
+		{"server reports unknown completion", true, &pgconn.PgError{Code: "40003", SeverityUnlocalized: "ERROR"}, drafts.Unknown},
+		{"server reports unknown transaction resolution", true, &pgconn.PgError{Code: "08007", SeverityUnlocalized: "ERROR"}, drafts.Unknown},
+		{"server stopped", true, &pgconn.PgError{Code: "57P01", SeverityUnlocalized: "FATAL"}, drafts.Unknown},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := replayFailureOutcome(tc.ready, tc.err); got != tc.want {
+				t.Fatalf("outcome = %v, want %v", got, tc.want)
+			}
+		})
 	}
 }

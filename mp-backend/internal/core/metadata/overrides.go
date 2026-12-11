@@ -11,7 +11,7 @@ import (
 	"slices"
 	"strings"
 
-	"mpcrm/internal/jsonutil"
+	"mpcrm/internal/utils/jsonutil"
 )
 
 // Filtering and merging share the same property rules as editor protection.
@@ -133,7 +133,7 @@ func validateObjectInput(d Definitions, object string, patch document) error {
 			fields, _ := patch["fields"].(document)
 			doc, _ := fields[field].(document)
 			if _, present := doc["type"]; present {
-				return fmt.Errorf("/fields/%s/type: expected a field type", field)
+				return AtSourcePath("/fields/"+escapePointer(field)+"/type", fmt.Errorf("expected a field type"))
 			}
 		}
 		if typ == "" {
@@ -144,7 +144,7 @@ func validateObjectInput(d Definitions, object string, patch document) error {
 		}
 		ft, ok := d.FieldTypes[typ]
 		if !ok {
-			return fmt.Errorf("/fields/%s/type: unknown field type %q", field, typ)
+			return AtSourcePath("/fields/"+escapePointer(field)+"/type", fmt.Errorf("unknown field type %q", typ))
 		}
 		for key, raw := range f.Settings {
 			v, err := jsonutil.ParseValue(raw)
@@ -163,7 +163,7 @@ func validateObjectInput(d Definitions, object string, patch document) error {
 				}
 			}
 			if err := validateSetting(ft.Settings, key, v); err != nil {
-				return fmt.Errorf("/fields/%s/settings/%s: %w", field, key, err)
+				return prefixSourcePath("/fields/"+escapePointer(field)+"/settings/"+escapePointer(key), err)
 			}
 		}
 	}
@@ -172,12 +172,12 @@ func validateObjectInput(d Definitions, object string, patch document) error {
 			if _, standard := baseObjectSettings[k]; !standard && before.Settings[k] == nil {
 				_, declared := d.Protection["objects/"+object].Settings["/settings/"+escapePointer(k)]
 				if !declared {
-					return fmt.Errorf("/settings/%s: unknown factory object setting", k)
+					return AtSourcePath("/settings/"+escapePointer(k), fmt.Errorf("unknown factory object setting"))
 				}
 			}
 		}
 		if raw == nil || string(raw) == "null" {
-			return fmt.Errorf("/settings/%s: removal is not allowed", k)
+			return AtSourcePath("/settings/"+escapePointer(k), fmt.Errorf("removal is not allowed"))
 		}
 		if _, ok := baseObjectSettings[k]; ok {
 			v, err := jsonutil.ParseValue(raw)
@@ -185,7 +185,7 @@ func validateObjectInput(d Definitions, object string, patch document) error {
 				return err
 			}
 			if err := validateSetting(baseObjectSettings, k, v); err != nil {
-				return err
+				return prefixSourcePath("/settings/"+escapePointer(k), err)
 			}
 		}
 	}
@@ -259,7 +259,7 @@ func encodeOverride(d document, input json.RawMessage) (json.RawMessage, error) 
 	if d == nil {
 		return nil, nil
 	}
-	raw, err := jsonutil.ParseObject(input)
+	raw, err := parseSourceDocument(input)
 	if err != nil {
 		return nil, err
 	}
@@ -272,6 +272,11 @@ func encodeOverride(d document, input json.RawMessage) (json.RawMessage, error) 
 // NormalizeOverrides returns only replacements that must actually be written
 // through the publisher's journal. A nil map value removes the custom file.
 func NormalizeOverrides(factory, custom fs.FS) (objects, policies map[string]json.RawMessage, err error) {
+	return NormalizeOverridesWithRoleKeys(factory, custom, nil)
+}
+
+// NormalizeOverridesWithRoleKeys writes minimal object ACL replacements under their stable role keys.
+func NormalizeOverridesWithRoleKeys(factory, custom fs.FS, roles RoleKeys) (objects, policies map[string]json.RawMessage, err error) {
 	src, err := readChanges(factory, custom, nil, nil)
 	if err != nil {
 		return nil, nil, err
@@ -294,20 +299,24 @@ func NormalizeOverrides(factory, custom fs.FS) (objects, policies map[string]jso
 			objects[key] = next
 		}
 	}
-	files, err := fs.ReadDir(custom, "acl")
+	files, err := fs.ReadDir(custom, ObjectACLDirectory)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return nil, nil, err
 	}
-	if len(files) == 0 {
+	if len(files) == 0 && len(src.installationObjects) == 0 {
 		return objects, policies, nil
 	}
-	catalog, err := src.compileCatalog()
+	catalog, err := src.compileCatalog(roles)
+	if err != nil {
+		return nil, nil, err
+	}
+	policies, err = catalog.InitialObjectPolicies()
 	if err != nil {
 		return nil, nil, err
 	}
 	for _, file := range files {
 		key := strings.TrimSuffix(file.Name(), ".json")
-		raw, err := readDocument(custom, "acl/"+file.Name())
+		raw, err := readDocument(custom, ObjectACLPath(key))
 		if err != nil {
 			return nil, nil, err
 		}

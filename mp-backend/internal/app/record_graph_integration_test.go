@@ -5,22 +5,24 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/cookiejar"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 	"time"
 
 	"mpcrm/internal/config"
+	"mpcrm/internal/core/drafts"
 	core "mpcrm/internal/core/metadata"
+	"mpcrm/internal/core/metadata/publication"
 	"mpcrm/internal/core/records"
-	"mpcrm/internal/drafts"
 	"mpcrm/internal/iam"
 	"mpcrm/internal/postgres"
+	"mpcrm/internal/redis"
 	"mpcrm/internal/testutil/draftredis"
 	testmetadata "mpcrm/internal/testutil/metadata"
 )
@@ -156,18 +158,22 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 	sessions := iam.NewSessionManager(repo, nil, time.Hour, false)
 	accounts := db.Accounts()
 	client, namespace := draftredis.Client(t)
-	recordsRepo := db.Records(store.Snapshot)
-	draftService := drafts.NewService(drafts.NewRedisStore(client, namespace), recordsRepo)
-	server, err := openHTTP(config.Config{HTTPAddress: "127.0.0.1:0", HTTPTrustedOrigin: graphOrigin}, sessions, webProviders(accounts, sessions, store), recordAPI{drafts: draftService, repository: recordsRepo, keys: accounts, snapshot: store.Snapshot})
-	if err != nil {
-		t.Fatal(err)
+	serve := func(t *testing.T, store *publication.Service) string {
+		t.Helper()
+		recordsRepo := db.Records(store.Snapshot).WithRolePublication(store.PublishPendingRoles)
+		draftService := drafts.NewService(redis.NewDraftStore(client, namespace), recordsRepo)
+		server, err := openHTTP(config.Config{HTTPAddress: "127.0.0.1:0", HTTPTrustedOrigin: graphOrigin}, sessions, webProviders(accounts, sessions, store, recordsRepo), recordAPI{drafts: draftService, repository: recordsRepo, keys: accounts, snapshot: store.Snapshot})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = server.Shutdown(context.Background()) })
+		return "http://" + server.Addr().String()
 	}
-	defer server.Shutdown(context.Background())
 	jar, err := cookiejar.New(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	web := recordHTTPFixture{T: t, addr: "http://" + server.Addr().String(), client: &http.Client{Jar: jar, Timeout: 10 * time.Second}}
+	web := recordHTTPFixture{T: t, addr: serve(t, store), client: &http.Client{Jar: jar, Timeout: 10 * time.Second}}
 	credentials := map[string]string{"login": "graph-admin@example.com", "password": rand.Text()}
 	web.call("POST", "/api/web/iam/register", credentials, 201, nil)
 	var token struct{ CSRFToken string }
@@ -184,6 +190,13 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 		"Ticket": json.RawMessage(`{"fields":{"budget":{"type":"currency"},"team":{"type":"relation"},"tags":{"type":"relation_many"}},"relations":{"team":{"targets":["Team"]},"tags":{"targets":["Tag"]}}}`),
 		"Tag":    json.RawMessage(`{"fields":{"code":{"type":"short_text","settings":{"unique":true}},"tickets":{"type":"relation_many"}},"relations":{"tickets":{"targets":["Ticket"],"inverseOf":"tags"}}}`),
 	}}, 200, nil)
+	for _, object := range []string{"Team", "Ticket", "Tag"} {
+		raw, err := os.ReadFile(filepath.Join(directory, "acl", "objects", object+".json"))
+		if err != nil {
+			t.Fatalf("created %s without an ACL file: %v", object, err)
+		}
+		testmetadata.AssertObjectACL(t, raw, 1, testmetadata.InitialGeneralGrants(), nil)
+	}
 	var key struct{ Token, UserID string }
 	web.call("POST", "/api/web/admin/api-keys", objectMap{"name": "Graph integration", "scopes": []string{"records:read", "records:write"}}, 201, &key)
 	if key.Token == "" {
@@ -193,12 +206,12 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 	public.call("GET", "/api/v1/admin/metadata", nil, 404, nil)
 	public.call("GET", "/api/v1/admin/acl/Ticket", nil, 404, nil)
 	public.call("PUT", "/api/v1/admin/acl/Ticket", objectMap{"grants": []objectMap{}}, 404, nil)
-	var acl records.ObjectACL
+	var acl core.ACLView
 	web.call("GET", "/api/web/admin/acl/Ticket", nil, 200, &acl)
-	if len(acl.AvailableScopes) != 2 || acl.AvailableScopes[0] != "all" || acl.AvailableScopes[1] != "own" || len(grantsForRole(acl, core.GeneralRoleID)) != len(acl.Grants) {
+	if len(acl.AvailableScopes) != 2 || acl.AvailableScopes[0] != "all" || acl.AvailableScopes[1] != "own" || len(grantsForRole(acl.ObjectACL, core.GeneralRoleID)) != len(acl.Grants) {
 		t.Fatal("unexpected initial scope options", acl)
 	}
-	web.call("PUT", "/api/web/admin/acl/Ticket", objectMap{"grants": []objectMap{{"roleId": records.NewID(), "action": "read", "scope": "group"}}}, 400, nil)
+	web.call("PUT", "/api/web/admin/acl/Ticket", objectMap{"revision": acl.Revision, "grants": []objectMap{{"roleId": records.NewID(), "action": "read", "scope": "group"}}}, 400, nil)
 	public.call("GET", public.recordsPath("Ticket"), nil, 403, nil)
 	// General is never implicit for an API subject. Its default delete scope
 	// follows the creator and is narrower than its object-wide read grant.
@@ -214,13 +227,71 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 	web.call("DELETE", fmt.Sprintf("%s/%s/relations/users/User/%s?version=%d", web.recordsPath("Role"), general.ID, key.UserID, assigned.Version), nil, 204, nil)
 	public.call("GET", public.recordsPath("Tag"), nil, 403, nil)
 	var role records.Row
-	web.call("POST", web.recordsPath("Role"), objectMap{"values": objectMap{"name": "Graph operator", "users": []objectMap{{"id": key.UserID}}}}, 201, &role)
+	web.call("POST", web.recordsPath("Role"), objectMap{"values": objectMap{"name": "Missing key"}}, 400, nil)
+	createRole := objectMap{"values": objectMap{"name": "Graph operator", "key": "graphOperator", "users": []objectMap{{"id": key.UserID}}}}
+	web.idempotencyKey = "create-graph-operator"
+	// An unapplied host edit prevents permission publication after the role
+	// transaction commits. The role and its command receipt must survive together.
+	edited := filepath.Join(directory, "definition", "objects", "Ticket.json")
+	clean, err := os.ReadFile(edited)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(edited, append(bytes.Clone(clean), '\n'), 0600); err != nil {
+		t.Fatal(err)
+	}
+	web.call("POST", web.recordsPath("Role"), createRole, 503, nil)
+	pending, err := db.PendingRoleKeys(ctx)
+	if err != nil || len(pending) != 1 || pending["graphOperator"] == "" {
+		t.Fatalf("missing committed role publication: %v %v", pending, err)
+	}
+	public.call("GET", public.recordsPath("Ticket"), nil, 403, nil)
+	if err = os.WriteFile(edited, clean, 0600); err != nil {
+		t.Fatal(err)
+	}
+	web.call("POST", web.recordsPath("Role"), createRole, 201, &role)
+	if role.ID != pending["graphOperator"] {
+		t.Fatalf("retry changed pending role identity: %s", role.ID)
+	}
+	if pending, err = db.PendingRoleKeys(ctx); err != nil || len(pending) != 0 {
+		t.Fatalf("unconsumed role marker: %v %v", pending, err)
+	}
+
+	var replayedRole records.Row
+	web.call("POST", web.recordsPath("Role"), createRole, 201, &replayedRole)
+	web.idempotencyKey = ""
+	if role.ID != replayedRole.ID {
+		t.Fatal("role initialization did not retain its command receipt")
+	}
+	for _, object := range []string{"Team", "Ticket", "Tag"} {
+		raw, err := os.ReadFile(filepath.Join(directory, "acl", "objects", object+".json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		testmetadata.AssertObjectACL(t, raw, 2, testmetadata.InitialGeneralGrants(), map[string]any{"graphOperator": testmetadata.InitialGeneralGrants()})
+	}
+
+	if role.Values["key"] != "graphOperator" || general.Values["key"] != "general" {
+		t.Fatal("role keys missing from records")
+	}
+	web.call("POST", web.recordsPath("Role"), objectMap{"values": objectMap{"name": "Duplicate key", "key": "graphOperator"}}, 400, nil)
+	web.call("PATCH", web.recordsPath("Role")+"/"+role.ID, objectMap{"version": role.Version, "values": objectMap{"key": "changed", "name": "Must roll back"}}, 403, nil)
+	if saved := web.get("Role", role.ID); saved.Version != role.Version || saved.Values["name"] != "Graph operator" || saved.Values["key"] != "graphOperator" {
+		t.Fatalf("forbidden PATCH changed role: %#v", saved)
+	}
+	web.call("PATCH", web.recordsPath("Role")+"/"+role.ID, objectMap{"version": role.Version, "values": objectMap{"name": "Graph manager"}}, 200, nil)
+	graphActions := []string{"create", "read", "update", "delete", "relate", "assign"}
+	graphPolicy := map[string]any{}
+	for _, action := range graphActions {
+		graphPolicy[action] = map[string]any{"all": map[string]any{}}
+	}
 	for _, obj := range []string{"Team", "Ticket", "Tag"} {
-		grants := append([]records.RoleGrant{}, acl.Grants...)
-		for _, action := range []string{"create", "read", "update", "delete", "relate", "assign"} {
+		web.call("GET", "/api/web/admin/acl/"+obj, nil, 200, &acl)
+		grants := append([]records.RoleGrant{}, grantsForRole(acl.ObjectACL, core.GeneralRoleID)...)
+		for _, action := range graphActions {
 			grants = append(grants, records.RoleGrant{RoleID: role.ID, Action: action, Scope: "all"})
 		}
-		web.call("PUT", "/api/web/admin/acl/"+obj, objectMap{"ownerField": acl.OwnerField, "grants": grants}, 204, nil)
+		web.call("PUT", "/api/web/admin/acl/"+obj, objectMap{"revision": acl.Revision, "ownerField": acl.OwnerField, "grants": grants}, 204, nil)
 		var saved records.ObjectACL
 		web.call("GET", "/api/web/admin/acl/"+obj, nil, 200, &saved)
 		if len(grantsForRole(saved, role.ID)) != 6 {
@@ -228,29 +299,40 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 		}
 	}
 	// Reload from the installation files and prove that the rejected grant did
-	// not leave a second source of authority. A policy reset removes its file.
+	// not leave a second source of authority. Only a factory override can disappear on reset.
 	restarted := databaseCatalogService(directory, state, db)
 	if err := restarted.Publish(ctx); err != nil || restarted.Snapshot().Digest() != store.Snapshot().Digest() {
 		t.Fatalf("reopen published installation: %v", err)
 	}
 	for _, object := range []string{"Team", "Ticket", "Tag"} {
-		if info, err := os.Stat(filepath.Join(directory, "acl", object+".json")); err != nil || !info.Mode().IsRegular() {
-			t.Fatalf("saved ACL file for %s: %v", object, err)
+		raw, err := os.ReadFile(filepath.Join(directory, "acl", "objects", object+".json"))
+		if err != nil {
+			t.Fatal(err)
 		}
+		testmetadata.AssertObjectACL(t, raw, 3, testmetadata.InitialGeneralGrants(), map[string]any{"graphOperator": graphPolicy})
 		policy, ok := restarted.Snapshot().ObjectACL(object)
 		if !ok || len(grantsForRole(policy, role.ID)) != 6 {
 			t.Fatalf("reloaded ACL for %s: %#v", object, policy)
 		}
 	}
-	var factoryUser records.ObjectACL
+	var factoryUser, modified core.ACLView
 	web.call("GET", "/api/web/admin/acl/User", nil, 200, &factoryUser)
-	modified := factoryUser
-	modified.Grants = append(append([]records.RoleGrant{}, modified.Grants...), records.RoleGrant{RoleID: role.ID, Action: "read", Scope: "all"})
+	web.call("GET", "/api/web/admin/acl/User", nil, 200, &modified)
+	modified.Grants = append(grantsForRole(modified.ObjectACL, core.GeneralRoleID), records.RoleGrant{RoleID: role.ID, Action: "read", Scope: "all"})
 	web.call("PUT", "/api/web/admin/acl/User", modified, 204, nil)
-	web.call("PUT", "/api/web/admin/acl/User", factoryUser, 204, nil)
-	if _, err := os.Stat(filepath.Join(directory, "acl", "User.json")); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("restoring factory ACL should remove User.json: %v", err)
+	web.call("PUT", "/api/web/admin/acl/User", factoryUser, 409, nil)
+	var currentPolicy core.ACLView
+	web.call("GET", "/api/web/admin/acl/User", nil, 200, &currentPolicy)
+	if currentPolicy.Revision == factoryUser.Revision || len(grantsForRole(currentPolicy.ObjectACL, role.ID)) != 1 {
+		t.Fatal("stale policy replaced the accepted grant", currentPolicy)
 	}
+	factoryUser.Revision = currentPolicy.Revision
+	web.call("PUT", "/api/web/admin/acl/User", factoryUser, 204, nil)
+	rawUser, err := os.ReadFile(filepath.Join(directory, "acl", "objects", "User.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	testmetadata.AssertObjectACL(t, rawUser, 4, testmetadata.InitialGeneralGrants(), map[string]any{"graphOperator": testmetadata.InitialGeneralGrants()})
 	// The same key belongs to distinct actors on these transports. Simulate
 	// losing the first response and compare the UUID from the retried POST.
 	var prior string
@@ -415,10 +497,18 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 	web.call("GET", web.recordsPath("Tag")+"/"+g.first, nil, 404, nil)
 	// A blur on an unrelated field must remain possible for an old incomplete
 	// row, including when a freshly required field still contains SQL NULL.
+	aclFile := filepath.Join(directory, "acl", "objects", "Tag.json")
+	beforeField, err := os.ReadFile(aclFile)
+	if err != nil {
+		t.Fatal(err)
+	}
 	web.call("GET", manager, nil, 200, &catalog)
 	web.call("POST", manager, objectMap{"revision": catalog.Revision, "objects": map[string]json.RawMessage{
 		"Tag": json.RawMessage(`{"fields":{"reference":{"type":"short_text","settings":{"required":true}},"code":{"type":"short_text","settings":{"unique":true}},"tickets":{"type":"relation_many"}},"relations":{"tickets":{"targets":["Ticket"],"inverseOf":"tags"}}}`),
 	}}, 200, nil)
+	if afterField, err := os.ReadFile(aclFile); err != nil || !bytes.Equal(afterField, beforeField) {
+		t.Fatalf("adding a field rewrote the object's ACL: %v, %s", err, afterField)
+	}
 	for _, client := range []recordHTTPFixture{web, public} {
 		legacy := client.get("Tag", g.last)
 		if len(legacy.Warnings) != 1 || legacy.Warnings[0].ID != g.last || legacy.Warnings[0].Field != "reference" || legacy.Warnings[0].Code != "required" {
@@ -450,25 +540,44 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 			}
 		}
 	}
-	var tagPolicy records.ObjectACL
+	var tagPolicy core.ACLView
 	web.call("GET", "/api/web/admin/acl/Tag", nil, 200, &tagPolicy)
 	for i := range tagPolicy.Grants {
 		r := &tagPolicy.Grants[i]
 		if r.RoleID == role.ID && r.Action == "read" {
-			r.FieldAccess = map[string]bool{"reference": false}
+			r.FieldAccess = map[string]core.AccessLevel{"reference": core.AccessNone}
 		}
 	}
 	web.call("PUT", "/api/web/admin/acl/Tag", tagPolicy, 204, nil)
+	var deniedFile struct {
+		GraphOperator struct {
+			Read struct {
+				All struct{ FieldAccess map[string]string }
+			}
+		}
+	}
+	withDeny, err := os.ReadFile(aclFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	testmetadata.ObjectACLBody(t, withDeny, 4)
+	if json.Unmarshal(withDeny, &deniedFile) != nil || len(deniedFile.GraphOperator.Read.All.FieldAccess) != 1 || deniedFile.GraphOperator.Read.All.FieldAccess["reference"] != "none" {
+		t.Fatalf("explicit denial missing from saved ACL: %v, %s", err, withDeny)
+	}
 	hidden := public.get("Tag", g.last)
 	if _, ok := hidden.Values["reference"]; ok || len(hidden.Warnings) != 0 {
 		t.Fatal("hidden required field leaked through its warning", hidden)
 	}
+	web.call("GET", "/api/web/admin/acl/Tag", nil, 200, &tagPolicy)
 	for i := range tagPolicy.Grants {
 		if tagPolicy.Grants[i].RoleID == role.ID && tagPolicy.Grants[i].Action == "read" {
 			tagPolicy.Grants[i].FieldAccess = nil
 		}
 	}
 	web.call("PUT", "/api/web/admin/acl/Tag", tagPolicy, 204, nil)
+	if reset, err := os.ReadFile(aclFile); err != nil || !reflect.DeepEqual(testmetadata.ObjectACLBody(t, reset, 5), testmetadata.ObjectACLBody(t, beforeField, 3)) {
+		t.Fatalf("restoring inheritance left an ACL entry: %v, %s", err, reset)
+	}
 	stored := public.get("Tag", g.last)
 	public.call("PATCH", public.recordsPath("Tag")+"/"+stored.ID, objectMap{"version": stored.Version, "values": objectMap{"reference": "filled"}}, 200, nil)
 	if warnings := public.get("Tag", g.last).Warnings; len(warnings) != 0 {
@@ -476,4 +585,133 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 	}
 
 	t.Run("stateful drafts", func(t *testing.T) { testRecordDraftsOverHTTP(t, pool, web, public) })
+	t.Run("explicitly disabled General survives a missing policy source", func(t *testing.T) {
+		const route = "/api/web/admin/acl/Team"
+		var team core.ACLView
+		web.call("GET", route, nil, 200, &team)
+		team.Grants = grantsForRole(team.ObjectACL, role.ID)
+		web.call("PUT", route, team, 204, nil)
+		path := filepath.Join(directory, "acl", "objects", "Team.json")
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		testmetadata.AssertObjectACL(t, raw, 4, map[string]any{}, map[string]any{"graphOperator": graphPolicy})
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+		recovered := databaseCatalogService(directory, state, db)
+		if err := recovered.Publish(ctx); err != nil {
+			t.Fatal(err)
+		}
+		after, err := os.ReadFile(path)
+		if err != nil || !bytes.Equal(raw, after) {
+			t.Fatalf("missing accepted ACL was not restored verbatim: %s (%v)", after, err)
+		}
+		effective, ok := recovered.Snapshot().ObjectACL("Team")
+		if !ok || len(grantsForRole(effective, core.GeneralRoleID)) != 0 || len(grantsForRole(effective, role.ID)) != 6 {
+			t.Fatalf("recovery changed permissions: %#v", effective)
+		}
+	})
+
+	t.Run("only an administrator can initialize a related role in a draft", func(t *testing.T) {
+		web, public := web, public
+		web.T, public.T = t, t
+		var catalog struct{ Revision string }
+		web.call("GET", manager, nil, 200, &catalog)
+		web.call("POST", manager, objectMap{"revision": catalog.Revision, "objects": map[string]json.RawMessage{
+			"RoleEnvelope": json.RawMessage(`{"fields":{"role":{"type":"relation"}},"relations":{"role":{"targets":["Role"]}}}`),
+		}}, 200, nil)
+		def, err := os.ReadFile(filepath.Join(directory, "acl", "objects", "RoleEnvelope.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		testmetadata.AssertObjectACL(t, def, 1, testmetadata.InitialGeneralGrants(), map[string]any{"graphOperator": testmetadata.InitialGeneralGrants()})
+		roleID := records.NewID()
+		change := objectMap{"revision": 1, "values": objectMap{"name": "With new role", "roleId": roleID}, "related": []objectMap{{"object": "Role", "id": roleID, "values": objectMap{"name": "Nested Role", "key": "nestedRole"}}}}
+		public.call("PATCH", public.recordsPath("RoleEnvelope")+"/drafts/"+public.draft("RoleEnvelope"), change, 403, nil)
+		id := web.draft("RoleEnvelope")
+		route := web.recordsPath("RoleEnvelope") + "/drafts/" + id
+		var patched struct{ Revision int64 }
+		web.call("PATCH", route, change, 200, &patched)
+		var saved, again records.Row
+		web.call("POST", route+"/save", objectMap{"revision": patched.Revision}, 201, &saved)
+		web.call("POST", route+"/save", objectMap{"revision": patched.Revision}, 201, &again)
+		if saved.ID != id || again.ID != id || again.Values["roleId"] != roleID {
+			t.Fatalf("unexpected draft replay: %#v", again)
+		}
+		if pending, err := db.PendingRoleKeys(ctx); err != nil || len(pending) != 0 {
+			t.Fatalf("orphaned pending role %v (%v)", pending, err)
+		}
+		raw, err := os.ReadFile(filepath.Join(directory, "acl", "objects", "RoleEnvelope.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		testmetadata.AssertObjectACL(t, raw, 2, testmetadata.InitialGeneralGrants(), map[string]any{"graphOperator": testmetadata.InitialGeneralGrants(), "nestedRole": testmetadata.InitialGeneralGrants()})
+	})
+
+	t.Run("human administrator edits materialized role", func(t *testing.T) {
+		web := web
+		web.T = t
+		const route = "/api/web/admin/acl/roles/general"
+		var view struct {
+			Revision   string            `json:"revision"`
+			Definition core.RoleTemplate `json:"definition"`
+		}
+		web.call("GET", route, nil, 200, &view)
+		if view.Revision == "" || view.Definition.Objects.Actions["read"] != "all" {
+			t.Fatalf("unexpected materialized General definition: %#v", view)
+		}
+		if raw, err := os.ReadFile(filepath.Join(directory, core.RoleDefinitionPath("general"))); err != nil || len(raw) == 0 {
+			t.Fatal("missing materialized General file", err)
+		}
+		public.call("GET", "/api/v1/admin/acl/roles/general", nil, 404, nil)
+		withoutCSRF := web
+		withoutCSRF.csrf = ""
+		withoutCSRF.call("PUT", route, view, 403, nil)
+		web.call("PUT", route, objectMap{"revision": view.Revision, "definition": view.Definition, core.RoleFactoryBaseKey: view.Definition}, 400, nil)
+		view.Definition.Objects.Actions["archive"] = "own"
+		web.call("PUT", route, view, 204, nil)
+		web.call("PUT", route, view, 409, nil)
+		var child records.Row
+		command := objectMap{"values": objectMap{"name": "From edited General", "key": "fromEditedGeneral"}}
+		web.idempotencyKey = "role-created-before-restart"
+		current, err := os.ReadFile(edited)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = os.WriteFile(edited, append(bytes.Clone(current), '\n'), 0600); err != nil {
+			t.Fatal(err)
+		}
+		web.call("POST", web.recordsPath("Role"), command, 503, nil)
+		pending, err := db.PendingRoleKeys(ctx)
+		if err != nil || len(pending) != 1 || pending["fromEditedGeneral"] == "" {
+			t.Fatalf("missing role before restart: %v %v", pending, err)
+		}
+		if err = os.WriteFile(edited, current, 0600); err != nil {
+			t.Fatal(err)
+		}
+		// Simulate a process restart after commit and before the role's ACL publication.
+		cold := databaseCatalogService(directory, state, db)
+		if err = cold.Publish(ctx); err != nil {
+			t.Fatal(err)
+		}
+		web.addr = serve(t, cold)
+		web.call("POST", web.recordsPath("Role"), command, 201, &child)
+		if child.ID != pending["fromEditedGeneral"] {
+			t.Fatalf("restarted server returned a different role: %s", child.ID)
+		}
+		web.idempotencyKey = ""
+		var copy struct{ Definition core.RoleTemplate }
+		web.call("GET", "/api/web/admin/acl/roles/fromEditedGeneral", nil, 200, &copy)
+		if !reflect.DeepEqual(view.Definition, copy.Definition) {
+			t.Fatalf("new role did not copy accepted definition: %#v", copy.Definition)
+		}
+		var old struct{ Definition core.RoleTemplate }
+		web.call("GET", "/api/web/admin/acl/roles/graphOperator", nil, 200, &old)
+		if old.Definition.Objects.Actions["archive"] != "none" {
+			t.Fatalf("editing General rewrote an existing materialized role: %#v", old.Definition)
+		}
+	})
+
 }

@@ -1,6 +1,6 @@
 package metadata
 
-import "mpcrm/internal/jsonutil"
+import "mpcrm/internal/utils/jsonutil"
 
 // A compiled field setting may use the full independent JSON value budget.
 // Its receipt wraps it in Definitions, the objects map, an Object, its fields

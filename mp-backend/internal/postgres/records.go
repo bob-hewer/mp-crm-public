@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"mpcrm/internal/core/access"
 	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
 	"mpcrm/internal/core/schema"
@@ -53,15 +54,19 @@ ALTER TABLE `+accountRegistration+` ALTER COLUMN record_lifecycle_store SET NOT 
 	if missing {
 		return errors.New("incomplete record lifecycle storage")
 	}
-	return reconcileRecordReplays(ctx, tx)
+	if err := reconcileRecordReplays(ctx, tx); err != nil {
+		return err
+	}
+	return reconcileRolePublication(ctx, tx)
 }
 
 type RecordRepository struct {
-	rules       records.GraphRules
-	transaction *recordTx
-	pool        *pgxpool.Pool
-	snapshot    func() *metadata.Catalog
-	models      *atomic.Pointer[recordModel]
+	publishRoles func(context.Context) error
+	rules        records.GraphRules
+	transaction  *recordTx
+	pool         *pgxpool.Pool
+	snapshot     func() *metadata.Catalog
+	models       *atomic.Pointer[recordModel]
 }
 type recordModel struct {
 	cat       *metadata.Catalog
@@ -98,16 +103,27 @@ func (s *Service) Records(snapshot func() *metadata.Catalog) *RecordRepository {
 	return &RecordRepository{pool: s.sessionPool, snapshot: snapshot, models: &s.recordModel}
 }
 
+// WithRolePublication binds the installation's publisher. Without it a Role
+// creation fails in the record transaction, before it can create an identity.
+func (r *RecordRepository) WithRolePublication(publish func(context.Context) error) *RecordRepository {
+	next := *r
+	next.publishRoles = publish
+	return &next
+}
+
 type recordTx struct {
-	rules       records.GraphRules
-	afterCommit []func()
+	rolePublisher bool
+	pendingRoles  bool
+	replayKey     string
+	rules         records.GraphRules
+	afterCommit   []func()
 	pgx.Tx
 	ctx context.Context
 	*recordModel
 	actor       iam.Principal
-	membership  *actorMembership
+	membership  *access.Membership
 	permissions map[[2]string]bool
-	decisions   map[string]recordACLDecision
+	decisions   map[string]metadata.RecordAccess
 }
 
 func (r *RecordRepository) run(ctx context.Context, p iam.Principal, op func(*recordTx) error) error {
@@ -132,13 +148,19 @@ func (r *RecordRepository) runOnce(ctx context.Context, p iam.Principal, op func
 		if model == nil {
 			return records.ErrUnavailable
 		}
-		t = &recordTx{Tx: tx, ctx: ctx, recordModel: model, actor: p, rules: r.rules, permissions: make(map[[2]string]bool), decisions: make(map[string]recordACLDecision)}
+		t = &recordTx{rolePublisher: r.publishRoles != nil, Tx: tx, ctx: ctx, recordModel: model, actor: p, rules: r.rules, permissions: make(map[[2]string]bool), decisions: make(map[string]metadata.RecordAccess)}
 		return op(t)
 	})
 	if err == nil {
 		for _, notify := range t.afterCommit {
 			notify()
 		}
+		if t.pendingRoles {
+			if err := r.publishRoles(ctx); err != nil {
+				return &rolePublicationError{cause: err}
+			}
+		}
+
 	}
 	return err
 }
@@ -175,10 +197,7 @@ func (t *recordTx) allow(object, action string) error {
 	if err != nil {
 		return err
 	}
-	if (object == "Group" || object == "Role") && action != "read" && !d.Admin {
-		return records.ErrForbidden
-	}
-	if !d.permits(action, anyScope, "") {
+	if !d.AllowsObject(object, action) {
 		return records.ErrForbidden
 	}
 	t.permissions[[2]string{object, action}] = true

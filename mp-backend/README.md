@@ -1,6 +1,6 @@
 # MP CRM Go control interface
 
-One `mpcrm` binary runs the application or sends a command to a running instance over a private Unix socket. Linux and WSL are supported. Server startup requires working PostgreSQL and Redis connections and, when HTTP is explicitly enabled, a free listener port. Help, completion and offline status work without credentials or network services. The daemon verifies and applies compatible CRM schema migrations at startup. No business workers start.
+One `mpcrm` binary runs the application or sends a command to a running instance over a private Unix socket. Linux and WSL are supported. Server startup requires working PostgreSQL and Redis connections and, when HTTP is explicitly enabled, a free listener port. Help, completion and offline status work without credentials or network services. The daemon verifies and applies compatible CRM schema migrations at startup. A background worker repairs missing file copies.
 
 ## Development container
 
@@ -38,18 +38,28 @@ The three session settings are optional. A root `.env` copied from the template 
 | `REDIS_HOST`, `REDIS_PORT`, `REDIS_PASSWORD` | Redis endpoint defaults to `redis:6379`. The password is required |
 | `MP_CRM_HOST` | Hostname accepted by Caddy, defaults to `localhost`. Supply only the host, without scheme, port or path |
 | `HTTP_PORT` | Host port published by Caddy on loopback, defaults to `3200` |
-| `METADATA_DIR` | Optional instance metadata directory. Set an explicit existing path to override discovery. Compose uses `/data/mpcrm/custom/metadata`, a native checkout uses `mpcrm-data/custom/metadata` and a standalone process with no directory uses factory definitions. |
+| `METADATA_DIR` | Optional instance metadata directory. Set an explicit existing path to override discovery. Compose uses `/data/mpcrm/custom/metadata`, a native checkout uses `mpcrm-data/custom/metadata` and a standalone process uses a private custom metadata directory under its installation state. |
 | `SESSION_TTL_MINUTES` | Positive whole number of minutes, default `1440`. Determines the lifetime of newly issued sessions. |
 | `SESSION_IDLE_MINUTES` | Nonnegative whole number of minutes, default `60`. Reserved for a future PIN prompt. It does not expire or lock sessions today. |
 | `SESSION_SLIDING_EXPIRATION` | `true` (default) or `false`. A sliding session renews from its latest activity. A fixed session expires relative to issuance. |
 | `HTTP_ENABLED` | Native Go daemon HTTP switch, defaults to false. The Compose server sets it to true |
 | `HTTP_TRUSTED_ORIGIN` | Optional exact public origin for browser mutations, for example `https://crm.example.com` behind TLS termination |
+| `HTTP_TRUSTED_PROXY` | Optional immediate proxy allowed to supply a verified client IP. The native default is the direct peer and Compose uses Caddy. See [proxy configuration](../docs/architecture/AUTHENTICATION.md#client-address-behind-a-proxy). |
+| `LOGIN_ACCOUNT_ATTEMPTS`, `LOGIN_IP_INITIAL_ATTEMPTS`, `LOGIN_IP_AFTER_HOUR_ATTEMPTS`, `LOGIN_IP_AFTER_DAY_ATTEMPTS` | Optional thresholds for consecutive failed sign-ins. See [defaults, escalation and reset](../docs/architecture/AUTHENTICATION.md#password-sign-in-limits-in-go). |
 
 For example, adding just `SESSION_SLIDING_EXPIRATION=false` uses the default one-day lifetime measured from sign-in. Existing sessions keep the policy under which they were issued. See [session storage and renewal](../docs/ARCHITECTURE.md#durable-browser-sessions) for minute rounding and cache recovery.
 
-With the default configuration the browser API is available at `http://localhost:3200`. Set up the first administrator before exposing a new installation to other people. The preinstalled System user can never sign in and does not occupy that slot. Register and then sign in using the [web IAM contract](../docs/ARCHITECTURE.md#browser-and-integration-api-contracts). The anonymous entry state changes from `setup_required` to `login_required` after setup. An anonymous `GET /api/web/iam/session` returns 401. Administrators issue integration keys through the web API and assign roles to their API users. Both record APIs are enabled with HTTP. Configure [object permissions and ownership](../docs/architecture/ACL.md) to grant data access to ordinary users and keys. The public API has no structure-management routes. See the [record API](../docs/architecture/RECORDS.md#go-record-api) for draft IDs, atomic saves and link operations.
+With the default configuration the browser API is available at `http://localhost:3200`. Set up the first administrator before exposing a new installation to other people. The preinstalled System user can never sign in and does not occupy that slot. Register and then sign in using the [web IAM contract](../docs/ARCHITECTURE.md#browser-and-integration-api-contracts). The anonymous entry state changes from `setup_required` to `login_required` after setup. An anonymous `GET /api/web/iam/session` returns 401. Authorized operators issue integration keys through the web API. A human administrator assigns roles to their API users. Both record APIs are enabled with HTTP. Configure [object permissions and ownership](../docs/architecture/ACL.md) to grant data access to ordinary users and keys. The public API has no structure-management routes. See the [record API](../docs/architecture/RECORDS.md#go-record-api) for draft IDs, atomic saves and link operations.
 
 Use `mpcrm status` for the daemon itself. Use `mpcrm postgres status` or `mpcrm redis status` for an up-to-date connection check. A failed service probe exits nonzero.
+
+### Background jobs
+
+See [background jobs](../docs/architecture/GO_JOBS.md) for queue groups, cron and recovery, and the [web API](../docs/architecture/GO_JOBS_API.md) for administration and running bulk imports and exports. The daemon runs jobs in its own process. Use `mpcrm jobs status` for a summary or `mpcrm jobs status bulk` for mass operations.
+
+### File storage
+
+See the [file storage guide](../docs/architecture/GO_STORAGE.md) for upload and download, administrator endpoints, adapter settings and disaster recovery. Run `mpcrm storage status` to inspect all assignments and `mpcrm storage status logs` to inspect one. Automated database backups and log rotation are separate from storing an artifact.
 
 ### Session storage recovery
 
@@ -61,7 +71,7 @@ Automated backups, backup selection and importing a logical dump with new Postgr
 
 ### Custom files and persistent data
 
-A signed-in administrator can use the [web metadata manager](../docs/architecture/GO_METADATA.md#saving-an-object). Saving publishes object definitions under `./mpcrm-data/custom/metadata/definition/objects/` and [record access policies](../docs/architecture/ACL.md#managing-a-policy) under `./mpcrm-data/custom/metadata/acl/`. Each file belongs to one object. Factory properties with no local change stay inherited. For native installations, the daemon needs write access to these two directories. Running solely with embedded definitions permits reads but cannot save an instance file.
+A signed-in administrator can use the [web metadata manager](../docs/architecture/GO_METADATA.md#saving-an-object). Saving publishes object definitions under `./mpcrm-data/custom/metadata/definition/objects/` and [record access policies](../docs/architecture/ACL.md#managing-a-policy) under `./mpcrm-data/custom/metadata/acl/objects/`. Each file belongs to one object. Factory properties with no local change stay inherited. The daemon also needs write access to role and resource ACLs in the instance directory. The [role lifecycle](../docs/architecture/ACL.md#role-templates-creation-and-migration) describes initialization, editing and upgrades.
 
 The private control socket offers the same publication mechanism to a trusted local operator. `mpcrm metadata view` shows available properties and permissions. `mpcrm metadata save <digest> '<object-map-json>'` saves one or more complete instance documents. For example, the object map `{"Note":{"fields":{"body":{"type":"long_text"}}}}` creates a Note object with the default audit fields. `mpcrm metadata status` prints the active digest. After editing files directly on the host, use `mpcrm metadata apply` to validate and publish them. Avoid editing the same files while a save is in progress. A rejected candidate does not become active. A failed startup publication prevents serving.
 
@@ -71,7 +81,7 @@ Keep the metadata installation marker under `$XDG_STATE_HOME/mpcrm/metadata` (by
 
 Database ports are published only on 127.0.0.1. To avoid collisions, set `POSTGRES_PORT` and `REDIS_PUBLISH_PORT` per checkout, or use `0` for Docker-assigned ports. With default internal ports, `docker compose port db 5432` and `docker compose port redis 6379` show the host addresses. On an empty PostgreSQL volume, initialization creates the database named by `DB_NAME` and makes the login from `DB_USER` its owner. This login authenticates with `DB_PASSWORD` and has no cluster superuser privileges. Rotate its password in PostgreSQL before updating the matching setting.
 
-`mpcrm` is installed in the container PATH. Run `docker compose exec server mpcrm shutdown` to stream graceful application shutdown. Only the server exits. PostgreSQL and Redis stay available. There is no dedicated job worker.
+`mpcrm` is installed in the container PATH. Run `docker compose exec server mpcrm shutdown` to stream graceful application shutdown. Only the server exits. PostgreSQL and Redis stay available. The file repair worker runs in the daemon process.
 
 To check dependency installation from scratch, run `docker compose build --pull --no-cache install`. The build verifies the toolchain version against `go.mod` and compiles the CLI offline after downloading dependencies. The isolated suite `bash scripts/dev/test-go-container.sh` exercises the Compose lifecycle, file persistence and offline Go tests. It uses Python 3 on the test host to check structured output.
 
@@ -124,6 +134,6 @@ go test -race -count=1 ./...
 go test -v -count=1 ./cmd
 ```
 
-With `MPCRM_TEST_METADATA_DATABASE_URL` set to a disposable PostgreSQL cluster, `go test -race -count=1 ./internal/migrations ./internal/postgres ./internal/app` also exercises migration integrity, registration, real browser login, metadata publication and record graph transactions. Set `MPCRM_TEST_DRAFT_REDIS_URL` to a disposable Redis URL as well to exercise the record and draft lifecycle through both authenticated HTTP APIs. Include `./internal/drafts` to verify revision checks and expiry against Redis. Each test uses a separate Redis key namespace. The test role needs `CREATEDB`. Each database test creates and removes its own database.
+With `MPCRM_TEST_METADATA_DATABASE_URL` set to a disposable PostgreSQL cluster, `go test -race -count=1 ./internal/migrations ./internal/postgres ./internal/app` also exercises migration integrity, registration, real browser login, metadata publication and record graph transactions. Set `MPCRM_TEST_DRAFT_REDIS_URL` to a disposable Redis URL as well to exercise the record and draft lifecycle through both authenticated HTTP APIs. Include `./internal/core/drafts` for the draft workflow and `./internal/redis` to verify revision checks and expiry against Redis. Each test uses a separate Redis key namespace. The test role needs `CREATEDB`. Each database test creates and removes its own database.
 
 Offline tests cover local commands, the TCP listener and the Unix control protocol. The Compose integration suite also runs `go test -count=1 ./cmd -services` against its fixture databases in an isolated container. With isolated PostgreSQL and Redis, `MPCRM_TEST_SESSION_STORAGE=1 go test -count=1 ./internal/app ./internal/postgres ./internal/redis` exercises real persistence, restart recovery, cache expiry and revocation. These tests write fixture sessions. The CLI process tests exercise foreground and detached startup, failed credentials, HTTP bind conflicts, signals and shutdown.
