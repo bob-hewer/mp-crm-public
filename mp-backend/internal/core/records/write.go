@@ -115,6 +115,20 @@ func DecodeValues(c *metadata.Catalog, p iam.Principal, object string, values ma
 }
 
 func DecodeValuesFor(c *metadata.Catalog, p iam.Principal, ref Ref, values map[string]any, create bool) (Input, error) {
+	in, err := decodeCommand(c, p, ref, values, create, create)
+	if err != nil {
+		return Input{}, err
+	}
+	return in, nil
+}
+
+// DecodeDraftValues validates the explicitly edited fields of an incomplete
+// record. Only preview may use a partial result alongside field diagnostics.
+func DecodeDraftValues(c *metadata.Catalog, p iam.Principal, ref Ref, values map[string]any, create bool) (Input, error) {
+	return decodeCommand(c, p, ref, values, create, false)
+}
+
+func decodeCommand(c *metadata.Catalog, p iam.Principal, ref Ref, values map[string]any, create, checkMissing bool) (Input, error) {
 	fields, ok := c.RecordFields(ref.Object)
 	if !ok {
 		return Input{}, ErrNotFound
@@ -134,7 +148,7 @@ func DecodeValuesFor(c *metadata.Catalog, p iam.Principal, ref Ref, values map[s
 		can := writable(c, p, ref.Object, key, f, t, create)
 		if !supplied {
 			// Either end of a new edge may supply a required relation in this graph.
-			if create && UnconditionallyRequired(f) && t.Relation == "" && !flag(f, "archived") && !flag(f, "deleted") {
+			if checkMissing && UnconditionallyRequired(f) && t.Relation == "" && !flag(f, "archived") && !flag(f, "deleted") {
 				if !can {
 					// The actor cannot repair or receive details about this
 					// field. Its write restriction is not a source of data.
@@ -166,7 +180,7 @@ func DecodeValuesFor(c *metadata.Catalog, p iam.Principal, ref Ref, values map[s
 		}
 	}
 	if len(issues) != 0 {
-		return Input{}, WithRecord(errors.Join(issues...), ref)
+		return out, WithRecord(errors.Join(issues...), ref)
 	}
 	return out, nil
 }

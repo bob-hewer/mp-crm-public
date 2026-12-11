@@ -1,6 +1,6 @@
 # Testing MP CRM
 
-For CLI changes, run the [Go module checks](../mp-backend/README.md#verification), including process tests over real Unix sockets. The same guide describes the disposable PostgreSQL fixture for Go metadata publication, migration, browser accounts and atomic record graph integration tests. To exercise the Go backend with PostgreSQL and Redis, use the [Go development container](../mp-backend/README.md#development-container). For the React client, run the [focused frontend checks](../mp-frontend/README.md#checks). The pnpm preflight and Compose deployment drills below target the [Python/Vue checkout](../README.md#quick-start).
+For CLI changes, run the [Go module checks](../mp-backend/README.md#verification), including process tests over real Unix sockets. The same guide describes the disposable PostgreSQL fixture for Go metadata, accounts and record transactions. The draft HTTP integration tests also use a disposable Redis namespace. To exercise the Go backend with PostgreSQL and Redis, use the [Go development container](../mp-backend/README.md#development-container). For the React client, run the [focused frontend checks](../mp-frontend/README.md#checks). The pnpm preflight and Compose deployment drills below target the [Python/Vue checkout](../README.md#quick-start).
 
 ## General Guidelines
 

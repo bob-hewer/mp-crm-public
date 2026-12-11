@@ -61,38 +61,23 @@ func (r *RecordRepository) Create(ctx context.Context, p iam.Principal, obj stri
 	if cmd.ID == "" {
 		cmd.ID = records.NewID()
 	}
-	return r.save(ctx, p, records.Ref{Object: obj, ID: cmd.ID}, cmd, true)
+	return r.save(ctx, p, records.Ref{Object: obj, ID: cmd.ID}, cmd)
 }
 func (r *RecordRepository) Update(ctx context.Context, p iam.Principal, obj, id string, cmd records.Change) (records.Row, error) {
 	if cmd.ID != "" || cmd.Version < 1 {
 		return records.Row{}, records.ErrInvalid
 	}
-	return r.save(ctx, p, records.Ref{Object: obj, ID: id}, cmd, false)
+	return r.save(ctx, p, records.Ref{Object: obj, ID: id}, cmd)
 }
-func (r *RecordRepository) save(ctx context.Context, p iam.Principal, root records.Ref, cmd records.Change, create bool) (records.Row, error) {
+func (r *RecordRepository) save(ctx context.Context, p iam.Principal, root records.Ref, cmd records.Change) (records.Row, error) {
 	if !records.ValidID(root.ID) || len(cmd.Related) > records.MaxRelated {
 		return records.Row{}, records.ErrInvalid
 	}
 	var result records.Row
 	err := r.run(ctx, p, func(t *recordTx) error {
-		g, err := records.NewGraph(t.cat, root.Object, records.Row{ID: root.ID, Version: cmd.Version})
+		g, err := records.CommandGraph(t.cat, records.Node{Object: root.Object, ID: root.ID, Version: cmd.Version, Values: cmd.Values}, cmd.Related)
 		if err != nil {
 			return err
-		}
-		if err = g.Root().Assign(cmd.Values); err != nil {
-			return err
-		}
-		for _, node := range cmd.Related {
-			if !records.ValidID(node.ID) {
-				return records.ErrInvalid
-			}
-			rec, err := g.Track(node.Object, records.Row{ID: node.ID, Version: node.Version})
-			if err != nil {
-				return err
-			}
-			if err = rec.Assign(node.Values); err != nil {
-				return err
-			}
 		}
 		rows, err := t.persistGraph(g, false)
 		if err == nil {

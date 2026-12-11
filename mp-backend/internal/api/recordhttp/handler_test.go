@@ -1,7 +1,6 @@
 package recordhttp
 
 import (
-	"context"
 	"errors"
 	"net/http/httptest"
 	"strings"
@@ -27,13 +26,8 @@ func TestRecordRoutesAndStrictCommands(t *testing.T) {
 	}
 }
 
-type draftRepository struct{ records.Repository }
-
-func (draftRepository) Draft(context.Context, iam.Principal, string) (string, error) {
-	return records.NewID(), nil
-}
 func TestInvalidIdempotencyKeyRejectsMutation(t *testing.T) {
-	h := Handler{Repository: draftRepository{}}
+	h := Handler{}
 	route, _ := Match("/records/Invoice/drafts")
 	for _, keys := range [][]string{{""}, {"first", "second"}, {strings.Repeat("x", 129)}, {"bad\tkey"}, {"не ASCII"}} {
 		r := httptest.NewRequest("POST", "/records/Invoice/drafts", nil)

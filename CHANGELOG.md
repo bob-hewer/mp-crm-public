@@ -9,6 +9,7 @@
 - Store verified forward and reverse migration packages in a persistent `./deploy` directory. Supported rollbacks apply reverse migrations to the current database, preserving data saved after the upgrade.
 - Show the latest relevant release and the number of published updates in the application version label.
 
+- The Go web and integration APIs can keep a private creation draft in Redis for 24 hours after access. Field edits validate on blur without saving CRM rows. Final save verifies the complete graph and supports retry after a lost response.
 - Go clients can address validation failures by field and draft UUID, edit several versioned records in a graph and see nonblocking required-field warnings when opening an incomplete record.
 
 ### Changed

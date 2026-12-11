@@ -52,10 +52,6 @@ func TestRecordReplayPersistsCanonicalGraphResultAndDelete(t *testing.T) {
 		}
 		return result
 	}
-	draft := call("POST", root+"/drafts", "", "draft-1", 201)
-	if got := call("POST", root+"/drafts", "", "draft-1", 201); got != draft {
-		t.Fatalf("replayed draft %s; first %s", got, draft)
-	}
 	child := records.NewID()
 	input := `{"values":{"name":"first","nextId":"` + child + `"},"related":[{"object":"Note","id":"` + child + `","values":{"name":"linked"}}]}`
 	first := call("POST", root, input, "graph-1", 201)

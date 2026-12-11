@@ -110,6 +110,35 @@ func NewGraph(c *metadata.Catalog, object string, row Row) (*Graph, error) {
 	g.root = r.ref
 	return g, nil
 }
+
+// CommandGraph restores the identities and explicit assignments of a submitted
+// graph. Original persisted values are loaded under authorization when needed.
+func CommandGraph(c *metadata.Catalog, root Node, related []Node) (*Graph, error) {
+	if !ValidID(root.ID) || len(related) > MaxRelated {
+		return nil, ErrInvalid
+	}
+	g, err := NewGraph(c, root.Object, Row{ID: root.ID, Version: root.Version})
+	if err != nil {
+		return nil, err
+	}
+	if err = g.Root().Assign(root.Values); err != nil {
+		return nil, err
+	}
+	for _, n := range related {
+		if !ValidID(n.ID) {
+			return nil, ErrInvalid
+		}
+		rec, err := g.Track(n.Object, Row{ID: n.ID, Version: n.Version})
+		if err != nil {
+			return nil, err
+		}
+		if err = rec.Assign(n.Values); err != nil {
+			return nil, err
+		}
+	}
+	return g, nil
+}
+
 func (g *Graph) Root() *Record      { return g.nodes[g.root.ID] }
 func (g *Graph) Revision() string   { return g.catalog.Digest() }
 func (g *Graph) Records() []*Record { return slices.Clone(g.order) }

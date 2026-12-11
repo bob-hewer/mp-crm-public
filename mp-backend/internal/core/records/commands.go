@@ -45,7 +45,6 @@ type Change struct {
 }
 type Repository interface {
 	ChangeLink(context.Context, iam.Principal, string, string, string, Ref, bool, int64) (Row, error)
-	Draft(context.Context, iam.Principal, string) (string, error)
 	List(context.Context, iam.Principal, string, int, int) ([]Row, error)
 	Get(context.Context, iam.Principal, string, string) (Row, error)
 	Create(context.Context, iam.Principal, string, Change) (Row, error)

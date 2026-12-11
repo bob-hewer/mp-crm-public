@@ -21,11 +21,9 @@ import (
 func TestDraftGraphAndRecordLifecycle(t *testing.T) {
 	ctx := t.Context()
 	repo, pool, p := recordFixture(t, fstest.MapFS{"definition/objects/Note.json": {Data: []byte(`{"fields":{"name":{"type":"short_text"},"next":{"type":"relation"}},"relations":{"next":{"targets":["Note"]}}}`)}})
-	id, err := repo.Draft(ctx, p, "Note")
-	if err != nil || !records.ValidID(id) {
-		t.Fatal(id, err)
-	}
-	if _, err = repo.Get(ctx, p, "Note", id); !errors.Is(err, records.ErrNotFound) {
+	id := records.NewID()
+	_, err := repo.Get(ctx, p, "Note", id)
+	if !errors.Is(err, records.ErrNotFound) {
 		t.Fatal("draft unexpectedly persisted", err)
 	}
 	child := records.NewID()

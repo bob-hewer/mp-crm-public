@@ -18,8 +18,10 @@ import (
 	"mpcrm/internal/config"
 	core "mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
+	"mpcrm/internal/drafts"
 	"mpcrm/internal/iam"
 	"mpcrm/internal/postgres"
+	"mpcrm/internal/testutil/draftredis"
 	testmetadata "mpcrm/internal/testutil/metadata"
 )
 
@@ -153,7 +155,10 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 	}
 	sessions := iam.NewSessionManager(repo, nil, time.Hour, false)
 	accounts := db.Accounts()
-	server, err := openHTTP(config.Config{HTTPAddress: "127.0.0.1:0", HTTPTrustedOrigin: graphOrigin}, sessions, webProviders(accounts, sessions, store), recordAPI{repository: db.Records(store.Snapshot), keys: accounts, snapshot: store.Snapshot})
+	client, namespace := draftredis.Client(t)
+	recordsRepo := db.Records(store.Snapshot)
+	draftService := drafts.NewService(drafts.NewRedisStore(client, namespace), recordsRepo)
+	server, err := openHTTP(config.Config{HTTPAddress: "127.0.0.1:0", HTTPTrustedOrigin: graphOrigin}, sessions, webProviders(accounts, sessions, store), recordAPI{drafts: draftService, repository: recordsRepo, keys: accounts, snapshot: store.Snapshot})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -470,4 +475,5 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 		t.Fatal("stale warning", warnings)
 	}
 
+	t.Run("stateful drafts", func(t *testing.T) { testRecordDraftsOverHTTP(t, pool, web, public) })
 }

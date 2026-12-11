@@ -3,10 +3,13 @@ package postgres
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
+	"fmt"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
 	"mpcrm/internal/iam"
 )
@@ -51,6 +54,22 @@ func (r *RecordRepository) Replay(ctx context.Context, p iam.Principal, cmd reco
 	if !records.ValidReplayKey(cmd.Key) || execute == nil {
 		return records.MutationResponse{}, records.ErrInvalid
 	}
+	return r.replayRecord(ctx, p, cmd, execute)
+}
+
+// ReplayDraft has a server-owned key space outside printable HTTP replay keys.
+// (actor, transport, object, root UUID, revision) identifies one immutable save.
+// The receipt remains usable if Redis expired after a successful commit.
+func (r *RecordRepository) ReplayDraft(ctx context.Context, p iam.Principal, ref records.Ref, revision int64, execute records.Mutation) (records.MutationResponse, error) {
+	if !records.ValidID(ref.ID) || !metadata.ValidObjectKey(ref.Object) || revision < 1 || execute == nil {
+		return records.MutationResponse{}, records.ErrInvalid
+	}
+	key := fmt.Sprintf("\x01draft:%s:%s", p.KeyID, ref.ID)
+	fp := sha256.Sum256([]byte(fmt.Sprintf("%s/%s/%d", ref.Object, ref.ID, revision)))
+	return r.replayRecord(ctx, p, records.ReplayCommand{Key: key, Fingerprint: fp, Object: ref.Object, Action: "create", ReadRequired: true}, execute)
+}
+
+func (r *RecordRepository) replayRecord(ctx context.Context, p iam.Principal, cmd records.ReplayCommand, execute records.Mutation) (records.MutationResponse, error) {
 	for attempt := 1; ; attempt++ {
 		var result records.MutationResponse
 		err := r.runOnce(ctx, p, func(t *recordTx) error {

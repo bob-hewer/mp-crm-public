@@ -16,6 +16,7 @@ import (
 )
 
 type recordAPI struct {
+	drafts     recordhttp.DraftService
 	repository records.Repository
 	keys       v1.APIKeys
 	snapshot   func() *metadata.Catalog
@@ -30,7 +31,7 @@ func openHTTP(cfg config.Config, sessions *iam.SessionManager, p web.Providers, 
 		p.Ready = sessions.Ready
 	}
 	if data.repository != nil {
-		p.RecordAPI = &recordhttp.Handler{Repository: data.repository, Snapshot: data.snapshot}
+		p.RecordAPI = &recordhttp.Handler{Repository: data.repository, Drafts: data.drafts, Snapshot: data.snapshot}
 	}
 
 	return api.Listen(cfg.HTTPAddress, web.NewRouter(cfg.HTTPTrustedOrigin, p), v1.NewRecordRouter(data.keys, p.RecordAPI))

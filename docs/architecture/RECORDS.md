@@ -8,7 +8,9 @@ Record URLs are relative to either `/api/web` or `/api/v1`. See the [integration
 
 | Operation | Behavior |
 | --- | --- |
-| `POST /records/{object}/drafts` | Returns a new UUIDv4. No business record exists yet. The ID can be used as a link in the eventual request. |
+| `POST /records/{object}/drafts` | Opens a private server-side draft and returns its UUID and revision. No business row exists yet. |
+| `GET`, `PATCH`, `DELETE` on `/records/{object}/drafts/{id}` | Read the known draft, validate and apply an edit, or discard the draft. DELETE takes the draft revision in the query. |
+| `POST /records/{object}/drafts/{id}/save` | Validates and commits every node and relation. Takes the expected draft revision in the body. |
 | `POST /records/{object}` | Creates the record with the supplied draft `id`, or generates one. Returns the committed `{id, version, values}`. |
 | `GET /records/{object}` and `GET /records/{object}/{id}` | Read a page ordered by ID or a single active record. The default `limit` is 50, with a maximum of 100. |
 | `PATCH /records/{object}/{id}` | Applies the supplied `values` against the supplied record `version`. Omitted fields keep their values. |
@@ -18,15 +20,25 @@ Record URLs are relative to either `/api/web` or `/api/v1`. See the [integration
 
 ### Retrying a mutation
 
-A client can send one `Idempotency-Key` header with any record or relation mutation on either transport. Use 1 to 128 printable ASCII characters. Each actor has a separate key space shared across their mutations. Use a new key for a new command. Clients that omit the key retain ordinary UUID and version conflict behavior.
+A client can send one `Idempotency-Key` header with a persisted record or relation mutation on either transport. Use 1 to 128 printable ASCII characters. Each actor has a separate key space shared across their mutations. Use a new key for a new command. Clients that omit the key retain ordinary UUID and version conflict behavior.
 
-PostgreSQL commits the key, request fingerprint, HTTP status and projected response in the same transaction as the mutation. A matching retry, including one racing the original or reaching a restarted daemon, receives the original successful response. This includes server-allocated record and draft IDs and empty 204 responses. The fingerprint covers the method, endpoint, expected version, values, draft IDs and related nodes. JSON object order and whitespace do not affect it. A different command with the same key returns 409. A failed transaction leaves the key free for a corrected command.
+PostgreSQL commits the key, request fingerprint, HTTP status and projected response in the same transaction as the mutation. A matching retry, including one racing the original or reaching a restarted daemon, receives the original successful response. This includes server-allocated record IDs and empty 204 responses. The fingerprint covers the method, endpoint, expected version, values, draft IDs and related nodes. JSON object order and whitespace do not affect it. A different command with the same key returns 409. A failed transaction leaves the key free for a corrected command.
 
 A retry still authenticates and checks the required actions and current key scopes. The saved projection is withheld after a change to the published catalog, ACL revision, account type or administrator status. Policies, membership, changes to configured ownership and removal of records can invalidate the ACL revision even for another actor or object. A refused replay never reruns the mutation. Inspect the current record before issuing a new command with a new key. Receipts persist in PostgreSQL for the lifetime of the actor, with no automatic expiry.
 
+### Editing a server-side draft
+
+Each new creation form opens a separate draft. The client keeps its UUID and current revision for that form. A reload can fetch the same UUID. Opening another form starts another draft. Confirming cancellation sends DELETE. The server never picks a previous draft automatically. A draft belongs to its authenticated human subject or individual integration key. Redis holds its accepted input and extends the 24-hour expiry on access. Instances sharing the same configured database endpoint use the same draft namespace. Expiry or loss of the Redis state discards uncommitted input.
+
+For example, after opening a Payment draft at revision 1, send `PATCH /records/Payment/drafts/{id}` with `{"revision":1,"values":{"amountValue":"100.00","amountCurrency":"RUB"}}`. On success the response contains the new revision and current graph. A later blur can send only `{"revision":2,"values":{"name":"Deposit"}}`. The client can add or edit related nodes by UUID in `related` and drop tracked nodes in `removeRelated`. When removing a node, remove any references to it in the same patch. Use a single root draft to edit its related nodes. Existing related records retain their own optimistic record versions.
+
+A blur validates the submitted logical fields using their current definitions. Enter all attributes of a singular compound together on its first edit. Explicitly clearing a required field fails even in an incomplete draft. Unvisited required fields can remain absent. Unique fields are checked against the graph and current stored values. An invalid edit returns 400 with safely addressable issues and leaves the entire draft at its previous revision. A stale revision returns 409. Clients should serialize blurs within a form and fetch the known draft after a lost PATCH response. Preview reads the database without reserving keys, creating records or running save rules.
+
+To commit the accepted graph, POST `{"revision":3}` to its `/save` endpoint. PostgreSQL rechecks authorization, required values, uniqueness, connectivity and the resulting relations in one transaction. Failure leaves the graph editable after a definite rollback. A successful response contains the saved root record and closes the draft. The same owner can retry that UUID and revision after losing the response, even if Redis has since expired. The PostgreSQL receipt enforces the same access checks as a replay of a persisted record operation. Opening a draft accepts an optional `Idempotency-Key` scoped to the owner's Redis state. Other draft operations use the revision and do not accept that header.
+
 ### Saving a draft graph
 
-A create or update command may carry up to 127 related records and 2,048 submitted reference items within a 1 MiB JSON body. Declare each UUID once in `related` and refer to it in field values from any node. A related node without `version` is a new draft. Supply the current positive version to edit an existing member of the connected graph. Version conflicts roll the whole graph back. All new nodes must be reachable from the root, including through inverse links. A draft ID is not a reservation or a saved form. A UUID collision at creation or a stale version at update returns 409.
+A create or update command may carry up to 127 related records and 2,048 submitted reference items within a 1 MiB JSON body. Declare each UUID once in `related` and refer to it in field values from any node. A related node without `version` is a new draft. Supply the current positive version to edit an existing member of the connected graph. Version conflicts roll the whole graph back. All new nodes must be reachable from the root, including through inverse links. A draft UUID does not reserve a unique business value. A UUID collision at creation or a stale version at update returns 409.
 
 For example, given a Ticket with a single team, multiple tags and a currency field, the following body can be submitted to `POST /api/web/records/Ticket` after obtaining draft IDs. The same body is valid for v1.
 

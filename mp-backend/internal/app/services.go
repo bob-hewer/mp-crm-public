@@ -10,6 +10,7 @@ import (
 	"mpcrm/internal/api"
 	"mpcrm/internal/config"
 	"mpcrm/internal/diagnostic"
+	"mpcrm/internal/drafts"
 	"mpcrm/internal/iam"
 	"mpcrm/internal/metadata"
 	"mpcrm/internal/postgres"
@@ -48,7 +49,11 @@ func openApplication(ctx context.Context) (*App, error) {
 	var web *api.Server
 	if cfg.HTTPEnabled {
 		accounts := db.Accounts()
-		data := recordAPI{repository: db.Records(catalog.Snapshot), keys: accounts, snapshot: catalog.Snapshot}
+		store := db.Records(catalog.Snapshot)
+		// Controllers using the same database endpoint share drafts across restarts.
+		// No credentials or per-process session cache generation belong to this key.
+		namespace := fmt.Sprintf("%s:%d/%s", cfg.Postgres.Host, cfg.Postgres.Port, cfg.Postgres.Database)
+		data := recordAPI{repository: store, drafts: drafts.NewService(cache.NewDraftStore(namespace), store), keys: accounts, snapshot: catalog.Snapshot}
 		web, err = openHTTP(cfg, sessions, webProviders(accounts, sessions, catalog), data)
 		if err != nil {
 			stopSessions()

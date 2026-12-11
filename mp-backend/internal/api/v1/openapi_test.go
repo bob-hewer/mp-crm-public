@@ -69,6 +69,8 @@ func TestOpenAPIDescribesRecordCommandsOnly(t *testing.T) {
 		"/api/v1":                              {"get": {"200", "Version", ""}},
 		collection:                             {"get": {"200", "RecordPage", ""}, "post": {"201", "Record", "CreateRecord"}},
 		collection + "/drafts":                 {"post": {"201", "Draft", ""}},
+		collection + "/drafts/{id}":            {"get": {"200", "Draft", ""}, "patch": {"200", "Draft", "PatchDraft"}, "delete": {"204", "", ""}},
+		collection + "/drafts/{id}/save":       {"post": {"201", "Record", "SaveDraft"}},
 		collection + "/{id}":                   {"get": {"200", "Record", ""}, "patch": {"200", "Record", "UpdateRecord"}, "delete": {"204", "", ""}},
 		collection + "/{id}/relations/{field}": {"get": {"200", "Record", ""}, "put": {"200", "Record", "SetRelation"}, "delete": {"204", "", ""}},
 		collection + "/{id}/relations/{field}/{targetObject}/{targetId}": {"put": {"200", "Record", ""}, "delete": {"204", "", ""}},
@@ -103,6 +105,21 @@ func TestOpenAPIDescribesRecordCommandsOnly(t *testing.T) {
 			}
 		}
 	}
+	for path, methods := range map[string]map[string][]string{
+		collection + "/drafts":           {"post": {"ObjectKey", "DraftOpenKey"}},
+		collection + "/drafts/{id}":      {"get": {"ObjectKey", "DraftID"}, "patch": {"ObjectKey", "DraftID"}, "delete": {"ObjectKey", "DraftID", "DraftRevision"}},
+		collection + "/drafts/{id}/save": {"post": {"ObjectKey", "DraftID"}},
+	} {
+		for method, names := range methods {
+			var expected []any
+			for _, name := range names {
+				expected = append(expected, map[string]any{"$ref": "#/components/parameters/" + name})
+			}
+			if !reflect.DeepEqual(objectAt(t, paths, path, method)["parameters"], expected) {
+				t.Errorf("unexpected draft parameters for %s %s", method, path)
+			}
+		}
+	}
 	targets := objectAt(t, paths, collection+"/{id}/relations/{field}/{targetObject}/{targetId}")
 	for _, method := range []string{"put", "delete"} {
 		params := objectAt(t, targets, method)["parameters"]
@@ -115,7 +132,7 @@ func TestOpenAPIDescribesRecordCommandsOnly(t *testing.T) {
 		}
 	}
 	schemas := objectAt(t, doc, "components", "schemas")
-	for name, required := range map[string][]any{"Record": {"id", "version", "values"}, "Draft": {"id"}, "RelatedRecord": {"id", "object", "values"}, "SetRelation": {"version", "values"}, "UpdateRecord": {"version", "values"}} {
+	for name, required := range map[string][]any{"Record": {"id", "version", "values"}, "Draft": {"id", "revision", "values"}, "SaveDraft": {"revision"}, "PatchDraft": {"revision", "values"}, "RelatedRecord": {"id", "object", "values"}, "SetRelation": {"version", "values"}, "UpdateRecord": {"version", "values"}} {
 		if s := objectAt(t, schemas, name); !reflect.DeepEqual(s["required"], required) || s["additionalProperties"] != false {
 			t.Errorf("wrong %s schema", name)
 		}

@@ -20,13 +20,14 @@ import (
 )
 
 type Handler struct {
+	Drafts     DraftService
 	Repository records.Repository
 	Snapshot   func() *metadata.Catalog
 }
 type Route struct {
 	Object, ID, Field, Methods string
 	Target                     records.Ref
-	draft                      bool
+	draft, saveDraft           bool
 }
 
 var fieldKey = regexp.MustCompile(`^[a-z][A-Za-z0-9]{0,127}$`)
@@ -48,6 +49,12 @@ func Match(path string) (Route, bool) {
 	case len(parts) == 2 && parts[1] == "drafts":
 		route.Methods = "POST"
 		route.draft = true
+	case (len(parts) == 3 || len(parts) == 4 && parts[3] == "save") && parts[1] == "drafts" && records.ValidID(parts[2]):
+		route.ID, route.draft = parts[2], true
+		route.Methods = "GET, PATCH, DELETE"
+		if len(parts) == 4 {
+			route.Methods, route.saveDraft = "POST", true
+		}
 	case len(parts) == 2 && records.ValidID(parts[1]):
 		route.ID = parts[1]
 		route.Methods = "GET, PATCH, DELETE"
@@ -73,19 +80,20 @@ type page struct {
 }
 
 func (h *Handler) Execute(w http.ResponseWriter, r *http.Request, p iam.Principal, route Route) (Result, error) {
-	if h == nil || h.Repository == nil {
+	if h == nil {
 		return Result{}, records.ErrUnavailable
-	}
-	if (route.draft || route.Target.ID != "" || r.Method == "DELETE") && r.Body != nil {
-		// These commands have no representation in the body. Ignoring one could
-		// acknowledge a graph or a change the caller believed had been submitted.
-		var b [1]byte
-		if n, err := io.ReadFull(r.Body, b[:]); n != 0 || !errors.Is(err, io.EOF) {
-			return Result{}, records.ErrInvalid
-		}
 	}
 	q, err := url.ParseQuery(r.URL.RawQuery)
 	if err != nil {
+		return Result{}, records.ErrInvalid
+	}
+	if route.draft {
+		return h.executeDraft(w, r, p, route, q)
+	}
+	if h.Repository == nil {
+		return Result{}, records.ErrUnavailable
+	}
+	if (route.Target.ID != "" || r.Method == "DELETE") && !emptyBody(r) {
 		return Result{}, records.ErrInvalid
 	}
 	if route.ID == "" && r.Method == "GET" {
@@ -120,7 +128,7 @@ func (h *Handler) Execute(w http.ResponseWriter, r *http.Request, p iam.Principa
 		return Result{}, records.ErrInvalid
 	}
 	var cmd records.Change
-	if !route.draft && (r.Method == "POST" || r.Method == "PATCH" || r.Method == "PUT" && route.Target.ID == "") {
+	if r.Method == "POST" || r.Method == "PATCH" || r.Method == "PUT" && route.Target.ID == "" {
 		cmd, err = readChange(w, r, r.Method == "POST")
 		if err != nil {
 			return Result{}, err
@@ -156,7 +164,7 @@ func (h *Handler) Execute(w http.ResponseWriter, r *http.Request, p iam.Principa
 	}
 	replay := records.ReplayCommand{
 		Key: keys[0], Object: route.Object, Action: action,
-		ReadRequired: !route.draft && (r.Method != "DELETE" || route.Field != ""),
+		ReadRequired: r.Method != "DELETE" || route.Field != "",
 		Fingerprint:  sha256.Sum256(request),
 	}
 	out, err := repo.Replay(r.Context(), p, replay, func(tx records.Repository, catalog *metadata.Catalog) (records.MutationResponse, error) {
@@ -181,10 +189,6 @@ func (h *Handler) Execute(w http.ResponseWriter, r *http.Request, p iam.Principa
 }
 
 func (h *Handler) dispatch(ctx context.Context, p iam.Principal, route Route, method string, version int64, cmd records.Change) (Result, error) {
-	if route.draft {
-		id, e := h.Repository.Draft(ctx, p, route.Object)
-		return Result{201, map[string]string{"id": id}}, e
-	}
 	if route.Field != "" {
 		return h.relation(ctx, method, p, route, version, cmd)
 	}
@@ -277,6 +281,16 @@ func (h *Handler) relation(ctx context.Context, method string, p iam.Principal, 
 	row.Warnings = nil
 	row.Values = values
 	return Result{200, row}, nil
+}
+
+// A body on a command with no payload might contain ignored changes.
+func emptyBody(r *http.Request) bool {
+	if r.Body == nil {
+		return true
+	}
+	var b [1]byte
+	n, err := io.ReadFull(r.Body, b[:])
+	return n == 0 && errors.Is(err, io.EOF)
 }
 
 func number(q url.Values, key string, fallback, min, max int64) (int64, bool) {

@@ -184,13 +184,6 @@ func (t *recordTx) allow(object, action string) error {
 	t.permissions[[2]string{object, action}] = true
 	return nil
 }
-func (r *RecordRepository) Draft(ctx context.Context, p iam.Principal, object string) (string, error) {
-	err := r.run(ctx, p, func(t *recordTx) error { return t.allow(object, "create") })
-	if err != nil {
-		return "", err
-	}
-	return records.NewID(), nil
-}
 func objectTable(object string) string {
 	return pgx.Identifier{migrations.Namespace, schema.ObjectTable(object)}.Sanitize()
 }
