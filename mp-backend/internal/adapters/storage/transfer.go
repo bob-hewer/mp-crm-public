@@ -3,6 +3,8 @@ package storageadapter
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"io"
 	"os"
@@ -53,29 +55,30 @@ func upload(ctx context.Context, valid error, key, sourcePath string, write func
 	return result(ctx, write(ctx, purpose, id, src))
 }
 
-func download(ctx context.Context, valid error, key, destinationPath string, read func(context.Context, string, string, io.Writer) error) error {
+func download(ctx context.Context, valid error, key, destinationPath string, read func(context.Context, string, string, io.Writer) error) (string, error) {
 	if valid != nil {
-		return valid
+		return "", valid
 	}
 	purpose, id, err := splitKey(key)
 	if err != nil {
-		return err
+		return "", err
 	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()
 	if err := ctx.Err(); err != nil {
-		return err
+		return "", err
 	}
 	// The service owns this private staging directory. Never expose a partial read
 	// at its destination, even when a subprocess exits after writing some bytes.
 	dest, err := os.OpenRoot(filepath.Dir(destinationPath))
 	if err != nil {
-		return result(ctx, storage.ErrLocalStaging)
+		return "", result(ctx, storage.ErrLocalStaging)
 	}
 	defer dest.Close()
+	hash := sha256.New()
 	var readErr error
 	err = atomicWrite(ctx, dest, filepath.Base(destinationPath), false, func(w io.Writer) error {
-		sink := &stagingWriter{dst: w}
+		sink := &stagingWriter{dst: io.MultiWriter(w, hash)}
 		readErr = read(ctx, purpose, id, sink)
 		if sink.failed {
 			// A provider subprocess may report only that streaming failed.
@@ -89,7 +92,10 @@ func download(ctx context.Context, valid error, key, destinationPath string, rea
 		// publishing the temporary file failed locally.
 		err = storage.ErrLocalStaging
 	}
-	return result(ctx, err)
+	if err != nil {
+		return "", result(ctx, err)
+	}
+	return hex.EncodeToString(hash.Sum(nil)), nil
 }
 
 type stagingWriter struct {

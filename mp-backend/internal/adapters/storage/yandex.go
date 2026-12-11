@@ -49,7 +49,7 @@ func (p YandexDisk) Put(ctx context.Context, c storage.Config, key, file string)
 	})
 }
 
-func (p YandexDisk) Get(ctx context.Context, c storage.Config, key, file string) error {
+func (p YandexDisk) Get(ctx context.Context, c storage.Config, key, file string) (string, error) {
 	return download(ctx, p.Validate(c), key, file, func(ctx context.Context, _, _ string, w io.Writer) error { return (diskClient{}).get(ctx, c, key, w) })
 }
 

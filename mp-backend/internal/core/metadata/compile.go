@@ -69,7 +69,7 @@ func Compile(input Definitions) (*Catalog, error) {
 	if err != nil {
 		return nil, err
 	}
-	catalog := &Catalog{definitions: defs, attributes: attributes, bindings: bindings}
+	catalog := &Catalog{definitions: defs, attributes: attributes, bindings: bindings, recordFields: indexRecordFields(defs)}
 	for _, object := range slices.Sorted(maps.Keys(defs.Objects)) {
 		relations := defs.Objects[object].Relations
 		for _, field := range slices.Sorted(maps.Keys(relations)) {

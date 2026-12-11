@@ -22,7 +22,7 @@ func (p WebDAV) Put(ctx context.Context, c storage.Config, key, src string) erro
 	return uploadRemote(ctx, p, c, key, src)
 }
 
-func (p WebDAV) Get(ctx context.Context, c storage.Config, key, dst string) error {
+func (p WebDAV) Get(ctx context.Context, c storage.Config, key, dst string) (string, error) {
 	return downloadRemote(ctx, p, c, key, dst)
 }
 

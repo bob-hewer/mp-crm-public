@@ -1,6 +1,7 @@
 package redis
 
 import (
+	"errors"
 	"fmt"
 
 	"github.com/spf13/cobra"
@@ -27,10 +28,18 @@ func (s *Service) Commands() *cobra.Command {
 
 func (s *Service) status(cmd *cobra.Command) error {
 	if err := s.ping(cmd.Context()); err != nil {
-		return err
+		return CommandFailure(err)
 	}
 	if _, err := fmt.Fprintln(cmd.OutOrStdout(), "Redis is connected."); err != nil {
 		return err
 	}
 	return cli.SetResult(cmd.Context(), map[string]bool{"connected": true})
+}
+
+// CommandFailure maps service availability to the operator command protocol.
+func CommandFailure(err error) error {
+	if errors.Is(err, ErrUnavailable) {
+		return &cli.CommandError{Code: "REDIS_UNAVAILABLE", Message: "Redis is unavailable.", ExitCode: 1}
+	}
+	return err
 }

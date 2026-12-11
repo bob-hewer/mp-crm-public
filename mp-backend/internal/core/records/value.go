@@ -74,13 +74,10 @@ func emptyAtom(x any) bool {
 	return false
 }
 
-func decodeField(key string, f metadata.Field, t metadata.FieldType, targets []string, raw map[string]any, write bool) (FieldValue, error) {
+func decodeField(key string, f metadata.Field, t metadata.FieldType, targets []string, raw map[string]any, constraints valueConstraints) (FieldValue, error) {
 	v := FieldValue{typeKey: f.Type}
-	required := write && UnconditionallyRequired(f)
-	var constraints valueConstraints
-	if write {
-		constraints = constraintsFor(f)
-	}
+	write := constraints.fieldType != ""
+	required := constraints.required
 	if t.Relation != "" {
 		refs, e := decodeReferences(key, t, targets, raw, write)
 		if e != nil {
@@ -151,7 +148,7 @@ func decodeField(key string, f metadata.Field, t metadata.FieldType, targets []s
 			v.items = append(v.items, tuple)
 		}
 		if write {
-			if e := countLimit(key, f, len(v.items)); e != nil {
+			if e := constraints.countLimit(key, len(v.items)); e != nil {
 				return v, e
 			}
 		}
@@ -237,7 +234,14 @@ func RequiredWarning(c *metadata.Catalog, ref Ref, key string, values map[string
 // display labels are independent of identity and are never required here.
 func ReadFieldValue(c *metadata.Catalog, object, key string, projected map[string]any) (FieldValue, bool, error) {
 	f, t, ok := c.RecordField(object, key)
-	if !ok || !hasValueCodec(t) || !c.FieldUse(object, key).Visible || f.IsCredential() {
+	if !ok {
+		return FieldValue{}, false, nil
+	}
+	return readFieldValue(c, object, key, f, t, projected)
+}
+
+func readFieldValue(c *metadata.Catalog, object, key string, f metadata.Field, t metadata.FieldType, projected map[string]any) (FieldValue, bool, error) {
+	if !hasValueCodec(t) || !c.FieldUse(object, key).Visible || f.IsCredential() {
 		return FieldValue{}, false, nil
 	}
 	for _, a := range t.Attributes {
@@ -280,7 +284,7 @@ func ReadFieldValue(c *metadata.Catalog, object, key string, projected map[strin
 			raw = map[string]any{key: entries}
 		}
 	}
-	v, e := decodeField(key, f, t, c.RelationTargets(object, key), raw, false)
+	v, e := decodeField(key, f, t, c.RelationTargets(object, key), raw, valueConstraints{})
 	if e != nil {
 		return FieldValue{}, false, e
 	}

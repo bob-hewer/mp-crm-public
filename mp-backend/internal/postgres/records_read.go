@@ -207,17 +207,27 @@ func (t *recordTx) readMany(object string, ids []string) ([]records.Row, error) 
 }
 
 func (t *recordTx) projectRows(object string, ids []string, warnings bool) ([]records.Row, error) {
+	return t.projectSelection(object, ids, 0, 0, warnings)
+}
+
+// With a page limit the projection selects and authorizes rows before pagination
+// in the same query. Identifier-based callers keep their explicit selection.
+func (t *recordTx) projectSelection(object string, ids []string, limit, offset int, warnings bool) ([]records.Row, error) {
 	if err := t.allow(object, "read"); err != nil {
 		return nil, err
 	}
-	if len(ids) == 0 {
+	if limit == 0 && len(ids) == 0 {
 		return []records.Row{}, nil
 	}
 	obj := t.defs.Objects[object]
 	attrs := map[string][]metadata.Attribute{}
-	keys := []string{}
+	type scanColumn struct {
+		key  string
+		text bool
+	}
+	var scanColumns []scanColumn
 	d := t.decisions[object]
-	args := []any{ids, object}
+	args := []any{object}
 	mask := t.scopeExpr(object, d, d.RequiredScopes("read"), &args)
 	expr := []string{"o.id::text", "COALESCE(l.version,1)", mask}
 	columns := map[string]bool{}
@@ -245,10 +255,22 @@ func (t *recordTx) projectRows(object string, ids []string, warnings bool) ([]re
 		if a.Kind == "decimal" && !ft.Collection {
 			col += "::text"
 		}
-		keys = append(keys, k)
-		expr = append(expr, "to_jsonb("+col+")")
+		// Text and decimal already have their exact wire representation here.
+		directText := !ft.Collection && (a.Kind == "text" || a.Kind == "decimal")
+		if !directText {
+			col = "to_jsonb(" + col + ")"
+		}
+		scanColumns = append(scanColumns, scanColumn{k, directText})
+		expr = append(expr, col)
 	}
-	q := "SELECT " + strings.Join(expr, ",") + " FROM " + objectTable(object) + " o JOIN " + accountIdentities + " i ON i.id=o.id AND i.object_key=$2 LEFT JOIN " + lifecycle + " l ON l.id=o.id WHERE o.id IN (SELECT unnest($1::text[])::uuid) AND " + activeClause(object) + fmt.Sprintf(" AND (%s & %d) <> 0 ORDER BY o.id", mask, d.Scopes("read"))
+	q := "SELECT " + strings.Join(expr, ",") + " FROM " + objectTable(object) + " o JOIN " + accountIdentities + " i ON i.id=o.id AND i.object_key=$1 LEFT JOIN " + lifecycle + " l ON l.id=o.id WHERE " + activeClause(object)
+	if limit == 0 {
+		q += " AND o.id=ANY(" + addArg(&args, ids) + "::text[]::uuid[])"
+	}
+	q += fmt.Sprintf(" AND (%s & %d) <> 0 ORDER BY o.id", mask, d.Scopes("read"))
+	if limit > 0 {
+		q += " LIMIT " + addArg(&args, limit) + " OFFSET " + addArg(&args, offset)
+	}
 	rows, err := t.Query(t.ctx, q, args...)
 	if err != nil {
 		return nil, err
@@ -256,15 +278,26 @@ func (t *recordTx) projectRows(object string, ids []string, warnings bool) ([]re
 	scanned, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (recordPageRow, error) {
 		var out recordPageRow
 		dest := []any{&out.row.ID, &out.row.Version, &out.scopes}
-		raw := make([]json.RawMessage, len(keys))
-		for i := range keys {
-			dest = append(dest, &raw[i])
+		raw := make([]json.RawMessage, len(scanColumns))
+		text := make([]*string, len(scanColumns))
+		for i, col := range scanColumns {
+			if col.text {
+				dest = append(dest, &text[i])
+			} else {
+				dest = append(dest, &raw[i])
+			}
 		}
 		if err := row.Scan(dest...); err != nil {
 			return out, err
 		}
 		out.values = map[string]any{}
-		for i, k := range keys {
+		for i, col := range scanColumns {
+			if col.text {
+				if text[i] != nil {
+					out.values[col.key] = *text[i]
+				}
+				continue
+			}
 			if len(raw[i]) == 0 {
 				continue
 			}
@@ -272,7 +305,7 @@ func (t *recordTx) projectRows(object string, ids []string, warnings bool) ([]re
 			if err != nil {
 				return out, err
 			}
-			out.values[k] = v
+			out.values[col.key] = v
 		}
 		return out, nil
 	})
@@ -280,7 +313,8 @@ func (t *recordTx) projectRows(object string, ids []string, warnings bool) ([]re
 		return nil, err
 	}
 	links := map[string]map[string][]records.Item{}
-	for _, field := range sortedKeys(attrs) {
+	fields := sortedKeys(attrs)
+	for _, field := range fields {
 		if t.defs.FieldTypes[obj.Fields[field].Type].Relation != "" {
 			allowed := make([]string, 0, len(scanned))
 			for _, r := range scanned {
@@ -304,7 +338,7 @@ func (t *recordTx) projectRows(object string, ids []string, warnings bool) ([]re
 	for _, r := range scanned {
 		loaded := records.AuthorizedValues{}
 		values := r.values
-		for _, field := range sortedKeys(attrs) {
+		for _, field := range fields {
 			if !d.Permits("read", r.scopes, field) {
 				continue
 			}

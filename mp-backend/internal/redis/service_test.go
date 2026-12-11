@@ -69,8 +69,7 @@ func TestOpenRequiresAuthenticatedPing(t *testing.T) {
 		_ = svc.Close()
 		t.Fatal("Open accepted an unusable connection")
 	}
-	var ce *cli.CommandError
-	if !errors.As(err, &ce) || ce.Code != "REDIS_UNAVAILABLE" || ce.Message != "Redis is unavailable." {
+	if !errors.Is(err, ErrUnavailable) {
 		t.Fatalf("expected sanitized availability error, got %v", err)
 	}
 }

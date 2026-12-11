@@ -1,4 +1,3 @@
-// Package records owns record values, editable draft graphs and persistence contracts.
 package records
 
 import (
@@ -45,6 +44,26 @@ func (r *Record) Current() map[string]any {
 	}
 	return values
 }
+
+// effectiveField provides a borrowed view for the field codec. With no
+// assignments the baseline can be used directly, as the codec only reads it.
+func (r *Record) effectiveField(key string, ft metadata.FieldType) map[string]any {
+	if len(r.assigned) == 0 {
+		return r.original
+	}
+	out := make(map[string]any)
+	for name := range ft.RecordInputKeys(key) {
+		v, exists := r.assigned[name]
+		if !exists {
+			v, exists = r.original[name]
+		}
+		if exists {
+			out[name] = v
+		}
+	}
+	return out
+}
+
 func (r *Record) IsAssigned(key string) bool { _, ok := r.assigned[key]; return ok }
 func (r *Record) Changed(key string) bool {
 	v, ok := r.assigned[key]
@@ -53,7 +72,7 @@ func (r *Record) Changed(key string) bool {
 	}
 	if _, ft, exists := r.catalog.RecordField(r.ref.Object, key); exists && ft.Relation != "" {
 		if before, known, err := ReadFieldValue(r.catalog, r.ref.Object, key, r.original); err == nil && known {
-			if after, ok, err := ReadFieldValue(r.catalog, r.ref.Object, key, r.Current()); err == nil && ok {
+			if after, ok, err := ReadFieldValue(r.catalog, r.ref.Object, key, r.effectiveField(key, ft)); err == nil && ok {
 				x, y := before.References(), after.References()
 				return !sameMembers(x, y)
 			}
@@ -153,7 +172,7 @@ func (g *Graph) Track(object string, row Row) (*Record, error) {
 	if g.catalog == nil || len(g.nodes) > MaxRelated || row.Version < 0 {
 		return nil, ErrInvalid
 	}
-	if _, ok := g.catalog.RecordFields(object); !ok {
+	if !g.catalog.HasRecordObject(object) {
 		return nil, ErrNotFound
 	}
 	if row.ID == "" && row.Version == 0 {
@@ -187,10 +206,17 @@ func (g *Graph) Clone() *Graph {
 // Validate evaluates the shared field codecs for the supplied graph. Required
 // inverse membership can depend on stored rows and is finalized in the transaction.
 func (g *Graph) Validate(p access.Principal) (map[Ref]Input, error) {
+	return (&CommandDecoder{catalog: g.catalog}).ValidateGraph(g, p)
+}
+
+func (d *CommandDecoder) ValidateGraph(g *Graph, p access.Principal) (map[Ref]Input, error) {
+	if d.catalog.Digest() != g.Revision() {
+		return nil, ErrConflict
+	}
 	values := make(map[Ref]Input, len(g.order))
 	var problems []error
 	for _, r := range g.order {
-		in, err := DecodeValuesFor(g.catalog, p, r.ref, r.assigned, r.IsDraft())
+		in, err := d.decodeCommand(p, r.ref, r.assigned, r.IsDraft(), r.IsDraft())
 		if err != nil {
 			if !errors.Is(err, ErrInvalid) {
 				return nil, err

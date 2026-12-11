@@ -72,6 +72,7 @@ type Attribute struct {
 // Catalog is an immutable compiled snapshot. Its digest covers normalized
 // definitions, including the templates used to derive every attribute.
 type Catalog struct {
+	recordFields                          map[string]recordFieldIndex
 	roleDefinitions                       map[string]RoleTemplate
 	initializedRoles                      map[string]string
 	onlyRoleACL                           bool

@@ -1,4 +1,3 @@
-// Package records projects already authorized, loaded CRM values into their wire shape.
 package records
 
 import (

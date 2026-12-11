@@ -61,7 +61,7 @@ func TestPersistedDestinationDigests(t *testing.T) {
 		{Local{}, storage.Config{Type: "local", Root: "", Options: nil}, "dc4c2d162411123459b181279c754f3c4ca1a589b2acb58305713a6f919c9818"},
 		{S3{}, storage.Config{Type: "s3", Root: "crm", Options: map[string]string{"bucket": "fixture-bucket"}}, "47774817d319f0ea36dece96bfd8420d18847dbf390447fac8bbdde1f658b427"},
 		{WebDAV{}, storage.Config{Type: "webdav", Root: "reports", Options: map[string]string{"url": "https://EXAMPLE.org:443/team/"}}, "d6b92f5bb203d40f20ef5b60b2d5f55db650fef06973347688d3d162d64c1d9e"},
-		{GoogleDrive{}, storage.Config{Type: "google_drive", Root: "work", Options: map[string]string{"root_folder_id": "folder_test"}}, "1d19b0eba7433a16f9ef2d55a17769ef62c0c8d86de9513f2ad4531ae6f2b7a5"},
+		{&GoogleDrive{}, storage.Config{Type: "google_drive", Root: "work", Options: map[string]string{"root_folder_id": "folder_test"}}, "1d19b0eba7433a16f9ef2d55a17769ef62c0c8d86de9513f2ad4531ae6f2b7a5"},
 		{YandexDisk{}, storage.Config{Type: "yandex_disk", Root: "work", Options: map[string]string{"user_id": "123"}}, "02da96c8d51cf7e55d81b7760bb99cd7e9121fb96fcd2e1949ee13d858d73ca1"},
 	} {
 		if tc.provider.Type() != tc.config.Type || tc.provider.Destination(tc.config) != tc.digest {

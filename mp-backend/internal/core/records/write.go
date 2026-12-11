@@ -19,12 +19,7 @@ type Input struct {
 
 func flag(f metadata.Field, key string) bool { return string(f.Settings[key]) == "true" }
 func UnconditionallyRequired(f metadata.Field) bool {
-	if !flag(f, "required") {
-		return false
-	}
-	var rules map[string]json.RawMessage
-	_ = json.Unmarshal(f.Settings["rules"], &rules)
-	return rules["required"] == nil
+	return f.UnconditionallyRequired()
 }
 func apiAllows(f metadata.Field, key string) bool {
 	var api map[string]bool
@@ -81,41 +76,52 @@ func WritableField(c *metadata.Catalog, p access.Principal, object, key string, 
 	return writable(c, p, object, key, f, t, create)
 }
 func writable(c *metadata.Catalog, p access.Principal, object, key string, f metadata.Field, t metadata.FieldType, create bool) bool {
-	if !hasValueCodec(t) || !c.FieldUse(object, key).Visible || f.IsCredential() || flag(f, "hidden") || flag(f, "archived") || flag(f, "deleted") || flag(f, "systemManaged") || p.KeyID != "" && !apiAllows(f, "write") {
+	return compileWritePolicy(c, object, key, f, t).allows(p, create)
+}
+
+type writePolicy struct {
+	enabled, apiWrite bool
+	editability       string
+}
+
+func (policy writePolicy) allows(p access.Principal, create bool) bool {
+	if !policy.enabled || p.KeyID != "" && !policy.apiWrite {
 		return false
+	}
+	switch policy.editability {
+	case `"api_only"`:
+		return p.KeyID != ""
+	case `"read_only_after_create"`:
+		return create
+	default:
+		return true
+	}
+}
+
+func compileWritePolicy(c *metadata.Catalog, object, key string, f metadata.Field, t metadata.FieldType) writePolicy {
+	if !hasValueCodec(t) || !c.FieldUse(object, key).Visible || f.IsCredential() || flag(f, "hidden") || flag(f, "archived") || flag(f, "deleted") || flag(f, "systemManaged") || string(f.Settings["editability"]) == `"read_only"` {
+		return writePolicy{}
 	}
 	switch f.Type {
 	case "createdAt", "createdBy", "updatedAt", "updatedBy", "uuid", "auto_number", "lookup", "expression", "rollup":
-		return false
-	}
-	switch string(f.Settings["editability"]) {
-	case `"read_only"`:
-		return false
-	case `"api_only"`:
-		if p.KeyID == "" {
-			return false
-		}
-	case `"read_only_after_create"`:
-		if !create {
-			return false
-		}
+		return writePolicy{}
 	}
 	for _, a := range t.Attributes {
 		if a.Storage != "derived" && !c.AttributeUse(object, key+a.Suffix).Visible {
-			return false
+			return writePolicy{}
 		}
 	}
-	return true
+	return writePolicy{enabled: true, apiWrite: apiAllows(f, "write"), editability: string(f.Settings["editability"])}
 }
 
 // DecodeValues translates a command without a record identity (e.g. validation
-// of a field editor). Graph saves use DecodeValuesFor to retain the draft UUID.
+// of a field editor). DecodeValuesFor includes the record identity in diagnostics.
 func DecodeValues(c *metadata.Catalog, p access.Principal, object string, values map[string]any, create bool) (Input, error) {
 	return DecodeValuesFor(c, p, Ref{Object: object}, values, create)
 }
 
 func DecodeValuesFor(c *metadata.Catalog, p access.Principal, ref Ref, values map[string]any, create bool) (Input, error) {
-	in, err := decodeCommand(c, p, ref, values, create, create)
+	in, err := (&CommandDecoder{catalog: c}).decodeCommand(p, ref, values, create, create)
 	if err != nil {
 		return Input{}, err
 	}
@@ -125,48 +131,98 @@ func DecodeValuesFor(c *metadata.Catalog, p access.Principal, ref Ref, values ma
 // DecodeDraftValues validates the explicitly edited fields of an incomplete
 // record. Only preview may use a partial result alongside field diagnostics.
 func DecodeDraftValues(c *metadata.Catalog, p access.Principal, ref Ref, values map[string]any, create bool) (Input, error) {
-	return decodeCommand(c, p, ref, values, create, false)
+	return (&CommandDecoder{catalog: c}).decodeCommand(p, ref, values, create, false)
 }
 
-func decodeCommand(c *metadata.Catalog, p access.Principal, ref Ref, values map[string]any, create, checkMissing bool) (Input, error) {
-	fields, ok := c.RecordFields(ref.Object)
-	if !ok {
+// CommandDecoder holds only immutable field declarations from one catalog
+// publication. Row authorization remains the responsibility of the caller.
+type CommandDecoder struct {
+	catalog *metadata.Catalog
+	fields  map[string]map[string]commandField
+}
+
+type commandField struct {
+	field       metadata.Field
+	typ         metadata.FieldType
+	targets     []string
+	constraints valueConstraints
+	codec       bool
+	policy      writePolicy
+}
+
+func compileCommandField(c *metadata.Catalog, object, key string) commandField {
+	f, t, _ := c.RecordField(object, key)
+	return commandField{
+		field: f, typ: t, targets: c.RelationTargets(object, key),
+		constraints: constraintsFor(f), codec: hasValueCodec(t), policy: compileWritePolicy(c, object, key, f, t),
+	}
+}
+
+func NewCommandDecoder(c *metadata.Catalog) *CommandDecoder {
+	d := &CommandDecoder{catalog: c, fields: make(map[string]map[string]commandField)}
+	for object := range c.RecordObjects() {
+		keys, _ := c.RecordFields(object)
+		fields := make(map[string]commandField, len(keys))
+		for _, key := range keys {
+			fields[key] = compileCommandField(c, object, key)
+		}
+		d.fields[object] = fields
+	}
+	return d
+}
+
+func (d *CommandDecoder) DecodeDraftValues(p access.Principal, ref Ref, values map[string]any, create bool) (Input, error) {
+	return d.decodeCommand(p, ref, values, create, false)
+}
+
+func (d *CommandDecoder) decodeCommand(p access.Principal, ref Ref, values map[string]any, create, checkMissing bool) (Input, error) {
+	c := d.catalog
+	if !c.HasRecordObject(ref.Object) {
 		return Input{}, ErrNotFound
 	}
 	out := Input{Values: map[string]FieldValue{}, Columns: map[string]any{}, Relations: map[string][]Ref{}}
-	used := map[string]bool{}
-	var issues []error
-	for _, key := range fields {
-		f, t, _ := c.RecordField(ref.Object, key)
-		supplied := false
-		for _, attr := range inputKeys(key, t) {
-			if _, exists := values[attr]; exists {
-				supplied = true
-				used[attr] = true
+	fields := make(map[string]bool, len(values))
+	var unknown []string
+	for attr := range values {
+		if key, ok := c.RecordInputField(ref.Object, attr); ok {
+			fields[key] = true
+		} else {
+			unknown = append(unknown, attr)
+		}
+	}
+	if checkMissing {
+		for key := range c.RequiredCreateFields(ref.Object) {
+			if !fields[key] {
+				fields[key] = false
 			}
 		}
-		can := writable(c, p, ref.Object, key, f, t, create)
-		if !supplied {
-			// Either end of a new edge may supply a required relation in this graph.
-			if checkMissing && UnconditionallyRequired(f) && t.Relation == "" && !flag(f, "archived") && !flag(f, "deleted") {
-				if !can {
-					// The actor cannot repair or receive details about this
-					// field. Its write restriction is not a source of data.
-					issues = append(issues, ErrInvalid)
-				} else {
-					issues = append(issues, issue(key, "required"))
-				}
+	}
+	var issues []error
+	for _, key := range slices.Sorted(maps.Keys(fields)) {
+		var plan commandField
+		if d.fields == nil {
+			plan = compileCommandField(c, ref.Object, key)
+		} else {
+			plan = d.fields[ref.Object][key]
+		}
+		f, t := plan.field, plan.typ
+		can := plan.policy.allows(p, create)
+		if !fields[key] {
+			if !can {
+				issues = append(issues, ErrInvalid)
+			} else {
+				issues = append(issues, issue(key, "required"))
 			}
 			continue
 		}
-		if !hasValueCodec(t) {
+		if !plan.codec {
 			issues = append(issues, issue(key, "unsupported_shape"))
 			continue
 		}
 		if !can {
 			return Input{}, ErrForbidden
 		}
-		value, e := decodeField(key, f, t, c.RelationTargets(ref.Object, key), values, true)
+		value, e := decodeField(key, f, t, plan.targets, values, plan.constraints)
 		if e != nil {
 			issues = append(issues, e)
 			continue
@@ -181,10 +237,9 @@ func decodeCommand(c *metadata.Catalog, p access.Principal, ref Ref, values map[
 		out.Values[key] = value
 		value.materialize(key, t, &out)
 	}
-	for _, key := range slices.Sorted(maps.Keys(values)) {
-		if !used[key] {
-			issues = append(issues, issue(key, "unknown_attribute"))
-		}
+	slices.Sort(unknown)
+	for _, key := range unknown {
+		issues = append(issues, issue(key, "unknown_attribute"))
 	}
 	if len(issues) != 0 {
 		return out, WithRecord(errors.Join(issues...), ref)
@@ -192,14 +247,5 @@ func decodeCommand(c *metadata.Catalog, p access.Principal, ref Ref, values map[
 	return out, nil
 }
 func inputKeys(key string, t metadata.FieldType) []string {
-	if t.Collection || t.Relation == "many" || t.Relation == "parents" {
-		return []string{key}
-	}
-	var keys []string
-	for _, a := range t.Attributes {
-		if a.Storage != "derived" {
-			keys = append(keys, key+a.Suffix)
-		}
-	}
-	return keys
+	return slices.Collect(t.RecordInputKeys(key))
 }

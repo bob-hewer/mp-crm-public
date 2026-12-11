@@ -3,11 +3,13 @@ package storageadapter
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
 	"net/url"
+	"sync"
 
 	"golang.org/x/oauth2"
 	"golang.org/x/oauth2/jwt"
@@ -20,20 +22,68 @@ import (
 type googleClient struct {
 	client *http.Client
 	token  *oauth2.Token
+	cache  *googleTokens
+	key    googleTokenKey
 }
 
-func newGoogleClient(ctx context.Context, c storage.Config, tr http.RoundTripper, scope string) (googleClient, error) {
+type googleTokenKey struct {
+	credentials         [32]byte
+	root, folder, scope string
+}
+
+type googleTokens struct {
+	mu      sync.Mutex
+	entries map[googleTokenKey]*oauth2.Token
+}
+
+func (c *googleTokens) get(k googleTokenKey) *oauth2.Token {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.entries[k]
+}
+
+func (c *googleTokens) put(k googleTokenKey, token *oauth2.Token) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.entries == nil {
+		c.entries = make(map[googleTokenKey]*oauth2.Token)
+	}
+	// Setup can test arbitrary draft connections. Bound the bearer tokens retained.
+	if _, exists := c.entries[k]; !exists && len(c.entries) >= 32 {
+		for key := range c.entries {
+			delete(c.entries, key)
+			break
+		}
+	}
+	c.entries[k] = token
+}
+
+func (c *googleTokens) invalidate(k googleTokenKey, token *oauth2.Token) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.entries[k] == token {
+		delete(c.entries, k)
+	}
+}
+
+func (p *GoogleDrive) newGoogleClient(ctx context.Context, c storage.Config, scope string) (googleClient, error) {
+	raw := []byte(c.Options["service_account_credentials"])
+	key := googleTokenKey{sha256.Sum256(raw), c.Root, c.Options["root_folder_id"], scope}
+	g := googleClient{client: providerAPIClient(p.transport), token: p.tokens.get(key), cache: &p.tokens, key: key}
+	if g.token.Valid() {
+		return g, nil
+	}
 	var account struct {
 		Email        string `json:"client_email"`
 		PrivateKey   string `json:"private_key"`
 		PrivateKeyID string `json:"private_key_id"`
 	}
-	if err := json.Unmarshal([]byte(c.Options["service_account_credentials"]), &account); err != nil {
+	if err := json.Unmarshal(raw, &account); err != nil {
 		return googleClient{}, storage.ErrInvalid
 	}
-	client := providerAPIClient(tr)
+
 	auth := jwt.Config{Email: account.Email, PrivateKey: []byte(account.PrivateKey), PrivateKeyID: account.PrivateKeyID, TokenURL: googleTokenEndpoint, Scopes: []string{"https://www.googleapis.com/auth/" + scope}}
-	token, err := auth.TokenSource(context.WithValue(ctx, oauth2.HTTPClient, client)).Token()
+	token, err := auth.TokenSource(context.WithValue(ctx, oauth2.HTTPClient, g.client)).Token()
 	if err != nil {
 		var e *oauth2.RetrieveError
 		if errors.As(err, &e) && e.Response != nil && (e.Response.StatusCode == 400 || e.Response.StatusCode == 401 || e.Response.StatusCode == 403) {
@@ -44,7 +94,11 @@ func newGoogleClient(ctx context.Context, c storage.Config, tr http.RoundTripper
 	if !token.Valid() {
 		return googleClient{}, storage.ErrUnavailable
 	}
-	return googleClient{client: client, token: token}, nil
+	if !token.Expiry.IsZero() {
+		p.tokens.put(key, token)
+	}
+	g.token = token
+	return g, nil
 }
 
 func (g googleClient) request(ctx context.Context, method, endpoint string, params url.Values, body io.Reader) (map[string]any, error) {
@@ -77,6 +131,7 @@ func (g googleClient) request(ctx context.Context, method, endpoint string, para
 	case http.StatusBadRequest:
 		return nil, storage.ErrInvalid
 	case http.StatusUnauthorized:
+		g.cache.invalidate(g.key, g.token)
 		return nil, storage.ErrProviderDenied
 	case http.StatusForbidden:
 		// Drive can also use 403 for exhausted capacity or rate limits.

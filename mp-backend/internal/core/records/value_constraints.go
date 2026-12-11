@@ -18,40 +18,70 @@ const maxCollectionItems = 2048
 
 var phoneNumber = regexp.MustCompile(`^\+[1-9][0-9]{1,14}$`)
 
-func intSetting(f metadata.Field, key string) (int64, bool) {
-	raw := f.Settings[key]
-	if raw == nil {
-		return 0, false
-	}
-	n, e := strconv.ParseInt(string(raw), 10, 64)
-	return n, e == nil
-}
 func limitIssue(key, code, param string, value any) *FieldError {
 	e := issue(key, code)
 	e.Params = map[string]any{param: value}
 	return e
 }
-func countLimit(key string, f metadata.Field, n int) *FieldError {
+func (c valueConstraints) countLimit(key string, n int) *FieldError {
 	if n > maxCollectionItems {
 		return limitIssue(key, "max_items", "maxItems", maxCollectionItems)
 	}
-	if min, ok := intSetting(f, "minItems"); ok && int64(n) < min {
+	if min, ok := c.integers["minItems"]; ok && int64(n) < min {
 		return limitIssue(key, "min_items", "minItems", min)
 	}
-	if max, ok := intSetting(f, "maxItems"); ok && int64(n) > max {
+	if max, ok := c.integers["maxItems"]; ok && int64(n) > max {
 		return limitIssue(key, "max_items", "maxItems", max)
 	}
 	return nil
 }
 
 type valueConstraints struct {
-	f              metadata.Field
-	options        map[string]bool
-	dynamicOptions bool
+	fieldType             string
+	required, allowCustom bool
+	integers              map[string]int64
+	currency              *string
+	bounds                []decimalLimit
+	options               map[string]bool
+	dynamicOptions        bool
+}
+
+type decimalLimit struct {
+	setting, text string
+	value         *big.Rat
 }
 
 func constraintsFor(f metadata.Field) valueConstraints {
-	c := valueConstraints{f: f}
+	c := valueConstraints{fieldType: f.Type, required: f.UnconditionallyRequired(), allowCustom: flag(f, "allowCustomOptions")}
+	for _, key := range []string{"min", "max", "minItems", "maxItems", "minLength", "maxLength", "precision"} {
+		raw := f.Settings[key]
+		if len(raw) == 0 {
+			continue
+		}
+		if n, err := strconv.ParseInt(string(raw), 10, 64); err == nil {
+			if c.integers == nil {
+				c.integers = make(map[string]int64)
+			}
+			c.integers[key] = n
+		}
+		if key == "min" || key == "max" {
+			text := string(raw)
+			if raw[0] == '"' {
+				_ = json.Unmarshal(raw, &text)
+			}
+			limit := decimalLimit{setting: key, text: text}
+			if fieldtypes.ValidDecimal(text) {
+				limit.value, _ = new(big.Rat).SetString(text)
+			}
+			c.bounds = append(c.bounds, limit)
+		}
+	}
+	if raw := f.Settings["currency"]; raw != nil {
+		var currency string
+		if json.Unmarshal(raw, &currency) == nil {
+			c.currency = &currency
+		}
+	}
 	if f.Type == "enum" || f.Type == "multi_enum" {
 		var source struct{ Kind string }
 		_ = json.Unmarshal(f.Settings["optionSource"], &source)
@@ -88,7 +118,7 @@ func (c valueConstraints) normalizeMember(key string, a metadata.AttributeTempla
 			_, code = integerValue(raw)
 		}
 		e = issue(key, code)
-	} else if c.f.Type != "" {
+	} else if c.fieldType != "" {
 		value, e = c.check(key, a, value)
 	}
 	if e != nil {
@@ -102,15 +132,13 @@ func (c valueConstraints) normalizeMember(key string, a metadata.AttributeTempla
 }
 
 func (c valueConstraints) check(key string, a metadata.AttributeTemplate, value any) (any, *FieldError) {
-	f := c.f
-	if f.Type == "currency" && a.Role == "currency" {
+	if c.fieldType == "currency" && a.Role == "currency" {
 		s, valid := value.(string)
 		if !valid || !fieldtypes.ValidCurrency(s) {
 			return nil, issue(key, "invalid_currency")
 		}
-		var currency string
-		if json.Unmarshal(f.Settings["currency"], &currency) == nil && s != currency {
-			return nil, limitIssue(key, "currency", "currency", currency)
+		if c.currency != nil && s != *c.currency {
+			return nil, limitIssue(key, "currency", "currency", *c.currency)
 		}
 		return s, nil
 	}
@@ -120,46 +148,37 @@ func (c valueConstraints) check(key string, a metadata.AttributeTemplate, value 
 	switch a.Kind {
 	case "integer":
 		n := value.(int64)
-		if f.Type == "duration" && (n < 0 || n > 315576000) {
+		if c.fieldType == "duration" && (n < 0 || n > 315576000) {
 			return nil, issue(key, "duration_range")
 		}
-		if min, ok := intSetting(f, "min"); ok && n < min {
+		if min, ok := c.integers["min"]; ok && n < min {
 			return nil, limitIssue(key, "min", "min", min)
 		}
-		if max, ok := intSetting(f, "max"); ok && n > max {
+		if max, ok := c.integers["max"]; ok && n > max {
 			return nil, limitIssue(key, "max", "max", max)
 		}
 	case "decimal":
 		s := value.(string)
 		if idx := strings.IndexByte(s, '.'); idx >= 0 {
-			if precision, ok := intSetting(f, "precision"); ok && int64(len(s)-idx-1) > precision {
+			if precision, ok := c.integers["precision"]; ok && int64(len(s)-idx-1) > precision {
 				return nil, limitIssue(key, "precision", "precision", precision)
 			}
 		}
-		if f.Settings["min"] != nil || f.Settings["max"] != nil {
+		if len(c.bounds) != 0 {
 			n, _ := new(big.Rat).SetString(s)
-			for _, prop := range []string{"min", "max"} {
-				raw := f.Settings[prop]
-				if raw == nil {
-					continue
-				}
-				bound := string(raw)
-				if raw[0] == '"' {
-					_ = json.Unmarshal(raw, &bound)
-				}
-				if !fieldtypes.ValidDecimal(bound) {
+			for _, bound := range c.bounds {
+				if bound.value == nil {
 					return nil, issue(key, "invalid_configuration")
 				}
-				b, _ := new(big.Rat).SetString(bound)
-				cmp := n.Cmp(b)
-				if prop == "min" && cmp < 0 || prop == "max" && cmp > 0 {
-					return nil, limitIssue(key, prop, prop, bound)
+				cmp := n.Cmp(bound.value)
+				if bound.setting == "min" && cmp < 0 || bound.setting == "max" && cmp > 0 {
+					return nil, limitIssue(key, bound.setting, bound.setting, bound.text)
 				}
 			}
 		}
 	case "text":
 		s := value.(string)
-		switch f.Type {
+		switch c.fieldType {
 		case "enum", "multi_enum":
 			if c.dynamicOptions {
 				return nil, issue(key, "unsupported_option_source")
@@ -168,7 +187,7 @@ func (c valueConstraints) check(key string, a metadata.AttributeTemplate, value 
 			if exists && !active {
 				return nil, issue(key, "option_unavailable")
 			}
-			if !exists && (!flag(f, "allowCustomOptions") || !fieldtypes.ValidOption(s)) {
+			if !exists && (!c.allowCustom || !fieldtypes.ValidOption(s)) {
 				return nil, issue(key, "unknown_option")
 			}
 		case "url", "multi_url":
@@ -192,10 +211,10 @@ func (c valueConstraints) check(key string, a metadata.AttributeTemplate, value 
 			}
 		}
 		length := int64(utf8.RuneCountInString(s))
-		if min, ok := intSetting(f, "minLength"); ok && length < min {
+		if min, ok := c.integers["minLength"]; ok && length < min {
 			return nil, limitIssue(key, "min_length", "minLength", min)
 		}
-		if max, ok := intSetting(f, "maxLength"); ok && length > max {
+		if max, ok := c.integers["maxLength"]; ok && length > max {
 			return nil, limitIssue(key, "max_length", "maxLength", max)
 		}
 		return s, nil

@@ -97,7 +97,7 @@ func TestGoogleFolderProbeVerifiesMetadataAndServiceAccount(t *testing.T) {
 				}
 				return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(body)), Header: h, Request: r}, nil
 			})
-			err := googleFolderAccess(t.Context(), c, transport)
+			err := (&GoogleDrive{transport: transport}).googleFolderAccess(t.Context(), c)
 			if (err == nil) != tc.want || (err != nil && !errors.Is(err, storage.ErrUnavailable)) {
 				t.Fatalf("invalid result %v", err)
 			}
@@ -163,7 +163,7 @@ func TestGoogleFolderProbeChecksOnlyConfiguredSubfolders(t *testing.T) {
 				}
 				return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body)), Header: http.Header{"Content-Type": []string{"application/json"}}, Request: r}, nil
 			})
-			if err := googleFolderAccess(t.Context(), c, transport); (err == nil) != tc.ok || calls != 5 {
+			if err := (&GoogleDrive{transport: transport}).googleFolderAccess(t.Context(), c); (err == nil) != tc.ok || calls != 5 {
 				t.Fatal(err, calls)
 			}
 		})

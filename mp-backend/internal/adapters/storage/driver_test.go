@@ -66,14 +66,14 @@ func TestLocalPurposesAndProbe(t *testing.T) {
 		if got := readData(t, filepath.Join(d.LocalRoot, c.Root, key)); got != "fixture bytes\x00" {
 			t.Fatal("wrong stored bytes")
 		}
-		if err := d.Get(t.Context(), c, key, dst); err != nil {
-			t.Fatal(err)
+		if digest, err := d.Get(t.Context(), c, key, dst); err != nil || digest != fmt.Sprintf("%x", sha256.Sum256([]byte("fixture bytes\x00"))) {
+			t.Fatalf("download digest %q, err %v", digest, err)
 		}
 		if got := readData(t, dst); got != "fixture bytes\x00" {
 			t.Fatal("wrong fetched bytes")
 		}
 	}
-	if err := d.Get(t.Context(), storage.Config{Type: "local"}, objectKey, dst); err == nil {
+	if _, err := d.Get(t.Context(), storage.Config{Type: "local"}, objectKey, dst); err == nil {
 		t.Fatal("read another root")
 	}
 	if got := readData(t, dst); got != "fixture bytes\x00" {
@@ -112,14 +112,14 @@ func (s *localDownloadStore) MarkMissing(_ context.Context, _ string, target str
 
 type failingStagingLocal struct{ Local }
 
-func (d failingStagingLocal) Get(ctx context.Context, c storage.Config, key, path string) error {
+func (d failingStagingLocal) Get(ctx context.Context, c storage.Config, key, path string) (string, error) {
 	// Replacing the staged placeholder with a directory makes the final rename
 	// fail after the real Local adapter has read all source bytes.
 	if err := os.Remove(path); err != nil {
-		return err
+		return "", err
 	}
 	if err := os.Mkdir(path, 0700); err != nil {
-		return err
+		return "", err
 	}
 	defer os.Remove(path)
 	return d.Local.Get(ctx, c, key, path)
@@ -172,14 +172,14 @@ func TestLocalConfinementAndLimits(t *testing.T) {
 		}
 	}
 	for _, key := range []string{"../" + objectKey, "files/../" + objectKey, "files/NAME", "other/12345678-9abc-4def-89ab-cdef12345678", strings.ToUpper(objectKey), "files/00000000-0000-0000-0000-000000000000"} {
-		if err := d.Get(t.Context(), c, key, dst); err == nil {
+		if _, err := d.Get(t.Context(), c, key, dst); err == nil {
 			t.Errorf("accepted key %q", key)
 		}
 	}
 	if err := os.Symlink("one", filepath.Join(d.LocalRoot, "two")); err != nil {
 		t.Fatal(err)
 	}
-	if err := d.Get(t.Context(), storage.Config{Type: "local", Root: "two"}, objectKey, dst); err == nil {
+	if _, err := d.Get(t.Context(), storage.Config{Type: "local", Root: "two"}, objectKey, dst); err == nil {
 		t.Error("read via aliased connection")
 	}
 	if err := os.Symlink("../files", filepath.Join(d.LocalRoot, "one/backups")); err != nil {
@@ -195,7 +195,7 @@ func TestLocalConfinementAndLimits(t *testing.T) {
 	if err := os.Symlink(src, obj); err != nil {
 		t.Fatal(err)
 	}
-	if err := d.Get(t.Context(), c, objectKey, dst); err == nil {
+	if _, err := d.Get(t.Context(), c, objectKey, dst); err == nil {
 		t.Fatal("read symlink object")
 	}
 	if err := os.Remove(obj); err != nil {
@@ -207,7 +207,7 @@ func TestLocalConfinementAndLimits(t *testing.T) {
 	if err := os.Truncate(obj, storage.MaxFileSize+1); err != nil {
 		t.Fatal(err)
 	}
-	if err := d.Get(t.Context(), c, objectKey, dst); err == nil {
+	if _, err := d.Get(t.Context(), c, objectKey, dst); err == nil {
 		t.Fatal("read oversized object")
 	}
 	if got := readData(t, dst); got != "kept" {
@@ -242,7 +242,7 @@ func TestValidateCloudConnections(t *testing.T) {
 	}{
 		{S3{}, storage.Config{Type: "s3", Options: map[string]string{"bucket": "fixture-bucket", "access_key_id": "key", "secret_access_key": "private"}}},
 		{WebDAV{}, storage.Config{Type: "webdav", Options: map[string]string{"url": "https://webdav.example/department", "user": "fixture", "password": "private"}}},
-		{GoogleDrive{}, storage.Config{Type: "google_drive", Options: googleOptions(t)}},
+		{&GoogleDrive{}, storage.Config{Type: "google_drive", Options: googleOptions(t)}},
 		{YandexDisk{}, storage.Config{Type: "yandex_disk", Options: map[string]string{"access_token": "y0_example", "user_id": "12345"}}},
 	}
 	for _, tc := range tests {
@@ -270,7 +270,7 @@ func TestValidateCloudConnections(t *testing.T) {
 	}
 	opts := googleOptions(t)
 	opts["service_account_credentials"] = strings.Replace(opts["service_account_credentials"], "oauth2.googleapis.com", "private.example", 1)
-	if err := (GoogleDrive{}).Validate(storage.Config{Type: "google_drive", Options: opts}); err == nil {
+	if err := (&GoogleDrive{}).Validate(storage.Config{Type: "google_drive", Options: opts}); err == nil {
 		t.Fatal("accepted arbitrary token issuer")
 	}
 }
@@ -325,13 +325,13 @@ func TestWebDAVTransfersThroughRclone(t *testing.T) {
 	if got := readData(t, filepath.Join(dir, c.Root, objectKey)); got != "hello cloud\x00" {
 		t.Fatal("missing remote bytes")
 	}
-	if err := d.Get(t.Context(), c, objectKey, dst); err != nil {
+	if _, err := d.Get(t.Context(), c, objectKey, dst); err != nil {
 		t.Fatal(err)
 	}
 	if got := readData(t, dst); got != "hello cloud\x00" {
 		t.Fatal("wrong download")
 	}
-	if err := d.Get(t.Context(), c, strings.Replace(objectKey, "files", "logs", 1), dst); err == nil {
+	if _, err := d.Get(t.Context(), c, strings.Replace(objectKey, "files", "logs", 1), dst); err == nil {
 		t.Fatal("missing object accepted")
 	}
 	if got := readData(t, dst); got != "hello cloud\x00" {
@@ -435,7 +435,7 @@ func TestDriveRequiresStableFolderID(t *testing.T) {
 	opts := googleOptions(t)
 	for _, alias := range []string{"root", "appDataFolder"} {
 		opts["root_folder_id"] = alias
-		if err := (GoogleDrive{}).Validate(storage.Config{Type: "google_drive", Options: opts}); err == nil {
+		if err := (&GoogleDrive{}).Validate(storage.Config{Type: "google_drive", Options: opts}); err == nil {
 			t.Errorf("accepted account-dependent alias %q", alias)
 		}
 	}
@@ -453,7 +453,9 @@ func TestLocalRootGuardPrecedesAccessToConnection(t *testing.T) {
 	}}
 	c := storage.Config{Type: "local", Root: "archive"}
 	tmp := fixtureFile(t, "data")
-	if d.Put(t.Context(), c, objectKey, tmp) == nil || d.Get(t.Context(), c, objectKey, tmp) == nil || d.Probe(t.Context(), c) == nil {
+	putErr := d.Put(t.Context(), c, objectKey, tmp)
+	_, getErr := d.Get(t.Context(), c, objectKey, tmp)
+	if putErr == nil || getErr == nil || d.Probe(t.Context(), c) == nil {
 		t.Fatal("unverified local volume accepted")
 	}
 	if !slices.Equal(creates, []bool{true, false, false}) {

@@ -71,11 +71,37 @@ var ErrFrozen = fmt.Errorf("%w: draft commit in progress", records.ErrConflict)
 type Store interface {
 	Allocate(ctx context.Context, o Owner, object, idempotencyKey string) (Snapshot, error)
 	Get(ctx context.Context, o Owner, ref records.Ref) (Snapshot, error)
-	Patch(ctx context.Context, o Owner, ref records.Ref, expected int64, p Patch) (Snapshot, error)
+	CommitPatch(ctx context.Context, o Owner, candidate PreparedPatch) error
 	Discard(ctx context.Context, o Owner, ref records.Ref, expected int64) error
 	BeginCommit(ctx context.Context, o Owner, ref records.Ref, expected int64) (Frozen, error)
 	CheckCommit(ctx context.Context, f Frozen) error
 	FinishCommit(ctx context.Context, f Frozen, outcome Outcome) error
+}
+
+// PreparedPatch binds the serialized candidate to the source draft and its
+// revision. Only a structurally validated patch can produce a writable body.
+type PreparedPatch struct {
+	ref      records.Ref
+	expected int64
+	body     string
+}
+
+func (p PreparedPatch) Ref() records.Ref        { return p.ref }
+func (p PreparedPatch) ExpectedRevision() int64 { return p.expected }
+func (p PreparedPatch) Body() string            { return p.body }
+
+func PreparePatch(before Snapshot, delta Patch) (Snapshot, PreparedPatch, error) {
+	next, err := Proposed(before, delta)
+	if err != nil {
+		return Snapshot{}, PreparedPatch{}, err
+	}
+	next.ExpiresAt = time.Time{} // Redis owns expiry.
+	body, err := json.Marshal(next)
+	if err != nil {
+		return Snapshot{}, PreparedPatch{}, records.ErrInvalid
+	}
+	ref := records.Ref{Object: next.Root.Object, ID: next.ID}
+	return next, PreparedPatch{ref: ref, expected: before.Revision, body: string(body)}, nil
 }
 
 // Proposed computes the exact candidate used by Patch. Callers may authorize

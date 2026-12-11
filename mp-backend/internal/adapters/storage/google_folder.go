@@ -2,7 +2,6 @@ package storageadapter
 
 import (
 	"context"
-	"net/http"
 	"net/url"
 	"strings"
 
@@ -19,8 +18,8 @@ const (
 // An empty Drive files.list response can mean a missing or inaccessible parent.
 // Ask for the configured folder itself, including shared-drive metadata. The
 // OAuth exchange and metadata read never follow redirects carrying credentials.
-func googleFolderAccess(ctx context.Context, c storage.Config, transport http.RoundTripper) error {
-	g, err := newGoogleClient(ctx, c, transport, "drive.metadata.readonly")
+func (p *GoogleDrive) googleFolderAccess(ctx context.Context, c storage.Config) error {
+	g, err := p.newGoogleClient(ctx, c, "drive.metadata.readonly")
 	if err != nil {
 		return storage.ErrUnavailable
 	}

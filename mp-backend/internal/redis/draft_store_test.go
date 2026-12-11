@@ -1,6 +1,7 @@
 package redis
 
 import (
+	"context"
 	"crypto/rand"
 	"errors"
 	"sync"
@@ -12,6 +13,14 @@ import (
 	"mpcrm/internal/core/records"
 	"mpcrm/internal/testutil/draftredis"
 )
+
+func commitDelta(ctx context.Context, s *DraftStore, owner drafts.Owner, before drafts.Snapshot, delta drafts.Patch) (drafts.Snapshot, error) {
+	next, prepared, err := drafts.PreparePatch(before, delta)
+	if err != nil {
+		return drafts.Snapshot{}, err
+	}
+	return next, s.CommitPatch(ctx, owner, prepared)
+}
 
 func TestRedisDraftIsolationMergeAndAtomicCAS(t *testing.T) {
 	c, namespace := draftredis.Client(t)
@@ -55,7 +64,7 @@ func TestRedisDraftIsolationMergeAndAtomicCAS(t *testing.T) {
 	results := make(chan error, 8)
 	for i := range 8 {
 		wg.Go(func() {
-			_, e := s.Patch(ctx, web, ref, 1, drafts.Patch{Values: map[string]any{"item": i}})
+			_, e := commitDelta(ctx, s, web, a, drafts.Patch{Values: map[string]any{"item": i}})
 			results <- e
 		})
 	}
@@ -111,7 +120,7 @@ func TestRedisDraftCommitFencingAndRecovery(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	if _, e = s.Patch(ctx, o, ref, 1, drafts.Patch{}); !errors.Is(e, drafts.ErrFrozen) {
+	if _, e = commitDelta(ctx, s, o, a, drafts.Patch{}); !errors.Is(e, drafts.ErrFrozen) {
 		t.Fatal(e)
 	}
 	if e = s.Discard(ctx, o, ref, 1); !errors.Is(e, drafts.ErrFrozen) {
@@ -133,7 +142,7 @@ func TestRedisDraftCommitFencingAndRecovery(t *testing.T) {
 	if e = s.FinishCommit(ctx, takeover, drafts.RolledBack); e != nil {
 		t.Fatal(e)
 	}
-	if _, e = s.Patch(ctx, o, ref, 1, drafts.Patch{Values: map[string]any{"name": "repair"}}); e != nil {
+	if _, e = commitDelta(ctx, s, o, a, drafts.Patch{Values: map[string]any{"name": "repair"}}); e != nil {
 		t.Fatal(e)
 	}
 	final, e := s.BeginCommit(ctx, o, ref, 2)
@@ -196,11 +205,11 @@ func TestDraftRejectedPatchCannotAdvanceRevisionOrDropRelated(t *testing.T) {
 	}
 	ref := records.Ref{Object: "Deal", ID: a.ID}
 	id := records.NewID()
-	a, e = s.Patch(ctx, o, ref, a.Revision, drafts.Patch{Values: map[string]any{"name": "unchanged"}, Related: []records.Node{{ID: id, Object: "Item", Version: 4}}})
+	a, e = commitDelta(ctx, s, o, a, drafts.Patch{Values: map[string]any{"name": "unchanged"}, Related: []records.Node{{ID: id, Object: "Item", Version: 4}}})
 	if e != nil {
 		t.Fatal(e)
 	}
-	if _, e = s.Patch(ctx, o, ref, a.Revision, drafts.Patch{Values: map[string]any{"name": "bad"}, RemoveRelated: []string{records.NewID()}}); !errors.Is(e, records.ErrInvalid) {
+	if _, e = commitDelta(ctx, s, o, a, drafts.Patch{Values: map[string]any{"name": "bad"}, RemoveRelated: []string{records.NewID()}}); !errors.Is(e, records.ErrInvalid) {
 		t.Fatal(e)
 	}
 	got, e := s.Get(ctx, o, ref)

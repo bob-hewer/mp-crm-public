@@ -10,11 +10,14 @@ func (g *Graph) Value(ref Ref, field string) (FieldValue, bool, error) {
 	if !ok {
 		return FieldValue{}, false, ErrNotFound
 	}
-	if _, related := g.catalog.RelationBinding(ref.Object, field); !related {
-		return ReadFieldValue(g.catalog, ref.Object, field, r.Current())
+	f, ft, exists := g.catalog.RecordField(ref.Object, field)
+	if !exists {
+		return FieldValue{}, false, nil
 	}
-	_, ft, _ := g.catalog.RecordField(ref.Object, field)
-	before, ok, err := ReadFieldValue(g.catalog, ref.Object, field, r.Current())
+	before, ok, err := readFieldValue(g.catalog, ref.Object, field, f, ft, r.effectiveField(field, ft))
+	if _, related := g.catalog.RelationBinding(ref.Object, field); !related {
+		return before, ok, err
+	}
 	if err != nil {
 		return FieldValue{}, false, err
 	}

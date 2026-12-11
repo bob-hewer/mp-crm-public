@@ -44,7 +44,7 @@ func Run(args []string, out, diagnostics io.Writer) int {
 		defer listener.Close()
 		application, err := openApplication(ctx)
 		if err != nil {
-			return err
+			return postgres.CommandFailure(redis.CommandFailure(err))
 		}
 		serving = true
 		return application.Serve(ctx, listener, diagnostics)

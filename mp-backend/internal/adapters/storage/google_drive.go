@@ -18,31 +18,34 @@ var folderID = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,256}$`)
 var serviceEmail = regexp.MustCompile(`^[A-Za-z0-9._-]+@[A-Za-z0-9.-]+\.gserviceaccount\.com$`)
 
 // GoogleDrive uses a service account with access to the selected shared folder.
-type GoogleDrive struct{ transport http.RoundTripper }
+type GoogleDrive struct {
+	transport http.RoundTripper
+	tokens    googleTokens
+}
 
-func (GoogleDrive) Type() string { return "google_drive" }
-func (p GoogleDrive) Prepare(_ context.Context, c storage.Config) (storage.Config, error) {
+func (*GoogleDrive) Type() string { return "google_drive" }
+func (p *GoogleDrive) Prepare(_ context.Context, c storage.Config) (storage.Config, error) {
 	return prepared(c, p.Validate(c))
 }
 
-func (p GoogleDrive) Put(ctx context.Context, c storage.Config, key, src string) error {
+func (p *GoogleDrive) Put(ctx context.Context, c storage.Config, key, src string) error {
 	return uploadRemote(ctx, p, c, key, src)
 }
 
-func (p GoogleDrive) Get(ctx context.Context, c storage.Config, key, dst string) error {
+func (p *GoogleDrive) Get(ctx context.Context, c storage.Config, key, dst string) (string, error) {
 	return downloadRemote(ctx, p, c, key, dst)
 }
 
-func (p GoogleDrive) Probe(ctx context.Context, c storage.Config) error {
+func (p *GoogleDrive) Probe(ctx context.Context, c storage.Config) error {
 	return probe(ctx, p.Validate(c), func(ctx context.Context) error {
 		if _, err := exec.LookPath("rclone"); err != nil {
 			return storage.ErrUnavailable
 		}
-		return googleFolderAccess(ctx, c, p.transport)
+		return p.googleFolderAccess(ctx, c)
 	})
 }
 
-func (p GoogleDrive) Validate(c storage.Config) error {
+func (p *GoogleDrive) Validate(c storage.Config) error {
 	o := c.Options
 	if c.Type == p.Type() && validRoot(c.Root) && options(o, []string{"root_folder_id", "service_account_credentials"}, nil) && validGoogleFolderID(o["root_folder_id"]) && serviceCredentials(o["service_account_credentials"]) {
 		return nil
@@ -50,15 +53,15 @@ func (p GoogleDrive) Validate(c storage.Config) error {
 	return errConfig
 }
 
-func (p GoogleDrive) Destination(c storage.Config) string {
+func (p *GoogleDrive) Destination(c storage.Config) string {
 	return destination(p.Type(), c.Options["root_folder_id"], c.Root)
 }
 
-func (p GoogleDrive) SameCredentialTarget(old, next storage.Config) bool {
+func (p *GoogleDrive) SameCredentialTarget(old, next storage.Config) bool {
 	return sameTarget(p, old, next)
 }
 
-func (GoogleDrive) remote(_ context.Context, c storage.Config) (remote, error) {
+func (*GoogleDrive) remote(_ context.Context, c storage.Config) (remote, error) {
 	opts := c.Options
 
 	return remote{map[string]string{"type": "drive", "service_account_credentials": opts["service_account_credentials"], "root_folder_id": opts["root_folder_id"], "scope": "drive", "skip_shortcuts": "true"}, c.Root}, nil

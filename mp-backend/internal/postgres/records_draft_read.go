@@ -94,41 +94,44 @@ func (t *recordTx) draftStoredReadScope(ref records.Ref) (metadata.RowScopes, er
 }
 
 func (t *recordTx) draftReadableFields(ref records.Ref, raw, selected map[string]any, scopes ...metadata.RowScopes) (map[string]bool, map[string]bool, error) {
-	fields, chosen, seen := map[string]bool{}, map[string]bool{}, map[string]bool{}
+	fields, chosen := map[string]bool{}, map[string]bool{}
 	d := t.decisions[ref.Object]
-	for _, a := range t.cat.Attributes(ref.Object) {
-		if a.Storage == "derived" {
+	var unknown *records.FieldError
+	for _, key := range sortedKeys(raw) {
+		name, found := t.cat.RecordInputField(ref.Object, key)
+		if !found {
+			if unknown == nil {
+				unknown = &records.FieldError{Object: ref.Object, ID: ref.ID, Field: key, Code: "unknown_attribute"}
+			}
 			continue
 		}
-		field := t.defs.Objects[ref.Object].Fields[a.Field]
-		ft := t.defs.FieldTypes[field.Type]
-		key := a.Key
-		if ft.Collection || ft.Relation == "many" || ft.Relation == "parents" {
-			key = a.Field
-		}
-		if _, present := raw[key]; !present {
-			continue
-		}
-		if !records.ReadableField(t.cat, t.actor, ref.Object, a.Field) || !t.cat.AttributeUse(ref.Object, a.Key).Visible {
+		if !records.ReadableField(t.cat, t.actor, ref.Object, name) {
 			return nil, nil, records.ErrForbidden
 		}
-		for _, mask := range scopes {
-			if !d.PermitsValue("read", mask, a.Field, a.Key) {
+		field := t.defs.Objects[ref.Object].Fields[name]
+		ft := t.defs.FieldTypes[field.Type]
+		collection := ft.Collection || ft.Relation == "many" || ft.Relation == "parents"
+		for _, a := range ft.Attributes {
+			attr := name + a.Suffix
+			if a.Storage == "derived" || !collection && key != attr {
+				continue
+			}
+			if !t.cat.AttributeUse(ref.Object, attr).Visible {
 				return nil, nil, records.ErrForbidden
 			}
-		}
-		seen[key] = true
-		fields[a.Field] = true
-		if _, touched := selected[key]; touched {
-			chosen[a.Field] = true
-		}
-	}
-	if len(seen) != len(raw) {
-		for _, key := range sortedKeys(raw) {
-			if !seen[key] {
-				return nil, nil, &records.FieldError{Object: ref.Object, ID: ref.ID, Field: key, Code: "unknown_attribute"}
+			for _, mask := range scopes {
+				if !d.PermitsValue("read", mask, name, attr) {
+					return nil, nil, records.ErrForbidden
+				}
 			}
 		}
+		fields[name] = true
+		if _, touched := selected[key]; touched {
+			chosen[name] = true
+		}
+	}
+	if unknown != nil {
+		return nil, nil, unknown
 	}
 	return fields, chosen, nil
 }

@@ -122,7 +122,7 @@ local rev=redis.call('HGET',KEYS[1],'rev')
 local token=redis.call('HGET',KEYS[1],'token')
 if not rev or not token then return {6} end
 if ARGV[2]~='' and ARGV[2]~=rev then return {2} end
-if (op=='peek' or op=='patch' or op=='discard') and token~='' then return {3} end
+if (op=='patch' or op=='discard') and token~='' then return {3} end
 if op=='check' or op=='commit' or op=='rollback' then
   if token=='' or token~=ARGV[3] then return {3} end
 end
@@ -134,15 +134,13 @@ elseif op=='freeze' then
 elseif op=='rollback' then
   redis.call('HSET',KEYS[1],'token','')
 end
-if op~='peek' then
-  redis.call('PEXPIRE',KEYS[1],ARGV[5])
-  if KEYS[2] then redis.call('PEXPIRE',KEYS[2],ARGV[5]) end
-end
-if op=='check' or op=='rollback' then return {1} end
+redis.call('PEXPIRE',KEYS[1],ARGV[5])
+if KEYS[2] then redis.call('PEXPIRE',KEYS[2],ARGV[5]) end
+if op=='check' or op=='rollback' or op=='patch' then return {1} end
 return {1,redis.call('HGET',KEYS[1],'body'),redis.call('PEXPIRETIME',KEYS[1])}
 `)
 
-func (s *DraftStore) operate(ctx context.Context, o drafts.Owner, ref records.Ref, op string, rev int64, token string, body []byte) ([]any, error) {
+func (s *DraftStore) operate(ctx context.Context, o drafts.Owner, ref records.Ref, op string, rev int64, token string, body string) ([]any, error) {
 	if e := s.check(o, ref.Object); e != nil {
 		return nil, e
 	}
@@ -222,38 +220,19 @@ func unpack(ref records.Ref, out []any) (drafts.Snapshot, error) {
 	return state, nil
 }
 func (s *DraftStore) Get(ctx context.Context, o drafts.Owner, ref records.Ref) (drafts.Snapshot, error) {
-	out, e := s.operate(ctx, o, ref, "get", 0, "", nil)
+	out, e := s.operate(ctx, o, ref, "get", 0, "", "")
 	if e != nil {
 		return drafts.Snapshot{}, e
 	}
 	return unpack(ref, out)
 }
-func (s *DraftStore) Patch(ctx context.Context, o drafts.Owner, ref records.Ref, rev int64, p drafts.Patch) (drafts.Snapshot, error) {
-	out, e := s.operate(ctx, o, ref, "peek", rev, "", nil)
-	if e != nil {
-		return drafts.Snapshot{}, e
-	}
-	before, e := unpack(ref, out)
-	if e != nil {
-		return drafts.Snapshot{}, e
-	}
-	next, e := drafts.Proposed(before, p)
-	if e != nil {
-		return drafts.Snapshot{}, e
-	}
-	next.ExpiresAt = time.Time{}
-	raw, e := json.Marshal(next)
-	if e != nil {
-		return drafts.Snapshot{}, records.ErrInvalid
-	}
-	out, e = s.operate(ctx, o, ref, "patch", rev, "", raw)
-	if e != nil {
-		return drafts.Snapshot{}, e
-	}
-	return unpack(ref, out)
+func (s *DraftStore) CommitPatch(ctx context.Context, o drafts.Owner, p drafts.PreparedPatch) error {
+	_, err := s.operate(ctx, o, p.Ref(), "patch", p.ExpectedRevision(), "", p.Body())
+	return err
 }
+
 func (s *DraftStore) Discard(ctx context.Context, o drafts.Owner, ref records.Ref, rev int64) error {
-	_, e := s.operate(ctx, o, ref, "discard", rev, "", nil)
+	_, e := s.operate(ctx, o, ref, "discard", rev, "", "")
 	return e
 }
 
@@ -262,7 +241,7 @@ func (s *DraftStore) Discard(ctx context.Context, o drafts.Owner, ref records.Re
 // change that freeze; concurrent edits cannot replace the frozen contents.
 func (s *DraftStore) BeginCommit(ctx context.Context, o drafts.Owner, ref records.Ref, rev int64) (drafts.Frozen, error) {
 	token := rand.Text()
-	out, e := s.operate(ctx, o, ref, "freeze", rev, token, nil)
+	out, e := s.operate(ctx, o, ref, "freeze", rev, token, "")
 	if e != nil {
 		return drafts.Frozen{}, e
 	}
@@ -273,7 +252,7 @@ func (s *DraftStore) BeginCommit(ctx context.Context, o drafts.Owner, ref record
 	return drafts.Frozen{Snapshot: state, Owner: o, Token: token}, nil
 }
 func (s *DraftStore) CheckCommit(ctx context.Context, f drafts.Frozen) error {
-	_, e := s.operate(ctx, f.Owner, records.Ref{Object: f.Root.Object, ID: f.ID}, "check", f.Revision, f.Token, nil)
+	_, e := s.operate(ctx, f.Owner, records.Ref{Object: f.Root.Object, ID: f.ID}, "check", f.Revision, f.Token, "")
 	return e
 }
 func (s *DraftStore) FinishCommit(ctx context.Context, f drafts.Frozen, outcome drafts.Outcome) error {
@@ -286,6 +265,6 @@ func (s *DraftStore) FinishCommit(ctx context.Context, f drafts.Frozen, outcome 
 	default:
 		return records.ErrInvalid
 	}
-	_, e := s.operate(ctx, f.Owner, records.Ref{Object: f.Root.Object, ID: f.ID}, op, f.Revision, f.Token, nil)
+	_, e := s.operate(ctx, f.Owner, records.Ref{Object: f.Root.Object, ID: f.ID}, op, f.Revision, f.Token, "")
 	return e
 }

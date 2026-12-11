@@ -67,7 +67,7 @@ func TestS3SignedTransfersThroughRclone(t *testing.T) {
 		t.Fatalf("S3 upload: %v", err)
 	}
 	dst := fixtureFile(t, "old")
-	if err := d.Get(t.Context(), c, objectKey, dst); err != nil {
+	if _, err := d.Get(t.Context(), c, objectKey, dst); err != nil {
 		t.Fatalf("S3 download: %v", err)
 	}
 	if got := readData(t, dst); got != "fixture bytes\x00" {

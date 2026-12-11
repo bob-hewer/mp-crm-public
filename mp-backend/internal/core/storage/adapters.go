@@ -57,11 +57,11 @@ func (a *Adapters) Put(ctx context.Context, c Config, key, path string) error {
 	}
 	return ErrInvalid
 }
-func (a *Adapters) Get(ctx context.Context, c Config, key, path string) error {
+func (a *Adapters) Get(ctx context.Context, c Config, key, path string) (string, error) {
 	if provider := a.byType[c.Type]; provider != nil {
 		return provider.Get(ctx, c, key, path)
 	}
-	return ErrInvalid
+	return "", ErrInvalid
 }
 func (a *Adapters) Probe(ctx context.Context, c Config) error {
 	if provider := a.byType[c.Type]; provider != nil {

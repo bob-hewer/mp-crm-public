@@ -25,7 +25,7 @@ func (p S3) Put(ctx context.Context, c storage.Config, key, src string) error {
 	return uploadRemote(ctx, p, c, key, src)
 }
 
-func (p S3) Get(ctx context.Context, c storage.Config, key, dst string) error {
+func (p S3) Get(ctx context.Context, c storage.Config, key, dst string) (string, error) {
 	return downloadRemote(ctx, p, c, key, dst)
 }
 

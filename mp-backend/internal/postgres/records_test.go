@@ -258,6 +258,14 @@ func TestListLoadsMembershipsForWholePage(t *testing.T) {
 	if len(page) != 3 {
 		t.Fatal(len(page))
 	}
+	middle, err := reader.List(ctx, p, "Note", 1, 1)
+	if err != nil || len(middle) != 1 || middle[0].ID != page[1].ID || page[0].ID >= page[1].ID || page[1].ID >= page[2].ID {
+		t.Fatalf("unexpected page order or offset: full=%v middle=%v err=%v", page, middle, err)
+	}
+	end, err := reader.List(ctx, p, "Note", 1, 3)
+	if err != nil || len(end) != 0 {
+		t.Fatalf("expected empty final page, got %v, %v", end, err)
+	}
 	expected := map[string]map[string]bool{a.ID: {}, b.ID: {"a": true}, c.ID: {"a": true, "b": true}}
 	for _, r := range page {
 		got := r.Values["links"].([]any)

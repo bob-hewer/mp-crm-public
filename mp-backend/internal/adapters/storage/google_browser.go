@@ -16,9 +16,9 @@ const (
 	browserFolderFields = "id,name,parents,driveId,mimeType,trashed,capabilities(canListChildren,canAddChildren)"
 )
 
-var _ storage.FolderBrowser = GoogleDrive{}
+var _ storage.FolderBrowser = (*GoogleDrive)(nil)
 
-func (p GoogleDrive) validSetup(c storage.Config) bool {
+func (p *GoogleDrive) validSetup(c storage.Config) bool {
 	return c.Type == p.Type() && c.Root == "" && options(c.Options, []string{"service_account_credentials"}, nil) && serviceCredentials(c.Options["service_account_credentials"])
 }
 func validGoogleFolderID(s string) bool {
@@ -30,13 +30,13 @@ func validGoogleCursor(s string) bool {
 
 // The shared drive ID returned by drives.list is the file ID of its top-level
 // folder. Child pages always re-read the parent under the submitted account.
-func (p GoogleDrive) ListFolders(ctx context.Context, c storage.Config, parent, cursor string) (storage.FolderPage, error) {
+func (p *GoogleDrive) ListFolders(ctx context.Context, c storage.Config, parent, cursor string) (storage.FolderPage, error) {
 	if !p.validSetup(c) || (parent != "" && !validGoogleFolderID(parent)) || !validGoogleCursor(cursor) {
 		return storage.FolderPage{}, storage.ErrInvalid
 	}
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	g, err := newGoogleClient(ctx, c, p.transport, "drive.readonly")
+	g, err := p.newGoogleClient(ctx, c, "drive.readonly")
 	if err != nil {
 		return storage.FolderPage{}, err
 	}
@@ -97,13 +97,13 @@ func (p GoogleDrive) ListFolders(ctx context.Context, c storage.Config, parent, 
 	return out, nil
 }
 
-func (p GoogleDrive) CreateFolder(ctx context.Context, c storage.Config, parent, name string) (storage.Folder, error) {
+func (p *GoogleDrive) CreateFolder(ctx context.Context, c storage.Config, parent, name string) (storage.Folder, error) {
 	if !p.validSetup(c) || !validGoogleFolderID(parent) || !storage.ValidFolderName(name) {
 		return storage.Folder{}, storage.ErrInvalid
 	}
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	g, err := newGoogleClient(ctx, c, p.transport, "drive")
+	g, err := p.newGoogleClient(ctx, c, "drive")
 	if err != nil {
 		return storage.Folder{}, err
 	}

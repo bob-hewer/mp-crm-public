@@ -29,11 +29,12 @@ var (
 
 // Driver arguments are server-generated blob keys and private staging paths.
 // Implementations must honor cancellation and enforce MaxFileSize on reads.
-// Get reports local destination failures as ErrLocalStaging. Other transfer
+// Get returns the hexadecimal SHA-256 of the bytes successfully staged.
+// It reports local destination failures as ErrLocalStaging. Other transfer
 // failures can make the source unavailable for verification or repair.
 type Driver interface {
 	Put(context.Context, Config, string, string) error
-	Get(context.Context, Config, string, string) error
+	Get(context.Context, Config, string, string) (string, error)
 	Probe(context.Context, Config) error
 }
 
@@ -51,7 +52,7 @@ func NewService(repo Repository, driver Driver, logger *log.Logger) *Service {
 	return &Service{repo: repo, driver: driver, log: logger, now: time.Now}
 }
 
-// cancelReader checks cancellation between chunks, including while hashing a staged file.
+// cancelReader checks cancellation between upload chunks.
 type cancelReader struct {
 	ctx context.Context
 	r   io.Reader
@@ -174,7 +175,8 @@ func (s *Service) verifiedCopy(ctx context.Context, f File, id string) (body *st
 	if err = tmp.Close(); err != nil {
 		return nil, false, err
 	}
-	if err = s.driver.Get(ctx, c.Config, blobKey(f), name); err != nil {
+	digest, err := s.driver.Get(ctx, c.Config, blobKey(f), name)
+	if err != nil {
 		badCopy := ctx.Err() == nil && !errors.Is(err, ErrLocalStaging) &&
 			!errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded)
 		return nil, badCopy, err
@@ -192,19 +194,14 @@ func (s *Service) verifiedCopy(ctx context.Context, f File, id string) (body *st
 	if err != nil {
 		return nil, false, err
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, false, err
+	}
 	if !info.Mode().IsRegular() || info.Size() != f.Size || f.Size > MaxFileSize || f.Size < 0 {
 		return nil, true, ErrUnavailable
 	}
-	hash := sha256.New()
-	n, err := io.Copy(hash, io.LimitReader(cancelReader{ctx, tmp}, f.Size+1))
-	if err != nil {
-		return nil, false, err
-	}
-	if n != f.Size || hex.EncodeToString(hash.Sum(nil)) != f.SHA256 {
+	if digest != f.SHA256 {
 		return nil, true, ErrUnavailable
-	}
-	if _, err = tmp.Seek(0, io.SeekStart); err != nil {
-		return nil, false, err
 	}
 	return &stagedFile{tmp}, false, nil
 }

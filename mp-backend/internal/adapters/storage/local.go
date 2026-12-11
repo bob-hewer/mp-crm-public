@@ -147,7 +147,7 @@ func (d Local) Put(ctx context.Context, c storage.Config, key, path string) erro
 	})
 }
 
-func (d Local) Get(ctx context.Context, c storage.Config, key, path string) error {
+func (d Local) Get(ctx context.Context, c storage.Config, key, path string) (string, error) {
 	return download(ctx, d.Validate(c), key, path, func(ctx context.Context, purpose, id string, w io.Writer) error {
 		root, err := d.directory(c.Root, purpose, false, false)
 		if err != nil {

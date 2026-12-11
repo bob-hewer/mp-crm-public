@@ -115,7 +115,7 @@ func (t *recordTx) persistGraph(input *records.Graph, refreshAll bool) (map[reco
 			return nil, err
 		}
 	}
-	values, err := graph.Validate(t.actor)
+	values, err := t.decoder.ValidateGraph(graph, t.actor)
 	if err != nil {
 		if !errors.Is(err, records.ErrInvalid) {
 			return nil, err

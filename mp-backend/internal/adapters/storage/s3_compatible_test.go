@@ -37,7 +37,7 @@ func TestS3CompatibleServerRoundTrip(t *testing.T) {
 			t.Fatal("upload", purpose, err)
 		}
 		dst := fixtureFile(t, "")
-		if err = d.Get(t.Context(), c, key, dst); err != nil || readData(t, dst) != expected {
+		if _, err = d.Get(t.Context(), c, key, dst); err != nil || readData(t, dst) != expected {
 			t.Fatal("download", purpose, err)
 		}
 	}

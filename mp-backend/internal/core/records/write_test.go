@@ -92,3 +92,41 @@ func TestCreateCannotOmitInaccessibleRequiredOrdinaryField(t *testing.T) {
 		t.Fatal("authorized create", err)
 	}
 }
+
+func TestPreparedCommandChecksCurrentActorAndCatalog(t *testing.T) {
+	c, err := metadata.Load(resources.Factory(), fstest.MapFS{"definition/objects/Batch.json": {Data: []byte(`{"fields":{"internal":{"type":"short_text","settings":{"api":{"write":false}}}}}`)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	graph, err := NewGraph(c, "Batch", Row{ID: firstID, Version: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := graph.Root().Assign(map[string]any{"internal": "ok"}); err != nil {
+		t.Fatal(err)
+	}
+	decoder := NewCommandDecoder(c)
+	if _, err := decoder.ValidateGraph(graph, access.Principal{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := decoder.ValidateGraph(graph, access.Principal{KeyID: secondID}); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("API actor: %v", err)
+	}
+	if _, err := NewCommandDecoder(valueCatalog(t)).ValidateGraph(graph, access.Principal{}); !errors.Is(err, ErrConflict) {
+		t.Fatalf("different catalog: %v", err)
+	}
+}
+
+func TestGraphValueOverlaysOnlyAssignedCompoundAttributes(t *testing.T) {
+	g, err := NewGraph(paymentCatalog(t), "Payment", Row{ID: firstID, Version: 1, Values: map[string]any{"amountValue": "1.00", "amountCurrency": "EUR"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := g.Root().Assign(map[string]any{"amountValue": "2.00"}); err != nil {
+		t.Fatal(err)
+	}
+	v, known, err := g.Value(g.Root().Ref(), "amount")
+	if err != nil || !known || !reflect.DeepEqual(v.Items(), []Item{{"value": "2.00", "currency": "EUR"}}) {
+		t.Fatalf("merged currency: %v %v %v", v.Items(), known, err)
+	}
+}

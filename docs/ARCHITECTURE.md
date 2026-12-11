@@ -108,6 +108,8 @@ The [environment variable reference](../mp-backend/README.md#environment-variabl
 | [Storage](architecture/GO_STORAGE.md) | Purpose assignments, file transfers, integrity verification, replication, retries, status and the storage API contracts. | The [five providers](../mp-backend/internal/adapters/storage) access their respective media. Shared database, identity and transport services supply connections, access checks and authenticated requests. |
 | [Jobs](architecture/GO_JOBS.md) | Queue groups, cron schedules, run lifecycle, recovery and resumable handlers. | The PostgreSQL adapter claims durable work, and the daemon runs it in bounded goroutines. |
 
+Storage groups its HTTP, CLI and PostgreSQL adapters in subpackages under the module that owns the file lifecycle. Its domain package defines the contracts those adapters implement.
+
 Logs and authentication remain infrastructure. Shared utilities such as [strict JSON parsing](../mp-backend/internal/utils/jsonutil) contain no CRM decisions. The [dependency check](../mp-backend/internal/core/dependencies_test.go) verifies that the production core can be built without the database, Redis, IAM or CLI adapters.
 
 ### Go process and service ownership

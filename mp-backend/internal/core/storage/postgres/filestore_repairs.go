@@ -46,7 +46,7 @@ func (s *FileStore) CommitFile(ctx context.Context, f storage.File) (bool, error
 		return false, storage.ErrInvalid
 	}
 	var first bool
-	err := s.db.Transaction(ctx, func(tx Database) error {
+	err := s.db.Transaction(ctx, func(tx Transaction) error {
 		_, err := tx.Exec(ctx, `INSERT INTO mpcrm_filestore.files(id,purpose,size,sha256,primary_id,replica_id,primary_ready,replica_ready) VALUES($1,$2,$3,$4,$5,nullif($6,''),$7,$8)`, f.ID, f.Purpose, f.Size, f.SHA256, f.PrimaryID, f.ReplicaID, f.PrimaryReady, f.ReplicaReady)
 		if err != nil {
 			return fileStoreError(err)
@@ -66,11 +66,11 @@ func (s *FileStore) CommitFile(ctx context.Context, f storage.File) (bool, error
 // and closures of incidents across different files. NO KEY UPDATE is compatible
 // with foreign key checks on concurrent inserts into files. Always lock the file
 // before the connection, then the job, so repair and read-report paths agree.
-func lockFileDestination(ctx context.Context, tx Database, id string) error {
+func lockFileDestination(ctx context.Context, tx Transaction, id string) error {
 	var found string
 	return fileStoreError(tx.QueryRow(ctx, `SELECT id FROM mpcrm_filestore.connections WHERE id=$1 FOR NO KEY UPDATE`, id).Scan(&found))
 }
-func enqueueFileRepair(ctx context.Context, tx Database, f storage.File, target string) (bool, error) {
+func enqueueFileRepair(ctx context.Context, tx Transaction, f storage.File, target string) (bool, error) {
 	if err := lockFileDestination(ctx, tx, target); err != nil {
 		return false, err
 	}
@@ -90,7 +90,7 @@ func (s *FileStore) MarkMissing(ctx context.Context, id, target string) (bool, e
 		return false, storage.ErrInvalid
 	}
 	var first bool
-	err := s.db.Transaction(ctx, func(tx Database) error {
+	err := s.db.Transaction(ctx, func(tx Transaction) error {
 		f, err := getStoredFile(tx.QueryRow(ctx, fileSelect+` FOR UPDATE`, id))
 		if err != nil {
 			return err
@@ -119,7 +119,7 @@ func (s *FileStore) RepairForJob(ctx context.Context, id string) (storage.Repair
 	return r, fileStoreError(err)
 }
 func (s *FileStore) CompleteJobRepair(ctx context.Context, j jobs.Job, r storage.Repair) error {
-	return s.db.Transaction(ctx, func(tx Database) error {
+	return s.db.Transaction(ctx, func(tx Transaction) error {
 		if err := tx.LockJob(ctx, j); err != nil {
 			return err
 		}
@@ -155,7 +155,7 @@ const MigratedRepairJobIDs = `SELECT job_id FROM mpcrm_filestore.repairs`
 // Upgrade the earlier private queue under its installation lock. PostgreSQL
 // assigns a different UUID to each existing row. Both schemas change in this
 // transaction; an insertion failure leaves the old leases and incidents intact.
-func migrateRepairJobs(ctx context.Context, tx Database) error {
+func migrateRepairJobs(ctx context.Context, tx Transaction) error {
 	var installed bool
 	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT FROM pg_attribute WHERE attrelid='mpcrm_filestore.repairs'::regclass AND attname='job_id' AND NOT attisdropped)`).Scan(&installed); err != nil || installed {
 		return err

@@ -58,8 +58,7 @@ func (s *Service) Patch(ctx context.Context, p access.Principal, ref records.Ref
 	if state.Revision != revision {
 		return records.DraftView{}, ErrRevision
 	}
-	changes := Patch(delta)
-	candidate, err := Proposed(state, changes)
+	candidate, prepared, err := PreparePatch(state, delta)
 	if err != nil {
 		return records.DraftView{}, err
 	}
@@ -78,8 +77,10 @@ func (s *Service) Patch(ctx context.Context, p access.Principal, ref records.Ref
 		}
 		return records.DraftView{}, errors.Join(errs...)
 	}
-	state, err = s.cache.Patch(ctx, owner, ref, revision, changes)
-	return view(state), err
+	if err := s.cache.CommitPatch(ctx, owner, prepared); err != nil {
+		return records.DraftView{}, err
+	}
+	return view(candidate), nil
 }
 func (s *Service) Discard(ctx context.Context, p access.Principal, ref records.Ref, revision int64) error {
 	if err := s.backend.CanOpenDraft(ctx, p, ref.Object); err != nil {

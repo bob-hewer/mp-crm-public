@@ -72,10 +72,11 @@ type recordModel struct {
 	cat       *metadata.Catalog
 	defs      metadata.Definitions
 	projector *records.Projector
+	decoder   *records.CommandDecoder
 }
 
 func newRecordModel(c *metadata.Catalog) *recordModel {
-	return &recordModel{c, c.Definitions(), records.NewProjector(c)}
+	return &recordModel{c, c.Definitions(), records.NewProjector(c), records.NewCommandDecoder(c)}
 }
 
 // PrepareRecordModel runs under the catalog publisher's activation lock,
@@ -236,20 +237,8 @@ func (r *RecordRepository) List(ctx context.Context, p iam.Principal, object str
 	}
 	out := []records.Row{}
 	err := r.run(ctx, p, func(t *recordTx) error {
-		if err := t.allow(object, "read"); err != nil {
-			return err
-		}
-		args := []any{limit, offset}
-		filter := t.scopeFilter(object, t.decisions[object], "read", &args)
-		rows, err := t.Query(ctx, "SELECT o.id::text FROM "+objectTable(object)+" o LEFT JOIN "+lifecycle+" l ON l.id=o.id WHERE "+activeClause(object)+" AND "+filter+" ORDER BY o.id LIMIT $1 OFFSET $2", args...)
-		if err != nil {
-			return err
-		}
-		ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
-		if err != nil {
-			return err
-		}
-		out, err = t.readMany(object, ids)
+		var err error
+		out, err = t.projectSelection(object, nil, limit, offset, false)
 		return err
 	})
 	if err != nil {

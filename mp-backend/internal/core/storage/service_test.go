@@ -3,7 +3,9 @@ package storage
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"os"
@@ -188,15 +190,15 @@ func (d *diskDriver) Put(ctx context.Context, c Config, key, src string) error {
 	}
 	return os.WriteFile(path, data, 0600)
 }
-func (d *diskDriver) Get(ctx context.Context, c Config, key, dst string) error {
+func (d *diskDriver) Get(ctx context.Context, c Config, key, dst string) (string, error) {
 	if err := d.Probe(ctx, c); err != nil {
-		return err
+		return "", err
 	}
 	data, err := os.ReadFile(filepath.Join(c.Root, key))
 	if err != nil {
-		return err
+		return "", err
 	}
-	return os.WriteFile(dst, data, 0600)
+	return fmt.Sprintf("%x", sha256.Sum256(data)), os.WriteFile(dst, data, 0600)
 }
 func fixture(t *testing.T) (*Service, *memoryStore, *diskDriver, *bytes.Buffer) {
 	t.Helper()

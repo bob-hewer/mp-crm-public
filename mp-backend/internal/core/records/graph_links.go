@@ -94,7 +94,7 @@ func (g *Graph) directLinks(r *Record, key string, ft metadata.FieldType, stored
 	if !set && useStored {
 		return slices.Clone(stored), false, nil
 	}
-	data := r.Current()
+	data := r.effectiveField(key, ft)
 	if !set {
 		value, known, err := ReadFieldValue(g.catalog, r.ref.Object, key, data)
 		if !known || err != nil {

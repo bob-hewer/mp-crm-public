@@ -87,7 +87,7 @@ func Open(ctx context.Context, pool Database, key []byte, rules storage.ConfigRu
 		return nil, err
 	}
 	r := &FileStore{db: pool, cipher: aead, rules: rules}
-	err = r.db.Transaction(ctx, func(tx Database) error {
+	err = r.db.Transaction(ctx, func(tx Transaction) error {
 		if _, err := tx.Exec(ctx, `SET LOCAL search_path=pg_catalog; SELECT pg_advisory_xact_lock(hashtextextended('mpcrm_filestore.schema',0))`); err != nil {
 			return err
 		}
@@ -216,7 +216,7 @@ func (s *FileStore) RotateConnection(ctx context.Context, id string, c storage.C
 	if s.rules.Validate(c) != nil {
 		return storage.ErrInvalid
 	}
-	return s.db.Transaction(ctx, func(tx Database) error {
+	return s.db.Transaction(ctx, func(tx Transaction) error {
 		old, err := s.scanConnection(tx.QueryRow(ctx, connectionSelect+` WHERE id=$1 FOR NO KEY UPDATE`, id))
 		if err != nil {
 			return err
@@ -307,7 +307,10 @@ func (s *FileStore) WithSettingsAccess(ctx context.Context, p access.Principal, 
 	if action != "read" && action != "update" {
 		return access.ErrForbidden
 	}
-	return s.db.SettingsTransaction(ctx, s.catalog, p, action, func(tx Database) error {
+	return s.db.Transaction(ctx, func(tx Transaction) error {
+		if err := tx.RequireSettings(ctx, s.catalog, p, action); err != nil {
+			return err
+		}
 		scoped := *s
 		scoped.db = tx
 		scoped.settingsReadOnly = action == "read"

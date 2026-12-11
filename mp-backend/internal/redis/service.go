@@ -3,15 +3,19 @@ package redis
 
 import (
 	"context"
+	"errors"
 	"net"
 	"strconv"
 	"time"
 
 	goredis "github.com/redis/go-redis/v9"
 	"github.com/redis/go-redis/v9/logging"
-	"mpcrm/internal/cli"
+
 	"mpcrm/internal/config"
 )
+
+// ErrUnavailable identifies a failed connection probe without exposing driver diagnostics.
+var ErrUnavailable = errors.New("Redis unavailable")
 
 const probeTimeout = 3 * time.Second
 
@@ -51,7 +55,7 @@ func (s *Service) ping(ctx context.Context) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		return &cli.CommandError{Code: "REDIS_UNAVAILABLE", Message: "Redis is unavailable.", ExitCode: 1}
+		return ErrUnavailable
 	}
 	return nil
 }

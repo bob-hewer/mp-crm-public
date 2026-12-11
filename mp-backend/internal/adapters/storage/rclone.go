@@ -60,7 +60,7 @@ func uploadRemote(ctx context.Context, p rcloneProvider, c storage.Config, key, 
 	})
 }
 
-func downloadRemote(ctx context.Context, p rcloneProvider, c storage.Config, key, file string) error {
+func downloadRemote(ctx context.Context, p rcloneProvider, c storage.Config, key, file string) (string, error) {
 	return download(ctx, p.Validate(c), key, file, func(ctx context.Context, _, _ string, w io.Writer) error {
 		r, err := p.remote(ctx, c)
 		if err != nil {

@@ -118,7 +118,7 @@ func (t *recordTx) previewDraftNode(rec *records.Record, selected map[string]any
 	if err := t.checkFields(ref.Object, t.decisions[ref.Object], action, proposed, written); err != nil {
 		return records.Input{}, nil, nil, err
 	}
-	in, err := records.DecodeDraftValues(t.cat, t.actor, ref, raw, rec.IsDraft())
+	in, err := t.decoder.DecodeDraftValues(t.actor, ref, raw, rec.IsDraft())
 	if err != nil {
 		detail := records.ValidationIssues(err)
 		if !errors.Is(err, records.ErrInvalid) || len(detail) == 0 {

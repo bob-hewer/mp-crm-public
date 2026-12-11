@@ -73,7 +73,7 @@ func openApplication(ctx context.Context) (*App, error) {
 		localRoot = filepath.Join(stateDir, "storage-data")
 	}
 	local := storageadapter.NewLocal(localRoot, storageState, key)
-	adapters := storage.NewAdapters(local, storageadapter.S3{}, storageadapter.WebDAV{}, storageadapter.GoogleDrive{}, storageadapter.YandexDisk{})
+	adapters := storage.NewAdapters(local, storageadapter.S3{}, storageadapter.WebDAV{}, &storageadapter.GoogleDrive{}, storageadapter.YandexDisk{})
 	queue, err := db.OpenJobs(migration)
 	if err != nil {
 		return nil, errors.Join(err, cache.Close(), db.Close())

@@ -1,6 +1,7 @@
 package storageadapter
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -9,13 +10,14 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"mpcrm/internal/core/storage"
 )
 
 // Exercise the browser through its exported methods, including the production
 // service-account token exchange, without addressing any live provider.
-func googleBrowserFixture(t *testing.T, scope string, api func(*http.Request) (int, string)) (GoogleDrive, storage.Config) {
+func googleBrowserFixture(t *testing.T, scope string, api func(*http.Request) (int, string)) (*GoogleDrive, storage.Config) {
 	t.Helper()
 	opts := googleOptions(t)
 	delete(opts, "root_folder_id")
@@ -47,7 +49,7 @@ func googleBrowserFixture(t *testing.T, scope string, api func(*http.Request) (i
 		}
 		return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(body)), Header: http.Header{"Content-Type": []string{"application/json"}}, Request: r}, nil
 	})
-	return GoogleDrive{transport: tr}, storage.Config{Type: "google_drive", Options: opts}
+	return &GoogleDrive{transport: tr}, storage.Config{Type: "google_drive", Options: opts}
 }
 func browserFolder(id, name, parent, drive string, add bool) string {
 	return fmt.Sprintf(`{"id":%q,"name":%q,"parents":[%q],"mimeType":"application/vnd.google-apps.folder","driveId":%q,"trashed":false,"capabilities":{"canListChildren":true,"canAddChildren":%t}}`, id, name, parent, drive, add)
@@ -223,4 +225,40 @@ func TestGoogleBrowserRejectsRevokedCredentialsBeforeListing(t *testing.T) {
 	if !errors.Is(err, storage.ErrProviderDenied) || strings.Contains(err.Error(), "private") {
 		t.Fatal(err)
 	}
+}
+
+func TestGoogleTokensReuseAndRefresh(t *testing.T) {
+	exchanges := 0
+	d := &GoogleDrive{transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		status, body := 401, "{}"
+		if r.URL.Host == "oauth2.googleapis.com" {
+			exchanges++
+			status, body = 200, `{"access_token":"synthetic","token_type":"Bearer","expires_in":3600}`
+		}
+		return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(body)), Header: http.Header{"Content-Type": []string{"application/json"}}, Request: r}, nil
+	})}
+	c := storage.Config{Type: "google_drive", Options: googleOptions(t)}
+	get := func(ctx context.Context, scope string, want int) googleClient {
+		t.Helper()
+		client, err := d.newGoogleClient(ctx, c, scope)
+		if err != nil || exchanges != want {
+			t.Fatalf("scope %q: exchanges %d, want %d, err %v", scope, exchanges, want, err)
+		}
+		return client
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	get(ctx, "drive.readonly", 1)
+	cancel()
+	client := get(t.Context(), "drive.readonly", 1)
+	if _, err := client.get(t.Context(), driveFiles, nil); !errors.Is(err, storage.ErrProviderDenied) {
+		t.Fatal(err)
+	}
+	client = get(t.Context(), "drive.readonly", 2)
+	client.token.Expiry = time.Now().Add(-time.Hour)
+	get(t.Context(), "drive.readonly", 3)
+	get(t.Context(), "drive", 4)
+	c.Root = "other"
+	get(t.Context(), "drive", 5)
+	c.Options = googleOptions(t)
+	get(t.Context(), "drive", 6)
 }
