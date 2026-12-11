@@ -9,6 +9,8 @@ services:
     build: .
     pull_policy: never
     command: [install]
+    environment:
+      MP_CRM_HOST: ${MP_CRM_HOST:-localhost}
     restart: "no"
     volumes:
       - install-state:/var/lib/mpcrm
@@ -81,10 +83,11 @@ services:
     pull_policy: never
     command: [server]
     environment:
+      HTTP_ENABLED: "true"
       HTTP_HOST: 0.0.0.0
-      HTTP_PORT: ${HTTP_PORT:-3300}
-    ports:
-      - "127.0.0.1:${HTTP_PUBLISH_PORT:-${HTTP_PORT:-3300}}:${HTTP_PORT:-3300}"
+      MP_CRM_HOST: ${MP_CRM_HOST:-localhost}
+      HTTP_PORT: ${HTTP_PORT:-3200}
+      HTTP_TRUSTED_ORIGIN: ${HTTP_TRUSTED_ORIGIN:-}
     depends_on:
       # Install finishes only after contacting the running server over its socket.
       install:
@@ -105,7 +108,55 @@ services:
       timeout: 8s
       retries: 3
 
+  web:
+    image: ${COMPOSE_PROJECT_NAME:?Compose project name is required}-web-dev:local
+    build:
+      context: ./mp-frontend
+      target: development
+      args:
+        BUILDKIT_CACHE_MOUNT_NS: ${COMPOSE_PROJECT_NAME}
+    pull_policy: never
+    init: true
+    environment:
+      __VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS: ${MP_CRM_HOST:-localhost}
+    volumes:
+      - ./mp-frontend/src:/workspace/src:ro
+      - ./mp-frontend/resources/i18n:/workspace/resources/i18n:ro
+      - ./mp-frontend/public:/workspace/public:ro
+      - ./mp-frontend/index.html:/workspace/index.html:ro
+      - ./mp-frontend/vite.config.ts:/workspace/vite.config.ts:ro
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3201/').then(r => process.exit(r.ok ? 0 : 1))"]
+      start_period: 15s
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  proxy:
+    image: caddy:2.11.9-alpine
+    depends_on:
+      web:
+        condition: service_healthy
+      server:
+        condition: service_healthy
+    environment:
+      MP_CRM_HOST: ${MP_CRM_HOST:-localhost}
+    ports:
+      - "127.0.0.1:${HTTP_PORT:-3200}:80"
+    volumes:
+      - ./deploy/go-dev/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./deploy/go-dev/probe-proxy.sh:/opt/mpcrm/probe-proxy.sh:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    healthcheck:
+      test: ["CMD", "sh", "/opt/mpcrm/probe-proxy.sh", "127.0.0.1"]
+      interval: 10s
+      timeout: 4s
+      retries: 3
+
 volumes:
+  caddy-data:
+  caddy-config:
   postgres-data:
   redis-data:
   install-state:

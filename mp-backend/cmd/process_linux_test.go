@@ -156,6 +156,7 @@ func TestDetachedLifecycleAndClientSignals(t *testing.T) {
 	if !*services {
 		t.Skip("requires -services and configured PostgreSQL and Redis")
 	}
+	t.Setenv("HTTP_ENABLED", "false")
 	// Keep sockaddr_un short regardless of the length of t.Name() or the checkout.
 	dir, err := os.MkdirTemp("", "mp-cli-")
 	if err != nil {
@@ -313,6 +314,9 @@ func TestForegroundSignalDrainsProcess(t *testing.T) {
 	if !*services {
 		t.Skip("requires -services and configured PostgreSQL and Redis")
 	}
+	// A CLI-only daemon can use PostgreSQL and Redis while the web port is occupied.
+	t.Setenv("HTTP_ENABLED", "false")
+	occupyHTTPPort(t)
 	dir, err := os.MkdirTemp("", "mp-cli-")
 	if err != nil {
 		t.Fatal(err)
@@ -358,13 +362,26 @@ func TestForegroundSignalDrainsProcess(t *testing.T) {
 	}
 }
 
+func occupyHTTPPort(t *testing.T) {
+	t.Helper()
+	t.Setenv("HTTP_HOST", "127.0.0.1")
+	listener, err := net.Listen("tcp", "127.0.0.1:3200")
+	if errors.Is(err, syscall.EADDRINUSE) {
+		return
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { listener.Close() })
+}
+
 // Startup must release the control socket and instance lock even when a later
 // dependency fails after a previous one connected successfully.
 func TestStartupFailureReleasesInstance(t *testing.T) {
 	if !*services {
 		t.Skip("requires -services and configured PostgreSQL and Redis")
 	}
-	for _, key := range []string{"DB_PASSWORD", "REDIS_PASSWORD", "HTTP_PORT"} {
+	for _, key := range []string{"DB_PASSWORD", "REDIS_PASSWORD", "HTTP listener"} {
 		t.Run(key, func(t *testing.T) {
 			dir, err := os.MkdirTemp("", "mp-init-")
 			if err != nil {
@@ -372,21 +389,16 @@ func TestStartupFailureReleasesInstance(t *testing.T) {
 			}
 			defer os.RemoveAll(dir)
 			const marker = "wrong-private-test-value"
-			if key == "HTTP_PORT" {
-				listener, err := net.Listen("tcp", "127.0.0.1:0")
-				if err != nil {
-					t.Fatal(err)
-				}
-				defer listener.Close()
-				t.Setenv("HTTP_HOST", "127.0.0.1")
-				t.Setenv(key, strconv.Itoa(listener.Addr().(*net.TCPAddr).Port))
+			if key == "HTTP listener" {
+				t.Setenv("HTTP_ENABLED", "true")
+				occupyHTTPPort(t)
 			} else {
 				t.Setenv(key, marker)
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 			defer cancel()
 			out := expectExit(t, ctx, dir, 1, "start")
-			expected := map[string]string{"DB_PASSWORD": "PostgreSQL is unavailable", "REDIS_PASSWORD": "Redis is unavailable", "HTTP_PORT": "listen for HTTP"}
+			expected := map[string]string{"DB_PASSWORD": "PostgreSQL is unavailable", "REDIS_PASSWORD": "Redis is unavailable", "HTTP listener": "listen for HTTP"}
 			if !strings.Contains(out, expected[key]) || strings.Contains(out, marker) {
 				t.Fatalf("missing or unsafe startup diagnostic for %s", key)
 			}

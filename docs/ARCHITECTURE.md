@@ -1,12 +1,146 @@
 # MP CRM Architecture
 
-MP CRM is a metadata-driven application. Factory and custom objects share record, relation, access and presentation mechanisms. Factory features such as identity, tasks and resource planning add domain rules to those mechanisms. [Product requirements](REQUIREMENTS.md) and the [roadmap](ROADMAP.md) describe the intended behavior and direction. The documents below describe the current implementation.
+MP CRM is a metadata-driven application. Factory and custom objects share record, relation, access and presentation mechanisms. Factory features such as identity, tasks and resource planning add domain rules to those mechanisms. [Product requirements](REQUIREMENTS.md) and the [roadmap](ROADMAP.md) describe the intended behavior and direction. This branch contains a Go/React development stack alongside the earlier Python/Vue release implementation. Their deployment and runtime contracts are described separately below.
 
 ## Runtime Boundaries
 
-The Go backend serves operator commands over a local Unix socket. Service modules own their Cobra command factories. App builds a lightweight client tree or, on foreground startup, constructs the services and owns their lifetime. In the [Go development container](../mp-backend/README.md#development-container), the Go service is named `server`. PostgreSQL (`db`) and Redis (`redis`) run in separate containers. The one-shot `install` service verifies startup.
+### Go and React development stack
 
-The Go [server startup](../mp-backend/README.md#server-configuration-and-http) opens authenticated PostgreSQL and Redis clients and a separate TCP HTTP listener. The `api` package owns HTTP. Operator commands stay on the private Unix socket. The TCP listener currently has no application routes.
+For this stack, start with [browser access](#browser-access-and-frontend-development), [Go services](#go-process-and-service-ownership), [the path of a command](#following-and-extending-an-operator-command), [the wire protocol](#unix-protocol-and-shutdown), [installer readiness](#installation-readiness-and-development-builds) or [persistent storage](#persistent-data-and-job-boundaries).
+
+There are two ways into this application. A browser reaches Caddy over TCP. An operator runs `mpcrm` under the daemon's OS account and reaches the daemon over a Unix socket. The browser has no route to the control socket. The Go listener hosts the [browser and integration APIs](#browser-and-integration-api-contracts). The React entry page can render without making an API call.
+
+| Caller | Destination | What crosses the boundary |
+| --- | --- | --- |
+| Browser | `localhost:${HTTP_PORT}` → `proxy:80` | HTTP and the development hot-reload WebSocket on one origin |
+| Caddy | `server:3200` | Requests for `/api` and `/api/*`, with the original path |
+| Caddy | `web:3201` | Other HTTP requests and WebSocket upgrades for the React development server |
+| CLI or installer | `control.sock` | One operator command and its private response stream |
+| Go daemon | `db` and `redis` | Authenticated PostgreSQL and Redis connections owned by their respective services |
+
+The [Compose file](../docker-compose.yaml) is the runnable topology. See the [backend guide](../mp-backend/README.md#development-container) for starting it and the [frontend guide](../mp-frontend/README.md) for running the client on its own. The following sections through [runtime checks](#checking-the-runtime-contracts) describe the rewrite. The [Python/Vue release stack](#pythonvue-release-stack) and the domain chapters linked further down describe the earlier implementation unless they explicitly identify a Go or React implementation.
+
+### Browser access and frontend development
+
+`MP_CRM_HOST` is the accepted public hostname, without scheme, path or port. `HTTP_PORT` is the **host port published by Caddy**, defaulting to 3200 on loopback. The matching backend port number is incidental. An operator can put two checkouts on different host ports while both keep the same internal service addresses. The earlier release setting `MP_CRM_URL` denotes a complete public origin. The new stack reads `MP_CRM_HOST` and `HTTP_PORT` separately. Neither Go nor Vite publishes a browser port in Compose. PostgreSQL and Redis have separate loopback publications so developers can use native database tools.
+
+The [development Caddyfile](../deploy/go-dev/Caddyfile) rejects other hosts with HTTP 421. Unknown paths, including `/api/`, return 404. The [proxy probe](../deploy/go-dev/probe-proxy.sh) sends the configured Host header to the web session endpoint and expects its anonymous 401 through Caddy. This exercises the upstream connection without introducing a public health endpoint. A wrong host or an unreachable upstream fails the probe. It does not check database operations or whether the browser can render the page.
+
+Caddy gives the browser a single origin for UI, API and hot reload. Both Caddy and Nginx can proxy traffic and serve static files. Caddy is already used by the earlier release and can manage certificate issuance and renewal when it is responsible for a public domain. The current configuration deliberately serves plain HTTP in development. It relies on Vite to serve assets from source. Serving a built React bundle directly from Caddy and terminating public HTTPS are production deployment options. Neither is configured by this development Compose file. An external TLS proxy may forward to the loopback HTTP port, so that port alone does not determine the public URL.
+
+The [web image](../mp-frontend/Dockerfile) installs dependencies from the frontend lockfile. Compose mounts the source, translations, public assets, HTML entry and [Vite configuration](../mp-frontend/vite.config.ts) read-only. React Fast Refresh applies component edits in the browser without an image rebuild. Changing dependencies requires rebuilding the image. Vite receives the configured hostname and no database credentials. It uses a fixed internal port and exits if that port is occupied. Compose checks that Vite can serve `/` before starting Caddy. This check can succeed even if client JavaScript fails in the browser.
+
+The [React client runtime](architecture/CLIENT_RUNTIME.md#react-development-client) describes the landing page, localization, state ownership and installed feature libraries. Operator CLI messages remain in English.
+
+### Browser and integration API contracts
+
+[App](../mp-backend/internal/app/http.go) injects two independently constructed handlers into [one listener](../mp-backend/internal/api/server.go). A literal path prefix selects the handler before credential parsing. Each child owns its route table, allowed methods, HTTP types and errors. There is no common command catalog or automatic publication of service methods. Two operations may have the same relative name. Adding a screen or changing its DTO does not add or change an integration endpoint.
+
+| Boundary | Credentials and response contract |
+| --- | --- |
+| [`/api/web`](../mp-backend/internal/api/web/router.go) | Server-side session cookie only. Any Authorization header on an operation is rejected, including when a valid cookie is present. The browser contract can evolve with the React client. |
+| [`/api/v1`](../mp-backend/internal/api/v1/router.go) | A single `Authorization: Bearer …` header identifies the API key. Cookies are ignored and never refreshed, even if the key is rejected. The versioned [OpenAPI document](../mp-backend/internal/api/v1/openapi.json) describes the external contract. Breaking route, status, schema or authentication changes require a new version. |
+
+The initial public operation is `GET /api/v1`. Its successful representation is `{"version":"v1"}`. It authenticates an integration without exposing account or CRM data. An absent, malformed or rejected key yields 401 with a Bearer challenge. If the key service is unavailable, a well-formed credential yields 503. Integration clients get no cross-origin browser grants by default. There are no public login, IAM, metadata or layout routes.
+
+The [web IAM adapter](../mp-backend/internal/api/web/session.go) defines the following exchange. Success requires an IAM implementation. **This build has no credential store, user provisioning or working login.** Only tests bind valid sessions and keys. Calling a registered operation can return 401, 403 or 503 before any account exists. An unknown route returns 404.
+
+| Web operation | Contract when IAM is connected |
+| --- | --- |
+| `POST /api/web/iam/prelogin` | With a trusted origin, request an anonymous challenge. The response sets an opaque prelogin cookie and returns `csrfToken`. It does not create an authenticated session. |
+| `POST /api/web/iam/login` | Supply the challenge cookie, `X-CSRF-Token` and JSON containing `login` and `password`. IAM must verify the credentials and atomically consume the challenge. A successful response expires the challenge cookie, sets a fresh session cookie and returns a fresh CSRF token. |
+| `GET /api/web/iam/session` | Describe the authenticated browser session with `subjectId` and `csrfToken`. Read-only requests do not require an Origin header. |
+| `POST /api/web/iam/logout` | Require the session cookie, a trusted origin and its CSRF header. Return 204 and expire the cookie only after IAM confirms server-side revocation. |
+
+Session identifiers stay in host-only HttpOnly cookies with path `/` and SameSite=Lax. With a trusted HTTPS origin the cookies use Secure and the `__Host-` prefix. Local plain HTTP uses separate cookie names. Names include a digest of the configured origin because browsers share cookies across ports on the same host. This avoids accidental collisions between worktrees. Untrusted tenants need separate hosts. Credential responses are not cacheable.
+
+Web mutations compare the Origin exactly with the configured external origin. Only if Origin is absent may the Referer supply the origin. Unknown sources and `Origin: null` are rejected. Proxied request headers never establish trust. The trusted origin defaults to HTTP with the configured public hostname and published port. Use `HTTP_TRUSTED_ORIGIN` for an external TLS terminator. When Docker allocates a host port dynamically and no exact override is supplied, browser mutations are denied. A web preflight checks the known route, configured origin, method and permitted headers without invoking IAM. A CORS grant alone never authorizes a mutation.
+
+The two authentication ports only return [IAM values](../mp-backend/internal/iam/principal.go). A session identifies the account. A key also carries its ID and scopes. Future data operations for both transports must call the same application service, passing the principal explicitly. That service must invoke common ACL enforcement for operations, records and fields and intersect account rights with key scopes. No data route ships before that enforcement exists. The mounted web IAM operations describe only their own session. The client must use `/api/web` exclusively, including when an operation is absent. Version 1 is not a frontend fallback.
+
+### Go process and service ownership
+
+The [entry point](../mp-backend/cmd/main.go) passes the arguments and output streams to [App](../mp-backend/internal/app/app.go). App assembles services and owns their lifetime. The CLI package owns Cobra execution, forwarding, output framing, signals and instance discovery. Each service defines the commands that operate on its state. This keeps command flags out of startup code and makes the owner of a connection responsible for closing it.
+
+There is one binary with two execution paths. A normal invocation builds a lightweight client command tree. Help, flag validation, version and shell completion run locally. Only a start request can enter [server initialization](../mp-backend/internal/app/services.go). No ordinary command silently launches a daemon. This allows an operator to diagnose a stopped or misconfigured installation without opening a database connection.
+
+Startup takes the private instance lock and socket, reads configuration, opens PostgreSQL, opens Redis and serves operator commands. It binds the Go TCP listener first only when `HTTP_ENABLED=true`. Native startup defaults to CLI control only. Compose explicitly enables HTTP on `server`. Earlier resources are released if a later step fails. A port conflict therefore fails startup before the daemon announces readiness. The [api package](../mp-backend/internal/api/server.go) owns the HTTP server, its timeouts and drain. App initiates shutdown if the HTTP serving loop fails. Requiring both connections makes configuration failures visible early. An outage of either service prevents startup even if the other service works.
+
+| Package | Contract and consequence |
+| --- | --- |
+| [config](../mp-backend/internal/config/config.go) | Loads typed settings once on daemon startup. An explicit path takes precedence over `MPCRM_ENV_FILE`. Otherwise a native run in the checkout root or its Go module can read the root `.env`. Outside those directories it uses process variables. Process settings override file values, including explicitly empty ones. Invalid required values fail startup. Reading a file does not export its secrets to the process environment. |
+| [postgres](../mp-backend/internal/postgres/service.go) | Owns a pgx connection pool and pings the configured database with the application credentials. `mpcrm postgres status` repeats the probe on the daemon's pool. No application schema or queries are installed by this service yet. |
+| [redis](../mp-backend/internal/redis/service.go) | Owns the go-redis client. Startup and `mpcrm redis status` require an authenticated PONG. No application cache policy or key namespace has been implemented. |
+
+Compose supplies the root dotenv values to the installer and Go server. There is no module-local secrets file or secret baked into either image. In a native run the Go listener defaults to loopback. Compose binds it to the container interface so Caddy can reach it.
+
+The concrete package names identify which service is being diagnosed. Each probe is bounded to three seconds. A failed command reports a service-specific error and a nonzero exit without exposing driver messages or credentials. `mpcrm status` reports daemon lifecycle, so it can still say ready during a later data-service outage. The two service commands test current connectivity and can succeed again on the same daemon after recovery.
+
+### Following and extending an operator command
+
+For `mpcrm echo -t hello -n 1`, read these files in order after the entry point:
+
+1. [Application assembly](../mp-backend/internal/app/app.go) binds the client command factories to forwarding. The [diagnostic factory](../mp-backend/internal/diagnostic/commands.go) declares the command, typed options, defaults, help and argument checks once. Cobra supplies parsing and completion. There is no separate JSON command catalog or subscription bus to keep in sync.
+2. The [client](../mp-backend/internal/cli/client.go) consumes local transport options. The [Unix HTTP client](../mp-backend/internal/cli/client_http.go) sends the remaining argument tokens and the caller's working directory. Keeping tokens preserves quoting boundaries already resolved by the shell, flag-like values and `--`.
+3. The [control handler](../mp-backend/internal/cli/server_http.go) validates the request. App builds a fresh Cobra tree bound to the existing service instances, and the [remote executor](../mp-backend/internal/cli/cli.go) validates and runs the command. Parsing twice costs a tree and a validation pass per request. It also prevents concurrent requests from sharing mutable Cobra flags or trusting a client's checks.
+4. The [echo service](../mp-backend/internal/diagnostic/echo.go) receives typed options, a context and an emit callback. Its Cobra adapter sends an item, writes the summary to the invocation's output and attaches final result data. The [stream writer](../mp-backend/internal/cli/stream.go) finishes the response when execution returns. The [renderer](../mp-backend/internal/cli/render.go) prints the result for this caller.
+
+To add a command, extend its owning module's factory and bind its action on both the client and the daemon. A new module supplies `Commands() *cobra.Command` and joins both trees in App. Long-lived state belongs on the service. Invocation-specific flags, relative paths, writers and cancellation belong to the request. Resolve relative paths against `cli.WorkingDir(ctx)` without changing the daemon's working directory. The [test module](../mp-backend/internal/app/module_linux_test.go) exercises this extension point without adding a shipped command.
+
+### Unix protocol and shutdown
+
+Protocol 3 uses one HTTP `POST /command` on the Unix socket. The JSON request carries a version, an argument vector and an absolute working directory. For example:
+
+```json
+{"version":3,"args":["echo","-t","hello","-n","1"],"cwd":"/home/operator"}
+```
+
+The response is newline-delimited JSON. An `output` frame carries an exact stdout or stderr chunk. An `item` carries structured data and optional display text. A single terminal `result` contains the exit code and optional data or error. For the example above the frame sequence is:
+
+```jsonl
+{"type":"item","data":{"index":1,"text":"hello"},"text":"hello"}
+{"type":"output","stream":"stdout","text":"Items sent: 1\n"}
+{"type":"result","exitCode":0,"data":{"count":1}}
+```
+
+Text mode preserves the two output streams. In NDJSON mode the frames, including command stderr, go to stdout. Only the terminal result establishes completion. Losing the connection after an item leaves the operation's outcome unknown, so the client reports failure and does not replay it. Streaming commands have no overall time limit. The [transport limits](../mp-backend/internal/cli/protocol.go) bound the request to 64 KiB, a frame to 1 MiB, connection setup to two seconds, and request reads, response headers and individual writes to five seconds. Clients return exit code 0 on success, 2 for invalid usage and 1 for an ordinary failure. A domain error can supply an exit code from 1 to 255. Interrupting a CLI invocation returns 130 for SIGINT or 143 for SIGTERM. A clean foreground server shutdown on a signal returns 0. Protocol versions must match. Stop a v2 daemon with its matching binary before starting v3.
+
+The [runtime directory](../mp-backend/internal/cli/runtime_linux.go) belongs to the OS user with mode 0700. The socket, lock and detached log use mode 0600. The regular lock file persists across normal shutdown. An exclusive file lock identifies the owner even when the listener is unreachable. After a refused or missing socket, local `status` distinguishes a free or absent lock (stopped) from a held lock (control unavailable). The check creates no files. Unsafe permissions and malformed replies are errors. Detached start re-executes the binary and waits up to 30 seconds for a compatible, ready status from its **own child PID**. A concurrent start cannot claim another daemon's success. This control mechanism supports Linux and WSL and assumes the operator is trusted by the local OS account.
+
+In the [shutdown sequence](../mp-backend/internal/app/lifecycle.go), a signal or `shutdown` starts one operation. Ordinary requests are cancelled, new ordinary requests are refused and waiting shutdown calls are excluded from the drain. The daemon drains public HTTP before closing Redis and PostgreSQL. Disconnecting the initiator does not cancel cleanup. On success, the CLI sees `Waiting for active commands`, then `Shutting down` and the terminal result. Process exit and socket removal follow. The ten-second application budget includes final replies and control-server drain. Cleanup errors or deadline expiry can produce a failed shutdown. Other Compose services continue running.
+
+Process diagnostics go to the foreground log or the detached log file. They are separate from private per-command responses. A [bounded log queue](../mp-backend/internal/app/log.go) prevents a stalled diagnostic writer from blocking shutdown, at the cost of dropping records under pressure. A caller can follow its own command. There is no subscription to the process log or promise of a progress item from each dependency.
+
+### Installation, readiness and development builds
+
+Docker Compose owns container creation and restart. The one-shot [installer](../deploy/go-dev/entrypoint.sh) coordinates an application revision and checks readiness from inside the project. It needs no Docker host socket or generated Compose file.
+
+1. `install` locks the installation state, prepares host-visible storage and records the requested revision. A fresh installation, starting an installed revision, finding it already running and updating to a new revision have distinct paths. An attempted return to a previously installed older revision is rejected.
+2. `db` and `redis` depend on the installer **starting**. They verify an authenticated SQL query and Redis PING. The Go server starts after those checks pass and waits for its own revision to be approved. The independent `web` service checks that Vite serves its root page.
+3. Caddy starts after both Go and Vite are healthy. The installer checks the serving revision, `mpcrm status` over the shared socket and an HTTP response through Caddy to Go. Only then does it record the installed revision and exit 0. Making the server wait for installer completion would deadlock this handshake. A successful detached Compose invocation alone does not prove installation finished.
+
+The [Go image](../Dockerfile) pins the toolchain to the module version, downloads and verifies modules before copying source, and compiles a CLI invocation offline during the build. Installer and server run the same image. Its stable [PATH wrapper](../deploy/go-dev/mpcrm) invokes `go run -mod=readonly ./cmd` as the application user with a fixed runtime directory. The temporary Go executable does not need a permanent PATH entry. This simplifies development on machines without host Go, but includes the toolchain in the image and invokes Go for each command. Go source changes require an image rebuild.
+
+The revision digest covers the copied Go sources and module files, runtime scripts, PATH wrapper and build recipe. Changes confined to the web image, Caddyfile or host configuration do not change the digest. Database schema versions and whole-stack release versions are outside its scope. The installer tracks approved and installed revisions on disk. It neither generates migration plans nor performs transactional upgrades. Compose can replace the old server before a new revision proves ready. There is no implemented downgrade or automatic recovery of a previously running binary.
+
+### Persistent data and job boundaries
+
+| Storage | Owner and reason for the boundary |
+| --- | --- |
+| `postgres-data`, `redis-data` | Project-scoped named volumes preserve the engines' own files across container replacement. PostgreSQL 19 and Redis 8 run independently of the Go image. This stack assumes a fresh PostgreSQL 19 cluster or a compatible existing volume. There is no migration from the earlier PostgreSQL major version. On an empty PostgreSQL volume, the [bootstrap SQL](../deploy/go-dev/10-crm-owner.sql) gives the configured database to an ordinary application login. The bootstrap administrator is separate. Changing the dotenv password does not change an existing SQL role. [Redis startup](../deploy/go-dev/start-redis.sh) enables authenticated access and append-only persistence with an every-second fsync. |
+| `install-state`, `control` | Installer history and coordination files live separately from the private Unix socket, instance lock and runtime directory. Sharing the control volume lets the installer run real operator commands without publishing a management port. Machine-owned revision markers stay outside the user-editable migration directory. |
+| `./mpcrm-data` → `/data/mpcrm` | A bind mount beside Compose makes `custom/` accessible to an editor, `installer/` accessible for future migration and reversal plans, and `files/` and `backups/` accessible for file-service artifacts. Installer and server share the mount. New artifact directories inherit the data root's group, and the application account owns the files and backups directories. The two containers use a group-writable umask. Existing contents and permissions are preserved. This ease of host access makes host permissions and independent backups the operator's responsibility. |
+| `caddy-data`, `caddy-config` | Caddy retains its own state separately from user files. These volumes alone do not enable HTTPS. |
+
+A normal Compose shutdown retains named volumes and bind-mounted files. Removing volumes destroys database and installation state. Persisting a directory does not implement metadata loading, uploads, scheduled backups or migration execution. Those consumers do not exist in this stack yet.
+
+There is no Go worker container or durable job queue. The daemon can already handle concurrent operator requests. Goroutines provide concurrency inside that process. They do not provide persistence across a crash, independent deployment, resource isolation or scaling jobs separately from HTTP. A worker boundary would become useful when a real job requires one of those properties. The [Python job system](architecture/JOBS.md) remains specific to the earlier stack.
+
+### Checking the runtime contracts
+
+The tests use the same boundaries as the application. Go files ending in `_test.go` are test-only. The `_linux_test.go` suffix also restricts them to Linux, including WSL. [Process tests](../mp-backend/cmd/process_linux_test.go) exercise the actual entry point, detached startup, lock ownership, exit status, signals and shutdown. Tests that need authenticated data services run with `-services`. The [control transport tests](../mp-backend/internal/cli/control_test.go) cover protocol failures, while [public listener tests](../mp-backend/internal/api/server_test.go) cover the separate HTTP boundary.
+
+The [Compose integration suite](../scripts/dev/test-go-container.sh) uses a disposable project and its own ports, data and credentials. It checks installation, offline Go dependencies, data-service outages and recovery, persistence, revision handling, and browser traffic through Caddy. Isolated React tests exercise the client without Go. Browser tests can target Vite directly or use a running project's URL. A passing page test alone cannot establish that the Caddy routes or installer handshake work. Commands are in the [backend](../mp-backend/README.md#verification) and [frontend](../mp-frontend/README.md#checks) guides.
 
 ### Python/Vue release stack
 
@@ -59,7 +193,7 @@ The interactive installers prepare an isolated Compose project. Compose gates ap
 
 ## Client Architecture and User Interface
 
-- [CLIENT_RUNTIME](architecture/CLIENT_RUNTIME.md) — client application composition, dependency injection, state management, and server-state management.
+- Client runtime — [React development client](architecture/CLIENT_RUNTIME.md#react-development-client) and [Python/Vue release client](architecture/CLIENT_RUNTIME.md#pythonvue-release-client).
 - [UI_COMPONENTS](architecture/UI_COMPONENTS.md) — the field-by-field Nuxt UI reference, editing states, placement of actions, menus, source contexts, icons and pointer interactions.
 - [NAVIGATION](architecture/NAVIGATION.md) — application shell, routing, menus, sidebar navigation, and breadcrumbs.
 - [LAYOUTS](architecture/LAYOUTS.md) — layout model, widgets, sections, layout editor, geometry, and rendering.

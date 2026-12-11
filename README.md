@@ -60,7 +60,7 @@ Feedback, bug reports, and suggestions are very much appreciated.
 
 ## Quick start
 
-For the Go rewrite on this branch, follow the [Go development container guide](mp-backend/README.md#development-container).
+For the Go and React rewrite on this branch, see the [runtime architecture](docs/ARCHITECTURE.md#go-and-react-development-stack). To run it, follow the [development container guide](mp-backend/README.md#development-container) and [frontend guide](mp-frontend/README.md).
 The installer, pnpm workflow and disposable test stands below use the Python/Vue stack. To run them, use a matching release checkout or the [Python/Vue Compose files at revision `8dbd771`](https://github.com/bob-hewer/mp-crm-public/tree/8dbd7711059ae37a399c4428dd57ba1517c5ffee).
 
 ### Production Setup
@@ -190,6 +190,12 @@ bash scripts/dev/test-down.sh
 Your source code, other instances, shared base images, and build cache are preserved.
 
 ## Technology Stack
+
+### Go and React development stack
+
+The rewrite uses Go, PostgreSQL and Redis behind Caddy. Its React and TypeScript client runs from source with Vite on Node.js. See the [runtime architecture](docs/ARCHITECTURE.md#go-and-react-development-stack) for the service boundaries and the [React client stack](docs/architecture/CLIENT_RUNTIME.md#react-development-client) for the libraries in use and those available for new screens. This checkout has no React production deployment.
+
+### Python/Vue release stack
 
 - **Frontend:** Vue, TypeScript, Vite, Vue Router, Pinia, TanStack Vue Query.
 - **UI:** Nuxt UI, Reka UI, Tailwind CSS, Tabler Icons, Iconify.

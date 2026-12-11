@@ -104,6 +104,10 @@ Place information according to the purpose of each document. When changing the s
 
 Documentation must be human-readable and sufficient for understanding, using, and further developing the system. Document the purpose of mechanisms, their operating principles, responsibility boundaries, contracts, invariants, constraints, extension methods, and the rationale behind significant decisions. Do not duplicate source code.
 
+When adding or changing a mechanism, document the implemented decision in the same change in ARCHITECTURE.md or its existing mechanism chapter. Cover what it does, who owns it, how its consumers interact with it, and why that design fits the requirements. Explain the consequential alternatives, known drawbacks, operational limits and failure behavior in enough detail for a future contributor to evaluate a change. Distinguish observed behavior and accepted trade-offs from proposals and future work. Keep architecture in the architecture documentation. Do not start a parallel specification or decision log for the same contract.
+
+Review the affected guides and architecture links as part of the change. Remove superseded descriptions, replace repeated contracts with links, and clearly label still-supported older implementations. Keep procedures in the relevant development or operations guide. Limit cleanup to documentation touched by the decision.
+
 When a conflict between documentation and implementation is discovered, determine its cause. Distinguish outdated documentation, implementation defects, unimplemented requirements, and the need to reconsider an existing decision.
 
 Do not change requirements or architectural constraints solely to justify an existing implementation or simplify the current task.

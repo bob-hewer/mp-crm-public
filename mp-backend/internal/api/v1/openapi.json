@@ -1,0 +1,188 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "MP CRM integration API",
+    "version": "v1",
+    "description": "The integration API authenticates a key for every operation. Browser sessions are ignored. Unknown paths return 404 (NotFound). Unsupported methods on a known path return 405 (MethodNotAllowed). Routing errors are returned before authentication. The version resource also accepts a trailing slash."
+  },
+  "paths": {
+    "/api/v1": {
+      "get": {
+        "operationId": "getApiVersion",
+        "summary": "Read the integration API version",
+        "description": "Any valid API key can read the version, including a key with no data-access scopes. This operation grants no access to account or CRM data.",
+        "security": [
+          {
+            "apiKeyBearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Version"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "apiKeyBearer": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "opaque API key"
+      }
+    },
+    "schemas": {
+      "Version": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "version"
+        ],
+        "properties": {
+          "version": {
+            "type": "string",
+            "const": "v1"
+          }
+        }
+      },
+      "ErrorResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "error"
+        ],
+        "properties": {
+          "error": {
+            "$ref": "#/components/schemas/Error"
+          }
+        }
+      },
+      "Error": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "code",
+          "message"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "enum": [
+              "UNAUTHORIZED",
+              "AUTH_UNAVAILABLE",
+              "NOT_FOUND",
+              "METHOD_NOT_ALLOWED"
+            ]
+          },
+          "message": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "responses": {
+      "Version": {
+        "description": "The authenticated API version.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Version"
+            },
+            "example": {
+              "version": "v1"
+            }
+          }
+        }
+      },
+      "Unauthorized": {
+        "description": "The single Authorization header must contain a valid Bearer API key. Missing, invalid, expired or revoked credentials receive the same challenge.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            },
+            "example": {
+              "error": {
+                "code": "UNAUTHORIZED",
+                "message": "A valid Bearer API key is required."
+              }
+            }
+          }
+        },
+        "headers": {
+          "WWW-Authenticate": {
+            "required": true,
+            "schema": {
+              "type": "string",
+              "const": "Bearer"
+            }
+          }
+        }
+      },
+      "Unavailable": {
+        "description": "Credential verification is unavailable.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            },
+            "example": {
+              "error": {
+                "code": "AUTH_UNAVAILABLE",
+                "message": "API key authentication is unavailable."
+              }
+            }
+          }
+        }
+      },
+      "NotFound": {
+        "description": "The requested path has no integration operation.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            },
+            "example": {
+              "error": {
+                "code": "NOT_FOUND",
+                "message": "Route not found."
+              }
+            }
+          }
+        }
+      },
+      "MethodNotAllowed": {
+        "description": "Unsupported method on the version resource. HEAD has no response body.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            },
+            "example": {
+              "error": {
+                "code": "METHOD_NOT_ALLOWED",
+                "message": "Method not allowed."
+              }
+            }
+          }
+        },
+        "headers": {
+          "Allow": {
+            "required": true,
+            "schema": {
+              "type": "string",
+              "const": "GET"
+            }
+          }
+        }
+      }
+    }
+  }
+}

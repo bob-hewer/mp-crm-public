@@ -64,9 +64,9 @@ install_stack() {
     # Compose gates server startup on authenticated PostgreSQL and Redis checks.
     # Require the requested server revision to answer on the control socket.
     deadline=$(( $(date +%s) + 120 ))
-    until same_revision "$state/serving" && application_ready; do
+    until same_revision "$state/serving" && application_ready && sh /opt/mpcrm/probe-proxy.sh proxy; do
         if [ "$(date +%s)" -ge "$deadline" ]; then
-            echo 'Timed out waiting for the requested server.' >&2
+            echo 'Timed out waiting for the requested server and proxy.' >&2
             return 1
         fi
         sleep 1

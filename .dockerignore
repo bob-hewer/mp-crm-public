@@ -12,3 +12,4 @@
 !mp-backend/internal/
 !mp-backend/internal/**/
 !mp-backend/**/*.go
+!mp-backend/internal/api/v1/openapi.json

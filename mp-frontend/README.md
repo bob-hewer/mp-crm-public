@@ -1,0 +1,35 @@
+# React development client
+
+See the [React client runtime](../docs/architecture/CLIENT_RUNTIME.md#react-development-client) for the frontend stack and the [browser access contract](../docs/ARCHITECTURE.md#browser-access-and-frontend-development) for ports, proxy routing and hot reload.
+
+Frontend features must use the [web API](../docs/ARCHITECTURE.md#browser-and-integration-api-contracts) and must never fall back to integration endpoints. Follow the [Compose setup](../mp-backend/README.md#development-container)
+to configure the root `.env`. From the repository root run
+`bash scripts/dev/test-up.sh --build` and open the loopback address configured
+by `HTTP_PORT`. Save a file under `mp-frontend/src/` to see the change.
+Translations and public assets are also mounted from the checkout. The
+container uses dependencies installed from the frontend lockfile. Rebuild
+`web` after changing dependencies. Stop the project with
+`bash scripts/dev/test-down.sh` (data volumes are retained).
+
+For frontend-only work, use Node.js 26.14.0 and pnpm 12.26.0. Run the
+following commands from `mp-frontend/`:
+
+```sh
+pnpm install --frozen-lockfile
+pnpm dev
+```
+
+Open `http://localhost:3201`. Start `pnpm storybook` to develop components
+in isolation on port 6006.
+
+## Checks
+
+```sh
+pnpm typecheck
+pnpm test
+pnpm exec playwright install --with-deps chromium
+pnpm test:e2e
+```
+
+The browser smoke test starts a temporary Vite process. To test through
+Caddy instead, set `PLAYWRIGHT_BASE_URL` to the running project's URL.

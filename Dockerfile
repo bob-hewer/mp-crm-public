@@ -9,7 +9,7 @@ COPY mp-backend/go.mod mp-backend/go.sum ./
 RUN test "$(go env GOVERSION)" = "go$(awk '$1 == "go" {print $2}' go.mod)" \
     && go mod download && go mod verify
 COPY mp-backend/ ./
-COPY deploy/go-dev/entrypoint.sh /opt/mpcrm/entrypoint.sh
+COPY deploy/go-dev/entrypoint.sh deploy/go-dev/probe-proxy.sh /opt/mpcrm/
 COPY --chmod=0755 deploy/go-dev/mpcrm /usr/local/bin/mpcrm
 COPY Dockerfile /opt/mpcrm/build-recipe
 RUN --network=none mpcrm help >/dev/null \

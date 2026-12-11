@@ -1,0 +1,19 @@
+{
+	admin off
+}
+
+:80 {
+	@crm host {env.MP_CRM_HOST}
+	handle @crm {
+		@api path /api /api/*
+		handle @api {
+			reverse_proxy server:3200
+		}
+
+		handle {
+			reverse_proxy web:3201
+		}
+	}
+
+	respond 421
+}

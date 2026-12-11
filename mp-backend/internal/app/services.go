@@ -30,20 +30,29 @@ func openApplication(ctx context.Context) (*App, error) {
 	if err != nil {
 		return nil, errors.Join(err, db.Close())
 	}
-	web, err := api.Listen(cfg.HTTPAddress)
-	if err != nil {
-		return nil, errors.Join(fmt.Errorf("listen for HTTP: %w", err), cache.Close(), db.Close())
+	var web *api.Server
+	if cfg.HTTPEnabled {
+		web, err = openHTTP(cfg)
+		if err != nil {
+			return nil, errors.Join(fmt.Errorf("listen for HTTP: %w", err), cache.Close(), db.Close())
+		}
 	}
 
 	app := New([]CommandProvider{diagnostic.Service{}, db, cache}, func(ctx context.Context) error {
-		// Drain HTTP before releasing the clients that future handlers will use.
-		return errors.Join(web.Shutdown(ctx), web.Err(), cache.Close(), db.Close())
-	})
-	go func() {
-		<-web.Done()
-		if web.Err() != nil {
-			app.requestShutdown()
+		// In web mode, drain the HTTP handlers before releasing their clients.
+		var webErr error
+		if web != nil {
+			webErr = errors.Join(web.Shutdown(ctx), web.Err())
 		}
-	}()
+		return errors.Join(webErr, cache.Close(), db.Close())
+	})
+	if web != nil {
+		go func() {
+			<-web.Done()
+			if web.Err() != nil {
+				app.requestShutdown()
+			}
+		}()
+	}
 	return app, nil
 }

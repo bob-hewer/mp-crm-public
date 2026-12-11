@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -16,9 +17,11 @@ import (
 )
 
 type Config struct {
-	Postgres    PostgresConfig
-	Redis       RedisConfig
-	HTTPAddress string
+	Postgres          PostgresConfig
+	Redis             RedisConfig
+	HTTPEnabled       bool
+	HTTPAddress       string
+	HTTPTrustedOrigin string
 }
 
 type PostgresConfig struct {
@@ -57,7 +60,6 @@ func Load(path string) (Config, error) {
 		Database: value("DB_NAME", ""), Password: value("DB_PASSWORD", ""),
 	}
 	redis := RedisConfig{Host: value("REDIS_HOST", "redis"), Password: value("REDIS_PASSWORD", "")}
-	httpHost := value("HTTP_HOST", "127.0.0.1")
 	for _, setting := range []struct{ key, value string }{
 		{"DB_USER", pg.User}, {"DB_NAME", pg.Database},
 		{"DB_PASSWORD", pg.Password}, {"REDIS_PASSWORD", redis.Password},
@@ -67,7 +69,7 @@ func Load(path string) (Config, error) {
 		}
 	}
 	for _, setting := range []struct{ key, value string }{
-		{"DB_HOST", pg.Host}, {"REDIS_HOST", redis.Host}, {"HTTP_HOST", httpHost},
+		{"DB_HOST", pg.Host}, {"REDIS_HOST", redis.Host},
 	} {
 		if !validHost(setting.value) {
 			return Config{}, fmt.Errorf("%s must be a hostname or an IP address", setting.key)
@@ -79,11 +81,83 @@ func Load(path string) (Config, error) {
 	if redis.Port, err = parsePort("REDIS_PORT", value("REDIS_PORT", "6379")); err != nil {
 		return Config{}, err
 	}
-	httpPort, err := parsePort("HTTP_PORT", value("HTTP_PORT", "3300"))
+	cfg := Config{Postgres: pg, Redis: redis}
+	cfg.HTTPEnabled, err = strconv.ParseBool(value("HTTP_ENABLED", "false"))
+	if err != nil {
+		return Config{}, errors.New("HTTP_ENABLED must be a boolean")
+	}
+	if !cfg.HTTPEnabled {
+		return cfg, nil
+	}
+	host := value("HTTP_HOST", "127.0.0.1")
+	if !validHost(host) {
+		return Config{}, errors.New("HTTP_HOST must be a hostname or an IP address")
+	}
+	// The listener address is independent of the origin presented by the proxy.
+	cfg.HTTPAddress = net.JoinHostPort(host, "3200")
+	cfg.HTTPTrustedOrigin, err = trustedOrigin(value)
 	if err != nil {
 		return Config{}, err
 	}
-	return Config{Postgres: pg, Redis: redis, HTTPAddress: net.JoinHostPort(httpHost, strconv.Itoa(httpPort))}, nil
+	return cfg, nil
+}
+
+func trustedOrigin(value func(string, string) string) (string, error) {
+	if raw := value("HTTP_TRUSTED_ORIGIN", ""); raw != "" {
+		u, err := url.Parse(raw)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil ||
+			u.Path != "" || strings.ContainsAny(raw, "?#") || strings.HasSuffix(u.Host, ":") {
+			return "", errors.New("HTTP_TRUSTED_ORIGIN must be an HTTP or HTTPS origin")
+		}
+		host := u.Hostname()
+		if !validOriginHost(host) || strings.HasPrefix(u.Host, "[") != strings.Contains(host, ":") {
+			return "", errors.New("HTTP_TRUSTED_ORIGIN must contain a valid hostname or IP address")
+		}
+		port := u.Port()
+		if port != "" {
+			n, err := parsePort("HTTP_TRUSTED_ORIGIN port", port)
+			if err != nil {
+				return "", err
+			}
+			port = strconv.Itoa(n)
+		}
+		return origin(u.Scheme, host, port), nil
+	}
+	host := value("MP_CRM_HOST", "localhost")
+	if !validOriginHost(host) {
+		return "", errors.New("MP_CRM_HOST must be a hostname or an IP address")
+	}
+	rawPort := value("HTTP_PORT", "3200")
+	if rawPort == "0" {
+		// Docker chooses the actual host port. No browser origin is trusted until
+		// the operator supplies its exact public origin.
+		return "", nil
+	}
+	port, err := parsePort("HTTP_PORT", rawPort)
+	if err != nil {
+		return "", err
+	}
+	return origin("http", host, strconv.Itoa(port)), nil
+}
+
+func validOriginHost(host string) bool {
+	return validHost(host) && !strings.Contains(host, "%")
+}
+
+// Browsers omit default ports from Origin and enclose IPv6 literals in brackets.
+func origin(scheme, host, port string) string {
+	host = strings.ToLower(host)
+	if addr, err := netip.ParseAddr(host); err == nil {
+		host = addr.String()
+	}
+	if port == "" || scheme == "http" && port == "80" || scheme == "https" && port == "443" {
+		if strings.Contains(host, ":") {
+			host = "[" + host + "]"
+		}
+	} else {
+		host = net.JoinHostPort(host, port)
+	}
+	return scheme + "://" + host
 }
 
 func readEnvFile(path string) (map[string]string, error) {

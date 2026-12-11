@@ -1,5 +1,7 @@
 # HTTP API
 
+This chapter describes the Python/Vue release stack. See the [Go and React architecture](../ARCHITECTURE.md#browser-and-integration-api-contracts) for the implementation on the rewrite branch.
+
 The [FastAPI composition root](../../app/server/src/mp_crm/bootstrap/application.py) mounts route modules and injects application services through Dishka. Routes bind request shape and transport identity, call application services, and serialize results. The [error envelope](../../app/server/src/mp_crm/api/error_contract.py) includes a stable code, correlation ID and optional structured details. A metadata conflict asks the client to refresh the model before retrying.
 
 ### Field validation responses

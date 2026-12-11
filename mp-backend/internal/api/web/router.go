@@ -1,0 +1,142 @@
+// Package web owns the HTTP contract released with the browser client.
+package web
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/url"
+	"strings"
+
+	"mpcrm/internal/iam"
+)
+
+// Sessions is the only credential service available to the web router.
+// Login must atomically consume a still-valid challenge and rotate its secret.
+// Logout must revoke the session in the store before reporting success.
+type Sessions interface {
+	PrepareLogin(context.Context) (iam.Grant, error)
+	ChallengeCSRF(context.Context, string) (string, error)
+	Login(ctx context.Context, challenge, login, password string) (iam.Grant, error)
+	AuthenticateSession(context.Context, string) (iam.Session, error)
+	Logout(context.Context, string) error
+}
+
+type Router struct {
+	cookieSuffix string
+	origin       string
+	sessions     Sessions
+	secure       bool
+}
+
+func NewRouter(trustedOrigin string, sessions Sessions) *Router {
+	// Browser cookies do not distinguish ports. Scope their names to this deployment.
+	sum := sha256.Sum256([]byte(trustedOrigin))
+	return &Router{cookieSuffix: "-" + hex.EncodeToString(sum[:8]), origin: trustedOrigin, sessions: sessions, secure: !strings.HasPrefix(trustedOrigin, "http://")}
+}
+
+func (rt *Router) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Add("Vary", "Origin")
+	var method string
+	var action http.HandlerFunc
+	switch r.URL.Path {
+	case "/iam/prelogin":
+		method, action = "POST", rt.prelogin
+	case "/iam/login":
+		method, action = "POST", rt.login
+	case "/iam/session":
+		method, action = "GET", rt.session
+	case "/iam/logout":
+		method, action = "POST", rt.logout
+	default:
+		reject(w, 404, "not_found")
+		return
+	}
+	if r.Method == "OPTIONS" {
+		rt.preflight(w, r, method)
+		return
+	}
+	if rt.origin != "" && single(r.Header, "Origin") == rt.origin {
+		rt.allowOrigin(w)
+	}
+	if r.Method != method {
+		w.Header().Set("Allow", method+", OPTIONS")
+		reject(w, 405, "method_not_allowed")
+		return
+	}
+	// A web client may never select its identity through an Authorization header.
+	if len(r.Header.Values("Authorization")) != 0 {
+		reject(w, 401, "unauthorized")
+		return
+	}
+	if method == "POST" && !rt.sameOrigin(r) {
+		reject(w, 403, "untrusted_origin")
+		return
+	}
+	action(w, r)
+}
+func single(h http.Header, name string) string {
+	values := h.Values(name)
+	if len(values) != 1 {
+		return ""
+	}
+	return values[0]
+}
+func (rt *Router) sameOrigin(r *http.Request) bool {
+	if rt.origin == "" {
+		return false
+	}
+	if len(r.Header.Values("Origin")) != 0 {
+		return single(r.Header, "Origin") == rt.origin
+	}
+	u, err := url.Parse(single(r.Header, "Referer"))
+	return err == nil && u.User == nil && u.Host != "" && u.Scheme+"://"+u.Host == rt.origin
+}
+func (rt *Router) allowOrigin(w http.ResponseWriter) {
+	w.Header().Set("Access-Control-Allow-Origin", rt.origin)
+	w.Header().Set("Access-Control-Allow-Credentials", "true")
+}
+func (rt *Router) preflight(w http.ResponseWriter, r *http.Request, method string) {
+	w.Header().Add("Vary", "Access-Control-Request-Method")
+	w.Header().Add("Vary", "Access-Control-Request-Headers")
+	if rt.origin == "" || single(r.Header, "Origin") != rt.origin || single(r.Header, "Access-Control-Request-Method") != method {
+		reject(w, 403, "preflight_denied")
+		return
+	}
+	for _, line := range r.Header.Values("Access-Control-Request-Headers") {
+		for _, token := range strings.Split(line, ",") {
+			switch strings.ToLower(strings.TrimSpace(token)) {
+			case "content-type", "x-csrf-token":
+			default:
+				reject(w, 403, "preflight_denied")
+				return
+			}
+		}
+	}
+	rt.allowOrigin(w)
+	w.Header().Set("Access-Control-Allow-Methods", method)
+	w.Header().Set("Access-Control-Allow-Headers", "Content-Type, X-CSRF-Token")
+	w.WriteHeader(http.StatusNoContent)
+}
+func reply(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+func reject(w http.ResponseWriter, status int, code string) {
+	reply(w, status, struct {
+		Error string `json:"error"`
+	}{code})
+}
+func iamError(w http.ResponseWriter, err error) {
+	if errors.Is(err, iam.ErrInvalidCredential) {
+		reject(w, 401, "unauthorized")
+		return
+	}
+	reject(w, 503, "iam_unavailable")
+}

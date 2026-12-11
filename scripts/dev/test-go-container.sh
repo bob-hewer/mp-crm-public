@@ -10,10 +10,11 @@ export COMPOSE_PROJECT_NAME="${project,,}"
 
 # Only the disposable project may supply ports, credentials and Compose options.
 unset DB_HOST DB_PORT DB_USER DB_NAME DB_PASSWORD REDIS_HOST REDIS_PORT REDIS_PASSWORD
-unset MPCRM_ENV_FILE HTTP_HOST HTTP_PORT HTTP_PUBLISH_PORT
+unset MPCRM_ENV_FILE MP_CRM_HOST HTTP_HOST HTTP_PORT HTTP_ENABLED HTTP_TRUSTED_ORIGIN
 unset POSTGRES_PORT REDIS_PUBLISH_PORT COMPOSE_FILE COMPOSE_ENV_FILES COMPOSE_PROFILES
 compose=(docker compose --env-file "$fixture/.env" -p "$COMPOSE_PROJECT_NAME" -f "$fixture/docker-compose.yaml")
 started=false
+web_image="${COMPOSE_PROJECT_NAME}-web-dev:local"
 
 cleanup() {
     local status=$?
@@ -23,9 +24,12 @@ cleanup() {
             echo "Could not remove test project $COMPOSE_PROJECT_NAME." >&2
             status=1
         fi
-        if docker image inspect "$go_image" >/dev/null 2>&1; then
-            docker image rm "$go_image" || status=1
-        fi
+        local image
+        for image in "$go_image" "$web_image"; do
+            if docker image inspect "$image" >/dev/null 2>&1; then
+                docker image rm "$image" || status=1
+            fi
+        done
     fi
     rm -rf -- "$temporary"
     exit "$status"
@@ -38,9 +42,10 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 
 mkdir -p "$fixture"
 cd "$root"
-cp --parents Dockerfile .dockerignore docker-compose.yaml scripts/dev/test-up.sh mpcrm-data/custom/.gitkeep "$fixture"
+cp --parents Dockerfile .dockerignore docker-compose.yaml scripts/dev/test-up.sh mpcrm-data/custom/.gitkeep \
+    mp-backend/internal/api/v1/openapi.json "$fixture"
 # Copy only build inputs, never a developer's .env, runtime files, binaries or caches.
-find deploy/go-dev -type f \( -name '*.sh' -o -name '*.sql' -o -name mpcrm \) -print0 |
+find deploy/go-dev -type f \( -name '*.sh' -o -name '*.sql' -o -name mpcrm -o -name Caddyfile \) -print0 |
     xargs -0 -r cp --parents -t "$fixture" --
 if [[ -e .git ]]; then
     git ls-files -z -- mp-backend/go.mod mp-backend/go.sum \
@@ -52,7 +57,13 @@ else
     find mp-backend/cmd mp-backend/internal -type f -name '*.go' -print0 |
         xargs -0 -r cp --parents -t "$fixture" --
 fi
+cp --parents mp-frontend/{Dockerfile,.dockerignore,package.json,pnpm-lock.yaml,pnpm-workspace.yaml,index.html,vite.config.ts,tsconfig.json} "$fixture"
+find mp-frontend/src mp-frontend/resources/i18n -type d -name node_modules -prune -o \
+    -type f \( -name '*.ts' -o -name '*.tsx' -o -name '*.css' -o -name '*.json' \) -print0 |
+    xargs -0 -r cp --parents -t "$fixture" --
 cd "$fixture"
+mkdir -p mp-frontend/public
+printf 'public fixture\n' >mp-frontend/public/probe.txt
 
 cat > .env <<'ENV'
 DB_HOST=db
@@ -65,7 +76,8 @@ REDIS_PORT=6379
 REDIS_PASSWORD=fixture-redis-password
 POSTGRES_PORT=0
 REDIS_PUBLISH_PORT=0
-HTTP_PUBLISH_PORT=0
+MP_CRM_HOST=crm.test
+HTTP_PORT=0
 ENV
 "${compose[@]}" config --format json >"$temporary/compose.json"
 go_image=$(python3 -I - "$temporary/compose.json" "$COMPOSE_PROJECT_NAME" <<'PY'
@@ -77,17 +89,20 @@ cfg = json.loads(Path(sys.argv[1]).read_text())
 project = sys.argv[2]
 assert cfg["name"] == project, "unexpected project name"
 services = cfg["services"]
-assert set(services) == {"db", "redis", "install", "server"}, "unexpected services"
+assert {"db", "redis", "install", "server", "proxy", "web"} <= services.keys(), "missing required service"
 image = services["server"]["image"]
 assert image == services["install"]["image"] and image.startswith(project + "-"), "unsafe Go image tag"
 assert image not in {services["db"]["image"], services["redis"]["image"]}, "unexpected data service image"
+assert services["web"]["image"] == project + "-web-dev:local", "unsafe web image tag"
+assert not {"DB_PASSWORD", "REDIS_PASSWORD"} & services["web"].get("environment", {}).keys(), "unexpected web credentials"
 for volume in cfg["volumes"].values():
     assert not volume.get("external") and volume["name"].startswith(project + "_"), "shared volume"
-for name, target in (("db", 5432), ("redis", 6379), ("server", 3300)):
+for name, target in (("db", 5432), ("redis", 6379), ("proxy", 80)):
     ports = services[name]["ports"]
     assert len(ports) == 1 and ports[0]["target"] == target, f"unexpected {name} ports"
     assert ports[0]["host_ip"] == "127.0.0.1" and str(ports[0].get("published", "0")) == "0", "unsafe port"
-assert not services["install"].get("ports"), "unexpected installer port"
+assert all(not services[name].get("ports") for name in ("server", "install", "web")), "internal HTTP port is published"
+assert services["proxy"]["environment"] == {"MP_CRM_HOST": "crm.test"}, "unexpected proxy environment"
 print(image)
 PY
 )
@@ -106,6 +121,8 @@ launch() {
         return 1
     fi
     wait_healthy server
+    wait_healthy web
+    wait_healthy proxy
 }
 
 wait_healthy() {
@@ -241,19 +258,39 @@ docker run --rm --network none --user crm --entrypoint sh "$server_image" -ec '
 "${compose[@]}" run --rm --no-deps -T --user crm --entrypoint sh server -ec '
     GOPROXY=off go test -count=1 -mod=readonly ./cmd -services
 '
-address=$("${compose[@]}" port server 3300)
+address=$("${compose[@]}" port proxy 80)
 python3 -I - "$address" <<'PYTHON'
 import http.client
 import sys
+from pathlib import Path
+
 host, port = sys.argv[1].rsplit(":", 1)
 assert host == "127.0.0.1"
-for method, path in (("GET", "/"), ("POST", "/command")):
-    connection = http.client.HTTPConnection(host, int(port), timeout=3)
+
+def request(path, expected, method="GET", hostname="crm.test", headers=None):
+    connection = http.client.HTTPConnection(host, int(port), timeout=5)
     try:
-        connection.request(method, path)
-        assert connection.getresponse().status == 404, path
+        connection.request(method, path, headers={"Host": f"{hostname}:{port}", "Accept": "text/html", **(headers or {})})
+        response = connection.getresponse()
+        assert response.status == expected, (method, path, response.status)
+        return response.read()
     finally:
         connection.close()
+
+for path in ("/", "/client-side-route"):
+    assert b"/@vite/client" in request(path, 200), f"missing Vite entry point at {path}"
+assert request("/probe.txt", 200) == b"public fixture\n"
+Path("mp-frontend/public/probe.txt").write_bytes(b"edited fixture\n")
+assert request("/probe.txt", 200) == b"edited fixture\n", "host edit not visible through Caddy"
+request("/probe.txt", 421, hostname="other.test")
+for path in ("/api", "/api/missing"):
+    assert request(path, 404) == b"404 page not found\n"
+request("/command", 404, method="POST")
+request("/api/v1", 401, headers={"Cookie": "mpcrm-session=irrelevant"})
+request("/api/v1", 503, headers={"Authorization": "Bearer unavailable"})
+request("/api/web/iam/session", 401, headers={"Authorization": "Bearer unavailable"})
+request("/api/web/iam/prelogin", 403, method="POST", headers={"Origin": "https://foreign.test"})
+request("/api/v1/iam/login", 404, method="POST")
 PYTHON
 
 # Status runs a fresh authenticated probe. An outage must not replay a cached

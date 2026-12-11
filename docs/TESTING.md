@@ -1,6 +1,6 @@
 # Testing MP CRM
 
-For CLI changes, run the [Go module checks](../mp-backend/README.md#verification), including process tests over real Unix sockets. To exercise the Go backend with PostgreSQL and Redis, use the [Go development container](../mp-backend/README.md#development-container). The pnpm preflight and Compose deployment drills below target the [Python/Vue checkout](../README.md#quick-start).
+For CLI changes, run the [Go module checks](../mp-backend/README.md#verification), including process tests over real Unix sockets. To exercise the Go backend with PostgreSQL and Redis, use the [Go development container](../mp-backend/README.md#development-container). For the React client, run the [focused frontend checks](../mp-frontend/README.md#checks). The pnpm preflight and Compose deployment drills below target the [Python/Vue checkout](../README.md#quick-start).
 
 ## General Guidelines
 

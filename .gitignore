@@ -39,6 +39,7 @@ test-results/
 /mp-frontend/.next/
 /mp-frontend/out/
 /mp-frontend/.vite/
+/mp-frontend/storybook-static/
 /mp-frontend/.vite-temp/
 /mp-frontend/.parcel-cache/
 /mp-frontend/.eslintcache
