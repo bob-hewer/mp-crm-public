@@ -1,5 +1,7 @@
 # Cache
 
+This chapter describes the Python/Vue release stack. See the [Go and React architecture](../ARCHITECTURE.md#go-process-and-service-ownership) for the implementation on the rewrite branch.
+
 PostgreSQL and the applied resource model remain authoritative. [SharedCache](../../app/server/src/mp_crm/core/cache/shared.py) bounds cache I/O and treats backend errors and timeouts as misses for reads. The Redis implementation is a replaceable adapter. Business record access still goes through authorized database queries.
 
 The Redis adapter uses redis-py to configure its blocking pool from the endpoint

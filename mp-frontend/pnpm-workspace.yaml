@@ -1,0 +1,7 @@
+packages: []
+saveExact: true
+strictPeerDependencies: true
+engineStrict: true
+allowBuilds:
+  esbuild: true
+  core-js-pure: false

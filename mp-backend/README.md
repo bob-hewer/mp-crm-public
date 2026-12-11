@@ -1,0 +1,105 @@
+# MP CRM Go control interface
+
+One `mpcrm` binary runs the application or sends a command to a running instance over a private Unix socket. Linux and WSL are supported. Server startup requires working PostgreSQL and Redis connections and, when HTTP is explicitly enabled, a free listener port. Help, completion and offline status work without credentials or network services. No business workers or migrations start.
+
+## Development container
+
+The Go development stack requires Linux or WSL, Bash, GNU core utilities, Docker Engine and Docker Compose v2.24.4 or newer. The first build needs access to Docker Hub, the Go module proxy/checksum service and the npm registry. Go, Node.js, PostgreSQL, Redis and Caddy come from versioned official images. Docker downloads the Go modules in `go.mod` and verifies them against `go.sum`. No host Go, Python, Node.js or database installation is required.
+
+From the **repository root**, copy `.env.example` to `.env` only if you do not already have one. Set `DB_PASSWORD` and `REDIS_PASSWORD` to private, nonempty values, and restrict file access with `chmod 600 .env`. Compose reads this root file. Each data service receives only its own connection settings. There is no module-local dotenv file or copy of the secrets in the image.
+
+```bash
+docker compose up -d
+docker compose ps -a
+docker compose exec server mpcrm status
+docker compose exec server mpcrm postgres status
+docker compose exec server mpcrm redis status
+docker compose exec server mpcrm echo -t hello -n 1
+docker compose restart server
+docker compose down
+```
+
+Expect `install` to exit with code 0 and `server`, `web`, `db`, `redis` and `proxy` to be healthy. If startup stalls, run `docker compose logs install proxy web server db redis`. The [installation and readiness sequence](../docs/ARCHITECTURE.md#installation-readiness-and-development-builds) explains what each service is waiting for.
+
+After editing Go code or container scripts, run `docker compose up -d --build`. A restart alone reuses the installed image. This development version has no database migrations or rollback procedure. The installer rejects previously applied revisions. Compose may already have stopped the previous backend during replacement. If an update fails before installation is recorded, restore the source of the still-installed revision or fix the failed revision and rebuild. A successful update cannot be reverted through the installer.
+
+### Server configuration and HTTP
+
+Use the root `.env` from the checkout or Go module. For a native daemon elsewhere, export the settings or set `MPCRM_ENV_FILE` to the desired file. The [Go configuration contract](../docs/ARCHITECTURE.md#go-process-and-service-ownership) defines lookup, validation and precedence.
+
+| Setting | Meaning |
+| --- | --- |
+| `DB_HOST`, `DB_PORT` | PostgreSQL endpoint, defaults to `db:5432` |
+| `DB_NAME`, `DB_USER`, `DB_PASSWORD` | Required database and login |
+| `REDIS_HOST`, `REDIS_PORT`, `REDIS_PASSWORD` | Redis endpoint defaults to `redis:6379`. The password is required |
+| `MP_CRM_HOST` | Hostname accepted by Caddy, defaults to `localhost`. Supply only the host, without scheme, port or path |
+| `HTTP_PORT` | Host port published by Caddy on loopback, defaults to `3200` |
+| `HTTP_ENABLED` | Native Go daemon HTTP switch, defaults to false. The Compose server sets it to true |
+| `HTTP_TRUSTED_ORIGIN` | Optional exact public origin for browser mutations, for example `https://crm.example.com` behind TLS termination |
+
+Open `http://localhost:3200` with the defaults. If you change the hostname, arrange local DNS or a hosts entry and use that name in the browser. The React page should load. An anonymous `curl -i http://localhost:3200/api/v1` returns 401 with a Bearer challenge. `GET /api/web/iam/session` also returns 401 without a session. The [two API contracts](../docs/ARCHITECTURE.md#browser-and-integration-api-contracts) describe the web login flow and the public schema. No credentials can be issued until IAM is connected. See [browser access and frontend development](../docs/ARCHITECTURE.md#browser-access-and-frontend-development) for routing and TLS scope.
+
+Use `mpcrm status` for the daemon itself. Use `mpcrm postgres status` or `mpcrm redis status` for an up-to-date connection check. A failed service probe exits nonzero.
+
+### Custom files and persistent data
+
+Edit instance metadata under `./mpcrm-data/custom/` beside the Compose file. The daemon can read the same files at `/data/mpcrm/custom/`. Metadata loading is still pending. Keep instance files and secrets out of Git and store independent backup copies outside this checkout. See the [storage ownership table](../docs/ARCHITECTURE.md#persistent-data-and-job-boundaries) before moving installer or file-service data.
+
+`docker compose down` retains data. **Adding `-v` removes the named volumes, including the databases.** Reuse the same Compose project name to reuse those volumes. Set `COMPOSE_PROJECT_NAME` per checkout if directory names would collide on one Docker host.
+
+Database ports are published only on 127.0.0.1. To avoid collisions, set `POSTGRES_PORT` and `REDIS_PUBLISH_PORT` per checkout, or use `0` for Docker-assigned ports. With default internal ports, `docker compose port db 5432` and `docker compose port redis 6379` show the host addresses. On an empty PostgreSQL volume, initialization creates the database named by `DB_NAME` and makes the login from `DB_USER` its owner. This login authenticates with `DB_PASSWORD` and has no cluster superuser privileges. Rotate its password in PostgreSQL before updating the matching setting.
+
+`mpcrm` is installed in the container PATH. Run `docker compose exec server mpcrm shutdown` to stream graceful application shutdown. Only the server exits. PostgreSQL and Redis stay available. This version does not provision an administrator login or a dedicated job worker.
+
+To check dependency installation from scratch, run `docker compose build --pull --no-cache install`. The build verifies the toolchain version against `go.mod` and compiles the CLI offline after downloading dependencies. The isolated suite `bash scripts/dev/test-go-container.sh` exercises the Compose lifecycle, file persistence and offline Go tests. It uses Python 3 on the test host to check structured output.
+
+## Build and try it
+
+From `mp-backend`, use the Go version in [go.mod](go.mod).
+
+```sh
+mkdir -p "$HOME/.local/bin"
+go build -o "$HOME/.local/bin/mpcrm" ./cmd
+export PATH="$HOME/.local/bin:$PATH"
+
+mpcrm help
+mpcrm help echo
+mpcrm completion bash
+mpcrm status
+```
+
+Add the export to your shell profile if needed in new terminals. For a build that stays in the checkout, use `go build -o bin/mpcrm ./cmd` and run `./bin/mpcrm`.
+
+For a native daemon connecting to the Compose databases from the host, override `DB_HOST` and `REDIS_HOST` with `127.0.0.1`, set their ports to the published ports and set `HTTP_ENABLED=true` only if you also want application HTTP on `127.0.0.1:3200`. If Caddy already uses that host port, publish Caddy on another port first or leave native HTTP off. Run `mpcrm start` in one terminal and execute commands in another. Ctrl+C in the first terminal initiates an orderly shutdown. To run in the background:
+
+```sh
+mpcrm start -d
+mpcrm status
+mpcrm echo -t 'report {name}.zip' -n 3 --interval-ms 250
+mpcrm --output ndjson echo -t hello -n 1
+mpcrm shutdown
+```
+
+A successful detached start prints the child PID and log path. If offline `status` says the control interface is unavailable, the instance lock is held. Inspect the daemon log before starting another instance.
+
+Use `--runtime-dir /absolute/path` consistently to address a separate instance. The default is `$XDG_RUNTIME_DIR/mpcrm`, falling back to `mpcrm-<uid>` under the temporary directory. Each instance has a private directory (0700), a socket named `control.sock`, a persistent `daemon.lock`, and an `app.log` for detached startup (0600).
+
+## Following a command and extending a module
+
+Follow [one echo command from main to the console](../docs/ARCHITECTURE.md#following-and-extending-an-operator-command) for the file reading order, command factory, service callback and extension contract.
+
+## Protocol and lifecycle
+
+See [Unix protocol and shutdown](../docs/ARCHITECTURE.md#unix-protocol-and-shutdown) for the versioned request and NDJSON examples, exit codes, stream limits, instance ownership and shutdown guarantees.
+
+## Verification
+
+```sh
+gofmt -l .
+go vet ./...
+go test -count=1 ./...
+go test -race -count=1 ./...
+go test -v -count=1 ./cmd
+```
+
+Offline tests cover local commands, the TCP listener and the Unix control protocol. The Compose integration suite also runs `go test -count=1 ./cmd -services` against its fixture databases in an isolated container. These process tests exercise foreground and detached startup, failed credentials, HTTP bind conflicts, signals and shutdown.

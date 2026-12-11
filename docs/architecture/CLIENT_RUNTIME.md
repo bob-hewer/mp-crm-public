@@ -1,5 +1,35 @@
 # Client Runtime
 
+## React development client
+
+`mp-frontend/` is the TypeScript client for the Go rewrite. Its only screen is the development landing page at `/`. The page works without an API call. The [browser access contract](../ARCHITECTURE.md#browser-access-and-frontend-development) describes how Caddy routes requests to Vite and Go.
+
+### What runs on the landing page
+
+The [React entry point](../../mp-frontend/src/main.tsx) creates the TanStack Query client and Lingui instance once and makes them available to components through providers. React Router maps browser URLs to components. To add a screen, register its route in the router. A route can use the shared query client when a server API becomes available. The current page has no queries, mutations or Zustand store.
+
+[Lingui initialization](../../mp-frontend/src/i18n.ts) selects the first supported language in the browser's preference list by base language, with English as the fallback. Components look up message IDs in the [English and Russian catalogs](../../mp-frontend/resources/i18n/). Add interface text to both catalogs. Tailwind CSS runs through the [Vite plugin](../../mp-frontend/vite.config.ts) and the [shared stylesheet](../../mp-frontend/src/styles.css).
+
+### Libraries available to features
+
+The following dependencies are installed. None of the widgets in this table is mounted on the landing page. The [package manifest](../../mp-frontend/package.json) records the exact direct versions, and the [pnpm lockfile](../../mp-frontend/pnpm-lock.yaml) pins their dependency tree.
+
+| Area | Library and role |
+| --- | --- |
+| Interface | Base UI supplies accessible component primitives, Tabler Icons supplies React icons, and Motion handles animation. |
+| Client state and forms | Zustand provides shared client state. React Hook Form manages form fields and submission. Its resolver connects Zod schemas to field validation. |
+| Dates and phone numbers | React Datepicker provides the date control and date-fns handles date operations. React IMask supports input masks. React Phone Number Input provides the phone field and libphonenumber-js provides number parsing and validation. |
+| Tables and layouts | TanStack Table models rows and columns. TanStack Virtual limits rendering to visible items. dnd-kit provides drag interactions, React Grid Layout arranges widgets, and React Resizable supplies resize handles. |
+| Editors and collaboration | Tiptap provides rich text, with a collaboration extension for Yjs documents. Monaco Editor and its React wrapper support code editing. The client has no collaboration transport or persistence service. |
+| Charts and diagrams | Recharts draws charts. React Flow displays node-and-edge diagrams and Dagre computes directed graph layouts. |
+| Scheduling | FullCalendar Premium is available through the React and Scheduler packages. No calendar or license key is configured. Consult the [FullCalendar license terms](https://fullcalendar.io/license) when integrating a calendar. |
+
+### Component development and verification
+
+[Storybook](../../mp-frontend/.storybook/preview.tsx) renders component stories with the shared stylesheet and an English Lingui provider. [Vitest](../../mp-frontend/vitest.config.ts) and React Testing Library exercise the landing page and locale selection in Happy DOM. [Playwright](../../mp-frontend/playwright.config.ts) checks the page in Chromium. It can start a standalone Vite process or target an existing Compose origin to include Caddy in the check. See the [frontend guide](../../mp-frontend/README.md#checks) for commands.
+
+## Python/Vue release client
+
 The [client entry point](../../app/client/src/bootstrap/main.ts) mounts Vue with Vue Router, Pinia, TanStack Vue Query and Nuxt UI. The [runtime composition root](../../app/client/src/bootstrap/runtime.ts) constructs the HTTP client, session coordinator and domain adapters. Components receive typed ports through Vue injection. Core modules provide cross-feature behavior and platform modules assemble domain workspaces and settings.
 
 Vue Query owns remote data and its cancellation, retry and invalidation policy. Pinia owns selected UI state, and feature composables own transient editing state. The session coordinator retires old request epochs and closes live subscriptions on expiry, keeping responses and saved drafts tied to the correct session.
@@ -8,7 +38,7 @@ The [deployed-client check](../../app/client/src/core/ui/use-client-update.ts) s
 
 Extend an existing port and its typed adapter when adding behavior that spans features. Route composition and guards are described in [navigation](NAVIGATION.md), and invalidation in [live updates](LIVE_UPDATES.md).
 
-## Static architecture checks
+### Static architecture checks
 
 `pnpm --dir app architecture:check` checks TypeScript and Vue sources in `app/client/src` and `app/modules`, including both SFC script blocks. The client CI static checks run this command. The Node contract fixtures exercise allowed and forbidden imports through the checker.
 

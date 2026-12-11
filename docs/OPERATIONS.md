@@ -1,5 +1,7 @@
 # Operating MP CRM
 
+The installation, upgrade and recovery procedures here cover the Python/Vue release stack. For local work on the Go rewrite, follow the [Go development container guide](../mp-backend/README.md#development-container). Source installation of the earlier stack requires its [matching Compose files](../README.md#quick-start).
+
 ## Installation and topology
 
 Start with the [production installer](../README.md#production-setup) in an interactive Linux or WSL 2 terminal. Run it as the account that will own the instance. The host check identifies the distribution and architecture, checks Compose and the local Linux daemon, and requests consent for any Ubuntu package or permission changes. Docker Desktop users can enable WSL integration and use the existing Engine. Source builds require Git and Buildx. Image installs use the published runtime and require neither tool.
@@ -18,7 +20,7 @@ Use ↑ and ↓ to highlight an option and Enter to confirm. On a basic terminal
 
 The wizard asks for the public URL, reverse proxy, PostgreSQL, optional Redis and attachment storage. Production uses HTTPS. Development offers HTTP or HTTPS and prepares configuration without starting services. The wizard assigns a dedicated Compose project and uses `mp-crm` in production and a unique `mp-crm-dev-` name for development. It saves topology options in `.crm-options`. The launcher applies them to each command. For direct Compose commands, keep the same overlays and profiles in `COMPOSE_FILE` and `COMPOSE_PROFILES`.
 
-A [manual installation](../deploy/INSTALL.md) uses the verified deployment archive and the same [`.env.example`](../.env.example). Set `MP_CRM_IMAGE` to the repository, `MP_CRM_IMAGE_TAG` to an exact release tag and `MP_CRM_URL` to the public browser URL. Include the scheme and any non-default port. Leave the path and trailing slash out. Set all five database values. For bundled PostgreSQL, use `DB_HOST=db`, `DB_PORT=5432`, `DB_NAME=mp_crm` and `DB_USER=mp_crm` with your own `DB_PASSWORD`. The first boot of a new PostgreSQL volume creates that database and its ordinary owner. The application, installer and worker all connect with that owner. For an external database, supply an existing dedicated database and owner as described below.
+A [manual installation](../deploy/INSTALL.md) uses the verified deployment archive and the `.env.example` included in that archive. Set `MP_CRM_IMAGE` to the repository, `MP_CRM_IMAGE_TAG` to an exact release tag and `MP_CRM_URL` to the public browser URL. Include the scheme and any non-default port. Leave the path and trailing slash out. Set all five database values. For bundled PostgreSQL, use `DB_HOST=db`, `DB_PORT=5432`, `DB_NAME=mp_crm` and `DB_USER=mp_crm` with your own `DB_PASSWORD`. The first boot of a new PostgreSQL volume creates that database and its ordinary owner. The application, installer and worker all connect with that owner. For an external database, supply an existing dedicated database and owner as described below.
 
 Redis is optional. Configure `REDIS_HOST`, `REDIS_PORT` and `REDIS_PASSWORD` together for a typical connection. The port defaults to `6379`. For S3 attachments, fill in `S3_ENDPOINT`, `S3_BUCKET`, `S3_REGION`, `S3_ACCESS_KEY` and `S3_SECRET_KEY`. Blank S3 settings keep attachments in the local volume.
 

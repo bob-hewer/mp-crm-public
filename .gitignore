@@ -5,6 +5,9 @@
 !.env.example
 !.env.*.example
 .runtime/
+/mpcrm-data/**
+!/mpcrm-data/custom/
+!/mpcrm-data/custom/.gitkeep
 /deploy/packages/
 .deploy/
 var/
@@ -21,6 +24,25 @@ coverage/
 .pnpm-store/
 playwright-report/
 test-results/
+
+# Go control binary, test executables and profiles
+/mp-backend/bin/
+/mp-backend/mpcrm
+/mp-backend/mpcrm.exe
+/mp-backend/**/*.test
+/mp-backend/**/*.test.exe
+/mp-backend/**/coverage.out
+/mp-backend/**/*.prof
+
+# React build output and local tool caches
+/mp-frontend/build/
+/mp-frontend/.next/
+/mp-frontend/out/
+/mp-frontend/.vite/
+/mp-frontend/storybook-static/
+/mp-frontend/.vite-temp/
+/mp-frontend/.parcel-cache/
+/mp-frontend/.eslintcache
 
 # Python tooling and build outputs
 .venv/

@@ -1,0 +1,163 @@
+x-dev: &dev
+  image: ${COMPOSE_PROJECT_NAME:?Compose project name is required}-go-dev:local
+  env_file: ./.env
+  init: true
+
+services:
+  install:
+    <<: *dev
+    build: .
+    pull_policy: never
+    command: [install]
+    environment:
+      MP_CRM_HOST: ${MP_CRM_HOST:-localhost}
+    restart: "no"
+    volumes:
+      - install-state:/var/lib/mpcrm
+      - control:/run/mpcrm
+      - ./mpcrm-data:/data/mpcrm
+    healthcheck:
+      test: ["CMD-SHELL", "cmp -s /etc/mpcrm-revision /var/lib/mpcrm/requested"]
+      interval: 1s
+      timeout: 2s
+      retries: 180
+
+  db:
+    image: postgres:19.0-alpine
+    entrypoint: ["/bin/sh", "/opt/mpcrm/start-postgres.sh"]
+    environment:
+      DB_NAME: ${DB_NAME:?Set DB_NAME in the root .env}
+      DB_USER: ${DB_USER:?Set DB_USER in the root .env}
+      DB_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in the root .env}
+      DB_PORT: ${DB_PORT:-5432}
+    depends_on:
+      install:
+        condition: service_started
+    volumes:
+      - postgres-data:/var/lib/postgresql
+      - ./deploy/go-dev/start-postgres.sh:/opt/mpcrm/start-postgres.sh:ro
+      - ./deploy/go-dev/10-crm-owner.sql:/docker-entrypoint-initdb.d/10-crm-owner.sql:ro
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-${DB_PORT:-5432}}:${DB_PORT:-5432}"
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          PGPASSWORD="$$DB_PASSWORD" PGCONNECT_TIMEOUT=2
+          psql -X -w -q -h 127.0.0.1 -p "$$DB_PORT" -U "$$DB_USER" -d "$$DB_NAME"
+          -v ON_ERROR_STOP=1 -c 'SELECT 1' >/dev/null
+      start_period: 30s
+      interval: 2s
+      timeout: 4s
+      retries: 30
+    stop_grace_period: 45s
+
+  redis:
+    image: redis:8.12.2-alpine
+    entrypoint: ["/bin/sh", "/opt/mpcrm/start-redis.sh"]
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?Set REDIS_PASSWORD in the root .env}
+      REDIS_PORT: ${REDIS_PORT:-6379}
+    depends_on:
+      install:
+        condition: service_started
+    volumes:
+      - redis-data:/data
+      - ./deploy/go-dev/start-redis.sh:/opt/mpcrm/start-redis.sh:ro
+    ports:
+      - "127.0.0.1:${REDIS_PUBLISH_PORT:-${REDIS_PORT:-6379}}:${REDIS_PORT:-6379}"
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          pong=$$(REDISCLI_AUTH="$$REDIS_PASSWORD" redis-cli --raw -h 127.0.0.1 -p "$$REDIS_PORT" PING 2>&1)
+          && [ "$$pong" = PONG ]
+      start_period: 10s
+      interval: 2s
+      timeout: 4s
+      retries: 30
+    stop_grace_period: 45s
+
+  server:
+    <<: *dev
+    pull_policy: never
+    command: [server]
+    environment:
+      HTTP_ENABLED: "true"
+      HTTP_HOST: 0.0.0.0
+      MP_CRM_HOST: ${MP_CRM_HOST:-localhost}
+      HTTP_PORT: ${HTTP_PORT:-3200}
+      HTTP_TRUSTED_ORIGIN: ${HTTP_TRUSTED_ORIGIN:-}
+    depends_on:
+      # Install finishes only after contacting the running server over its socket.
+      install:
+        condition: service_started
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    stop_grace_period: 90s
+    volumes:
+      - install-state:/var/lib/mpcrm
+      - control:/run/mpcrm
+      - ./mpcrm-data:/data/mpcrm
+    healthcheck:
+      test: ["CMD", "/bin/sh", "/opt/mpcrm/entrypoint.sh", "health"]
+      start_period: 45s
+      interval: 10s
+      timeout: 8s
+      retries: 3
+
+  web:
+    image: ${COMPOSE_PROJECT_NAME:?Compose project name is required}-web-dev:local
+    build:
+      context: ./mp-frontend
+      target: development
+      args:
+        BUILDKIT_CACHE_MOUNT_NS: ${COMPOSE_PROJECT_NAME}
+    pull_policy: never
+    init: true
+    environment:
+      __VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS: ${MP_CRM_HOST:-localhost}
+    volumes:
+      - ./mp-frontend/src:/workspace/src:ro
+      - ./mp-frontend/resources/i18n:/workspace/resources/i18n:ro
+      - ./mp-frontend/public:/workspace/public:ro
+      - ./mp-frontend/index.html:/workspace/index.html:ro
+      - ./mp-frontend/vite.config.ts:/workspace/vite.config.ts:ro
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3201/').then(r => process.exit(r.ok ? 0 : 1))"]
+      start_period: 15s
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  proxy:
+    image: caddy:2.11.9-alpine
+    depends_on:
+      web:
+        condition: service_healthy
+      server:
+        condition: service_healthy
+    environment:
+      MP_CRM_HOST: ${MP_CRM_HOST:-localhost}
+    ports:
+      - "127.0.0.1:${HTTP_PORT:-3200}:80"
+    volumes:
+      - ./deploy/go-dev/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./deploy/go-dev/probe-proxy.sh:/opt/mpcrm/probe-proxy.sh:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    healthcheck:
+      test: ["CMD", "sh", "/opt/mpcrm/probe-proxy.sh", "127.0.0.1"]
+      interval: 10s
+      timeout: 4s
+      retries: 3
+
+volumes:
+  caddy-data:
+  caddy-config:
+  postgres-data:
+  redis-data:
+  install-state:
+  control:
