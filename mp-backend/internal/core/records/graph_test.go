@@ -211,3 +211,63 @@ func TestGraphSingleMembershipComposesWithReplacement(t *testing.T) {
 		}
 	}
 }
+
+func TestGraphEditsAssignedInverseWithoutLosingOtherMembers(t *testing.T) {
+	g, err := NewGraph(paymentCatalog(t), "Payment", Row{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := g.Draft("Payment")
+	if err != nil {
+		t.Fatal(err)
+	}
+	line, err := g.Draft("Line")
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, child := g.Root().Ref(), line.Ref()
+	sibling := Ref{"Line", NewID()}
+	if err := g.SetLinks(first, "lines", sibling, child); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.SetLinks(second.Ref(), "lines"); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.EditMembership(child, "payment", second.Ref(), true); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		ref   Ref
+		field string
+		want  Ref
+	}{
+		{first, "lines", sibling},
+		{second.Ref(), "lines", child},
+		{child, "payment", second.Ref()},
+	} {
+		if got, err := g.Links(tc.ref, tc.field); err != nil || !slices.Equal(got, []Ref{tc.want}) {
+			t.Errorf("%v.%s = %v, %v", tc.ref, tc.field, got, err)
+		}
+	}
+}
+
+func TestGraphReplacementSupersedesEarlierOppositeEdit(t *testing.T) {
+	g, err := NewGraph(paymentCatalog(t), "Payment", Row{ID: NewID(), Version: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	line, err := g.Track("Line", Row{ID: NewID(), Version: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, child := g.Root().Ref(), line.Ref()
+	if err := g.EditMembership(child, "payment", root, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.SetLinks(root, "lines", child); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := g.Links(child, "payment"); err != nil || !slices.Equal(got, []Ref{root}) {
+		t.Fatalf("later replacement lost: %v, %v", got, err)
+	}
+}

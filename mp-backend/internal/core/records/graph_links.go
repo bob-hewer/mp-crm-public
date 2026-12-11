@@ -45,11 +45,11 @@ func (g *Graph) SetLinks(ref Ref, key string, targets ...Ref) error {
 		if e.Anchor == ref && e.Field == key {
 			return true
 		}
-		// A later singular replacement supersedes incompatible member
+		// A later replacement supersedes incompatible member
 		// edits made from the opposite endpoint.
-		return !multiple(ft) && !binding.Reversed && binding.InverseField != "" &&
+		return binding.InverseField != "" &&
 			e.Target == ref && e.Anchor.Object == binding.TargetObject && e.Field == binding.InverseField &&
-			e.Add != slices.Contains(targets, e.Anchor)
+			e.Add != seen[e.Anchor]
 	})
 	return nil
 }
@@ -153,9 +153,6 @@ func (g *Graph) links(ref Ref, key string, stored []Ref, useStored bool) ([]Ref,
 		return nil, ErrInvalid
 	}
 	otherKey, otherObject := b.InverseField, b.TargetObject
-	if b.Reversed {
-		otherKey, otherObject = b.OwnerField, b.OwnerObject
-	}
 
 	for _, other := range g.order {
 		if otherKey == "" || other.ref.Object != otherObject {
@@ -198,15 +195,7 @@ func (g *Graph) links(ref Ref, key string, stored []Ref, useStored bool) ([]Ref,
 		default:
 			continue
 		}
-		if edit.Add {
-			if !multiple(ft) {
-				targets = []Ref{target}
-			} else if !slices.Contains(targets, target) {
-				targets = append(targets, target)
-			}
-		} else {
-			targets = slices.DeleteFunc(targets, func(t Ref) bool { return t == target })
-		}
+		targets = editMember(targets, ft, target, edit.Add)
 	}
 	if (ft.Relation == "one" || ft.Relation == "parent") && len(targets) > 1 {
 		return nil, ErrInvalid
@@ -248,67 +237,92 @@ func (g *Graph) EditMembership(anchor Ref, key string, target Ref, add bool) err
 	if !ValidID(target.ID) || !slices.Contains(g.catalog.RelationTargets(anchor.Object, key), target.Object) {
 		return ErrInvalid
 	}
-	// Adding to a singular endpoint replaces its previous value, including
-	// when the stored value is absent from the editable projection.
-	if add && !multiple(ft) {
-		return g.SetLinks(anchor, key, target)
-	}
-	otherField, otherTargets, err := g.assignedInverseEdit(anchor, key, target, add)
+	replace := add && !multiple(ft)
+	binding, _ := g.catalog.RelationBinding(anchor.Object, key)
+	inverse, err := g.assignedInverseEdits(binding, anchor, target, add, replace)
 	if err != nil {
 		return err
 	}
-	if node.IsDraft() || slices.ContainsFunc(inputKeys(key, ft), node.IsAssigned) {
+	switch {
+	case replace:
+		// Adding to a singular endpoint replaces even a hidden previous value.
+		if err := g.SetLinks(anchor, key, target); err != nil {
+			return err
+		}
+	case node.IsDraft() || slices.ContainsFunc(inputKeys(key, ft), node.IsAssigned):
 		current, err := g.Links(anchor, key)
 		if err != nil {
 			return err
 		}
-		if add && !slices.Contains(current, target) {
-			current = append(current, target)
-		} else if !add {
-			current = slices.DeleteFunc(current, func(v Ref) bool { return v == target })
-		}
-		if err := g.SetLinks(anchor, key, current...); err != nil {
+		if err := g.SetLinks(anchor, key, editMember(current, ft, target, add)...); err != nil {
 			return err
 		}
-	} else {
-		g.setMembershipEdit(MembershipEdit{anchor, key, target, add})
+	default:
+		g.setMembershipEdit(MembershipEdit{anchor, key, target, add}, binding.InverseField)
 	}
-	if otherField != "" {
-		return g.SetLinks(target, otherField, otherTargets...)
+	for _, change := range inverse {
+		if err := g.SetLinks(change.ref, binding.InverseField, change.members...); err != nil {
+			return err
+		}
 	}
 	return nil
 }
 
-func (g *Graph) setMembershipEdit(edit MembershipEdit) {
-	for i, existing := range g.edits {
-		if edit.Anchor == existing.Anchor && edit.Field == existing.Field && edit.Target == existing.Target {
-			g.edits[i] = edit
-			return
-		}
+func editMember(members []Ref, ft metadata.FieldType, target Ref, add bool) []Ref {
+	if !add {
+		return slices.DeleteFunc(members, func(v Ref) bool { return v == target })
 	}
+	if !multiple(ft) {
+		return []Ref{target}
+	}
+	if slices.Contains(members, target) {
+		return members
+	}
+	return append(members, target)
+}
+
+func (g *Graph) setMembershipEdit(edit MembershipEdit, inverseField string) {
+	g.edits = slices.DeleteFunc(g.edits, func(e MembershipEdit) bool {
+		if e.Anchor == edit.Anchor && e.Field == edit.Field && e.Target == edit.Target {
+			return true
+		}
+		// Keep compatible submissions from both sides for authorization.
+		return e.Anchor == edit.Target && e.Field == inverseField && e.Target == edit.Anchor && e.Add != edit.Add
+	})
 	g.edits = append(g.edits, edit)
 }
 
-// Preserve an earlier singular replacement when the next operation edits
-// that same membership from its inverse. Save must see the final assignment
-// as well as the opposite endpoint authorization for incremental edits.
-func (g *Graph) assignedInverseEdit(anchor Ref, key string, target Ref, add bool) (string, []Ref, error) {
-	b, _ := g.catalog.RelationBinding(anchor.Object, key)
-	if !b.Reversed || (b.OwnerCardinality != "one" && b.OwnerCardinality != "parent") {
-		return "", nil, nil
+type inverseAssignment struct {
+	ref     Ref
+	members []Ref
+}
+
+// Fold a member edit into explicit opposite replacements before changing either
+// endpoint. Never turn a partial projection of stored members into a replacement.
+// Keep the original edit for authorization on its own endpoint.
+func (g *Graph) assignedInverseEdits(b metadata.RelationBinding, anchor, target Ref, add, replace bool) ([]inverseAssignment, error) {
+	if b.InverseField == "" {
+		return nil, nil
 	}
-	if _, ok := g.Lookup(target); !ok {
-		return "", nil, nil
+	_, ft, ok := g.catalog.RecordField(b.TargetObject, b.InverseField)
+	if !ok {
+		return nil, ErrInvalid
 	}
-	current, assigned, err := g.AssignedLinks(target, b.OwnerField)
-	if err != nil || !assigned {
-		return "", nil, err
+	var changes []inverseAssignment
+	for _, other := range g.order {
+		// Replacing a singular link also releases the anchor from any
+		// explicitly assigned collection of a previous parent.
+		if other.ref.Object != b.TargetObject || (other.ref != target && !replace) {
+			continue
+		}
+		members, assigned, err := g.directLinks(other, b.InverseField, ft, nil, true)
+		if err != nil {
+			return nil, err
+		}
+		want := add && other.ref == target
+		if assigned && slices.Contains(members, anchor) != want {
+			changes = append(changes, inverseAssignment{other.ref, editMember(members, ft, anchor, want)})
+		}
 	}
-	if add {
-		return b.OwnerField, []Ref{anchor}, nil
-	}
-	if slices.Contains(current, anchor) {
-		return b.OwnerField, nil, nil
-	}
-	return "", nil, nil
+	return changes, nil
 }
