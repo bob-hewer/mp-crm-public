@@ -19,9 +19,31 @@ record_revision() {
     mv -f "$1.new" "$1"
 }
 
+# New artifact directories inherit the checkout group so host users can access
+# files created by container processes with different UIDs.
+prepare_storage() {
+    local root=/data/mpcrm group owner name
+    group=$(stat -c %g "$root")
+    for name in installer files backups; do
+        if [ -L "$root/$name" ]; then
+            echo "Expected a directory, found a symlink at $root/$name." >&2
+            return 1
+        fi
+        if [ -d "$root/$name" ]; then
+            continue
+        fi
+        case "$name" in
+            installer) owner=$(stat -c %u "$root") ;;
+            *) owner=crm ;;
+        esac
+        install -d -o "$owner" -g "$group" -m 2770 "$root/$name"
+    done
+}
+
 install_stack() {
     exec 9>"$state/installer.lock"
     flock -n 9 || { echo 'Another installation is in progress.' >&2; return 1; }
+    prepare_storage
     command -v mpcrm >/dev/null
     mkdir -p "$state/history"
     if [ ! -e "$state/installed" ]; then
@@ -84,8 +106,8 @@ run_server() {
 }
 
 case ${1:-} in
-    install) install_stack ;;
-    server) run_server ;;
+    install) umask 0007; install_stack ;;
+    server) umask 0007; run_server ;;
     health) application_ready ;;
     *) echo 'Expected install, server or health.' >&2; exit 2 ;;
 esac

@@ -5,6 +5,9 @@
 !.env.example
 !.env.*.example
 .runtime/
+/mpcrm-data/**
+!/mpcrm-data/custom/
+!/mpcrm-data/custom/.gitkeep
 /deploy/packages/
 .deploy/
 var/

@@ -25,7 +25,20 @@ After editing Go code or container scripts, run `docker compose up -d --build`. 
 
 ### Custom files and persistent data
 
-The server sees the host directory `./custom`, next to `docker-compose.yaml`, at `/workspace/custom` through a read-write bind mount. Compose creates a missing directory on first startup and uses an existing one as it is. Files you edit on the host are visible immediately, with no rebuild. Restarting, recreating or removing the containers leaves these files in place. Host filesystem permissions still apply. On Linux a directory created by the Docker daemon may belong to root.
+The installer and server mount `./mpcrm-data` from beside `docker-compose.yaml` at `/data/mpcrm` with read-write access. Edit instance metadata on the host in `mpcrm-data/custom/`. The server user (`crm`) can read the same files at `/data/mpcrm/custom/` as soon as they are saved. This mount makes files available to the process. Metadata loading and automatic reload have not been implemented yet.
+
+A fresh checkout includes an empty `mpcrm-data/custom/` owned by the checkout user. Git ignores instance data and the Docker build excludes it. When upgrading an existing checkout, move the contents of the old `./custom/` into `./mpcrm-data/custom/`, keeping their directory structure and any existing files. Recreate the server with `docker compose up -d server` to apply the new mount.
+
+| Host path under `mpcrm-data/` | Purpose |
+| --- | --- |
+| `custom/` | Metadata maintained by the user and readable by the server |
+| `installer/` | Installer artifacts, including future migration and rollback plans |
+| `files/` | File storage for the future file service |
+| `backups/` | Backup files for the future file service |
+
+On startup the installer creates missing artifact directories and preserves existing contents and permissions. New directories inherit the data root's group (normally the checkout user's group). The server account owns `files/` and `backups/`. The installer and server use a group-writable umask so the host user can work with the generated files. For directories provisioned manually, grant the intended writer access. The installer lock, approved revision and revision history remain in the private `install-state` volume. Creating these directories does not generate migrations or schedule backups. Keep independent backup copies outside this checkout.
+
+Other tools can put files in sibling directories under `mpcrm-data/` with suitable permissions. A separate service can mount only the subdirectories it needs. A bind mount exposes one host directory tree. Mount separate host paths at distinct container paths if files must stay in their original locations.
 
 PostgreSQL, Redis and installation history use project-specific named volumes. `docker compose down` retains them. **Adding `-v` removes these named volumes, including the databases.** If reusing an installation created with the former launcher, set `COMPOSE_PROJECT_NAME` in the root `.env` to that installation's existing project name before starting. Use `docker compose ls -a` or `docker volume ls` to identify it. Otherwise Compose defaults to the checkout directory name. Give projects with identical checkout names distinct names when using the same Docker host.
 

@@ -37,7 +37,7 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 
 mkdir -p "$fixture"
 cd "$root"
-cp --parents Dockerfile .dockerignore docker-compose.yaml scripts/dev/test-up.sh "$fixture"
+cp --parents Dockerfile .dockerignore docker-compose.yaml scripts/dev/test-up.sh mpcrm-data/custom/.gitkeep "$fixture"
 # Copy only build inputs, never a developer's .env, runtime files, binaries or caches.
 find deploy/go-dev -type f \( -name '*.sh' -o -name '*.sql' -o -name mpcrm \) -print0 |
     xargs -0 -r cp --parents -t "$fixture" --
@@ -194,24 +194,34 @@ check_data_processes() {
 
 started=true
 echo "Testing fresh installation in $COMPOSE_PROJECT_NAME"
-[[ ! -e custom ]] || fail "fixture already has a custom directory"
+metadata=mpcrm-data/custom/metadata.json
+printf '{"revision":1}\n' >"$metadata"
 launch
 check_services
 data_identity=$(data_processes)
-[[ -d custom ]] || fail "Compose did not create ./custom"
-# Docker can create the bind directory as root. The fixture is private to this
-# test. Share the marker with the image's crm group to exercise non-root writes.
-"${compose[@]}" exec -T --user 0:0 server sh -ec '
-    chown "$1:crm" /workspace/custom
-    chmod 2770 /workspace/custom
-' sh "$(id -u)"
-printf 'from the host\n' >custom/marker
-chmod g+w custom/marker
-[[ $(server cat /workspace/custom/marker) == 'from the host' ]] || fail "server cannot see host files"
-"${compose[@]}" exec -T --user crm server sh -c 'printf "from the container\n" >> /workspace/custom/marker'
+as_crm() { "${compose[@]}" exec -T --user crm server "$@"; }
+[[ $(as_crm cat /data/mpcrm/custom/metadata.json) == '{"revision":1}' ]] || fail "server cannot read host metadata"
+printf '{"revision":2}\n' >"$metadata"
+
+# Install is a one-shot service. Exercise its configured mount with a disposable
+# process rather than generating a fictitious migration during normal startup.
+"${compose[@]}" run --rm --no-deps -T --entrypoint sh install -ec '
+    umask 0007
+    echo forward > /data/mpcrm/installer/test-plan
+    echo reverse > /data/mpcrm/installer/test-rollback
+'
+as_crm sh -ec '
+    umask 0007
+    echo upload > /data/mpcrm/files/test-file
+    echo archive > /data/mpcrm/backups/test-backup
+'
+for file in installer/test-plan installer/test-rollback files/test-file backups/test-backup; do
+    [[ -w mpcrm-data/$file ]] || fail "host cannot edit $file"
+done
 check_custom() {
-    [[ $(cat custom/marker) == $'from the host\nfrom the container' ]] || fail "host file changed"
-    [[ $(server cat /workspace/custom/marker) == "$(cat custom/marker)" ]] || fail "bind mount changed"
+    [[ $(as_crm cat /data/mpcrm/custom/metadata.json) == '{"revision":2}' ]] || fail "metadata edit not visible"
+    [[ $(cat mpcrm-data/installer/test-plan) == forward && $(cat mpcrm-data/installer/test-rollback) == reverse ]] || fail "installer artifacts changed"
+    [[ $(cat mpcrm-data/files/test-file) == upload && $(cat mpcrm-data/backups/test-backup) == archive ]] || fail "file service storage changed"
 }
 check_custom
 # The project-specific Go image must support offline builds as its application user.
@@ -262,7 +272,7 @@ check_custom
 
 echo "Testing data persistence across a full project stop and start"
 "${compose[@]}" down
-[[ -f custom/marker ]] || fail "down removed host data"
+[[ -f $metadata ]] || fail "down removed host data"
 launch
 check_services
 data_identity=$(data_processes)
@@ -296,7 +306,7 @@ assert "{} {}".format(data["instanceId"], data["pid"]) == sys.argv[1]
 exit_code=$(timeout 120 docker wait "$server_id")
 [[ $exit_code == 0 ]] || fail "server exited with code $exit_code after shutdown"
 check_data_processes
-[[ -f custom/marker ]] || fail "shutdown removed host data"
+[[ -f $metadata ]] || fail "shutdown removed host data"
 
 cp -p "$temporary/original.go" "$source_file"
 if launch --build >"$temporary/rollback.log" 2>&1; then
@@ -314,5 +324,5 @@ if [[ -n $rolled_back && $(docker inspect -f '{{.State.Status}}' "$rolled_back")
     fi
 fi
 check_data_processes
-[[ -f custom/marker ]] || fail "rollback removed host data"
+[[ -f $metadata ]] || fail "rollback removed host data"
 echo "Go development container integration checks passed."
