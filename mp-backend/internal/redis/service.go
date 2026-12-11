@@ -21,7 +21,8 @@ type client interface {
 }
 
 type Service struct {
-	client client
+	client        client
+	sessionClient *goredis.Client
 }
 
 func Open(ctx context.Context, cfg config.RedisConfig) (*Service, error) {
@@ -33,7 +34,7 @@ func Open(ctx context.Context, cfg config.RedisConfig) (*Service, error) {
 		ContextTimeoutEnabled: true, DialTimeout: probeTimeout, ReadTimeout: probeTimeout,
 		WriteTimeout: probeTimeout, DialerRetries: 1, MaxRetries: -1,
 	})
-	s := &Service{client: c}
+	s := &Service{client: c, sessionClient: c}
 	if err := s.ping(ctx); err != nil {
 		_ = c.Close()
 		return nil, err

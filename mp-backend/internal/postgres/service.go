@@ -21,7 +21,8 @@ type pool interface {
 }
 
 type Service struct {
-	pool pool
+	pool        pool
+	sessionPool *pgxpool.Pool
 }
 
 // Open verifies the credentials and database before publishing the pool.
@@ -39,7 +40,7 @@ func Open(ctx context.Context, cfg config.PostgresConfig) (*Service, error) {
 	if err != nil {
 		return nil, unavailable()
 	}
-	s := &Service{pool: pool}
+	s := &Service{pool: pool, sessionPool: pool}
 	if err := s.ping(ctx); err != nil {
 		pool.Close()
 		return nil, err

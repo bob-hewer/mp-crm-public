@@ -257,6 +257,7 @@ docker run --rm --network none --user crm --entrypoint sh "$server_image" -ec '
 # to the same fixture databases without publishing another host port.
 "${compose[@]}" run --rm --no-deps -T --user crm --entrypoint sh server -ec '
     GOPROXY=off go test -count=1 -mod=readonly ./cmd -services
+    MPCRM_TEST_SESSION_STORAGE=1 GOPROXY=off go test -count=1 -mod=readonly ./internal/app ./internal/postgres ./internal/redis
 '
 address=$("${compose[@]}" port proxy 80)
 python3 -I - "$address" <<'PYTHON'

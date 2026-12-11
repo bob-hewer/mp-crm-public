@@ -30,7 +30,7 @@ func (s *registrationSpy) Register(_ context.Context, login, password string, ke
 }
 func TestRegistrationResource(t *testing.T) {
 	reg := new(registrationSpy)
-	h := NewRouter(origin, nil, reg)
+	h := NewRouter(origin, Providers{Registration: reg})
 	status := func(want string) {
 		t.Helper()
 		w := call(h, "GET", "/iam/register", "")
@@ -79,7 +79,7 @@ func TestRegistrationResource(t *testing.T) {
 	}
 }
 func TestUnavailableRegistrationAndPreflight(t *testing.T) {
-	h := NewRouter(origin, nil, nil)
+	h := NewRouter(origin, Providers{})
 	if w := call(h, "POST", "/iam/register", `{"login":"a","password":"b"}`, "Origin", origin, "Content-Type", "application/json"); w.Code != 503 || len(w.Result().Cookies()) != 0 {
 		t.Fatal(w.Code)
 	}

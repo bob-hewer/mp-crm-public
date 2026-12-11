@@ -20,7 +20,7 @@ func (rt *Router) auth(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Only offer setup or sign-in when the required services are configured.
-	if !errors.Is(err, iam.ErrInvalidCredential) || rt.sessions == nil || rt.registration == nil {
+	if !errors.Is(err, iam.ErrInvalidCredential) || rt.sessions == nil || rt.passwords == nil || rt.registration == nil {
 		reject(w, 503, "iam_unavailable")
 		return
 	}

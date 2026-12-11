@@ -1,6 +1,6 @@
 // Package iam defines the identity values exchanged with application services.
-// Persistence, password verification and credential issuance belong to the
-// future IAM implementation. No HTTP transport can create a trusted identity.
+// IAM owns browser sessions. Password verification and account provisioning
+// will use the CRM object layer. HTTP transports cannot create a trusted identity.
 package iam
 
 import "errors"

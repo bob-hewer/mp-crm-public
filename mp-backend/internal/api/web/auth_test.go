@@ -73,7 +73,7 @@ func TestAuthState(t *testing.T) {
 			if tc.noRegistration {
 				registration = nil
 			}
-			h := NewRouter(origin, sessions, registration)
+			h := NewRouter(origin, Providers{Sessions: sessions, Login: s, Registration: registration})
 			var headers []string
 			if tc.cookie != "" {
 				headers = []string{"Cookie", h.cookie(sessionCookie, "").Name + "=" + tc.cookie}

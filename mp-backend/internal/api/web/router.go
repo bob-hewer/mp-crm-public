@@ -15,13 +15,15 @@ import (
 	"mpcrm/internal/iam"
 )
 
-// Sessions is the only credential service available to the web router.
-// Login must atomically consume a still-valid challenge and rotate its secret.
-// Logout must revoke the session in the store before reporting success.
-type Sessions interface {
+// PasswordLogin owns the one-use login challenge and credential verification.
+type PasswordLogin interface {
 	PrepareLogin(context.Context) (iam.Grant, error)
 	ChallengeCSRF(context.Context, string) (string, error)
 	Login(ctx context.Context, challenge, login, password string) (iam.Grant, error)
+}
+
+// Sessions validates issued sessions and durably revokes them on logout.
+type Sessions interface {
 	AuthenticateSession(context.Context, string) (iam.Session, error)
 	Logout(context.Context, string) error
 }
@@ -31,7 +33,15 @@ type Registration interface {
 	Register(ctx context.Context, login, password string, invitationKey *string) error
 }
 
+// Providers are independent so restored sessions work before account provisioning is available.
+type Providers struct {
+	Sessions     Sessions
+	Login        PasswordLogin
+	Registration Registration
+}
+
 type Router struct {
+	passwords    PasswordLogin
 	registration Registration
 	cookieSuffix string
 	origin       string
@@ -39,10 +49,10 @@ type Router struct {
 	secure       bool
 }
 
-func NewRouter(trustedOrigin string, sessions Sessions, registration Registration) *Router {
+func NewRouter(trustedOrigin string, p Providers) *Router {
 	// Browser cookies do not distinguish ports. Scope their names to this deployment.
 	sum := sha256.Sum256([]byte(trustedOrigin))
-	return &Router{registration: registration, cookieSuffix: "-" + hex.EncodeToString(sum[:8]), origin: trustedOrigin, sessions: sessions, secure: !strings.HasPrefix(trustedOrigin, "http://")}
+	return &Router{passwords: p.Login, registration: p.Registration, cookieSuffix: "-" + hex.EncodeToString(sum[:8]), origin: trustedOrigin, sessions: p.Sessions, secure: !strings.HasPrefix(trustedOrigin, "http://")}
 }
 
 func (rt *Router) ServeHTTP(w http.ResponseWriter, r *http.Request) {

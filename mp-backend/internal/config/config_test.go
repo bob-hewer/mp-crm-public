@@ -1,16 +1,19 @@
 package config
 
 import (
+	"math"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 const credentials = "DB_USER=app\nDB_PASSWORD='file value!$'\nDB_NAME=crm\nREDIS_PASSWORD=cache\n"
 
 func cleanEnvironment(t *testing.T) {
 	t.Helper()
-	for _, key := range strings.Fields("DB_HOST DB_PORT DB_USER DB_PASSWORD DB_NAME POSTGRES_PORT REDIS_HOST REDIS_PORT REDIS_PASSWORD HTTP_ENABLED HTTP_HOST HTTP_PORT HTTP_TRUSTED_ORIGIN MP_CRM_HOST MPCRM_ENV_FILE") {
+	for _, key := range strings.Fields("DB_HOST DB_PORT DB_USER DB_PASSWORD DB_NAME POSTGRES_PORT REDIS_HOST REDIS_PORT REDIS_PASSWORD HTTP_ENABLED HTTP_HOST HTTP_PORT HTTP_TRUSTED_ORIGIN MP_CRM_HOST MPCRM_ENV_FILE SESSION_TTL_MINUTES SESSION_IDLE_MINUTES SESSION_SLIDING_EXPIRATION") {
 		t.Setenv(key, "")
 		if err := os.Unsetenv(key); err != nil {
 			t.Fatal(err)
@@ -217,6 +220,58 @@ func TestEnabledHTTPRejectsInvalidConfiguration(t *testing.T) {
 			_, err := Load("settings")
 			if err == nil || !strings.Contains(err.Error(), tc.key) || strings.Contains(err.Error(), "sensitive-value") {
 				t.Fatalf("expected a safe configuration error naming %s", tc.key)
+			}
+		})
+	}
+}
+
+func TestSessionSettings(t *testing.T) {
+	cleanEnvironment(t)
+	if err := os.Mkdir("mp-backend", 0700); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, "mp-backend/go.mod", "module mpcrm\n")
+	check := func(ttl, idle time.Duration, sliding bool) {
+		t.Helper()
+		cfg, err := Load("")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.SessionTTL != ttl || cfg.SessionIdleTimeout != idle || cfg.SessionSlidingExpiration != sliding {
+			t.Fatalf("session TTL/idle/sliding: got %v/%v/%t, want %v/%v/%t", cfg.SessionTTL, cfg.SessionIdleTimeout, cfg.SessionSlidingExpiration, ttl, idle, sliding)
+		}
+	}
+	writeFile(t, ".env", credentials)
+	check(24*time.Hour, time.Hour, true)
+	writeFile(t, ".env", credentials+"SESSION_TTL_MINUTES=750\nSESSION_IDLE_MINUTES=75\nSESSION_SLIDING_EXPIRATION=false\n")
+	check(750*time.Minute, 75*time.Minute, false)
+	t.Setenv("SESSION_TTL_MINUTES", "360")
+	t.Setenv("SESSION_IDLE_MINUTES", "0")
+	t.Setenv("SESSION_SLIDING_EXPIRATION", "true")
+	check(6*time.Hour, 0, true)
+	// The greatest integral number of representable minutes is inclusive.
+	maxMinutes := math.MaxInt64 / int64(time.Minute)
+	t.Setenv("SESSION_TTL_MINUTES", strconv.FormatInt(maxMinutes, 10))
+	check(time.Duration(maxMinutes)*time.Minute, 0, true)
+}
+
+func TestSessionSettingsValidation(t *testing.T) {
+	tooManyMinutes := strconv.FormatInt(math.MaxInt64/int64(time.Minute)+1, 10)
+	for _, tc := range []struct{ key, value string }{
+		{"SESSION_TTL_MINUTES", "0"}, {"SESSION_TTL_MINUTES", "-2"}, {"SESSION_TTL_MINUTES", "24h"},
+		{"SESSION_TTL_MINUTES", "1.5"}, {"SESSION_TTL_MINUTES", "+10"}, {"SESSION_TTL_MINUTES", "1_000"},
+		{"SESSION_TTL_MINUTES", tooManyMinutes}, {"SESSION_TTL_MINUTES", "999999999999999999999999"},
+		{"SESSION_IDLE_MINUTES", "-1"}, {"SESSION_IDLE_MINUTES", "invalid-sensitive-value"}, {"SESSION_IDLE_MINUTES", tooManyMinutes},
+		{"SESSION_SLIDING_EXPIRATION", "invalid-sensitive-value"}, {"SESSION_SLIDING_EXPIRATION", ""},
+		{"SESSION_TTL_MINUTES", ""}, {"SESSION_IDLE_MINUTES", ""},
+	} {
+		t.Run(tc.key+"="+tc.value, func(t *testing.T) {
+			cleanEnvironment(t)
+			writeFile(t, "settings", credentials+"SESSION_TTL_MINUTES=60\nSESSION_IDLE_MINUTES=1\nSESSION_SLIDING_EXPIRATION=true\n")
+			t.Setenv(tc.key, tc.value)
+			_, err := Load("settings")
+			if err == nil || !strings.Contains(err.Error(), tc.key) || strings.Contains(err.Error(), "sensitive-value") {
+				t.Fatalf("expected validation error naming only %s", tc.key)
 			}
 		})
 	}

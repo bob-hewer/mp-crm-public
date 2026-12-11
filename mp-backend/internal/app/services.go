@@ -9,6 +9,7 @@ import (
 	"mpcrm/internal/api"
 	"mpcrm/internal/config"
 	"mpcrm/internal/diagnostic"
+	"mpcrm/internal/iam"
 	"mpcrm/internal/postgres"
 	"mpcrm/internal/redis"
 )
@@ -30,9 +31,13 @@ func openApplication(ctx context.Context) (*App, error) {
 	if err != nil {
 		return nil, errors.Join(err, db.Close())
 	}
+	sessions, err := openSessions(ctx, db, cache, cfg)
+	if err != nil {
+		return nil, errors.Join(err, cache.Close(), db.Close())
+	}
 	var web *api.Server
 	if cfg.HTTPEnabled {
-		web, err = openHTTP(cfg)
+		web, err = openHTTP(cfg, sessions)
 		if err != nil {
 			return nil, errors.Join(fmt.Errorf("listen for HTTP: %w", err), cache.Close(), db.Close())
 		}
@@ -55,4 +60,17 @@ func openApplication(ctx context.Context) (*App, error) {
 		}()
 	}
 	return app, nil
+}
+
+// Open a fresh cache generation before the first HTTP request can observe it.
+func openSessions(ctx context.Context, db *postgres.Service, cache *redis.Service, cfg config.Config) (*iam.SessionManager, error) {
+	repo, err := db.OpenSessionRepository(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("prepare session storage: %w", err)
+	}
+	sessions := iam.NewSessionManager(repo, cache.NewSessionCache(), cfg.SessionTTL, cfg.SessionSlidingExpiration)
+	if err := sessions.Warm(ctx); err != nil {
+		return nil, fmt.Errorf("restore session cache: %w", err)
+	}
+	return sessions, nil
 }

@@ -53,11 +53,11 @@ func (rt *Router) issue(w http.ResponseWriter, name string, g iam.Grant) bool {
 	return true
 }
 func (rt *Router) loginChallenge(w http.ResponseWriter, r *http.Request) {
-	if rt.sessions == nil {
+	if rt.passwords == nil {
 		reject(w, 503, "iam_unavailable")
 		return
 	}
-	g, err := rt.sessions.PrepareLogin(r.Context())
+	g, err := rt.passwords.PrepareLogin(r.Context())
 	if err != nil {
 		iamError(w, err)
 		return
@@ -76,11 +76,11 @@ func (rt *Router) login(w http.ResponseWriter, r *http.Request) {
 		reject(w, 403, "invalid_csrf")
 		return
 	}
-	if rt.sessions == nil {
+	if rt.passwords == nil {
 		reject(w, 503, "iam_unavailable")
 		return
 	}
-	expected, err := rt.sessions.ChallengeCSRF(r.Context(), token)
+	expected, err := rt.passwords.ChallengeCSRF(r.Context(), token)
 	if errors.Is(err, iam.ErrInvalidCredential) {
 		reject(w, 403, "invalid_csrf")
 		return
@@ -101,7 +101,7 @@ func (rt *Router) login(w http.ResponseWriter, r *http.Request) {
 		reject(w, 400, "invalid_login_request")
 		return
 	}
-	g, err := rt.sessions.Login(r.Context(), token, in.Login, in.Password)
+	g, err := rt.passwords.Login(r.Context(), token, in.Login, in.Password)
 	if err != nil {
 		iamError(w, err)
 		return

@@ -27,6 +27,10 @@ After editing Go code or container scripts, run `docker compose up -d --build`. 
 
 Use the root `.env` from the checkout or Go module. For a native daemon elsewhere, export the settings or set `MPCRM_ENV_FILE` to the desired file. The [Go configuration contract](../docs/ARCHITECTURE.md#go-process-and-service-ownership) defines lookup, validation and precedence.
 
+#### Environment variables
+
+The three session settings are optional. A root `.env` copied from the template leaves them unset. To override a setting in Compose, add it to the root `.env` and recreate the server container. Its existing `env_file` passes the value to Go. For a native process, export the variable or set it in the root `.env`. A supplied empty string is invalid.
+
 | Setting | Meaning |
 | --- | --- |
 | `DB_HOST`, `DB_PORT` | PostgreSQL endpoint, defaults to `db:5432` |
@@ -34,10 +38,15 @@ Use the root `.env` from the checkout or Go module. For a native daemon elsewher
 | `REDIS_HOST`, `REDIS_PORT`, `REDIS_PASSWORD` | Redis endpoint defaults to `redis:6379`. The password is required |
 | `MP_CRM_HOST` | Hostname accepted by Caddy, defaults to `localhost`. Supply only the host, without scheme, port or path |
 | `HTTP_PORT` | Host port published by Caddy on loopback, defaults to `3200` |
+| `SESSION_TTL_MINUTES` | Positive whole number of minutes, default `1440`. Determines the lifetime of newly issued sessions. |
+| `SESSION_IDLE_MINUTES` | Nonnegative whole number of minutes, default `60`. Reserved for a future PIN prompt. It does not expire or lock sessions today. |
+| `SESSION_SLIDING_EXPIRATION` | `true` (default) or `false`. A sliding session renews from its latest activity. A fixed session expires relative to issuance. |
 | `HTTP_ENABLED` | Native Go daemon HTTP switch, defaults to false. The Compose server sets it to true |
 | `HTTP_TRUSTED_ORIGIN` | Optional exact public origin for browser mutations, for example `https://crm.example.com` behind TLS termination |
 
-Open `http://localhost:3200` with the defaults. If you change the hostname, arrange local DNS or a hosts entry and use that name in the browser. React loads at the requested address. Until an IAM provider is wired in, `GET /api/web/iam/auth` returns 503 and React shows an error with a retry action. An anonymous `curl -i http://localhost:3200/api/v1` returns 401 with a Bearer challenge. `GET /api/web/iam/session` also returns 401 without a session. The [two API contracts](../docs/ARCHITECTURE.md#browser-and-integration-api-contracts) describe the web login flow and the public schema. No credentials can be issued until IAM is connected. See [browser access and frontend development](../docs/ARCHITECTURE.md#browser-access-and-frontend-development) for routing and TLS scope.
+For example, adding just `SESSION_SLIDING_EXPIRATION=false` uses the default one-day lifetime measured from sign-in. Existing sessions keep the policy under which they were issued. See [session storage and renewal](../docs/ARCHITECTURE.md#durable-browser-sessions) for minute rounding and cache recovery.
+
+Open `http://localhost:3200` with the defaults. If you change the hostname, arrange local DNS or a hosts entry and use that name in the browser. React loads at the requested address. Until account providers are wired in, an anonymous `GET /api/web/iam/auth` returns 503 and React shows an error with a retry action. An anonymous `curl -i http://localhost:3200/api/v1` returns 401 with a Bearer challenge. `GET /api/web/iam/session` also returns 401 without a session. The [two API contracts](../docs/ARCHITECTURE.md#browser-and-integration-api-contracts) describe the web login flow and the public schema. Browser password login and integration key issuance remain unavailable. See [browser access and frontend development](../docs/ARCHITECTURE.md#browser-access-and-frontend-development) for routing and TLS scope.
 
 Use `mpcrm status` for the daemon itself. Use `mpcrm postgres status` or `mpcrm redis status` for an up-to-date connection check. A failed service probe exits nonzero.
 
@@ -102,4 +111,4 @@ go test -race -count=1 ./...
 go test -v -count=1 ./cmd
 ```
 
-Offline tests cover local commands, the TCP listener and the Unix control protocol. The Compose integration suite also runs `go test -count=1 ./cmd -services` against its fixture databases in an isolated container. These process tests exercise foreground and detached startup, failed credentials, HTTP bind conflicts, signals and shutdown.
+Offline tests cover local commands, the TCP listener and the Unix control protocol. The Compose integration suite also runs `go test -count=1 ./cmd -services` against its fixture databases in an isolated container. With isolated PostgreSQL and Redis, `MPCRM_TEST_SESSION_STORAGE=1 go test -count=1 ./internal/app ./internal/postgres ./internal/redis` exercises real persistence, restart recovery, cache expiry and revocation. These tests write fixture sessions. The CLI process tests exercise foreground. and detached startup, failed credentials, HTTP bind conflicts, signals and shutdown.

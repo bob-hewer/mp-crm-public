@@ -4,6 +4,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"math"
 	"net"
 	"net/netip"
 	"net/url"
@@ -12,16 +13,20 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/joho/godotenv"
 )
 
 type Config struct {
-	Postgres          PostgresConfig
-	Redis             RedisConfig
-	HTTPEnabled       bool
-	HTTPAddress       string
-	HTTPTrustedOrigin string
+	SessionTTL               time.Duration
+	SessionIdleTimeout       time.Duration
+	SessionSlidingExpiration bool
+	Postgres                 PostgresConfig
+	Redis                    RedisConfig
+	HTTPEnabled              bool
+	HTTPAddress              string
+	HTTPTrustedOrigin        string
 }
 
 type PostgresConfig struct {
@@ -82,6 +87,22 @@ func Load(path string) (Config, error) {
 		return Config{}, err
 	}
 	cfg := Config{Postgres: pg, Redis: redis}
+	cfg.SessionTTL, err = parseMinutes("SESSION_TTL_MINUTES", value("SESSION_TTL_MINUTES", "1440"), 1)
+	if err != nil {
+		return Config{}, err
+	}
+	cfg.SessionIdleTimeout, err = parseMinutes("SESSION_IDLE_MINUTES", value("SESSION_IDLE_MINUTES", "60"), 0)
+	if err != nil {
+		return Config{}, err
+	}
+	switch value("SESSION_SLIDING_EXPIRATION", "true") {
+	case "true":
+		cfg.SessionSlidingExpiration = true
+	case "false":
+		cfg.SessionSlidingExpiration = false
+	default:
+		return Config{}, errors.New("SESSION_SLIDING_EXPIRATION must be true or false")
+	}
 	cfg.HTTPEnabled, err = strconv.ParseBool(value("HTTP_ENABLED", "false"))
 	if err != nil {
 		return Config{}, errors.New("HTTP_ENABLED must be a boolean")
@@ -241,4 +262,13 @@ func parsePort(name, value string) (int, error) {
 		return 0, fmt.Errorf("%s must be an integer between 1 and 65535", name)
 	}
 	return int(port), nil
+}
+
+func parseMinutes(name, value string, minMinutes uint64) (time.Duration, error) {
+	const maxMinutes = uint64(math.MaxInt64 / int64(time.Minute))
+	minutes, err := strconv.ParseUint(value, 10, 64)
+	if err != nil || minutes < minMinutes || minutes > maxMinutes {
+		return 0, fmt.Errorf("%s must be a whole number of minutes between %d and %d", name, minMinutes, maxMinutes)
+	}
+	return time.Duration(minutes) * time.Minute, nil
 }

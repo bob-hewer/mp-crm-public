@@ -124,6 +124,10 @@ Canonical project documentation must be maintained within the project repository
 
 Follow the product requirements, architectural contracts, and engineering conventions defined in REQUIREMENTS.md, ARCHITECTURE.md, DEVELOPMENT.md, and the documentation of the corresponding mechanisms.
 
+### Environment variables
+
+Treat an environment variable as optional unless the requirements explicitly mark it as required. Keep optional variables out of the standard Compose file, the default `.env` and templates that generate it, including `.env.example`. Do not add a placeholder or repeat its default in those files. Define the default in the component that consumes it. Document the name, accepted values, units, default and effect in the relevant environment variable reference. Operators can add an override to their own `.env` when needed. For the Go backend see its [environment variable reference](mp-backend/README.md#environment-variables).
+
 ### Core Engineering Principles
 
 - Write human-readable and maintainable code. Use meaningful names, explicit contracts, and clear control flow. Do not substitute excessive code compactness for simplicity of design.

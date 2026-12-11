@@ -10,7 +10,7 @@ import (
 
 // Verify both URL mounts with the actual production wiring and no account store.
 func TestBrowserIAMIsWebOnlyAndFailsClosedWithoutStorage(t *testing.T) {
-	srv, err := openHTTP(config.Config{HTTPAddress: "127.0.0.1:0", HTTPTrustedOrigin: "https://crm.example.test"})
+	srv, err := openHTTP(config.Config{HTTPAddress: "127.0.0.1:0", HTTPTrustedOrigin: "https://crm.example.test"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
