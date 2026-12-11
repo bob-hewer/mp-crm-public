@@ -2,11 +2,13 @@
 
 ## React development client
 
-`mp-frontend/` is the TypeScript client for the Go rewrite. Its only screen is the development landing page at `/`. The page works without an API call. The [browser access contract](../ARCHITECTURE.md#browser-access-and-frontend-development) describes how Caddy routes requests to Vite and Go.
+`mp-frontend/` is the TypeScript client for the Go rewrite. It includes browser sign-in, registration and a protected development landing page. The [web IAM contract](../ARCHITECTURE.md#browser-and-integration-api-contracts) defines the entry states and credentials. The [browser access contract](../ARCHITECTURE.md#browser-access-and-frontend-development) describes how Caddy routes requests to Vite and Go.
 
-### What runs on the landing page
+### Entry and navigation
 
-The [React entry point](../../mp-frontend/src/main.tsx) creates the TanStack Query client and Lingui instance once and makes them available to components through providers. React Router maps browser URLs to components. To add a screen, register its route in the router. A route can use the shared query client when a server API becomes available. The current page has no queries, mutations or Zustand store.
+The [React entry point](../../mp-frontend/src/main.tsx) creates the TanStack Query client and Lingui instance once and makes them available to components through providers. React Router owns navigation. The client checks the web IAM entry state before showing protected content. For an authenticated user, the requested path, query and fragment remain in place. If sign-in or first administrator setup is required, the client retains the internal destination through the form flow. A directly opened login form has the landing page as its default destination. The API never accepts a return URL and never redirects a credential-bearing request. An unavailable IAM shows a retry action at the current address. Retrying a failed status check must not resubmit a password or repeat a registration.
+
+Use `/register#invitationKey=<encoded-key>` for an invitation. A URL fragment does not travel in HTTP requests. The client removes the fragment from the address and submits the key only to the registration endpoint. Reloading after removal requires reopening the invitation. Registration creates the account, and a separate login establishes its session. Add future CRM screens inside the authenticated routes. Each data endpoint remains responsible for authorization.
 
 [Lingui initialization](../../mp-frontend/src/i18n.ts) selects the first supported language in the browser's preference list by base language, with English as the fallback. Components look up message IDs in the [English and Russian catalogs](../../mp-frontend/resources/i18n/). Add interface text to both catalogs. Tailwind CSS runs through the [Vite plugin](../../mp-frontend/vite.config.ts) and the [shared stylesheet](../../mp-frontend/src/styles.css).
 
@@ -26,7 +28,7 @@ The following dependencies are installed. None of the widgets in this table is m
 
 ### Component development and verification
 
-[Storybook](../../mp-frontend/.storybook/preview.tsx) renders component stories with the shared stylesheet and an English Lingui provider. [Vitest](../../mp-frontend/vitest.config.ts) and React Testing Library exercise the landing page and locale selection in Happy DOM. [Playwright](../../mp-frontend/playwright.config.ts) checks the page in Chromium. It can start a standalone Vite process or target an existing Compose origin to include Caddy in the check. See the [frontend guide](../../mp-frontend/README.md#checks) for commands.
+[Storybook](../../mp-frontend/.storybook/preview.tsx) renders component stories with the shared stylesheet and an English Lingui provider. [Vitest](../../mp-frontend/vitest.config.ts) and React Testing Library exercise the landing page and locale selection in Happy DOM. [Playwright](../../mp-frontend/playwright.config.ts) exercises the entry decision, sign-in and return navigation in Chromium with controlled IAM responses. It can start a standalone Vite process or target an existing Compose origin to include Caddy in the check. See the [frontend guide](../../mp-frontend/README.md#checks) for commands.
 
 ## Python/Vue release client
 

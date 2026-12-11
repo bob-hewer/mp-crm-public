@@ -54,8 +54,10 @@ func (rt *Router) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch r.URL.Path {
 	case "/iam/register":
 		method, action = "GET, POST", rt.register
-	case "/iam/prelogin":
-		method, action = "POST", rt.prelogin
+	case "/iam/auth":
+		method, action = "GET", rt.auth
+	case "/iam/login/challenge":
+		method, action = "POST", rt.loginChallenge
 	case "/iam/login":
 		method, action = "POST", rt.login
 	case "/iam/session":

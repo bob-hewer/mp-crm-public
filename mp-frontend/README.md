@@ -19,7 +19,7 @@ pnpm install --frozen-lockfile
 pnpm dev
 ```
 
-Open `http://localhost:3201`. Start `pnpm storybook` to develop components
+Open `http://localhost:3201`. Standalone Vite has no Go IAM provider. Use the same-origin Compose URL for API access. The client keeps the current URL and shows a retry action when IAM is unavailable. Start `pnpm storybook` to develop components
 in isolation on port 6006.
 
 ## Checks
@@ -31,5 +31,5 @@ pnpm exec playwright install --with-deps chromium
 pnpm test:e2e
 ```
 
-The browser smoke test starts a temporary Vite process. To test through
+The Chromium tests start a temporary Vite process and control IAM responses in the browser so navigation can be checked before persistent IAM is available. To test through
 Caddy instead, set `PLAYWRIGHT_BASE_URL` to the running project's URL.

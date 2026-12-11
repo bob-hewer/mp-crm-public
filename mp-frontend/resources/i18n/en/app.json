@@ -1,4 +1,21 @@
 {
   "app.name": "MP CRM",
-  "home.description": "Development workspace"
+  "home.description": "Development workspace",
+  "auth.checking": "Checking your session…",
+  "auth.signIn": "Sign in",
+  "auth.create": "Create account",
+  "auth.login": "Login",
+  "auth.password": "Password",
+  "auth.loginHint": "Sign in to open your workspace.",
+  "auth.setupHint": "Create the first administrator account for this CRM.",
+  "auth.invitationHint": "Create an account to accept your invitation.",
+  "auth.unavailable": "Sign-in service unavailable",
+  "auth.retryHint": "Your page is saved. Try connecting again.",
+  "auth.retry": "Retry",
+  "auth.invalidCredentials": "The login or password is incorrect.",
+  "auth.invalidInvitation": "This invitation is no longer valid. Request a new invitation.",
+  "auth.signInFailed": "Could not sign in. Please try again.",
+  "auth.registrationFailed": "Could not create the account. Check the details and try again.",
+  "route.notFound": "Page not found",
+  "route.home": "Go to workspace"
 }

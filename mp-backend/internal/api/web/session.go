@@ -2,9 +2,7 @@ package web
 
 import (
 	"crypto/subtle"
-
 	"errors"
-
 	"net/http"
 	"strings"
 
@@ -30,7 +28,7 @@ func (rt *Router) cookie(name, value string) *http.Cookie {
 	return &http.Cookie{Name: name + rt.cookieSuffix, Value: value, Path: "/", HttpOnly: true, Secure: rt.secure, SameSite: http.SameSiteLaxMode}
 }
 
-const preloginCookie = "mpcrm-prelogin"
+const challengeCookie = "mpcrm-login-challenge"
 const sessionCookie = "mpcrm-session"
 
 func (rt *Router) credential(r *http.Request, name string) string {
@@ -54,7 +52,7 @@ func (rt *Router) issue(w http.ResponseWriter, name string, g iam.Grant) bool {
 	http.SetCookie(w, c)
 	return true
 }
-func (rt *Router) prelogin(w http.ResponseWriter, r *http.Request) {
+func (rt *Router) loginChallenge(w http.ResponseWriter, r *http.Request) {
 	if rt.sessions == nil {
 		reject(w, 503, "iam_unavailable")
 		return
@@ -64,7 +62,7 @@ func (rt *Router) prelogin(w http.ResponseWriter, r *http.Request) {
 		iamError(w, err)
 		return
 	}
-	if rt.issue(w, preloginCookie, g) {
+	if rt.issue(w, challengeCookie, g) {
 		reply(w, 200, csrfResponse{g.CSRFToken})
 	}
 }
@@ -73,7 +71,7 @@ func csrfOK(r *http.Request, expected string) bool {
 	return expected != "" && subtle.ConstantTimeCompare([]byte(supplied), []byte(expected)) == 1
 }
 func (rt *Router) login(w http.ResponseWriter, r *http.Request) {
-	token := rt.credential(r, preloginCookie)
+	token := rt.credential(r, challengeCookie)
 	if token == "" || single(r.Header, "X-CSRF-Token") == "" {
 		reject(w, 403, "invalid_csrf")
 		return
@@ -113,40 +111,42 @@ func (rt *Router) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if rt.issue(w, sessionCookie, g) {
-		rt.expire(w, preloginCookie)
+		rt.expire(w, challengeCookie)
 		reply(w, 200, csrfResponse{g.CSRFToken})
 	}
 }
-func (rt *Router) authenticated(w http.ResponseWriter, r *http.Request) (string, iam.Session, bool) {
+
+// lookupSession validates a browser credential without changing a cookie or writing a response.
+func (rt *Router) lookupSession(r *http.Request) (string, iam.Session, error) {
 	token := rt.credential(r, sessionCookie)
 	if token == "" {
-		reject(w, 401, "unauthorized")
-		return "", iam.Session{}, false
+		return "", iam.Session{}, iam.ErrInvalidCredential
 	}
 	if rt.sessions == nil {
-		reject(w, 503, "iam_unavailable")
-		return "", iam.Session{}, false
+		return "", iam.Session{}, errors.New("session service unavailable")
 	}
 	s, err := rt.sessions.AuthenticateSession(r.Context(), token)
 	if err != nil {
-		iamError(w, err)
-		return "", iam.Session{}, false
+		return "", iam.Session{}, err
 	}
 	if strings.TrimSpace(s.Principal.SubjectID) == "" || s.Principal.KeyID != "" || s.CSRFToken == "" {
-		reject(w, 503, "iam_unavailable")
-		return "", iam.Session{}, false
+		return "", iam.Session{}, errors.New("incomplete or non-session IAM identity")
 	}
-	return token, s, true
+	return token, s, nil
 }
+
 func (rt *Router) session(w http.ResponseWriter, r *http.Request) {
-	_, s, ok := rt.authenticated(w, r)
-	if ok {
-		reply(w, 200, sessionResponse{s.Principal.SubjectID, s.CSRFToken})
+	_, s, err := rt.lookupSession(r)
+	if err != nil {
+		iamError(w, err)
+		return
 	}
+	reply(w, 200, sessionResponse{s.Principal.SubjectID, s.CSRFToken})
 }
 func (rt *Router) logout(w http.ResponseWriter, r *http.Request) {
-	token, s, ok := rt.authenticated(w, r)
-	if !ok {
+	token, s, err := rt.lookupSession(r)
+	if err != nil {
+		iamError(w, err)
 		return
 	}
 	if !csrfOK(r, s.CSRFToken) {

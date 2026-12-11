@@ -1,0 +1,62 @@
+import { expect, test as base, type Request } from '@playwright/test'
+
+type AuthState = 'authenticated' | 'login_required' | 'setup_required' | 'unavailable'
+interface BrowserIAM {
+  state: AuthState
+  requests: Request[]
+}
+
+export const credentials = { login: 'qa@example.test', password: 'Test-password-123!' }
+
+// Mock only the HTTP boundary. The React router, history, forms and cookie jar
+// still run in Chromium. An unrecognized API call must fail the test.
+export const test = base.extend<{ iam: BrowserIAM }>({
+  iam: [async ({ page }, use) => {
+    const iam: BrowserIAM = { state: 'login_required', requests: [] }
+    const unexpected: string[] = []
+    const challenge = 'fixture-challenge'
+    const session = { subjectId: 'fixture-user', csrfToken: 'fixture-session-csrf' }
+    await page.route('**/api/**', async route => {
+      const req = route.request()
+      const key = req.method() + ' ' + new URL(req.url()).pathname
+      iam.requests.push(req)
+      switch (key) {
+        case 'GET /api/web/iam/auth':
+          if (iam.state === 'unavailable') {
+            await route.fulfill({ status: 503, json: { error: 'iam_unavailable' } })
+          } else {
+            const json = iam.state === 'authenticated'
+              ? { state: iam.state, ...session } : { state: iam.state }
+            await route.fulfill({ json })
+          }
+          break
+        case 'POST /api/web/iam/login/challenge':
+          await route.fulfill({
+            json: { csrfToken: challenge },
+            headers: { 'Set-Cookie': 'challenge=fixture; Path=/; HttpOnly; SameSite=Lax' },
+          })
+          break
+        case 'POST /api/web/iam/login':
+          if (req.headers()['x-csrf-token'] !== challenge ||
+              !(await req.headerValue('cookie'))?.includes('challenge=fixture')) {
+            await route.fulfill({ status: 403, json: { error: 'invalid_csrf' } })
+            break
+          }
+          iam.state = 'authenticated'
+          await route.fulfill({ json: { csrfToken: session.csrfToken } })
+          break
+        case 'POST /api/web/iam/register':
+          iam.state = 'login_required'
+          await route.fulfill({ status: 201, body: '' })
+          break
+        default:
+          unexpected.push(key)
+          await route.fulfill({ status: 404, json: { error: 'unexpected_request' } })
+      }
+    })
+    await use(iam)
+    expect(unexpected, 'unexpected API requests').toEqual([])
+  }, { auto: true }],
+})
+
+export { expect }

@@ -1,1 +1,19 @@
 @import "tailwindcss";
+
+.auth-page {
+  @apply grid min-h-screen place-items-center bg-slate-50 p-5 text-slate-900;
+}
+.auth-panel {
+  @apply grid w-full max-w-sm gap-4 rounded-xl border border-slate-200 bg-white p-6 shadow-sm;
+}
+.auth-panel h1 { @apply text-2xl font-semibold tracking-tight; }
+.auth-panel p { @apply text-sm leading-6 text-slate-600; }
+.auth-panel .brand { @apply text-sm font-bold tracking-wide text-slate-900; }
+.auth-panel form, .auth-panel label { @apply grid gap-2; }
+.auth-panel form { @apply gap-4; }
+.auth-panel label { @apply text-sm font-medium; }
+.auth-panel input { @apply rounded-md border border-slate-400 px-3 py-2 text-base; }
+.auth-panel button { @apply cursor-pointer rounded-md bg-slate-900 px-4 py-2 font-semibold text-white disabled:cursor-wait disabled:opacity-60; }
+.auth-panel :focus-visible { @apply outline-2 outline-offset-2 outline-blue-700; }
+.auth-panel [role="alert"] { @apply text-red-800; }
+.auth-panel a { @apply text-blue-800 underline; }

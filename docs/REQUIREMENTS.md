@@ -45,6 +45,10 @@ Users must retain control over their data and system configuration, including th
 
 Configuration flexibility must not compromise data integrity, access restrictions, or system reliability.
 
+### Browser sign-in
+
+When a browser opens a CRM page, a valid session keeps the original address. When sign-in is required, successful sign-in returns the user to the intended page within this CRM. A fresh installation directs the visitor to first administrator registration. An identity service failure leaves the address unchanged and allows the user to retry. The server independently checks access to each protected resource.
+
 ### Initial account registration
 
 In the Go/React stack, a fresh installation with no users and no business records permits one registration without an invitation. That account becomes the administrator. Completing initial setup permanently closes uninvited registration, even if all accounts and records are later deleted. All subsequent registrations require a valid invitation. The [web IAM contract](ARCHITECTURE.md#browser-and-integration-api-contracts) describes enforcement and current implementation status.

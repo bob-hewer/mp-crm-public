@@ -55,20 +55,24 @@ func call(h http.Handler, m, path, body string, headers ...string) *httptest.Res
 func TestLoginSequence(t *testing.T) {
 	s := new(testIAM)
 	h := NewRouter(origin, s, nil)
-	w := call(h, "POST", "/iam/prelogin", "", "Origin", origin)
+	w := call(h, "POST", "/iam/login/challenge", "", "Origin", origin)
 	if w.Code != 200 {
 		t.Fatal(w.Code, w.Body.String())
 	}
-	pre := w.Result().Cookies()
-	if len(pre) != 1 || !strings.HasPrefix(pre[0].Name, "__Host-mpcrm-prelogin-") || !pre[0].Secure || !pre[0].HttpOnly || pre[0].Path != "/" || pre[0].Domain != "" || pre[0].SameSite != http.SameSiteLaxMode {
-		t.Fatal(pre)
+	challenge := w.Result().Cookies()
+	if len(challenge) != 1 || !strings.HasPrefix(challenge[0].Name, "__Host-mpcrm-login-challenge-") || !challenge[0].Secure || !challenge[0].HttpOnly || challenge[0].Path != "/" || challenge[0].Domain != "" || challenge[0].SameSite != http.SameSiteLaxMode {
+		t.Fatal(challenge)
 	}
 	var response struct{ CSRFToken string }
 	if err := json.Unmarshal(w.Body.Bytes(), &response); err != nil || response.CSRFToken != "pre-csrf" {
 		t.Fatal(w.Body.String())
 	}
+	oldName := strings.Replace(challenge[0].Name, "login-challenge-", "prelogin-", 1)
+	if stale := call(h, "POST", "/iam/login", `{"login":"a","password":"b"}`, "Origin", origin, "Cookie", oldName+"=pre", "X-CSRF-Token", "pre-csrf", "Content-Type", "application/json"); stale.Code != 403 || s.loggedIn != 0 {
+		t.Fatal("old challenge cookie was accepted", stale.Code)
+	}
 	login := func(csrf string) *httptest.ResponseRecorder {
-		return call(h, "POST", "/iam/login", `{"login":"a","password":"b"}`, "Origin", origin, "Cookie", pre[0].Name+"=pre", "X-CSRF-Token", csrf, "Content-Type", "application/json")
+		return call(h, "POST", "/iam/login", `{"login":"a","password":"b"}`, "Origin", origin, "Cookie", challenge[0].Name+"=pre", "X-CSRF-Token", csrf, "Content-Type", "application/json")
 	}
 	if w = login("wrong"); w.Code != 403 || s.loggedIn != 0 {
 		t.Fatal(w.Code, s.loggedIn)
@@ -77,11 +81,16 @@ func TestLoginSequence(t *testing.T) {
 		t.Fatal(w.Code, s.loggedIn)
 	}
 	cookies := w.Result().Cookies()
-	var session *http.Cookie
+	var session, expired *http.Cookie
 	for _, c := range cookies {
 		if strings.HasPrefix(c.Name, "__Host-mpcrm-session-") {
 			session = c
+		} else if c.Name == challenge[0].Name {
+			expired = c
 		}
+	}
+	if expired == nil || expired.MaxAge >= 0 || expired.Value != "" {
+		t.Fatal("challenge cookie survived successful login", cookies)
 	}
 	if session == nil || session.Value != "signed-in" || !session.Secure || !session.HttpOnly || session.Domain != "" || session.Path != "/" || session.SameSite != http.SameSiteLaxMode {
 		t.Fatal(cookies)
@@ -109,14 +118,18 @@ func TestWebBoundary(t *testing.T) {
 		headers []string
 	}{
 		{"GET", "/iam/session", 401, nil},
+		{"GET", "/iam/auth", 401, []string{"Authorization", "Bearer key", "Cookie", h.cookie(sessionCookie, "").Name + "=signed-in"}},
+		{"POST", "/iam/auth", 405, nil},
+		{"POST", "/iam/prelogin", 404, []string{"Origin", origin}},
+		{"GET", "/iam/login/challenge", 405, nil},
 		{"GET", "/iam/session", 401, []string{"Authorization", "Bearer key", "Cookie", h.cookie(sessionCookie, "").Name + "=signed-in"}},
 		{"GET", "/iam/session", 401, []string{"Cookie", h.cookie(sessionCookie, "").Name + "=signed-in; " + h.cookie(sessionCookie, "").Name + "=other"}},
 		{"GET", "/iam/session", 503, []string{"Cookie", h.cookie(sessionCookie, "").Name + "=offline"}},
-		{"POST", "/iam/prelogin", 403, nil},
-		{"POST", "/iam/prelogin", 403, []string{"Origin", "null", "Referer", origin + "/ok"}},
-		{"POST", "/iam/prelogin", 403, []string{"Origin", origin, "Origin", origin}},
-		{"POST", "/iam/prelogin", 403, []string{"Referer", origin + ".bad/app"}},
-		{"POST", "/iam/prelogin", 403, []string{"Origin", origin + ".bad", "X-Forwarded-Host", "crm.example.test"}},
+		{"POST", "/iam/login/challenge", 403, nil},
+		{"POST", "/iam/login/challenge", 403, []string{"Origin", "null", "Referer", origin + "/ok"}},
+		{"POST", "/iam/login/challenge", 403, []string{"Origin", origin, "Origin", origin}},
+		{"POST", "/iam/login/challenge", 403, []string{"Referer", origin + ".bad/app"}},
+		{"POST", "/iam/login/challenge", 403, []string{"Origin", origin + ".bad", "X-Forwarded-Host", "crm.example.test"}},
 		{"GET", "/iam/login", 405, nil},
 		{"GET", "/records", 404, nil},
 	} {
@@ -139,10 +152,10 @@ func TestWebPreflightAndMissingIAM(t *testing.T) {
 	if w := call(h, "OPTIONS", "/iam/login", "", headers...); w.Code != 403 || w.Header().Get("Access-Control-Allow-Origin") != "" {
 		t.Fatal(w.Code, w.Header())
 	}
-	if w := call(h, "POST", "/iam/prelogin", "", "Origin", origin); w.Code != 503 || len(w.Result().Cookies()) != 0 {
+	if w := call(h, "POST", "/iam/login/challenge", "", "Origin", origin); w.Code != 503 || len(w.Result().Cookies()) != 0 {
 		t.Fatal(w.Code)
 	}
-	if w := call(NewRouter("", nil, nil), "POST", "/iam/prelogin", "", "Origin", origin); w.Code != 403 {
+	if w := call(NewRouter("", nil, nil), "POST", "/iam/login/challenge", "", "Origin", origin); w.Code != 403 {
 		t.Fatal(w.Code)
 	}
 }
@@ -160,7 +173,7 @@ func TestLoginRejectsMalformedRequestsBeforeCallingIAM(t *testing.T) {
 		{`{"login":"a","password":"b"} {}`, "application/json", 400},
 		{`{"login":"` + strings.Repeat("x", 17<<10) + `","password":"b"}`, "application/json", 413},
 	} {
-		w := call(h, "POST", "/iam/login", tc.body, "Origin", origin, "Cookie", h.cookie(preloginCookie, "").Name+"=pre", "X-CSRF-Token", "pre-csrf", "Content-Type", tc.media)
+		w := call(h, "POST", "/iam/login", tc.body, "Origin", origin, "Cookie", h.cookie("mpcrm-login-challenge", "").Name+"=pre", "X-CSRF-Token", "pre-csrf", "Content-Type", tc.media)
 		if w.Code != tc.want || s.loggedIn != 0 {
 			t.Errorf("%s: %d called=%d", tc.media, w.Code, s.loggedIn)
 		}
