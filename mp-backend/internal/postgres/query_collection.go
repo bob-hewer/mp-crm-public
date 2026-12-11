@@ -1,0 +1,178 @@
+package postgres
+
+import (
+	"encoding/json"
+	"strings"
+
+	"mpcrm/internal/core/expressions"
+	"mpcrm/internal/core/records"
+)
+
+// Membership always compares one scalar and one collection. Both directions
+// share the same predicate. Apply negation inside authorization so a hidden
+// collection or scalar is still unknown after NOT.
+func (c *filterCompiler) collection(n *expressions.Node) (string, bool, error) {
+	switch n.Op {
+	case "has":
+		a, err := expressions.LinkAttribute(c.tx.cat, c.object, n.Field)
+		if err != nil {
+			return "", true, err
+		}
+		guard, err := c.tx.queryVisibility(c.object, a, c.args)
+		if err != nil {
+			return "", true, err
+		}
+		id, err := expressions.Literal("has", "relation", n.Value)
+		if err != nil {
+			return "", true, err
+		}
+		pred, err := c.memberOfLink(c.object, n.Field, "o", addArg(c.args, id)+"::text::uuid")
+		if err != nil {
+			return "", true, err
+		}
+		return guarded(guard, pred), true, nil
+	case "oneOf", "notOneOf", "contains", "notContains":
+	default:
+		return "", false, nil
+	}
+	var item operand
+	var list queryList
+	var err error
+	if n.Op == "oneOf" || n.Op == "notOneOf" {
+		item, err = c.resolve(n.Field)
+		if err != nil {
+			return "", true, err
+		}
+		switch {
+		case n.Reference != "":
+			list, err = c.listField(n.Reference)
+		case n.Source != "":
+			list.operand, err = c.source(n.Source)
+		default:
+			var normalized any
+			normalized, err = expressions.Literal(n.Op, item.kind, n.Value)
+			if err != nil {
+				return "", true, err
+			}
+			// One parameter keeps the statement shape independent of the list length.
+			data, marshalErr := json.Marshal(normalized)
+			if marshalErr != nil {
+				return "", true, marshalErr
+			}
+			list.operand = operand{addArg(c.args, string(data)) + "::jsonb", "TRUE", item.kind + "[]"}
+		}
+		if err == nil {
+			err = expressions.Validate(n.Op, item.kind, list.kind)
+		}
+	} else {
+		list, err = c.listField(n.Field)
+		if err != nil {
+			// A scalar text field keeps its substring semantics.
+			if n.Op == "contains" && err == records.ErrInvalid {
+				return "", false, nil
+			}
+			return "", true, err
+		}
+		switch {
+		case n.Reference != "":
+			item, err = c.resolve(n.Reference)
+		case n.Source != "":
+			item, err = c.source(n.Source)
+		default:
+			var normalized any
+			normalized, err = expressions.Literal(n.Op, list.kind, n.Value)
+			if err != nil {
+				return "", true, err
+			}
+			kind := strings.TrimSuffix(list.kind, "[]")
+			arg := addArg(c.args, normalized)
+			switch kind {
+			case "date", "datetime", "decimal", "uuid":
+				arg += "::text::" + elementCast[kind]
+			}
+			item = operand{arg, "TRUE", kind}
+		}
+		if err == nil {
+			err = expressions.Validate(n.Op, list.kind, item.kind)
+		}
+	}
+	if err != nil {
+		return "", true, err
+	}
+	pred, err := c.includes(list, item)
+	if err != nil {
+		return "", true, err
+	}
+	if n.Op == "notOneOf" || n.Op == "notContains" {
+		pred = "NOT (" + pred + ")"
+	}
+	return guarded("("+list.guard+" AND "+item.guard+")", pred), true, nil
+}
+
+type queryList struct {
+	operand
+	object, field, alias string
+}
+
+func (c *filterCompiler) listField(key string) (queryList, error) {
+	path, err := expressions.ResolveCollection(c.tx.cat, c.object, key)
+	if err != nil {
+		return queryList{}, err
+	}
+	source, guard, err := c.bindPath(path)
+	if err != nil {
+		return queryList{}, err
+	}
+	list := queryList{operand: operand{kind: path.Kind, guard: guard}}
+	if path.Attribute.Storage == "reference" {
+		list.object, list.field, list.alias = path.Object, path.Attribute.Field, source.alias
+	} else {
+		list.sql = source.alias + "." + attr(path.Attribute.Field)
+	}
+	return list, nil
+}
+
+// Preserve typed equality, including differently formatted decimal strings.
+var elementCast = map[string]string{"integer": "bigint", "decimal": "numeric", "date": "date", "datetime": "timestamptz", "text": "text", "boolean": "boolean", "uuid": "uuid"}
+
+func (c *filterCompiler) includes(list queryList, item operand) (string, error) {
+	if list.object != "" {
+		return c.memberOfLink(list.object, list.field, list.alias, item.sql)
+	}
+	cast, ok := elementCast[item.kind]
+	if !ok {
+		return "", records.ErrInvalid
+	}
+	if item.kind == "text" {
+		// The JSONB existence operator checks whole strings in a top-level array.
+		return "COALESCE((" + list.sql + ") ? (" + item.sql + ")::text,FALSE)", nil
+	}
+	return "COALESCE(" + item.sql + " IN (SELECT element::" + cast + " FROM jsonb_array_elements_text(" + list.sql + ") AS valueset(element)),FALSE)", nil
+}
+
+// Match only a visible, live target. The target subquery has its own o/i/l
+// aliases so it can reuse the ordinary row policy without alias rewriting.
+// Compare the needle outside that subquery so o refers to the candidate.
+func (c *filterCompiler) memberOfLink(object, field, alias, needle string) (string, error) {
+	t := c.tx
+	b, ok := t.cat.RelationBinding(object, field)
+	if !ok || b.TargetObject == "" || !t.cat.ObjectUse(b.TargetObject).Filterable {
+		return "", records.ErrInvalid
+	}
+	target := b.TargetObject
+	if err := t.allow(target, "read"); err != nil {
+		return "", err
+	}
+	scope := t.scopeFilter(target, t.decisions[target], "read", c.args)
+	visible := "SELECT o.id FROM " + objectTable(target) + " o JOIN " + accountIdentities +
+		" i ON i.id=o.id AND i.object_key=" + addArg(c.args, target) + " LEFT JOIN " + lifecycle +
+		" l ON l.id=o.id WHERE " + activeClause(target) + " AND " + scope
+	from, key, value := objectTable(b.OwnerObject), "id", attr(b.OwnerField+"Id")
+	if b.OwnerCardinality == "many" {
+		from, key, value = edgeTable(b.OwnerObject, b.OwnerField), "source_id", "target_id"
+	}
+	if b.Reversed {
+		key, value = value, key
+	}
+	return "EXISTS (SELECT FROM " + from + " e WHERE e." + key + "=" + alias + ".id AND e." + value + "=" + needle + " AND e." + value + " IN (" + visible + "))", nil
+}

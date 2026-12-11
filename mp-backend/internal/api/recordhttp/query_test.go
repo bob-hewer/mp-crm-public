@@ -1,0 +1,178 @@
+package recordhttp
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"mpcrm/internal/core/records"
+	"mpcrm/internal/iam"
+)
+
+type queryStore struct {
+	records.Repository
+	received records.Query
+	calls    int
+}
+
+func (s *queryStore) Query(_ context.Context, _ iam.Principal, object string, q records.Query) (records.QueryPage, error) {
+	s.calls++
+	s.received = q
+	total := int64(10)
+	return records.QueryPage{Items: []records.Row{{ID: "a", Version: 1, Values: map[string]any{"name": "first\nline"}}}, NextCursor: "more", Total: &total}, nil
+}
+
+func (s *queryStore) Search(_ context.Context, _ iam.Principal, q records.Search) (records.SearchPage, error) {
+	s.calls++
+	return records.SearchPage{}, nil
+}
+
+func TestQueryStrictBody(t *testing.T) {
+	store := new(queryStore)
+	h := Handler{Repository: store}
+	route, _ := Match("/records/Invoice/query")
+	for _, body := range []string{
+		`{"Sort":[]}`, `{"sort":[{"field":"name","Desc":true}]}`, `{"sort":[{"desc":true}]}`,
+		`{"filter":{"op":"eq","op":"ne"}}`, `{"filter":null}`, `{"fields":[null]}`, `{"limit":0}`,
+		`{"includeTotal":1}`, `{"countOnly":null}`, `{"offset":2}`, `{}{}`,
+	} {
+		r := httptest.NewRequest("POST", "/records/Invoice/query", strings.NewReader(body))
+		r.Header.Set("Content-Type", "application/json")
+		if _, err := h.Execute(httptest.NewRecorder(), r, iam.Principal{}, route); !errors.Is(err, records.ErrInvalid) {
+			t.Errorf("accepted %s: %v", body, err)
+		}
+	}
+	if store.calls != 0 {
+		t.Fatal(store.calls)
+	}
+}
+
+func TestQueryNDJSON(t *testing.T) {
+	store := new(queryStore)
+	h := Handler{Repository: store}
+	body := `{"filter":{"field":"balance","op":"eq","value":"1.00"},"sort":[{"field":"name","desc":true}],"fields":["name"],"includeTotal":true,"limit":1}`
+	r := httptest.NewRequest("POST", "/records/Invoice/query", strings.NewReader(body))
+	r.Header.Set("Content-Type", "application/json")
+	r.Header.Set("Accept", "application/x-ndjson")
+	route, _ := Match(r.URL.Path)
+	w := httptest.NewRecorder()
+	result, err := h.Execute(w, r, iam.Principal{}, route)
+	if err != nil || !result.WriteStream(w, r) || w.Code != 200 || w.Header().Get("Content-Type") != "application/x-ndjson" {
+		t.Fatal(err, w.Header(), w.Body.String())
+	}
+	if store.calls != 1 || !store.received.IncludeTotal || store.received.Limit != 1 || len(store.received.Sort) != 1 || !store.received.Sort[0].Desc || len(store.received.Fields) != 1 || len(store.received.Filter) == 0 {
+		t.Fatal(store.received)
+	}
+	lines := strings.Split(strings.TrimSpace(w.Body.String()), "\n")
+	if len(lines) != 2 {
+		t.Fatal(lines)
+	}
+	var row struct {
+		Type string
+		Item records.Row
+	}
+	var done struct {
+		Type, NextCursor string
+		Total            int64
+	}
+	if json.Unmarshal([]byte(lines[0]), &row) != nil || row.Type != "item" || row.Item.Values["name"] != "first\nline" || json.Unmarshal([]byte(lines[1]), &done) != nil || done.Type != "end" || done.NextCursor != "more" || done.Total != 10 {
+		t.Fatal(lines)
+	}
+}
+
+func TestQueryStreamIncompletePage(t *testing.T) {
+	r := httptest.NewRequest("POST", "/records/Invoice/query", nil)
+	r.Header.Set("Accept", "application/x-ndjson")
+	result := Result{200, records.QueryPage{Items: []records.Row{{Values: map[string]any{"invalid": make(chan bool)}}}, NextCursor: "more"}}
+	w := httptest.NewRecorder()
+	if !result.WriteStream(w, r) || strings.TrimSpace(w.Body.String()) != `{"code":"QUERY_STREAM_FAILED","type":"error"}` {
+		t.Fatal(w.Body.String())
+	}
+	ctx, cancel := context.WithCancel(r.Context())
+	cancel()
+	w = httptest.NewRecorder()
+	if !result.WriteStream(w, r.WithContext(ctx)) || w.Body.Len() != 0 {
+		t.Fatal(w.Body.String())
+	}
+}
+
+func TestQueryProjectionAndSearchBoundaries(t *testing.T) {
+	for _, tc := range []struct {
+		path, body string
+		status     int
+	}{
+		{"/records/Invoice/query", "{}", 200},
+		{"/records/Invoice/query", `{"fields":[]}`, 200},
+		{"/records/Invoice/query?limit=20", "{}", 400},
+		{"/search", `{"search":"  "}`, 400},
+		{"/search", `{"search":"term","fields":[]}`, 400},
+		{"/search", `{"search":"term","search":"again"}`, 400},
+	} {
+		store := new(queryStore)
+		h := Handler{Repository: store}
+		r := httptest.NewRequest("POST", tc.path, strings.NewReader(tc.body))
+		r.Header.Set("Content-Type", "application/json")
+		route, _ := Match(r.URL.Path)
+		result, err := h.Execute(httptest.NewRecorder(), r, iam.Principal{}, route)
+		if err != nil {
+			if Failure(err).Status != tc.status || store.calls != 0 {
+				t.Fatal(tc, err)
+			}
+		} else if tc.status != result.Status || store.calls != 1 || (store.received.Fields == nil) != (tc.body == "{}") {
+			t.Fatal(tc, result)
+		}
+	}
+	if problem := Failure(records.ErrQueryTooLarge); problem.Status != 413 || problem.Code != "QUERY_ROW_TOO_LARGE" {
+		t.Fatal(problem)
+	}
+}
+
+type queryDraftStore struct {
+	DraftService
+	view  records.DraftView
+	actor iam.Principal
+	ref   records.Ref
+}
+
+func (d *queryDraftStore) Get(_ context.Context, p iam.Principal, ref records.Ref) (records.DraftView, error) {
+	d.actor, d.ref = p, ref
+	return d.view, nil
+}
+
+func TestQuerySourceRequiresTrustedDraft(t *testing.T) {
+	const id = "439d64f1-2432-4453-a3ba-911d5c9ca0cc"
+	store := new(queryStore)
+	drafts := &queryDraftStore{view: records.DraftView{ID: id, Revision: 3, Values: map[string]any{"name": "from draft"}}}
+	h := Handler{Repository: store, Drafts: drafts}
+	route, _ := Match("/records/Invoice/query")
+	const source = `{"object":"Contact","id":"` + id + `"`
+	query := func(ref string, want error) {
+		t.Helper()
+		r := httptest.NewRequest("POST", "/records/Invoice/query", strings.NewReader(`{"source":`+ref+`,"filter":{"field":"name","op":"eq","value":{"source":"name"}}}`))
+		r.Header.Set("Content-Type", "application/json")
+		_, err := h.Execute(httptest.NewRecorder(), r, iam.Principal{SubjectID: "owner"}, route)
+		if !errors.Is(err, want) {
+			t.Fatalf("source %s: got %v, want %v", ref, err, want)
+		}
+	}
+	for _, ref := range []string{"null", "{}", `{"object":"Contact","id":"bad"}`, source + `,"values":{}}`, source + `,"draft":{}}`, source + `,"draftRevision":0}`, source + `,"draftRevision":"3"}`, source + `,"draftRevision":3,"values":{}}`} {
+		query(ref, records.ErrInvalid)
+	}
+	query(source+"}", nil)
+	if store.received.Source == nil || store.received.Source.Draft != nil || drafts.ref.ID != "" {
+		t.Fatal(store.received)
+	}
+	query(source+`,"draftRevision":2}`, records.ErrVersionConflict)
+	query(source+`,"draftRevision":3}`, nil)
+	if store.calls != 2 || drafts.actor.SubjectID != "owner" || drafts.ref.Object != "Contact" || drafts.ref.ID != id || store.received.Source.Draft == nil || store.received.Source.Draft.Values["name"] != "from draft" {
+		t.Fatal(store.received)
+	}
+	drafts.view.Conflicts = []records.DraftVersionConflict{{ID: id}}
+	query(source+`,"draftRevision":3}`, records.ErrVersionConflict)
+	if store.calls != 2 {
+		t.Fatal(store.calls)
+	}
+}

@@ -36,6 +36,10 @@ Both APIs must enforce the same additive role grants. A user obtains roles direc
 
 File content and administrative settings must have separate role grants. The [resource ACL contract](architecture/ACL.md#file-and-administration-permissions) defines the built-in grants, independent storage purposes and administrative operations that may be delegated.
 
+### Record queries in the Go backend
+
+A caller must be able to request selected fields, search titles, filter and sort records, continue through ties and missing values, and ask for the full count separately. The same row and value permissions must apply to the page, its ordering, filter inputs, counts and search matches. A user must not be able to infer a restricted value by negating a filter. A page may end early to respect a size limit. An oversized value must never be silently truncated. The [query contracts](architecture/QUERY_API_GO.md) describe how a client continues or retries.
+
 ### Background execution in the Go backend
 
 Administrators must be able to inspect queue groups, add capacity without routing individual jobs and configure immediate or scheduled release for a group. Recurring jobs must use their group's existing queues. Accepted work, its owner and progress must survive a daemon restart. Ordinary record reads and writes remain synchronous. Import and export must process bounded batches under the initiating user's current record permissions. See [Go background jobs](architecture/GO_JOBS.md).

@@ -8,6 +8,28 @@ For Go file storage, run `go test -race -count=1 ./internal/core/storage/... ./i
 
 With `rclone` on PATH, the adapter tests use local protocol fixtures for S3, WebDAV and the Google service-account token exchange and Drive transfer. Yandex tests exercise the OAuth header, signed data transfers and verification of the account on credential rotation. To check a separate S3 implementation, set `MPCRM_TEST_S3_ENDPOINT` (HTTPS), `MPCRM_TEST_S3_BUCKET`, `MPCRM_TEST_S3_KEY` and `MPCRM_TEST_S3_SECRET`, optionally `MPCRM_TEST_S3_REGION` and `MPCRM_TEST_S3_CA` (PEM file). Run `go test -race -v -count=1 -run '^TestS3CompatibleServerRoundTrip$' ./internal/adapters/storage`. Use a disposable bucket with authenticated access. This check writes uniquely named test objects for all three purposes and expects an invalid signature to fail. Dispose of the bucket and its contents with the fixture.
 
+## Wide record query measurements in Go
+
+From `mp-backend`, point `MPCRM_TEST_METADATA_DATABASE_URL` at a disposable PostgreSQL cluster whose test role can create databases. Run this opt-in performance test separately from other suites. A loopback HTTP test server, a read-only API key and a database per shape are created and cleaned up by the test. No CRM instance or Redis is required.
+
+```sh
+MPCRM_TEST_WIDE_QUERIES=1 go test -count=1 -v ./internal/postgres -run '^TestWideQueryMatrix$'
+```
+
+For one case, use `-run '^TestWideQueryMatrix$/^fields300$/^rows10000$/^clients4$'`. Add `-race` to check concurrency in a separate run. Race instrumentation changes the timings and memory usage.
+
+The matrix reads the first 100 rows through the v1 query handler with 1 and 4 concurrent clients. Each database has 100, 1,000 or 10,000 visible records and an earlier inaccessible row. A role restricts the key to its own rows. Each projection has 20, 100 or 300 logical fields including a title, integers and a reference to a Group. The test checks the returned width, linked title, page length and exclusion of the hidden row. It populates the synthetic data before measurement and runs `ANALYZE`.
+
+To compare filtering and counting on the same database, use `-run '^TestWideQueryFilterCost$'` with the same environment variables. This case uses 10,000 rows and 300 fields. It compares the first unfiltered page with a page selected by the title substring `Row 9` and the range `n0 >= 8500 and n0 < 9500`, adds a comparison to a related team name and a second numeric column, then requests only the count for the original predicate. It verifies rows 9000 through 9099 on the filtered page and a total of 500 across all pages. Imports, later pages and browser rendering require separate workloads.
+
+- **Cold** covers one request per client using a fresh HTTP server, client and pgx pool. PostgreSQL and operating-system caches are left intact. **Warm** covers 20 subsequent requests shared between clients.
+- `sql/op` counts calls traced by pgx per request. `pgx` includes the database round trip and row consumption through pgx. `links` is the part of that time spent fetching relation members and labels. These times overlap the HTTP measurements.
+- `ttfb` is the mean time to the first response byte. `http50` and `http95` are the median and 95th percentile through receipt of the full uncompressed body. `bodyB` is its average size in bytes. Treat small-sample percentiles as diagnostics.
+- `jsonDecode` and `jsonEncode` time separate decoding and re-encoding of the returned page after the HTTP batch. They estimate codec costs independently of the server request.
+- `allocB` and `allocs` are process-wide Go allocation deltas per request, including the test client. `rssKiB` samples the test process after the batch on Linux while response bodies are still retained. It excludes the database process.
+
+For comparisons, keep the dataset and client count fixed and record the commit, Go and PostgreSQL versions and host conditions with the output. Repeat the run to evaluate variation before setting a latency target.
+
 ## General Guidelines
 
 Testing verifies that the implementation complies with established requirements, architectural contracts, and expected system behavior, and helps prevent regressions.

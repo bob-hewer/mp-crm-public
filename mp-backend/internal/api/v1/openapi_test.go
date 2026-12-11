@@ -66,6 +66,8 @@ func TestOpenAPIDescribesEveryPublicOperation(t *testing.T) {
 	doc := openAPI(t)
 	const collection = "/api/v1/records/{object}"
 	specs := map[string]map[string][]string{
+		collection + "/query":                  {"post": {"200", "QueryPage", "RecordQuery"}},
+		"/api/v1/search":                       {"post": {"200", "SearchPage", "RecordSearch"}},
 		"/api/v1/storage/{purpose}":            {"post": {"201", "StoredFile", "binary"}},
 		"/api/v1/storage/{purpose}/{id}":       {"get": {"200", "FileBytes", ""}},
 		"/api/v1":                              {"get": {"200", "Version", ""}},
@@ -147,4 +149,17 @@ func TestOpenAPIDescribesEveryPublicOperation(t *testing.T) {
 		t.Errorf("Draft conflicts have the wrong schema: %v", conflict)
 	}
 
+}
+
+func TestOpenAPIQuerySources(t *testing.T) {
+	doc := openAPI(t)
+	schemas := objectAt(t, doc, "components", "schemas")
+	if objectAt(t, schemas, "RecordQuery", "properties", "source")["$ref"] != "#/components/schemas/QuerySource" {
+		t.Fatal("missing query source")
+	}
+	props := objectAt(t, schemas, "QuerySource", "properties")
+	if len(props) != 3 || props["object"] == nil || props["id"] == nil || props["draftRevision"] == nil {
+		t.Fatal(props)
+	}
+	objectAt(t, doc, "paths", "/api/v1/records/{object}/query", "post", "responses", "409")
 }

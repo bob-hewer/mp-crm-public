@@ -1,0 +1,65 @@
+package records
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+
+	"mpcrm/internal/core/access"
+)
+
+var ErrQueryTooLarge = errors.New("record exceeds the query page budget")
+
+// QueryScalar validates a comparison operand with the same representation as a stored value.
+func QueryScalar(kind string, value any) (any, bool) { return scalar(kind, value) }
+
+type QuerySort struct {
+	Field string `json:"field"`
+	Desc  bool   `json:"desc,omitempty"`
+}
+
+// QuerySource identifies the open card independently of each candidate row.
+// Only a trusted draft store supplies Draft. Its body is never accepted on the wire.
+type QuerySource struct {
+	Object        string     `json:"object"`
+	ID            string     `json:"id"`
+	DraftRevision int64      `json:"draftRevision,omitempty"`
+	Draft         *DraftView `json:"-"`
+}
+
+type Query struct {
+	Source       *QuerySource    `json:"source,omitempty"`
+	Fields       []string        `json:"fields"`
+	Sort         []QuerySort     `json:"sort,omitempty"`
+	Filter       json.RawMessage `json:"filter,omitempty"`
+	FilterText   string          `json:"filterText,omitempty"`
+	Search       string          `json:"search,omitempty"`
+	Limit        int             `json:"limit,omitempty"`
+	Cursor       string          `json:"cursor,omitempty"`
+	IncludeTotal bool            `json:"includeTotal,omitempty"`
+	CountOnly    bool            `json:"countOnly,omitempty"`
+}
+
+type QueryPage struct {
+	Items      []Row  `json:"items"`
+	NextCursor string `json:"nextCursor,omitempty"`
+	Total      *int64 `json:"total,omitempty"`
+}
+
+type Search struct {
+	Search string `json:"search"`
+	Limit  int    `json:"limit,omitempty"`
+}
+
+type SearchPage struct {
+	Items []SearchItem `json:"items"`
+}
+type SearchItem struct {
+	Object string `json:"object"`
+	Row    Row    `json:"row"`
+}
+
+type QueryRepository interface {
+	Query(context.Context, access.Principal, string, Query) (QueryPage, error)
+	Search(context.Context, access.Principal, Search) (SearchPage, error)
+}

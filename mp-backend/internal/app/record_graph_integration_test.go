@@ -136,6 +136,73 @@ func grantsForRole(policy records.ObjectACL, role string) []records.RoleGrant {
 	return matches
 }
 
+// A read-only and a write-only key receive the same role. This isolates the
+// scope check from the ACL and proves that POST is a read on these routes.
+func checkQueryTransports(t *testing.T, web recordHTTPFixture, expected records.Row) {
+	t.Helper()
+	type body = map[string]any
+	const search = "oThEr"
+	query := body{"fields": []string{"name"}, "filterText": `name contains "oth"`, "sort": []body{{"field": "name"}}, "includeTotal": true}
+	verify := func(client recordHTTPFixture, prefix string, want int) {
+		t.Helper()
+		var page records.QueryPage
+		client.call("POST", prefix+"/records/Tag/query", query, want, &page)
+		var hits records.SearchPage
+		client.call("POST", prefix+"/search", body{"search": search}, want, &hits)
+		if want == 200 {
+			if page.Total == nil || *page.Total != 1 || len(page.Items) != 1 || page.Items[0].ID != expected.ID || len(page.Items[0].Values) != 1 || page.Items[0].Values["name"] != "Other" {
+				t.Fatalf("%s query %+v", prefix, page)
+			}
+			if len(hits.Items) != 1 || hits.Items[0].Object != "Tag" || hits.Items[0].Row.ID != expected.ID || len(hits.Items[0].Row.Values) != 1 {
+				t.Fatalf("%s search %+v", prefix, hits)
+			}
+		}
+	}
+	verify(web, "/api/web", 200)
+	for _, tc := range []struct {
+		scope  string
+		status int
+	}{{iam.RecordReadScope, 200}, {iam.RecordWriteScope, 403}} {
+		var key struct{ Token, UserID string }
+		web.call("POST", "/api/web/admin/api-keys", body{"name": "Query " + tc.scope, "scopes": []string{tc.scope}}, 201, &key)
+		role := web.get("Role", core.GeneralRoleID)
+		path := fmt.Sprintf("%s/%s/relations/users/User/%s", web.recordsPath("Role"), role.ID, key.UserID)
+		var linked records.Row
+		web.call("PUT", fmt.Sprintf("%s?version=%d", path, role.Version), nil, 200, &linked)
+		client := recordHTTPFixture{T: t, addr: web.addr, client: &http.Client{Timeout: 10 * time.Second}, key: key.Token}
+		verify(client, "/api/v1", tc.status)
+		web.call("DELETE", fmt.Sprintf("%s?version=%d", path, linked.Version), nil, 204, nil)
+		client.call("POST", "/api/v1/records/Tag/query", query, 403, nil)
+	}
+}
+
+func checkQueryDraftSource(t *testing.T, owner, other recordHTTPFixture, expected records.Row) {
+	t.Helper()
+	type body = map[string]any
+	path := owner.recordsPath("Tag")
+	var draft records.DraftView
+	owner.call("POST", path+"/drafts", nil, 201, &draft)
+	draftPath := path + "/drafts/" + draft.ID
+	owner.call("PATCH", draftPath, body{"revision": draft.Revision, "values": body{"name": expected.Values["name"]}}, 200, &draft)
+	source := body{"object": "Tag", "id": draft.ID, "draftRevision": draft.Revision}
+	q := body{"source": source, "filter": body{"field": "name", "op": "eq", "value": body{"source": "name"}}}
+	var result records.QueryPage
+	owner.call("POST", path+"/query", q, 200, &result)
+	if len(result.Items) != 1 || result.Items[0].ID != expected.ID {
+		t.Fatalf("draft source returned %+v", result)
+	}
+	other.call("POST", other.recordsPath("Tag")+"/query", q, 404, nil)
+	owner.call("PATCH", draftPath, body{"revision": draft.Revision, "values": body{"name": "Changed"}}, 200, &draft)
+	owner.call("POST", path+"/query", q, 409, nil)
+	owner.call("DELETE", fmt.Sprintf("%s?revision=%d", draftPath, draft.Revision), nil, 204, nil)
+	q["source"] = body{"object": "Tag", "id": expected.ID}
+	var saved records.QueryPage
+	owner.call("POST", path+"/query", q, 200, &saved)
+	if len(saved.Items) != 1 || saved.Items[0].ID != expected.ID {
+		t.Fatalf("stored source returned %+v", saved)
+	}
+}
+
 func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 	pool := testmetadata.Database(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 70*time.Second)
@@ -222,10 +289,13 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 	public.call("POST", public.recordsPath("Tag"), objectMap{"values": objectMap{"name": "Owned"}}, 201, &ownTag)
 	web.call("POST", web.recordsPath("Tag"), objectMap{"values": objectMap{"name": "Other"}}, 201, &otherTag)
 	public.get("Tag", otherTag.ID)
+	checkQueryDraftSource(t, web, public, otherTag)
+	checkQueryDraftSource(t, public, web, otherTag)
 	public.call("DELETE", fmt.Sprintf("%s/%s?version=%d", public.recordsPath("Tag"), otherTag.ID, otherTag.Version), nil, 404, nil)
 	public.call("DELETE", fmt.Sprintf("%s/%s?version=%d", public.recordsPath("Tag"), ownTag.ID, ownTag.Version), nil, 204, nil)
 	web.call("DELETE", fmt.Sprintf("%s/%s/relations/users/User/%s?version=%d", web.recordsPath("Role"), general.ID, key.UserID, assigned.Version), nil, 204, nil)
 	public.call("GET", public.recordsPath("Tag"), nil, 403, nil)
+	checkQueryTransports(t, web, otherTag)
 	var role records.Row
 	web.call("POST", web.recordsPath("Role"), objectMap{"values": objectMap{"name": "Missing key"}}, 400, nil)
 	createRole := objectMap{"values": objectMap{"name": "Graph operator", "key": "graphOperator", "users": []objectMap{{"id": key.UserID}}}}
@@ -563,6 +633,14 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 	testmetadata.ObjectACLBody(t, withDeny, 4)
 	if json.Unmarshal(withDeny, &deniedFile) != nil || len(deniedFile.GraphOperator.Read.All.FieldAccess) != 1 || deniedFile.GraphOperator.Read.All.FieldAccess["reference"] != "none" {
 		t.Fatalf("explicit denial missing from saved ACL: %v, %s", err, withDeny)
+	}
+	// A denied field cannot be probed via the count or sort path.
+	for _, q := range []objectMap{
+		{"fields": []string{"reference"}},
+		{"countOnly": true, "filter": objectMap{"op": "isNull", "field": "reference"}},
+		{"sort": []objectMap{{"field": "reference"}}},
+	} {
+		public.call("POST", public.recordsPath("Tag")+"/query", q, 400, nil)
 	}
 	hidden := public.get("Tag", g.last)
 	if _, ok := hidden.Values["reference"]; ok || len(hidden.Warnings) != 0 {

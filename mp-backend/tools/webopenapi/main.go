@@ -82,7 +82,7 @@ func generate(origin string, raw []byte) (obj, error) {
 		group[method] = browserOperation(r)
 	}
 	for path, methods := range shared.Paths {
-		if !strings.HasPrefix(path, "/api/v1/records/") {
+		if path != "/api/v1/search" && !strings.HasPrefix(path, "/api/v1/records/") {
 			continue
 		}
 		group := obj{}
@@ -119,7 +119,7 @@ func generate(origin string, raw []byte) (obj, error) {
 			return nil, err
 		}
 	}
-	return obj{"openapi": "3.1.0", "info": obj{"title": "MP CRM browser API", "version": "development", "description": "Browser mutations require the configured trusted Origin (or same-origin Referer). Authorization headers are rejected. Record values depend on the active metadata and caller permissions. Storage provider options and record values depend on the selected adapter and object."}, "servers": []obj{{"url": origin}}, "paths": paths, "components": components}, nil
+	return obj{"openapi": "3.1.0", "info": obj{"title": "MP CRM browser API", "version": "development", "description": "Browser requests other than GET, HEAD and OPTIONS require the configured trusted Origin (or same-origin Referer). Authorization headers are rejected. Record values depend on the active metadata and caller permissions. Storage provider options and record values depend on the selected adapter and object."}, "servers": []obj{{"url": origin}}, "paths": paths, "components": components}, nil
 }
 
 func secure(op obj, method, path string) {

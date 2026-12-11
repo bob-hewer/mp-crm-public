@@ -4,6 +4,8 @@
 
 ### Added
 
+- The Go [browser and integration APIs](docs/architecture/QUERY_API_GO.md) support selected record fields, typed and text filters, cursor pagination, sorting, optional totals, NDJSON pages and title search across accessible objects.
+
 - The Go [storage settings API](docs/architecture/GO_STORAGE.md#browse-and-create-cloud-folders) can browse and create folders on Google Drive and Yandex Disk before saving a connection.
 
 - The Go backend stores files, backups and logs on reusable connections with an optional parallel replica. A failed copy can be repaired in the background. See the [transfer API, administration and status command](docs/architecture/GO_STORAGE.md).

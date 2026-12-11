@@ -49,7 +49,7 @@ Before upgrading an installation that accepted the full `bigint` range, inspect 
 
 Decimal bounds are compared with exact rational arithmetic. Within JSON-valued fields, numbers must be finite in the browser's numeric representation, and integer magnitudes must stay in the safe range. Use decimal fields for exact fractional quantities.
 
-The Go API currently supports identity lookup, pagination, relation membership and graph assignment. It has no general value-filter, sort or expression endpoint. Declared query and calculation flags describe eligibility. They do not execute an operation. No field type implicitly compares formatted decimal strings, orders connection targets, coalesces missing compound roles or adds amounts in different currencies.
+The [Go query API](QUERY_API_GO.md) supports stored scalar ordering, title search and [typed predicates](QUERY_FILTERS_GO.md), including membership in fixed-target relations. Query flags restrict the supported operations. Calculation flags do not enable a formula evaluator. No field type implicitly compares formatted decimal strings, orders connection targets, coalesces missing compound roles or adds amounts in different currencies.
 
 ## Validation boundary
 

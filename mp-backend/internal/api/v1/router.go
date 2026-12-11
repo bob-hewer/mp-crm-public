@@ -72,6 +72,9 @@ func NewStorageRouter(keys APIKeys, repo *recordhttp.Handler, storage httpapi.Pu
 					writeJSON(w, problem.Status, errorResponse{Error: errorDetail{Code: problem.Code, Message: problem.Message, Issues: problem.Issues}})
 					return
 				}
+				if result.WriteStream(w, r) {
+					return
+				}
 				if result.Status == 204 {
 					w.Header().Set("Cache-Control", "no-store")
 					w.WriteHeader(204)

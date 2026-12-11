@@ -28,11 +28,15 @@ type Route struct {
 	Object, ID, Field, Methods string
 	Target                     records.Ref
 	draft, saveDraft           bool
+	query, search              bool
 }
 
 var fieldKey = regexp.MustCompile(`^[a-z][A-Za-z0-9]{0,127}$`)
 
 func Match(path string) (Route, bool) {
+	if path == "/search" {
+		return Route{Methods: "POST", search: true}, true
+	}
 	var route Route
 	remainder, ok := strings.CutPrefix(path, "/records/")
 	if !ok {
@@ -46,6 +50,8 @@ func Match(path string) (Route, bool) {
 	switch {
 	case len(parts) == 1:
 		route.Methods = "GET, POST"
+	case len(parts) == 2 && parts[1] == "query":
+		route.Methods, route.query = "POST", true
 	case len(parts) == 2 && parts[1] == "drafts":
 		route.Methods = "POST"
 		route.draft = true
@@ -86,6 +92,12 @@ func (h *Handler) Execute(w http.ResponseWriter, r *http.Request, p iam.Principa
 	q, err := url.ParseQuery(r.URL.RawQuery)
 	if err != nil {
 		return Result{}, records.ErrInvalid
+	}
+	if route.query || route.search {
+		if len(q) != 0 || len(r.Header.Values("Idempotency-Key")) != 0 {
+			return Result{}, records.ErrInvalid
+		}
+		return h.executeQuery(w, r, p, route)
 	}
 	if route.draft {
 		return h.executeDraft(w, r, p, route, q)
@@ -327,6 +339,8 @@ type Problem struct {
 
 func Failure(err error) Problem {
 	switch {
+	case errors.Is(err, records.ErrQueryTooLarge):
+		return Problem{Status: 413, Code: "QUERY_ROW_TOO_LARGE", Message: "The query result exceeds a size limit."}
 	case errors.Is(err, errTooLarge):
 		return Problem{Status: 413, Code: "REQUEST_TOO_LARGE", Message: "Record request exceeds the size limit."}
 	case errors.Is(err, errMedia):

@@ -34,6 +34,9 @@ func (rt *Router) serveRecord(w http.ResponseWriter, r *http.Request, route reco
 		}{strings.ToLower(problem.Code), problem.Message, problem.Issues})
 		return
 	}
+	if result.WriteStream(w, r) {
+		return
+	}
 	if result.Status == 204 {
 		w.WriteHeader(204)
 		return

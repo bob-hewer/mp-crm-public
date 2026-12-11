@@ -37,6 +37,19 @@ func TestWebContract(t *testing.T) {
 	if !strings.Contains(dump(op("/records/{object}/drafts/{id}/save", "post")), "SaveDraft") || !strings.Contains(dump(op("/admin/acl/{object}", "put")["requestBody"]), "ObjectPolicy") {
 		t.Fatal("missing mutation schemas")
 	}
+	for _, path := range []string{"/records/{object}/query", "/search"} {
+		if paths["/api/web"+path] == nil {
+			t.Fatalf("missing %s", path)
+		}
+		operation := op(path, "post")
+		if dump(operation["security"]) != `[{"csrf":[],"session":[]}]` {
+			t.Fatal(operation["security"])
+		}
+	}
+	schemas := doc["components"].(map[string]map[string]obj)["schemas"]
+	if !strings.Contains(dump(schemas["RecordQuery"]), "QuerySource") || !strings.Contains(dump(schemas["QuerySource"]), "draftRevision") || !strings.Contains(dump(schemas["QueryFilter"]), "notOneOf") {
+		t.Fatal("missing source or collection schema")
+	}
 	spec := dump(doc)
 	if strings.Contains(spec, "apiKeyBearer") || strings.Contains(spec, "/api/v1") || !strings.Contains(spec, "X-CSRF-Token") || !strings.Contains(spec, "__Host-mpcrm-session-") {
 		t.Fatal("invalid web transport")

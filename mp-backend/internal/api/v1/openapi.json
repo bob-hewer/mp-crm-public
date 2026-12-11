@@ -930,6 +930,117 @@
           }
         }
       }
+    },
+    "/api/v1/records/{object}/query": {
+      "post": {
+        "operationId": "queryRecords",
+        "summary": "Read or count a page of matching records",
+        "description": "Requires records:read. A private draft source also requires records:write for the draft's new records.",
+        "security": [
+          {
+            "apiKeyBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ObjectKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecordQuery"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/QueryPage"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRecord"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/RecordForbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/MissingRecord"
+          },
+          "405": {
+            "$ref": "#/components/responses/RecordMethodNotAllowed"
+          },
+          "413": {
+            "$ref": "#/components/responses/QueryTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "503": {
+            "$ref": "#/components/responses/RecordUnavailable"
+          },
+          "409": {
+            "$ref": "#/components/responses/RecordConflict"
+          }
+        }
+      }
+    },
+    "/api/v1/search": {
+      "post": {
+        "operationId": "searchRecords",
+        "summary": "Search accessible record titles across objects",
+        "description": "Required data scopes: records:read.",
+        "security": [
+          {
+            "apiKeyBearer": []
+          }
+        ],
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecordSearch"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/SearchPage"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRecord"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/RecordForbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/MissingRecord"
+          },
+          "405": {
+            "$ref": "#/components/responses/RecordMethodNotAllowed"
+          },
+          "413": {
+            "$ref": "#/components/responses/QueryTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "503": {
+            "$ref": "#/components/responses/RecordUnavailable"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -1384,6 +1495,439 @@
             "pattern": "^[0-9a-f]{64}$"
           }
         }
+      },
+      "QueryFilter": {
+        "description": "Up to 64 nodes, depth 10 and 16 KiB. Scalar paths follow at most two fixed single links and share at most eight distinct joins. Compare operands of the same kind.",
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "op": {
+                "enum": [
+                  "and",
+                  "or",
+                  "not"
+                ]
+              },
+              "args": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/QueryFilter"
+                },
+                "minItems": 1
+              }
+            },
+            "required": [
+              "op",
+              "args"
+            ],
+            "if": {
+              "properties": {
+                "op": {
+                  "const": "not"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "args": {
+                  "maxItems": 1
+                }
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "op": {
+                "enum": [
+                  "eq",
+                  "ne",
+                  "lt",
+                  "lte",
+                  "gt",
+                  "gte",
+                  "contains",
+                  "startsWith",
+                  "has",
+                  "notContains"
+                ],
+                "description": "contains also tests membership in a collection. notContains excludes members of a collection."
+              },
+              "field": {
+                "type": "string",
+                "pattern": "^[a-z][a-zA-Z0-9]{0,127}(?:\\.[a-z][a-zA-Z0-9]{0,127}){0,2}$"
+              },
+              "value": {
+                "oneOf": [
+                  {
+                    "type": [
+                      "string",
+                      "boolean",
+                      "number"
+                    ]
+                  },
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "field": {
+                        "type": "string",
+                        "pattern": "^[a-z][a-zA-Z0-9]{0,127}(?:\\.[a-z][a-zA-Z0-9]{0,127}){0,2}$"
+                      }
+                    },
+                    "required": [
+                      "field"
+                    ],
+                    "description": "Read the referenced scalar in the context of each candidate record."
+                  },
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "source": {
+                        "type": "string",
+                        "pattern": "^[a-z][a-zA-Z0-9]{0,127}(?:\\.[a-z][a-zA-Z0-9]{0,127}){0,2}$"
+                      }
+                    },
+                    "required": [
+                      "source"
+                    ],
+                    "description": "Resolve an operand from the stored record or draft identified by the top-level source."
+                  }
+                ]
+              }
+            },
+            "required": [
+              "op",
+              "field",
+              "value"
+            ],
+            "if": {
+              "properties": {
+                "op": {
+                  "const": "has"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "value": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "field": {
+                  "pattern": "^[a-z][a-zA-Z0-9]{0,127}$"
+                }
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "op": {
+                "const": "isNull"
+              },
+              "field": {
+                "type": "string",
+                "pattern": "^[a-z][a-zA-Z0-9]{0,127}(?:\\.[a-z][a-zA-Z0-9]{0,127}){0,2}$"
+              }
+            },
+            "required": [
+              "op",
+              "field"
+            ]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "op": {
+                "enum": [
+                  "oneOf",
+                  "notOneOf"
+                ]
+              },
+              "field": {
+                "type": "string",
+                "pattern": "^[a-z][a-zA-Z0-9]{0,127}(?:\\.[a-z][a-zA-Z0-9]{0,127}){0,2}$"
+              },
+              "value": {
+                "oneOf": [
+                  {
+                    "type": "array",
+                    "items": {
+                      "type": [
+                        "string",
+                        "boolean",
+                        "number"
+                      ]
+                    },
+                    "maxItems": 2048
+                  },
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "field": {
+                        "type": "string",
+                        "pattern": "^[a-z][a-zA-Z0-9]{0,127}(?:\\.[a-z][a-zA-Z0-9]{0,127}){0,2}$"
+                      }
+                    },
+                    "required": [
+                      "field"
+                    ],
+                    "description": "Read a collection from the candidate row."
+                  },
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "source": {
+                        "type": "string",
+                        "pattern": "^[a-z][a-zA-Z0-9]{0,127}(?:\\.[a-z][a-zA-Z0-9]{0,127}){0,2}$"
+                      }
+                    },
+                    "required": [
+                      "source"
+                    ],
+                    "description": "Read a collection from the stored record or draft identified by source."
+                  }
+                ],
+                "description": "Collection of literals or a collection field on the candidate or source."
+              }
+            },
+            "required": [
+              "op",
+              "field",
+              "value"
+            ]
+          }
+        ]
+      },
+      "RecordQuery": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "fields": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "maxItems": 1000,
+            "uniqueItems": true,
+            "description": "Logical field names. Omit for all readable fields. An empty list selects only ID and version."
+          },
+          "sort": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "field": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "desc": {
+                  "type": "boolean",
+                  "default": false
+                }
+              },
+              "required": [
+                "field"
+              ]
+            },
+            "maxItems": 5,
+            "description": "Distinct scalar attributes. Nulls last and ascending record ID as the final key."
+          },
+          "filter": {
+            "$ref": "#/components/schemas/QueryFilter"
+          },
+          "filterText": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Text form of the filter, up to 16 KiB.",
+            "examples": [
+              "name contains \"Joe\" and age >= 21"
+            ]
+          },
+          "search": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256,
+            "description": "Case-insensitive literal substring of an accessible title. Whitespace alone is invalid."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000,
+            "default": 50
+          },
+          "cursor": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Opaque continuation from a previous page. Keep the same query and catalog revision.",
+            "maxLength": 65536
+          },
+          "includeTotal": {
+            "type": "boolean",
+            "default": false,
+            "description": "Also count matching rows before pagination."
+          },
+          "countOnly": {
+            "type": "boolean",
+            "default": false,
+            "description": "Compute only the total. Items are empty. Omit cursor."
+          },
+          "source": {
+            "$ref": "#/components/schemas/QuerySource"
+          }
+        },
+        "allOf": [
+          {
+            "not": {
+              "required": [
+                "filter",
+                "filterText"
+              ]
+            }
+          },
+          {
+            "not": {
+              "properties": {
+                "countOnly": {
+                  "const": true
+                }
+              },
+              "required": [
+                "countOnly",
+                "cursor"
+              ]
+            }
+          },
+          {
+            "if": {
+              "required": [
+                "source"
+              ]
+            },
+            "then": {
+              "anyOf": [
+                {
+                  "required": [
+                    "filter"
+                  ]
+                },
+                {
+                  "required": [
+                    "filterText"
+                  ]
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "RecordSearch": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "search": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256,
+            "description": "Case-insensitive literal substring of an accessible title. Whitespace alone is invalid."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "default": 20
+          }
+        },
+        "required": [
+          "search"
+        ]
+      },
+      "QueryPage": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Record"
+            }
+          },
+          "nextCursor": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Opaque continuation from a previous page. Keep the same query and catalog revision."
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Matching records visible to this caller across all pages."
+          }
+        },
+        "required": [
+          "items"
+        ]
+      },
+      "SearchPage": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "object": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "row": {
+                  "$ref": "#/components/schemas/Record"
+                }
+              },
+              "required": [
+                "object",
+                "row"
+              ]
+            }
+          }
+        },
+        "required": [
+          "items"
+        ]
+      },
+      "QuerySource": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "object": {
+            "type": "string",
+            "pattern": "^[A-Z][A-Za-z0-9]*$",
+            "maxLength": 128
+          },
+          "id": {
+            "$ref": "#/components/schemas/RecordId"
+          },
+          "draftRevision": {
+            "$ref": "#/components/schemas/DraftRevision"
+          }
+        },
+        "required": [
+          "object",
+          "id"
+        ],
+        "description": "Identify a stored record, or supply draftRevision to read that exact revision of the caller's private draft. Never submit card values."
       }
     },
     "responses": {
@@ -1683,6 +2227,42 @@
       },
       "StorageUnavailable": {
         "description": "Key verification, metadata authorization, storage or durable file metadata is unavailable.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            }
+          }
+        }
+      },
+      "QueryPage": {
+        "description": "One page capped at 4 MiB of encoded rows. Use nextCursor if present. NDJSON ends with a mandatory end or error frame.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/QueryPage"
+            }
+          },
+          "application/x-ndjson": {
+            "schema": {
+              "type": "string",
+              "description": "Newline-delimited JSON. Each {\"type\":\"item\",\"item\":Record} is followed by another row or a terminal {\"type\":\"end\",\"nextCursor\"?:string,\"total\"?:integer} or {\"type\":\"error\",\"code\":\"QUERY_STREAM_FAILED\"}. Missing end means incomplete."
+            }
+          }
+        }
+      },
+      "SearchPage": {
+        "description": "Visible title matches ordered by object key and record ID.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/SearchPage"
+            }
+          }
+        }
+      },
+      "QueryTooLarge": {
+        "description": "The request exceeds 1 MiB, a continuation exceeds 64 KiB or the required query row or search results exceed 4 MiB.",
         "content": {
           "application/json": {
             "schema": {

@@ -11,7 +11,7 @@ import (
 )
 
 func TestRecordRoutesAndStrictCommands(t *testing.T) {
-	for path, want := range map[string]string{"/records/Invoice": "GET, POST", "/records/Invoice/drafts": "POST", "/records/Invoice/7fe7314b-e496-45d2-8b2f-b60e445db0d1": "GET, PATCH, DELETE", "/records/Invoice/7fe7314b-e496-45d2-8b2f-b60e445db0d1/relations/tags": "GET, PUT, DELETE", "/records/Invoice/admin": "", "/records/Invoice/drafts/": ""} {
+	for path, want := range map[string]string{"/records/Invoice/query": "POST", "/search": "POST", "/records/Invoice": "GET, POST", "/records/Invoice/drafts": "POST", "/records/Invoice/7fe7314b-e496-45d2-8b2f-b60e445db0d1": "GET, PATCH, DELETE", "/records/Invoice/7fe7314b-e496-45d2-8b2f-b60e445db0d1/relations/tags": "GET, PUT, DELETE", "/records/Invoice/admin": "", "/records/Invoice/drafts/": ""} {
 		r, ok := Match(path)
 		if (ok && r.Methods != want) || (!ok && want != "") {
 			t.Errorf("%s matched %+v", path, r)

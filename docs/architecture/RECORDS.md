@@ -18,6 +18,8 @@ Record URLs are relative to either `/api/web` or `/api/v1`. See the [integration
 | `GET`, `PUT`, `DELETE` on `/records/{object}/{id}/relations/{field}` | Read, replace or clear the endpoint. PUT takes the record version and only that field's writable values. DELETE takes the version in the query. |
 | `PUT` or `DELETE` on `/records/{object}/{id}/relations/{field}/{targetObject}/{targetId}?version=N` | Set or remove one member atomically. Other members of a collection are preserved. |
 
+For projected pages, filters, sorting, counts and cross-object title lookup, see [reading records over HTTP](QUERY_API_GO.md). The [query plan](QUERIES.md#go-record-queries) shares the authorization and projection path used here.
+
 ### Retrying a mutation
 
 A client can send one `Idempotency-Key` header with a persisted record or relation mutation on either transport. Use 1 to 128 printable ASCII characters. Each actor has a separate key space shared across their mutations. Use a new key for a new command. Clients that omit the key retain ordinary UUID and version conflict behavior.

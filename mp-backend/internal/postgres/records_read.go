@@ -219,19 +219,54 @@ func (t *recordTx) projectSelection(object string, ids []string, limit, offset i
 	if limit == 0 && len(ids) == 0 {
 		return []records.Row{}, nil
 	}
-	obj := t.defs.Objects[object]
-	attrs := map[string][]metadata.Attribute{}
-	type scanColumn struct {
-		key  string
-		text bool
+	plan := t.baseSelection(object)
+	if limit == 0 {
+		plan.from += " AND o.id=ANY(" + addArg(&plan.args, ids) + "::text[]::uuid[])"
 	}
-	var scanColumns []scanColumn
+	plan.from += " ORDER BY o.id"
+	if limit > 0 {
+		plan.from += " LIMIT " + addArg(&plan.args, limit) + " OFFSET " + addArg(&plan.args, offset)
+	}
+	return t.loadSelection(object, &plan, warnings)
+}
+
+// baseSelection is shared with counts and cursor pages. All predicates run
+// against the same active rows and the same authorization snapshot.
+func (t *recordTx) baseSelection(object string) selection {
 	d := t.decisions[object]
 	args := []any{object}
 	mask := t.scopeExpr(object, d, d.RequiredScopes("read"), &args)
-	expr := []string{"o.id::text", "COALESCE(l.version,1)", mask}
+	tables := " FROM " + objectTable(object) + " o JOIN " + accountIdentities + " i ON i.id=o.id AND i.object_key=$1 LEFT JOIN " + lifecycle + " l ON l.id=o.id"
+	from := " WHERE " + activeClause(object)
+	from += fmt.Sprintf(" AND (%s & %d) <> 0", mask, d.Scopes("read"))
+	return selection{args: args, tables: tables, from: from, mask: mask}
+}
+
+type selection struct {
+	source             *records.QuerySource
+	args               []any
+	tables, from, mask string
+	fields             map[string]bool
+	sortKeys           []string
+	positions          [][]*string
+}
+
+func (t *recordTx) loadSelection(object string, plan *selection, warnings bool) ([]records.Row, error) {
+	obj := t.defs.Objects[object]
+	attrs := map[string][]metadata.Attribute{}
+	type scanColumn struct {
+		key           string
+		text, integer bool
+	}
+	var scanColumns []scanColumn
+	d := t.decisions[object]
+	expr := []string{"o.id::text", "COALESCE(l.version,1)", plan.mask}
+	expr = append(expr, plan.sortKeys...)
 	columns := map[string]bool{}
 	for _, a := range t.cat.Attributes(object) {
+		if plan.fields != nil && !plan.fields[a.Field] {
+			continue
+		}
 		if !d.Permits("read", metadata.AnyScope, a.Field) || !records.ReadableField(t.cat, t.actor, object, a.Field) || !t.cat.AttributeUse(object, a.Key).Visible || a.Kind == "result" {
 			continue
 		}
@@ -252,32 +287,34 @@ func (t *recordTx) projectSelection(object string, ids []string, limit, offset i
 		}
 		columns[k] = true
 		col := "o." + attr(k)
-		if a.Kind == "decimal" && !ft.Collection {
+		integer := a.Kind == "integer" && !ft.Collection
+		if integer || a.Kind == "decimal" && !ft.Collection {
 			col += "::text"
 		}
-		// Text and decimal already have their exact wire representation here.
-		directText := !ft.Collection && (a.Kind == "text" || a.Kind == "decimal")
+		// PostgreSQL emits exact integer digits. Preserve json.Number for the
+		// shared range checks without allocating a JSON decoder per cell.
+		directText := integer || !ft.Collection && (a.Kind == "text" || a.Kind == "decimal")
 		if !directText {
 			col = "to_jsonb(" + col + ")"
 		}
-		scanColumns = append(scanColumns, scanColumn{k, directText})
+		scanColumns = append(scanColumns, scanColumn{k, directText, integer})
 		expr = append(expr, col)
 	}
-	q := "SELECT " + strings.Join(expr, ",") + " FROM " + objectTable(object) + " o JOIN " + accountIdentities + " i ON i.id=o.id AND i.object_key=$1 LEFT JOIN " + lifecycle + " l ON l.id=o.id WHERE " + activeClause(object)
-	if limit == 0 {
-		q += " AND o.id=ANY(" + addArg(&args, ids) + "::text[]::uuid[])"
-	}
-	q += fmt.Sprintf(" AND (%s & %d) <> 0 ORDER BY o.id", mask, d.Scopes("read"))
-	if limit > 0 {
-		q += " LIMIT " + addArg(&args, limit) + " OFFSET " + addArg(&args, offset)
-	}
-	rows, err := t.Query(t.ctx, q, args...)
+	q := "SELECT " + strings.Join(expr, ",") + plan.tables + plan.from
+	rows, err := t.Query(t.ctx, q, plan.args...)
 	if err != nil {
 		return nil, err
 	}
 	scanned, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (recordPageRow, error) {
 		var out recordPageRow
 		dest := []any{&out.row.ID, &out.row.Version, &out.scopes}
+		if len(plan.sortKeys) > 0 {
+			position := make([]*string, len(plan.sortKeys))
+			for i := range position {
+				dest = append(dest, &position[i])
+			}
+			plan.positions = append(plan.positions, position)
+		}
 		raw := make([]json.RawMessage, len(scanColumns))
 		text := make([]*string, len(scanColumns))
 		for i, col := range scanColumns {
@@ -290,11 +327,15 @@ func (t *recordTx) projectSelection(object string, ids []string, limit, offset i
 		if err := row.Scan(dest...); err != nil {
 			return out, err
 		}
-		out.values = map[string]any{}
+		out.values = make(map[string]any, len(scanColumns))
 		for i, col := range scanColumns {
 			if col.text {
 				if text[i] != nil {
-					out.values[col.key] = *text[i]
+					if col.integer {
+						out.values[col.key] = json.Number(*text[i])
+					} else {
+						out.values[col.key] = *text[i]
+					}
 				}
 				continue
 			}
@@ -336,7 +377,7 @@ func (t *recordTx) projectSelection(object string, ids []string, limit, offset i
 	warningTargets := map[string]bool{}
 	out := make([]records.Row, 0, len(scanned))
 	for _, r := range scanned {
-		loaded := records.AuthorizedValues{}
+		loaded := make(records.AuthorizedValues, len(fields))
 		values := r.values
 		for _, field := range fields {
 			if !d.Permits("read", r.scopes, field) {

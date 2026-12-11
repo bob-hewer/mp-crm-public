@@ -1,0 +1,117 @@
+package postgres
+
+import (
+	"bytes"
+	"encoding/base64"
+	"errors"
+	"testing"
+	"testing/fstest"
+
+	"mpcrm/internal/core/records"
+)
+
+func TestRecordQuery(t *testing.T) {
+	repo, _, p := recordFixture(t, fstest.MapFS{"definition/objects/Note.json": {Data: []byte(`{"fields":{"rank":{"type":"integer"}}}`)}})
+	query, ok := any(repo).(records.QueryRepository)
+	if !ok {
+		t.Fatal("missing record query implementation")
+	}
+	ctx := t.Context()
+	for i, name := range []string{"Alpha%", "Beta", "Alpha%", "delta", "omega"} {
+		values := map[string]any{"name": name}
+		if i < 3 {
+			values["rank"] = int64(i%2 + 1)
+		}
+		if _, err := repo.Create(ctx, p, "Note", records.Change{Values: values}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	q := records.Query{Fields: []string{"name"}, Sort: []records.QuerySort{{Field: "rank", Desc: true}, {Field: "name"}}, IncludeTotal: true, Limit: 1}
+	seen := map[string]bool{}
+	for i, name := range []string{"Beta", "Alpha%", "Alpha%", "delta", "omega"} {
+		page, err := query.Query(ctx, p, "Note", q)
+		if err != nil || len(page.Items) != 1 || page.Total == nil || *page.Total != 5 {
+			t.Fatalf("page %d: %+v %v", i, page, err)
+		}
+		row := page.Items[0]
+		if seen[row.ID] || len(row.Values) != 1 || row.Values["name"] != name || (i == 4) != (page.NextCursor == "") {
+			t.Fatal(page)
+		}
+		seen[row.ID] = true
+		q.Cursor = page.NextCursor
+		if i == 0 {
+			other := q
+			other.Search = "Beta"
+			if _, err := query.Query(ctx, p, "Note", other); !errors.Is(err, records.ErrInvalid) {
+				t.Fatal(err)
+			}
+		}
+	}
+	page, err := query.Query(ctx, p, "Note", records.Query{Search: "a%", CountOnly: true})
+	if err != nil || page.Total == nil || *page.Total != 2 || len(page.Items) != 0 {
+		t.Fatal(page, err)
+	}
+	s, err := query.Search(ctx, p, records.Search{Search: "ALPHA%", Limit: 1})
+	if err != nil || len(s.Items) != 1 || s.Items[0].Object != "Note" || len(s.Items[0].Row.Values) != 1 {
+		t.Fatal(s, err)
+	}
+}
+
+func TestRecordQueryBoundaries(t *testing.T) {
+	repo, pool, p := recordFixture(t, fstest.MapFS{"definition/objects/Note.json": {Data: []byte(`{"fields":{"rank":{"type":"integer"},"body":{"type":"long_text"}}}`)}})
+	ctx := t.Context()
+	for _, q := range []records.Query{
+		{Limit: 1001}, {Fields: []string{"name", "name"}}, {Fields: []string{"bad"}},
+		{Sort: []records.QuerySort{{Field: "name"}, {Field: "name"}}}, {Cursor: "bad"}, {Search: " "},
+	} {
+		if _, err := repo.Query(ctx, p, "Note", q); !errors.Is(err, records.ErrInvalid) {
+			t.Errorf("%+v => %v", q, err)
+		}
+	}
+	for i := range 2 {
+		row, err := repo.Create(ctx, p, "Note", records.Change{Values: map[string]any{"name": "n", "rank": records.MaxSafeInteger - int64(i)}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = pool.Exec(ctx, "UPDATE "+objectTable("Note")+" SET "+attr("body")+"=repeat('x',$1) WHERE id=$2", queryPageBytes/2, row.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	q := records.Query{Limit: 2, Fields: []string{"body", "rank"}, Sort: []records.QuerySort{{Field: "rank", Desc: true}}}
+	first, err := repo.Query(ctx, p, "Note", q)
+	if err != nil || len(first.Items) != 1 || first.NextCursor == "" || first.Items[0].Values["rank"] != int64(records.MaxSafeInteger) {
+		t.Fatalf("byte bound first: %v, %d", err, len(first.Items))
+	}
+	q.Cursor = first.NextCursor
+	last, err := repo.Query(ctx, p, "Note", q)
+	if err != nil || len(last.Items) != 1 || last.NextCursor != "" || last.Items[0].ID == first.Items[0].ID {
+		t.Fatalf("byte bound last: %v, %d", err, len(last.Items))
+	}
+	if _, err = pool.Exec(ctx, "UPDATE "+objectTable("Note")+" SET "+attr("body")+"=repeat('x',$1)", queryPageBytes); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = repo.Query(ctx, p, "Note", q); !errors.Is(err, records.ErrQueryTooLarge) {
+		t.Fatal(err)
+	}
+	q = records.Query{Fields: []string{"rank"}}
+	if page, err := repo.Query(ctx, p, "Note", q); err != nil || len(page.Items) != 2 {
+		t.Fatal(err)
+	}
+}
+
+func TestCursorRejectsChangedPosition(t *testing.T) {
+	order := queryOrder{terms: []queryTerm{{cast: "bigint"}}}
+	value := "42"
+	token, err := order.encode(queryPosition{ID: records.NewID(), Values: []*string{&value}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := base64.RawURLEncoding.DecodeString(token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	changed := bytes.Replace(b, []byte(`"42"`), []byte(`"invalid"`), 1)
+	if _, err := order.decode(base64.RawURLEncoding.EncodeToString(changed)); !errors.Is(err, records.ErrInvalid) {
+		t.Fatal("corrupt cursor accepted", err)
+	}
+}

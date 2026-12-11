@@ -68,6 +68,28 @@ func TestRecordScopesPairFieldsWithTheirRows(t *testing.T) {
 	mine := values("Mine", id, refs())
 	mine["peers"] = refs(shared.ID, hidden.ID)
 	private := create("Deal", ids[2], mine)
+	// Only the owner can read titles. Use descending order so that sorting
+	// by raw values would put the hidden title first.
+	query := records.Query{Fields: []string{}, Sort: []records.QuerySort{{Field: "name", Desc: true}}, Limit: 1, IncludeTotal: true}
+	firstPage, err := repo.Query(ctx, actor, "Deal", query)
+	if err != nil || len(firstPage.Items) != 1 || firstPage.Items[0].ID != private.ID || len(firstPage.Items[0].Values) != 0 || firstPage.Total == nil || *firstPage.Total != 2 || firstPage.NextCursor == "" {
+		t.Fatalf("first authorized page: %+v %v", firstPage, err)
+	}
+	query.Cursor = firstPage.NextCursor
+	secondPage, err := repo.Query(ctx, actor, "Deal", query)
+	if err != nil || len(secondPage.Items) != 1 || secondPage.Items[0].ID != shared.ID || secondPage.NextCursor != "" {
+		t.Fatalf("second authorized page: %+v %v", secondPage, err)
+	}
+	for _, term := range []string{"Shared", "Hidden"} {
+		found, err := repo.Search(ctx, actor, records.Search{Search: term})
+		if err != nil || len(found.Items) != 0 {
+			t.Fatalf("searched inaccessible title: %+v %v", found, err)
+		}
+	}
+	count, err := repo.Query(ctx, actor, "Deal", records.Query{FilterText: `not name = "Hidden"`, CountOnly: true})
+	if err != nil || count.Total == nil || *count.Total != 1 {
+		t.Fatalf("hidden field influenced count: %+v %v", count, err)
+	}
 	rows, err := repo.List(ctx, actor, "Deal", 1, 0)
 	if err != nil || len(rows) != 1 || rows[0].ID != shared.ID {
 		t.Fatalf("scope before limit: %#v %v", rows, err)

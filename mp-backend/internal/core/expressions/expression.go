@@ -1,0 +1,208 @@
+// Package expressions parses conditions once for both SQL queries and local
+// evaluation. A consumer resolves paths and authorizes their use in its context.
+package expressions
+
+import (
+	"encoding/json"
+	"regexp"
+	"strings"
+
+	"mpcrm/internal/core/records"
+	"mpcrm/internal/utils/jsonutil"
+)
+
+const (
+	maxFilterBytes  = 16 << 10
+	maxFilterDepth  = 10
+	maxFilterNodes  = 64
+	maxLiteralItems = 2048
+)
+
+// Node is either a logical group with Args or a comparison with a left Field.
+// The right operand is a literal, a path on this row or a source record path.
+type Node struct {
+	Op        string
+	Args      []*Node
+	Field     string
+	Value     any
+	Reference string
+	Source    string
+}
+
+var pathPattern = regexp.MustCompile(`^[a-z][a-zA-Z0-9]{0,127}(?:\.[a-z][a-zA-Z0-9]{0,127})*$`)
+
+func validPath(path string) bool {
+	return strings.Count(path, ".") <= MaxHops && pathPattern.MatchString(path)
+}
+
+// Parse accepts the visual editor's JSON or its textual equivalent. An absent
+// condition has no tree. Binding the field types happens after path resolution.
+func Parse(raw json.RawMessage, text string) (*Node, error) {
+	if len(raw) == 0 && text == "" {
+		return nil, nil
+	}
+	if len(raw)+len(text) > maxFilterBytes || len(raw) > 0 && text != "" {
+		return nil, records.ErrInvalid
+	}
+	var root map[string]any
+	var err error
+	if text != "" {
+		root, err = parseFilterText(text)
+	} else {
+		root, err = jsonutil.ParseObject(raw)
+	}
+	if err != nil {
+		return nil, records.ErrInvalid
+	}
+	var nodes int
+	return parseNode(root, 1, &nodes)
+}
+
+func parseNode(m map[string]any, depth int, nodes *int) (*Node, error) {
+	(*nodes)++
+	if depth > maxFilterDepth || *nodes > maxFilterNodes {
+		return nil, records.ErrInvalid
+	}
+	n := new(Node)
+	n.Op, _ = m["op"].(string)
+	switch n.Op {
+	case "and", "or", "not":
+		children, _ := m["args"].([]any)
+		if len(m) != 2 || len(children) == 0 || n.Op == "not" && len(children) != 1 {
+			return nil, records.ErrInvalid
+		}
+		for _, child := range children {
+			raw, _ := child.(map[string]any)
+			arg, err := parseNode(raw, depth+1, nodes)
+			if err != nil {
+				return nil, err
+			}
+			n.Args = append(n.Args, arg)
+		}
+		return n, nil
+	case "eq", "ne", "lt", "lte", "gt", "gte", "contains", "startsWith", "has", "isNull", "oneOf", "notOneOf", "notContains":
+	default:
+		return nil, records.ErrInvalid
+	}
+	n.Field, _ = m["field"].(string)
+	if !validPath(n.Field) {
+		return nil, records.ErrInvalid
+	}
+	if n.Op == "isNull" {
+		if len(m) != 2 {
+			return nil, records.ErrInvalid
+		}
+		return n, nil
+	}
+	if len(m) != 3 {
+		return nil, records.ErrInvalid
+	}
+	switch v := m["value"].(type) {
+	case map[string]any:
+		n.Reference, _ = v["field"].(string)
+		n.Source, _ = v["source"].(string)
+		if len(v) != 1 || !(validPath(n.Reference) || validPath(n.Source)) || n.Op == "has" {
+			return nil, records.ErrInvalid
+		}
+	case []any:
+		if n.Op != "oneOf" && n.Op != "notOneOf" || len(v) > maxLiteralItems {
+			return nil, records.ErrInvalid
+		}
+		for _, item := range v {
+			switch item.(type) {
+			case bool, string, json.Number:
+			default:
+				return nil, records.ErrInvalid
+			}
+		}
+		n.Value = v
+	case bool, string, json.Number:
+		if n.Op == "oneOf" || n.Op == "notOneOf" {
+			return nil, records.ErrInvalid
+		}
+		n.Value = v
+	default:
+		return nil, records.ErrInvalid
+	}
+	return n, nil
+}
+
+// Validate binds a comparison to field kinds before either executor runs.
+// The right kind of isNull is empty. Numeric promotion is never implicit.
+func Validate(op, leftKind, rightKind string) error {
+	if item, ok := strings.CutSuffix(leftKind, "[]"); ok {
+		if (op == "contains" || op == "notContains") && item == rightKind {
+			return Validate("eq", item, rightKind)
+		}
+		return records.ErrInvalid
+	}
+	switch leftKind {
+	case "relation":
+		if op == "has" && rightKind == "uuid" {
+			return nil
+		}
+		return records.ErrInvalid
+	case "text", "date", "datetime", "decimal", "integer", "boolean", "uuid":
+	default:
+		return records.ErrInvalid
+	}
+	if (op == "oneOf" || op == "notOneOf") && rightKind == leftKind+"[]" {
+		return nil
+	}
+	if op == "isNull" && rightKind == "" {
+		return nil
+	}
+	if leftKind != rightKind {
+		return records.ErrInvalid
+	}
+	switch op {
+	case "eq", "ne":
+		return nil
+	case "lt", "lte", "gt", "gte":
+		if leftKind != "boolean" && leftKind != "uuid" {
+			return nil
+		}
+	case "startsWith", "contains":
+		if leftKind == "text" {
+			return nil
+		}
+	}
+	return records.ErrInvalid
+}
+
+// Literal validates the operand with the same representation as record values.
+// Only an accessible field can evaluate to null. The syntax uses isNull.
+func Literal(op, kind string, raw any) (any, error) {
+	rightKind := kind
+	switch op {
+	case "has":
+		rightKind = "uuid"
+	case "oneOf", "notOneOf":
+		rightKind = kind + "[]"
+	case "contains", "notContains":
+		rightKind = strings.TrimSuffix(kind, "[]")
+	}
+	if err := Validate(op, kind, rightKind); err != nil {
+		return nil, err
+	}
+	if item, ok := strings.CutSuffix(rightKind, "[]"); ok {
+		values, ok := raw.([]any)
+		if !ok || len(values) > maxLiteralItems {
+			return nil, records.ErrInvalid
+		}
+		normalized := make([]any, len(values))
+		for i, x := range values {
+			value, ok := records.QueryScalar(item, x)
+			if !ok || value == nil {
+				return nil, records.ErrInvalid
+			}
+			normalized[i] = value
+		}
+		return normalized, nil
+	}
+	v, ok := records.QueryScalar(rightKind, raw)
+	if !ok || v == nil {
+		return nil, records.ErrInvalid
+	}
+	return v, nil
+}

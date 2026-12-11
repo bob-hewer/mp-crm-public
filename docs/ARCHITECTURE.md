@@ -55,6 +55,8 @@ The [web IAM adapter](../mp-backend/internal/api/web/session.go) uses the Postgr
 | `GET /api/web/iam/session` | Describe the authenticated browser session with `subjectId` and `csrfToken`. Read-only requests do not require an Origin header. |
 | `POST /api/web/iam/logout` | Require the session cookie, a trusted origin and its CSRF header. Return 204 and expire the cookie only after IAM confirms server-side revocation. |
 
+For table reads, start with [query planning and pagination](architecture/QUERIES.md#go-record-queries), the [two HTTP contracts](architecture/QUERY_API_GO.md) and [filter syntax and semantics](architecture/QUERY_FILTERS_GO.md). Both adapters authorize a read even though the query body uses POST. Browser request-forgery checks still apply.
+
 Generate an offline OpenAPI 3.1 description for the Go browser routes from `mp-backend`:
 
 ```sh
