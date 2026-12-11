@@ -54,6 +54,61 @@ func expectExit(t *testing.T, ctx context.Context, dir string, want int, args ..
 	return string(output)
 }
 
+type statusData struct {
+	InstanceID       string
+	ApplicationState string
+	PID              int
+	ProtocolVersion  int
+}
+
+func statusResult(t *testing.T, raw string) statusData {
+	t.Helper()
+	var status statusData
+	ended := false
+	for _, line := range strings.Split(strings.TrimSuffix(raw, "\n"), "\n") {
+		var frame struct {
+			Type     string
+			ExitCode *int
+			Data     statusData
+		}
+		if err := json.Unmarshal([]byte(line), &frame); err != nil || ended {
+			t.Fatalf("invalid status stream: %q", raw)
+		}
+		switch frame.Type {
+		case "output", "item":
+		case "result":
+			if frame.ExitCode == nil || *frame.ExitCode != 0 {
+				t.Fatalf("failed status: %s", line)
+			}
+			ended, status = true, frame.Data
+		default:
+			t.Fatalf("unexpected status frame: %s", line)
+		}
+	}
+	if !ended {
+		t.Fatalf("missing status result: %q", raw)
+	}
+	return status
+}
+
+func TestCobraLocalActionsNeedNoRuntime(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "never-created")
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	for _, args := range [][]string{nil, {"--help"}, {"help", "echo"}, {"completion", "bash"}, {"--version"}, {"__complete", "ec"}} {
+		if out := expectExit(t, ctx, dir, 0, args...); strings.TrimSpace(out) == "" {
+			t.Fatalf("no output: %v", args)
+		}
+	}
+	expectExit(t, ctx, dir, 2, "echo", "--count", "bad", "-t", "hello")
+	if out := expectExit(t, ctx, dir, 1, "echo", "-t", "hello"); !strings.Contains(out, "mpcrm start") {
+		t.Fatalf("missing start hint: %s", out)
+	}
+	if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("local action created runtime: %v", err)
+	}
+}
+
 // A held lock distinguishes an unavailable control socket from a stopped instance.
 func TestStatusDuringStartup(t *testing.T) {
 	dir := t.TempDir()
@@ -91,14 +146,10 @@ func TestDetachedLifecycleAndClientSignals(t *testing.T) {
 		t.Fatalf("offline status: %q", got)
 	}
 	raw := expectExit(t, ctx, dir, 0, "--output", "ndjson", "status")
-	var offline struct {
-		Type string
-		OK   bool
-		Data struct{ ApplicationState string }
-	}
-	if err := json.Unmarshal([]byte(raw), &offline); err != nil || offline.Type != "result" || !offline.OK || offline.Data.ApplicationState != "stopped" {
+	if offline := statusResult(t, raw); offline.ApplicationState != "stopped" {
 		t.Fatalf("invalid offline status: %q", raw)
 	}
+
 	if _, err := os.Stat(filepath.Join(dir, "daemon.lock")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("offline CLI created a lock: %v", err)
 	}
@@ -132,21 +183,31 @@ func TestDetachedLifecycleAndClientSignals(t *testing.T) {
 		t.Fatal(first.output)
 	}
 	status := expectExit(t, ctx, dir, 0, "--output", "ndjson", "status")
-	var snapshot struct {
-		Type string
-		OK   bool
-		Data struct {
-			InstanceID       string
-			ApplicationState string
-
-			PID int
-		}
-	}
-	if err := json.Unmarshal([]byte(status), &snapshot); err != nil {
-		t.Fatal(err, status)
-	}
-	if snapshot.Type != "result" || !snapshot.OK || snapshot.Data.InstanceID == "" || snapshot.Data.ApplicationState != "ready" || snapshot.Data.PID <= 0 {
+	snapshot := statusResult(t, status)
+	if snapshot.InstanceID == "" || snapshot.ApplicationState != "ready" || snapshot.PID <= 0 || snapshot.ProtocolVersion != 3 {
 		t.Fatalf("unexpected status: %s", status)
+	}
+
+	// Each request gets fresh Cobra flags and its own output stream.
+	type echoRun struct {
+		text, output string
+		count        int
+		err          error
+	}
+	echoes := make(chan echoRun, 6)
+	for i := 1; i <= 6; i++ {
+		go func(n int) {
+			text := "--quoted α " + strconv.Itoa(n)
+			b, err := process(ctx, dir, "echo", "-t", text, "-n", strconv.Itoa(n), "--interval-ms", "1").CombinedOutput()
+			echoes <- echoRun{text, string(b), n, err}
+		}(i)
+	}
+	for range 6 {
+		got := <-echoes
+		want := strings.Repeat(got.text+"\n", got.count) + "Items sent: " + strconv.Itoa(got.count) + "\n"
+		if got.err != nil || got.output != want {
+			t.Fatalf("concurrent echo %d: %q, %v", got.count, got.output, got.err)
+		}
 	}
 
 	for _, sig := range []syscall.Signal{syscall.SIGINT, syscall.SIGTERM} {
@@ -162,7 +223,7 @@ func TestDetachedLifecycleAndClientSignals(t *testing.T) {
 		}
 		reader := bufio.NewReader(stdout)
 		firstEvent, err := reader.ReadString('\n')
-		if err != nil || !strings.Contains(firstEvent, `"event":"item"`) {
+		if err != nil || !strings.Contains(firstEvent, `"type":"item"`) {
 			echo.Process.Kill()
 			echo.Wait()
 			t.Fatalf("missing first event: %q, %v", firstEvent, err)
@@ -173,7 +234,7 @@ func TestDetachedLifecycleAndClientSignals(t *testing.T) {
 		if code := exitCode(echo.Wait()); code != 128+int(sig) {
 			t.Fatalf("signal %v: exit %d: %s", sig, code, diagnostic.String())
 		}
-		if current := expectExit(t, ctx, dir, 0, "--output", "ndjson", "status"); !strings.Contains(current, snapshot.Data.InstanceID) {
+		if current := expectExit(t, ctx, dir, 0, "--output", "ndjson", "status"); !strings.Contains(current, snapshot.InstanceID) {
 			t.Fatal("instance identity changed", current)
 		}
 	}
@@ -181,7 +242,7 @@ func TestDetachedLifecycleAndClientSignals(t *testing.T) {
 	if got := expectExit(t, ctx, dir, 0, "echo", "-t", "hello", "-n", "1"); got != "hello\nItems sent: 1\n" {
 		t.Fatalf("echo did not end normally: %q", got)
 	}
-	if current := expectExit(t, ctx, dir, 0, "--output", "ndjson", "status"); !strings.Contains(current, snapshot.Data.InstanceID) {
+	if current := expectExit(t, ctx, dir, 0, "--output", "ndjson", "status"); !strings.Contains(current, snapshot.InstanceID) {
 		t.Fatalf("End stopped or replaced the server: %s", current)
 	}
 	progress := expectExit(t, ctx, dir, 0, "shutdown")
@@ -191,12 +252,12 @@ func TestDetachedLifecycleAndClientSignals(t *testing.T) {
 	deadline := time.Now().Add(4 * time.Second)
 	for time.Now().Before(deadline) {
 		_, sockErr := os.Stat(filepath.Join(dir, "control.sock"))
-		if errors.Is(sockErr, os.ErrNotExist) && processExited(snapshot.Data.PID) {
+		if errors.Is(sockErr, os.ErrNotExist) && processExited(snapshot.PID) {
 			return
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	t.Fatalf("PID %d or socket still active after shutdown", snapshot.Data.PID)
+	t.Fatalf("PID %d or socket still active after shutdown", snapshot.PID)
 }
 
 // Container init may defer collecting an orphan's exit status.

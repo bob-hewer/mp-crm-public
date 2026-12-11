@@ -12,33 +12,7 @@ import (
 	"time"
 )
 
-func TestChildArgumentsSelectForegroundWhenCommandDefaultsChange(t *testing.T) {
-	c := newCommands()
-	start, _ := c.Command("start")
-	detach := start.Params["detach"]
-	detach.Default = true
-	detach.CLI.Flags = []string{"--background"}
-	start.Params["detach"] = detach
-	c.entries["start"] = &start
-	output := c.globals["output"]
-	output.Default = "ndjson"
-	c.globals["output"] = output
-	// The service only becomes ready if re-execution parses as foreground start.
-	args, err := c.ForegroundArgs("/tmp/example-instance")
-	if err != nil {
-		t.Fatal(err)
-	}
-	launch, err := Parse(c, args)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if launch.Command != "start" || launch.Params["detach"] != false || launch.Globals["runtimeDir"] != "/tmp/example-instance" || launch.Globals["output"] != "text" {
-		t.Fatalf("child arguments %s: %+v", args, launch)
-	}
-}
-
 func TestInterruptedStartupReapsItsUnreadyChild(t *testing.T) {
-	c := newCommands()
 	dir := privateDir(t)
 	// Simulate an executable still initializing, before it creates a listener.
 	script := filepath.Join(dir, "slow-start")
@@ -51,7 +25,7 @@ func TestInterruptedStartupReapsItsUnreadyChild(t *testing.T) {
 	defer interrupt()
 	exited := make(chan error, 1)
 	go func() {
-		_, err := detach(ctx, c, filepath.Join(dir, "control.sock"), filepath.Join(dir, "app.log"), script)
+		_, err := detach(ctx, filepath.Join(dir, "control.sock"), filepath.Join(dir, "app.log"), script)
 		exited <- err
 	}()
 	var pid int

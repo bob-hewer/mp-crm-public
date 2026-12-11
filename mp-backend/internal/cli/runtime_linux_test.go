@@ -22,12 +22,12 @@ func privateDir(t *testing.T) string {
 func TestSingletonPreservesOtherListenersAndFiles(t *testing.T) {
 	dir := privateDir(t)
 	socket := filepath.Join(dir, "control.sock")
-	lock, listener, err := listenPrivate(socket)
+	lock, listener, err := ListenPrivate(socket)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer lock.Close()
-	if _, _, err := listenPrivate(socket); !errors.Is(err, ErrAlreadyRunning) {
+	if _, _, err := ListenPrivate(socket); !errors.Is(err, ErrAlreadyRunning) {
 		t.Fatalf("duplicate listener: %v", err)
 	}
 	peer, err := net.Dial("unix", socket)
@@ -43,7 +43,7 @@ func TestSingletonPreservesOtherListenersAndFiles(t *testing.T) {
 	if err := os.WriteFile(socket, []byte("preserve"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := listenPrivate(socket); err == nil {
+	if _, _, err := ListenPrivate(socket); err == nil {
 		t.Fatal("regular file replaced")
 	}
 	content, err := os.ReadFile(socket)
@@ -53,6 +53,9 @@ func TestSingletonPreservesOtherListenersAndFiles(t *testing.T) {
 }
 
 func TestRuntimeRejectsUnsafeExistingPaths(t *testing.T) {
+	if _, err := ResolveSocket("relative"); err == nil {
+		t.Fatal("relative override accepted")
+	}
 	dir := privateDir(t)
 	other := filepath.Join(dir, "other")
 	if err := os.Mkdir(other, 0700); err != nil {
@@ -86,13 +89,13 @@ func TestOnlyAnUnboundSocketIsReplaced(t *testing.T) {
 	}
 	defer original.Close()
 	original.SetUnlinkOnClose(false)
-	if _, _, err := listenPrivate(socket); !errors.Is(err, ErrAlreadyRunning) {
+	if _, _, err := ListenPrivate(socket); !errors.Is(err, ErrAlreadyRunning) {
 		t.Fatalf("unlocked live listener: %v", err)
 	}
 	if err := original.Close(); err != nil {
 		t.Fatal(err)
 	}
-	lock, listener, err := listenPrivate(socket)
+	lock, listener, err := ListenPrivate(socket)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -144,7 +147,7 @@ func TestInstanceActiveReadsTheExistingLock(t *testing.T) {
 	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("probe created a lock: %v", err)
 	}
-	lock, listener, err := listenPrivate(socket)
+	lock, listener, err := ListenPrivate(socket)
 	if err != nil {
 		t.Fatal(err)
 	}

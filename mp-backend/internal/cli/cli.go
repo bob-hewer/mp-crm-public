@@ -1,4 +1,4 @@
-// Package cli selects the process mode and owns command input, transport and output.
+// Package cli builds the local command line and executes one remote Cobra tree per request.
 package cli
 
 import (
@@ -6,105 +6,140 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
+
+	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 )
 
-// Current represents the role of this process for one invocation.
-type Current interface {
-	run(context.Context) (int, error)
-	response(context.Context, Event) error
-	end(context.Context, Reply, int) error
-}
-
-type CLI struct {
-	Current     Current
-	commands    *commands
-	console     *log.Logger
-	diagnostics io.Writer
-}
-
-// New selects the mode before App initializes any server-only services.
-// A detached start is a client invocation. Its child re-enters here with foreground arguments.
-func New(args []string, out, diagnostics io.Writer) (*CLI, error) {
-	registry := newCommands()
-	in, err := Parse(registry, args)
-	if err != nil {
-		return nil, &usageError{fmt.Errorf("%w\nRun '%s help' for usage.", err, registry.CLI().Name)}
-	}
-	c := &CLI{commands: registry, diagnostics: diagnostics}
-	var socket string
-	if !in.Help {
-		dir, _ := in.Globals["runtimeDir"].(string)
-		socket, err = ResolveSocket(dir)
-		if err != nil {
-			return nil, err
-		}
-	}
-	// Parse has validated and normalized detach to a bool, including its default.
-	if !in.Help && in.Command == start.name && in.Params["detach"] == false {
-		c.console = log.New(diagnostics, "", log.LstdFlags)
-		server := newServerMode(c, socket)
-		c.Current = server
-		if err := server.subscribe(); err != nil {
-			return nil, err
-		}
-	} else {
-		c.Current = newClientMode(in, socket, registry, out)
-	}
-	return c, nil
-}
-
-func (c *CLI) Run() int {
-	ctx, stop := commandContext()
-	defer stop()
-	code, err := c.Current.run(ctx)
-	if err != nil {
-		fmt.Fprintln(c.diagnostics, err)
-	}
-	return code
-}
-
-type usageError struct{ error }
-
-// ExitCode maps invalid input and command failures to process exit codes.
-func ExitCode(err error) int {
+// UsageError marks input checks performed by a service adapter inside RunE.
+// Cobra's own argument and flag errors are classified by execute.
+func UsageError(err error) error {
 	if err == nil {
-		return 0
+		return nil
 	}
-	var usage *usageError
-	if errors.As(err, &usage) {
-		return 2
-	}
-	var failure *CommandError
-	if errors.As(err, &failure) {
-		return failure.ExitCode()
-	}
-	return 1
+	return &CommandError{Code: "INVALID_USAGE", Message: err.Error(), ExitCode: 2}
 }
 
-// Subscribe attaches a service method while the server is being configured.
-// The command fixes the argument type at compile time. The adapter converts
-// validated wire parameters once, before invoking the typed subscriber.
-func (c *CLI) Subscribe[T any](command Command[T], handler Handler[T]) error {
-	server, ok := c.Current.(*Server)
-	if !ok {
-		return errors.New("only the server can subscribe to commands")
+func commandRoot(args []string, out, diag io.Writer) *cobra.Command {
+	root := &cobra.Command{Use: "mpcrm", Short: "Manage the MP CRM application", SilenceErrors: true, SilenceUsage: true}
+	root.SetArgs(append([]string{}, args...)) // A nil slice makes Cobra read the process arguments.
+	root.SetOut(out)
+	root.SetErr(diag)
+	return root
+}
+
+// RunRemote accepts fresh module commands already bound to the server's live
+// services. Client-only help, bootstrap and shell-completion paths are excluded.
+func RunRemote(ctx context.Context, args []string, out, diag io.Writer, modules []*cobra.Command) error {
+	root := commandRoot(args, out, diag)
+	root.CompletionOptions.DisableDefaultCmd = true
+	if err := addModules(root, modules); err != nil {
+		return err
 	}
-	spec, ok := c.commands.entries[command.name]
-	if !ok || spec.Execution != "remote" {
-		return fmt.Errorf("unknown remote command %q", command.name)
+	// Look up an actual service operation before Execute installs Cobra's
+	// implicit help and completion commands. A bare group is local help.
+	target, _, err := root.Find(args)
+	if err != nil {
+		return UsageError(err)
 	}
-	if spec != command.spec {
-		return fmt.Errorf("command %q refers to a different declaration", command.name)
+	if target == root || !target.Runnable() {
+		return UsageError(errors.New("expected a remote service command"))
 	}
-	if command.decode == nil || handler == nil {
-		return fmt.Errorf("missing decoder or handler for %q", command.name)
+	askedForHelp := false
+	target.SetHelpFunc(func(*cobra.Command, []string) { askedForHelp = true })
+	checkArgs := target.Args
+	target.Args = func(cmd *cobra.Command, values []string) error {
+		if cmd.Flags().Changed("help") {
+			return errors.New("help is available only in the local CLI")
+		}
+		if checkArgs != nil {
+			return checkArgs(cmd, values)
+		}
+		return nil
 	}
-	return server.dispatcher.subscribe(command.name, func(ctx context.Context, params map[string]any) error {
-		args, err := command.decode(params)
-		if err != nil {
+	err = execute(ctx, root)
+	if askedForHelp {
+		return UsageError(errors.New("help is available only in the local CLI"))
+	}
+	return err
+}
+
+func addModules(root *cobra.Command, modules []*cobra.Command) error {
+	// These local names exist even when the RPC root omits their implementations.
+	names := map[string]bool{"start": true, "help": true, "completion": true, "version": true, cobra.ShellCompRequestCmd: true, cobra.ShellCompNoDescRequestCmd: true}
+	for _, module := range modules {
+		if err := checkModule(module, names); err != nil {
 			return err
 		}
-		return handler(ctx, args)
+		root.AddCommand(module)
+	}
+	return nil
+}
+
+func checkModule(cmd *cobra.Command, siblings map[string]bool) error {
+	if cmd == nil {
+		return errors.New("nil service command")
+	}
+	for _, name := range append([]string{cmd.Name()}, cmd.Aliases...) {
+		if name == "" || siblings[name] {
+			return fmt.Errorf("invalid or conflicting command name %q", name)
+		}
+		siblings[name] = true
+	}
+	for _, flags := range []*pflag.FlagSet{cmd.Flags(), cmd.PersistentFlags()} {
+		for _, name := range []string{"runtime-dir", "output", "help", "version"} {
+			if flags.Lookup(name) != nil {
+				return fmt.Errorf("service command %q declares reserved flag --%s", cmd.CommandPath(), name)
+			}
+		}
+		if flags.ShorthandLookup("h") != nil {
+			return fmt.Errorf("service command %q declares reserved flag -h", cmd.CommandPath())
+		}
+	}
+	children := make(map[string]bool)
+	for _, child := range cmd.Commands() {
+		if err := checkModule(child, children); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func visitCommands(cmd *cobra.Command, visit func(*cobra.Command)) {
+	visit(cmd)
+	for _, child := range cmd.Commands() {
+		visitCommands(child, visit)
+	}
+}
+
+// Cobra returns ordinary errors both for invalid input and for failed
+// actions and hooks. Only errors originating inside a callback belong to the
+// operation. A successful pre-hook can still be followed by a missing flag.
+func execute(ctx context.Context, root *cobra.Command) error {
+	serviceFailed := false
+	wrap := func(fn func(*cobra.Command, []string) error) func(*cobra.Command, []string) error {
+		if fn == nil {
+			return nil
+		}
+		return func(c *cobra.Command, args []string) error {
+			err := fn(c, args)
+			if err != nil {
+				serviceFailed = true
+			}
+			return err
+		}
+	}
+	visitCommands(root, func(cmd *cobra.Command) {
+		cmd.PreRunE = wrap(cmd.PreRunE)
+		cmd.PersistentPreRunE = wrap(cmd.PersistentPreRunE)
+		cmd.RunE = wrap(cmd.RunE)
+		cmd.PostRunE = wrap(cmd.PostRunE)
+		cmd.PersistentPostRunE = wrap(cmd.PersistentPostRunE)
 	})
+	err := root.ExecuteContext(ctx)
+	var domain *CommandError
+	if err != nil && !serviceFailed && !errors.As(err, &domain) && ctx.Err() == nil {
+		return UsageError(err)
+	}
+	return err
 }

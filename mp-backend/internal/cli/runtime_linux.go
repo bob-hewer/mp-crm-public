@@ -13,6 +13,9 @@ import (
 // ResolveSocket validates an existing instance directory without creating it.
 // Read-only commands such as status must never initialize an instance.
 func ResolveSocket(override string) (string, error) {
+	if override != "" && !filepath.IsAbs(override) {
+		return "", errors.New("--runtime-dir must be absolute")
+	}
 	dir := override
 	if dir == "" {
 		if base := os.Getenv("XDG_RUNTIME_DIR"); base != "" {
@@ -110,7 +113,7 @@ func InstanceActive(socket string) (bool, error) {
 	return false, err
 }
 
-func listenPrivate(socket string) (*os.File, net.Listener, error) {
+func ListenPrivate(socket string) (*os.File, net.Listener, error) {
 	dir := filepath.Dir(socket)
 	if err := ensureDirectory(dir); err != nil {
 		return nil, nil, err

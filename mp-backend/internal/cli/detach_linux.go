@@ -13,21 +13,21 @@ import (
 
 // Detach transfers ownership of a child only after status identifies that
 // exact process. Failed starts may signal this child, never a PID from status.
-func Detach(ctx context.Context, c *commands, socket string) (string, error) {
+func Detach(ctx context.Context, socket string) (string, error) {
 	dir := filepath.Dir(socket)
 	logPath := filepath.Join(dir, "app.log")
 	exe, err := os.Executable()
 	if err != nil {
 		return "", fmt.Errorf("resolve executable (log %s): %w", logPath, err)
 	}
-	msg, err := detach(ctx, c, socket, logPath, exe)
+	msg, err := detach(ctx, socket, logPath, exe)
 	if err != nil {
 		return "", fmt.Errorf("start application (log %s): %w", logPath, err)
 	}
 	return msg, nil
 }
 
-func detach(ctx context.Context, c *commands, socket, logPath, exe string) (string, error) {
+func detach(ctx context.Context, socket, logPath, exe string) (string, error) {
 	startup, finish := context.WithTimeout(ctx, startupTimeout)
 	defer finish()
 	dir := filepath.Dir(socket)
@@ -37,11 +37,7 @@ func detach(ctx context.Context, c *commands, socket, logPath, exe string) (stri
 	if err := startup.Err(); err != nil {
 		return "", err
 	}
-	args, err := c.ForegroundArgs(dir)
-	if err != nil {
-		return "", err
-	}
-	cmd := exec.Command(exe, args...)
+	cmd := exec.Command(exe, "--runtime-dir", dir, "start")
 	cmd.Env = append(os.Environ(), "MPCRM_DETACHED_START=1")
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	// A nil Cmd.Stdin reads from the null device.
@@ -65,7 +61,7 @@ func detach(ctx context.Context, c *commands, socket, logPath, exe string) (stri
 		close(exited)
 		cancelProbe()
 	}()
-	status, err := readyInstance(probe, c, socket, cmd.Process.Pid)
+	status, err := readyInstance(probe, socket, cmd.Process.Pid)
 	err = errors.Join(err, closeErr)
 	select {
 	case <-exited:
@@ -88,10 +84,14 @@ func detach(ctx context.Context, c *commands, socket, logPath, exe string) (stri
 	return fmt.Sprintf("Application ready (PID %d, instance %s). Log: %s", cmd.Process.Pid, status, logPath), nil
 }
 
-func readyInstance(ctx context.Context, c *commands, socket string, pid int) (string, error) {
-	client := newClient(socket, c)
+func readyInstance(ctx context.Context, socket string, pid int) (string, error) {
+	client := NewClient(socket)
+	cwd, err := os.Getwd()
+	if err != nil {
+		return "", err
+	}
 	for {
-		instance, err := client.Instance(ctx)
+		instance, err := instanceStatus(ctx, client, cwd)
 		if err == nil {
 			if instance.PID != int64(pid) {
 				return "", ErrAlreadyRunning
@@ -120,7 +120,7 @@ func terminateChild(child *os.Process, exited <-chan struct{}) error {
 	select {
 	case <-exited:
 		return nil
-	case <-time.After(shutdownGrace):
+	case <-time.After(10 * time.Second):
 	}
 	if err := child.Kill(); err != nil && !errors.Is(err, os.ErrProcessDone) {
 		return fmt.Errorf("cannot terminate child PID %d: %w", child.Pid, errors.Join(signalErr, err))

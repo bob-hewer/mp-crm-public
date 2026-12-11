@@ -6,18 +6,41 @@ import (
 	"io"
 )
 
-// Render writes events immediately. A terminal without a message simply ends
-// the stream, whereas an empty intermediate message is a valid line of output.
-func Render(out io.Writer, mode string) func(Event) error {
+type checkedWriter struct{ io.Writer }
+
+func (w checkedWriter) Write(p []byte) (int, error) {
+	n, err := w.Writer.Write(p)
+	if err == nil && n != len(p) {
+		err = io.ErrShortWrite
+	}
+	return n, err
+}
+
+// Render forwards protocol frames synchronously. In text mode Client.Call
+// returns the terminal error to the caller for one diagnostic.
+func Render(out, diag io.Writer, mode string) func(Frame) error {
+	out, diag = checkedWriter{out}, checkedWriter{diag}
 	enc := json.NewEncoder(out)
-	return func(e Event) error {
+	return func(f Frame) error {
 		if mode == "ndjson" {
-			return enc.Encode(e)
+			return enc.Encode(f)
 		}
-		if e.Error != nil || (e.Type == "result" && e.Message == "") {
+		switch f.Type {
+		case "output":
+			dest := out
+			if f.Stream == "stderr" {
+				dest = diag
+			}
+			_, err := io.WriteString(dest, f.Text)
+			return err
+		case "item":
+			if f.hasText || f.Text != "" {
+				_, err := fmt.Fprintln(out, f.Text)
+				return err
+			}
+			return enc.Encode(f.Data)
+		default:
 			return nil
 		}
-		_, err := fmt.Fprintln(out, e.Message)
-		return err
 	}
 }

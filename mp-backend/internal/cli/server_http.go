@@ -5,24 +5,40 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"mime"
 	"net/http"
+	"path/filepath"
+	"strings"
 	"time"
+	"unicode/utf8"
 )
 
-// newServer limits the request read, while streaming responses use fresh
-// per-frame deadlines. A command may legitimately stay silent for a long time.
-func newServer(h http.Handler) *http.Server {
-	return &http.Server{Handler: h, ReadHeaderTimeout: requestTimeout, ReadTimeout: requestTimeout, MaxHeaderBytes: 64 << 10}
+type executeFunc = func(context.Context, Request, io.Writer, io.Writer) error
+type admitFunc = func(context.Context, Request) (context.Context, func(), error)
+
+type commandHTTP struct {
+	execute executeFunc
+	admit   admitFunc
+	logs    *log.Logger
+	limits  transportLimits
 }
 
-type response struct {
+func NewHTTPServer(execute executeFunc, admit admitFunc, logs *log.Logger) *http.Server {
+	if logs == nil {
+		logs = log.Default()
+	}
+	h := &commandHTTP{execute: execute, admit: admit, logs: logs, limits: defaultLimits}
+	return &http.Server{Handler: h, ReadHeaderTimeout: h.limits.read, ReadTimeout: h.limits.read, MaxHeaderBytes: 64 << 10, ErrorLog: logs}
+}
+
+type frameWriter struct {
 	w          http.ResponseWriter
 	controller *http.ResponseController
 	budget     time.Duration
 }
 
-func (r response) flush(status int, frame []byte) error {
+func (r frameWriter) flush(status int, frame []byte) error {
 	if err := r.controller.SetWriteDeadline(time.Now().Add(r.budget)); err != nil {
 		return err
 	}
@@ -44,99 +60,129 @@ func (r response) flush(status int, frame []byte) error {
 	return r.controller.SetWriteDeadline(time.Time{})
 }
 
-func (r response) reject(status int, code, message string) {
-	frame, err := frameBytes(failure(code, message))
+func (r frameWriter) reject(status int, e *CommandError) {
+	frame, err := frameBytes(failure(e.Code, e.Message, ExitCode(e)))
 	if err != nil {
-		frame, _ = frameBytes(failure("INTERNAL_ERROR", "Command failed internally"))
+		frame, _ = frameBytes(failure("INTERNAL_ERROR", "Command failed internally", 1))
 	}
 	_ = r.flush(status, frame)
 }
 
-type request struct {
-	ProtocolVersion int            `json:"protocolVersion"`
-	Command         string         `json:"command"`
-	Params          map[string]any `json:"params"`
+func invalidRequest(message string) *CommandError {
+	return &CommandError{Code: "INVALID_REQUEST", Message: message, ExitCode: 1}
 }
 
-func decodeRequest(raw []byte) (request, error) {
+func (req Request) validate() error {
+	if req.Version < 1 || req.Args == nil {
+		return errors.New("expected a positive version and an args array")
+	}
+	if !filepath.IsAbs(req.Cwd) || !utf8.ValidString(req.Cwd) || strings.ContainsRune(req.Cwd, 0) {
+		return errors.New("cwd must be an absolute UTF-8 path")
+	}
+	for _, arg := range req.Args {
+		if !utf8.ValidString(arg) {
+			return errors.New("args must contain UTF-8 strings")
+		}
+	}
+	return nil
+}
+
+func decodeRequest(raw []byte) (Request, *CommandError) {
 	obj, err := decodeObject(raw)
 	if err != nil {
-		return request{}, err
+		return Request{}, invalidRequest(err.Error())
 	}
-	version, ok := integer(obj["protocolVersion"])
-	name, _ := obj["command"].(string)
-	params, _ := obj["params"].(map[string]any)
-	if len(obj) != 3 || !ok || version < 1 || int64(int(version)) != version || name == "" || params == nil {
-		return request{}, errors.New("expected a positive protocolVersion, command name and params object")
+	version, ok := readInt(obj["version"])
+	legacy, old := readInt(obj["protocolVersion"])
+	if (ok && version > 0 && version != Version) || (!ok && old && legacy > 0 && legacy != Version) {
+		return Request{}, &CommandError{Code: "PROTOCOL_MISMATCH", Message: fmt.Sprintf("Expected protocol version %d", Version), ExitCode: 1}
 	}
-	return request{ProtocolVersion: int(version), Command: name, Params: params}, nil
+	args, hasArgs := obj["args"].([]any)
+	cwd, isString := obj["cwd"].(string)
+	if len(obj) != 3 || !ok || !hasArgs || !isString {
+		return Request{}, invalidRequest("Expected version, args and cwd")
+	}
+	req := Request{Version: version, Args: make([]string, len(args)), Cwd: cwd}
+	for i, arg := range args {
+		text, ok := arg.(string)
+		if !ok {
+			return Request{}, invalidRequest("args must contain only strings")
+		}
+		req.Args[i] = text
+	}
+	if err := req.validate(); err != nil {
+		return Request{}, invalidRequest(err.Error())
+	}
+	return req, nil
 }
 
-func (d *dispatcher) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+func (h *commandHTTP) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path != "/command" {
 		http.NotFound(w, r)
 		return
 	}
-	out := response{w, http.NewResponseController(w), d.writeBudget}
+	out := frameWriter{w, http.NewResponseController(w), h.limits.write}
 	w.Header().Set("Content-Type", mediaNDJSON+"; charset=utf-8")
 	if r.Method != http.MethodPost {
 		w.Header().Set("Allow", http.MethodPost)
-		out.reject(405, "INVALID_REQUEST", "POST required")
+		out.reject(405, invalidRequest("POST required"))
 		return
 	}
 	media, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if err != nil || media != "application/json" {
-		out.reject(415, "INVALID_REQUEST", "Expected application/json")
+		out.reject(415, invalidRequest("Expected application/json"))
 		return
 	}
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxRequest))
 	if err != nil {
 		var limit *http.MaxBytesError
 		if errors.As(err, &limit) {
-			out.reject(413, "REQUEST_TOO_LARGE", fmt.Sprintf("Request exceeds %d bytes", maxRequest))
+			out.reject(413, &CommandError{Code: "REQUEST_TOO_LARGE", Message: fmt.Sprintf("Request exceeds %d bytes", maxRequest), ExitCode: 1})
 		} else {
-			out.reject(400, "INVALID_REQUEST", "Could not read request body")
+			out.reject(400, invalidRequest("Could not read request body"))
 		}
 		return
 	}
 	if err := out.controller.SetReadDeadline(time.Time{}); err != nil {
 		return
 	}
-
-	req, err := decodeRequest(body)
-	if err != nil {
-		out.reject(400, "INVALID_REQUEST", err.Error())
+	req, fault := decodeRequest(body)
+	if fault != nil {
+		status := http.StatusBadRequest
+		if fault.Code == "PROTOCOL_MISMATCH" {
+			status = http.StatusConflict
+		}
+		out.reject(status, fault)
 		return
 	}
-	if req.ProtocolVersion != d.commands.Version() {
-		out.reject(409, "PROTOCOL_MISMATCH", fmt.Sprintf("Expected protocol version %d", d.commands.Version()))
-		return
-	}
-	cmd, ok := d.commands.Command(req.Command)
-	if !ok || cmd.Execution != "remote" {
-		out.reject(404, "UNKNOWN_COMMAND", "Unknown remote command")
-		return
-	}
-	params, err := Normalize(cmd.Params, req.Params)
-	if err != nil {
-		out.reject(400, "INVALID_PARAMS", err.Error())
-		return
-	}
-	ctx, cancel := context.WithCancel(r.Context())
-	defer cancel()
-	if !cmd.AllowDuringShutdown {
-		if !d.admitOrdinary() {
-			out.reject(503, "APPLICATION_STOPPING", "Application is stopping")
+	ctx := r.Context()
+	if h.admit != nil {
+		var done func()
+		ctx, done, err = h.admit(ctx, req)
+		if done != nil {
+			defer done()
+		}
+		if err != nil {
+			var ce *CommandError
+			if errors.As(err, &ce) && ce != nil {
+				status := http.StatusOK
+				if ce.Code == "APPLICATION_STOPPING" {
+					status = http.StatusServiceUnavailable
+				}
+				out.reject(status, ce)
+			} else {
+				out.reject(500, &CommandError{Code: "INTERNAL_ERROR", Message: "Command admission failed", ExitCode: 1})
+				h.logs.Printf("command admission failed: %v", err)
+			}
 			return
 		}
-		defer d.finishOrdinary()
-		stop := context.AfterFunc(d.ordinary, cancel)
-		defer stop()
 	}
 	if err := out.flush(http.StatusOK, nil); err != nil {
 		return
 	}
-	s := stream{owner: d.owner, ctx: ctx, cancel: cancel, send: func(frame []byte) error { return out.flush(0, frame) }}
-	ctx = context.WithValue(ctx, streamKey{}, &s)
-	s.returned(d.dispatch(ctx, req.Command, params))
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	s := newStream(ctx, cancel, req.Cwd, func(frame []byte) error { return out.flush(0, frame) })
+	ctx = context.WithValue(ctx, responseKey{}, s)
+	s.finish(invoke(ctx, req, s, h.execute), h.logs)
 }

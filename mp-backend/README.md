@@ -1,92 +1,86 @@
 # MP CRM Go control interface
 
-`mpcrm` starts the Go application and sends commands to one running instance. This part of the CRM refactoring targets Linux and WSL. It runs locally without PostgreSQL, Redis, S3, or a Compose stack. Startup opens the control socket. No business services are initialized yet.
+One `mpcrm` binary runs the application or sends a command to a running instance over a private Unix socket. Linux and WSL are supported. Starting the process opens its control interface. It does not start business workers, run migrations, or require PostgreSQL, Redis, S3 or Compose.
 
-## Build and run
+## Build and try it
 
-From `mp-backend`, with the Go toolchain specified in `go.mod`:
-
-```sh
-go build -o /tmp/mpcrm ./cmd
-/tmp/mpcrm --help
-/tmp/mpcrm help echo
-/tmp/mpcrm start
-```
-
-To run the binary as `mpcrm` from any directory:
+From `mp-backend`, use the Go version in [go.mod](go.mod).
 
 ```sh
 mkdir -p "$HOME/.local/bin"
 go build -o "$HOME/.local/bin/mpcrm" ./cmd
 export PATH="$HOME/.local/bin:$PATH"
+
+mpcrm help
 mpcrm help echo
+mpcrm completion bash
+mpcrm status
 ```
 
-If `~/.local/bin` is missing from your PATH in new terminals, add the export line to your shell profile.
+Add the export to your shell profile if needed in new terminals. For a build that stays in the checkout, use `go build -o bin/mpcrm ./cmd` and run `./bin/mpcrm`.
 
-Foreground startup writes logs to the terminal. Use another terminal for commands, or press Ctrl+C to shut down the foreground application. To launch a background instance and stream a diagnostic command:
+Run `mpcrm start` in one terminal and execute commands in another. Ctrl+C in the first terminal initiates an orderly shutdown. To run in the background:
 
 ```sh
-/tmp/mpcrm start -d
-/tmp/mpcrm status
-/tmp/mpcrm --output ndjson echo --text 'report {name}.zip' --count 3 --interval-ms 250
-/tmp/mpcrm shutdown
+mpcrm start -d
+mpcrm status
+mpcrm echo -t 'report {name}.zip' -n 3 --interval-ms 250
+mpcrm --output ndjson echo -t hello -n 1
+mpcrm shutdown
 ```
 
-A successful detached start reports the PID and log path after a status response from that child. Online status includes state, PID, protocol version and uptime. NDJSON also includes the instance ID. With no listener, the CLI checks the instance lock locally. A free or absent lock yields `Server is not running` (exit 0, NDJSON state `stopped`). A held lock yields `Server is running, control interface unavailable` (state `unavailable`). Permission, protocol and mid-stream errors are reported as failures.
+A detached parent waits up to 30 seconds for a compatible, ready status from its **own child PID**, then reports the PID and log path. An ordinary command never starts the application. Offline `status` checks the existing lock without creating a runtime directory. A free or absent lock yields `stopped`. A held lock with an unreachable listener yields `unavailable`. Both are valid diagnostic results. Access errors and malformed replies are failures.
 
-`shutdown` prints `Waiting for active commands` while the server cancels and drains active requests. The client waits for the terminal reply, whose final line is `Shutting down`. The server then closes the control interface. A repeated request shares the original ten-second shutdown deadline. Disconnecting the client leaves shutdown running. The foreground console and detached log also receive shutdown progress.
+Use `--runtime-dir /absolute/path` consistently to address a separate instance. The default is `$XDG_RUNTIME_DIR/mpcrm`, falling back to `mpcrm-<uid>` under the temporary directory. Each instance has a private directory (0700), a socket named `control.sock`, a persistent `daemon.lock`, and an `app.log` for detached startup (0600).
 
-Use the global `--runtime-dir DIR` **before the command** on every call to address a separate instance. The default directory is `$XDG_RUNTIME_DIR/mpcrm`, falling back to `mpcrm-<uid>` under the temporary directory. The instance directory belongs to the caller and has mode `0700`. It holds `control.sock`, a persistent `daemon.lock`, and, for detached launches, the append-only `app.log`. Files and socket have mode `0600`.
+## Following a command and extending a module
 
-CLI exit codes are 0 for success, 2 for invalid arguments and 1 for transport and protocol errors. A handler can choose an exit code from 1 through 255 with `End`. A remote CLI interrupted by SIGINT or SIGTERM exits with 130 or 143 respectively. A foreground application that drains successfully exits with 0. Operational diagnostics go to stderr. Machine output on stdout consists of one complete JSON object per line. An interrupted or truncated stream can contain partial results.
+[Cobra](https://github.com/spf13/cobra) owns command names, subcommands, aliases, flags, usage and shell completion. Start with the [diagnostic command factory](internal/diagnostic/commands.go) to see all the CLI rules for `echo`. It binds flags to a fresh `EchoOptions`, validates them and calls the supplied action. The [diagnostic service](internal/diagnostic/echo.go) receives those typed options and emits items through a callback.
 
-## Typed commands and service output
+1. [App](internal/app/app.go) first assembles a lightweight client tree. Help, completion and input errors need no server or socket. The [client action](internal/cli/client.go) for a remote command forwards its original argument tokens.
+2. Foreground startup takes ownership of the instance, constructs server-side services, and starts the listener. For each accepted request App builds a **new Cobra tree over the existing service instances**. Flags, output and cancellation belong to that single invocation.
+3. The [server-side Cobra adapter](internal/cli/cli.go) executes the same command grammar, bound to the real action. The service adapter writes text to `cmd.OutOrStdout()` or `cmd.ErrOrStderr()`. It can send structured items via `cli.Item` and attach final data with `cli.SetResult`. Returning from Cobra completes the response, including errors from executed hooks. No explicit End is needed.
 
-[main.go](cmd/main.go) calls [app.Run](internal/app/app.go). App creates one [CLI](internal/cli/cli.go) and checks `console.Current` before initializing server-only services. A `*cli.Client` runs the console invocation and returns immediately. Foreground `start` selects `*cli.Server`. For `start -d`, the parent is a client and the re-executed child is the server.
+To add a command to an existing service module, extend that module's factory and its actions. Keep defaults and pure argument checks there so both trees use them. A new module provides `Commands() *cobra.Command` and is connected once during application assembly. Keep business logic and resource ownership in the service. When a service accepts a relative file path, resolve it against `cli.WorkingDir(cmd.Context())` without changing the daemon's working directory.
 
-To follow `mpcrm echo -t Hello -n 2`, start with the two lines that connect its declaration to execution. They run in different places.
+[The integration example](internal/app/module_linux_test.go) connects a [test-only counter module](internal/app/testdata/counter/counter.go) through that public boundary. It reads a seed file, keeps state between requests and stops explicitly during App cleanup. It is not a command shipped by `mpcrm`.
 
-| Where | Code | Purpose |
-| --- | --- | --- |
-| [commands.go](internal/cli/commands.go) | `r.register(EchoCommand)` | Makes the Go declaration available by the name `echo` for parsing, validation and help. |
-| [Server.subscribe](internal/cli/server.go) | `s.cli.Subscribe(EchoCommand, s.echo)` | Installs the method that this server will call. Its argument must be `EchoArgs`. |
+## Protocol and lifecycle
 
-1. [cli.go](internal/cli/cli.go) selects the client. [Client.run](internal/cli/client.go) sends the command and normalized flags over the Unix socket.
-2. On the running server, the [HTTP endpoint](internal/cli/server_http.go) validates the request. The [dispatcher](internal/cli/dispatcher.go) finds the subscriber for `echo`.
-3. The subscriber in [echo.go](internal/cli/echo.go) receives `EchoArgs`. It emits one frame per item and ends the response with a summary.
-4. [response.go](internal/cli/response.go) routes the output to the calling client and the server log. The client prints each frame as it arrives and returns on the terminal frame. Other requests continue independently.
+One command uses one `POST /command` on the Unix socket. Protocol **3** sends JSON in this shape:
 
-For a new remote command, declare its inputs and help in Go alongside [the built-in declarations](internal/cli/builtins.go), then add its declaration to `newCommands`. The service that owns the work subscribes its handler during server initialization. Pass the command context into any service that produces output. For example, a service with a `console *cli.CLI` field can implement its handler body like this:
-
-```go
-if err := s.console.Response(ctx, "Import complete"); err != nil {
-    return err
-}
-return s.console.End(ctx, 0)
+```json
+{"version":3,"args":["echo","-t","hello","-n","1"],"cwd":"/home/operator"}
 ```
 
-`Response` writes one progress line. `End` writes the terminal result with the chosen process exit code. Return after calling `End`. A returned error also terminates the request. The server continues listening after ordinary commands. Only an explicit shutdown request or a termination signal starts server shutdown. The Go registry supplies inputs, help text, examples and the help command itself. Run `mpcrm help help` to see its usage. Each handler owns its output. JSON is used only on the wire and for machine-readable output.
+The transport removes recognized local transport flags while preserving the other argument tokens, including `--` and values that look like flags. The server validates the arguments using its remote command tree. Local startup, help and completion cannot be invoked through RPC.
 
-## Wire format and upgrades
-
-The client sends one JSON request to `POST /command` on a Unix socket. In protocol version 2 the service supplies each message and its optional structured data. For example, `mpcrm --output ndjson echo -t Hello -n 1` yields frames like these:
+The response is newline-delimited JSON. An `output` frame carries an exact UTF-8 stdout or stderr chunk. An `item` carries structured data and optional human-readable text. Exactly one `result` frame carries the exit code and optional data or error. For example, a successful echo produces:
 
 ```jsonl
-{"type":"event","event":"item","message":"Hello","data":{"index":1,"text":"Hello"}}
-{"type":"result","ok":true,"message":"Items sent: 1","data":{"count":1}}
+{"type":"item","data":{"index":1,"text":"hello"},"text":"hello"}
+{"type":"output","stream":"stdout","text":"Items sent: 1\n"}
+{"type":"result","exitCode":0,"data":{"count":1}}
 ```
 
-A failed terminal frame contains `ok: false` and an `error` object with a code and message. A connection loss before the terminal frame indicates incomplete output. Rebuild the binary after changing a command declaration. When upgrading from v1, stop the old daemon with its matching binary, then start the v2 binary. A version mismatch produces `PROTOCOL_MISMATCH`.
+In text mode each output chunk goes to the corresponding terminal stream. With `--output ndjson`, stdout carries complete frames, including command stderr. A disconnect before the result is a failure even after useful output has arrived. Command output is private to the requesting client. Process diagnostics go to the server's own log. If that writer stalls, its bounded queue can drop diagnostics so shutdown can still meet its deadline. This queue is separate from the command response.
 
-## Verify
+Requests are limited to 64 KiB and frames to 1 MiB. Connection setup has a 2-second timeout, HTTP request reads and response headers use 5 seconds, and each server write and flush has a 5-second budget. There is no overall timeout for a healthy streaming command.
+
+`shutdown` and foreground termination signals start the same cleanup. Ordinary requests are cancelled, services stop under App's ownership, and shutdown callers wait for cleanup without counting themselves as active work. A disconnected initiator does not cancel cleanup. The single 10-second budget includes time for final replies and HTTP drain. A successful shutdown result means application cleanup finished. The socket and process close afterward.
+
+Exit codes are 0 for success, 2 for invalid usage, and 1 for an ordinary operation, transport or protocol failure. A domain error can specify an exit code from 1 to 255. Interrupting a CLI invocation returns 130 for SIGINT or 143 for SIGTERM. A foreground application that shuts down cleanly on a signal returns 0.
+
+**Upgrading from protocol 2** requires stopping the old daemon with its matching binary before starting this one. There is no automatic restart or fallback between versions.
+
+## Verification
 
 ```sh
 gofmt -l .
 go vet ./...
-go test ./...
-go test -race ./...
-go test -v -count=1 ./cmd -run 'TestDetachedLifecycleAndClientSignals|TestForegroundSignalDrainsProcess'
+go test -count=1 ./...
+go test -race -count=1 ./...
+go test -v -count=1 ./cmd
 ```
 
-The Linux process scenarios use isolated private directories and real Unix sockets. They launch a foreground application and competing detached launchers, interrupt streaming clients, verify instance identity and observe process exit after shutdown.
+The process tests use real Unix sockets, isolated runtime directories and child processes. They run without a CRM test stack.

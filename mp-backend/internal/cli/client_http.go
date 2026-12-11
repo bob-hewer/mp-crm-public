@@ -13,25 +13,26 @@ import (
 	"syscall"
 )
 
-func newClient(socket string, c *commands) *Client {
-	dialer := net.Dialer{Timeout: connectTimeout}
+type Client struct{ http *http.Client }
+
+func NewClient(socket string) *Client {
+	dialer := net.Dialer{Timeout: defaultLimits.connect}
 	transport := &http.Transport{
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 			return dialer.DialContext(ctx, "unix", socket)
 		},
-		ResponseHeaderTimeout: requestTimeout, DisableKeepAlives: true, DisableCompression: true,
+		ResponseHeaderTimeout: defaultLimits.headers, DisableKeepAlives: true, DisableCompression: true,
 	}
-	return &Client{http: &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, commands: c}
+	return &Client{http: &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 }
 
-// Call delivers frames synchronously and closes the response as soon as the
-// terminal arrives. The caller can abort reception by returning a callback error.
-func (c *Client) Call(ctx context.Context, name string, params map[string]any, onEvent func(Event) error) error {
-	cmd, ok := c.commands.Command(name)
-	if !ok || cmd.Execution != "remote" {
-		return fmt.Errorf("unknown remote command %q", name)
+// Call delivers frames synchronously and ends at the first valid result.
+// Callback failures close the response body and cancel the request.
+func (c *Client) Call(ctx context.Context, req Request, onFrame func(Frame) error) error {
+	if err := req.validate(); err != nil {
+		return err
 	}
-	body, err := json.Marshal(request{c.commands.Version(), name, params})
+	body, err := json.Marshal(req)
 	if err != nil {
 		return err
 	}
@@ -40,12 +41,12 @@ func (c *Client) Call(ctx context.Context, name string, params map[string]any, o
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://unix/command", bytes.NewReader(body))
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://unix/command", bytes.NewReader(body))
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := c.http.Do(req)
+	httpReq.Header.Set("Content-Type", "application/json")
+	resp, err := c.http.Do(httpReq)
 	if err != nil {
 		return fmt.Errorf("%w: %w", errNoResult, err)
 	}
@@ -54,77 +55,51 @@ func (c *Client) Call(ctx context.Context, name string, params map[string]any, o
 	if err != nil || media != mediaNDJSON {
 		return fmt.Errorf("%w: unexpected HTTP %d content type %q", errNoResult, resp.StatusCode, resp.Header.Get("Content-Type"))
 	}
-
-	// ReadSlice requires a delimiter, unlike Scanner, which would accept a
-	// truncated final line at EOF. The buffer bounds even an unterminated frame.
 	reader := bufio.NewReaderSize(resp.Body, maxFrame)
 	for {
-		frame, err := reader.ReadSlice('\n')
+		raw, err := reader.ReadSlice('\n')
 		if err != nil {
 			return fmt.Errorf("%w: %w", errNoResult, err)
 		}
-		e, err := decodeEvent(frame)
+		f, err := decodeFrame(raw)
 		if err != nil {
+			if legacyFailure(raw) {
+				return &CommandError{Code: "PROTOCOL_MISMATCH", Message: "Application returned a legacy protocol result", ExitCode: 1}
+			}
 			return fmt.Errorf("%w: %w", errNoResult, err)
 		}
-		if resp.StatusCode != http.StatusOK && e.Error == nil {
+		if resp.StatusCode != http.StatusOK && f.Error == nil {
 			return fmt.Errorf("%w: unexpected success on HTTP %d", errNoResult, resp.StatusCode)
 		}
-		if onEvent != nil {
-			if err := onEvent(e); err != nil {
+		if onFrame != nil {
+			if err := onFrame(f); err != nil {
 				return err
 			}
 		}
-		if e.Type == "result" {
-			if e.Error != nil {
-				return e.Error
+		if f.Type == "result" {
+			if f.Error != nil {
+				return f.Error
 			}
 			return nil
 		}
 	}
 }
 
-// IsOffline identifies connections that never reached an application. Errors
-// after connection (including EOF before the terminal) carry no such guarantee.
-func IsOffline(err error) bool {
-	var op *net.OpError
-	return errors.As(err, &op) && op.Op == "dial" && op.Net == "unix" &&
-		(errors.Is(op.Err, syscall.ENOENT) || errors.Is(op.Err, syscall.ECONNREFUSED))
+// A v2 daemon rejects the v3 request using its own error envelope.
+func legacyFailure(raw []byte) bool {
+	obj, err := decodeObject(raw)
+	if err != nil || len(obj) != 3 || obj["type"] != "result" || obj["ok"] != false {
+		return false
+	}
+	fault, _ := obj["error"].(map[string]any)
+	code, _ := fault["code"].(string)
+	message, _ := fault["message"].(string)
+	return len(fault) == 2 && code != "" && message != ""
 }
 
-func decodeEvent(frame []byte) (Event, error) {
-	obj, err := decodeObject(frame)
-	if err != nil {
-		return Event{}, err
-	}
-	message, hasMessage := obj["message"].(string)
-	data, hasData := obj["data"].(map[string]any)
-	switch obj["type"] {
-	case "event":
-		name, _ := obj["event"].(string)
-		if len(obj) != 4 || name == "" || !hasMessage || !hasData {
-			return Event{}, errors.New("invalid event envelope")
-		}
-		return Event{Type: "event", Event: name, Message: message, Data: data}, nil
-	case "result":
-		ok, present := obj["ok"].(bool)
-		if !present {
-			return Event{}, errors.New("result requires boolean ok")
-		}
-		if ok {
-			if len(obj) != 4 || !hasMessage || !hasData {
-				return Event{}, errors.New("invalid success envelope")
-			}
-			return success(Reply{Message: message, Data: data}), nil
-		}
-		fault, _ := obj["error"].(map[string]any)
-		code, _ := fault["code"].(string)
-		detail, _ := fault["message"].(string)
-		if len(obj) != 3 || len(fault) != 2 || code == "" || detail == "" {
-			return Event{}, errors.New("invalid error envelope")
-		}
-		return failure(code, detail), nil
-	default:
-		return Event{}, errors.New("unknown event type")
-	}
+// IsOffline recognizes only failed Unix connects. A stream lost after an
+// operation began cannot safely trigger a local fallback or retry.
+func IsOffline(err error) bool {
+	var op *net.OpError
+	return errors.As(err, &op) && op.Net == "unix" && op.Op == "dial" && (errors.Is(op.Err, syscall.ENOENT) || errors.Is(op.Err, syscall.ECONNREFUSED))
 }

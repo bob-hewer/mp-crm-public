@@ -12,7 +12,7 @@ type interruption struct{ signal os.Signal }
 func (i interruption) Error() string { return i.signal.String() }
 
 // Preserve the signal as the cancellation cause so clients can report its exit code.
-func commandContext() (context.Context, context.CancelFunc) {
+func CommandContext() (context.Context, context.CancelFunc) {
 	ctx, cancel := context.WithCancelCause(context.Background())
 	signals := make(chan os.Signal, 1)
 	signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
@@ -29,7 +29,7 @@ func commandContext() (context.Context, context.CancelFunc) {
 	}
 }
 
-func clientExitCode(ctx context.Context, err error) int {
+func ClientExitCode(ctx context.Context, err error) int {
 	if err == nil {
 		return 0
 	}

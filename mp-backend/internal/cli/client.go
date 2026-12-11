@@ -2,113 +2,117 @@ package cli
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"net/http"
+	"os"
+	"path/filepath"
+	"runtime/debug"
+	"strings"
+
+	"github.com/spf13/cobra"
 )
 
-// Client executes one console invocation and renders its output locally.
-type Client struct {
-	outputErr  error
-	invocation Invocation
-	socket     string
-	out        io.Writer
-	render     func(Event) error
-	ended      bool
-	exitCode   int
-	http       *http.Client
-	commands   *commands
-}
-
-func newClientMode(in Invocation, socket string, registry *commands, out io.Writer) *Client {
-	c := newClient(socket, registry)
-	c.invocation, c.socket, c.out = in, socket, out
-	mode, _ := in.Globals["output"].(string)
-	c.render = Render(out, mode)
-	return c
-}
-
-// run handles commands that do not own a listening socket.
-func (c *Client) run(ctx context.Context) (int, error) {
-	if c.ended {
-		return c.outcome(ctx, nil)
+// RunClient builds lightweight commands. Only start enters the process lifecycle.
+func RunClient(ctx context.Context, args []string, out, diag io.Writer, build func(func(*cobra.Command) error) []*cobra.Command, start func(context.Context, string, bool) error) error {
+	root := commandRoot(args, out, diag)
+	root.Version = "dev"
+	if info, ok := debug.ReadBuildInfo(); ok && info.Main.Version != "" && info.Main.Version != "(devel)" {
+		root.Version = info.Main.Version
 	}
-	in := c.invocation
-	if in.Help {
-		_, err := fmt.Fprint(c.out, Help(c.commands, in.Command))
-		return ExitCode(err), err
-	}
-	if in.Command == start.name {
-		message, err := Detach(ctx, c.commands, c.socket)
-		if err == nil {
-			err = c.end(ctx, Reply{Message: message}, 0)
+	var runtimeDir, mode string
+	root.PersistentFlags().StringVar(&runtimeDir, "runtime-dir", "", "Directory for the control socket and instance lock")
+	root.PersistentFlags().StringVar(&mode, "output", "text", "Remote command output format (text or ndjson)")
+
+	socket := func() (string, error) {
+		if root.PersistentFlags().Changed("runtime-dir") && !filepath.IsAbs(runtimeDir) {
+			return "", UsageError(errors.New("--runtime-dir requires an absolute path"))
 		}
-		return c.outcome(ctx, err)
+		if mode != "text" && mode != "ndjson" {
+			return "", UsageError(fmt.Errorf("unknown output format %q", mode))
+		}
+		return ResolveSocket(runtimeDir)
 	}
+	var detach bool
+	launch := &cobra.Command{Use: "start", Short: "Start the application", Example: "  mpcrm start\n  mpcrm start -d", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, args []string) error {
+		if mode != "text" {
+			return UsageError(errors.New("start requires text output"))
+		}
+		path, err := socket()
+		if err != nil {
+			return err
+		}
+		return start(cmd.Context(), path, detach)
+	}}
+	launch.Flags().BoolVarP(&detach, "detach", "d", false, "Run in the background and wait for readiness")
+	version := &cobra.Command{Use: "version", Short: "Print the application version", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, args []string) error {
+		_, err := fmt.Fprintf(cmd.OutOrStdout(), "%s version %s\n", root.Name(), root.Version)
+		return err
+	}}
+	root.AddCommand(launch, version)
 
-	err := c.Call(ctx, in.Command, in.Params, func(e Event) error { return c.consume(ctx, e) })
-	if in.Command == Status.name && IsOffline(err) && ctx.Err() == nil {
-		var active bool
-		active, err = InstanceActive(c.socket)
-		if err == nil {
-			message, state := "Server is not running", "stopped"
-			if active {
-				message, state = "Server is running, control interface unavailable", "unavailable"
+	forward := func(cmd *cobra.Command) error {
+		path, err := socket()
+		if err != nil {
+			return err
+		}
+		argv, err := forwardArgs(args, cmd)
+		if err != nil {
+			return err
+		}
+		cwd, err := os.Getwd()
+		if err != nil {
+			return err
+		}
+		render := Render(out, diag, mode)
+		err = NewClient(path).Call(cmd.Context(), Request{Version: Version, Args: argv, Cwd: cwd}, render)
+		if !IsOffline(err) || cmd.Context().Err() != nil {
+			return err
+		}
+		if cmd.Parent() == root && cmd.Name() == "status" {
+			return offlineStatus(path, render)
+		}
+		return fmt.Errorf("application is unavailable; run mpcrm start or mpcrm start -d: %w", err)
+	}
+	if err := addModules(root, build(forward)); err != nil {
+		return err
+	}
+	// Cobra shows help for a non-runnable group even with an unknown child.
+	// A group alone requests help, an unknown subcommand is an input error.
+	visitCommands(root, func(cmd *cobra.Command) {
+		if !cmd.Runnable() && cmd.HasSubCommands() {
+			if cmd.Args == nil {
+				cmd.Args = cobra.NoArgs
 			}
-			err = c.end(ctx, Reply{Message: message, Data: map[string]any{"applicationState": state}}, 0)
+			cmd.RunE = func(cmd *cobra.Command, args []string) error { return cmd.Help() }
 		}
-	}
-	return c.outcome(ctx, err)
-}
-
-// A local End chooses the process status. An interrupted or failed transport takes precedence.
-func (c *Client) outcome(ctx context.Context, err error) (int, error) {
-	if err == nil {
-		err = c.outputErr
-	}
-	if err == nil && c.ended {
-		return c.exitCode, nil
-	}
-	return clientExitCode(ctx, err), err
-}
-
-// InstanceStatus is the identity and state needed to recognize a launched child.
-type InstanceStatus struct {
-	ID    string
-	PID   int64
-	State string
-}
-
-func (c *Client) Instance(ctx context.Context) (InstanceStatus, error) {
-	var result map[string]any
-	err := c.Call(ctx, Status.name, map[string]any{}, func(e Event) error {
-		if e.Type == "result" {
-			result = e.Data
+	})
+	root.InitDefaultHelpCmd()
+	help, _, _ := root.Find([]string{"help"})
+	help.Args = func(_ *cobra.Command, args []string) error {
+		_, remaining, err := root.Find(args)
+		if err != nil {
+			return err
+		}
+		if len(remaining) != 0 {
+			return fmt.Errorf("unknown help topic %q", strings.Join(args, " "))
 		}
 		return nil
-	})
-	if err != nil {
-		return InstanceStatus{}, err
 	}
-	id, idErr := Value[string](result, "instanceId")
-	pid, pidErr := readInteger(result, "pid")
-	version, versionErr := readInteger(result, "protocolVersion")
-	state, stateErr := Value[string](result, "applicationState")
-	if err := errors.Join(idErr, pidErr, versionErr, stateErr); err != nil {
-		return InstanceStatus{}, err
-	}
-	if version != int64(c.commands.Version()) || id == "" || pid <= 0 {
-		return InstanceStatus{}, errors.New("incompatible status response")
-	}
-	return InstanceStatus{ID: id, PID: pid, State: state}, nil
+	return execute(ctx, root)
 }
 
-func readInteger(result map[string]any, name string) (int64, error) {
-	number, err := Value[json.Number](result, name)
+func offlineStatus(socket string, render func(Frame) error) error {
+	active, err := InstanceActive(socket)
 	if err != nil {
-		return 0, err
+		return err
 	}
-	return number.Int64()
+	message, state := "Server is not running", "stopped"
+	if active {
+		message, state = "Server is running, control interface unavailable", "unavailable"
+	}
+	if err := render(Frame{Type: "output", Stream: "stdout", Text: message + "\n"}); err != nil {
+		return err
+	}
+	return render(Frame{Type: "result", Data: map[string]any{"applicationState": state}})
 }
