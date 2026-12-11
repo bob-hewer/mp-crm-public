@@ -1,6 +1,7 @@
 package postgres
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -8,6 +9,7 @@ import (
 	"strings"
 	"testing"
 	"testing/fstest"
+	"testing/synctest"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -292,4 +294,38 @@ func TestReplayFailureOutcome(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestRecordRetryStopsAtTransactionBoundary(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		serialization := &pgconn.PgError{Code: "40001"}
+		for _, tc := range []struct {
+			name     string
+			failure  error
+			attempts int
+		}{
+			{"serialization", serialization, maxRecordAttempts},
+			{"deadlock", &pgconn.PgError{Code: "40P01"}, maxRecordAttempts},
+			{"stale version", records.ErrVersionConflict, 1},
+			{"duplicate key", &pgconn.PgError{Code: "23505"}, 1},
+			{"lost commit reply", io.ErrUnexpectedEOF, 1},
+			{"publication after commit", &rolePublicationError{cause: serialization}, 1},
+		} {
+			var calls int
+			err := retryRecordTransaction(t.Context(), func() error { calls++; return tc.failure })
+			if calls != tc.attempts || err != tc.failure {
+				t.Fatalf("%s: attempts=%d, err=%v", tc.name, calls, err)
+			}
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		var calls int
+		err := retryRecordTransaction(ctx, func() error {
+			calls++
+			cancel()
+			return serialization
+		})
+		if calls != 1 || !errors.Is(err, context.Canceled) {
+			t.Fatalf("cancelled retry: attempts=%d, err=%v", calls, err)
+		}
+	})
 }

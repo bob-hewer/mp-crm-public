@@ -23,7 +23,7 @@ func (r *RecordRepository) WriteGraph(ctx context.Context, p iam.Principal, g *r
 		return nil, records.ErrInvalid
 	}
 	var rows map[records.Ref]records.Row
-	err := r.run(ctx, p, func(t *recordTx) error { var err error; rows, err = t.persistGraph(g, true); return err })
+	err := r.runMutation(ctx, p, func(t *recordTx) error { var err error; rows, err = t.persistGraph(g, true); return err })
 	if err != nil {
 		return nil, err
 	}

@@ -216,3 +216,35 @@ func TestGraphSingleReplacementCanBeClearedFromInverse(t *testing.T) {
 		t.Fatal("the previous owner was restored")
 	}
 }
+
+func TestGraphRetriesSerializationFailureAtCommit(t *testing.T) {
+	repo, pool, p := recordFixture(t, fstest.MapFS{"definition/objects/Note.json": {Data: []byte("{}")}})
+	ctx := t.Context()
+	// A sequence survives rollback, so exactly the first COMMIT is rejected.
+	_, err := pool.Exec(ctx, `CREATE SEQUENCE reject_first;
+CREATE FUNCTION fail_first_commit() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+ IF nextval('reject_first') = 1 THEN
+   RAISE EXCEPTION 'serialization failure' USING ERRCODE = '40001';
+ END IF;
+ RETURN NULL;
+END $$;
+CREATE CONSTRAINT TRIGGER fail_first AFTER INSERT ON `+objectTable("Note")+`
+ DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION fail_first_commit()`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var attempts, committed int
+	repo = repo.WithGraphRules(records.GraphRules{
+		BeforeSave: func(context.Context, iam.Principal, *records.Graph) error { attempts++; return nil },
+		Committed:  func(iam.Principal, records.Ref) { committed++ },
+	})
+	row, err := repo.Create(ctx, p, "Note", records.Change{Values: map[string]any{"name": "once"}})
+	if err != nil || row.Version != 1 || attempts != 2 || committed != 1 {
+		t.Fatalf("row=%v err=%v attempts=%d notifications=%d", row, err, attempts, committed)
+	}
+	list, err := repo.List(ctx, p, "Note", 10, 0)
+	if err != nil || len(list) != 1 || list[0].ID != row.ID {
+		t.Fatalf("unexpected committed rows: %v, %v", list, err)
+	}
+}

@@ -96,7 +96,7 @@ func (r *RecordRepository) save(ctx context.Context, p iam.Principal, root recor
 		return records.Row{}, records.ErrInvalid
 	}
 	var result records.Row
-	err := r.run(ctx, p, func(t *recordTx) error {
+	err := r.runMutation(ctx, p, func(t *recordTx) error {
 		g, err := records.CommandGraph(t.cat, records.Node{Object: root.Object, ID: root.ID, Version: cmd.Version, Values: cmd.Values}, cmd.Related)
 		if err != nil {
 			return err
@@ -107,7 +107,10 @@ func (r *RecordRepository) save(ctx context.Context, p iam.Principal, root recor
 		}
 		return err
 	})
-	return result, err
+	if err != nil {
+		return records.Row{}, err
+	}
+	return result, nil
 }
 
 func (g *recordGraph) prepare(checkConnectivity bool, edits ...records.MembershipEdit) error {

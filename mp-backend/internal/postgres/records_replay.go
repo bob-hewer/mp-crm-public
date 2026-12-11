@@ -73,8 +73,9 @@ func (r *RecordRepository) ReplayDraft(ctx context.Context, p iam.Principal, ref
 }
 
 func (r *RecordRepository) replayRecord(ctx context.Context, p iam.Principal, cmd records.ReplayCommand, execute records.Mutation) (records.MutationResponse, drafts.Outcome, error) {
-	for attempt := 1; ; attempt++ {
-		var result records.MutationResponse
+	var result records.MutationResponse
+	outcome := drafts.RolledBack
+	err := retryRecordTransaction(ctx, func() error {
 		var readyToCommit bool
 		err := r.runOnce(ctx, p, func(t *recordTx) error {
 			var err error
@@ -82,18 +83,18 @@ func (r *RecordRepository) replayRecord(ctx context.Context, p iam.Principal, cm
 			readyToCommit = err == nil
 			return err
 		})
-		if err == nil {
-			return result, drafts.Committed, nil
-		}
 		var published *rolePublicationError
-		if errors.As(err, &published) {
-			return records.MutationResponse{}, drafts.Committed, err
+		if err == nil || errors.As(err, &published) {
+			outcome = drafts.Committed
+		} else {
+			outcome = replayFailureOutcome(readyToCommit, err)
 		}
-		var cause *pgconn.PgError
-		if attempt >= 4 || !errors.As(err, &cause) || (cause.Code != "40001" && cause.Code != "40P01") {
-			return records.MutationResponse{}, replayFailureOutcome(readyToCommit, err), recordError(err)
-		}
+		return err
+	})
+	if err != nil {
+		return records.MutationResponse{}, outcome, recordError(err)
 	}
+	return result, outcome, nil
 }
 
 // A callback error prevents pgx from sending COMMIT. Once it sends COMMIT,

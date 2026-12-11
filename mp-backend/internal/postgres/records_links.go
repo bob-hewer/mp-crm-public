@@ -10,12 +10,12 @@ import (
 
 // ChangeLink updates one membership under the anchor's version fence. It shares
 // physical relation writes and inverse, audit and requiredness checks with graph saves.
-func (r *RecordRepository) ChangeLink(ctx context.Context, p iam.Principal, object, id, field string, target records.Ref, add bool, version int64) (records.Row, error) {
-	if !records.ValidID(id) || !records.ValidID(target.ID) || version < 1 {
+func (r *RecordRepository) ChangeLink(ctx context.Context, p iam.Principal, object, id, field string, requested records.Ref, add bool, version int64) (records.Row, error) {
+	if !records.ValidID(id) || !records.ValidID(requested.ID) || version < 1 {
 		return records.Row{}, records.ErrInvalid
 	}
 	var row records.Row
-	err := r.run(ctx, p, func(t *recordTx) error {
+	err := r.runMutation(ctx, p, func(t *recordTx) error {
 		if err := t.allow(object, "update"); err != nil {
 			return err
 		}
@@ -29,6 +29,7 @@ func (r *RecordRepository) ChangeLink(ctx context.Context, p iam.Principal, obje
 		if !records.WritableField(t.cat, p, object, field, false) || !records.ReadableField(t.cat, p, object, field) {
 			return records.ErrForbidden
 		}
+		target := requested
 		if target.Object == "" {
 			target.Object = b.TargetObject
 		}

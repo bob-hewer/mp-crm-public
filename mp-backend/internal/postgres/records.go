@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math/rand/v2"
 	"slices"
 	"sync/atomic"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -135,6 +137,41 @@ func (r *RecordRepository) run(ctx context.Context, p iam.Principal, op func(*re
 	return recordError(r.runOnce(ctx, p, op))
 }
 
+const maxRecordAttempts = 7
+
+func retryableRecordFailure(err error) bool {
+	var cause *pgconn.PgError
+	return errors.As(err, &cause) && (cause.Code == "40001" || cause.Code == "40P01")
+}
+
+// A graph or record mutation can be rebuilt from its command after PostgreSQL
+// aborts it. A nested mutation belongs to the enclosing replay or bulk transaction.
+// Other run callers can consume streams or accumulate results across SQL reads.
+func (r *RecordRepository) runMutation(ctx context.Context, p iam.Principal, op func(*recordTx) error) error {
+	if r.transaction != nil {
+		return op(r.transaction)
+	}
+	err := retryRecordTransaction(ctx, func() error { return r.runOnce(ctx, p, op) })
+	return recordError(err)
+}
+
+func retryRecordTransaction(ctx context.Context, run func() error) error {
+	for attempt := 1; ; attempt++ {
+		err := run()
+		if attempt == maxRecordAttempts || !retryableRecordFailure(err) {
+			return err
+		}
+		// Desynchronize writers contending on the same predicate. No connection
+		// or locks are held while waiting for the next serializable snapshot.
+		window := (5 * time.Millisecond) << (attempt - 1)
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(window + rand.N(window)):
+		}
+	}
+}
+
 func (r *RecordRepository) runOnce(ctx context.Context, p iam.Principal, op func(*recordTx) error) error {
 	var t *recordTx
 	err := pgx.BeginTxFunc(ctx, r.pool, pgx.TxOptions{IsoLevel: pgx.Serializable}, func(tx pgx.Tx) error {
@@ -250,7 +287,7 @@ func (r *RecordRepository) Delete(ctx context.Context, p iam.Principal, object, 
 	if !records.ValidID(id) || version < 1 {
 		return records.ErrInvalid
 	}
-	return r.run(ctx, p, func(t *recordTx) error {
+	return r.runMutation(ctx, p, func(t *recordTx) error {
 		if err := t.allow(object, "delete"); err != nil {
 			return err
 		}
