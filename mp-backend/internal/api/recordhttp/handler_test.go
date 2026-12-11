@@ -40,3 +40,9 @@ func TestInvalidIdempotencyKeyRejectsMutation(t *testing.T) {
 		}
 	}
 }
+
+func TestExpressionCompilerHasNoHTTPRoute(t *testing.T) {
+	if _, ok := Match("/expressions/compile"); ok {
+		t.Fatal("the shared record router exposed compilation")
+	}
+}

@@ -42,11 +42,11 @@ func evaluateFormulaCondition(condition *Node, resolve func(string) (Value, erro
 	if err != nil {
 		return Unknown, err
 	}
-	a, err := left.evaluate(resolve)
+	a, err := evaluateFormula(left, resolve)
 	if err != nil {
 		return Unknown, err
 	}
-	b, err := right.evaluate(resolve)
+	b, err := evaluateFormula(right, resolve)
 	if err != nil {
 		return Unknown, err
 	}
@@ -59,17 +59,17 @@ func evaluateFormulaCondition(condition *Node, resolve func(string) (Value, erro
 	return compareTruth(condition.Op, a.number.Cmp(b.number))
 }
 
-func (f *Formula) evaluate(resolve func(string) (Value, error)) (numericValue, error) {
+func evaluateFormula(f *Formula, resolve func(string) (Value, error)) (numericValue, error) {
 	if f == nil {
 		return numericValue{}, records.ErrInvalid
 	}
 	switch f.Op {
 	case "call":
-		return f.call(resolve)
+		return evaluateCall(f, resolve)
 	case "number":
 		return numberValue(Value{Kind: "decimal", Data: f.Number})
 	case "field", "source":
-		v, err := f.resolveValue(resolve)
+		v, err := resolveValue(f, resolve)
 		if err != nil {
 			return numericValue{}, err
 		}
@@ -78,11 +78,11 @@ func (f *Formula) evaluate(resolve func(string) (Value, error)) (numericValue, e
 	default:
 		return numericValue{}, records.ErrInvalid
 	}
-	a, err := f.Left.evaluate(resolve)
+	a, err := evaluateFormula(f.Left, resolve)
 	if err != nil {
 		return numericValue{}, err
 	}
-	b, err := f.Right.evaluate(resolve)
+	b, err := evaluateFormula(f.Right, resolve)
 	if err != nil {
 		return numericValue{}, err
 	}

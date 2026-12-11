@@ -142,17 +142,39 @@ func TestBrowserAdministratorPublishesDurableMetadata(t *testing.T) {
 	}
 
 	const spec = `{"fields":{"title":{"type":"short_text"}}}`
+	const expressionSpec = `{"fields":{"title":{"type":"short_text"},"caption":{"type":"expression","settings":{"expressionTemplate":{"source":"Project {title}"}}}}}`
+	checkProgram := func(v metadata.ManagerView) {
+		t.Helper()
+		for _, obj := range v.Objects {
+			if obj.Key != "ProjectCaption" {
+				continue
+			}
+			for _, f := range obj.Fields {
+				if f.Key != "caption" {
+					continue
+				}
+				if f.Program == nil || f.Program.Result != "text" || f.Program.Root.Op != "template" || !slices.Equal(f.Program.Dependencies, []string{"title"}) {
+					t.Fatalf("missing published program: %+v", f)
+				}
+				return
+			}
+		}
+		t.Fatal("missing expression field")
+	}
 	save := func(revision, object, doc string) []byte {
 		return marshal(map[string]any{"revision": revision, "objects": map[string]json.RawMessage{object: json.RawMessage(doc)}})
 	}
 	var saved struct{ Revision string }
-	body := save(initial.Revision, "ProjectSite", spec)
+	body := marshal(map[string]any{"revision": initial.Revision, "objects": map[string]json.RawMessage{
+		"ProjectSite": json.RawMessage(spec), "ProjectCaption": json.RawMessage(expressionSpec),
+	}})
 	call("POST", manager, "", body, 403, nil)
 	call("POST", manager, session.CSRFToken, body, 200, &saved)
 	if saved.Revision == "" || saved.Revision == initial.Revision {
 		t.Fatal("explicit save did not publish a new revision")
 	}
 	view := getView()
+	checkProgram(view)
 	if view.Revision != saved.Revision || !hasObject(view, "ProjectSite") {
 		t.Fatal("GET did not load the committed snapshot")
 	}
@@ -164,6 +186,11 @@ func TestBrowserAdministratorPublishesDurableMetadata(t *testing.T) {
 			t.Fatal(err)
 		}
 		testmetadata.AssertSource(t, data, 1, []byte(spec))
+		source, err := os.ReadFile(filepath.Join(filepath.Dir(path), "ProjectCaption.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		testmetadata.AssertSource(t, source, 1, []byte(expressionSpec))
 	}
 	readSpec()
 	var physical bool
@@ -200,6 +227,7 @@ func TestBrowserAdministratorPublishesDurableMetadata(t *testing.T) {
 	if problem.Issues[0].Params["min"] == nil {
 		t.Fatalf("missing range bound: %+v", problem.Issues[0])
 	}
+	checkIssue(`{"fields":{"title":{"type":"short_text"},"caption":{"type":"expression","settings":{"expressionTemplate":{"source":"SUM({missing})"}}}}}`, "caption", "/fields/caption/settings/expressionTemplate/source", "invalid_expression")
 	checkIssue(`{"settings":{"titleField":"missing"},"fields":{"title":{"type":"short_text"}}}`, "", "/settings/titleField", "invalid_title_field")
 	checkIssue(`{"fields":{"title":{"type":"short_text"},"stage":{"type":"enum","settings":{"options":["open","open"]}}}}`, "stage", "/fields/stage/settings/options", "duplicate_option_key")
 	checkIssue(`{"fields":{"title":{"type":"decimal"}}}`, "title", "/fields/title/type", "migration_required")
@@ -242,6 +270,7 @@ func TestBrowserAdministratorPublishesDurableMetadata(t *testing.T) {
 		t.Fatal("restored session lost its durable subject")
 	}
 	restored := getView()
+	checkProgram(restored)
 	if restored.Revision != saved.Revision || !hasObject(restored, "ProjectSite") {
 		t.Fatal("published manager metadata failed to survive restart")
 	}

@@ -18,7 +18,7 @@ func TestWebContract(t *testing.T) {
 		t.Fatal(err)
 	}
 	paths := doc["paths"].(obj)
-	for _, p := range []string{"/expressions/compile", "/expressions/functions", "/iam/auth", "/admin/metadata", "/admin/acl/{object}", "/admin/acl/roles/{key}", "/jobs/imports", "/admin/storage/assignments/{purpose}", "/records/{object}/drafts/{id}/save"} {
+	for _, p := range []string{"/expressions/functions", "/iam/auth", "/admin/metadata", "/admin/acl/{object}", "/admin/acl/roles/{key}", "/jobs/imports", "/admin/storage/assignments/{purpose}", "/records/{object}/drafts/{id}/save"} {
 		if paths["/api/web"+p] == nil {
 			t.Fatalf("missing %s", p)
 		}
@@ -56,10 +56,6 @@ func TestWebContract(t *testing.T) {
 	functions := op("/expressions/functions", "get")
 	if dump(functions["security"]) != `[{"session":[]}]` || !strings.Contains(dump(functions["responses"]), "ExpressionFunctions") || schemas["ExpressionFunction"] == nil || schemas["ExpressionArgument"] == nil {
 		t.Fatal("missing session-protected function catalog")
-	}
-	compile := op("/expressions/compile", "post")
-	if dump(compile["security"]) != `[{"csrf":[],"session":[]}]` || !strings.Contains(dump(compile["requestBody"]), "CompileExpression") || !strings.Contains(dump(compile["responses"]), "ExpressionProgram") || schemas["ExpressionNode"] == nil {
-		t.Fatal("missing expression compiler contract")
 	}
 	spec := dump(doc)
 	if strings.Contains(spec, "apiKeyBearer") || strings.Contains(spec, "/api/v1") || !strings.Contains(spec, "X-CSRF-Token") || !strings.Contains(spec, "__Host-mpcrm-session-") {

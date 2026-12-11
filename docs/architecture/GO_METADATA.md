@@ -94,6 +94,58 @@ On operator apply or startup, the publisher can recover a damaged custom file fr
 
 PostgreSQL stores the current custom source snapshot in `mpcrm_metadata.accepted_sources` in the same transaction as the publication receipt and schema changes. The digest ties that snapshot to the effective catalog. An upgrade from a release without a snapshot needs one successful publication of valid sources before automatic repair is available. The process activates its compiled cache after acceptance and journal recovery. Redis does not participate in metadata publication. Keep the instance files and database together when restoring an installation. The snapshot contains only the latest accepted custom sources.
 
+### Field expression programs
+
+The object file is the source of truth. Save an Expression through the existing object definition workflow. For example, the following is the body of a LineItem object definition apart from its file version headers.
+
+```json
+{
+  "fields": {
+    "qty": {"type":"integer"},
+    "price": {"type":"decimal"},
+    "total": {
+      "type":"expression",
+      "settings":{"expressionTemplate":{"source":"{qty} * {price}"}}
+    },
+    "caption": {
+      "type":"expression",
+      "settings":{"expressionTemplate":{"source":"Итого {{ ROUND({total}, 2) }}"}}
+    }
+  }
+}
+```
+
+The [catalog compiler](../../mp-backend/internal/core/metadata/expression.go) runs after relation binding on publication and reload. It also reads an enabled field's `settings.formula.expression` string or its structured `source` member. Disabled formulas and templates without source produce no program. Author the [expression language](QUERY_FILTERS_GO.md#editor-expressions-and-text-templates) with technical paths inside braces. This compiler does not interpret legacy workbook tag dictionaries. A saved field has one root object. The picker-only `$source` context is unavailable.
+
+Each dependency must be eligible for calculation, including intermediate links. A field excluded from filtering can still be a calculation input. Paths obey the shared two-hop limit and collections require an aggregate. Dependencies on other formulas use their inferred results. A cycle, unknown path or invalid call rejects the candidate with `invalid_expression` at the source property. The previous published revision remains active.
+
+The existing manager metadata view includes an optional read-only `program` on an open field when its formula source is visible. The following excerpt shows the computed part of the total field.
+
+```json
+{
+  "key":"total",
+  "program":{
+    "version":1,
+    "result":"decimal",
+    "dependencies":["qty","price"],
+    "root":{"op":"*","args":[{"op":"field","path":"qty"},{"op":"field","path":"price"}]}
+  }
+}
+```
+
+Use the original source property for editing. Save only authored definitions. Never copy the generated program into files or POST it back. The program is derived in memory, so it cannot drift independently of the definition or change its digest. Program version identifies the instruction format. The enclosing catalog revision identifies the definitions.
+
+| Member or operation | Meaning |
+| --- | --- |
+| `result`, `dependencies` | Inferred scalar kind and unique direct paths in first-use order. The caption depends on total, which depends on qty and price. |
+| `field` | Read `path` from the current row or draft. Missing inputs must not be treated as accessible nulls. |
+| `number`, `text` | Read the string `value`, preserving decimal digits or literal whitespace. |
+| `+`, `-`, `*` | Apply decimal arithmetic to the two ordered `args`. |
+| `call` | Apply the named function in `name` to `args` using [function semantics](QUERY_FILTERS_GO.md#function-behavior). |
+| `template` | Concatenate the literal and computed parts in `args` order. |
+
+Only the administrative manager currently exposes these field descriptions. Its access controls are configuration permissions. They cannot establish a user's access to record inputs. Do not give ordinary clients the manager snapshot or the raw installation files. A future record editor needs an authorized metadata projection that omits inaccessible definitions and dependencies. This step does not implement browser evaluation, automatic writes to record columns or filtering on unmaterialized results. Ordinary [query predicates](QUERY_FILTERS_GO.md) compile directly to SQL under the querying principal.
+
 ### Saving an object
 
 The web manager uses the [administrative section permissions](ACL.md#file-and-administration-permissions) for viewing and explicitly saving definitions. `GET /api/web/admin/metadata` reads the active catalog, including the publication digest, available settings and their effective protection. It never writes files. `POST` to the same route accepts a trusted origin, the session cookie and its CSRF header. The JSON body contains the digest returned by GET in `revision` and an `objects` map of object keys to complete **instance** documents. The server reduces an override of a factory object to the settings that differ. Restoring factory values removes redundant overrides. An object defined solely by the installation keeps its own definition, including an explicit empty object. Generated fields need no entries in these files. One save may include both ends of a relation. A malformed definition returns 400 and insufficient administrator rights returns 403, and a stale publication returns 409. No part of this interface is exposed on `/api/v1`.

@@ -6,6 +6,8 @@ import (
 	"maps"
 	"slices"
 	"strconv"
+
+	"mpcrm/internal/core/expressions/formula"
 )
 
 // ManagerView is the public read model of the configuration manager. It
@@ -25,6 +27,7 @@ type ManagerObjectView struct {
 	Fields       []ManagerFieldView `json:"fields,omitempty"`
 }
 type ManagerFieldView struct {
+	Program    *formula.Program       `json:"program,omitempty"`
 	Key        string                 `json:"key"`
 	Open       bool                   `json:"open"`
 	Properties []ManagerProperty      `json:"properties,omitempty"`
@@ -99,6 +102,7 @@ func (c *Catalog) ManagerView() ManagerView {
 			}
 			entry := ManagerFieldView{Key: field, Open: a.Open, Attributes: byField[field]}
 			if a.Open {
+				entry.Program = c.managerProgram(key, field)
 				entry.Properties = c.fieldProperties(f.Type, func(path string) SettingAccess { return c.FieldSetting(key, field, path) }, field, &f, obj.Relations[field])
 			}
 			summary.Fields = append(summary.Fields, entry)

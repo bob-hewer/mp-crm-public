@@ -1,19 +1,10 @@
-package expressions
+package formula
 
 import (
-	"context"
 	"regexp"
 	"strings"
 	"unicode/utf8"
-
-	"mpcrm/internal/core/access"
-	"mpcrm/internal/core/records"
 )
-
-// Compiler binds an editor source against the caller's current metadata.
-type Compiler interface {
-	CompileExpression(ctx context.Context, principal access.Principal, object, sourceObject, text string) (*Program, error)
-}
 
 type Program struct {
 	Version      int          `json:"version"`
@@ -49,24 +40,26 @@ func instruction(f *Formula) *Instruction {
 // Bind each path once, in source order. The caller supplies kinds from
 // authorized metadata, never from the current (possibly empty) row.
 func Compile(text string, kindOf func(string) (string, error)) (*Program, error) {
-	if len(text) > maxFilterBytes || strings.TrimSpace(text) == "" || !utf8.ValidString(text) || strings.ContainsRune(text, 0) {
-		return nil, records.ErrInvalid
+	if len(text) > MaxBytes || strings.TrimSpace(text) == "" || !utf8.ValidString(text) || strings.ContainsRune(text, 0) {
+		return nil, ErrInvalid
 	}
 	p := &Program{Version: 1, Dependencies: []string{}}
 	kinds := map[string]string{}
+	var bindingErr error
 	bind := func(key string) (string, error) {
 		if k, ok := kinds[key]; ok {
 			return k, nil
 		}
 		if kindOf == nil {
-			return "", records.ErrInvalid
+			return "", ErrInvalid
 		}
 		k, err := kindOf(key)
-		if err != nil {
-			return "", err
+		if err == nil && k == "" {
+			err = ErrInvalid
 		}
-		if k == "" {
-			return "", records.ErrInvalid
+		if err != nil {
+			bindingErr = err
+			return "", err
 		}
 		kinds[key] = k
 		p.Dependencies = append(p.Dependencies, key)
@@ -79,9 +72,14 @@ func Compile(text string, kindOf func(string) (string, error)) (*Program, error)
 		f, err := parseBody(text, &nodes, true)
 		if err == nil {
 			kind, err := f.ResultKind(bind)
+			// Unresolved references cannot become text. Retrying them as a template
+			// would repeatedly compile a failing chain of field dependencies.
+			if bindingErr != nil {
+				return nil, bindingErr
+			}
 			if err == nil {
 				if strings.HasSuffix(kind, "[]") {
-					return nil, records.ErrInvalid
+					return nil, ErrInvalid
 				}
 				p.Root, p.Result = instruction(f), kind
 				return p, nil
@@ -118,7 +116,7 @@ func blockEnd(s string) int {
 	return -1
 }
 
-var formulaTag = regexp.MustCompile(`^\{` + pathToken + `\}$`)
+var formulaTag = regexp.MustCompile(`^\{` + PathToken + `\}$`)
 var functionStart = regexp.MustCompile(`[a-zA-Z_][a-zA-Z_0-9]*\s*\(`)
 var literalText = regexp.MustCompile(`[^0-9+*/().,^%<>=!\s-]`)
 
@@ -127,11 +125,11 @@ func (p *Program) compileTemplate(s string, bind func(string) (string, error)) e
 	nodes := 1
 	literal, block, textField, call := false, false, false, false
 	for len(s) > 0 {
-		if nodes >= maxFilterNodes {
-			return records.ErrInvalid
+		if nodes >= MaxNodes {
+			return ErrInvalid
 		}
 		if s[0] == '}' {
-			return records.ErrInvalid
+			return ErrInvalid
 		}
 		if s[0] != '{' {
 			end := strings.IndexAny(s, "{}")
@@ -153,7 +151,7 @@ func (p *Program) compileTemplate(s string, bind func(string) (string, error)) e
 			block = true
 		}
 		if end <= 0 {
-			return records.ErrInvalid
+			return ErrInvalid
 		}
 		body := s[:end]
 		if isBlock {
@@ -168,7 +166,7 @@ func (p *Program) compileTemplate(s string, bind func(string) (string, error)) e
 			return err
 		}
 		if strings.HasSuffix(kind, "[]") {
-			return records.ErrInvalid
+			return ErrInvalid
 		}
 		if end == len(s) && len(root.Args) == 0 {
 			p.Root, p.Result = instruction(f), kind
@@ -180,8 +178,26 @@ func (p *Program) compileTemplate(s string, bind func(string) (string, error)) e
 	}
 	// A broken numeric formula must not silently become a text result.
 	if !block && (call || !literal && !textField) {
-		return records.ErrInvalid
+		return ErrInvalid
 	}
 	p.Root, p.Result = root, "text"
 	return nil
+}
+
+// Clone isolates callers of a metadata view from the published program.
+func (p *Program) Clone() *Program {
+	copy := *p
+	copy.Dependencies = append([]string{}, p.Dependencies...)
+	copy.Root = p.Root.clone()
+	return &copy
+}
+func (n *Instruction) clone() *Instruction {
+	copy := *n
+	if n.Args != nil {
+		copy.Args = make([]*Instruction, len(n.Args))
+		for i, a := range n.Args {
+			copy.Args[i] = a.clone()
+		}
+	}
+	return &copy
 }

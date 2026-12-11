@@ -1,11 +1,9 @@
-package expressions
+package formula
 
 import (
 	"slices"
 	"strconv"
 	"strings"
-
-	"mpcrm/internal/core/records"
 )
 
 const DivisionScale = 24
@@ -76,7 +74,7 @@ func signatureFor(name string, count int) (Function, error) {
 		}
 		return fn, nil
 	}
-	return Function{}, records.ErrInvalid
+	return Function{}, ErrInvalid
 }
 
 // ValidateCall checks arity and bounded literal parameters before binding paths.
@@ -91,7 +89,7 @@ func ValidateCall(name string, args []*Formula) error {
 		}
 		v, err := strconv.Atoi(args[i].Number)
 		if args[i].Op != "number" || err != nil || v < *spec.Minimum || v > *spec.Maximum {
-			return records.ErrInvalid
+			return ErrInvalid
 		}
 	}
 	return nil
@@ -107,12 +105,12 @@ func ValidateArguments(name string, kinds []string) error {
 	for i, k := range kinds {
 		spec := fn.Arguments[min(i, len(fn.Arguments)-1)]
 		if !slices.Contains(spec.Kinds, k) || len(kinds) > 1 && strings.HasSuffix(k, "[]") {
-			return records.ErrInvalid
+			return ErrInvalid
 		}
-		if spec.Variadic && k != kinds[0] && !(numericKind(k) && numericKind(kinds[0])) {
-			return records.ErrInvalid
+		if spec.Variadic && k != kinds[0] && !(NumericKind(k) && NumericKind(kinds[0])) {
+			return ErrInvalid
 		}
 	}
 	return nil
 }
-func numericKind(k string) bool { return k == "integer" || k == "decimal" }
+func NumericKind(k string) bool { return k == "integer" || k == "decimal" }

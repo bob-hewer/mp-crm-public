@@ -5,10 +5,11 @@ import (
 
 	"github.com/shopspring/decimal"
 
+	"mpcrm/internal/core/expressions/formula"
 	"mpcrm/internal/core/records"
 )
 
-func (f *Formula) resolveValue(resolve func(string) (Value, error)) (Value, error) {
+func resolveValue(f *Formula, resolve func(string) (Value, error)) (Value, error) {
 	if f.Op == "source" {
 		return resolve("$source." + f.Source)
 	}
@@ -22,7 +23,7 @@ type callArgument struct {
 	computed *numericValue
 }
 
-func (f *Formula) call(resolve func(string) (Value, error)) (numericValue, error) {
+func evaluateCall(f *Formula, resolve func(string) (Value, error)) (numericValue, error) {
 	if err := ValidateCall(f.Name, f.Args); err != nil {
 		return numericValue{}, err
 	}
@@ -32,7 +33,7 @@ func (f *Formula) call(resolve func(string) (Value, error)) (numericValue, error
 	for i, arg := range f.Args {
 		switch arg.Op {
 		case "field", "source":
-			v, err := arg.resolveValue(resolve)
+			v, err := resolveValue(arg, resolve)
 			if err != nil {
 				return numericValue{}, err
 			}
@@ -40,7 +41,7 @@ func (f *Formula) call(resolve func(string) (Value, error)) (numericValue, error
 			kinds[i] = v.Kind
 			hidden = hidden || v.Inaccessible
 		default:
-			n, err := arg.evaluate(resolve)
+			n, err := evaluateFormula(arg, resolve)
 			if err != nil {
 				return numericValue{}, err
 			}
@@ -136,7 +137,7 @@ func (a *aggregate) addInput(v Value) error {
 }
 
 func (a *aggregate) addScalar(v Value) error {
-	if numericKind(v.Kind) {
+	if formula.NumericKind(v.Kind) {
 		n, err := numberValue(v)
 		if err != nil {
 			return err

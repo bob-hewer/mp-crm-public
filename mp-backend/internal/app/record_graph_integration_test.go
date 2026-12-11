@@ -136,50 +136,6 @@ func grantsForRole(policy records.ObjectACL, role string) []records.RoleGrant {
 	return matches
 }
 
-// Compare the wire representation independently of the compiler's Go structs.
-// The editor needs the same program for a session and a read-only API key.
-func checkExpressionCompiler(t *testing.T, client recordHTTPFixture, prefix string, want int) {
-	t.Helper()
-	type body = map[string]any
-	path := prefix + "/expressions/compile"
-	var got body
-	client.call("POST", path, body{"object": "LineItem", "expression": "Итого {{ {qty} * {price} }}"}, want, &got)
-	if want != 200 {
-		return
-	}
-	var expected body
-	if err := json.Unmarshal([]byte(`{
- "version":1,"result":"text","dependencies":["qty","price"],
- "root":{"op":"template","args":[{"op":"text","value":"Итого "},
- {"op":"*","args":[{"op":"field","path":"qty"},{"op":"field","path":"price"}]}]}
- }`), &expected); err != nil {
-		t.Fatal(err)
-	}
-	if !reflect.DeepEqual(got, expected) {
-		t.Fatalf("%s compile %+v", prefix, got)
-	}
-	var source body
-	client.call("POST", path, body{"object": "LineItem", "sourceObject": "LineItem", "expression": "{$source.limit}"}, 200, &source)
-	if source["result"] != "integer" || !reflect.DeepEqual(source["root"], body{"op": "source", "path": "limit"}) || !reflect.DeepEqual(source["dependencies"], []any{"$source.limit"}) {
-		t.Fatal(source)
-	}
-	var called body
-	client.call("POST", path, body{"object": "LineItem", "expression": "ROUND({price}, 2)"}, 200, &called)
-	if called["result"] != "decimal" || !reflect.DeepEqual(called["root"], body{"op": "call", "name": "ROUND", "args": []any{body{"op": "field", "path": "price"}, body{"op": "number", "value": "2"}}}) {
-		t.Fatal(called)
-	}
-	for _, request := range []body{
-		{"object": "LineItem", "expression": "{qty}", "sourceObject": "LineItem"},
-		{"object": "LineItem", "expression": "{qty}", "values": body{"qty": 4}},
-		{"object": "LineItem", "expression": "{qty}", "sourceObject": nil},
-		{"object": "LineItem", "expression": "{$source.limit}"},
-		{"object": "LineItem", "expression": "{{ {qty} / 2 }}"},
-		{"object": "LineItem", "expression": body{"op": "number", "value": "0"}},
-	} {
-		client.call("POST", path, request, 400, nil)
-	}
-}
-
 // A read-only and a write-only key receive the same role. This isolates the
 // scope check from the ACL and proves that POST is a read on these routes.
 func checkQueryTransports(t *testing.T, web recordHTTPFixture, expected records.Row) {
@@ -189,7 +145,7 @@ func checkQueryTransports(t *testing.T, web recordHTTPFixture, expected records.
 	query := body{"fields": []string{"name"}, "filterText": `name contains "oth"`, "sort": []body{{"field": "name"}}, "includeTotal": true}
 	verify := func(client recordHTTPFixture, prefix string, want int) {
 		t.Helper()
-		checkExpressionCompiler(t, client, prefix, want)
+		client.call("POST", prefix+"/expressions/compile", body{"object": "LineItem", "expression": "{qty}"}, 404, nil)
 		var catalog struct{ Functions []struct{ Name string } }
 		client.call("GET", prefix+"/expressions/functions", nil, want, &catalog)
 		if want == 200 && len(catalog.Functions) == 0 {
@@ -223,7 +179,6 @@ func checkQueryTransports(t *testing.T, web recordHTTPFixture, expected records.
 		verify(client, "/api/v1", tc.status)
 		web.call("DELETE", fmt.Sprintf("%s?version=%d", path, linked.Version), nil, 204, nil)
 		client.call("POST", "/api/v1/records/Tag/query", query, 403, nil)
-		client.call("POST", "/api/v1/expressions/compile", body{"object": "LineItem", "expression": "{qty}"}, 403, nil)
 	}
 }
 
@@ -322,6 +277,15 @@ func checkNumericQuery(t *testing.T, client recordHTTPFixture) {
 	}, 200, &called)
 	if called.Total == nil || *called.Total != 2 {
 		t.Fatal(called)
+	}
+	var braced records.QueryPage
+	client.call("POST", path+"/query", body{
+		"source":    source,
+		"filter":    body{"expr": "ROUND({qty} * {price}, 2)", "op": "gt", "value": body{"expr": "ABS({$source.limit} - {used})"}},
+		"countOnly": true,
+	}, 200, &braced)
+	if !reflect.DeepEqual(braced, called) {
+		t.Fatalf("braced field paths changed the selection: %+v", braced)
 	}
 	for _, condition := range []body{
 		{"expr": "ROUND(price, 25)", "op": "gt", "value": 0},
@@ -787,7 +751,6 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 	} {
 		public.call("POST", public.recordsPath("Tag")+"/query", q, 400, nil)
 	}
-	public.call("POST", "/api/v1/expressions/compile", objectMap{"object": "Tag", "expression": "{reference}"}, 400, nil)
 	hidden := public.get("Tag", g.last)
 	if _, ok := hidden.Values["reference"]; ok || len(hidden.Warnings) != 0 {
 		t.Fatal("hidden required field leaked through its warning", hidden)

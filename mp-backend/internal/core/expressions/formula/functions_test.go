@@ -1,4 +1,4 @@
-package expressions
+package formula
 
 import "testing"
 
@@ -14,8 +14,8 @@ func TestFunctionHintsMatchValidation(t *testing.T) {
 				t.Fatal(arg)
 			}
 		}
-		nodes := 0
-		if _, err := parseFormula(fn.Example, "eq", &nodes); err != nil {
+
+		if _, err := ParseFormula(fn.Example); err != nil {
 			t.Errorf("%s: %v", fn.Example, err)
 		}
 	}

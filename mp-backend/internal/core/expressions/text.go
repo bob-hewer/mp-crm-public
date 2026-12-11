@@ -5,15 +5,15 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"mpcrm/internal/core/expressions/formula"
 	"mpcrm/internal/core/records"
 	"mpcrm/internal/utils/jsonutil"
 )
 
 // Generate the same input tree as a JSON client. Literals are JSON tokens,
 // including strings with escapes and numbers with their original precision.
-const pathToken = `(?:\$source\.)?[a-zA-Z][a-zA-Z0-9]*(?:\.[a-z][a-zA-Z0-9]*)*`
 
-var filterToken = regexp.MustCompile(`^(?:` + pathToken + `|"(?:[^"\\]|\\.)*"|-?[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?|!=|<=|>=|[=()<>\[\],])`)
+var filterToken = regexp.MustCompile(`^(?:` + formula.PathToken + `|"(?:[^"\\]|\\.)*"|-?[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?|!=|<=|>=|[=()<>\[\],])`)
 
 var textOperators = map[string]string{
 	"=": "eq", "!=": "ne", ">": "gt", ">=": "gte", "<": "lt", "<=": "lte",

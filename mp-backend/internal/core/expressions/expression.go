@@ -4,17 +4,19 @@ package expressions
 
 import (
 	"encoding/json"
-	"regexp"
+
 	"strings"
 
+	"mpcrm/internal/core/expressions/formula"
 	"mpcrm/internal/core/records"
 	"mpcrm/internal/utils/jsonutil"
 )
 
 const (
-	maxFilterBytes  = 16 << 10
-	maxFilterDepth  = 10
-	maxFilterNodes  = 64
+	MaxHops         = formula.MaxHops
+	maxFilterBytes  = formula.MaxBytes
+	maxFilterDepth  = formula.MaxDepth
+	maxFilterNodes  = formula.MaxNodes
 	maxLiteralItems = 2048
 )
 
@@ -30,11 +32,7 @@ type Node struct {
 	LeftExpr, RightExpr *Formula
 }
 
-var pathPattern = regexp.MustCompile(`^[a-z][a-zA-Z0-9]{0,127}(?:\.[a-z][a-zA-Z0-9]{0,127})*$`)
-
-func validPath(path string) bool {
-	return strings.Count(path, ".") <= MaxHops && pathPattern.MatchString(path)
-}
+func validPath(path string) bool { return formula.ValidPath(path) }
 
 // Parse accepts the visual editor's JSON or its textual equivalent. An absent
 // condition has no tree. Binding the field types happens after path resolution.

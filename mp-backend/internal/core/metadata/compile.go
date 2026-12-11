@@ -91,6 +91,9 @@ func Compile(input Definitions) (*Catalog, error) {
 			}
 		}
 	}
+	if err := catalog.compileExpressions(); err != nil {
+		return nil, err
+	}
 	if err := catalog.updateDigest(); err != nil {
 		return nil, err
 	}
