@@ -67,3 +67,43 @@ func TestConfigureExistingFieldWithoutRewritingValues(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestMembershipUpgradeRefusesToAdoptBusinessObjects(t *testing.T) {
+	current := loadCatalog(t, "")
+	next, err := json.Marshal(current.Definitions())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, collision := range []string{"", "Role", "Group"} {
+		t.Run("previous-"+collision, func(t *testing.T) {
+			old := current.Definitions()
+			user := old.Objects["User"]
+			for _, field := range []string{"roles", "groups"} {
+				delete(user.Fields, field)
+				delete(user.Relations, field)
+				delete(old.Protection["objects/User"].Fields, field)
+			}
+			for _, object := range []string{"Role", "Group"} {
+				if object == collision {
+					// Even a prior business object containing only a name and a users
+					// relation can be physically compatible with these factory tables.
+					for _, field := range []string{"roles", "groups"} {
+						delete(old.Objects[object].Fields, field)
+						delete(old.Objects[object].Relations, field)
+					}
+				} else {
+					delete(old.Objects, object)
+				}
+				delete(old.Protection, "objects/"+object)
+			}
+			previous, err := json.Marshal(old)
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = CheckTransition(previous, next)
+			if collision == "" && err != nil || collision != "" && err == nil {
+				t.Fatalf("previous object %q: %v", collision, err)
+			}
+		})
+	}
+}

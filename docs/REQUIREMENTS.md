@@ -28,7 +28,11 @@ An object's eligibility for navigation, relations, manual relation configuration
 
 ### Record drafts and atomic saves in the Go backend
 
-A draft must have a usable identity before its first persistent write. The browser and integration APIs must share the record and relation operations. Saving a root and its new related records must either persist the whole connected graph or leave no changes. Required values, including the default title field, must be checked on every new node. Administrators may make the title optional. Concurrent edits must not silently overwrite an accepted change. The [Go record API](architecture/RECORDS.md#go-record-api) defines the exchange and the current access limits during testing.
+A draft must have a usable identity before its first persistent write. The browser and integration APIs must share the record and relation operations. Saving a root and its new related records must either persist the whole connected graph or leave no changes. Required values, including the default title field, must be checked on every new node. Administrators may make the title optional. Concurrent edits must not silently overwrite an accepted change. Clients may supply an idempotency key and retry a committed mutation after a lost response. The [Go record API](architecture/RECORDS.md#go-record-api) defines the exchange.
+
+### Record permissions in the Go backend
+
+Both APIs must enforce the same additive role grants. A user obtains roles directly and through group membership. Each object's policy must be independently retrievable. An operation requires a grant for the affected row and values. Field and attribute access inherit unless customized. Own and group scopes require a selected, compatible relation on the object. Scope selection and validation must not infer group ownership from the responsible user's memberships. See [authorization](architecture/ACL.md).
 
 ### Extensibility
 

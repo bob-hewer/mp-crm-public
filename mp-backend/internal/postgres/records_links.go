@@ -39,6 +39,15 @@ func (r *RecordRepository) ChangeLink(ctx context.Context, p iam.Principal, obje
 			return err
 		}
 		anchor := records.Ref{Object: object, ID: id}
+		if err := t.checkAccess(anchor, "update", []string{field}); err != nil {
+			return err
+		}
+		if err := t.checkAccess(anchor, "read", []string{field}); err != nil {
+			return err
+		}
+		if err := t.readableTarget(target); err != nil {
+			return err
+		}
 		if err := t.checkVersion(anchor, version); err != nil {
 			return err
 		}
@@ -47,11 +56,7 @@ func (r *RecordRepository) ChangeLink(ctx context.Context, p iam.Principal, obje
 			return err
 		}
 		if slices.Contains(current, target) != add {
-			if add {
-				if err := t.requireActive(target); err != nil {
-					return err
-				}
-			}
+
 			g := t.newGraph(anchor)
 			ep := endpoint{anchor, field}
 			if add && !b.Reversed && (b.OwnerCardinality == "one" || b.OwnerCardinality == "parent") {
@@ -66,6 +71,9 @@ func (r *RecordRepository) ChangeLink(ctx context.Context, p iam.Principal, obje
 			}
 			g.changed[anchor] = true
 			if err := g.write(); err != nil {
+				return err
+			}
+			if err := t.checkAccess(anchor, "update", []string{field}); err != nil {
 				return err
 			}
 		}

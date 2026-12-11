@@ -93,14 +93,25 @@ func (r *RecordRepository) save(ctx context.Context, p iam.Principal, root recor
 				}
 				return err
 			}
+			if err := t.checkFields(ref.Object, t.decisions[ref.Object], act, anyScope, t.writtenFields(ref.Object, data)); err != nil {
+				return err
+			}
 			g.nodes[ref.ID] = &plannedRecord{ref, isNew, data}
 			g.changed[ref] = true
 			return nil
+		}
+		if !create {
+			if err := t.checkAccess(root, "update", nil); err != nil {
+				return err
+			}
 		}
 		if err := add(root, cmd.Values, create); err != nil {
 			return err
 		}
 		if !create {
+			if err := t.checkAccess(root, "update", t.writtenFields(root.Object, g.nodes[root.ID].data)); err != nil {
+				return err
+			}
 			if err := t.checkVersion(root, cmd.Version); err != nil {
 				return err
 			}
@@ -165,7 +176,7 @@ func (g *recordGraph) prepare() error {
 					}
 					neighbors[id] = append(neighbors[id], r.ID)
 					neighbors[r.ID] = append(neighbors[r.ID], id)
-				} else if err := g.t.requireActive(r); err != nil {
+				} else if err := g.t.readableTarget(r); err != nil {
 					return err
 				}
 			}
@@ -210,6 +221,12 @@ func (g *recordGraph) edit(local endpoint, dst records.Ref, add bool) error {
 		owner, target = dst, local.anchor
 	}
 	e := endpoint{owner, b.OwnerField}
+	// Clearing a whole endpoint must not silently unlink a row hidden from this actor.
+	if !g.isNew(dst) {
+		if err := g.t.readableTarget(dst); err != nil {
+			return err
+		}
+	}
 	if b.Reversed {
 		fresh := g.nodes[owner.ID] != nil && g.nodes[owner.ID].create
 		if !records.WritableField(g.t.cat, g.t.actor, owner.Object, b.OwnerField, fresh) {
@@ -221,6 +238,11 @@ func (g *recordGraph) edit(local endpoint, dst records.Ref, add bool) error {
 		}
 		if err := g.t.allow(owner.Object, act); err != nil {
 			return err
+		}
+		if !fresh {
+			if err := g.t.checkAccess(owner, act, []string{b.OwnerField}); err != nil {
+				return err
+			}
 		}
 	}
 	g.changed[owner] = true
@@ -263,6 +285,11 @@ func (g *recordGraph) write() error {
 				return err
 			}
 			for _, other := range old {
+				if !g.isNew(other) {
+					if err := t.readableTarget(other); err != nil {
+						return err
+					}
+				}
 				g.changed[other] = true
 			}
 		}
@@ -284,6 +311,9 @@ func (g *recordGraph) write() error {
 			return err
 		}
 	}
+	if err := g.authorizeResult(); err != nil {
+		return err
+	}
 	for scope, wanted := range g.scopes {
 		actual, err := t.members(scope.anchor, scope.field)
 		if err != nil {
@@ -304,6 +334,9 @@ func (g *recordGraph) write() error {
 	}
 	for ref := range g.changed {
 		if err := t.requireRelations(ref); err != nil {
+			if g.nodes[ref.ID] == nil && errors.Is(err, records.ErrInvalid) {
+				return records.ErrInvalid
+			}
 			return err
 		}
 		if !g.isNew(ref) {
@@ -332,6 +365,12 @@ func (t *recordTx) requireRelations(ref records.Ref) error {
 	return nil
 }
 func (t *recordTx) bump(ref records.Ref) error {
+	if ref.Object == "User" {
+		// Membership lives outside the account row. Version the inverse endpoint
+		// without changing the actor, timestamps, or credentials on the User.
+		_, err := t.Exec(t.ctx, "INSERT INTO "+lifecycle+"(id,version) VALUES($1,2) ON CONFLICT(id) DO UPDATE SET version="+lifecycle+".version+1", ref.ID)
+		return err
+	}
 	if _, err := t.Exec(t.ctx, "UPDATE "+lifecycle+" SET version=version+1 WHERE id=$1", ref.ID); err != nil {
 		return err
 	}

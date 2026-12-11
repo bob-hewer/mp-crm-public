@@ -69,6 +69,13 @@ func NewProjector(c *metadata.Catalog) *Projector {
 // Project flattens the attributes of singular fields and keeps multiple values
 // grouped by item. There is no implicit zip between parallel arrays.
 func (p *Projector) Project(object string, loaded AuthorizedValues) (map[string]any, error) {
+	return p.ProjectFields(object, loaded, nil)
+}
+
+// ProjectFields applies the actor's row-dependent attribute visibility to each
+// output key, including roles inside a collection item. A fully hidden field
+// must not reveal that the collection exists or how many members it contains.
+func (p *Projector) ProjectFields(object string, loaded AuthorizedValues, visible func(field, attribute string) bool) (map[string]any, error) {
 	fields, ok := p.objects[object]
 	if !ok {
 		return nil, fmt.Errorf("unknown object %q", object)
@@ -79,20 +86,25 @@ func (p *Projector) Project(object string, loaded AuthorizedValues) (map[string]
 		if binding == nil || !binding.visible || len(binding.attributes) == 0 {
 			return nil, fmt.Errorf("field %q on object %q is unavailable for projection", key, object)
 		}
-		if err := binding.project(key, loaded[key], out); err != nil {
+		if visible != nil && !slices.ContainsFunc(binding.attributes, func(a metadata.Attribute) bool { return visible(key, a.Key) }) {
+			continue
+		}
+		if err := binding.project(key, loaded[key], out, visible); err != nil {
 			return nil, fmt.Errorf("field %s.%s: %w", object, key, err)
 		}
 	}
 	return out, nil
 }
 
-func (b *fieldBinding) project(key string, items []Item, out map[string]any) error {
+func (b *fieldBinding) project(key string, items []Item, out map[string]any, visible func(string, string) bool) error {
 	if !b.multiple && len(items) > 1 {
 		return fmt.Errorf("singular field received %d items", len(items))
 	}
 	if len(items) == 0 && !b.multiple {
 		for _, a := range b.attributes {
-			out[a.Key] = nil
+			if visible == nil || visible(key, a.Key) {
+				out[a.Key] = nil
+			}
 		}
 		return nil
 	}
@@ -109,6 +121,9 @@ func (b *fieldBinding) project(key string, items []Item, out map[string]any) err
 			tuple = make(map[string]any, len(b.attributes))
 		}
 		for _, a := range b.attributes {
+			if visible != nil && !visible(key, a.Key) {
+				continue
+			}
 			value, exists := item[a.Role]
 			if !exists {
 				return fmt.Errorf("item %d is missing role %q", i, a.Role)

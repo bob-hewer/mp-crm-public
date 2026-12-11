@@ -48,21 +48,21 @@ func (s *catalogService) recoverPending(ctx context.Context) error {
 	}
 	committed, err := s.current(ctx)
 	if err != nil {
-		s.active.Store(nil)
+		s.activate(nil)
 		return err
 	}
 	if err = recoverObjectSave(s.directory, s.stateDir, committed); err != nil {
-		s.active.Store(nil)
+		s.activate(nil)
 		return err
 	}
 	if active := s.active.Load(); active == nil || active.Digest() != committed {
 		// A previous attempt may have lost the COMMIT reply and withdrawn its
 		// cache. A retry can recover without a restart or a second SQL migration.
 		// Leave manually edited definitions to explicit operator publication.
-		s.active.Store(nil)
+		s.activate(nil)
 		recovered, err := s.candidate(nil)
 		if err == nil && recovered.Digest() == committed {
-			s.active.Store(recovered)
+			s.activate(recovered)
 		}
 	}
 	return nil
@@ -111,7 +111,7 @@ func (s *catalogService) Submit(ctx context.Context, expected string, objects ma
 			return "", err
 		}
 		if accepted != expected {
-			s.active.Store(nil)
+			s.activate(nil)
 			return "", metadata.ErrRevisionConflict
 		}
 		return expected, nil
@@ -132,12 +132,12 @@ func (s *catalogService) Submit(ctx context.Context, expected string, objects ma
 		defer cancel()
 		accepted, readErr := s.current(recovery)
 		if readErr != nil {
-			s.active.Store(nil)
+			s.activate(nil)
 			return "", fmt.Errorf("cannot determine publication after save failed (%v): %w", err, readErr)
 		}
 		if accepted != next.Digest() {
 			if accepted != expected {
-				s.active.Store(nil)
+				s.activate(nil)
 				if errors.Is(err, metadata.ErrRevisionConflict) {
 					// SQL compared the digest under its lock and rejected this
 					// transaction before DDL. Discard only our uncommitted journal.
@@ -146,23 +146,23 @@ func (s *catalogService) Submit(ctx context.Context, expected string, objects ma
 					}
 					fresh, loadErr := s.candidate(nil)
 					if loadErr == nil && fresh.Digest() == accepted {
-						s.active.Store(fresh)
+						s.activate(fresh)
 					}
 					return "", err
 				}
 			}
 			if cleanupErr := recoverObjectSave(s.directory, s.stateDir, accepted); cleanupErr != nil {
-				s.active.Store(nil)
+				s.activate(nil)
 				return "", fmt.Errorf("recover pending publication: %w", cleanupErr)
 			}
 			return "", err
 		}
 	}
 	if err = recoverObjectSave(s.directory, s.stateDir, next.Digest()); err != nil {
-		s.active.Store(nil)
+		s.activate(nil)
 		return "", err
 	}
-	s.active.Store(next)
+	s.activate(next)
 	return next.Digest(), nil
 }
 

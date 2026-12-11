@@ -1,0 +1,31 @@
+{
+  "settings": {
+    "titleField": "name"
+  },
+  "fields": {
+    "name": {
+      "type": "short_text",
+      "settings": {
+        "required": true
+      }
+    },
+    "users": {
+      "type": "relation_many"
+    },
+    "roles": {
+      "type": "relation_many"
+    }
+  },
+  "relations": {
+    "users": {
+      "targets": [
+        "User"
+      ]
+    },
+    "roles": {
+      "targets": [
+        "Role"
+      ]
+    }
+  }
+}

@@ -1,0 +1,271 @@
+package postgres
+
+import (
+	"encoding/json"
+	"errors"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"testing/fstest"
+
+	"mpcrm/internal/api/recordhttp"
+	"mpcrm/internal/core/records"
+	"mpcrm/internal/iam"
+)
+
+type replayHTTP struct {
+	handler recordhttp.Handler
+	actor   iam.Principal
+}
+
+func (h replayHTTP) execute(t *testing.T, method, path, body, key string) (int, string, error) {
+	t.Helper()
+	r := httptest.NewRequestWithContext(t.Context(), method, path, strings.NewReader(body))
+	if body != "" {
+		r.Header.Set("Content-Type", "application/json")
+	}
+	r.Header.Set("Idempotency-Key", key)
+	route, ok := recordhttp.Match(r.URL.Path)
+	if !ok {
+		t.Fatalf("invalid test path %q", path)
+	}
+	result, err := h.handler.Execute(httptest.NewRecorder(), r, h.actor, route)
+	if err != nil {
+		return 0, "", err
+	}
+	if result.Body == nil {
+		return result.Status, "", nil
+	}
+	raw, err := json.Marshal(result.Body)
+	return result.Status, string(raw), err
+}
+
+func TestRecordReplayPersistsCanonicalGraphResultAndDelete(t *testing.T) {
+	repo, pool, p := recordFixture(t, fstest.MapFS{"definition/objects/Note.json": {Data: []byte(`{"fields":{"next":{"type":"relation"}},"relations":{"next":{"targets":["Note"]}}}`)}})
+	h := replayHTTP{recordhttp.Handler{Repository: repo, Snapshot: repo.snapshot}, p}
+	root := "/records/Note"
+	call := func(method, path, body, key string, want int) string {
+		t.Helper()
+		status, result, err := h.execute(t, method, path, body, key)
+		if err != nil || status != want {
+			t.Fatalf("%s %s => %d (%v)", method, path, status, err)
+		}
+		return result
+	}
+	draft := call("POST", root+"/drafts", "", "draft-1", 201)
+	if got := call("POST", root+"/drafts", "", "draft-1", 201); got != draft {
+		t.Fatalf("replayed draft %s; first %s", got, draft)
+	}
+	child := records.NewID()
+	input := `{"values":{"name":"first","nextId":"` + child + `"},"related":[{"object":"Note","id":"` + child + `","values":{"name":"linked"}}]}`
+	first := call("POST", root, input, "graph-1", 201)
+	var row records.Row
+	if err := json.Unmarshal([]byte(first), &row); err != nil || row.Values["nextName"] != "linked" {
+		t.Fatal(row, err)
+	}
+	// Simulate a lost response and a fresh process. The version and values in
+	// the receipt must remain those acknowledged by the original transaction.
+	h.handler.Repository = (&Service{sessionPool: pool}).Records(repo.snapshot)
+	call("PATCH", root+"/"+row.ID, `{"values":{"name":"edited"},"version":1}`, "patch-1", 200)
+	if got := call("POST", root, strings.Replace(input, `"nextId":`, `  "nextId"  :  `, 1), "graph-1", 201); got != first {
+		t.Fatalf("replay changed: %s vs %s", got, first)
+	}
+	if _, _, err := h.execute(t, "POST", root, input, "patch-1"); !errors.Is(err, records.ErrConflict) {
+		t.Fatal("key rebound across operations", err)
+	}
+	path := root + "/" + row.ID + "?version=2"
+	call("DELETE", path, "", "delete-1", 204)
+	if got := call("DELETE", path, "", "delete-1", 204); got != "" {
+		t.Fatal("delete replay returned a body", got)
+	}
+	if _, _, err := h.execute(t, "DELETE", root+"/"+row.ID+"?version=3", "", "delete-1"); !errors.Is(err, records.ErrConflict) {
+		t.Fatal("version omitted from fingerprint", err)
+	}
+}
+
+func TestConcurrentRecordCreatesWithOneKeyCommitOnce(t *testing.T) {
+	repo, pool, p := recordFixture(t, fstest.MapFS{"definition/objects/Note.json": {Data: []byte(`{}`)}})
+	h := replayHTTP{recordhttp.Handler{Repository: repo, Snapshot: repo.snapshot}, p}
+	const n = 8
+	start := make(chan struct{})
+	type outcome struct {
+		status int
+		body   string
+		err    error
+	}
+	out := make(chan outcome, n)
+	for range n {
+		go func() {
+			<-start
+			status, body, err := h.execute(t, "POST", "/records/Note", `{"values":{"name":"only once"}}`, "race")
+			out <- outcome{status, body, err}
+		}()
+	}
+	close(start)
+	var first string
+	for range n {
+		v := <-out
+		if v.status != 201 || v.err != nil || first != "" && first != v.body {
+			t.Errorf("concurrent result %d %v matches first %t", v.status, v.err, first == v.body)
+		}
+		if first == "" {
+			first = v.body
+		}
+	}
+	var count int
+	if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM mpcrm_data.record_identity WHERE object_key='Note'`).Scan(&count); err != nil || count != 1 {
+		t.Fatal(count, err)
+	}
+}
+
+func TestRelationReplayDoesNotRequireCurrentVersionAndRejectsChangedTarget(t *testing.T) {
+	repo, _, p := recordFixture(t, fstest.MapFS{"definition/objects/Note.json": {Data: []byte(`{"fields":{"links":{"type":"relation_many"}},"relations":{"links":{"targets":["Note"]}}}`)}})
+	create := func() string {
+		t.Helper()
+		row, err := repo.Create(t.Context(), p, "Note", records.Change{Values: map[string]any{"name": "new"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return row.ID
+	}
+	a, b, c := create(), create(), create()
+	h := replayHTTP{recordhttp.Handler{Repository: repo, Snapshot: repo.snapshot}, p}
+	prefix := "/records/Note/" + a + "/relations/links"
+	repeat := func(method, path, body, key string, want int) {
+		t.Helper()
+		var first string
+		for i := range 2 {
+			status, result, err := h.execute(t, method, path, body, key)
+			if err != nil || status != want || i != 0 && result != first {
+				t.Fatalf("%s %s => %d (identical=%t) %v", method, path, status, result == first, err)
+			}
+			if status == 200 {
+				var row records.Row
+				if err := json.Unmarshal([]byte(result), &row); err != nil || len(row.Values) != 1 || row.Values["links"] == nil {
+					t.Fatal("unexpected response projection", row, err)
+				}
+			} else if result != "" {
+				t.Fatal("204 has body", result)
+			}
+			first = result
+		}
+	}
+	repeat("PUT", prefix+"/Note/"+b+"?version=1", "", "link", 200)
+	if _, _, err := h.execute(t, "PUT", prefix+"/Note/"+c+"?version=1", "", "link"); !errors.Is(err, records.ErrConflict) {
+		t.Fatal("changed target accepted", err)
+	}
+	repeat("DELETE", prefix+"/Note/"+b+"?version=2", "", "unlink", 204)
+	repeat("PUT", prefix, `{"values":{"links":[{"id":"`+c+`"}]},"version":3}`, "set", 200)
+	repeat("DELETE", prefix+"?version=4", "", "clear", 204)
+}
+
+func TestReplayRollsBackOnReceiptFailureAndWithholdsHistoricalDataAfterACLChange(t *testing.T) {
+	repo, pool, p := recordFixture(t, fstest.MapFS{"definition/objects/Note.json": {Data: []byte(`{}`)}})
+	h := replayHTTP{recordhttp.Handler{Repository: repo, Snapshot: repo.snapshot}, p}
+	ctx := t.Context()
+	if _, err := pool.Exec(ctx, `ALTER TABLE `+recordReplays+` ADD CONSTRAINT reject_receipt CHECK(status IS NULL)`); err != nil {
+		t.Fatal(err)
+	}
+	body := `{"values":{"name":"private"}}`
+	if _, _, err := h.execute(t, "POST", "/records/Note", body, "create"); err == nil {
+		t.Fatal("saved mutation despite failure recording the response")
+	}
+	var count int
+	if err := pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM `+recordReplays+`) + (SELECT count(*) FROM mpcrm_data.record_identity WHERE object_key='Note')`).Scan(&count); err != nil || count != 0 {
+		t.Fatal("partial transaction", count, err)
+	}
+	if _, err := pool.Exec(ctx, `ALTER TABLE `+recordReplays+` DROP CONSTRAINT reject_receipt`); err != nil {
+		t.Fatal(err)
+	}
+	if status, _, err := h.execute(t, "POST", "/records/Note", body, "create"); err != nil || status != 201 {
+		t.Fatal(status, err)
+	}
+	if err := repo.ReplaceObjectACL(ctx, p, "Note", records.ObjectACL{OwnerField: "createdBy", Grants: []records.RoleGrant{}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, result, err := h.execute(t, "POST", "/records/Note", body, "create"); !errors.Is(err, records.ErrForbidden) || result != "" {
+		t.Fatal("retained historical data after policy change", result, err)
+	}
+}
+
+func TestReplayRechecksIntegrationCredentialAndRowOwnership(t *testing.T) {
+	repo, pool, admin := recordFixture(t, fstest.MapFS{"definition/objects/Note.json": {Data: []byte(`{"fields":{"keeper":{"type":"relation"}},"relations":{"keeper":{"targets":["User"]}}}`)}})
+	ctx := t.Context()
+	accounts := (&Service{sessionPool: pool}).Accounts()
+	key, err := accounts.IssueRecordKey(ctx, admin, "Writer", []string{iam.RecordReadScope, iam.RecordWriteScope})
+	if err != nil {
+		t.Fatal(err)
+	}
+	actor, err := accounts.AuthenticateKey(ctx, key.Token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	role, err := repo.Create(ctx, admin, "Role", records.Change{Values: map[string]any{"name": "Writer", "users": []any{map[string]any{"id": actor.SubjectID}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	grants := []records.RoleGrant{{RoleID: role.ID, Action: "read", Scope: "own"}, {RoleID: role.ID, Action: "update", Scope: "own"}}
+	if err := repo.ReplaceObjectACL(ctx, admin, "Note", records.ObjectACL{OwnerField: "keeper", Grants: grants}); err != nil {
+		t.Fatal(err)
+	}
+	note, err := repo.Create(ctx, admin, "Note", records.Change{Values: map[string]any{"name": "first", "keeperId": actor.SubjectID}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := replayHTTP{recordhttp.Handler{Repository: repo, Snapshot: repo.snapshot}, actor}
+	path := "/records/Note/" + note.ID
+	body := `{"values":{"name":"private"},"version":1}`
+	patch := func() (string, error) {
+		_, result, err := h.execute(t, "PATCH", path, body, "own-change")
+		return result, err
+	}
+	original, err := patch()
+	if err != nil || !strings.Contains(original, `"private"`) {
+		t.Fatal("did not save and project", original, err)
+	}
+	if repeated, err := patch(); err != nil || repeated != original {
+		t.Fatal("unchanged access could not replay", repeated, err)
+	}
+	// A retyped identity can be valid on the other transport while its record
+	// projection differs. The actor UUID alone cannot authorize an old response.
+	setType := func(kind string) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, "UPDATE "+accountUsers+" SET "+attr("userType")+"=$2 WHERE id=$1", actor.SubjectID, kind); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setType("user")
+	h.actor = iam.Principal{SubjectID: actor.SubjectID}
+	humanBody := `{"values":{"name":"human view"},"version":2}`
+	if status, _, err := h.execute(t, "PATCH", path, humanBody, "human-edit"); err != nil || status != 200 {
+		t.Fatal(status, err)
+	}
+	setType("api")
+	h.actor = actor
+	if _, result, err := h.execute(t, "PATCH", path, humanBody, "human-edit"); !errors.Is(err, records.ErrForbidden) || result != "" {
+		t.Fatal("integration credential inherited a browser projection after retyping", result, err)
+	}
+	// Simulate credentials being narrowed after the transport has authenticated.
+	if _, err := pool.Exec(ctx, `UPDATE `+recordKeys+` SET scopes=ARRAY['records:write'] WHERE id=$1`, key.ID); err != nil {
+		t.Fatal(err)
+	}
+	if result, err := patch(); !errors.Is(err, records.ErrForbidden) || result != "" {
+		t.Fatal("missing live read scope did not withhold receipt", result, err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE `+recordKeys+` SET scopes=ARRAY['records:read','records:write'] WHERE id=$1`, key.ID); err != nil {
+		t.Fatal(err)
+	}
+	// The grants still admit some records, but this particular row changed owner.
+	if _, err := repo.Update(ctx, admin, "Note", note.ID, records.Change{Version: 3, Values: map[string]any{"keeperId": admin.SubjectID}}); err != nil {
+		t.Fatal(err)
+	}
+	if result, err := patch(); !errors.Is(err, records.ErrForbidden) || result != "" {
+		t.Fatal("historical projection survived ownership transfer", result, err)
+	}
+	if err := accounts.RevokeRecordKey(ctx, admin, key.ID); err != nil {
+		t.Fatal(err)
+	}
+	if result, err := patch(); !errors.Is(err, iam.ErrInvalidCredential) || result != "" {
+		t.Fatal("revoked credential reached receipt", result, err)
+	}
+}

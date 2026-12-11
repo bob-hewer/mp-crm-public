@@ -126,7 +126,7 @@ func TestRecordKeyStorageAndTransactionalAuthorization(t *testing.T) {
 		t.Fatal("empty scopes", err)
 	}
 	// Only dedicated API users with live credentials authenticate. An ordinary
-	// invited account can use the trial repository but cannot create or revoke keys.
+	// invited account passes identity checks but cannot create or revoke keys.
 	invite, err := accounts.IssueInvitation(ctx, admin, "ordinaryuser", time.Now().Add(time.Hour))
 	if err != nil {
 		t.Fatal(err)
@@ -146,7 +146,7 @@ func TestRecordKeyStorageAndTransactionalAuthorization(t *testing.T) {
 		t.Fatal("ordinary account revoked a key", err)
 	}
 	if err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error { return authorizeRecord(ctx, tx, ordinary, "Deal", "update") }); err != nil {
-		t.Fatal("unexpected object ACL", err)
+		t.Fatal("unexpected rejection at the credential boundary", err)
 	}
 	if _, err = pool.Exec(ctx, `UPDATE mpcrm_data.obj_user SET a_user_type='user' WHERE id=$1`, p.SubjectID); err != nil {
 		t.Fatal(err)

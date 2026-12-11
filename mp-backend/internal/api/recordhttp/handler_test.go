@@ -1,12 +1,14 @@
 package recordhttp
 
 import (
+	"context"
 	"errors"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
 	"mpcrm/internal/core/records"
+	"mpcrm/internal/iam"
 )
 
 func TestRecordRoutesAndStrictCommands(t *testing.T) {
@@ -21,6 +23,26 @@ func TestRecordRoutesAndStrictCommands(t *testing.T) {
 		req.Header.Set("Content-Type", "application/json")
 		if _, err := readChange(httptest.NewRecorder(), req, true); !errors.Is(err, records.ErrInvalid) {
 			t.Errorf("accepted %s: %v", body, err)
+		}
+	}
+}
+
+type draftRepository struct{ records.Repository }
+
+func (draftRepository) Draft(context.Context, iam.Principal, string) (string, error) {
+	return records.NewID(), nil
+}
+func TestInvalidIdempotencyKeyRejectsMutation(t *testing.T) {
+	h := Handler{Repository: draftRepository{}}
+	route, _ := Match("/records/Invoice/drafts")
+	for _, keys := range [][]string{{""}, {"first", "second"}, {strings.Repeat("x", 129)}, {"bad\tkey"}, {"не ASCII"}} {
+		r := httptest.NewRequest("POST", "/records/Invoice/drafts", nil)
+		for _, k := range keys {
+			r.Header.Add("Idempotency-Key", k)
+		}
+		_, err := h.Execute(httptest.NewRecorder(), r, iam.Principal{}, route)
+		if !errors.Is(err, records.ErrInvalid) {
+			t.Fatalf("invalid key %q accepted: %v", keys, err)
 		}
 	}
 }

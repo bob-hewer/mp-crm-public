@@ -81,7 +81,7 @@ func TestRelationTargetCandidatesExcludeUnusableObjects(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"Custom", "User"}
+	want := []string{"Custom", "Group", "Role", "User"}
 	got := c.RelationTargetCandidates()
 	if !slices.Equal(got, want) {
 		t.Fatalf("eligible targets: %v, want %v", got, want)

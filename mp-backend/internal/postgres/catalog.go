@@ -42,7 +42,10 @@ func (s *Service) PublishCatalogExpected(ctx context.Context, c *metadata.Catalo
 		if err := reconcileAccounts(ctx, tx, first); err != nil {
 			return err
 		}
-		return reconcileRecordStore(ctx, tx)
+		if err := reconcileRecordStore(ctx, tx); err != nil {
+			return err
+		}
+		return ensureRecordACL(ctx, tx)
 	}, expected)
 	switch {
 	case !allowInstall && errors.Is(err, migrations.ErrMissingPublication):

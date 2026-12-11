@@ -58,6 +58,20 @@ The object and its fields can further limit the factory rules. A field uses stab
 
 The factory `User` is listed in the manager, with its settings closed. Its hidden identity discriminator distinguishes humans, API identities and System. The password verifier is credential-only. General record projection rejects it. A future query or calculation engine must check the corresponding catalog capability before binding a field or attribute.
 
+### Identity membership
+
+The factory ships `Role` and `Group` with protected definitions. Both are available as targets for custom relations and omitted from navigation. The following many-to-many fields share one edge table per pair.
+
+| Owning field | Inverse field |
+| --- | --- |
+| `Role.users` | `User.roles` |
+| `Group.users` | `User.groups` |
+| `Group.roles` | `Role.groups` |
+
+A human administrator uses the [record API](RECORDS.md#go-record-api) to create roles and groups and edit their membership. For example, the administrator can add a human or API user through the `users` relation of a role or group. Membership edits leave credentials and the separate human administrator grant unchanged. Generic writes to `User` remain prohibited.
+
+An upgrade adds both objects and all three empty edge tables to an installation with no prior `Role` or `Group` objects. Existing accounts start without memberships. An installation with a custom object using either name requires explicit data conversion before publication. Removing the instance definition alone cannot convert its records into security principals.
+
 ## Physical storage and publication
 
 The [SQL model](../../mp-backend/internal/core/schema) maps objects to tables in `mpcrm_data`. Each record has a UUID and a row in `record_identity`. Ordinary single references have a foreign key to the target table. Multiple references use an edge table with non-null endpoints and a unique pair. Polymorphic references point to the identity table, where the target's object key is stored. A writer must also enforce the allowed object types and keep identities and concrete record rows consistent in the same transaction. An object-specific foreign key alone cannot enforce those checks for a polymorphic target. The [record repository](RECORDS.md#go-record-api) checks these invariants during the transaction that creates or changes a record graph.
@@ -70,7 +84,7 @@ The [migrator](../../mp-backend/internal/migrations) takes a transaction-scoped 
 
 The web manager accepts an explicit save from a signed-in human administrator. `GET /api/web/admin/metadata` reads the active catalog, including the publication digest, available settings and their effective protection. It never writes files. `POST` to the same route accepts a trusted origin, the session cookie and its CSRF header. The JSON body contains the digest returned by GET in `revision` and an `objects` map of object keys to complete **instance** documents. Factory defaults and generated audit fields are omitted from those documents. One save may include both ends of a relation. An invalid definition returns 400, a protected change or insufficient administrator rights returns 403, and a stale publication returns 409. No part of this interface is exposed on `/api/v1`.
 
-The daemon compiles the candidate and checks factory protections. It records the pending file replacements in a private, durable journal, applies the schema changes and updates a single PostgreSQL acceptance record under the same lock. That record holds the current model and fingerprint for compatibility and drift checks. It is not a version archive. Once PostgreSQL accepts the change, the daemon finishes the specified object files and swaps the in-memory catalog. Unchanged objects keep their files. Submitting the same effective definition is a no-op.
+The daemon compiles the candidate and checks factory protections. It records the pending file replacements in a private, durable journal, applies the schema changes and updates a single PostgreSQL acceptance record under the same lock. That record holds the current model and fingerprint for compatibility and drift checks. It is not a version archive. Once PostgreSQL accepts the change, the daemon finishes the specified object files and swaps the in-memory catalog. Unchanged objects keep their files. Submitting the same effective definition is a no-op. Before exposing a newly active catalog, the daemon prepares the shared record model and its projection rules. The first request for a table uses these prepared bindings. Journal recovery follows the same activation path.
 
 The filesystem and PostgreSQL have separate commit boundaries. If the process stops in between, recovery consults the accepted digest and finishes a committed save or discards uncommitted replacements. A conflicting external file edit stops recovery. Preserve the journal and reconcile the affected source file with its intended state before retrying. Host editors should avoid writing the same file during a manager save. Operator edits made directly on disk require an explicit `metadata apply` or startup publication before readers see them.
 

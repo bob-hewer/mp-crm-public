@@ -4,6 +4,8 @@ package recordhttp
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -117,28 +119,83 @@ func (h *Handler) Execute(w http.ResponseWriter, r *http.Request, p iam.Principa
 	} else if len(q) != 0 {
 		return Result{}, records.ErrInvalid
 	}
-	ctx := r.Context()
+	var cmd records.Change
+	if !route.draft && (r.Method == "POST" || r.Method == "PATCH" || r.Method == "PUT" && route.Target.ID == "") {
+		cmd, err = readChange(w, r, r.Method == "POST")
+		if err != nil {
+			return Result{}, err
+		}
+	}
+	keys := r.Header.Values("Idempotency-Key")
+	if r.Method == "GET" || len(keys) == 0 {
+		return h.dispatch(r.Context(), p, route, r.Method, version, cmd)
+	}
+	if len(keys) != 1 || !records.ValidReplayKey(keys[0]) {
+		return Result{}, records.ErrInvalid
+	}
+	repo, ok := h.Repository.(records.ReplayRepository)
+	if !ok {
+		return Result{}, records.ErrUnavailable
+	}
+	// Marshal the decoded command so whitespace and JSON object member order do
+	// not distinguish retries. The normalized path includes the draft/target
+	// endpoint, and the query version is distinct from a missing version.
+	request, err := json.Marshal(struct {
+		Method, Path string
+		Version      int64
+		Change       records.Change
+	}{r.Method, r.URL.Path, version, cmd})
+	if err != nil {
+		return Result{}, err
+	}
+	action := "update"
+	if r.Method == "POST" {
+		action = "create"
+	} else if r.Method == "DELETE" && route.Field == "" {
+		action = "delete"
+	}
+	replay := records.ReplayCommand{
+		Key: keys[0], Object: route.Object, Action: action,
+		ReadRequired: !route.draft && (r.Method != "DELETE" || route.Field != ""),
+		Fingerprint:  sha256.Sum256(request),
+	}
+	out, err := repo.Replay(r.Context(), p, replay, func(tx records.Repository, catalog *metadata.Catalog) (records.MutationResponse, error) {
+		pinned := Handler{Repository: tx, Snapshot: func() *metadata.Catalog { return catalog }}
+		result, err := pinned.dispatch(r.Context(), p, route, r.Method, version, cmd)
+		if err != nil {
+			return records.MutationResponse{}, err
+		}
+		response := records.MutationResponse{Status: result.Status}
+		if result.Body != nil {
+			response.Body, err = json.Marshal(result.Body)
+		}
+		return response, err
+	})
+	if err != nil {
+		return Result{}, err
+	}
+	if len(out.Body) == 0 {
+		return Result{Status: out.Status}, nil
+	}
+	return Result{out.Status, out.Body}, nil
+}
+
+func (h *Handler) dispatch(ctx context.Context, p iam.Principal, route Route, method string, version int64, cmd records.Change) (Result, error) {
 	if route.draft {
 		id, e := h.Repository.Draft(ctx, p, route.Object)
 		return Result{201, map[string]string{"id": id}}, e
 	}
 	if route.Field != "" {
-		return h.relation(ctx, w, r, p, route, version)
+		return h.relation(ctx, method, p, route, version, cmd)
 	}
-	switch r.Method {
+	switch method {
 	case "GET":
 		v, e := h.Repository.Get(ctx, p, route.Object, route.ID)
 		return Result{200, v}, e
-	case "POST", "PATCH":
-		create := r.Method == "POST"
-		cmd, e := readChange(w, r, create)
-		if e != nil {
-			return Result{}, e
-		}
-		if create {
-			v, e := h.Repository.Create(ctx, p, route.Object, cmd)
-			return Result{201, v}, e
-		}
+	case "POST":
+		v, e := h.Repository.Create(ctx, p, route.Object, cmd)
+		return Result{201, v}, e
+	case "PATCH":
 		v, e := h.Repository.Update(ctx, p, route.Object, route.ID, cmd)
 		return Result{200, v}, e
 	case "DELETE":
@@ -146,7 +203,7 @@ func (h *Handler) Execute(w http.ResponseWriter, r *http.Request, p iam.Principa
 	}
 	return Result{}, records.ErrInvalid
 }
-func (h *Handler) relation(ctx context.Context, w http.ResponseWriter, r *http.Request, p iam.Principal, path Route, version int64) (Result, error) {
+func (h *Handler) relation(ctx context.Context, method string, p iam.Principal, path Route, version int64, cmd records.Change) (Result, error) {
 	if h.Snapshot == nil {
 		return Result{}, records.ErrUnavailable
 	}
@@ -178,20 +235,17 @@ func (h *Handler) relation(ctx context.Context, w http.ResponseWriter, r *http.R
 	}
 	var row records.Row
 	var err error
-	switch r.Method {
+	switch method {
 	case "GET":
 		row, err = h.Repository.Get(ctx, p, path.Object, path.ID)
 	case "PUT", "DELETE":
 		if path.Target.ID != "" {
-			row, err = h.Repository.ChangeLink(ctx, p, path.Object, path.ID, path.Field, path.Target, r.Method == "PUT", version)
+			row, err = h.Repository.ChangeLink(ctx, p, path.Object, path.ID, path.Field, path.Target, method == "PUT", version)
 			break
 		}
-		cmd := records.Change{Version: version, Values: empty}
-		if r.Method == "PUT" {
-			cmd, err = readChange(w, r, false)
-			if err != nil {
-				return Result{}, err
-			}
+		if method == "DELETE" {
+			cmd = records.Change{Version: version, Values: empty}
+		} else {
 			if len(cmd.Values) == 0 || len(cmd.Related) != 0 {
 				return Result{}, records.ErrInvalid
 			}
@@ -208,7 +262,7 @@ func (h *Handler) relation(ctx context.Context, w http.ResponseWriter, r *http.R
 	if err != nil {
 		return Result{}, err
 	}
-	if r.Method == "DELETE" {
+	if method == "DELETE" {
 		return Result{204, nil}, nil
 	}
 	values := map[string]any{}
@@ -216,6 +270,9 @@ func (h *Handler) relation(ctx context.Context, w http.ResponseWriter, r *http.R
 		if v, exists := row.Values[k]; exists {
 			values[k] = v
 		}
+	}
+	if method == "GET" && len(values) == 0 {
+		return Result{}, records.ErrForbidden
 	}
 	row.Values = values
 	return Result{200, row}, nil

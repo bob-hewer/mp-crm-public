@@ -17,6 +17,7 @@ import (
 type submitRecoveryFixture struct {
 	service              *catalogService
 	base, next, accepted string
+	preparedRecords      string
 	documents            map[string]json.RawMessage
 	objectDir            string
 }
@@ -35,6 +36,7 @@ func newSubmitRecoveryFixture(t *testing.T) *submitRecoveryFixture {
 	}, func(ctx context.Context) (string, error) {
 		return f.accepted, ctx.Err()
 	})
+	f.service.prepareRecords = func(c *metadata.Catalog) { f.preparedRecords = c.Digest() }
 	if err := f.service.publish(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -84,6 +86,8 @@ func (f *submitRecoveryFixture) checkView(t *testing.T, want string) {
 		if err == nil || v.Revision != "" {
 			t.Fatalf("unconfirmed revision visible: %q, %v", v.Revision, err)
 		}
+	} else if want != f.preparedRecords {
+		t.Fatalf("active revision %q has record bindings for %q", want, f.preparedRecords)
 	} else if err != nil || v.Revision != want {
 		t.Fatalf("visible revision = %q, %v, want %q", v.Revision, err, want)
 	}

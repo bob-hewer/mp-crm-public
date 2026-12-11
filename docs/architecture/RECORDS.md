@@ -2,7 +2,7 @@
 
 ## Go record API
 
-The web and v1 adapters use the same [PostgreSQL record repository](../../mp-backend/internal/postgres/records.go). The Go record API is opt-in during infrastructure testing. See the [environment reference](../../mp-backend/README.md#environment-variables). There are no per-object, per-record or ownership ACLs in this phase. Use it only with trusted testers on an isolated installation. Human sessions and integration keys remain separate credentials. Audit values and credential fields are server-owned. Generic mutations cannot modify the User object.
+The web and v1 adapters use the same [PostgreSQL record repository](../../mp-backend/internal/postgres/records.go). Both APIs expose the routes by default. The [object ACL](ACL.md) limits rows and values for each authenticated actor. Human sessions and integration keys remain separate credentials. Audit values and credential fields are server-owned. Generic mutations cannot modify the User object.
 
 Record URLs are relative to either `/api/web` or `/api/v1`. See the [integration OpenAPI document](../../mp-backend/internal/api/v1/openapi.json) for request schemas and status codes. Web mutations require the trusted origin, session cookie and CSRF header.
 
@@ -16,9 +16,17 @@ Record URLs are relative to either `/api/web` or `/api/v1`. See the [integration
 | `GET`, `PUT`, `DELETE` on `/records/{object}/{id}/relations/{field}` | Read, replace or clear the endpoint. PUT takes the record version and only that field's writable values. DELETE takes the version in the query. |
 | `PUT` or `DELETE` on `/records/{object}/{id}/relations/{field}/{targetObject}/{targetId}?version=N` | Set or remove one member atomically. Other members of a collection are preserved. |
 
+### Retrying a mutation
+
+A client can send one `Idempotency-Key` header with any record or relation mutation on either transport. Use 1 to 128 printable ASCII characters. Each actor has a separate key space shared across their mutations. Use a new key for a new command. Clients that omit the key retain ordinary UUID and version conflict behavior.
+
+PostgreSQL commits the key, request fingerprint, HTTP status and projected response in the same transaction as the mutation. A matching retry, including one racing the original or reaching a restarted daemon, receives the original successful response. This includes server-allocated record and draft IDs and empty 204 responses. The fingerprint covers the method, endpoint, expected version, values, draft IDs and related nodes. JSON object order and whitespace do not affect it. A different command with the same key returns 409. A failed transaction leaves the key free for a corrected command.
+
+A retry still authenticates and checks the required actions and current key scopes. The saved projection is withheld after a change to the published catalog, ACL revision, account type or administrator status. Policies, membership, changes to configured ownership and removal of records can invalidate the ACL revision even for another actor or object. A refused replay never reruns the mutation. Inspect the current record before issuing a new command with a new key. Receipts persist in PostgreSQL for the lifetime of the actor, with no automatic expiry.
+
 ### Saving a draft graph
 
-A create or update command may carry up to 127 new related records and 2,048 submitted reference items within a 1 MiB JSON body. Declare each UUID once in `related` and refer to it in field values from any node. All new nodes must be reachable from the root, including through inverse links. A draft ID is not a reservation or a saved form. A UUID collision at creation or a stale version at update returns 409. Identical retries of a create do not create a second record.
+A create or update command may carry up to 127 new related records and 2,048 submitted reference items within a 1 MiB JSON body. Declare each UUID once in `related` and refer to it in field values from any node. All new nodes must be reachable from the root, including through inverse links. A draft ID is not a reservation or a saved form. A UUID collision at creation or a stale version at update returns 409.
 
 For example, given a Ticket with a single team, multiple tags and a currency field, the following body can be submitted to `POST /api/web/records/Ticket` after obtaining draft IDs. The same body is valid for v1.
 

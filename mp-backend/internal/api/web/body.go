@@ -9,12 +9,16 @@ import (
 )
 
 func decodeBody(w http.ResponseWriter, r *http.Request, dst any, invalidCode string) bool {
+	return decodeLimitedBody(w, r, dst, invalidCode, 16<<10)
+}
+
+func decodeLimitedBody(w http.ResponseWriter, r *http.Request, dst any, invalidCode string, limit int64) bool {
 	typ, _, err := mime.ParseMediaType(single(r.Header, "Content-Type"))
 	if err != nil || typ != "application/json" {
 		reject(w, 415, "unsupported_media_type")
 		return false
 	}
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10))
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, limit))
 	dec.DisallowUnknownFields()
 	err = dec.Decode(dst)
 	if err == nil {

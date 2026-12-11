@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"mpcrm/internal/api/recordhttp"
 	"mpcrm/internal/iam"
 )
 
@@ -185,5 +186,13 @@ func TestLocalCookieScopes(t *testing.T) {
 	b := NewRouter("http://localhost:3300", Providers{}).cookie(sessionCookie, "secret")
 	if a.Name == b.Name || a.Secure || a.Domain != "" || !a.HttpOnly || !strings.HasPrefix(a.Name, "mpcrm-session-") {
 		t.Fatal("unexpected dev cookie scope")
+	}
+}
+
+func TestRecordPreflightAllowsIdempotencyKey(t *testing.T) {
+	h := NewRouter(origin, Providers{RecordAPI: &recordhttp.Handler{}})
+	w := call(h, "OPTIONS", "/records/Invoice", "", "Origin", origin, "Access-Control-Request-Method", "POST", "Access-Control-Request-Headers", "Idempotency-Key, Content-Type, X-CSRF-Token")
+	if w.Code != 204 || !strings.Contains(strings.ToLower(w.Header().Get("Access-Control-Allow-Headers")), "idempotency-key") {
+		t.Fatal(w.Code, w.Header())
 	}
 }

@@ -3,7 +3,7 @@
   "info": {
     "title": "MP CRM integration API",
     "version": "v1",
-    "description": "The integration API authenticates a key for every operation. Browser sessions are ignored. Unknown paths return 404 (NotFound). Unsupported methods on a known path return 405 (MethodNotAllowed). Routing errors are returned before authentication. The version resource also accepts a trailing slash. Record and relation routes operate on the published CRM model. They do not expose its configuration. Record scopes are independent of browser login. Record routes are available in deployments with RECORDS_ENABLED enabled. A disabled route returns 404."
+    "description": "The integration API authenticates a key for every operation. Browser sessions are ignored. Unknown paths return 404 (NotFound). Unsupported methods on a known path return 405 (MethodNotAllowed). Routing errors are returned before authentication. The version resource also accepts a trailing slash. Record and relation routes operate on the published CRM model. They do not expose its configuration. Record scopes are independent of browser login. Both key scopes and the API user’s CRM role grants apply."
   },
   "paths": {
     "/api/v1": {
@@ -86,6 +86,9 @@
         "parameters": [
           {
             "$ref": "#/components/parameters/ObjectKey"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
           }
         ],
         "responses": {
@@ -145,6 +148,9 @@
         "parameters": [
           {
             "$ref": "#/components/parameters/ObjectKey"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
           }
         ],
         "responses": {
@@ -232,6 +238,9 @@
           },
           {
             "$ref": "#/components/parameters/RecordID"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
           }
         ],
         "responses": {
@@ -295,6 +304,9 @@
           },
           {
             "$ref": "#/components/parameters/Version"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
           }
         ],
         "responses": {
@@ -388,6 +400,9 @@
           },
           {
             "$ref": "#/components/parameters/RelationKey"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
           }
         ],
         "responses": {
@@ -454,6 +469,9 @@
           },
           {
             "$ref": "#/components/parameters/Version"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
           }
         ],
         "responses": {
@@ -512,6 +530,9 @@
           },
           {
             "$ref": "#/components/parameters/Version"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
           }
         ],
         "responses": {
@@ -568,6 +589,9 @@
           },
           {
             "$ref": "#/components/parameters/Version"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
           }
         ],
         "responses": {
@@ -989,7 +1013,7 @@
         }
       },
       "RecordConflict": {
-        "description": "The supplied version is stale, an identity conflicts, or a database constraint prevents this change.",
+        "description": "The supplied version is stale, an identity or idempotency key conflicts, or a database constraint prevents this change.",
         "content": {
           "application/json": {
             "schema": {
@@ -1150,6 +1174,18 @@
           "$ref": "#/components/schemas/RecordId"
         },
         "description": "Record ID of the specified target object."
+      },
+      "IdempotencyKey": {
+        "name": "Idempotency-Key",
+        "in": "header",
+        "required": false,
+        "description": "Use a distinct key for each mutation. A matching retry by the same actor returns the original status and response while its authorization and published schema remain valid. Reusing the key for a different command returns 409. Failed mutations do not consume the key.",
+        "schema": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[ -~]+$"
+        }
       }
     }
   }

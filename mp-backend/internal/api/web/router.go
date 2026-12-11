@@ -43,6 +43,7 @@ type Providers struct {
 	Registration      Registration
 	Metadata          Metadata
 	RecordKeys        RecordKeys
+	RecordACL         RecordACL
 	CanManageMetadata func(context.Context, iam.Principal) (bool, error)
 }
 
@@ -53,6 +54,7 @@ type Router struct {
 	registration      Registration
 	metadataProvider  Metadata
 	recordKeys        RecordKeys
+	acl               RecordACL
 	canManageMetadata func(context.Context, iam.Principal) (bool, error)
 	cookieSuffix      string
 	origin            string
@@ -66,7 +68,7 @@ func NewRouter(trustedOrigin string, p Providers) *Router {
 	return &Router{records: p.RecordAPI,
 		origin: trustedOrigin, secure: !strings.HasPrefix(trustedOrigin, "http://"), cookieSuffix: "-" + hex.EncodeToString(sum[:8]),
 		ready: p.Ready, passwords: p.Login, registration: p.Registration, sessions: p.Sessions,
-		metadataProvider: p.Metadata, canManageMetadata: p.CanManageMetadata, recordKeys: p.RecordKeys,
+		metadataProvider: p.Metadata, canManageMetadata: p.CanManageMetadata, recordKeys: p.RecordKeys, acl: p.RecordACL,
 	}
 }
 
@@ -94,6 +96,11 @@ func (rt *Router) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	default:
 		var matched bool
 		method, action, matched = rt.recordKeyRoute(r.URL.Path)
+		if !matched {
+			if object, ok := strings.CutPrefix(r.URL.Path, aclPrefix); ok && object != "" && !strings.Contains(object, "/") {
+				method, action, matched = "GET, PUT", rt.adminACL, true
+			}
+		}
 		if !matched && rt.records != nil {
 			if route, ok := recordhttp.Match(r.URL.Path); ok {
 				method, matched = route.Methods, true
@@ -163,7 +170,7 @@ func (rt *Router) preflight(w http.ResponseWriter, r *http.Request, method strin
 	for _, line := range r.Header.Values("Access-Control-Request-Headers") {
 		for _, token := range strings.Split(line, ",") {
 			switch strings.ToLower(strings.TrimSpace(token)) {
-			case "content-type", "x-csrf-token":
+			case "content-type", "x-csrf-token", "idempotency-key":
 			default:
 				reject(w, 403, "preflight_denied")
 				return
@@ -172,7 +179,7 @@ func (rt *Router) preflight(w http.ResponseWriter, r *http.Request, method strin
 	}
 	rt.allowOrigin(w)
 	w.Header().Set("Access-Control-Allow-Methods", method)
-	w.Header().Set("Access-Control-Allow-Headers", "Content-Type, X-CSRF-Token")
+	w.Header().Set("Access-Control-Allow-Headers", "Content-Type, X-CSRF-Token, Idempotency-Key")
 	w.WriteHeader(http.StatusNoContent)
 }
 func reply(w http.ResponseWriter, status int, v any) {

@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -57,9 +58,7 @@ func (t *recordTx) linkItems(ids []string, object, field string, attrs []metadat
 			if !slices.Contains(t.defs.Objects[object].Relations[field].Targets, r.Object) {
 				return nil, fmt.Errorf("stored relation target does not match %s.%s", object, field)
 			}
-			if err := t.allow(r.Object, "read"); err != nil {
-				return nil, err
-			}
+
 			if grouped[r.Object] == nil {
 				grouped[r.Object] = map[string]bool{}
 			}
@@ -67,23 +66,42 @@ func (t *recordTx) linkItems(ids []string, object, field string, attrs []metadat
 		}
 	}
 	names := map[string]*string{}
+	visible := map[string]bool{}
 	for _, obj := range sortedKeys(grouped) {
+		if err := t.allow(obj, "read"); errors.Is(err, records.ErrForbidden) || errors.Is(err, records.ErrNotFound) {
+			continue
+		} else if err != nil {
+			return nil, err
+		}
+		decision := t.decisions[obj]
 		var title string
 		if raw := t.defs.Objects[obj].Settings["titleField"]; raw != nil {
 			if err := json.Unmarshal(raw, &title); err != nil {
 				return nil, err
 			}
 		}
-		if title == "" || !records.ReadableField(t.cat, t.actor, obj, title) || !t.cat.AttributeUse(obj, title).Visible {
-			continue
+		labelColumn := "NULL::text"
+		if title != "" && records.ReadableField(t.cat, t.actor, obj, title) && t.cat.AttributeUse(obj, title).Visible && decision.permitsValue("read", anyScope, title, title) {
+			labelColumn = "o." + attr(title)
 		}
-		rows, err := t.Query(t.ctx, "SELECT id::text,"+attr(title)+" FROM "+objectTable(obj)+" WHERE id IN (SELECT unnest($1::text[])::uuid)", sortedKeys(grouped[obj]))
+		args := []any{sortedKeys(grouped[obj])}
+		mask := t.scopeExpr(obj, decision, "read", &args)
+		rows, err := t.Query(t.ctx, "SELECT o.id::text,"+labelColumn+","+mask+" FROM "+objectTable(obj)+" o WHERE o.id IN (SELECT unnest($1::text[])::uuid)", args...)
 		if err != nil {
 			return nil, err
 		}
 		var id string
 		var label *string
-		_, err = pgx.ForEachRow(rows, []any{&id, &label}, func() error { names[id] = label; return nil })
+		var matched rowScopes
+		_, err = pgx.ForEachRow(rows, []any{&id, &label, &matched}, func() error {
+			if decision.permits("read", matched, "") {
+				visible[id] = true
+				if title != "" && decision.permitsValue("read", matched, title, title) {
+					names[id] = label
+				}
+			}
+			return nil
+		})
 		if err != nil {
 			return nil, err
 		}
@@ -91,6 +109,9 @@ func (t *recordTx) linkItems(ids []string, object, field string, attrs []metadat
 	out := map[string][]records.Item{}
 	for anchor, refs := range members {
 		for _, r := range refs {
+			if !visible[r.ID] {
+				continue
+			}
 			item := records.Item{}
 			for _, a := range attrs {
 				switch a.Role {
@@ -130,6 +151,7 @@ func (t *recordTx) read(ref records.Ref) (records.Row, error) {
 type recordPageRow struct {
 	row    records.Row
 	values map[string]any
+	scopes rowScopes
 }
 
 func (t *recordTx) readMany(object string, ids []string) ([]records.Row, error) {
@@ -142,10 +164,13 @@ func (t *recordTx) readMany(object string, ids []string) ([]records.Row, error) 
 	obj := t.defs.Objects[object]
 	attrs := map[string][]metadata.Attribute{}
 	keys := []string{}
-	expr := []string{"o.id::text", "COALESCE(l.version,1)"}
+	d := t.decisions[object]
+	args := []any{ids, object}
+	mask := t.scopeExpr(object, d, "read", &args)
+	expr := []string{"o.id::text", "COALESCE(l.version,1)", mask}
 	columns := map[string]bool{}
 	for _, a := range t.cat.Attributes(object) {
-		if !records.ReadableField(t.cat, t.actor, object, a.Field) || !t.cat.AttributeUse(object, a.Key).Visible || a.Kind == "result" {
+		if !d.permits("read", anyScope, a.Field) || !records.ReadableField(t.cat, t.actor, object, a.Field) || !t.cat.AttributeUse(object, a.Key).Visible || a.Kind == "result" {
 			continue
 		}
 		ft := t.defs.FieldTypes[obj.Fields[a.Field].Type]
@@ -171,14 +196,14 @@ func (t *recordTx) readMany(object string, ids []string) ([]records.Row, error) 
 		keys = append(keys, k)
 		expr = append(expr, "to_jsonb("+col+")")
 	}
-	q := "SELECT " + strings.Join(expr, ",") + " FROM " + objectTable(object) + " o JOIN " + accountIdentities + " i ON i.id=o.id AND i.object_key=$2 LEFT JOIN " + lifecycle + " l ON l.id=o.id WHERE o.id IN (SELECT unnest($1::text[])::uuid) AND " + activeClause(object) + " ORDER BY o.id"
-	rows, err := t.Query(t.ctx, q, ids, object)
+	q := "SELECT " + strings.Join(expr, ",") + " FROM " + objectTable(object) + " o JOIN " + accountIdentities + " i ON i.id=o.id AND i.object_key=$2 LEFT JOIN " + lifecycle + " l ON l.id=o.id WHERE o.id IN (SELECT unnest($1::text[])::uuid) AND " + activeClause(object) + fmt.Sprintf(" AND (%s & %d) <> 0 ORDER BY o.id", mask, d.scopes("read"))
+	rows, err := t.Query(t.ctx, q, args...)
 	if err != nil {
 		return nil, err
 	}
 	scanned, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (recordPageRow, error) {
 		var out recordPageRow
-		dest := []any{&out.row.ID, &out.row.Version}
+		dest := []any{&out.row.ID, &out.row.Version, &out.scopes}
 		raw := make([]json.RawMessage, len(keys))
 		for i := range keys {
 			dest = append(dest, &raw[i])
@@ -205,7 +230,16 @@ func (t *recordTx) readMany(object string, ids []string) ([]records.Row, error) 
 	links := map[string]map[string][]records.Item{}
 	for _, field := range sortedKeys(attrs) {
 		if t.defs.FieldTypes[obj.Fields[field].Type].Relation != "" {
-			items, err := t.linkItems(ids, object, field, attrs[field])
+			allowed := make([]string, 0, len(scanned))
+			for _, r := range scanned {
+				if d.permits("read", r.scopes, field) {
+					allowed = append(allowed, r.row.ID)
+				}
+			}
+			if len(allowed) == 0 {
+				continue
+			}
+			items, err := t.linkItems(allowed, object, field, attrs[field])
 			if err != nil {
 				return nil, err
 			}
@@ -217,6 +251,9 @@ func (t *recordTx) readMany(object string, ids []string) ([]records.Row, error) 
 		loaded := records.AuthorizedValues{}
 		values := r.values
 		for _, field := range sortedKeys(attrs) {
+			if !d.permits("read", r.scopes, field) {
+				continue
+			}
 			ft := t.defs.FieldTypes[obj.Fields[field].Type]
 			if ft.Relation != "" {
 				loaded[field] = links[field][r.row.ID]
@@ -258,7 +295,7 @@ func (t *recordTx) readMany(object string, ids []string) ([]records.Row, error) 
 				loaded[field] = []records.Item{item}
 			}
 		}
-		wire, err := t.projector.Project(object, loaded)
+		wire, err := t.projector.ProjectFields(object, loaded, func(field, attribute string) bool { return d.permitsValue("read", r.scopes, field, attribute) })
 		if err != nil {
 			return nil, err
 		}

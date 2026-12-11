@@ -23,9 +23,10 @@ import (
 
 type recordHTTPFixture struct {
 	*testing.T
-	addr      string
-	client    *http.Client
-	csrf, key string
+	addr           string
+	client         *http.Client
+	csrf, key      string
+	idempotencyKey string
 }
 
 const graphOrigin = "http://records.example.com"
@@ -43,6 +44,9 @@ func (f recordHTTPFixture) call(method, path string, value any, status int, dest
 	req, err := http.NewRequestWithContext(f.Context(), method, f.addr+path, bytes.NewReader(body))
 	if err != nil {
 		f.Fatal(err)
+	}
+	if f.idempotencyKey != "" {
+		req.Header.Set("Idempotency-Key", f.idempotencyKey)
 	}
 	if value != nil {
 		req.Header.Set("Content-Type", "application/json")
@@ -126,7 +130,7 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	store := newCatalogService(t.TempDir(), filepath.Join(t.TempDir(), "state"), db.PublishCatalogExpected, db.CatalogPublication)
+	store := databaseCatalogService(t.TempDir(), filepath.Join(t.TempDir(), "state"), db)
 	if err = store.publish(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -162,13 +166,47 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 		"Ticket": json.RawMessage(`{"fields":{"budget":{"type":"currency"},"team":{"type":"relation"},"tags":{"type":"relation_many"}},"relations":{"team":{"targets":["Team"]},"tags":{"targets":["Tag"]}}}`),
 		"Tag":    json.RawMessage(`{"fields":{"code":{"type":"short_text","settings":{"unique":true}},"tickets":{"type":"relation_many"}},"relations":{"tickets":{"targets":["Ticket"],"inverseOf":"tags"}}}`),
 	}}, 200, nil)
-	var key struct{ Token string }
+	var key struct{ Token, UserID string }
 	web.call("POST", "/api/web/admin/api-keys", objectMap{"name": "Graph integration", "scopes": []string{"records:read", "records:write"}}, 201, &key)
 	if key.Token == "" {
 		t.Fatal("missing integration credential")
 	}
 	public := recordHTTPFixture{T: t, addr: web.addr, client: &http.Client{Timeout: 10 * time.Second}, key: key.Token}
 	public.call("GET", "/api/v1/admin/metadata", nil, 404, nil)
+	public.call("GET", "/api/v1/admin/acl/Ticket", nil, 404, nil)
+	public.call("PUT", "/api/v1/admin/acl/Ticket", objectMap{"grants": []objectMap{}}, 404, nil)
+	var acl records.ObjectACL
+	web.call("GET", "/api/web/admin/acl/Ticket", nil, 200, &acl)
+	if len(acl.AvailableScopes) != 1 || acl.AvailableScopes[0] != "all" || len(acl.Grants) != 0 {
+		t.Fatal("unexpected initial scope options", acl)
+	}
+	web.call("PUT", "/api/web/admin/acl/Ticket", objectMap{"grants": []objectMap{{"roleId": records.NewID(), "action": "read", "scope": "group"}}}, 400, nil)
+	public.call("GET", public.recordsPath("Ticket"), nil, 403, nil)
+	var role records.Row
+	web.call("POST", web.recordsPath("Role"), objectMap{"values": objectMap{"name": "Graph operator", "users": []objectMap{{"id": key.UserID}}}}, 201, &role)
+	for _, obj := range []string{"Team", "Ticket", "Tag"} {
+		var grants []objectMap
+		for _, action := range []string{"create", "read", "update", "delete"} {
+			grants = append(grants, objectMap{"roleId": role.ID, "action": action, "scope": "all"})
+		}
+		web.call("PUT", "/api/web/admin/acl/"+obj, objectMap{"grants": grants}, 204, nil)
+		var saved records.ObjectACL
+		web.call("GET", "/api/web/admin/acl/"+obj, nil, 200, &saved)
+		if len(saved.Grants) != 4 || saved.Grants[0].RoleID != role.ID {
+			t.Fatal("object grants not persisted", saved)
+		}
+	}
+	// The same key belongs to distinct actors on these transports. Simulate
+	// losing the first response and compare the UUID from the retried POST.
+	var prior string
+	for _, client := range []recordHTTPFixture{web, public} {
+		client.idempotencyKey = "allocate-ticket"
+		first := client.draft("Ticket")
+		if retry := client.draft("Ticket"); retry != first || first == prior {
+			t.Fatalf("draft replay or actor isolation failed: %s, %s, %s", first, retry, prior)
+		}
+		prior = first
+	}
 	noCSRF := web
 	noCSRF.csrf = ""
 	noCSRF.call("POST", noCSRF.recordsPath("Ticket")+"/drafts", nil, 403, nil)

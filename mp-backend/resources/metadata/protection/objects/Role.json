@@ -1,0 +1,26 @@
+{
+  "visible": true,
+  "open": false,
+  "objectUse": {
+    "visible": true,
+    "navigation": false,
+    "relatable": true,
+    "filterable": true,
+    "calculable": true,
+    "manualRelationTarget": true
+  },
+  "fields": {
+    "name": {
+      "visible": true,
+      "open": false
+    },
+    "users": {
+      "visible": true,
+      "open": false
+    },
+    "groups": {
+      "visible": true,
+      "open": false
+    }
+  }
+}

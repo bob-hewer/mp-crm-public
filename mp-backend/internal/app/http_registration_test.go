@@ -26,6 +26,8 @@ func TestBrowserIAMIsWebOnlyAndFailsClosedWithoutStorage(t *testing.T) {
 		{"GET", "/api/web/iam/auth", "", 503},
 		{"POST", "/api/web/iam/login/challenge", "https://crm.example.test", 503},
 		{"GET", "/api/v1/iam/auth", "", 404},
+		{"GET", "/api/v1/admin/acl/Invoice", "", 404},
+		{"PUT", "/api/v1/admin/acl/Invoice", "", 404},
 		{"GET", "/api/web/records/Invoice", "", 404},
 		{"GET", "/api/v1/records/Invoice", "", 404},
 		{"POST", "/api/v1/iam/login/challenge", "https://crm.example.test", 404},

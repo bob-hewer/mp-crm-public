@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
-	"sync"
+	"sync/atomic"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -53,14 +53,14 @@ ALTER TABLE `+accountRegistration+` ALTER COLUMN record_lifecycle_store SET NOT 
 	if missing {
 		return errors.New("incomplete record lifecycle storage")
 	}
-	return nil
+	return reconcileRecordReplays(ctx, tx)
 }
 
 type RecordRepository struct {
-	pool     *pgxpool.Pool
-	snapshot func() *metadata.Catalog
-	mu       sync.Mutex
-	model    *recordModel
+	transaction *recordTx
+	pool        *pgxpool.Pool
+	snapshot    func() *metadata.Catalog
+	models      *atomic.Pointer[recordModel]
 }
 type recordModel struct {
 	cat       *metadata.Catalog
@@ -68,17 +68,33 @@ type recordModel struct {
 	projector *records.Projector
 }
 
-func (r *RecordRepository) modelFor(c *metadata.Catalog) *recordModel {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.model == nil || r.model.cat != c {
-		r.model = &recordModel{c, c.Definitions(), records.NewProjector(c)}
+func newRecordModel(c *metadata.Catalog) *recordModel {
+	return &recordModel{c, c.Definitions(), records.NewProjector(c)}
+}
+
+// PrepareRecordModel runs under the catalog publisher's activation lock,
+// including when a committed catalog is recovered after a lost commit reply.
+func (s *Service) PrepareRecordModel(c *metadata.Catalog) {
+	if model := s.recordModel.Load(); model == nil || model.cat.Digest() != c.Digest() {
+		s.recordModel.Store(newRecordModel(c))
 	}
-	return r.model
+}
+
+func (r *RecordRepository) modelFor(c *metadata.Catalog) *recordModel {
+	if m := r.models.Load(); m != nil && m.cat.Digest() == c.Digest() {
+		return m
+	}
+	return nil
 }
 
 func (s *Service) Records(snapshot func() *metadata.Catalog) *RecordRepository {
-	return &RecordRepository{pool: s.sessionPool, snapshot: snapshot}
+	// A reader-only pool may attach to an already active publication.
+	if s.recordModel.Load() == nil {
+		if c := snapshot(); c != nil {
+			s.recordModel.CompareAndSwap(nil, newRecordModel(c))
+		}
+	}
+	return &RecordRepository{pool: s.sessionPool, snapshot: snapshot, models: &s.recordModel}
 }
 
 type recordTx struct {
@@ -87,10 +103,18 @@ type recordTx struct {
 	*recordModel
 	actor       iam.Principal
 	permissions map[[2]string]bool
+	decisions   map[string]recordACLDecision
 }
 
 func (r *RecordRepository) run(ctx context.Context, p iam.Principal, op func(*recordTx) error) error {
-	err := pgx.BeginTxFunc(ctx, r.pool, pgx.TxOptions{IsoLevel: pgx.Serializable}, func(tx pgx.Tx) error {
+	if r.transaction != nil {
+		return op(r.transaction)
+	}
+	return recordError(r.runOnce(ctx, p, op))
+}
+
+func (r *RecordRepository) runOnce(ctx context.Context, p iam.Principal, op func(*recordTx) error) error {
+	return pgx.BeginTxFunc(ctx, r.pool, pgx.TxOptions{IsoLevel: pgx.Serializable}, func(tx pgx.Tx) error {
 		digest, err := migrations.RecordPublication(ctx, tx)
 		if err != nil {
 			return err
@@ -99,9 +123,16 @@ func (r *RecordRepository) run(ctx context.Context, p iam.Principal, op func(*re
 		if c == nil || c.Digest() != digest {
 			return records.ErrUnavailable
 		}
-		t := &recordTx{tx, ctx, r.modelFor(c), p, make(map[[2]string]bool)}
+		model := r.modelFor(c)
+		if model == nil {
+			return records.ErrUnavailable
+		}
+		t := &recordTx{Tx: tx, ctx: ctx, recordModel: model, actor: p, permissions: make(map[[2]string]bool), decisions: make(map[string]recordACLDecision)}
 		return op(t)
 	})
+}
+
+func recordError(err error) error {
 	var cause *pgconn.PgError
 	if errors.As(err, &cause) {
 		switch cause.Code {
@@ -128,6 +159,16 @@ func (t *recordTx) allow(object, action string) error {
 	}
 	if err := authorizeRecord(t.ctx, t.Tx, t.actor, object, action); err != nil {
 		return err
+	}
+	d, err := t.decision(object)
+	if err != nil {
+		return err
+	}
+	if (object == "Group" || object == "Role") && action != "read" && !d.Admin {
+		return records.ErrForbidden
+	}
+	if !d.permits(action, anyScope, "") {
+		return records.ErrForbidden
 	}
 	t.permissions[[2]string{object, action}] = true
 	return nil
@@ -173,7 +214,9 @@ func (r *RecordRepository) List(ctx context.Context, p iam.Principal, object str
 		if err := t.allow(object, "read"); err != nil {
 			return err
 		}
-		rows, err := t.Query(ctx, "SELECT o.id::text FROM "+objectTable(object)+" o LEFT JOIN "+lifecycle+" l ON l.id=o.id WHERE "+activeClause(object)+" ORDER BY o.id LIMIT $1 OFFSET $2", limit, offset)
+		args := []any{limit, offset}
+		filter := t.scopeFilter(object, t.decisions[object], "read", &args)
+		rows, err := t.Query(ctx, "SELECT o.id::text FROM "+objectTable(object)+" o LEFT JOIN "+lifecycle+" l ON l.id=o.id WHERE "+activeClause(object)+" AND "+filter+" ORDER BY o.id LIMIT $1 OFFSET $2", args...)
 		if err != nil {
 			return err
 		}
@@ -198,6 +241,9 @@ func (r *RecordRepository) Delete(ctx context.Context, p iam.Principal, object, 
 			return err
 		}
 		ref := records.Ref{Object: object, ID: id}
+		if err := t.checkAccess(ref, "delete", nil); err != nil {
+			return err
+		}
 		if err := t.checkVersion(ref, version); err != nil {
 			return err
 		}
@@ -227,11 +273,18 @@ func (r *RecordRepository) Delete(ctx context.Context, p iam.Principal, object, 
 		}
 		for other := range incident {
 			if err := t.requireRelations(other); err != nil {
+				// Deleting this row does not grant discovery of incident rows or their fields.
+				if errors.Is(err, records.ErrInvalid) {
+					return records.ErrInvalid
+				}
 				return err
 			}
 			if err := t.bump(other); err != nil {
 				return err
 			}
+		}
+		if err := bumpRecordACLRevision(t.ctx, t.Tx); err != nil {
+			return err
 		}
 		return t.audit(ref)
 	})

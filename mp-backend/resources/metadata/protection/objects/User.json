@@ -35,6 +35,14 @@
         "filterable": false,
         "calculable": false
       }
+    },
+    "roles": {
+      "visible": true,
+      "open": false
+    },
+    "groups": {
+      "visible": true,
+      "open": false
     }
   }
 }

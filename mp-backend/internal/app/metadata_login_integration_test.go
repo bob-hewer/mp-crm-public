@@ -45,7 +45,7 @@ func TestBrowserAdministratorPublishesDurableMetadata(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { db.Close() })
-		store := newCatalogService(root, state, db.PublishCatalogExpected, db.CatalogPublication)
+		store := databaseCatalogService(root, state, db)
 		if err := store.publish(ctx); err != nil {
 			t.Fatal(err)
 		}

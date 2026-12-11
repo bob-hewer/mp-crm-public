@@ -26,7 +26,6 @@ type Config struct {
 	Postgres                 PostgresConfig
 	Redis                    RedisConfig
 	HTTPEnabled              bool
-	RecordsEnabled           bool
 	HTTPAddress              string
 	HTTPTrustedOrigin        string
 }
@@ -116,10 +115,6 @@ func Load(path string) (Config, error) {
 		cfg.SessionSlidingExpiration = false
 	default:
 		return Config{}, errors.New("SESSION_SLIDING_EXPIRATION must be true or false")
-	}
-	cfg.RecordsEnabled, err = strconv.ParseBool(value("RECORDS_ENABLED", "false"))
-	if err != nil {
-		return Config{}, fmt.Errorf("RECORDS_ENABLED must be a boolean")
 	}
 	cfg.HTTPEnabled, err = strconv.ParseBool(value("HTTP_ENABLED", "false"))
 	if err != nil {

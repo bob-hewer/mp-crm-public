@@ -20,12 +20,22 @@ type catalogService struct {
 	directory, stateDir string
 	apply               func(context.Context, *metadata.Catalog, bool, string) error
 	current             func(context.Context) (string, error)
+	prepareRecords      func(*metadata.Catalog)
 	publishLock         sync.Mutex
 	active              atomic.Pointer[metadata.Catalog]
 }
 
 func newCatalogService(dir, state string, apply func(context.Context, *metadata.Catalog, bool, string) error, current func(context.Context) (string, error)) *catalogService {
 	return &catalogService{directory: dir, stateDir: state, apply: apply, current: current}
+}
+
+// Activation keeps every request-time metadata view ready before exposing
+// the new digest, whether publication or journal recovery supplied it.
+func (s *catalogService) activate(c *metadata.Catalog) {
+	if c != nil && s.prepareRecords != nil {
+		s.prepareRecords(c)
+	}
+	s.active.Store(c)
 }
 
 func (s *catalogService) publish(ctx context.Context) error {
@@ -66,7 +76,7 @@ func (s *catalogService) publishCatalog(ctx context.Context) (*metadata.Catalog,
 			return nil, err
 		}
 	}
-	s.active.Store(c)
+	s.activate(c)
 	return c, nil
 }
 

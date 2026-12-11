@@ -1,0 +1,195 @@
+package postgres
+
+import (
+	"errors"
+	"testing"
+	"testing/fstest"
+	"time"
+
+	"mpcrm/internal/core/records"
+	"mpcrm/internal/iam"
+)
+
+func TestRecordScopesPairFieldsWithTheirRows(t *testing.T) {
+	ctx := t.Context()
+	repo, pool, admin := recordFixture(t, fstest.MapFS{"definition/objects/Deal.json": {Data: []byte(`{"fields":{"owner":{"type":"relation"},"teams":{"type":"relation_many"},"peers":{"type":"relation_many"},"amount":{"type":"currency"}},"relations":{"owner":{"targets":["User"]},"teams":{"targets":["Group"]},"peers":{"targets":["Deal"]}}}`)}})
+	accounts := (&Service{sessionPool: pool}).Accounts()
+	invite, err := accounts.IssueInvitation(ctx, admin, "sarah@example.com", time.Now().Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = iam.NewRegistration(accounts).Register(ctx, "sarah@example.com", "an ordinary test password", &invite); err != nil {
+		t.Fatal(err)
+	}
+	id, _, err := accounts.Credential(ctx, "sarah@example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	actor := iam.Principal{SubjectID: id}
+	refs := func(ids ...string) []any {
+		out := []any{}
+		for _, id := range ids {
+			out = append(out, map[string]any{"id": id})
+		}
+		return out
+	}
+	create := func(obj, id string, values map[string]any) records.Row {
+		t.Helper()
+		r, err := repo.Create(ctx, admin, obj, records.Change{ID: id, Values: values})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	own := create("Role", "", map[string]any{"name": "Seller", "users": refs(id)})
+	groupRole := create("Role", "", map[string]any{"name": "Group reader"})
+	group := create("Group", "", map[string]any{"name": "Sales", "users": refs(id), "roles": refs(groupRole.ID)})
+	put := func(obj string, acl records.ObjectACL) {
+		t.Helper()
+		if err := repo.ReplaceObjectACL(ctx, admin, obj, acl); err != nil {
+			t.Fatal(err)
+		}
+	}
+	policy := records.ObjectACL{OwnerField: "owner", GroupField: "teams", Grants: []records.RoleGrant{
+		{RoleID: own.ID, Action: "read", Scope: "own", AttributeAccess: map[string]bool{"amountCurrency": false, "peersIds": false}},
+		{RoleID: own.ID, Action: "update", Scope: "own", AttributeAccess: map[string]bool{"amountCurrency": false}},
+		{RoleID: groupRole.ID, Action: "read", Scope: "group", Fields: []string{"peers", "amount"}, AttributeAccess: map[string]bool{"amountValue": false}},
+		{RoleID: groupRole.ID, Action: "update", Scope: "group", Fields: []string{"name"}},
+	}}
+	put("Deal", policy)
+	// Fixed IDs put the denied row before the first accessible row.
+	ids := []string{"00000000-0000-4000-8000-000000000010", "00000000-0000-4000-8000-000000000011", "00000000-0000-4000-8000-000000000012"}
+	values := func(name, owner string, teams []any) map[string]any {
+		return map[string]any{"name": name, "ownerId": owner, "teams": teams, "amountCurrency": "RUB", "amountValue": "100.01"}
+	}
+	hidden := create("Deal", ids[0], values("Hidden", admin.SubjectID, refs()))
+	shared := create("Deal", ids[1], values("Shared", admin.SubjectID, refs(group.ID)))
+	mine := values("Mine", id, refs())
+	mine["peers"] = refs(shared.ID, hidden.ID)
+	private := create("Deal", ids[2], mine)
+	rows, err := repo.List(ctx, actor, "Deal", 1, 0)
+	if err != nil || len(rows) != 1 || rows[0].ID != shared.ID {
+		t.Fatalf("scope before limit: %#v %v", rows, err)
+	}
+	if _, ok := rows[0].Values["amountValue"]; ok || rows[0].Values["amountCurrency"] != "RUB" {
+		t.Fatal("group attribute visibility", rows)
+	}
+	if _, ok := rows[0].Values["name"]; ok {
+		t.Fatal("own field leaked to group scope", rows)
+	}
+	rows, err = repo.List(ctx, actor, "Deal", 1, 1)
+	if err != nil || len(rows) != 1 || rows[0].ID != private.ID {
+		t.Fatal(rows, err)
+	}
+	ownValues := rows[0].Values
+	if _, ok := ownValues["amountCurrency"]; ok || ownValues["amountValue"] != "100.01" {
+		t.Fatal("individual scope leaked field", ownValues)
+	}
+	links := ownValues["peers"].([]any)
+	if len(links) != 1 {
+		t.Fatal("hidden target leaked", links)
+	}
+	item := links[0].(map[string]any)
+	if len(item) != 1 || item["name"] != nil {
+		t.Fatal("hidden link ID or inaccessible target title", item)
+	}
+	if _, err := repo.Get(ctx, actor, "Deal", hidden.ID); !errors.Is(err, records.ErrNotFound) {
+		t.Fatal(err)
+	}
+	if _, err := repo.Update(ctx, actor, "Deal", private.ID, records.Change{Version: 1, Values: map[string]any{"amountCurrency": "USD", "amountValue": "1"}}); !errors.Is(err, records.ErrForbidden) {
+		t.Fatal("protected member of compound write", err)
+	}
+	if _, err := repo.Update(ctx, actor, "Deal", shared.ID, records.Change{Version: shared.Version, Values: map[string]any{"amountValue": "1", "amountCurrency": "USD"}}); !errors.Is(err, records.ErrForbidden) {
+		t.Fatal("cross-role field escalation", err)
+	}
+	if _, err := repo.Update(ctx, actor, "Deal", private.ID, records.Change{Version: private.Version, Values: map[string]any{"peers": []any{}}}); err == nil {
+		t.Fatal("silently removed invisible target")
+	}
+	// Widen one role to all rows for name only. The other roles must retain
+	// their own field grants without broadening them to unrelated rows.
+	policy.Grants = append(policy.Grants, records.RoleGrant{RoleID: own.ID, Action: "read", Scope: "all", Fields: []string{"name"}})
+	put("Deal", policy)
+	narrow, err := repo.Get(ctx, actor, "Deal", hidden.ID)
+	if err != nil || len(narrow.Values) != 1 || narrow.Values["name"] != "Hidden" {
+		t.Fatal(narrow, err)
+	}
+	if _, err = repo.Update(ctx, actor, "Deal", hidden.ID, records.Change{Version: hidden.Version, Values: map[string]any{"name": "no"}}); !errors.Is(err, records.ErrNotFound) {
+		t.Fatal("update outside scope", err)
+	}
+	if _, err = repo.Update(ctx, actor, "Deal", shared.ID, records.Change{Version: shared.Version, Values: map[string]any{"name": "ok"}}); err != nil {
+		t.Fatal(err)
+	}
+	// Removing membership immediately removes only the inherited role.
+	if _, err = repo.ChangeLink(ctx, admin, "Group", group.ID, "users", records.Ref{Object: "User", ID: id}, false, group.Version); err != nil {
+		t.Fatal(err)
+	}
+	narrowed, err := repo.Get(ctx, actor, "Deal", shared.ID)
+	if err != nil || len(narrowed.Values) != 1 {
+		t.Fatal(narrowed, err)
+	}
+}
+
+func TestCreateAndDeleteUseTheActualOwnershipRelation(t *testing.T) {
+	ctx := t.Context()
+	repo, pool, admin := recordFixture(t, fstest.MapFS{"definition/objects/Request.json": {Data: []byte(`{"fields":{"group":{"type":"relation"},"entries":{"type":"relation_many"}},"relations":{"group":{"targets":["Group"]},"entries":{"targets":["Request"]}}}`)}})
+	accounts := (&Service{sessionPool: pool}).Accounts()
+	key, err := accounts.IssueRecordKey(ctx, admin, "Client", []string{iam.RecordReadScope, iam.RecordWriteScope})
+	if err != nil {
+		t.Fatal(err)
+	}
+	actor, err := accounts.AuthenticateKey(ctx, key.Token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	refs := func(id string) []any { return []any{map[string]any{"id": id}} }
+	makeRow := func(obj string, values map[string]any) records.Row {
+		t.Helper()
+		r, err := repo.Create(ctx, admin, obj, records.Change{Values: values})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	role := makeRow("Role", map[string]any{"name": "Staff"})
+	team := makeRow("Group", map[string]any{"name": "Staff", "roles": refs(role.ID), "users": refs(actor.SubjectID)})
+	foreign := makeRow("Group", map[string]any{"name": "Other"})
+	policy := records.ObjectACL{GroupField: "group", Grants: []records.RoleGrant{}}
+	for _, act := range []string{"read", "create", "delete", "update"} {
+		policy.Grants = append(policy.Grants, records.RoleGrant{Action: act, RoleID: role.ID, Scope: "group"})
+	}
+	if err = repo.ReplaceObjectACL(ctx, admin, "Request", policy); err != nil {
+		t.Fatal(err)
+	}
+	if err = repo.ReplaceObjectACL(ctx, admin, "Group", records.ObjectACL{Grants: []records.RoleGrant{{Action: "read", RoleID: role.ID, Scope: "all"}}}); err != nil {
+		t.Fatal(err)
+	}
+	root, child := records.NewID(), records.NewID()
+	cmd := records.Change{ID: root, Values: map[string]any{"name": "parent", "groupId": team.ID, "entries": refs(child)}, Related: []records.Node{{Object: "Request", ID: child, Values: map[string]any{"name": "child", "groupId": foreign.ID}}}}
+	if _, err = repo.Create(ctx, actor, "Request", cmd); err == nil {
+		t.Fatal("child escaped create scope")
+	}
+	for _, id := range []string{root, child} {
+		if _, err = repo.Get(ctx, admin, "Request", id); !errors.Is(err, records.ErrNotFound) {
+			t.Fatal(id, err)
+		}
+	}
+	cmd.Related[0].Values["groupId"] = team.ID
+	row, err := repo.Create(ctx, actor, "Request", cmd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = repo.Update(ctx, actor, "Request", root, records.Change{Version: row.Version, Values: map[string]any{"groupId": foreign.ID}}); err == nil {
+		t.Fatal("ownership changed outside grant")
+	}
+	kept, err := repo.Get(ctx, actor, "Request", root)
+	if err != nil || kept.Version != row.Version || kept.Values["groupId"] != team.ID {
+		t.Fatal(kept, err)
+	}
+	other := makeRow("Request", map[string]any{"name": "belongs elsewhere", "groupId": foreign.ID})
+	if err = repo.Delete(ctx, actor, "Request", other.ID, other.Version); !errors.Is(err, records.ErrNotFound) {
+		t.Fatal("delete outside group", err)
+	}
+	if err = repo.Delete(ctx, actor, "Request", root, row.Version); err != nil {
+		t.Fatal(err)
+	}
+}

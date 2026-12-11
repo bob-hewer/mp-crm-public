@@ -107,7 +107,7 @@ func TestOpenAPIDescribesRecordCommandsOnly(t *testing.T) {
 	for _, method := range []string{"put", "delete"} {
 		params := objectAt(t, targets, method)["parameters"]
 		want := []any{}
-		for _, p := range []string{"ObjectKey", "RecordID", "RelationKey", "TargetObject", "TargetID", "Version"} {
+		for _, p := range []string{"ObjectKey", "RecordID", "RelationKey", "TargetObject", "TargetID", "Version", "IdempotencyKey"} {
 			want = append(want, map[string]any{"$ref": "#/components/parameters/" + p})
 		}
 		if !reflect.DeepEqual(params, want) {

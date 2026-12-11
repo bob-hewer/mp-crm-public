@@ -34,7 +34,26 @@
         "hidden": true,
         "access": "credential"
       }
+    },
+    "roles": {
+      "type": "relation_many"
+    },
+    "groups": {
+      "type": "relation_many"
     }
   },
-  "relations": {}
+  "relations": {
+    "roles": {
+      "targets": [
+        "Role"
+      ],
+      "inverseOf": "users"
+    },
+    "groups": {
+      "targets": [
+        "Group"
+      ],
+      "inverseOf": "users"
+    }
+  }
 }

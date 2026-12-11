@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
@@ -26,6 +27,7 @@ type pool interface {
 type Service struct {
 	pool        pool
 	sessionPool *pgxpool.Pool
+	recordModel atomic.Pointer[recordModel]
 }
 
 // Open verifies the credentials and database before publishing the pool.

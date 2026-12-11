@@ -15,9 +15,12 @@ import (
 )
 
 type recordAPI struct {
-	repository records.Repository
-	keys       v1.APIKeys
-	snapshot   func() *metadata.Catalog
+	repository interface {
+		records.Repository
+		web.RecordACL
+	}
+	keys     v1.APIKeys
+	snapshot func() *metadata.Catalog
 }
 
 // Browser account services and versioned API keys have independent trust boundaries.
@@ -29,6 +32,7 @@ func openHTTP(cfg config.Config, sessions *iam.SessionManager, p web.Providers, 
 		p.Ready = sessions.Ready
 	}
 	if data.repository != nil {
+		p.RecordACL = data.repository
 		p.RecordAPI = &recordhttp.Handler{Repository: data.repository, Snapshot: data.snapshot}
 	}
 

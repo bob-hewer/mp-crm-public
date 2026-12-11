@@ -1,0 +1,32 @@
+{
+  "settings": {
+    "titleField": "name"
+  },
+  "fields": {
+    "name": {
+      "type": "short_text",
+      "settings": {
+        "required": true
+      }
+    },
+    "users": {
+      "type": "relation_many"
+    },
+    "groups": {
+      "type": "relation_many"
+    }
+  },
+  "relations": {
+    "users": {
+      "targets": [
+        "User"
+      ]
+    },
+    "groups": {
+      "targets": [
+        "Group"
+      ],
+      "inverseOf": "roles"
+    }
+  }
+}

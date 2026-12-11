@@ -36,7 +36,7 @@ func openApplication(ctx context.Context) (*App, error) {
 	if err != nil {
 		return nil, errors.Join(err, cache.Close(), db.Close())
 	}
-	catalog := newCatalogService(cfg.MetadataDir, filepath.Join(stateDir, "metadata"), db.PublishCatalogExpected, db.CatalogPublication)
+	catalog := databaseCatalogService(cfg.MetadataDir, filepath.Join(stateDir, "metadata"), db)
 	// Database discovery and DDL have a separate budget from connection probes.
 	migration, stopMigration := context.WithTimeout(ctx, 90*time.Second)
 	defer stopMigration()
@@ -47,10 +47,7 @@ func openApplication(ctx context.Context) (*App, error) {
 	var web *api.Server
 	if cfg.HTTPEnabled {
 		accounts := db.Accounts()
-		data := recordAPI{keys: accounts, snapshot: catalog.active.Load}
-		if cfg.RecordsEnabled {
-			data.repository = db.Records(catalog.active.Load)
-		}
+		data := recordAPI{repository: db.Records(catalog.active.Load), keys: accounts, snapshot: catalog.active.Load}
 		web, err = openHTTP(cfg, sessions, webProviders(accounts, sessions, catalog), data)
 		if err != nil {
 			stopSessions()
@@ -76,6 +73,12 @@ func openApplication(ctx context.Context) (*App, error) {
 		}()
 	}
 	return app, nil
+}
+
+func databaseCatalogService(directory, state string, db *postgres.Service) *catalogService {
+	s := newCatalogService(directory, state, db.PublishCatalogExpected, db.CatalogPublication)
+	s.prepareRecords = db.PrepareRecordModel
+	return s
 }
 
 // Keep session recovery running until all web requests have drained.

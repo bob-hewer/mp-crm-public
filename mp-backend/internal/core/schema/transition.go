@@ -22,6 +22,16 @@ func CheckTransition(previous, next []byte) error {
 	if err != nil {
 		return fmt.Errorf("decode proposed metadata: %w", err)
 	}
+	// User's protected inverse is introduced with its factory membership object.
+	// Older business objects could use the same name and even the same edge
+	// shape. Adopting their existing user links would silently grant authority.
+	for _, membership := range []struct{ field, object string }{{"roles", "Role"}, {"groups", "Group"}} {
+		was := before.Objects["User"].Relations[membership.field]
+		now := after.Objects["User"].Relations[membership.field]
+		if _, exists := before.Objects[membership.object]; exists && was.InverseOf == "" && now.InverseOf == "users" {
+			return fmt.Errorf("existing %s object conflicts with factory membership and requires an explicit migration", membership.object)
+		}
+	}
 	for key, old := range before.FieldTypes {
 		updated, ok := after.FieldTypes[key]
 		if !ok || old.Collection != updated.Collection || old.Relation != updated.Relation || !reflect.DeepEqual(old.Attributes, updated.Attributes) {
