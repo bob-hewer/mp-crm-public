@@ -35,12 +35,14 @@ type Registration interface {
 
 // Providers are independent so restored sessions work before account provisioning is available.
 type Providers struct {
+	Ready        func() bool
 	Sessions     Sessions
 	Login        PasswordLogin
 	Registration Registration
 }
 
 type Router struct {
+	ready        func() bool
 	passwords    PasswordLogin
 	registration Registration
 	cookieSuffix string
@@ -52,7 +54,7 @@ type Router struct {
 func NewRouter(trustedOrigin string, p Providers) *Router {
 	// Browser cookies do not distinguish ports. Scope their names to this deployment.
 	sum := sha256.Sum256([]byte(trustedOrigin))
-	return &Router{passwords: p.Login, registration: p.Registration, cookieSuffix: "-" + hex.EncodeToString(sum[:8]), origin: trustedOrigin, sessions: p.Sessions, secure: !strings.HasPrefix(trustedOrigin, "http://")}
+	return &Router{ready: p.Ready, passwords: p.Login, registration: p.Registration, cookieSuffix: "-" + hex.EncodeToString(sum[:8]), origin: trustedOrigin, sessions: p.Sessions, secure: !strings.HasPrefix(trustedOrigin, "http://")}
 }
 
 func (rt *Router) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -97,6 +99,10 @@ func (rt *Router) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.Method == "POST" && !rt.sameOrigin(r) {
 		reject(w, 403, "untrusted_origin")
+		return
+	}
+	if rt.ready != nil && !rt.ready() {
+		reject(w, http.StatusServiceUnavailable, "iam_unavailable")
 		return
 	}
 	action(w, r)

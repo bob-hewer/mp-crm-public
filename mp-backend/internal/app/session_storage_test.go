@@ -27,6 +27,7 @@ func TestSessionsSurviveServerRestart(t *testing.T) {
 	cfg.SessionTTL, cfg.SessionSlidingExpiration = 24*time.Hour, true
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
+	dir := t.TempDir()
 	open := func() (*iam.SessionManager, func()) {
 		t.Helper()
 		db, err := postgres.Open(ctx, cfg.Postgres)
@@ -39,12 +40,8 @@ func TestSessionsSurviveServerRestart(t *testing.T) {
 			t.Fatal(err)
 		}
 		closeStores := func() { cache.Close(); db.Close() }
-		sessions, err := openSessions(ctx, db, cache, cfg)
-		if err != nil {
-			closeStores()
-			t.Fatal(err)
-		}
-		return sessions, closeStores
+		sessions, stop := openSessions(ctx, db, cache, cfg, dir)
+		return sessions, func() { stop(); closeStores() }
 	}
 	subject := "integration-" + rand.Text()
 	manager, closeStores := open()

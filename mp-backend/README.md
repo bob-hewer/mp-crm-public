@@ -50,6 +50,14 @@ Open `http://localhost:3200` with the defaults. If you change the hostname, arra
 
 Use `mpcrm status` for the daemon itself. Use `mpcrm postgres status` or `mpcrm redis status` for an up-to-date connection check. A failed service probe exits nonzero.
 
+### Session storage recovery
+
+The Go daemon keeps an installation identity and, after confirmed loss, a `recovery-required` marker separate from PostgreSQL. In Compose these are in the `install-state` volume under `statehome/mpcrm/sessions`. Native installations use `$XDG_STATE_HOME/mpcrm/sessions` or `~/.local/state/mpcrm/sessions`. Give independent native installations separate state homes. Preserve this directory along with database backups. On the first upgrade, an existing Compose installation can adopt its intact legacy session table. A new native state directory with an empty database has no evidence of any earlier installation.
+
+If browser IAM returns 503, check the server logs and PostgreSQL connectivity. The monitor retries automatically. A missing notification trigger or owned index can be repaired in place. If the server reports lost or replaced session storage, keep the installation state, stop external writers and restore a verified database containing the original guard and table identity. Do not initialize a blank table or delete the recovery marker to clear the alarm. When the original store returns, the daemon revokes pre-incident sessions, retains their history and resumes browser IAM. The public integration API has a separate credential boundary.
+
+Automated backups, backup selection and importing a logical dump with new PostgreSQL OIDs are not implemented. Restoring deleted rows requires an independent copy. An authorized SQL delete or truncate changes session state and invalidates the cache. The guard cannot infer the operator's intent from those operations. It also cannot prove that a privileged administrator has not rewritten both the data and its evidence. Losing both the database and external installation state removes that evidence.
+
 ### Custom files and persistent data
 
 Edit instance metadata under `./mpcrm-data/custom/metadata/` beside the Compose file. The daemon can read the same files at `/data/mpcrm/custom/metadata/`. Metadata loading is still pending. Keep instance files and secrets out of Git and store independent backup copies outside this checkout. See the [storage ownership table](../docs/ARCHITECTURE.md#persistent-data-and-job-boundaries) before moving installer or file-service data.

@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"strings"
 	"sync"
@@ -49,33 +50,39 @@ type SessionManager struct {
 	sliding  bool
 	now      func() time.Time
 
-	locks     [64]sync.Mutex
-	indexMu   sync.Mutex
-	index     map[string]verification
-	nextSweep time.Time
+	admission       sync.RWMutex
+	suspended       bool
+	snapshot        *sessionSnapshot
+	reportIntegrity func(error)
+	pendingReports  int
+	locks           [64]sync.Mutex
+	indexMu         sync.Mutex
+	index           map[string]verification
+	nextSweep       time.Time
 }
 
 // A cache hit is usable only if the corresponding identity, CSRF token and
 // policy were verified from SQL in this process. Logout removes this proof
 // even when the outcome of the SQL commit or Redis deletion is uncertain.
 type verification struct {
-	identity                [32]byte
+	record                  [sha256.Size]byte
 	expires, nextCheckpoint time.Time
-	lifetime                time.Duration
-	sliding                 bool
+	cached                  bool
 }
 
 func verified(r SessionRecord) verification {
-	return verification{
-		identity: sha256.Sum256([]byte(r.SubjectID + "\x00" + r.CSRFToken)),
-		expires:  r.ExpiresAt, nextCheckpoint: r.LastSeenAt.Add(checkpointInterval),
-		lifetime: r.Lifetime, sliding: r.Sliding,
+	// Compare the entire SQL record, including metadata on otherwise identical
+	// sessions. UTC gives SQL and Redis timestamps the same representation.
+	r.CreatedAt, r.LastSeenAt, r.ExpiresAt = r.CreatedAt.UTC(), r.LastSeenAt.UTC(), r.ExpiresAt.UTC()
+	v := verification{expires: r.ExpiresAt, nextCheckpoint: r.LastSeenAt.Add(checkpointInterval)}
+	if data, err := json.Marshal(r); err == nil {
+		v.record = sha256.Sum256(data)
 	}
+	return v
 }
 
-func (v verification) matches(r SessionRecord, digest string) bool {
-	w := verified(r)
-	return r.Digest == digest && v.identity == w.identity && v.expires.Equal(w.expires) && v.lifetime == w.lifetime && v.sliding == w.sliding
+func (v verification) matches(r SessionRecord, d string) bool {
+	return r.Digest == d && v.record != [sha256.Size]byte{} && v.record == verified(r).record
 }
 
 func NewSessionManager(repo SessionRepository, cache SessionCache, lifetime time.Duration, sliding bool) *SessionManager {
@@ -106,8 +113,10 @@ func (m *SessionManager) sweep(now time.Time) {
 func (m *SessionManager) remember(d string, p verification) {
 	m.indexMu.Lock()
 	defer m.indexMu.Unlock()
-	m.sweep(m.now())
-	m.index[d] = p
+	if !m.suspended {
+		m.sweep(m.now())
+		m.index[d] = p
+	}
 }
 func (m *SessionManager) forget(d string) {
 	m.indexMu.Lock()
@@ -146,7 +155,7 @@ func (m *SessionManager) put(ctx context.Context, r SessionRecord) error {
 func validateRecord(r SessionRecord, digest string, now time.Time) error {
 	if r.Digest != digest || strings.TrimSpace(r.SubjectID) == "" || strings.ContainsRune(r.SubjectID, '\x00') || !validToken(r.CSRFToken) ||
 		r.Lifetime <= 0 || r.CreatedAt.IsZero() || r.LastSeenAt.Before(r.CreatedAt) || !r.ExpiresAt.After(r.LastSeenAt) {
-		return errors.New("invalid session record")
+		return errors.Join(ErrSessionIntegrity, errors.New("invalid session record"))
 	}
 	if !now.Before(r.ExpiresAt) {
 		return ErrInvalidCredential
@@ -156,7 +165,9 @@ func validateRecord(r SessionRecord, digest string, now time.Time) error {
 
 // Warm rebuilds this daemon's cache from committed records before it starts
 // serving requests. Warming never records activity or grants more time.
-func (m *SessionManager) Warm(ctx context.Context) error {
+func (m *SessionManager) Warm(ctx context.Context) error { return m.Reconcile(ctx) }
+
+func (m *SessionManager) scan(ctx context.Context, index map[string]verification) error {
 	if m.repo == nil || m.cache == nil {
 		return errors.New("session storage unavailable")
 	}
@@ -167,7 +178,7 @@ func (m *SessionManager) Warm(ctx context.Context) error {
 		}
 		b, err := hex.DecodeString(r.Digest)
 		if err != nil || len(b) != sha256.Size || r.Digest != hex.EncodeToString(b) {
-			return errors.New("invalid session digest")
+			return errors.Join(ErrSessionIntegrity, errors.New("invalid session digest"))
 		}
 		if err := validateRecord(r, r.Digest, now); err != nil {
 			return err
@@ -175,7 +186,9 @@ func (m *SessionManager) Warm(ctx context.Context) error {
 		if err := m.put(ctx, r); err != nil {
 			return err
 		}
-		m.remember(r.Digest, verified(r))
+		v := verified(r)
+		v.cached = true
+		index[r.Digest] = v
 		return nil
 	})
 }
@@ -193,12 +206,15 @@ func deadline(at time.Time, lifetime time.Duration, sliding bool) time.Time {
 	return exp.Truncate(time.Microsecond)
 }
 
-func (m *SessionManager) Issue(ctx context.Context, subjectID, ip, userAgent string) (Grant, error) {
+func (m *SessionManager) issue(ctx context.Context, subjectID, ip, userAgent string) (Grant, error) {
 	if m.repo == nil || m.lifetime <= 0 || strings.TrimSpace(subjectID) == "" || strings.ContainsRune(subjectID, '\x00') {
 		return Grant{}, errors.New("cannot issue session")
 	}
 	g := Grant{Token: newSecret(), CSRFToken: newSecret()}
-	d, _ := digest(g.Token)
+	d, b := digest(g.Token)
+	lock := &m.locks[int(b)%len(m.locks)]
+	lock.Lock()
+	defer lock.Unlock()
 	// PostgreSQL timestamptz is precise to microseconds.
 	activity := m.now().UTC()
 	now := activity.Truncate(time.Microsecond)
@@ -210,13 +226,14 @@ func (m *SessionManager) Issue(ctx context.Context, subjectID, ip, userAgent str
 	if err != nil {
 		return Grant{}, err
 	}
-	m.remember(d, verified(r))
-	_ = m.put(ctx, r)
+	v := verified(r)
+	v.cached = m.put(ctx, r) == nil
+	m.remember(d, v)
 	return g, nil
 }
 
 func (m *SessionManager) load(ctx context.Context, d string, p verification, known bool) (SessionRecord, bool, error) {
-	if known && m.cache != nil {
+	if known && p.cached && m.cache != nil {
 		c, cancel := context.WithTimeout(ctx, cacheTimeout)
 		r, err := m.cache.Get(c, d)
 		cancel()
@@ -230,7 +247,7 @@ func (m *SessionManager) load(ctx context.Context, d string, p verification, kno
 	return r, true, err
 }
 
-func (m *SessionManager) AuthenticateSession(ctx context.Context, token string) (Session, error) {
+func (m *SessionManager) authenticateSession(ctx context.Context, token string) (Session, error) {
 	if !validToken(token) {
 		return Session{}, ErrInvalidCredential
 	}
@@ -273,21 +290,19 @@ func (m *SessionManager) AuthenticateSession(ctx context.Context, token string) 
 		db, cancel := context.WithTimeout(ctx, repoTimeout)
 		err = m.repo.Touch(db, d, now, expires)
 		cancel()
-		if errors.Is(err, ErrInvalidCredential) || (renew && err != nil) {
+		if errors.Is(err, ErrSessionIntegrity) || errors.Is(err, ErrInvalidCredential) || (renew && err != nil) {
 			m.forget(d)
 			return Session{}, err
 		}
 		next.nextCheckpoint = now.Add(checkpointInterval)
 		if err == nil {
 			r.LastSeenAt, r.ExpiresAt = now, expires
-			next.expires = expires
+			next = verified(r)
 			refill = true
 		}
 	}
+	next.cached = !refill || m.put(ctx, r) == nil
 	m.remember(d, next)
-	if refill {
-		_ = m.put(ctx, r)
-	}
 	if err := ctx.Err(); err != nil {
 		return Session{}, err
 	}
@@ -297,7 +312,7 @@ func (m *SessionManager) AuthenticateSession(ctx context.Context, token string) 
 	return Session{Principal: Principal{SubjectID: r.SubjectID}, CSRFToken: r.CSRFToken}, nil
 }
 
-func (m *SessionManager) Logout(ctx context.Context, token string) error {
+func (m *SessionManager) logout(ctx context.Context, token string) error {
 	if !validToken(token) {
 		return ErrInvalidCredential
 	}

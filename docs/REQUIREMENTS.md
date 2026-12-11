@@ -51,6 +51,8 @@ When a browser opens a CRM page, a valid session keeps the original address. Whe
 
 Active browser sessions must survive daemon restarts and loss of cached state. Each login has its own persistent session linked to the account, so ending one session leaves the others usable. Operators can select expiry from the latest activity or a fixed lifetime from sign-in. A configurable idle threshold is reserved for a future PIN check. The [session storage contract](ARCHITECTURE.md#durable-browser-sessions) specifies renewal and recovery.
 
+Browser IAM must stop accepting cached credentials after detection of untrusted session storage. Session changes committed by other database clients must invalidate the affected cached state. A subscription gap requires reconciliation. Confirmed loss of the protected table must survive daemon restart as a recovery condition. Recovered credentials must not resurrect access that could have been revoked since a backup. See [durable browser sessions](ARCHITECTURE.md#durable-browser-sessions).
+
 ### Initial account registration
 
 In the Go/React stack, a fresh installation with no users and no business records permits one registration without an invitation. That account becomes the administrator. Completing initial setup permanently closes uninvited registration, even if all accounts and records are later deleted. All subsequent registrations require a valid invitation. The [web IAM contract](ARCHITECTURE.md#browser-and-integration-api-contracts) describes enforcement and current implementation status.

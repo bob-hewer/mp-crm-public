@@ -16,7 +16,8 @@ import (
 	"mpcrm/internal/iam"
 )
 
-func TestSessionRepositoryRoundTrip(t *testing.T) {
+func isolatedSessionDatabase(t *testing.T) (context.Context, *Service) {
+	t.Helper()
 	if os.Getenv("MPCRM_TEST_SESSION_STORAGE") != "1" {
 		t.Skip("set MPCRM_TEST_SESSION_STORAGE=1 to use a disposable PostgreSQL database")
 	}
@@ -26,30 +27,35 @@ func TestSessionRepositoryRoundTrip(t *testing.T) {
 	}
 	schema := "mpcrm_test_sessions_" + strings.ToLower(rand.Text())
 	t.Setenv("PGOPTIONS", "-c search_path="+schema)
-	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
-	defer cancel()
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	t.Cleanup(cancel)
 	service, err := Open(ctx, cfg.Postgres)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer service.Close()
+	t.Cleanup(func() { service.Close() })
 	name := pgx.Identifier{schema}.Sanitize()
 	if _, err := service.sessionPool.Exec(ctx, "CREATE SCHEMA "+name); err != nil {
 		t.Fatal(err)
 	}
-	defer func() {
+	t.Cleanup(func() {
 		cleanup, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		if _, err := service.sessionPool.Exec(cleanup, "DROP SCHEMA "+name+" CASCADE"); err != nil {
 			t.Error(err)
 		}
-	}()
+	})
 	var actualSchema string
 	if err := service.sessionPool.QueryRow(ctx, "SELECT current_schema()").Scan(&actualSchema); err != nil || actualSchema != schema {
 		t.Fatalf("refusing to test outside the isolated schema: %v", err)
 	}
-	repo, err := service.OpenSessionRepository(ctx)
-	if err != nil {
+	return ctx, service
+}
+
+func TestSessionRepositoryRoundTrip(t *testing.T) {
+	ctx, service := isolatedSessionDatabase(t)
+	repo := service.SessionRepository()
+	if err := repo.Prepare(ctx, true); err != nil {
 		t.Fatal(err)
 	}
 	now := time.Now().UTC().Truncate(time.Microsecond)
@@ -80,8 +86,8 @@ func TestSessionRepositoryRoundTrip(t *testing.T) {
 	}
 
 	// Reopening on a populated schema preserves every row.
-	repo, err = service.OpenSessionRepository(ctx)
-	if err != nil {
+	repo = service.SessionRepository()
+	if err := repo.Prepare(ctx, false); err != nil {
 		t.Fatal(err)
 	}
 	if err := repo.Touch(ctx, record.Digest, now.Add(time.Minute), now.Add(2*time.Hour)); err != nil {

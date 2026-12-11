@@ -31,14 +31,16 @@ func openApplication(ctx context.Context) (*App, error) {
 	if err != nil {
 		return nil, errors.Join(err, db.Close())
 	}
-	sessions, err := openSessions(ctx, db, cache, cfg)
+	stateDir, err := sessionStateDir()
 	if err != nil {
 		return nil, errors.Join(err, cache.Close(), db.Close())
 	}
+	sessions, stopSessions := openSessions(ctx, db, cache, cfg, stateDir)
 	var web *api.Server
 	if cfg.HTTPEnabled {
 		web, err = openHTTP(cfg, sessions)
 		if err != nil {
+			stopSessions()
 			return nil, errors.Join(fmt.Errorf("listen for HTTP: %w", err), cache.Close(), db.Close())
 		}
 	}
@@ -49,6 +51,7 @@ func openApplication(ctx context.Context) (*App, error) {
 		if web != nil {
 			webErr = errors.Join(web.Shutdown(ctx), web.Err())
 		}
+		stopSessions()
 		return errors.Join(webErr, cache.Close(), db.Close())
 	})
 	if web != nil {
@@ -62,15 +65,19 @@ func openApplication(ctx context.Context) (*App, error) {
 	return app, nil
 }
 
-// Open a fresh cache generation before the first HTTP request can observe it.
-func openSessions(ctx context.Context, db *postgres.Service, cache *redis.Service, cfg config.Config) (*iam.SessionManager, error) {
-	repo, err := db.OpenSessionRepository(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("prepare session storage: %w", err)
+// Keep session recovery running until all web requests have drained.
+func openSessions(parent context.Context, db *postgres.Service, cache *redis.Service, cfg config.Config, dir string) (*iam.SessionManager, func()) {
+	repo := db.SessionRepository()
+	manager := iam.NewSessionManager(repo, cache.NewSessionCache(), cfg.SessionTTL, cfg.SessionSlidingExpiration)
+	manager.Suspend()
+	service := &monitoredSessions{manager, &sessionWitness{dir: dir}, repo}
+	manager.SetIntegrityHandler(service.Fault)
+	ctx, cancel := context.WithCancel(parent)
+	done, attempted := make(chan struct{}), make(chan struct{})
+	go func() { defer close(done); service.run(ctx, attempted) }()
+	select {
+	case <-attempted:
+	case <-ctx.Done():
 	}
-	sessions := iam.NewSessionManager(repo, cache.NewSessionCache(), cfg.SessionTTL, cfg.SessionSlidingExpiration)
-	if err := sessions.Warm(ctx); err != nil {
-		return nil, fmt.Errorf("restore session cache: %w", err)
-	}
-	return sessions, nil
+	return manager, func() { cancel(); <-done }
 }

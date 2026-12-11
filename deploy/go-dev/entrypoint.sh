@@ -98,6 +98,14 @@ run_server() {
         fi
         sleep 1
     done
+    # Keep the database identity across server and PostgreSQL container replacement.
+    export XDG_STATE_HOME="$state/statehome"
+    witness="$XDG_STATE_HOME/mpcrm/sessions"
+    install -d -m 0755 "$XDG_STATE_HOME" "$XDG_STATE_HOME/mpcrm"
+    install -d -o crm -g crm -m 0700 "$witness"
+    if [ -e "$state/installed" ]; then
+        touch "$witness/installed"
+    fi
     record_revision "$state/serving"
     mpcrm start &
     app_pid=$!

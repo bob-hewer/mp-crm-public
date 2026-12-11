@@ -156,6 +156,7 @@ func TestDetachedLifecycleAndClientSignals(t *testing.T) {
 	if !*services {
 		t.Skip("requires -services and configured PostgreSQL and Redis")
 	}
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	t.Setenv("HTTP_ENABLED", "false")
 	// Keep sockaddr_un short regardless of the length of t.Name() or the checkout.
 	dir, err := os.MkdirTemp("", "mp-cli-")
@@ -314,6 +315,7 @@ func TestForegroundSignalDrainsProcess(t *testing.T) {
 	if !*services {
 		t.Skip("requires -services and configured PostgreSQL and Redis")
 	}
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	// A CLI-only daemon can use PostgreSQL and Redis while the web port is occupied.
 	t.Setenv("HTTP_ENABLED", "false")
 	occupyHTTPPort(t)
@@ -381,6 +383,7 @@ func TestStartupFailureReleasesInstance(t *testing.T) {
 	if !*services {
 		t.Skip("requires -services and configured PostgreSQL and Redis")
 	}
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	for _, key := range []string{"DB_PASSWORD", "REDIS_PASSWORD", "HTTP listener"} {
 		t.Run(key, func(t *testing.T) {
 			dir, err := os.MkdirTemp("", "mp-init-")

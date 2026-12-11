@@ -20,3 +20,18 @@ func TestDurableSessionsWithoutPasswordLogin(t *testing.T) {
 		t.Fatal(w.Code)
 	}
 }
+
+func TestSessionIncidentReturnsServiceUnavailableWithoutRedirect(t *testing.T) {
+	ready := false
+	h := NewRouter(origin, Providers{Sessions: new(testIAM), Ready: func() bool { return ready }})
+	for _, path := range []string{"/iam/session", "/iam/auth", "/iam/register"} {
+		w := call(h, "GET", path, "")
+		if w.Code != http.StatusServiceUnavailable || w.Header().Get("Location") != "" || len(w.Result().Cookies()) != 0 {
+			t.Fatalf("%s: status=%d", path, w.Code)
+		}
+	}
+	ready = true
+	if w := call(h, "GET", "/iam/session", ""); w.Code != http.StatusUnauthorized {
+		t.Fatal(w.Code)
+	}
+}
