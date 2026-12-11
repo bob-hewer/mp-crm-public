@@ -46,6 +46,13 @@
 
 - Remove the separate publisher and restore services from the maintained Compose deployment. The application handles authorized configuration publication and restoration directly.
 
+### Fixed
+
+- The Go record graph now saves single membership edits made from the opposite side of a replaced relation. Contradictory full replacements still fail.
+- Role imports keep retrying permission publication after a temporary outage or worker restart without creating the roles again.
+- The Go metadata API identifies field type changes that require migration and points to invalid relation targets and inverse fields. Custom integer fields reject limits outside the supported integer range.
+- Google Drive folder checks follow the continuation token when an intermediate page omits the file list.
+
 ## 0.1.0-alpha.2
 
 ### Added
