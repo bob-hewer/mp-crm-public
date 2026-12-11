@@ -52,14 +52,16 @@ func (r *RecordRepository) ChangeLink(ctx context.Context, p iam.Principal, obje
 		if err := t.readableTarget(target); err != nil {
 			return err
 		}
-		if err := t.checkVersion(anchor, version); err != nil {
-			return err
-		}
 		current, err := t.members(anchor, field)
 		if err != nil {
 			return err
 		}
 		if slices.Contains(current, target) == add {
+			// A no-op bypasses graph persistence, which normally locks and
+			// validates the version before any rules or writes.
+			if err := t.checkVersion(anchor, version); err != nil {
+				return err
+			}
 			if err := t.requireRelation(endpoint{anchor, field}); err != nil {
 				return err
 			}
@@ -67,7 +69,6 @@ func (r *RecordRepository) ChangeLink(ctx context.Context, p iam.Principal, obje
 				return err
 			}
 		} else {
-
 			graph, err := records.NewGraph(t.cat, object, records.Row{ID: id, Version: version})
 			if err != nil {
 				return err
@@ -75,7 +76,12 @@ func (r *RecordRepository) ChangeLink(ctx context.Context, p iam.Principal, obje
 			if err = graph.EditMembership(anchor, field, target, add); err != nil {
 				return err
 			}
-			if _, err := t.persistGraph(graph); err != nil {
+			// Reuse only facts checked in this transaction. Rules may add
+			// other endpoints, and final authorization reads the new state.
+			plan := t.newGraph(anchor)
+			plan.readable[target] = true
+			plan.baselines[endpoint{anchor, field}] = current
+			if _, err := plan.persistGraph(graph); err != nil {
 				return err
 			}
 		}

@@ -99,6 +99,11 @@ func (t *recordTx) workingGraph(input *records.Graph) (*records.Graph, error) {
 // Return the graph after rules have run. The caller owns the response
 // projection and must check read access even when no response is needed.
 func (t *recordTx) persistGraph(input *records.Graph) (*records.Graph, error) {
+	return t.newGraph(input.Root().Ref()).persistGraph(input)
+}
+
+func (g *recordGraph) persistGraph(input *records.Graph) (*records.Graph, error) {
+	t := g.t
 	if input.Revision() != t.cat.Digest() {
 		return nil, records.ErrConflict
 	}
@@ -149,7 +154,6 @@ func (t *recordTx) persistGraph(input *records.Graph) (*records.Graph, error) {
 		return nil, validation
 	}
 	root := graph.Root().Ref()
-	g := t.newGraph(root)
 	for _, rec := range graph.Records() {
 		ref := rec.Ref()
 		data := values[ref]

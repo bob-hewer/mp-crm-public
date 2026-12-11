@@ -162,7 +162,7 @@ func (r *AccountRepository) AuthenticateKey(ctx context.Context, token string) (
 // authorizeRecord is a transaction boundary, shared by both transports. A
 // revoked credential or changed account cannot authorize the next operation.
 // FOR SHARE orders in-flight record work against revoke/retype until commit.
-func authorizeRecord(ctx context.Context, tx pgx.Tx, p iam.Principal, object, action string) error {
+func (t *recordTx) authorizeRecord(object, action string) error {
 	var scope string
 	switch action {
 	case "read", "list":
@@ -172,8 +172,13 @@ func authorizeRecord(ctx context.Context, tx pgx.Tx, p iam.Principal, object, ac
 	default:
 		return records.ErrForbidden
 	}
-	if err := authorizePrincipal(ctx, tx, p, scope); err != nil {
-		return err
+	// A previous permission in this transaction already holds the human
+	// identity lock. A key still needs its live and submitted scopes checked.
+	// Membership changes clear permissions, and each retry starts empty.
+	if t.actor.KeyID != "" || len(t.permissions) == 0 {
+		if err := authorizePrincipal(t.ctx, t.Tx, t.actor, scope); err != nil {
+			return err
+		}
 	}
 	if scope == iam.RecordWriteScope && object == "User" {
 		return records.ErrForbidden

@@ -14,6 +14,10 @@ import (
 	"mpcrm/resources"
 )
 
+func authorizeRecord(ctx context.Context, tx pgx.Tx, p iam.Principal, object, action string) error {
+	return (&recordTx{ctx: ctx, Tx: tx, actor: p}).authorizeRecord(object, action)
+}
+
 func TestRecordKeyStorageAndTransactionalAuthorization(t *testing.T) {
 	ctx := t.Context()
 	pool := testmetadata.Database(t)

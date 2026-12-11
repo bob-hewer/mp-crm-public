@@ -259,7 +259,7 @@ func (t *recordTx) allow(object, action string) error {
 	if t.permissions[[2]string{object, action}] {
 		return nil
 	}
-	if err := authorizeRecord(t.ctx, t.Tx, t.actor, object, action); err != nil {
+	if err := t.authorizeRecord(object, action); err != nil {
 		return err
 	}
 	d, err := t.decision(object)
