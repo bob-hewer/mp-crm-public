@@ -87,9 +87,10 @@ func (r *Runner) execute(parent context.Context, j Job) {
 		_ = r.store.Fail(ctx, j, 0, true, Failure{Code: FailurePermanent})
 		return
 	}
+	recovery := d.recovery != nil && d.recovery(j.Checkpoint)
 	// The old holder might have rolled back after expiry and could no longer
 	// record its failure. Enforce the budget while this fresh claim is valid.
-	if !d.recovery && j.Attempts > 8 && j.LastError == FailureLeaseExpired {
+	if !recovery && j.Attempts > 8 && j.LastError == FailureLeaseExpired {
 		if err := r.store.Fail(ctx, j, 0, true, Failure{Code: FailureExhausted}); err != nil && !errors.Is(err, ErrLeaseLost) && ctx.Err() == nil {
 			log.Printf("jobs: could not acknowledge job %s", j.ID)
 		}
@@ -148,11 +149,11 @@ func (r *Runner) execute(parent context.Context, j Job) {
 		switch {
 		case errors.Is(err, ErrPermanent):
 			code, terminal = FailurePermanent, true
-		case d.recovery && errors.Is(err, ErrKeepRetrying):
+		case recovery && errors.Is(err, ErrKeepRetrying):
 			code = FailureRepairPending
 		// Mandatory recovery retains its durable job even when a provider
 		// panics or returns an unclassified error. A later healthy run can repair it.
-		case !d.recovery && j.Attempts >= 8:
+		case !recovery && j.Attempts >= 8:
 			code, terminal = FailureExhausted, true
 		}
 		failure := Failure{Code: code}

@@ -91,7 +91,7 @@ type definition struct {
 	group    string
 	run      Handler
 	validate ScheduleValidator
-	recovery bool
+	recovery func(json.RawMessage) bool
 }
 
 // Registry is constructed once during startup and remains read-only while serving.
@@ -122,8 +122,18 @@ func (r *Registry) ValidateSchedule(ctx context.Context, subject, group, kind st
 // RegisterRecovery is for mandatory maintenance that must keep trying after
 // repeated process crashes. These handlers cannot be scheduled by a user.
 func (r *Registry) RegisterRecovery(group, kind string, h Handler) {
+	r.RegisterCheckpointRecovery(group, kind, h, func(json.RawMessage) bool { return true })
+}
+
+// RegisterCheckpointRecovery lets an internal handler identify mandatory steps from
+// its durable checkpoint. The runner needs this before calling the handler,
+// including when the preceding worker died without reporting an error.
+func (r *Registry) RegisterCheckpointRecovery(group, kind string, h Handler, required func(json.RawMessage) bool) {
+	if required == nil {
+		panic("missing recovery policy")
+	}
 	r.Register(group, kind, h, nil)
 	d := r.kinds[kind]
-	d.recovery = true
+	d.recovery = required
 	r.kinds[kind] = d
 }

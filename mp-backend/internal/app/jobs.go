@@ -19,7 +19,7 @@ func jobServices(queue *postgres.JobRepository, store *postgres.RecordRepository
 	if repair != nil {
 		handlers.RegisterRecovery("storage", storage.RepairKind, repair)
 	}
-	handlers.Register(bulk.Group, bulk.ImportKind, batch.Import, nil)
+	batch.RegisterImport(handlers)
 	handlers.Register(bulk.Group, bulk.ExportKind, batch.Export, func(ctx context.Context, subject string, payload json.RawMessage) error {
 		return batch.Authorize(ctx, access.Principal{SubjectID: subject}, bulk.ExportKind, payload)
 	})

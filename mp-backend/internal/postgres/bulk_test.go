@@ -247,6 +247,59 @@ func TestBulkCommitKeepsLaneDuringRecordTransaction(t *testing.T) {
 	}
 }
 
+// A single-slot runner requests its next claim only after the previous
+// acknowledgement. Stop there so the test can inspect the committed state.
+type singleStepQueue struct {
+	*JobRepository
+	stop    context.CancelFunc
+	claimed bool
+}
+
+func (q *singleStepQueue) Claim(ctx context.Context, kinds []string, lease time.Duration) (jobs.Job, error) {
+	if q.claimed {
+		q.stop()
+		return jobs.Job{}, jobs.ErrEmpty
+	}
+	q.claimed = true
+	return q.JobRepository.Claim(ctx, kinds, lease)
+}
+
+func runImportStep(t *testing.T, queue *JobRepository, svc *bulk.Service) {
+	t.Helper()
+	runCtx, stop := context.WithTimeout(t.Context(), 5*time.Second)
+	defer stop()
+	handlers := jobs.NewRegistry()
+	svc.RegisterImport(handlers)
+	jobs.NewRunner(&singleStepQueue{JobRepository: queue, stop: stop}, handlers, 1).Run(runCtx)
+	if runCtx.Err() != context.Canceled {
+		t.Fatal("worker did not release its lane")
+	}
+}
+
+func TestImportInputPageRetainsAttemptLimit(t *testing.T) {
+	ctx := t.Context()
+	repo, pool, p := recordFixture(t, nil)
+	queue, err := (&Service{sessionPool: pool}).OpenJobs(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	job, err := queue.Enqueue(ctx, jobs.Request{Group: bulk.Group, Kind: bulk.ImportKind, SubjectID: p.SubjectID, Payload: json.RawMessage(`{"object":"Role","rows":[{"values":{"name":"Ordinary input","key":"ordinary_input"}}]}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = queue.Claim(ctx, []string{bulk.ImportKind}, time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = pool.Exec(ctx, `UPDATE mpcrm_jobs.jobs SET attempts=8,lease_until=clock_timestamp() WHERE id=$1`, job.ID); err != nil {
+		t.Fatal(err)
+	}
+	runImportStep(t, queue, bulk.New(repo))
+	result, err := queue.GetJob(ctx, job.ID)
+	if err != nil || result.State != "failed" || result.LastError != jobs.FailureExhausted || result.Processed != 0 {
+		t.Fatal("ordinary input ran after lease exhaustion", result, err)
+	}
+}
+
 func TestRoleImportOnlyCompletesAfterPublication(t *testing.T) {
 	ctx := t.Context()
 	repo, pool, p := recordFixture(t, nil)
@@ -256,7 +309,7 @@ func TestRoleImportOnlyCompletesAfterPublication(t *testing.T) {
 	calls := 0
 	repo = repo.WithRolePublication(func(ctx context.Context) error {
 		calls++
-		if calls == 1 {
+		if calls <= 8 {
 			return outage
 		}
 		return publish(ctx)
@@ -303,13 +356,34 @@ func TestRoleImportOnlyCompletesAfterPublication(t *testing.T) {
 		t.Fatal(err)
 	}
 	check("queued", 1)
+
+	for attempt := 2; attempt <= 8; attempt++ {
+		runImportStep(t, queue, svc)
+		check("queued", 1)
+		if calls != attempt {
+			t.Fatalf("publication calls=%d, want %d", calls, attempt)
+		}
+		// Make the next attempt eligible without waiting for real backoff.
+		if _, err = pool.Exec(ctx, `UPDATE mpcrm_jobs.jobs SET due=clock_timestamp() WHERE id=$1`, created.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Publication succeeds but its worker crashes before acknowledging the step.
 	j = claim()
+	if j.Attempts != 9 || j.Processed != 1 || string(j.Payload) == "{}" {
+		t.Fatal("lost import progress or input", j)
+	}
 	step, err = svc.Import(ctx, j)
-	if err != nil || step.Committed || !step.Done || step.Processed != 0 || calls != 2 {
+	if err != nil || step.Committed || !step.Done || step.Processed != 0 || calls != 9 {
 		t.Fatal("publication must advance only the checkpoint", step, calls, err)
 	}
-	if err = queue.Finish(ctx, j, step); err != nil {
+	check("running", 0)
+	if _, err = pool.Exec(ctx, `UPDATE mpcrm_jobs.jobs SET lease_until=clock_timestamp() WHERE id=$1`, j.ID); err != nil {
 		t.Fatal(err)
+	}
+	runImportStep(t, queue, svc)
+	if calls != 10 {
+		t.Fatalf("expected publication after worker restart, calls=%d", calls)
 	}
 	check("succeeded", 0)
 }

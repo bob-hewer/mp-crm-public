@@ -103,6 +103,16 @@ func classify(err error) error {
 	}
 	return err
 }
+
+// RegisterImport keeps retries bounded for ordinary input pages. Only a
+// committed page awaiting ACL publication requires mandatory recovery.
+func (s *Service) RegisterImport(r *jobs.Registry) {
+	r.RegisterCheckpointRecovery(Group, ImportKind, s.Import, func(checkpoint json.RawMessage) bool {
+		var ck cursor
+		return json.Unmarshal(checkpoint, &ck) == nil && ck.AwaitRolePublication
+	})
+}
+
 func (s *Service) Import(ctx context.Context, j jobs.Job) (jobs.Step, error) {
 	q, ck, p, err := start(j, ImportKind)
 	if err != nil {
