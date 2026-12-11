@@ -27,15 +27,18 @@ type Handler struct {
 	Snapshot   func() *metadata.Catalog
 }
 type Route struct {
-	Object, ID, Field, Methods string
-	Target                     records.Ref
-	draft, saveDraft           bool
-	query, search, functions   bool
+	Object, ID, Field, Methods        string
+	Target                            records.Ref
+	draft, saveDraft                  bool
+	query, search, functions, compile bool
 }
 
 var fieldKey = regexp.MustCompile(`^[a-z][A-Za-z0-9]{0,127}$`)
 
 func Match(path string) (Route, bool) {
+	if path == "/expressions/compile" {
+		return Route{Methods: "POST", compile: true}, true
+	}
 	if path == "/expressions/functions" {
 		return Route{Methods: "GET", functions: true}, true
 	}
@@ -111,9 +114,12 @@ func (h *Handler) Execute(w http.ResponseWriter, r *http.Request, p iam.Principa
 			Functions []expressions.Function `json:"functions"`
 		}{expressions.Functions()}}, nil
 	}
-	if route.query || route.search {
+	if route.compile || route.query || route.search {
 		if len(q) != 0 || len(r.Header.Values("Idempotency-Key")) != 0 {
 			return Result{}, records.ErrInvalid
+		}
+		if route.compile {
+			return h.compileExpression(w, r, p)
 		}
 		return h.executeQuery(w, r, p, route)
 	}

@@ -66,6 +66,7 @@ func TestOpenAPIDescribesEveryPublicOperation(t *testing.T) {
 	doc := openAPI(t)
 	const collection = "/api/v1/records/{object}"
 	specs := map[string]map[string][]string{
+		"/api/v1/expressions/compile":          {"post": {"200", "ExpressionProgram", "CompileExpression"}},
 		"/api/v1/expressions/functions":        {"get": {"200", "ExpressionFunctions", ""}},
 		collection + "/query":                  {"post": {"200", "QueryPage", "RecordQuery"}},
 		"/api/v1/search":                       {"post": {"200", "SearchPage", "RecordSearch"}},
@@ -204,5 +205,24 @@ func TestExpressionFunctionContract(t *testing.T) {
 		if objectAt(t, props, bound)["type"] != "number" {
 			t.Fatal(bound)
 		}
+	}
+}
+
+func TestOpenAPICompileExpression(t *testing.T) {
+	schemas := objectAt(t, openAPI(t), "components", "schemas")
+	for name, required := range map[string][]any{
+		"CompileExpression": {"object", "expression"},
+		"ExpressionProgram": {"version", "result", "dependencies", "root"},
+	} {
+		schema := objectAt(t, schemas, name)
+		if !reflect.DeepEqual(schema["required"], required) || schema["additionalProperties"] != false {
+			t.Fatal(name, schema)
+		}
+	}
+	if objectAt(t, schemas, "ExpressionProgram", "properties", "root")["$ref"] != "#/components/schemas/ExpressionNode" || objectAt(t, schemas, "ExpressionProgram", "properties", "version")["const"] != float64(1) {
+		t.Fatal("missing v1 expression tree")
+	}
+	if props := objectAt(t, schemas, "CompileExpression", "properties"); len(props) != 3 || props["sourceObject"] == nil {
+		t.Fatal(props)
 	}
 }

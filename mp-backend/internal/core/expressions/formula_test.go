@@ -141,6 +141,8 @@ func TestTaggedFormulaAndType(t *testing.T) {
 		return kind, nil
 	}
 	for _, tc := range []struct{ text, legacy, kind string }{
+		{"{qty} * {price}", "qty * price", "decimal"},
+		{"{{{qty} * {price}}}", "qty * price", "decimal"},
 		{"[qty] * [price]", "qty * price", "decimal"},
 		{"{{ [qty] * [price] }}", "qty * price", "decimal"},
 		{"SUM([deals.price])", "sum(deals.price)", "decimal"},

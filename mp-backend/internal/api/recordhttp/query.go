@@ -5,10 +5,38 @@ import (
 	"net/http"
 	"strings"
 
+	"mpcrm/internal/core/expressions"
 	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
 	"mpcrm/internal/iam"
 )
+
+// Compilation binds editor text against the authenticated catalog. Reject
+// caller-supplied values, draft identities and previously compiled trees.
+func (h *Handler) compileExpression(w http.ResponseWriter, r *http.Request, p iam.Principal) (Result, error) {
+	compiler, ok := h.Repository.(expressions.Compiler)
+	if !ok {
+		return Result{}, records.ErrUnavailable
+	}
+	m, err := readCommandObject(w, r)
+	if err != nil {
+		return Result{}, err
+	}
+	object, _ := m["object"].(string)
+	text, _ := m["expression"].(string)
+	if !metadata.ValidObjectKey(object) || strings.TrimSpace(text) == "" {
+		return Result{}, records.ErrInvalid
+	}
+	var sourceObject string
+	if len(m) != 2 {
+		sourceObject, _ = m["sourceObject"].(string)
+		if len(m) != 3 || !metadata.ValidObjectKey(sourceObject) {
+			return Result{}, records.ErrInvalid
+		}
+	}
+	program, err := compiler.CompileExpression(r.Context(), p, object, sourceObject, text)
+	return Result{http.StatusOK, program}, err
+}
 
 func (h *Handler) executeQuery(w http.ResponseWriter, r *http.Request, p iam.Principal, route Route) (Result, error) {
 	repo, ok := h.Repository.(records.QueryRepository)

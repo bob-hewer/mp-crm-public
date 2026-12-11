@@ -113,9 +113,32 @@ The [Go evaluator](../../mp-backend/internal/core/expressions/formula_evaluate.g
 
 ### Input representation
 
-The wire format accepts `qty * price`, `[qty] * [price]` and `{{ [qty] * [price] }}` as the same calculation. An opening and closing double brace must surround the entire input, with no text outside. Both `$source.limit` and `[$source.limit]` read the supplied card. Brackets delimit one complete path. They do not address cells or introduce array indexing.
+The [editor compiler](../../mp-backend/internal/core/expressions/program.go) takes one UTF-8 string from a code editor. A complete field path goes inside single braces. Examples include `{qty}`, `{company.region.limit}`, `{$source.limit}` and `SUM({deals.price})`. Use the published attribute and relation keys. A translated label may be rendered over the reference in Monaco without changing the underlying string. The API does not require Monaco or a particular editor document model.
 
-These spellings produce the same field references and operations in the parsed tree. They do not prescribe how a client displays a field or stores an editor document. An editor can use plain function names and display resolved fields as tags. Keep the path independent of its translated label. The [static type check](../../mp-backend/internal/core/expressions/formula.go) uses declared types even when current values are empty. A direct reference retains its field kind, including inside a single block. An arithmetic operation produces a decimal. The query API only accepts numeric Fx comparisons. Mixed text and interpolation, stored Expression attributes and choosing a display format are outside that contract.
+The `expr` operands of a record query also accept these braces. They continue to accept the earlier `qty * price` and `[qty] * [price]` spellings. For the editor compile endpoint always insert braces around paths. A word without braces in a label is literal text. A text template cannot be used as a numeric query operand.
+
+### Editor expressions and text templates
+
+| Editor source | Program result |
+| --- | --- |
+| `{qty}` | The declared scalar kind of qty, independent of the current row. |
+| `{qty} * {price}` | Decimal multiplication. |
+| `{{ {qty} * {price} }}` | Same decimal. A lone block keeps its type. |
+| `Total {{ ROUND({qty} * {price}, 2) }}` | Text with a computed decimal insertion. |
+| `Total {qty} * {price}` | Text with two direct insertions and a literal multiplication sign. |
+| `{name} - {qty}` | Text with a literal separator when name is text. |
+| `{{ {name} - {qty} }}` | Error when name is text. A block requires a valid expression. |
+| `{{ SUM({deals.price}) }} / {{ COUNT({deals}) }}` | Two computed insertions separated by a literal slash. |
+
+The compiler first tries an entire scalar expression. Numeric operators require compatible numeric operands. A direct text field can instead form a label with literal separators. Ordinary text around insertions, multiple blocks or text outside a block produce a text template. Spaces outside a block count as text. Put all arithmetic in double braces when writing a label. For example, `{{{qty} * {price}}}` is valid but spaces inside the outer braces improve readability. Inside a block, single braces still denote fields. Nested blocks, unmatched braces and unaggregated collections as outputs are errors. There is no literal brace escape in this version. Incomplete arithmetic and unknown calls such as `{qty} +` and `UNKNOWN({price})` are rejected. The compiler reserves function-like text in a plain label without blocks.
+
+The entire string is limited to 16 KiB, with up to 64 nodes including a template root and literal segments. Each calculation has the individual formula limits above. A successful response is an ephemeral program for the current authorized schema. See [both HTTP transports](QUERY_API_GO.md) for wire examples. The [binding step](../../mp-backend/internal/postgres/expression_compile.go) shares the query path policy, including filter eligibility, role scopes and grants at each hop. It reads no record values. A successful compile never establishes access to any specific row.
+
+### Local execution model for client implementers
+
+Compile when editing a definition or changing the binding context. Retain the original string for editing. The tree loses spelling, redundant parentheses and spacing inside calculations. Discard out-of-order results and invalidate programs on schema or permission changes. The response version identifies the instruction format, not a catalog revision. Do not send a compiled tree back as input.
+
+For example, index `{qty} * {price}` under both dependencies. When qty changes from 2 to 3 with price 12.50, the client can evaluate the same two input nodes and product against its current draft to obtain 37.5. No parser or HTTP round trip is needed on that change. For a template, preserve the order of its parts and treat returned text as plain text. Calculation and presentation are separate. A missing dependency or a partially loaded collection is pending, even when a loaded page happens to be empty. Local sums over one page cannot stand in for the whole collection. A browser executor, server-side materialization, localized output formatting and sequence allocation remain separate work.
 
 ### Function behavior
 

@@ -63,3 +63,22 @@ func TestExpressionFunctionsUseSession(t *testing.T) {
 		}
 	}
 }
+
+func TestCompileRequiresSessionAndCSRF(t *testing.T) {
+	const path = "/expressions/compile"
+	rt := NewRouter(origin, Providers{Sessions: new(testIAM), RecordAPI: new(recordhttp.Handler)})
+	cookie := rt.cookie(sessionCookie, "signed-in").Name + "=signed-in"
+	for _, tc := range []struct {
+		origin, cookie, csrf string
+		code                 int
+	}{
+		{origin, "", "session-csrf", 401},
+		{origin, cookie, "", 403},
+		{"https://foreign.invalid", cookie, "session-csrf", 403},
+	} {
+		w := call(rt, "POST", path, `{"object":"Order","expression":"{{ {qty} }}"}`, "Origin", tc.origin, "Cookie", tc.cookie, "X-CSRF-Token", tc.csrf, "Content-Type", "application/json")
+		if w.Code != tc.code {
+			t.Fatal(w.Code, w.Body.String())
+		}
+	}
+}

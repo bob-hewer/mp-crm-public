@@ -25,10 +25,11 @@ const (
 	maxFormulaLeaves = 16
 )
 
-var formulaToken = regexp.MustCompile(`^(?:\[` + pathToken + `\]|` + pathToken + `(?:_[a-zA-Z]+)*|[0-9]+(?:\.[0-9]+)?|[-+()*,])`)
+var formulaToken = regexp.MustCompile(`^(?:\{` + pathToken + `\}|\[` + pathToken + `\]|` + pathToken + `(?:_[a-zA-Z]+)*|[0-9]+(?:\.[0-9]+)?|[-+()*,])`)
 
 type formulaParser struct {
 	rest, token   string
+	editor        bool
 	count, leaves int
 }
 
@@ -63,7 +64,11 @@ func parseFormulaText(text string, nodes *int) (*Formula, error) {
 			return nil, records.ErrInvalid
 		}
 	}
-	p := formulaParser{rest: text}
+	return parseBody(text, nodes, false)
+}
+
+func parseBody(text string, nodes *int, editor bool) (*Formula, error) {
+	p := formulaParser{rest: text, editor: editor}
 	p.advance()
 	root, err := p.parse(1, 1)
 	*nodes += p.count
@@ -161,17 +166,19 @@ func (p *formulaParser) parse(level, depth int) (*Formula, error) {
 		return nil, records.ErrInvalid
 	}
 	// Tags are consumed as a single token, so a tag cannot name a function.
-	if strings.HasPrefix(token, "[") {
+	if _, ok := records.QueryScalar("decimal", token); ok {
+		return &Formula{Op: "number", Number: token}, nil
+	}
+	if strings.HasPrefix(token, "{") || !p.editor && strings.HasPrefix(token, "[") {
 		token = token[1 : len(token)-1]
+	} else if p.editor {
+		return nil, records.ErrInvalid
 	}
 	if path, ok := strings.CutPrefix(token, "$source."); ok && validPath(path) {
 		return &Formula{Op: "source", Source: path}, nil
 	}
 	if validPath(token) {
 		return &Formula{Op: "field", Field: token}, nil
-	}
-	if _, ok := records.QueryScalar("decimal", token); ok {
-		return &Formula{Op: "number", Number: token}, nil
 	}
 	return nil, records.ErrInvalid
 }

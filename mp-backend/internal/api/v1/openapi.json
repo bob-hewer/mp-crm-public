@@ -1074,6 +1074,58 @@
           }
         }
       }
+    },
+    "/api/v1/expressions/compile": {
+      "post": {
+        "operationId": "compileExpression",
+        "summary": "Check an expression or text template against readable object definitions",
+        "description": "Requires records:read. Send only object keys and editor text. No record values, query parameters or Idempotency-Key.",
+        "security": [
+          {
+            "apiKeyBearer": []
+          }
+        ],
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CompileExpression"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/ExpressionProgram"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRecord"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/RecordForbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/MissingRecord"
+          },
+          "405": {
+            "$ref": "#/components/responses/RecordMethodNotAllowed"
+          },
+          "413": {
+            "$ref": "#/components/responses/RequestTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "503": {
+            "$ref": "#/components/responses/RecordUnavailable"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -1995,12 +2047,16 @@
         "type": "string",
         "minLength": 1,
         "pattern": "\\S",
-        "description": "A numeric operand composed of field and $source paths, base-ten literals, function calls, +, -, *, parentheses and unary minus. GET /expressions/functions under the current API prefix lists signatures and examples. Optional brackets delimit field paths. One pair of {{ }} may enclose the entire expression. Maximum 31 nodes, 16 leaves and depth 10 per operand. Nodes count toward the filter budget.",
+        "description": "A numeric operand composed of field and $source paths, base-ten literals, function calls, +, -, *, parentheses and unary minus. GET /expressions/functions under the current API prefix lists signatures and examples. Use {qty} and {$source.limit} to delimit paths. Bare and square-bracketed paths are also accepted here. One pair of {{ }} may enclose the entire expression. Maximum 31 nodes, 16 leaves and depth 10 per operand. Nodes count toward the filter budget.",
         "examples": [
           "qty * price",
           "$source.limit - used",
           "ROUND([qty] * [price], 2)",
-          "SUM([deals.price])"
+          "SUM([deals.price])",
+          "{qty} * {price}",
+          "{{ {qty} * {price} }}",
+          "ROUND({qty} * {price}, 2)",
+          "{$source.limit} - {used}"
         ]
       },
       "QueryExpressionValue": {
@@ -2250,6 +2306,196 @@
         },
         "required": [
           "functions"
+        ]
+      },
+      "CompileExpression": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "object": {
+            "type": "string",
+            "maxLength": 128,
+            "pattern": "^[A-Z][A-Za-z0-9]*$",
+            "description": "Published object used to resolve field references."
+          },
+          "expression": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "\\S",
+            "description": "UTF-8 editor text, at most 16 KiB. Enclose field paths in braces. Double braces delimit a calculation inside a text template."
+          },
+          "sourceObject": {
+            "type": "string",
+            "maxLength": 128,
+            "pattern": "^[A-Z][A-Za-z0-9]*$",
+            "description": "The other published object. Required only for {$source.path} references. Omit otherwise."
+          }
+        },
+        "required": [
+          "object",
+          "expression"
+        ],
+        "examples": [
+          {
+            "object": "LineItem",
+            "expression": "Итого {{ {qty} * {price} }}"
+          },
+          {
+            "object": "LineItem",
+            "sourceObject": "Order",
+            "expression": "{$source.limit} - {used}"
+          }
+        ]
+      },
+      "ExpressionNode": {
+        "description": "One checked instruction in the version 1 expression tree. Child order is significant.",
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "op": {
+                "const": "template"
+              },
+              "args": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ExpressionNode"
+                },
+                "minItems": 1
+              }
+            },
+            "required": [
+              "op",
+              "args"
+            ]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "op": {
+                "enum": [
+                  "text",
+                  "number"
+                ]
+              },
+              "value": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Text segment or exact base-ten number as a string."
+              }
+            },
+            "required": [
+              "op",
+              "value"
+            ]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "op": {
+                "enum": [
+                  "field",
+                  "source"
+                ]
+              },
+              "path": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Path relative to object or sourceObject, without braces or $source. prefix."
+              }
+            },
+            "required": [
+              "op",
+              "path"
+            ]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "op": {
+                "const": "call"
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1
+              },
+              "args": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ExpressionNode"
+                },
+                "minItems": 1
+              }
+            },
+            "required": [
+              "op",
+              "name",
+              "args"
+            ]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "op": {
+                "enum": [
+                  "+",
+                  "-",
+                  "*"
+                ]
+              },
+              "args": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ExpressionNode"
+                },
+                "minItems": 2,
+                "maxItems": 2
+              }
+            },
+            "required": [
+              "op",
+              "args"
+            ]
+          }
+        ]
+      },
+      "ExpressionProgram": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "version": {
+            "type": "integer",
+            "const": 1,
+            "description": "Instruction format version."
+          },
+          "result": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Scalar result kind. A template returns text, arithmetic returns decimal, and a direct field keeps its type."
+          },
+          "dependencies": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "uniqueItems": true,
+            "description": "Paths in first-use order, including $source. for external inputs."
+          },
+          "root": {
+            "$ref": "#/components/schemas/ExpressionNode"
+          }
+        },
+        "required": [
+          "version",
+          "result",
+          "dependencies",
+          "root"
         ]
       }
     },
@@ -2600,6 +2846,46 @@
           "application/json": {
             "schema": {
               "$ref": "#/components/schemas/ExpressionFunctions"
+            }
+          }
+        }
+      },
+      "ExpressionProgram": {
+        "description": "A checked expression tree and dependencies. No records are evaluated or saved.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ExpressionProgram"
+            },
+            "example": {
+              "version": 1,
+              "result": "text",
+              "dependencies": [
+                "qty",
+                "price"
+              ],
+              "root": {
+                "op": "template",
+                "args": [
+                  {
+                    "op": "text",
+                    "value": "Итого "
+                  },
+                  {
+                    "op": "*",
+                    "args": [
+                      {
+                        "op": "field",
+                        "path": "qty"
+                      },
+                      {
+                        "op": "field",
+                        "path": "price"
+                      }
+                    ]
+                  }
+                ]
+              }
             }
           }
         }

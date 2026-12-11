@@ -7,6 +7,7 @@ A table needs a specific set of columns, a stable sort and the option to defer c
 | Browser | Integration | Result |
 | --- | --- | --- |
 | `POST /api/web/records/{object}/query` | `POST /api/v1/records/{object}/query` | A page or a count for one published object |
+| `POST /api/web/expressions/compile` | `POST /api/v1/expressions/compile` | Check editor text and return its typed program |
 | `GET /api/web/expressions/functions` | `GET /api/v1/expressions/functions` | Built-in function signatures and argument hints |
 | `POST /api/web/search` | `POST /api/v1/search` | A bounded list of title matches across visible objects |
 
@@ -48,6 +49,55 @@ For example, when editing `ROUND(SUM([deals.price]), 2)`, keep a stack of open c
 The `result` identifies the result kind. The `empty` policy describes the result for empty input, either `zero` or `null`. The `executors` list names supported evaluation contexts. A query filter requires SQL support. The catalog itself never executes a formula.
 
 Missing or invalid credentials return 401. A valid key without `records:read` returns 403. A body, query parameters or Idempotency-Key returns 400. An unsupported method returns 405. A temporary authentication outage returns 503.
+
+## Compile an expression or template
+
+Use `POST /api/web/expressions/compile` from the editor with the session, trusted origin and CSRF token. Integrations use `POST /api/v1/expressions/compile` with a Bearer key scoped to `records:read`. Both check the submitted text against the published object definitions and the caller's current read permissions. Compilation does not load input values, evaluate a record or save the template.
+
+| Member | Contract |
+| --- | --- |
+| `object` | Required technical object key. Paths such as `{qty}` start here. |
+| `expression` | Required nonblank editor text, at most 16 KiB in UTF-8. Use braces around each field path. Use double braces to embed arithmetic in a label. |
+| `sourceObject` | Supply the other object's technical key exactly when the expression uses a path such as `{$source.limit}`. A second context can use the same object type. |
+
+For a line item with an integer quantity and a decimal price, the editor can request a label with a calculated total.
+
+```json
+{"object":"LineItem","expression":"Итого {{ {qty} * {price} }}"}
+```
+
+A successful response is HTTP 200 with the program itself.
+
+```json
+{
+  "version": 1,
+  "result": "text",
+  "dependencies": ["qty","price"],
+  "root": {
+    "op": "template",
+    "args": [
+      {"op":"text","value":"Итого "},
+      {"op":"*","args":[{"op":"field","path":"qty"},{"op":"field","path":"price"}]}
+    ]
+  }
+}
+```
+
+Check `version` before reading the tree. It identifies the instruction format. Keep the original editor text for changes and recompile if the object definition or access changes. The ordered `dependencies` array lists each path once, in first-use order. A successful compilation means the path is available in some permitted scope. The client must still respect the fields returned for each record. Missing or hidden input cannot be inferred from this program.
+
+| `op` | Additional members and meaning |
+| --- | --- |
+| `template` | `args` lists the segments in display order. The result is text. |
+| `text`, `number` | `value` is a string. Preserve whitespace in text and decimal precision in numbers. |
+| `field`, `source` | `path` starts at the corresponding object. The source prefix appears in dependencies only. A single reference retains the field's scalar type. |
+| `call` | `name` identifies the function. `args` contains its ordered inputs. See the [function catalog](#discover-functions-for-an-expression-editor). |
+| `+`, `-`, `*` | `args` contains the left and right operand, in that order. The result is decimal. |
+
+For instance, `{"object":"LineItem","sourceObject":"Order","expression":"{$source.limit} - {used}"}` has the dependencies `["$source.limit","used"]`. The first operand is `{"op":"source","path":"limit"}`. The response contains no order ID or budget value. Send only the keys and source text. The endpoint rejects raw values, record IDs, drafts and previously compiled trees.
+
+A template may contain up to 64 nodes. Each calculation has its own limits of 31 nodes, 16 leaves and depth 10. See [expression syntax](QUERY_FILTERS_GO.md) for type rules and the distinction between standalone calculations and text. In a numeric query condition, `{qty} * {price}`, `qty * price` and `[qty] * [price]` refer to the same fields. Use the braced spelling for the compiler. To run a query, send the numeric expression string in the filter's `expr` member. The query service checks its inputs again.
+
+A 400 response can indicate invalid syntax, an unsupported operation, an incompatible field type, a missing or unused source context, or a request member outside the contract. Keep the editor text when reporting [errors](#errors-before-streaming). Ignore responses for an earlier edit if the user has already changed the expression. A 403 indicates an access restriction or browser request validation failure.
 
 ## Query one object
 

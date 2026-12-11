@@ -94,3 +94,14 @@ func TestExpressionFunctionsRequireReadScope(t *testing.T) {
 		t.Fatal(expected)
 	}
 }
+
+func TestCompileRequiresBearer(t *testing.T) {
+	const path = "/expressions/compile"
+	rt := NewRecordRouter(nil, new(recordhttp.Handler))
+	if w := call(t, rt, "POST", path); w.Code != 401 || w.Header().Get("WWW-Authenticate") != "Bearer" {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	if w := call(t, rt, "GET", path); w.Code != 405 || w.Header().Get("Allow") != "POST" {
+		t.Fatal(w.Code, w.Header())
+	}
+}
