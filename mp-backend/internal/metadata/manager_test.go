@@ -1,4 +1,4 @@
-package app
+package metadata
 
 import (
 	"bytes"
@@ -15,7 +15,7 @@ import (
 // Keep the files, compiler, journal and published cache real. Only PostgreSQL's
 // transaction result and subsequent availability are under the test's control.
 type submitRecoveryFixture struct {
-	service              *catalogService
+	service              *Service
 	base, next, accepted string
 	preparedRecords      string
 	documents            map[string]json.RawMessage
@@ -27,7 +27,7 @@ func newSubmitRecoveryFixture(t *testing.T) *submitRecoveryFixture {
 	root, state, obj, docs := saveFixture(t)
 	docs["Lead"] = json.RawMessage("{ \"fields\": {\"title\": {\"type\": \"short_text\"}} }\n")
 	f := &submitRecoveryFixture{documents: docs, objectDir: obj}
-	f.service = newCatalogService(root, state, func(_ context.Context, c *metadata.Catalog, install bool, expected string) error {
+	f.service = NewService(root, state, func(_ context.Context, c *metadata.Catalog, install bool, expected string) error {
 		if !install || expected != "" {
 			t.Fatal("expected a fresh installation")
 		}
@@ -37,11 +37,11 @@ func newSubmitRecoveryFixture(t *testing.T) *submitRecoveryFixture {
 		return f.accepted, ctx.Err()
 	})
 	f.service.prepareRecords = func(c *metadata.Catalog) { f.preparedRecords = c.Digest() }
-	if err := f.service.publish(t.Context()); err != nil {
+	if err := f.service.Publish(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	f.base = f.accepted
-	next, err := f.service.candidate(docs)
+	next, err := f.service.candidate(sourceChanges{Objects: docs})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -218,7 +218,7 @@ func TestSubmitChecksDatabaseRevisionOnUnchangedCatalog(t *testing.T) {
 
 func TestSubmitDiscardsJournalAfterDefiniteDatabaseConflict(t *testing.T) {
 	f := newSubmitRecoveryFixture(t)
-	other, err := f.service.candidate(map[string]json.RawMessage{"External": json.RawMessage("{}")})
+	other, err := f.service.candidate(sourceChanges{Objects: map[string]json.RawMessage{"External": json.RawMessage("{}")}})
 	if err != nil {
 		t.Fatal(err)
 	}

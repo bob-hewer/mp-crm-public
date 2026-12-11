@@ -14,6 +14,7 @@ import (
 
 	"mpcrm/internal/iam"
 	"mpcrm/internal/postgres"
+	"mpcrm/internal/statefile"
 )
 
 // Keep the installation identity and pending recovery outside the database being checked.
@@ -79,10 +80,10 @@ func (w *sessionWitness) bind(ctx context.Context, repo sessionIdentity) error {
 
 // Publish a fully written file without replacing an earlier installation's identity.
 func (w *sessionWitness) createMarker(name, value string) error {
-	return createStateMarker(w.dir, name, value)
+	return statefile.CreateMarker(w.dir, name, value)
 }
 
-func (w *sessionWitness) syncDir() error { return syncMarkerDir(w.dir) }
+func (w *sessionWitness) syncDir() error { return statefile.SyncDir(w.dir) }
 func (w *sessionWitness) recordLoss(suspend func()) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()

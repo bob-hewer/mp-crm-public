@@ -270,6 +270,9 @@ func (g *recordGraph) edit(local endpoint, dst records.Ref, add bool) error {
 }
 
 func (g *recordGraph) write() error {
+	if err := g.checkRelationMutations(true); err != nil {
+		return err
+	}
 	t := g.t
 	if err := g.writeRecords(); err != nil {
 		return err
@@ -312,6 +315,9 @@ func (g *recordGraph) write() error {
 		}
 	}
 	if err := g.authorizeResult(); err != nil {
+		return err
+	}
+	if err := g.checkRelationMutations(false); err != nil {
 		return err
 	}
 	for scope, wanted := range g.scopes {

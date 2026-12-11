@@ -4,12 +4,14 @@
 
 ### Added
 
-- The Go backend offers an opt-in record API for isolated testing. Browser sessions and integration keys can save a draft graph in one transaction, read both ends of a relation and update a single link. New objects receive a configurable, required title field. See the [Go record API](docs/architecture/RECORDS.md#go-record-api).
+- The Go backend provides record operations through its web and public APIs. Browser sessions and integration keys can save a draft graph in one transaction, read both ends of a relation and update a single link. New objects receive a configurable, required title field. See the [Go record API](docs/architecture/RECORDS.md#go-record-api).
 
 - Store verified forward and reverse migration packages in a persistent `./deploy` directory. Supported rollbacks apply reverse migrations to the current database, preserving data saved after the upgrade.
 - Show the latest relevant release and the number of published updates in the application version label.
 
 ### Changed
+
+- Go installations publish record permissions from per-object metadata files. Saving a factory object or its ACL keeps only the local overrides. Existing PostgreSQL policies are imported during upgrade. Preserve the instance’s custom metadata directory with its database and installation state. See [authorization](docs/architecture/ACL.md#managing-a-policy).
 
 - **Breaking deployment change.** `0.1.0-alpha.3` starts a new compatibility chain. The legacy Compose files, `.env` settings and split-role database layout from `alpha.1` and `alpha.2` are incompatible with it. For an existing installation, use the [one-time conversion or a fresh installation with configuration import](docs/OPERATIONS.md#upgrading-from-alpha1-or-alpha2). `alpha.3` has no supported rollback target.
 - Use one database owner for the installer, application and worker. Fresh bundled PostgreSQL volumes create the configured owner and database. For external PostgreSQL, supply the existing database and owner.

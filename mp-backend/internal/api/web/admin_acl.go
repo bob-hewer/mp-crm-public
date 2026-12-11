@@ -13,10 +13,11 @@ import (
 	"mpcrm/internal/jsonutil"
 )
 
-// The repository checks the administrator, catalog and policy in one transaction.
+// GET reads the active object policy. A PUT also checks the administrator and
+// role references in the transaction accepting its metadata publication.
 type RecordACL interface {
-	ObjectACL(context.Context, iam.Principal, string) (records.ObjectACL, error)
-	ReplaceObjectACL(context.Context, iam.Principal, string, records.ObjectACL) error
+	ObjectACL(context.Context, string) (records.ObjectACL, error)
+	SubmitACL(context.Context, iam.Principal, string, records.ObjectACL) error
 }
 
 const aclPrefix = "/admin/acl/"
@@ -31,8 +32,17 @@ func (rt *Router) adminACL(w http.ResponseWriter, r *http.Request) {
 		reject(w, 403, "invalid_csrf")
 		return
 	}
-	if rt.acl == nil {
+	if rt.acl == nil || rt.canManageMetadata == nil {
 		reject(w, 503, "acl_unavailable")
+		return
+	}
+	allowed, err := rt.canManageMetadata(r.Context(), session.Principal)
+	if err != nil {
+		reject(w, 503, "acl_unavailable")
+		return
+	}
+	if !allowed {
+		reject(w, 403, "acl_forbidden")
 		return
 	}
 	object := strings.TrimPrefix(r.URL.Path, aclPrefix)
@@ -41,7 +51,7 @@ func (rt *Router) adminACL(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Method == http.MethodGet {
-		policy, err := rt.acl.ObjectACL(r.Context(), session.Principal, object)
+		policy, err := rt.acl.ObjectACL(r.Context(), object)
 		if err != nil {
 			aclError(w, err)
 			return
@@ -53,7 +63,7 @@ func (rt *Router) adminACL(w http.ResponseWriter, r *http.Request) {
 	if !decodeLimitedBody(w, r, &body, "invalid_acl", 1<<20) {
 		return
 	}
-	if err := rt.acl.ReplaceObjectACL(r.Context(), session.Principal, object, records.ObjectACL(body)); err != nil {
+	if err := rt.acl.SubmitACL(r.Context(), session.Principal, object, records.ObjectACL(body)); err != nil {
 		aclError(w, err)
 		return
 	}
@@ -71,6 +81,10 @@ func (p *aclRequest) UnmarshalJSON(raw []byte) error {
 	}
 	for k, v := range o {
 		switch k {
+		case "defaultRoleId":
+			if v != metadata.GeneralRoleID {
+				return records.ErrInvalid
+			}
 		case "ownerField", "groupField":
 			if field, ok := v.(string); !ok || field == "" {
 				return records.ErrInvalid
@@ -139,13 +153,13 @@ func (p *aclRequest) UnmarshalJSON(raw []byte) error {
 
 func aclError(w http.ResponseWriter, err error) {
 	switch {
-	case errors.Is(err, records.ErrForbidden):
+	case errors.Is(err, records.ErrForbidden), errors.Is(err, iam.ErrKeyForbidden), errors.Is(err, metadata.ErrChangeForbidden):
 		reject(w, 403, "acl_forbidden")
 	case errors.Is(err, records.ErrNotFound):
 		reject(w, 404, "not_found")
-	case errors.Is(err, records.ErrInvalid):
+	case errors.Is(err, records.ErrInvalid), errors.Is(err, metadata.ErrInvalidChange):
 		reject(w, 400, "invalid_acl")
-	case errors.Is(err, records.ErrConflict):
+	case errors.Is(err, records.ErrConflict), errors.Is(err, metadata.ErrRevisionConflict):
 		reject(w, 409, "acl_conflict")
 	default:
 		reject(w, 503, "acl_unavailable")

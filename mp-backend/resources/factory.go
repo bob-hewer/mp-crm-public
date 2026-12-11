@@ -8,7 +8,7 @@ import (
 
 // Only factory definitions are embedded. Local overrides never enter the binary.
 //
-//go:embed metadata/definition metadata/protection
+//go:embed metadata/definition metadata/protection metadata/acl metadata/acl/_defaults.json
 var definitions embed.FS
 
 func Factory() fs.FS {

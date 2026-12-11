@@ -30,24 +30,6 @@ func readPolicy(file string, factory, doc document) (ManagerProtection, error) {
 	return p, nil
 }
 
-func rejectAuditOverrides(file string, patch document) error {
-	if strings.HasPrefix(file, "field-types/") {
-		if isAuditField(definitionName(file)) {
-			return errors.New("audit field type is protected")
-		}
-		return nil
-	}
-	for _, collection := range []string{"fields", "relations"} {
-		members, _ := patch[collection].(document)
-		for _, name := range slices.Sorted(maps.Keys(members)) {
-			if isAuditField(name) {
-				return fmt.Errorf("/%s/%s: %w (audit metadata is protected)", collection, name, ErrChangeForbidden)
-			}
-		}
-	}
-	return nil
-}
-
 // Validate persisted policy as well as policy read from factory documents.
 // Type declarations, generated audit fields and relation roles are the sources
 // of truth for which metadata settings can exist.
@@ -230,11 +212,7 @@ func wireRule(field, local string) string {
 }
 func mergeOverride(factory, patch document, p ManagerProtection, added map[string]bool) error {
 	if !p.Visible || !p.Open {
-		path := "/"
-		if keys := slices.Sorted(maps.Keys(patch)); len(keys) > 0 {
-			path += escapePointer(keys[0])
-		}
-		return fmt.Errorf("%s: %w (factory definition is closed)", path, ErrChangeForbidden)
+		return nil
 	}
 	rules := map[string]SettingAccess{}
 	maps.Copy(rules, p.Settings)
@@ -298,23 +276,25 @@ func (a overrideAccess) merge(base, patch document, parent string) error {
 			target, wasMap := old.(document)
 			if !wasMap {
 				if exists && !a.wholeEditable(path) {
-					return fmt.Errorf("%s: %w (protected replacement)", path, ErrChangeForbidden)
+					continue
 				}
 				target = document{}
 			}
 			if len(children) == 0 && !a.wholeEditable(path) {
-				return fmt.Errorf("%s: %w (protected metadata)", path, ErrChangeForbidden)
+				continue
 			}
 			if err := a.merge(target, children, path); err != nil {
 				return err
 			}
-			base[key] = target
+			if exists || len(target) != 0 || len(children) == 0 {
+				base[key] = target
+			}
 			continue
 		}
 		if list, ok := value.([]any); ok && !a.wholeEditable(path) {
 			prior, _ := old.([]any)
 			if len(list) == 0 || len(list) != len(prior) {
-				return fmt.Errorf("%s: %w (protected array)", path, ErrChangeForbidden)
+				continue
 			}
 			for i, item := range list {
 				if reflect.DeepEqual(prior[i], item) {
@@ -330,7 +310,7 @@ func (a overrideAccess) merge(base, patch document, parent string) error {
 			continue
 		}
 		if !a.wholeEditable(path) {
-			return fmt.Errorf("%s: %w (protected metadata)", path, ErrChangeForbidden)
+			continue
 		}
 		base[key] = value
 	}

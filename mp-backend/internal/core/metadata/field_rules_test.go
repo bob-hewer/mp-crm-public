@@ -102,8 +102,8 @@ func TestNullDefaultIsAValueOnlyForAnEditableFieldDefault(t *testing.T) {
 		t.Fatalf("null default: %s", got)
 	}
 	f["protection/objects/User.json"] = &fstest.MapFile{Data: []byte(`{"visible":true,"open":true}`)}
-	if _, err := readDefinitions(f, patch); err == nil {
-		t.Fatal("null bypassed protected default")
+	if d, err := readDefinitions(f, patch); err != nil || string(d.Objects["User"].Fields["email"].Settings["defaultValue"]) != `"before"` {
+		t.Fatal("null bypassed protected default", err)
 	}
 }
 

@@ -20,7 +20,7 @@ Data structures, relations, views, layouts, behavior rules, access permissions, 
 
 ### Metadata protection in the Go backend
 
-An explicit save must publish the affected object definitions, apply compatible schema changes and make the result visible through the metadata cache. The definition files are authoritative. A failed validation must preserve the prior publication. The browser object manager requires administrative access and the public API must not expose structure management.
+An explicit save must publish the affected object definitions, apply compatible schema changes and make the result visible through the metadata cache. The definition files are authoritative. Protected object or field settings in an instance override must be discarded while permitted settings in the same file remain effective. A failed validation must preserve the prior publication. The browser object manager requires administrative access and the public API must not expose structure management.
 
 Factory policies must independently control whether an object or field appears in its metadata manager, whether its settings can be opened, and whether an individual setting can be seen or changed. Each field type declares its available settings and can restrict access to the settings of every field of that type. An object can further restrict a particular field. The composition of each shipped type can be inspected and is read-only. Independently, the manager must support separate access to the field and to each of its generated attributes. Only trusted system definitions can grant these capabilities. For ordinary CRM use, field and attribute visibility, filtering and participation in calculations are separate permissions.
 
@@ -32,7 +32,7 @@ A draft must have a usable identity before its first persistent write. The brows
 
 ### Record permissions in the Go backend
 
-Both APIs must enforce the same additive role grants. A user obtains roles directly and through group membership. Each object's policy must be independently retrievable. An operation requires a grant for the affected row and values. Field and attribute access inherit unless customized. Own and group scopes require a selected, compatible relation on the object. Scope selection and validation must not infer group ownership from the responsible user's memberships. See [authorization](architecture/ACL.md).
+Both APIs must enforce the same additive role grants. A user obtains roles directly and through group membership. Each object's policy must be independently retrievable. Factory object definitions and ACLs provide inherited defaults. Saving a change to a factory definition or a policy must persist only the installation's overrides in its per-object metadata files. Role assignments and group memberships remain transactional CRM data. General must be available on every object and apply only after explicit assignment to the user or one of their groups. A human administrator retains full access regardless of role membership. An ordinary operation requires a grant for the affected row and values. Field and attribute access inherit unless customized. Own and group scopes require a selected, compatible relation on the object. Scope selection and validation must not infer group ownership from the responsible user's memberships. See [authorization](architecture/ACL.md).
 
 ### Extensibility
 

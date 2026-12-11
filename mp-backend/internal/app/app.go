@@ -11,6 +11,7 @@ import (
 	"github.com/spf13/cobra"
 	"mpcrm/internal/cli"
 	"mpcrm/internal/diagnostic"
+	"mpcrm/internal/metadata"
 	"mpcrm/internal/postgres"
 	"mpcrm/internal/redis"
 )
@@ -62,7 +63,7 @@ func Run(args []string, out, diagnostics io.Writer) int {
 
 func clientCommands(forward func(*cobra.Command) error) []*cobra.Command {
 	return commandTree(forward, forward, []CommandProvider{
-		diagnostic.ClientCommands(forward), postgres.ClientCommands(forward), redis.ClientCommands(forward), catalogClientCommands{forward},
+		diagnostic.ClientCommands(forward), postgres.ClientCommands(forward), redis.ClientCommands(forward), metadata.ClientCommands(forward),
 	})
 }
 

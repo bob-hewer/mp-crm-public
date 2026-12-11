@@ -42,6 +42,9 @@ func (r *RecordRepository) ChangeLink(ctx context.Context, p iam.Principal, obje
 		if err := t.checkAccess(anchor, "update", []string{field}); err != nil {
 			return err
 		}
+		if err := t.checkRelationMutation(endpoint{anchor, field}); err != nil {
+			return err
+		}
 		if err := t.checkAccess(anchor, "read", []string{field}); err != nil {
 			return err
 		}
@@ -74,6 +77,9 @@ func (r *RecordRepository) ChangeLink(ctx context.Context, p iam.Principal, obje
 				return err
 			}
 			if err := t.checkAccess(anchor, "update", []string{field}); err != nil {
+				return err
+			}
+			if err := t.checkRelationMutation(ep); err != nil {
 				return err
 			}
 		}

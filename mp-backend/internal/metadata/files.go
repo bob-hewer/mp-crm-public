@@ -1,4 +1,4 @@
-package app
+package metadata
 
 import (
 	"bytes"
@@ -12,6 +12,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"syscall"
@@ -29,6 +30,72 @@ const maxObjectJournalBytes = 16 << 20
 
 // One private journal bridges the database commit and several independent
 // renames on the instance filesystem. Contents preserve the exact source bytes.
+type sourceChanges struct {
+	Objects map[string]json.RawMessage
+	ACL     map[string]json.RawMessage
+}
+
+// A semantically unchanged save can still remove historical redundant values.
+// Preserve the spelling and timestamps of already minimal source documents.
+func (ch sourceChanges) keepChanged(directory string) error {
+	for i, files := range []map[string]json.RawMessage{ch.Objects, ch.ACL} {
+		if len(files) == 0 {
+			continue
+		}
+		dir, err := openSourceDir(directory, i == 1, false)
+		if errors.Is(err, os.ErrNotExist) {
+			for key, v := range files {
+				if v == nil {
+					delete(files, key)
+				}
+			}
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		err = func() error {
+			defer dir.Close()
+			for key, v := range files {
+				f, err := openSaveFile(dir, key+".json")
+				if errors.Is(err, os.ErrNotExist) {
+					if v == nil {
+						delete(files, key)
+					}
+					continue
+				}
+				if err != nil {
+					return err
+				}
+				old, err := io.ReadAll(io.LimitReader(f, maxObjectJournalBytes+1))
+				err = errors.Join(err, f.Close())
+				if err != nil {
+					return err
+				}
+				if v == nil {
+					continue
+				}
+				oldValue, err := jsonutil.ParseObject(old)
+				if err != nil {
+					return err
+				}
+				newValue, err := jsonutil.ParseObject(v)
+				if err != nil {
+					return err
+				}
+				if reflect.DeepEqual(oldValue, newValue) {
+					delete(files, key)
+				}
+			}
+			return nil
+		}()
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 type objectSaveJournal struct {
 	Version   int    `json:"version"`
 	Directory string `json:"directory"`
@@ -37,11 +104,13 @@ type objectSaveJournal struct {
 	// The random basename also identifies a temporary sibling left by a crash.
 	Temporary string                    `json:"temporary"`
 	Objects   map[string]objectSaveFile `json:"objects"`
+	ACL       map[string]objectSaveFile `json:"acl,omitempty"`
 }
 
 type objectSaveFile struct {
 	Before   string `json:"before"` // Empty means that no file existed.
 	Contents []byte `json:"contents"`
+	Remove   bool   `json:"remove,omitempty"`
 }
 
 func saveHash(b []byte) string {
@@ -55,16 +124,24 @@ func validSaveHash(s string) bool {
 
 func (j *objectSaveJournal) validate() error {
 	suffix, prefixed := strings.CutPrefix(j.Temporary, ".mpcrm-save-")
-	if j.Version != 1 || !filepath.IsAbs(j.Directory) || !validSaveHash(j.Base) || !validSaveHash(j.Next) ||
-		!prefixed || !validSaveHash(suffix) || len(j.Objects) == 0 {
+	if (j.Version != 1 && j.Version != 2) || j.Version == 1 && len(j.ACL) != 0 || !filepath.IsAbs(j.Directory) || !(validSaveHash(j.Base) || j.Version == 2 && j.Base == "") || !validSaveHash(j.Next) ||
+		!prefixed || !validSaveHash(suffix) || len(j.Objects)+len(j.ACL) == 0 {
 		return errors.New("invalid object save journal header")
 	}
-	for name, f := range j.Objects {
-		if !metadata.ValidObjectKey(name) || f.Before != "" && !validSaveHash(f.Before) {
-			return fmt.Errorf("invalid object save entry %q", name)
-		}
-		if _, err := jsonutil.ParseObject(f.Contents); err != nil {
-			return fmt.Errorf("invalid source for %s: %w", name, err)
+	for _, set := range []map[string]objectSaveFile{j.Objects, j.ACL} {
+		for name, f := range set {
+			if !metadata.ValidObjectKey(name) || f.Before != "" && !validSaveHash(f.Before) {
+				return fmt.Errorf("invalid object save entry %q", name)
+			}
+			if f.Remove {
+				if j.Version != 2 || f.Contents != nil {
+					return fmt.Errorf("invalid removal of %s", name)
+				}
+				continue
+			}
+			if _, err := jsonutil.ParseObject(f.Contents); err != nil {
+				return fmt.Errorf("invalid source for %s: %w", name, err)
+			}
 		}
 	}
 	return nil
@@ -159,12 +236,15 @@ func openSaveRoot(path string) (*os.Root, error) {
 	return current, nil
 }
 
-func openObjectDir(path string, create bool) (*os.Root, error) {
+func openSourceDir(path string, acl, create bool) (*os.Root, error) {
 	root, err := openSaveRoot(path)
 	if err != nil {
 		return nil, err
 	}
 	defer root.Close()
+	if acl {
+		return saveChildDir(root, "acl", create)
+	}
 	defs, err := saveChildDir(root, "definition", create)
 	if err != nil {
 		return nil, err
@@ -253,15 +333,37 @@ func writeSaveTemporary(root *os.Root, name string, contents []byte, mode os.Fil
 	return nil
 }
 
-func stageObjectSave(directory, stateDir, baseRevision, newRevision string, objects map[string]json.RawMessage) error {
+// Each supported collection is opened through a fixed, pinned directory.
+// Journal entries can never supply path components.
+func (j *objectSaveJournal) withDirs(path string, create bool, fn func(*os.Root, map[string]objectSaveFile) error) error {
+	for i, files := range []map[string]objectSaveFile{j.Objects, j.ACL} {
+		if len(files) == 0 {
+			continue
+		}
+		dir, err := openSourceDir(path, i == 1, create)
+		if err != nil {
+			return err
+		}
+		if err = errors.Join(fn(dir, files), dir.Close()); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func stageChecked(directory, stateDir, baseRevision, newRevision string, changes sourceChanges, verify func() error) error {
 	abs, err := filepath.Abs(directory)
 	if err != nil {
 		return err
 	}
-	j := objectSaveJournal{Version: 1, Directory: abs, Base: baseRevision, Next: newRevision, Temporary: ".mpcrm-save-" + saveHash([]byte(rand.Text())), Objects: make(map[string]objectSaveFile, len(objects))}
-	for key, raw := range objects {
-		j.Objects[key] = objectSaveFile{Contents: raw}
+	entries := func(src map[string]json.RawMessage) map[string]objectSaveFile {
+		files := make(map[string]objectSaveFile, len(src))
+		for key, raw := range src {
+			files[key] = objectSaveFile{Contents: raw, Remove: raw == nil}
+		}
+		return files
 	}
+	j := objectSaveJournal{Version: 2, Directory: abs, Base: baseRevision, Next: newRevision, Temporary: ".mpcrm-save-" + saveHash([]byte(rand.Text())), Objects: entries(changes.Objects), ACL: entries(changes.ACL)}
 	if err := j.validate(); err != nil {
 		return err
 	}
@@ -273,17 +375,23 @@ func stageObjectSave(directory, stateDir, baseRevision, newRevision string, obje
 	if err = checkJournalDirectory(state); err != nil {
 		return err
 	}
-	obj, err := openObjectDir(directory, true)
-	if err != nil {
+	if err = j.withDirs(directory, true, func(dir *os.Root, files map[string]objectSaveFile) error {
+		for key, f := range files {
+			before, err := currentSaveHash(dir, key+".json")
+			if err != nil {
+				return err
+			}
+			f.Before = before
+			files[key] = f
+		}
+		return nil
+	}); err != nil {
 		return err
 	}
-	defer obj.Close()
-	for key, f := range j.Objects {
-		f.Before, err = currentSaveHash(obj, key+".json")
-		if err != nil {
+	if verify != nil {
+		if err := verify(); err != nil {
 			return err
 		}
-		j.Objects[key] = f
 	}
 	b, err := json.Marshal(&j)
 	if err != nil {
@@ -316,19 +424,18 @@ func stageObjectSave(directory, stateDir, baseRevision, newRevision string, obje
 
 	// Prove the instance directory can be written before allowing the database
 	// commit. Recovery knows the temporary name even after a crash in this probe.
-	if err = writeSaveTemporary(obj, j.Temporary, nil, 0660); err == nil {
-		err = removeSaveTemporary(obj, j.Temporary)
-	}
-	if err == nil {
-		err = syncSaveRoot(obj)
-	}
-	if err != nil {
-		// Even if the revisions are equal, staging must never modify a live source.
-		if cleanup := removeSaveTemporary(obj, j.Temporary); cleanup != nil {
-			return errors.Join(err, cleanup)
+	err = j.withDirs(directory, false, func(dir *os.Root, _ map[string]objectSaveFile) error {
+		if err := writeSaveTemporary(dir, j.Temporary, nil, 0660); err != nil {
+			return err
 		}
-		// If the scratch unlink is not durable, retain the journal for recovery.
-		if cleanup := syncSaveRoot(obj); cleanup != nil {
+		return errors.Join(removeSaveTemporary(dir, j.Temporary), syncSaveRoot(dir))
+	})
+	if err != nil {
+		// If a scratch file cannot be safely removed, retain the journal.
+		cleanup := j.withDirs(directory, false, func(dir *os.Root, _ map[string]objectSaveFile) error {
+			return errors.Join(removeSaveTemporary(dir, j.Temporary), syncSaveRoot(dir))
+		})
+		if cleanup != nil {
 			return errors.Join(err, cleanup)
 		}
 		if cleanup := state.Remove(pendingObjectSave); cleanup != nil {
@@ -426,22 +533,20 @@ func recoverObjectSave(directory, stateDir, acceptedRevision string) error {
 	if acceptedRevision != j.Base && acceptedRevision != j.Next {
 		return errors.New("pending object save does not match the database revision")
 	}
-	obj, err := openObjectDir(directory, false)
-	if err != nil {
-		return err
-	}
-	defer obj.Close()
-	if err = removeSaveTemporary(obj, j.Temporary); err != nil {
-		return err
-	}
-	if acceptedRevision == j.Next {
-		for _, key := range slices.Sorted(maps.Keys(j.Objects)) {
-			if err = finishObjectFile(obj, j.Temporary, key, j.Objects[key]); err != nil {
-				return err
+	err = j.withDirs(directory, false, func(dir *os.Root, files map[string]objectSaveFile) error {
+		if err := removeSaveTemporary(dir, j.Temporary); err != nil {
+			return err
+		}
+		if acceptedRevision == j.Next {
+			for _, key := range slices.Sorted(maps.Keys(files)) {
+				if err := finishObjectFile(dir, j.Temporary, key, files[key]); err != nil {
+					return err
+				}
 			}
 		}
-	}
-	if err = syncSaveRoot(obj); err != nil {
+		return syncSaveRoot(dir)
+	})
+	if err != nil {
 		return err
 	}
 	// A crash after linking the private journal may leave its original name.
@@ -460,6 +565,15 @@ func finishObjectFile(obj *os.Root, temporary, key string, f objectSaveFile) err
 	now, err := currentSaveHash(obj, dst)
 	if err != nil {
 		return err
+	}
+	if f.Remove {
+		if now == "" {
+			return nil
+		} // A prior attempt may have completed this unlink.
+		if now != f.Before {
+			return fmt.Errorf("object file %s was changed outside the pending reset", key)
+		}
+		return obj.Remove(dst)
 	}
 	want := saveHash(f.Contents)
 	if now == want {

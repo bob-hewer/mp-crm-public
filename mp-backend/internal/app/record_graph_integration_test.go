@@ -5,16 +5,19 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/cookiejar"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"mpcrm/internal/config"
+	core "mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
 	"mpcrm/internal/iam"
 	"mpcrm/internal/postgres"
@@ -120,6 +123,16 @@ func assertLinks(t *testing.T, row records.Row, field string, names map[string]s
 	}
 }
 
+func grantsForRole(policy records.ObjectACL, role string) []records.RoleGrant {
+	var matches []records.RoleGrant
+	for _, grant := range policy.Grants {
+		if grant.RoleID == role {
+			matches = append(matches, grant)
+		}
+	}
+	return matches
+}
+
 func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 	pool := testmetadata.Database(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 70*time.Second)
@@ -130,8 +143,9 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	store := databaseCatalogService(t.TempDir(), filepath.Join(t.TempDir(), "state"), db)
-	if err = store.publish(ctx); err != nil {
+	directory, state := t.TempDir(), filepath.Join(t.TempDir(), "state")
+	store := databaseCatalogService(directory, state, db)
+	if err = store.Publish(ctx); err != nil {
 		t.Fatal(err)
 	}
 	repo := db.SessionRepository()
@@ -140,7 +154,7 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 	}
 	sessions := iam.NewSessionManager(repo, nil, time.Hour, false)
 	accounts := db.Accounts()
-	server, err := openHTTP(config.Config{HTTPAddress: "127.0.0.1:0", HTTPTrustedOrigin: graphOrigin}, sessions, webProviders(accounts, sessions, store), recordAPI{repository: db.Records(store.active.Load), keys: accounts, snapshot: store.active.Load})
+	server, err := openHTTP(config.Config{HTTPAddress: "127.0.0.1:0", HTTPTrustedOrigin: graphOrigin}, sessions, webProviders(accounts, sessions, store), recordAPI{repository: db.Records(store.Snapshot), keys: accounts, snapshot: store.Snapshot})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -177,24 +191,61 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 	public.call("PUT", "/api/v1/admin/acl/Ticket", objectMap{"grants": []objectMap{}}, 404, nil)
 	var acl records.ObjectACL
 	web.call("GET", "/api/web/admin/acl/Ticket", nil, 200, &acl)
-	if len(acl.AvailableScopes) != 1 || acl.AvailableScopes[0] != "all" || len(acl.Grants) != 0 {
+	if len(acl.AvailableScopes) != 2 || acl.AvailableScopes[0] != "all" || acl.AvailableScopes[1] != "own" || len(grantsForRole(acl, core.GeneralRoleID)) != len(acl.Grants) {
 		t.Fatal("unexpected initial scope options", acl)
 	}
 	web.call("PUT", "/api/web/admin/acl/Ticket", objectMap{"grants": []objectMap{{"roleId": records.NewID(), "action": "read", "scope": "group"}}}, 400, nil)
 	public.call("GET", public.recordsPath("Ticket"), nil, 403, nil)
+	// General is never implicit for an API subject. Its default delete scope
+	// follows the creator and is narrower than its object-wide read grant.
+	general := web.get("Role", core.GeneralRoleID)
+	var assigned records.Row
+	web.call("PUT", fmt.Sprintf("%s/%s/relations/users/User/%s?version=%d", web.recordsPath("Role"), general.ID, key.UserID, general.Version), nil, 200, &assigned)
+	var ownTag, otherTag records.Row
+	public.call("POST", public.recordsPath("Tag"), objectMap{"values": objectMap{"name": "Owned"}}, 201, &ownTag)
+	web.call("POST", web.recordsPath("Tag"), objectMap{"values": objectMap{"name": "Other"}}, 201, &otherTag)
+	public.get("Tag", otherTag.ID)
+	public.call("DELETE", fmt.Sprintf("%s/%s?version=%d", public.recordsPath("Tag"), otherTag.ID, otherTag.Version), nil, 404, nil)
+	public.call("DELETE", fmt.Sprintf("%s/%s?version=%d", public.recordsPath("Tag"), ownTag.ID, ownTag.Version), nil, 204, nil)
+	web.call("DELETE", fmt.Sprintf("%s/%s/relations/users/User/%s?version=%d", web.recordsPath("Role"), general.ID, key.UserID, assigned.Version), nil, 204, nil)
+	public.call("GET", public.recordsPath("Tag"), nil, 403, nil)
 	var role records.Row
 	web.call("POST", web.recordsPath("Role"), objectMap{"values": objectMap{"name": "Graph operator", "users": []objectMap{{"id": key.UserID}}}}, 201, &role)
 	for _, obj := range []string{"Team", "Ticket", "Tag"} {
-		var grants []objectMap
-		for _, action := range []string{"create", "read", "update", "delete"} {
-			grants = append(grants, objectMap{"roleId": role.ID, "action": action, "scope": "all"})
+		grants := append([]records.RoleGrant{}, acl.Grants...)
+		for _, action := range []string{"create", "read", "update", "delete", "relate", "assign"} {
+			grants = append(grants, records.RoleGrant{RoleID: role.ID, Action: action, Scope: "all"})
 		}
-		web.call("PUT", "/api/web/admin/acl/"+obj, objectMap{"grants": grants}, 204, nil)
+		web.call("PUT", "/api/web/admin/acl/"+obj, objectMap{"ownerField": acl.OwnerField, "grants": grants}, 204, nil)
 		var saved records.ObjectACL
 		web.call("GET", "/api/web/admin/acl/"+obj, nil, 200, &saved)
-		if len(saved.Grants) != 4 || saved.Grants[0].RoleID != role.ID {
+		if len(grantsForRole(saved, role.ID)) != 6 {
 			t.Fatal("object grants not persisted", saved)
 		}
+	}
+	// Reload from the installation files and prove that the rejected grant did
+	// not leave a second source of authority. A policy reset removes its file.
+	restarted := databaseCatalogService(directory, state, db)
+	if err := restarted.Publish(ctx); err != nil || restarted.Snapshot().Digest() != store.Snapshot().Digest() {
+		t.Fatalf("reopen published installation: %v", err)
+	}
+	for _, object := range []string{"Team", "Ticket", "Tag"} {
+		if info, err := os.Stat(filepath.Join(directory, "acl", object+".json")); err != nil || !info.Mode().IsRegular() {
+			t.Fatalf("saved ACL file for %s: %v", object, err)
+		}
+		policy, ok := restarted.Snapshot().ObjectACL(object)
+		if !ok || len(grantsForRole(policy, role.ID)) != 6 {
+			t.Fatalf("reloaded ACL for %s: %#v", object, policy)
+		}
+	}
+	var factoryUser records.ObjectACL
+	web.call("GET", "/api/web/admin/acl/User", nil, 200, &factoryUser)
+	modified := factoryUser
+	modified.Grants = append(append([]records.RoleGrant{}, modified.Grants...), records.RoleGrant{RoleID: role.ID, Action: "read", Scope: "all"})
+	web.call("PUT", "/api/web/admin/acl/User", modified, 204, nil)
+	web.call("PUT", "/api/web/admin/acl/User", factoryUser, 204, nil)
+	if _, err := os.Stat(filepath.Join(directory, "acl", "User.json")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("restoring factory ACL should remove User.json: %v", err)
 	}
 	// The same key belongs to distinct actors on these transports. Simulate
 	// losing the first response and compare the UUID from the retried POST.

@@ -23,15 +23,32 @@ func Load(factory, custom fs.FS) (*Catalog, error) {
 
 // LoadObjects compiles proposed instance object documents without modifying their files.
 func LoadObjects(factory, custom fs.FS, objects map[string]json.RawMessage) (*Catalog, error) {
-	definitions, err := readObjectDefinitions(factory, custom, objects)
+	return LoadChanges(factory, custom, objects, nil)
+}
+
+// LoadChanges overlays proposed file deltas on disk without writing them. A
+// present nil entry removes that override and exposes its factory baseline.
+func LoadChanges(factory, custom fs.FS, objects, policies map[string]json.RawMessage) (*Catalog, error) {
+	definitions, err := readChanges(factory, custom, objects, policies)
 	if err != nil {
 		return nil, err
 	}
+	return definitions.compileCatalog()
+}
+
+func (definitions sourceDefinitions) compileCatalog() (*Catalog, error) {
 	catalog, err := Compile(definitions.Definitions)
 	if err != nil {
 		return nil, err
 	}
 	if err := catalog.checkRelationAuthoring(definitions.factoryBindings); err != nil {
+		return nil, err
+	}
+	policies, err := catalog.combineACL(definitions.defaultACL, definitions.factoryACL, definitions.instanceACL)
+	if err != nil {
+		return nil, err
+	}
+	if err := catalog.installACL(policies); err != nil {
 		return nil, err
 	}
 	return catalog, nil
@@ -40,8 +57,10 @@ func LoadObjects(factory, custom fs.FS, objects map[string]json.RawMessage) (*Ca
 type document = map[string]any
 
 type sourceLayer struct {
+	defaults    document
 	definitions map[string]document
 	protection  map[string]document
+	policies    map[string]document
 }
 
 func readDefinitions(factory, custom fs.FS) (sourceDefinitions, error) {
@@ -49,6 +68,10 @@ func readDefinitions(factory, custom fs.FS) (sourceDefinitions, error) {
 }
 
 func readObjectDefinitions(factory, custom fs.FS, objects map[string]json.RawMessage) (sourceDefinitions, error) {
+	return readChanges(factory, custom, objects, nil)
+}
+
+func readChanges(factory, custom fs.FS, objects, policies map[string]json.RawMessage) (sourceDefinitions, error) {
 	if factory == nil {
 		return sourceDefinitions{}, errors.New("missing factory metadata filesystem")
 	}
@@ -86,6 +109,10 @@ func readObjectDefinitions(factory, custom fs.FS, objects map[string]json.RawMes
 		if !ValidObjectKey(key) {
 			return sourceDefinitions{}, fmt.Errorf("%w: invalid object key", ErrInvalidChange)
 		}
+		if objects[key] == nil {
+			delete(instance.definitions, "objects/"+key+".json")
+			continue
+		}
 		doc, err := jsonutil.ParseObject(objects[key])
 		if err != nil {
 			return sourceDefinitions{}, fmt.Errorf("%w: %s: %v", ErrInvalidChange, key, err)
@@ -93,6 +120,20 @@ func readObjectDefinitions(factory, custom fs.FS, objects map[string]json.RawMes
 		instance.definitions["objects/"+key+".json"] = doc
 	}
 
+	for _, key := range slices.Sorted(maps.Keys(policies)) {
+		if !ValidObjectKey(key) {
+			return sourceDefinitions{}, fmt.Errorf("%w: invalid ACL object", ErrInvalidChange)
+		}
+		if policies[key] == nil {
+			delete(instance.policies, key)
+			continue
+		}
+		doc, err := jsonutil.ParseObject(policies[key])
+		if err != nil {
+			return sourceDefinitions{}, fmt.Errorf("%w: invalid ACL override: %w", ErrInvalidChange, err)
+		}
+		instance.policies[key] = doc
+	}
 	result := Definitions{FieldTypes: map[string]FieldType{}, Objects: map[string]Object{}, Protection: map[string]ManagerProtection{}}
 	for _, file := range slices.Sorted(maps.Keys(base.definitions)) {
 		if err := decodeDefinition(file, base.definitions[file], &result); err != nil {
@@ -110,29 +151,29 @@ func readObjectDefinitions(factory, custom fs.FS, objects map[string]json.RawMes
 		return sourceDefinitions{}, fmt.Errorf("factory protection: %w", err)
 	}
 	factoryBindings := factoryRelationBindings(result)
-	factoryObjects := maps.Clone(result.Objects)
+	overrides := map[string]document{}
 	added := map[string]map[string]bool{}
 	for _, file := range slices.Sorted(maps.Keys(instance.definitions)) {
 		patch := instance.definitions[file]
-		if err := rejectAuditOverrides(file, patch); err != nil {
-			return sourceDefinitions{}, fmt.Errorf("custom definition/%s: %w", file, err)
-		}
 		key := strings.TrimSuffix(file, ".json")
-		if original, exists := base.definitions[file]; exists {
-			if strings.HasPrefix(file, "field-types/") {
+		if strings.HasPrefix(file, "field-types/") {
+			if base.definitions[file] != nil || isAuditField(definitionName(file)) {
 				location := "/"
 				if keys := slices.Sorted(maps.Keys(patch)); len(keys) > 0 {
 					location += escapePointer(keys[0])
 				}
 				return sourceDefinitions{}, fmt.Errorf("custom definition/%s %s: factory field type definitions are immutable", file, location)
 			}
+			result.Protection[key] = defaultCustomType()
+		} else {
+			name := definitionName(file)
 			added[file] = map[string]bool{}
-			if err := mergeOverride(original, patch, result.Protection[key], added[file]); err != nil {
+			filtered, delta, err := filterObjectDocument(base.definitions[file], patch, result, name, added[file])
+			if err != nil {
 				return sourceDefinitions{}, fmt.Errorf("custom definition/%s: %w", file, err)
 			}
-			patch = original
-		} else if strings.HasPrefix(file, "field-types/") {
-			result.Protection[key] = defaultCustomType()
+			overrides[name] = delta
+			patch = filtered
 		}
 		if err := decodeDefinition(file, patch, &result); err != nil {
 			return sourceDefinitions{}, fmt.Errorf("custom definition/%s: %w", file, err)
@@ -159,96 +200,12 @@ func readObjectDefinitions(factory, custom fs.FS, objects map[string]json.RawMes
 			}
 		}
 		result.Protection[key] = p
-		if err := checkFieldTypeOverrides(result, factoryObjects[name], o, instance.definitions[file]); err != nil {
-			return sourceDefinitions{}, fmt.Errorf("custom definition/%s: %w", file, err)
-		}
 	}
-	return sourceDefinitions{Definitions: result, factoryBindings: factoryBindings}, nil
-}
-
-// Type policy follows the field wherever it occurs, including the separate
-// relations section. An override cannot evade the original type by retyping
-// the field or by replacing a container with protected descendants.
-func checkFieldTypeOverrides(d Definitions, before, after Object, patch document) error {
-	fields, _ := patch["fields"].(document)
-	relations, _ := patch["relations"].(document)
-	names := map[string]bool{}
-	for name := range fields {
-		names[name] = true
-	}
-	for name := range relations {
-		names[name] = true
-	}
-	for _, name := range slices.Sorted(maps.Keys(names)) {
-		changes, _ := fields[name].(document)
-		changes = maps.Clone(changes)
-		if changes == nil {
-			changes = document{}
-		}
-		if r, ok := relations[name]; ok {
-			changes["relation"] = r
-		}
-		// Field settings are merged by key. An empty map supplies no value,
-		// even when the type protects some individual setting names.
-		if settings, ok := changes["settings"].(document); ok && len(settings) == 0 {
-			delete(changes, "settings")
-		}
-		previous, exists := before.Fields[name]
-		types := []string{after.Fields[name].Type}
-		if exists && previous.Type != types[0] {
-			types = append(types, previous.Type)
-		}
-		for _, typ := range types {
-			ft := d.FieldTypes[typ]
-			policy := d.Protection["field-types/"+typ]
-			if !policy.Visible || !policy.Open {
-				return fmt.Errorf("field %s: type %q is closed: %w", name, typ, ErrChangeForbidden)
-			}
-			// Start with the accepted baseline for array-valued properties. A write
-			// of a permitted list element need not replace its protected siblings.
-			prior := document{}
-			if exists {
-				prior["type"] = previous.Type
-				settings := document{}
-				for k, raw := range previous.Settings {
-					v, err := jsonutil.ParseValue(raw)
-					if err != nil {
-						return err
-					}
-					settings[k] = v
-				}
-				prior["settings"] = settings
-				if r, ok := before.Relations[name]; ok {
-					targets := make([]any, len(r.Targets))
-					for i, t := range r.Targets {
-						targets[i] = t
-					}
-					priorRelation := document{"targets": targets}
-					if r.InverseOf != "" {
-						priorRelation["inverseOf"] = r.InverseOf
-					}
-					prior["relation"] = priorRelation
-				}
-			}
-			// A type default applies only to actual field properties. It is
-			// never materialized as an ancestor rule that might mask a leaf exception.
-			settings, _ := changes["settings"].(document)
-			for k := range settings {
-				if _, ok := ft.Settings[k]; !ok {
-					return fmt.Errorf("field %s, type %s: undeclared setting %q", name, typ, k)
-				}
-			}
-			access := overrideAccess{rules: policy.Settings, fallback: policy.SettingDefault, fieldRoot: true}
-			if err := access.merge(prior, changes, ""); err != nil {
-				return fmt.Errorf("field %s, type %s: %w", name, typ, err)
-			}
-		}
-	}
-	return nil
+	return sourceDefinitions{Definitions: result, factoryBindings: factoryBindings, defaultACL: base.defaults, factoryACL: base.policies, instanceACL: instance.policies, overrides: overrides}, nil
 }
 
 func readLayer(root fs.FS, factory bool) (sourceLayer, error) {
-	layer := sourceLayer{map[string]document{}, map[string]document{}}
+	layer := sourceLayer{definitions: map[string]document{}, protection: map[string]document{}, policies: map[string]document{}}
 	if root == nil {
 		return layer, nil
 	}
@@ -261,7 +218,7 @@ func readLayer(root fs.FS, factory bool) (sourceLayer, error) {
 		}
 		if entry.IsDir() {
 			switch file {
-			case ".", "definition", "definition/field-types", "definition/objects":
+			case ".", "acl", "definition", "definition/field-types", "definition/objects":
 				return nil
 			case "protection", "protection/field-types", "protection/objects":
 				if factory {
@@ -282,6 +239,22 @@ func readLayer(root fs.FS, factory bool) (sourceLayer, error) {
 				return nil
 			}
 			return errors.New(".gitkeep must be empty")
+		}
+		if file == defaultACLPath && factory {
+			layer.defaults, err = readDocument(root, file)
+			return err
+		}
+		if key, ok := strings.CutPrefix(file, "acl/"); ok {
+			key, ok = strings.CutSuffix(key, ".json")
+			if !ok || !ValidObjectKey(key) {
+				return fmt.Errorf("%s: expected an object ACL", file)
+			}
+			doc, err := readDocument(root, file)
+			if err != nil {
+				return err
+			}
+			layer.policies[key] = doc
+			return nil
 		}
 		definition, policy := strings.CutPrefix(file, "protection/")
 		if !policy {

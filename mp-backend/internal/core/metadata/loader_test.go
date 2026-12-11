@@ -4,6 +4,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -64,7 +65,7 @@ func TestSourceAllowsAbsentOrEmptyCustom(t *testing.T) {
 
 func TestSourceRejectsProtectedChangesAndMalformedFiles(t *testing.T) {
 	for _, tc := range []struct{ name, path, body, problem string }{
-		{"protected sibling", "definition/objects/User.json", `{"fields":{"email":{"settings":{"exportable":true}}}}`, "/fields/email/settings/exportable"},
+
 		{"protected structure", "definition/objects/User.json", `{"fields":{"email":{"type":"caption"}}}`, "/fields/email/type"},
 		{"protected null", "definition/objects/User.json", `{"fields":{"email":null}}`, "/fields/email"},
 		{"protected field map replacement", "definition/objects/User.json", `{"fields":[]}`, "/fields"},
@@ -169,8 +170,28 @@ func TestLoadNeverOpensFactoryCredentialsOrAuditMetadata(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c, err := Load(resources.Factory(), sourceFiles(map[string]string{tc.path: tc.body}))
-			if err == nil || c != nil {
-				t.Fatalf("accepted protected change: %v", err)
+			switch tc.name {
+			case "credential type", "bind existing field", "declare audit on new object", "rebind audit on new object":
+				if err != nil {
+					t.Fatal(err)
+				}
+				user := c.Definitions().Objects["User"]
+				if !user.Fields["passwordHash"].IsCredential() {
+					t.Fatal("credential was retyped")
+				}
+				if _, ok := user.Relations["passwordHash"]; ok {
+					t.Fatal("credential gained a relation")
+				}
+				if field, _, exists := c.RecordField("Ticket", "createdAt"); exists && field.Type != "createdAt" {
+					t.Fatal("audit changed type")
+				}
+				if targets := c.RelationTargets("Ticket", "createdBy"); len(targets) > 0 && !slices.Equal(targets, []string{"User"}) {
+					t.Fatal("audit was rebound")
+				}
+			default:
+				if err == nil || c != nil {
+					t.Fatalf("invalid definition accepted: %v", err)
+				}
 			}
 		})
 	}

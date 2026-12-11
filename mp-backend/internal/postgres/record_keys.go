@@ -154,7 +154,7 @@ func authorizeRecord(ctx context.Context, tx pgx.Tx, p iam.Principal, object, ac
 	switch action {
 	case "read", "list":
 		scope = iam.RecordReadScope
-	case "create", "update", "delete", "draft", "link", "unlink":
+	case "create", "update", "delete", "draft", "link", "unlink", "relate", "assign":
 		scope = iam.RecordWriteScope
 	default:
 		return records.ErrForbidden

@@ -11,16 +11,14 @@ import (
 	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
 	"mpcrm/internal/iam"
+	catalogservice "mpcrm/internal/metadata"
 	"mpcrm/internal/postgres"
 )
 
 type recordAPI struct {
-	repository interface {
-		records.Repository
-		web.RecordACL
-	}
-	keys     v1.APIKeys
-	snapshot func() *metadata.Catalog
+	repository records.Repository
+	keys       v1.APIKeys
+	snapshot   func() *metadata.Catalog
 }
 
 // Browser account services and versioned API keys have independent trust boundaries.
@@ -32,7 +30,6 @@ func openHTTP(cfg config.Config, sessions *iam.SessionManager, p web.Providers, 
 		p.Ready = sessions.Ready
 	}
 	if data.repository != nil {
-		p.RecordACL = data.repository
 		p.RecordAPI = &recordhttp.Handler{Repository: data.repository, Snapshot: data.snapshot}
 	}
 
@@ -61,12 +58,12 @@ func (s accountSessions) AuthenticateSession(ctx context.Context, token string) 
 	return session, nil
 }
 
-func webProviders(accounts *postgres.AccountRepository, sessions *iam.SessionManager, catalog *catalogService) web.Providers {
+func webProviders(accounts *postgres.AccountRepository, sessions *iam.SessionManager, catalog *catalogservice.Service) web.Providers {
 	return web.Providers{
 		Sessions:     accountSessions{sessions, accounts},
 		Login:        iam.NewPasswordLogin(accounts.Credential, sessions.Issue),
 		Registration: iam.NewRegistration(accounts),
-		Metadata:     catalog, RecordKeys: accounts,
+		Metadata:     catalog, RecordKeys: accounts, RecordACL: catalog,
 		CanManageMetadata: accounts.CanManageMetadata,
 	}
 }

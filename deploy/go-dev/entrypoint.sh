@@ -30,7 +30,7 @@ prepare_storage() {
     group=$(stat -c %g "$root")
     host_owner=$(stat -c %u "$root")
     # Visit parents first and refuse symlinks before touching a descendant.
-    for name in installer custom custom/metadata custom/metadata/definition custom/metadata/definition/objects files backups; do
+    for name in installer custom custom/metadata custom/metadata/definition custom/metadata/definition/objects custom/metadata/acl files backups; do
         path="$root/$name"
         if [ -L "$path" ] || { [ -e "$path" ] && [ ! -d "$path" ]; }; then
             echo "Expected a directory at $path." >&2
@@ -40,8 +40,8 @@ prepare_storage() {
             custom|custom/metadata|custom/metadata/definition)
                 owner=$host_owner
                 mode=2755 ;;
-            custom/metadata/definition/objects)
-                # The daemon replaces object documents here on an explicit Save.
+            custom/metadata/definition/objects|custom/metadata/acl)
+                # The daemon publishes per-object definitions and ACL overrides here.
                 owner=crm
                 mode=2770 ;;
             *)

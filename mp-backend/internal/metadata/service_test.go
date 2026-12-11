@@ -1,4 +1,4 @@
-package app
+package metadata
 
 import (
 	"context"
@@ -23,15 +23,17 @@ func TestPublishCatalogOnlyInstallsAcceptedDefinitions(t *testing.T) {
 	state := t.TempDir()
 	var mayCreate []bool
 	var fail bool
+	var accepted string
 	store := func(_ context.Context, c *metadata.Catalog, firstAllowed bool, _ string) error {
 		mayCreate = append(mayCreate, firstAllowed)
 		if fail {
 			return errors.New("db rejected migration")
 		}
+		accepted = c.Digest()
 		return nil
 	}
-	svc := newCatalogService(dir, state, store, nil)
-	if err := svc.publish(t.Context()); err != nil {
+	svc := NewService(dir, state, store, func(context.Context) (string, error) { return accepted, nil })
+	if err := svc.Publish(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	first := svc.active.Load()
@@ -46,30 +48,30 @@ func TestPublishCatalogOnlyInstallsAcceptedDefinitions(t *testing.T) {
 		t.Fatal(err)
 	}
 	fail = true
-	if err := svc.publish(t.Context()); err == nil || svc.active.Load() != first {
+	if err := svc.Publish(t.Context()); err == nil || svc.active.Load() != first {
 		t.Fatal("rejected publication replaced active model", err)
 	}
 	fail = false
-	if err := svc.publish(t.Context()); err != nil || svc.active.Load().Digest() == first.Digest() {
+	if err := svc.Publish(t.Context()); err != nil || svc.active.Load().Digest() == first.Digest() {
 		t.Fatal("new model did not activate", err)
 	}
 	if len(mayCreate) != 3 || !mayCreate[0] || mayCreate[1] || mayCreate[2] {
 		t.Fatalf("unexpected bootstrap permissions: %v", mayCreate)
 	}
-	restarted := newCatalogService(dir, state, store, nil)
-	if err := restarted.publish(t.Context()); err != nil || mayCreate[3] {
+	restarted := NewService(dir, state, store, nil)
+	if err := restarted.Publish(t.Context()); err != nil || mayCreate[3] {
 		t.Fatal("restart forgot installed state", err)
 	}
 	if err := os.WriteFile(path, []byte(`{}`+"broken"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.publish(t.Context()); err == nil || len(mayCreate) != 4 {
+	if err := svc.Publish(t.Context()); err == nil || len(mayCreate) != 4 {
 		t.Fatal("malformed file reached storage", err)
 	}
 }
 func TestExplicitCustomDirMustExist(t *testing.T) {
-	svc := newCatalogService(filepath.Join(t.TempDir(), "missing"), t.TempDir(), nil, nil)
-	if err := svc.publish(t.Context()); err == nil {
+	svc := NewService(filepath.Join(t.TempDir(), "missing"), t.TempDir(), nil, nil)
+	if err := svc.Publish(t.Context()); err == nil {
 		t.Fatal("invalid override path silently ignored")
 	}
 }
@@ -78,7 +80,7 @@ func TestExplicitCustomDirMustExist(t *testing.T) {
 func TestApplyCommandReportsItsOwnPublication(t *testing.T) {
 	source := t.TempDir()
 	var committed []string
-	svc := newCatalogService(source, t.TempDir(), func(_ context.Context, c *metadata.Catalog, _ bool, _ string) error {
+	svc := NewService(source, t.TempDir(), func(_ context.Context, c *metadata.Catalog, _ bool, _ string) error {
 		committed = append(committed, c.Digest())
 		return nil
 	}, nil)
@@ -94,7 +96,7 @@ func TestApplyCommandReportsItsOwnPublication(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(dir, "Note.json"), []byte(`{}`), 0600); err != nil {
 			return nil, err
 		}
-		return first, svc.publish(ctx)
+		return first, svc.Publish(ctx)
 	}
 	run := func(ctx context.Context, r cli.Request, out, diag io.Writer) error {
 		return cli.RunRemote(ctx, r.Args, out, diag, []*cobra.Command{catalogCommands(svc.active.Load, publish)})

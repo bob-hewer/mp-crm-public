@@ -80,13 +80,20 @@ func Compile(input Definitions) (*Catalog, error) {
 			}
 		}
 	}
-	raw, err := json.Marshal(defs)
+	if err := catalog.updateDigest(); err != nil {
+		return nil, err
+	}
+	return catalog, nil
+}
+
+func (catalog *Catalog) updateDigest() error {
+	raw, err := json.Marshal(catalog.definitions)
 	if err != nil {
-		return nil, fmt.Errorf("encoding compiled definitions: %w", err)
+		return fmt.Errorf("encoding compiled definitions: %w", err)
 	}
 	sum := sha256.Sum256(raw)
 	catalog.digest = hex.EncodeToString(sum[:])
-	return catalog, nil
+	return nil
 }
 
 func validateFieldType(name string, ft FieldType) error {

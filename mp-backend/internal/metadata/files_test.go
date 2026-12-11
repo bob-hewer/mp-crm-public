@@ -1,8 +1,9 @@
-package app
+package metadata
 
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -26,6 +27,14 @@ func saveFixture(t *testing.T) (string, string, string, map[string]json.RawMessa
 		t.Fatal(err)
 	}
 	return dir, state, objects, map[string]json.RawMessage{"Lead": json.RawMessage("{ \"fields\":{} }\n"), "Note": json.RawMessage("{}\n")}
+}
+
+func stageSave(dir, state, base, next string, changes sourceChanges) error {
+	return stageChecked(dir, state, base, next, changes, nil)
+}
+
+func stageObjectSave(dir, state, base, next string, docs map[string]json.RawMessage) error {
+	return stageSave(dir, state, base, next, sourceChanges{Objects: docs})
 }
 
 func TestObjectSaveCommitsOnlyAcceptedRevision(t *testing.T) {
@@ -307,5 +316,73 @@ func TestObjectSaveAllowsConfiguredRealParentDirectory(t *testing.T) {
 	}
 	if err := recoverObjectSave(configured, state, newSaveRevision); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestResetRemovesOverrideOnlyAfterCommit(t *testing.T) {
+	dir, state, obj, _ := saveFixture(t)
+	for _, accepted := range []string{baseSaveRevision, newSaveRevision} {
+		if err := stageObjectSave(dir, state, baseSaveRevision, newSaveRevision, map[string]json.RawMessage{"Lead": nil}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(filepath.Join(obj, "Lead.json")); err != nil {
+			t.Fatal("stage removed active override", err)
+		}
+		if err := recoverObjectSave(dir, state, accepted); err != nil {
+			t.Fatal(err)
+		}
+		_, err := os.Stat(filepath.Join(obj, "Lead.json"))
+		if accepted == baseSaveRevision && err != nil || accepted == newSaveRevision && !os.IsNotExist(err) {
+			t.Fatal("wrong override after reset", err)
+		}
+	}
+}
+
+func TestRecoverV1JournalFromEarlierBinary(t *testing.T) {
+	dir, state, obj, _ := saveFixture(t)
+	// Preserve the exact encoding used by version 1, including its checksum.
+	payload := fmt.Sprintf(`{"version":1,"directory":%q,"base":%q,"next":%q,"temporary":%q,"objects":{"Note":{"before":"","contents":"e30="}}}`, dir, baseSaveRevision, newSaveRevision, ".mpcrm-save-"+strings.Repeat("c", 64))
+	if err := os.WriteFile(filepath.Join(state, "object-save.pending"), []byte(saveHash([]byte(payload))+"\n"+payload), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := recoverObjectSave(dir, state, newSaveRevision); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(filepath.Join(obj, "Note.json")); err != nil || string(got) != "{}" {
+		t.Fatal("old pending save was not recovered", err)
+	}
+}
+
+func TestRecoverSchemaAndACLBatchAfterPartialCommit(t *testing.T) {
+	dir, state, obj, docs := saveFixture(t)
+	acl := filepath.Join(dir, "acl")
+	if err := os.Mkdir(acl, 0700); err != nil {
+		t.Fatal(err)
+	}
+	old := filepath.Join(acl, "Lead.json")
+	if err := os.WriteFile(old, []byte(`{"ownerField":"createdBy"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	changes := sourceChanges{Objects: docs, ACL: map[string]json.RawMessage{"Lead": nil, "Note": json.RawMessage(`{"ownerField":"createdBy"}`)}}
+	if err := stageSave(dir, state, baseSaveRevision, newSaveRevision, changes); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(old); err != nil {
+		t.Fatal("staging removed the active ACL", err)
+	}
+	if err := os.Remove(old); err != nil {
+		t.Fatal(err)
+	}
+	if err := recoverObjectSave(dir, state, newSaveRevision); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(filepath.Join(obj, "Note.json")); err != nil || string(got) != string(docs["Note"]) {
+		t.Fatal("schema batch did not finish", err)
+	}
+	if got, err := os.ReadFile(filepath.Join(acl, "Note.json")); err != nil || string(got) != string(changes.ACL["Note"]) {
+		t.Fatal("ACL batch did not finish", err)
+	}
+	if _, err := os.Stat(old); !os.IsNotExist(err) {
+		t.Fatal("ACL reset was not retained", err)
 	}
 }

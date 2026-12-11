@@ -46,7 +46,7 @@ func TestBrowserAdministratorPublishesDurableMetadata(t *testing.T) {
 		}
 		t.Cleanup(func() { db.Close() })
 		store := databaseCatalogService(root, state, db)
-		if err := store.publish(ctx); err != nil {
+		if err := store.Publish(ctx); err != nil {
 			t.Fatal(err)
 		}
 		repo := db.SessionRepository()
@@ -191,14 +191,15 @@ func TestBrowserAdministratorPublishesDurableMetadata(t *testing.T) {
 	if err := pool.QueryRow(ctx, `SELECT EXISTS(SELECT FROM information_schema.columns WHERE table_schema=$1 AND table_name=$2 AND column_name=$3 AND data_type='text')`, migrations.Namespace, schema.ObjectTable("ProjectSite"), schema.AttributeColumn("title")).Scan(&physical); err != nil || !physical {
 		t.Fatal("published field missing from PostgreSQL", err)
 	}
-	call("POST", manager, session.CSRFToken, save(saved.Revision, "User", spec), 403, nil)
+	// A protected-only edit is discarded and leaves the committed digest unchanged.
+	call("POST", manager, session.CSRFToken, save(saved.Revision, "User", spec), 200, nil)
 	call("POST", manager, session.CSRFToken, save(initial.Revision, "ProjectSite", `{}`), 409, nil)
 	readSpec()
 	if _, err := os.Lstat(filepath.Join(filepath.Dir(path), "User.json")); !os.IsNotExist(err) {
-		t.Fatal("forbidden request created a User override", err)
+		t.Fatal("protected edit created a User override", err)
 	}
 	if got := getView(); got.Revision != saved.Revision {
-		t.Fatal("rejected save changed the active metadata")
+		t.Fatal("protected or stale save changed the active metadata")
 	}
 	// A GET is served from the accepted catalog even when an operator has
 	// started editing an instance file but has not explicitly applied it.

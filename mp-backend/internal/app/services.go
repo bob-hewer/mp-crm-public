@@ -11,6 +11,7 @@ import (
 	"mpcrm/internal/config"
 	"mpcrm/internal/diagnostic"
 	"mpcrm/internal/iam"
+	"mpcrm/internal/metadata"
 	"mpcrm/internal/postgres"
 	"mpcrm/internal/redis"
 )
@@ -40,14 +41,14 @@ func openApplication(ctx context.Context) (*App, error) {
 	// Database discovery and DDL have a separate budget from connection probes.
 	migration, stopMigration := context.WithTimeout(ctx, 90*time.Second)
 	defer stopMigration()
-	if err = catalog.publish(migration); err != nil {
+	if err = catalog.Publish(migration); err != nil {
 		return nil, errors.Join(fmt.Errorf("initialize CRM metadata: %w", err), cache.Close(), db.Close())
 	}
 	sessions, stopSessions := openSessions(ctx, db, cache, cfg, filepath.Join(stateDir, "sessions"))
 	var web *api.Server
 	if cfg.HTTPEnabled {
 		accounts := db.Accounts()
-		data := recordAPI{repository: db.Records(catalog.active.Load), keys: accounts, snapshot: catalog.active.Load}
+		data := recordAPI{repository: db.Records(catalog.Snapshot), keys: accounts, snapshot: catalog.Snapshot}
 		web, err = openHTTP(cfg, sessions, webProviders(accounts, sessions, catalog), data)
 		if err != nil {
 			stopSessions()
@@ -75,9 +76,11 @@ func openApplication(ctx context.Context) (*App, error) {
 	return app, nil
 }
 
-func databaseCatalogService(directory, state string, db *postgres.Service) *catalogService {
-	s := newCatalogService(directory, state, db.PublishCatalogExpected, db.CatalogPublication)
-	s.prepareRecords = db.PrepareRecordModel
+func databaseCatalogService(directory, state string, db *postgres.Service) *metadata.Service {
+	s := metadata.NewService(directory, state, db.PublishCatalogExpected, db.CatalogPublication)
+	s.PrepareRecords(db.PrepareRecordModel)
+	s.PublishObjectACL = db.PublishObjectACL
+	s.LegacyACL = db.LegacyRecordACL
 	return s
 }
 

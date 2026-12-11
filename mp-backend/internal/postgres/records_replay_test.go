@@ -160,7 +160,7 @@ func TestRelationReplayDoesNotRequireCurrentVersionAndRejectsChangedTarget(t *te
 }
 
 func TestReplayRollsBackOnReceiptFailureAndWithholdsHistoricalDataAfterACLChange(t *testing.T) {
-	repo, pool, p := recordFixture(t, fstest.MapFS{"definition/objects/Note.json": {Data: []byte(`{}`)}})
+	repo, pool, p := aclRecordFixture(t, fstest.MapFS{"definition/objects/Note.json": {Data: []byte(`{}`)}})
 	h := replayHTTP{recordhttp.Handler{Repository: repo, Snapshot: repo.snapshot}, p}
 	ctx := t.Context()
 	if _, err := pool.Exec(ctx, `ALTER TABLE `+recordReplays+` ADD CONSTRAINT reject_receipt CHECK(status IS NULL)`); err != nil {
@@ -180,7 +180,7 @@ func TestReplayRollsBackOnReceiptFailureAndWithholdsHistoricalDataAfterACLChange
 	if status, _, err := h.execute(t, "POST", "/records/Note", body, "create"); err != nil || status != 201 {
 		t.Fatal(status, err)
 	}
-	if err := repo.ReplaceObjectACL(ctx, p, "Note", records.ObjectACL{OwnerField: "createdBy", Grants: []records.RoleGrant{}}); err != nil {
+	if err := repo.publishACL(ctx, p, "Note", records.ObjectACL{OwnerField: "createdBy", Grants: []records.RoleGrant{}}); err != nil {
 		t.Fatal(err)
 	}
 	if _, result, err := h.execute(t, "POST", "/records/Note", body, "create"); !errors.Is(err, records.ErrForbidden) || result != "" {
@@ -189,7 +189,7 @@ func TestReplayRollsBackOnReceiptFailureAndWithholdsHistoricalDataAfterACLChange
 }
 
 func TestReplayRechecksIntegrationCredentialAndRowOwnership(t *testing.T) {
-	repo, pool, admin := recordFixture(t, fstest.MapFS{"definition/objects/Note.json": {Data: []byte(`{"fields":{"keeper":{"type":"relation"}},"relations":{"keeper":{"targets":["User"]}}}`)}})
+	repo, pool, admin := aclRecordFixture(t, fstest.MapFS{"definition/objects/Note.json": {Data: []byte(`{"fields":{"keeper":{"type":"relation"}},"relations":{"keeper":{"targets":["User"]}}}`)}})
 	ctx := t.Context()
 	accounts := (&Service{sessionPool: pool}).Accounts()
 	key, err := accounts.IssueRecordKey(ctx, admin, "Writer", []string{iam.RecordReadScope, iam.RecordWriteScope})
@@ -205,7 +205,7 @@ func TestReplayRechecksIntegrationCredentialAndRowOwnership(t *testing.T) {
 		t.Fatal(err)
 	}
 	grants := []records.RoleGrant{{RoleID: role.ID, Action: "read", Scope: "own"}, {RoleID: role.ID, Action: "update", Scope: "own"}}
-	if err := repo.ReplaceObjectACL(ctx, admin, "Note", records.ObjectACL{OwnerField: "keeper", Grants: grants}); err != nil {
+	if err := repo.publishACL(ctx, admin, "Note", records.ObjectACL{OwnerField: "keeper", Grants: grants}); err != nil {
 		t.Fatal(err)
 	}
 	note, err := repo.Create(ctx, admin, "Note", records.Change{Values: map[string]any{"name": "first", "keeperId": actor.SubjectID}})

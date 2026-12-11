@@ -102,6 +102,7 @@ type recordTx struct {
 	ctx context.Context
 	*recordModel
 	actor       iam.Principal
+	membership  *actorMembership
 	permissions map[[2]string]bool
 	decisions   map[string]recordACLDecision
 }
@@ -239,6 +240,9 @@ func (r *RecordRepository) Delete(ctx context.Context, p iam.Principal, object, 
 	return r.run(ctx, p, func(t *recordTx) error {
 		if err := t.allow(object, "delete"); err != nil {
 			return err
+		}
+		if object == "Role" && id == metadata.GeneralRoleID {
+			return records.ErrForbidden
 		}
 		ref := records.Ref{Object: object, ID: id}
 		if err := t.checkAccess(ref, "delete", nil); err != nil {

@@ -33,8 +33,8 @@ func TestSelfRelationBinding(t *testing.T) {
 func TestImplicitFactoryNameIsAnExistingProtectedField(t *testing.T) {
 	factory := relationAuthoringFactory(t)
 	// Case allows adding fields but has no grant to alter its name field.
-	_, err := Load(factory, sourceFiles(map[string]string{"definition/objects/Case.json": `{"fields":{"name":{"type":"integer"}}}`}))
-	if !errors.Is(err, ErrChangeForbidden) {
+	unchanged, err := Load(factory, sourceFiles(map[string]string{"definition/objects/Case.json": `{"fields":{"name":{"type":"integer"}}}`}))
+	if err != nil || unchanged.Definitions().Objects["Case"].Fields["name"].Type != "short_text" {
 		t.Fatalf("factory name treated as a newly added field: %v", err)
 	}
 	factory["protection/objects/Case.json"] = &fstest.MapFile{Data: []byte(`{"visible":true,"open":true,"objectUse":{"relatable":true},"fields":{"name":{"visible":true,"open":true,"settings":{"/settings/required":{"visible":true,"editable":true}}}}}`)}

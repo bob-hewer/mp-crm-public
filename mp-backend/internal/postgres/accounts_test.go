@@ -131,7 +131,7 @@ func TestAccountRegistrationAndInvitations(t *testing.T) {
 	if _, _, err := repo.Credential(ctx, "initialadmin"); !errors.Is(err, iam.ErrInvalidCredential) {
 		t.Fatal("API credential found", err)
 	}
-	if _, err := pool.Exec(ctx, `DELETE FROM mpcrm_data.obj_user WHERE a_user_type <> 'system'; DELETE FROM mpcrm_data.record_identity WHERE id <> '00000000-0000-4000-8000-000000000001'`); err != nil {
+	if _, err := pool.Exec(ctx, `DELETE FROM mpcrm_data.obj_user WHERE a_user_type <> 'system'; DELETE FROM mpcrm_data.record_identity WHERE object_key='User' AND id <> '00000000-0000-4000-8000-000000000001'`); err != nil {
 		t.Fatal(err)
 	}
 	if allowed, err := reg.Available(ctx); err != nil || allowed {

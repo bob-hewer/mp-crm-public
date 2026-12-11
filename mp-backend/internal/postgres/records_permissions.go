@@ -71,22 +71,6 @@ func (d recordACLDecision) scopes(action string) rowScopes {
 	}
 	return scopes
 }
-func (t *recordTx) decision(object string) (recordACLDecision, error) {
-	if d, ok := t.decisions[object]; ok {
-		return d, nil
-	}
-	d, err := resolveRecordACL(t.ctx, t.Tx, t.actor, object)
-	if err == nil {
-		if !t.validScopeField(object, d.OwnerField, "User") {
-			d.OwnerField = ""
-		}
-		if !t.validScopeField(object, d.GroupField, "Group") {
-			d.GroupField = ""
-		}
-		t.decisions[object] = d
-	}
-	return d, err
-}
 func addArg(args *[]any, value any) string {
 	*args = append(*args, value)
 	return fmt.Sprintf("$%d", len(*args))
@@ -194,6 +178,44 @@ func (t *recordTx) readableTarget(ref records.Ref) error {
 	return t.requireActive(ref)
 }
 
+// A configured ownership relation is an assignment. The normal create/update
+// checks on the object, row and attributes still apply to every relation.
+func (t *recordTx) checkRelationMutation(ep endpoint) error {
+	d, err := t.decision(ep.anchor.Object)
+	if err != nil {
+		return err
+	}
+	action := "relate"
+	if ep.field == d.OwnerField || ep.field == d.GroupField {
+		action = "assign"
+	}
+	return t.checkAccess(ep.anchor, action, []string{ep.field})
+}
+
+// Check the submitted logical endpoint and the physical owner of an inverse
+// write. A submitted empty/no-op replacement needs the same authorization.
+func (g *recordGraph) checkRelationMutations(before bool) error {
+	endpoints := map[endpoint]bool{}
+	for ep := range g.scopes {
+		endpoints[ep] = true
+	}
+	for ep := range g.single {
+		endpoints[ep] = true
+	}
+	for e := range g.edges {
+		endpoints[e.owner] = true
+	}
+	for ep := range endpoints {
+		if before && g.isNew(ep.anchor) {
+			continue
+		}
+		if err := g.t.checkRelationMutation(ep); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // Ownership may itself be edited from a reverse endpoint. Check the completed
 // graph as well as the original rows before committing, including related drafts.
 func (g *recordGraph) authorizeResult() error {
@@ -214,6 +236,7 @@ func (g *recordGraph) authorizeResult() error {
 		endpoints[e.owner] = true
 	}
 	invalidate := false
+	changedMembership := false
 	for ep := range endpoints {
 		action := "update"
 		if g.isNew(ep.anchor) {
@@ -224,6 +247,7 @@ func (g *recordGraph) authorizeResult() error {
 		}
 		d := g.t.decisions[ep.anchor.Object]
 		membership := ep.anchor.Object == "Role" && ep.field == "users" || ep.anchor.Object == "Group" && (ep.field == "users" || ep.field == "roles")
+		changedMembership = changedMembership || membership
 		if membership || !g.isNew(ep.anchor) && (ep.field == d.OwnerField || ep.field == d.GroupField) {
 			invalidate = true
 		}
@@ -243,6 +267,12 @@ func (g *recordGraph) authorizeResult() error {
 				return err
 			}
 		}
+	}
+	if changedMembership {
+		// Project the response using the memberships just written.
+		g.t.membership = nil
+		clear(g.t.decisions)
+		clear(g.t.permissions)
 	}
 	if invalidate {
 		return bumpRecordACLRevision(g.t.ctx, g.t.Tx)

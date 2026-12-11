@@ -2,6 +2,9 @@ package metadata
 
 import (
 	"encoding/json"
+	"reflect"
+	"slices"
+	"strings"
 	"testing"
 	"testing/fstest"
 
@@ -81,8 +84,14 @@ func TestFieldTypeCanRestrictSettingsOnCustomFields(t *testing.T) {
 		{"definition/objects/User.json", `{"fields":{"email":{"settings":{"label":"New"}}}}`},
 		{"definition/objects/User.json", `{"fields":{"alias":{"type":"text","settings":{"label":"New"}}}}`},
 	} {
-		if _, err := readDefinitions(f, sourceFiles(map[string]string{test.path: test.data})); err == nil {
-			t.Fatalf("custom configuration bypassed field type policy: %s", test.data)
+		d, err := readDefinitions(f, sourceFiles(map[string]string{test.path: test.data}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, field := range d.Objects[definitionName(test.path)].Fields {
+			if string(field.Settings["label"]) == `"New"` {
+				t.Fatal("closed field type label was overridden")
+			}
 		}
 	}
 }
@@ -97,8 +106,21 @@ func TestClosedUserAndTypedProtectionRejectSourceChanges(t *testing.T) {
 		{"protection/objects/Ticket.json", `{"visible":true}`},
 	}
 	for _, tc := range cases {
-		if _, err := Load(resources.Factory(), sourceFiles(map[string]string{tc.file: tc.source})); err == nil {
-			t.Fatalf("accepted %s %s", tc.file, tc.source)
+		c, err := Load(resources.Factory(), sourceFiles(map[string]string{tc.file: tc.source}))
+		if strings.Contains(tc.source, "objectUse") || !strings.HasPrefix(tc.file, "definition/objects/") {
+			if err == nil {
+				t.Fatalf("invalid source accepted %s", tc.source)
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, _, ok := c.RecordField("User", "nickname"); ok || string(c.Definitions().Objects["User"].Settings["titleField"]) != `"name"` {
+			t.Fatal("protected User override applied")
+		}
+		if field, _, ok := c.RecordField("Ticket", "status"); ok && field.Settings["systemManaged"] != nil {
+			t.Fatal("protected type setting applied")
 		}
 	}
 	f := sourceFactory()
@@ -114,8 +136,9 @@ func TestIndividualNestedPropertiesCannotBeReplacedThroughParent(t *testing.T) {
 	f["protection/objects/Map.json"] = &fstest.MapFile{Data: []byte(`{"visible":true,"open":true,"settings":{"/settings/display":{"visible":true,"editable":true},"/settings/display/private":{"visible":false,"editable":false}}}`)}
 	const filename = "definition/objects/Map.json"
 	for _, s := range []string{`{"settings":{"display":"replace"}}`, `{"settings":{"display":{"private":"x"}}}`, `{"settings":{"display":[]}}`} {
-		if _, err := readDefinitions(f, sourceFiles(map[string]string{filename: s})); err == nil {
-			t.Fatalf("accepted %s", s)
+		got, err := readDefinitions(f, sourceFiles(map[string]string{filename: s}))
+		if err != nil || string(got.Objects["Map"].Settings["display"]) != `{"color":"red","private":"value"}` {
+			t.Fatalf("protected display changed: %s, %v", s, err)
 		}
 	}
 	d, err := readDefinitions(f, sourceFiles(map[string]string{filename: `{"settings":{"display":{"color":"blue"}}}`}))
@@ -147,8 +170,8 @@ func TestSettingVisibilityAndEditabilityAreIndependent(t *testing.T) {
 			if got := nodeSetting(d.Protection["objects/Example"], "/settings/"+test.name); got != test.want {
 				t.Fatalf("setting access: %+v", got)
 			}
-			_, err = readDefinitions(f, sourceFiles(map[string]string{"definition/objects/Example.json": `{"settings":{"` + test.name + `":42}}`}))
-			if (err == nil) != test.want.Editable {
+			d, err = readDefinitions(f, sourceFiles(map[string]string{"definition/objects/Example.json": `{"settings":{"` + test.name + `":42}}`}))
+			if err != nil || (string(d.Objects["Example"].Settings[test.name]) == "42") != test.want.Editable {
 				t.Fatalf("write: %v", err)
 			}
 		})
@@ -182,7 +205,7 @@ func TestTypeRestrictionOnOneListElementPreservesPermittedSiblings(t *testing.T)
 	if got := string(d.Objects["Example"].Fields["status"].Settings["options"]); got != `["fixed","new"]` {
 		t.Fatal(got)
 	}
-	if _, err := readDefinitions(f, patch(`["changed","new"]`)); err == nil {
+	if d, err := readDefinitions(f, patch(`["changed","new"]`)); err != nil || string(d.Objects["Example"].Fields["status"].Settings["options"]) != `["fixed","new"]` {
 		t.Fatal("changed the fixed entry")
 	}
 }
@@ -239,8 +262,18 @@ func TestClosedFieldTypeCannotBeOpenedOrChangedByLocalPolicy(t *testing.T) {
 		{"definition/field-types/text.json", `{}`},
 	} {
 		fs := sourceFiles(map[string]string{tc.file: tc.source, "definition/field-types/custom.json": `{"attributes":[{"role":"value","kind":"text","storage":"column","suffix":""}]}`})
-		if _, err := readDefinitions(f, fs); err == nil {
-			t.Fatalf("accepted %s %s", tc.file, tc.source)
+		applied, err := readDefinitions(f, fs)
+		if strings.HasPrefix(tc.file, "definition/field-types/") {
+			if err == nil {
+				t.Fatal("factory type replaced")
+			}
+			continue
+		}
+		if err != nil || !reflect.DeepEqual(applied.Objects["User"], d.Objects["User"]) {
+			t.Fatalf("modified protected field: %v", err)
+		}
+		if _, used := applied.Objects["Contact"].Fields["title"]; used {
+			t.Fatal("closed field type used for a new field")
 		}
 	}
 }
@@ -262,7 +295,7 @@ func TestTypePropertyRestrictionAlsoAppliesToSeparateRelationsAndRetyping(t *tes
 		}
 	}
 	for _, src := range []string{`{"fields":{"owner":{"type":"text"}}}`, `{"relations":{"owner":{"targets":["Note"]}}}`} {
-		if _, err := readDefinitions(f, sourceFiles(map[string]string{"definition/objects/Note.json": src})); err == nil {
+		if v, err := readDefinitions(f, sourceFiles(map[string]string{"definition/objects/Note.json": src})); err != nil || v.Objects["Note"].Fields["owner"].Type != "link" || !slices.Equal(v.Objects["Note"].Relations["owner"].Targets, []string{"User"}) {
 			t.Fatal("type limits bypassed", src)
 		}
 	}
@@ -311,11 +344,11 @@ func TestTypeDefaultsAllowSpecificExceptionsWithoutOverridingAnExplicitParent(t 
 	if got := c.FieldSetting("User", "email", "/settings/exportable"); got != (SettingAccess{}) {
 		t.Fatal("unlisted property allowed", got)
 	}
-	if _, err := readDefinitions(f, patch(`{"exportable":true}`)); err == nil {
+	if d, err := readDefinitions(f, patch(`{"exportable":true}`)); err != nil || string(d.Objects["User"].Fields["email"].Settings["exportable"]) == "true" {
 		t.Fatal("unlisted setting overwritten")
 	}
 	policy(`"/settings/options":{"visible":true,"editable":false},`)
-	if _, err := readDefinitions(f, patch(`{"options":["fixed","new"]}`)); err == nil {
+	if d, err := readDefinitions(f, patch(`{"options":["fixed","new"]}`)); err != nil || string(d.Objects["User"].Fields["email"].Settings["options"]) == `["fixed","new"]` {
 		t.Fatal("exception broadened an explicit parent's restriction")
 	}
 }

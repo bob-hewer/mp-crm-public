@@ -12,7 +12,7 @@ import (
 
 func TestRecordScopesPairFieldsWithTheirRows(t *testing.T) {
 	ctx := t.Context()
-	repo, pool, admin := recordFixture(t, fstest.MapFS{"definition/objects/Deal.json": {Data: []byte(`{"fields":{"owner":{"type":"relation"},"teams":{"type":"relation_many"},"peers":{"type":"relation_many"},"amount":{"type":"currency"}},"relations":{"owner":{"targets":["User"]},"teams":{"targets":["Group"]},"peers":{"targets":["Deal"]}}}`)}})
+	repo, pool, admin := aclRecordFixture(t, fstest.MapFS{"definition/objects/Deal.json": {Data: []byte(`{"fields":{"owner":{"type":"relation"},"teams":{"type":"relation_many"},"peers":{"type":"relation_many"},"amount":{"type":"currency"}},"relations":{"owner":{"targets":["User"]},"teams":{"targets":["Group"]},"peers":{"targets":["Deal"]}}}`)}})
 	accounts := (&Service{sessionPool: pool}).Accounts()
 	invite, err := accounts.IssueInvitation(ctx, admin, "sarah@example.com", time.Now().Add(time.Hour))
 	if err != nil {
@@ -46,7 +46,7 @@ func TestRecordScopesPairFieldsWithTheirRows(t *testing.T) {
 	group := create("Group", "", map[string]any{"name": "Sales", "users": refs(id), "roles": refs(groupRole.ID)})
 	put := func(obj string, acl records.ObjectACL) {
 		t.Helper()
-		if err := repo.ReplaceObjectACL(ctx, admin, obj, acl); err != nil {
+		if err := repo.publishACL(ctx, admin, obj, acl); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -131,7 +131,7 @@ func TestRecordScopesPairFieldsWithTheirRows(t *testing.T) {
 
 func TestCreateAndDeleteUseTheActualOwnershipRelation(t *testing.T) {
 	ctx := t.Context()
-	repo, pool, admin := recordFixture(t, fstest.MapFS{"definition/objects/Request.json": {Data: []byte(`{"fields":{"group":{"type":"relation"},"entries":{"type":"relation_many"}},"relations":{"group":{"targets":["Group"]},"entries":{"targets":["Request"]}}}`)}})
+	repo, pool, admin := aclRecordFixture(t, fstest.MapFS{"definition/objects/Request.json": {Data: []byte(`{"fields":{"group":{"type":"relation"},"entries":{"type":"relation_many"}},"relations":{"group":{"targets":["Group"]},"entries":{"targets":["Request"]}}}`)}})
 	accounts := (&Service{sessionPool: pool}).Accounts()
 	key, err := accounts.IssueRecordKey(ctx, admin, "Client", []string{iam.RecordReadScope, iam.RecordWriteScope})
 	if err != nil {
@@ -154,13 +154,13 @@ func TestCreateAndDeleteUseTheActualOwnershipRelation(t *testing.T) {
 	team := makeRow("Group", map[string]any{"name": "Staff", "roles": refs(role.ID), "users": refs(actor.SubjectID)})
 	foreign := makeRow("Group", map[string]any{"name": "Other"})
 	policy := records.ObjectACL{GroupField: "group", Grants: []records.RoleGrant{}}
-	for _, act := range []string{"read", "create", "delete", "update"} {
+	for _, act := range []string{"read", "create", "delete", "update", "relate", "assign"} {
 		policy.Grants = append(policy.Grants, records.RoleGrant{Action: act, RoleID: role.ID, Scope: "group"})
 	}
-	if err = repo.ReplaceObjectACL(ctx, admin, "Request", policy); err != nil {
+	if err = repo.publishACL(ctx, admin, "Request", policy); err != nil {
 		t.Fatal(err)
 	}
-	if err = repo.ReplaceObjectACL(ctx, admin, "Group", records.ObjectACL{Grants: []records.RoleGrant{{Action: "read", RoleID: role.ID, Scope: "all"}}}); err != nil {
+	if err = repo.publishACL(ctx, admin, "Group", records.ObjectACL{Grants: []records.RoleGrant{{Action: "read", RoleID: role.ID, Scope: "all"}}}); err != nil {
 		t.Fatal(err)
 	}
 	root, child := records.NewID(), records.NewID()
@@ -191,5 +191,74 @@ func TestCreateAndDeleteUseTheActualOwnershipRelation(t *testing.T) {
 	}
 	if err = repo.Delete(ctx, actor, "Request", root, row.Version); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestGraphAndSingleLinkRequireDistinctRelationOrAssignmentGrants(t *testing.T) {
+	f, pool, p := aclRecordFixture(t, fstest.MapFS{"definition/objects/Note.json": {Data: []byte(`{"fields":{"keeper":{"type":"relation"},"peer":{"type":"relation"}},"relations":{"keeper":{"targets":["User"]},"peer":{"targets":["Note"]}}}`)}})
+	ctx := t.Context()
+	accounts := (&Service{sessionPool: pool}).Accounts()
+	key, err := accounts.IssueRecordKey(ctx, p, "writer", []string{iam.RecordReadScope, iam.RecordWriteScope})
+	if err != nil {
+		t.Fatal(err)
+	}
+	actor, err := accounts.AuthenticateKey(ctx, key.Token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	role, err := f.Create(ctx, p, "Role", records.Change{Values: map[string]any{"name": "Writer", "users": []any{map[string]any{"id": actor.SubjectID}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	grant := func(action string) records.RoleGrant {
+		return records.RoleGrant{RoleID: role.ID, Action: action, Scope: "all"}
+	}
+	policy := records.ObjectACL{OwnerField: "keeper", Grants: []records.RoleGrant{grant("read"), grant("create"), grant("update")}}
+	if err := f.publishACL(ctx, p, "Note", policy); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.publishACL(ctx, p, "User", records.ObjectACL{Grants: []records.RoleGrant{grant("read")}}); err != nil {
+		t.Fatal(err)
+	}
+	a, err := f.Create(ctx, actor, "Note", records.Change{Values: map[string]any{"name": "root"}})
+	if err != nil {
+		t.Fatal("scalar create denied", err)
+	}
+	b, err := f.Update(ctx, actor, "Note", a.ID, records.Change{Version: a.Version, Values: map[string]any{"name": "edited"}})
+	if err != nil {
+		t.Fatal("scalar update denied", err)
+	}
+	child := records.NewID()
+	graph := records.Change{Version: b.Version, Values: map[string]any{"peerId": child}, Related: []records.Node{{Object: "Note", ID: child, Values: map[string]any{"name": "child", "keeperId": actor.SubjectID}}}}
+	if _, err := f.Update(ctx, actor, "Note", a.ID, graph); !errors.Is(err, records.ErrForbidden) {
+		t.Fatal("graph changed an unrelated field without relate", err)
+	}
+	if _, err := f.Get(ctx, p, "Note", child); !errors.Is(err, records.ErrNotFound) {
+		t.Fatal("rejected graph leaked child", err)
+	}
+	user := records.Ref{Object: "User", ID: actor.SubjectID}
+	if _, err := f.ChangeLink(ctx, actor, "Note", a.ID, "keeper", user, false, b.Version); !errors.Is(err, records.ErrForbidden) {
+		t.Fatal("assignment no-op bypassed permission", err)
+	}
+	policy.Grants = append(policy.Grants, grant("relate"))
+	if err := f.publishACL(ctx, p, "Note", policy); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Update(ctx, actor, "Note", a.ID, graph); !errors.Is(err, records.ErrForbidden) {
+		t.Fatal("relate authorized assignment on a nested draft", err)
+	}
+	if _, err := f.Get(ctx, p, "Note", child); !errors.Is(err, records.ErrNotFound) {
+		t.Fatal("failed assignment committed new child", err)
+	}
+	policy.Grants[len(policy.Grants)-1] = grant("assign")
+	if err := f.publishACL(ctx, p, "Note", policy); err != nil {
+		t.Fatal(err)
+	}
+	updated, err := f.ChangeLink(ctx, actor, "Note", a.ID, "keeper", user, true, b.Version)
+	if err != nil || updated.Values["keeperId"] != actor.SubjectID {
+		t.Fatal("assign alone did not authorize ownership change", updated, err)
+	}
+	if _, err := f.ChangeLink(ctx, actor, "Note", a.ID, "peer", records.Ref{Object: "Note", ID: a.ID}, true, updated.Version); !errors.Is(err, records.ErrForbidden) {
+		t.Fatal("assign authorized an ordinary link", err)
 	}
 }

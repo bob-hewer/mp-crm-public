@@ -6,8 +6,8 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
-	"regexp"
 
+	"mpcrm/internal/core/records/identity"
 	"mpcrm/internal/iam"
 )
 
@@ -48,11 +48,7 @@ type Repository interface {
 	Delete(context.Context, iam.Principal, string, string, int64) error
 }
 
-var idPattern = regexp.MustCompile(`^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$`)
-
-func ValidID(id string) bool {
-	return idPattern.MatchString(id) && id != "00000000-0000-0000-0000-000000000000"
-}
+func ValidID(id string) bool { return identity.Valid(id) }
 func NewID() string {
 	var raw [16]byte
 	rand.Read(raw[:])

@@ -1,7 +1,6 @@
 package resources_test
 
 import (
-	"errors"
 	"slices"
 	"testing"
 	"testing/fstest"
@@ -39,8 +38,13 @@ func TestFactoryMembershipRelationsShareStorageAndAreProtected(t *testing.T) {
 				t.Fatal("expected a single edge table with typed foreign keys", edge)
 			}
 			instance := fstest.MapFS{"definition/objects/" + spec.owner + ".json": {Data: []byte(`{"relations":{"` + spec.field + `":{"targets":["Ticket"]}}}`)}}
-			if _, err := metadata.Load(resources.Factory(), instance); !errors.Is(err, metadata.ErrChangeForbidden) {
-				t.Fatalf("membership relation must be protected: %v", err)
+			candidate, err := metadata.Load(resources.Factory(), instance)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, ok := candidate.RelationBinding(spec.owner, spec.field)
+			if !ok || got != fwd {
+				t.Fatalf("membership relation changed: %+v", got)
 			}
 		})
 	}

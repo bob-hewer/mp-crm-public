@@ -38,6 +38,7 @@ func TestFactoryMembershipUpgradeAndAdministration(t *testing.T) {
 		delete(d.Objects["User"].Fields, field)
 		delete(d.Protection["objects/User"].Fields, field)
 	}
+	d.ACLDigest = ""
 	old, err := metadata.Compile(d)
 	if err != nil {
 		t.Fatal(err)
@@ -108,7 +109,7 @@ func TestFactoryMembershipUpgradeAndAdministration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	repo := db.Records(func() *metadata.Catalog { return c })
+	repo := newACLFixture(db, c, nil)
 	read := func(object, id string) records.Row {
 		t.Helper()
 		row, err := repo.Get(ctx, admin, object, id)
@@ -158,7 +159,7 @@ func TestFactoryMembershipUpgradeAndAdministration(t *testing.T) {
 		if object == "Group" {
 			grants = append(grants, records.RoleGrant{RoleID: role.ID, Action: "update", Scope: "all"})
 		}
-		if err := repo.ReplaceObjectACL(ctx, admin, object, records.ObjectACL{Grants: grants}); err != nil {
+		if err := repo.publishACL(ctx, admin, object, records.ObjectACL{Grants: grants}); err != nil {
 			t.Fatal(err)
 		}
 	}

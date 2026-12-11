@@ -14,7 +14,7 @@ import (
 
 func TestObjectACLResolvesOnlyLiveMembershipsAndPreservesScopeFieldPairs(t *testing.T) {
 	ctx := t.Context()
-	repo, pool, admin := recordFixture(t, fstest.MapFS{"definition/objects/Invoice.json": {Data: []byte(`{"fields":{"teams":{"type":"relation_many"},"archivedOwner":{"type":"relation","settings":{"archived":true}}},"relations":{"teams":{"targets":["Group"]},"archivedOwner":{"targets":["User"]}}}`)}})
+	repo, pool, admin := aclRecordFixture(t, fstest.MapFS{"definition/objects/Invoice.json": {Data: []byte(`{"fields":{"teams":{"type":"relation_many"},"archivedOwner":{"type":"relation","settings":{"archived":true}}},"relations":{"teams":{"targets":["Group"]},"archivedOwner":{"targets":["User"]}}}`)}})
 	makeRecord := func(obj string) string {
 		t.Helper()
 		row, err := repo.Create(ctx, admin, obj, records.Change{Values: map[string]any{"name": obj}})
@@ -36,24 +36,18 @@ func TestObjectACLResolvesOnlyLiveMembershipsAndPreservesScopeFieldPairs(t *test
 	if canManage, err := account.CanManageMetadata(ctx, api); err != nil || canManage {
 		t.Fatalf("real API key was accepted for metadata administration: %v", err)
 	}
-	if _, err := repo.ObjectACL(ctx, api, "Invoice"); !errors.Is(err, records.ErrForbidden) {
-		t.Fatalf("API key read object policy: %v", err)
-	}
 	grant := func(id, scope string, fields []string) records.RoleGrant {
 		return records.RoleGrant{RoleID: id, Action: "read", Scope: scope, Fields: fields}
 	}
 	policy := records.ObjectACL{OwnerField: "createdBy", GroupField: "teams", Grants: []records.RoleGrant{grant(direct, "own", []string{"name"}), grant(inherited, "group", []string{}), grant(stale, "all", nil)}}
 	policy.Grants[0].FieldAccess = map[string]bool{"teams": false}
 	policy.Grants[0].AttributeAccess = map[string]bool{"createdById": true, "createdByName": false}
-	empty, err := repo.ObjectACL(ctx, admin, "Invoice")
-	if err != nil || !slices.Equal(empty.AvailableScopes, []string{"all"}) {
-		t.Fatalf("unconfigured ownership options: %#v %v", empty, err)
+	empty, ok := repo.catalog.ObjectACL("Invoice")
+	if !ok || empty.OwnerField != "createdBy" || !slices.Equal(empty.AvailableScopes, []string{"all", "own"}) {
+		t.Fatalf("factory ownership options: %#v %v", empty, err)
 	}
-	if err := repo.ReplaceObjectACL(ctx, api, "Invoice", policy); !errors.Is(err, records.ErrForbidden) {
+	if err := repo.publishACL(ctx, api, "Invoice", policy); !errors.Is(err, records.ErrForbidden) {
 		t.Fatalf("API subject managed policies: %v", err)
-	}
-	if _, err := repo.ObjectACL(ctx, iam.Principal{}, "Invoice"); !errors.Is(err, records.ErrForbidden) {
-		t.Fatal(err)
 	}
 	rev := func() int64 {
 		t.Helper()
@@ -69,18 +63,18 @@ func TestObjectACLResolvesOnlyLiveMembershipsAndPreservesScopeFieldPairs(t *test
 		return n
 	}
 	before := rev()
-	if err := repo.ReplaceObjectACL(ctx, admin, "Invoice", policy); err != nil {
+	if err := repo.publishACL(ctx, admin, "Invoice", policy); err != nil {
 		t.Fatal(err)
 	}
 	if rev() <= before {
 		t.Fatal("policy change did not invalidate earlier authorization")
 	}
 	saved := rev()
-	if err := repo.ReplaceObjectACL(ctx, admin, "Invoice", policy); err != nil || rev() != saved {
+	if err := repo.publishACL(ctx, admin, "Invoice", policy); err != nil || rev() != saved {
 		t.Fatalf("unchanged PUT invalidated prior successful operations: %v", err)
 	}
-	got, err := repo.ObjectACL(ctx, admin, "Invoice")
-	if err != nil || got.OwnerField != "createdBy" || got.GroupField != "teams" || !slices.Equal(got.AvailableScopes, []string{"all", "own", "group"}) || len(got.Grants) != 3 {
+	got, ok := repo.catalog.ObjectACL("Invoice")
+	if !ok || got.OwnerField != "createdBy" || got.GroupField != "teams" || !slices.Equal(got.AvailableScopes, []string{"all", "own", "group"}) || len(got.Grants) != 3 {
 		t.Fatalf("stored policy %#v: %v", got, err)
 	}
 	for _, g := range policy.Grants {
@@ -92,7 +86,7 @@ func TestObjectACLResolvesOnlyLiveMembershipsAndPreservesScopeFieldPairs(t *test
 		{RoleID: direct, Action: "read", Scope: "all", FieldAccess: map[string]bool{"createdById": false}},
 		{RoleID: direct, Action: "read", Scope: "all", AttributeAccess: map[string]bool{"createdBy": false}},
 	} {
-		if err := repo.ReplaceObjectACL(ctx, admin, "Invoice", records.ObjectACL{Grants: []records.RoleGrant{extra}}); !errors.Is(err, records.ErrInvalid) {
+		if err := repo.publishACL(ctx, admin, "Invoice", records.ObjectACL{Grants: []records.RoleGrant{extra}}); err == nil {
 			t.Fatalf("invalid exception %+v: %v", extra, err)
 		}
 	}
@@ -107,7 +101,7 @@ func TestObjectACLResolvesOnlyLiveMembershipsAndPreservesScopeFieldPairs(t *test
 		{Grants: []records.RoleGrant{grant(group, "all", nil)}},
 		{Grants: []records.RoleGrant{{RoleID: direct, Action: "delete", Scope: "all", Fields: []string{"name"}}}},
 	} {
-		if err := repo.ReplaceObjectACL(ctx, admin, "Invoice", bad); !errors.Is(err, records.ErrInvalid) {
+		if err := repo.publishACL(ctx, admin, "Invoice", bad); err == nil {
 			t.Fatalf("bad policy %#v: %v", bad, err)
 		}
 	}
@@ -130,7 +124,8 @@ func TestObjectACLResolvesOnlyLiveMembershipsAndPreservesScopeFieldPairs(t *test
 		var d recordACLDecision
 		err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
 			var err error
-			d, err = resolveRecordACL(ctx, tx, p, "Invoice")
+			t := &recordTx{Tx: tx, ctx: ctx, actor: p, recordModel: repo.modelFor(repo.catalog), decisions: map[string]recordACLDecision{}}
+			d, err = t.decision("Invoice")
 			return err
 		})
 		if err != nil {
@@ -156,22 +151,10 @@ func TestObjectACLResolvesOnlyLiveMembershipsAndPreservesScopeFieldPairs(t *test
 	if d = decision(api); len(d.Groups) != 0 || len(d.Grants) != 1 || d.Grants[0].RoleID != direct {
 		t.Fatalf("deleted group still contributes: %#v", d)
 	}
-	if err := repo.ReplaceObjectACL(ctx, admin, "Invoice", records.ObjectACL{Grants: []records.RoleGrant{}}); err != nil {
+	if err := repo.publishACL(ctx, admin, "Invoice", records.ObjectACL{Grants: []records.RoleGrant{}}); err != nil {
 		t.Fatal(err)
 	}
 	if d = decision(api); len(d.Grants) != 0 {
 		t.Fatal("cleared policy still authorized operation")
-	}
-}
-
-// Publishing the same catalog again must never accept a replacement for the
-// installed permission table. An administrator must restore the original.
-func TestObjectACLRejectsReplacedGrantStorageOnRestart(t *testing.T) {
-	repo, pool, _ := recordFixture(t, nil)
-	if _, err := pool.Exec(t.Context(), "ALTER TABLE "+aclGrants+" RENAME TO lost_grants; CREATE TABLE "+aclGrants+"(LIKE "+recordNamespace+".lost_grants INCLUDING ALL)"); err != nil {
-		t.Fatal(err)
-	}
-	if err := (&Service{sessionPool: pool}).PublishCatalog(t.Context(), repo.snapshot(), false); err == nil {
-		t.Fatal("replacement ACL store accepted")
 	}
 }

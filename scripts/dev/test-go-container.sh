@@ -232,9 +232,10 @@ for directory in "$config_root" "$config_root/metadata" "$config_root/metadata/d
     as_crm sh -ec 'test -r "$1" && test -x "$1" && test ! -w "$1"' sh "$directory" ||
         fail "unexpected daemon access to $directory"
 done
-objects="$config_root/metadata/definition/objects"
-[[ $(server stat -c '%a:%u:%g' "$objects") == "2770:$(as_crm id -u):$container_group" ]] ||
-    fail "object definitions must be writable by crm and the host group"
+for directory in "$config_root/metadata/definition/objects" "$config_root/metadata/acl"; do
+    [[ $(server stat -c '%a:%u:%g' "$directory") == "2770:$(as_crm id -u):$container_group" ]] ||
+        fail "$directory must be writable by crm and the host group"
+done
 revision=$(as_crm mpcrm metadata status)
 saved=$(as_crm mpcrm metadata save "$revision" '{"ContainerSave":{"fields":{"name":{"type":"short_text"}}}}')
 [[ $saved != "$revision" && $(as_crm mpcrm metadata status) == "$saved" ]] ||

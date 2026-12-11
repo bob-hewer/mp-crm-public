@@ -2,7 +2,7 @@ package metadata
 
 import (
 	"encoding/json"
-	"errors"
+
 	"maps"
 	"testing"
 
@@ -120,14 +120,20 @@ func TestSettingMemberValidationAndManagerDisclosure(t *testing.T) {
 }
 
 func TestEmptyFieldSettingsSupplyNoOverrides(t *testing.T) {
-	if _, err := Load(resources.Factory(), sourceFiles(map[string]string{"definition/objects/Example.json": `{"fields":{"private":{"type":"password_hash","settings":{}}}}`})); !errors.Is(err, ErrChangeForbidden) {
-		t.Fatal("closed field type missing protection error", err)
+	if c, err := Load(resources.Factory(), sourceFiles(map[string]string{"definition/objects/Example.json": `{"fields":{"private":{"type":"password_hash","settings":{}}}}`})); err != nil {
+		t.Fatal(err)
+	} else if _, _, ok := c.RecordField("Example", "private"); ok {
+		t.Fatal("closed type was used")
 	}
 	if _, err := Load(resources.Factory(), sourceFiles(map[string]string{"definition/objects/Example.json": `{"fields":{"title":{"type":"short_text","settings":{}}}}`})); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Load(resources.Factory(), sourceFiles(map[string]string{"definition/objects/Example.json": `{"fields":{"title":{"type":"short_text","settings":{"workflowService":{}}}}}`})); err == nil {
-		t.Fatal("an empty protected value was treated as absent")
+	c, err := Load(resources.Factory(), sourceFiles(map[string]string{"definition/objects/Example.json": `{"fields":{"title":{"type":"short_text","settings":{"workflowService":{}}}}}`}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if field, _, exists := c.RecordField("Example", "title"); !exists || field.Settings["workflowService"] != nil {
+		t.Fatal("protected value was stored in field settings")
 	}
 }
 

@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/schema"
 	"mpcrm/internal/iam"
 	"mpcrm/internal/migrations"
@@ -67,8 +68,8 @@ func registrationState(ctx context.Context, db rowReader) (iam.RegistrationState
 	var state iam.RegistrationState
 	err := db.QueryRow(ctx, `SELECT NOT sealed,
  NOT EXISTS(SELECT FROM `+accountUsers+` WHERE `+schema.AttributeColumn("userType")+`='user'),
- NOT EXISTS(SELECT FROM `+accountIdentities+` WHERE object_key<>'User')
- FROM `+accountRegistration+` WHERE singleton`).Scan(&state.NeverCompleted, &state.NoUsers, &state.NoBusinessData)
+ NOT EXISTS(SELECT FROM `+accountIdentities+` WHERE object_key<>'User' AND (object_key<>'Role' OR id<>$1))
+ FROM `+accountRegistration+` WHERE singleton`, metadata.GeneralRoleID).Scan(&state.NeverCompleted, &state.NoUsers, &state.NoBusinessData)
 	return state, err
 }
 func (r *AccountRepository) State(ctx context.Context) (iam.RegistrationState, error) {
