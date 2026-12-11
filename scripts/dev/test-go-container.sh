@@ -18,9 +18,12 @@ cleanup() {
     local status=$?
     trap - EXIT
     if [[ $started == true ]]; then
-        if ! "${compose[@]}" down --volumes --remove-orphans --rmi all; then
+        if ! "${compose[@]}" down --volumes --remove-orphans; then
             echo "Could not remove test project $COMPOSE_PROJECT_NAME." >&2
             status=1
+        fi
+        if docker image inspect "$go_image" >/dev/null 2>&1; then
+            docker image rm "$go_image" || status=1
         fi
     fi
     rm -rf -- "$temporary"
@@ -63,7 +66,7 @@ POSTGRES_PORT=0
 REDIS_PUBLISH_PORT=0
 ENV
 "${compose[@]}" config --format json >"$temporary/compose.json"
-python3 -I - "$temporary/compose.json" "$COMPOSE_PROJECT_NAME" <<'PY'
+go_image=$(python3 -I - "$temporary/compose.json" "$COMPOSE_PROJECT_NAME" <<'PY'
 import json
 import sys
 from pathlib import Path
@@ -72,53 +75,90 @@ cfg = json.loads(Path(sys.argv[1]).read_text())
 project = sys.argv[2]
 assert cfg["name"] == project, "unexpected project name"
 services = cfg["services"]
-assert set(services) == {"install", "backend"}, "expected one installer and one backend"
-image = services["backend"]["image"]
-assert image == services["install"]["image"] and image.startswith(project + "-"), "shared image tag"
+assert set(services) == {"db", "redis", "install", "server"}, "unexpected services"
+image = services["server"]["image"]
+assert image == services["install"]["image"] and image.startswith(project + "-"), "unsafe Go image tag"
+assert image not in {services["db"]["image"], services["redis"]["image"]}, "unexpected data service image"
 for volume in cfg["volumes"].values():
     assert not volume.get("external") and volume["name"].startswith(project + "_"), "shared volume"
-for port in services["backend"]["ports"]:
-    assert port["host_ip"] == "127.0.0.1" and str(port.get("published", "0")) == "0", "unsafe port"
+for name, target in (("db", 5432), ("redis", 6379)):
+    ports = services[name]["ports"]
+    assert len(ports) == 1 and ports[0]["target"] == target, f"unexpected {name} ports"
+    assert ports[0]["host_ip"] == "127.0.0.1" and str(ports[0].get("published", "0")) == "0", "unsafe port"
+assert all(not services[name].get("ports") for name in ("server", "install")), "unexpected Go port"
+print(image)
 PY
+)
 
 # Detached startup returns before the installer exits and before the first
 # health probe. Wait for those independent results before making assertions.
 launch() {
-    bash scripts/dev/test-up.sh "$@"
-    local installer
-    installer=$(docker compose ps -aq install)
-    if [[ $(timeout 150 docker wait "$installer") != 0 ]]; then
-        docker compose logs install >&2
+    local installer exit_code
+    if ! bash scripts/dev/test-up.sh "$@"; then
+        "${compose[@]}" logs --tail 150 >&2
         return 1
     fi
-    local deadline=$((SECONDS + 45))
-    until [[ $(docker inspect -f '{{.State.Health.Status}}' "$(docker compose ps -aq backend)") == healthy ]]; do
-        (( SECONDS < deadline )) || return 1
+    installer=$("${compose[@]}" ps -aq install)
+    if [[ -z $installer ]] || ! exit_code=$(timeout 150 docker wait "$installer") || [[ $exit_code != 0 ]]; then
+        "${compose[@]}" logs --tail 150 >&2
+        return 1
+    fi
+    wait_healthy server
+}
+
+wait_healthy() {
+    local service=$1 id state deadline=$((SECONDS + 90))
+    id=$("${compose[@]}" ps -aq "$service")
+    [[ -n $id ]] || fail "missing $service container"
+    while true; do
+        state=$(docker inspect -f '{{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{end}}' "$id") || return 1
+        [[ $state != "running healthy" ]] || return 0
+        if [[ $state == exited* || $state == dead* ]] || (( SECONDS >= deadline )); then
+            "${compose[@]}" logs --tail 150 >&2
+            echo "$service did not become healthy ($state)" >&2
+            return 1
+        fi
         sleep 1
     done
 }
-backend() { "${compose[@]}" exec -T backend "$@"; }
+
+server() { "${compose[@]}" exec -T server "$@"; }
 
 check_services() {
     local install_id
     install_id=$("${compose[@]}" ps -aq install)
-    backend_id=$("${compose[@]}" ps -q backend)
-    [[ -n $install_id && -n $backend_id ]] || fail "missing install or backend container"
+    server_id=$("${compose[@]}" ps -q server)
+    [[ -n $install_id && -n $server_id ]] || fail "missing install or server container"
     [[ $(docker inspect -f '{{.State.Status}} {{.State.ExitCode}}' "$install_id") == "exited 0" ]] ||
         fail "installer did not exit successfully"
-    [[ $(docker inspect -f '{{.State.Health.Status}}' "$backend_id") == healthy ]] || fail "unhealthy backend"
-    backend_image=$(docker inspect -f '{{.Image}}' "$backend_id")
-    [[ $(docker inspect -f '{{.Image}}' "$install_id") == "$backend_image" ]] || fail "installer image mismatch"
-    local port address
-    for port in 5432 6379; do
-        address=$("${compose[@]}" port backend "$port")
-        [[ $address =~ ^127\.0\.0\.1:[1-9][0-9]*$ ]] || fail "unexpected published address for $port: $address"
+    server_image=$(docker inspect -f '{{.Image}}' "$server_id")
+    [[ $(docker inspect -f '{{.Image}}' "$install_id") == "$server_image" ]] || fail "installer image mismatch"
+    local service port address
+    for service in db redis; do
+        wait_healthy "$service"
+        case $service in
+            db) port=5432 ;;
+            redis) port=6379 ;;
+        esac
+        address=$("${compose[@]}" port "$service" "$port")
+        [[ $address =~ ^127\.0\.0\.1:[1-9][0-9]*$ ]] || fail "unexpected published address for $service: $address"
+    done
+}
+
+# A restart can leave the Docker ID unchanged. StartedAt distinguishes that
+# case from a data service that stayed up through a Go operation.
+data_processes() {
+    local service id
+    for service in db redis; do
+        id=$("${compose[@]}" ps -q "$service") || return 1
+        [[ -n $id ]] || return 1
+        docker inspect -f '{{.Id}} {{.State.StartedAt}}' "$id" || return 1
     done
 }
 
 # One line combines both fields so equality checks detect either a process or an instance change.
 identity() {
-    backend mpcrm --output ndjson status | python3 -I -c '
+    server mpcrm --output ndjson status | python3 -I -c '
 import json, sys
 frames = [json.loads(line) for line in sys.stdin]
 results = [f for f in frames if f["type"] == "result"]
@@ -132,13 +172,13 @@ print(data["instanceId"], data["pid"])
 sql() {
     local password=$1
     shift
-    backend env PGPASSWORD="$password" psql -X -w -qAt -v ON_ERROR_STOP=1 \
+    "${compose[@]}" exec -T db env PGPASSWORD="$password" psql -X -w -qAt -v ON_ERROR_STOP=1 \
         -h 127.0.0.1 -p 5432 -U fixture_user -d fixture "$@"
 }
 redis() {
     local password=$1
     shift
-    backend env REDISCLI_AUTH="$password" redis-cli --raw -e -h 127.0.0.1 -p 6379 "$@"
+    "${compose[@]}" exec -T redis env REDISCLI_AUTH="$password" redis-cli --raw -e -h 127.0.0.1 -p 6379 "$@"
 }
 check_data() {
     [[ $(sql fixture-pg-password -c 'SELECT marker FROM container_test') == "$COMPOSE_PROJECT_NAME" ]] ||
@@ -147,31 +187,41 @@ check_data() {
         fail "Redis marker was lost"
 }
 
+check_data_processes() {
+    [[ $(data_processes) == "$data_identity" ]] || fail "PostgreSQL or Redis restarted during a Go operation"
+    check_data
+}
+
 started=true
 echo "Testing fresh installation in $COMPOSE_PROJECT_NAME"
 [[ ! -e custom ]] || fail "fixture already has a custom directory"
 launch
 check_services
+data_identity=$(data_processes)
 [[ -d custom ]] || fail "Compose did not create ./custom"
-# The local Docker daemon may create a missing bind directory as root.
-# Only adjust ownership inside this disposable test fixture.
-backend chown "$(id -u):$(id -g)" /workspace/custom
+# Docker can create the bind directory as root. The fixture is private to this
+# test. Share the marker with the image's crm group to exercise non-root writes.
+"${compose[@]}" exec -T --user 0:0 server sh -ec '
+    chown "$1:crm" /workspace/custom
+    chmod 2770 /workspace/custom
+' sh "$(id -u)"
 printf 'from the host\n' >custom/marker
-[[ $(backend cat /workspace/custom/marker) == 'from the host' ]] || fail "backend cannot see host files"
-backend sh -c 'printf "from the container\n" >> /workspace/custom/marker'
+chmod g+w custom/marker
+[[ $(server cat /workspace/custom/marker) == 'from the host' ]] || fail "server cannot see host files"
+"${compose[@]}" exec -T --user crm server sh -c 'printf "from the container\n" >> /workspace/custom/marker'
 check_custom() {
     [[ $(cat custom/marker) == $'from the host\nfrom the container' ]] || fail "host file changed"
-    [[ $(backend cat /workspace/custom/marker) == "$(cat custom/marker)" ]] || fail "bind mount changed"
+    [[ $(server cat /workspace/custom/marker) == "$(cat custom/marker)" ]] || fail "bind mount changed"
 }
 check_custom
-# No host toolchain, module cache or network may be required after the build.
-docker run --rm --network none --entrypoint sh "$backend_image" -ec '
+# The project-specific Go image must support offline builds as its application user.
+docker run --rm --network none --user crm --entrypoint sh "$server_image" -ec '
     go version
     test ! -f .env
     export GOPROXY=off
     go mod download
     go mod verify
-    gosu crm go test -mod=readonly ./...
+    go test -mod=readonly ./...
 '
 first_identity=$(identity)
 if sql wrong-password -c 'SELECT 1' >"$temporary/pg-auth.log" 2>&1; then
@@ -188,45 +238,51 @@ sql fixture-pg-password -c "INSERT INTO container_test VALUES ('$COMPOSE_PROJECT
 check_data
 
 message='Привет "fixture" {name}\path'
-backend mpcrm --output ndjson echo -t "$message" -n 2 --interval-ms 0 | python3 -I -c '
+server mpcrm --output ndjson echo -t "$message" -n 2 --interval-ms 0 | python3 -I -c '
 import json, sys
 frames = [json.loads(line) for line in sys.stdin]
 assert [f["data"]["text"] for f in frames if f["type"] == "item"] == [sys.argv[1]] * 2
 assert frames[-1]["type"] == "result" and frames[-1]["exitCode"] == 0 and frames[-1]["data"]["count"] == 2
 ' "$message"
 
-echo "Testing repeated startup and persistence across stop/start"
+echo "Testing repeated startup and an isolated server restart"
 launch
 check_services
 [[ $(identity) == "$first_identity" ]] || fail "repeated startup replaced the daemon"
+check_data_processes
 
-docker compose restart backend
-launch
+"${compose[@]}" restart server
+wait_healthy server
+restarted_identity=$(identity)
+[[ ${restarted_identity% *} != "${first_identity% *}" ]] || fail "server restart reused the instance ID"
+check_data_processes
 check_custom
-docker compose down
+
+echo "Testing data persistence across a full project stop and start"
+"${compose[@]}" down
 [[ -f custom/marker ]] || fail "down removed host data"
-[[ -z $("${compose[@]}" ps -q backend) ]] || fail "backend still running after stop"
 launch
 check_services
-restarted_identity=$(identity)
-[[ ${restarted_identity% *} != "${first_identity% *}" ]] || fail "restart reused the instance ID"
+data_identity=$(data_processes)
+previous_identity=$(identity)
+check_custom
 check_data
 
 echo "Testing a source update followed by a rejected rollback"
 source_file=mp-backend/cmd/main.go
 cp -p "$source_file" "$temporary/original.go"
 printf '\n// Go development container integration fixture.\n' >>"$source_file"
-previous_image=$backend_image
+previous_image=$server_image
 launch --build
 check_services
 updated_identity=$(identity)
-[[ $backend_image != "$previous_image" && ${updated_identity% *} != "${restarted_identity% *}" ]] ||
+[[ $server_image != "$previous_image" && ${updated_identity% *} != "${previous_identity% *}" ]] ||
     fail "updated source did not replace the running image and instance"
-check_data
+check_data_processes
 check_custom
 
 echo "Testing graceful shutdown"
-backend mpcrm --output ndjson shutdown | python3 -I -c '
+server mpcrm --output ndjson shutdown | python3 -I -c '
 import json, sys
 frames = [json.loads(line) for line in sys.stdin]
 terminal = frames[-1]
@@ -235,14 +291,26 @@ data = terminal["data"]
 assert data["state"] == "stopping"
 assert "{} {}".format(data["instanceId"], data["pid"]) == sys.argv[1]
 ' "$updated_identity"
-exit_code=$(timeout 120 docker wait "$backend_id")
-[[ $exit_code == 0 ]] || fail "backend exited with code $exit_code after shutdown"
-# Compose can replace the old container before the installer rejects a rollback.
+exit_code=$(timeout 120 docker wait "$server_id")
+[[ $exit_code == 0 ]] || fail "server exited with code $exit_code after shutdown"
+check_data_processes
+[[ -f custom/marker ]] || fail "shutdown removed host data"
+
 cp -p "$temporary/original.go" "$source_file"
 if launch --build >"$temporary/rollback.log" 2>&1; then
     fail "rollback unexpectedly succeeded"
 fi
 grep -Fq 'Rollback' "$temporary/rollback.log" || { cat "$temporary/rollback.log" >&2; fail "wrong failure"; }
-[[ $(timeout 30 docker wait "$(docker compose ps -aq backend)") != 0 ]] || fail "rejected revision started"
+installer=$("${compose[@]}" ps -aq install)
+[[ -n $installer && $(docker inspect -f '{{.State.Status}} {{.State.ExitCode}}' "$installer") =~ ^exited\ [1-9][0-9]*$ ]] ||
+    fail "installer did not reject the old revision"
+rolled_back=$("${compose[@]}" ps -aq server)
+# Compose may leave a dependency-blocked container in the created state.
+if [[ -n $rolled_back && $(docker inspect -f '{{.State.Status}}' "$rolled_back") == running ]]; then
+    if ! exit_code=$(timeout 120 docker wait "$rolled_back") || [[ $exit_code == 0 ]]; then
+        fail "rejected revision started"
+    fi
+fi
+check_data_processes
 [[ -f custom/marker ]] || fail "rollback removed host data"
 echo "Go development container integration checks passed."

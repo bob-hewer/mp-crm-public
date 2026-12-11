@@ -4,7 +4,7 @@ MP CRM is a metadata-driven application. Factory and custom objects share record
 
 ## Runtime Boundaries
 
-The Go backend serves operator commands over a local Unix socket. Service modules own their Cobra command factories. App builds a lightweight client tree or, on foreground startup, constructs the services and owns their lifetime. In the [Go development container](../mp-backend/README.md#development-container), the backend runs alongside PostgreSQL and Redis.
+The Go backend serves operator commands over a local Unix socket. Service modules own their Cobra command factories. App builds a lightweight client tree or, on foreground startup, constructs the services and owns their lifetime. In the [Go development container](../mp-backend/README.md#development-container), the Go service is named `server`. PostgreSQL (`db`) and Redis (`redis`) run in separate containers. The one-shot `install` service verifies startup.
 
 ### Python/Vue release stack
 

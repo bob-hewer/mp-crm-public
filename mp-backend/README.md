@@ -6,30 +6,32 @@ One `mpcrm` binary runs the application or sends a command to a running instance
 
 The Go development stack requires Linux or WSL, Bash, GNU core utilities, Docker Engine and Docker Compose v2.24.4 or newer. The first build needs access to Docker Hub and the Go module proxy/checksum service. Go, PostgreSQL and Redis come from versioned official images. Docker downloads the Go modules in `go.mod` and verifies them against `go.sum`. No host Go, Python, Node.js or database installation is required.
 
-From the **repository root**, copy `.env.example` to `.env` only if you do not already have one. Set `DB_PASSWORD` and `REDIS_PASSWORD` to private, nonempty values, and restrict file access with `chmod 600 .env`. Compose passes this root file to both services as environment variables. There is no module-local dotenv file or copy of the secrets in the image.
+From the **repository root**, copy `.env.example` to `.env` only if you do not already have one. Set `DB_PASSWORD` and `REDIS_PASSWORD` to private, nonempty values, and restrict file access with `chmod 600 .env`. Compose reads this root file. Each data service receives only its own connection settings. There is no module-local dotenv file or copy of the secrets in the image.
 
 ```bash
 docker compose up -d
 docker compose ps -a
-docker compose exec backend mpcrm status
-docker compose exec backend mpcrm echo -t hello -n 1
-docker compose restart backend
+docker compose exec server mpcrm status
+docker compose exec server mpcrm echo -t hello -n 1
+docker compose restart server
 docker compose down
 ```
 
-On first startup Compose builds one development image for both services. The one-shot `install` grants startup for the source revision. The backend starts PostgreSQL and Redis, checks authenticated connections and runs `mpcrm start` via `go run ./cmd`. The installer checks the serving revision, contacts the daemon through its private Unix socket and tests both data services before exiting. Detached startup returns while these checks are in progress. Look for `install` exited with code 0 and `backend` healthy in `docker compose ps -a`. Use `docker compose logs install backend` for diagnostics.
+Compose runs four containers in one project. The one-shot `install` approves the source revision. The `db` and `redis` services run their official images and verify authenticated connections with `SELECT 1` and `PING`. Compose starts the Go `server` after both services are healthy. The server checks the installer's approval and starts the daemon using `go run ./cmd`. The installer waits for the approved server to answer `mpcrm status` on its private Unix socket before recording success. Expect `install` to exit with code 0 and the other three services to be healthy. Use `docker compose logs install server db redis` for diagnostics.
+
+**Upgrading from the combined `backend` container:** in the same Compose project, run `docker compose down --remove-orphans` before the first `docker compose up -d --build` with this layout. Leave out `-v`. The old database processes must stop before their volumes are opened by the new containers. PostgreSQL and Redis reuse the existing named volumes.
 
 After editing Go code or container scripts, run `docker compose up -d --build`. A restart alone reuses the installed image. This development version has no database migrations or rollback procedure. The installer rejects previously applied revisions. Compose may already have stopped the previous backend during replacement. To recover, restore the last working source and run `docker compose up -d --build` again.
 
 ### Custom files and persistent data
 
-The backend sees the host directory `./custom`, next to `docker-compose.yaml`, at `/workspace/custom` through a read-write bind mount. Compose creates a missing directory on first startup and uses an existing one as it is. Files you edit on the host are visible immediately, with no rebuild. Restarting, recreating or removing the containers leaves these files in place. Host filesystem permissions still apply. On Linux a directory created by the Docker daemon may belong to root.
+The server sees the host directory `./custom`, next to `docker-compose.yaml`, at `/workspace/custom` through a read-write bind mount. Compose creates a missing directory on first startup and uses an existing one as it is. Files you edit on the host are visible immediately, with no rebuild. Restarting, recreating or removing the containers leaves these files in place. Host filesystem permissions still apply. On Linux a directory created by the Docker daemon may belong to root.
 
 PostgreSQL, Redis and installation history use project-specific named volumes. `docker compose down` retains them. **Adding `-v` removes these named volumes, including the databases.** If reusing an installation created with the former launcher, set `COMPOSE_PROJECT_NAME` in the root `.env` to that installation's existing project name before starting. Use `docker compose ls -a` or `docker volume ls` to identify it. Otherwise Compose defaults to the checkout directory name. Give projects with identical checkout names distinct names when using the same Docker host.
 
-Database ports are published only on 127.0.0.1. To avoid collisions, set `POSTGRES_PORT` and `REDIS_PUBLISH_PORT` per checkout, or use `0` for Docker-assigned ports. With default internal ports, `docker compose port backend 5432` and `docker compose port backend 6379` show the host addresses. PostgreSQL creates the configured role on first initialization. Rotate its password in PostgreSQL before updating the matching setting.
+Database ports are published only on 127.0.0.1. To avoid collisions, set `POSTGRES_PORT` and `REDIS_PUBLISH_PORT` per checkout, or use `0` for Docker-assigned ports. With default internal ports, `docker compose port db 5432` and `docker compose port redis 6379` show the host addresses. PostgreSQL creates the configured role on first initialization. Rotate its password in PostgreSQL before updating the matching setting.
 
-`mpcrm` is installed in the container PATH. Run `docker compose exec backend mpcrm shutdown` to stream graceful application shutdown. The supervisor then stops the data services and exits. No HTTP application, frontend, worker or administrator login is provisioned in this version.
+`mpcrm` is installed in the container PATH. Run `docker compose exec server mpcrm shutdown` to stream graceful application shutdown. Only the server exits. PostgreSQL and Redis stay available. The name `web` is reserved for the future frontend. No web container, dedicated job worker or administrator login is provisioned in this version.
 
 To check dependency installation from scratch, run `docker compose build --pull --no-cache install`. The build verifies the toolchain version against `go.mod` and compiles the CLI offline after downloading dependencies. The isolated suite `bash scripts/dev/test-go-container.sh` exercises the Compose lifecycle, file persistence and offline Go tests. It uses Python 3 on the test host to check structured output.
 
