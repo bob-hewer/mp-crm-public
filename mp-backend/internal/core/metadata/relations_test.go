@@ -57,6 +57,39 @@ func TestChangingInverseRequiresPermissionForThatTarget(t *testing.T) {
 		t.Fatalf("new manual binding to protected target accepted: %v", err)
 	}
 }
+func TestRelationIssuesUseSubmittedTargetOrder(t *testing.T) {
+	for _, tc := range []struct{ typ, targets, path, code string }{
+		{"parent", `["User","Missing"]`, "/relations/link/targets/1", "unknown_relation_target"},
+		{"parent", `["User","Cost","User"]`, "/relations/link/targets", "duplicate_relation_target"},
+		{"relation", `[]`, "/relations/link/targets", "invalid_target_count"},
+		{"relation", `["Cost","User"]`, "/relations/link/targets", "invalid_target_count"},
+	} {
+		t.Run(tc.targets, func(t *testing.T) {
+			_, err := Load(resources.Factory(), sourceFiles(map[string]string{
+				"definition/objects/Cost.json": `{"fields":{"link":{"type":"` + tc.typ + `"}},"relations":{"link":{"targets":` + tc.targets + `}}}`,
+			}))
+			issue, ok := ObjectChangeIssue(err)
+			if !ok || issue.Object != "Cost" || issue.Field != "link" || issue.Path != tc.path || issue.Code != tc.code {
+				t.Fatalf("issue %+v, error %v", issue, err)
+			}
+			var location *SourcePathError
+			if !errors.As(err, &location) || location.Repairable() {
+				t.Fatalf("ambiguous relation error must not trigger automatic repair: %v", err)
+			}
+		})
+	}
+}
+
+func TestUnrelatableTargetIdentifiesSubmittedIndex(t *testing.T) {
+	defs := compilerDefinitions()
+	defs.Protection["objects/Ticket"].ObjectUse.Relatable = false
+	_, err := Compile(defs)
+	issue, ok := ObjectChangeIssue(err)
+	if !ok || issue.Object != "Ticket" || issue.Field != "owner" || issue.Path != "/relations/owner/targets/1" || issue.Code != "invalid_relation_target" {
+		t.Fatalf("issue %+v, error %v", issue, err)
+	}
+}
+
 func TestInvalidInverseEndpoints(t *testing.T) {
 	for _, tc := range []struct{ why, fieldType, counterType, inverse, counterTargets, counterSettings string }{
 		{"no such field", "relation_many", "relation", "absent", `["Case"]`, ""},
@@ -71,8 +104,9 @@ func TestInvalidInverseEndpoints(t *testing.T) {
 				"definition/objects/Case.json": `{"fields":{"children":{"type":"` + tc.fieldType + `"}},"relations":{"children":{"targets":["Item"],"inverseOf":"` + tc.inverse + `"}}}`,
 				"definition/objects/Item.json": `{"fields":{"owner":{"type":"` + tc.counterType + `"}},"relations":{"owner":{"targets":` + tc.counterTargets + tc.counterSettings + `}}}`,
 			}))
-			if err == nil {
-				t.Fatal("invalid endpoint pair accepted")
+			issue, ok := ObjectChangeIssue(err)
+			if !ok || issue.Object != "Case" || issue.Field != "children" || issue.Path != "/relations/children/inverseOf" || issue.Code != "invalid_inverse" {
+				t.Fatalf("issue %+v, error %v", issue, err)
 			}
 		})
 	}

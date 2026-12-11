@@ -44,33 +44,39 @@ func CheckTransition(previous, next []byte) error {
 			}
 		}
 	}
-	for key, old := range before.Objects {
+	for _, key := range slices.Sorted(maps.Keys(before.Objects)) {
+		old := before.Objects[key]
 		updated, ok := after.Objects[key]
 		if !ok {
-			return fmt.Errorf("removing object %s requires a migration", key)
+			return migrationRequired(key, fmt.Errorf("removing object %s requires a migration", key))
 		}
-		if err := stableSettings(old.Settings, updated.Settings, nil); err != nil {
+		if err := stableSettings(key, "", old.Settings, updated.Settings, nil); err != nil {
 			return fmt.Errorf("object %s: %w", key, err)
 		}
-		for name, field := range old.Fields {
+		for _, name := range slices.Sorted(maps.Keys(old.Fields)) {
+			field := old.Fields[name]
 			newField, ok := updated.Fields[name]
-			if !ok || newField.Type != field.Type {
-				return fmt.Errorf("removing or retyping %s.%s requires a migration", key, name)
+			if !ok {
+				return migrationRequired(key, fmt.Errorf("removing %s.%s requires a migration", key, name), "fields", name)
+			}
+			if newField.Type != field.Type {
+				return migrationRequired(key, fmt.Errorf("retyping %s.%s requires a migration", key, name), "fields", name, "type")
 			}
 			ft := before.FieldTypes[field.Type]
-			if err := stableSettings(field.Settings, newField.Settings, &ft); err != nil {
+			if err := stableSettings(key, name, field.Settings, newField.Settings, &ft); err != nil {
 				return fmt.Errorf("field %s.%s: %w", key, name, err)
 			}
 		}
-		for name, r := range old.Relations {
+		for _, name := range slices.Sorted(maps.Keys(old.Relations)) {
+			r := old.Relations[name]
 			current := updated.Relations[name]
 			if r.InverseOf != current.InverseOf {
-				return fmt.Errorf("changing the storage owner of %s.%s requires a migration", key, name)
+				return migrationRequired(key, fmt.Errorf("changing the storage owner of %s.%s requires a migration", key, name), "relations", name, "inverseOf")
 			}
 			targets := current.Targets
 			for _, target := range r.Targets {
 				if !slices.Contains(targets, target) {
-					return fmt.Errorf("removing target %s from %s.%s requires a migration", target, key, name)
+					return migrationRequired(key, fmt.Errorf("removing target %s from %s.%s requires a migration", target, key, name), "relations", name, "targets")
 				}
 			}
 		}
@@ -78,9 +84,14 @@ func CheckTransition(previous, next []byte) error {
 	return nil
 }
 
+func migrationRequired(object string, err error, path ...string) error {
+	reason := metadata.InvalidSetting("migration_required", nil, err)
+	return metadata.AtObjectSource(object, metadata.AtSourcePath(metadata.SourcePointer(path...), reason))
+}
+
 // Reject changes which could reinterpret or invalidate existing data until a
 // conversion is available. Management permissions are checked by the loader.
-func stableSettings(before, after map[string]json.RawMessage, ft *metadata.FieldType) error {
+func stableSettings(object, field string, before, after map[string]json.RawMessage, ft *metadata.FieldType) error {
 	keys := map[string]bool{}
 	for key := range before {
 		keys[key] = true
@@ -114,7 +125,11 @@ func stableSettings(before, after map[string]json.RawMessage, ft *metadata.Field
 				}
 			}
 		}
-		return fmt.Errorf("changing setting %s requires a migration", key)
+		err := fmt.Errorf("changing setting %s requires a migration", key)
+		if ft == nil {
+			return migrationRequired(object, err, "settings", key)
+		}
+		return migrationRequired(object, err, "fields", field, "settings", key)
 	}
 	return nil
 }

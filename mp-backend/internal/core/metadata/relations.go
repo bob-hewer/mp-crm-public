@@ -53,7 +53,8 @@ func compileRelationBindings(d Definitions) (map[relationKey]RelationBinding, er
 				owner.TargetObject != name || d.Objects[physical.object].Relations[physical.field].InverseOf != "" ||
 				len(d.FieldTypes[o.Fields[field].Type].Attributes) != 2 || len(d.FieldTypes[d.Objects[physical.object].Fields[physical.field].Type].Attributes) != 2 ||
 				owner.InverseField != "" {
-				return nil, fmt.Errorf("invalid inverseOf on %s.%s: expected one unpaired ordinary relation on the target pointing back to %s", name, field, name)
+				err := fmt.Errorf("invalid inverseOf on %s.%s: expected one unpaired ordinary relation on the target pointing back to %s", name, field, name)
+				return nil, AtObjectSource(name, invalidRelation(field, "/inverseOf", "invalid_inverse", err))
 			}
 			owner.InverseField = field
 			bindings[physical] = owner

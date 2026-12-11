@@ -202,6 +202,9 @@ func TestBrowserAdministratorPublishesDurableMetadata(t *testing.T) {
 	}
 	checkIssue(`{"settings":{"titleField":"missing"},"fields":{"title":{"type":"short_text"}}}`, "", "/settings/titleField", "invalid_title_field")
 	checkIssue(`{"fields":{"title":{"type":"short_text"},"stage":{"type":"enum","settings":{"options":["open","open"]}}}}`, "stage", "/fields/stage/settings/options", "duplicate_option_key")
+	checkIssue(`{"fields":{"title":{"type":"decimal"}}}`, "title", "/fields/title/type", "migration_required")
+	checkIssue(`{"fields":{"title":{"type":"short_text"},"link":{"type":"relation"}},"relations":{"link":{"targets":["Missing"]}}}`, "link", "/relations/link/targets/0", "unknown_relation_target")
+	checkIssue(`{"fields":{"title":{"type":"short_text"},"links":{"type":"relation_many"}},"relations":{"links":{"targets":["ProjectSite"],"inverseOf":"missing"}}}`, "links", "/relations/links/inverseOf", "invalid_inverse")
 	// Existing equal titles must reject the unique setting and report its source address.
 	call("POST", "/api/web/records/ProjectSite", session.CSRFToken, []byte(`{"values":{"name":"first","title":"duplicate"}}`), 201, nil)
 	call("POST", "/api/web/records/ProjectSite", session.CSRFToken, []byte(`{"values":{"name":"second","title":"duplicate"}}`), 201, nil)

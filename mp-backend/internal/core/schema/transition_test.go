@@ -3,6 +3,8 @@ package schema
 import (
 	"encoding/json"
 	"testing"
+
+	"mpcrm/internal/core/metadata"
 )
 
 func TestTransitionRejectsNewerAndReinterpretedDefinitions(t *testing.T) {
@@ -26,6 +28,35 @@ func TestTransitionRejectsNewerAndReinterpretedDefinitions(t *testing.T) {
 	future, _ = json.Marshal(other)
 	if CheckTransition(future, base) == nil {
 		t.Fatal("unknown object setting silently removed")
+	}
+}
+
+func TestMigrationRequiredIdentifiesAffectedProperty(t *testing.T) {
+	receipt := func(doc string) []byte {
+		t.Helper()
+		data, err := json.Marshal(loadCatalog(t, doc).Definitions())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return data
+	}
+	const amount = `{"fields":{"amount":{"type":"integer"}}}`
+	const links = `{"fields":{"links":{"type":"relation_many"},"items":{"type":"relation_many"}},"relations":{"links":{"targets":["Payment"]},"items":{"targets":["Payment"]}}}`
+	for _, tc := range []struct{ before, after, field, path string }{
+		{amount, `{"fields":{"amount":{"type":"decimal"}}}`, "amount", "/fields/amount/type"},
+		{amount, `{}`, "amount", "/fields/amount"},
+		{`{"settings":{"legacy/key~name":1}}`, `{}`, "", "/settings/legacy~1key~0name"},
+		{`{"fields":{"stage":{"type":"enum","settings":{"options":["a","b"]}}}}`, `{"fields":{"stage":{"type":"enum","settings":{"options":["a"]}}}}`, "stage", "/fields/stage/settings/options"},
+		{`{"fields":{"item":{"type":"parent"}},"relations":{"item":{"targets":["User","Payment"]}}}`, `{"fields":{"item":{"type":"parent"}},"relations":{"item":{"targets":["User"]}}}`, "item", "/relations/item/targets"},
+		{links, `{"fields":{"links":{"type":"relation_many"},"items":{"type":"relation_many"}},"relations":{"links":{"targets":["Payment"]},"items":{"targets":["Payment"],"inverseOf":"links"}}}`, "items", "/relations/items/inverseOf"},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			err := CheckTransition(receipt(tc.before), receipt(tc.after))
+			issue, ok := metadata.ObjectChangeIssue(err)
+			if !ok || issue.Object != "Payment" || issue.Field != tc.field || issue.Path != tc.path || issue.Code != "migration_required" {
+				t.Fatalf("issue %+v, error %v", issue, err)
+			}
+		})
 	}
 }
 

@@ -178,6 +178,16 @@ func (e Executor) Apply(ctx context.Context, p schema.Publication) (string, erro
 		if upgrading && previous.digest == digest && !schema.CompatibleProjectionUpgrade(previous.model, model) {
 			return errors.New("unchanged metadata produced incompatible physical bindings")
 		}
+		// Check the accepted definition before the physical plan can reject
+		// the same edit without its authored field and property address.
+		if previous.exists && previous.digest != digest {
+			if check == nil {
+				return errors.New("changed metadata requires a semantic transition check")
+			}
+			if err := check(previous.definition, definition); err != nil {
+				return err
+			}
+		}
 		initialModel := previous.model
 		if upgrading {
 			initialModel, err = adoptMembershipIndexes(ctx, tx, initialModel)
@@ -200,13 +210,6 @@ func (e Executor) Apply(ctx context.Context, p schema.Publication) (string, erro
 		} else if previous.digest == digest {
 			if len(steps) != 0 && !upgrading {
 				return errors.New("unchanged metadata produced a different storage model")
-			}
-		} else {
-			if check == nil {
-				return errors.New("changed metadata requires a semantic transition check")
-			}
-			if err := check(previous.definition, definition); err != nil {
-				return err
 			}
 		}
 		for _, step := range steps {

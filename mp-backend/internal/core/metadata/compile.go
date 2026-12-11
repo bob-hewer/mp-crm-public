@@ -73,9 +73,20 @@ func Compile(input Definitions) (*Catalog, error) {
 	for _, object := range slices.Sorted(maps.Keys(defs.Objects)) {
 		relations := defs.Objects[object].Relations
 		for _, field := range slices.Sorted(maps.Keys(relations)) {
-			for _, target := range relations[field].Targets {
+			targets := relations[field].Targets
+			for i, target := range targets {
 				if !catalog.ObjectUse(target).Relatable {
-					return nil, fmt.Errorf("relation %s.%s may not target object %q", object, field, target)
+					err := fmt.Errorf("relation %s.%s may not target object %q", object, field, target)
+					return nil, AtObjectSource(object, invalidRelation(field, fmt.Sprintf("/targets/%d", i), "invalid_relation_target", err))
+				}
+			}
+			// Canonicalize the allowlist only after all indexed diagnostics
+			// have used the original order of the submitted targets.
+			slices.Sort(targets)
+			for i := 1; i < len(targets); i++ {
+				if targets[i] == targets[i-1] {
+					err := fmt.Errorf("duplicate relation target %q", targets[i])
+					return nil, AtObjectSource(object, invalidRelation(field, "/targets", "duplicate_relation_target", err))
 				}
 			}
 		}
@@ -239,7 +250,7 @@ func installAudit(o *Object) error {
 		}
 		if r, ok := o.Relations[key]; ok {
 			if len(r.Targets) != 1 || r.Targets[0] != "User" {
-				return fmt.Errorf("audit relation %q must target User", key)
+				return invalidRelation(key, "/targets", "invalid_relation_target", fmt.Errorf("audit relation %q must target User", key))
 			}
 		} else {
 			o.Relations[key] = Relation{Targets: []string{"User"}}
@@ -309,7 +320,7 @@ func compileObject(d Definitions, o Object) ([]Attribute, error) {
 	}
 	for _, key := range slices.Sorted(maps.Keys(o.Relations)) {
 		if _, ok := o.Fields[key]; !ok {
-			return nil, fmt.Errorf("relation %q has no corresponding field", key)
+			return nil, invalidRelation(key, "", "missing_relation_field", fmt.Errorf("relation %q has no corresponding field", key))
 		}
 	}
 	if err := validateObjectTitle(o, d.FieldTypes); err != nil {
@@ -320,28 +331,29 @@ func compileObject(d Definitions, o Object) ([]Attribute, error) {
 	return attributes, nil
 }
 
+// A relation can fail because another endpoint changed. Locate the
+// declaration for the author without guessing which file to repair.
+func invalidRelation(field, suffix, code string, err error) error {
+	return AtSourcePath(wireRule(field, "/relation"+suffix), InvalidSetting(code, nil, fmt.Errorf("%w: %w", ambiguousSource, err)))
+}
+
 func validateRelation(objects map[string]Object, relations map[string]Relation, field, cardinality string) error {
 	r, ok := relations[field]
 	if cardinality == "" {
 		if ok {
-			return fmt.Errorf("scalar field cannot declare a relation")
+			return invalidRelation(field, "", "unexpected_relation", fmt.Errorf("scalar field cannot declare a relation"))
 		}
 		return nil
 	}
 	if !ok || len(r.Targets) == 0 {
-		return fmt.Errorf("relation requires at least one target")
+		return invalidRelation(field, "/targets", "invalid_target_count", fmt.Errorf("relation requires at least one target"))
 	}
 	if (cardinality == "one" || cardinality == "many") && len(r.Targets) != 1 {
-		return fmt.Errorf("fixed relation requires exactly one target object type")
+		return invalidRelation(field, "/targets", "invalid_target_count", fmt.Errorf("fixed relation requires exactly one target object type"))
 	}
-	// Targets are an allowlist. Their declaration order has no effect.
-	slices.Sort(r.Targets)
 	for i, target := range r.Targets {
 		if _, ok := objects[target]; !ok {
-			return fmt.Errorf("unknown relation target %q", target)
-		}
-		if i > 0 && target == r.Targets[i-1] {
-			return fmt.Errorf("duplicate relation target %q", target)
+			return invalidRelation(field, fmt.Sprintf("/targets/%d", i), "unknown_relation_target", fmt.Errorf("unknown relation target %q", target))
 		}
 	}
 	return nil

@@ -70,7 +70,18 @@ func DecodeSourceFile(file string, raw []byte) (map[string]any, int, uint16, err
 
 var ErrUnsupportedFormat = errors.New("unsupported metadata FormatVersion")
 
-// SourcePathError identifies a structural error without parsing diagnostics that may contain input.
+// SourcePointer addresses a member of an authored document. Keys in an
+// accepted settings map may themselves contain JSON Pointer delimiters.
+func SourcePointer(parts ...string) string {
+	var path strings.Builder
+	for _, part := range parts {
+		path.WriteByte('/')
+		path.WriteString(escapePointer(part))
+	}
+	return path.String()
+}
+
+// SourcePathError locates a validation error without parsing diagnostics that may contain input.
 type SourcePathError struct {
 	Path string
 	Err  error
