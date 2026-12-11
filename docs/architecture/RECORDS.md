@@ -2,6 +2,8 @@
 
 ## Go record API
 
+[Computed fields](CALCULATIONS.md#computed-fields-in-go) use the ordinary read-only scalar representation in `values` for both API families. Omit these keys from writes. A missing result and an explicitly returned null have different meanings.
+
 The web and v1 adapters use the same [PostgreSQL record repository](../../mp-backend/internal/postgres/records.go). Both APIs expose the routes by default. The [object ACL](ACL.md) limits rows and values for each authenticated actor. Human sessions and integration keys remain separate credentials. Audit values and credential fields are server-owned. Generic mutations cannot modify the User object.
 
 Record URLs are relative to either `/api/web` or `/api/v1`. See the [integration OpenAPI document](../../mp-backend/internal/api/v1/openapi.json) for request schemas and status codes. Web mutations require the trusted origin, session cookie and CSRF header.

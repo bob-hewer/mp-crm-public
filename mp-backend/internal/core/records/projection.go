@@ -58,7 +58,14 @@ func NewProjector(c *metadata.Catalog) *Projector {
 		for _, attr := range c.Attributes(name) {
 			// A calculated result may be configured before a runtime resolves its value type.
 			// Supplying a null or an arbitrary value cannot substitute for that resolution.
-			if attr.Kind == "result" || !c.AttributeUse(name, attr.Key).Visible {
+			if attr.Kind == "result" {
+				calc, ok := c.Computation(name, attr.Field)
+				if !ok {
+					continue
+				}
+				attr.Kind = calc.Program.Result
+			}
+			if !c.AttributeUse(name, attr.Key).Visible {
 				continue
 			}
 			fields[attr.Field].attributes = append(fields[attr.Field].attributes, attr)

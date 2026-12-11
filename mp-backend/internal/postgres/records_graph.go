@@ -373,7 +373,7 @@ func (g *recordGraph) writePlanned(edits ...records.MembershipEdit) error {
 			return err
 		}
 	}
-	return nil
+	return t.refreshComputations(g.changed)
 }
 
 func (g *recordGraph) writeEdges() error {

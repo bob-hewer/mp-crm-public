@@ -102,13 +102,18 @@ func (cat *Catalog) resolveFieldPath(object, path string, collection bool, compu
 			if !cat.AttributeUse(object, key).Calculable {
 				break
 			}
-			kind, err := computed(object, a.Field)
-			if err != nil {
-				return result, err
-			}
-			if kind != "" {
+			// A formula configured on a regular input is a rule. Consumers
+			// read its column and must keep the actual attribute kind.
+			if a.Kind == "result" {
+				kind, err := computed(object, a.Field)
+				if err != nil {
+					return result, err
+				}
+				if kind == "" {
+					break
+				}
 				a.Kind = kind
-			} else if a.Storage != "column" || a.Kind == "result" {
+			} else if a.Storage != "column" {
 				break
 			}
 		} else if !QueryEnabled(f, "filter") || a.Storage != "column" || a.Kind == "result" {

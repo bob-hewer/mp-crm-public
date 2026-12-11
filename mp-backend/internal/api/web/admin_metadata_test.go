@@ -33,15 +33,16 @@ type metadataSpy struct {
 	err            error
 	expected       string
 	objects        map[string]json.RawMessage
+	retypes        []metadata.RetypeConfirmation
 }
 
 func (s *metadataSpy) View(context.Context) (metadata.ManagerView, error) {
 	s.views++
 	return metadata.ManagerView{Revision: previousRevision}, s.err
 }
-func (s *metadataSpy) SubmitAs(_ context.Context, _ iam.Principal, expected string, objects map[string]json.RawMessage) (string, error) {
+func (s *metadataSpy) SubmitAs(_ context.Context, _ iam.Principal, expected string, objects map[string]json.RawMessage, retypes ...metadata.RetypeConfirmation) (string, error) {
 	s.submits++
-	s.expected, s.objects = expected, objects
+	s.expected, s.objects, s.retypes = expected, objects, retypes
 	return savedRevision, s.err
 }
 
@@ -170,5 +171,25 @@ func TestAdminMetadataPublicationFailuresNeverExposeDiagnostics(t *testing.T) {
 				t.Fatalf("unexpected issue: %+v", issue)
 			}
 		}
+	}
+}
+
+func TestAdminMetadataRetypeEnvelope(t *testing.T) {
+	svc := new(metadataSpy)
+	h := NewRouter(origin, Providers{Sessions: new(testIAM), Metadata: svc, CanAccessResource: func(context.Context, iam.Principal, string, string, string) (bool, error) { return true, nil }})
+	send := func(confirmations string) int {
+		body := fmt.Sprintf(`{"revision":%q,"objects":{"Deal":{}},"retypes":%s}`, previousRevision, confirmations)
+		return call(h, "POST", adminPath, body, "Cookie", h.cookie(sessionCookie, "").Name+"=signed-in", "Origin", origin, "X-CSRF-Token", "session-csrf", "Content-Type", "application/json").Code
+	}
+	const entry = `{"object":"Deal","field":"total","from":"decimal","to":"text","irreversible":true}`
+	const good = "[" + entry + "]"
+	for _, bad := range []string{"[]", "null", entry, "[" + entry + "," + entry + "]", strings.Replace(good, "true", "false", 1), strings.Replace(good, "Deal", "Other", 1), strings.Replace(good, "true", `true,"extra":1`, 1)} {
+		if send(bad) != 400 || svc.submits != 0 {
+			t.Fatal("accepted invalid confirmation", bad)
+		}
+	}
+	want := metadata.RetypeConfirmation{Object: "Deal", Field: "total", From: "decimal", To: "text", Irreversible: true}
+	if send(good) != 200 || svc.submits != 1 || len(svc.retypes) != 1 || svc.retypes[0] != want || string(svc.objects["Deal"]) != "{}" {
+		t.Fatal(svc)
 	}
 }

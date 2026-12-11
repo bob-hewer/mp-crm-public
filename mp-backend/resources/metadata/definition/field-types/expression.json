@@ -1,6 +1,6 @@
 {
   "FormatVersion": 1,
-  "RevisionVersion": 1,
+  "RevisionVersion": 2,
   "attributes": [
     {
       "role": "value",
@@ -11,6 +11,9 @@
   ],
   "component": "expression",
   "settings": {
+    "materialized": {
+      "kind": "boolean"
+    },
     "label": {
       "kind": "text"
     },

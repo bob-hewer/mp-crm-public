@@ -82,3 +82,130 @@ func TestExpressionProgramsPublishedWithMetadata(t *testing.T) {
 		}
 	}
 }
+
+func TestComputedFieldBindings(t *testing.T) {
+	const doc = `{"fields":{
+	  "qty":{"type":"integer"},
+	  "parent":{"type":"relation"},
+	  "children":{"type":"relation_many"},
+	  "parentQty":{"type":"lookup","settings":{"materialized":true,"calculation":{"path":"parent.qty","mode":"copy_on_relation_change"}}},
+	  "parentOnce":{"type":"lookup","settings":{"materialized":true,"calculation":{"path":"parent.qty","mode":"copy_once"}}},
+	  "live":{"type":"lookup","settings":{"calculation":{"path":"parent.qty"}}},
+	  "sum":{"type":"rollup","settings":{"materialized":true,"calculation":{"path":"children.qty","aggregate":"sum"}}},
+	  "total":{"type":"expression","settings":{"materialized":true,"expressionTemplate":{"source":"{sum} + {parentQty}"}}}
+	},"relations":{"parent":{"targets":["Item"]},"children":{"targets":["Item"],"inverseOf":"parent"}}}`
+	load := func(text string) (*Catalog, error) {
+		return Load(resources.Factory(), sourceFiles(map[string]string{"definition/objects/Item.json": text}))
+	}
+	c, err := load(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		key, mode, result, op string
+		stored                bool
+	}{
+		{"parentQty", "copy_on_relation_change", "integer", "field", true},
+		{"parentOnce", "copy_once", "integer", "field", true},
+		{"live", "sync", "integer", "field", false},
+		{"sum", "sync", "decimal", "call", true},
+		{"total", "sync", "decimal", "+", true},
+	} {
+		got, ok := c.Computation("Item", test.key)
+		if !ok || got.Mode != test.mode || got.Stored != test.stored || got.Program.Result != test.result || got.Program.Root.Op != test.op {
+			t.Fatalf("%s: %+v", test.key, got)
+		}
+		if _, ok := c.RecordInputField("Item", test.key); ok {
+			t.Fatalf("writable computation %s", test.key)
+		}
+		got.Program.Root.Op = "mutated"
+		if next, _ := c.Computation("Item", test.key); next.Program.Root.Op != test.op {
+			t.Fatal("program aliases catalog")
+		}
+	}
+	for path, kind := range map[string]string{"parent.parentQty": "integer", "sum": "decimal", "children.total": "decimal[]"} {
+		bound, err := c.CalculationPath("Item", path)
+		if err != nil || bound.Kind != kind {
+			t.Errorf("%s: %+v %v", path, bound, err)
+		}
+	}
+	// The operation and source path are both recoverable from a program.
+	if c.managerProgram("Item", "sum") == nil || c.managerProgram("Item", "parentQty") == nil {
+		t.Fatal("configured calculations missing from the manager")
+	}
+	definitions := c.Definitions()
+	protection := definitions.Protection["objects/Item"]
+	protection.Fields["sum"].Settings["/settings/calculation/aggregate"] = SettingAccess{}
+	protection.Fields["parentQty"].Settings["/settings/calculation/path"] = SettingAccess{}
+	definitions.Protection["objects/Item"] = protection
+	restricted, err := Compile(definitions)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if restricted.managerProgram("Item", "sum") != nil || restricted.managerProgram("Item", "parentQty") != nil {
+		t.Fatal("program disclosed a protected source")
+	}
+	rollup, _ := c.AvailableTypeSettings("rollup")
+	if _, ok := rollup["calculation"].Shape.Properties["filter"]; ok {
+		t.Fatal("unsupported aggregate filter is advertised")
+	}
+	if _, err := load(strings.Replace(doc, `"aggregate":"sum"`, `"aggregate":"sum","filter":"false"`, 1)); err == nil {
+		t.Fatal("unsupported filter silently ignored")
+	}
+	for _, bad := range [][2]string{
+		{`"materialized":true`, `"materialized":false`},
+		{`"calculation":{"path":"parent.qty","mode":"copy_on_relation_change"}`, `"label":"No source"`},
+		{"parent.qty", "qty"},
+		{"parent.qty", "children.qty"},
+		{"parent.qty", "parent.total"},
+		{"parent.qty", "createdBy.passwordHash"},
+		{"parent.qty", "parent.parent.parent.qty"},
+		{"parent.qty", "parent.qty} + {qty"},
+		{"children.qty", "parent.qty"},
+	} {
+		_, err := load(strings.Replace(doc, bad[0], bad[1], 1))
+		issue, ok := ObjectChangeIssue(err)
+		if !ok || issue.Object != "Item" || issue.Code != "invalid_expression" {
+			t.Errorf("%v: %+v %v", bad, issue, err)
+		}
+	}
+}
+
+func TestOrdinaryFormulaDoesNotRetypeColumn(t *testing.T) {
+	c, err := Load(resources.Factory(), sourceFiles(map[string]string{"definition/objects/Item.json": `{"fields":{
+	  "qty":{"type":"integer","settings":{"formula":{"enabled":true,"expression":"1 + 1"}}},
+	  "mirror":{"type":"expression","settings":{"expressionTemplate":{"source":"{qty}"}}}
+	}}`}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rule, _ := c.Computation("Item", "qty")
+	mirror, _ := c.Computation("Item", "mirror")
+	if rule.Program.Result != "decimal" || mirror.Program.Result != "integer" {
+		t.Fatal("the input column was retyped by its formula")
+	}
+}
+
+func TestExpandedProgramLimit(t *testing.T) {
+	load := func(stored string) error {
+		fields := map[string]any{"a": map[string]string{"type": "integer"}}
+		for key := 'b'; key <= 'p'; key++ {
+			previous := "{" + string(key-1) + "}"
+			fields[string(key)] = map[string]any{"type": "expression", "settings": map[string]any{
+				"materialized": string(key) == stored, "expressionTemplate": map[string]string{"source": previous + " + " + previous},
+			}}
+		}
+		raw, err := json.Marshal(map[string]any{"fields": fields})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = Load(resources.Factory(), sourceFiles(map[string]string{"definition/objects/Item.json": string(raw)}))
+		return err
+	}
+	if issue, ok := ObjectChangeIssue(load("")); !ok || issue.Code != "invalid_expression" {
+		t.Fatal("unbounded virtual expansion", issue)
+	}
+	if err := load("h"); err != nil {
+		t.Fatal(err)
+	}
+}

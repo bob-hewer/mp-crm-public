@@ -259,6 +259,7 @@ func (t *recordTx) loadSelection(object string, plan *selection, warnings bool) 
 		text, integer bool
 	}
 	var scanColumns []scanColumn
+	guards := map[string]func(metadata.RowScopes) bool{}
 	d := t.decisions[object]
 	expr := []string{"o.id::text", "COALESCE(l.version,1)", plan.mask}
 	expr = append(expr, plan.sortKeys...)
@@ -267,11 +268,33 @@ func (t *recordTx) loadSelection(object string, plan *selection, warnings bool) 
 		if plan.fields != nil && !plan.fields[a.Field] {
 			continue
 		}
-		if !d.Permits("read", metadata.AnyScope, a.Field) || !records.ReadableField(t.cat, t.actor, object, a.Field) || !t.cat.AttributeUse(object, a.Key).Visible || a.Kind == "result" {
+		if !d.Permits("read", metadata.AnyScope, a.Field) || !records.ReadableField(t.cat, t.actor, object, a.Field) || !t.cat.AttributeUse(object, a.Key).Visible {
 			continue
 		}
 		ft := t.defs.FieldTypes[obj.Fields[a.Field].Type]
-		if a.Storage != "column" && ft.Relation == "" {
+		var computed string
+		if a.Kind == "result" {
+			guard, err := t.computationAccess(object, a.Field)
+			if err != nil {
+				return nil, err
+			}
+			if guard == nil {
+				continue
+			}
+			guards[a.Field] = guard
+			calc, ok := t.cat.Computation(object, a.Field)
+			if !ok {
+				continue
+			}
+			a.Kind = calc.Program.Result
+			if !calc.Stored {
+				sql, _, err := computationSQL(t.cat, object, a.Field, "o")
+				if err != nil {
+					return nil, err
+				}
+				computed = "(" + sql + ")"
+			}
+		} else if a.Storage != "column" && ft.Relation == "" {
 			continue
 		}
 		attrs[a.Field] = append(attrs[a.Field], a)
@@ -287,6 +310,9 @@ func (t *recordTx) loadSelection(object string, plan *selection, warnings bool) 
 		}
 		columns[k] = true
 		col := "o." + attr(k)
+		if computed != "" {
+			col = computed
+		}
 		integer := a.Kind == "integer" && !ft.Collection
 		if integer || a.Kind == "decimal" && !ft.Collection {
 			col += "::text"
@@ -380,6 +406,9 @@ func (t *recordTx) loadSelection(object string, plan *selection, warnings bool) 
 		loaded := make(records.AuthorizedValues, len(fields))
 		values := r.values
 		for _, field := range fields {
+			if guard := guards[field]; guard != nil && !guard(r.scopes) {
+				continue
+			}
 			if !d.Permits("read", r.scopes, field) {
 				continue
 			}

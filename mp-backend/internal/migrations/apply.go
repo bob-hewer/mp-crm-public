@@ -195,6 +195,13 @@ func (e Executor) Apply(ctx context.Context, p schema.Publication) (string, erro
 				return err
 			}
 		}
+		var renames []schema.ColumnRename
+		if p.PrepareColumns != nil {
+			renames, err = p.PrepareColumns(initialModel, previous.definition, model)
+			if err != nil {
+				return fmt.Errorf("%w: %w", ErrInvalidModel, err)
+			}
+		}
 		steps, err := plan(initialModel, model)
 		if err != nil {
 			return fmt.Errorf("%w: %w", ErrInvalidModel, err)
@@ -210,6 +217,14 @@ func (e Executor) Apply(ctx context.Context, p schema.Publication) (string, erro
 		} else if previous.digest == digest {
 			if len(steps) != 0 && !upgrading {
 				return errors.New("unchanged metadata produced a different storage model")
+			}
+		}
+		// Move the entire old column, including NULLs, before adding its
+		// replacement. Reconciliation and the new receipt commit with both.
+		for _, rename := range renames {
+			sql := "ALTER TABLE " + qualified(rename.Table) + " RENAME COLUMN " + quoted(rename.From) + " TO " + quoted(rename.To)
+			if _, err := tx.Exec(ctx, sql); err != nil {
+				return fmt.Errorf("archive computed column: %w", err)
 			}
 		}
 		for _, step := range steps {

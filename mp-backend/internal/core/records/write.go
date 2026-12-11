@@ -54,7 +54,14 @@ func hasValueCodec(t metadata.FieldType) bool {
 	return true
 }
 func readable(c *metadata.Catalog, p access.Principal, object, key string, f metadata.Field, t metadata.FieldType) bool {
-	if !hasValueCodec(t) || !c.FieldUse(object, key).Visible || f.IsCredential() || flag(f, "hidden") || flag(f, "archived") || flag(f, "deleted") || p.KeyID != "" && !apiAllows(f, "read") {
+	if !c.FieldUse(object, key).Visible || f.IsCredential() || flag(f, "hidden") || flag(f, "archived") || flag(f, "deleted") || p.KeyID != "" && !apiAllows(f, "read") {
+		return false
+	}
+	if len(t.Attributes) == 1 && t.Attributes[0].Kind == "result" {
+		_, ok := c.Computation(object, key)
+		return ok && c.AttributeUse(object, key).Visible
+	}
+	if !hasValueCodec(t) {
 		return false
 	}
 	for _, a := range t.Attributes {

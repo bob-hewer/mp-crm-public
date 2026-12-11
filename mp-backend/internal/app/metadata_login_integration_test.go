@@ -248,6 +248,33 @@ func TestBrowserAdministratorPublishesDurableMetadata(t *testing.T) {
 	if got := getView(); got.Revision != saved.Revision {
 		t.Fatal("protected or stale save changed the active metadata")
 	}
+	// Retyping a virtual input changes a stored dependent too. The confirmation
+	// must target that dependent, even though its authored source is unchanged.
+	computedSpec := func(source string) json.RawMessage {
+		return json.RawMessage(fmt.Sprintf(`{"fields":{"dynamic":{"type":"expression","settings":{"expressionTemplate":{"source":%q}}},"captured":{"type":"expression","settings":{"materialized":true,"expressionTemplate":{"source":"{dynamic}"}}}}}`, source))
+	}
+	call("POST", manager, session.CSRFToken, save(saved.Revision, "Invoice", string(computedSpec("2 * 3"))), 200, &saved)
+	var invoice records.Row
+	call("POST", "/api/web/records/Invoice", session.CSRFToken, []byte(`{"values":{"name":"Sample"}}`), 201, &invoice)
+	if invoice.Values["dynamic"] != "6" || invoice.Values["captured"] != "6" {
+		t.Fatalf("computed POST response: %#v", invoice)
+	}
+	batch := map[string]any{"revision": saved.Revision, "objects": map[string]json.RawMessage{"Invoice": computedSpec("Total {{ 2 * 3 }}")}}
+	problem.Issues = nil
+	call("POST", manager, session.CSRFToken, marshal(batch), 400, &problem)
+	if len(problem.Issues) != 1 || problem.Issues[0].Field != "captured" || problem.Issues[0].Code != "migration_required" || problem.Issues[0].Params["irreversible"] != true || getView().Revision != saved.Revision {
+		t.Fatalf("retype response: %+v", problem)
+	}
+	batch["retypes"] = []metadata.RetypeConfirmation{{Object: "Invoice", Field: "captured", From: "decimal", To: "text", Irreversible: true}}
+	call("POST", manager, session.CSRFToken, marshal(batch), 200, &saved)
+	checkInvoice := func() {
+		var got records.Row
+		call("GET", "/api/web/records/Invoice/"+invoice.ID, "", nil, 200, &got)
+		if got.Values["dynamic"] != "Total 6" || got.Values["captured"] != "Total 6" {
+			t.Fatalf("rebuild: %#v", got)
+		}
+	}
+	checkInvoice()
 	// A GET is served from the accepted catalog even when an operator has
 	// started editing an instance file but has not explicitly applied it.
 	if err = os.WriteFile(path, []byte("{"), 0660); err != nil {
@@ -271,6 +298,7 @@ func TestBrowserAdministratorPublishesDurableMetadata(t *testing.T) {
 	}
 	restored := getView()
 	checkProgram(restored)
+	checkInvoice()
 	if restored.Revision != saved.Revision || !hasObject(restored, "ProjectSite") {
 		t.Fatal("published manager metadata failed to survive restart")
 	}

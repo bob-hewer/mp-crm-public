@@ -139,12 +139,12 @@ func (s *Service) Submit(ctx context.Context, expected string, objects map[strin
 
 // SubmitAs publishes from the browser using the caller's live authority. The
 // private operator command uses Submit under its separate trust boundary.
-func (s *Service) SubmitAs(ctx context.Context, p access.Principal, expected string, objects map[string]json.RawMessage) (string, error) {
+func (s *Service) SubmitAs(ctx context.Context, p access.Principal, expected string, objects map[string]json.RawMessage, retypes ...metadata.RetypeConfirmation) (string, error) {
 	if s.db.PublishObjectDefinitions == nil {
 		return "", records.ErrUnavailable
 	}
 	return s.submitObjects(ctx, expected, objects, func(next *metadata.Catalog, expected string) error {
-		return s.db.PublishObjectDefinitions(ctx, next, expected, p)
+		return s.db.PublishObjectDefinitions(ctx, next, expected, p, retypes...)
 	})
 }
 func (s *Service) submitObjects(ctx context.Context, expected string, objects map[string]json.RawMessage, publish func(*metadata.Catalog, string) error) (string, error) {

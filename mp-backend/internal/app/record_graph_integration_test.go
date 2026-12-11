@@ -233,6 +233,10 @@ func checkNumericQuery(t *testing.T, client recordHTTPFixture) {
 	if len(first.Items) != 1 || len(first.Items[0].Values) != 1 || first.Items[0].Values["name"] != "Alpha" || first.Total == nil || *first.Total != 2 || first.NextCursor == "" {
 		t.Fatalf("first arithmetic page %+v", first)
 	}
+	line := client.get("LineItem", first.Items[0].ID)
+	if line.Values["total"] != "10.50" || line.Values["display"] != "Line Alpha" {
+		t.Fatalf("computed values for %s: %#v", path, line.Values)
+	}
 	q["cursor"] = first.NextCursor
 	delete(q, "includeTotal")
 	client.call("POST", path+"/query", q, 200, &second)
@@ -352,7 +356,7 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 	web.call("GET", manager, nil, 200, &catalog)
 	type objectMap = map[string]any
 	web.call("POST", manager, objectMap{"revision": catalog.Revision, "objects": map[string]json.RawMessage{
-		"LineItem": json.RawMessage(`{"fields":{"qty":{"type":"integer"},"price":{"type":"decimal"},"used":{"type":"integer"},"limit":{"type":"integer"}}}`),
+		"LineItem": json.RawMessage(`{"fields":{"qty":{"type":"integer"},"price":{"type":"decimal"},"used":{"type":"integer"},"limit":{"type":"integer"},"total":{"type":"expression","settings":{"materialized":true,"expressionTemplate":{"source":"{qty} * {price}"}}},"display":{"type":"expression","settings":{"expressionTemplate":{"source":"Line {name}"}}}}}`),
 		"Team":     json.RawMessage(`{"fields":{"tickets":{"type":"relation_many"}},"relations":{"tickets":{"targets":["Ticket"],"inverseOf":"team"}}}`),
 		"Ticket":   json.RawMessage(`{"fields":{"budget":{"type":"currency"},"team":{"type":"relation"},"tags":{"type":"relation_many"}},"relations":{"team":{"targets":["Team"]},"tags":{"targets":["Tag"]}}}`),
 		"Tag":      json.RawMessage(`{"fields":{"code":{"type":"short_text","settings":{"unique":true}},"tickets":{"type":"relation_many"}},"relations":{"tickets":{"targets":["Ticket"],"inverseOf":"tags"}}}`),

@@ -28,6 +28,15 @@ func (t *recordTx) importRecords(object string, rows []map[string]any, offset in
 			return err
 		}
 		err = t.insertScalarImports(sp, object, plans, offset)
+		if err == nil && len(t.calculations) > 0 {
+			// The savepoint shares the record transaction. Refresh the whole
+			// page once and keep source-row diagnostics on the fallback path.
+			changed := make(map[records.Ref]bool, len(plans))
+			for _, plan := range plans {
+				changed[plan.ref] = true
+			}
+			err = t.refreshComputations(changed)
+		}
 		if err == nil {
 			if err := sp.Commit(t.ctx); err != nil {
 				return err

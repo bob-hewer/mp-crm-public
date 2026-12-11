@@ -12,7 +12,7 @@ import (
 
 func TestRecordValuesCanNarrowObjectWideGrants(t *testing.T) {
 	ctx := t.Context()
-	repo, pool, admin := aclRecordFixture(t, fstest.MapFS{"definition/objects/Deal.json": {Data: []byte(`{"fields":{"owner":{"type":"relation"},"team":{"type":"relation_many"},"peers":{"type":"relation_many"},"amount":{"type":"currency"},"secret":{"type":"short_text"}},"relations":{"owner":{"targets":["User"]},"team":{"targets":["Group"]},"peers":{"targets":["Deal"]}}}`)}})
+	repo, pool, admin := aclRecordFixture(t, fstest.MapFS{"definition/objects/Deal.json": {Data: []byte(`{"fields":{"owner":{"type":"relation"},"team":{"type":"relation_many"},"peers":{"type":"relation_many"},"amount":{"type":"currency"},"secret":{"type":"short_text"},"copyTitle":{"type":"expression","settings":{"expressionTemplate":{"source":"{name}"}}},"copySecret":{"type":"expression","settings":{"materialized":true,"expressionTemplate":{"source":"{secret}"}}},"viaCopy":{"type":"expression","settings":{"expressionTemplate":{"source":"{copySecret}"}}}},"relations":{"owner":{"targets":["User"]},"team":{"targets":["Group"]},"peers":{"targets":["Deal"]}}}`)}})
 	accounts := (&Service{sessionPool: pool}).Accounts()
 	key, err := accounts.IssueRecordKey(ctx, admin, "Client", []string{iam.RecordReadScope, iam.RecordWriteScope})
 	if err != nil {
@@ -77,6 +77,12 @@ func TestRecordValuesCanNarrowObjectWideGrants(t *testing.T) {
 		_, title := got.Values["name"]
 		_, currency := got.Values["amountCurrency"]
 		_, secret := got.Values["secret"]
+		_, stored := got.Values["copySecret"]
+		_, indirect := got.Values["viaCopy"]
+		_, copied := got.Values["copyTitle"]
+		if stored || indirect || copied != title {
+			t.Fatalf("computed result bypassed source scope: %v", got.Values)
+		}
 		if title != (row.ID == owned.ID) || currency != (row.ID == shared.ID || row.ID == owned.ID) || secret || got.Values["amountValue"] != "100.01" {
 			t.Fatalf("values for %s: %#v", row.ID, got.Values)
 		}

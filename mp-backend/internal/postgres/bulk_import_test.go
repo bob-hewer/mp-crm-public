@@ -32,7 +32,7 @@ func (*importQueries) TraceBatchEnd(context.Context, *pgx.Conn, pgx.TraceBatchEn
 
 func TestBulkImportBatchesIndependentRows(t *testing.T) {
 	ctx := t.Context()
-	repo, pool, p := recordFixture(t, fstest.MapFS{"definition/objects/Note.json": {Data: []byte(`{}`)}})
+	repo, pool, p := recordFixture(t, fstest.MapFS{"definition/objects/Note.json": {Data: []byte(`{"fields":{"caption":{"type":"expression","settings":{"materialized":true,"expressionTemplate":{"source":"Row {name}"}}}}}`)}})
 	queue, err := (&Service{sessionPool: pool}).OpenJobs(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -69,6 +69,10 @@ func TestBulkImportBatchesIndependentRows(t *testing.T) {
 			t.Fatal(step, err)
 		}
 		calls := counter.n.Load()
+		var missing int
+		if err := pool.QueryRow(ctx, "SELECT count(*) FROM "+objectTable("Note")+" WHERE "+attr("caption")+" IS DISTINCT FROM ('Row ' || "+attr("name")+")").Scan(&missing); err != nil || missing != 0 {
+			t.Fatal(missing, err)
+		}
 		t.Logf("%d rows: %d queries", n, calls)
 		if n == 10 {
 			pageCalls = calls

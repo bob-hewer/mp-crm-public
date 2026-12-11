@@ -10,9 +10,94 @@ import (
 	"mpcrm/internal/core/expressions/formula"
 )
 
+// Computation describes the validated result independently of its storage.
+// The generated attribute remains derived even when backed by a SQL column.
+type Computation struct {
+	Program *formula.Program
+	Stored  bool
+	Mode    string
+}
+
+// MaxExpandedNodes bounds the executable tree after inlining virtual inputs.
+// A chain that references each preceding expression twice grows exponentially
+// even when every individual program is small and the graph is acyclic.
+const MaxExpandedNodes = formula.MaxNodes * formula.MaxNodes
+
 type fieldProgram struct {
-	path    string
-	program *formula.Program
+	path          string
+	expandedNodes int
+	Computation
+}
+
+func expandedNodes(n *formula.Instruction, costs map[string]int) int {
+	count := 1 + costs[n.Path]
+	for _, arg := range n.Args {
+		count += expandedNodes(arg, costs)
+	}
+	return count
+}
+
+// Computation returns a detached program for server execution. Check record
+// and dependency access separately before disclosing a result to a caller.
+func (c *Catalog) Computation(object, key string) (Computation, bool) {
+	entry, ok := c.programs[relationKey{object, key}]
+	if !ok {
+		return Computation{}, false
+	}
+	result := entry.Computation
+	result.Program = result.Program.Clone()
+	return result, true
+}
+
+func (c *Catalog) CalculationPath(object, path string) (FieldPath, error) {
+	return c.calculationPath(object, path, func(object, key string) (string, error) {
+		if entry, ok := c.programs[relationKey{object, key}]; ok {
+			return entry.Program.Result, nil
+		}
+		return "", nil
+	})
+}
+
+func (c *Catalog) calculationPath(object, path string, bind func(string, string) (string, error)) (FieldPath, error) {
+	attr, err := c.resolveFieldPath(object, path, false, bind)
+	if err == formula.ErrInvalid {
+		return c.resolveFieldPath(object, path, true, bind)
+	}
+	return attr, err
+}
+
+// Lookup and Rollup are restricted forms of an expression. Validate the entire
+// path before inserting it into a formula so it cannot introduce other nodes.
+func calculationSource(f Field, result *Computation) (string, string, error) {
+	raw := f.Settings["calculation"]
+	if raw == nil {
+		return expressionSource(f)
+	}
+	const path = "/settings/calculation/path"
+	var setting struct {
+		Path, Mode, Aggregate string
+	}
+	if err := json.Unmarshal(raw, &setting); err != nil || !formula.ValidPath(setting.Path) {
+		return "", path, formula.ErrInvalid
+	}
+	source := "{" + setting.Path + "}"
+	switch f.Type {
+	case "lookup":
+		if !strings.Contains(setting.Path, ".") {
+			return "", path, formula.ErrInvalid
+		}
+		if setting.Mode != "" {
+			result.Mode = setting.Mode
+		}
+		if result.Mode != "sync" && !result.Stored {
+			return "", "/settings/calculation/mode", fmt.Errorf("a captured lookup requires materialized storage")
+		}
+		return source, path, nil
+	case "rollup":
+		// The setting declaration restricts aggregate to a known function name.
+		return strings.ToUpper(setting.Aggregate) + "(" + source + ")", path, nil
+	}
+	return "", path, formula.ErrInvalid
 }
 
 // Read only authored settings. Generated instructions belong to this immutable
@@ -52,38 +137,57 @@ func (c *Catalog) compileExpressions() error {
 	bind = func(object, key string) (string, error) {
 		ref := relationKey{object, key}
 		if compiled, ok := c.programs[ref]; ok {
-			return compiled.program.Result, nil
+			return compiled.Program.Result, nil
 		}
 		if visiting[ref] {
 			return "", fmt.Errorf("circular expression dependency at %s.%s", object, key)
 		}
 		f := c.definitions.Objects[object].Fields[key]
-		text, path, err := expressionSource(f)
-		if err != nil || path == "" {
-			return "", err
+		result := Computation{Stored: string(f.Settings["materialized"]) == "true", Mode: "sync"}
+		text, path, err := calculationSource(f, &result)
+		if path == "" && err == nil {
+			if !result.Stored {
+				return "", nil
+			}
+			path, err = "/settings/materialized", fmt.Errorf("cannot infer the stored result type without a calculation")
 		}
 		visiting[ref] = true
 		defer delete(visiting, ref)
-		program, err := formula.Compile(text, func(name string) (string, error) {
-			// A saved field has a single root. The picker-only $source binding
-			// has no meaning in a published field definition.
-			if !formula.ValidPath(name) {
-				return "", formula.ErrInvalid
+		var size int
+		if err == nil {
+			costs := map[string]int{}
+			result.Program, err = formula.Compile(text, func(name string) (string, error) {
+				attr, err := c.calculationPath(object, name, bind)
+				if err == nil && f.Type == "rollup" && !strings.HasSuffix(attr.Kind, "[]") {
+					return "", formula.ErrInvalid
+				}
+				input := attr
+				if attr.Projection != nil {
+					input = *attr.Projection
+				}
+				if input.Attribute.Storage == "derived" {
+					dep := c.programs[relationKey{input.Object, input.Attribute.Field}]
+					if !dep.Stored {
+						costs[name] = dep.expandedNodes
+					}
+				}
+				return attr.Kind, err
+			})
+			if err == nil {
+				size = expandedNodes(result.Program.Root, costs)
+				if size > MaxExpandedNodes {
+					err = fmt.Errorf("expanded program exceeds %d nodes", MaxExpandedNodes)
+				}
 			}
-			attr, err := c.resolveFieldPath(object, name, false, bind)
-			if err == formula.ErrInvalid {
-				attr, err = c.resolveFieldPath(object, name, true, bind)
-			}
-			return attr.Kind, err
-		})
+		}
 		if err != nil {
 			if _, ok := ObjectChangeIssue(err); ok {
 				return "", err
 			}
 			return "", AtObjectSource(object, AtSourcePath(wireRule(key, path), InvalidSetting("invalid_expression", nil, err)))
 		}
-		c.programs[ref] = fieldProgram{path, program}
-		return program.Result, nil
+		c.programs[ref] = fieldProgram{path: path, Computation: result, expandedNodes: size}
+		return result.Program.Result, nil
 	}
 	for _, object := range slices.Sorted(maps.Keys(c.definitions.Objects)) {
 		for _, field := range c.recordFields[object].keys {
@@ -105,5 +209,8 @@ func (c *Catalog) managerProgram(object, key string) *formula.Program {
 	if strings.HasPrefix(entry.path, "/settings/formula/") && !c.FieldSetting(object, key, "/settings/formula/enabled").Visible {
 		return nil
 	}
-	return entry.program.Clone()
+	if entry.Program.Root.Op == "call" && entry.path == "/settings/calculation/path" && !c.FieldSetting(object, key, "/settings/calculation/aggregate").Visible {
+		return nil
+	}
+	return entry.Program.Clone()
 }

@@ -19,7 +19,7 @@ import (
 // revision the administrator saw. GET must never stage or publish a change.
 type Metadata interface {
 	View(context.Context) (metadata.ManagerView, error)
-	SubmitAs(ctx context.Context, actor iam.Principal, expectedRevision string, objects map[string]json.RawMessage) (string, error)
+	SubmitAs(ctx context.Context, actor iam.Principal, expectedRevision string, objects map[string]json.RawMessage, retypes ...metadata.RetypeConfirmation) (string, error)
 }
 
 func (rt *Router) adminMetadata(w http.ResponseWriter, r *http.Request) {
@@ -67,7 +67,7 @@ func (rt *Router) adminMetadata(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	revision, err := rt.metadataProvider.SubmitAs(r.Context(), session.Principal, change.revision, change.objects)
+	revision, err := rt.metadataProvider.SubmitAs(r.Context(), session.Principal, change.revision, change.objects, change.retypes...)
 	if err != nil {
 		metadataError(w, err, change.objects)
 		return
@@ -126,6 +126,7 @@ const maxMetadataChangeBytes = 1 << 20
 type metadataChange struct {
 	revision string
 	objects  map[string]json.RawMessage
+	retypes  []metadata.RetypeConfirmation
 }
 
 func readMetadataChange(w http.ResponseWriter, r *http.Request) (metadataChange, bool) {
@@ -147,7 +148,8 @@ func readMetadataChange(w http.ResponseWriter, r *http.Request) (metadataChange,
 	}
 	// The envelope and its objects map add two levels to each standalone definition.
 	body, err := jsonutil.ParseObjectWithDepth(data, jsonutil.MaxDepth+2)
-	if err != nil || len(body) != 2 {
+	_, hasRetypes := body["retypes"]
+	if err != nil || (!hasRetypes && len(body) != 2) || (hasRetypes && len(body) != 3) {
 		reject(w, 400, "invalid_metadata_request")
 		return out, false
 	}
@@ -172,5 +174,43 @@ func readMetadataChange(w http.ResponseWriter, r *http.Request) (metadataChange,
 		}
 		out.objects[key] = raw
 	}
+	if hasRetypes {
+		retypes, valid := readRetypes(body["retypes"], out.objects)
+		if !valid {
+			reject(w, 400, "invalid_metadata_request")
+			return out, false
+		}
+		out.retypes = retypes
+	}
 	return out, true
+}
+
+// Only the explicit save envelope can carry a one-use confirmation. Never
+// merge acknowledgements into the object definitions or source journal.
+func readRetypes(value any, objects map[string]json.RawMessage) ([]metadata.RetypeConfirmation, bool) {
+	items, ok := value.([]any)
+	if !ok || len(items) == 0 {
+		return nil, false
+	}
+	retypes := make([]metadata.RetypeConfirmation, 0, len(items))
+	seen := map[[2]string]bool{}
+	for _, item := range items {
+		entry, ok := item.(map[string]any)
+		if !ok || len(entry) != 5 {
+			return nil, false
+		}
+		var r metadata.RetypeConfirmation
+		r.Object, _ = entry["object"].(string)
+		r.Field, _ = entry["field"].(string)
+		r.From, _ = entry["from"].(string)
+		r.To, _ = entry["to"].(string)
+		r.Irreversible, _ = entry["irreversible"].(bool)
+		key := [2]string{r.Object, r.Field}
+		if objects[r.Object] == nil || !r.Valid() || seen[key] {
+			return nil, false
+		}
+		seen[key] = true
+		retypes = append(retypes, r)
+	}
+	return retypes, true
 }

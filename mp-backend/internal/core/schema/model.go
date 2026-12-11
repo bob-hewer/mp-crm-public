@@ -43,6 +43,7 @@ func physical(prefix string, keys ...string) string {
 }
 func ObjectTable(key string) string             { return physical("obj_", key) }
 func AttributeColumn(key string) string         { return physical("a_", key) }
+func SnapshotColumn(key string) string          { return physical("snapshot_", key) }
 func RelationTable(object, field string) string { return physical("rel_", object, field) }
 
 var sqlTypes = map[string]string{"text": "text", "uuid": "uuid", "decimal": "numeric", "integer": "bigint", "boolean": "boolean", "date": "date", "datetime": "timestamptz", "json": "jsonb"}
@@ -91,6 +92,17 @@ func project(c *metadata.Catalog, d metadata.Definitions) (Model, error) {
 			ft := d.FieldTypes[f.Type]
 			if b, ok := c.RelationBinding(key, name); ok && b.Reversed {
 				continue
+			}
+			if calc, ok := c.Computation(key, name); ok && calc.Stored {
+				col := AttributeColumn(name)
+				typ := sqlTypes[calc.Program.Result]
+				if typ == "" || m.Tables[table][col] != "" {
+					return m, fmt.Errorf("invalid computed column binding for %s.%s", key, name)
+				}
+				m.Tables[table][col] = typ
+				if calc.Mode != "sync" {
+					m.Tables[table][SnapshotColumn(name)] = "jsonb"
+				}
 			}
 			if err := bindField(&m, key, name, ft, fields[name], o.Relations[name], f.Settings); err != nil {
 				return m, fmt.Errorf("%s.%s: %w", key, name, err)

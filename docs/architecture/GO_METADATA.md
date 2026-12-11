@@ -30,7 +30,7 @@ Every object receives the four server-owned audit field types `createdAt`, `crea
 
 ### Settings declared by a field type
 
-Even an empty custom object offers a label, description and optional title field. Title choices are restricted to eligible fields of that object. Each field type declares its own configurable settings. The technical key identifies the field and is read-only after creation. Settings include editability, presentation and copying, defaults and applicable query capabilities. Enum types also declare options and option sources. A setting declaration can restrict structured values to the members supported by that type. For example, an ordinary field can offer conditional visibility, editability, requiredness and invalidity (with a message). Generated and calculated types offer only visibility among those conditions. The catalog describes and validates configuration shapes. It does not evaluate conditions, run formulas or apply copy behavior to records.
+Even an empty custom object offers a label, description and optional title field. Title choices are restricted to eligible fields of that object. Each field type declares its own configurable settings. The technical key identifies the field and is read-only after creation. Settings include editability, presentation and copying, defaults and applicable query capabilities. Enum types also declare options and option sources. A setting declaration can restrict structured values to the members supported by that type. For example, an ordinary field can offer conditional visibility, editability, requiredness and invalidity (with a message). Generated and calculated types offer only visibility among those conditions. The catalog validates configuration and binds calculation programs. The [record repository](CALCULATIONS.md#computed-fields-in-go) evaluates computed fields and manages Lookup copies. Ordinary conditional rules are separate.
 
 ### Default titles and paired relations
 
@@ -117,7 +117,7 @@ The object file is the source of truth. Save an Expression through the existing 
 
 The [catalog compiler](../../mp-backend/internal/core/metadata/expression.go) runs after relation binding on publication and reload. It also reads an enabled field's `settings.formula.expression` string or its structured `source` member. Disabled formulas and templates without source produce no program. Author the [expression language](QUERY_FILTERS_GO.md#editor-expressions-and-text-templates) with technical paths inside braces. This compiler does not interpret legacy workbook tag dictionaries. A saved field has one root object. The picker-only `$source` context is unavailable.
 
-Each dependency must be eligible for calculation, including intermediate links. A field excluded from filtering can still be a calculation input. Paths obey the shared two-hop limit and collections require an aggregate. Dependencies on other formulas use their inferred results. A cycle, unknown path or invalid call rejects the candidate with `invalid_expression` at the source property. The previous published revision remains active.
+Each dependency must be eligible for calculation, including intermediate links. A field excluded from filtering can still be a calculation input. Paths obey the shared two-hop limit and collections require an aggregate. Dependencies on other computed fields use their inferred results. An ordinary field with a formula rule retains its declared column type. A cycle, unknown path or invalid call rejects the candidate with `invalid_expression` at the source property. The previous published revision remains active.
 
 The existing manager metadata view includes an optional read-only `program` on an open field when its formula source is visible. The following excerpt shows the computed part of the total field.
 
@@ -144,7 +144,7 @@ Use the original source property for editing. Save only authored definitions. Ne
 | `call` | Apply the named function in `name` to `args` using [function semantics](QUERY_FILTERS_GO.md#function-behavior). |
 | `template` | Concatenate the literal and computed parts in `args` order. |
 
-Only the administrative manager currently exposes these field descriptions. Its access controls are configuration permissions. They cannot establish a user's access to record inputs. Do not give ordinary clients the manager snapshot or the raw installation files. A future record editor needs an authorized metadata projection that omits inaccessible definitions and dependencies. This step does not implement browser evaluation, automatic writes to record columns or filtering on unmaterialized results. Ordinary [query predicates](QUERY_FILTERS_GO.md) compile directly to SQL under the querying principal.
+Only the administrative manager currently exposes these field descriptions. Its access controls are configuration permissions. They cannot establish a user's access to record inputs. Do not give ordinary clients the manager snapshot or the raw installation files. A future record editor needs an authorized metadata projection that omits inaccessible definitions and dependencies. Browser evaluation and filtering on unmaterialized results remain separate concerns. See [computed fields in Go](CALCULATIONS.md#computed-fields-in-go) for record reads, invalidation and storage. Ordinary [query predicates](QUERY_FILTERS_GO.md) compile directly to SQL under the querying principal.
 
 ### Saving an object
 
@@ -163,3 +163,34 @@ The filesystem and PostgreSQL have separate commit boundaries. If the process st
 The first publication creates the factory System identity with a stable UUID, self-referencing audit links and no password or login. Replays verify that identity and refuse to recreate a missing actor. The first human administrator can register while System already exists. The [web IAM contract](../ARCHITECTURE.md#browser-and-integration-api-contracts) covers sign-in, session ownership and the separate administrator grant. Generic writes cannot modify User. Integration keys are issued through the authenticated administration API.
 
 An installation marker outside PostgreSQL prevents silently initializing an empty namespace after the loss of accepted CRM tables. Preserve it together with the database. Relation OIDs and column positions identify accepted physical storage. Restoring a logical dump with new OIDs needs a deliberate verification and re-baselining procedure, which this version does not provide. Structural checks cannot restore rows, detect every direct SQL edit or distinguish a first installation after the loss of both the database and its external installation state.
+
+#### Confirming a change of stored result type
+
+A virtual calculation has no result column. Its inferred kind can change whenever the candidate and all its consumers still compile. For a [stored calculation](CALCULATIONS.md#computed-fields-in-go), publication checks the inferred kind against the accepted column under the migration lock. This includes changes caused by another field. The initial save of a type change returns HTTP 400 without applying any part of the batch. For an affected field in the submitted objects the response looks like this.
+
+```json
+{
+  "error": "invalid_metadata_change",
+  "issues": [{
+    "object": "Payment",
+    "field": "total",
+    "path": "/fields/total/settings",
+    "code": "migration_required",
+    "params": {"from": "decimal", "to": "text", "irreversible": true}
+  }]
+}
+```
+
+The manager must show the object, field and both result types. Warn that the migration is irreversible through the application, the previous values will be archived outside the record API and the new value will be calculated from current data. A copied Lookup will begin a new capture. Cancel leaves the accepted definition and records intact. Only after explicit user confirmation may the manager repeat `POST /api/web/admin/metadata` at the same revision. Include this optional member alongside `revision` and `objects`.
+
+```json
+{
+  "retypes": [
+    {"object": "Payment", "field": "total", "from": "decimal", "to": "text", "irreversible": true}
+  ]
+}
+```
+
+List every affected field exactly once and include each affected object in the batch. A malformed confirmation returns `invalid_metadata_request` (400). Missing, mismatched and unused approvals cannot authorize a migration. A stale revision returns `metadata_revision_conflict` (409). Reload the definitions and review the new change before requesting another confirmation. The approval is never saved in a definition, and startup and file publication cannot grant one. Other `migration_required` errors without the type pair and irreversible flag have no such confirmation path. For example, removing materialization, changing a stored Lookup mode or switching a captured path without changing its type requires a separate data conversion.
+
+[Schema preparation](../../mp-backend/internal/core/schema/retype.go) preserves previous results by renaming the original PostgreSQL column, together with the capture state column when applicable. [The transaction](../../mp-backend/internal/migrations/apply.go) then adds a nullable column under the original name, rebuilds stored results and accepts the revision. A failed rebuild rolls back the DDL as well. Private archive columns remain in the physical model across restarts and later migrations. They have no editable field or record API key. After success, reload metadata and invalidate cached values for the previous revision even when field keys are unchanged.

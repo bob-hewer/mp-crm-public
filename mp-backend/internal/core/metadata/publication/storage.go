@@ -23,7 +23,7 @@ type Acceptance struct {
 	Apply                    func(context.Context, *metadata.Catalog, bool, string) error
 	Current                  func(context.Context) (string, error)
 	LegacyACL                func(context.Context) (map[string]metadata.ObjectACL, error)
-	PublishObjectDefinitions func(context.Context, *metadata.Catalog, string, access.Principal) error
+	PublishObjectDefinitions func(context.Context, *metadata.Catalog, string, access.Principal, ...metadata.RetypeConfirmation) error
 	PublishObjectACL         func(context.Context, *metadata.Catalog, string, access.Principal, string) error
 }
 

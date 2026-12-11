@@ -183,3 +183,80 @@ In a text template, a Numerator tag can appear alongside ordinary text and field
 The [existing reservation lifecycle](FIELDS.md) describes the creation draft, reuse on repeated previews and consumption on save. The [existing Expression state](#expression-templates) retains the assigned number across supported rebuilds. Keep allocation out of query planning, validation, previews and client-side recalculation. A client must never generate the next number from the visible list of records.
 
 The [Go query functions](QUERY_FILTERS_GO.md#functions-and-aggregation) currently evaluate numeric comparisons. They do not allocate sequence numbers or provide materialized Expression templates. The Numerator input contract concerns that subsequent integration. It imposes no specific tag appearance or text encoding on the editor.
+
+## Computed fields in Go
+
+The Go backend binds Expression, Lookup and Rollup to the same [typed program](GO_METADATA.md#field-expression-programs). A Lookup is a scalar path and a Rollup applies one aggregate to a collection. The compiler checks the path, calculation policy, result kind and dependencies during publication. It rejects cycles and bounds the expanded program to 4,096 nodes, including repeated uses of virtual inputs. An ordinary input with a formula rule keeps its declared column type and value when another expression reads it.
+
+The following fragment defines fields on a purchase with an existing single `customer` relation and numeric `qty` and `price` fields.
+
+```json
+{
+  "amount": {
+    "type": "expression",
+    "settings": {
+      "materialized": true,
+      "expressionTemplate": {"source": "{qty} * {price}"}
+    }
+  },
+  "caption": {
+    "type": "expression",
+    "settings": {"expressionTemplate": {"source": "Total {{ ROUND({amount}, 2) }}"}}
+  },
+  "address": {
+    "type": "lookup",
+    "settings": {
+      "materialized": true,
+      "calculation": {"path": "customer.address", "mode": "copy_on_relation_change"}
+    }
+  }
+}
+```
+
+With a reciprocal collection called `purchases`, the customer can have this field.
+
+```json
+{
+  "spent": {
+    "type": "rollup",
+    "settings": {
+      "materialized": true,
+      "calculation": {"path": "purchases.amount", "aggregate": "sum"}
+    }
+  }
+}
+```
+
+Use technical paths with up to two relation hops and a concrete target at each hop. A projected collection can have one plural hop. The Rollup setting accepts `sum`, `avg`, `min`, `max`, `count` and `count_distinct`. Numeric reductions require numeric inputs. The setting has no nested filter. See [function signatures and empty sets](QUERY_FILTERS_GO.md#functions-and-aggregation). The SQL compiler inlines virtual dependencies and reads stored dependencies from their columns, so an expression referencing a captured value sees that exact copy.
+
+### Storage and capture
+
+Omitting `settings.materialized` selects virtual evaluation. PostgreSQL evaluates the requested result in the current record query. A later read can produce another value even if the record itself has not changed. There is no historical snapshot. With `materialized: true`, the inferred result determines a typed column. A synchronized stored result still follows changes. Only the two capture policies retain historical inputs. [Changing a stored result type](GO_METADATA.md#confirming-a-change-of-stored-result-type) requires a confirmed migration, including when a virtual dependency changes type.
+
+| Lookup mode | Allowed storage | Select A with address X | Edit A to Y | Switch to B with address Z | Clear the link |
+| --- | --- | --- | --- | --- | --- |
+| `sync` (default) | Either | X | Y | Z | null |
+| `copy_once` | Stored | X | X | X | X |
+| `copy_on_relation_change` | Stored | X | X | Z | null |
+
+A missing link postpones the first capture. A complete path with a null source value captures null. The private JSONB state holds the ordered IDs of the path, including any intermediate record. Replacing either link changes the identity sequence. Saving an unrelated field or resubmitting the same link preserves the copy. Clearing and later restoring a link triggers a new capture in the relation-change mode. A single atomic save observes only the final graph.
+
+### Transaction and invalidation
+
+The [calculation plan](../../mp-backend/internal/postgres/computation.go) orders dependencies before consumers, including a stored field that supplies a snapshot during graph creation. After writing the graph and its audit values, the repository starts with the changed records. It follows relation bindings backwards in batches to find consumers. The previous and next inverse endpoints both participate, so moving a purchase removes its amount from one customer and adds it to the other. Deletion refreshes active incident records. Independent scalar imports refresh a page together inside the import savepoint.
+
+The repository writes changed results and capture state within the same transaction. A record affected only through a stored result gets one version increment without changing audit inputs. Calculation failure rolls back the write. A changed metadata revision currently rebuilds stored results synchronously under the publication lock. Existing capture identities prevent unrelated publications from refreshing copied values. On large installations, allow for the cost of scanning every affected table during publication. Deferred rebuilds and a pending-result flag are not implemented.
+
+### Reading from either API
+
+Use the existing [record routes](RECORDS.md#go-record-api) under `/api/web/records/{object}` and `/api/v1/records/{object}`. A detail GET, list, selected fields in POST `/query` and a successful record write all use the same projection. An example excerpt for quantity 2 and price 5.25 follows.
+
+```json
+{"values":{"amount":"10.50","caption":"Total 10.5","address":"X"}}
+```
+
+Decimal values use strings. Templates trim insignificant decimal zeros, display timestamps in UTC and insert an empty string for null. A calculated value is read-only. Exclude it from submitted record edits even when sending a client preview. Record queries can select these fields. The filter and sort path validators still require ordinary queryable attributes.
+
+The [read guard](../../mp-backend/internal/postgres/computation_access.go) checks the result and all transitive inputs, including the relation ID and any captured source. Local inputs use the current row's scope. Related inputs currently require read access across all rows of the target, since a single owner or group check on the origin cannot establish visibility of a whole collection or a former source. An unavailable calculation is omitted. Never interpret omission as null or zero.
+
+A future client should cache programs by metadata revision, discard results whose type changed and recompute only with authorized, complete inputs. A partially loaded list cannot establish a full Rollup. The current record endpoints return server results for persisted records. Local draft evaluation, ordinary employee program delivery and the confirmation dialog remain frontend integration work.

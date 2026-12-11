@@ -71,11 +71,12 @@ type RecordRepository struct {
 	models       *atomic.Pointer[recordModel]
 }
 type recordModel struct {
-	cat       *metadata.Catalog
-	defs      metadata.Definitions
-	projector *records.Projector
-	decoder   *records.CommandDecoder
-	retries   map[string]*atomic.Int64
+	calculations []calculationStep
+	cat          *metadata.Catalog
+	defs         metadata.Definitions
+	projector    *records.Projector
+	decoder      *records.CommandDecoder
+	retries      map[string]*atomic.Int64
 }
 
 func newRecordModel(c *metadata.Catalog) *recordModel {
@@ -84,7 +85,7 @@ func newRecordModel(c *metadata.Catalog) *recordModel {
 		retries[object] = new(atomic.Int64)
 	}
 	return &recordModel{
-		cat: c, defs: c.Definitions(), retries: retries,
+		cat: c, defs: c.Definitions(), retries: retries, calculations: calculationPlan(c),
 		projector: records.NewProjector(c),
 		decoder:   records.NewCommandDecoder(c),
 	}
@@ -370,6 +371,9 @@ func (r *RecordRepository) Delete(ctx context.Context, p iam.Principal, object, 
 			if err := t.bump(other); err != nil {
 				return err
 			}
+		}
+		if err := t.refreshComputations(incident); err != nil {
+			return err
 		}
 		if err := bumpRecordACLRevision(t.ctx, t.Tx); err != nil {
 			return err

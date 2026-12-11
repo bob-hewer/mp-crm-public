@@ -48,7 +48,7 @@ func (s *Service) PublishRoleDefinition(ctx context.Context, c *metadata.Catalog
 
 // PublishObjectDefinitions authorizes a browser definition save against the
 // previous publication while its lock is held, before the next digest is installed.
-func (s *Service) PublishObjectDefinitions(ctx context.Context, c *metadata.Catalog, expected string, p iam.Principal) error {
+func (s *Service) PublishObjectDefinitions(ctx context.Context, c *metadata.Catalog, expected string, p iam.Principal, retypes ...metadata.RetypeConfirmation) error {
 	if expected == "" {
 		return metadata.ErrRevisionConflict
 	}
@@ -66,10 +66,10 @@ func (s *Service) PublishObjectDefinitions(ctx context.Context, c *metadata.Cata
 			return records.ErrForbidden
 		}
 		return nil
-	})
+	}, retypes...)
 }
 
-func (s *Service) publishCatalog(ctx context.Context, c *metadata.Catalog, allowInstall bool, expected string, authorize func(context.Context, pgx.Tx) error) error {
+func (s *Service) publishCatalog(ctx context.Context, c *metadata.Catalog, allowInstall bool, expected string, authorize func(context.Context, pgx.Tx) error, retypes ...metadata.RetypeConfirmation) error {
 	reconcile := func(ctx context.Context, tx pgx.Tx, first bool) error {
 		if first && !allowInstall {
 			return errors.New("installed CRM schema is missing; restore the database")
@@ -119,11 +119,12 @@ func (s *Service) publishCatalog(ctx context.Context, c *metadata.Catalog, allow
 				return err
 			}
 		}
+		rebuild := first
 		if !first {
 			// A later edit may restore the same effective digest. A receipt must
 			// still see the intervening change of authorization.
 			var changed bool
-			if err := tx.QueryRow(ctx, `SELECT coalesce(definition->>'aclDigest','') <> $1 FROM mpcrm_data.publication_state WHERE singleton`, defs.ACLDigest).Scan(&changed); err != nil {
+			if err := tx.QueryRow(ctx, `SELECT coalesce(definition->>'aclDigest','') <> $1, digest <> $2 FROM mpcrm_data.publication_state WHERE singleton`, defs.ACLDigest, c.Digest()).Scan(&changed, &rebuild); err != nil {
 				return err
 			}
 			if changed {
@@ -135,9 +136,14 @@ func (s *Service) publishCatalog(ctx context.Context, c *metadata.Catalog, allow
 		if err := completeRolePublication(ctx, tx, c, expected, priorACLRevision); err != nil {
 			return err
 		}
+		if rebuild {
+			if err := rebuildComputations(ctx, tx, c); err != nil {
+				return err
+			}
+		}
 		return storeCatalogSources(ctx, tx, c)
 	}
-	err := schema.Publish(ctx, c, expected, migrations.Executor{Pool: s.sessionPool, Reconcile: reconcile}.Apply)
+	err := schema.Publish(ctx, c, expected, migrations.Executor{Pool: s.sessionPool, Reconcile: reconcile}.Apply, retypes...)
 	switch {
 	case !allowInstall && errors.Is(err, migrations.ErrMissingPublication):
 		return errors.New("installed CRM schema is missing; restore the database")

@@ -17,6 +17,7 @@ type Publication struct {
 	Definition      []byte
 	Expected        string
 	CheckTransition func(previous, next []byte) error
+	PrepareColumns  func(previous Model, definition []byte, next Model) ([]ColumnRename, error)
 }
 
 // Executor applies one publication and returns its committed digest.
@@ -24,7 +25,7 @@ type Executor func(context.Context, Publication) (string, error)
 
 // Publish projects, validates and submits an immutable catalog through the
 // migration executor. Only the executor can confirm the committed digest.
-func Publish(ctx context.Context, c *metadata.Catalog, expected string, execute Executor) error {
+func Publish(ctx context.Context, c *metadata.Catalog, expected string, execute Executor, confirmations ...metadata.RetypeConfirmation) error {
 	if c == nil {
 		return fmt.Errorf("%w: missing catalog", metadata.ErrInvalidChange)
 	}
@@ -43,7 +44,13 @@ func Publish(ctx context.Context, c *metadata.Catalog, expected string, execute 
 	if err != nil {
 		return fmt.Errorf("%w: %w", metadata.ErrInvalidChange, err)
 	}
-	digest, err := execute(ctx, Publication{Model: model, Definition: definition, Expected: expected, CheckTransition: checkCatalogChange})
+	digest, err := execute(ctx, Publication{
+		Model: model, Definition: definition, Expected: expected,
+		CheckTransition: checkCatalogChange,
+		PrepareColumns: func(previous Model, prior []byte, next Model) ([]ColumnRename, error) {
+			return prepareColumns(previous, prior, next, c, expected, confirmations)
+		},
+	})
 	if err != nil {
 		return err
 	}

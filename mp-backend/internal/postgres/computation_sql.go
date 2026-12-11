@@ -1,0 +1,241 @@
+package postgres
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/jackc/pgx/v5"
+
+	"mpcrm/internal/core/expressions/formula"
+	"mpcrm/internal/core/metadata"
+)
+
+// computationSQL executes only catalog-bound programs. The caller authorizes
+// access to the result. Stored dependencies are read from their columns, so a
+// captured lookup never becomes an accidental live lookup inside a formula.
+func computationSQL(c *metadata.Catalog, object, key, alias string) (string, string, error) {
+	calc, ok := c.Computation(object, key)
+	if !ok {
+		return "", "", formula.ErrInvalid
+	}
+	compiler := fieldSQL{catalog: c, outer: alias}
+	root := calc.Program.Root
+	row := pgx.Identifier{alias}.Sanitize()
+	field, _, _ := c.RecordField(object, key)
+	if field.Type == "lookup" {
+		path, err := c.CalculationPath(object, root.Path)
+		if err != nil {
+			return "", "", err
+		}
+		return compiler.scalar(row, path)
+	}
+	value, err := compiler.compile(object, row, root)
+	return value.sql, "NULL::jsonb", err
+}
+
+type fieldSQL struct {
+	catalog        *metadata.Catalog
+	outer          string
+	aliases, nodes int
+}
+
+func (c *fieldSQL) alias() string {
+	for {
+		c.aliases++
+		name := fmt.Sprintf("calc%d", c.aliases)
+		if name != c.outer {
+			return name
+		}
+	}
+}
+
+// Preserve quoting even if the session has nonstandard string settings.
+// This expression may be embedded in either a read or a rebuild statement.
+var calculationEscape = strings.NewReplacer(`\`, `\\`, `'`, `''`)
+
+type fieldTerm struct {
+	sql  string // scalar expression or a one-column SELECT for a collection
+	kind string
+}
+
+func (c *fieldSQL) compile(object, row string, n *formula.Instruction) (fieldTerm, error) {
+	// Acyclic virtual definitions can still expand exponentially when a
+	// dependency is referenced several times at every level.
+	c.nodes++
+	if c.nodes > metadata.MaxExpandedNodes {
+		return fieldTerm{}, fmt.Errorf("expanded computation too large: %w", formula.ErrInvalid)
+	}
+	switch n.Op {
+	case "number":
+		return fieldTerm{"E'" + calculationEscape.Replace(n.Value) + "'::numeric", "decimal"}, nil
+	case "text":
+		return fieldTerm{"E'" + calculationEscape.Replace(n.Value) + "'::text", "text"}, nil
+	case "field":
+		path, err := c.catalog.CalculationPath(object, n.Path)
+		if err != nil {
+			return fieldTerm{}, err
+		}
+		var sql string
+		if strings.HasSuffix(path.Kind, "[]") {
+			sql, err = c.collection(row, path)
+		} else {
+			sql, _, err = c.scalar(row, path)
+		}
+		return fieldTerm{sql, path.Kind}, err
+	}
+	values := make([]string, len(n.Args))
+	kinds := make([]string, len(n.Args))
+	for i, arg := range n.Args {
+		v, err := c.compile(object, row, arg)
+		if err != nil {
+			return fieldTerm{}, err
+		}
+		values[i], kinds[i] = v.sql, v.kind
+		if n.Op == "template" {
+			values[i] = templateText(v)
+		} else if v.kind == "integer" {
+			values[i] = "(" + v.sql + ")::numeric"
+		}
+	}
+	var sql string
+	switch n.Op {
+	case "template":
+		return fieldTerm{"(" + strings.Join(values, " || ") + ")", "text"}, nil
+	case "+", "-", "*":
+		sql = "(COALESCE(" + values[0] + ",0) " + n.Op + " COALESCE(" + values[1] + ",0))"
+	case "call":
+		switch n.Name {
+		case "ABS":
+			sql = "abs(" + values[0] + ")"
+		case "ROUND":
+			places := "0"
+			if len(values) > 1 {
+				places = "(" + values[1] + ")::integer"
+			}
+			sql = "round(" + values[0] + "," + places + ")"
+		default:
+			reduction, err := reductionSQL(n.Name, strings.TrimSuffix(kinds[0], "[]"))
+			if err != nil {
+				return fieldTerm{}, err
+			}
+			rows := values[0]
+			if !strings.HasSuffix(kinds[0], "[]") {
+				rows = "VALUES (" + strings.Join(values, "),(") + ")"
+			}
+			sql = "(SELECT " + reduction + " FROM (" + rows + ") AS inputs(value))"
+		}
+	default:
+		return fieldTerm{}, formula.ErrInvalid
+	}
+	return fieldTerm{sql, "decimal"}, nil
+}
+
+func templateText(v fieldTerm) string {
+	sql := v.sql
+	switch v.kind {
+	case "decimal":
+		sql = "trim_scale(" + sql + ")"
+	case "date":
+		sql = "to_char(" + sql + ",'YYYY-MM-DD')"
+	case "datetime":
+		sql = `rtrim(rtrim(to_char((` + sql + `) AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US'),'0'),'.') || 'Z'`
+	}
+	return "COALESCE((" + sql + ")::text,'')"
+}
+
+func calculationTable(object, alias string) string {
+	return "(SELECT o.* FROM " + objectTable(object) + " o LEFT JOIN " + lifecycle + " l ON l.id=o.id WHERE " + activeClause(object) + ") " + alias
+}
+
+// A scalar subquery over the whole to-one prefix yields SQL NULL when any
+// link is absent. In particular a missing link and a linked empty field have
+// different fingerprints, even when both result values are NULL.
+type fieldPrefix struct {
+	row, from, where string
+	ids              []string
+}
+
+func (p fieldPrefix) selectValue(value string) string {
+	if p.from == "" {
+		return value
+	}
+	return "(SELECT " + value + " FROM " + p.from + " WHERE " + p.where + ")"
+}
+
+func (c *fieldSQL) prefix(row string, steps []metadata.PathStep) fieldPrefix {
+	p := fieldPrefix{row: row}
+	for _, step := range steps {
+		target := c.alias()
+		table := calculationTable(step.Target, target)
+		condition := target + ".id=" + p.row + "." + attr(step.Link.Key)
+		if p.from == "" {
+			p.from, p.where = table, condition
+		} else {
+			p.from += " JOIN " + table + " ON " + condition
+		}
+		p.row = target
+		p.ids = append(p.ids, target+".id")
+	}
+	return p
+}
+
+func (c *fieldSQL) scalar(row string, path metadata.FieldPath) (string, string, error) {
+	p := c.prefix(row, path.Steps)
+	value := p.row + "." + attr(path.Attribute.Key)
+	// An ordinary column can have a formula rule, but readers still see
+	// its accepted value. Only a derived attribute expands into SQL.
+	if path.Attribute.Storage == "derived" {
+		calc, ok := c.catalog.Computation(path.Object, path.Attribute.Field)
+		if !ok {
+			return "", "", formula.ErrInvalid
+		}
+		if !calc.Stored {
+			v, err := c.compile(path.Object, p.row, calc.Program.Root)
+			if err != nil {
+				return "", "", err
+			}
+			value = v.sql
+		}
+	}
+	fingerprint := "NULL::jsonb"
+	if len(p.ids) > 0 {
+		fingerprint = p.selectValue("jsonb_build_array(" + strings.Join(p.ids, ",") + ")")
+	}
+	return p.selectValue(value), fingerprint, nil
+}
+
+func (c *fieldSQL) collection(row string, path metadata.FieldPath) (string, error) {
+	p := c.prefix(row, path.Steps)
+	if path.Attribute.Storage != "reference" {
+		list := queryList{operand: operand{kind: path.Kind, sql: p.selectValue(p.row + "." + attr(path.Attribute.Field))}}
+		return jsonListRows(list)
+	}
+	b, ok := c.catalog.RelationBinding(path.Object, path.Attribute.Field)
+	if !ok || b.TargetObject == "" {
+		return "", formula.ErrInvalid
+	}
+	member := c.alias()
+	value := member + ".id"
+	if path.Projection != nil {
+		var err error
+		value, _, err = c.scalar(member, *path.Projection)
+		if err != nil {
+			return "", err
+		}
+	}
+	owner := p.selectValue(p.row + ".id")
+	from := calculationTable(b.TargetObject, member)
+	if b.OwnerCardinality == "many" {
+		edge := c.alias()
+		source, target := "source_id", "target_id"
+		if b.Reversed {
+			source, target = target, source
+		}
+		from += " JOIN " + edgeTable(b.OwnerObject, b.OwnerField) + " " + edge + " ON " + edge + "." + target + "=" + member + ".id"
+		return "SELECT " + value + " FROM " + from + " WHERE " + edge + "." + source + "=" + owner, nil
+	}
+	if !b.Reversed {
+		return "", formula.ErrInvalid
+	}
+	return "SELECT " + value + " FROM " + from + " WHERE " + member + "." + attr(b.OwnerField+"Id") + "=" + owner, nil
+}

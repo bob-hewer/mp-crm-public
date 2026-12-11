@@ -227,7 +227,15 @@ func browserSchemas() map[string]obj {
 		}),
 		"Login":        object([]string{"login", "password"}, obj{"login": str, "password": str}),
 		"Registration": object([]string{"login", "password"}, obj{"login": str, "password": str, "invitationKey": str}),
-		"Publication":  object([]string{"revision", "objects"}, obj{"revision": str, "objects": obj{"type": "object", "additionalProperties": obj{"type": "object"}}}),
+		"Publication": object([]string{"revision", "objects"}, obj{
+			"revision": str, "objects": obj{"type": "object", "additionalProperties": obj{"type": "object"}},
+			"retypes": obj{"type": "array", "minItems": 1, "uniqueItems": true, "items": ref("RetypeConfirmation")},
+		}),
+		"RetypeConfirmation": obj{"type": "object", "additionalProperties": false,
+			"description": "Confirm an irreversible change of a stored calculation result at the submitted revision. The old column is archived. Review the old and new result types before confirming.",
+			"required":    []string{"object", "field", "from", "to", "irreversible"},
+			"properties":  obj{"object": str, "field": str, "from": str, "to": str, "irreversible": obj{"const": true}},
+		},
 		"RoleDefinition": object([]string{"revision", "definition"}, obj{"revision": str, "definition": object([]string{"objects", "admin", "files"}, obj{
 			"objects": object([]string{"ownerField", "actions"}, obj{"ownerField": str, "actions": obj{"type": "object", "additionalProperties": str}}),
 			"admin":   obj{"type": "object", "additionalProperties": obj{"type": "object", "additionalProperties": obj{"type": "boolean"}}},
