@@ -23,7 +23,14 @@ func (r *RecordRepository) WriteGraph(ctx context.Context, p iam.Principal, g *r
 		return nil, records.ErrInvalid
 	}
 	var rows map[records.Ref]records.Row
-	err := r.runMutation(ctx, p, g.Root().Ref().Object, func(t *recordTx) error { var err error; rows, err = t.persistGraph(g, true); return err })
+	err := r.runMutation(ctx, p, g.Root().Ref().Object, func(t *recordTx) error {
+		saved, err := t.persistGraph(g)
+		if err != nil {
+			return err
+		}
+		rows, err = t.readGraph(saved)
+		return err
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -89,7 +96,9 @@ func (t *recordTx) workingGraph(input *records.Graph) (*records.Graph, error) {
 	return result, nil
 }
 
-func (t *recordTx) persistGraph(input *records.Graph, refreshAll bool) (map[records.Ref]records.Row, error) {
+// Return the graph after rules have run. The caller owns the response
+// projection and must check read access even when no response is needed.
+func (t *recordTx) persistGraph(input *records.Graph) (*records.Graph, error) {
 	if input.Revision() != t.cat.Digest() {
 		return nil, records.ErrConflict
 	}
@@ -189,34 +198,30 @@ func (t *recordTx) persistGraph(input *records.Graph, refreshAll bool) (map[reco
 			return nil, err
 		}
 	}
+	if done := t.rules.Committed; done != nil {
+		t.afterCommit = append(t.afterCommit, func() { done(t.actor, root) })
+	}
+	return graph, nil
+}
+
+func (t *recordTx) readGraph(graph *records.Graph) (map[records.Ref]records.Row, error) {
 	out := map[records.Ref]records.Row{}
-	if refreshAll {
-		byObject := map[string][]string{}
-		for _, node := range graph.Records() {
-			ref := node.Ref()
-			byObject[ref.Object] = append(byObject[ref.Object], ref.ID)
-		}
-		for object, ids := range byObject {
-			rows, err := t.readMany(object, ids)
-			if err != nil {
-				return nil, err
-			}
-			if len(rows) != len(ids) {
-				return nil, records.ErrNotFound
-			}
-			for _, row := range rows {
-				out[records.Ref{Object: object, ID: row.ID}] = row
-			}
-		}
-	} else {
-		row, err := t.read(root)
+	byObject := map[string][]string{}
+	for _, node := range graph.Records() {
+		ref := node.Ref()
+		byObject[ref.Object] = append(byObject[ref.Object], ref.ID)
+	}
+	for object, ids := range byObject {
+		rows, err := t.readMany(object, ids)
 		if err != nil {
 			return nil, err
 		}
-		out[root] = row
-	}
-	if done := t.rules.Committed; done != nil {
-		t.afterCommit = append(t.afterCommit, func() { done(t.actor, root) })
+		if len(rows) != len(ids) {
+			return nil, records.ErrNotFound
+		}
+		for _, row := range rows {
+			out[records.Ref{Object: object, ID: row.ID}] = row
+		}
 	}
 	return out, nil
 }

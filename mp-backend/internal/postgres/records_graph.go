@@ -101,10 +101,10 @@ func (r *RecordRepository) save(ctx context.Context, p iam.Principal, root recor
 		if err != nil {
 			return err
 		}
-		rows, err := t.persistGraph(g, false)
-		if err == nil {
-			result = rows[root]
+		if _, err := t.persistGraph(g); err != nil {
+			return err
 		}
+		result, err = t.read(root)
 		return err
 	})
 	if err != nil {

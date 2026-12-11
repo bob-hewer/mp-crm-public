@@ -75,12 +75,9 @@ func (r *RecordRepository) ChangeLink(ctx context.Context, p iam.Principal, obje
 			if err = graph.EditMembership(anchor, field, target, add); err != nil {
 				return err
 			}
-			out, err := t.persistGraph(graph, false)
-			if err != nil {
+			if _, err := t.persistGraph(graph); err != nil {
 				return err
 			}
-			row = out[anchor]
-			return nil
 		}
 		row, err = t.read(anchor)
 		return err
