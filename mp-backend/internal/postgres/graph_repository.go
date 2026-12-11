@@ -19,11 +19,11 @@ func (r *RecordRepository) WithGraphRules(rules records.GraphRules) *RecordRepos
 // WriteGraph has its own commit boundary. HTTP commands inside Replay use
 // persistGraph within the owning transaction, including receipt persistence.
 func (r *RecordRepository) WriteGraph(ctx context.Context, p iam.Principal, g *records.Graph) (map[records.Ref]records.Row, error) {
-	if g == nil || r.transaction != nil {
+	if g == nil || g.Root() == nil || r.transaction != nil {
 		return nil, records.ErrInvalid
 	}
 	var rows map[records.Ref]records.Row
-	err := r.runMutation(ctx, p, func(t *recordTx) error { var err error; rows, err = t.persistGraph(g, true); return err })
+	err := r.runMutation(ctx, p, g.Root().Ref().Object, func(t *recordTx) error { var err error; rows, err = t.persistGraph(g, true); return err })
 	if err != nil {
 		return nil, err
 	}

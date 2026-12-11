@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/fstest"
 	"testing/synctest"
@@ -312,20 +313,57 @@ func TestRecordRetryStopsAtTransactionBoundary(t *testing.T) {
 			{"publication after commit", &rolePublicationError{cause: serialization}, 1},
 		} {
 			var calls int
-			err := retryRecordTransaction(t.Context(), func() error { calls++; return tc.failure })
+			err := retryRecordTransaction(t.Context(), nil, func(bool) error { calls++; return tc.failure })
 			if calls != tc.attempts || err != tc.failure {
 				t.Fatalf("%s: attempts=%d, err=%v", tc.name, calls, err)
 			}
 		}
 		ctx, cancel := context.WithCancel(t.Context())
 		var calls int
-		err := retryRecordTransaction(ctx, func() error {
+		var retries atomic.Int64
+		err := retryRecordTransaction(ctx, &retries, func(bool) error {
 			calls++
 			cancel()
 			return serialization
 		})
-		if calls != 1 || !errors.Is(err, context.Canceled) {
+		if calls != 1 || !errors.Is(err, context.Canceled) || retries.Load() != 0 {
 			t.Fatalf("cancelled retry: attempts=%d, err=%v", calls, err)
+		}
+	})
+}
+
+func TestRecordRetrySharesIndexPreferenceOnlyDuringSerializationRetries(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var retries atomic.Int64
+		done := make(chan error, 1)
+		go func() {
+			first := true
+			done <- retryRecordTransaction(t.Context(), &retries, func(indexed bool) error {
+				if first {
+					first = false
+					if indexed {
+						return errors.New("unexpected preference before a conflict")
+					}
+					return &pgconn.PgError{Code: "40001"}
+				}
+				if !indexed {
+					return errors.New("retry ignored a serialization failure")
+				}
+				return nil
+			})
+		}()
+		synctest.Wait()
+		err := retryRecordTransaction(t.Context(), &retries, func(indexed bool) error {
+			if !indexed {
+				t.Fatal("overlapping writer ignored the pending retry")
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := <-done; err != nil || retries.Load() != 0 {
+			t.Fatal(err, retries.Load())
 		}
 	})
 }

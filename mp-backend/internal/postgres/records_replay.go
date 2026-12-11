@@ -75,9 +75,9 @@ func (r *RecordRepository) ReplayDraft(ctx context.Context, p iam.Principal, ref
 func (r *RecordRepository) replayRecord(ctx context.Context, p iam.Principal, cmd records.ReplayCommand, execute records.Mutation) (records.MutationResponse, drafts.Outcome, error) {
 	var result records.MutationResponse
 	outcome := drafts.RolledBack
-	err := retryRecordTransaction(ctx, func() error {
+	err := retryRecordTransaction(ctx, r.retryCounter(cmd.Object), func(preferIndexes bool) error {
 		var readyToCommit bool
-		err := r.runOnce(ctx, p, func(t *recordTx) error {
+		err := r.runOnce(ctx, p, preferIndexes, func(t *recordTx) error {
 			var err error
 			result, err = t.replay(cmd, execute)
 			readyToCommit = err == nil

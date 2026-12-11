@@ -67,6 +67,8 @@ The repository validates the published endpoints, field values and target types.
 
 PostgreSQL can reject independent writes when serializable transactions read overlapping index pages. For standalone record mutations and replay-protected commands, the repository retries a server-reported serialization failure or deadlock in a fresh serializable transaction. It rebuilds the operation from the original command, checks the current permissions and expected versions, and waits between attempts outside the connection pool. A command has at most seven attempts including the first; persistent contention returns a conflict. An obsolete record version still fails. A lost commit reply and a failure publishing permissions after commit do not trigger this automatic retry.
 
+A sequential scan can make a serializable transaction track reads of an entire table, even when a command targets a single ID. While a serialization retry is pending, writers of the same root object type in this process and catalog revision ask PostgreSQL to prefer index scans and plan with the supplied parameters. This also covers new writers that overlap the retry. These settings are local to the write transaction. Reads, unrelated root types and subsequent writes after contention subsides use the ordinary planner settings.
+
 Names of relation targets are derived from the current title field during reads. On write send a single link ID (and `ParentType` for a polymorphic link), or a collection of items containing `id` and, where required, `parentType`. Linked display names and audit fields cannot be authored in this payload. An ordinary compound value such as currency must be supplied or cleared as a whole.
 
 ### Editing a graph in Go

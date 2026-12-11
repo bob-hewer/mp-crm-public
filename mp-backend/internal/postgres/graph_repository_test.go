@@ -226,6 +226,10 @@ CREATE FUNCTION fail_first_commit() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
  IF nextval('reject_first') = 1 THEN
    RAISE EXCEPTION 'serialization failure' USING ERRCODE = '40001';
+ ELSIF current_setting('transaction_isolation') <> 'serializable'
+    OR current_setting('plan_cache_mode') <> 'force_custom_plan'
+    OR current_setting('enable_seqscan') <> 'off' THEN
+   RAISE EXCEPTION 'unexpected isolation or planner settings during retry';
  END IF;
  RETURN NULL;
 END $$;

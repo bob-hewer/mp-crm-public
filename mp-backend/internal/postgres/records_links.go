@@ -15,7 +15,7 @@ func (r *RecordRepository) ChangeLink(ctx context.Context, p iam.Principal, obje
 		return records.Row{}, records.ErrInvalid
 	}
 	var row records.Row
-	err := r.runMutation(ctx, p, func(t *recordTx) error {
+	err := r.runMutation(ctx, p, object, func(t *recordTx) error {
 		if err := t.allow(object, "update"); err != nil {
 			return err
 		}

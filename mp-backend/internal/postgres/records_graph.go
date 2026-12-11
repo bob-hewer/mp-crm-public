@@ -96,7 +96,7 @@ func (r *RecordRepository) save(ctx context.Context, p iam.Principal, root recor
 		return records.Row{}, records.ErrInvalid
 	}
 	var result records.Row
-	err := r.runMutation(ctx, p, func(t *recordTx) error {
+	err := r.runMutation(ctx, p, root.Object, func(t *recordTx) error {
 		g, err := records.CommandGraph(t.cat, records.Node{Object: root.Object, ID: root.ID, Version: cmd.Version, Values: cmd.Values}, cmd.Related)
 		if err != nil {
 			return err

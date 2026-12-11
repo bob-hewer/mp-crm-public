@@ -75,10 +75,19 @@ type recordModel struct {
 	defs      metadata.Definitions
 	projector *records.Projector
 	decoder   *records.CommandDecoder
+	retries   map[string]*atomic.Int64
 }
 
 func newRecordModel(c *metadata.Catalog) *recordModel {
-	return &recordModel{c, c.Definitions(), records.NewProjector(c), records.NewCommandDecoder(c)}
+	retries := make(map[string]*atomic.Int64)
+	for object := range c.RecordObjects() {
+		retries[object] = new(atomic.Int64)
+	}
+	return &recordModel{
+		cat: c, defs: c.Definitions(), retries: retries,
+		projector: records.NewProjector(c),
+		decoder:   records.NewCommandDecoder(c),
+	}
 }
 
 // PrepareRecordModel runs under the catalog publisher's activation lock,
@@ -134,36 +143,50 @@ func (r *RecordRepository) run(ctx context.Context, p iam.Principal, op func(*re
 	if r.transaction != nil {
 		return op(r.transaction)
 	}
-	return recordError(r.runOnce(ctx, p, op))
+	return recordError(r.runOnce(ctx, p, false, op))
 }
 
 const maxRecordAttempts = 7
 
-func retryableRecordFailure(err error) bool {
-	var cause *pgconn.PgError
-	return errors.As(err, &cause) && (cause.Code == "40001" || cause.Code == "40P01")
+func (r *RecordRepository) retryCounter(object string) *atomic.Int64 {
+	if model := r.models.Load(); model != nil {
+		return model.retries[object]
+	}
+	return nil
 }
 
 // A graph or record mutation can be rebuilt from its command after PostgreSQL
 // aborts it. A nested mutation belongs to the enclosing replay or bulk transaction.
 // Other run callers can consume streams or accumulate results across SQL reads.
-func (r *RecordRepository) runMutation(ctx context.Context, p iam.Principal, op func(*recordTx) error) error {
+func (r *RecordRepository) runMutation(ctx context.Context, p iam.Principal, object string, op func(*recordTx) error) error {
 	if r.transaction != nil {
 		return op(r.transaction)
 	}
-	err := retryRecordTransaction(ctx, func() error { return r.runOnce(ctx, p, op) })
+	err := retryRecordTransaction(ctx, r.retryCounter(object), func(preferIndexes bool) error {
+		return r.runOnce(ctx, p, preferIndexes, op)
+	})
 	return recordError(err)
 }
 
-func retryRecordTransaction(ctx context.Context, run func() error) error {
+func retryRecordTransaction(ctx context.Context, retries *atomic.Int64, run func(bool) error) error {
+	var signaled bool
 	for attempt := 1; ; attempt++ {
-		err := run()
-		if attempt == maxRecordAttempts || !retryableRecordFailure(err) {
+		err := run(retries != nil && retries.Load() > 0)
+		var cause *pgconn.PgError
+		if attempt == maxRecordAttempts || !errors.As(err, &cause) || (cause.Code != "40001" && cause.Code != "40P01") {
 			return err
+		}
+		// Include new writers of this root type while a failed command is
+		// backing off. Otherwise they can repeatedly scan the entire table
+		// and invalidate even an indexed retry.
+		if cause.Code == "40001" && retries != nil && !signaled {
+			retries.Add(1)
+			defer retries.Add(-1)
+			signaled = true
 		}
 		// Desynchronize writers contending on the same predicate. No connection
 		// or locks are held while waiting for the next serializable snapshot.
-		window := (5 * time.Millisecond) << (attempt - 1)
+		window := (3 * time.Millisecond) << (attempt - 1)
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
@@ -172,7 +195,7 @@ func retryRecordTransaction(ctx context.Context, run func() error) error {
 	}
 }
 
-func (r *RecordRepository) runOnce(ctx context.Context, p iam.Principal, op func(*recordTx) error) error {
+func (r *RecordRepository) runOnce(ctx context.Context, p iam.Principal, preferIndexes bool, op func(*recordTx) error) error {
 	var t *recordTx
 	err := pgx.BeginTxFunc(ctx, r.pool, pgx.TxOptions{IsoLevel: pgx.Serializable}, func(tx pgx.Tx) error {
 		digest, err := migrations.RecordPublication(ctx, tx)
@@ -186,6 +209,13 @@ func (r *RecordRepository) runOnce(ctx context.Context, p iam.Principal, op func
 		model := r.modelFor(c)
 		if model == nil {
 			return records.ErrUnavailable
+		}
+		if preferIndexes {
+			// Sequential scans take relation-wide SIREAD locks. Replan with
+			// the actual IDs so a cached generic plan cannot defeat the hint.
+			if _, err := tx.Exec(ctx, "SET LOCAL plan_cache_mode = force_custom_plan; SET LOCAL enable_seqscan = off"); err != nil {
+				return err
+			}
 		}
 		t = &recordTx{rolePublisher: r.publishRoles != nil, Tx: tx, ctx: ctx, recordModel: model, actor: p, rules: r.rules, permissions: make(map[[2]string]bool), decisions: make(map[string]metadata.RecordAccess)}
 		return op(t)
@@ -287,7 +317,7 @@ func (r *RecordRepository) Delete(ctx context.Context, p iam.Principal, object, 
 	if !records.ValidID(id) || version < 1 {
 		return records.ErrInvalid
 	}
-	return r.runMutation(ctx, p, func(t *recordTx) error {
+	return r.runMutation(ctx, p, object, func(t *recordTx) error {
 		if err := t.allow(object, "delete"); err != nil {
 			return err
 		}
