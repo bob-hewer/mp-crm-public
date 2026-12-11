@@ -8,6 +8,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"flag"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -17,6 +19,8 @@ import (
 	"testing"
 	"time"
 )
+
+var services = flag.Bool("services", false, "run process tests requiring PostgreSQL and Redis")
 
 // The test executable has the same entry point as mpcrm, including when a
 // detached parent re-execs itself. This also instruments the child under -race.
@@ -92,10 +96,11 @@ func statusResult(t *testing.T, raw string) statusData {
 }
 
 func TestCobraLocalActionsNeedNoRuntime(t *testing.T) {
+	t.Setenv("MPCRM_ENV_FILE", filepath.Join(t.TempDir(), "missing.env"))
 	dir := filepath.Join(t.TempDir(), "never-created")
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	for _, args := range [][]string{nil, {"--help"}, {"help", "echo"}, {"completion", "bash"}, {"--version"}, {"__complete", "ec"}} {
+	for _, args := range [][]string{nil, {"--help"}, {"help", "echo"}, {"help", "postgres", "status"}, {"help", "redis", "status"}, {"completion", "bash"}, {"--version"}, {"__complete", "ec"}} {
 		if out := expectExit(t, ctx, dir, 0, args...); strings.TrimSpace(out) == "" {
 			t.Fatalf("no output: %v", args)
 		}
@@ -106,6 +111,23 @@ func TestCobraLocalActionsNeedNoRuntime(t *testing.T) {
 	}
 	if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("local action created runtime: %v", err)
+	}
+}
+
+func TestStartupRequiresServerConfiguration(t *testing.T) {
+	t.Setenv("MPCRM_ENV_FILE", filepath.Join(t.TempDir(), "missing.env"))
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	out := expectExit(t, ctx, dir, 1, "start")
+	if strings.TrimSpace(out) == "" {
+		t.Fatal("missing startup diagnostic")
+	}
+	if got := expectExit(t, ctx, dir, 0, "status"); got != "Server is not running\n" {
+		t.Fatal(got)
 	}
 }
 
@@ -131,6 +153,9 @@ func TestStatusDuringStartup(t *testing.T) {
 }
 
 func TestDetachedLifecycleAndClientSignals(t *testing.T) {
+	if !*services {
+		t.Skip("requires -services and configured PostgreSQL and Redis")
+	}
 	// Keep sockaddr_un short regardless of the length of t.Name() or the checkout.
 	dir, err := os.MkdirTemp("", "mp-cli-")
 	if err != nil {
@@ -186,6 +211,20 @@ func TestDetachedLifecycleAndClientSignals(t *testing.T) {
 	snapshot := statusResult(t, status)
 	if snapshot.InstanceID == "" || snapshot.ApplicationState != "ready" || snapshot.PID <= 0 || snapshot.ProtocolVersion != 3 {
 		t.Fatalf("unexpected status: %s", status)
+	}
+
+	for _, service := range []string{"postgres", "redis"} {
+		raw := expectExit(t, ctx, dir, 0, "--output", "ndjson", service, "status")
+		lines := strings.Split(strings.TrimSpace(raw), "\n")
+		var result struct {
+			Type     string
+			ExitCode *int
+			Data     struct{ Connected bool }
+		}
+		if err := json.Unmarshal([]byte(lines[len(lines)-1]), &result); err != nil ||
+			result.Type != "result" || result.ExitCode == nil || *result.ExitCode != 0 || !result.Data.Connected {
+			t.Fatalf("%s status: %q", service, raw)
+		}
 	}
 
 	// Each request gets fresh Cobra flags and its own output stream.
@@ -271,6 +310,9 @@ func processExited(pid int) bool {
 }
 
 func TestForegroundSignalDrainsProcess(t *testing.T) {
+	if !*services {
+		t.Skip("requires -services and configured PostgreSQL and Redis")
+	}
 	dir, err := os.MkdirTemp("", "mp-cli-")
 	if err != nil {
 		t.Fatal(err)
@@ -313,5 +355,44 @@ func TestForegroundSignalDrainsProcess(t *testing.T) {
 		if err != nil || info.Mode().Perm() != mode {
 			t.Fatalf("unexpected %s permissions: %v, %v", file, info, err)
 		}
+	}
+}
+
+// Startup must release the control socket and instance lock even when a later
+// dependency fails after a previous one connected successfully.
+func TestStartupFailureReleasesInstance(t *testing.T) {
+	if !*services {
+		t.Skip("requires -services and configured PostgreSQL and Redis")
+	}
+	for _, key := range []string{"DB_PASSWORD", "REDIS_PASSWORD", "HTTP_PORT"} {
+		t.Run(key, func(t *testing.T) {
+			dir, err := os.MkdirTemp("", "mp-init-")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer os.RemoveAll(dir)
+			const marker = "wrong-private-test-value"
+			if key == "HTTP_PORT" {
+				listener, err := net.Listen("tcp", "127.0.0.1:0")
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer listener.Close()
+				t.Setenv("HTTP_HOST", "127.0.0.1")
+				t.Setenv(key, strconv.Itoa(listener.Addr().(*net.TCPAddr).Port))
+			} else {
+				t.Setenv(key, marker)
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			defer cancel()
+			out := expectExit(t, ctx, dir, 1, "start")
+			expected := map[string]string{"DB_PASSWORD": "PostgreSQL is unavailable", "REDIS_PASSWORD": "Redis is unavailable", "HTTP_PORT": "listen for HTTP"}
+			if !strings.Contains(out, expected[key]) || strings.Contains(out, marker) {
+				t.Fatalf("missing or unsafe startup diagnostic for %s", key)
+			}
+			if out := expectExit(t, ctx, dir, 0, "status"); out != "Server is not running\n" {
+				t.Fatal(out)
+			}
+		})
 	}
 }

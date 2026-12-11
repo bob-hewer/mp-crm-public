@@ -6,6 +6,8 @@ MP CRM is a metadata-driven application. Factory and custom objects share record
 
 The Go backend serves operator commands over a local Unix socket. Service modules own their Cobra command factories. App builds a lightweight client tree or, on foreground startup, constructs the services and owns their lifetime. In the [Go development container](../mp-backend/README.md#development-container), the Go service is named `server`. PostgreSQL (`db`) and Redis (`redis`) run in separate containers. The one-shot `install` service verifies startup.
 
+The Go [server startup](../mp-backend/README.md#server-configuration-and-http) opens authenticated PostgreSQL and Redis clients and a separate TCP HTTP listener. The `api` package owns HTTP. Operator commands stay on the private Unix socket. The TCP listener currently has no application routes.
+
 ### Python/Vue release stack
 
 The [Vue application](../app/client/src/bootstrap/main.ts) uses typed HTTP adapters for server state. The [Caddy web service](architecture/API.md#browser-entry-point) serves the built application and forwards API traffic to the backend. The [FastAPI process](../app/server/src/mp_crm/bootstrap/application.py) mounts HTTP and live routes and assembles application services. The services own permissions and domain commands, while persistence adapters and database constraints enforce storage and transaction contracts.

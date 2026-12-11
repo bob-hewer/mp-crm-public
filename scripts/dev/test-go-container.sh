@@ -10,6 +10,7 @@ export COMPOSE_PROJECT_NAME="${project,,}"
 
 # Only the disposable project may supply ports, credentials and Compose options.
 unset DB_HOST DB_PORT DB_USER DB_NAME DB_PASSWORD REDIS_HOST REDIS_PORT REDIS_PASSWORD
+unset MPCRM_ENV_FILE HTTP_HOST HTTP_PORT HTTP_PUBLISH_PORT
 unset POSTGRES_PORT REDIS_PUBLISH_PORT COMPOSE_FILE COMPOSE_ENV_FILES COMPOSE_PROFILES
 compose=(docker compose --env-file "$fixture/.env" -p "$COMPOSE_PROJECT_NAME" -f "$fixture/docker-compose.yaml")
 started=false
@@ -64,6 +65,7 @@ REDIS_PORT=6379
 REDIS_PASSWORD=fixture-redis-password
 POSTGRES_PORT=0
 REDIS_PUBLISH_PORT=0
+HTTP_PUBLISH_PORT=0
 ENV
 "${compose[@]}" config --format json >"$temporary/compose.json"
 go_image=$(python3 -I - "$temporary/compose.json" "$COMPOSE_PROJECT_NAME" <<'PY'
@@ -81,11 +83,11 @@ assert image == services["install"]["image"] and image.startswith(project + "-")
 assert image not in {services["db"]["image"], services["redis"]["image"]}, "unexpected data service image"
 for volume in cfg["volumes"].values():
     assert not volume.get("external") and volume["name"].startswith(project + "_"), "shared volume"
-for name, target in (("db", 5432), ("redis", 6379)):
+for name, target in (("db", 5432), ("redis", 6379), ("server", 3300)):
     ports = services[name]["ports"]
     assert len(ports) == 1 and ports[0]["target"] == target, f"unexpected {name} ports"
     assert ports[0]["host_ip"] == "127.0.0.1" and str(ports[0].get("published", "0")) == "0", "unsafe port"
-assert all(not services[name].get("ports") for name in ("server", "install")), "unexpected Go port"
+assert not services["install"].get("ports"), "unexpected installer port"
 print(image)
 PY
 )
@@ -233,7 +235,52 @@ docker run --rm --network none --user crm --entrypoint sh "$server_image" -ec '
     go mod verify
     go test -mod=readonly ./...
 '
+# These process tests start a second daemon with its own test socket. A
+# one-shot container gives it an independent TCP port namespace and access
+# to the same fixture databases without publishing another host port.
+"${compose[@]}" run --rm --no-deps -T --user crm --entrypoint sh server -ec '
+    GOPROXY=off go test -count=1 -mod=readonly ./cmd -services
+'
+address=$("${compose[@]}" port server 3300)
+python3 -I - "$address" <<'PYTHON'
+import http.client
+import sys
+host, port = sys.argv[1].rsplit(":", 1)
+assert host == "127.0.0.1"
+for method, path in (("GET", "/"), ("POST", "/command")):
+    connection = http.client.HTTPConnection(host, int(port), timeout=3)
+    try:
+        connection.request(method, path)
+        assert connection.getresponse().status == 404, path
+    finally:
+        connection.close()
+PYTHON
+
+# Status runs a fresh authenticated probe. An outage must not replay a cached
+# success, and the same running daemon must recover when the service returns.
+check_connection() {
+    server mpcrm --output ndjson "$1" status | python3 -I -c '
+import json, sys
+result = [json.loads(line) for line in sys.stdin][-1]
+assert result["type"] == "result" and result["exitCode"] == 0 and result["data"]["connected"] is True
+'
+}
 first_identity=$(identity)
+for pair in db:postgres redis:redis; do
+    service=${pair%:*}
+    command=${pair#*:}
+    check_connection "$command"
+    "${compose[@]}" stop "$service"
+    if server mpcrm "$command" status >"$temporary/connection.log" 2>&1; then
+        fail "$command reported connected during an outage"
+    fi
+    grep -Fq "${command^^}_UNAVAILABLE" "$temporary/connection.log" || fail "wrong failure for $command"
+    "${compose[@]}" start "$service"
+    wait_healthy "$service"
+    check_connection "$command"
+done
+[[ $(identity) == "$first_identity" ]] || fail "daemon restarted during a dependency outage"
+data_identity=$(data_processes)
 [[ $(sql fixture-pg-password -c 'SELECT pg_get_userbyid(datdba) = current_user AND NOT rolsuper FROM pg_database, pg_roles WHERE datname = current_database() AND rolname = current_user') == t ]] ||
     fail "configured login must own its database without superuser privileges"
 if sql wrong-password -c 'SELECT 1' >"$temporary/pg-auth.log" 2>&1; then

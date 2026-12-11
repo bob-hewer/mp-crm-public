@@ -1,6 +1,6 @@
 # MP CRM Go control interface
 
-One `mpcrm` binary runs the application or sends a command to a running instance over a private Unix socket. Linux and WSL are supported. Starting the process opens its control interface. It does not start business workers, run migrations, or require PostgreSQL, Redis, S3 or Compose.
+One `mpcrm` binary runs the application or sends a command to a running instance over a private Unix socket. Linux and WSL are supported. Server startup requires working PostgreSQL and Redis connections and a free HTTP port. Help, completion and offline status work without credentials or network services. No business workers or migrations start.
 
 ## Development container
 
@@ -12,6 +12,8 @@ From the **repository root**, copy `.env.example` to `.env` only if you do not a
 docker compose up -d
 docker compose ps -a
 docker compose exec server mpcrm status
+docker compose exec server mpcrm postgres status
+docker compose exec server mpcrm redis status
 docker compose exec server mpcrm echo -t hello -n 1
 docker compose restart server
 docker compose down
@@ -22,6 +24,22 @@ Compose runs four containers in one project. The one-shot `install` approves the
 When replacing the former combined `backend` service, stop it with `docker compose down --remove-orphans` in the same project before starting the new services. Leave out `-v` to retain named volumes. This checkout initializes PostgreSQL 19 on a fresh PostgreSQL data volume. It does not migrate PostgreSQL 18 data or erase an existing cluster on startup. If an older database must be retained, migrate it separately before switching major versions. Redis continues to use its existing data volume.
 
 After editing Go code or container scripts, run `docker compose up -d --build`. A restart alone reuses the installed image. This development version has no database migrations or rollback procedure. The installer rejects previously applied revisions. Compose may already have stopped the previous backend during replacement. To recover, restore the last working source and run `docker compose up -d --build` again.
+
+### Server configuration and HTTP
+
+Only the daemon reads configuration. Native runs from the checkout root or `mp-backend/` load the root `.env` when present. To start from another directory, set `MPCRM_ENV_FILE` to an explicit file or export the settings. Process environment values take precedence. An explicitly empty required variable or a missing explicitly selected file fails startup. Compose supplies the same values through the environment and does not mount a secrets file.
+
+| Setting | Meaning |
+| --- | --- |
+| `DB_HOST`, `DB_PORT` | PostgreSQL endpoint, defaults to `db:5432` |
+| `DB_NAME`, `DB_USER`, `DB_PASSWORD` | Required database and login |
+| `REDIS_HOST`, `REDIS_PORT`, `REDIS_PASSWORD` | Redis endpoint defaults to `redis:6379`. The password is required |
+| `HTTP_HOST`, `HTTP_PORT` | Native HTTP listener, defaults to `127.0.0.1:3300` |
+| `HTTP_PUBLISH_PORT` | Compose host port, defaults to `HTTP_PORT`. `0` requests an available port |
+
+Compose binds HTTP on the container interface and publishes it only on host loopback. With defaults, `curl -i http://127.0.0.1:3300/` returns **404**. The HTTP listener has no application routes yet. The control socket is separate, and CLI commands cannot be invoked through the TCP port.
+
+`mpcrm postgres status` and `mpcrm redis status` probe the running daemon's clients on each invocation. A failed probe exits nonzero. `mpcrm status` reports the lifecycle of the daemon itself. The [application startup code](internal/app/services.go) connects the services and starts HTTP before serving CLI requests. The [api package](internal/api/server.go) owns listening and HTTP shutdown. PostgreSQL and Redis own their clients and Cobra commands.
 
 ### Custom files and persistent data
 
@@ -65,7 +83,7 @@ mpcrm status
 
 Add the export to your shell profile if needed in new terminals. For a build that stays in the checkout, use `go build -o bin/mpcrm ./cmd` and run `./bin/mpcrm`.
 
-Run `mpcrm start` in one terminal and execute commands in another. Ctrl+C in the first terminal initiates an orderly shutdown. To run in the background:
+For a native daemon connecting to the Compose databases from the host, override `DB_HOST` and `REDIS_HOST` with `127.0.0.1`, set their ports to the published ports and choose a free `HTTP_PORT`. Run `mpcrm start` in one terminal and execute commands in another. Ctrl+C in the first terminal initiates an orderly shutdown. To run in the background:
 
 ```sh
 mpcrm start -d
@@ -129,4 +147,4 @@ go test -race -count=1 ./...
 go test -v -count=1 ./cmd
 ```
 
-The process tests use real Unix sockets, isolated runtime directories and child processes. They run without a CRM test stack.
+Offline tests cover local commands, the TCP listener and the Unix control protocol. The Compose integration suite also runs `go test -count=1 ./cmd -services` against its fixture databases in an isolated container. These process tests exercise foreground and detached startup, failed credentials, HTTP bind conflicts, signals and shutdown.

@@ -80,6 +80,11 @@ services:
     <<: *dev
     pull_policy: never
     command: [server]
+    environment:
+      HTTP_HOST: 0.0.0.0
+      HTTP_PORT: ${HTTP_PORT:-3300}
+    ports:
+      - "127.0.0.1:${HTTP_PUBLISH_PORT:-${HTTP_PORT:-3300}}:${HTTP_PORT:-3300}"
     depends_on:
       # Install finishes only after contacting the running server over its socket.
       install:

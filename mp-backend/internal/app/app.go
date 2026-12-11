@@ -11,6 +11,8 @@ import (
 	"github.com/spf13/cobra"
 	"mpcrm/internal/cli"
 	"mpcrm/internal/diagnostic"
+	"mpcrm/internal/postgres"
+	"mpcrm/internal/redis"
 )
 
 // CommandProvider builds a fresh command subtree bound to its receiver.
@@ -36,9 +38,10 @@ func Run(args []string, out, diagnostics io.Writer) int {
 		}
 		defer lock.Close()
 		defer listener.Close()
-		// Only the foreground owner constructs server dependencies. Constructors
-		// register available operations without starting independent work.
-		application := New(commandProviders(nil), nil)
+		application, err := openApplication(ctx)
+		if err != nil {
+			return err
+		}
 		serving = true
 		return application.Serve(ctx, listener, diagnostics)
 	}
@@ -58,16 +61,9 @@ func Run(args []string, out, diagnostics io.Writer) int {
 }
 
 func clientCommands(forward func(*cobra.Command) error) []*cobra.Command {
-	return commandTree(forward, forward, commandProviders(forward))
-}
-
-// A client needs only command declarations and a forwarding action. The
-// foreground process reaches this same composition point after gaining ownership.
-func commandProviders(forward func(*cobra.Command) error) []CommandProvider {
-	if forward != nil {
-		return []CommandProvider{diagnostic.ClientCommands(forward)}
-	}
-	return []CommandProvider{diagnostic.Service{}}
+	return commandTree(forward, forward, []CommandProvider{
+		diagnostic.ClientCommands(forward), postgres.ClientCommands(forward), redis.ClientCommands(forward),
+	})
 }
 
 func commandTree(status, shutdown func(*cobra.Command) error, providers []CommandProvider) []*cobra.Command {
