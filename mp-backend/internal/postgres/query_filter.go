@@ -61,12 +61,13 @@ func (t *recordTx) queryFilter(object string, raw json.RawMessage, text string, 
 const maxQueryJoins = 8
 
 type filterCompiler struct {
-	tx     *recordTx
-	object string
-	plan   *selection
-	args   *[]any
-	joins  map[string]pathSource
-	inputs *queryInputs
+	tx          *recordTx
+	object      string
+	plan        *selection
+	args        *[]any
+	joins       map[string]pathSource
+	memberJoins int
+	inputs      *queryInputs
 }
 
 type pathSource struct{ alias, scope, guard string }
@@ -115,7 +116,7 @@ func (c *filterCompiler) join(parent pathSource, step expressions.Step) (pathSou
 	if j, ok := c.joins[fk]; ok {
 		return j, nil
 	}
-	if len(c.joins) >= maxQueryJoins {
+	if len(c.joins)+c.memberJoins >= maxQueryJoins {
 		return pathSource{}, records.ErrInvalid
 	}
 	visible, err := t.visibleAt(step.Object, step.Link, parent.scope, c.args)
@@ -150,6 +151,9 @@ func (c *filterCompiler) node(n *expressions.Node) (string, error) {
 			return "(NOT " + parts[0] + ")", nil
 		}
 		return "(" + strings.Join(parts, " "+strings.ToUpper(n.Op)+" ") + ")", nil
+	}
+	if n.LeftExpr != nil || n.RightExpr != nil {
+		return c.numericComparison(n)
 	}
 	if stmt, handled, err := c.collection(n); handled || err != nil {
 		return stmt, err
@@ -194,11 +198,17 @@ func (c *filterCompiler) node(n *expressions.Node) (string, error) {
 			right.sql += "::text::uuid"
 		}
 	}
-	guard := left.guard
-	if right.guard != "TRUE" {
-		guard = "(" + guard + " AND " + right.guard + ")"
+	return guarded(combineGuards(left.guard, right.guard), comparisonSQL(n.Op, left, right)), nil
+}
+
+func combineGuards(a, b string) string {
+	if a == "TRUE" {
+		return b
 	}
-	return guarded(guard, comparisonSQL(n.Op, left, right)), nil
+	if b == "TRUE" || a == b {
+		return a
+	}
+	return "(" + a + " AND " + b + ")"
 }
 
 func guarded(guard, pred string) string {

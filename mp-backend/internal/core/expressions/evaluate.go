@@ -2,10 +2,11 @@ package expressions
 
 import (
 	"cmp"
-	"math/big"
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/shopspring/decimal"
 
 	"mpcrm/internal/core/records"
 )
@@ -73,6 +74,9 @@ func Evaluate(root *Node, resolve func(string) (Value, error)) (Truth, error) {
 	if resolve == nil {
 		return Unknown, records.ErrInvalid
 	}
+	if root.LeftExpr != nil || root.RightExpr != nil {
+		return evaluateFormulaCondition(root, resolve)
+	}
 	left, err := resolve(root.Field)
 	if err != nil {
 		return Unknown, err
@@ -125,8 +129,7 @@ func Evaluate(root *Node, resolve func(string) (Value, error)) (Truth, error) {
 		return membership(item, right.Data, left.Data, root.Op == "notContains")
 	}
 	if left.Data == nil || right.Data == nil {
-		equal := left.Data == nil && right.Data == nil
-		return truth(root.Op == "eq" && equal || root.Op == "ne" && !equal), nil
+		return compareNull(root.Op, left.Data == nil, right.Data == nil), nil
 	}
 	a, ok := records.QueryScalar(left.Kind, left.Data)
 	if !ok {
@@ -143,8 +146,16 @@ func Evaluate(root *Node, resolve func(string) (Value, error)) (Truth, error) {
 		}
 		return truth(strings.HasPrefix(x, y)), nil
 	}
-	order := compare(left.Kind, a, b)
-	switch root.Op {
+	return compareTruth(root.Op, compare(left.Kind, a, b))
+}
+
+func compareNull(op string, leftNull, rightNull bool) Truth {
+	equal := leftNull && rightNull
+	return truth(op == "eq" && equal || op == "ne" && !equal)
+}
+
+func compareTruth(op string, order int) (Truth, error) {
+	switch op {
 	case "eq":
 		return truth(order == 0), nil
 	case "ne":
@@ -206,8 +217,8 @@ func compare(kind string, a, b any) int {
 	case "integer":
 		return cmp.Compare(a.(int64), b.(int64))
 	case "decimal":
-		x, _ := new(big.Rat).SetString(a.(string))
-		y, _ := new(big.Rat).SetString(b.(string))
+		x, _ := decimal.NewFromString(a.(string))
+		y, _ := decimal.NewFromString(b.(string))
 		return x.Cmp(y)
 	case "datetime":
 		x, _ := time.Parse(time.RFC3339Nano, a.(string))

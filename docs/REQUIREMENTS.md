@@ -40,6 +40,8 @@ File content and administrative settings must have separate role grants. The [re
 
 A caller must be able to request selected fields, search titles, filter and sort records, continue through ties and missing values, and ask for the full count separately. The same row and value permissions must apply to the page, its ordering, filter inputs, counts and search matches. A user must not be able to infer a restricted value by negating a filter. A page may end early to respect a size limit. An oversized value must never be silently truncated. The [query contracts](architecture/QUERY_API_GO.md) describe how a client continues or retries.
 
+A user must be able to combine nested conditions, compare a candidate with a saved card or a private draft, and test membership in the visible values of a related collection in either direction. A numeric comparison can use an expression on either or both sides without changing the enclosing group. The [filter language](architecture/QUERY_FILTERS_GO.md) defines supported operations, compatible inputs and the distinction between empty and inaccessible values.
+
 ### Background execution in the Go backend
 
 Administrators must be able to inspect queue groups, add capacity without routing individual jobs and configure immediate or scheduled release for a group. Recurring jobs must use their group's existing queues. Accepted work, its owner and progress must survive a daemon restart. Ordinary record reads and writes remain synchronous. Import and export must process bounded batches under the initiating user's current record permissions. See [Go background jobs](architecture/GO_JOBS.md).

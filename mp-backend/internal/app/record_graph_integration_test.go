@@ -203,6 +203,78 @@ func checkQueryDraftSource(t *testing.T, owner, other recordHTTPFixture, expecte
 	}
 }
 
+// Request two pages with the same private source. Neither expression is
+// part of the projection. Editing a condition invalidates its continuation.
+func checkNumericQuery(t *testing.T, client recordHTTPFixture) {
+	t.Helper()
+	type body = map[string]any
+	path := client.recordsPath("LineItem")
+	var draft records.DraftView
+	client.call("POST", path+"/drafts", nil, 201, &draft)
+	draftPath := path + "/drafts/" + draft.ID
+	client.call("PATCH", draftPath, body{"revision": draft.Revision, "values": body{"limit": 8}}, 200, &draft)
+	source := body{"object": "LineItem", "id": draft.ID, "draftRevision": draft.Revision}
+	q := body{
+		"fields":       []string{"name"},
+		"source":       source,
+		"limit":        1,
+		"includeTotal": true,
+		"sort":         []body{{"field": "name"}},
+		"filter":       body{"expr": "qty * price", "op": "gt", "value": body{"expr": "$source.limit - used"}},
+	}
+	var first, second records.QueryPage
+	client.call("POST", path+"/query", q, 200, &first)
+	if len(first.Items) != 1 || len(first.Items[0].Values) != 1 || first.Items[0].Values["name"] != "Alpha" || first.Total == nil || *first.Total != 2 || first.NextCursor == "" {
+		t.Fatalf("first arithmetic page %+v", first)
+	}
+	q["cursor"] = first.NextCursor
+	delete(q, "includeTotal")
+	client.call("POST", path+"/query", q, 200, &second)
+	if len(second.Items) != 1 || second.Items[0].Values["name"] != "Beta" || second.Total != nil || second.NextCursor != "" {
+		t.Fatalf("second arithmetic page %+v", second)
+	}
+	invalid := func(request body) {
+		t.Helper()
+		if client.key == "" {
+			var failure struct{ Error string }
+			client.call("POST", path+"/query", request, 400, &failure)
+			if failure.Error != "invalid_record" {
+				t.Fatalf("web arithmetic error %+v", failure)
+			}
+		} else {
+			var failure struct{ Error struct{ Code string } }
+			client.call("POST", path+"/query", request, 400, &failure)
+			if failure.Error.Code != "INVALID_RECORD" {
+				t.Fatalf("v1 arithmetic error %+v", failure)
+			}
+		}
+	}
+	q["filter"] = body{"field": "used", "op": "gt", "value": body{"expr": "$source.limit - qty * price"}}
+	invalid(q)
+	delete(q, "cursor")
+	q["countOnly"] = true
+	var count records.QueryPage
+	client.call("POST", path+"/query", q, 200, &count)
+	if count.Total == nil || *count.Total != 2 || len(count.Items) != 0 {
+		t.Fatal(count)
+	}
+	var precise records.QueryPage
+	client.call("POST", path+"/query", body{"filter": body{"expr": "qty * price", "op": "eq", "value": "10.50"}}, 200, &precise)
+	if len(precise.Items) != 1 || precise.Items[0].ID != first.Items[0].ID {
+		t.Fatal(precise)
+	}
+	for _, condition := range []body{
+		{"expr": "qty / price", "op": "gt", "value": 0},
+		{"expr": "qty + name", "op": "eq", "value": 0},
+		{"expr": "qty + 2", "op": "contains", "value": 1},
+		{"expr": "qty * price", "field": "qty", "op": "gt", "value": 0},
+		{"field": "qty", "op": "eq", "value": body{"expr": "$source.limit - used"}},
+	} {
+		invalid(body{"filter": condition})
+	}
+	client.call("DELETE", fmt.Sprintf("%s?revision=%d", draftPath, draft.Revision), nil, 204, nil)
+}
+
 func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 	pool := testmetadata.Database(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 70*time.Second)
@@ -253,9 +325,10 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 	web.call("GET", manager, nil, 200, &catalog)
 	type objectMap = map[string]any
 	web.call("POST", manager, objectMap{"revision": catalog.Revision, "objects": map[string]json.RawMessage{
-		"Team":   json.RawMessage(`{"fields":{"tickets":{"type":"relation_many"}},"relations":{"tickets":{"targets":["Ticket"],"inverseOf":"team"}}}`),
-		"Ticket": json.RawMessage(`{"fields":{"budget":{"type":"currency"},"team":{"type":"relation"},"tags":{"type":"relation_many"}},"relations":{"team":{"targets":["Team"]},"tags":{"targets":["Tag"]}}}`),
-		"Tag":    json.RawMessage(`{"fields":{"code":{"type":"short_text","settings":{"unique":true}},"tickets":{"type":"relation_many"}},"relations":{"tickets":{"targets":["Ticket"],"inverseOf":"tags"}}}`),
+		"LineItem": json.RawMessage(`{"fields":{"qty":{"type":"integer"},"price":{"type":"decimal"},"used":{"type":"integer"},"limit":{"type":"integer"}}}`),
+		"Team":     json.RawMessage(`{"fields":{"tickets":{"type":"relation_many"}},"relations":{"tickets":{"targets":["Ticket"],"inverseOf":"team"}}}`),
+		"Ticket":   json.RawMessage(`{"fields":{"budget":{"type":"currency"},"team":{"type":"relation"},"tags":{"type":"relation_many"}},"relations":{"team":{"targets":["Team"]},"tags":{"targets":["Tag"]}}}`),
+		"Tag":      json.RawMessage(`{"fields":{"code":{"type":"short_text","settings":{"unique":true}},"tickets":{"type":"relation_many"}},"relations":{"tickets":{"targets":["Ticket"],"inverseOf":"tags"}}}`),
 	}}, 200, nil)
 	for _, object := range []string{"Team", "Ticket", "Tag"} {
 		raw, err := os.ReadFile(filepath.Join(directory, "acl", "objects", object+".json"))
@@ -289,6 +362,15 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 	public.call("POST", public.recordsPath("Tag"), objectMap{"values": objectMap{"name": "Owned"}}, 201, &ownTag)
 	web.call("POST", web.recordsPath("Tag"), objectMap{"values": objectMap{"name": "Other"}}, 201, &otherTag)
 	public.get("Tag", otherTag.ID)
+	for _, line := range []objectMap{
+		{"name": "Alpha", "qty": 2, "price": "5.25", "used": 1},
+		{"name": "Beta", "qty": 4, "price": "7.00", "used": 3},
+		{"name": "Gamma", "qty": 1, "price": "1.00", "used": 0},
+	} {
+		web.call("POST", web.recordsPath("LineItem"), objectMap{"values": line}, 201, nil)
+	}
+	checkNumericQuery(t, web)
+	checkNumericQuery(t, public)
 	checkQueryDraftSource(t, web, public, otherTag)
 	checkQueryDraftSource(t, public, web, otherTag)
 	public.call("DELETE", fmt.Sprintf("%s/%s?version=%d", public.recordsPath("Tag"), otherTag.ID, otherTag.Version), nil, 404, nil)

@@ -50,6 +50,9 @@ func TestWebContract(t *testing.T) {
 	if !strings.Contains(dump(schemas["RecordQuery"]), "QuerySource") || !strings.Contains(dump(schemas["QuerySource"]), "draftRevision") || !strings.Contains(dump(schemas["QueryFilter"]), "notOneOf") {
 		t.Fatal("missing source or collection schema")
 	}
+	if !strings.Contains(dump(schemas["QueryFilter"]), "QueryNumericComparison") || !strings.Contains(dump(schemas["QueryNumericComparison"]), "QueryExpression") || schemas["QueryExpression"] == nil {
+		t.Fatal("browser queries lack numeric comparisons")
+	}
 	spec := dump(doc)
 	if strings.Contains(spec, "apiKeyBearer") || strings.Contains(spec, "/api/v1") || !strings.Contains(spec, "X-CSRF-Token") || !strings.Contains(spec, "__Host-mpcrm-session-") {
 		t.Fatal("invalid web transport")

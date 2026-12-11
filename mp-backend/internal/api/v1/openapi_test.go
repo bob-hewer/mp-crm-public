@@ -163,3 +163,25 @@ func TestOpenAPIQuerySources(t *testing.T) {
 	}
 	objectAt(t, doc, "paths", "/api/v1/records/{object}/query", "post", "responses", "409")
 }
+
+func TestOpenAPINumericComparisons(t *testing.T) {
+	schemas := objectAt(t, openAPI(t), "components", "schemas")
+	expression := objectAt(t, schemas, "QueryExpression")
+	if expression["type"] != "string" || expression["minLength"] != float64(1) {
+		t.Fatalf("invalid expression contract: %v", expression)
+	}
+	condition := objectAt(t, schemas, "QueryNumericComparison")
+	if !reflect.DeepEqual(objectAt(t, condition, "properties", "op")["enum"], []any{"eq", "ne", "lt", "lte", "gt", "gte"}) {
+		t.Fatal("numeric comparison operators")
+	}
+	variants, ok := objectAt(t, schemas, "QueryFilter")["oneOf"].([]any)
+	if !ok {
+		t.Fatal("missing filter variants")
+	}
+	for _, v := range variants {
+		if reflect.DeepEqual(v, map[string]any{"$ref": "#/components/schemas/QueryNumericComparison"}) {
+			return
+		}
+	}
+	t.Fatal("numeric comparison is unreachable from query filter")
+}

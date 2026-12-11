@@ -26,7 +26,7 @@ func (c *filterCompiler) collection(n *expressions.Node) (string, bool, error) {
 		if err != nil {
 			return "", true, err
 		}
-		pred, err := c.memberOfLink(c.object, n.Field, "o", addArg(c.args, id)+"::text::uuid")
+		pred, err := c.memberOfLink(queryList{object: c.object, field: n.Field, alias: "o"}, addArg(c.args, id)+"::text::uuid")
 		if err != nil {
 			return "", true, err
 		}
@@ -106,12 +106,13 @@ func (c *filterCompiler) collection(n *expressions.Node) (string, bool, error) {
 	if n.Op == "notOneOf" || n.Op == "notContains" {
 		pred = "NOT (" + pred + ")"
 	}
-	return guarded("("+list.guard+" AND "+item.guard+")", pred), true, nil
+	return guarded(combineGuards(list.guard, item.guard), pred), true, nil
 }
 
 type queryList struct {
 	operand
 	object, field, alias string
+	projection           *expressions.Path
 }
 
 func (c *filterCompiler) listField(key string) (queryList, error) {
@@ -123,7 +124,7 @@ func (c *filterCompiler) listField(key string) (queryList, error) {
 	if err != nil {
 		return queryList{}, err
 	}
-	list := queryList{operand: operand{kind: path.Kind, guard: guard}}
+	list := queryList{projection: path.Projection, operand: operand{kind: path.Kind, guard: guard}}
 	if path.Attribute.Storage == "reference" {
 		list.object, list.field, list.alias = path.Object, path.Attribute.Field, source.alias
 	} else {
@@ -137,7 +138,7 @@ var elementCast = map[string]string{"integer": "bigint", "decimal": "numeric", "
 
 func (c *filterCompiler) includes(list queryList, item operand) (string, error) {
 	if list.object != "" {
-		return c.memberOfLink(list.object, list.field, list.alias, item.sql)
+		return c.memberOfLink(list, item.sql)
 	}
 	cast, ok := elementCast[item.kind]
 	if !ok {
@@ -153,9 +154,9 @@ func (c *filterCompiler) includes(list queryList, item operand) (string, error) 
 // Match only a visible, live target. The target subquery has its own o/i/l
 // aliases so it can reuse the ordinary row policy without alias rewriting.
 // Compare the needle outside that subquery so o refers to the candidate.
-func (c *filterCompiler) memberOfLink(object, field, alias, needle string) (string, error) {
+func (c *filterCompiler) memberOfLink(list queryList, needle string) (string, error) {
 	t := c.tx
-	b, ok := t.cat.RelationBinding(object, field)
+	b, ok := t.cat.RelationBinding(list.object, list.field)
 	if !ok || b.TargetObject == "" || !t.cat.ObjectUse(b.TargetObject).Filterable {
 		return "", records.ErrInvalid
 	}
@@ -164,9 +165,32 @@ func (c *filterCompiler) memberOfLink(object, field, alias, needle string) (stri
 		return "", err
 	}
 	scope := t.scopeFilter(target, t.decisions[target], "read", c.args)
-	visible := "SELECT o.id FROM " + objectTable(target) + " o JOIN " + accountIdentities +
-		" i ON i.id=o.id AND i.object_key=" + addArg(c.args, target) + " LEFT JOIN " + lifecycle +
-		" l ON l.id=o.id WHERE " + activeClause(target) + " AND " + scope
+	// Each membership predicate has its own correlated relation scope. Only
+	// the candidate's to-one prefix can share joins with other predicates.
+	c.memberJoins++
+	if list.projection != nil {
+		c.memberJoins += len(list.projection.Steps)
+	}
+	if len(c.joins)+c.memberJoins > maxQueryJoins {
+		return "", records.ErrInvalid
+	}
+	tables := " FROM " + objectTable(target) + " o JOIN " + accountIdentities +
+		" i ON i.id=o.id AND i.object_key=" + addArg(c.args, target) + " LEFT JOIN " + lifecycle + " l ON l.id=o.id"
+	member := "o.id"
+	if suffix := list.projection; suffix != nil {
+		nested := filterCompiler{tx: t, object: target, plan: &selection{}, args: c.args, joins: make(map[string]pathSource)}
+		source, guard, err := nested.bindPath(*suffix)
+		if err != nil {
+			return "", err
+		}
+		tables += nested.plan.tables
+		scope += " AND " + guard
+		member = source.alias + "." + attr(suffix.Attribute.Key)
+		if suffix.Kind == "text" {
+			member += ` COLLATE "C"`
+		}
+	}
+	visible := "SELECT o.id," + member + " AS member" + tables + " WHERE " + activeClause(target) + " AND " + scope
 	from, key, value := objectTable(b.OwnerObject), "id", attr(b.OwnerField+"Id")
 	if b.OwnerCardinality == "many" {
 		from, key, value = edgeTable(b.OwnerObject, b.OwnerField), "source_id", "target_id"
@@ -174,5 +198,6 @@ func (c *filterCompiler) memberOfLink(object, field, alias, needle string) (stri
 	if b.Reversed {
 		key, value = value, key
 	}
-	return "EXISTS (SELECT FROM " + from + " e WHERE e." + key + "=" + alias + ".id AND e." + value + "=" + needle + " AND e." + value + " IN (" + visible + "))", nil
+	return "EXISTS (SELECT FROM " + from + " e JOIN (" + visible + ") v ON v.id=e." + value +
+		" WHERE e." + key + "=" + list.alias + ".id AND v.member=" + needle + ")", nil
 }

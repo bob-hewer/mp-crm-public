@@ -21,12 +21,13 @@ const (
 // Node is either a logical group with Args or a comparison with a left Field.
 // The right operand is a literal, a path on this row or a source record path.
 type Node struct {
-	Op        string
-	Args      []*Node
-	Field     string
-	Value     any
-	Reference string
-	Source    string
+	Op                  string
+	Args                []*Node
+	Field               string
+	Value               any
+	Reference           string
+	Source              string
+	LeftExpr, RightExpr *Formula
 }
 
 var pathPattern = regexp.MustCompile(`^[a-z][a-zA-Z0-9]{0,127}(?:\.[a-z][a-zA-Z0-9]{0,127})*$`)
@@ -84,8 +85,16 @@ func parseNode(m map[string]any, depth int, nodes *int) (*Node, error) {
 	default:
 		return nil, records.ErrInvalid
 	}
-	n.Field, _ = m["field"].(string)
-	if !validPath(n.Field) {
+	if expr, ok := m["expr"]; ok {
+		if _, exists := m["field"]; exists {
+			return nil, records.ErrInvalid
+		}
+		var err error
+		n.LeftExpr, err = parseFormula(expr, n.Op, nodes)
+		if err != nil {
+			return nil, err
+		}
+	} else if n.Field, _ = m["field"].(string); !validPath(n.Field) {
 		return nil, records.ErrInvalid
 	}
 	if n.Op == "isNull" {
@@ -99,6 +108,17 @@ func parseNode(m map[string]any, depth int, nodes *int) (*Node, error) {
 	}
 	switch v := m["value"].(type) {
 	case map[string]any:
+		if expr, ok := v["expr"]; ok {
+			if len(v) != 1 {
+				return nil, records.ErrInvalid
+			}
+			var err error
+			n.RightExpr, err = parseFormula(expr, n.Op, nodes)
+			if err != nil {
+				return nil, err
+			}
+			break
+		}
 		n.Reference, _ = v["field"].(string)
 		n.Source, _ = v["source"].(string)
 		if len(v) != 1 || !(validPath(n.Reference) || validPath(n.Source)) || n.Op == "has" {
@@ -119,6 +139,11 @@ func parseNode(m map[string]any, depth int, nodes *int) (*Node, error) {
 	case bool, string, json.Number:
 		if n.Op == "oneOf" || n.Op == "notOneOf" {
 			return nil, records.ErrInvalid
+		}
+		if n.LeftExpr != nil {
+			if _, err := Literal(n.Op, "decimal", v); err != nil {
+				return nil, err
+			}
 		}
 		n.Value = v
 	default:

@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -147,6 +148,9 @@ func (in *queryInputs) value(t *recordTx, path expressions.Path) (any, error) {
 		if err != nil {
 			return nil, err
 		}
+		if path.Projection != nil {
+			return in.projectMembers(t, refs, *path.Projection)
+		}
 		ids := make([]string, 0, len(refs))
 		for _, ref := range refs {
 			ids = append(ids, ref.ID)
@@ -166,4 +170,87 @@ func (in *queryInputs) value(t *recordTx, path expressions.Path) (any, error) {
 		return list, nil
 	}
 	return rec.Current()[a.Key], nil
+}
+
+// A projected collection yields at most one scalar per visible member. Batch
+// each step over stored rows. A tracked row instead contributes its current
+// graph value, including any pending assignments in the private draft.
+func (in *queryInputs) projectMembers(t *recordTx, refs []records.Ref, path expressions.Path) ([]any, error) {
+	for _, step := range path.Steps {
+		ids, err := in.memberValues(t, refs, step.Object, step.Link)
+		if err != nil {
+			return nil, err
+		}
+		refs = make([]records.Ref, 0, len(ids))
+		for _, value := range ids {
+			id, ok := value.(string)
+			if !ok || !records.ValidID(id) {
+				return nil, records.ErrInvalid
+			}
+			refs = append(refs, records.Ref{Object: step.Target, ID: id})
+		}
+	}
+	return in.memberValues(t, refs, path.Object, path.Attribute)
+}
+
+func (in *queryInputs) memberValues(t *recordTx, refs []records.Ref, object string, a metadata.Attribute) ([]any, error) {
+	if err := t.allow(object, "read"); err != nil {
+		return nil, err
+	}
+	// Check eligibility even if the collection is empty. Per-row grants are
+	// applied below by the graph checks or the standard projection.
+	var args []any
+	if _, err := t.queryVisibility(object, a, &args); err != nil {
+		return nil, err
+	}
+	values := make([]any, 0, len(refs))
+	var ids []string
+	for _, ref := range refs {
+		if ref.Object != object {
+			return nil, records.ErrInvalid
+		}
+		rec, ok := in.graph.Lookup(ref)
+		if !ok {
+			ids = append(ids, ref.ID)
+			continue
+		}
+		if err := in.check(t, rec, a); err != nil {
+			if errors.Is(err, records.ErrForbidden) || errors.Is(err, records.ErrNotFound) {
+				continue
+			}
+			return nil, err
+		}
+		if a.Storage == "reference" {
+			links, err := in.graph.Links(ref, a.Field)
+			if err != nil || len(links) > 1 {
+				return nil, records.ErrInvalid
+			}
+			if len(links) == 1 {
+				values = append(values, links[0].ID)
+			}
+			continue
+		}
+		if value := rec.Current()[a.Key]; value != nil {
+			normalized, ok := records.QueryScalar(a.Kind, value)
+			if !ok {
+				return nil, records.ErrInvalid
+			}
+			values = append(values, normalized)
+		}
+	}
+	if len(ids) > 0 {
+		plan := t.baseSelection(object)
+		plan.fields = map[string]bool{a.Field: true}
+		plan.from += " AND o.id=ANY(" + addArg(&plan.args, ids) + "::text[]::uuid[])"
+		rows, err := t.loadSelection(object, &plan, false)
+		if err != nil {
+			return nil, err
+		}
+		for _, row := range rows {
+			if value := row.Values[a.Key]; value != nil {
+				values = append(values, value)
+			}
+		}
+	}
+	return values, nil
 }

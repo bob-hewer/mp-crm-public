@@ -4,7 +4,7 @@ Both `POST /api/web/records/{object}/query` and `POST /api/v1/records/{object}/q
 
 A filter selects rows independently of the fields requested for display. A table can show invoice titles while filtering on amounts. The filter still requires permission to use those amounts. Page reads and counts use the same predicate before the cursor is applied.
 
-## Two forms of the same expression
+## JSON and text for ordinary conditions
 
 A filter editor can submit the following tree for an object with a text field `name` and an integer field `age`.
 
@@ -72,6 +72,45 @@ Use `notOneOf` and `notContains` for the negative forms. Exact text membership i
 
 Groups can contain other groups. For example, `(region = "north" or region = "west") and rank > $source.minimum` applies the threshold to both regions. A visual editor sends one `and` node containing an `or` node and the threshold comparison. Group boundaries determine the result. The API accepts a nested tree, with no external node references or cycles.
 
+## Numeric expressions in the filter editor
+
+A comparison has two independently editable operands. Keep the operator and parent group when switching a numeric operand to Fx. Initialize the expression from the attribute path, prefixing an open-card reference with `$source.`. Keep the prior selection locally so switching back does not discard the user's formula. Send only the active representation. Mode flags, editor IDs and incomplete rows have no place in the request.
+
+| Editor state | JSON comparison |
+| --- | --- |
+| Two ordinary operands | `{"field":"qty","op":"gt","value":2}` |
+| Fx on the left | `{"expr":"qty * price","op":"gt","value":"10.50"}` |
+| Fx on the right | `{"field":"price","op":"gt","value":{"expr":"$source.limit - used"}}` |
+| Fx on both sides | `{"expr":"qty * price","op":"gt","value":{"expr":"$source.limit - used"}}` |
+
+For the last example, a quantity of 3 at 4.25 gives 12.75. With 2 already used against an open card limit of 14, the row matches because 12.75 exceeds 12. A limit change to 15 removes the match. The [complete request and pagination example](QUERY_API_GO.md) includes the source identity and draft revision. Formula inputs can be omitted from the requested display columns. The response carries no intermediate values.
+
+### Selecting compatible operations
+
+1. Start with readable, filterable attributes from the current catalog. Use keys, including the component key of a compound field. Display labels can change independently. Offer collection membership on projected values even when there is no aggregate operator.
+2. With either Fx enabled, offer only `eq`, `ne`, `lt`, `lte`, `gt`, `gte`. Both sides must be numeric. Fields of kind `integer` and `decimal` can mix here because the comparison promotes both to exact decimal. Ordinary field comparisons retain their same-kind rule. Text containing digits, dates, booleans and lists are invalid Fx inputs. Amount attributes supply numbers without currency conversion.
+3. For an ordinary right operand in an Fx comparison, send a decimal string, a JSON number, `{"field":"price"}` or `{"source":"limit"}`. Preserve decimal input as text through editing and serialization. A JavaScript binary float can lose digits before the request reaches Go.
+4. Use the JSON `filter` tree for Fx, including inside nested groups. The standalone `filterText` language only handles ordinary conditions. Do not flatten groups or rewrite a formula into text comparisons.
+
+### Grammar and evaluation
+
+The [formula parser](../../mp-backend/internal/core/expressions/formula.go) accepts numeric literals, scalar paths, `$source.` paths, parentheses, unary minus, multiplication, addition and subtraction. Unary minus binds first, then multiplication, then addition and subtraction from left to right. Whitespace between tokens is insignificant. Write `0.5`, with a leading digit and a period. Exponents, thousands separators, leading zeroes on multi-digit integers, unary plus, division, function calls, inline Rollup and template braces are unsupported. A numeric token uses the record decimal codec with at most 1,000 characters.
+
+A formula has up to 31 nodes and depth 10. Its nodes count toward the 64-node budget for the entire filter. Each literal, path or binary operation counts once. Unary minus expands to subtraction from zero. Parentheses also consume parser nesting depth. These limits bound both planning and the scale of a product of up to 16 decimal inputs.
+
+The [Go evaluator](../../mp-backend/internal/core/expressions/formula_evaluate.go) and [SQL compiler](../../mp-backend/internal/postgres/query_formula.go) share parsed operands. SQL casts before multiplication so even large integer products remain exact. Neither side rounds intermediate results to display precision.
+
+| Input state | Expected behavior |
+| --- | --- |
+| Accessible null price | `price` is null, so equality with zero is false. `price + 0` is zero because arithmetic consumes null as zero. |
+| Hidden price on this row | Even `price * 0` gives an unknown comparison. Negation preserves unknown. A separate true branch in an OR can admit the row. |
+| Missing client dependency | Keep evaluation pending until the client has the input. Omission from a page projection says nothing about the stored value. |
+| Invalid path, unsupported syntax or incompatible type | The server rejects the request. The current error envelope cannot identify a node or character range. Preserve the editor state and show a query-level error unless local validation can locate the problem. |
+
+### Browser parity examples
+
+The portable [JSON examples](../../mp-backend/internal/core/expressions/testdata/filter-cases.json) include typed inputs, comparison trees and expected truth values. They are test data for a preloaded resolver. Only the `filter` property of each case belongs in the query body. Bind paths against the candidate and the latest local card snapshot, including unsaved edits. When a linked value changes, invalidate dependent results. An input marked `inaccessible` never contributes a value. Only `true` selects a row. The [Go contract test](../../mp-backend/internal/core/expressions/contract_test.go) reads this same file. A future browser evaluator can run these examples without a database. The server independently checks permissions and the referenced revision.
+
 ## Authorization and execution
 
 The [text parser](../../mp-backend/internal/core/expressions/text.go) produces the same tree consumed by the [SQL compiler](../../mp-backend/internal/postgres/query_filter.go) for JSON. Only catalog-derived column names and known SQL operators enter the statement. Operands are bound separately. Unsupported expressions fail before row retrieval. No fallback scans records in application memory.
@@ -83,4 +122,35 @@ The compiler requires visible, filterable metadata, record readability and a rea
 
 [Core expressions](../../mp-backend/internal/core/expressions/expression.go) owns condition syntax, valid type pairs and literal conversion. Field references are typed inputs, never string substitutions into SQL. The [in-memory evaluator](../../mp-backend/internal/core/expressions/evaluate.go) consumes a resolver over preloaded values. It cannot issue database queries. An authorized caller supplies the value kind and distinguishes an empty value from an inaccessible input. SQL uses a guarded comparison and three-valued logic for the same distinction. Equality handles null explicitly. Text ordering in predicates uses byte order and case-insensitive operations use PostgreSQL's built-in `pg_c_utf8` simple case mapping. The [parity test](../../mp-backend/internal/postgres/query_filter_test.go) checks the same expressions against stored and in-memory inputs.
 
-The shared condition tree is the basis for field rules, relation selection and aggregate predicates. Consumers must bind and authorize all dependencies before evaluation, including branches skipped by short-circuit evaluation. A collection requires explicit semantics for which rows contribute to a comparison or aggregate. Keep collection reduction in a separate scoped query so multiple child sets cannot multiply the root rows. Formula evaluation, saved field rules and collection reductions are separate integrations. The current query operations support candidate-relative conditions, explicit membership and a single source graph. They have no aggregate operator.
+The shared condition tree is the basis for field rules, relation selection and aggregate predicates. Consumers must bind and authorize all dependencies before evaluation, including branches skipped by short-circuit evaluation. A collection requires explicit semantics for which rows contribute to a comparison or aggregate. Keep collection reduction in a separate scoped query so multiple child sets cannot multiply the root rows. Numeric comparisons use the same tree. Saved computed fields, aggregate operators and local browser execution are separate integrations and are unavailable through the query API.
+
+## Comparing values from multiple related records
+
+A company can have several deals. In the filter editor `deals` is a collection of record IDs and `deals.price` is a collection of scalar prices. Selecting `price` changes the type of the member the user can compare. It does not add a column to the result. For a company with three deals priced at 100, 150 and 150, the following filter returns that company once. Here `price` is a decimal attribute.
+
+```json
+{
+  "fields": ["name"],
+  "filter": {"field":"deals.price","op":"contains","value":"150"},
+  "includeTotal": true
+}
+```
+
+The text form is `deals.price contains 150`. Use `notContains` to select companies with no matching visible price. To compare a company's own decimal budget with the same collection, send `{"filter":{"field":"budget","op":"oneOf","value":{"field":"deals.price"}}}`. Its inverse is `budget notOneOf deals.price`. Use the same scalar type on both sides. A collection cannot be used directly with `=`, compared to another collection or implicitly reduced to one member.
+
+For a picker on an open company card, use the [source contract](QUERY_API_GO.md) to compare a candidate's price to the company's deal prices. This example uses a private draft.
+
+```json
+{
+  "source": {"object":"Company","id":"439d64f1-2432-4453-a3ba-911d5c9ca0cc","draftRevision":3},
+  "fields": ["name","price"],
+  "filter": {"field":"price","op":"oneOf","value":{"source":"deals.price"}}
+}
+```
+
+The text equivalent is `price oneOf $source.deals.price`. The [source reader](../../mp-backend/internal/postgres/query_source.go) takes current values from tracked draft members and loads the other authorized members in batches. Restart the picker with the new draft revision when a pending value changes.
+
+- A projected path allows one fixed-target to-many link and up to one additional fixed to-one link, before or after it. Examples include `company.deals.price` and `deals.product.code`. A second collection, a polymorphic hop or a third link is invalid.
+- Visible members with missing or inaccessible prices supply no match. A readable empty collection satisfies the negative test. If the collection itself is hidden for a candidate, neither polarity selects that row. The editor must never treat an unavailable input as proof that the collection is empty.
+- The [SQL compiler](../../mp-backend/internal/postgres/query_collection.go) uses an existence check for each candidate collection predicate. The count and page retain one row per candidate even if several members match. Each separate membership check consumes a join from the query budget, plus one if it traverses a further link inside that check. The single-valued prefix can be shared.
+- Two predicates such as `deals.price contains 150 and deals.stage contains "won"` may match **different deals**. This syntax does not express a requirement that both conditions hold on the same child.

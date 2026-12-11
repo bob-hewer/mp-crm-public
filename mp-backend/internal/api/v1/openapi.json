@@ -1705,6 +1705,9 @@
               "field",
               "value"
             ]
+          },
+          {
+            "$ref": "#/components/schemas/QueryNumericComparison"
           }
         ]
       },
@@ -1830,6 +1833,32 @@
               ]
             }
           }
+        ],
+        "examples": [
+          {
+            "fields": [
+              "name"
+            ],
+            "filter": {
+              "expr": "qty * price",
+              "op": "gt",
+              "value": {
+                "expr": "$source.limit - used"
+              }
+            },
+            "source": {
+              "object": "LineItem",
+              "id": "439d64f1-2432-4453-a3ba-911d5c9ca0cc",
+              "draftRevision": 3
+            },
+            "sort": [
+              {
+                "field": "name"
+              }
+            ],
+            "limit": 1,
+            "includeTotal": true
+          }
         ]
       },
       "RecordSearch": {
@@ -1928,6 +1957,142 @@
           "id"
         ],
         "description": "Identify a stored record, or supply draftRevision to read that exact revision of the caller's private draft. Never submit card values."
+      },
+      "QueryExpression": {
+        "type": "string",
+        "minLength": 1,
+        "pattern": "\\S",
+        "description": "An arithmetic operand composed of integer or decimal paths, $source paths, base-ten literals, +, -, *, parentheses and unary minus. Maximum 31 nodes and depth 10 per operand. Nodes count toward the filter budget.",
+        "examples": [
+          "qty * price",
+          "$source.limit - used"
+        ]
+      },
+      "QueryExpressionValue": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "expr": {
+            "$ref": "#/components/schemas/QueryExpression"
+          }
+        },
+        "required": [
+          "expr"
+        ]
+      },
+      "QueryNumericComparison": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "op": {
+            "enum": [
+              "eq",
+              "ne",
+              "lt",
+              "lte",
+              "gt",
+              "gte"
+            ]
+          },
+          "expr": {
+            "$ref": "#/components/schemas/QueryExpression"
+          },
+          "field": {
+            "type": "string",
+            "pattern": "^[a-z][a-zA-Z0-9]{0,127}(?:\\.[a-z][a-zA-Z0-9]{0,127}){0,2}$"
+          },
+          "value": {
+            "oneOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string",
+                "description": "Exact decimal literal, for example 0.30.",
+                "pattern": "^-?(0|[1-9][0-9]*)(\\.[0-9]+)?$",
+                "maxLength": 1000
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "field": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-zA-Z0-9]{0,127}(?:\\.[a-z][a-zA-Z0-9]{0,127}){0,2}$"
+                  }
+                },
+                "required": [
+                  "field"
+                ]
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "source": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-zA-Z0-9]{0,127}(?:\\.[a-z][a-zA-Z0-9]{0,127}){0,2}$"
+                  }
+                },
+                "required": [
+                  "source"
+                ]
+              },
+              {
+                "$ref": "#/components/schemas/QueryExpressionValue"
+              }
+            ]
+          }
+        },
+        "required": [
+          "op",
+          "value"
+        ],
+        "oneOf": [
+          {
+            "required": [
+              "expr"
+            ]
+          },
+          {
+            "required": [
+              "field"
+            ],
+            "properties": {
+              "value": {
+                "$ref": "#/components/schemas/QueryExpressionValue"
+              }
+            }
+          }
+        ],
+        "not": {
+          "required": [
+            "field",
+            "expr"
+          ]
+        },
+        "description": "Use expr on either side or both. When the left operand is a plain field, the right operand must be an expression in this variant.",
+        "examples": [
+          {
+            "expr": "qty * price",
+            "op": "gt",
+            "value": {
+              "expr": "$source.limit - used"
+            }
+          },
+          {
+            "field": "used",
+            "op": "gt",
+            "value": {
+              "expr": "$source.limit - qty * price"
+            }
+          },
+          {
+            "expr": "(qty * price) - used",
+            "op": "gte",
+            "value": "1.50"
+          }
+        ]
       }
     },
     "responses": {

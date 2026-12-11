@@ -1,0 +1,46 @@
+{
+  "inputs": {
+    "qty": {"kind":"integer","data":3},
+    "price": {"kind":"decimal","data":"0.1"},
+    "$source.limit": {"kind":"decimal","data":"0.4"},
+    "$source.used": {"kind":"decimal","data":"0.1"},
+    "discount": {"kind":"decimal","data":null},
+    "privateCost": {"kind":"decimal","inaccessible":true},
+    "deals.price": {"kind":"decimal[]","data":["0.10","30"]},
+    "emptyDeals.price": {"kind":"decimal[]","data":[]}
+  },
+  "cases": [
+    {
+      "filter":{"expr":"qty * price","op":"eq","value":{"expr":"$source.limit - $source.used"}},
+      "expected":"true"
+    },
+    {
+      "filter":{"expr":"discount","op":"eq","value":0},
+      "expected":"false"
+    },
+    {
+      "filter":{"expr":"discount + 0","op":"eq","value":0},
+      "expected":"true"
+    },
+    {
+      "filter":{"op":"not","args":[{"expr":"privateCost * 0","op":"gt","value":0}]},
+      "expected":"unknown"
+    },
+    {
+      "filter":{"op":"or","args":[{"field":"privateCost","op":"gt","value":"1"},{"field":"qty","op":"eq","value":3}]},
+      "expected":"true"
+    },
+    {
+      "filter":{"field":"price","op":"oneOf","value":{"field":"deals.price"}},
+      "expected":"true"
+    },
+    {
+      "filter":{"field":"deals.price","op":"notContains","value":{"source":"used"}},
+      "expected":"false"
+    },
+    {
+      "filter":{"field":"emptyDeals.price","op":"notContains","value":"0.1"},
+      "expected":"true"
+    }
+  ]
+}

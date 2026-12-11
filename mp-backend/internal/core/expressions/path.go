@@ -11,10 +11,13 @@ import (
 // A Path is bound to a single catalog revision. Consumers still authorize
 // every step against the actual row or draft before reading its value.
 type Path struct {
-	Steps     []Step
-	Object    string
-	Attribute metadata.Attribute
-	Kind      string // Expression kind, including [] for collections.
+	// Projection is the scalar suffix after one to-many hop. The suffix may
+	// contain a single to-one link but no further collection projection.
+	Projection *Path
+	Steps      []Step
+	Object     string
+	Attribute  metadata.Attribute
+	Kind       string // Expression kind, including [] for collections.
 }
 
 type Step struct {
@@ -44,8 +47,8 @@ func ResolvePath(cat *metadata.Catalog, object, path string) (Path, error) {
 	return resolve(cat, object, path, false)
 }
 
-// ResolveCollection accepts a scalar array or a fixed-target to-many link at
-// the end of the path. ACL checks use the original attribute, even when its
+// ResolveCollection accepts a scalar array, a fixed-target to-many link or
+// one scalar per member. ACL checks use the original attribute, even when its
 // storage representation differs from the semantic element type.
 func ResolveCollection(cat *metadata.Catalog, object, path string) (Path, error) {
 	return resolve(cat, object, path, true)
@@ -57,16 +60,27 @@ func resolve(cat *metadata.Catalog, object, path string, collection bool) (Path,
 	if !validPath(path) {
 		return result, records.ErrInvalid
 	}
+	part := &result
 	for _, key := range parts[:len(parts)-1] {
 		b, ok := cat.RelationBinding(object, key)
-		if !ok || b.Reversed || b.OwnerCardinality != "one" || b.TargetObject == "" {
+		if !ok || b.TargetObject == "" {
 			return result, records.ErrInvalid
 		}
 		link, err := LinkAttribute(cat, object, key)
 		if err != nil {
 			return result, err
 		}
-		result.Steps = append(result.Steps, Step{object, link, b.TargetObject})
+		if b.Reversed || b.OwnerCardinality == "many" {
+			if !collection {
+				return result, records.ErrInvalid
+			}
+			result.Object, result.Attribute = object, link
+			result.Projection = &Path{}
+			part = result.Projection
+			collection = false
+		} else {
+			part.Steps = append(part.Steps, Step{object, link, b.TargetObject})
+		}
 		object = b.TargetObject
 	}
 	key := parts[len(parts)-1]
@@ -92,10 +106,11 @@ func resolve(cat *metadata.Catalog, object, path string, collection bool) (Path,
 		if !ok || !QueryEnabled(f, "filter") || ft.Collection != collection || (collection && len(ft.Attributes) != 1) || ft.Relation != "" || a.Storage != "column" || a.Kind == "json" || a.Kind == "result" {
 			break
 		}
-		result.Object = object
-		result.Attribute = a
+		part.Object = object
+		part.Attribute = a
+		part.Kind = a.Kind
 		result.Kind = a.Kind
-		if collection {
+		if collection || result.Projection != nil {
 			result.Kind += "[]"
 		}
 		return result, nil

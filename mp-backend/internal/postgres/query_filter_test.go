@@ -104,6 +104,18 @@ func TestQueryFilterStoredValuesAndVisibleMembership(t *testing.T) {
 			{Action: "read", Scope: "all", Fields: []string{"name"}},
 			{Action: "read", Scope: "own", Fields: []string{"age"}},
 		}}}
+		for _, raw := range []string{
+			`{"op":"not","args":[{"expr":"age * 0","op":"eq","value":1}]}`,
+			`{"expr":"0","op":"eq","value":{"expr":"age + 0"}}`,
+		} {
+			page, err := tx.queryPage("Note", records.Query{Filter: json.RawMessage(raw), IncludeTotal: true})
+			if err != nil {
+				return err
+			}
+			if page.Total == nil || *page.Total != 0 || len(page.Items) != 0 {
+				t.Errorf("%s exposed hidden values: %+v", raw, page)
+			}
+		}
 		for _, text := range []string{"age isNull", "not age isNull", "age = 42", "not age = 41"} {
 			page, err := tx.queryPage("Note", records.Query{FilterText: text, IncludeTotal: true})
 			if err != nil {

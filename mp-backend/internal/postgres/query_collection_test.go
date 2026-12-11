@@ -3,6 +3,7 @@ package postgres
 import (
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 	"testing/fstest"
 
@@ -102,6 +103,85 @@ func TestQueryCollectionBothDirections(t *testing.T) {
 				return err
 			}
 			if page.Total == nil || *page.Total != 0 {
+				t.Errorf("%s exposed hidden values: %+v", text, page)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestQueryProjectedMembers(t *testing.T) {
+	ctx := t.Context()
+	repo, _, admin := recordFixture(t, fstest.MapFS{"definition/objects/Note.json": {Data: []byte(`{
+ "fields":{"labels":{"type":"string_array"},"price":{"type":"decimal"},"previous":{"type":"relation"},
+ "children":{"type":"relation_many"},"tags":{"type":"relation_many"}},
+ "relations":{"previous":{"targets":["Note"]},"children":{"targets":["Note"],"inverseOf":"previous"},"tags":{"targets":["Note"]}}
+ }`)}})
+	add := func(values map[string]any) string {
+		t.Helper()
+		row, err := repo.Create(ctx, admin, "Note", records.Change{Values: values})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return row.ID
+	}
+	parent := add(map[string]any{"name": "parent", "price": "150.00"})
+	child := add(map[string]any{"name": "child", "price": "150", "previousId": parent})
+	add(map[string]any{"name": "child2", "price": "150", "previousId": parent})
+	other := add(map[string]any{"name": "other", "price": "175", "tags": []any{map[string]any{"id": child}}})
+	check := func(q records.Query, want string) {
+		t.Helper()
+		q.IncludeTotal = true
+		q.Fields = []string{"name"}
+		page, err := repo.Query(ctx, admin, "Note", q)
+		if err != nil || len(page.Items) != 1 || page.Items[0].ID != want || page.Total == nil || *page.Total != 1 {
+			t.Errorf("%+v => %+v %v", q, page, err)
+		}
+	}
+	for _, text := range []string{`children.price contains 150`, `price oneOf children.price`, `children.price contains price`, `children.previous.name contains "parent"`, `not price notOneOf children.price`} {
+		check(records.Query{FilterText: text}, parent)
+	}
+	check(records.Query{Filter: json.RawMessage(`{"op":"contains","field":"tags.price","value":"150.0"}`)}, other)
+	check(records.Query{FilterText: `tags.previous.name contains "parent"`}, other)
+	check(records.Query{FilterText: `previous.children.name contains "child2" and name = "child"`}, child)
+	check(records.Query{FilterText: `tags.price notContains "150" and name = "parent"`}, parent)
+	check(records.Query{FilterText: `name oneOf $source.tags.previous.name`, Source: &records.QuerySource{Object: "Note", ID: other}}, parent)
+	draftID, newID := records.NewID(), records.NewID()
+	draft := &records.DraftView{ID: draftID, Revision: 1, Values: map[string]any{"tags": []any{map[string]any{"id": newID}, map[string]any{"id": child}}}, Related: []records.Node{{Object: "Note", ID: newID, Values: map[string]any{"price": "175.00"}}}}
+	source := &records.QuerySource{Object: "Note", ID: draftID, DraftRevision: 1, Draft: draft}
+	check(records.Query{FilterText: `price oneOf $source.tags.price and name = "other"`, Source: source}, other)
+	check(records.Query{FilterText: `price oneOf $source.tags.price and name = "parent"`, Source: source}, parent)
+	for _, text := range []string{`tags.labels contains "value"`, `tags.children.name contains "x"`, `tags.price contains name`, `tags.previous.previous.name contains "x"`, `tags.price = 150`} {
+		if _, err := repo.Query(ctx, admin, "Note", records.Query{FilterText: text}); !errors.Is(err, records.ErrInvalid) {
+			t.Errorf("%s: %v", text, err)
+		}
+	}
+	// The collection subquery and its suffix both consume the query-wide join budget.
+	four := strings.Repeat(`tags.previous.name contains "parent" and `, 3) + `tags.previous.name contains "parent"`
+	check(records.Query{FilterText: four}, other)
+	for _, text := range []string{four + ` and tags.price contains 150`, four + ` and previous.name = "parent"`} {
+		if _, err := repo.Query(ctx, admin, "Note", records.Query{FilterText: text}); !errors.Is(err, records.ErrInvalid) {
+			t.Errorf("accepted excessive joins %s: %v", text, err)
+		}
+	}
+	err := repo.run(ctx, admin, func(tx *recordTx) error {
+		if err := tx.allow("Note", "read"); err != nil {
+			return err
+		}
+		tx.actor.SubjectID = records.NewID()
+		tx.decisions["Note"] = metadata.RecordAccess{ObjectACL: metadata.ObjectACL{Grants: []metadata.RoleGrant{
+			{Action: "read", Scope: "all", Fields: []string{"name", "tags"}},
+			{Action: "read", Scope: "own", Fields: []string{"price", "children"}},
+		}}}
+		for text, want := range map[string]int64{`tags.price contains 150`: 0, `tags.price notContains 150`: 4, `children.price notContains 150`: 0, `not children.price contains 150`: 0} {
+			page, err := tx.queryPage("Note", records.Query{FilterText: text, CountOnly: true})
+			if err != nil {
+				return err
+			}
+			if page.Total == nil || *page.Total != want {
 				t.Errorf("%s exposed hidden values: %+v", text, page)
 			}
 		}

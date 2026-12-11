@@ -2,10 +2,12 @@ package postgres
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"errors"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	"mpcrm/internal/core/records"
 )
@@ -113,5 +115,59 @@ func TestCursorRejectsChangedPosition(t *testing.T) {
 	changed := bytes.Replace(b, []byte(`"42"`), []byte(`"invalid"`), 1)
 	if _, err := order.decode(base64.RawURLEncoding.EncodeToString(changed)); !errors.Is(err, records.ErrInvalid) {
 		t.Fatal("corrupt cursor accepted", err)
+	}
+}
+
+// Hold a real read behind an exclusive lock so cancellation is exercised
+// while pgx is waiting for the server, before any page can be materialized.
+func TestRecordQueryCancellation(t *testing.T) {
+	repo, pool, p := recordFixture(t, fstest.MapFS{"definition/objects/Note.json": {Data: []byte(`{"fields":{"rank":{"type":"integer"}}}`)}})
+	ctx, stop := context.WithTimeout(t.Context(), 10*time.Second)
+	defer stop()
+	blocker, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer blocker.Rollback(t.Context())
+	table := objectTable("Note")
+	if _, err = blocker.Exec(ctx, "LOCK TABLE "+table+" IN ACCESS EXCLUSIVE MODE"); err != nil {
+		t.Fatal(err)
+	}
+	request, cancel := context.WithCancel(ctx)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, err := repo.Query(request, p, "Note", records.Query{IncludeTotal: true})
+		done <- err
+	}()
+	for {
+		var waiting bool
+		if err := blocker.QueryRow(ctx, `SELECT EXISTS (SELECT FROM pg_locks WHERE database=(SELECT oid FROM pg_database WHERE datname=current_database()) AND relation=$1::text::regclass AND NOT granted)`, table).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		if waiting {
+			break
+		}
+		select {
+		case err := <-done:
+			t.Fatalf("read returned before waiting for lock: %v", err)
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("canceled query: %v", err)
+		}
+	case <-ctx.Done():
+		t.Fatal("read remained blocked after cancellation")
+	}
+	for pool.Stat().AcquiredConns() != 1 {
+		select {
+		case <-ctx.Done():
+			t.Fatal("query connection still checked out")
+		case <-time.After(10 * time.Millisecond):
+		}
 	}
 }

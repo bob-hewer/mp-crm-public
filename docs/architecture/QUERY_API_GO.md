@@ -85,6 +85,56 @@ For example, send the following to `POST /api/web/records/Warehouse/query` or `P
 * For a collection of eligible codes, use `{"field":"regionCode","op":"oneOf","value":{"source":"eligibleCodes"}}`. A literal array such as `["north","west"]` or a candidate field such as `{"field":"allowedCodes"}` can also supply the collection. Use `notOneOf` to exclude members. For a collection on the left, `contains` or `notContains` tests one member. See [filter semantics and limits](QUERY_FILTERS_GO.md).
 * Changing the draft revision changes the query. Restart paging with the new source after a card edit. A stale revision or a conflict with an existing related record returns HTTP 409. Reload the draft and reconcile conflicts before retrying. Another user's draft returns HTTP 404.
 
+## Compare numeric expressions and continue a page
+
+A picker can list line items whose extended price exceeds the remaining budget on an open card. Use `POST /api/web/records/LineItem/query` or `POST /api/v1/records/LineItem/query` with the same JSON body. Suppose the private draft has a limit of 8. The candidate Alpha has quantity 2, price 5.25 and used amount 1. Its extended price of 10.50 exceeds the remaining 7. Only the name is needed for display.
+
+```json
+{
+  "source": {"object":"LineItem","id":"439d64f1-2432-4453-a3ba-911d5c9ca0cc","draftRevision":3},
+  "fields": ["name"],
+  "filter": {"expr":"qty * price","op":"gt","value":{"expr":"$source.limit - used"}},
+  "sort": [{"field":"name"}],
+  "limit": 1,
+  "includeTotal": true
+}
+```
+
+Here `used` is read from the candidate and `$source.limit` from the draft. The server evaluates the condition without adding the inputs or result to the returned columns. The response is an ordinary query page.
+
+```json
+{
+  "items": [{"id":"2d2b9611-8939-42f3-8717-92ca44cf6610","version":1,"values":{"name":"Alpha"}}],
+  "nextCursor":"<continuation>",
+  "total":2
+}
+```
+
+For the next page, send the original selection with `cursor` set to the exact `nextCursor` string. The placeholders below stand for that same string. Treat it as opaque. The second request omits `includeTotal` to avoid counting the same selection again.
+
+```json
+{
+  "source": {"object":"LineItem","id":"439d64f1-2432-4453-a3ba-911d5c9ca0cc","draftRevision":3},
+  "fields": ["name"],
+  "filter": {"expr":"qty * price","op":"gt","value":{"expr":"$source.limit - used"}},
+  "sort": [{"field":"name"}],
+  "limit": 1,
+  "cursor":"<continuation>"
+}
+```
+
+The absence of `nextCursor` ends pagination. An omitted `total` means the server did not return a count for this page.
+
+```json
+{
+  "items": [{"id":"d93bc9e2-7f2c-46c8-ae0c-15118f52961a","version":1,"values":{"name":"Beta"}}]
+}
+```
+
+A filter editor can also use an expression on just one side. Use `{"expr":"qty * price","op":"gte","value":"10.50"}` for a fixed threshold. Use `{"field":"used","op":"gt","value":{"expr":"$source.limit - qty * price"}}` for a plain field on the left. The latter is a different query even if it happens to select the same rows. Drop the previous cursor on any expression edit. The [filter language](QUERY_FILTERS_GO.md) defines allowed arithmetic, type checks and evaluation limits.
+
+For a scrolling client, keep pages and counts under the current identity, catalog revision, object, source (including draft revision), projection, condition, search and sort. Cancel superseded requests and discard late responses that belong to an earlier selection. When the draft or selection changes, reset the cursor and request the first page. Keep pending card edits independent of the list.
+
 ## Stream one page
 
 The default representation is JSON. To receive newline-delimited frames, send the single header `Accept: application/x-ndjson` on an object query. The server first obtains the bounded page and releases the database connection. This allows a slow reader to consume rows incrementally without keeping a transaction open.
@@ -108,7 +158,19 @@ Search returns JSON without total or continuation. Narrow the search or reduce t
 
 ## Errors before streaming
 
-For example, an invalid query gives HTTP 400. The browser receives `{"error":"invalid_record","message":"Invalid record or relation values."}`. The integration receives `{"error":{"code":"INVALID_RECORD","message":"Invalid record or relation values."}}`. Use the code for program logic. Authentication and routing errors have their own transport-specific codes.
+Read the HTTP status first. For example, `{"filter":{"expr":"qty / price","op":"gt","value":0}}` uses unsupported division and returns HTTP 400. The browser envelope exposes `error` as a string.
+
+```json
+{"error":"invalid_record","message":"Invalid record or relation values."}
+```
+
+The integration envelope exposes `error.code`.
+
+```json
+{"error":{"code":"INVALID_RECORD","message":"Invalid record or relation values."}}
+```
+
+Use the error code for decisions and a localized explanation for the user. A 400 can also mean the continuation no longer fits the query. If the rejected request carried a cursor, retry once from the first page with the current selection. If that fails, preserve the editor input and surface the error. A rejected filter must never trigger an automatic unfiltered query. A stale draft instead returns 409 with `record_version_conflict` on web or `RECORD_VERSION_CONFLICT` on v1. Reload the draft, reconcile the user's pending input and request a new first page. Authentication and routing failures have their own transport-specific codes.
 
 | HTTP status | Cause and recovery |
 | --- | --- |
