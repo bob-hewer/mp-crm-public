@@ -1,0 +1,109 @@
+package metadata
+
+import (
+	"errors"
+	"fmt"
+	"regexp"
+)
+
+type members = map[string]SettingShape
+
+func objectShape(m members, required ...string) SettingShape {
+	return SettingShape{Kind: "object", Properties: m, Required: required}
+}
+func arrayShape(element SettingShape, min, max int) SettingShape {
+	return SettingShape{Kind: "array", Items: &element, MinItems: min, MaxItems: max}
+}
+func choiceShape(values ...string) SettingShape { return SettingShape{Kind: "text", Choices: values} }
+func eitherShape(values ...SettingShape) SettingShape {
+	return SettingShape{Kind: "oneOf", Alternatives: values}
+}
+func flagShape(names ...string) SettingShape {
+	m := members{}
+	for _, k := range names {
+		m[k] = SettingShape{Kind: "boolean"}
+	}
+	return objectShape(m)
+}
+
+// These named settings are shared by the factory field-type declarations.
+// A type opts in to each setting independently. References and authored
+// expressions are inert configuration until the owning runtime is connected.
+var structuredSettings = func() map[string]SettingShape {
+	text := SettingShape{Kind: "text"}
+	nonempty := SettingShape{Kind: "text", MinLength: 1}
+	boolean := SettingShape{Kind: "boolean"}
+	integer := SettingShape{Kind: "integer"}
+	condition := SettingShape{Kind: "document"}
+	predicate := arrayShape(condition, 1, 0)
+	filters := arrayShape(condition, 0, 0)
+	validation := objectShape(members{
+		"invalidWhen": predicate, "message": {Kind: "text", MinLength: 1, MaxLength: 512},
+		"relatedObject": nonempty, "onEnter": predicate,
+	}, "invalidWhen", "message")
+	options := objectShape(members{
+		"key": nonempty, "label": {Kind: "text", MinLength: 1, MaxLength: 120}, "id": text, "order": integer,
+		"color": text, "active": boolean, "icon": text, "description": {Kind: "text", MaxLength: 1000},
+	}, "key", "label")
+	rule := objectShape(members{"input": choiceShape("current", "persisted"), "conditions": filters, "optionKeys": arrayShape(nonempty, 0, 500)}, "conditions", "optionKeys")
+	source := eitherShape(text, objectShape(members{"version": integer, "source": text}, "version", "source"))
+	lookupMode := choiceShape("copy_once", "copy_on_relation_change", "sync")
+	tag := objectShape(members{"id": nonempty, "kind": choiceShape("text", "number", "date", "field", "formula"), "text": text, "digits": integer,
+		"date": choiceShape("year", "month", "day", "time", "date", "datetime"), "path": text, "mode": lookupMode, "expression": text}, "id", "kind")
+	return map[string]SettingShape{
+		"apiAccess":          flagShape("read", "write"),
+		"queryAccess":        flagShape("filter", "sort", "search"),
+		"fieldPresentation":  flagShape("create", "detail", "compact", "list", "layoutEditor", "copyable", "inlineEditable"),
+		"workflowService":    flagShape("publishExternal"),
+		"fieldDefault":       {Kind: "value"},
+		"optionList":         arrayShape(eitherShape(nonempty, options), 0, 1000),
+		"optionSource":       eitherShape(objectShape(members{"kind": choiceShape("local")}, "kind"), objectShape(members{"kind": choiceShape("catalog"), "catalogId": nonempty}, "kind", "catalogId")),
+		"optionRules":        arrayShape(rule, 0, 20),
+		"relationFilters":    {Kind: "map", Values: &filters},
+		"fieldRules":         objectShape(members{"visible": predicate, "required": predicate, "editable": predicate, "validation": validation}),
+		"visibilityRule":     objectShape(members{"visible": predicate}),
+		"fieldFormula":       objectShape(members{"enabled": boolean, "expression": source}, "enabled", "expression"),
+		"lookupCalculation":  objectShape(members{"path": nonempty, "mode": lookupMode}, "path"),
+		"rollupCalculation":  objectShape(members{"path": nonempty, "aggregate": choiceShape("count", "count_distinct", "sum", "avg", "min", "max"), "filter": eitherShape(text, filters)}, "path", "aggregate"),
+		"expressionTemplate": objectShape(members{"tags": arrayShape(tag, 0, 48), "source": text, "archivePrevious": text, "start": integer, "timeZone": text}),
+	}
+}()
+
+func isStructuredSettingKind(kind string) bool { _, ok := structuredSettings[kind]; return ok }
+func structuredSettingPath(decl SettingDefinition, path []string) bool {
+	s, err := declaredSettingShape(decl)
+	return err == nil && s.path(path)
+}
+
+var optionKeyPattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,62}$`)
+
+func validateStructuredSetting(decl SettingDefinition, value any) error {
+	s, err := declaredSettingShape(decl)
+	if err != nil {
+		return err
+	}
+	if err := s.validate(value); err != nil {
+		return err
+	}
+	switch decl.Kind {
+	case "fieldRules":
+		props, _ := value.(map[string]any)["validation"].(map[string]any)
+		if _, ok := props["onEnter"]; ok && props["relatedObject"] == nil {
+			return errors.New("validation.onEnter requires relatedObject")
+		}
+	case "optionList":
+		// Referencing an option by key is ambiguous when two items share it.
+		keys := map[string]bool{}
+		for _, raw := range value.([]any) {
+			key, ok := raw.(string)
+			if !ok {
+				key = raw.(map[string]any)["key"].(string)
+			}
+			if !optionKeyPattern.MatchString(key) || keys[key] {
+				return fmt.Errorf("invalid or duplicate option key %q", key)
+			}
+			keys[key] = true
+		}
+	}
+	return nil
+}

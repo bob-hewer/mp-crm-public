@@ -1,0 +1,12 @@
+{
+  "attributes": [
+    {
+      "role": "value",
+      "suffix": "",
+      "kind": "datetime",
+      "storage": "column"
+    }
+  ],
+  "component": "datetime",
+  "settings": {}
+}

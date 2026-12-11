@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"time"
 
 	"mpcrm/internal/api"
@@ -31,21 +32,29 @@ func openApplication(ctx context.Context) (*App, error) {
 	if err != nil {
 		return nil, errors.Join(err, db.Close())
 	}
-	stateDir, err := sessionStateDir()
+	stateDir, err := installationStateDir()
 	if err != nil {
 		return nil, errors.Join(err, cache.Close(), db.Close())
 	}
-	sessions, stopSessions := openSessions(ctx, db, cache, cfg, stateDir)
+	catalog := newCatalogService(cfg.MetadataDir, filepath.Join(stateDir, "metadata"), db.PublishCatalogExpected, db.CatalogPublication)
+	// Database discovery and DDL have a separate budget from connection probes.
+	migration, stopMigration := context.WithTimeout(ctx, 90*time.Second)
+	defer stopMigration()
+	if err = catalog.publish(migration); err != nil {
+		return nil, errors.Join(fmt.Errorf("initialize CRM metadata: %w", err), cache.Close(), db.Close())
+	}
+	sessions, stopSessions := openSessions(ctx, db, cache, cfg, filepath.Join(stateDir, "sessions"))
 	var web *api.Server
 	if cfg.HTTPEnabled {
-		web, err = openHTTP(cfg, sessions)
+		accounts := db.Accounts()
+		web, err = openHTTP(cfg, sessions, webProviders(accounts, sessions, catalog))
 		if err != nil {
 			stopSessions()
 			return nil, errors.Join(fmt.Errorf("listen for HTTP: %w", err), cache.Close(), db.Close())
 		}
 	}
 
-	app := New([]CommandProvider{diagnostic.Service{}, db, cache}, func(ctx context.Context) error {
+	app := New([]CommandProvider{diagnostic.Service{}, db, cache, catalog}, func(ctx context.Context) error {
 		// In web mode, drain the HTTP handlers before releasing their clients.
 		var webErr error
 		if web != nil {

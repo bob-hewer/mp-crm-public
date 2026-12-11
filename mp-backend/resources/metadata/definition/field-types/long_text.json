@@ -1,0 +1,92 @@
+{
+  "attributes": [
+    {
+      "role": "value",
+      "suffix": "",
+      "kind": "text",
+      "storage": "column"
+    }
+  ],
+  "component": "long_text",
+  "settings": {
+    "label": {
+      "kind": "text"
+    },
+    "description": {
+      "kind": "text"
+    },
+    "required": {
+      "kind": "boolean"
+    },
+    "unique": {
+      "kind": "boolean"
+    },
+    "maxLength": {
+      "kind": "integer",
+      "minimum": 1
+    },
+    "editability": {
+      "kind": "text",
+      "choices": [
+        "editable",
+        "read_only",
+        "api_only",
+        "read_only_after_create"
+      ]
+    },
+    "minLength": {
+      "kind": "integer",
+      "minimum": 0,
+      "maximum": 1000000
+    },
+    "options": {
+      "kind": "optionList"
+    },
+    "preserveEmpty": {
+      "kind": "boolean"
+    },
+    "api": {
+      "kind": "apiAccess"
+    },
+    "query": {
+      "kind": "queryAccess"
+    },
+    "presentation": {
+      "kind": "fieldPresentation"
+    },
+    "showInFeed": {
+      "kind": "boolean"
+    },
+    "hidden": {
+      "kind": "boolean"
+    },
+    "archived": {
+      "kind": "boolean"
+    },
+    "deleted": {
+      "kind": "boolean"
+    },
+    "workflowService": {
+      "kind": "workflowService"
+    },
+    "rules": {
+      "kind": "fieldRules",
+      "members": [
+        "/editable",
+        "/required",
+        "/validation/invalidWhen",
+        "/validation/message",
+        "/visible"
+      ]
+    },
+    "defaultValue": {
+      "kind": "fieldDefault"
+    },
+    "formula": {
+      "kind": "fieldFormula"
+    },
+    "optionSource": {
+      "kind": "optionSource"
+    }
+  }
+}

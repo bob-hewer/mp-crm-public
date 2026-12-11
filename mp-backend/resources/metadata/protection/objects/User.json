@@ -1,0 +1,40 @@
+{
+  "visible": true,
+  "open": false,
+  "objectUse": {
+    "visible": true,
+    "navigation": false,
+    "relatable": true,
+    "filterable": true,
+    "calculable": true,
+    "manualRelationTarget": true
+  },
+  "fields": {
+    "name": {
+      "visible": true,
+      "open": false
+    },
+    "login": {
+      "visible": true,
+      "open": false
+    },
+    "userType": {
+      "visible": false,
+      "open": false,
+      "use": {
+        "visible": false,
+        "filterable": true,
+        "calculable": false
+      }
+    },
+    "passwordHash": {
+      "visible": false,
+      "open": false,
+      "use": {
+        "visible": false,
+        "filterable": false,
+        "calculable": false
+      }
+    }
+  }
+}

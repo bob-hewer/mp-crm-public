@@ -1,0 +1,90 @@
+{
+  "attributes": [
+    {
+      "role": "value",
+      "suffix": "",
+      "kind": "datetime",
+      "storage": "column"
+    }
+  ],
+  "component": "datetime",
+  "settings": {
+    "label": {
+      "kind": "text"
+    },
+    "description": {
+      "kind": "text"
+    },
+    "required": {
+      "kind": "boolean"
+    },
+    "unique": {
+      "kind": "boolean"
+    },
+    "editability": {
+      "kind": "text",
+      "choices": [
+        "editable",
+        "read_only",
+        "api_only",
+        "read_only_after_create"
+      ]
+    },
+    "relativeDisplay": {
+      "kind": "boolean"
+    },
+    "api": {
+      "kind": "apiAccess"
+    },
+    "query": {
+      "kind": "queryAccess",
+      "members": [
+        "/filter",
+        "/sort"
+      ]
+    },
+    "presentation": {
+      "kind": "fieldPresentation"
+    },
+    "showInFeed": {
+      "kind": "boolean"
+    },
+    "hidden": {
+      "kind": "boolean"
+    },
+    "archived": {
+      "kind": "boolean"
+    },
+    "deleted": {
+      "kind": "boolean"
+    },
+    "workflowService": {
+      "kind": "workflowService"
+    },
+    "rules": {
+      "kind": "fieldRules",
+      "members": [
+        "/editable",
+        "/required",
+        "/validation/invalidWhen",
+        "/validation/message",
+        "/visible"
+      ]
+    },
+    "defaultValue": {
+      "kind": "fieldDefault"
+    },
+    "formula": {
+      "kind": "fieldFormula"
+    },
+    "displayFormat": {
+      "kind": "text"
+    },
+    "pipelineRole": {
+      "kind": "text",
+      "choices": [
+        "enteredAt"
+      ]
+    }
+  }
+}

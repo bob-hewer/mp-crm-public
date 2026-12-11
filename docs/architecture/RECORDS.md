@@ -1,5 +1,23 @@
 # Records
 
+## Go read projection
+
+The [Go projector](../../mp-backend/internal/core/records/projection.go) converts loaded record values to their JSON response shape. A reader must authorize the object, each field and any linked display values before calling it. The projector does not read storage or grant access. No Go record endpoint exposes this operation yet.
+
+Construct a projector once for a compiled metadata revision. Supply values by logical field key, as an ordered list of items for each field. Each item must contain exactly the visible roles declared for its field type. Keeping roles together preserves the association between the ID, display name and object type of a reference.
+
+| Loaded field | Result |
+| --- | --- |
+| A singular currency field named `amount` | `amountValue` and `amountCurrency` appear as separate properties. |
+| A singular polymorphic reference named `owner` | `ownerId`, `ownerName` and `ownerParentType` come from the same item. |
+| A multiple polymorphic reference named `related` | `related` holds an array with `id`, `name` and `parentType` in each item. |
+| A collection with one URL per item | The logical field holds an array of URL strings in the supplied order. |
+| A custom collection with several roles | Each array element is an object keyed by role. |
+
+An omitted field stays absent. An included singular field with no items yields null for each generated property, and an included empty collection yields `[]`. The projector checks system visibility for the object, field and each generated attribute in addition to the caller’s authorization. An invisible field or a field with no visible attributes cannot be requested. Supplying a hidden role also fails. An empty compound collection or one with a single visible role keeps the same array-of-objects shape. Visibility for this read path is independent of navigation, filtering and calculation permissions. An authorized reference can still point to a non-navigable object permitted by the relation. The projector also checks wire value types and validates any supplied polymorphic target against the relation’s allowed objects. Requesting a credential-only field fails the whole operation, including when a caller supplied its value. No partial result is returned on an error. Field-specific readers remain responsible for validating the meaning of each value before projection.
+
+## Python and Vue release
+
 A record has a UUID, object identity, version and lifecycle state. A [record command](../../app/server/src/mp_crm/core/access/record_commands.py) resolves the effective object, authorizes the operation, prepares values and delegates to [record storage writers](../../app/server/src/mp_crm/records/writer.py). Individual updates, deletes and restores use expected record versions. Bulk commands can also use server-authorized selections with their own consistency fences. Effects and change events share the persistence boundary.
 
 The active and trash paths are distinct. [Record routes](../../app/server/src/mp_crm/api/record_routes.py) expose single and bulk writes, trash queries and restoration. Deletion retains a tombstone until retention processing. [Retention workers](../../app/server/src/mp_crm/workers/record_trash_cleanup.py) identify expired trash for purge. Dependent relations and attachments must follow lifecycle rules, and special record types may add domain constraints.

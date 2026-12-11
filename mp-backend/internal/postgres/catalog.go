@@ -1,0 +1,70 @@
+package postgres
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+
+	"github.com/jackc/pgx/v5"
+	"mpcrm/internal/core/metadata"
+	"mpcrm/internal/core/schema"
+	"mpcrm/internal/migrations"
+)
+
+// PublishCatalog owns the SQL transaction and the seed it commits. Keep
+// metadata publication independent of IAM's guarded session table and OID.
+func (s *Service) PublishCatalog(ctx context.Context, c *metadata.Catalog, allowInstall bool) error {
+	return s.PublishCatalogExpected(ctx, c, allowInstall, "")
+}
+
+// PublishCatalogExpected saves only if the database still holds the revision
+// observed by the caller. An empty expectation is reserved for startup and CLI replay.
+func (s *Service) PublishCatalogExpected(ctx context.Context, c *metadata.Catalog, allowInstall bool, expected string) error {
+	if c == nil {
+		return fmt.Errorf("%w: missing catalog", metadata.ErrInvalidChange)
+	}
+	model, err := schema.Project(c)
+	if err != nil {
+		return fmt.Errorf("%w: %w", metadata.ErrInvalidChange, err)
+	}
+	definition, err := json.Marshal(c.Definitions())
+	if err != nil {
+		return fmt.Errorf("%w: %w", metadata.ErrInvalidChange, err)
+	}
+	_, err = migrations.ApplyExpected(ctx, s.sessionPool, model, definition, checkCatalogChange, func(ctx context.Context, tx pgx.Tx, first bool) error {
+		if first && !allowInstall {
+			return errors.New("installed CRM schema is missing; restore the database")
+		}
+		if err := reconcileSystemUser(ctx, tx, first); err != nil {
+			return err
+		}
+		return reconcileAccounts(ctx, tx, first)
+	}, expected)
+	switch {
+	case !allowInstall && errors.Is(err, migrations.ErrMissingPublication):
+		return errors.New("installed CRM schema is missing; restore the database")
+	case errors.Is(err, migrations.ErrPublicationConflict):
+		return fmt.Errorf("%w: %w", metadata.ErrRevisionConflict, err)
+	case errors.Is(err, migrations.ErrInvalidModel):
+		return fmt.Errorf("%w: %w", metadata.ErrInvalidChange, err)
+	default:
+		return err
+	}
+}
+
+func checkCatalogChange(previous, next []byte) error {
+	if err := schema.CheckTransition(previous, next); err != nil {
+		// A stored definition from an unsupported version is an installation failure.
+		if _, storedErr := metadata.DecodeDefinitions(previous); storedErr != nil {
+			return fmt.Errorf("unreadable accepted catalog: %w", storedErr)
+		}
+		return fmt.Errorf("%w: %w", metadata.ErrInvalidChange, err)
+	}
+	return nil
+}
+
+// CatalogPublication returns the current global digest without applying source files or DDL.
+func (s *Service) CatalogPublication(ctx context.Context) (string, error) {
+	return migrations.CurrentPublication(ctx, s.sessionPool)
+}

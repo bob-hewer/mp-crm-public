@@ -116,10 +116,14 @@ func shapeOf(ctx context.Context, tx pgx.Tx, oid uint32) (string, error) {
 	return shape, err
 }
 
+// current_schema returns the literal catalog name, which may contain a comma
+// or a quote. Resolve its OID by value, without parsing it as SQL identifier text.
+const sessionNamespaceOID = `(SELECT oid FROM pg_catalog.pg_namespace WHERE nspname=pg_catalog.current_schema())`
+
 func storageOID(ctx context.Context, tx pgx.Tx) (uint32, error) {
 	var oid uint32
 	err := tx.QueryRow(ctx, `SELECT c.oid FROM pg_catalog.pg_class c WHERE c.oid=to_regclass('mpcrm_web_sessions')
-  AND c.relnamespace=current_schema()::regnamespace AND c.relkind='r' AND c.relpersistence='p'`).Scan(&oid)
+  AND c.relnamespace=`+sessionNamespaceOID+` AND c.relkind='r' AND c.relpersistence='p'`).Scan(&oid)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return 0, lost("original session table is missing")
 	}
@@ -176,7 +180,7 @@ func (r *SessionRepository) Prepare(ctx context.Context, allowCreate bool) error
 				}
 				// Missing both markers cannot establish a first install in an already populated schema.
 				var populated bool
-				if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT FROM pg_catalog.pg_class WHERE relnamespace=current_schema()::regnamespace AND relkind IN ('r','p','v','m','f'))`).Scan(&populated); err != nil {
+				if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT FROM pg_catalog.pg_class WHERE relnamespace=`+sessionNamespaceOID+` AND relkind IN ('r','p','v','m','f'))`).Scan(&populated); err != nil {
 					return err
 				}
 				if populated {

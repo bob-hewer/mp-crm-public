@@ -1,6 +1,6 @@
 # MP CRM Go control interface
 
-One `mpcrm` binary runs the application or sends a command to a running instance over a private Unix socket. Linux and WSL are supported. Server startup requires working PostgreSQL and Redis connections and, when HTTP is explicitly enabled, a free listener port. Help, completion and offline status work without credentials or network services. No business workers or migrations start.
+One `mpcrm` binary runs the application or sends a command to a running instance over a private Unix socket. Linux and WSL are supported. Server startup requires working PostgreSQL and Redis connections and, when HTTP is explicitly enabled, a free listener port. Help, completion and offline status work without credentials or network services. The daemon verifies and applies compatible CRM schema migrations at startup. No business workers start.
 
 ## Development container
 
@@ -21,7 +21,7 @@ docker compose down
 
 Expect `install` to exit with code 0 and `server`, `web`, `db`, `redis` and `proxy` to be healthy. If startup stalls, run `docker compose logs install proxy web server db redis`. The [installation and readiness sequence](../docs/ARCHITECTURE.md#installation-readiness-and-development-builds) explains what each service is waiting for.
 
-After editing Go code or container scripts, run `docker compose up -d --build`. A restart alone reuses the installed image. This development version has no database migrations or rollback procedure. The installer rejects previously applied revisions. Compose may already have stopped the previous backend during replacement. If an update fails before installation is recorded, restore the source of the still-installed revision or fix the failed revision and rebuild. A successful update cannot be reverted through the installer.
+After editing Go code or container scripts, run `docker compose up -d --build`. A restart alone reuses the installed image. The daemon can apply compatible [metadata migrations](../docs/architecture/GO_METADATA.md#physical-storage-and-publication). Application downgrade and automatic rollback are unavailable. The installer rejects previously applied revisions. Compose may already have stopped the previous backend during replacement. If an update fails before installation is recorded, restore the source of the still-installed revision or fix the failed revision and rebuild. A successful update cannot be reverted through the installer.
 
 ### Server configuration and HTTP
 
@@ -38,6 +38,7 @@ The three session settings are optional. A root `.env` copied from the template 
 | `REDIS_HOST`, `REDIS_PORT`, `REDIS_PASSWORD` | Redis endpoint defaults to `redis:6379`. The password is required |
 | `MP_CRM_HOST` | Hostname accepted by Caddy, defaults to `localhost`. Supply only the host, without scheme, port or path |
 | `HTTP_PORT` | Host port published by Caddy on loopback, defaults to `3200` |
+| `METADATA_DIR` | Optional instance metadata directory. Set an explicit existing path to override discovery. Compose uses `/data/mpcrm/custom/metadata`, a native checkout uses `mpcrm-data/custom/metadata` and a standalone process with no directory uses factory definitions. |
 | `SESSION_TTL_MINUTES` | Positive whole number of minutes, default `1440`. Determines the lifetime of newly issued sessions. |
 | `SESSION_IDLE_MINUTES` | Nonnegative whole number of minutes, default `60`. Reserved for a future PIN prompt. It does not expire or lock sessions today. |
 | `SESSION_SLIDING_EXPIRATION` | `true` (default) or `false`. A sliding session renews from its latest activity. A fixed session expires relative to issuance. |
@@ -46,7 +47,7 @@ The three session settings are optional. A root `.env` copied from the template 
 
 For example, adding just `SESSION_SLIDING_EXPIRATION=false` uses the default one-day lifetime measured from sign-in. Existing sessions keep the policy under which they were issued. See [session storage and renewal](../docs/ARCHITECTURE.md#durable-browser-sessions) for minute rounding and cache recovery.
 
-Open `http://localhost:3200` with the defaults. If you change the hostname, arrange local DNS or a hosts entry and use that name in the browser. React loads at the requested address. Until account providers are wired in, an anonymous `GET /api/web/iam/auth` returns 503 and React shows an error with a retry action. An anonymous `curl -i http://localhost:3200/api/v1` returns 401 with a Bearer challenge. `GET /api/web/iam/session` also returns 401 without a session. The [two API contracts](../docs/ARCHITECTURE.md#browser-and-integration-api-contracts) describe the web login flow and the public schema. Browser password login and integration key issuance remain unavailable. See [browser access and frontend development](../docs/ARCHITECTURE.md#browser-access-and-frontend-development) for routing and TLS scope.
+With the default configuration the browser API is available at `http://localhost:3200`. Set up the first administrator before exposing a new installation to other people. The preinstalled System user can never sign in and does not occupy that slot. Register and then sign in using the [web IAM contract](../docs/ARCHITECTURE.md#browser-and-integration-api-contracts). The anonymous entry state changes from `setup_required` to `login_required` after setup. An anonymous `GET /api/web/iam/session` returns 401. The integration API has no key issuance or structure-management routes.
 
 Use `mpcrm status` for the daemon itself. Use `mpcrm postgres status` or `mpcrm redis status` for an up-to-date connection check. A failed service probe exits nonzero.
 
@@ -60,13 +61,17 @@ Automated backups, backup selection and importing a logical dump with new Postgr
 
 ### Custom files and persistent data
 
-Edit instance metadata under `./mpcrm-data/custom/metadata/` beside the Compose file. The daemon can read the same files at `/data/mpcrm/custom/metadata/`. Metadata loading is still pending. Keep instance files and secrets out of Git and store independent backup copies outside this checkout. See the [storage ownership table](../docs/ARCHITECTURE.md#persistent-data-and-job-boundaries) before moving installer or file-service data.
+A signed-in administrator can use the [web metadata manager](../docs/architecture/GO_METADATA.md#saving-an-object). Saving publishes the supplied object files under `./mpcrm-data/custom/metadata/definition/objects/` and refreshes the active catalog. For native installations, configure a metadata directory with writable object files and directories. Running solely with embedded definitions permits reads but cannot save an instance file.
+
+The private control socket offers the same publication mechanism to a trusted local operator. `mpcrm metadata view` shows available properties and permissions. `mpcrm metadata save <digest> '<object-map-json>'` saves one or more complete instance documents. For example, the object map `{"Note":{"fields":{"body":{"type":"long_text"}}}}` creates a Note object with the default audit fields. `mpcrm metadata status` prints the active digest. After editing files directly on the host, use `mpcrm metadata apply` to validate and publish them. Avoid editing the same files while a save is in progress. A rejected candidate does not become active. A failed startup publication prevents serving.
+
+Keep the metadata installation marker under `$XDG_STATE_HOME/mpcrm/metadata` (by default `~/.local/state/mpcrm/metadata`) with the corresponding database. Compose stores it on the installation-state volume. Keep instance files and secrets out of Git and retain independent backups outside the checkout.
 
 `docker compose down` retains data. **Adding `-v` removes the named volumes, including the databases.** Reuse the same Compose project name to reuse those volumes. Set `COMPOSE_PROJECT_NAME` per checkout if directory names would collide on one Docker host.
 
 Database ports are published only on 127.0.0.1. To avoid collisions, set `POSTGRES_PORT` and `REDIS_PUBLISH_PORT` per checkout, or use `0` for Docker-assigned ports. With default internal ports, `docker compose port db 5432` and `docker compose port redis 6379` show the host addresses. On an empty PostgreSQL volume, initialization creates the database named by `DB_NAME` and makes the login from `DB_USER` its owner. This login authenticates with `DB_PASSWORD` and has no cluster superuser privileges. Rotate its password in PostgreSQL before updating the matching setting.
 
-`mpcrm` is installed in the container PATH. Run `docker compose exec server mpcrm shutdown` to stream graceful application shutdown. Only the server exits. PostgreSQL and Redis stay available. This version does not provision an administrator login or a dedicated job worker.
+`mpcrm` is installed in the container PATH. Run `docker compose exec server mpcrm shutdown` to stream graceful application shutdown. Only the server exits. PostgreSQL and Redis stay available. There is no dedicated job worker.
 
 To check dependency installation from scratch, run `docker compose build --pull --no-cache install`. The build verifies the toolchain version against `go.mod` and compiles the CLI offline after downloading dependencies. The isolated suite `bash scripts/dev/test-go-container.sh` exercises the Compose lifecycle, file persistence and offline Go tests. It uses Python 3 on the test host to check structured output.
 
@@ -119,4 +124,6 @@ go test -race -count=1 ./...
 go test -v -count=1 ./cmd
 ```
 
-Offline tests cover local commands, the TCP listener and the Unix control protocol. The Compose integration suite also runs `go test -count=1 ./cmd -services` against its fixture databases in an isolated container. With isolated PostgreSQL and Redis, `MPCRM_TEST_SESSION_STORAGE=1 go test -count=1 ./internal/app ./internal/postgres ./internal/redis` exercises real persistence, restart recovery, cache expiry and revocation. These tests write fixture sessions. The CLI process tests exercise foreground. and detached startup, failed credentials, HTTP bind conflicts, signals and shutdown.
+With `MPCRM_TEST_METADATA_DATABASE_URL` set to a disposable PostgreSQL cluster, `go test -race -count=1 ./internal/migrations ./internal/postgres ./internal/app` also exercises migration integrity, registration, real browser login and an administrator save through to the files, database and cache. The test role needs `CREATEDB`. Each database test creates and removes its own database.
+
+Offline tests cover local commands, the TCP listener and the Unix control protocol. The Compose integration suite also runs `go test -count=1 ./cmd -services` against its fixture databases in an isolated container. With isolated PostgreSQL and Redis, `MPCRM_TEST_SESSION_STORAGE=1 go test -count=1 ./internal/app ./internal/postgres ./internal/redis` exercises real persistence, restart recovery, cache expiry and revocation. These tests write fixture sessions. The CLI process tests exercise foreground and detached startup, failed credentials, HTTP bind conflicts, signals and shutdown.

@@ -23,14 +23,14 @@ BEGIN
 END;
 `
 const functionOK = `SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_proc p
- JOIN pg_catalog.pg_language l ON l.oid=p.prolang WHERE p.pronamespace=current_schema()::regnamespace
+ JOIN pg_catalog.pg_language l ON l.oid=p.prolang WHERE p.pronamespace=` + sessionNamespaceOID + `
  AND p.proname='mpcrm_notify_session_change' AND p.pronargs=0 AND p.prorettype='trigger'::regtype
  AND l.lanname='plpgsql' AND p.prokind='f' AND NOT p.prosecdef AND p.provolatile='v'
  AND p.proconfig=ARRAY['search_path=pg_catalog'] AND p.prosrc=$1)`
 const triggerOK = `SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_trigger t
  JOIN pg_catalog.pg_proc p ON p.oid=t.tgfoid WHERE t.tgrelid=$1 AND t.tgname=$2
  AND t.tgtype=$3 AND t.tgenabled='A' AND t.tgqual IS NULL AND t.tgnargs=0 AND t.tgattr=''::int2vector
- AND NOT t.tgisinternal AND p.pronamespace=current_schema()::regnamespace
+ AND NOT t.tgisinternal AND p.pronamespace=` + sessionNamespaceOID + `
  AND p.proname='mpcrm_notify_session_change' AND p.pronargs=0)`
 
 // Return false only for missing/broken auxiliary objects. No row or guard
@@ -84,7 +84,7 @@ func checkHooks(ctx context.Context, tx pgx.Tx, oid uint32, repair bool) error {
      AND am.amname='btree' AND pg_get_indexdef(c.oid,1,true)=$3 AND coalesce(pg_get_expr(i.indpred,i.indrelid),'')=$4,false)
    FROM pg_catalog.pg_class c LEFT JOIN pg_catalog.pg_index i ON i.indexrelid=c.oid
    LEFT JOIN pg_catalog.pg_am am ON am.oid=c.relam
-   WHERE c.relnamespace=current_schema()::regnamespace AND c.relname=$2`, oid, idx.name, idx.col, idx.predicate).Scan(&exists, &owned, &ok)
+   WHERE c.relnamespace=`+sessionNamespaceOID+` AND c.relname=$2`, oid, idx.name, idx.col, idx.predicate).Scan(&exists, &owned, &ok)
 		if err == pgx.ErrNoRows {
 			exists, ok = false, false
 		} else if err != nil {

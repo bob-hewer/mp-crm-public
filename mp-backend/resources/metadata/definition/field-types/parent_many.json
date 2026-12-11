@@ -1,0 +1,79 @@
+{
+  "relation": "parents",
+  "attributes": [
+    {
+      "role": "id",
+      "suffix": "Ids",
+      "kind": "json",
+      "storage": "reference"
+    },
+    {
+      "role": "name",
+      "suffix": "Names",
+      "kind": "json",
+      "storage": "derived"
+    },
+    {
+      "role": "type",
+      "suffix": "ParentTypes",
+      "kind": "json",
+      "storage": "reference"
+    }
+  ],
+  "component": "parent_many",
+  "settings": {
+    "label": {
+      "kind": "text"
+    },
+    "description": {
+      "kind": "text"
+    },
+    "editability": {
+      "kind": "text",
+      "choices": [
+        "editable",
+        "read_only",
+        "read_only_after_create"
+      ]
+    },
+    "api": {
+      "kind": "apiAccess"
+    },
+    "query": {
+      "kind": "queryAccess",
+      "members": [
+        "/filter"
+      ]
+    },
+    "presentation": {
+      "kind": "fieldPresentation"
+    },
+    "showInFeed": {
+      "kind": "boolean"
+    },
+    "hidden": {
+      "kind": "boolean"
+    },
+    "archived": {
+      "kind": "boolean"
+    },
+    "deleted": {
+      "kind": "boolean"
+    },
+    "workflowService": {
+      "kind": "workflowService"
+    },
+    "rules": {
+      "kind": "fieldRules"
+    },
+    "required": {
+      "kind": "boolean"
+    },
+    "filters": {
+      "kind": "relationFilters"
+    },
+    "allowCreate": {
+      "kind": "boolean"
+    }
+  }
+}

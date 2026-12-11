@@ -3,6 +3,7 @@ package config
 import (
 	"math"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -13,7 +14,7 @@ const credentials = "DB_USER=app\nDB_PASSWORD='file value!$'\nDB_NAME=crm\nREDIS
 
 func cleanEnvironment(t *testing.T) {
 	t.Helper()
-	for _, key := range strings.Fields("DB_HOST DB_PORT DB_USER DB_PASSWORD DB_NAME POSTGRES_PORT REDIS_HOST REDIS_PORT REDIS_PASSWORD HTTP_ENABLED HTTP_HOST HTTP_PORT HTTP_TRUSTED_ORIGIN MP_CRM_HOST MPCRM_ENV_FILE SESSION_TTL_MINUTES SESSION_IDLE_MINUTES SESSION_SLIDING_EXPIRATION") {
+	for _, key := range strings.Fields("DB_HOST DB_PORT DB_USER DB_PASSWORD DB_NAME POSTGRES_PORT REDIS_HOST REDIS_PORT REDIS_PASSWORD HTTP_ENABLED HTTP_HOST HTTP_PORT HTTP_TRUSTED_ORIGIN MP_CRM_HOST MPCRM_ENV_FILE METADATA_DIR SESSION_TTL_MINUTES SESSION_IDLE_MINUTES SESSION_SLIDING_EXPIRATION") {
 		t.Setenv(key, "")
 		if err := os.Unsetenv(key); err != nil {
 			t.Fatal(err)
@@ -274,5 +275,38 @@ func TestSessionSettingsValidation(t *testing.T) {
 				t.Fatalf("expected validation error naming only %s", tc.key)
 			}
 		})
+	}
+}
+
+func TestMetadataDirectory(t *testing.T) {
+	cleanEnvironment(t)
+	writeFile(t, "settings", credentials+"METADATA_DIR=/configured/instance\n")
+	check := func(want string) {
+		t.Helper()
+		got, err := Load("settings")
+		if err != nil || got.MetadataDir != want {
+			t.Fatalf("metadata directory = %q, want %q (error %v)", got.MetadataDir, want, err)
+		}
+	}
+	check("/configured/instance")
+	t.Setenv("METADATA_DIR", "/overridden/instance")
+	check("/overridden/instance")
+
+	t.Setenv("METADATA_DIR", "")
+	if err := os.Mkdir("mp-backend", 0700); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, "mp-backend/go.mod", "module mpcrm\n")
+	// The integration image uses its mounted instance directory even inside a checkout.
+	if _, err := os.Stat("/data/mpcrm"); err == nil {
+		check("/data/mpcrm/custom/metadata")
+	} else if os.IsNotExist(err) {
+		cwd, err := os.Getwd()
+		if err != nil {
+			t.Fatal(err)
+		}
+		check(filepath.Join(cwd, "mpcrm-data", "custom", "metadata"))
+	} else {
+		t.Fatal(err)
 	}
 }

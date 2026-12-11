@@ -1,0 +1,71 @@
+# Go CRM metadata
+
+The factory and instance definition files are the source of truth for CRM metadata. The Go daemon compiles them into one immutable [catalog](../../mp-backend/internal/core/metadata) for the installation. Object definitions and database schemas have no individual version numbers. A content digest identifies the current publication. The [operator guide](../../mp-backend/README.md#custom-files-and-persistent-data) covers publication and recovery.
+
+## Definitions
+
+The [factory tree](../../mp-backend/resources/metadata) is embedded in the binary. The instance directory supplies additional definitions and permitted overrides. Each tree uses `definition/field-types/<type>.json` and `definition/objects/<Object>.json`. A filename supplies the stable key. Each object document owns its fields, relations and object settings. A relation uses the field key to bind its allowed target objects. Its field type determines the shape of the endpoint. Object keys use UpperCamelCase and field keys use lowerCamelCase. Technical keys identify persisted data. Changing an object's display label leaves its storage intact.
+
+For example, an instance can supply `definition/objects/Payment.json`:
+
+```json
+{
+  "fields": {
+    "amount": {"type": "currency"},
+    "payer": {"type": "parent"}
+  },
+  "relations": {
+    "payer": {"targets": ["User", "Payment"]}
+  }
+}
+```
+
+A field type declares its available settings and its attribute roles, suffixes, value kinds and storage. Its component key identifies a presentation component to a future client. An attribute can occupy a typed column, come from a relation or be derived on read. For example, `payerName` has no independent column. A `currency` field has an exact decimal value and a currency attribute. The [record projection](RECORDS.md#go-read-projection) defines their wire representation independently of the SQL layout.
+
+Field keys ending in `ParentType` or `ParentTypes`, including `parentType` and `parentTypes` themselves, are reserved. The compiler checks all other generated names against fields and attributes in the same object. A scalar `payerType` and a polymorphic `payer` can coexist. An independent `payerId` conflicts with the generated ID of that relation. The complete candidate is checked before any DDL runs.
+
+Every object receives the four server-owned audit field types `createdAt`, `createdBy`, `updatedAt` and `updatedBy`. They reuse timestamps and single references to `User`. The catalog also contains the 28 earlier Python field kinds and the two polymorphic variants. A declared type supplies metadata. Generators, record validation, file management and expression evaluation each need their corresponding runtime. Lookup and rollup fields can be configured as derived attributes. They have no column, and record projection refuses to return a value until its result type can be resolved.
+
+### Settings declared by a field type
+
+Even an empty custom object offers a label, description and optional title field. Title choices are restricted to eligible fields of that object. Each field type declares its own configurable settings. The technical key identifies the field and is read-only after creation. Settings include editability, presentation and copying, defaults and applicable query capabilities. Enum types also declare options and option sources. A setting declaration can restrict structured values to the members supported by that type. For example, an ordinary field can offer conditional visibility, editability, requiredness and invalidity (with a message). Generated and calculated types offer only visibility among those conditions. The catalog describes and validates configuration shapes. It does not evaluate conditions, run formulas or apply copy behavior to records.
+
+## Factory protection
+
+Trusted policies use `protection/objects/<Object>.json` and `protection/field-types/<type>.json`. Only the factory layer supplies them. The object manager must check separately whether it may list an item, open its settings, show a particular setting and edit it. The field type declares which settings exist, including settings with no assigned value. Policies can further restrict a field of an individual object.
+
+Use of CRM data has separate capabilities. An object can be excluded from navigation while remaining a valid relation target, filter source or calculation source. A field and each of its attributes have independent visibility, filtering and calculation flags. The effective permission cannot exceed the restrictions on its owners. These trusted restrictions also apply to administrators and cannot be relaxed by an instance document. Actor-specific permissions on operations and individual records remain a separate check. No metadata or configuration endpoint is exposed on the public API.
+
+The [User policy](../../mp-backend/resources/metadata/protection/objects/User.json) separately permits references to users and offers User as a target when an administrator defines a relation. The candidate list requires both `relatable` and `manualRelationTarget`. The same check applies when an instance file introduces or rebinds a target. A factory-defined link may point to a target that is unavailable for new manual relationships. For example, the Python [task context mechanism](TASKS.md) creates system-managed relations for task-enabled objects. The Go backend has the eligibility rules for this case. It does not yet include a Task module.
+
+The [currency declaration](../../mp-backend/resources/metadata/definition/field-types/currency.json) defines the composition and available settings of a monetary field. Its [protection policy](../../mp-backend/resources/metadata/protection/field-types/currency.json) has three groups.
+
+| Group | Scope | Example |
+| --- | --- | --- |
+| `composition` | Viewing and editing the type's attribute templates in a future type editor | All shipped type compositions are visible and read-only. There is no type editor endpoint. |
+| `field` | Listing and opening each field of this type in the object manager, with separate rules per attribute role | `Payment.amount` opens. Its generated `amountValue` and `amountCurrency` can be listed, with their own settings closed. `use` governs visibility of the value, filtering and calculations independently of manager access. |
+| `settings` | Visibility and editability of each setting on an instance of the type | `default` applies when no matching rule is declared. `properties` can protect `/settings/editability` and `/settings/options` individually. For an ordered string list a rule can protect a particular index. Relation target allowlists are unordered and are protected as a whole. |
+
+The object and its fields can further limit the factory rules. A field uses stable role names such as `currency` to identify its attributes in policy. A missing attribute manager permission leaves the attribute closed. A role inherits the field's data-use permissions unless explicitly restricted. The four audit fields demonstrate this distinction on every object. Their settings remain closed while their values stay available. Policy changes participate in the revision fingerprint.
+
+The factory `User` is listed in the manager, with its settings closed. Its hidden identity discriminator distinguishes humans, API identities and System. The password verifier is credential-only. General record projection rejects it. A future query or calculation engine must check the corresponding catalog capability before binding a field or attribute.
+
+## Physical storage and publication
+
+The [SQL model](../../mp-backend/internal/core/schema) maps objects to tables in `mpcrm_data`. Each record has a UUID and a row in `record_identity`. Ordinary single references have a foreign key to the target table. Multiple references use an edge table with non-null endpoints and a unique pair. Polymorphic references point to the identity table, where the target's object key is stored. A writer must also enforce the allowed object types and keep identities and concrete record rows consistent in the same transaction. An object-specific foreign key alone cannot enforce those checks for a polymorphic target. The current backend does not expose a general record writer.
+
+Typed scalar attributes have native PostgreSQL columns. An ordinary value collection uses one JSONB column to keep item attributes together. Required fields and unique stored values produce SQL constraints where their storage supports them. There is no independently stored display name for a linked record and no saved user selection order for an edge collection.
+
+The [migrator](../../mp-backend/internal/migrations) takes a transaction-scoped advisory lock. It verifies the current definition, tables, columns, constraints and their physical identities. It can create an object and add optional columns without rewriting existing values. Presentation, copying and conditional configuration can be edited on a published field when the physical schema remains compatible. Existing option lists can be reordered or extended while retaining their accepted keys and identities. An administrator can enable or remove `NOT NULL` and `UNIQUE` on a stored field. PostgreSQL checks existing rows in the publication transaction. Nulls, duplicates or an unindexable value reject the save without rewriting any records. Removing or retyping a stored field requires a conversion. Unsupported conversions are refused before activation.
+
+### Saving an object
+
+The web manager accepts an explicit save from a signed-in human administrator. `GET /api/web/admin/metadata` reads the active catalog, including the publication digest, available settings and their effective protection. It never writes files. `POST` to the same route accepts a trusted origin, the session cookie and its CSRF header. The JSON body contains the digest returned by GET in `revision` and an `objects` map of object keys to complete **instance** documents. Factory defaults and generated audit fields are omitted from those documents. One save may include both ends of a relation. An invalid definition returns 400, a protected change or insufficient administrator rights returns 403, and a stale publication returns 409. No part of this interface is exposed on `/api/v1`.
+
+The daemon compiles the candidate and checks factory protections. It records the pending file replacements in a private, durable journal, applies the schema changes and updates a single PostgreSQL acceptance record under the same lock. That record holds the current model and fingerprint for compatibility and drift checks. It is not a version archive. Once PostgreSQL accepts the change, the daemon finishes the specified object files and swaps the in-memory catalog. Unchanged objects keep their files. Submitting the same effective definition is a no-op.
+
+The filesystem and PostgreSQL have separate commit boundaries. If the process stops in between, recovery consults the accepted digest and finishes a committed save or discards uncommitted replacements. A conflicting external file edit stops recovery. Preserve the journal and reconcile the affected source file with its intended state before retrying. Host editors should avoid writing the same file during a manager save. Operator edits made directly on disk require an explicit `metadata apply` or startup publication before readers see them.
+
+The first publication creates the factory System identity with a stable UUID, self-referencing audit links and no password or login. Replays verify that identity and refuse to recreate a missing actor. The first human administrator can register while System already exists. The [web IAM contract](../ARCHITECTURE.md#browser-and-integration-api-contracts) covers sign-in, session ownership and the separate administrator grant. Generic record writes and public API key provisioning are separate implementation steps.
+
+An installation marker outside PostgreSQL prevents silently initializing an empty namespace after the loss of accepted CRM tables. Preserve it together with the database. Relation OIDs and column positions identify accepted physical storage. Restoring a logical dump with new OIDs needs a deliberate verification and re-baselining procedure, which this version does not provide. Structural checks cannot restore rows, detect every direct SQL edit or distinguish a first installation after the loss of both the database and its external installation state.

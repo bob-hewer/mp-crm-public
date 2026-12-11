@@ -19,6 +19,7 @@ import (
 )
 
 type Config struct {
+	MetadataDir              string
 	SessionTTL               time.Duration
 	SessionIdleTimeout       time.Duration
 	SessionSlidingExpiration bool
@@ -86,7 +87,19 @@ func Load(path string) (Config, error) {
 	if redis.Port, err = parsePort("REDIS_PORT", value("REDIS_PORT", "6379")); err != nil {
 		return Config{}, err
 	}
-	cfg := Config{Postgres: pg, Redis: redis}
+	cfg := Config{Postgres: pg, Redis: redis, MetadataDir: value("METADATA_DIR", "")}
+	if cfg.MetadataDir == "" {
+		const mounted = "/data/mpcrm"
+		if _, e := os.Stat(mounted); e == nil {
+			cfg.MetadataDir = filepath.Join(mounted, "custom", "metadata")
+		} else if !errors.Is(e, os.ErrNotExist) {
+			return Config{}, e
+		} else if checkout, e := checkoutEnvFile(); e != nil {
+			return Config{}, e
+		} else if checkout != "" {
+			cfg.MetadataDir = filepath.Join(filepath.Dir(checkout), "mpcrm-data", "custom", "metadata")
+		}
+	}
 	cfg.SessionTTL, err = parseMinutes("SESSION_TTL_MINUTES", value("SESSION_TTL_MINUTES", "1440"), 1)
 	if err != nil {
 		return Config{}, err

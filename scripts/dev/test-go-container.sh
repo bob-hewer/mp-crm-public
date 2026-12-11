@@ -42,19 +42,21 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 
 mkdir -p "$fixture"
 cd "$root"
-cp --parents Dockerfile .dockerignore docker-compose.yaml scripts/dev/test-up.sh mpcrm-data/custom/.gitkeep \
+cp --parents Dockerfile .dockerignore docker-compose.yaml scripts/dev/test-up.sh mpcrm-data/custom/.gitkeep mpcrm-data/custom/metadata/.gitkeep \
     mp-backend/internal/api/v1/openapi.json "$fixture"
 # Copy only build inputs, never a developer's .env, runtime files, binaries or caches.
 find deploy/go-dev -type f \( -name '*.sh' -o -name '*.sql' -o -name mpcrm -o -name Caddyfile \) -print0 |
     xargs -0 -r cp --parents -t "$fixture" --
 if [[ -e .git ]]; then
     git ls-files -z -- mp-backend/go.mod mp-backend/go.sum \
-        ':(glob)mp-backend/cmd/**/*.go' ':(glob)mp-backend/internal/**/*.go' |
+        ':(glob)mp-backend/cmd/**/*.go' ':(glob)mp-backend/internal/**/*.go' ':(glob)mp-backend/resources/*.go' \
+        ':(glob)mp-backend/resources/metadata/**/*.json' |
         xargs -0 -r cp --parents -t "$fixture" --
 else
     # The same suite also runs from an extracted source archive.
     cp --parents mp-backend/go.mod mp-backend/go.sum "$fixture"
-    find mp-backend/cmd mp-backend/internal -type f -name '*.go' -print0 |
+    find mp-backend/resources/metadata -type f -name '*.json' -print0 | xargs -0 -r cp --parents -t "$fixture" --
+    find mp-backend/cmd mp-backend/internal mp-backend/resources -type f -name '*.go' -print0 |
         xargs -0 -r cp --parents -t "$fixture" --
 fi
 cp --parents mp-frontend/{Dockerfile,.dockerignore,package.json,pnpm-lock.yaml,pnpm-workspace.yaml,index.html,vite.config.ts,tsconfig.json} "$fixture"
@@ -77,6 +79,8 @@ REDIS_PASSWORD=fixture-redis-password
 POSTGRES_PORT=0
 REDIS_PUBLISH_PORT=0
 MP_CRM_HOST=crm.test
+# The test connects over an ephemeral loopback port using the external Host/Origin below.
+HTTP_TRUSTED_ORIGIN=http://crm.test
 HTTP_PORT=0
 ENV
 "${compose[@]}" config --format json >"$temporary/compose.json"
@@ -219,6 +223,25 @@ launch
 check_services
 data_identity=$(data_processes)
 as_crm() { "${compose[@]}" exec -T --user crm server "$@"; }
+as_crm test -w /var/lib/mpcrm/statehome/mpcrm/metadata || fail "metadata marker directory is not writable by the daemon"
+config_root=/data/mpcrm/custom
+container_group=$(server stat -c %g /data/mpcrm)
+for directory in "$config_root" "$config_root/metadata" "$config_root/metadata/definition"; do
+    [[ $(server stat -c '%a:%g' "$directory") == "2755:$container_group" ]] ||
+        fail "incorrect host group or permissions on $directory"
+    as_crm sh -ec 'test -r "$1" && test -x "$1" && test ! -w "$1"' sh "$directory" ||
+        fail "unexpected daemon access to $directory"
+done
+objects="$config_root/metadata/definition/objects"
+[[ $(server stat -c '%a:%u:%g' "$objects") == "2770:$(as_crm id -u):$container_group" ]] ||
+    fail "object definitions must be writable by crm and the host group"
+revision=$(as_crm mpcrm metadata status)
+saved=$(as_crm mpcrm metadata save "$revision" '{"ContainerSave":{"fields":{"name":{"type":"short_text"}}}}')
+[[ $saved != "$revision" && $(as_crm mpcrm metadata status) == "$saved" ]] ||
+    fail "explicit object Save did not publish its revision"
+saved_object=mpcrm-data/custom/metadata/definition/objects/ContainerSave.json
+[[ -w $saved_object && $(stat -c %g "$saved_object") == "$(stat -c %g mpcrm-data)" ]] ||
+    fail "host group cannot edit a saved object document"
 [[ $(as_crm cat /data/mpcrm/custom/metadata.json) == '{"revision":1}' ]] || fail "server cannot read host metadata"
 printf '{"revision":2}\n' >"$metadata"
 
@@ -262,6 +285,7 @@ docker run --rm --network none --user crm --entrypoint sh "$server_image" -ec '
 address=$("${compose[@]}" port proxy 80)
 python3 -I - "$address" <<'PYTHON'
 import http.client
+import json
 import sys
 from pathlib import Path
 
@@ -290,11 +314,15 @@ request("/command", 404, method="POST")
 request("/api/v1", 401, headers={"Cookie": "mpcrm-session=irrelevant"})
 request("/api/v1", 503, headers={"Authorization": "Bearer unavailable"})
 request("/api/web/iam/session", 401, headers={"Authorization": "Bearer unavailable"})
-request("/api/web/iam/auth", 503)
+assert json.loads(request("/api/web/iam/auth", 200)) == {"state": "setup_required"}
+trusted_headers = {"Host": "crm.test", "Origin": "http://crm.test"}
+challenge = json.loads(request("/api/web/iam/login/challenge", 200, method="POST", headers=trusted_headers))
+assert challenge.get("csrfToken"), "login challenge did not issue a CSRF token"
 request("/api/web/iam/login/challenge", 403, method="POST", headers={"Origin": "https://foreign.test"})
 request("/api/v1/iam/login", 404, method="POST")
 request("/api/v1/iam/register", 404, method="POST")
-request("/api/web/iam/register", 503)
+assert json.loads(request("/api/web/iam/register", 200)) == {"firstAdminAvailable": True}
+request("/api/web/admin/metadata", 401)
 request("/api/web/iam/register", 403, method="POST", headers={"Origin": "https://foreign.test"})
 PYTHON
 

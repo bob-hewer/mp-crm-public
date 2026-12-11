@@ -1,0 +1,90 @@
+{
+  "attributes": [
+    {
+      "role": "value",
+      "suffix": "",
+      "kind": "text",
+      "storage": "column"
+    }
+  ],
+  "component": "string_array",
+  "collection": true,
+  "settings": {
+    "label": {
+      "kind": "text"
+    },
+    "description": {
+      "kind": "text"
+    },
+    "required": {
+      "kind": "boolean"
+    },
+    "unique": {
+      "kind": "boolean"
+    },
+    "editability": {
+      "kind": "text",
+      "choices": [
+        "editable",
+        "read_only",
+        "api_only",
+        "read_only_after_create"
+      ]
+    },
+    "minItems": {
+      "kind": "integer",
+      "minimum": 0,
+      "maximum": 1000
+    },
+    "maxItems": {
+      "kind": "integer",
+      "minimum": 0,
+      "maximum": 1000
+    },
+    "options": {
+      "kind": "optionList"
+    },
+    "api": {
+      "kind": "apiAccess"
+    },
+    "query": {
+      "kind": "queryAccess",
+      "members": []
+    },
+    "presentation": {
+      "kind": "fieldPresentation"
+    },
+    "showInFeed": {
+      "kind": "boolean"
+    },
+    "hidden": {
+      "kind": "boolean"
+    },
+    "archived": {
+      "kind": "boolean"
+    },
+    "deleted": {
+      "kind": "boolean"
+    },
+    "workflowService": {
+      "kind": "workflowService"
+    },
+    "rules": {
+      "kind": "fieldRules",
+      "members": [
+        "/editable",
+        "/required",
+        "/visible"
+      ]
+    },
+    "defaultValue": {
+      "kind": "fieldDefault"
+    },
+    "formula": {
+      "kind": "fieldFormula"
+    },
+    "optionSource": {
+      "kind": "optionSource"
+    }
+  }
+}

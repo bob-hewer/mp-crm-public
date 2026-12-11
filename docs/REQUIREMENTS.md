@@ -18,6 +18,14 @@ The platform must not impose a particular business model on its users. Applicati
 
 Data structures, relations, views, layouts, behavior rules, access permissions, actions, and workflows must be configurable through the application itself.
 
+### Metadata protection in the Go backend
+
+An explicit save must publish the affected object definitions, apply compatible schema changes and make the result visible through the metadata cache. The definition files are authoritative. A failed validation must preserve the prior publication. The browser object manager requires administrative access and the public API must not expose structure management.
+
+Factory policies must independently control whether an object or field appears in its metadata manager, whether its settings can be opened, and whether an individual setting can be seen or changed. Each field type declares its available settings and can restrict access to the settings of every field of that type. An object can further restrict a particular field. The composition of each shipped type can be inspected and is read-only. Independently, the manager must support separate access to the field and to each of its generated attributes. Only trusted system definitions can grant these capabilities. For ordinary CRM use, field and attribute visibility, filtering and participation in calculations are separate permissions.
+
+An object's eligibility for navigation, relations, manual relation configuration, filters and calculations must be independently configurable. In particular, administrators may choose User as a relation target even though User cannot appear in the navigation menu. System-managed task relationships must remain possible while the task object is excluded from manual target selection. The [Go metadata contract](architecture/GO_METADATA.md) describes the implemented scope and the separate record-access boundary.
+
 ### Extensibility
 
 The platform aims to evolve into a general-purpose environment for building business applications, combining no-code and low-code capabilities, external integrations, and programmatic extensibility.

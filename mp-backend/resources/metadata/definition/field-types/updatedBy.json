@@ -1,0 +1,19 @@
+{
+  "relation": "one",
+  "attributes": [
+    {
+      "role": "id",
+      "suffix": "Id",
+      "kind": "uuid",
+      "storage": "reference"
+    },
+    {
+      "role": "name",
+      "suffix": "Name",
+      "kind": "text",
+      "storage": "derived"
+    }
+  ],
+  "component": "relation",
+  "settings": {}
+}

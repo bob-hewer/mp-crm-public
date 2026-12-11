@@ -11,6 +11,8 @@ import (
 	"net"
 	"net/http"
 	"syscall"
+
+	"mpcrm/internal/jsonutil"
 )
 
 type Client struct{ http *http.Client }
@@ -87,7 +89,7 @@ func (c *Client) Call(ctx context.Context, req Request, onFrame func(Frame) erro
 
 // A v2 daemon rejects the v3 request using its own error envelope.
 func legacyFailure(raw []byte) bool {
-	obj, err := decodeObject(raw)
+	obj, err := jsonutil.ParseObject(raw)
 	if err != nil || len(obj) != 3 || obj["type"] != "result" || obj["ok"] != false {
 		return false
 	}

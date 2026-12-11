@@ -62,7 +62,7 @@ func Run(args []string, out, diagnostics io.Writer) int {
 
 func clientCommands(forward func(*cobra.Command) error) []*cobra.Command {
 	return commandTree(forward, forward, []CommandProvider{
-		diagnostic.ClientCommands(forward), postgres.ClientCommands(forward), redis.ClientCommands(forward),
+		diagnostic.ClientCommands(forward), postgres.ClientCommands(forward), redis.ClientCommands(forward), catalogClientCommands{forward},
 	})
 }
 

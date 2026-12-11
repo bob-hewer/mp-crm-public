@@ -12,6 +12,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"mpcrm/internal/jsonutil"
 )
 
 type executeFunc = func(context.Context, Request, io.Writer, io.Writer) error
@@ -88,7 +90,7 @@ func (req Request) validate() error {
 }
 
 func decodeRequest(raw []byte) (Request, *CommandError) {
-	obj, err := decodeObject(raw)
+	obj, err := jsonutil.ParseObject(raw)
 	if err != nil {
 		return Request{}, invalidRequest(err.Error())
 	}

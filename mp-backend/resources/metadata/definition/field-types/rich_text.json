@@ -1,0 +1,78 @@
+{
+  "attributes": [
+    {
+      "role": "value",
+      "suffix": "",
+      "kind": "json",
+      "storage": "column"
+    }
+  ],
+  "component": "rich_text",
+  "settings": {
+    "label": {
+      "kind": "text"
+    },
+    "description": {
+      "kind": "text"
+    },
+    "required": {
+      "kind": "boolean"
+    },
+    "unique": {
+      "kind": "boolean"
+    },
+    "editability": {
+      "kind": "text",
+      "choices": [
+        "editable",
+        "read_only",
+        "api_only",
+        "read_only_after_create"
+      ]
+    },
+    "api": {
+      "kind": "apiAccess"
+    },
+    "query": {
+      "kind": "queryAccess",
+      "members": []
+    },
+    "presentation": {
+      "kind": "fieldPresentation",
+      "members": [
+        "/compact",
+        "/copyable",
+        "/create",
+        "/detail",
+        "/inlineEditable",
+        "/layoutEditor"
+      ]
+    },
+    "showInFeed": {
+      "kind": "boolean"
+    },
+    "hidden": {
+      "kind": "boolean"
+    },
+    "archived": {
+      "kind": "boolean"
+    },
+    "deleted": {
+      "kind": "boolean"
+    },
+    "workflowService": {
+      "kind": "workflowService"
+    },
+    "rules": {
+      "kind": "fieldRules",
+      "members": [
+        "/editable",
+        "/required",
+        "/visible"
+      ]
+    },
+    "defaultValue": {
+      "kind": "fieldDefault"
+    }
+  }
+}

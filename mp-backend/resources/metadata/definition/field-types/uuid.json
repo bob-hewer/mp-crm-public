@@ -1,0 +1,74 @@
+{
+  "attributes": [
+    {
+      "role": "value",
+      "suffix": "",
+      "kind": "uuid",
+      "storage": "column"
+    }
+  ],
+  "component": "uuid",
+  "settings": {
+    "label": {
+      "kind": "text"
+    },
+    "description": {
+      "kind": "text"
+    },
+    "unique": {
+      "kind": "boolean"
+    },
+    "editability": {
+      "kind": "text",
+      "choices": [
+        "read_only"
+      ]
+    },
+    "version": {
+      "kind": "integer",
+      "integerChoices": [
+        1,
+        4,
+        7
+      ]
+    },
+    "api": {
+      "kind": "apiAccess",
+      "members": [
+        "/read"
+      ]
+    },
+    "query": {
+      "kind": "queryAccess"
+    },
+    "presentation": {
+      "kind": "fieldPresentation",
+      "members": [
+        "/compact",
+        "/copyable",
+        "/create",
+        "/detail",
+        "/layoutEditor",
+        "/list"
+      ]
+    },
+    "showInFeed": {
+      "kind": "boolean"
+    },
+    "hidden": {
+      "kind": "boolean"
+    },
+    "archived": {
+      "kind": "boolean"
+    },
+    "deleted": {
+      "kind": "boolean"
+    },
+    "workflowService": {
+      "kind": "workflowService"
+    },
+    "rules": {
+      "kind": "visibilityRule"
+    }
+  }
+}

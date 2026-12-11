@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"mpcrm/internal/api/web"
 	"mpcrm/internal/config"
 	"mpcrm/internal/iam"
 	"mpcrm/internal/postgres"
@@ -80,7 +81,7 @@ func TestSessionIncidentAcrossRestart(t *testing.T) {
 			t.Fatal(err)
 		}
 		mgr, end := openSessions(ctx, db, cache, cfg, dir)
-		srv, err := openHTTP(cfg, mgr)
+		srv, err := openHTTP(cfg, mgr, web.Providers{})
 		if err != nil {
 			end()
 			cache.Close()

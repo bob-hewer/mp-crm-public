@@ -1,0 +1,27 @@
+{
+  "composition": {
+    "visible": true,
+    "editable": false
+  },
+  "field": {
+    "visible": true,
+    "open": false,
+    "use": {
+      "visible": true,
+      "filterable": true,
+      "calculable": true
+    },
+    "attributes": {
+      "value": {
+        "visible": false,
+        "open": false
+      }
+    }
+  },
+  "settings": {
+    "default": {
+      "visible": false,
+      "editable": false
+    }
+  }
+}

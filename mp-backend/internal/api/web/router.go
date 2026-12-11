@@ -35,26 +35,34 @@ type Registration interface {
 
 // Providers are independent so restored sessions work before account provisioning is available.
 type Providers struct {
-	Ready        func() bool
-	Sessions     Sessions
-	Login        PasswordLogin
-	Registration Registration
+	Ready             func() bool
+	Sessions          Sessions
+	Login             PasswordLogin
+	Registration      Registration
+	Metadata          Metadata
+	CanManageMetadata func(context.Context, iam.Principal) (bool, error)
 }
 
 type Router struct {
-	ready        func() bool
-	passwords    PasswordLogin
-	registration Registration
-	cookieSuffix string
-	origin       string
-	sessions     Sessions
-	secure       bool
+	ready             func() bool
+	passwords         PasswordLogin
+	registration      Registration
+	metadataProvider  Metadata
+	canManageMetadata func(context.Context, iam.Principal) (bool, error)
+	cookieSuffix      string
+	origin            string
+	sessions          Sessions
+	secure            bool
 }
 
 func NewRouter(trustedOrigin string, p Providers) *Router {
 	// Browser cookies do not distinguish ports. Scope their names to this deployment.
 	sum := sha256.Sum256([]byte(trustedOrigin))
-	return &Router{ready: p.Ready, passwords: p.Login, registration: p.Registration, cookieSuffix: "-" + hex.EncodeToString(sum[:8]), origin: trustedOrigin, sessions: p.Sessions, secure: !strings.HasPrefix(trustedOrigin, "http://")}
+	return &Router{
+		origin: trustedOrigin, secure: !strings.HasPrefix(trustedOrigin, "http://"), cookieSuffix: "-" + hex.EncodeToString(sum[:8]),
+		ready: p.Ready, passwords: p.Login, registration: p.Registration, sessions: p.Sessions,
+		metadataProvider: p.Metadata, canManageMetadata: p.CanManageMetadata,
+	}
 }
 
 func (rt *Router) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -64,6 +72,8 @@ func (rt *Router) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	var method string
 	var action http.HandlerFunc
 	switch r.URL.Path {
+	case "/admin/metadata":
+		method, action = "GET, POST", rt.adminMetadata
 	case "/iam/register":
 		method, action = "GET, POST", rt.register
 	case "/iam/auth":

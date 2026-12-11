@@ -29,18 +29,6 @@ type sessionIdentity interface {
 }
 type restoredSessions interface{ RevokeAll(context.Context) error }
 
-func sessionStateDir() (string, error) {
-	root := os.Getenv("XDG_STATE_HOME")
-	if !filepath.IsAbs(root) {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return "", err
-		}
-		root = filepath.Join(home, ".local", "state")
-	}
-	return filepath.Join(root, "mpcrm", "sessions"), nil
-}
-
 var identityPattern = regexp.MustCompile("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 
 func (w *sessionWitness) bind(ctx context.Context, repo sessionIdentity) error {
@@ -91,32 +79,10 @@ func (w *sessionWitness) bind(ctx context.Context, repo sessionIdentity) error {
 
 // Publish a fully written file without replacing an earlier installation's identity.
 func (w *sessionWitness) createMarker(name, value string) error {
-	f, err := os.CreateTemp(w.dir, ".session-marker-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(f.Name())
-	if _, err = f.WriteString(value + "\n"); err == nil {
-		err = f.Sync()
-	}
-	err = errors.Join(err, f.Close())
-	if err != nil {
-		return err
-	}
-	err = os.Link(f.Name(), filepath.Join(w.dir, name))
-	if err != nil && !errors.Is(err, os.ErrExist) {
-		return err
-	}
-	return w.syncDir()
+	return createStateMarker(w.dir, name, value)
 }
-func (w *sessionWitness) syncDir() error {
-	dir, err := os.Open(w.dir)
-	if err != nil {
-		return err
-	}
-	defer dir.Close()
-	return dir.Sync()
-}
+
+func (w *sessionWitness) syncDir() error { return syncMarkerDir(w.dir) }
 func (w *sessionWitness) recordLoss(suspend func()) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()

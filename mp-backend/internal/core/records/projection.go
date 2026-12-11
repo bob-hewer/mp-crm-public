@@ -1,0 +1,249 @@
+// Package records projects already authorized, loaded CRM values into their wire shape.
+package records
+
+import (
+	"encoding/json"
+	"fmt"
+	"maps"
+	"math"
+	"regexp"
+	"slices"
+
+	"mpcrm/internal/core/metadata"
+	"mpcrm/internal/jsonutil"
+)
+
+// Item contains the roles of one loaded value. CRM readers must
+// establish authorization for the entire field and any referenced display values.
+type Item map[string]any
+
+// AuthorizedValues contains only the logical fields approved by the caller.
+// An omitted field is never synthesized, even if it is normally present in records.
+type AuthorizedValues map[string][]Item
+
+type Projector struct {
+	objects map[string]map[string]*fieldBinding
+}
+
+type fieldBinding struct {
+	attributes  []metadata.Attribute
+	cardinality string
+	compound    bool
+	visible     bool
+	multiple    bool
+	targets     []string
+}
+
+// NewProjector prepares the read shapes once per catalog revision. It needs no
+// database handle and cannot discover, load or authorize any additional values.
+func NewProjector(c *metadata.Catalog) *Projector {
+	d := c.Definitions()
+	p := &Projector{objects: make(map[string]map[string]*fieldBinding, len(d.Objects))}
+	for name, obj := range d.Objects {
+		if !c.ObjectUse(name).Visible {
+			continue
+		}
+		fields := make(map[string]*fieldBinding, len(obj.Fields))
+		for key, field := range obj.Fields {
+			ft := d.FieldTypes[field.Type]
+			fields[key] = &fieldBinding{
+				cardinality: ft.Relation,
+				compound:    len(ft.Attributes) > 1, visible: c.FieldUse(name, key).Visible,
+				multiple: ft.Collection || ft.Relation == "many" || ft.Relation == "parents",
+				targets:  obj.Relations[key].Targets,
+			}
+		}
+		for _, attr := range c.Attributes(name) {
+			// A calculated result may be configured before a runtime resolves its value type.
+			// Supplying a null or an arbitrary value cannot substitute for that resolution.
+			if attr.Kind == "result" || !c.AttributeUse(name, attr.Key).Visible {
+				continue
+			}
+			fields[attr.Field].attributes = append(fields[attr.Field].attributes, attr)
+		}
+		p.objects[name] = fields
+	}
+	return p
+}
+
+// Project flattens the attributes of singular fields and keeps multiple values
+// grouped by item. There is no implicit zip between parallel arrays.
+func (p *Projector) Project(object string, loaded AuthorizedValues) (map[string]any, error) {
+	fields, ok := p.objects[object]
+	if !ok {
+		return nil, fmt.Errorf("unknown object %q", object)
+	}
+	out := make(map[string]any, len(loaded))
+	for _, key := range slices.Sorted(maps.Keys(loaded)) {
+		binding := fields[key]
+		if binding == nil || !binding.visible || len(binding.attributes) == 0 {
+			return nil, fmt.Errorf("field %q on object %q is unavailable for projection", key, object)
+		}
+		if err := binding.project(key, loaded[key], out); err != nil {
+			return nil, fmt.Errorf("field %s.%s: %w", object, key, err)
+		}
+	}
+	return out, nil
+}
+
+func (b *fieldBinding) project(key string, items []Item, out map[string]any) error {
+	if !b.multiple && len(items) > 1 {
+		return fmt.Errorf("singular field received %d items", len(items))
+	}
+	if len(items) == 0 && !b.multiple {
+		for _, a := range b.attributes {
+			out[a.Key] = nil
+		}
+		return nil
+	}
+	var list []any
+	if b.multiple {
+		list = make([]any, 0, len(items))
+	}
+	for i, item := range items {
+		if len(item) != len(b.attributes) {
+			return fmt.Errorf("item %d has the wrong set of roles", i)
+		}
+		var tuple map[string]any
+		if b.multiple && b.compound {
+			tuple = make(map[string]any, len(b.attributes))
+		}
+		for _, a := range b.attributes {
+			value, exists := item[a.Role]
+			if !exists {
+				return fmt.Errorf("item %d is missing role %q", i, a.Role)
+			}
+			role, kind := a.Role, a.Kind
+			// A plural relation template describes an aggregate JSON attribute.
+			// Each supplied item still has one typed identity, label and target.
+			if b.cardinality == "many" || b.cardinality == "parents" {
+				switch role {
+				case "id":
+					kind = "uuid"
+				case "name":
+					kind = "text"
+				case "type":
+					if b.cardinality == "parents" {
+						kind, role = "text", "parentType"
+					}
+				}
+			}
+			value, ok := wireValue(kind, value)
+			if !ok {
+				return fmt.Errorf("item %d role %q has an invalid %s value", i, a.Role, kind)
+			}
+			if a.Role == "type" && (b.cardinality == "parent" || b.cardinality == "parents") {
+				target, ok := value.(string)
+				if !ok || !slices.Contains(b.targets, target) {
+					return fmt.Errorf("item %d has an invalid target type", i)
+				}
+			}
+			if a.Role == "id" && b.cardinality != "" && (value == nil || value == "") {
+				return fmt.Errorf("item %d lacks a reference identity", i)
+			}
+			switch {
+			case !b.multiple:
+				out[a.Key] = value
+			case tuple != nil:
+				tuple[role] = value
+			default:
+				list = append(list, value)
+			}
+		}
+		if tuple != nil {
+			list = append(list, tuple)
+		}
+	}
+	if b.multiple {
+		out[key] = list
+	}
+	return nil
+}
+
+// Values arrive after the reader's field codecs. This check recognizes their
+// wire representation without parsing dates or coercing numeric strings.
+func wireValue(kind string, value any) (any, bool) {
+	if value == nil {
+		return nil, true
+	}
+	switch kind {
+	case "text", "uuid", "date", "datetime":
+		_, ok := value.(string)
+		return value, ok
+	case "boolean":
+		_, ok := value.(bool)
+		return value, ok
+	case "decimal":
+		switch v := value.(type) {
+		case string:
+			return v, numberGrammar.MatchString(v)
+		case json.Number:
+			return v, numberGrammar.MatchString(v.String())
+		}
+	case "integer":
+		switch v := value.(type) {
+		case int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64:
+			return v, true
+		case json.Number:
+			_, err := v.Int64()
+			return v, err == nil && numberGrammar.MatchString(v.String())
+		}
+	case "json":
+		return copyJSON(value, 0)
+	}
+	return nil, false
+}
+
+var numberGrammar = regexp.MustCompile(`^-?(0|[1-9][0-9]*)(\.[0-9]+)?([Ee][+-]?[0-9]+)?$`)
+
+// Only JSON data may cross this boundary. In particular a database row, an
+// arbitrary struct with exported fields or a custom marshaler is never a value.
+func copyJSON(value any, depth int) (any, bool) {
+	switch v := value.(type) {
+	case nil, string, bool, int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64:
+		return v, true
+	case float32:
+		return v, !math.IsInf(float64(v), 0) && !math.IsNaN(float64(v))
+	case float64:
+		return v, !math.IsInf(v, 0) && !math.IsNaN(v)
+	case json.Number:
+		return v, numberGrammar.MatchString(v.String())
+	case json.RawMessage:
+		parsed, err := jsonutil.ParseValue(v)
+		return parsed, err == nil
+	case map[string]any:
+		if v == nil {
+			return nil, true
+		}
+		if depth >= 32 {
+			return nil, false
+		}
+		out := make(map[string]any, len(v))
+		for key, item := range v {
+			child, ok := copyJSON(item, depth+1)
+			if !ok {
+				return nil, false
+			}
+			out[key] = child
+		}
+		return out, true
+	case []any:
+		if v == nil {
+			return nil, true
+		}
+		if depth >= 32 {
+			return nil, false
+		}
+		out := make([]any, len(v))
+		for i, item := range v {
+			child, ok := copyJSON(item, depth+1)
+			if !ok {
+				return nil, false
+			}
+			out[i] = child
+		}
+		return out, true
+	default:
+		return nil, false
+	}
+}

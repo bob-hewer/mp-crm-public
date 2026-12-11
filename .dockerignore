@@ -13,3 +13,7 @@
 !mp-backend/internal/**/
 !mp-backend/**/*.go
 !mp-backend/internal/api/v1/openapi.json
+!mp-backend/resources/
+!mp-backend/resources/metadata/
+!mp-backend/resources/metadata/**/
+!mp-backend/resources/metadata/**/*.json

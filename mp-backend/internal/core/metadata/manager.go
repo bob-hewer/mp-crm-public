@@ -1,0 +1,308 @@
+package metadata
+
+import (
+	"maps"
+	"slices"
+	"strings"
+)
+
+// ManagerAccess governs discovery and opening of metadata in the manager.
+type ManagerAccess struct {
+	Visible bool
+	Open    bool
+}
+
+// SettingAccess governs a single metadata property, addressed by a JSON pointer.
+type SettingAccess struct {
+	Visible  bool `json:"visible"`
+	Editable bool `json:"editable"`
+}
+
+// UseAccess describes independent uses of a record value. Authorization of an actual
+// record and its audience remains the responsibility of the consuming feature.
+type UseAccess struct {
+	Visible    bool `json:"visible"`
+	Filterable bool `json:"filterable"`
+	Calculable bool `json:"calculable"`
+}
+
+// ObjectUseAccess describes independent ways an object can be used by CRM features.
+type ObjectUseAccess struct {
+	ManualRelationTarget bool `json:"manualRelationTarget"`
+	Visible              bool `json:"visible"`
+	Navigation           bool `json:"navigation"`
+	Relatable            bool `json:"relatable"`
+	Filterable           bool `json:"filterable"`
+	Calculable           bool `json:"calculable"`
+}
+
+// AttributeProtection controls one template role in the manager. A missing
+// use limit inherits the allowed uses of the owning field.
+type AttributeProtection struct {
+	Visible bool       `json:"visible"`
+	Open    bool       `json:"open"`
+	Use     *UseAccess `json:"use,omitempty"`
+}
+
+// ManagerProtection is trusted policy for an object, a field type, or a field
+// inside its owning object. A type policy limits every field of that type.
+// The field type definition itself is outside the manager.
+type ManagerProtection struct {
+	Composition    *SettingAccess                 `json:"composition,omitempty"`
+	ObjectUse      *ObjectUseAccess               `json:"objectUse,omitempty"`
+	Visible        bool                           `json:"visible"`
+	Open           bool                           `json:"open"`
+	Settings       map[string]SettingAccess       `json:"settings,omitempty"`
+	Fields         map[string]ManagerProtection   `json:"fields,omitempty"`
+	AddFields      bool                           `json:"addFields,omitempty"`
+	AddRelations   bool                           `json:"addRelations,omitempty"`
+	SettingDefault *SettingAccess                 `json:"settingDefault,omitempty"`
+	Use            *UseAccess                     `json:"use,omitempty"`
+	Attributes     map[string]AttributeProtection `json:"attributes,omitempty"`
+}
+
+func cloneProtection(in map[string]ManagerProtection) map[string]ManagerProtection {
+	out := maps.Clone(in)
+	for k, p := range out {
+		if p.ObjectUse != nil {
+			a := *p.ObjectUse
+			p.ObjectUse = &a
+		}
+		p.Settings = maps.Clone(p.Settings)
+		p.Fields = cloneProtection(p.Fields)
+		if p.SettingDefault != nil {
+			a := *p.SettingDefault
+			p.SettingDefault = &a
+		}
+		if p.Use != nil {
+			a := *p.Use
+			p.Use = &a
+		}
+		p.Attributes = maps.Clone(p.Attributes)
+		for role, a := range p.Attributes {
+			if a.Use != nil {
+				u := *a.Use
+				a.Use = &u
+				p.Attributes[role] = a
+			}
+		}
+		if p.Composition != nil {
+			a := *p.Composition
+			p.Composition = &a
+		}
+		out[k] = p
+	}
+	return out
+}
+
+var escapePointerPart = strings.NewReplacer("~", "~0", "/", "~1")
+var unescapePointerPart = strings.NewReplacer("~0", "~", "~1", "/")
+
+func escapePointer(s string) string { return escapePointerPart.Replace(s) }
+func pointerParts(p string) []string {
+	if !strings.HasPrefix(p, "/") {
+		return nil
+	}
+	parts := strings.Split(p[1:], "/")
+	for i, v := range parts {
+		decoded := unescapePointerPart.Replace(v)
+		if v == "" || escapePointer(decoded) != v {
+			return nil
+		}
+		parts[i] = decoded
+	}
+	return parts
+}
+func (a SettingAccess) intersect(b SettingAccess) SettingAccess {
+	return SettingAccess{a.Visible && b.Visible, a.Editable && b.Editable}
+}
+func (a UseAccess) intersect(b UseAccess) UseAccess {
+	return UseAccess{a.Visible && b.Visible, a.Filterable && b.Filterable, a.Calculable && b.Calculable}
+}
+
+// A configured parent limits all its descendants. An exact leaf can be
+// granted independently when its parent has no rule.
+func propertyAccess(rules map[string]SettingAccess, p string, fallback *SettingAccess) SettingAccess {
+	parts := pointerParts(p)
+	if parts == nil {
+		return SettingAccess{}
+	}
+	var result SettingAccess
+	matched := false
+	at := ""
+	for _, part := range parts {
+		at += "/" + escapePointer(part)
+		if rule, ok := rules[at]; ok {
+			if matched {
+				result = result.intersect(rule)
+			} else {
+				result = rule
+				matched = true
+			}
+		}
+	}
+	if !matched && fallback != nil {
+		return *fallback
+	}
+	return result
+}
+
+// A caller reading/replacing an entire container must also be permitted to
+// read/replace its descendants. Individual permitted leaves remain usable.
+func wholeProperty(rules map[string]SettingAccess, path string, fallback *SettingAccess) SettingAccess {
+	r := propertyAccess(rules, path, fallback)
+	for child, limit := range rules {
+		if strings.HasPrefix(child, path+"/") {
+			r = r.intersect(limit)
+		}
+	}
+	return r
+}
+func nodeAccess(p ManagerProtection) ManagerAccess {
+	return ManagerAccess{p.Visible, p.Visible && p.Open}
+}
+func (c *Catalog) ObjectAccess(object string) ManagerAccess {
+	return nodeAccess(c.definitions.Protection["objects/"+object])
+}
+func (c *Catalog) FieldAccess(object, field string) ManagerAccess {
+	f, ok := c.definitions.Objects[object].Fields[field]
+	if !ok {
+		return ManagerAccess{}
+	}
+	p := c.definitions.Protection["objects/"+object]
+	local, ok := p.Fields[field]
+	if !ok && isAuditField(field) {
+		local.Visible = true
+	}
+	typ := c.definitions.Protection["field-types/"+f.Type]
+	visible := p.Visible && local.Visible && typ.Visible
+	return ManagerAccess{Visible: visible, Open: visible && p.Open && local.Open && typ.Open}
+}
+func nodeSetting(p ManagerProtection, path string) SettingAccess {
+	if !p.Open || !p.Visible {
+		return SettingAccess{}
+	}
+	return wholeProperty(p.Settings, path, nil)
+}
+func (c *Catalog) ObjectSetting(object, path string) SettingAccess {
+	if !validProperty("object", FieldType{}, pointerParts(path)) {
+		return SettingAccess{}
+	}
+	return nodeSetting(c.definitions.Protection["objects/"+object], path)
+}
+func (c *Catalog) FieldSetting(object, field, path string) SettingAccess {
+	if !c.FieldAccess(object, field).Open {
+		return SettingAccess{}
+	}
+	f := c.definitions.Objects[object].Fields[field]
+	if !validProperty("field", c.definitions.FieldTypes[f.Type], pointerParts(path)) {
+		return SettingAccess{}
+	}
+	local := c.definitions.Protection["objects/"+object].Fields[field]
+	typ := c.definitions.Protection["field-types/"+f.Type]
+	if path == "/key" {
+		// The key is the member name in the fields map. There is no second
+		// writable property and a policy cannot rename an installed field.
+		return SettingAccess{Visible: fieldKeyVisible(local, typ)}
+	}
+	return nodeSetting(local, path).intersect(wholeProperty(typ.Settings, path, typ.SettingDefault))
+}
+
+// IsCredential identifies values exclusively owned by credential services.
+func (f Field) IsCredential() bool {
+	return f.Type == "password_hash" || string(f.Settings["access"]) == `"credential"`
+}
+
+func (c *Catalog) FieldUse(object, field string) UseAccess {
+	d := c.definitions
+	f, ok := d.Objects[object].Fields[field]
+	if !ok || f.IsCredential() {
+		return UseAccess{}
+	}
+	typeUse := d.Protection["field-types/"+f.Type].Use
+	if typeUse == nil {
+		return UseAccess{}
+	}
+	o := c.ObjectUse(object)
+	a := typeUse.intersect(UseAccess{o.Visible, o.Filterable, o.Calculable})
+	if restriction := d.Protection["objects/"+object].Fields[field].Use; restriction != nil {
+		a = a.intersect(*restriction)
+	}
+	return a
+}
+
+// TypeCompositionAccess describes access to the structure of the type itself.
+func (c *Catalog) TypeCompositionAccess(typ string) SettingAccess {
+	if _, ok := c.definitions.FieldTypes[typ]; !ok {
+		return SettingAccess{}
+	}
+	if a := c.definitions.Protection["field-types/"+typ].Composition; a != nil {
+		return *a
+	}
+	return SettingAccess{}
+}
+
+func (c *Catalog) attribute(object, key string) (Attribute, bool) {
+	attrs := c.attributes[object]
+	i, ok := slices.BinarySearchFunc(attrs, key, func(a Attribute, k string) int { return strings.Compare(a.Key, k) })
+	if !ok {
+		return Attribute{}, false
+	}
+	return attrs[i], true
+}
+
+func (c *Catalog) attributePolicies(object string, a Attribute) (typed, local AttributeProtection, hasLocal bool) {
+	d := c.definitions
+	ft := d.Objects[object].Fields[a.Field].Type
+	typed = d.Protection["field-types/"+ft].Attributes[a.Role]
+	local, hasLocal = d.Protection["objects/"+object].Fields[a.Field].Attributes[a.Role]
+	return
+}
+
+func (c *Catalog) AttributeAccess(object, key string) ManagerAccess {
+	a, ok := c.attribute(object, key)
+	if !ok {
+		return ManagerAccess{}
+	}
+	field := c.FieldAccess(object, a.Field)
+	typed, local, hasLocal := c.attributePolicies(object, a)
+	visible := field.Visible && typed.Visible && (!hasLocal || local.Visible)
+	return ManagerAccess{Visible: visible, Open: visible && field.Open && typed.Open && (!hasLocal || local.Open)}
+}
+
+func (c *Catalog) AttributeUse(object, key string) UseAccess {
+	a, ok := c.attribute(object, key)
+	if !ok {
+		return UseAccess{}
+	}
+	use := c.FieldUse(object, a.Field)
+	typed, local, _ := c.attributePolicies(object, a)
+	if typed.Use != nil {
+		use = use.intersect(*typed.Use)
+	}
+	if local.Use != nil {
+		use = use.intersect(*local.Use)
+	}
+	return use
+}
+
+func (c *Catalog) ObjectUse(key string) ObjectUseAccess {
+	if _, ok := c.definitions.Objects[key]; !ok {
+		return ObjectUseAccess{}
+	}
+	if a := c.definitions.Protection["objects/"+key].ObjectUse; a != nil {
+		return *a
+	}
+	return ObjectUseAccess{}
+}
+
+// A listed but closed field still has a name. An explicit restriction on its
+// key wins, including for attributes whose physical names would reveal it.
+func fieldKeyVisible(local, typ ManagerProtection) bool {
+	allowed := SettingAccess{Visible: true}
+	fallback := typ.SettingDefault
+	if fallback == nil {
+		fallback = &allowed
+	}
+	return propertyAccess(local.Settings, "/key", &allowed).Visible && propertyAccess(typ.Settings, "/key", fallback).Visible
+}

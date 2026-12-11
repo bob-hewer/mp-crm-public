@@ -1,0 +1,40 @@
+{
+  "settings": {
+    "titleField": "name"
+  },
+  "fields": {
+    "name": {
+      "type": "short_text",
+      "settings": {
+        "required": true
+      }
+    },
+    "login": {
+      "type": "short_text",
+      "settings": {
+        "unique": true
+      }
+    },
+    "userType": {
+      "type": "enum",
+      "settings": {
+        "options": [
+          "user",
+          "api",
+          "system"
+        ],
+        "hidden": true,
+        "required": true,
+        "systemManaged": true
+      }
+    },
+    "passwordHash": {
+      "type": "password_hash",
+      "settings": {
+        "hidden": true,
+        "access": "credential"
+      }
+    }
+  },
+  "relations": {}
+}

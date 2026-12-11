@@ -1,0 +1,101 @@
+{
+  "attributes": [
+    {
+      "role": "value",
+      "suffix": "Value",
+      "kind": "decimal",
+      "storage": "column"
+    },
+    {
+      "role": "currency",
+      "suffix": "Currency",
+      "kind": "text",
+      "storage": "column"
+    }
+  ],
+  "component": "currency",
+  "settings": {
+    "label": {
+      "kind": "text"
+    },
+    "description": {
+      "kind": "text"
+    },
+    "required": {
+      "kind": "boolean"
+    },
+    "unique": {
+      "kind": "boolean"
+    },
+    "editability": {
+      "kind": "text",
+      "choices": [
+        "editable",
+        "read_only",
+        "api_only",
+        "read_only_after_create"
+      ]
+    },
+    "precision": {
+      "kind": "integer",
+      "minimum": 0,
+      "maximum": 12
+    },
+    "api": {
+      "kind": "apiAccess"
+    },
+    "query": {
+      "kind": "queryAccess",
+      "members": [
+        "/filter",
+        "/sort"
+      ]
+    },
+    "presentation": {
+      "kind": "fieldPresentation"
+    },
+    "showInFeed": {
+      "kind": "boolean"
+    },
+    "hidden": {
+      "kind": "boolean"
+    },
+    "archived": {
+      "kind": "boolean"
+    },
+    "deleted": {
+      "kind": "boolean"
+    },
+    "workflowService": {
+      "kind": "workflowService"
+    },
+    "rules": {
+      "kind": "fieldRules",
+      "members": [
+        "/editable",
+        "/required",
+        "/validation/invalidWhen",
+        "/validation/message",
+        "/visible"
+      ]
+    },
+    "defaultValue": {
+      "kind": "fieldDefault"
+    },
+    "formula": {
+      "kind": "fieldFormula"
+    },
+    "min": {
+      "kind": "decimalBound"
+    },
+    "max": {
+      "kind": "decimalBound"
+    },
+    "format": {
+      "kind": "text"
+    },
+    "currency": {
+      "kind": "text"
+    }
+  }
+}

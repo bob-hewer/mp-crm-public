@@ -22,21 +22,43 @@ record_revision() {
 # New artifact directories inherit the checkout group so host users can access
 # files created by container processes with different UIDs.
 prepare_storage() {
-    local root=/data/mpcrm group owner name
+    local root=/data/mpcrm group host_owner owner name path mode
+    if [ -L "$root" ] || [ ! -d "$root" ]; then
+        echo "Expected a storage directory at $root." >&2
+        return 1
+    fi
     group=$(stat -c %g "$root")
-    for name in installer files backups; do
-        if [ -L "$root/$name" ]; then
-            echo "Expected a directory, found a symlink at $root/$name." >&2
+    host_owner=$(stat -c %u "$root")
+    # Visit parents first and refuse symlinks before touching a descendant.
+    for name in installer custom custom/metadata custom/metadata/definition custom/metadata/definition/objects files backups; do
+        path="$root/$name"
+        if [ -L "$path" ] || { [ -e "$path" ] && [ ! -d "$path" ]; }; then
+            echo "Expected a directory at $path." >&2
             return 1
         fi
-        if [ -d "$root/$name" ]; then
-            continue
-        fi
         case "$name" in
-            installer) owner=$(stat -c %u "$root") ;;
-            *) owner=crm ;;
+            custom|custom/metadata|custom/metadata/definition)
+                owner=$host_owner
+                mode=2755 ;;
+            custom/metadata/definition/objects)
+                # The daemon replaces object documents here on an explicit Save.
+                owner=crm
+                mode=2770 ;;
+            *)
+                [ ! -d "$path" ] || continue
+                mode=2770
+                case "$name" in
+                    installer) owner=$host_owner ;;
+                    *) owner=crm ;;
+                esac ;;
         esac
-        install -d -o "$owner" -g "$group" -m 2770 "$root/$name"
+        # A checkout may already contain these directories with the host's umask.
+        # Set only the directory itself; leave existing documents and subtrees alone.
+        if [ ! -d "$path" ]; then
+            mkdir "$path"
+        fi
+        chown "$owner:$group" "$path"
+        chmod "$mode" "$path"
     done
 }
 
@@ -102,7 +124,7 @@ run_server() {
     export XDG_STATE_HOME="$state/statehome"
     witness="$XDG_STATE_HOME/mpcrm/sessions"
     install -d -m 0755 "$XDG_STATE_HOME" "$XDG_STATE_HOME/mpcrm"
-    install -d -o crm -g crm -m 0700 "$witness"
+    install -d -o crm -g crm -m 0700 "$witness" "$XDG_STATE_HOME/mpcrm/metadata"
     if [ -e "$state/installed" ]; then
         touch "$witness/installed"
     fi

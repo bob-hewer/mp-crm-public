@@ -6,11 +6,14 @@ import (
 	"net"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"mpcrm/internal/cli"
 	"mpcrm/internal/config"
+	"mpcrm/internal/migrations"
 )
 
 const probeTimeout = 3 * time.Second
@@ -36,6 +39,9 @@ func Open(ctx context.Context, cfg config.PostgresConfig) (*Service, error) {
 	// Keep the password out of the DSN and driver parse diagnostics.
 	settings.ConnConfig.Password = cfg.Password
 	settings.ConnConfig.ConnectTimeout = probeTimeout
+	// Put this on ConnConfig so independent connections derived from this pool
+	// (including the session change listener) inherit the same namespace rules.
+	settings.ConnConfig.AfterConnect = configureSearchPath
 	pool, err := pgxpool.NewWithConfig(ctx, settings)
 	if err != nil {
 		return nil, unavailable()
@@ -67,4 +73,57 @@ func (s *Service) ping(ctx context.Context) error {
 
 func unavailable() error {
 	return &cli.CommandError{Code: "POSTGRES_UNAVAILABLE", Message: "PostgreSQL is unavailable.", ExitCode: 1}
+}
+
+// Metadata and account SQL qualify their tables. Keep their private namespaces
+// out of unqualified lookup, including before either schema has been created.
+func configureSearchPath(ctx context.Context, conn *pgconn.PgConn) error {
+	result := conn.ExecParams(ctx, "SELECT pg_catalog.current_setting('search_path'), CURRENT_USER", nil, nil, nil, nil).Read()
+	if result.Err != nil {
+		return result.Err
+	}
+	row := result.Rows[0]
+	original := string(row[0])
+	path := excludeMetadataSearchPath(original, string(row[1]))
+	if path == original {
+		return nil
+	}
+	return conn.ExecParams(ctx, "SELECT pg_catalog.set_config('search_path',$1,false)", [][]byte{[]byte(path)}, nil, nil, nil).Read().Err
+}
+
+func excludeMetadataSearchPath(path, user string) string {
+	var kept []string
+	quoted, removed := false, false
+	start := 0
+	// PostgreSQL has already validated this identifier list. Commas inside a
+	// quoted name are data; a doubled quote leaves the quoting state unchanged.
+	for i := 0; i <= len(path); i++ {
+		if i < len(path) {
+			if path[i] == '"' {
+				quoted = !quoted
+			}
+			if path[i] != ',' || quoted {
+				continue
+			}
+		}
+		token := strings.Trim(path[start:i], " \t\n\r\f\v")
+		start = i + 1
+		reserved := false
+		for _, ns := range []string{migrations.Namespace, accountNamespace} {
+			if strings.EqualFold(token, ns) || token == `"`+ns+`"` ||
+				(user == ns && (strings.EqualFold(token, "$user") || token == `"$user"`)) {
+				reserved = true
+				break
+			}
+		}
+		if reserved {
+			removed = true
+			continue
+		}
+		kept = append(kept, token)
+	}
+	if !removed {
+		return path
+	}
+	return strings.Join(kept, ", ")
 }

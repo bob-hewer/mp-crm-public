@@ -1,0 +1,284 @@
+package metadata
+
+import (
+	"bytes"
+	"encoding/json"
+	"maps"
+	"slices"
+	"strconv"
+)
+
+// ManagerView is the public read model of the configuration manager. It
+// contains metadata and no record values. Caller authorization is separate.
+type ManagerView struct {
+	Revision        string              `json:"revision"`
+	Objects         []ManagerObjectView `json:"objects"`
+	FieldTypes      []ManagerTypeView   `json:"fieldTypes"`
+	RelationTargets []string            `json:"relationTargets"`
+}
+type ManagerObjectView struct {
+	Key          string             `json:"key"`
+	Open         bool               `json:"open"`
+	AddFields    bool               `json:"addFields"`
+	AddRelations bool               `json:"addRelations"`
+	Properties   []ManagerProperty  `json:"properties,omitempty"`
+	Fields       []ManagerFieldView `json:"fields,omitempty"`
+}
+type ManagerFieldView struct {
+	Key        string                 `json:"key"`
+	Open       bool                   `json:"open"`
+	Properties []ManagerProperty      `json:"properties,omitempty"`
+	Attributes []ManagerAttributeView `json:"attributes,omitempty"`
+}
+type ManagerAttributeView struct {
+	Key     string `json:"key"`
+	Role    string `json:"role"`
+	Open    bool   `json:"open"`
+	Kind    string `json:"kind,omitempty"`
+	Storage string `json:"storage,omitempty"`
+}
+type ManagerTypeView struct {
+	Key             string              `json:"key"`
+	InstanceVisible bool                `json:"instanceVisible"`
+	InstanceOpen    bool                `json:"instanceOpen"`
+	Composition     *ManagerComposition `json:"composition,omitempty"`
+	Properties      []ManagerProperty   `json:"properties,omitempty"`
+}
+type ManagerComposition struct {
+	Editable   bool                `json:"editable"`
+	Collection bool                `json:"collection,omitempty"`
+	Component  string              `json:"component,omitempty"`
+	Relation   string              `json:"relation,omitempty"`
+	Attributes []AttributeTemplate `json:"attributes"`
+}
+type ManagerProperty struct {
+	Path        string              `json:"path"`
+	Kind        string              `json:"kind"`
+	Editable    bool                `json:"editable"`
+	Value       json.RawMessage     `json:"value,omitempty"` // omitted when unset; a configured JSON null is retained
+	Declaration *SettingDescription `json:"declaration,omitempty"`
+}
+
+// ValidObjectKey is the common identifier check for metadata authoring boundaries.
+func ValidObjectKey(key string) bool { return validIdentifier(key, objectName) }
+
+func (c *Catalog) ManagerView() ManagerView {
+	v := ManagerView{Revision: c.Digest(), Objects: []ManagerObjectView{}, FieldTypes: []ManagerTypeView{}, RelationTargets: c.RelationTargetCandidates()}
+	if v.RelationTargets == nil {
+		v.RelationTargets = []string{}
+	}
+	for _, key := range slices.Sorted(maps.Keys(c.definitions.Objects)) {
+		access := c.ObjectAccess(key)
+		if !access.Visible {
+			continue
+		}
+		obj := c.definitions.Objects[key]
+		policy := c.definitions.Protection["objects/"+key]
+		summary := ManagerObjectView{Key: key, Open: access.Open, AddFields: access.Open && policy.AddFields, AddRelations: access.Open && policy.AddRelations}
+		if access.Open {
+			summary.Properties = c.objectProperties(key, obj, policy)
+		}
+		byField := map[string][]ManagerAttributeView{}
+		for _, attr := range c.attributes[key] {
+			a := c.AttributeAccess(key, attr.Key)
+			if !a.Visible {
+				continue
+			}
+			role := ManagerAttributeView{Key: attr.Key, Role: attr.Role, Open: a.Open}
+			if a.Open {
+				role.Kind = attr.Kind
+				role.Storage = attr.Storage
+			}
+			byField[attr.Field] = append(byField[attr.Field], role)
+		}
+		for _, field := range slices.Sorted(maps.Keys(obj.Fields)) {
+			f := obj.Fields[field]
+			a := c.FieldAccess(key, field)
+			if !a.Visible || !fieldKeyVisible(policy.Fields[field], c.definitions.Protection["field-types/"+f.Type]) {
+				continue
+			}
+			entry := ManagerFieldView{Key: field, Open: a.Open, Attributes: byField[field]}
+			if a.Open {
+				entry.Properties = c.fieldProperties(f.Type, func(path string) SettingAccess { return c.FieldSetting(key, field, path) }, field, &f, obj.Relations[field])
+			}
+			summary.Fields = append(summary.Fields, entry)
+		}
+		v.Objects = append(v.Objects, summary)
+	}
+	for _, typ := range slices.Sorted(maps.Keys(c.definitions.FieldTypes)) {
+		ft := c.definitions.FieldTypes[typ]
+		p := c.definitions.Protection["field-types/"+typ]
+		composition := c.TypeCompositionAccess(typ)
+		if !p.Visible && !composition.Visible {
+			continue
+		}
+		entry := ManagerTypeView{Key: typ, InstanceVisible: p.Visible, InstanceOpen: p.Visible && p.Open}
+		if composition.Visible {
+			entry.Composition = &ManagerComposition{Editable: composition.Editable, Collection: ft.Collection, Component: ft.Component, Relation: ft.Relation, Attributes: slices.Clone(ft.Attributes)}
+		}
+		if entry.InstanceOpen {
+			entry.Properties = c.fieldProperties(typ, func(path string) SettingAccess {
+				if path == "/key" {
+					return SettingAccess{Visible: fieldKeyVisible(ManagerProtection{}, p)}
+				}
+				if !validProperty("field", ft, pointerParts(path)) {
+					return SettingAccess{}
+				}
+				return wholeProperty(p.Settings, path, p.SettingDefault)
+			}, "", nil, Relation{})
+		}
+		v.FieldTypes = append(v.FieldTypes, entry)
+	}
+	return v
+}
+
+func (c *Catalog) objectProperties(object string, o Object, p ManagerProtection) []ManagerProperty {
+	properties := propertyList{access: func(path string) SettingAccess { return c.ObjectSetting(object, path) }}
+	declarations, _ := c.AvailableObjectSettings(object)
+	for key, desc := range declarations {
+		raw := o.Settings[key]
+		if key == "titleField" && raw != nil {
+			// A visible setting may reference a hidden field. Do not disclose its
+			// identifier, even when the object allows choosing a different title.
+			var title string
+			if json.Unmarshal(raw, &title) != nil || !slices.Contains(desc.Choices, title) {
+				raw = nil
+			}
+		}
+		properties.collect("/settings/"+key, desc.Kind, nil, raw, &desc)
+	}
+	for k, raw := range o.Settings {
+		if _, basic := baseObjectSettings[k]; basic {
+			continue
+		}
+		properties.collect("/settings/"+escapePointer(k), "value", nil, raw, nil)
+	}
+	for path := range p.Settings {
+		// Policies can explicitly expose a setting that has no value yet.
+		if _, ok := properties.entries[path]; !ok && properties.access(path).Visible {
+			properties.add(ManagerProperty{Path: path, Kind: "value", Editable: properties.access(path).Editable})
+		}
+	}
+	return properties.sorted()
+}
+func (c *Catalog) fieldProperties(typ string, access func(string) SettingAccess, key string, field *Field, relation Relation) []ManagerProperty {
+	ft := c.definitions.FieldTypes[typ]
+	properties := propertyList{access: access}
+	var keyValue, typeValue, relationValue json.RawMessage
+	if field != nil {
+		keyValue, _ = json.Marshal(key)
+		typeValue, _ = json.Marshal(typ)
+		if relation.Targets != nil {
+			relationValue, _ = json.Marshal(relation)
+		}
+	}
+	properties.collect("/key", "identifier", nil, keyValue, nil)
+	properties.collect("/type", "fieldType", nil, typeValue, nil)
+	if ft.Relation != "" {
+		shape := SettingShape{Kind: "object", Properties: map[string]SettingShape{"targets": {Kind: "array", Items: &SettingShape{Kind: "objectKey"}}}}
+		properties.collect("/relation", "relation", &shape, relationValue, nil)
+	}
+	declarations, _ := c.AvailableTypeSettings(typ)
+	for name, description := range declarations {
+		if description.Members != nil && len(description.Members) == 0 {
+			continue
+		}
+		var raw json.RawMessage
+		if field != nil {
+			raw = field.Settings[name]
+		}
+		properties.collect("/settings/"+escapePointer(name), description.Kind, description.Shape, raw, &description)
+	}
+	return properties.sorted()
+}
+
+type propertyList struct {
+	access  func(string) SettingAccess
+	entries map[string]ManagerProperty
+}
+
+func (p *propertyList) add(entry ManagerProperty) {
+	if p.entries == nil {
+		p.entries = map[string]ManagerProperty{}
+	}
+	p.entries[entry.Path] = entry
+}
+func (p *propertyList) sorted() []ManagerProperty {
+	out := make([]ManagerProperty, 0, len(p.entries))
+	for _, path := range slices.Sorted(maps.Keys(p.entries)) {
+		out = append(out, p.entries[path])
+	}
+	return out
+}
+
+// collect emits a whole subtree only when effective access covers every
+// descendant. A restricted aggregate can still have readable leaves. Their
+// JSON pointers retain the original indices, without manufacturing null slots.
+func (p *propertyList) collect(path, kind string, shape *SettingShape, raw json.RawMessage, desc *SettingDescription) {
+	rights := p.access(path)
+	if rights.Visible {
+		p.add(ManagerProperty{Path: path, Kind: kind, Editable: rights.Editable, Value: bytes.Clone(raw), Declaration: desc})
+		// With full rights a descriptor and its current value describe the entire
+		// subtree. No child has a narrower permission requiring an extra row.
+		if rights.Editable {
+			return
+		}
+	}
+	// Opaque JSON is only published as a whole when its pointer permits it.
+	// Querying descendants individually where schemas permit them avoids
+	// copying private sibling values into a public parent object or array.
+	var obj map[string]json.RawMessage
+	var items []json.RawMessage
+	if len(raw) > 0 {
+		switch raw[0] {
+		case '{':
+			_ = json.Unmarshal(raw, &obj)
+		case '[':
+			_ = json.Unmarshal(raw, &items)
+		}
+	}
+	children := map[string]SettingShape{}
+	var gather func(*SettingShape)
+	gather = func(s *SettingShape) {
+		if s == nil {
+			return
+		}
+		for k, v := range s.Properties {
+			children[k] = v
+		}
+		if s.Items != nil {
+			for i := range items {
+				children[strconv.Itoa(i)] = *s.Items
+			}
+		}
+		if s.Values != nil {
+			for k := range obj {
+				children[k] = *s.Values
+			}
+		}
+		for i := range s.Alternatives {
+			gather(&s.Alternatives[i])
+		}
+	}
+	gather(shape)
+	for k := range obj {
+		if _, ok := children[k]; !ok {
+			children[k] = SettingShape{Kind: "value"}
+		}
+	}
+	for i := range items {
+		k := strconv.Itoa(i)
+		if _, ok := children[k]; !ok {
+			children[k] = SettingShape{Kind: "value"}
+		}
+	}
+	for k, child := range children {
+		value := obj[k]
+		if items != nil {
+			if i, ok := arrayIndex(k); ok && i < len(items) {
+				value = items[i]
+			}
+		}
+		p.collect(path+"/"+escapePointer(k), child.Kind, &child, value, nil)
+	}
+}

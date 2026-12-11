@@ -1,0 +1,159 @@
+package web
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"io"
+	"mime"
+	"net/http"
+
+	"mpcrm/internal/core/metadata"
+	"mpcrm/internal/jsonutil"
+)
+
+// Metadata supplies the manager's filtered view and commits a batch against the
+// revision the administrator saw. GET must never stage or publish a change.
+type Metadata interface {
+	View(context.Context) (metadata.ManagerView, error)
+	Submit(ctx context.Context, expectedRevision string, objects map[string]json.RawMessage) (string, error)
+}
+
+func (rt *Router) adminMetadata(w http.ResponseWriter, r *http.Request) {
+	_, session, err := rt.lookupSession(r)
+	if err != nil {
+		iamError(w, err)
+		return
+	}
+	if r.Method == http.MethodPost && !csrfOK(r, session.CSRFToken) {
+		reject(w, 403, "invalid_csrf")
+		return
+	}
+	if rt.canManageMetadata == nil {
+		reject(w, 503, "metadata_unavailable")
+		return
+	}
+	permitted, err := rt.canManageMetadata(r.Context(), session.Principal)
+	if err != nil {
+		reject(w, 503, "metadata_unavailable")
+		return
+	}
+	if !permitted {
+		reject(w, 403, "metadata_forbidden")
+		return
+	}
+	if rt.metadataProvider == nil {
+		reject(w, 503, "metadata_unavailable")
+		return
+	}
+
+	if r.Method == http.MethodGet {
+		view, err := rt.metadataProvider.View(r.Context())
+		if err != nil {
+			metadataError(w, err)
+			return
+		}
+		if !validMetadataRevision(view.Revision) {
+			reject(w, 503, "metadata_unavailable")
+			return
+		}
+		reply(w, http.StatusOK, view)
+		return
+	}
+	change, ok := readMetadataChange(w, r)
+	if !ok {
+		return
+	}
+	revision, err := rt.metadataProvider.Submit(r.Context(), change.revision, change.objects)
+	if err != nil {
+		metadataError(w, err)
+		return
+	}
+	if !validMetadataRevision(revision) {
+		reject(w, 503, "metadata_unavailable")
+		return
+	}
+	reply(w, http.StatusOK, struct {
+		Revision string `json:"revision"`
+	}{revision})
+}
+
+func metadataError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, metadata.ErrInvalidChange):
+		reject(w, 400, "invalid_metadata_change")
+	case errors.Is(err, metadata.ErrChangeForbidden):
+		reject(w, 403, "metadata_forbidden")
+	case errors.Is(err, metadata.ErrRevisionConflict):
+		reject(w, 409, "metadata_revision_conflict")
+	default:
+		reject(w, 503, "metadata_unavailable")
+	}
+}
+
+func validMetadataRevision(s string) bool {
+	if len(s) != 2*sha256.Size {
+		return false
+	}
+	for _, r := range s {
+		if !(r >= '0' && r <= '9' || r >= 'a' && r <= 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+const maxMetadataChangeBytes = 1 << 20
+
+type metadataChange struct {
+	revision string
+	objects  map[string]json.RawMessage
+}
+
+func readMetadataChange(w http.ResponseWriter, r *http.Request) (metadataChange, bool) {
+	var out metadataChange
+	media, _, err := mime.ParseMediaType(single(r.Header, "Content-Type"))
+	if err != nil || media != "application/json" {
+		reject(w, 415, "unsupported_media_type")
+		return out, false
+	}
+	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxMetadataChangeBytes))
+	if err != nil {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			reject(w, 413, "request_too_large")
+		} else {
+			reject(w, 400, "invalid_metadata_request")
+		}
+		return out, false
+	}
+	// The envelope and its objects map add two levels to each standalone definition.
+	body, err := jsonutil.ParseObjectWithDepth(data, jsonutil.MaxDepth+2)
+	if err != nil || len(body) != 2 {
+		reject(w, 400, "invalid_metadata_request")
+		return out, false
+	}
+	revision, _ := body["revision"].(string)
+	docs, ok := body["objects"].(map[string]any)
+	if !validMetadataRevision(revision) || !ok || len(docs) == 0 {
+		reject(w, 400, "invalid_metadata_request")
+		return out, false
+	}
+	out.revision = revision
+	out.objects = make(map[string]json.RawMessage, len(docs))
+	for key, value := range docs {
+		doc, ok := value.(map[string]any)
+		if !ok || !metadata.ValidObjectKey(key) {
+			reject(w, 400, "invalid_metadata_request")
+			return out, false
+		}
+		raw, err := json.Marshal(doc)
+		if err != nil {
+			reject(w, 400, "invalid_metadata_request")
+			return out, false
+		}
+		out.objects[key] = raw
+	}
+	return out, true
+}

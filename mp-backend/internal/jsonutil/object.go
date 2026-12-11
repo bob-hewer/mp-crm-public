@@ -1,4 +1,5 @@
-package cli
+// Package jsonutil decodes JSON documents without losing numbers or silently accepting duplicate properties.
+package jsonutil
 
 import (
 	"bytes"
@@ -9,10 +10,17 @@ import (
 	"unicode/utf8"
 )
 
-const maxJSONDepth = 32
+// MaxDepth is the maximum nesting of a standalone document or value.
+const MaxDepth = 32
 
-func decodeObject(raw []byte) (map[string]any, error) {
-	value, err := parseJSON(raw)
+// ParseObject reads one UTF-8 object with unique member names in every nested object.
+func ParseObject(raw []byte) (map[string]any, error) {
+	return ParseObjectWithDepth(raw, MaxDepth)
+}
+
+// ParseObjectWithDepth uses the supplied container limit for an enclosing document.
+func ParseObjectWithDepth(raw []byte, maxDepth int) (map[string]any, error) {
+	value, err := parseValue(raw, maxDepth)
 	if err != nil {
 		return nil, err
 	}
@@ -23,13 +31,16 @@ func decodeObject(raw []byte) (map[string]any, error) {
 	return obj, nil
 }
 
-func parseJSON(raw []byte) (any, error) {
+// ParseValue reads one UTF-8 JSON value with exact numbers and unique member names.
+func ParseValue(raw []byte) (any, error) { return parseValue(raw, MaxDepth) }
+
+func parseValue(raw []byte, maxDepth int) (any, error) {
 	if !utf8.Valid(raw) {
 		return nil, errors.New("invalid UTF-8 in JSON")
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
-	value, err := readValue(dec, 0)
+	value, err := readValue(dec, 0, maxDepth)
 	if err != nil {
 		return nil, err
 	}
@@ -42,13 +53,13 @@ func parseJSON(raw []byte) (any, error) {
 	return value, nil
 }
 
-func readValue(dec *json.Decoder, depth int) (any, error) {
+func readValue(dec *json.Decoder, depth, maxDepth int) (any, error) {
 	token, err := dec.Token()
 	if err != nil {
 		return nil, err
 	}
-	if _, container := token.(json.Delim); container && depth >= maxJSONDepth {
-		return nil, fmt.Errorf("JSON nesting exceeds %d levels", maxJSONDepth)
+	if _, container := token.(json.Delim); container && depth >= maxDepth {
+		return nil, fmt.Errorf("JSON nesting exceeds %d levels", maxDepth)
 	}
 	switch token {
 	case json.Delim('{'):
@@ -65,7 +76,7 @@ func readValue(dec *json.Decoder, depth int) (any, error) {
 			if _, exists := fields[name]; exists {
 				return nil, fmt.Errorf("duplicate JSON key %q", name)
 			}
-			value, err := readValue(dec, depth+1)
+			value, err := readValue(dec, depth+1, maxDepth)
 			if err != nil {
 				return nil, err
 			}
@@ -76,7 +87,7 @@ func readValue(dec *json.Decoder, depth int) (any, error) {
 	case json.Delim('['):
 		values := []any{}
 		for dec.More() {
-			value, err := readValue(dec, depth+1)
+			value, err := readValue(dec, depth+1, maxDepth)
 			if err != nil {
 				return nil, err
 			}

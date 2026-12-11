@@ -1,0 +1,49 @@
+{
+  "composition": {
+    "visible": true,
+    "editable": false
+  },
+  "field": {
+    "visible": true,
+    "open": true,
+    "use": {
+      "visible": true,
+      "filterable": true,
+      "calculable": true
+    },
+    "attributes": {
+      "value": {
+        "visible": false,
+        "open": false
+      }
+    }
+  },
+  "settings": {
+    "default": {
+      "visible": true,
+      "editable": true
+    },
+    "properties": {
+      "/settings/hidden": {
+        "visible": false,
+        "editable": false
+      },
+      "/settings/systemManaged": {
+        "visible": false,
+        "editable": false
+      },
+      "/settings/workflowService": {
+        "visible": false,
+        "editable": false
+      },
+      "/settings/pipelineRole": {
+        "visible": false,
+        "editable": false
+      },
+      "/settings/pipelinePolicyRevision": {
+        "visible": false,
+        "editable": false
+      }
+    }
+  }
+}

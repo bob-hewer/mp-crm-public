@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"strconv"
 	"time"
+
+	"mpcrm/internal/jsonutil"
 )
 
 const (
@@ -96,7 +98,7 @@ func readInt(v any) (int, bool) {
 }
 
 func decodeFrame(raw []byte) (Frame, error) {
-	obj, err := decodeObject(raw)
+	obj, err := jsonutil.ParseObject(raw)
 	if err != nil {
 		return Frame{}, err
 	}
