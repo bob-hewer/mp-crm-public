@@ -1,0 +1,183 @@
+{
+  "tables": {
+    "obj_group": {
+      "a_created_at": "timestamptz",
+      "a_created_by_id": "uuid",
+      "a_name": "text",
+      "a_updated_at": "timestamptz",
+      "a_updated_by_id": "uuid"
+    },
+    "obj_payment": {
+      "a_buyer_id": "uuid",
+      "a_created_at": "timestamptz",
+      "a_created_by_id": "uuid",
+      "a_name": "text",
+      "a_seller_id": "uuid",
+      "a_updated_at": "timestamptz",
+      "a_updated_by_id": "uuid"
+    },
+    "obj_role": {
+      "a_created_at": "timestamptz",
+      "a_created_by_id": "uuid",
+      "a_name": "text",
+      "a_updated_at": "timestamptz",
+      "a_updated_by_id": "uuid"
+    },
+    "obj_user": {
+      "a_created_at": "timestamptz",
+      "a_created_by_id": "uuid",
+      "a_login": "text",
+      "a_name": "text",
+      "a_password_hash": "text",
+      "a_updated_at": "timestamptz",
+      "a_updated_by_id": "uuid",
+      "a_user_type": "text"
+    },
+    "record_identity": {
+      "object_key": "text"
+    },
+    "rel_group__roles": {
+      "source_id": "uuid",
+      "target_id": "uuid"
+    },
+    "rel_group__users": {
+      "source_id": "uuid",
+      "target_id": "uuid"
+    },
+    "rel_payment__orders": {
+      "source_id": "uuid",
+      "target_id": "uuid"
+    },
+    "rel_role__users": {
+      "source_id": "uuid",
+      "target_id": "uuid"
+    }
+  },
+  "references": {
+    "obj_group": {
+      "a_created_by_id": "obj_user",
+      "a_updated_by_id": "obj_user",
+      "id": "record_identity"
+    },
+    "obj_payment": {
+      "a_buyer_id": "obj_user",
+      "a_created_by_id": "obj_user",
+      "a_seller_id": "obj_user",
+      "a_updated_by_id": "obj_user",
+      "id": "record_identity"
+    },
+    "obj_role": {
+      "a_created_by_id": "obj_user",
+      "a_updated_by_id": "obj_user",
+      "id": "record_identity"
+    },
+    "obj_user": {
+      "a_created_by_id": "obj_user",
+      "a_updated_by_id": "obj_user",
+      "id": "record_identity"
+    },
+    "rel_group__roles": {
+      "source_id": "obj_group",
+      "target_id": "obj_role"
+    },
+    "rel_group__users": {
+      "source_id": "obj_group",
+      "target_id": "obj_user"
+    },
+    "rel_payment__orders": {
+      "source_id": "obj_payment",
+      "target_id": "obj_payment"
+    },
+    "rel_role__users": {
+      "source_id": "obj_role",
+      "target_id": "obj_user"
+    }
+  },
+  "required": {
+    "obj_group": [
+      "a_created_at",
+      "a_created_by_id",
+      "a_name",
+      "a_updated_at",
+      "a_updated_by_id"
+    ],
+    "obj_payment": [
+      "a_buyer_id",
+      "a_created_at",
+      "a_created_by_id",
+      "a_name",
+      "a_updated_at",
+      "a_updated_by_id"
+    ],
+    "obj_role": [
+      "a_created_at",
+      "a_created_by_id",
+      "a_name",
+      "a_updated_at",
+      "a_updated_by_id"
+    ],
+    "obj_user": [
+      "a_created_at",
+      "a_created_by_id",
+      "a_name",
+      "a_updated_at",
+      "a_updated_by_id",
+      "a_user_type"
+    ],
+    "record_identity": [
+      "object_key"
+    ],
+    "rel_group__roles": [
+      "source_id",
+      "target_id"
+    ],
+    "rel_group__users": [
+      "source_id",
+      "target_id"
+    ],
+    "rel_payment__orders": [
+      "source_id",
+      "target_id"
+    ],
+    "rel_role__users": [
+      "source_id",
+      "target_id"
+    ]
+  },
+  "unique": {
+    "obj_payment": [
+      [
+        "a_seller_id"
+      ]
+    ],
+    "obj_user": [
+      [
+        "a_login"
+      ]
+    ],
+    "rel_group__roles": [
+      [
+        "source_id",
+        "target_id"
+      ]
+    ],
+    "rel_group__users": [
+      [
+        "source_id",
+        "target_id"
+      ]
+    ],
+    "rel_payment__orders": [
+      [
+        "source_id",
+        "target_id"
+      ]
+    ],
+    "rel_role__users": [
+      [
+        "source_id",
+        "target_id"
+      ]
+    ]
+  }
+}

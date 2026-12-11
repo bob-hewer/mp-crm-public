@@ -7,6 +7,7 @@ import (
 	"testing/fstest"
 
 	"mpcrm/internal/core/metadata"
+	"mpcrm/internal/migrations"
 	"mpcrm/resources"
 )
 
@@ -53,8 +54,11 @@ func TestDefaultTitleAndOptionalUpgrade(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if m.Tables[ObjectTable("Team")][AttributeColumn("name")] != "text" || !slices.Contains(m.Required[ObjectTable("Team")], AttributeColumn("name")) || !slices.Contains(m.Required[ObjectTable("Named")], AttributeColumn("name")) || slices.Contains(m.Required[ObjectTable("Optional")], AttributeColumn("name")) {
+	if string(d.Objects["Team"].Fields["name"].Settings["required"]) != "true" || string(d.Objects["Named"].Fields["name"].Settings["required"]) != "true" || string(d.Objects["Optional"].Fields["name"].Settings["required"]) != "false" {
 		t.Fatal("name must default to required and permit an explicit optional setting")
+	}
+	if m.Tables[ObjectTable("Team")][AttributeColumn("name")] != "text" || slices.Contains(m.Required[ObjectTable("Team")], AttributeColumn("name")) || slices.Contains(m.Required[ObjectTable("Named")], AttributeColumn("name")) || slices.Contains(m.Required[ObjectTable("Optional")], AttributeColumn("name")) {
+		t.Fatal("title must remain nullable in storage")
 	}
 	if got := d.Objects["Other"]; got.Fields["name"].Type != "integer" || got.Settings["titleField"] != nil {
 		t.Fatal("overwrote incompatible existing name")
@@ -98,5 +102,35 @@ func TestInverseCanBeAddedButCannotBeRedirected(t *testing.T) {
 	}
 	if err := CheckTransition(home, away); err == nil {
 		t.Fatal("inverse binding silently moved to another set of records")
+	}
+}
+
+func TestRelationLookupIndexesAndUniqueFieldNames(t *testing.T) {
+	c := loadObjects(t, map[string]string{
+		"Team":   `{"fields":{"members":{"type":"relation_many"}},"relations":{"members":{"targets":["Member"],"inverseOf":"team"}}}`,
+		"Member": `{"fields":{"team":{"type":"relation"},"payer":{"type":"parent"},"leader":{"type":"relation","settings":{"unique":true}},"cost":{"type":"currency","settings":{"unique":true}},"skills":{"type":"relation_many"}},"relations":{"team":{"targets":["Team"]},"payer":{"targets":["Team","Member"]},"leader":{"targets":["Team"]},"skills":{"targets":["Team"]}}}`,
+	})
+	m, err := Project(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	member := ObjectTable("Member")
+	want := [][]string{{AttributeColumn("createdById")}, {AttributeColumn("payerId")}, {AttributeColumn("teamId")}, {AttributeColumn("updatedById")}}
+	if !slices.EqualFunc(m.Indexes[member], want, slices.Equal) {
+		t.Fatalf("ordinary FK indexes on Member: %v", m.Indexes[member])
+	}
+	for _, edge := range []string{RelationTable("Member", "skills"), RelationTable("Group", "users"), RelationTable("Role", "users")} {
+		if !slices.EqualFunc(m.Unique[edge], [][]string{{"source_id", "target_id"}}, slices.Equal) || !slices.EqualFunc(m.Indexes[edge], [][]string{{"target_id", "source_id"}}, slices.Equal) {
+			t.Fatalf("wrong edge indexes on %s", edge)
+		}
+	}
+	for i, field := range []string{"cost", "leader"} {
+		got, ok := UniqueFieldConstraint(c, "Member", field)
+		if !ok || got != migrations.UniqueConstraintName(member, m.Unique[member][i]...) {
+			t.Fatalf("unknown constraint %s, %q", field, got)
+		}
+	}
+	if name, ok := UniqueFieldConstraint(c, "Member", "team"); ok {
+		t.Fatal("non-unique reference has a unique constraint", name)
 	}
 }

@@ -276,6 +276,9 @@ func compileObject(d Definitions, o Object) ([]Attribute, error) {
 		if err := normalizeSettings(field.Settings, func(setting string, value any) error { return validateSetting(ft.Settings, setting, value) }); err != nil {
 			return nil, fmt.Errorf("field %q: %w", key, err)
 		}
+		if err := validateValueLimits(field, ft); err != nil {
+			return nil, fmt.Errorf("field %q: %w", key, err)
+		}
 		if err := validateRelation(d.Objects, o.Relations, key, ft.Relation); err != nil {
 			return nil, fmt.Errorf("field %q: %w", key, err)
 		}

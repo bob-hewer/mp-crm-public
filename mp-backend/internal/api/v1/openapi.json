@@ -676,6 +676,8 @@
               "RECORD_FORBIDDEN",
               "RECORD_NOT_FOUND",
               "RECORD_CONFLICT",
+              "RECORD_VERSION_CONFLICT",
+              "IDEMPOTENCY_KEY_CONFLICT",
               "REQUEST_TOO_LARGE",
               "UNSUPPORTED_MEDIA_TYPE",
               "RECORDS_UNAVAILABLE"
@@ -683,6 +685,12 @@
           },
           "message": {
             "type": "string"
+          },
+          "issues": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FieldIssue"
+            }
           }
         }
       },
@@ -718,6 +726,13 @@
           },
           "values": {
             "$ref": "#/components/schemas/RecordValues"
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FieldIssue"
+            },
+            "description": "Nonblocking required-field warnings on the single-record GET."
           }
         },
         "examples": [
@@ -794,6 +809,10 @@
           },
           "values": {
             "$ref": "#/components/schemas/RecordValues"
+          },
+          "version": {
+            "$ref": "#/components/schemas/RecordVersion",
+            "description": "The current version of an existing edited node. Omit for a new draft."
           }
         }
       },
@@ -882,6 +901,38 @@
           "values": {
             "$ref": "#/components/schemas/RecordValues",
             "description": "Include only the selected logical relation. Supply its flat ID and optional parent type for a single link, or an array of grouped IDs and optional parent types for multiple links."
+          }
+        }
+      },
+      "FieldIssue": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "field",
+          "code"
+        ],
+        "properties": {
+          "object": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "field": {
+            "type": "string"
+          },
+          "attribute": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "code": {
+            "type": "string"
+          },
+          "params": {
+            "type": "object",
+            "additionalProperties": true
           }
         }
       }

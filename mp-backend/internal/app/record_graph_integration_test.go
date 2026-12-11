@@ -12,7 +12,6 @@ import (
 	"net/http/cookiejar"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -298,9 +297,12 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 		case "last leaf":
 			delete(related[2].Values, "name")
 		}
-		var problem struct{ Error, Message string }
+		var problem struct {
+			Error, Message string
+			Issues         []records.FieldError
+		}
 		web.call("POST", web.recordsPath("Ticket"), graph(g, values, related), 400, &problem)
-		if where == "last leaf" && (problem.Error != "invalid_record" || !strings.Contains(problem.Message, g.last) || !strings.Contains(problem.Message, "name")) {
+		if where == "last leaf" && (problem.Error != "invalid_record" || len(problem.Issues) != 1 || problem.Issues[0].Object != "Tag" || problem.Issues[0].ID != g.last || problem.Issues[0].Field != "name" || problem.Issues[0].Code != "required") {
 			t.Fatalf("validation error did not identify the last draft and field: %+v", problem)
 		}
 		assertAbsent(g)
@@ -325,7 +327,7 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 	duplicate := reserve()
 	duplicateNodes := nodes(duplicate)
 	duplicateNodes[2].Values["code"] = "late-" + g.last
-	web.call("POST", web.recordsPath("Ticket"), graph(duplicate, rootValues(duplicate), duplicateNodes), 409, nil)
+	web.call("POST", web.recordsPath("Ticket"), graph(duplicate, rootValues(duplicate), duplicateNodes), 400, nil)
 	assertAbsent(duplicate)
 	assertLinks(t, public.get("Team", g.team), "tickets", map[string]string{g.ticket: "Deploy"})
 
@@ -406,4 +408,66 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 	leafRow := web.get("Tag", g.first)
 	public.call("DELETE", public.recordsPath("Tag")+"/"+g.first+"?version="+fmt.Sprint(leafRow.Version), nil, 204, nil)
 	web.call("GET", web.recordsPath("Tag")+"/"+g.first, nil, 404, nil)
+	// A blur on an unrelated field must remain possible for an old incomplete
+	// row, including when a freshly required field still contains SQL NULL.
+	web.call("GET", manager, nil, 200, &catalog)
+	web.call("POST", manager, objectMap{"revision": catalog.Revision, "objects": map[string]json.RawMessage{
+		"Tag": json.RawMessage(`{"fields":{"reference":{"type":"short_text","settings":{"required":true}},"code":{"type":"short_text","settings":{"unique":true}},"tickets":{"type":"relation_many"}},"relations":{"tickets":{"targets":["Ticket"],"inverseOf":"tags"}}}`),
+	}}, 200, nil)
+	for _, client := range []recordHTTPFixture{web, public} {
+		legacy := client.get("Tag", g.last)
+		if len(legacy.Warnings) != 1 || legacy.Warnings[0].ID != g.last || legacy.Warnings[0].Field != "reference" || legacy.Warnings[0].Code != "required" {
+			t.Fatalf("missing nonblocking required warning: %#v", legacy)
+		}
+		var changed records.Row
+		client.call("PATCH", client.recordsPath("Tag")+"/"+legacy.ID, objectMap{"version": legacy.Version, "values": objectMap{"name": "Edited on blur"}}, 200, &changed)
+		var webProblem struct{ Issues []records.FieldError }
+		var apiProblem struct {
+			Error struct{ Issues []records.FieldError }
+		}
+		var response any = &webProblem
+		if client.key != "" {
+			response = &apiProblem
+		}
+		client.call("PATCH", client.recordsPath("Tag")+"/"+legacy.ID, objectMap{"version": changed.Version, "values": objectMap{"reference": nil}}, 400, response)
+		issues := webProblem.Issues
+		if client.key != "" {
+			issues = apiProblem.Error.Issues
+		}
+		if len(issues) != 1 || issues[0].Code != "required" || issues[0].ID != legacy.ID || issues[0].Field != "reference" {
+			t.Fatal("explicit null did not identify the field", issues)
+		}
+		var page struct{ Items []records.Row }
+		client.call("GET", client.recordsPath("Tag"), nil, 200, &page)
+		for _, listed := range page.Items {
+			if len(listed.Warnings) != 0 {
+				t.Fatal("list must not run detail validation")
+			}
+		}
+	}
+	var tagPolicy records.ObjectACL
+	web.call("GET", "/api/web/admin/acl/Tag", nil, 200, &tagPolicy)
+	for i := range tagPolicy.Grants {
+		r := &tagPolicy.Grants[i]
+		if r.RoleID == role.ID && r.Action == "read" {
+			r.FieldAccess = map[string]bool{"reference": false}
+		}
+	}
+	web.call("PUT", "/api/web/admin/acl/Tag", tagPolicy, 204, nil)
+	hidden := public.get("Tag", g.last)
+	if _, ok := hidden.Values["reference"]; ok || len(hidden.Warnings) != 0 {
+		t.Fatal("hidden required field leaked through its warning", hidden)
+	}
+	for i := range tagPolicy.Grants {
+		if tagPolicy.Grants[i].RoleID == role.ID && tagPolicy.Grants[i].Action == "read" {
+			tagPolicy.Grants[i].FieldAccess = nil
+		}
+	}
+	web.call("PUT", "/api/web/admin/acl/Tag", tagPolicy, 204, nil)
+	stored := public.get("Tag", g.last)
+	public.call("PATCH", public.recordsPath("Tag")+"/"+stored.ID, objectMap{"version": stored.Version, "values": objectMap{"reference": "filled"}}, 200, nil)
+	if warnings := public.get("Tag", g.last).Warnings; len(warnings) != 0 {
+		t.Fatal("stale warning", warnings)
+	}
+
 }

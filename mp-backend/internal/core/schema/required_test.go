@@ -35,12 +35,12 @@ func TestProjectConditionalRequirednessLeavesColumnNullable(t *testing.T) {
 		t.Fatal(err)
 	}
 	table := ObjectTable("Payment")
-	for _, key := range []string{"conditional", "ownerId"} {
+	for _, key := range []string{"conditional", "fixed", "name", "ownerId"} {
 		if slices.Contains(model.Required[table], AttributeColumn(key)) {
 			t.Errorf("%s unexpectedly NOT NULL", key)
 		}
 	}
-	for _, key := range []string{"fixed", "createdAt", "updatedAt", "createdById", "updatedById"} {
+	for _, key := range []string{"createdAt", "updatedAt", "createdById", "updatedById"} {
 		if !slices.Contains(model.Required[table], AttributeColumn(key)) {
 			t.Errorf("%s lost NOT NULL", key)
 		}

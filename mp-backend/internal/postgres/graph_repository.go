@@ -1,0 +1,223 @@
+package postgres
+
+import (
+	"context"
+	"errors"
+
+	"mpcrm/internal/core/records"
+	"mpcrm/internal/iam"
+)
+
+// WithGraphRules returns a repository with the same store and published
+// bindings. Rules never change on a repository already serving requests.
+func (r *RecordRepository) WithGraphRules(rules records.GraphRules) *RecordRepository {
+	cp := *r
+	cp.rules = rules
+	return &cp
+}
+
+// WriteGraph has its own commit boundary. HTTP commands inside Replay use
+// persistGraph within the owning transaction, including receipt persistence.
+func (r *RecordRepository) WriteGraph(ctx context.Context, p iam.Principal, g *records.Graph) (map[records.Ref]records.Row, error) {
+	if g == nil || r.transaction != nil {
+		return nil, records.ErrInvalid
+	}
+	var rows map[records.Ref]records.Row
+	err := r.run(ctx, p, func(t *recordTx) error { var err error; rows, err = t.persistGraph(g, true); return err })
+	if err != nil {
+		return nil, err
+	}
+	return rows, nil
+}
+
+func (t *recordTx) authorizeGraphNode(rec *records.Record) error {
+	ref := rec.Ref()
+	if rec.IsDraft() {
+		return t.allow(ref.Object, "create")
+	}
+	if err := t.checkAccess(ref, "update", nil); err != nil {
+		return err
+	}
+	return t.checkVersion(ref, rec.Version())
+}
+
+// Pass rules the authorized database projection for each existing identity.
+// An internal client cannot forge original values by constructing a Row.
+func (t *recordTx) workingGraph(input *records.Graph) (*records.Graph, error) {
+	var result *records.Graph
+	for _, source := range input.Records() {
+		if err := t.authorizeGraphNode(source); err != nil {
+			return nil, err
+		}
+		row := records.Row{ID: source.Ref().ID}
+		if !source.IsDraft() {
+			var err error
+			row, err = t.read(source.Ref())
+			if err != nil {
+				return nil, err
+			}
+		}
+		var node *records.Record
+		var err error
+		if result == nil {
+			result, err = records.NewGraph(t.cat, source.Ref().Object, row)
+			if err == nil {
+				node = result.Root()
+			}
+		} else {
+			node, err = result.Track(source.Ref().Object, row)
+		}
+		if err != nil {
+			return nil, err
+		}
+		if err = node.Assign(source.Assignments()); err != nil {
+			return nil, err
+		}
+	}
+	for _, e := range input.MembershipEdits() {
+		if err := result.EditMembership(e.Anchor, e.Field, e.Target, e.Add); err != nil {
+			return nil, err
+		}
+	}
+	return result, nil
+}
+
+func (t *recordTx) persistGraph(input *records.Graph, refreshAll bool) (map[records.Ref]records.Row, error) {
+	if input.Revision() != t.cat.Digest() {
+		return nil, records.ErrConflict
+	}
+	graph := input
+	if t.rules.BeforeSave != nil {
+		var err error
+		graph, err = t.workingGraph(input)
+		if err != nil {
+			return nil, err
+		}
+		if err = t.rules.BeforeSave(t.ctx, t.actor, graph); err != nil {
+			return nil, err
+		}
+		for _, submitted := range input.Records() {
+			if _, kept := graph.Lookup(submitted.Ref()); !kept {
+				return nil, records.ErrInvalid
+			}
+		}
+	}
+	// Check every identity before returning any field diagnostics.
+	for _, r := range graph.Records() {
+		if err := t.authorizeGraphNode(r); err != nil {
+			return nil, err
+		}
+	}
+	values, err := graph.Validate(t.actor)
+	if err != nil {
+		if !errors.Is(err, records.ErrInvalid) {
+			return nil, err
+		}
+		validation := err
+		for _, problem := range records.ValidationIssues(validation) {
+			ref := records.Ref{Object: problem.Object, ID: problem.ID}
+			r, ok := graph.Lookup(ref)
+			if !ok {
+				return nil, records.ErrInvalid
+			}
+			act := "update"
+			if r.IsDraft() {
+				act = "create"
+			}
+			// A misspelled field supplied by this caller discloses no stored
+			// value. For real fields, verify access on the addressed row.
+			if _, _, ok := t.cat.RecordField(ref.Object, problem.Field); !ok {
+				continue
+			}
+			if r.IsDraft() {
+				err = t.checkFields(ref.Object, t.decisions[ref.Object], act, anyScope, []string{problem.Field})
+			} else {
+				err = t.checkAccess(ref, act, []string{problem.Field})
+			}
+			if err != nil {
+				return nil, err
+			}
+		}
+		// Reuse the collected details, never a partial input.
+		return nil, validation
+	}
+	root := graph.Root().Ref()
+	g := t.newGraph(root)
+	for _, rec := range graph.Records() {
+		ref, act := rec.Ref(), "update"
+		data := values[ref]
+		fields := t.writtenFields(ref.Object, data)
+		if rec.IsDraft() {
+			act = "create"
+			err = t.checkFields(ref.Object, t.decisions[ref.Object], act, anyScope, fields)
+		} else {
+			err = t.checkAccess(ref, act, fields)
+		}
+		if err != nil {
+			return nil, err
+		}
+		g.nodes[ref.ID] = &plannedRecord{ref: ref, create: rec.IsDraft(), data: data}
+		if rec.IsDraft() || len(data.Values) > 0 {
+			g.changed[ref] = true
+		}
+	}
+	edits := graph.MembershipEdits()
+	if len(edits) > 2048 {
+		return nil, records.ErrInvalid
+	}
+	var touched []endpoint
+	for _, e := range edits {
+		ep := endpoint{e.Anchor, e.Field}
+		if _, replaced := values[e.Anchor].Relations[e.Field]; replaced {
+			return nil, records.ErrInvalid
+		}
+		if err := g.prepareMembership(e); err != nil {
+			return nil, err
+		}
+		touched = append(touched, ep)
+	}
+	if err := g.prepare(edits...); err != nil {
+		return nil, err
+	}
+	if err := g.writePlanned(edits...); err != nil {
+		return nil, err
+	}
+	for _, ep := range touched {
+		if err := t.checkAccess(ep.anchor, "update", []string{ep.field}); err != nil {
+			return nil, err
+		}
+		if err := t.checkRelationMutation(ep); err != nil {
+			return nil, err
+		}
+	}
+	out := map[records.Ref]records.Row{}
+	if refreshAll {
+		byObject := map[string][]string{}
+		for _, node := range graph.Records() {
+			ref := node.Ref()
+			byObject[ref.Object] = append(byObject[ref.Object], ref.ID)
+		}
+		for object, ids := range byObject {
+			rows, err := t.readMany(object, ids)
+			if err != nil {
+				return nil, err
+			}
+			if len(rows) != len(ids) {
+				return nil, records.ErrNotFound
+			}
+			for _, row := range rows {
+				out[records.Ref{Object: object, ID: row.ID}] = row
+			}
+		}
+	} else {
+		row, err := t.read(root)
+		if err != nil {
+			return nil, err
+		}
+		out[root] = row
+	}
+	if done := t.rules.Committed; done != nil {
+		t.afterCommit = append(t.afterCommit, func() { done(t.actor, root) })
+	}
+	return out, nil
+}

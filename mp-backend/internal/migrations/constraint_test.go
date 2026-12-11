@@ -2,6 +2,7 @@ package migrations
 
 import (
 	"errors"
+	"fmt"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgconn"
@@ -114,5 +115,66 @@ func TestReplayChecksNameBeforeDroppingAUniqueConstraint(t *testing.T) {
 	execSQL(t, pool, `ALTER TABLE mpcrm_data.people RENAME CONSTRAINT `+constraint(t, pool, "mpcrm_data.people", "u")+` TO operator_key`)
 	if _, err := CurrentPublication(ctx, pool); err == nil {
 		t.Fatal("accepted a renamed UNIQUE constraint that cannot be safely dropped by its modeled name")
+	}
+}
+
+func TestReplayChecksAcceptedRelationIndexes(t *testing.T) {
+	for name, damage := range map[string]string{
+		"missing":     "",
+		"wrong order": "CREATE INDEX %s ON mpcrm_data.people (boss,label)",
+		"partial":     "CREATE INDEX %s ON mpcrm_data.people (label,boss) WHERE boss IS NOT NULL",
+		"include":     "CREATE INDEX %s ON mpcrm_data.people (label) INCLUDE (boss)",
+		"expression":  "CREATE INDEX %s ON mpcrm_data.people (lower(label),boss)",
+		"order":       "CREATE INDEX %s ON mpcrm_data.people (label DESC,boss)",
+	} {
+		t.Run(name, func(t *testing.T) {
+			pool := metadata.Database(t)
+			model := peopleModel()
+			model.Version = RelationIndexVersion
+			model.Indexes = map[string][][]string{"people": {{"label", "boss"}}}
+			def := []byte(`"indexed"`)
+			if _, err := Apply(t.Context(), pool, model, def, nil, nil); err != nil {
+				t.Fatal(err)
+			}
+			idx := rawIndexName("people", "lookup", "label", "boss")
+			execSQL(t, pool, "DROP INDEX "+qualified(idx))
+			if damage != "" {
+				execSQL(t, pool, fmt.Sprintf(damage, quoted(idx)))
+			}
+			if _, err := CurrentPublication(t.Context(), pool); err == nil {
+				t.Fatal("accepted altered index")
+			}
+			if _, err := Apply(t.Context(), pool, model, def, nil, nil); err == nil {
+				t.Fatal("replay repaired altered index")
+			}
+		})
+	}
+}
+
+func TestPhysicalUpgradeCannotRebindUnchangedMetadata(t *testing.T) {
+	ctx := t.Context()
+	pool := metadata.Database(t)
+	initial := peopleModel()
+	d := []byte(`"same"`)
+	expected, err := Apply(ctx, pool, initial, d, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next := peopleModel()
+	next.Version = RelationIndexVersion
+	next.Tables["people"]["new_column"] = "uuid"
+	if _, err := ApplyExpected(ctx, pool, next, d, nil, nil, expected); err == nil {
+		t.Fatal("unrelated same-digest DDL accepted during a version upgrade")
+	}
+	delete(next.Tables["people"], "new_column")
+	next.Indexes = map[string][][]string{"people": {{"boss"}}}
+	if _, err := ApplyExpected(ctx, pool, next, d, nil, nil, expected); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ApplyExpected(ctx, pool, initial, d, nil, nil, expected); err == nil {
+		t.Fatal("implicitly downgraded relation storage version")
+	}
+	if got, err := CurrentPublication(ctx, pool); err != nil || got != expected {
+		t.Fatal("rejected migration changed the receipt", got, err)
 	}
 }

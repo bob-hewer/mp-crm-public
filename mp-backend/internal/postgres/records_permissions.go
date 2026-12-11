@@ -192,6 +192,44 @@ func (t *recordTx) checkRelationMutation(ep endpoint) error {
 	return t.checkAccess(ep.anchor, action, []string{ep.field})
 }
 
+// A retained member of an inverse assignment is still explicitly submitted.
+// Validate it even when no physical UPDATE or edge insertion will be emitted.
+func (t *recordTx) checkRetainedInverse(anchor endpoint, target records.Ref) error {
+	b, _ := t.cat.RelationBinding(anchor.anchor.Object, anchor.field)
+	if !b.Reversed {
+		return nil
+	}
+	if !records.WritableField(t.cat, t.actor, target.Object, b.OwnerField, false) {
+		return records.ErrForbidden
+	}
+	if err := t.checkAccess(target, "update", []string{b.OwnerField}); err != nil {
+		return err
+	}
+	return t.checkRelationMutation(endpoint{target, b.OwnerField})
+}
+
+// A retained or absent inverse delta may coexist with a change to its
+// physical owner's ownership fields. Verify that endpoint in its final scope.
+func (g *recordGraph) checkFinalInverse(anchor endpoint, target records.Ref) error {
+	if !g.changed[target] {
+		return nil
+	}
+	b, _ := g.t.cat.RelationBinding(anchor.anchor.Object, anchor.field)
+	if !b.Reversed {
+		return nil
+	}
+	if !g.isNew(target) {
+		return g.t.checkRetainedInverse(anchor, target)
+	}
+	if !records.WritableField(g.t.cat, g.t.actor, target.Object, b.OwnerField, true) {
+		return records.ErrForbidden
+	}
+	if err := g.t.checkAccess(target, "create", []string{b.OwnerField}); err != nil {
+		return err
+	}
+	return g.t.checkRelationMutation(endpoint{target, b.OwnerField})
+}
+
 // Check the submitted logical endpoint and the physical owner of an inverse
 // write. A submitted empty/no-op replacement needs the same authorization.
 func (g *recordGraph) checkRelationMutations(before bool) error {

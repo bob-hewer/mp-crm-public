@@ -101,9 +101,7 @@ func ensureRecordACL(ctx context.Context, tx pgx.Tx, c *metadata.Catalog) error 
 		return err
 	}
 	if !revision {
-		_, err := tx.Exec(ctx, `ALTER TABLE `+accountRegistration+` ADD COLUMN acl_revision bigint NOT NULL DEFAULT 1 CHECK(acl_revision>0);
- CREATE INDEX acl_role_users_by_user ON `+edgeTable("Role", "users")+` (target_id,source_id);
- CREATE INDEX acl_group_users_by_user ON `+edgeTable("Group", "users")+` (target_id,source_id)`)
+		_, err := tx.Exec(ctx, `ALTER TABLE `+accountRegistration+` ADD COLUMN acl_revision bigint NOT NULL DEFAULT 1 CHECK(acl_revision>0)`)
 		return err
 	}
 	_, err = recordACLRevision(ctx, tx)

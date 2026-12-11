@@ -8,6 +8,9 @@ import (
 	"math"
 	"regexp"
 	"slices"
+	"strconv"
+	"strings"
+	"unicode/utf8"
 
 	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/jsonutil"
@@ -143,7 +146,7 @@ func (b *fieldBinding) project(key string, items []Item, out map[string]any, vis
 					}
 				}
 			}
-			value, ok := wireValue(kind, value)
+			value, ok := scalar(kind, value)
 			if !ok {
 				return fmt.Errorf("item %d role %q has an invalid %s value", i, a.Role, kind)
 			}
@@ -175,57 +178,48 @@ func (b *fieldBinding) project(key string, items []Item, out map[string]any, vis
 	return nil
 }
 
-// Values arrive after the reader's field codecs. This check recognizes their
-// wire representation without parsing dates or coercing numeric strings.
-func wireValue(kind string, value any) (any, bool) {
-	if value == nil {
-		return nil, true
-	}
-	switch kind {
-	case "text", "uuid", "date", "datetime":
-		_, ok := value.(string)
-		return value, ok
-	case "boolean":
-		_, ok := value.(bool)
-		return value, ok
-	case "decimal":
-		switch v := value.(type) {
-		case string:
-			return v, numberGrammar.MatchString(v)
-		case json.Number:
-			return v, numberGrammar.MatchString(v.String())
-		}
-	case "integer":
-		switch v := value.(type) {
-		case int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64:
-			return v, true
-		case json.Number:
-			_, err := v.Int64()
-			return v, err == nil && numberGrammar.MatchString(v.String())
-		}
-	case "json":
-		return copyJSON(value, 0)
-	}
-	return nil, false
-}
-
 var numberGrammar = regexp.MustCompile(`^-?(0|[1-9][0-9]*)(\.[0-9]+)?([Ee][+-]?[0-9]+)?$`)
 
 // Only JSON data may cross this boundary. In particular a database row, an
 // arbitrary struct with exported fields or a custom marshaler is never a value.
-func copyJSON(value any, depth int) (any, bool) {
+func copyJSON(value any, depth int) (any, bool) { return copyJSONValue(value, depth, false) }
+
+// Drafts may hold temporarily invalid input. A stored JSON value must also
+// survive the JSONB and browser round trip.
+func copyJSONValue(value any, depth int, stored bool) (any, bool) {
+	validString := func(s string) bool { return !stored || utf8.ValidString(s) && !strings.ContainsRune(s, 0) }
+	validFloat := func(n float64) bool {
+		return !math.IsNaN(n) && !math.IsInf(n, 0) && (!stored || n != math.Trunc(n) || math.Abs(n) <= float64(MaxSafeInteger))
+	}
 	switch v := value.(type) {
-	case nil, string, bool, int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64:
+	case nil, bool:
 		return v, true
+	case string:
+		return v, validString(v)
+	case int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64:
+		_, ok := safeInteger(v)
+		return v, !stored || ok
 	case float32:
-		return v, !math.IsInf(float64(v), 0) && !math.IsNaN(float64(v))
+		return v, validFloat(float64(v))
 	case float64:
-		return v, !math.IsInf(v, 0) && !math.IsNaN(v)
+		return v, validFloat(v)
 	case json.Number:
-		return v, numberGrammar.MatchString(v.String())
+		if !numberGrammar.MatchString(v.String()) {
+			return nil, false
+		}
+		if stored {
+			n, e := strconv.ParseFloat(v.String(), 64)
+			if e != nil || !validFloat(n) {
+				return nil, false
+			}
+		}
+		return v, true
 	case json.RawMessage:
 		parsed, err := jsonutil.ParseValue(v)
-		return parsed, err == nil
+		if err != nil {
+			return nil, false
+		}
+		return copyJSONValue(parsed, depth, stored)
 	case map[string]any:
 		if v == nil {
 			return nil, true
@@ -235,7 +229,10 @@ func copyJSON(value any, depth int) (any, bool) {
 		}
 		out := make(map[string]any, len(v))
 		for key, item := range v {
-			child, ok := copyJSON(item, depth+1)
+			if !validString(key) {
+				return nil, false
+			}
+			child, ok := copyJSONValue(item, depth+1, stored)
 			if !ok {
 				return nil, false
 			}
@@ -251,7 +248,7 @@ func copyJSON(value any, depth int) (any, bool) {
 		}
 		out := make([]any, len(v))
 		for i, item := range v {
-			child, ok := copyJSON(item, depth+1)
+			child, ok := copyJSONValue(item, depth+1, stored)
 			if !ok {
 				return nil, false
 			}

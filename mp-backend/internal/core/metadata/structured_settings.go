@@ -3,7 +3,8 @@ package metadata
 import (
 	"errors"
 	"fmt"
-	"regexp"
+
+	"mpcrm/internal/core/fieldtypes"
 )
 
 type members = map[string]SettingShape
@@ -75,8 +76,6 @@ func structuredSettingPath(decl SettingDefinition, path []string) bool {
 	return err == nil && s.path(path)
 }
 
-var optionKeyPattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,62}$`)
-
 func validateStructuredSetting(decl SettingDefinition, value any) error {
 	s, err := declaredSettingShape(decl)
 	if err != nil {
@@ -99,7 +98,7 @@ func validateStructuredSetting(decl SettingDefinition, value any) error {
 			if !ok {
 				key = raw.(map[string]any)["key"].(string)
 			}
-			if !optionKeyPattern.MatchString(key) || keys[key] {
+			if !fieldtypes.ValidOption(key) || keys[key] {
 				return fmt.Errorf("invalid or duplicate option key %q", key)
 			}
 			keys[key] = true

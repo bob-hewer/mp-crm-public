@@ -1,14 +1,88 @@
 package records
 
-import "fmt"
+import (
+	"errors"
+	"fmt"
+	"maps"
+)
 
-// FieldError contains safe validation details from the published definition. Database errors are never copied here.
-type FieldError struct{ Object, ID, Field, Reason string }
+// FieldError is safe for an authorized record. Params hold published limits,
+// never submitted values, SQL diagnostics, lookup results or authored rules.
+type FieldError struct {
+	Object    string         `json:"object,omitempty"`
+	ID        string         `json:"id,omitempty"`
+	Field     string         `json:"field,omitempty"`
+	Attribute string         `json:"attribute,omitempty"`
+	Path      string         `json:"path,omitempty"`
+	Code      string         `json:"code"`
+	Params    map[string]any `json:"params,omitempty"`
+	Reason    string         `json:"-"`
+}
 
 func (e *FieldError) Error() string {
-	if e.Object != "" {
-		return fmt.Sprintf("%s %s: %s: %s", e.Object, e.ID, e.Field, e.Reason)
+	why := e.Reason
+	if why == "" {
+		why = e.Code
 	}
-	return e.Field + ": " + e.Reason
+	if e.Object != "" {
+		return fmt.Sprintf("%s %s: %s: %s", e.Object, e.ID, e.Field, why)
+	}
+	return e.Field + ": " + why
 }
 func (e *FieldError) Unwrap() error { return ErrInvalid }
+
+func issue(field, code string) *FieldError { return &FieldError{Field: field, Code: code} }
+
+// ValidationIssues exposes details only if every cause is an addressed domain
+// validation error. A mixed join with any access or storage failure is opaque.
+func ValidationIssues(err error) []FieldError {
+	var out []FieldError
+	var visit func(error) bool
+	visit = func(err error) bool {
+		switch e := err.(type) {
+		case *FieldError:
+			i := *e
+			i.Params = maps.Clone(e.Params)
+			if i.Code == "" {
+				i.Code = "invalid_value"
+			}
+			out = append(out, i)
+			return true
+		case interface{ Unwrap() []error }:
+			for _, cause := range e.Unwrap() {
+				if !visit(cause) {
+					return false
+				}
+			}
+			return true
+		case interface{ Unwrap() error }:
+			return visit(e.Unwrap())
+		default:
+			return false
+		}
+	}
+	if !visit(err) {
+		return nil
+	}
+	return out
+}
+
+// WithRecord fills missing identity without mutating an error retained by another caller.
+func WithRecord(err error, ref Ref) error {
+	issues := ValidationIssues(err)
+	if len(issues) == 0 {
+		return err
+	}
+	problems := make([]error, 0, len(issues))
+	for i := range issues {
+		e := &issues[i]
+		if e.Object == "" {
+			e.Object = ref.Object
+		}
+		if e.ID == "" {
+			e.ID = ref.ID
+		}
+		problems = append(problems, e)
+	}
+	return errors.Join(problems...)
+}

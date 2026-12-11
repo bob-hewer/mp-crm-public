@@ -105,6 +105,12 @@ func TestRecordScopesPairFieldsWithTheirRows(t *testing.T) {
 	if _, err := repo.Update(ctx, actor, "Deal", private.ID, records.Change{Version: private.Version, Values: map[string]any{"peers": []any{}}}); err == nil {
 		t.Fatal("silently removed invisible target")
 	}
+	// A stored relationship whose identity is masked must not authorize implicit
+	// connectivity between two otherwise readable, editable rows.
+	_, err = repo.Update(ctx, actor, "Deal", private.ID, records.Change{Version: private.Version, Related: []records.Node{{Object: "Deal", ID: shared.ID, Version: shared.Version, Values: map[string]any{"name": "implicit hidden link"}}}})
+	if !errors.Is(err, records.ErrInvalid) || len(records.ValidationIssues(err)) > 0 {
+		t.Fatal("hidden relationship exposed by graph save", err)
+	}
 	// Widen one role to all rows for name only. The other roles must retain
 	// their own field grants without broadening them to unrelated rows.
 	policy.Grants = append(policy.Grants, records.RoleGrant{RoleID: own.ID, Action: "read", Scope: "all", Fields: []string{"name"}})
@@ -260,5 +266,52 @@ func TestGraphAndSingleLinkRequireDistinctRelationOrAssignmentGrants(t *testing.
 	}
 	if _, err := f.ChangeLink(ctx, actor, "Note", a.ID, "peer", records.Ref{Object: "Note", ID: a.ID}, true, updated.Version); !errors.Is(err, records.ErrForbidden) {
 		t.Fatal("assign authorized an ordinary link", err)
+	}
+}
+
+func TestInverseRelationNoOpRequiresPhysicalOwnerPermission(t *testing.T) {
+	f, pool, p := aclRecordFixture(t, fstest.MapFS{
+		"definition/objects/Box.json":  {Data: []byte(`{"fields":{"contents":{"type":"relation_many"}},"relations":{"contents":{"targets":["Item"],"inverseOf":"box"}}}`)},
+		"definition/objects/Item.json": {Data: []byte(`{"fields":{"box":{"type":"relation"}},"relations":{"box":{"targets":["Box"]}}}`)}})
+	ctx := t.Context()
+	accounts := (&Service{sessionPool: pool}).Accounts()
+	key, err := accounts.IssueRecordKey(ctx, p, "writer", []string{iam.RecordReadScope, iam.RecordWriteScope})
+	if err != nil {
+		t.Fatal(err)
+	}
+	actor, err := accounts.AuthenticateKey(ctx, key.Token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	role, err := f.Create(ctx, p, "Role", records.Change{Values: map[string]any{"name": "Box writer", "users": []any{map[string]any{"id": actor.SubjectID}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	grant := func(action string) records.RoleGrant {
+		return records.RoleGrant{RoleID: role.ID, Action: action, Scope: "all"}
+	}
+	if err = f.publishACL(ctx, p, "Box", records.ObjectACL{Grants: []records.RoleGrant{grant("read"), grant("update"), grant("relate")}}); err != nil {
+		t.Fatal(err)
+	}
+	if err = f.publishACL(ctx, p, "Item", records.ObjectACL{Grants: []records.RoleGrant{grant("read"), grant("update")}}); err != nil {
+		t.Fatal(err)
+	}
+	box, err := f.Create(ctx, p, "Box", records.Change{Values: map[string]any{"name": "Box"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	item, err := f.Create(ctx, p, "Item", records.Change{Values: map[string]any{"name": "Item", "boxId": box.ID}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	box, err = f.Get(ctx, p, "Box", box.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = f.ChangeLink(ctx, actor, "Box", box.ID, "contents", records.Ref{Object: "Item", ID: item.ID}, true, box.Version); !errors.Is(err, records.ErrForbidden) {
+		t.Errorf("targeted inverse no-op omitted physical owner's relate permission: %v", err)
+	}
+	if _, err = f.Update(ctx, actor, "Box", box.ID, records.Change{Version: box.Version, Values: map[string]any{"contents": []any{map[string]any{"id": item.ID}}}}); !errors.Is(err, records.ErrForbidden) {
+		t.Fatalf("whole endpoint replacement omitted physical owner's relate permission: %v", err)
 	}
 }

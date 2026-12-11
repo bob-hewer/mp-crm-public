@@ -96,7 +96,7 @@ func TestInverseRequiredMembershipAndAtomicConstraints(t *testing.T) {
 		{Object: "Entry", ID: one, Values: map[string]any{"name": "duplicate"}},
 		{Object: "Entry", ID: two, Values: map[string]any{"name": "duplicate"}},
 	}}
-	if _, err := repo.Create(ctx, p, "Folder", cmd); !errors.Is(err, records.ErrConflict) {
+	if _, err := repo.Create(ctx, p, "Folder", cmd); !errors.Is(err, records.ErrInvalid) {
 		t.Fatal(err)
 	}
 	var count int

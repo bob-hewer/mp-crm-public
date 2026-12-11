@@ -57,6 +57,7 @@ ALTER TABLE `+accountRegistration+` ALTER COLUMN record_lifecycle_store SET NOT 
 }
 
 type RecordRepository struct {
+	rules       records.GraphRules
 	transaction *recordTx
 	pool        *pgxpool.Pool
 	snapshot    func() *metadata.Catalog
@@ -98,6 +99,8 @@ func (s *Service) Records(snapshot func() *metadata.Catalog) *RecordRepository {
 }
 
 type recordTx struct {
+	rules       records.GraphRules
+	afterCommit []func()
 	pgx.Tx
 	ctx context.Context
 	*recordModel
@@ -115,7 +118,8 @@ func (r *RecordRepository) run(ctx context.Context, p iam.Principal, op func(*re
 }
 
 func (r *RecordRepository) runOnce(ctx context.Context, p iam.Principal, op func(*recordTx) error) error {
-	return pgx.BeginTxFunc(ctx, r.pool, pgx.TxOptions{IsoLevel: pgx.Serializable}, func(tx pgx.Tx) error {
+	var t *recordTx
+	err := pgx.BeginTxFunc(ctx, r.pool, pgx.TxOptions{IsoLevel: pgx.Serializable}, func(tx pgx.Tx) error {
 		digest, err := migrations.RecordPublication(ctx, tx)
 		if err != nil {
 			return err
@@ -128,9 +132,15 @@ func (r *RecordRepository) runOnce(ctx context.Context, p iam.Principal, op func
 		if model == nil {
 			return records.ErrUnavailable
 		}
-		t := &recordTx{Tx: tx, ctx: ctx, recordModel: model, actor: p, permissions: make(map[[2]string]bool), decisions: make(map[string]recordACLDecision)}
+		t = &recordTx{Tx: tx, ctx: ctx, recordModel: model, actor: p, rules: r.rules, permissions: make(map[[2]string]bool), decisions: make(map[string]recordACLDecision)}
 		return op(t)
 	})
+	if err == nil {
+		for _, notify := range t.afterCommit {
+			notify()
+		}
+	}
+	return err
 }
 
 func recordError(err error) error {
@@ -198,7 +208,8 @@ func (r *RecordRepository) Get(ctx context.Context, p iam.Principal, object, id 
 	var row records.Row
 	err := r.run(ctx, p, func(t *recordTx) error {
 		var err error
-		row, err = t.read(records.Ref{Object: object, ID: id})
+		ref := records.Ref{Object: object, ID: id}
+		row, err = t.readRecord(ref, true)
 		return err
 	})
 	if err != nil {
@@ -254,6 +265,7 @@ func (r *RecordRepository) Delete(ctx context.Context, p iam.Principal, object, 
 		// Only active incident records with an exposed logical endpoint see
 		// their membership change. Preserve their optimistic concurrency fence.
 		incident := map[records.Ref]bool{}
+		touched := map[endpoint]bool{}
 		for object, o := range t.defs.Objects {
 			for key, rel := range o.Relations {
 				if !slices.Contains(rel.Targets, ref.Object) {
@@ -268,6 +280,7 @@ func (r *RecordRepository) Delete(ctx context.Context, p iam.Principal, object, 
 				for _, other := range others {
 					if other != ref {
 						incident[other] = true
+						touched[endpoint{other, key}] = true
 					}
 				}
 			}
@@ -275,14 +288,16 @@ func (r *RecordRepository) Delete(ctx context.Context, p iam.Principal, object, 
 		if _, err := t.Exec(ctx, "UPDATE "+lifecycle+" SET version=version+1, deleted_at=transaction_timestamp() WHERE id=$1", id); err != nil {
 			return err
 		}
-		for other := range incident {
-			if err := t.requireRelations(other); err != nil {
+		for ep := range touched {
+			if err := t.requireRelation(ep); err != nil {
 				// Deleting this row does not grant discovery of incident rows or their fields.
 				if errors.Is(err, records.ErrInvalid) {
 					return records.ErrInvalid
 				}
 				return err
 			}
+		}
+		for other := range incident {
 			if err := t.bump(other); err != nil {
 				return err
 			}
@@ -300,7 +315,7 @@ func (t *recordTx) checkVersion(ref records.Ref, expected int64) error {
 		return err
 	}
 	if got != expected {
-		return records.ErrConflict
+		return records.ErrVersionConflict
 	}
 	return nil
 }

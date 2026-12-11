@@ -1,0 +1,165 @@
+package records
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"testing"
+	"testing/fstest"
+
+	"mpcrm/internal/core/metadata"
+	"mpcrm/internal/iam"
+	"mpcrm/resources"
+)
+
+func paymentCatalog(t *testing.T) *metadata.Catalog {
+	t.Helper()
+	c, err := metadata.Load(resources.Factory(), fstest.MapFS{
+		"definition/objects/Payment.json": {Data: []byte(`{"fields":{"amount":{"type":"currency"},"lines":{"type":"relation_many"}},"relations":{"lines":{"targets":["Line"],"inverseOf":"payment"}}}`)},
+		"definition/objects/Line.json":    {Data: []byte(`{"fields":{"payment":{"type":"relation"}},"relations":{"payment":{"targets":["Payment"]}}}`)},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+func TestDraftGraphKeepsIdentityPresenceAndInverseMembership(t *testing.T) {
+	c := paymentCatalog(t)
+	g, err := NewGraph(c, "Payment", Row{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := g.Draft("Line")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := g.Draft("Line")
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := g.Root()
+	if err = g.SetLinks(root.Ref(), "lines", a.Ref(), b.Ref()); err != nil {
+		t.Fatal(err)
+	}
+	links, err := g.Links(a.Ref(), "payment")
+	if err != nil || !slices.Equal(links, []Ref{root.Ref()}) {
+		t.Fatalf("inverse %#v %v", links, err)
+	}
+	if err = root.Assign(map[string]any{"name": "Invoice", "amountValue": "0.02", "amountCurrency": "RUB"}); err != nil {
+		t.Fatal(err)
+	}
+	if v, ok, err := g.Value(root.Ref(), "amount"); err != nil || !ok || v.Type() != "currency" {
+		t.Fatalf("compound value: %v %v %v", v, ok, err)
+	}
+	_, err = g.Validate(iam.Principal{})
+	if !errors.Is(err, ErrInvalid) || len(ValidationIssues(err)) != 2 {
+		t.Fatalf("expected independent draft errors: %v", err)
+	}
+	if err = g.SetLinks(a.Ref(), "payment"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = g.Links(root.Ref(), "lines"); !errors.Is(err, ErrInvalid) {
+		t.Fatal("contradictory endpoint assignments", err)
+	}
+	a.Revert()
+	if _, err = g.Track("Line", Row{ID: a.Ref().ID}); !errors.Is(err, ErrInvalid) {
+		t.Fatal("duplicate identity accepted")
+	}
+	loaded, err := NewGraph(c, "Payment", Row{ID: NewID(), Version: 4, Values: map[string]any{"name": nil}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = loaded.Root().Assign(map[string]any{"name": nil}); err != nil {
+		t.Fatal(err)
+	}
+	if !loaded.Root().IsAssigned("name") || loaded.Root().Changed("name") {
+		t.Fatal("presence and equality were conflated")
+	}
+	if _, err = loaded.Validate(iam.Principal{}); !errors.Is(err, ErrInvalid) {
+		t.Fatal("explicit null did not validate")
+	}
+	loaded.Root().Revert()
+	if _, err = loaded.Validate(iam.Principal{}); err != nil {
+		t.Fatal("untouched historical value prevented PATCH", err)
+	}
+	lineA, lineB := NewID(), NewID()
+	existing, err := NewGraph(c, "Payment", Row{ID: NewID(), Version: 1, Values: map[string]any{"lines": []any{map[string]any{"id": lineA, "name": "First"}, map[string]any{"id": lineB, "name": "Second"}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = existing.SetLinks(existing.Root().Ref(), "lines", Ref{"Line", lineB}, Ref{"Line", lineA}); err != nil {
+		t.Fatal(err)
+	}
+	if existing.Root().Changed("lines") || !existing.Root().IsAssigned("lines") {
+		t.Fatal("labels or order changed relation identity")
+	}
+	partial, err := NewGraph(c, "Payment", Row{ID: NewID(), Version: 1, Values: map[string]any{"lines": []any{map[string]any{"name": "only a label"}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := partial.Value(partial.Root().Ref(), "lines"); err != nil || ok {
+		t.Fatal("partial relation became a value", ok, err)
+	}
+	if refs, err := partial.Links(partial.Root().Ref(), "lines"); err != nil || len(refs) > 0 {
+		t.Fatal("hidden reference became accessible", refs, err)
+	}
+
+}
+
+type rejectGraph struct{}
+
+func (rejectGraph) WriteGraph(_ context.Context, _ iam.Principal, g *Graph) (map[Ref]Row, error) {
+	_ = g.Root().Assign(map[string]any{"name": "internal attempt"})
+	return nil, ErrUnavailable
+}
+func TestUnconfirmedGraphCommitPreservesCallerDraft(t *testing.T) {
+	g, err := NewGraph(paymentCatalog(t), "Payment", Row{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = g.Root().Assign(map[string]any{"name": "retry me"})
+	if err = g.Save(t.Context(), iam.Principal{}, rejectGraph{}); !errors.Is(err, ErrUnavailable) {
+		t.Fatal(err)
+	}
+	if g.Root().Version() != 0 || g.Root().Current()["name"] != "retry me" {
+		t.Fatal("failed commit mutated the caller's draft")
+	}
+}
+
+func TestGraphRevertDiscardsDraftsAndMembershipEdits(t *testing.T) {
+	g, err := NewGraph(paymentCatalog(t), "Payment", Row{ID: NewID(), Version: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	line, err := g.Track("Line", Row{ID: NewID(), Version: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fresh, err := g.Draft("Line")
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := g.Root().Ref()
+	for _, target := range []Ref{line.Ref(), fresh.Ref()} {
+		if err = g.EditMembership(root, "lines", target, true); err != nil {
+			t.Fatal(err)
+		}
+		if changed, err := g.FieldChanged(target, "payment"); err != nil || !changed {
+			t.Fatal("inverse change unavailable", changed, err)
+		}
+	}
+	if len(g.MembershipEdits()) != 2 || len(g.Root().Assignments()) > 0 {
+		t.Fatal("incremental update replaced unloaded membership")
+	}
+	g.Revert()
+	if _, ok := g.Lookup(fresh.Ref()); ok {
+		t.Fatal("retained discarded draft")
+	}
+	if len(g.Records()) != 2 || len(g.MembershipEdits()) != 0 {
+		t.Fatal("undo lost loaded records or retained changes")
+	}
+	if changed, err := g.FieldChanged(line.Ref(), "payment"); err != nil || changed {
+		t.Fatal("inverse change survived undo", changed, err)
+	}
+}

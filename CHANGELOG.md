@@ -9,7 +9,11 @@
 - Store verified forward and reverse migration packages in a persistent `./deploy` directory. Supported rollbacks apply reverse migrations to the current database, preserving data saved after the upgrade.
 - Show the latest relevant release and the number of published updates in the application version label.
 
+- Go clients can address validation failures by field and draft UUID, edit several versioned records in a graph and see nonblocking required-field warnings when opening an incomplete record.
+
 ### Changed
+
+- Making a CRM field required no longer forces existing records to be backfilled. Saving another field remains possible. Go migrations index both directions of ordinary record relationships.
 
 - Go installations publish record permissions from per-object metadata files. Saving a factory object or its ACL keeps only the local overrides. Existing PostgreSQL policies are imported during upgrade. Preserve the instance’s custom metadata directory with its database and installation state. See [authorization](docs/architecture/ACL.md#managing-a-policy).
 

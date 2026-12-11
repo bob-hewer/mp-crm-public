@@ -6,31 +6,36 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"fmt"
 
 	"mpcrm/internal/core/records/identity"
 	"mpcrm/internal/iam"
 )
 
 var (
-	ErrInvalid     = errors.New("invalid record command")
-	ErrNotFound    = errors.New("record not found")
-	ErrForbidden   = errors.New("record operation is forbidden")
-	ErrConflict    = errors.New("record conflict")
-	ErrUnavailable = errors.New("record storage unavailable")
+	ErrInvalid           = errors.New("invalid record command")
+	ErrNotFound          = errors.New("record not found")
+	ErrForbidden         = errors.New("record operation is forbidden")
+	ErrConflict          = errors.New("record conflict")
+	ErrUnavailable       = errors.New("record storage unavailable")
+	ErrVersionConflict   = fmt.Errorf("%w: record version changed", ErrConflict)
+	ErrReplayKeyConflict = fmt.Errorf("%w: idempotency key already used for a different command", ErrConflict)
 )
 
 // MaxRelated bounds newly attached nodes per transaction in both transports and storage.
 const MaxRelated = 127
 
 type Row struct {
-	ID      string         `json:"id"`
-	Version int64          `json:"version"`
-	Values  map[string]any `json:"values"`
+	Warnings []FieldError   `json:"warnings,omitempty"`
+	ID       string         `json:"id"`
+	Version  int64          `json:"version"`
+	Values   map[string]any `json:"values"`
 }
 type Node struct {
-	Object string         `json:"object"`
-	ID     string         `json:"id"`
-	Values map[string]any `json:"values"`
+	Version int64          `json:"version,omitempty"`
+	Object  string         `json:"object"`
+	ID      string         `json:"id"`
+	Values  map[string]any `json:"values"`
 }
 type Change struct {
 	ID      string

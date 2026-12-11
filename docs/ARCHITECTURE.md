@@ -183,6 +183,7 @@ The interactive installers prepare an isolated Compose project. Compose gates ap
 
 ## Data Model and Configuration
 
+- [FIELD_VALUES_GO](architecture/FIELD_VALUES_GO.md) — Go record values, normalization, validation and supported field operations.
 - [GO_METADATA](architecture/GO_METADATA.md) — Go factory definitions, object and field protection, storage binding and publication.
 - [METADATA](architecture/METADATA.md) — Python metadata model, object definitions, identifiers, system resources, and registry.
 - [CONFIGURATION](architecture/CONFIGURATION.md) — configuration sources, editing, validation, publication, and revision management.

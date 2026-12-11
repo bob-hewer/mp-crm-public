@@ -58,30 +58,28 @@ func (r *RecordRepository) ChangeLink(ctx context.Context, p iam.Principal, obje
 		if err != nil {
 			return err
 		}
-		if slices.Contains(current, target) != add {
+		if slices.Contains(current, target) == add {
+			if err := t.requireRelation(endpoint{anchor, field}); err != nil {
+				return err
+			}
+			if err := t.checkRetainedInverse(endpoint{anchor, field}, target); err != nil {
+				return err
+			}
+		} else {
 
-			g := t.newGraph(anchor)
-			ep := endpoint{anchor, field}
-			if add && !b.Reversed && (b.OwnerCardinality == "one" || b.OwnerCardinality == "parent") {
-				for _, old := range current {
-					if err := g.edit(ep, old, false); err != nil {
-						return err
-					}
-				}
-			}
-			if err := g.edit(ep, target, add); err != nil {
+			graph, err := records.NewGraph(t.cat, object, records.Row{ID: id, Version: version})
+			if err != nil {
 				return err
 			}
-			g.changed[anchor] = true
-			if err := g.write(); err != nil {
+			if err = graph.EditMembership(anchor, field, target, add); err != nil {
 				return err
 			}
-			if err := t.checkAccess(anchor, "update", []string{field}); err != nil {
+			out, err := t.persistGraph(graph, false)
+			if err != nil {
 				return err
 			}
-			if err := t.checkRelationMutation(ep); err != nil {
-				return err
-			}
+			row = out[anchor]
+			return nil
 		}
 		row, err = t.read(anchor)
 		return err
@@ -90,4 +88,56 @@ func (r *RecordRepository) ChangeLink(ctx context.Context, p iam.Principal, obje
 		return records.Row{}, err
 	}
 	return row, nil
+}
+
+// Incremental links share graph authorization and publication. Only the
+// requested member is changed, including when part of an endpoint is hidden.
+func (g *recordGraph) prepareMembership(e records.MembershipEdit) error {
+	t := g.t
+	ep := endpoint{e.Anchor, e.Field}
+	b, ok := t.cat.RelationBinding(e.Anchor.Object, e.Field)
+	if !ok {
+		return records.ErrNotFound
+	}
+	if !records.WritableField(t.cat, t.actor, e.Anchor.Object, e.Field, false) {
+		return records.ErrForbidden
+	}
+	if err := t.checkAccess(e.Anchor, "update", []string{e.Field}); err != nil {
+		return err
+	}
+	if err := t.checkRelationMutation(ep); err != nil {
+		return err
+	}
+	if g.isNew(e.Target) {
+		if err := t.allow(e.Target.Object, "read"); err != nil {
+			return err
+		}
+	} else if err := t.readableTarget(e.Target); err != nil {
+		return err
+	}
+	current, err := t.members(e.Anchor, e.Field)
+	if err != nil {
+		return err
+	}
+	if slices.Contains(current, e.Target) == e.Add {
+		if b.Reversed && g.isNew(e.Target) {
+			if !records.WritableField(t.cat, t.actor, e.Target.Object, b.OwnerField, true) {
+				return records.ErrForbidden
+			}
+			return t.allow(e.Target.Object, "create")
+		}
+		return t.checkRetainedInverse(ep, e.Target)
+	}
+	if e.Add && !b.Reversed && (b.OwnerCardinality == "one" || b.OwnerCardinality == "parent") {
+		for _, old := range current {
+			if err := g.edit(ep, old, false); err != nil {
+				return err
+			}
+		}
+	}
+	if err := g.edit(ep, e.Target, e.Add); err != nil {
+		return err
+	}
+	g.changed[e.Anchor] = true
+	return nil
 }

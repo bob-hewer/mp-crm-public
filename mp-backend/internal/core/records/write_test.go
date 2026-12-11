@@ -62,7 +62,7 @@ func TestUnresolvedStorageShapesCannotLoseData(t *testing.T) {
 func TestCollectionInputPreservesItemsAndRejectsPartialRows(t *testing.T) {
 	c := testCatalog(t)
 	p := iam.Principal{SubjectID: NewID()}
-	v := map[string]any{"name": "Ticket", "urls": []any{"https://example.com"}, "lines": []any{map[string]any{"unit": "kg", "count": 2}, map[string]any{"unit": "pc", "count": 0}}}
+	v := map[string]any{"name": "Ticket", "urls": []any{"https://example.com"}, "lines": []any{map[string]any{"unit": "kg", "count": int64(2)}, map[string]any{"unit": "pc", "count": int64(0)}}}
 	in, err := DecodeValues(c, p, "Ticket", v, true)
 	if err != nil || !reflect.DeepEqual(in.Columns["urls"], v["urls"]) || !reflect.DeepEqual(in.Columns["lines"], v["lines"]) {
 		t.Fatal(in, err)
@@ -72,5 +72,23 @@ func TestCollectionInputPreservesItemsAndRejectsPartialRows(t *testing.T) {
 		if _, err := DecodeValues(c, p, "Ticket", v, true); !errors.Is(err, ErrInvalid) {
 			t.Errorf("accepted incomplete tuple: %v", item)
 		}
+	}
+}
+
+func TestCreateCannotOmitInaccessibleRequiredOrdinaryField(t *testing.T) {
+	c, err := metadata.Load(resources.Factory(), fstest.MapFS{"definition/objects/Batch.json": {Data: []byte(`{"fields":{"internal":{"type":"short_text","settings":{"required":true,"api":{"write":false}}}}}`)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	api := iam.Principal{SubjectID: firstID, KeyID: secondID}
+	_, err = DecodeValues(c, api, "Batch", map[string]any{"name": "new"}, true)
+	if !errors.Is(err, ErrInvalid) || len(ValidationIssues(err)) != 0 {
+		t.Fatalf("missing required value was accepted or disclosed: %v", err)
+	}
+	if _, err = DecodeValues(c, api, "Batch", map[string]any{"name": "old"}, false); err != nil {
+		t.Fatal("unrelated PATCH", err)
+	}
+	if _, err = DecodeValues(c, iam.Principal{SubjectID: firstID}, "Batch", map[string]any{"name": "new", "internal": "ok"}, true); err != nil {
+		t.Fatal("authorized create", err)
 	}
 }

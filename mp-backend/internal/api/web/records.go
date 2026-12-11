@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"mpcrm/internal/api/recordhttp"
+	"mpcrm/internal/core/records"
 	"mpcrm/internal/iam"
 )
 
@@ -26,7 +27,11 @@ func (rt *Router) serveRecord(w http.ResponseWriter, r *http.Request, route reco
 			return
 		}
 		problem := recordhttp.Failure(err)
-		reply(w, problem.Status, map[string]string{"error": strings.ToLower(problem.Code), "message": problem.Message})
+		reply(w, problem.Status, struct {
+			Error   string               `json:"error"`
+			Message string               `json:"message"`
+			Issues  []records.FieldError `json:"issues,omitempty"`
+		}{strings.ToLower(problem.Code), problem.Message, problem.Issues})
 		return
 	}
 	if result.Status == 204 {

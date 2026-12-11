@@ -137,7 +137,7 @@ func decodeModel(data []byte) (Model, error) {
 	if err := json.Unmarshal(data, &members); err != nil {
 		return model, err
 	}
-	fields := map[string]any{"tables": &model.Tables, "references": &model.References, "required": &model.Required, "unique": &model.Unique}
+	fields := map[string]any{"version": &model.Version, "indexes": &model.Indexes, "tables": &model.Tables, "references": &model.References, "required": &model.Required, "unique": &model.Unique}
 	for _, key := range sortedKeys(members) {
 		destination, ok := fields[key]
 		if !ok {
@@ -151,6 +151,24 @@ func decodeModel(data []byte) (Model, error) {
 		}
 	}
 	return model, model.validate()
+}
+
+// A compiler upgrade with identical effective definitions can only relax
+// physical requiredness and introduce lookup indexes. Every table, column,
+// reference and unique key must still match the accepted physical model.
+func compatibleProjectionUpgrade(before, after Model) bool {
+	for table, cols := range after.Required {
+		old := requiredSet(before.Required[table])
+		for _, col := range cols {
+			if !old[col] {
+				return false
+			}
+		}
+	}
+	before.Version, before.Required, before.Indexes = after.Version, after.Required, after.Indexes
+	a, _ := json.Marshal(before)
+	b, _ := json.Marshal(after)
+	return bytes.Equal(a, b)
 }
 
 // Apply verifies the accepted schema even on replay. The accepted definition,
@@ -187,7 +205,21 @@ func ApplyExpected(ctx context.Context, pool *pgxpool.Pool, model Model, definit
 			}
 			return ErrPublicationConflict
 		}
-		steps, err := plan(previous.model, model)
+		upgrading := previous.exists && previous.model.Version == 0 && model.Version == RelationIndexVersion
+		if previous.model.Version > model.Version {
+			return errors.New("metadata storage projection downgrade requires an explicit migration")
+		}
+		if upgrading && previous.digest == digest && !compatibleProjectionUpgrade(previous.model, model) {
+			return errors.New("unchanged metadata produced incompatible physical bindings")
+		}
+		initialModel := previous.model
+		if upgrading {
+			initialModel, err = adoptMembershipIndexes(ctx, tx, initialModel)
+			if err != nil {
+				return err
+			}
+		}
+		steps, err := plan(initialModel, model)
 		if err != nil {
 			return fmt.Errorf("%w: %w", ErrInvalidModel, err)
 		}
@@ -200,7 +232,7 @@ func ApplyExpected(ctx context.Context, pool *pgxpool.Pool, model Model, definit
 				return err
 			}
 		} else if previous.digest == digest {
-			if len(steps) != 0 {
+			if len(steps) != 0 && !upgrading {
 				return errors.New("unchanged metadata produced a different storage model")
 			}
 		} else {
@@ -230,7 +262,7 @@ func ApplyExpected(ctx context.Context, pool *pgxpool.Pool, model Model, definit
 				return err
 			}
 		}
-		if !first && previous.digest == digest {
+		if !first && previous.digest == digest && !upgrading {
 			return nil
 		}
 		fingerprint, err := verifyCatalog(ctx, tx, model)

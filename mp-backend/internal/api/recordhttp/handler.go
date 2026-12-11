@@ -274,6 +274,7 @@ func (h *Handler) relation(ctx context.Context, method string, p iam.Principal, 
 	if method == "GET" && len(values) == 0 {
 		return Result{}, records.ErrForbidden
 	}
+	row.Warnings = nil
 	row.Values = values
 	return Result{200, row}, nil
 }
@@ -307,27 +308,33 @@ func onlyQuery(q url.Values, keys ...string) bool {
 type Problem struct {
 	Status        int
 	Code, Message string
+	Issues        []records.FieldError
 }
 
 func Failure(err error) Problem {
 	switch {
 	case errors.Is(err, errTooLarge):
-		return Problem{413, "REQUEST_TOO_LARGE", "Record request exceeds the size limit."}
+		return Problem{Status: 413, Code: "REQUEST_TOO_LARGE", Message: "Record request exceeds the size limit."}
 	case errors.Is(err, errMedia):
-		return Problem{415, "UNSUPPORTED_MEDIA_TYPE", "Content-Type must be application/json."}
+		return Problem{Status: 415, Code: "UNSUPPORTED_MEDIA_TYPE", Message: "Content-Type must be application/json."}
 	case errors.Is(err, records.ErrInvalid):
-		var field *records.FieldError
-		if errors.As(err, &field) {
-			return Problem{400, "INVALID_RECORD", field.Error()}
+		details := records.ValidationIssues(err)
+		message := "Invalid record or relation values."
+		if len(details) > 0 {
+			message = details[0].Error()
 		}
-		return Problem{400, "INVALID_RECORD", "Invalid record or relation values."}
+		return Problem{Status: 400, Code: "INVALID_RECORD", Message: message, Issues: details}
 	case errors.Is(err, records.ErrForbidden):
-		return Problem{403, "RECORD_FORBIDDEN", "Access to this record operation is forbidden."}
+		return Problem{Status: 403, Code: "RECORD_FORBIDDEN", Message: "Access to this record operation is forbidden."}
 	case errors.Is(err, records.ErrNotFound):
-		return Problem{404, "RECORD_NOT_FOUND", "Record or relation not found."}
+		return Problem{Status: 404, Code: "RECORD_NOT_FOUND", Message: "Record or relation not found."}
+	case errors.Is(err, records.ErrVersionConflict):
+		return Problem{Status: 409, Code: "RECORD_VERSION_CONFLICT", Message: "The record version has changed."}
+	case errors.Is(err, records.ErrReplayKeyConflict):
+		return Problem{Status: 409, Code: "IDEMPOTENCY_KEY_CONFLICT", Message: "The idempotency key belongs to a different command."}
 	case errors.Is(err, records.ErrConflict):
-		return Problem{409, "RECORD_CONFLICT", "Record version, identity or unique value conflicts with existing data."}
+		return Problem{Status: 409, Code: "RECORD_CONFLICT", Message: "The record identity or concurrent operation conflicts with existing data."}
 	default:
-		return Problem{503, "RECORDS_UNAVAILABLE", "Record storage is unavailable."}
+		return Problem{Status: 503, Code: "RECORDS_UNAVAILABLE", Message: "Record storage is unavailable."}
 	}
 }

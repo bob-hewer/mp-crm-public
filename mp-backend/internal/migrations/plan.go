@@ -18,11 +18,17 @@ const indexPrefix = "mpcrm_idx_"
 
 // Model describes only metadata-owned storage. Each table implicitly has an id UUID primary key.
 type Model struct {
+	Version    int                          `json:"version,omitempty"`
+	Indexes    map[string][][]string        `json:"indexes,omitempty"`
 	Tables     map[string]map[string]string `json:"tables"`
 	References map[string]map[string]string `json:"references,omitempty"`
 	Required   map[string][]string          `json:"required,omitempty"`
 	Unique     map[string][][]string        `json:"unique,omitempty"`
 }
+
+// RelationIndexVersion tracks the physical projection independently of the
+// metadata definition digest. Old receipts have an implicit version of zero.
+const RelationIndexVersion = 1
 
 var identifier = regexp.MustCompile(`^[a-z_][a-z0-9_]{0,62}$`)
 
@@ -39,11 +45,22 @@ func sortedKeys[V any](m map[string]V) []string { return slices.Sorted(maps.Keys
 // Index relations share a namespace with tables. Giving index-backed constraints
 // a separate prefix lets objects such as UserPkey coexist with User's primary key.
 func indexName(table, kind string, columns ...string) string {
+	return quoted(rawIndexName(table, kind, columns...))
+}
+func rawIndexName(table, kind string, columns ...string) string {
 	signature := table + ":" + kind + ":" + strings.Join(columns, ",")
-	return quoted(indexPrefix + digestOf([]byte(signature))[:48])
+	return indexPrefix + digestOf([]byte(signature))[:48]
+}
+
+// UniqueConstraintName is the PostgreSQL diagnostic name for a unique field key.
+func UniqueConstraintName(table string, columns ...string) string {
+	return rawIndexName(table, "unique", columns...)
 }
 
 func (m Model) validate() error {
+	if m.Version != 0 && m.Version != RelationIndexVersion || m.Version == 0 && len(m.Indexes) != 0 {
+		return fmt.Errorf("unsupported metadata storage version %d or index specification", m.Version)
+	}
 	if m.Tables == nil {
 		return fmt.Errorf("metadata storage model has no table map")
 	}
@@ -80,13 +97,15 @@ func (m Model) validate() error {
 			return fmt.Errorf("invalid required columns for %s", table)
 		}
 	}
-	for table, groups := range m.Unique {
-		if len(groups) == 0 || len(uniqueGroups(groups)) != len(groups) {
-			return fmt.Errorf("invalid unique keys for %s", table)
-		}
-		for _, cols := range groups {
-			if !validGroup(m.Tables[table], cols) {
-				return fmt.Errorf("invalid unique columns for %s", table)
+	for _, byTable := range []map[string][][]string{m.Unique, m.Indexes} {
+		for table, groups := range byTable {
+			if len(groups) == 0 || len(uniqueGroups(groups)) != len(groups) {
+				return fmt.Errorf("invalid index groups for %s", table)
+			}
+			for _, cols := range groups {
+				if !validGroup(m.Tables[table], cols) {
+					return fmt.Errorf("invalid index columns for %s", table)
+				}
 			}
 		}
 	}
@@ -119,7 +138,7 @@ func requiredSet(names []string) map[string]bool {
 	return set
 }
 
-// Fields may tighten or relax their declared NOT NULL and UNIQUE constraints.
+// Physical models may tighten or relax their declared NOT NULL and UNIQUE constraints.
 // PostgreSQL validates current rows without a backfill in the publication transaction.
 // Accepted tables, columns, types, primary keys and reference bindings stay fixed.
 func plan(previous, next Model) ([]string, error) {
@@ -142,7 +161,7 @@ func plan(previous, next Model) ([]string, error) {
 			}
 		}
 	}
-	var ddl, foreignKeys []string
+	var ddl, foreignKeys, indexes []string
 	for _, table := range sortedKeys(next.Tables) {
 		var columns []string
 		alter := "ALTER TABLE " + qualified(table) + " "
@@ -200,6 +219,23 @@ func plan(previous, next Model) ([]string, error) {
 			columns = append([]string{"id uuid CONSTRAINT " + indexName(table, "primary", "id") + " PRIMARY KEY"}, columns...)
 			ddl = append(ddl, "CREATE TABLE "+qualified(table)+" ("+strings.Join(columns, ", ")+")")
 		}
+		beforeIndexes, afterIndexes := uniqueGroups(previous.Indexes[table]), uniqueGroups(next.Indexes[table])
+		for _, key := range sortedKeys(beforeIndexes) {
+			if !afterIndexes[key] {
+				indexes = append(indexes, "DROP INDEX "+qualified(rawIndexName(table, "lookup", strings.Split(key, ",")...)))
+			}
+		}
+		for _, key := range sortedKeys(afterIndexes) {
+			if beforeIndexes[key] {
+				continue
+			}
+			group := strings.Split(key, ",")
+			names := make([]string, len(group))
+			for i, col := range group {
+				names[i] = quoted(col)
+			}
+			indexes = append(indexes, "CREATE INDEX "+indexName(table, "lookup", group...)+" ON "+qualified(table)+" ("+strings.Join(names, ", ")+")")
+		}
 	}
-	return append(ddl, foreignKeys...), nil
+	return append(append(ddl, foreignKeys...), indexes...), nil
 }

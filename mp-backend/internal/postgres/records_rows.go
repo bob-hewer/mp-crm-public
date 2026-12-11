@@ -2,102 +2,155 @@ package postgres
 
 import (
 	"encoding/json"
-	"fmt"
+	"errors"
 	"strings"
 
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"mpcrm/internal/core/records"
 	"mpcrm/internal/core/schema"
 )
 
-type newRows struct {
-	values  []map[string]any
-	columns map[string]bool
-}
-
-// The outer transaction owns all writes. Within it, use one data-modifying
-// statement for all new concrete rows. PostgreSQL checks even immediate FKs at
-// statement end, so required references may point to a later node or form cycles.
+// Create all identities, then the concrete rows. Business FKs are assigned
+// only after every concrete target exists. This also supports cycles across
+// tables. Per-row diagnostics can name the submitted draft without inspecting
+// PostgreSQL's localized detail or revealing the row that owns a unique value.
 func (g *recordGraph) writeRecords() error {
-	batch := map[string]*newRows{}
 	var ids, types []string
+	var existing, fresh []*plannedRecord
 	for _, id := range sortedKeys(g.nodes) {
 		node := g.nodes[id]
-		if !node.create {
-			// Release old unique values before new rows claim them. A later
-			// failure at any point in the graph rolls this update back.
-			if err := g.updateScalars(node); err != nil {
-				return err
-			}
-			continue
+		if node.create {
+			ids = append(ids, id)
+			types = append(types, node.ref.Object)
+			fresh = append(fresh, node)
+		} else if len(node.data.Columns) > 0 {
+			existing = append(existing, node)
 		}
-		obj := node.ref.Object
-		ids = append(ids, id)
-		types = append(types, obj)
-		rows := batch[obj]
-		if rows == nil {
-			rows = &newRows{columns: map[string]bool{}}
-			batch[obj] = rows
-		}
-		values := map[string]any{"id": id}
-		for key, val := range node.data.Columns {
-			values[schema.AttributeColumn(key)] = val
-			rows.columns[key] = true
-		}
-		for key := range g.t.defs.Objects[obj].Relations {
-			e := endpoint{node.ref, key}
-			if r, ok := g.single[e]; ok && r.ID != "" {
-				values[schema.AttributeColumn(key+"Id")] = r.ID
-				rows.columns[key+"Id"] = true
-			}
-		}
-		rows.values = append(rows.values, values)
 	}
 	if len(ids) > 0 {
-		_, err := g.t.Exec(g.t.ctx, "WITH ids AS (INSERT INTO "+accountIdentities+"(id,object_key) SELECT id::uuid,object_key FROM unnest($1::text[],$2::text[]) AS n(id,object_key) RETURNING id) INSERT INTO "+lifecycle+"(id,version) SELECT id,1 FROM ids", ids, types)
-		if err != nil {
-			return err
-		}
-		var inserts []string
-		args := []any{g.t.actor.SubjectID}
-		for _, obj := range sortedKeys(batch) {
-			rows := batch[obj]
-			raw, err := json.Marshal(rows.values)
-			if err != nil {
-				return err
-			}
-			args = append(args, string(raw))
-			cols := []string{"id", attr("createdAt"), attr("createdById"), attr("updatedAt"), attr("updatedById")}
-			selectList := []string{"v.id", "transaction_timestamp()", "$1::uuid", "transaction_timestamp()", "$1::uuid"}
-			for _, k := range sortedKeys(rows.columns) {
-				col := attr(k)
-				cols = append(cols, col)
-				selectList = append(selectList, "v."+col)
-			}
-			table := objectTable(obj)
-			inserts = append(inserts, fmt.Sprintf("i%d AS (INSERT INTO %s (%s) SELECT %s FROM pg_catalog.jsonb_populate_recordset(NULL::%s,$%d::jsonb) v)", len(inserts), table, strings.Join(cols, ","), strings.Join(selectList, ","), table, len(args)))
-		}
-		if _, err := g.t.Exec(g.t.ctx, "WITH "+strings.Join(inserts, ",")+" SELECT true", args...); err != nil {
+		if _, err := g.t.Exec(g.t.ctx, "WITH ids AS (INSERT INTO "+accountIdentities+"(id,object_key) SELECT id::uuid,object_key FROM unnest($1::text[],$2::text[]) AS n(id,object_key) RETURNING id) INSERT INTO "+lifecycle+"(id,version) SELECT id,1 FROM ids", ids, types); err != nil {
 			return err
 		}
 	}
-	return nil
-}
-
-func (g *recordGraph) updateScalars(update *plannedRecord) error {
-	if len(update.data.Columns) == 0 {
+	rows := append(existing, fresh...)
+	if len(rows) == 0 {
 		return nil
 	}
-	table := objectTable(update.ref.Object)
+	batch := new(pgx.Batch)
+	// PostgreSQL checks uniqueness before the next row is written. When
+	// multiple existing rows submit the same unique field, release the
+	// explicitly addressed keys first so even cyclic exchanges are possible.
+	type fieldColumn struct{ object, field, column string }
+	releases := map[fieldColumn][]string{}
+	for _, r := range existing {
+		for _, field := range g.t.writtenFields(r.ref.Object, r.data) {
+			if _, ok := schema.UniqueFieldConstraint(g.t.cat, r.ref.Object, field); !ok {
+				continue
+			}
+			for _, a := range g.t.cat.Attributes(r.ref.Object) {
+				if a.Field != field {
+					continue
+				}
+				column := a.Key
+				if _, ok := r.data.Columns[field]; ok {
+					column = field
+				}
+				if _, ok := r.data.Columns[column]; !ok {
+					continue
+				}
+				key := fieldColumn{r.ref.Object, field, column}
+				releases[key] = append(releases[key], r.ref.ID)
+				break // A single NULL releases a composite UNIQUE constraint.
+			}
+		}
+	}
+	for key, refs := range releases {
+		if len(refs) > 1 {
+			batch.Queue("UPDATE "+objectTable(key.object)+" SET "+attr(key.column)+"=NULL WHERE id IN (SELECT unnest($1::text[])::uuid)", refs)
+		}
+	}
+	releaseCount := batch.Len()
+	for _, r := range rows {
+		if err := g.queueScalars(batch, r); err != nil {
+			return err
+		}
+	}
+	results := g.t.SendBatch(g.t.ctx, batch)
+	defer results.Close()
+	for range releaseCount {
+		if _, err := results.Exec(); err != nil {
+			return err
+		}
+	}
+	for _, r := range rows {
+		if _, err := results.Exec(); err != nil {
+			return g.scalarError(r, err)
+		}
+	}
+	return results.Close()
+}
+
+func (g *recordGraph) queueScalars(batch *pgx.Batch, node *plannedRecord) error {
+	table := objectTable(node.ref.Object)
 	physical := map[string]any{}
-	var assign []string
-	for _, k := range sortedKeys(update.data.Columns) {
+	var cols, values, assign []string
+	for _, k := range sortedKeys(node.data.Columns) {
 		col := attr(k)
+		cols = append(cols, col)
+		values = append(values, "v."+col)
 		assign = append(assign, col+"=v."+col)
-		physical[schema.AttributeColumn(k)] = update.data.Columns[k]
+		physical[schema.AttributeColumn(k)] = node.data.Columns[k]
 	}
 	raw, err := json.Marshal(physical)
 	if err != nil {
 		return err
 	}
-	_, err = g.t.Exec(g.t.ctx, "UPDATE "+table+" o SET "+strings.Join(assign, ",")+" FROM pg_catalog.jsonb_populate_record(NULL::"+table+",$1::jsonb) v WHERE o.id=$2", string(raw), update.ref.ID)
+	from := " FROM pg_catalog.jsonb_populate_record(NULL::" + table + ",$1::jsonb) v"
+	args := []any{string(raw), node.ref.ID}
+	var stmt string
+	if node.create {
+		cols = append(cols, "id", attr("createdAt"), attr("createdById"), attr("updatedAt"), attr("updatedById"))
+		values = append(values, "$2", "transaction_timestamp()", "$3", "transaction_timestamp()", "$3")
+		stmt = "INSERT INTO " + table + "(" + strings.Join(cols, ",") + ") SELECT " + strings.Join(values, ",") + from
+		args = append(args, g.t.actor.SubjectID)
+	} else {
+		stmt = "UPDATE " + table + " o SET " + strings.Join(assign, ",") + from + " WHERE o.id=$2"
+	}
+	batch.Queue(stmt, args...)
+	return nil
+}
+
+func (g *recordGraph) scalarError(node *plannedRecord, err error) error {
+	var cause *pgconn.PgError
+	if !errors.As(err, &cause) || cause.TableName != schema.ObjectTable(node.ref.Object) {
+		return err
+	}
+	for _, field := range g.t.writtenFields(node.ref.Object, node.data) {
+		if name, ok := schema.UniqueFieldConstraint(g.t.cat, node.ref.Object, field); ok && cause.Code == "23505" && name == cause.ConstraintName {
+			return fieldIssue(endpoint{node.ref, field}, "unique")
+		}
+	}
+	return err
+}
+func fieldIssue(ep endpoint, code string) error {
+	return &records.FieldError{Object: ep.anchor.Object, ID: ep.anchor.ID, Field: ep.field, Code: code}
+}
+func (g *recordGraph) writeFK(ep endpoint, target records.Ref, submitted endpoint) error {
+	var value any
+	if target.ID != "" {
+		value = target.ID
+	}
+	_, err := g.t.Exec(g.t.ctx, "UPDATE "+objectTable(ep.anchor.Object)+" SET "+attr(ep.field+"Id")+"=$2 WHERE id=$1", ep.anchor.ID, value)
+	var cause *pgconn.PgError
+	if errors.As(err, &cause) && cause.TableName == schema.ObjectTable(ep.anchor.Object) {
+		if name, ok := schema.UniqueFieldConstraint(g.t.cat, ep.anchor.Object, ep.field); ok && cause.Code == "23505" && name == cause.ConstraintName {
+			return fieldIssue(submitted, "relation_occupied")
+		}
+		// The only modified column is the published reference for this field.
+		if cause.Code == "23503" {
+			return fieldIssue(submitted, "invalid_reference")
+		}
+	}
 	return err
 }

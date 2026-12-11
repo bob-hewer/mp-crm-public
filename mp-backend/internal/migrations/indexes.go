@@ -1,0 +1,96 @@
+package migrations
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/jackc/pgx/v5"
+)
+
+// Constraint-backed indexes are verified with their owning constraints.
+// Independent indexes must be complete, usable default B-tree keys in the
+// modeled column order. Expressions, partial coverage and INCLUDE do not
+// implement the same contract.
+const lookupIndexesSQL = `SELECT t.relname::text,idx.relname::text,
+ ARRAY(SELECT a.attname::text FROM unnest(i.indkey) WITH ORDINALITY AS col(num,ord)
+   JOIN pg_catalog.pg_attribute a ON a.attrelid=t.oid AND a.attnum=col.num ORDER BY col.ord),
+ am.amname='btree' AND idx.relkind='i' AND i.indisvalid AND i.indislive AND i.indisready
+ AND NOT i.indisunique AND NOT i.indisexclusion AND NOT i.indisreplident
+ AND i.indpred IS NULL AND i.indexprs IS NULL AND i.indnatts=i.indnkeyatts
+ AND NOT EXISTS (SELECT FROM generate_series(0,i.indnkeyatts-1) pos
+   JOIN pg_catalog.pg_opclass op ON op.oid=i.indclass[pos]
+   JOIN pg_catalog.pg_attribute a ON a.attrelid=t.oid AND a.attnum=i.indkey[pos]
+   WHERE NOT op.opcdefault OR i.indoption[pos]<>0 OR i.indcollation[pos]<>a.attcollation)
+ FROM pg_catalog.pg_index i JOIN pg_catalog.pg_class t ON t.oid=i.indrelid
+ JOIN pg_catalog.pg_class idx ON idx.oid=i.indexrelid
+ JOIN pg_catalog.pg_am am ON am.oid=idx.relam
+ JOIN pg_catalog.pg_namespace n ON n.oid=t.relnamespace
+ WHERE n.nspname=$1 AND NOT EXISTS(SELECT FROM pg_catalog.pg_constraint k
+   WHERE k.conindid=i.indexrelid AND k.contype IN ('p','u','x'))`
+
+type lookupIndex struct {
+	table, name string
+	columns     []string
+	plain       bool
+}
+
+func loadIndexes(ctx context.Context, tx pgx.Tx) ([]lookupIndex, error) {
+	rows, err := tx.Query(ctx, lookupIndexesSQL, Namespace)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (lookupIndex, error) {
+		var idx lookupIndex
+		err := row.Scan(&idx.table, &idx.name, &idx.columns, &idx.plain)
+		return idx, err
+	})
+}
+
+func verifyIndexes(ctx context.Context, tx pgx.Tx, m Model) error {
+	actual, err := loadIndexes(ctx, tx)
+	if err != nil {
+		return err
+	}
+	expected := map[string]bool{}
+	for table, groups := range m.Indexes {
+		for _, group := range groups {
+			expected[rawIndexName(table, "lookup", group...)] = true
+		}
+	}
+	for _, idx := range actual {
+		if !idx.plain || !expected[idx.name] || rawIndexName(idx.table, "lookup", idx.columns...) != idx.name {
+			return fmt.Errorf("unexpected index %s on metadata table %s", idx.name, idx.table)
+		}
+		delete(expected, idx.name)
+	}
+	if len(expected) != 0 {
+		return fmt.Errorf("missing accepted metadata indexes: %s", strings.Join(sortedKeys(expected), ", "))
+	}
+	return nil
+}
+
+// These two pre-versioned indexes were created outside the former model. The
+// old fingerprint excluded independent indexes. Verify their exact shape
+// before transferring them to the new model without rebuilding them.
+func adoptMembershipIndexes(ctx context.Context, tx pgx.Tx, previous Model) (Model, error) {
+	actual, err := loadIndexes(ctx, tx)
+	if err != nil {
+		return previous, err
+	}
+	legacy := map[string]string{"acl_role_users_by_user": "rel_role__users", "acl_group_users_by_user": "rel_group__users"}
+	previous.Version = RelationIndexVersion
+	previous.Indexes = map[string][][]string{}
+	for _, idx := range actual {
+		if !idx.plain || legacy[idx.name] != idx.table || !slices.Equal(idx.columns, []string{"target_id", "source_id"}) {
+			return previous, fmt.Errorf("unrecognized pre-upgrade index %s on %s", idx.name, idx.table)
+		}
+		_, err := tx.Exec(ctx, "ALTER INDEX "+qualified(idx.name)+" RENAME TO "+indexName(idx.table, "lookup", idx.columns...))
+		if err != nil {
+			return previous, err
+		}
+		previous.Indexes[idx.table] = append(previous.Indexes[idx.table], idx.columns)
+	}
+	return previous, nil
+}

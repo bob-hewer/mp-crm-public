@@ -70,7 +70,7 @@ func readChange(w http.ResponseWriter, r *http.Request, create bool) (records.Ch
 		}
 		for _, item := range nodes {
 			node, ok := item.(map[string]any)
-			if !ok || len(node) != 3 {
+			if !ok || len(node) < 3 || len(node) > 4 {
 				return cmd, records.ErrInvalid
 			}
 			key, _ := node["object"].(string)
@@ -79,7 +79,20 @@ func readChange(w http.ResponseWriter, r *http.Request, create bool) (records.Ch
 			if !metadata.ValidObjectKey(key) || !records.ValidID(id) || !ok {
 				return cmd, records.ErrInvalid
 			}
-			cmd.Related = append(cmd.Related, records.Node{Object: key, ID: id, Values: vals})
+			var version int64
+			if raw, exists := node["version"]; exists {
+				n, ok := raw.(json.Number)
+				if !ok {
+					return cmd, records.ErrInvalid
+				}
+				version, e = n.Int64()
+				if e != nil || version < 1 {
+					return cmd, records.ErrInvalid
+				}
+			} else if len(node) != 3 {
+				return cmd, records.ErrInvalid
+			}
+			cmd.Related = append(cmd.Related, records.Node{Object: key, ID: id, Values: vals, Version: version})
 		}
 	}
 	return cmd, nil

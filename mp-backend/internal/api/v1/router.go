@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"mpcrm/internal/api/recordhttp"
+	"mpcrm/internal/core/records"
 	"mpcrm/internal/iam"
 	"slices"
 )
@@ -24,8 +25,9 @@ type versionResponse struct {
 }
 
 type errorDetail struct {
-	Code    string `json:"code"`
-	Message string `json:"message"`
+	Issues  []records.FieldError `json:"issues,omitempty"`
+	Code    string               `json:"code"`
+	Message string               `json:"message"`
 }
 
 type errorResponse struct {
@@ -53,7 +55,7 @@ func NewRecordRouter(keys APIKeys, repo *recordhttp.Handler) http.Handler {
 						return
 					}
 					problem := recordhttp.Failure(err)
-					writeError(w, problem.Status, problem.Code, problem.Message)
+					writeJSON(w, problem.Status, errorResponse{Error: errorDetail{Code: problem.Code, Message: problem.Message, Issues: problem.Issues}})
 					return
 				}
 				if result.Status == 204 {

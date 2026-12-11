@@ -27,6 +27,11 @@ func (t *recordTx) boundMembers(anchor records.Ref, b metadata.RelationBinding) 
 	return grouped[anchor.ID], err
 }
 func (t *recordTx) membersByAnchor(ids []string, b metadata.RelationBinding) (map[string][]records.Ref, error) {
+	return t.membersBetween(ids, b, nil)
+}
+
+// When targets is supplied, read only edges between the tracked identities.
+func (t *recordTx) membersBetween(ids []string, b metadata.RelationBinding, targets []string) (map[string][]records.Ref, error) {
 	from, key, value := objectTable(b.OwnerObject), "id", attr(b.OwnerField+"Id")
 	if b.OwnerCardinality == "many" || b.OwnerCardinality == "parents" {
 		from, key, value = edgeTable(b.OwnerObject, b.OwnerField), "source_id", "target_id"
@@ -34,8 +39,14 @@ func (t *recordTx) membersByAnchor(ids []string, b metadata.RelationBinding) (ma
 	if b.Reversed {
 		key, value = value, key
 	}
-	stmt := "SELECT e." + key + "::text,i.object_key,i.id::text FROM " + from + " e JOIN " + accountIdentities + " i ON i.id=e." + value + " LEFT JOIN " + lifecycle + " l ON l.id=i.id WHERE e." + key + " IN (SELECT unnest($1::text[])::uuid) AND (i.object_key='User' OR l.version IS NOT NULL) AND l.deleted_at IS NULL ORDER BY e." + key + ",i.object_key,i.id"
-	rows, err := t.Query(t.ctx, stmt, ids)
+	stmt := "SELECT e." + key + "::text,i.object_key,i.id::text FROM " + from + " e JOIN " + accountIdentities + " i ON i.id=e." + value + " LEFT JOIN " + lifecycle + " l ON l.id=i.id WHERE e." + key + " IN (SELECT unnest($1::text[])::uuid) AND (i.object_key='User' OR l.version IS NOT NULL) AND l.deleted_at IS NULL"
+	args := []any{ids}
+	if targets != nil {
+		stmt += " AND i.id IN (SELECT unnest($2::text[])::uuid)"
+		args = append(args, targets)
+	}
+	stmt += " ORDER BY e." + key + ",i.object_key,i.id"
+	rows, err := t.Query(t.ctx, stmt, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -134,11 +145,13 @@ func (t *recordTx) linkItems(ids []string, object, field string, attrs []metadat
 	}
 	return out, nil
 }
-func (t *recordTx) read(ref records.Ref) (records.Row, error) {
+func (t *recordTx) read(ref records.Ref) (records.Row, error) { return t.readRecord(ref, false) }
+
+func (t *recordTx) readRecord(ref records.Ref, warnings bool) (records.Row, error) {
 	if !records.ValidID(ref.ID) {
 		return records.Row{}, records.ErrInvalid
 	}
-	page, err := t.readMany(ref.Object, []string{ref.ID})
+	page, err := t.projectRows(ref.Object, []string{ref.ID}, warnings)
 	if err != nil {
 		return records.Row{}, err
 	}
@@ -155,6 +168,10 @@ type recordPageRow struct {
 }
 
 func (t *recordTx) readMany(object string, ids []string) ([]records.Row, error) {
+	return t.projectRows(object, ids, false)
+}
+
+func (t *recordTx) projectRows(object string, ids []string, warnings bool) ([]records.Row, error) {
 	if err := t.allow(object, "read"); err != nil {
 		return nil, err
 	}
@@ -300,6 +317,12 @@ func (t *recordTx) readMany(object string, ids []string) ([]records.Row, error) 
 			return nil, err
 		}
 		r.row.Values = wire
+		if warnings {
+			r.row.Warnings, err = t.requiredWarnings(records.Ref{Object: object, ID: r.row.ID}, r.row, r.scopes)
+			if err != nil {
+				return nil, err
+			}
+		}
 		out = append(out, r.row)
 	}
 	return out, nil

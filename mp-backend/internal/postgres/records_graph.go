@@ -1,11 +1,14 @@
 package postgres
 
 import (
+	"cmp"
 	"context"
 	"errors"
-	"fmt"
+	"maps"
+	"slices"
 
 	"mpcrm/internal/core/records"
+	"mpcrm/internal/core/schema"
 	"mpcrm/internal/iam"
 )
 
@@ -70,76 +73,44 @@ func (r *RecordRepository) save(ctx context.Context, p iam.Principal, root recor
 	if !records.ValidID(root.ID) || len(cmd.Related) > records.MaxRelated {
 		return records.Row{}, records.ErrInvalid
 	}
-	var row records.Row
+	var result records.Row
 	err := r.run(ctx, p, func(t *recordTx) error {
-		g := t.newGraph(root)
-		add := func(ref records.Ref, values map[string]any, isNew bool) error {
-			if !records.ValidID(ref.ID) || g.nodes[ref.ID] != nil {
-				return fmt.Errorf("%w: invalid or repeated draft identity", records.ErrInvalid)
+		g, err := records.NewGraph(t.cat, root.Object, records.Row{ID: root.ID, Version: cmd.Version})
+		if err != nil {
+			return err
+		}
+		if err = g.Root().Assign(cmd.Values); err != nil {
+			return err
+		}
+		for _, node := range cmd.Related {
+			if !records.ValidID(node.ID) {
+				return records.ErrInvalid
 			}
-			act := "update"
-			if isNew {
-				act = "create"
-			}
-			if err := t.allow(ref.Object, act); err != nil {
-				return err
-			}
-			data, err := records.DecodeValues(t.cat, t.actor, ref.Object, values, isNew)
+			rec, err := g.Track(node.Object, records.Row{ID: node.ID, Version: node.Version})
 			if err != nil {
-				var detail *records.FieldError
-				if errors.As(err, &detail) {
-					detail.Object = ref.Object
-					detail.ID = ref.ID
-				}
 				return err
 			}
-			if err := t.checkFields(ref.Object, t.decisions[ref.Object], act, anyScope, t.writtenFields(ref.Object, data)); err != nil {
-				return err
-			}
-			g.nodes[ref.ID] = &plannedRecord{ref, isNew, data}
-			g.changed[ref] = true
-			return nil
-		}
-		if !create {
-			if err := t.checkAccess(root, "update", nil); err != nil {
+			if err = rec.Assign(node.Values); err != nil {
 				return err
 			}
 		}
-		if err := add(root, cmd.Values, create); err != nil {
-			return err
+		rows, err := t.persistGraph(g, false)
+		if err == nil {
+			result = rows[root]
 		}
-		if !create {
-			if err := t.checkAccess(root, "update", t.writtenFields(root.Object, g.nodes[root.ID].data)); err != nil {
-				return err
-			}
-			if err := t.checkVersion(root, cmd.Version); err != nil {
-				return err
-			}
-		}
-		for _, n := range cmd.Related {
-			if err := add(records.Ref{Object: n.Object, ID: n.ID}, n.Values, true); err != nil {
-				return err
-			}
-		}
-		if err := g.prepare(); err != nil {
-			return err
-		}
-		if err := g.write(); err != nil {
-			return err
-		}
-		var err error
-		row, err = t.read(root)
 		return err
 	})
-	if err != nil {
-		return records.Row{}, err
-	}
-	return row, nil
+	return result, err
 }
 
-func (g *recordGraph) prepare() error {
-	neighbors := map[string][]string{}
-	total := 0
+func (g *recordGraph) prepare(edits ...records.MembershipEdit) error {
+	neighbors := graphNeighbors{}
+	for _, edit := range edits {
+		if target := g.nodes[edit.Target.ID]; target != nil && target.ref == edit.Target && edit.Add {
+			neighbors.connect(edit.Anchor.ID, edit.Target.ID)
+		}
+	}
+	total := len(edits)
 	for _, id := range sortedKeys(g.nodes) {
 		node := g.nodes[id]
 		for _, key := range sortedKeys(node.data.Relations) {
@@ -174,8 +145,12 @@ func (g *recordGraph) prepare() error {
 					if inGraph.ref != r {
 						return records.ErrInvalid
 					}
-					neighbors[id] = append(neighbors[id], r.ID)
-					neighbors[r.ID] = append(neighbors[r.ID], id)
+					if !inGraph.create {
+						if err := g.t.readableTarget(r); err != nil {
+							return err
+						}
+					}
+					neighbors.connect(id, r.ID)
 				} else if err := g.t.readableTarget(r); err != nil {
 					return err
 				}
@@ -188,7 +163,11 @@ func (g *recordGraph) prepare() error {
 				}
 			}
 			for _, r := range wanted {
-				if !prev[r] {
+				if prev[r] {
+					if err := g.t.checkRetainedInverse(owner, r); err != nil {
+						return err
+					}
+				} else {
 					if err := g.edit(owner, r, true); err != nil {
 						return err
 					}
@@ -196,22 +175,7 @@ func (g *recordGraph) prepare() error {
 			}
 		}
 	}
-	seen := map[string]bool{g.root.ID: true}
-	work := []string{g.root.ID}
-	for len(work) > 0 {
-		id := work[0]
-		work = work[1:]
-		for _, conn := range neighbors[id] {
-			if !seen[conn] {
-				seen[conn] = true
-				work = append(work, conn)
-			}
-		}
-	}
-	if len(seen) != len(g.nodes) {
-		return fmt.Errorf("%w: draft outside the root graph", records.ErrInvalid)
-	}
-	return nil
+	return g.checkConnectivity(neighbors)
 }
 
 func (g *recordGraph) edit(local endpoint, dst records.Ref, add bool) error {
@@ -253,7 +217,7 @@ func (g *recordGraph) edit(local endpoint, dst records.Ref, add bool) error {
 		old := g.single[e]
 		if add {
 			if old.ID != "" && old != target {
-				return fmt.Errorf("%w: conflicting assignments to %s", records.ErrInvalid, b.OwnerField)
+				return fieldIssue(local, "conflicting_relation")
 			}
 			g.single[e] = target
 		} else if old.ID == "" {
@@ -262,49 +226,62 @@ func (g *recordGraph) edit(local endpoint, dst records.Ref, add bool) error {
 	} else {
 		pair := edge{e, target}
 		if old, ok := g.edges[pair]; ok && old != add {
-			return fmt.Errorf("%w: inconsistent inverse endpoints", records.ErrInvalid)
+			return fieldIssue(local, "conflicting_relation")
 		}
 		g.edges[pair] = add
 	}
 	return nil
 }
 
-func (g *recordGraph) write() error {
+func (g *recordGraph) writePlanned(edits ...records.MembershipEdit) error {
 	if err := g.checkRelationMutations(true); err != nil {
 		return err
 	}
 	t := g.t
-	if err := g.writeRecords(); err != nil {
+	// Preserve the final assignments separately while releasing previously
+	// occupied unique keys. Nulls in this phase are private to the transaction.
+	touched := map[endpoint]bool{}
+	for ep := range g.scopes {
+		touched[ep] = true
+	}
+	deltas := membershipDeltas{}
+	for _, e := range edits {
+		ep := endpoint{e.Anchor, e.Field}
+		touched[ep] = true
+		if deltas[ep] == nil {
+			deltas[ep] = map[records.Ref]bool{}
+		}
+		deltas[ep][e.Target] = e.Add
+	}
+	submitted, err := g.planFKs(touched, deltas)
+	if err != nil {
 		return err
 	}
-	for ep, v := range g.single {
+	// Release exactly the FK columns this command is moving. Occupied FKs on
+	// unrelated rows remain protected by the database's unique constraint.
+	for ep := range g.single {
 		if g.isNew(ep.anchor) {
 			continue
 		}
-		b, _ := t.cat.RelationBinding(ep.anchor.Object, ep.field)
-		if b.InverseField != "" {
-			old, err := t.members(ep.anchor, ep.field)
-			if err != nil {
+		if _, ok := schema.UniqueFieldConstraint(t.cat, ep.anchor.Object, ep.field); ok {
+			if err := g.writeFK(ep, records.Ref{}, submitted[ep]); err != nil {
 				return err
 			}
-			for _, other := range old {
-				if !g.isNew(other) {
-					if err := t.readableTarget(other); err != nil {
-						return err
-					}
-				}
-				g.changed[other] = true
-			}
 		}
-		var target any
-		if v.ID != "" {
-			target = v.ID
-		}
-		if _, err := t.Exec(t.ctx, "UPDATE "+objectTable(ep.anchor.Object)+" SET "+attr(ep.field+"Id")+"=$2 WHERE id=$1", ep.anchor.ID, target); err != nil {
+	}
+	if err := g.writeRecords(); err != nil {
+		return err
+	}
+	for ep, next := range g.single {
+		if err := g.writeFK(ep, next, submitted[ep]); err != nil {
 			return err
 		}
 	}
 	for pair, add := range g.edges {
+		touched[pair.owner] = true
+		if b, _ := t.cat.RelationBinding(pair.owner.anchor.Object, pair.owner.field); b.InverseField != "" {
+			touched[endpoint{pair.target, b.InverseField}] = true
+		}
 		table := edgeTable(pair.owner.anchor.Object, pair.owner.field)
 		stmt := "DELETE FROM " + table + " WHERE source_id=$1 AND target_id=$2"
 		if add {
@@ -320,31 +297,20 @@ func (g *recordGraph) write() error {
 	if err := g.checkRelationMutations(false); err != nil {
 		return err
 	}
-	for scope, wanted := range g.scopes {
-		actual, err := t.members(scope.anchor, scope.field)
-		if err != nil {
-			return err
-		}
-		if len(actual) != len(wanted) {
-			return fmt.Errorf("%w: inconsistent relation %s", records.ErrInvalid, scope.field)
-		}
-		set := map[records.Ref]bool{}
-		for _, r := range wanted {
-			set[r] = true
-		}
-		for _, r := range actual {
-			if !set[r] {
-				return fmt.Errorf("%w: conflicting relation %s", records.ErrInvalid, scope.field)
+	if err := g.verifyMembership(deltas); err != nil {
+		return err
+	}
+	for _, node := range g.nodes {
+		if node.create {
+			for field := range t.defs.Objects[node.ref.Object].Relations {
+				touched[endpoint{node.ref, field}] = true
 			}
 		}
 	}
+	if err := t.checkRequiredEndpoints(touched); err != nil {
+		return err
+	}
 	for ref := range g.changed {
-		if err := t.requireRelations(ref); err != nil {
-			if g.nodes[ref.ID] == nil && errors.Is(err, records.ErrInvalid) {
-				return records.ErrInvalid
-			}
-			return err
-		}
 		if !g.isNew(ref) {
 			if err := t.bump(ref); err != nil {
 				return err
@@ -354,19 +320,162 @@ func (g *recordGraph) write() error {
 	return nil
 }
 
-func (t *recordTx) requireRelations(ref records.Ref) error {
-	o := t.defs.Objects[ref.Object]
-	for key := range o.Relations {
-		if !records.UnconditionallyRequired(o.Fields[key]) {
+type membershipDeltas map[endpoint]map[records.Ref]bool
+
+func (g *recordGraph) explicitRemoval(deltas membershipDeltas, ep endpoint, member records.Ref) bool {
+	if targets, replaced := g.scopes[ep]; replaced {
+		return !slices.Contains(targets, member)
+	}
+	add, submitted := deltas[ep][member]
+	return submitted && !add
+}
+
+func (g *recordGraph) planFKs(touched map[endpoint]bool, deltas membershipDeltas) (map[endpoint]endpoint, error) {
+	t := g.t
+	submitted := map[endpoint]endpoint{}
+	for ep, next := range g.single {
+		b, _ := t.cat.RelationBinding(ep.anchor.Object, ep.field)
+		touched[ep] = true
+		address := ep
+		if b.InverseField != "" && next.ID != "" {
+			inverse := endpoint{next, b.InverseField}
+			touched[inverse] = true
+			if _, direct := g.scopes[ep]; !direct && !deltas[ep][next] {
+				if _, ok := g.scopes[inverse]; ok {
+					address = inverse
+				}
+				if deltas[inverse][ep.anchor] {
+					address = inverse
+				}
+			}
+		}
+		submitted[ep] = address
+		if g.isNew(ep.anchor) {
 			continue
 		}
-		targets, err := t.members(ref, key)
+		old, err := t.members(ep.anchor, ep.field)
+		if err != nil {
+			return nil, err
+		}
+		for _, prior := range old {
+			if prior == next {
+				continue
+			}
+			if b.InverseField != "" {
+				oldEndpoint := endpoint{prior, b.InverseField}
+				// Changing the owning FK explicitly releases its previous target.
+				// An inverse addition alone cannot take a child from another parent.
+				if next.ID != "" && address != ep {
+					if !g.explicitRemoval(deltas, oldEndpoint, ep.anchor) && !g.explicitRemoval(deltas, ep, prior) {
+						return nil, fieldIssue(address, "relation_occupied")
+					}
+				}
+				if err := t.readableTarget(prior); err != nil {
+					return nil, err
+				}
+				g.changed[prior] = true
+				touched[oldEndpoint] = true
+			}
+		}
+	}
+	return submitted, nil
+}
+
+func (g *recordGraph) verifyMembership(deltas membershipDeltas) error {
+	t := g.t
+	for scope, wanted := range g.scopes {
+		actual, err := t.members(scope.anchor, scope.field)
 		if err != nil {
 			return err
 		}
-		if len(targets) == 0 {
-			return &records.FieldError{Object: ref.Object, ID: ref.ID, Field: key, Reason: "requires a target"}
+		if len(actual) != len(wanted) {
+			return fieldIssue(scope, "conflicting_relation")
 		}
+		set := map[records.Ref]bool{}
+		for _, r := range wanted {
+			if err := g.checkFinalInverse(scope, r); err != nil {
+				return err
+			}
+			set[r] = true
+		}
+		for _, r := range actual {
+			if !set[r] {
+				return fieldIssue(scope, "conflicting_relation")
+			}
+		}
+	}
+	// Verify requested deltas as well as complete replacements, including
+	// operations that were no-ops before another endpoint was edited.
+	for ep, wanted := range deltas {
+		b, _ := t.cat.RelationBinding(ep.anchor.Object, ep.field)
+		var ids []string
+		for target := range wanted {
+			if err := g.checkFinalInverse(ep, target); err != nil {
+				return err
+			}
+			if g.isNew(target) {
+				if err := t.readableTarget(target); err != nil {
+					return err
+				}
+			}
+			ids = append(ids, target.ID)
+		}
+		actual, err := t.membersBetween([]string{ep.anchor.ID}, b, ids)
+		if err != nil {
+			return err
+		}
+		found := map[records.Ref]bool{}
+		for _, r := range actual[ep.anchor.ID] {
+			found[r] = true
+		}
+		for target, add := range wanted {
+			if found[target] != add {
+				return fieldIssue(ep, "conflicting_relation")
+			}
+		}
+	}
+	return nil
+}
+
+// Membership may be changed through its inverse on another row. Collect all
+// visible field errors, but never let a hidden participant's identity or a
+// partially redacted relation escape through validation.
+func (t *recordTx) checkRequiredEndpoints(touched map[endpoint]bool) error {
+	var issues []error
+	for _, ep := range slices.SortedFunc(maps.Keys(touched), func(a, b endpoint) int {
+		return cmp.Or(cmp.Compare(a.anchor.Object, b.anchor.Object), cmp.Compare(a.anchor.ID, b.anchor.ID), cmp.Compare(a.field, b.field))
+	}) {
+		err := t.requireRelation(ep)
+		if err == nil {
+			continue
+		}
+		var fe *records.FieldError
+		if !errors.As(err, &fe) {
+			return err
+		}
+		visible, err := t.readableTrackedRows(ep.anchor.Object, []string{ep.anchor.ID})
+		if err != nil {
+			return err
+		}
+		mask, seen := visible[ep.anchor.ID]
+		if !seen || !t.relationIdentityVisible(ep.anchor.Object, ep.field, mask) {
+			return records.ErrInvalid
+		}
+		issues = append(issues, fe)
+	}
+	return errors.Join(issues...)
+}
+
+func (t *recordTx) requireRelation(ep endpoint) error {
+	if !records.UnconditionallyRequired(t.defs.Objects[ep.anchor.Object].Fields[ep.field]) {
+		return nil
+	}
+	targets, err := t.members(ep.anchor, ep.field)
+	if err != nil {
+		return err
+	}
+	if len(targets) == 0 {
+		return fieldIssue(ep, "required")
 	}
 	return nil
 }

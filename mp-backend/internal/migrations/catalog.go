@@ -187,6 +187,11 @@ func verifyCatalog(ctx context.Context, tx pgx.Tx, model Model) (string, error) 
 		}
 		identities[table] = identity
 	}
+	if model.Version >= RelationIndexVersion {
+		if err := verifyIndexes(ctx, tx, model); err != nil {
+			return "", err
+		}
+	}
 	encoded, err := json.Marshal(identities)
 	if err != nil {
 		return "", err

@@ -106,7 +106,7 @@ func (t *recordTx) replay(cmd records.ReplayCommand, execute records.Mutation) (
 			return records.MutationResponse{}, err
 		}
 		if !bytes.Equal(fingerprint, cmd.Fingerprint[:]) {
-			return records.MutationResponse{}, records.ErrConflict
+			return records.MutationResponse{}, records.ErrReplayKeyConflict
 		}
 		current, err := recordACLRevision(ctx, t.Tx)
 		if err != nil {
