@@ -43,7 +43,7 @@ Use `mpcrm status` for the daemon itself. Use `mpcrm postgres status` or `mpcrm 
 
 ### Custom files and persistent data
 
-Edit instance metadata under `./mpcrm-data/custom/` beside the Compose file. The daemon can read the same files at `/data/mpcrm/custom/`. Metadata loading is still pending. Keep instance files and secrets out of Git and store independent backup copies outside this checkout. See the [storage ownership table](../docs/ARCHITECTURE.md#persistent-data-and-job-boundaries) before moving installer or file-service data.
+Edit instance metadata under `./mpcrm-data/custom/metadata/` beside the Compose file. The daemon can read the same files at `/data/mpcrm/custom/metadata/`. Metadata loading is still pending. Keep instance files and secrets out of Git and store independent backup copies outside this checkout. See the [storage ownership table](../docs/ARCHITECTURE.md#persistent-data-and-job-boundaries) before moving installer or file-service data.
 
 `docker compose down` retains data. **Adding `-v` removes the named volumes, including the databases.** Reuse the same Compose project name to reuse those volumes. Set `COMPOSE_PROJECT_NAME` per checkout if directory names would collide on one Docker host.
 

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 
 	"mpcrm/internal/iam"
@@ -25,17 +26,23 @@ type Sessions interface {
 	Logout(context.Context, string) error
 }
 
+type Registration interface {
+	Available(context.Context) (bool, error)
+	Register(ctx context.Context, login, password string, invitationKey *string) error
+}
+
 type Router struct {
+	registration Registration
 	cookieSuffix string
 	origin       string
 	sessions     Sessions
 	secure       bool
 }
 
-func NewRouter(trustedOrigin string, sessions Sessions) *Router {
+func NewRouter(trustedOrigin string, sessions Sessions, registration Registration) *Router {
 	// Browser cookies do not distinguish ports. Scope their names to this deployment.
 	sum := sha256.Sum256([]byte(trustedOrigin))
-	return &Router{cookieSuffix: "-" + hex.EncodeToString(sum[:8]), origin: trustedOrigin, sessions: sessions, secure: !strings.HasPrefix(trustedOrigin, "http://")}
+	return &Router{registration: registration, cookieSuffix: "-" + hex.EncodeToString(sum[:8]), origin: trustedOrigin, sessions: sessions, secure: !strings.HasPrefix(trustedOrigin, "http://")}
 }
 
 func (rt *Router) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -45,6 +52,8 @@ func (rt *Router) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	var method string
 	var action http.HandlerFunc
 	switch r.URL.Path {
+	case "/iam/register":
+		method, action = "GET, POST", rt.register
 	case "/iam/prelogin":
 		method, action = "POST", rt.prelogin
 	case "/iam/login":
@@ -64,7 +73,7 @@ func (rt *Router) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if rt.origin != "" && single(r.Header, "Origin") == rt.origin {
 		rt.allowOrigin(w)
 	}
-	if r.Method != method {
+	if !slices.Contains(strings.Split(method, ", "), r.Method) {
 		w.Header().Set("Allow", method+", OPTIONS")
 		reject(w, 405, "method_not_allowed")
 		return
@@ -74,7 +83,7 @@ func (rt *Router) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		reject(w, 401, "unauthorized")
 		return
 	}
-	if method == "POST" && !rt.sameOrigin(r) {
+	if r.Method == "POST" && !rt.sameOrigin(r) {
 		reject(w, 403, "untrusted_origin")
 		return
 	}
@@ -104,7 +113,7 @@ func (rt *Router) allowOrigin(w http.ResponseWriter) {
 func (rt *Router) preflight(w http.ResponseWriter, r *http.Request, method string) {
 	w.Header().Add("Vary", "Access-Control-Request-Method")
 	w.Header().Add("Vary", "Access-Control-Request-Headers")
-	if rt.origin == "" || single(r.Header, "Origin") != rt.origin || single(r.Header, "Access-Control-Request-Method") != method {
+	if rt.origin == "" || single(r.Header, "Origin") != rt.origin || !slices.Contains(strings.Split(method, ", "), single(r.Header, "Access-Control-Request-Method")) {
 		reject(w, 403, "preflight_denied")
 		return
 	}

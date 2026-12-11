@@ -54,7 +54,7 @@ func call(h http.Handler, m, path, body string, headers ...string) *httptest.Res
 }
 func TestLoginSequence(t *testing.T) {
 	s := new(testIAM)
-	h := NewRouter(origin, s)
+	h := NewRouter(origin, s, nil)
 	w := call(h, "POST", "/iam/prelogin", "", "Origin", origin)
 	if w.Code != 200 {
 		t.Fatal(w.Code, w.Body.String())
@@ -102,7 +102,7 @@ func TestLoginSequence(t *testing.T) {
 }
 func TestWebBoundary(t *testing.T) {
 	s := new(testIAM)
-	h := NewRouter(origin, s)
+	h := NewRouter(origin, s, nil)
 	for _, tc := range []struct {
 		m, path string
 		status  int
@@ -130,7 +130,7 @@ func TestWebBoundary(t *testing.T) {
 	}
 }
 func TestWebPreflightAndMissingIAM(t *testing.T) {
-	h := NewRouter(origin, nil)
+	h := NewRouter(origin, nil, nil)
 	headers := []string{"Origin", origin, "Access-Control-Request-Method", "POST", "Access-Control-Request-Headers", "content-type, X-CSRF-Token"}
 	if w := call(h, "OPTIONS", "/iam/login", "", headers...); w.Code != 204 || w.Header().Get("Access-Control-Allow-Origin") != origin || w.Header().Get("Access-Control-Allow-Credentials") != "true" {
 		t.Fatal(w.Code, w.Header())
@@ -142,14 +142,14 @@ func TestWebPreflightAndMissingIAM(t *testing.T) {
 	if w := call(h, "POST", "/iam/prelogin", "", "Origin", origin); w.Code != 503 || len(w.Result().Cookies()) != 0 {
 		t.Fatal(w.Code)
 	}
-	if w := call(NewRouter("", nil), "POST", "/iam/prelogin", "", "Origin", origin); w.Code != 403 {
+	if w := call(NewRouter("", nil, nil), "POST", "/iam/prelogin", "", "Origin", origin); w.Code != 403 {
 		t.Fatal(w.Code)
 	}
 }
 
 func TestLoginRejectsMalformedRequestsBeforeCallingIAM(t *testing.T) {
 	s := new(testIAM)
-	h := NewRouter(origin, s)
+	h := NewRouter(origin, s, nil)
 	for _, tc := range []struct {
 		body, media string
 		want        int
@@ -168,8 +168,8 @@ func TestLoginRejectsMalformedRequestsBeforeCallingIAM(t *testing.T) {
 }
 
 func TestLocalCookieScopes(t *testing.T) {
-	a := NewRouter("http://localhost:3200", nil).cookie(sessionCookie, "secret")
-	b := NewRouter("http://localhost:3300", nil).cookie(sessionCookie, "secret")
+	a := NewRouter("http://localhost:3200", nil, nil).cookie(sessionCookie, "secret")
+	b := NewRouter("http://localhost:3300", nil, nil).cookie(sessionCookie, "secret")
 	if a.Name == b.Name || a.Secure || a.Domain != "" || !a.HttpOnly || !strings.HasPrefix(a.Name, "mpcrm-session-") {
 		t.Fatal("unexpected dev cookie scope")
 	}

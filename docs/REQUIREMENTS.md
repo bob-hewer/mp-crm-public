@@ -45,6 +45,10 @@ Users must retain control over their data and system configuration, including th
 
 Configuration flexibility must not compromise data integrity, access restrictions, or system reliability.
 
+### Initial account registration
+
+In the Go/React stack, a fresh installation with no users and no business records permits one registration without an invitation. That account becomes the administrator. Completing initial setup permanently closes uninvited registration, even if all accounts and records are later deleted. All subsequent registrations require a valid invitation. The [web IAM contract](ARCHITECTURE.md#browser-and-integration-api-contracts) describes enforcement and current implementation status.
+
 ## Initial Product Scope
 
 The initial implementation provides configurable objects and typed records, relations, access-controlled views and layouts, and tools for tasks and resource planning. Administrators can configure policies, calculations, actions, and workflows. Record exchange and configuration transfer serve different use cases and preserve the applicable access rules. [Architecture](ARCHITECTURE.md) describes the implemented contracts for each mechanism.

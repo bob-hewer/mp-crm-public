@@ -291,6 +291,9 @@ request("/api/v1", 503, headers={"Authorization": "Bearer unavailable"})
 request("/api/web/iam/session", 401, headers={"Authorization": "Bearer unavailable"})
 request("/api/web/iam/prelogin", 403, method="POST", headers={"Origin": "https://foreign.test"})
 request("/api/v1/iam/login", 404, method="POST")
+request("/api/v1/iam/register", 404, method="POST")
+request("/api/web/iam/register", 503)
+request("/api/web/iam/register", 403, method="POST", headers={"Origin": "https://foreign.test"})
 PYTHON
 
 # Status runs a fresh authenticated probe. An outage must not replay a cached
