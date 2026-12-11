@@ -1,5 +1,7 @@
 # Testing MP CRM
 
+For CLI changes, run the [Go module checks](../mp-backend/README.md#verification), including process tests over real Unix sockets. To exercise the Go backend with PostgreSQL and Redis, use the [Go development container](../mp-backend/README.md#development-container). The pnpm preflight and Compose deployment drills below target the [Python/Vue checkout](../README.md#quick-start).
+
 ## General Guidelines
 
 Testing verifies that the implementation complies with established requirements, architectural contracts, and expected system behavior, and helps prevent regressions.
@@ -393,7 +395,7 @@ Testing critical mechanisms must not be limited to successful scenarios.
 Run `bash deploy/tests/compose-contract.sh` to check the resolved topology
 and launcher guards. Run `bash deploy/tests/install-host.sh` for host preflight conflicts, `python3 deploy/tests/installer.py` for terminal dialogue, external service preflight, interrupted installation, private credential delivery and configuration encoding, and `python3 deploy/tests/storage_snapshot.py` for the provider snapshot contract. The installer suite uses pseudo-terminals to check interactive output and ensures initial credentials do not enter redirected standard output or error. Its Compose encoding and real-service checks require Docker Engine with Compose. The real-service case starts disposable PostgreSQL and Redis containers on an isolated network, verifies read-only preflight and database/owner creation, and removes the test resources afterwards. Run `node --test deploy/tests/caddy.test.mjs` with Caddy
 on PATH, or set `CADDY_BINARY` to the binary from the Caddy image pinned in
-[the Dockerfile](../Dockerfile). The edge suite starts isolated Caddy
+the Python/Vue checkout’s Dockerfile. The edge suite starts isolated Caddy
 listeners and exercises production and development routing against controlled
 upstreams, including streaming, archive authorization ordering and errors.
 

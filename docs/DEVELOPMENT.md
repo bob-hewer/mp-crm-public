@@ -1,5 +1,8 @@
 # Developing MP CRM
 
+For development in `mp-backend`, start with the [Go development container guide](../mp-backend/README.md#development-container).
+The host setup, pnpm commands and Compose overlays below apply to the [earlier Python/Vue checkout](../README.md#quick-start).
+
 ## Development Environment
 
 Develop on Linux or WSL 2. On WSL, store the checkout in the Linux filesystem so
@@ -63,7 +66,7 @@ web port must still be free when the instance starts.
 Use `pnpm dev:down` to stop the stack. For manual setup without the
 interactive installer, follow the steps below.
 
-Create a private `.env` from [the example](../.env.example).
+Create a private `.env` from `.env.example` in the Python/Vue checkout.
 
 ```sh
 cp .env.example .env
@@ -149,7 +152,7 @@ bash deploy/crm.sh --development --publish-postgres compose port db 5432
 
 ### PostgreSQL and Redis Only
 
-Use [`deploy/refactor.sh`](../deploy/refactor.sh) to start PostgreSQL and Redis
+In the Python/Vue checkout, use `deploy/refactor.sh` to start PostgreSQL and Redis
 for local development. In a private `.env.data`, set the bundled PostgreSQL
 connection described above, including `MP_CRM_URL` for Compose configuration.
 Set a unique `COMPOSE_PROJECT_NAME` for the checkout, `POSTGRES_PORT=5432`, and

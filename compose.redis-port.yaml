@@ -1,3 +1,0 @@
-services:
-  redis:
-    ports: ['127.0.0.1:${REDIS_PUBLISH_PORT:-6379}:${REDIS_PORT:-${MP_CRM_REDIS_PORT:-6379}}']

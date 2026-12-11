@@ -1,3 +1,0 @@
-services:
-  db:
-    ports: ['127.0.0.1:${POSTGRES_PORT:-0}:${DB_PORT:?Set DB_PORT}']

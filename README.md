@@ -60,6 +60,9 @@ Feedback, bug reports, and suggestions are very much appreciated.
 
 ## Quick start
 
+For the Go rewrite on this branch, follow the [Go development container guide](mp-backend/README.md#development-container).
+The installer, pnpm workflow and disposable test stands below use the Python/Vue stack. To run them, use a matching release checkout or the [Python/Vue Compose files at revision `8dbd771`](https://github.com/bob-hewer/mp-crm-public/tree/8dbd7711059ae37a399c4428dd57ba1517c5ffee).
+
 ### Production Setup
 
 For an existing `0.1.0-alpha.1` or `0.1.0-alpha.2` installation, read the

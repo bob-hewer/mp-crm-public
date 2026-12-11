@@ -2,6 +2,32 @@
 
 One `mpcrm` binary runs the application or sends a command to a running instance over a private Unix socket. Linux and WSL are supported. Starting the process opens its control interface. It does not start business workers, run migrations, or require PostgreSQL, Redis, S3 or Compose.
 
+## Development container
+
+The Go development stack requires Linux or WSL, Bash, GNU core utilities, Docker Engine and Docker Compose v2.24.4 or newer. The first build needs access to Docker Hub and the Go module proxy/checksum service. Go, PostgreSQL and Redis come from versioned official images. Docker downloads the Go modules in `go.mod` and verifies them against `go.sum`. No host Go, Python, Node.js or database installation is required.
+
+From the **repository root**, copy `.env.example` to `.env` only if you do not already have one. Set `DB_PASSWORD` and `REDIS_PASSWORD` to private, nonempty values, and restrict file access with `chmod 600 .env`. Compose passes this root file to both services as environment variables. There is no module-local dotenv file or copy of the secrets in the image.
+
+```bash
+bash scripts/dev/test-up.sh
+bash deploy/refactor.sh compose ps -a
+bash deploy/refactor.sh compose exec backend mpcrm status
+bash deploy/refactor.sh compose exec backend mpcrm echo -t hello -n 1
+bash deploy/refactor.sh compose port backend 5432
+bash deploy/refactor.sh compose port backend 6379
+bash scripts/dev/test-down.sh
+```
+
+Use the startup script for both first installation and updates. It builds the checkout, starts the one-shot `install` service, and waits for its decision before asking Compose to create, resume or replace `backend`. Both containers use the same image. The installer checks `mpcrm` on PATH and grants startup for the image's source revision. The backend waits for this grant, starts PostgreSQL and Redis, checks authenticated connections, and runs `mpcrm start` in the foreground via `go run ./cmd`. The installer checks the serving revision, contacts the daemon through its private Unix socket, and verifies both data services before recording success and exiting with code 0. An exited installer alongside a healthy backend is the expected steady state. No container needs the host Docker socket.
+
+Run the same startup command after editing the sources. An unchanged, healthy backend keeps its process. New source or container scripts produce a new revision. The installer refuses a return to a previously applied revision before replacing the running backend. This first version has no database migrations or rollback procedure. An unsuccessful update is reported and is not recorded as installed. The previous process may already have stopped. The installer does not promise automatic recovery.
+
+To recheck dependency installation from scratch, run `bash deploy/refactor.sh compose build --pull --no-cache backend`. The build verifies the toolchain version against `go.mod` and compiles the CLI with networking disabled after downloading the dependencies. The isolated integration suite, `bash scripts/dev/test-go-container.sh`, also runs the Go tests offline. The suite itself uses Python 3 on the test host to check structured output.
+
+The wrapper selects a Compose project from the absolute checkout path. To select a different project set `COMPOSE_PROJECT_NAME` consistently for all commands. Private named volumes retain PostgreSQL, Redis and installation history across stops and container replacements. To use several worktrees at once, choose distinct host ports in each root `.env` (`POSTGRES_PORT`, `REDIS_PUBLISH_PORT`, or `0` for Docker-assigned ports). Defaults are the database service ports, normally 5432 and 6379. Both are published only on 127.0.0.1. Use the configured database user, database name and passwords when connecting. PostgreSQL creates its role on first initialization. Rotate an existing database password in PostgreSQL before updating the matching setting.
+
+`mpcrm` is installed in the **container** PATH. Use `bash deploy/refactor.sh compose exec backend mpcrm shutdown` to watch graceful application shutdown. The supervisor then stops the data services and exits. A new startup reuses the data. Use `bash deploy/refactor.sh compose logs backend` for startup or shutdown diagnostics. No HTTP application, frontend, worker or administrator login is provisioned in this version.
+
 ## Build and try it
 
 From `mp-backend`, use the Go version in [go.mod](go.mod).

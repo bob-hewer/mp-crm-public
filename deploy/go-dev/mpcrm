@@ -1,0 +1,7 @@
+#!/bin/sh
+set -eu
+cd /workspace/mp-backend
+if [ "$(id -u)" = 0 ]; then
+    exec gosu crm go run ./cmd --runtime-dir /run/mpcrm "$@"
+fi
+exec go run ./cmd --runtime-dir /run/mpcrm "$@"

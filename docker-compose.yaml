@@ -1,0 +1,54 @@
+x-dev: &dev
+  build: .
+  image: ${COMPOSE_PROJECT_NAME:?Compose project name is required}-go-dev:local
+  env_file: ./.env
+  init: true
+
+services:
+  install:
+    <<: *dev
+    command: [install]
+    restart: "no"
+    volumes:
+      - install-state:/var/lib/mpcrm
+      - control:/run/mpcrm
+    tmpfs:
+      - /run/install
+    healthcheck:
+      test: ["CMD", "test", "-f", "/run/install/approved"]
+      interval: 1s
+      timeout: 2s
+      retries: 180
+
+  backend:
+    <<: *dev
+    command: [backend]
+    depends_on:
+      # Install waits for this backend to become healthy before exiting.
+      # The backend also checks the installer's revision grant before starting.
+      install:
+        condition: service_started
+    stop_grace_period: 90s
+    volumes:
+      - install-state:/var/lib/mpcrm
+      - control:/run/mpcrm
+      - postgres-data:/var/lib/postgresql
+      - redis-data:/var/lib/redis
+    networks:
+      default:
+        aliases: [db, redis]
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-${DB_PORT:-5432}}:${DB_PORT:-5432}"
+      - "127.0.0.1:${REDIS_PUBLISH_PORT:-${REDIS_PORT:-6379}}:${REDIS_PORT:-6379}"
+    healthcheck:
+      test: ["CMD", "bash", "/opt/mpcrm/entrypoint.sh", "health"]
+      start_period: 45s
+      interval: 10s
+      timeout: 8s
+      retries: 3
+
+volumes:
+  postgres-data:
+  redis-data:
+  install-state:
+  control:
