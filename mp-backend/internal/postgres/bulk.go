@@ -61,21 +61,21 @@ func (r *RecordRepository) BulkIDsAfter(ctx context.Context, p access.Principal,
 }
 
 // Creating records and yielding the lane must share a commit. Reserve the
-// transition first: another worker cannot reclaim this row while the record
-// transaction is alive. Validation, graph hooks or commit failure roll back
-// the transition along with every record on the page.
-func (r *RecordRepository) CreateBulkPage(ctx context.Context, p access.Principal, object string, j jobs.Job, rows []map[string]any, step jobs.Step) error {
+// live lease before processing the input so a competing worker cannot reclaim
+// it during a slow record transaction.
+func (r *RecordRepository) CreateBulkPage(ctx context.Context, p access.Principal, object string, j jobs.Job, rows []map[string]any, step jobs.Step) (jobs.Step, error) {
 	if _, ok := humanPrincipal(p); !ok || p.SubjectID != j.SubjectID {
-		return access.ErrInvalidCredential
+		return jobs.Step{}, access.ErrInvalidCredential
 	}
 	if j.Group != bulk.Group || j.Kind != bulk.ImportKind || !records.ValidID(j.ID) || !metadata.ValidObjectKey(object) || len(rows) < 1 || len(rows) > 100 || step.Committed || step.Processed != int64(len(rows)) {
-		return jobs.ErrInvalid
+		return jobs.Step{}, jobs.ErrInvalid
 	}
 	if err := jobs.BeginAtomicStep(ctx); err != nil {
-		return err
+		return jobs.Step{}, err
 	}
-	return r.run(ctx, p, func(t *recordTx) error {
-		if err := FinishJobTx(ctx, t.Tx, j, step); err != nil {
+	committed := step
+	err := r.run(ctx, p, func(t *recordTx) error {
+		if err := reserveJobFinish(ctx, t.Tx, j); err != nil {
 			return err
 		}
 		if err := t.allow(object, "create"); err != nil {
@@ -85,11 +85,35 @@ func (r *RecordRepository) CreateBulkPage(ctx context.Context, p access.Principa
 			return err
 		}
 		tx := &RecordRepository{transaction: t}
-		for _, values := range rows {
+		for i, values := range rows {
 			if _, err := tx.Create(ctx, p, object, records.Change{Values: values}); err != nil {
-				return err
+				return jobs.AtRow(j.Processed+int64(i)+1, recordError(err))
 			}
 		}
-		return nil
+		if t.pendingRoles {
+			var err error
+			committed, err = bulk.AwaitRolePublication(step)
+			if err != nil {
+				return err
+			}
+			t.deferRolePublication = true
+		}
+		return finishReservedJobTx(ctx, t.Tx, j, committed)
 	})
+	if err != nil {
+		return jobs.Step{}, err
+	}
+	return committed, nil
+}
+
+// Publication is idempotent and acknowledges the pending role identities in
+// SQL. A lost job acknowledgement can safely run this continuation again.
+func (r *RecordRepository) PublishBulkRoles(ctx context.Context) error {
+	if r.publishRoles == nil {
+		return records.ErrUnavailable
+	}
+	if err := r.publishRoles(ctx); err != nil {
+		return &rolePublicationError{cause: err}
+	}
+	return nil
 }

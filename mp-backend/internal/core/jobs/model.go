@@ -63,6 +63,7 @@ type Job struct {
 	CreatedAt     time.Time       `json:"createdAt"`
 	LastError     string          `json:"lastError,omitempty"`
 	LastFailureAt *time.Time      `json:"lastFailureAt,omitempty"`
+	RowFailure    *RowFailure     `json:"-"`
 }
 
 // Finish publishes the result page, advances the cursor, increments Processed
@@ -82,7 +83,7 @@ type Store interface {
 	Claim(context.Context, []string, time.Duration) (Job, error)
 	Renew(context.Context, Job, time.Duration) error
 	Finish(context.Context, Job, Step) error
-	Fail(context.Context, Job, time.Duration, bool, string) error
+	Fail(context.Context, Job, time.Duration, bool, Failure) error
 }
 type Handler func(context.Context, Job) (Step, error)
 type ScheduleValidator func(context.Context, string, json.RawMessage) error

@@ -26,6 +26,9 @@ func (t *recordTx) previewUnique(g *records.Graph, decoded map[records.Ref]recor
 			continue
 		}
 		_, ft, _ := t.cat.RecordField(target.Object, field)
+		if ft.Relation != "" {
+			continue // Foreign keys are checked from the final relation plan.
+		}
 		columns := previewUniqueColumns(field, ft)
 		var edits []map[string]any
 		released := []string{}
@@ -41,11 +44,6 @@ func (t *recordTx) previewUnique(g *records.Graph, decoded map[records.Ref]recor
 			edit := map[string]any{"id": ref.ID}
 			for _, column := range columns {
 				value := in.Columns[column]
-				if ft.Relation != "" {
-					if refs := in.Relations[field]; len(refs) == 1 {
-						value = refs[0].ID
-					}
-				}
 				edit[schema.AttributeColumn(column)] = value
 			}
 			edits = append(edits, edit)
@@ -53,49 +51,26 @@ func (t *recordTx) previewUnique(g *records.Graph, decoded map[records.Ref]recor
 				released = append(released, ref.ID)
 			}
 		}
-		// The inverse replacement also releases its previous ACTIVE member,
-		// even without a separate owner-node assignment. Soft-deleted rows
-		// retain their SQL keys and are not part of this replacement.
-		if refs := decoded[target].Relations[field]; len(refs) == 1 {
-			if b, ok := t.cat.RelationBinding(target.Object, field); ok && !b.Reversed && b.InverseField != "" {
-				replacement := decoded[refs[0]].Relations[b.InverseField]
-				if len(replacement) == 1 && replacement[0] == target {
-					prior, err := t.members(refs[0], b.InverseField)
-					if err != nil {
-						return nil, err
-					}
-					for _, member := range prior {
-						if member != target {
-							released = append(released, member.ID)
-						}
-					}
-				}
-			}
-		}
 		conflict, err := t.previewKeyOccupied(target, columns, edits, released)
 		if err != nil {
 			return nil, err
 		}
 		if conflict {
-			code := "unique"
-			if ft.Relation != "" {
-				code = "relation_occupied"
-			}
-			issues = append(issues, records.FieldError{Object: target.Object, ID: target.ID, Field: field, Code: code})
+			issues = append(issues, records.FieldError{Object: target.Object, ID: target.ID, Field: field, Code: "unique"})
 		}
 	}
 	return issues, nil
 }
 
 // Decoded ordinary fields supply physical column values. A collection uses
-// its one JSONB column. A single link stores the id from the decoded reference.
+// its one JSONB column.
 func previewUniqueColumns(key string, ft metadata.FieldType) []string {
 	if ft.Collection {
 		return []string{key}
 	}
 	var cols []string
 	for _, a := range ft.Attributes {
-		if a.Storage == "column" || a.Storage == "reference" && a.Role == "id" {
+		if a.Storage == "column" {
 			cols = append(cols, key+a.Suffix)
 		}
 	}
@@ -120,7 +95,7 @@ func (t *recordTx) previewKeyOccupied(target records.Ref, columns []string, edit
 	query := `WITH edits AS (SELECT id,` + keyList + ` FROM pg_catalog.jsonb_populate_recordset(NULL::` + table + `, $1::jsonb)),
  candidate AS (SELECT * FROM edits WHERE id=$2)
  SELECT EXISTS (SELECT FROM edits AS e JOIN candidate AS c` + using + ` WHERE e.id<>c.id)
- OR EXISTS (SELECT FROM ` + table + ` AS s JOIN candidate AS c` + using + ` WHERE NOT(s.id=ANY($3::text[]::uuid[])))`
+ OR EXISTS (SELECT FROM ` + table + ` AS s JOIN candidate AS c` + using + ` WHERE NOT(s.id=ANY(COALESCE($3::text[],'{}')::uuid[])))`
 	var conflict bool
 	err = t.QueryRow(t.ctx, query, string(raw), target.ID, released).Scan(&conflict)
 	return conflict, err

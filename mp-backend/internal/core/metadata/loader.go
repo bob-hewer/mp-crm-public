@@ -145,7 +145,7 @@ func readChanges(factory, custom fs.FS, objects, policies map[string]json.RawMes
 		}
 		doc, err := parseSourceDocument(objects[key])
 		if err != nil {
-			return sourceDefinitions{}, fmt.Errorf("%w: %s: %v", ErrInvalidChange, key, err)
+			return sourceDefinitions{}, fmt.Errorf("%w: %w", ErrInvalidChange, AtObjectSource(key, err))
 		}
 		instance.definitions["objects/"+key+".json"] = doc
 	}
@@ -401,7 +401,7 @@ func checkMembers(value any, typ reflect.Type, location string) error {
 		return nil
 	}
 	if value == nil {
-		return AtSourcePath(location, errors.New("unexpected null"))
+		return AtSourcePath(location, InvalidSetting("unexpected_null", nil, errors.New("unexpected null")))
 	}
 	if typ.Kind() == reflect.Pointer {
 		return checkMembers(value, typ.Elem(), location)
@@ -410,7 +410,7 @@ func checkMembers(value any, typ reflect.Type, location string) error {
 	case reflect.Struct:
 		props, ok := value.(document)
 		if !ok {
-			return AtSourcePath(location, errors.New("expected an object"))
+			return AtSourcePath(location, expectedSettingType("object", errors.New("expected an object")))
 		}
 		fields := make(map[string]reflect.Type, typ.NumField())
 		for field := range typ.Fields() {
@@ -421,7 +421,7 @@ func checkMembers(value any, typ reflect.Type, location string) error {
 			child := location + "/" + escapePointer(k)
 			field, ok := fields[k]
 			if !ok {
-				return AtSourcePath(child, errors.New("unknown member"))
+				return AtSourcePath(child, InvalidSetting("unknown_member", nil, errors.New("unknown member")))
 			}
 			if err := checkMembers(props[k], field, child); err != nil {
 				return err
@@ -430,7 +430,7 @@ func checkMembers(value any, typ reflect.Type, location string) error {
 	case reflect.Map:
 		props, ok := value.(document)
 		if !ok {
-			return AtSourcePath(location, errors.New("expected an object"))
+			return AtSourcePath(location, expectedSettingType("object", errors.New("expected an object")))
 		}
 		for _, k := range slices.Sorted(maps.Keys(props)) {
 			if err := checkMembers(props[k], typ.Elem(), location+"/"+escapePointer(k)); err != nil {
@@ -442,28 +442,32 @@ func checkMembers(value any, typ reflect.Type, location string) error {
 			return nil
 		}
 		if _, ok := value.(string); !ok {
-			return AtSourcePath(location, errors.New("expected a string"))
+			return AtSourcePath(location, expectedSettingType("text", errors.New("expected a string")))
 		}
 	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
 		n, ok := value.(json.Number)
 		if !ok {
-			return AtSourcePath(location, errors.New("expected an integer"))
+			return AtSourcePath(location, expectedSettingType("integer", errors.New("expected an integer")))
 		}
 		if _, err := strconv.ParseInt(string(n), 10, typ.Bits()); err != nil {
-			return AtSourcePath(location, errors.New("expected an in-range integer"))
+			return AtSourcePath(location, InvalidSetting("value_out_of_range", nil, errors.New("expected an in-range integer")))
 		}
 	case reflect.Bool:
 		if _, ok := value.(bool); !ok {
-			return AtSourcePath(location, errors.New("expected a boolean"))
+			return AtSourcePath(location, expectedSettingType("boolean", errors.New("expected a boolean")))
 		}
 	case reflect.Slice:
 		values, ok := value.([]any)
 		if !ok {
-			return AtSourcePath(location, errors.New("expected an array"))
+			return AtSourcePath(location, expectedSettingType("array", errors.New("expected an array")))
+		}
+		itemKey := ""
+		if typ.Elem() == reflect.TypeFor[AttributeTemplate]() {
+			itemKey = "role"
 		}
 		for i, v := range values {
-			if err := checkMembers(v, typ.Elem(), location+"/"+strconv.Itoa(i)); err != nil {
-				return err
+			if err := checkMembers(v, typ.Elem(), ""); err != nil {
+				return prefixSourcePath(location, sourceArrayIndex("/"+strconv.Itoa(i), itemKey, err))
 			}
 		}
 	}

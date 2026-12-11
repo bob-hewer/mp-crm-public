@@ -21,6 +21,7 @@ func TestRepairPiece(t *testing.T) {
 		{"escape", `{"rules":[{"a/b~":false}],"label":"new"}`, "/rules/0/a~1b~0", `{"rules":[{"a/b~":1}],"label":"new"}`},
 		{"new item", `{"rules":[{"a/b~":1},42],"label":"new"}`, "/rules/1", `{"rules":[{"a/b~":1}],"label":"new"}`},
 		{"shifted array", `{"rules":[{"other":true},{"a/b~":1}]}`, "/rules/0/other", ""},
+		{"changed unkeyed item", `{"rules":[{"a/b~":false,"sibling":1}]}`, "/rules/0/a~1b~0", ""},
 		{"missing member", `{"rules":[{}]}`, "/rules/0/a~1b~0", `{"rules":[{"a/b~":1}]}`},
 		{"new member", `{"new":true,"label":"new"}`, "/new", `{"label":"new"}`},
 		{"syntax", "{broken", "", string(previous)},
@@ -66,6 +67,9 @@ func (m manualSources) ReadSources(f func(fs.FS) error) error { return f(m.FS) }
 func TestRepairOfAcceptedManualSources(t *testing.T) {
 	for _, tc := range []struct{ name, file, prior, current, want string }{
 		{"nested enum option", "definition/objects/Invoice.json", `{"fields":{"state":{"type":"enum","settings":{"options":[{"key":"paid","label":"Paid","active":true}]}}}}`, `{"fields":{"state":{"type":"enum","settings":{"options":[{"key":"paid","label":"Settled","active":false,"order":"invalid"}]}}}}`, `{"fields":{"state":{"type":"enum","settings":{"options":[{"key":"paid","label":"Settled","active":false}]}}}}`},
+		{"reordered options", "definition/objects/Invoice.json", `{"fields":{"state":{"type":"enum","settings":{"options":[{"key":"open","label":"Open","active":true},{"key":"closed","label":"Closed","active":false}]}}}}`, `{"fields":{"state":{"type":"enum","settings":{"options":[{"key":"closed","label":"Closed","active":false},{"key":"open","label":"Renamed","active":"bad"}]}}}}`, `{"fields":{"state":{"type":"enum","settings":{"options":[{"key":"closed","label":"Closed","active":false},{"key":"open","label":"Renamed","active":true}]}}}}`},
+		{"damaged option identity", "definition/objects/Invoice.json", `{"fields":{"state":{"type":"enum","settings":{"options":[{"key":"open","label":"Open"},{"key":"closed","label":"Closed"}]}}}}`, `{"fields":{"state":{"type":"enum","settings":{"options":[{"key":"closed","label":"Closed"},{"key":"invalid key","label":"Open"}]}}}}`, ""},
+		{"reordered unkeyed settings", "definition/objects/Invoice.json", `{"fields":{"state":{"type":"enum","settings":{"optionRules":[{"conditions":[],"optionKeys":["open"]},{"conditions":[],"optionKeys":["closed"]}]}}}}`, `{"fields":{"state":{"type":"enum","settings":{"optionRules":[{"conditions":[],"optionKeys":["closed"]},{"conditions":[],"optionKeys":true}]}}}}`, ""},
 		{"type setting bound", "definition/field-types/custom_int.json", `{"attributes":[{"role":"value","kind":"integer","storage":"column","suffix":""}],"settings":{"limit":{"kind":"integer","minimum":1}}}`, `{"attributes":[{"role":"value","kind":"integer","storage":"column","suffix":""}],"settings":{"limit":{"kind":"integer","minimum":"bad","maximum":9}}}`, `{"attributes":[{"role":"value","kind":"integer","storage":"column","suffix":""}],"settings":{"limit":{"kind":"integer","minimum":1,"maximum":9}}}`},
 		{"grouped object ACL", "acl/objects/User.json", `{"general":{"read":{"all":{"fieldAccess":{"name":"own"}}}}}`, `{"general":{"read":{"all":{"fieldAccess":{"name":{},"login":"none"}}}}}`, `{"general":{"read":{"all":{"fieldAccess":{"name":"own","login":"none"}}}}}`},
 		{"grouped file ACL", "acl/files/files.json", `{"general":{"read":{}}}`, `{"general":{"read":42,"create":null}}`, `{"general":{"read":{},"create":null}}`},

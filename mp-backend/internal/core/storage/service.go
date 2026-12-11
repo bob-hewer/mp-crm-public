@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"os"
@@ -22,10 +23,14 @@ const (
 var (
 	ErrTooLarge    = errors.New("file exceeds storage size limit")
 	ErrUnavailable = errors.New("file storage unavailable")
+	// ErrLocalStaging reports a failure writing the private download destination.
+	ErrLocalStaging = fmt.Errorf("%w: local download staging failed", ErrUnavailable)
 )
 
 // Driver arguments are server-generated blob keys and private staging paths.
 // Implementations must honor cancellation and enforce MaxFileSize on reads.
+// Get reports local destination failures as ErrLocalStaging. Other transfer
+// failures can make the source unavailable for verification or repair.
 type Driver interface {
 	Put(context.Context, Config, string, string) error
 	Get(context.Context, Config, string, string) error
@@ -170,7 +175,9 @@ func (s *Service) verifiedCopy(ctx context.Context, f File, id string) (body *st
 		return nil, false, err
 	}
 	if err = s.driver.Get(ctx, c.Config, blobKey(f), name); err != nil {
-		return nil, true, err
+		badCopy := ctx.Err() == nil && !errors.Is(err, ErrLocalStaging) &&
+			!errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded)
+		return nil, badCopy, err
 	}
 	tmp, err = os.Open(name)
 	if err != nil {

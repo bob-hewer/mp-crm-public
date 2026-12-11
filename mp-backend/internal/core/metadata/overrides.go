@@ -127,13 +127,14 @@ func validateObjectInput(d Definitions, object string, patch document) error {
 		return err
 	}
 	before, factoryObject := d.Objects[object]
-	for field, f := range submitted.Fields {
+	for _, field := range slices.Sorted(maps.Keys(submitted.Fields)) {
+		f := submitted.Fields[field]
 		typ := f.Type
 		if typ == "" {
 			fields, _ := patch["fields"].(document)
 			doc, _ := fields[field].(document)
 			if _, present := doc["type"]; present {
-				return AtSourcePath("/fields/"+escapePointer(field)+"/type", fmt.Errorf("expected a field type"))
+				return AtSourcePath("/fields/"+escapePointer(field)+"/type", expectedSettingType("text", fmt.Errorf("expected a field type")))
 			}
 		}
 		if typ == "" {
@@ -144,10 +145,10 @@ func validateObjectInput(d Definitions, object string, patch document) error {
 		}
 		ft, ok := d.FieldTypes[typ]
 		if !ok {
-			return AtSourcePath("/fields/"+escapePointer(field)+"/type", fmt.Errorf("unknown field type %q", typ))
+			return AtSourcePath("/fields/"+escapePointer(field)+"/type", InvalidSetting("unknown_field_type", nil, fmt.Errorf("unknown field type %q", typ)))
 		}
-		for key, raw := range f.Settings {
-			v, err := jsonutil.ParseValue(raw)
+		for _, key := range slices.Sorted(maps.Keys(f.Settings)) {
+			v, err := jsonutil.ParseValue(f.Settings[key])
 			if err != nil {
 				return err
 			}
@@ -167,7 +168,8 @@ func validateObjectInput(d Definitions, object string, patch document) error {
 			}
 		}
 	}
-	for k, raw := range submitted.Settings {
+	for _, k := range slices.Sorted(maps.Keys(submitted.Settings)) {
+		raw := submitted.Settings[k]
 		if factoryObject {
 			if _, standard := baseObjectSettings[k]; !standard && before.Settings[k] == nil {
 				_, declared := d.Protection["objects/"+object].Settings["/settings/"+escapePointer(k)]

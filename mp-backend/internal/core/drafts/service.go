@@ -13,6 +13,7 @@ import (
 )
 
 type Backend interface {
+	InspectDraft(context.Context, access.Principal, records.Node, []records.Node) ([]records.DraftVersionConflict, error)
 	CanOpenDraft(context.Context, access.Principal, string) error
 	PreviewDraft(context.Context, access.Principal, records.Node, []records.Node, map[records.Ref]map[string]any) ([]records.FieldError, error)
 	// ReplayDraft reports the outcome of the whole transaction, including its receipt.
@@ -25,26 +26,28 @@ type Service struct {
 }
 
 func NewService(cache Store, backend Backend) *Service { return &Service{cache, backend} }
-func view(s Snapshot, issues []records.FieldError) records.DraftView {
-	return records.DraftView{ID: s.ID, Revision: s.Revision, Values: s.Root.Values, Related: s.Related, Issues: issues}
+func view(s Snapshot) records.DraftView {
+	return records.DraftView{ID: s.ID, Revision: s.Revision, Values: s.Root.Values, Related: s.Related}
 }
 func (s *Service) Open(ctx context.Context, p access.Principal, object, key string) (records.DraftView, error) {
 	if err := s.backend.CanOpenDraft(ctx, p, object); err != nil {
 		return records.DraftView{}, err
 	}
 	state, err := s.cache.Allocate(ctx, ForPrincipal(p), object, key)
-	return view(state, nil), err
+	return view(state), err
 }
 func (s *Service) Get(ctx context.Context, p access.Principal, ref records.Ref) (records.DraftView, error) {
 	state, err := s.cache.Get(ctx, ForPrincipal(p), ref)
 	if err != nil {
 		return records.DraftView{}, err
 	}
-	issues, err := s.backend.PreviewDraft(ctx, p, state.Root, state.Related, map[records.Ref]map[string]any{})
+	conflicts, err := s.backend.InspectDraft(ctx, p, state.Root, state.Related)
 	if err != nil {
 		return records.DraftView{}, err
 	}
-	return view(state, issues), nil
+	result := view(state)
+	result.Conflicts = conflicts
+	return result, nil
 }
 func (s *Service) Patch(ctx context.Context, p access.Principal, ref records.Ref, revision int64, delta records.DraftPatch) (records.DraftView, error) {
 	owner := ForPrincipal(p)
@@ -76,7 +79,7 @@ func (s *Service) Patch(ctx context.Context, p access.Principal, ref records.Ref
 		return records.DraftView{}, errors.Join(errs...)
 	}
 	state, err = s.cache.Patch(ctx, owner, ref, revision, changes)
-	return view(state, nil), err
+	return view(state), err
 }
 func (s *Service) Discard(ctx context.Context, p access.Principal, ref records.Ref, revision int64) error {
 	if err := s.backend.CanOpenDraft(ctx, p, ref.Object); err != nil {

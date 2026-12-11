@@ -20,13 +20,14 @@ const token = "41be3c2a-81b8-4ed8-83a8-fb4bc41fb512"
 func recordID(n int) string { return fmt.Sprintf("00000000-0000-4000-8000-%012d", n) }
 
 type fixture struct {
-	actor     access.Principal
-	allowed   bool
-	rows      map[string]records.Row
-	writes    []int
-	last      string
-	commits   []jobs.Step
-	commitErr error
+	actor           access.Principal
+	allowed         bool
+	rows            map[string]records.Row
+	projectionReads int
+	writes          []int
+	last            string
+	commits         []jobs.Step
+	commitErr       error
 }
 
 func (f *fixture) CanBulkRecord(_ context.Context, p access.Principal, object, action string) error {
@@ -38,26 +39,27 @@ func (f *fixture) CanBulkRecord(_ context.Context, p access.Principal, object, a
 	}
 	return nil
 }
-func (f *fixture) CreateBulkPage(_ context.Context, p access.Principal, object string, j jobs.Job, rows []map[string]any, step jobs.Step) error {
+func (f *fixture) CreateBulkPage(_ context.Context, p access.Principal, object string, j jobs.Job, rows []map[string]any, step jobs.Step) (jobs.Step, error) {
 	if p.SubjectID != f.actor.SubjectID || j.ID != jobID || j.Token != token || object != "Note" {
-		return records.ErrForbidden
+		return jobs.Step{}, records.ErrForbidden
 	}
 	if step.Committed || step.Processed != int64(len(rows)) {
-		return jobs.ErrInvalid
+		return jobs.Step{}, jobs.ErrInvalid
 	}
 	if f.commitErr != nil {
-		return f.commitErr
+		return jobs.Step{}, f.commitErr
 	}
 	f.commits = append(f.commits, step)
 	start := int(j.Processed)
 	for i, v := range rows {
 		f.writes = append(f.writes, start+i)
 		if v["name"] == "" {
-			return records.ErrInvalid
+			return jobs.Step{}, records.ErrInvalid
 		}
 	}
-	return nil
+	return step, nil
 }
+func (*fixture) PublishBulkRoles(context.Context) error { return nil }
 func (f *fixture) BulkIDsAfter(_ context.Context, p access.Principal, object, after string, limit int) ([]string, error) {
 	f.last = after
 	var ids []string
@@ -69,15 +71,18 @@ func (f *fixture) BulkIDsAfter(_ context.Context, p access.Principal, object, af
 	}
 	return ids, nil
 }
-func (f *fixture) Get(_ context.Context, p access.Principal, object, id string) (records.Row, error) {
+func (f *fixture) GetMany(_ context.Context, p access.Principal, object string, ids []string) ([]records.Row, error) {
+	f.projectionReads++
 	if !f.allowed || p.SubjectID != f.actor.SubjectID || object != "Note" {
-		return records.Row{}, records.ErrForbidden
+		return nil, records.ErrForbidden
 	}
-	r, ok := f.rows[id]
-	if !ok {
-		return r, records.ErrNotFound
+	rows := make([]records.Row, 0, len(ids))
+	for _, id := range ids {
+		if r, ok := f.rows[id]; ok {
+			rows = append(rows, r)
+		}
 	}
-	return r, nil
+	return rows, nil
 }
 func makeJob(kind string, input string) jobs.Job {
 	return jobs.Job{ID: jobID, Token: token, Group: Group, Kind: kind, SubjectID: actorID, Payload: json.RawMessage(input)}
@@ -122,9 +127,15 @@ func TestExportBoundsAndReauthorization(t *testing.T) {
 	if err != nil || a.Done || a.Processed != 2 || strings.Contains(string(a.Result), "private-value") {
 		t.Fatal(a, err)
 	}
+	if f.projectionReads != 1 {
+		t.Errorf("export issued %d projection reads for one page", f.projectionReads)
+	}
 	rows, err := s.Result(t.Context(), f.actor, a.Result)
 	if err != nil || len(rows) != 2 || rows[0].Values["name"] != "private-value" {
 		t.Fatal(rows, err)
+	}
+	if f.projectionReads != 2 {
+		t.Errorf("export and result issued %d projection reads for one page each", f.projectionReads)
 	}
 	j.Checkpoint = a.Checkpoint
 	b, err := s.Export(t.Context(), j)

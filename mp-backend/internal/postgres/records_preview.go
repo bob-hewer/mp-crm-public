@@ -28,11 +28,21 @@ func (r *RecordRepository) PreviewDraft(ctx context.Context, p iam.Principal, ro
 		chosen := map[records.Ref]map[string]bool{}
 		proposed := map[records.Ref]metadata.RowScopes{}
 		for _, rec := range g.Records() {
-			if err := t.authorizeGraphNode(rec); err != nil {
+			if err := t.authorizeGraphAccess(rec); err != nil {
 				return err
 			}
-			if err := t.allow(rec.Ref().Object, "read"); err != nil {
+			ref := rec.Ref()
+			if err := t.allow(ref.Object, "read"); err != nil {
 				return err
+			}
+			if !rec.IsDraft() {
+				version, err := t.recordVersion(ref, false)
+				if err != nil {
+					return err
+				}
+				if version != rec.Version() {
+					return records.ErrVersionConflict
+				}
 			}
 			action := "update"
 			if rec.IsDraft() {
@@ -53,22 +63,25 @@ func (r *RecordRepository) PreviewDraft(ctx context.Context, p iam.Principal, ro
 			issues = append(issues, invalid...)
 		}
 		total := 0
+		plan := t.newGraph(g.Root().Ref())
 		for _, rec := range g.Records() {
 			ref := rec.Ref()
 			if err := t.checkDraftRelations(g, rec, decoded[ref], proposed[ref], &total); err != nil {
 				return err
 			}
-			links, err := t.previewGraphLinks(g, decoded, ref, chosen[ref])
-			if err != nil {
-				return err
-			}
-			issues = append(issues, links...)
 			found, err := t.previewUnique(g, decoded, ref, chosen[ref])
 			if err != nil {
 				return err
 			}
 			issues = append(issues, found...)
+			plan.nodes[ref.ID] = &plannedRecord{ref: ref, create: rec.IsDraft(), data: decoded[ref]}
 		}
+		err = plan.previewRelations(g, proposed)
+		details := records.ValidationIssues(err)
+		if err != nil && len(details) == 0 {
+			return err
+		}
+		issues = append(issues, details...)
 		return nil
 	})
 	if err != nil {
@@ -81,46 +94,19 @@ func (t *recordTx) previewDraftNode(rec *records.Record, selected map[string]any
 	ref := rec.Ref()
 	var issues []records.FieldError
 	mask := proposed
-	if !rec.IsDraft() {
-		visible, err := t.readableTrackedRows(ref.Object, []string{ref.ID})
-		if err != nil {
-			return records.Input{}, nil, nil, err
-		}
-		var seen bool
-		if mask, seen = visible[ref.ID]; !seen {
-			return records.Input{}, nil, nil, records.ErrNotFound
-		}
-	}
-	raw := rec.Assignments()
 	action := "create"
 	if !rec.IsDraft() {
 		action = "update"
+		var err error
+		mask, err = t.draftStoredReadScope(ref)
+		if err != nil {
+			return records.Input{}, nil, nil, err
+		}
 	}
-	fields, chosenFields := map[string]bool{}, map[string]bool{}
-	attrs := t.cat.Attributes(ref.Object)
-	for _, a := range attrs {
-		field := t.defs.Objects[ref.Object].Fields[a.Field]
-		ft := t.defs.FieldTypes[field.Type]
-		key := a.Key
-		if ft.Collection || ft.Relation == "many" || ft.Relation == "parents" {
-			key = a.Field
-		}
-		if _, present := raw[key]; !present {
-			continue
-		}
-		fields[a.Field] = true
-		if _, touched := selected[key]; touched {
-			chosenFields[a.Field] = true
-		}
-		canRead := func(m metadata.RowScopes) bool {
-			return t.decisions[ref.Object].PermitsValue("read", m, a.Field, a.Key)
-		}
-		if !records.ReadableField(t.cat, t.actor, ref.Object, a.Field) || !t.cat.AttributeUse(ref.Object, a.Key).Visible || !canRead(mask) || !canRead(proposed) {
-			// A stored member is echoed back by the editor. Derived names do not occur in draft input.
-			if a.Storage != "derived" {
-				return records.Input{}, nil, nil, records.ErrForbidden
-			}
-		}
+	raw := rec.Assignments()
+	fields, chosenFields, err := t.draftReadableFields(ref, raw, selected, mask, proposed)
+	if err != nil {
+		return records.Input{}, nil, nil, err
 	}
 
 	written := sortedKeys(fields)
@@ -194,14 +180,7 @@ func (t *recordTx) checkDraftRelations(g *records.Graph, rec *records.Record, in
 				}
 			}
 		}
-		for _, dst := range targets {
-			if linked, ok := g.Lookup(dst); ok && linked.IsDraft() {
-				continue
-			}
-			if err := t.readableTarget(dst); err != nil {
-				return err
-			}
-		}
+
 	}
 	return nil
 }

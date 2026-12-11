@@ -24,6 +24,8 @@ type SettingShape struct {
 	MaxItems     int                     `json:"maxItems,omitempty"`
 	MinLength    int                     `json:"minLength,omitempty"`
 	MaxLength    int                     `json:"maxLength,omitempty"`
+
+	itemKey string
 }
 type SettingDescription struct {
 	SettingDefinition
@@ -161,11 +163,11 @@ func (s SettingShape) validate(v any) error {
 			break
 		}
 		if len(s.Choices) > 0 && !slices.Contains(s.Choices, x) {
-			return errors.New("unknown setting value")
+			return InvalidSetting("invalid_choice", nil, errors.New("unknown setting value"))
 		}
 		size := utf8.RuneCountInString(strings.TrimSpace(x))
 		if size < s.MinLength || s.MaxLength > 0 && size > s.MaxLength {
-			return errors.New("setting text length is out of bounds")
+			return InvalidSetting("length_out_of_range", shapeBounds(s.MinLength, s.MaxLength), errors.New("setting text length is out of bounds"))
 		}
 		return nil
 	case "boolean":
@@ -190,14 +192,14 @@ func (s SettingShape) validate(v any) error {
 		}
 		for _, k := range s.Required {
 			if _, ok := o[k]; !ok {
-				return AtSourcePath("/"+escapePointer(k), fmt.Errorf("missing property %q", k))
+				return AtSourcePath("/"+escapePointer(k), InvalidSetting("missing_member", nil, fmt.Errorf("missing property %q", k)))
 			}
 		}
 		for _, k := range slices.Sorted(maps.Keys(o)) {
 			member, ok := s.Properties[k]
 			if !ok {
 				if s.Values == nil {
-					return AtSourcePath("/"+escapePointer(k), fmt.Errorf("unknown property %q", k))
+					return AtSourcePath("/"+escapePointer(k), InvalidSetting("unknown_member", nil, fmt.Errorf("unknown property %q", k)))
 				}
 				member = *s.Values
 			}
@@ -212,11 +214,11 @@ func (s SettingShape) validate(v any) error {
 			break
 		}
 		if len(a) < s.MinItems || s.MaxItems > 0 && len(a) > s.MaxItems {
-			return fmt.Errorf("%w: setting list length is out of bounds", ambiguousSource)
+			return InvalidSetting("length_out_of_range", shapeBounds(s.MinItems, s.MaxItems), fmt.Errorf("%w: setting list length is out of bounds", ambiguousSource))
 		}
 		for i, item := range a {
 			if err := s.Items.validate(item); err != nil {
-				return prefixSourcePath(fmt.Sprintf("/%d", i), err)
+				return sourceArrayIndex(fmt.Sprintf("/%d", i), s.itemKey, err)
 			}
 		}
 		return nil
@@ -240,5 +242,13 @@ func (s SettingShape) validate(v any) error {
 		}
 		return errors.New("value does not match any declared form")
 	}
-	return fmt.Errorf("expected %s", s.Kind)
+	return expectedSettingType(s.Kind, fmt.Errorf("expected %s", s.Kind))
+}
+
+func shapeBounds(minimum, maximum int) map[string]any {
+	params := map[string]any{"min": minimum}
+	if maximum > 0 {
+		params["max"] = maximum
+	}
+	return params
 }

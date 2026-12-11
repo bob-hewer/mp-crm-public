@@ -95,7 +95,7 @@ func TestBrowserRunsPagedImportAndExportWithCurrentRecordAccess(t *testing.T) {
 	const aclPath = "/api/web/admin/acl/JobSample"
 	var published struct{ Revision string }
 	admin.call("GET", manager, nil, 200, &published)
-	admin.call("POST", manager, object{"revision": published.Revision, "objects": map[string]json.RawMessage{"JobSample": json.RawMessage(`{"fields":{"memo":{"type":"short_text"}}}`)}}, 200, nil)
+	admin.call("POST", manager, object{"revision": published.Revision, "objects": map[string]json.RawMessage{"JobSample": json.RawMessage(`{"fields":{"memo":{"type":"short_text"},"limited":{"type":"short_text","settings":{"maxLength":5}}}}`)}}, 200, nil)
 	var role records.Row
 	admin.call("POST", admin.recordsPath("Role"), object{"values": object{"name": "Batch reader", "key": "batchReader", "users": []object{{"id": memberID}}}}, 201, &role)
 	setRead := func(grant bool) {
@@ -292,4 +292,53 @@ func TestBrowserRunsPagedImportAndExportWithCurrentRecordAccess(t *testing.T) {
 	}
 	streamed := stream(admin, line+line, 202)
 	wait(admin, streamed.ID, 2)
+
+	var failed jobs.Job
+	admin.call("POST", path+"imports", object{"object": "JobSample", "batchSize": 2, "rows": []object{
+		{"values": object{"name": "committed first"}},
+		{"values": object{"name": "committed second"}},
+		{"values": object{"name": "rolled back third"}},
+		{"values": object{"name": "invalid fourth", "limited": "too long"}},
+	}}, 202, &failed)
+	assertFailure := func(id string, wantProcessed, wantRow int64) {
+		t.Helper()
+		var status struct {
+			jobs.Job
+			RowFailure *jobs.RowFailure
+		}
+		poll := time.NewTicker(35 * time.Millisecond)
+		defer poll.Stop()
+		for {
+			admin.call("GET", path+id, nil, 200, &status)
+			if status.State == "failed" {
+				break
+			}
+			if status.State == "succeeded" {
+				t.Fatal("invalid import succeeded")
+			}
+			select {
+			case <-ctx.Done():
+				t.Fatal("invalid import did not finish")
+			case <-poll.C:
+			}
+		}
+		if status.LastError != jobs.FailurePermanent || status.Processed != wantProcessed || status.RowFailure == nil || status.RowFailure.Row != wantRow || len(status.RowFailure.Issues) != 1 {
+			t.Fatalf("missing source row and validation detail: %+v", status)
+		}
+		issue := status.RowFailure.Issues[0]
+		if issue.Object != "JobSample" || issue.Field != "limited" || issue.Code != "max_length" || issue.Params["maxLength"] != float64(5) {
+			t.Fatalf("wrong validation issue: %+v", issue)
+		}
+		member.call("GET", path+id, nil, 404, nil)
+	}
+	assertFailure(failed.ID, 2, 4)
+	invalidStream := stream(admin, line+`{"values":{"name":"invalid second","limited":"too long"}}`+"\n", 202)
+	assertFailure(invalidStream.ID, 1, 2)
+	var operational []map[string]json.RawMessage
+	admin.call("GET", settings+"runs?group=bulk", nil, 200, &operational)
+	for _, run := range operational {
+		if _, exists := run["rowFailure"]; exists {
+			t.Fatal("global history disclosed owner diagnostics")
+		}
+	}
 }

@@ -144,10 +144,32 @@ func (s *Service) publishCatalog(ctx context.Context, c *metadata.Catalog, allow
 	case errors.Is(err, migrations.ErrPublicationConflict):
 		return fmt.Errorf("%w: %w", metadata.ErrRevisionConflict, err)
 	case errors.Is(err, migrations.ErrInvalidModel):
-		return fmt.Errorf("%w: %w", metadata.ErrInvalidChange, err)
+		return fmt.Errorf("%w: %w", metadata.ErrInvalidChange, catalogConstraintIssue(c, err))
 	default:
 		return err
 	}
+}
+
+func catalogConstraintIssue(c *metadata.Catalog, err error) error {
+	var constraint *migrations.UniqueConstraintError
+	if !errors.As(err, &constraint) {
+		return err
+	}
+	for object, spec := range c.Definitions().Objects {
+		if schema.ObjectTable(object) != constraint.Table {
+			continue
+		}
+		for field := range spec.Fields {
+			if name, ok := schema.UniqueFieldConstraint(c, object, field); ok && name == constraint.Constraint {
+				code := "unique_conflict"
+				if constraint.SQLState == "54000" {
+					code = "index_value_too_large"
+				}
+				return metadata.AtObjectSource(object, metadata.AtSourcePath("/fields/"+field+"/settings/unique", metadata.InvalidSetting(code, nil, err)))
+			}
+		}
+	}
+	return err
 }
 
 // CatalogPublication returns the current global digest without applying source files or DDL.

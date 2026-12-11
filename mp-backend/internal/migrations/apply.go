@@ -37,6 +37,16 @@ type baseline struct {
 	fingerprint string
 }
 
+// UniqueConstraintError identifies the requested unique constraint whose
+// addition failed, including errors where PostgreSQL omits ConstraintName.
+type UniqueConstraintError struct {
+	Table, Constraint, SQLState string
+	Err                         error
+}
+
+func (e *UniqueConstraintError) Error() string { return e.Err.Error() }
+func (e *UniqueConstraintError) Unwrap() error { return e.Err }
+
 func digestOf(value []byte) string { sum := sha256.Sum256(value); return hex.EncodeToString(sum[:]) }
 
 // These failure classes let an application distinguish a stale save or an
@@ -199,14 +209,17 @@ func (e Executor) Apply(ctx context.Context, p schema.Publication) (string, erro
 				return err
 			}
 		}
-		for _, sql := range steps {
-			if _, err := tx.Exec(ctx, sql); err != nil {
+		for _, step := range steps {
+			if _, err := tx.Exec(ctx, step.sql); err != nil {
 				// NULLs, duplicates and index tuple size limits can prevent imposing a
 				// requested constraint on the accepted rows. Do not repair those rows.
 				var cause *pgconn.PgError
 				if errors.As(err, &cause) {
 					switch cause.Code {
 					case "23502", "23505", "54000":
+						if step.constraint != "" && cause.Code != "23502" {
+							err = &UniqueConstraintError{Table: step.table, Constraint: step.constraint, SQLState: cause.Code, Err: err}
+						}
 						return fmt.Errorf("%w: %w", ErrInvalidModel, err)
 					}
 				}

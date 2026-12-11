@@ -1,6 +1,7 @@
 package postgres
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -8,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/jackc/pgx/v5"
+	"mpcrm/internal/core/access"
 	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
 	"mpcrm/internal/utils/jsonutil"
@@ -167,6 +169,39 @@ type recordPageRow struct {
 	scopes metadata.RowScopes
 }
 
+// GetMany returns the authorized detail projections in input order. Missing or
+// unreadable rows are omitted so callers can enforce their page's own boundary.
+func (r *RecordRepository) GetMany(ctx context.Context, p access.Principal, object string, ids []string) ([]records.Row, error) {
+	if len(ids) > 100 {
+		return nil, records.ErrInvalid
+	}
+	for _, id := range ids {
+		if !records.ValidID(id) {
+			return nil, records.ErrInvalid
+		}
+	}
+	var page []records.Row
+	err := r.run(ctx, p, func(t *recordTx) error {
+		var err error
+		page, err = t.projectRows(object, ids, true)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	byID := make(map[string]records.Row, len(page))
+	for _, row := range page {
+		byID[row.ID] = row
+	}
+	ordered := make([]records.Row, 0, len(page))
+	for _, id := range ids {
+		if row, ok := byID[id]; ok {
+			ordered = append(ordered, row)
+		}
+	}
+	return ordered, nil
+}
+
 func (t *recordTx) readMany(object string, ids []string) ([]records.Row, error) {
 	return t.projectRows(object, ids, false)
 }
@@ -263,6 +298,8 @@ func (t *recordTx) projectRows(object string, ids []string, warnings bool) ([]re
 			links[field] = items
 		}
 	}
+	// Detail warnings use the same target-object grants throughout the page.
+	warningTargets := map[string]bool{}
 	out := make([]records.Row, 0, len(scanned))
 	for _, r := range scanned {
 		loaded := records.AuthorizedValues{}
@@ -318,7 +355,7 @@ func (t *recordTx) projectRows(object string, ids []string, warnings bool) ([]re
 		}
 		r.row.Values = wire
 		if warnings {
-			r.row.Warnings, err = t.requiredWarnings(records.Ref{Object: object, ID: r.row.ID}, r.row, r.scopes)
+			r.row.Warnings, err = t.requiredWarnings(records.Ref{Object: object, ID: r.row.ID}, r.row, r.scopes, warningTargets)
 			if err != nil {
 				return nil, err
 			}

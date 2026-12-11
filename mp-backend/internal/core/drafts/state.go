@@ -134,8 +134,13 @@ func Proposed(s Snapshot, delta Patch) (Snapshot, error) {
 		seen[n.ID] = true
 		if i, ok := index[n.ID]; ok {
 			old := &candidate.Related[i]
-			if old.Object != n.Object || n.Version != 0 && old.Version != n.Version {
+			if old.Object != n.Object || old.Version == 0 && n.Version != 0 {
 				return Snapshot{}, records.ErrInvalid
+			}
+			// A positive version explicitly reconciles an existing row. The
+			// service validates it against the current row before writing.
+			if n.Version != 0 {
+				old.Version = n.Version
 			}
 			old.Values, err = mergeValues(old.Values, n.Values)
 			if err != nil {

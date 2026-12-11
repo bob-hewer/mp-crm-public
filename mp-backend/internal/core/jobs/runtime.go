@@ -84,13 +84,13 @@ func (r *Runner) execute(parent context.Context, j Job) {
 	defer cancel()
 	d, ok := r.registry.kinds[j.Kind]
 	if !ok || d.group != j.Group {
-		_ = r.store.Fail(ctx, j, 0, true, FailurePermanent)
+		_ = r.store.Fail(ctx, j, 0, true, Failure{Code: FailurePermanent})
 		return
 	}
 	// The old holder might have rolled back after expiry and could no longer
 	// record its failure. Enforce the budget while this fresh claim is valid.
 	if !d.recovery && j.Attempts > 8 && j.LastError == FailureLeaseExpired {
-		if err := r.store.Fail(ctx, j, 0, true, FailureExhausted); err != nil && !errors.Is(err, ErrLeaseLost) && ctx.Err() == nil {
+		if err := r.store.Fail(ctx, j, 0, true, Failure{Code: FailureExhausted}); err != nil && !errors.Is(err, ErrLeaseLost) && ctx.Err() == nil {
 			log.Printf("jobs: could not acknowledge job %s", j.ID)
 		}
 		return
@@ -155,7 +155,11 @@ func (r *Runner) execute(parent context.Context, j Job) {
 		case !d.recovery && j.Attempts >= 8:
 			code, terminal = FailureExhausted, true
 		}
-		err = r.store.Fail(commit, j, retryDelay(j.Attempts), terminal, code)
+		failure := Failure{Code: code}
+		if terminal {
+			failure.Row = failedRow(err)
+		}
+		err = r.store.Fail(commit, j, retryDelay(j.Attempts), terminal, failure)
 	}
 	if err != nil && !errors.Is(err, ErrLeaseLost) && ctx.Err() == nil {
 		log.Printf("jobs: could not acknowledge job %s", j.ID)

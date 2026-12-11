@@ -108,14 +108,7 @@ func (g *recordGraph) prepareMembership(e records.MembershipEdit) error {
 	if err := t.checkRelationMutation(ep); err != nil {
 		return err
 	}
-	if g.isNew(e.Target) {
-		if err := t.allow(e.Target.Object, "read"); err != nil {
-			return err
-		}
-	} else if err := t.readableTarget(e.Target); err != nil {
-		return err
-	}
-	current, err := t.members(e.Anchor, e.Field)
+	current, err := g.baseline(ep)
 	if err != nil {
 		return err
 	}

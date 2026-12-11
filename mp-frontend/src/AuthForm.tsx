@@ -24,6 +24,7 @@ export function AuthForm({ mode, submit }: Props) {
       if (!(e instanceof IAMError) || e.status >= 500) setError('auth.unavailable')
       else if (login && e.status === 401) setError('auth.invalidCredentials')
       else if (mode === 'invitation' && e.status === 403) setError('auth.invalidInvitation')
+      // TODO Handle login HTTP 429 with a localized attempt-limit message. The API does not send Retry-After.
       else setError(login ? 'auth.signInFailed' : 'auth.registrationFailed')
     } finally {
       setBusy(false)

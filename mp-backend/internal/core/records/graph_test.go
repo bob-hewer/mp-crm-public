@@ -163,3 +163,51 @@ func TestGraphRevertDiscardsDraftsAndMembershipEdits(t *testing.T) {
 		t.Fatal("inverse change survived undo", changed, err)
 	}
 }
+
+func TestGraphSingleMembershipComposesWithReplacement(t *testing.T) {
+	c := paymentCatalog(t)
+	for _, hasOriginal := range []bool{false, true} {
+		a := Ref{"Payment", NewID()}
+		b := Ref{"Payment", NewID()}
+		values := map[string]any{}
+		if hasOriginal {
+			values["paymentId"] = a.ID
+		}
+		line := Row{ID: NewID(), Version: 1, Values: values}
+		for _, replace := range []bool{false, true} {
+			g, err := NewGraph(c, "Line", line)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, ref := range []Ref{a, b} {
+				var related map[string]any
+				if ref == a && hasOriginal {
+					related = map[string]any{"lines": []any{map[string]any{"id": line.ID}}}
+				}
+				if _, err := g.Track(ref.Object, Row{ID: ref.ID, Version: 1, Values: related}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			ref := g.Root().Ref()
+			if replace {
+				err = g.SetLinks(ref, "payment", b)
+			} else {
+				err = g.EditMembership(ref, "payment", b, true)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err = g.EditMembership(ref, "payment", b, false); err != nil {
+				t.Fatal(err)
+			}
+			for _, ep := range []struct {
+				ref   Ref
+				field string
+			}{{ref, "payment"}, {a, "lines"}, {b, "lines"}} {
+				if got, err := g.Links(ep.ref, ep.field); err != nil || len(got) != 0 {
+					t.Fatalf("original=%v replacement=%v endpoint=%v: %v, %v", hasOriginal, replace, ep, got, err)
+				}
+			}
+		}
+	}
+}

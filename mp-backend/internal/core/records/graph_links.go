@@ -40,7 +40,17 @@ func (g *Graph) SetLinks(ref Ref, key string, targets ...Ref) error {
 	if err := r.Assign(wire); err != nil {
 		return err
 	}
-	g.edits = slices.DeleteFunc(g.edits, func(e MembershipEdit) bool { return e.Anchor == ref && e.Field == key })
+	binding, _ := g.catalog.RelationBinding(ref.Object, key)
+	g.edits = slices.DeleteFunc(g.edits, func(e MembershipEdit) bool {
+		if e.Anchor == ref && e.Field == key {
+			return true
+		}
+		// A later singular replacement supersedes incompatible member
+		// edits made from the opposite endpoint.
+		return !multiple(ft) && !binding.Reversed && binding.InverseField != "" &&
+			e.Target == ref && e.Anchor.Object == binding.TargetObject && e.Field == binding.InverseField &&
+			e.Add != slices.Contains(targets, e.Anchor)
+	})
 	return nil
 }
 func linkValues(key string, ft metadata.FieldType, targets []Ref) (map[string]any, error) {
@@ -94,6 +104,16 @@ func (g *Graph) directLinks(r *Record, key string, ft metadata.FieldType, stored
 	}
 	refs, err := decodeRelation(key, ft, g.catalog.RelationTargets(r.ref.Object, key), data)
 	return refs, true, err
+}
+
+// AssignedLinks reads the explicit relation input without applying inverse
+// edits or deriving a value from the record's baseline.
+func (g *Graph) AssignedLinks(ref Ref, key string) ([]Ref, bool, error) {
+	r, ft, err := g.relation(ref, key)
+	if err != nil {
+		return nil, false, err
+	}
+	return g.directLinks(r, key, ft, nil, true)
 }
 
 // Links projects the desired membership including changes declared from the
@@ -228,26 +248,67 @@ func (g *Graph) EditMembership(anchor Ref, key string, target Ref, add bool) err
 	if !ValidID(target.ID) || !slices.Contains(g.catalog.RelationTargets(anchor.Object, key), target.Object) {
 		return ErrInvalid
 	}
+	// Adding to a singular endpoint replaces its previous value, including
+	// when the stored value is absent from the editable projection.
+	if add && !multiple(ft) {
+		return g.SetLinks(anchor, key, target)
+	}
+	otherField, otherTargets, err := g.assignedInverseEdit(anchor, key, target, add)
+	if err != nil {
+		return err
+	}
 	if node.IsDraft() || slices.ContainsFunc(inputKeys(key, ft), node.IsAssigned) {
 		current, err := g.Links(anchor, key)
 		if err != nil {
 			return err
 		}
-		if add && !multiple(ft) {
-			current = []Ref{target}
-		} else if add && !slices.Contains(current, target) {
+		if add && !slices.Contains(current, target) {
 			current = append(current, target)
 		} else if !add {
 			current = slices.DeleteFunc(current, func(v Ref) bool { return v == target })
 		}
-		return g.SetLinks(anchor, key, current...)
+		if err := g.SetLinks(anchor, key, current...); err != nil {
+			return err
+		}
+	} else {
+		g.setMembershipEdit(MembershipEdit{anchor, key, target, add})
 	}
-	for i, e := range g.edits {
-		if e.Anchor == anchor && e.Field == key && (e.Target == target || !multiple(ft) && add) {
-			g.edits[i] = MembershipEdit{anchor, key, target, add}
-			return nil
+	if otherField != "" {
+		return g.SetLinks(target, otherField, otherTargets...)
+	}
+	return nil
+}
+
+func (g *Graph) setMembershipEdit(edit MembershipEdit) {
+	for i, existing := range g.edits {
+		if edit.Anchor == existing.Anchor && edit.Field == existing.Field && edit.Target == existing.Target {
+			g.edits[i] = edit
+			return
 		}
 	}
-	g.edits = append(g.edits, MembershipEdit{anchor, key, target, add})
-	return nil
+	g.edits = append(g.edits, edit)
+}
+
+// Preserve an earlier singular replacement when the next operation edits
+// that same membership from its inverse. Save must see the final assignment
+// as well as the opposite endpoint authorization for incremental edits.
+func (g *Graph) assignedInverseEdit(anchor Ref, key string, target Ref, add bool) (string, []Ref, error) {
+	b, _ := g.catalog.RelationBinding(anchor.Object, key)
+	if !b.Reversed || (b.OwnerCardinality != "one" && b.OwnerCardinality != "parent") {
+		return "", nil, nil
+	}
+	if _, ok := g.Lookup(target); !ok {
+		return "", nil, nil
+	}
+	current, assigned, err := g.AssignedLinks(target, b.OwnerField)
+	if err != nil || !assigned {
+		return "", nil, err
+	}
+	if add {
+		return b.OwnerField, []Ref{anchor}, nil
+	}
+	if slices.Contains(current, anchor) {
+		return b.OwnerField, nil, nil
+	}
+	return "", nil, nil
 }

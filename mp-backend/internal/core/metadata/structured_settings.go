@@ -14,6 +14,12 @@ func objectShape(m members, required ...string) SettingShape {
 func arrayShape(element SettingShape, min, max int) SettingShape {
 	return SettingShape{Kind: "array", Items: &element, MinItems: min, MaxItems: max}
 }
+func keyedArrayShape(element SettingShape, min, max int, key string) SettingShape {
+	shape := arrayShape(element, min, max)
+	shape.itemKey = key
+	return shape
+}
+
 func choiceShape(values ...string) SettingShape { return SettingShape{Kind: "text", Choices: values} }
 func eitherShape(values ...SettingShape) SettingShape {
 	return SettingShape{Kind: "oneOf", Alternatives: values}
@@ -56,7 +62,7 @@ var structuredSettings = func() map[string]SettingShape {
 		"fieldPresentation":  flagShape("create", "detail", "compact", "list", "layoutEditor", "copyable", "inlineEditable"),
 		"workflowService":    flagShape("publishExternal"),
 		"fieldDefault":       {Kind: "value"},
-		"optionList":         arrayShape(eitherShape(nonempty, options), 0, 1000),
+		"optionList":         keyedArrayShape(eitherShape(nonempty, options), 0, 1000, "key"),
 		"optionSource":       eitherShape(objectShape(members{"kind": choiceShape("local")}, "kind"), objectShape(members{"kind": choiceShape("catalog"), "catalogId": nonempty}, "kind", "catalogId")),
 		"optionRules":        arrayShape(rule, 0, 20),
 		"relationFilters":    {Kind: "map", Values: &filters},
@@ -65,7 +71,7 @@ var structuredSettings = func() map[string]SettingShape {
 		"fieldFormula":       objectShape(members{"enabled": boolean, "expression": source}, "enabled", "expression"),
 		"lookupCalculation":  objectShape(members{"path": nonempty, "mode": lookupMode}, "path"),
 		"rollupCalculation":  objectShape(members{"path": nonempty, "aggregate": choiceShape("count", "count_distinct", "sum", "avg", "min", "max"), "filter": eitherShape(text, filters)}, "path", "aggregate"),
-		"expressionTemplate": objectShape(members{"tags": arrayShape(tag, 0, 48), "source": text, "archivePrevious": text, "start": integer, "timeZone": text}),
+		"expressionTemplate": objectShape(members{"tags": keyedArrayShape(tag, 0, 48, "id"), "source": text, "archivePrevious": text, "start": integer, "timeZone": text}),
 	}
 }()
 
@@ -87,7 +93,7 @@ func validateStructuredSetting(decl SettingDefinition, value any) error {
 	case "fieldRules":
 		props, _ := value.(map[string]any)["validation"].(map[string]any)
 		if _, ok := props["onEnter"]; ok && props["relatedObject"] == nil {
-			return fmt.Errorf("%w: validation.onEnter requires relatedObject", ambiguousSource)
+			return InvalidSetting("missing_member", nil, fmt.Errorf("%w: validation.onEnter requires relatedObject", ambiguousSource))
 		}
 	case "optionList":
 		// Referencing an option by key is ambiguous when two items share it.
@@ -98,14 +104,14 @@ func validateStructuredSetting(decl SettingDefinition, value any) error {
 				key = raw.(map[string]any)["key"].(string)
 			}
 			if !fieldtypes.ValidOption(key) {
-				p := fmt.Sprintf("/%d", i)
+				err := InvalidSetting("invalid_option_key", nil, fmt.Errorf("invalid option key"))
 				if !ok {
-					p += "/key"
+					err = AtSourcePath("/key", err)
 				}
-				return AtSourcePath(p, fmt.Errorf("invalid option key"))
+				return sourceArrayIndex(fmt.Sprintf("/%d", i), "key", err)
 			}
 			if keys[key] {
-				return fmt.Errorf("%w: duplicate option key", ambiguousSource)
+				return InvalidSetting("duplicate_option_key", nil, fmt.Errorf("%w: duplicate option key", ambiguousSource))
 			}
 			keys[key] = true
 		}

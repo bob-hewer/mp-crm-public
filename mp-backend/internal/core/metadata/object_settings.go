@@ -75,7 +75,8 @@ func validateObjectTitle(o Object, types map[string]FieldType) error {
 	}
 	f, found := o.Fields[key]
 	if !found || !canTitleObject(f, types) {
-		return fmt.Errorf("titleField %q must name an active scalar text field of the object", key)
+		return AtSourcePath("/settings/titleField", InvalidSetting("invalid_title_field", nil,
+			fmt.Errorf("%w: titleField %q must name an active scalar text field of the object", ambiguousSource, key)))
 	}
 	return nil
 }

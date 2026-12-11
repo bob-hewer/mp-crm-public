@@ -37,12 +37,18 @@ func sqlTypeName(kind string) string {
 	return kind
 }
 
-func plan(previous, next schema.Model) ([]string, error) {
+type ddlStep struct {
+	sql        string
+	table      string
+	constraint string
+}
+
+func plan(previous, next schema.Model) ([]ddlStep, error) {
 	changes, err := schema.Plan(previous, next)
 	if err != nil {
 		return nil, err
 	}
-	var ddl, foreignKeys, indexes []string
+	var ddl, foreignKeys, indexes []ddlStep
 	for _, d := range changes {
 		table := d.Name
 		alter := "ALTER TABLE " + qualified(table) + " "
@@ -53,7 +59,7 @@ func plan(previous, next schema.Model) ([]string, error) {
 				if c.Required {
 					op = " SET NOT NULL"
 				}
-				ddl = append(ddl, alter+"ALTER COLUMN "+quoted(c.Name)+op)
+				ddl = append(ddl, ddlStep{sql: alter + "ALTER COLUMN " + quoted(c.Name) + op})
 				continue
 			}
 			col := quoted(c.Name) + " " + sqlTypeName(c.AddType)
@@ -63,32 +69,33 @@ func plan(previous, next schema.Model) ([]string, error) {
 			if d.Create {
 				columns = append(columns, col)
 			} else {
-				ddl = append(ddl, alter+"ADD COLUMN "+col)
+				ddl = append(ddl, ddlStep{sql: alter + "ADD COLUMN " + col})
 			}
 		}
 		for _, ref := range d.References {
-			foreignKeys = append(foreignKeys, alter+"ADD FOREIGN KEY ("+quoted(ref.Column)+") REFERENCES "+qualified(ref.Target)+" (id)")
+			foreignKeys = append(foreignKeys, ddlStep{sql: alter + "ADD FOREIGN KEY (" + quoted(ref.Column) + ") REFERENCES " + qualified(ref.Target) + " (id)"})
 		}
 		for _, cols := range d.Unique.Drop {
-			ddl = append(ddl, alter+"DROP CONSTRAINT "+indexName(table, "unique", cols...))
+			ddl = append(ddl, ddlStep{sql: alter + "DROP CONSTRAINT " + indexName(table, "unique", cols...)})
 		}
 		for _, cols := range d.Unique.Add {
-			clause := "CONSTRAINT " + indexName(table, "unique", cols...) + " UNIQUE (" + columnList(cols) + ")"
+			constraint := schema.IndexName(table, "unique", cols...)
+			clause := "CONSTRAINT " + quoted(constraint) + " UNIQUE (" + columnList(cols) + ")"
 			if d.Create {
 				columns = append(columns, clause)
 			} else {
-				ddl = append(ddl, alter+"ADD "+clause)
+				ddl = append(ddl, ddlStep{sql: alter + "ADD " + clause, table: table, constraint: constraint})
 			}
 		}
 		if d.Create {
 			columns = append([]string{"id uuid CONSTRAINT " + indexName(table, "primary", "id") + " PRIMARY KEY"}, columns...)
-			ddl = append(ddl, "CREATE TABLE "+qualified(table)+" ("+strings.Join(columns, ", ")+")")
+			ddl = append(ddl, ddlStep{sql: "CREATE TABLE " + qualified(table) + " (" + strings.Join(columns, ", ") + ")"})
 		}
 		for _, cols := range d.Indexes.Drop {
-			indexes = append(indexes, "DROP INDEX "+qualified(schema.IndexName(table, "lookup", cols...)))
+			indexes = append(indexes, ddlStep{sql: "DROP INDEX " + qualified(schema.IndexName(table, "lookup", cols...))})
 		}
 		for _, cols := range d.Indexes.Add {
-			indexes = append(indexes, "CREATE INDEX "+indexName(table, "lookup", cols...)+" ON "+qualified(table)+" ("+columnList(cols)+")")
+			indexes = append(indexes, ddlStep{sql: "CREATE INDEX " + indexName(table, "lookup", cols...) + " ON " + qualified(table) + " (" + columnList(cols) + ")"})
 		}
 	}
 	// References may point to a table created later in the plan.

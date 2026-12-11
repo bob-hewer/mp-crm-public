@@ -31,7 +31,7 @@ func TestPlanChangesOnlyRequestedFieldConstraints(t *testing.T) {
 	steps, err := plan(old, next)
 	alter := "ALTER TABLE " + qualified("people") + " "
 	want := []string{alter + `ALTER COLUMN "alias" SET NOT NULL`, alter + `ALTER COLUMN "name" DROP NOT NULL`, alter + "DROP CONSTRAINT " + indexName("people", "unique", "alias", "name"), alter + "ADD CONSTRAINT " + indexName("people", "unique", "name") + ` UNIQUE ("name")`}
-	if err != nil || !slices.Equal(steps, want) {
+	if err != nil || !slices.EqualFunc(steps, want, func(step ddlStep, sql string) bool { return step.sql == sql }) {
 		t.Fatalf("expected only field constraint changes: %v, %v", steps, err)
 	}
 }

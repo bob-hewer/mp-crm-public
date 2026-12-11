@@ -218,7 +218,13 @@ func browserSchemas() map[string]obj {
 		return obj{"type": "object", "required": required, "properties": properties}
 	}
 	return map[string]obj{
-		"WebError":     object([]string{"error"}, obj{"error": str, "message": str, "issues": obj{"type": "array", "items": obj{"type": "object"}}}),
+		"WebError": object([]string{"error"}, obj{"error": str, "message": str, "issues": obj{"type": "array", "items": obj{"type": "object"}}}),
+		"MetadataIssue": object([]string{"object", "code"}, obj{
+			"object": str, "field": str, "path": str, "code": str, "params": obj{"type": "object"},
+		}),
+		"MetadataChangeError": object([]string{"error"}, obj{
+			"error": str, "issues": obj{"type": "array", "items": ref("MetadataIssue")},
+		}),
 		"Login":        object([]string{"login", "password"}, obj{"login": str, "password": str}),
 		"Registration": object([]string{"login", "password"}, obj{"login": str, "password": str, "invitationKey": str}),
 		"Publication":  object([]string{"revision", "objects"}, obj{"revision": str, "objects": obj{"type": "object", "additionalProperties": obj{"type": "object"}}}),
@@ -254,6 +260,9 @@ func browserOperation(r endpoint) obj {
 
 	if (r.path == "/admin/acl/{object}" || r.path == "/admin/metadata" || r.path == "/admin/acl/roles/{key}") && r.method != "GET" {
 		responses["409"] = webError("409")
+	}
+	if r.path == "/admin/metadata" && r.method == http.MethodPost {
+		responses["400"] = obj{"description": http.StatusText(http.StatusBadRequest), "content": jsonContent(ref("MetadataChangeError"))}
 	}
 	op := obj{"summary": r.summary, "responses": responses}
 	var params []any

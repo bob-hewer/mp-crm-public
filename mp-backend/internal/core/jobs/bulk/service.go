@@ -19,9 +19,12 @@ type Repository interface {
 	StageBulkImport(context.Context, access.Principal, string, jobs.Request, int, InputPages) (jobs.Job, error)
 	BulkImportPage(context.Context, access.Principal, string, jobs.Job, int) (json.RawMessage, error)
 	CanBulkRecord(context.Context, access.Principal, string, string) error
-	CreateBulkPage(context.Context, access.Principal, string, jobs.Job, []map[string]any, jobs.Step) error
+	CreateBulkPage(context.Context, access.Principal, string, jobs.Job, []map[string]any, jobs.Step) (jobs.Step, error)
+	PublishBulkRoles(context.Context) error
 	BulkIDsAfter(context.Context, access.Principal, string, string, int) ([]string, error)
-	Get(context.Context, access.Principal, string, string) (records.Row, error)
+	// GetMany returns authorized detail projections in input order, omitting
+	// rows that are missing or unreadable.
+	GetMany(context.Context, access.Principal, string, []string) ([]records.Row, error)
 }
 type Service struct {
 	repo      Repository
@@ -54,9 +57,10 @@ func (s *Service) authorize(ctx context.Context, p access.Principal, kind, objec
 }
 
 type cursor struct {
-	Page  int    `json:"page,omitempty"`
-	Index int    `json:"index"`
-	After string `json:"after,omitempty"`
+	Page                 int    `json:"page,omitempty"`
+	Index                int    `json:"index"`
+	After                string `json:"after,omitempty"`
+	AwaitRolePublication bool   `json:"awaitRolePublication,omitempty"`
 }
 
 func start(j jobs.Job, kind string) (request, cursor, access.Principal, error) {
@@ -107,6 +111,9 @@ func (s *Service) Import(ctx context.Context, j jobs.Job) (jobs.Step, error) {
 	if int64(ck.Index) != j.Processed {
 		return jobs.Step{}, jobs.ErrPermanent
 	}
+	if ck.AwaitRolePublication {
+		return s.publishCommittedRoles(ctx, q, ck)
+	}
 	if err = s.authorize(ctx, p, ImportKind, q.object); err != nil {
 		return jobs.Step{}, classify(err)
 	}
@@ -129,11 +136,52 @@ func (s *Service) commitImportPage(ctx context.Context, p access.Principal, j jo
 		return jobs.Step{}, err
 	}
 	step := jobs.Step{Done: done, Processed: int64(len(rows)), Checkpoint: raw}
-	if err = s.repo.CreateBulkPage(ctx, p, object, j, rows, step); err != nil {
+	step, err = s.repo.CreateBulkPage(ctx, p, object, j, rows, step)
+	if err != nil {
 		return jobs.Step{}, classify(err)
 	}
 	step.Committed = true
 	return step, nil
+}
+
+// AwaitRolePublication stores the continuation in the same commit as the role
+// identities. Processing it cannot replay their input rows after a restart.
+func AwaitRolePublication(step jobs.Step) (jobs.Step, error) {
+	var ck cursor
+	if err := json.Unmarshal(step.Checkpoint, &ck); err != nil || ck.Index < 1 || ck.AwaitRolePublication {
+		return jobs.Step{}, jobs.ErrInvalid
+	}
+	ck.AwaitRolePublication = true
+	raw, err := json.Marshal(ck)
+	if err != nil {
+		return jobs.Step{}, err
+	}
+	step.Checkpoint, step.Done = raw, false
+	return step, nil
+}
+
+func (s *Service) publishCommittedRoles(ctx context.Context, q request, ck cursor) (jobs.Step, error) {
+	if s == nil || s.repo == nil {
+		return jobs.Step{}, records.ErrUnavailable
+	}
+	if ck.Index < 1 {
+		return jobs.Step{}, jobs.ErrPermanent
+	}
+	done := ck.Index == len(q.rows)
+	if q.stream != nil {
+		done = ck.Index == q.stream.Rows
+		if ck.Page < 1 || ck.Page > q.stream.Pages || ck.Index > q.stream.Rows || done != (ck.Page == q.stream.Pages) {
+			return jobs.Step{}, jobs.ErrPermanent
+		}
+	}
+	// The prior page already committed under the owner's grant. Finish its
+	// ACL publication even if that grant changes before the continuation.
+	if err := s.repo.PublishBulkRoles(ctx); err != nil {
+		return jobs.Step{}, err
+	}
+	ck.AwaitRolePublication = false
+	raw, err := json.Marshal(ck)
+	return jobs.Step{Done: done, Checkpoint: raw}, err
 }
 
 type reference struct {
@@ -179,16 +227,20 @@ func (s *Service) Export(ctx context.Context, j jobs.Job) (jobs.Step, error) {
 	if len(ids) > q.batch {
 		return jobs.Step{}, jobs.ErrPermanent
 	}
-	page := resultPage{Object: q.object, Subject: p.SubjectID, Rows: make([]reference, 0, len(ids))}
-	bytes := 2 // JSON array delimiters
-	for _, id := range ids {
-		if !identity.Valid(id) {
-			return jobs.Step{}, jobs.ErrPermanent
-		}
-		row, err := s.repo.Get(ctx, p, q.object, id)
+	var rows []records.Row
+	if len(ids) > 0 {
+		rows, err = s.repo.GetMany(ctx, p, q.object, ids)
 		if err != nil {
 			return jobs.Step{}, classify(err)
 		}
+	}
+	page := resultPage{Object: q.object, Subject: p.SubjectID, Rows: make([]reference, 0, len(ids))}
+	bytes := 2 // JSON array delimiters
+	for i, id := range ids {
+		if i >= len(rows) || rows[i].ID != id {
+			return jobs.Step{}, classify(records.ErrNotFound)
+		}
+		row := rows[i]
 		digest, n, err := fingerprint(row)
 		if err != nil {
 			return jobs.Step{}, classify(err)
@@ -236,28 +288,40 @@ func (s *Service) Result(ctx context.Context, p access.Principal, raw json.RawMe
 	if err := s.authorize(ctx, p, ExportKind, page.Object); err != nil {
 		return nil, err
 	}
-	rows := make([]records.Row, 0, len(page.Rows))
-	bytes := 2
-	for _, ref := range page.Rows {
+	if len(page.Rows) == 0 {
+		return []records.Row{}, nil
+	}
+	ids := make([]string, len(page.Rows))
+	for i, ref := range page.Rows {
 		if !identity.Valid(ref.ID) {
 			return nil, jobs.ErrInvalid
 		}
-		row, err := s.repo.Get(ctx, p, page.Object, ref.ID)
-		if err != nil {
-			return nil, err
+		ids[i] = ref.ID
+	}
+	rows, err := s.repo.GetMany(ctx, p, page.Object, ids)
+	if err != nil {
+		return nil, err
+	}
+	if len(rows) != len(page.Rows) {
+		return nil, records.ErrNotFound
+	}
+	bytes := 2
+	for i, ref := range page.Rows {
+		row := rows[i]
+		if row.ID != ref.ID {
+			return nil, records.ErrNotFound
 		}
 		digest, n, err := fingerprint(row)
 		if err != nil {
 			return nil, err
 		}
-		if len(rows) > 0 {
+		if i > 0 {
 			bytes++
 		}
 		bytes += n
 		if bytes > MaxBytes || row.Version != ref.Version || ref.Digest != digest {
 			return nil, records.ErrConflict
 		}
-		rows = append(rows, row)
 	}
 	return rows, nil
 }

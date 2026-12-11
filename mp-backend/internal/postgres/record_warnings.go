@@ -10,7 +10,7 @@ import (
 // Only the detail representation includes nonblocking warnings. A filtered
 // relation can look empty even though a hidden target exists. In that case
 // silence is the only result that is independent of the hidden membership.
-func (t *recordTx) requiredWarnings(ref records.Ref, row records.Row, matched metadata.RowScopes) ([]records.FieldError, error) {
+func (t *recordTx) requiredWarnings(ref records.Ref, row records.Row, matched metadata.RowScopes, targetReadable map[string]bool) ([]records.FieldError, error) {
 	var warnings []records.FieldError
 	fields, _ := t.cat.RecordFields(ref.Object)
 	for _, key := range fields {
@@ -32,14 +32,16 @@ func (t *recordTx) requiredWarnings(ref records.Ref, row records.Row, matched me
 		if _, related := t.cat.RelationBinding(ref.Object, key); related {
 			visible := true
 			for _, object := range t.cat.RelationTargets(ref.Object, key) {
-				if err := t.allow(object, "read"); err != nil {
-					if errors.Is(err, records.ErrForbidden) || errors.Is(err, records.ErrNotFound) {
-						visible = false
-						break
+				all, known := targetReadable[object]
+				if !known {
+					err := t.allow(object, "read")
+					if err != nil && !errors.Is(err, records.ErrForbidden) && !errors.Is(err, records.ErrNotFound) {
+						return nil, err
 					}
-					return nil, err
+					all = err == nil && t.decisions[object].Scopes("read")&metadata.ScopeAll != 0
+					targetReadable[object] = all
 				}
-				if t.decisions[object].Scopes("read")&metadata.ScopeAll == 0 {
+				if !all {
 					visible = false
 					break
 				}

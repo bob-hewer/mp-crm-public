@@ -96,6 +96,15 @@ func TestIncompatibleConstraintsRollBackWithoutRepairingRecords(t *testing.T) {
 			if !errors.Is(err, ErrInvalidModel) || !errors.As(err, &cause) || cause.Code != tc.code {
 				t.Fatalf("expected invalid model with SQLSTATE %s, got %v", tc.code, err)
 			}
+			var unique *UniqueConstraintError
+			if tc.code == "23502" {
+				if errors.As(err, &unique) {
+					t.Fatalf("unexpected unique constraint diagnostic: %v", unique)
+				}
+			} else if !errors.As(err, &unique) || unique.Table != "people" ||
+				unique.Constraint != schema.IndexName("people", "unique", "label") || unique.SQLState != tc.code {
+				t.Fatalf("unique constraint diagnostic = %+v", unique)
+			}
 			if rev, err := CurrentPublication(ctx, pool); err != nil || rev != first {
 				t.Fatal("accepted schema or receipt changed after rejection", rev, err)
 			}

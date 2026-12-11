@@ -53,7 +53,7 @@ func (rt *Router) adminMetadata(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet {
 		view, err := rt.metadataProvider.View(r.Context())
 		if err != nil {
-			metadataError(w, err)
+			metadataError(w, err, nil)
 			return
 		}
 		if !validMetadataRevision(view.Revision) {
@@ -69,7 +69,7 @@ func (rt *Router) adminMetadata(w http.ResponseWriter, r *http.Request) {
 	}
 	revision, err := rt.metadataProvider.SubmitAs(r.Context(), session.Principal, change.revision, change.objects)
 	if err != nil {
-		metadataError(w, err)
+		metadataError(w, err, change.objects)
 		return
 	}
 	if !validMetadataRevision(revision) {
@@ -88,10 +88,18 @@ func settingsAction(method string) string {
 	return "update"
 }
 
-func metadataError(w http.ResponseWriter, err error) {
+func metadataError(w http.ResponseWriter, err error, submitted map[string]json.RawMessage) {
 	switch {
 	case errors.Is(err, metadata.ErrInvalidChange):
-		reject(w, 400, "invalid_metadata_change")
+		issue, ok := metadata.ObjectChangeIssue(err)
+		if _, included := submitted[issue.Object]; !ok || !included {
+			reject(w, 400, "invalid_metadata_change")
+			return
+		}
+		reply(w, http.StatusBadRequest, struct {
+			Error  string                 `json:"error"`
+			Issues []metadata.ChangeIssue `json:"issues"`
+		}{Error: "invalid_metadata_change", Issues: []metadata.ChangeIssue{issue}})
 	case errors.Is(err, metadata.ErrChangeForbidden), errors.Is(err, records.ErrForbidden):
 		reject(w, 403, "metadata_forbidden")
 	case errors.Is(err, metadata.ErrRevisionConflict):

@@ -42,7 +42,7 @@ func TestProposedRefusesIdentityChangesAndCombinedSizeGrowth(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	for _, p := range []Patch{{Related: []records.Node{{ID: id, Object: "Wrong", Values: map[string]any{}}}}, {Related: []records.Node{{ID: id, Object: "Line", Version: 5}}}, {Related: []records.Node{a, a}}, {Related: []records.Node{{ID: s.ID, Object: "Payment"}}}, {Values: map[string]any{"more": strings.Repeat("x", MaxGraphBytes/2)}}, {Values: map[string]any{"bad": make(chan string)}}} {
+	for _, p := range []Patch{{Related: []records.Node{{ID: id, Object: "Wrong", Values: map[string]any{}}}}, {Related: []records.Node{a, a}}, {Related: []records.Node{{ID: s.ID, Object: "Payment"}}}, {Values: map[string]any{"more": strings.Repeat("x", MaxGraphBytes/2)}}, {Values: map[string]any{"bad": make(chan string)}}} {
 		if _, e = Proposed(s, p); !errors.Is(e, records.ErrInvalid) {
 			t.Errorf("accepted invalid merge")
 		}
@@ -79,5 +79,22 @@ func TestRemoveRelatedPreservesOtherMembersAndRejectsAmbiguousEdits(t *testing.T
 		if _, e := Proposed(first, change); !errors.Is(e, records.ErrInvalid) {
 			t.Fatal("invalid removal", e)
 		}
+	}
+}
+
+func TestProposedReconcilesOnlyPersistedRelatedVersions(t *testing.T) {
+	existing := records.Node{ID: records.NewID(), Object: "Line", Version: 4, Values: map[string]any{"name": "pending"}}
+	fresh := records.Node{ID: records.NewID(), Object: "Line"}
+	s, err := Proposed(initial(), Patch{Related: []records.Node{existing, fresh}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	next, err := Proposed(s, Patch{Related: []records.Node{{ID: existing.ID, Object: existing.Object, Version: 5}}})
+	if err != nil || next.Related[0].Version != 5 || next.Related[0].Values["name"] != "pending" || s.Related[0].Version != 4 {
+		t.Fatal(next, err)
+	}
+	fresh.Version = 1
+	if _, err := Proposed(s, Patch{Related: []records.Node{fresh}}); !errors.Is(err, records.ErrInvalid) {
+		t.Fatal("draft identity was converted into a persisted row", err)
 	}
 }

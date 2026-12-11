@@ -5,13 +5,12 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"github.com/jackc/pgx/v5"
 	"mpcrm/internal/core/records"
 )
 
 func TestPreviewUniqueUsesFinalGraphAndDatabaseKeysWithoutWriting(t *testing.T) {
 	ctx := t.Context()
-	repo, pool, p := recordFixture(t, fstest.MapFS{"definition/objects/Document.json": {Data: []byte(`{"fields":{"code":{"type":"short_text","settings":{"unique":true}},"cost":{"type":"currency","settings":{"unique":true}},"labels":{"type":"string_array","settings":{"unique":true}},"owner":{"type":"relation","settings":{"unique":true}}},"relations":{"owner":{"targets":["Document"]}}}`)}})
+	repo, _, p := recordFixture(t, fstest.MapFS{"definition/objects/Document.json": {Data: []byte(`{"fields":{"code":{"type":"short_text","settings":{"unique":true}},"cost":{"type":"currency","settings":{"unique":true}},"labels":{"type":"string_array","settings":{"unique":true}},"owner":{"type":"relation","settings":{"unique":true}}},"relations":{"owner":{"targets":["Document"]}}}`)}})
 	makeRow := func(values map[string]any) records.Row {
 		t.Helper()
 		r, e := repo.Create(ctx, p, "Document", records.Change{Values: values})
@@ -54,39 +53,24 @@ func TestPreviewUniqueUsesFinalGraphAndDatabaseKeysWithoutWriting(t *testing.T) 
 		{"only target field reported", proposal{a, map[string]any{"code": "B", "name": "free"}}, nil, "name", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			c := repo.snapshot()
-			g, err := records.NewGraph(c, "Document", tc.node.row)
-			if err != nil {
-				t.Fatal(err)
-			}
-			input := map[records.Ref]records.Input{}
-			add := func(node *records.Record, values map[string]any) {
-				t.Helper()
-				if err := node.Assign(values); err != nil {
-					t.Fatal(err)
+			asNode := func(item proposal) records.Node {
+				id := item.row.ID
+				if id == "" {
+					id = records.NewID()
 				}
-				in, err := records.DecodeValuesFor(c, p, node.Ref(), values, false)
-				if err != nil {
-					t.Fatal(err)
-				}
-				input[node.Ref()] = in
+				return records.Node{Object: "Document", ID: id, Version: item.row.Version, Values: item.values}
 			}
-			add(g.Root(), tc.node.values)
+			root := asNode(tc.node)
+			var related []records.Node
 			for _, peer := range tc.peers {
-				other, err := g.Track("Document", peer.row)
-				if err != nil {
-					t.Fatal(err)
-				}
-				add(other, peer.values)
+				related = append(related, asNode(peer))
 			}
-			target := g.Root().Ref()
-			var issues []records.FieldError
-			err = pgx.BeginTxFunc(ctx, pool, pgx.TxOptions{AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
-				session := recordTx{Tx: tx, ctx: ctx, actor: p, recordModel: repo.modelFor(c)}
-				var e error
-				issues, e = session.previewUnique(g, input, target, map[string]bool{tc.field: true})
-				return e
-			})
+			target := records.Ref{Object: root.Object, ID: root.ID}
+			selected := map[string]any{tc.field: true}
+			if tc.field == "cost" || tc.field == "owner" {
+				selected = tc.node.values // Compound and relation fields use attribute keys on the wire.
+			}
+			issues, err := repo.PreviewDraft(ctx, p, root, related, map[records.Ref]map[string]any{target: selected})
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -170,6 +170,43 @@ func TestBrowserAdministratorPublishesDurableMetadata(t *testing.T) {
 	if err := pool.QueryRow(ctx, `SELECT EXISTS(SELECT FROM information_schema.columns WHERE table_schema=$1 AND table_name=$2 AND column_name=$3 AND data_type='text')`, migrations.Namespace, schema.ObjectTable("ProjectSite"), schema.AttributeColumn("title")).Scan(&physical); err != nil || !physical {
 		t.Fatal("published field missing from PostgreSQL", err)
 	}
+	var problem struct {
+		Error  string `json:"error"`
+		Issues []struct {
+			Object string         `json:"object"`
+			Field  string         `json:"field"`
+			Path   string         `json:"path"`
+			Code   string         `json:"code"`
+			Params map[string]any `json:"params"`
+		} `json:"issues"`
+	}
+	checkIssue := func(doc, field, path, code string) {
+		t.Helper()
+		problem.Issues = nil
+		call("POST", manager, session.CSRFToken, save(saved.Revision, "ProjectSite", doc), 400, &problem)
+		if problem.Error != "invalid_metadata_change" || len(problem.Issues) != 1 {
+			t.Fatalf("metadata problem = %+v", problem)
+		}
+		issue := problem.Issues[0]
+		if issue.Object != "ProjectSite" || issue.Field != field || issue.Path != path || issue.Code != code {
+			t.Fatalf("metadata issue = %+v", issue)
+		}
+	}
+	checkIssue(`{"fields":{"title":{"type":"short_text"},"stage":{"type":"enum","settings":{"options":[{"key":"open","label":"Open","active":"private-value"}]}}}}`, "stage", "/fields/stage/settings/options/0/active", "invalid_type")
+	if problem.Issues[0].Params["expected"] != "boolean" {
+		t.Fatalf("missing value type: %+v", problem.Issues[0])
+	}
+	checkIssue(`{"fields":{"title":{"type":"short_text","settings":{"maxLength":0}}}}`, "title", "/fields/title/settings/maxLength", "value_out_of_range")
+	if problem.Issues[0].Params["min"] == nil {
+		t.Fatalf("missing range bound: %+v", problem.Issues[0])
+	}
+	checkIssue(`{"settings":{"titleField":"missing"},"fields":{"title":{"type":"short_text"}}}`, "", "/settings/titleField", "invalid_title_field")
+	checkIssue(`{"fields":{"title":{"type":"short_text"},"stage":{"type":"enum","settings":{"options":["open","open"]}}}}`, "stage", "/fields/stage/settings/options", "duplicate_option_key")
+	// Existing equal titles must reject the unique setting and report its source address.
+	call("POST", "/api/web/records/ProjectSite", session.CSRFToken, []byte(`{"values":{"name":"first","title":"duplicate"}}`), 201, nil)
+	call("POST", "/api/web/records/ProjectSite", session.CSRFToken, []byte(`{"values":{"name":"second","title":"duplicate"}}`), 201, nil)
+	checkIssue(`{"fields":{"title":{"type":"short_text","settings":{"unique":true}}}}`, "title", "/fields/title/settings/unique", "unique_conflict")
+	readSpec()
 	// A protected-only edit is discarded and leaves the committed digest unchanged.
 	call("POST", manager, session.CSRFToken, save(saved.Revision, "User", spec), 200, nil)
 	call("POST", manager, session.CSRFToken, save(initial.Revision, "ProjectSite", `{}`), 409, nil)

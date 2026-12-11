@@ -49,7 +49,7 @@ func (s *runtimeFixture) Finish(ctx context.Context, j Job, _ Step) error {
 		return ctx.Err()
 	}
 }
-func (*runtimeFixture) Fail(context.Context, Job, time.Duration, bool, string) error {
+func (*runtimeFixture) Fail(context.Context, Job, time.Duration, bool, Failure) error {
 	return errors.New("unexpected failure")
 }
 func TestDaemonCapsParallelismAndDrains(t *testing.T) {
@@ -135,7 +135,7 @@ func (f *leaseFailureFixture) Renew(context.Context, Job, time.Duration) error {
 	f.renewCalls.Add(1)
 	return ErrLeaseLost
 }
-func (f *leaseFailureFixture) Fail(context.Context, Job, time.Duration, bool, string) error {
+func (f *leaseFailureFixture) Fail(context.Context, Job, time.Duration, bool, Failure) error {
 	f.failCalls.Add(1)
 	return nil
 }
@@ -165,8 +165,8 @@ type failedStep struct {
 	code     string
 }
 
-func (f *failedStep) Fail(_ context.Context, _ Job, delay time.Duration, terminal bool, code string) error {
-	f.delay, f.terminal, f.code = delay, terminal, code
+func (f *failedStep) Fail(_ context.Context, _ Job, delay time.Duration, terminal bool, failure Failure) error {
+	f.delay, f.terminal, f.code = delay, terminal, failure.Code
 	return nil
 }
 func TestFailuresExposeOnlySafeCodesAndKeepRetryingMissingCopies(t *testing.T) {

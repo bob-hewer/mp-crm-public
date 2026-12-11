@@ -20,6 +20,7 @@ func testRecordDraftsOverHTTP(t *testing.T, pool *pgxpool.Pool, web, public reco
 			owner, other := tc.owner, tc.other
 			owner.T, other.T = t, t
 			testRecordDraftLifecycle(t, pool, owner, other)
+			testDraftRecoversAfterRelatedVersionConflict(t, owner, other)
 		})
 	}
 }
@@ -191,4 +192,43 @@ func testRecordDraftLifecycle(t *testing.T, pool *pgxpool.Pool, owner, other rec
 	owner.call("DELETE", addr+"?revision="+fmt.Sprint(abandoned.Revision), nil, 204, nil)
 	owner.call("GET", addr, nil, 404, nil)
 	owner.call("GET", owner.recordsPath(object)+"/"+abandoned.ID, nil, 404, nil)
+}
+
+func testDraftRecoversAfterRelatedVersionConflict(t *testing.T, owner, other recordHTTPFixture) {
+	type obj = map[string]any
+	var ticket records.Row
+	other.call("POST", other.recordsPath("Ticket"), obj{"values": obj{"name": "Original"}}, 201, &ticket)
+	ticketPath := other.recordsPath("Ticket") + "/" + ticket.ID
+	collection := owner.recordsPath("Tag") + "/drafts"
+	var draft records.DraftView
+	owner.call("POST", collection, nil, 201, &draft)
+	path := collection + "/" + draft.ID
+	input := obj{"name": "Root input", "reference": "kept", "tickets": []obj{{"id": ticket.ID}}}
+	related := records.Node{Object: "Ticket", ID: ticket.ID, Version: ticket.Version, Values: obj{"name": "Related input"}}
+	owner.call("PATCH", path, obj{"revision": draft.Revision, "values": input, "related": []records.Node{related}}, 200, &draft)
+	var current records.Row
+	other.call("PATCH", ticketPath, obj{"version": ticket.Version, "values": obj{"name": "Concurrent update"}}, 200, &current)
+	owner.call("POST", path+"/save", obj{"revision": draft.Revision}, 409, nil)
+	owner.call("PATCH", path, obj{"revision": draft.Revision, "values": obj{"name": "Still conflicted"}}, 409, nil)
+
+	var got records.DraftView
+	owner.call("GET", path, nil, 200, &got)
+	conflicts := got.Conflicts
+	got.Conflicts = nil
+	if !reflect.DeepEqual(got, draft) || len(conflicts) != 1 {
+		t.Fatalf("recovered draft = %+v, conflicts = %+v, want %+v with one conflict", got, conflicts, draft)
+	}
+	conflict := conflicts[0]
+	if conflict.Object != related.Object || conflict.ID != related.ID || conflict.ExpectedVersion != ticket.Version || conflict.CurrentVersion != current.Version {
+		t.Fatal("wrong version conflict", conflict)
+	}
+	related.Version, related.Values = current.Version, obj{}
+	owner.call("PATCH", path, obj{"revision": draft.Revision, "values": obj{}, "related": []records.Node{related}}, 200, &draft)
+	if draft.Related[0].Version != current.Version || draft.Related[0].Values["name"] != "Related input" {
+		t.Fatal("reconciliation lost pending input", draft)
+	}
+	owner.call("POST", path+"/save", obj{"revision": draft.Revision}, 201, nil)
+	if row := other.get("Ticket", ticket.ID); row.Values["name"] != "Related input" {
+		t.Fatal("explicitly reconciled input not committed", row)
+	}
 }

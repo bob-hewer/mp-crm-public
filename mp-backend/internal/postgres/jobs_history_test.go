@@ -19,9 +19,9 @@ func TestUpgradeKeepsOwnerHistoryWithoutInventingScheduleOrigins(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// Recreate the previous shape in this disposable database. None of its runs
-	// had a record of the schedule that submitted it.
-	if _, err = pool.Exec(ctx, `DROP INDEX mpcrm_jobs.jobs_owner_history; ALTER TABLE mpcrm_jobs.jobs DROP COLUMN schedule_id`); err != nil {
+	// Recreate the previous shape in this disposable database. Old runs
+	// did not record their originating schedule or row diagnostics.
+	if _, err = pool.Exec(ctx, `DROP INDEX mpcrm_jobs.jobs_owner_history; ALTER TABLE mpcrm_jobs.jobs DROP COLUMN schedule_id,DROP COLUMN row_failure`); err != nil {
 		t.Fatal(err)
 	}
 	for range 2 {
@@ -30,7 +30,7 @@ func TestUpgradeKeepsOwnerHistoryWithoutInventingScheduleOrigins(t *testing.T) {
 			t.Fatal(err)
 		}
 		history, err := r.ListOwnedBulkJobs(ctx, owner, "", 10, 0)
-		if err != nil || len(history) != 1 || history[0].ID != manual.ID || history[0].ScheduleID != "" {
+		if err != nil || len(history) != 1 || history[0].ID != manual.ID || history[0].ScheduleID != "" || history[0].RowFailure != nil {
 			t.Fatalf("history %v: %v", history, err)
 		}
 		history, err = r.ListOwnedBulkJobs(ctx, owner, manual.ID, 10, 0)

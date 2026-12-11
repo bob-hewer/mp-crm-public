@@ -185,7 +185,7 @@
       "get": {
         "operationId": "getDraft",
         "summary": "Read a draft",
-        "description": "Returns the current revision and editable values for the authorized owner of a known draft. A missing, discarded or expired draft returns 404. This operation rejects the Idempotency-Key header. Required data scopes: records:read and records:write.",
+        "description": "Returns the current revision and editable values for the authorized owner of a known draft. If a related row has changed, the response includes its version conflict and keeps the accepted draft input. A missing, discarded or expired draft returns 404. This operation rejects the Idempotency-Key header. Required data scopes: records:read and records:write.",
         "security": [
           {
             "apiKeyBearer": []
@@ -229,7 +229,7 @@
       "patch": {
         "operationId": "patchDraft",
         "summary": "Apply changes to a draft",
-        "description": "Supply the current draft revision. Accepted changes return the updated draft. Invalid submitted values return 400 with field issues and leave all values and the revision unchanged. Unassigned required fields can remain empty until Save. This operation rejects the Idempotency-Key header. Required data scopes: records:read and records:write.",
+        "description": "Supply the current draft revision. After reviewing a related version conflict, supply the current related record version in the same patch. Use empty values objects if no additional values are being assigned. Accepted changes return the updated draft. Invalid submitted values return 400 with field issues and leave all values and the revision unchanged. Unassigned required fields can remain empty until Save. This operation rejects the Idempotency-Key header. Required data scopes: records:read and records:write.",
         "security": [
           {
             "apiKeyBearer": []
@@ -1086,11 +1086,43 @@
               "$ref": "#/components/schemas/RelatedRecord"
             }
           },
+          "conflicts": {
+            "type": "array",
+            "description": "Versions of related records that changed while this draft was open.",
+            "items": {
+              "$ref": "#/components/schemas/DraftVersionConflict"
+            }
+          },
           "issues": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/FieldIssue"
             }
+          }
+        }
+      },
+      "DraftVersionConflict": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "object",
+          "id",
+          "expectedVersion",
+          "currentVersion"
+        ],
+        "properties": {
+          "object": {
+            "type": "string",
+            "description": "The published object key."
+          },
+          "id": {
+            "$ref": "#/components/schemas/RecordId"
+          },
+          "expectedVersion": {
+            "$ref": "#/components/schemas/RecordVersion"
+          },
+          "currentVersion": {
+            "$ref": "#/components/schemas/RecordVersion"
           }
         }
       },

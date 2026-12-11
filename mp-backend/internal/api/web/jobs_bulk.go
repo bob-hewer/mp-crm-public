@@ -110,7 +110,7 @@ func (rt *Router) bulkJobs(w http.ResponseWriter, r *http.Request, p iam.Princip
 		return
 	}
 	if !result {
-		reply(w, 200, summarizeJob(j))
+		reply(w, 200, summarizeOwnedJob(j))
 		return
 	}
 	if rt.jobs.Bulk == nil {
@@ -155,6 +155,19 @@ func ownedBulkJob(j jobs.Job, subject string) bool {
 	return j.SubjectID == subject && j.Group == bulk.Group && (j.Kind == bulk.ImportKind || j.Kind == bulk.ExportKind)
 }
 
+type ownedJobSummary struct {
+	jobSummary
+	RowFailure *jobs.RowFailure `json:"rowFailure,omitempty"`
+}
+
+func summarizeOwnedJob(j jobs.Job) ownedJobSummary {
+	summary := ownedJobSummary{jobSummary: summarizeJob(j)}
+	if j.State == "failed" && j.Kind == bulk.ImportKind {
+		summary.RowFailure = j.RowFailure
+	}
+	return summary
+}
+
 // A scheduled export has no submission response. Its owner can find the run
 // using the schedule UUID, including after the schedule is deleted.
 func (rt *Router) listOwnedBulkJobs(w http.ResponseWriter, r *http.Request, p iam.Principal) {
@@ -186,13 +199,13 @@ func (rt *Router) listOwnedBulkJobs(w http.ResponseWriter, r *http.Request, p ia
 		jobError(w, err)
 		return
 	}
-	out := make([]jobSummary, 0, len(runs))
+	out := make([]ownedJobSummary, 0, len(runs))
 	for _, j := range runs {
 		if !ownedBulkJob(j, p.SubjectID) || (scheduleID != "" && j.ScheduleID != scheduleID) {
 			reject(w, 503, "jobs_unavailable")
 			return
 		}
-		out = append(out, summarizeJob(j))
+		out = append(out, summarizeOwnedJob(j))
 	}
 	reply(w, 200, out)
 }

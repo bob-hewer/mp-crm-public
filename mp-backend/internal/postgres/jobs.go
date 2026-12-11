@@ -52,6 +52,9 @@ const jobHistorySchema = `ALTER TABLE mpcrm_jobs.jobs ADD COLUMN schedule_id uui
  CREATE INDEX jobs_owner_history ON mpcrm_jobs.jobs(subject_id,created_at DESC,id DESC) WHERE group_id='bulk';
  CREATE INDEX jobs_schedule_history ON mpcrm_jobs.jobs(subject_id,schedule_id,created_at DESC,id DESC) WHERE schedule_id IS NOT NULL;`
 
+const jobFailureSchema = `ALTER TABLE mpcrm_jobs.jobs ADD COLUMN row_failure json CHECK(octet_length(row_failure::text)<=8192);`
+const maxRowFailureJSON = 8 << 10
+
 type JobRepository struct {
 	db           pgConnection
 	catalog      catalogSnapshot
@@ -74,8 +77,10 @@ func (s *Service) OpenJobs(ctx context.Context) (*JobRepository, error) {
 		}
 		if installed {
 			// Do not replace missing jobs or reset the operator's settings on restart.
-			var hasHistory bool
-			if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM pg_attribute WHERE attrelid='mpcrm_jobs.jobs'::regclass AND attname='schedule_id' AND NOT attisdropped)`).Scan(&hasHistory); err != nil {
+			var hasHistory, hasRowFailure bool
+			if err := tx.QueryRow(ctx, `SELECT
+  coalesce(bool_or(attname='schedule_id'),false),coalesce(bool_or(attname='row_failure'),false)
+  FROM pg_attribute WHERE attrelid='mpcrm_jobs.jobs'::regclass AND attname IN ('schedule_id','row_failure') AND NOT attisdropped`).Scan(&hasHistory, &hasRowFailure); err != nil {
 				return err
 			}
 			if !hasHistory {
@@ -83,10 +88,15 @@ func (s *Service) OpenJobs(ctx context.Context) (*JobRepository, error) {
 					return err
 				}
 			}
-			_, err := tx.Exec(ctx, `SELECT g.id,q.id,j.id,j.payload_digest,j.requested_start,s.id,r.page,i.ordinal FROM mpcrm_jobs.groups g,mpcrm_jobs.queues q,mpcrm_jobs.jobs j,mpcrm_jobs.schedules s,mpcrm_jobs.results r,mpcrm_jobs.import_pages i LIMIT 0`)
+			if !hasRowFailure {
+				if _, err := tx.Exec(ctx, jobFailureSchema); err != nil {
+					return err
+				}
+			}
+			_, err := tx.Exec(ctx, `SELECT g.id,q.id,j.id,j.payload_digest,j.requested_start,j.row_failure,s.id,r.page,i.ordinal FROM mpcrm_jobs.groups g,mpcrm_jobs.queues q,mpcrm_jobs.jobs j,mpcrm_jobs.schedules s,mpcrm_jobs.results r,mpcrm_jobs.import_pages i LIMIT 0`)
 			return err
 		}
-		if _, err := tx.Exec(ctx, jobSchema+jobHistorySchema); err != nil {
+		if _, err := tx.Exec(ctx, jobSchema+jobHistorySchema+jobFailureSchema); err != nil {
 			return err
 		}
 		var now time.Time
@@ -194,6 +204,12 @@ func readJob(row pgx.Row) (jobs.Job, error) {
 	return j, jobError(err)
 }
 
+func readOwnedJob(row pgx.Row) (jobs.Job, error) {
+	var j jobs.Job
+	err := row.Scan(append(jobFields(&j), &j.RowFailure)...)
+	return j, jobError(err)
+}
+
 // PostgreSQL timestamps have microsecond precision. A zero value means that
 // the producer did not request a specific time, including for deduplication.
 func requestedStart(when time.Time) *time.Time {
@@ -239,7 +255,7 @@ func (r *JobRepository) GetOwnedJob(ctx context.Context, id, owner string) (jobs
 	if owner == "" || !identity.Valid(id) {
 		return jobs.Job{}, jobs.ErrNotFound
 	}
-	return readJob(r.db.QueryRow(ctx, `SELECT `+jobBaseFields+` FROM mpcrm_jobs.jobs WHERE id=$1 AND subject_id=$2`, id, owner))
+	return readOwnedJob(r.db.QueryRow(ctx, `SELECT `+jobBaseFields+`,row_failure FROM mpcrm_jobs.jobs WHERE id=$1 AND subject_id=$2`, id, owner))
 }
 
 // ListOwnedBulkJobs covers the owner's manual and scheduled runs. No private input
@@ -248,7 +264,7 @@ func (r *JobRepository) ListOwnedBulkJobs(ctx context.Context, owner, scheduleID
 	if owner == "" || (scheduleID != "" && !identity.Valid(scheduleID)) || limit < 1 || limit > 100 || offset < 0 || offset > 1_000_000 {
 		return nil, jobs.ErrInvalid
 	}
-	query := `SELECT ` + jobBaseFields + ` FROM mpcrm_jobs.jobs WHERE subject_id=$1 AND group_id='bulk' AND kind IN ($2,$3)`
+	query := `SELECT ` + jobBaseFields + `,row_failure FROM mpcrm_jobs.jobs WHERE subject_id=$1 AND group_id='bulk' AND kind IN ($2,$3)`
 	args := []any{owner, bulk.ImportKind, bulk.ExportKind, limit, offset}
 	if scheduleID != "" {
 		query += " AND schedule_id=$6"
@@ -258,7 +274,7 @@ func (r *JobRepository) ListOwnedBulkJobs(ctx context.Context, owner, scheduleID
 	if err != nil {
 		return nil, err
 	}
-	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (jobs.Job, error) { return readJob(row) })
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (jobs.Job, error) { return readOwnedJob(row) })
 }
 func (r *JobRepository) JobResult(ctx context.Context, id, owner string, after int64, limit int) ([]jobs.ResultPage, error) {
 	if after < 0 || limit < 0 || limit > 100 {

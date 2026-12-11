@@ -52,6 +52,14 @@ func jobAndStorageSchemas() map[string]obj {
 		}
 		return obj{"oneOf": variants}
 	}
+	summary := func(owner bool) obj {
+		props := obj{"id": uuid, "scheduleId": uuid, "queueId": uuid, "group": stringType, "kind": stringType,
+			"state": state, "attempts": count, "processed": count, "createdAt": dt, "lastError": stringType, "lastFailureAt": dt}
+		if owner {
+			props["rowFailure"] = ref("ImportRowFailure")
+		}
+		return object(props, "id", "group", "kind", "state", "attempts", "processed", "createdAt")
+	}
 	return map[string]obj{
 		"StorageFolderList": folderInput(false), "StorageFolderCreate": folderInput(true),
 		"StorageFolder":          object(obj{"id": stringType, "name": stringType}, "id", "name"),
@@ -62,12 +70,17 @@ func jobAndStorageSchemas() map[string]obj {
 		"JobGroup":          object(obj{"id": stringType, "cron": stringType, "timezone": stringType, "enabled": boolean, "queues": count, "nextRun": nullableTime}, "id", "cron", "timezone", "enabled", "queues", "nextRun"),
 		"JobQueue":          object(obj{"id": uuid, "group": stringType, "jobId": uuid}, "id", "group"),
 		"JobStatistics":     object(obj{"group": stringType, "queued": count, "running": count, "succeeded": count, "failed": count, "oldestAgeSeconds": count, "oldestQueuedAt": dt}, "group", "queued", "running", "succeeded", "failed", "oldestAgeSeconds"),
-		"JobRun":            object(obj{"id": uuid, "scheduleId": uuid, "queueId": uuid, "group": stringType, "kind": stringType, "state": state, "attempts": count, "processed": count, "createdAt": dt, "lastError": stringType, "lastFailureAt": dt}, "id", "group", "kind", "state", "attempts", "processed", "createdAt"),
-		"JobSchedule":       object(obj{"id": uuid, "group": stringType, "kind": stringType, "subjectId": stringType, "cron": stringType, "timezone": stringType, "enabled": boolean, "nextRun": nullableTime}, "id", "group", "kind", "subjectId", "cron", "timezone", "enabled", "nextRun"),
-		"JobScheduleInput":  object(obj{"group": obj{"const": "bulk"}, "kind": obj{"const": "record_export"}, "cron": stringType, "timezone": stringType, "enabled": boolean, "payload": ref("ExportInput")}, "group", "kind", "cron", "enabled", "payload"),
-		"ImportInput":       object(obj{"object": stringType, "batchSize": batch, "rows": obj{"type": "array", "minItems": 1, "maxItems": 10000, "items": object(obj{"values": obj{"type": "object"}}, "values")}}, "object", "rows"),
-		"ExportInput":       object(obj{"object": stringType, "batchSize": batch, "ids": obj{"type": "array", "minItems": 1, "maxItems": 10000, "uniqueItems": true, "items": uuid}}, "object"),
-		"JobResultPage":     object(obj{"number": obj{"type": []string{"integer", "null"}, "minimum": 1}, "rows": obj{"type": "array", "items": ref("Record")}}, "number", "rows"),
+		"JobRun":            summary(false),
+		"OwnedJobRun":       summary(true),
+		"ImportRowFailure": object(obj{
+			"row":    obj{"type": "integer", "minimum": 1, "description": "One-based row number across all import pages."},
+			"issues": obj{"type": "array", "maxItems": 16, "items": ref("FieldIssue")},
+		}, "row"),
+		"JobSchedule":      object(obj{"id": uuid, "group": stringType, "kind": stringType, "subjectId": stringType, "cron": stringType, "timezone": stringType, "enabled": boolean, "nextRun": nullableTime}, "id", "group", "kind", "subjectId", "cron", "timezone", "enabled", "nextRun"),
+		"JobScheduleInput": object(obj{"group": obj{"const": "bulk"}, "kind": obj{"const": "record_export"}, "cron": stringType, "timezone": stringType, "enabled": boolean, "payload": ref("ExportInput")}, "group", "kind", "cron", "enabled", "payload"),
+		"ImportInput":      object(obj{"object": stringType, "batchSize": batch, "rows": obj{"type": "array", "minItems": 1, "maxItems": 10000, "items": object(obj{"values": obj{"type": "object"}}, "values")}}, "object", "rows"),
+		"ExportInput":      object(obj{"object": stringType, "batchSize": batch, "ids": obj{"type": "array", "minItems": 1, "maxItems": 10000, "uniqueItems": true, "items": uuid}}, "object"),
+		"JobResultPage":    object(obj{"number": obj{"type": []string{"integer", "null"}, "minimum": 1}, "rows": obj{"type": "array", "items": ref("Record")}}, "number", "rows"),
 	}
 }
 
@@ -96,7 +109,7 @@ func addJobOrStorageSuccess(r endpoint, success obj) {
 	case "/admin/jobs/statistics":
 		schema = "JobStatistics"
 		list = true
-	case "/admin/jobs/runs", "/jobs":
+	case "/admin/jobs/runs":
 		schema = "JobRun"
 		list = true
 	case "/admin/jobs/schedules", "/admin/jobs/schedules/{id}":
@@ -105,8 +118,11 @@ func addJobOrStorageSuccess(r endpoint, success obj) {
 	case "/jobs/imports", "/jobs/exports":
 		schema = "JobRun"
 		success["headers"] = obj{"Location": obj{"description": "Path to the owner's run summary", "schema": obj{"type": "string", "format": "uri-reference"}}}
+	case "/jobs":
+		schema = "OwnedJobRun"
+		list = true
 	case "/jobs/{id}":
-		schema = "JobRun"
+		schema = "OwnedJobRun"
 	case "/jobs/{id}/result":
 		schema = "JobResultPage"
 	}

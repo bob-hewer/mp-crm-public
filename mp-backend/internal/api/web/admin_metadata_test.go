@@ -140,16 +140,35 @@ func TestAdminMetadataRejectsMalformedBatches(t *testing.T) {
 func TestAdminMetadataPublicationFailuresNeverExposeDiagnostics(t *testing.T) {
 	service := new(metadataSpy)
 	h := NewRouter(origin, Providers{Sessions: new(testIAM), Metadata: service, CanAccessResource: func(context.Context, iam.Principal, string, string, string) (bool, error) { return true, nil }})
+	invalidType := metadata.InvalidSetting("invalid_type", map[string]any{"expected": "boolean"}, errors.New("private marker"))
+	located := func(object string) error {
+		return errors.Join(metadata.ErrInvalidChange, metadata.AtObjectSource(object, metadata.AtSourcePath("/fields/state/settings/options/0/active", invalidType)))
+	}
 	for _, tc := range []struct {
-		err  error
-		want int
+		err     error
+		want    int
+		details bool
 	}{
-		{metadata.ErrInvalidChange, 400}, {metadata.ErrChangeForbidden, 403}, {metadata.ErrRevisionConflict, 409}, {errors.New("database failure"), 503},
+		{metadata.ErrInvalidChange, 400, false}, {metadata.ErrChangeForbidden, 403, false}, {metadata.ErrRevisionConflict, 409, false}, {errors.New("database failure"), 503, false},
+		{located("Foo"), 400, true}, {located("PrivateObject"), 400, false},
 	} {
 		service.err = fmt.Errorf("private marker: %w", tc.err)
 		w := call(h, "POST", adminPath, `{"revision":"`+previousRevision+`","objects":{"Foo":{}}}`, "Origin", origin, "Content-Type", "application/json", "Cookie", h.cookie(sessionCookie, "").Name+"=signed-in", "X-CSRF-Token", "session-csrf")
-		if w.Code != tc.want || strings.Contains(w.Body.String(), "private marker") || strings.Contains(w.Body.String(), savedRevision) {
+		if w.Code != tc.want || strings.Contains(w.Body.String(), "private marker") || strings.Contains(w.Body.String(), "PrivateObject") || strings.Contains(w.Body.String(), savedRevision) {
 			t.Fatal(w.Code, w.Body.String())
+		}
+		var problem struct {
+			Issues []metadata.ChangeIssue `json:"issues"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &problem); err != nil || tc.details != (len(problem.Issues) == 1) {
+			t.Fatalf("unexpected issue response: %s (%v)", w.Body.String(), err)
+		}
+		if tc.details {
+			issue := problem.Issues[0]
+			if issue.Object != "Foo" || issue.Field != "state" || issue.Path != "/fields/state/settings/options/0/active" ||
+				issue.Code != "invalid_type" || issue.Params["expected"] != "boolean" {
+				t.Fatalf("unexpected issue: %+v", issue)
+			}
 		}
 	}
 }

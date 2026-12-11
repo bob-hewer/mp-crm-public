@@ -112,11 +112,12 @@ func (r *RecordRepository) WithRolePublication(publish func(context.Context) err
 }
 
 type recordTx struct {
-	rolePublisher bool
-	pendingRoles  bool
-	replayKey     string
-	rules         records.GraphRules
-	afterCommit   []func()
+	rolePublisher        bool
+	pendingRoles         bool
+	deferRolePublication bool
+	replayKey            string
+	rules                records.GraphRules
+	afterCommit          []func()
 	pgx.Tx
 	ctx context.Context
 	*recordModel
@@ -155,7 +156,7 @@ func (r *RecordRepository) runOnce(ctx context.Context, p iam.Principal, op func
 		for _, notify := range t.afterCommit {
 			notify()
 		}
-		if t.pendingRoles {
+		if t.pendingRoles && !t.deferRolePublication {
 			if err := r.publishRoles(ctx); err != nil {
 				return &rolePublicationError{cause: err}
 			}
@@ -321,8 +322,7 @@ func (r *RecordRepository) Delete(ctx context.Context, p iam.Principal, object, 
 	})
 }
 func (t *recordTx) checkVersion(ref records.Ref, expected int64) error {
-	var got int64
-	err := t.QueryRow(t.ctx, "SELECT l.version FROM "+lifecycle+" l JOIN "+objectTable(ref.Object)+" o USING(id) WHERE o.id=$1 AND l.deleted_at IS NULL FOR UPDATE OF l", ref.ID).Scan(&got)
+	got, err := t.recordVersion(ref, true)
 	if err != nil {
 		return err
 	}
@@ -330,6 +330,16 @@ func (t *recordTx) checkVersion(ref records.Ref, expected int64) error {
 		return records.ErrVersionConflict
 	}
 	return nil
+}
+
+func (t *recordTx) recordVersion(ref records.Ref, lock bool) (int64, error) {
+	stmt := "SELECT l.version FROM " + lifecycle + " l JOIN " + objectTable(ref.Object) + " o USING(id) WHERE o.id=$1 AND l.deleted_at IS NULL"
+	if lock {
+		stmt += " FOR UPDATE OF l"
+	}
+	var version int64
+	err := t.QueryRow(t.ctx, stmt, ref.ID).Scan(&version)
+	return version, err
 }
 func (t *recordTx) audit(ref records.Ref) error {
 	_, err := t.Exec(t.ctx, "UPDATE "+objectTable(ref.Object)+" SET "+attr("updatedAt")+"=transaction_timestamp(),"+attr("updatedById")+"=$2 WHERE id=$1", ref.ID, t.actor.SubjectID)

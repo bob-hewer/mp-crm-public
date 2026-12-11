@@ -75,31 +75,42 @@ func validateSettingDeclarations(settings map[string]SettingDefinition) error {
 func validateSetting(declared map[string]SettingDefinition, name string, value any) error {
 	decl, ok := declared[name]
 	if !ok {
-		return fmt.Errorf("field type has no such setting")
+		return InvalidSetting("unknown_setting", nil, fmt.Errorf("field type has no such setting"))
 	}
 	switch decl.Kind {
 	case "text":
 		v, ok := value.(string)
 		if !ok {
-			return fmt.Errorf("expected text")
+			return expectedSettingType("text", fmt.Errorf("expected text"))
 		}
 		if len(decl.Choices) > 0 && !slices.Contains(decl.Choices, v) {
-			return fmt.Errorf("value is outside the declared choices")
+			return InvalidSetting("invalid_choice", nil, fmt.Errorf("value is outside the declared choices"))
 		}
 	case "integer":
 		v, ok := value.(json.Number)
 		if !ok {
-			return fmt.Errorf("expected integer")
+			return expectedSettingType("integer", fmt.Errorf("expected integer"))
 		}
 		n, err := v.Int64()
 		if err != nil {
-			return fmt.Errorf("expected signed 64-bit integer")
+			return expectedSettingType("integer", fmt.Errorf("expected signed 64-bit integer"))
 		}
 		if !withinBounds(n, decl) {
-			return fmt.Errorf("value is outside the declared range")
+			params := map[string]any{}
+			if decl.Minimum != nil {
+				params["min"] = *decl.Minimum
+			}
+			if decl.Maximum != nil {
+				params["max"] = *decl.Maximum
+			}
+			code := "invalid_choice"
+			if !withinBounds(n, decl) {
+				code = "value_out_of_range"
+			}
+			return InvalidSetting(code, params, fmt.Errorf("value is outside the declared range"))
 		}
 		if len(decl.IntegerChoices) > 0 && !slices.Contains(decl.IntegerChoices, n) {
-			return fmt.Errorf("value is outside the declared choices")
+			return InvalidSetting("invalid_choice", nil, fmt.Errorf("value is outside the declared choices"))
 		}
 	case "decimalBound":
 		switch v := value.(type) {
@@ -113,12 +124,12 @@ func validateSetting(declared map[string]SettingDefinition, name string, value a
 		}
 	case "boolean":
 		if _, ok := value.(bool); !ok {
-			return fmt.Errorf("expected boolean")
+			return expectedSettingType("boolean", fmt.Errorf("expected boolean"))
 		}
 	case "textList":
 		items, ok := value.([]any)
 		if !ok {
-			return fmt.Errorf("expected a list of strings")
+			return expectedSettingType("array", fmt.Errorf("expected a list of strings"))
 		}
 		seen := make(map[string]bool, len(items))
 		for i, item := range items {
@@ -127,7 +138,7 @@ func validateSetting(declared map[string]SettingDefinition, name string, value a
 				return AtSourcePath(fmt.Sprintf("/%d", i), fmt.Errorf("expected nonempty string"))
 			}
 			if seen[s] {
-				return fmt.Errorf("%w: expected distinct strings", ambiguousSource)
+				return InvalidSetting("duplicate_member", nil, fmt.Errorf("%w: expected distinct strings", ambiguousSource))
 			}
 			seen[s] = true
 		}

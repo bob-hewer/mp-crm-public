@@ -4,10 +4,12 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/rsa"
+	"crypto/sha256"
 	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"io"
 	"maps"
 	"net/http"
@@ -84,6 +86,75 @@ func TestLocalPurposesAndProbe(t *testing.T) {
 	}
 	if got := readData(t, filepath.Join(d.LocalRoot, c.Root, objectKey)); got != "fixture bytes\x00" {
 		t.Fatal("cancelled write replaced stored file")
+	}
+}
+
+// Embed the unused repository methods so the test exercises the actual transfer
+// and failover service without requiring a storage database.
+type localDownloadStore struct {
+	storage.Repository
+	file    storage.File
+	missing []string
+}
+
+func (s *localDownloadStore) GetFile(context.Context, string) (storage.File, error) {
+	return s.file, nil
+}
+
+func (s *localDownloadStore) GetConnection(_ context.Context, id string) (storage.Connection, error) {
+	return storage.Connection{ID: id, Config: storage.Config{Type: "local", Root: id}}, nil
+}
+
+func (s *localDownloadStore) MarkMissing(_ context.Context, _ string, target string) (bool, error) {
+	s.missing = append(s.missing, target)
+	return true, nil
+}
+
+type failingStagingLocal struct{ Local }
+
+func (d failingStagingLocal) Get(ctx context.Context, c storage.Config, key, path string) error {
+	// Replacing the staged placeholder with a directory makes the final rename
+	// fail after the real Local adapter has read all source bytes.
+	if err := os.Remove(path); err != nil {
+		return err
+	}
+	if err := os.Mkdir(path, 0700); err != nil {
+		return err
+	}
+	defer os.Remove(path)
+	return d.Local.Get(ctx, c, key, path)
+}
+
+func TestDownloadStagingFailureLeavesLocalCopiesReady(t *testing.T) {
+	const payload = "intact copy"
+	d := Local{LocalRoot: t.TempDir()}
+	repo := &localDownloadStore{file: storage.File{
+		ID: strings.TrimPrefix(objectKey, "files/"), Purpose: "files", Size: int64(len(payload)),
+		SHA256:    fmt.Sprintf("%x", sha256.Sum256([]byte(payload))),
+		PrimaryID: "primary", ReplicaID: "replica", PrimaryReady: true, ReplicaReady: true,
+	}}
+	src := fixtureFile(t, payload)
+	for _, id := range []string{repo.file.PrimaryID, repo.file.ReplicaID} {
+		c, err := repo.GetConnection(t.Context(), id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := d.Put(t.Context(), c.Config, objectKey, src); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	svc := storage.NewService(repo, failingStagingLocal{d}, nil)
+	if _, body, err := svc.Download(t.Context(), "files", repo.file.ID); body != nil || !errors.Is(err, storage.ErrUnavailable) {
+		t.Fatalf("download through failed staging: %v, %v", body, err)
+	}
+	if len(repo.missing) != 0 {
+		t.Fatalf("staging failure queued repair for healthy copies: %v", repo.missing)
+	}
+	for _, id := range []string{repo.file.PrimaryID, repo.file.ReplicaID} {
+		if got := readData(t, filepath.Join(d.LocalRoot, id, objectKey)); got != payload {
+			t.Fatalf("copy %s changed: %q", id, got)
+		}
 	}
 }
 

@@ -53,11 +53,11 @@ func Compile(input Definitions) (*Catalog, error) {
 		object := defs.Objects[name]
 		installTitle(&object, defs.FieldTypes)
 		if err := installAudit(&object); err != nil {
-			return nil, fmt.Errorf("object %q: %w", name, err)
+			return nil, AtObjectSource(name, err)
 		}
 		attrs, err := compileObject(defs, object)
 		if err != nil {
-			return nil, fmt.Errorf("object %q: %w", name, err)
+			return nil, AtObjectSource(name, err)
 		}
 		defs.Objects[name] = object
 		attributes[name] = attrs
@@ -251,7 +251,9 @@ func installAudit(o *Object) error {
 func compileObject(d Definitions, o Object) ([]Attribute, error) {
 	if err := normalizeSettings(o.Settings, func(key string, value any) error {
 		if _, known := baseObjectSettings[key]; known {
-			return validateSetting(baseObjectSettings, key, value)
+			if err := validateSetting(baseObjectSettings, key, value); err != nil {
+				return prefixSourcePath("/settings/"+escapePointer(key), err)
+			}
 		}
 		return nil
 	}); err != nil {
@@ -273,11 +275,17 @@ func compileObject(d Definitions, o Object) ([]Attribute, error) {
 		if !ok {
 			return nil, fmt.Errorf("field %q references unknown field type %q", key, field.Type)
 		}
-		if err := normalizeSettings(field.Settings, func(setting string, value any) error { return validateSetting(ft.Settings, setting, value) }); err != nil {
-			return nil, fmt.Errorf("field %q: %w", key, err)
+		settingsPath := "/fields/" + escapePointer(key) + "/settings"
+		if err := normalizeSettings(field.Settings, func(setting string, value any) error {
+			if err := validateSetting(ft.Settings, setting, value); err != nil {
+				return prefixSourcePath(settingsPath+"/"+escapePointer(setting), err)
+			}
+			return nil
+		}); err != nil {
+			return nil, err
 		}
 		if err := validateValueLimits(field, ft); err != nil {
-			return nil, fmt.Errorf("field %q: %w", key, err)
+			return nil, prefixSourcePath(settingsPath, err)
 		}
 		if err := validateRelation(d.Objects, o.Relations, key, ft.Relation); err != nil {
 			return nil, fmt.Errorf("field %q: %w", key, err)

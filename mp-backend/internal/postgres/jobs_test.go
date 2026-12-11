@@ -216,7 +216,7 @@ func TestJobsHeartbeatAndFairDispatchWhileDomainEffectsAreLocked(t *testing.T) {
 			if finish {
 				return other.Finish(ctx, j, jobs.Step{Done: true})
 			}
-			return other.Fail(ctx, j, 0, true, "permanent_failure")
+			return other.Fail(ctx, j, 0, true, jobs.Failure{Code: "permanent_failure"})
 		})
 		var pgErr *pgconn.PgError
 		if !errors.As(err, &pgErr) || pgErr.Code != "55P03" {
@@ -276,7 +276,7 @@ func TestJobsFirstLaneIsReusedAndFailurePreservesHistory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = r.Fail(ctx, a, time.Hour, false, "handler_failed"); err != nil {
+	if err = r.Fail(ctx, a, time.Hour, false, jobs.Failure{Code: "handler_failed"}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = r.Claim(ctx, []string{"retry"}, time.Minute); !errors.Is(err, jobs.ErrEmpty) {
@@ -289,7 +289,7 @@ func TestJobsFirstLaneIsReusedAndFailurePreservesHistory(t *testing.T) {
 	if err != nil || b.Attempts != 2 {
 		t.Fatal(b, err)
 	}
-	if err = r.Fail(ctx, b, 0, true, "retry_exhausted"); err != nil {
+	if err = r.Fail(ctx, b, 0, true, jobs.Failure{Code: "retry_exhausted"}); err != nil {
 		t.Fatal(err)
 	}
 	got, err := r.GetJob(ctx, a.ID)
@@ -528,7 +528,7 @@ func TestJobsRetainImportInputOnlyUntilTerminalTransition(t *testing.T) {
 			return j
 		}
 		j := claim()
-		if err = r.Fail(ctx, j, 0, false, jobs.FailureHandler); err != nil {
+		if err = r.Fail(ctx, j, 0, false, jobs.Failure{Code: jobs.FailureHandler}); err != nil {
 			t.Fatal(err)
 		}
 		check(true)
@@ -541,7 +541,7 @@ func TestJobsRetainImportInputOnlyUntilTerminalTransition(t *testing.T) {
 		if succeed {
 			err = r.Finish(ctx, j, jobs.Step{Done: true, Processed: 1})
 		} else {
-			err = r.Fail(ctx, j, 0, true, jobs.FailurePermanent)
+			err = r.Fail(ctx, j, 0, true, jobs.Failure{Code: jobs.FailurePermanent})
 		}
 		if err != nil {
 			t.Fatal(err)

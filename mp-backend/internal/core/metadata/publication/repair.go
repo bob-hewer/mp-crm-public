@@ -12,6 +12,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"mpcrm/internal/core/fieldtypes"
 	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/utils/jsonutil"
 )
@@ -34,9 +35,14 @@ func (s *sources) repair() error {
 			log.Print("metadata publication: source repair rejected reason=unlocated_error")
 			return err
 		}
+		var location *metadata.SourcePathError
+		part := ""
+		if errors.As(file.Err, &location) {
+			part = location.Path
+		}
 		reject := func(reason string) error {
 			// Do not log validator errors: they can include manually submitted values.
-			log.Printf("metadata publication: source repair rejected file=%q reason=%s", file.File, reason)
+			log.Printf("metadata publication: source repair rejected file=%q pointer=%q reason=%s", file.File, part, reason)
 			return err
 		}
 		if errors.Is(err, metadata.ErrUnsupportedFormat) {
@@ -61,11 +67,6 @@ func (s *sources) repair() error {
 		repaired, repairErr := repairPiece(file.File, raw, prior, file.Err)
 		if repairErr != nil || bytes.Equal(repaired, raw) {
 			return reject("no_unambiguous_fragment")
-		}
-		var location *metadata.SourcePathError
-		part := ""
-		if errors.As(file.Err, &location) {
-			part = location.Path
 		}
 		// Quote paths so a malformed property cannot inject another process-log line.
 		log.Printf("metadata publication: proposed repair from accepted file=%q pointer=%q", file.File, part)
@@ -102,7 +103,7 @@ func repairPiece(file string, raw, prior []byte, cause error) ([]byte, error) {
 		return nil, err
 	}
 	var pe *metadata.SourcePathError
-	if !errors.As(cause, &pe) || !strings.HasPrefix(pe.Path, "/") {
+	if !errors.As(cause, &pe) || !pe.Repairable() || !strings.HasPrefix(pe.Path, "/") {
 		return nil, errAmbiguousPiece
 	}
 	if oldFormat != format && !(oldFormat == 2 && format == 1 && pe.Path == "/FormatVersion") {
@@ -123,14 +124,14 @@ func repairPiece(file string, raw, prior []byte, cause error) ([]byte, error) {
 		}
 		parts[i] = strings.ReplaceAll(strings.ReplaceAll(s, "~1", "/"), "~0", "~")
 	}
-	result, err := restoreMember(now, old, true, parts)
+	result, err := restoreMember(now, old, true, parts, pe.ArrayItemKeys, 0)
 	if err != nil {
 		return nil, err
 	}
 	return json.Marshal(result)
 }
 
-func restoreMember(now, prior any, hasPrior bool, parts []string) (any, error) {
+func restoreMember(now, prior any, hasPrior bool, parts []string, arrayKeys map[int]string, depth int) (any, error) {
 	key := parts[0]
 	switch n := now.(type) {
 	case map[string]any:
@@ -157,7 +158,7 @@ func restoreMember(now, prior any, hasPrior bool, parts []string) (any, error) {
 			if !exists {
 				return nil, errAmbiguousPiece
 			}
-			v, err := restoreMember(current, old, ok, parts[1:])
+			v, err := restoreMember(current, old, ok, parts[1:], arrayKeys, depth+1)
 			if err != nil {
 				return nil, err
 			}
@@ -176,16 +177,11 @@ func restoreMember(now, prior any, hasPrior bool, parts []string) (any, error) {
 			if !ok {
 				return nil, errAmbiguousPiece
 			}
-			// Positions cannot safely identify an item after an insertion or a move
-			// across arrays of different lengths. Only a clear append has no prior.
-			if len(n) != len(o) && (index < len(o) || len(n) < len(o) || !reflect.DeepEqual(n[:len(o)], o)) {
-				return nil, errAmbiguousPiece
-			}
 		}
-		var old any
-		present := index < len(o)
-		if present {
-			old = o[index]
+		itemKey := arrayKeys[depth]
+		old, present, err := priorArrayItem(n, o, index, itemKey)
+		if err != nil {
+			return nil, err
 		}
 		if len(parts) == 1 {
 			if !present {
@@ -196,9 +192,12 @@ func restoreMember(now, prior any, hasPrior bool, parts []string) (any, error) {
 			}
 			n[index] = old
 		} else {
-			v, err := restoreMember(n[index], old, present, parts[1:])
+			v, err := restoreMember(n[index], old, present, parts[1:], arrayKeys, depth+1)
 			if err != nil {
 				return nil, err
+			}
+			if itemKey == "" && present && !reflect.DeepEqual(v, old) {
+				return nil, errAmbiguousPiece
 			}
 			n[index] = v
 		}
@@ -206,4 +205,58 @@ func restoreMember(now, prior any, hasPrior bool, parts []string) (any, error) {
 	default:
 		return nil, errAmbiguousPiece
 	}
+}
+
+func priorArrayItem(current, prior []any, index int, key string) (any, bool, error) {
+	if key != "" {
+		identity := arrayItemKey(current[index], key)
+		if identity == "" || !uniqueArrayKeys(current, key) || !uniqueArrayKeys(prior, key) {
+			return nil, false, errAmbiguousPiece
+		}
+		for _, item := range prior {
+			if arrayItemKey(item, key) == identity {
+				return item, true, nil
+			}
+		}
+		return nil, false, errAmbiguousPiece
+	}
+	// A positional repair requires the other items to agree, or an unchanged
+	// prefix proving the damaged item was appended after all accepted items.
+	if len(current) == len(prior) && slices.EqualFunc(current[:index], prior[:index], reflect.DeepEqual) &&
+		slices.EqualFunc(current[index+1:], prior[index+1:], reflect.DeepEqual) {
+		return prior[index], true, nil
+	}
+	if index >= len(prior) && slices.EqualFunc(current[:len(prior)], prior, reflect.DeepEqual) {
+		return nil, false, nil
+	}
+	return nil, false, errAmbiguousPiece
+}
+
+func uniqueArrayKeys(items []any, member string) bool {
+	seen := make(map[string]bool, len(items))
+	for _, item := range items {
+		key := arrayItemKey(item, member)
+		if key == "" || seen[key] {
+			return false
+		}
+		seen[key] = true
+	}
+	return true
+}
+
+func arrayItemKey(item any, member string) string {
+	obj, _ := item.(map[string]any)
+	key, _ := obj[member].(string)
+	if member == "key" {
+		if shorthand, ok := item.(string); ok {
+			key = shorthand
+		}
+		if !fieldtypes.ValidOption(key) {
+			return ""
+		}
+	}
+	if strings.TrimSpace(key) == "" {
+		return ""
+	}
+	return key
 }

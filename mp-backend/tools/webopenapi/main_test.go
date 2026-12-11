@@ -85,7 +85,8 @@ func TestStorageAndJobDocumentsExposePublicWireTypes(t *testing.T) {
 		t.Fatal(got)
 	}
 	for _, test := range []struct{ path, method, field, want string }{
-		{"/jobs", "get", "responses", "JobRun"}, {"/jobs/{id}/result", "get", "responses", "JobResultPage"},
+		{"/jobs", "get", "responses", "OwnedJobRun"}, {"/jobs/{id}", "get", "responses", "OwnedJobRun"},
+		{"/admin/jobs/runs", "get", "responses", "JobRun"}, {"/admin/metadata", "post", "responses", "MetadataChangeError"}, {"/jobs/{id}/result", "get", "responses", "JobResultPage"},
 		{"/jobs/imports", "post", "requestBody", "application/x-ndjson"}, {"/jobs/imports", "post", "requestBody", "ImportInput"}, {"/jobs/exports", "post", "responses", "Location"},
 		{"/admin/storage/connections", "post", "requestBody", "StorageConnectionInput"}, {"/admin/storage/connections", "get", "responses", "StorageConnection"},
 		{"/admin/storage/folders/list", "post", "responses", "StorageFolderPage"}, {"/admin/storage/folders/create", "post", "requestBody", "StorageFolderCreate"},
@@ -96,6 +97,15 @@ func TestStorageAndJobDocumentsExposePublicWireTypes(t *testing.T) {
 		}
 	}
 	schemas := doc["components"].(map[string]map[string]obj)["schemas"]
+	if got := dump(schemas["OwnedJobRun"]); !strings.Contains(got, "ImportRowFailure") || strings.Contains(dump(schemas["JobRun"]), "rowFailure") {
+		t.Fatalf("wrong owner-only diagnostic schema: %s", got)
+	}
+	if got := dump(schemas["Draft"]); !strings.Contains(got, "DraftVersionConflict") {
+		t.Fatalf("draft lacks its version conflict schema: %s", got)
+	}
+	if got := dump(schemas["MetadataChangeError"]); !strings.Contains(got, "MetadataIssue") {
+		t.Fatalf("metadata change error lacks its issue schema: %s", got)
+	}
 	for _, name := range []string{"JobRun", "JobSchedule", "StorageConnection"} {
 		props := schemas[name]["properties"].(obj)
 		for _, private := range []string{"options", "payload", "checkpoint", "token"} {

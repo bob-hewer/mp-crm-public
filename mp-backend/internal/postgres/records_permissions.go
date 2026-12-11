@@ -124,6 +124,25 @@ func (t *recordTx) readableTarget(ref records.Ref) error {
 	return t.requireActive(ref)
 }
 
+func (t *recordTx) checkReadableTargets(object string, ids []string) error {
+	if err := t.allow(object, "read"); err != nil {
+		return err
+	}
+	args := []any{ids, object}
+	scope := t.scopeFilter(object, t.decisions[object], "read", &args)
+	stmt := "SELECT count(*) FROM " + objectTable(object) + " o JOIN " + accountIdentities +
+		" i ON i.id=o.id AND i.object_key=$2 LEFT JOIN " + lifecycle +
+		" l ON l.id=o.id WHERE o.id=ANY($1::text[]::uuid[]) AND " + activeClause(object) + " AND " + scope
+	var count int
+	if err := t.QueryRow(t.ctx, stmt, args...).Scan(&count); err != nil {
+		return err
+	}
+	if count != len(ids) {
+		return records.ErrNotFound
+	}
+	return nil
+}
+
 // A configured ownership relation is an assignment. The normal create/update
 // checks on the object, row and attributes still apply to every relation.
 func (t *recordTx) checkRelationMutation(ep endpoint) error {

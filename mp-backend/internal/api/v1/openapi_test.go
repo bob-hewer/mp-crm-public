@@ -138,9 +138,13 @@ func TestOpenAPIDescribesEveryPublicOperation(t *testing.T) {
 		}
 	}
 	schemas := objectAt(t, doc, "components", "schemas")
-	for name, required := range map[string][]any{"Record": {"id", "version", "values"}, "Draft": {"id", "revision", "values"}, "SaveDraft": {"revision"}, "PatchDraft": {"revision", "values"}, "RelatedRecord": {"id", "object", "values"}, "SetRelation": {"version", "values"}, "UpdateRecord": {"version", "values"}} {
+	for name, required := range map[string][]any{"Record": {"id", "version", "values"}, "Draft": {"id", "revision", "values"}, "DraftVersionConflict": {"object", "id", "expectedVersion", "currentVersion"}, "SaveDraft": {"revision"}, "PatchDraft": {"revision", "values"}, "RelatedRecord": {"id", "object", "values"}, "SetRelation": {"version", "values"}, "UpdateRecord": {"version", "values"}} {
 		if s := objectAt(t, schemas, name); !reflect.DeepEqual(s["required"], required) || s["additionalProperties"] != false {
 			t.Errorf("wrong %s schema", name)
 		}
 	}
+	if conflict := objectAt(t, schemas, "Draft", "properties", "conflicts", "items"); conflict["$ref"] != "#/components/schemas/DraftVersionConflict" {
+		t.Errorf("Draft conflicts have the wrong schema: %v", conflict)
+	}
+
 }

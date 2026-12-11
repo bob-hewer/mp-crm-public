@@ -6,18 +6,34 @@ import (
 )
 
 // A relationship between multiple inputs (such as duplicate option IDs) has no
-// single invalid member. Keep its diagnostic, but never guess a repair address.
+// single invalid member. Its diagnostic can identify the enclosing setting.
 var ambiguousSource = errors.New("ambiguous metadata input")
 
 func prefixSourcePath(prefix string, err error) error {
-	if errors.Is(err, ambiguousSource) {
-		return err
-	}
 	var at *SourcePathError
 	if errors.As(err, &at) {
-		return AtSourcePath(prefix+at.Path, at.Err)
+		path := &SourcePathError{Path: prefix + at.Path, Err: at.Err}
+		if len(at.ArrayItemKeys) > 0 {
+			path.ArrayItemKeys = make(map[int]string, len(at.ArrayItemKeys))
+			depth := strings.Count(prefix, "/")
+			for index, key := range at.ArrayItemKeys {
+				path.ArrayItemKeys[depth+index] = key
+			}
+		}
+		return path
 	}
 	return AtSourcePath(prefix, err)
+}
+
+func sourceArrayIndex(prefix string, itemKey string, err error) error {
+	index := prefixSourcePath(prefix, err)
+	if path, ok := index.(*SourcePathError); ok && itemKey != "" {
+		if path.ArrayItemKeys == nil {
+			path.ArrayItemKeys = map[int]string{}
+		}
+		path.ArrayItemKeys[0] = itemKey
+	}
+	return index
 }
 
 // Grant deltas are validated using UUID-based flat keys. Restore the authored

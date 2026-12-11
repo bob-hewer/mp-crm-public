@@ -51,7 +51,7 @@ func DecodeSourceFile(file string, raw []byte) (map[string]any, int, uint16, err
 	}
 	format, err := SourceFormat(file, doc)
 	if err != nil {
-		return nil, 0, 0, err
+		return nil, 0, 0, AtSourcePath("/FormatVersion", InvalidSetting("unsupported_format", nil, err))
 	}
 	var rev uint64
 	if v, ok := doc["RevisionVersion"]; ok {
@@ -60,7 +60,7 @@ func DecodeSourceFile(file string, raw []byte) (map[string]any, int, uint16, err
 			rev, err = strconv.ParseUint(string(n), 10, 16)
 		}
 		if !ok || err != nil || rev == 0 {
-			return nil, 0, 0, AtSourcePath("/RevisionVersion", errors.New("expected an integer between 1 and 65535"))
+			return nil, 0, 0, AtSourcePath("/RevisionVersion", InvalidSetting("value_out_of_range", map[string]any{"min": 1, "max": 65535}, errors.New("expected an integer between 1 and 65535")))
 		}
 	}
 	delete(doc, "RevisionVersion")
@@ -74,11 +74,16 @@ var ErrUnsupportedFormat = errors.New("unsupported metadata FormatVersion")
 type SourcePathError struct {
 	Path string
 	Err  error
+
+	// ArrayItemKeys records the declared identifier at each indexed segment
+	// of Path. A list without a declaration has no stable item key.
+	ArrayItemKeys map[int]string
 }
 
 func (e *SourcePathError) Error() string        { return e.Path + ": " + e.Err.Error() }
 func (e *SourcePathError) Unwrap() error        { return e.Err }
-func AtSourcePath(path string, err error) error { return &SourcePathError{path, err} }
+func (e *SourcePathError) Repairable() bool     { return !errors.Is(e.Err, ambiguousSource) }
+func AtSourcePath(path string, err error) error { return &SourcePathError{Path: path, Err: err} }
 
 type SourceFileError struct {
 	File string

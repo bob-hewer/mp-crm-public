@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"crypto/rand"
+	"encoding/json"
 	"errors"
 	"time"
 
@@ -118,17 +119,35 @@ func (r *JobRepository) Finish(ctx context.Context, j jobs.Job, step jobs.Step) 
 // FinishJobTx commits progress within the caller's transaction, including
 // domain writes that must become visible at exactly the same checkpoint.
 func FinishJobTx(ctx context.Context, tx pgx.Tx, j jobs.Job, step jobs.Step) error {
-	if (step.Done && !step.NotBefore.IsZero()) || step.Processed < 0 || !validJobJSON(step.Checkpoint) || !validJobJSON(step.Result) {
-		return jobs.ErrInvalid
+	if err := reserveJobFinish(ctx, tx, j); err != nil {
+		return err
 	}
+	return finishReservedJobTx(ctx, tx, j, step)
+}
+
+// Reserve a live lease exclusively before processing a database-only step.
+// The claimant must keep this lock through the effects and checkpoint commit.
+func reserveJobFinish(ctx context.Context, tx pgx.Tx, j jobs.Job) error {
 	if !identity.Valid(j.ID) || j.Token == "" {
 		return jobs.ErrLeaseLost
 	}
+	var held bool
+	err := tx.QueryRow(ctx, ownsJob+`SELECT true FROM owned`, j.ID, j.Token).Scan(&held)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return jobs.ErrLeaseLost
+	}
+	return err
+}
+
+func finishReservedJobTx(ctx context.Context, tx pgx.Tx, j jobs.Job, step jobs.Step) error {
+	if (step.Done && !step.NotBefore.IsZero()) || step.Processed < 0 || !validJobJSON(step.Checkpoint) || !validJobJSON(step.Result) {
+		return jobs.ErrInvalid
+	}
 	// A checkpoint yields the lane. Its due time moves to the back of the ready
 	// work, and the next step starts with its own attempt budget.
-	tag, err := tx.Exec(ctx, ownsJob+`UPDATE mpcrm_jobs.jobs SET state=CASE WHEN $3 THEN 'succeeded' ELSE 'queued' END,processed=processed+$4,checkpoint=coalesce($5::json,checkpoint),
+	tag, err := tx.Exec(ctx, `UPDATE mpcrm_jobs.jobs SET state=CASE WHEN $3 THEN 'succeeded' ELSE 'queued' END,processed=processed+$4,checkpoint=coalesce($5::json,checkpoint),
    due=greatest(clock_timestamp(),$6::timestamptz),lease_until=NULL,token=NULL,queue_id=CASE WHEN $3 THEN queue_id END,attempts=CASE WHEN $3 THEN attempts ELSE 0 END
-   WHERE id=(SELECT id FROM owned) AND token=$2 AND lease_until>clock_timestamp()`, j.ID, j.Token, step.Done, step.Processed, step.Checkpoint, requestedStart(step.NotBefore))
+   WHERE id=$1 AND token=$2 AND state='running'`, j.ID, j.Token, step.Done, step.Processed, step.Checkpoint, requestedStart(step.NotBefore))
 	if err != nil {
 		return jobError(err)
 	}
@@ -156,8 +175,8 @@ func discardTerminalImport(ctx context.Context, tx pgx.Tx, id string) error {
 	return err
 }
 
-func (r *JobRepository) Fail(ctx context.Context, j jobs.Job, delay time.Duration, terminal bool, code string) error {
-	if !jobs.ValidFailureCode(code) {
+func (r *JobRepository) Fail(ctx context.Context, j jobs.Job, delay time.Duration, terminal bool, failure jobs.Failure) error {
+	if !jobs.ValidFailureCode(failure.Code) {
 		return jobs.ErrInvalid
 	}
 	if delay < 0 {
@@ -166,10 +185,23 @@ func (r *JobRepository) Fail(ctx context.Context, j jobs.Job, delay time.Duratio
 	if !identity.Valid(j.ID) || j.Token == "" {
 		return jobs.ErrLeaseLost
 	}
+	var detail json.RawMessage
+	if row := failure.Row; row != nil {
+		if !terminal || j.Group != bulk.Group || j.Kind != bulk.ImportKind || row.Row < 1 {
+			return jobs.ErrInvalid
+		}
+		raw, err := json.Marshal(row)
+		if err != nil || len(raw) > maxRowFailureJSON {
+			// Even oversized validation details must not prevent acknowledging
+			// a failed job or discard its source position.
+			raw, _ = json.Marshal(jobs.RowFailure{Row: row.Row})
+		}
+		detail = raw
+	}
 	return pgx.BeginFunc(ctx, r.db, func(tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx, ownsJob+`UPDATE mpcrm_jobs.jobs SET state=CASE WHEN $3 THEN 'failed' ELSE 'queued' END,
-  last_error=$5,last_failure_at=clock_timestamp(),due=clock_timestamp()+$4::interval,lease_until=NULL,token=NULL,queue_id=CASE WHEN $3 THEN queue_id END
-  WHERE id=(SELECT id FROM owned) AND token=$2 AND lease_until>clock_timestamp()`, j.ID, j.Token, terminal, delay, code)
+  last_error=$5,row_failure=$6,last_failure_at=clock_timestamp(),due=clock_timestamp()+$4::interval,lease_until=NULL,token=NULL,queue_id=CASE WHEN $3 THEN queue_id END
+  WHERE id=(SELECT id FROM owned) AND token=$2 AND lease_until>clock_timestamp()`, j.ID, j.Token, terminal, delay, failure.Code, detail)
 		if err != nil {
 			return err
 		}

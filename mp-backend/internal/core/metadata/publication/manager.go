@@ -246,7 +246,7 @@ func invalidChange(err error) error {
 	if errors.Is(err, metadata.ErrChangeForbidden) {
 		return err
 	}
-	return fmt.Errorf("%w: %v", metadata.ErrInvalidChange, err)
+	return fmt.Errorf("%w: %w", metadata.ErrInvalidChange, err)
 }
 
 func (s *Service) save(ctx context.Context, src sources, expected string, changes Changes, publishAuthorized func(*metadata.Catalog, string) error) (string, error) {

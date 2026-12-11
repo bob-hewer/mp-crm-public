@@ -182,3 +182,37 @@ func TestGraphSaveIncludesDraftAddedByRule(t *testing.T) {
 		t.Fatal("incomplete committed graph")
 	}
 }
+
+func TestGraphSingleReplacementCanBeClearedFromInverse(t *testing.T) {
+	repo, _, admin := recordFixture(t, fstest.MapFS{
+		"definition/objects/Container.json": {Data: []byte(`{"fields":{"items":{"type":"relation_many"}},"relations":{"items":{"targets":["Item"],"inverseOf":"owner"}}}`)},
+		"definition/objects/Item.json":      {Data: []byte(`{"fields":{"owner":{"type":"relation"},"peer":{"type":"relation"}},"relations":{"owner":{"targets":["Container"]},"peer":{"targets":["Container"]}}}`)},
+	})
+	a := fCreate(t, repo, admin, "Container", map[string]any{"name": "original"})
+	b := fCreate(t, repo, admin, "Container", map[string]any{"name": "replacement"})
+	item := fCreate(t, repo, admin, "Item", map[string]any{"name": "item", "ownerId": a.ID, "peerId": b.ID})
+	graph, err := records.NewGraph(repo.snapshot(), "Item", item)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := graph.Track("Container", b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := graph.Root().Ref()
+	if err := graph.EditMembership(root, "owner", other.Ref(), true); err != nil {
+		t.Fatal(err)
+	}
+	if err := graph.EditMembership(other.Ref(), "items", root, false); err != nil {
+		t.Fatal(err)
+	}
+	if links, err := graph.Links(root, "owner"); err != nil || len(links) != 0 {
+		t.Fatalf("projected owner = %v, %v", links, err)
+	}
+	if err := graph.Save(t.Context(), admin, repo); err != nil {
+		t.Fatal(err)
+	}
+	if graph.Root().Current()["ownerId"] != nil {
+		t.Fatal("the previous owner was restored")
+	}
+}

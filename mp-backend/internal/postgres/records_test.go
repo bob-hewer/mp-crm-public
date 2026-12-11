@@ -290,3 +290,76 @@ func TestGraphUpdateReleasesUniqueValueForNewRelatedRow(t *testing.T) {
 		t.Fatal(linked, err)
 	}
 }
+
+func TestGraphBatchesRelationTargetReadsAndEdgeWrites(t *testing.T) {
+	repo, pool, p := recordFixture(t, fstest.MapFS{
+		"definition/objects/Note.json": {Data: []byte(`{"fields":{"links":{"type":"relation_many"}},"relations":{"links":{"targets":["Note"]}}}`)},
+	})
+	ctx := t.Context()
+	links := make([]any, 100)
+	for i := range links {
+		target, err := repo.Create(ctx, p, "Note", records.Change{Values: map[string]any{"name": "target"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		links[i] = map[string]any{"id": target.ID}
+	}
+	cfg := pool.Config()
+	counter := new(countRecordQueries)
+	cfg.ConnConfig.Tracer = counter
+	tracePool, err := pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tracePool.Close()
+	writer := (&Service{sessionPool: tracePool}).Records(repo.snapshot)
+	save := func(count int) int64 {
+		t.Helper()
+		counter.n.Store(0)
+		row, err := writer.Create(ctx, p, "Note", records.Change{Values: map[string]any{"name": "source", "links": links[:count]}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(row.Values["links"].([]any)) != count {
+			t.Fatalf("saved links = %v, want %d members", row.Values["links"], count)
+		}
+		return counter.n.Load()
+	}
+	one, hundred := save(1), save(100)
+	t.Logf("SQL queries for 1 link: %d; for 100 links: %d", one, hundred)
+	if hundred > one+4 {
+		t.Errorf("query count grows with link count")
+	}
+	incremental := func(count int) int64 {
+		t.Helper()
+		root, err := repo.Create(ctx, p, "Note", records.Change{Values: map[string]any{"name": "source for incremental edits"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		graph, err := records.NewGraph(repo.snapshot(), "Note", root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, raw := range links[:count] {
+			ref := records.Ref{Object: "Note", ID: raw.(map[string]any)["id"].(string)}
+			if err := graph.EditMembership(graph.Root().Ref(), "links", ref, true); err != nil {
+				t.Fatal(err)
+			}
+		}
+		counter.n.Store(0)
+		if err := graph.Save(ctx, p, writer); err != nil {
+			t.Fatal(err)
+		}
+		calls := counter.n.Load()
+		if got, err := graph.Links(graph.Root().Ref(), "links"); err != nil || len(got) != count {
+			t.Fatalf("incremental links = %v, %v, want %d members", got, err, count)
+		}
+		return calls
+	}
+	one, hundred = incremental(1), incremental(100)
+	t.Logf("SQL queries for 1 incremental edit: %d; for 100 edits: %d", one, hundred)
+	if hundred > one+4 {
+		t.Errorf("query count grows with incremental link edits")
+	}
+
+}

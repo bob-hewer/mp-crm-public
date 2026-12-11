@@ -23,6 +23,9 @@ func result(ctx context.Context, err error) error {
 	if errors.Is(err, storage.ErrTooLarge) {
 		return storage.ErrTooLarge
 	}
+	if errors.Is(err, storage.ErrLocalStaging) {
+		return storage.ErrLocalStaging
+	}
 	return storage.ErrUnavailable
 }
 
@@ -67,13 +70,42 @@ func download(ctx context.Context, valid error, key, destinationPath string, rea
 	// at its destination, even when a subprocess exits after writing some bytes.
 	dest, err := os.OpenRoot(filepath.Dir(destinationPath))
 	if err != nil {
-		return result(ctx, err)
+		return result(ctx, storage.ErrLocalStaging)
 	}
 	defer dest.Close()
+	var readErr error
 	err = atomicWrite(ctx, dest, filepath.Base(destinationPath), false, func(w io.Writer) error {
-		return read(ctx, purpose, id, w)
+		sink := &stagingWriter{dst: w}
+		readErr = read(ctx, purpose, id, sink)
+		if sink.failed {
+			// A provider subprocess may report only that streaming failed.
+			// The writer still knows whether the private destination caused it.
+			readErr = storage.ErrLocalStaging
+		}
+		return readErr
 	})
+	if err != nil && readErr == nil {
+		// The source completed (or never opened). Creating, closing or
+		// publishing the temporary file failed locally.
+		err = storage.ErrLocalStaging
+	}
 	return result(ctx, err)
+}
+
+type stagingWriter struct {
+	dst    io.Writer
+	failed bool
+}
+
+func (w *stagingWriter) Write(p []byte) (int, error) {
+	n, err := w.dst.Write(p)
+	// The wrapped writer enforces the size limit and observes cancellation.
+	// Neither signal is a failure of the local destination.
+	if err != nil && !errors.Is(err, storage.ErrTooLarge) &&
+		!errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
+		w.failed = true
+	}
+	return n, err
 }
 
 func probe(ctx context.Context, valid error, check func(context.Context) error) error {

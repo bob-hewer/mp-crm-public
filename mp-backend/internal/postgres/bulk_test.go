@@ -68,7 +68,7 @@ func TestBulkImportReplayAndExportCurrentGrants(t *testing.T) {
 	if _, err := svc.Import(ctx, j); !errors.Is(err, jobs.ErrPermanent) || !errors.Is(err, records.ErrForbidden) {
 		t.Fatal(err)
 	}
-	if err := dbJobs.Fail(ctx, j, 0, true, "permanent_failure"); err != nil {
+	if err := dbJobs.Fail(ctx, j, 0, true, jobs.Failure{Code: "permanent_failure"}); err != nil {
 		t.Fatal(err)
 	}
 	if rows, err := repo.List(ctx, actor, "Note", 100, 0); err != nil || len(rows) != 0 {
@@ -141,7 +141,7 @@ func TestBulkImportReplayAndExportCurrentGrants(t *testing.T) {
 		t.Fatal("revealed revoked data", got, err)
 	}
 	for _, old := range []jobs.Job{partial, complete} {
-		if err := dbJobs.Fail(ctx, old, 0, true, jobs.FailurePermanent); !errors.Is(err, jobs.ErrLeaseLost) {
+		if err := dbJobs.Fail(ctx, old, 0, true, jobs.Failure{Code: jobs.FailurePermanent}); !errors.Is(err, jobs.ErrLeaseLost) {
 			t.Fatal("stale worker could change progress", err)
 		}
 	}
@@ -156,7 +156,7 @@ func TestBulkImportReplayAndExportCurrentGrants(t *testing.T) {
 	if step, err := svc.Import(ctx, next); !errors.Is(err, jobs.ErrPermanent) || step.Committed {
 		t.Fatal("revoked import continued", step, err)
 	}
-	if err = dbJobs.Fail(ctx, next, 0, true, jobs.FailurePermanent); err != nil {
+	if err = dbJobs.Fail(ctx, next, 0, true, jobs.Failure{Code: jobs.FailurePermanent}); err != nil {
 		t.Fatal(err)
 	}
 	summary, err = dbJobs.GetJob(ctx, partial.ID)
@@ -245,4 +245,71 @@ func TestBulkCommitKeepsLaneDuringRecordTransaction(t *testing.T) {
 	if err != nil || len(rows) != 1 {
 		t.Fatal(len(rows), err)
 	}
+}
+
+func TestRoleImportOnlyCompletesAfterPublication(t *testing.T) {
+	ctx := t.Context()
+	repo, pool, p := recordFixture(t, nil)
+	db := &Service{sessionPool: pool}
+	publish := repo.publishRoles
+	outage := errors.New("publication unavailable")
+	calls := 0
+	repo = repo.WithRolePublication(func(ctx context.Context) error {
+		calls++
+		if calls == 1 {
+			return outage
+		}
+		return publish(ctx)
+	})
+	queue, err := db.OpenJobs(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := bulk.New(repo)
+	created, err := queue.Enqueue(ctx, jobs.Request{Group: bulk.Group, Kind: bulk.ImportKind, SubjectID: p.SubjectID, Payload: json.RawMessage(`{"object":"Role","rows":[{"values":{"name":"Imported audience","key":"imported_audience"}}]}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	claim := func() jobs.Job {
+		t.Helper()
+		j, err := queue.Claim(ctx, []string{bulk.ImportKind}, time.Minute)
+		if err != nil || j.ID != created.ID {
+			t.Fatal(j, err)
+		}
+		return j
+	}
+	check := func(state string, pending int) {
+		t.Helper()
+		j, err := queue.GetJob(ctx, created.ID)
+		if err != nil || j.State != state || j.Processed != 1 {
+			t.Fatal(j, err)
+		}
+		roles, err := db.PendingRoleKeys(ctx)
+		if err != nil || len(roles) != pending || (pending != 0 && roles["imported_audience"] == "") {
+			t.Fatal(roles, err)
+		}
+	}
+	j := claim()
+	step, err := svc.Import(ctx, j)
+	if err != nil || !step.Committed || step.Done || calls != 0 {
+		t.Fatal("role page must commit a continuation", step, calls, err)
+	}
+	check("queued", 1)
+	j = claim()
+	if _, err = svc.Import(ctx, j); !errors.Is(err, records.ErrUnavailable) {
+		t.Fatal("publication failure must be retryable", err)
+	}
+	if err = queue.Fail(ctx, j, 0, false, jobs.Failure{Code: jobs.FailureHandler}); err != nil {
+		t.Fatal(err)
+	}
+	check("queued", 1)
+	j = claim()
+	step, err = svc.Import(ctx, j)
+	if err != nil || step.Committed || !step.Done || step.Processed != 0 || calls != 2 {
+		t.Fatal("publication must advance only the checkpoint", step, calls, err)
+	}
+	if err = queue.Finish(ctx, j, step); err != nil {
+		t.Fatal(err)
+	}
+	check("succeeded", 0)
 }

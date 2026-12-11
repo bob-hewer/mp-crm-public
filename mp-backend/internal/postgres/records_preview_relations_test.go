@@ -1,124 +1,31 @@
 package postgres
 
 import (
+	"errors"
 	"testing"
 	"testing/fstest"
 
 	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
 	"mpcrm/internal/iam"
-	"mpcrm/resources"
 )
 
-// Checking the proposed memberships needs no database, reserving no identity
-// and allowing unfilled or disconnected sibling drafts.
-func TestPreviewSelectedGraphLinks(t *testing.T) {
-	c, err := metadata.Load(resources.Factory(), fstest.MapFS{
-		"definition/objects/Container.json": {Data: []byte(`{"fields":{"items":{"type":"relation_many"},"tags":{"type":"relation_many"}},"relations":{"items":{"targets":["Item"],"inverseOf":"owner"},"tags":{"targets":["Item"],"inverseOf":"tagged"}}}`)},
-		"definition/objects/Item.json":      {Data: []byte(`{"fields":{"owner":{"type":"relation","settings":{"unique":true}},"tagged":{"type":"relation_many"}},"relations":{"owner":{"targets":["Container"]},"tagged":{"targets":["Container"]}}}`)},
+func TestPreviewAndSaveRejectContradictoryInverseReplacements(t *testing.T) {
+	repo, _, admin := recordFixture(t, fstest.MapFS{
+		"definition/objects/Container.json": {Data: []byte(`{"fields":{"items":{"type":"relation_many"}},"relations":{"items":{"targets":["Item"],"inverseOf":"owner"}}}`)},
+		"definition/objects/Item.json":      {Data: []byte(`{"fields":{"owner":{"type":"relation"}},"relations":{"owner":{"targets":["Container"]}}}`)},
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Run("inverse claims from two containers reference one untracked owner", func(t *testing.T) {
-		g, err := records.NewGraph(c, "Container", records.Row{})
-		if err != nil {
-			t.Fatal(err)
-		}
-		other, err := g.Draft("Container")
-		if err != nil {
-			t.Fatal(err)
-		}
-		untracked := records.Ref{Object: "Item", ID: records.NewID()}
-		in := map[records.Ref]records.Input{}
-		for _, node := range g.Records() {
-			if err = g.SetLinks(node.Ref(), "items", untracked); err != nil {
-				t.Fatal(err)
-			}
-			in[node.Ref()], err = records.DecodeDraftValues(c, iam.Principal{}, node.Ref(), node.Assignments(), true)
-			if err != nil {
-				t.Fatal(err)
-			}
-		}
-		session := recordTx{recordModel: newRecordModel(c)}
-		issues, err := session.previewGraphLinks(g, in, other.Ref(), map[string]bool{"items": true})
-		if err != nil || len(issues) != 1 || issues[0].ID != other.Ref().ID || issues[0].Field != "items" || issues[0].Code != "conflicting_relation" {
-			t.Fatal(issues, err)
-		}
-	})
-	for _, tc := range []struct {
-		name, field, expected string
-		side, claims          int
-		clash                 bool
-	}{
-		{"two inverse owners", "items", "relation_occupied", 0, 2, false},
-		{"ordinary many is unrestricted", "tags", "", 0, 2, false},
-		{"reverse replacement", "items", "", 0, 1, false},
-		{"contradictory reverse endpoint", "items", "conflicting_relation", 0, 1, true},
-		{"contradictory owning endpoint", "items", "conflicting_relation", 1, 1, true},
-		{"many-to-many contradiction", "tags", "conflicting_relation", 0, 1, true},
-		{"unselected field is left for its own edit", "items", "", 2, 2, false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			old := records.NewID()
-			g, err := records.NewGraph(c, "Container", records.Row{ID: records.NewID(), Version: 1, Values: map[string]any{"items": []any{map[string]any{"id": old, "name": "old owner"}}}})
-			if err != nil {
-				t.Fatal(err)
-			}
-			ref := g.Root().Ref()
-			owners := []records.Ref{}
-			for i := 0; i < tc.claims; i++ {
-				item, err := g.Draft("Item")
-				if err != nil {
-					t.Fatal(err)
-				}
-				owners = append(owners, item.Ref())
-			}
-			if _, err := g.Draft("Item"); err != nil {
-				t.Fatal(err)
-			}
-			if err := g.SetLinks(ref, tc.field, owners...); err != nil {
-				t.Fatal(err)
-			}
-			opposite := "owner"
-			if tc.field == "tags" {
-				opposite = "tagged"
-			}
-			if tc.clash {
-				if err := g.SetLinks(owners[0], opposite); err != nil {
-					t.Fatal(err)
-				}
-			}
-			in := map[records.Ref]records.Input{}
-			for _, rec := range g.Records() {
-				values, err := records.DecodeDraftValues(c, iam.Principal{}, rec.Ref(), rec.Assignments(), rec.IsDraft())
-				if err != nil {
-					t.Fatal(err)
-				}
-				in[rec.Ref()] = values
-			}
-			target, field := ref, tc.field
-			if tc.side == 1 {
-				target, field = owners[0], opposite
-			}
-			if tc.side == 2 {
-				field = "name"
-			}
-			session := recordTx{recordModel: newRecordModel(c)}
-			issues, err := session.previewGraphLinks(g, in, target, map[string]bool{field: true})
-			if err != nil {
-				t.Fatal(err)
-			}
-			if tc.expected == "" {
-				if len(issues) != 0 {
-					t.Fatal("valid or unselected membership diagnosed", issues)
-				}
-				return
-			}
-			if len(issues) != 1 || issues[0].Object != target.Object || issues[0].ID != target.ID || issues[0].Field != field || issues[0].Code != tc.expected {
-				t.Fatalf("want %s for %v.%s, got %+v", tc.expected, target, field, issues)
-			}
-		})
+	root := records.Node{Object: "Container", ID: records.NewID()}
+	child := records.Node{Object: "Item", ID: records.NewID(), Values: map[string]any{"name": "item", "ownerId": nil}}
+	root.Values = map[string]any{"name": "container", "items": []any{map[string]any{"id": child.ID}}}
+	target := records.Ref{Object: root.Object, ID: root.ID}
+	assertPreviewAndSaveIssue(t, repo, admin, root, []records.Node{child}, map[records.Ref]map[string]any{target: root.Values},
+		records.FieldError{Object: child.Object, ID: child.ID, Field: "owner", Code: "conflicting_relation"})
+
+	root.Values["name"] = nil
+	issues, err := repo.PreviewDraft(t.Context(), admin, root, []records.Node{child}, map[records.Ref]map[string]any{target: root.Values})
+	if err != nil || len(issues) != 2 || issues[0].Field != "name" || issues[0].Code != "required" || issues[1].Code != "conflicting_relation" {
+		t.Fatalf("want independent scalar and relation issues, got %+v, %v", issues, err)
 	}
 }
 
@@ -180,5 +87,212 @@ func TestPreviewExplicitUniqueInverseReplacementAgreesWithFinalSave(t *testing.T
 	problems, err = repo.PreviewDraft(ctx, admin, b, []records.Node{container}, selected)
 	if err != nil || len(problems) != 1 || problems[0].ID != b.ID || problems[0].Field != "owner" || problems[0].Code != "relation_occupied" {
 		t.Fatal("retained FK was incorrectly assumed releasable", problems, err)
+	}
+}
+
+func TestPreviewRejectsMovingAnOccupiedInverseWithoutRelease(t *testing.T) {
+	repo, _, admin := recordFixture(t, fstest.MapFS{
+		"definition/objects/Container.json": {Data: []byte(`{"fields":{"items":{"type":"relation_many"}},"relations":{"items":{"targets":["Item"],"inverseOf":"owner"}}}`)},
+		"definition/objects/Item.json":      {Data: []byte(`{"fields":{"owner":{"type":"relation","settings":{"unique":true}}},"relations":{"owner":{"targets":["Container"]}}}`)},
+	})
+	parent := fCreate(t, repo, admin, "Container", map[string]any{"name": "original"})
+	item := fCreate(t, repo, admin, "Item", map[string]any{"name": "item", "ownerId": parent.ID})
+	root := records.Node{Object: "Container", ID: records.NewID(), Values: map[string]any{
+		"name": "new", "items": []any{map[string]any{"id": item.ID}},
+	}}
+	ref := records.Ref{Object: root.Object, ID: root.ID}
+	want := records.FieldError{Object: ref.Object, ID: ref.ID, Field: "items", Code: "relation_occupied"}
+	assertPreviewAndSaveIssue(t, repo, admin, root, nil, map[records.Ref]map[string]any{ref: root.Values}, want)
+}
+
+func TestPreviewRejectsClearingAnImplicitlyEmptiedRequiredRelation(t *testing.T) {
+	repo, _, admin := recordFixture(t, fstest.MapFS{
+		"definition/objects/Container.json": {Data: []byte(`{"fields":{"items":{"type":"relation_many","settings":{"required":true}}},"relations":{"items":{"targets":["Item"],"inverseOf":"owner"}}}`)},
+		"definition/objects/Item.json":      {Data: []byte(`{"fields":{"owner":{"type":"relation"}},"relations":{"owner":{"targets":["Container"]}}}`)},
+	})
+	ctx := t.Context()
+	parent, child := records.NewID(), records.NewID()
+	_, err := repo.Create(ctx, admin, "Container", records.Change{ID: parent, Values: map[string]any{
+		"name": "original", "items": []any{map[string]any{"id": child}},
+	}, Related: []records.Node{{Object: "Item", ID: child, Values: map[string]any{"name": "item"}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	item := records.Node{Object: "Item", ID: child, Version: 1, Values: map[string]any{"ownerId": nil}}
+	ref := records.Ref{Object: item.Object, ID: item.ID}
+	want := records.FieldError{Object: "Container", ID: parent, Field: "items", Code: "required"}
+	assertPreviewAndSaveIssue(t, repo, admin, item, nil, map[records.Ref]map[string]any{ref: item.Values}, want)
+}
+
+func fCreate(t *testing.T, repo records.Repository, actor iam.Principal, object string, values map[string]any) records.Row {
+	t.Helper()
+	row, err := repo.Create(t.Context(), actor, object, records.Change{Values: values})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return row
+}
+
+func assertPreviewAndSaveIssue(t *testing.T, repo *RecordRepository, actor iam.Principal, root records.Node, related []records.Node, selected map[records.Ref]map[string]any, want records.FieldError) {
+	t.Helper()
+	ctx := t.Context()
+	issues, err := repo.PreviewDraft(ctx, actor, root, related, selected)
+	if err != nil || len(issues) != 1 || issues[0].Object != want.Object || issues[0].ID != want.ID || issues[0].Field != want.Field || issues[0].Code != want.Code {
+		t.Errorf("preview issues=%+v err=%v, want %+v", issues, err, want)
+	}
+	cmd := records.Change{ID: root.ID, Version: root.Version, Values: root.Values, Related: related}
+	if root.Version == 0 {
+		_, err = repo.Create(ctx, actor, root.Object, cmd)
+	} else {
+		cmd.ID = ""
+		_, err = repo.Update(ctx, actor, root.Object, root.ID, cmd)
+	}
+	issues = records.ValidationIssues(err)
+	if len(issues) != 1 || issues[0].Object != want.Object || issues[0].ID != want.ID || issues[0].Field != want.Field || issues[0].Code != want.Code {
+		t.Fatalf("save issues=%+v err=%v, want %+v", issues, err, want)
+	}
+}
+
+func TestPreviewRejectsReplacementOfHiddenMembers(t *testing.T) {
+	repo, pool, admin := aclRecordFixture(t, fstest.MapFS{
+		"definition/objects/Box.json":  {Data: []byte(`{"fields":{"items":{"type":"relation_many"}},"relations":{"items":{"targets":["Item"]}}}`)},
+		"definition/objects/Item.json": {Data: []byte(`{}`)},
+	})
+	ctx := t.Context()
+	accounts := (&Service{sessionPool: pool}).Accounts()
+	key, err := accounts.IssueRecordKey(ctx, admin, "writer", []string{iam.RecordReadScope, iam.RecordWriteScope})
+	if err != nil {
+		t.Fatal(err)
+	}
+	actor, err := accounts.AuthenticateKey(ctx, key.Token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	role := fCreate(t, repo, admin, "Role", map[string]any{
+		"name": "Writer", "key": "writer", "users": []any{map[string]any{"id": actor.SubjectID}},
+	})
+	for object, grants := range map[string][]records.RoleGrant{
+		"Box": {
+			{RoleID: role.ID, Action: "read", Scope: "all"},
+			{RoleID: role.ID, Action: "update", Scope: "all"},
+			{RoleID: role.ID, Action: "relate", Scope: "all"},
+		},
+		"Item": {
+			{RoleID: role.ID, Action: "read", Scope: "own"},
+			{RoleID: role.ID, Action: "create", Scope: "all"},
+		},
+	} {
+		if err := repo.publishACL(ctx, admin, object, records.ObjectACL{Grants: grants}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	hidden := fCreate(t, repo, admin, "Item", map[string]any{"name": "hidden"})
+	visible := fCreate(t, repo, actor, "Item", map[string]any{"name": "visible"})
+	box := fCreate(t, repo, admin, "Box", map[string]any{
+		"name": "box", "items": []any{map[string]any{"id": hidden.ID}},
+	})
+	root := records.Node{Object: "Box", ID: box.ID, Version: box.Version, Values: map[string]any{
+		"items": []any{map[string]any{"id": visible.ID}},
+	}}
+	ref := records.Ref{Object: root.Object, ID: root.ID}
+	if issues, err := repo.PreviewDraft(ctx, actor, root, nil, map[records.Ref]map[string]any{ref: root.Values}); !errors.Is(err, records.ErrNotFound) || len(issues) != 0 {
+		t.Errorf("preview issues=%+v err=%v, want not found without diagnostics", issues, err)
+	}
+	if _, err := repo.Update(ctx, actor, root.Object, root.ID, records.Change{Version: root.Version, Values: root.Values}); !errors.Is(err, records.ErrNotFound) {
+		t.Fatalf("save err=%v, want not found", err)
+	}
+}
+
+func TestInspectDraftDoesNotExposeAStaleNodeAfterFieldAccessRevoked(t *testing.T) {
+	repo, pool, admin := aclRecordFixture(t, fstest.MapFS{
+		"definition/objects/Note.json": {Data: []byte(`{"fields":{"next":{"type":"relation"}},"relations":{"next":{"targets":["Note"]}}}`)},
+	})
+	ctx := t.Context()
+	accounts := (&Service{sessionPool: pool}).Accounts()
+	key, err := accounts.IssueRecordKey(ctx, admin, "writer", []string{iam.RecordReadScope, iam.RecordWriteScope})
+	if err != nil {
+		t.Fatal(err)
+	}
+	actor, err := accounts.AuthenticateKey(ctx, key.Token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	role := fCreate(t, repo, admin, "Role", map[string]any{
+		"name": "Writer", "key": "writer", "users": []any{map[string]any{"id": actor.SubjectID}},
+	})
+	grants := []records.RoleGrant{
+		{RoleID: role.ID, Action: "read", Scope: "all"},
+		{RoleID: role.ID, Action: "create", Scope: "all"},
+		{RoleID: role.ID, Action: "update", Scope: "all"},
+		{RoleID: role.ID, Action: "relate", Scope: "all"},
+	}
+	publish := func() {
+		t.Helper()
+		if err := repo.publishACL(ctx, admin, "Note", records.ObjectACL{Grants: grants}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	publish()
+	saved := fCreate(t, repo, admin, "Note", map[string]any{"name": "original"})
+	root := records.Node{Object: "Note", ID: records.NewID(), Values: map[string]any{"nextId": saved.ID}}
+	related := []records.Node{{Object: "Note", ID: saved.ID, Version: saved.Version, Values: map[string]any{"name": "draft"}}}
+	if _, err := repo.Update(ctx, admin, "Note", saved.ID, records.Change{Version: saved.Version, Values: map[string]any{"name": "concurrent"}}); err != nil {
+		t.Fatal(err)
+	}
+	if conflicts, err := repo.InspectDraft(ctx, actor, root, related); err != nil || len(conflicts) != 1 {
+		t.Fatalf("authorized conflict = %+v, %v", conflicts, err)
+	}
+	grants[0].AttributeAccess = map[string]metadata.AccessLevel{"name": metadata.AccessNone}
+	publish()
+	if conflicts, err := repo.InspectDraft(ctx, actor, root, related); !errors.Is(err, records.ErrForbidden) || len(conflicts) != 0 {
+		t.Fatalf("revoked conflict = %+v, %v", conflicts, err)
+	}
+}
+
+func TestInspectDraftDoesNotAuthorizeChangesToConcurrentInverseMembers(t *testing.T) {
+	repo, pool, admin := aclRecordFixture(t, fstest.MapFS{
+		"definition/objects/Box.json":  {Data: []byte(`{"fields":{"items":{"type":"relation_many"},"next":{"type":"relation"}},"relations":{"items":{"targets":["Item"],"inverseOf":"owner"},"next":{"targets":["Box"]}}}`)},
+		"definition/objects/Item.json": {Data: []byte(`{"fields":{"owner":{"type":"relation"}},"relations":{"owner":{"targets":["Box"]}}}`)},
+	})
+	ctx := t.Context()
+	accounts := (&Service{sessionPool: pool}).Accounts()
+	key, err := accounts.IssueRecordKey(ctx, admin, "writer", []string{iam.RecordReadScope, iam.RecordWriteScope})
+	if err != nil {
+		t.Fatal(err)
+	}
+	actor, err := accounts.AuthenticateKey(ctx, key.Token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	role := fCreate(t, repo, admin, "Role", map[string]any{
+		"name": "Writer", "key": "writer", "users": []any{map[string]any{"id": actor.SubjectID}},
+	})
+	for object, grants := range map[string][]records.RoleGrant{
+		"Box": {
+			{RoleID: role.ID, Action: "read", Scope: "all"},
+			{RoleID: role.ID, Action: "create", Scope: "all"},
+			{RoleID: role.ID, Action: "update", Scope: "all"},
+			{RoleID: role.ID, Action: "relate", Scope: "all"},
+		},
+		"Item": {
+			{RoleID: role.ID, Action: "read", Scope: "own"},
+			{RoleID: role.ID, Action: "create", Scope: "all"},
+			{RoleID: role.ID, Action: "update", Scope: "own"},
+			{RoleID: role.ID, Action: "relate", Scope: "own"},
+		},
+	} {
+		if err := repo.publishACL(ctx, admin, object, records.ObjectACL{Grants: grants}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	box := fCreate(t, repo, admin, "Box", map[string]any{"name": "existing"})
+	root := records.Node{Object: "Box", ID: records.NewID(), Values: map[string]any{"name": "pending", "nextId": box.ID}}
+	related := []records.Node{{Object: "Box", ID: box.ID, Version: box.Version, Values: map[string]any{"items": []any{}}}}
+	if conflicts, err := repo.InspectDraft(ctx, actor, root, related); err != nil || len(conflicts) != 0 {
+		t.Fatalf("initial inspect = %+v, %v", conflicts, err)
+	}
+	fCreate(t, repo, admin, "Item", map[string]any{"name": "concurrent hidden member", "ownerId": box.ID})
+	if conflicts, err := repo.InspectDraft(ctx, actor, root, related); err != nil || len(conflicts) != 1 || conflicts[0].ID != box.ID {
+		t.Fatalf("stale inspect = %+v, %v", conflicts, err)
 	}
 }

@@ -31,14 +31,21 @@ func (r *RecordRepository) WriteGraph(ctx context.Context, p iam.Principal, g *r
 }
 
 func (t *recordTx) authorizeGraphNode(rec *records.Record) error {
+	if err := t.authorizeGraphAccess(rec); err != nil {
+		return err
+	}
+	if rec.IsDraft() {
+		return nil
+	}
+	return t.checkVersion(rec.Ref(), rec.Version())
+}
+
+func (t *recordTx) authorizeGraphAccess(rec *records.Record) error {
 	ref := rec.Ref()
 	if rec.IsDraft() {
 		return t.allow(ref.Object, "create")
 	}
-	if err := t.checkAccess(ref, "update", nil); err != nil {
-		return err
-	}
-	return t.checkVersion(ref, rec.Version())
+	return t.checkAccess(ref, "update", nil)
 }
 
 // Pass rules the authorized database projection for each existing identity.
@@ -150,6 +157,13 @@ func (t *recordTx) persistGraph(input *records.Graph, refreshAll bool) (map[reco
 	if len(edits) > 2048 {
 		return nil, records.ErrInvalid
 	}
+	targets := make(map[records.Ref]bool, len(edits))
+	for _, edit := range edits {
+		targets[edit.Target] = true
+	}
+	if err := g.checkTargets(targets); err != nil {
+		return nil, err
+	}
 	var touched []endpoint
 	for _, e := range edits {
 		ep := endpoint{e.Anchor, e.Field}
@@ -161,7 +175,7 @@ func (t *recordTx) persistGraph(input *records.Graph, refreshAll bool) (map[reco
 		}
 		touched = append(touched, ep)
 	}
-	if err := g.prepare(edits...); err != nil {
+	if err := g.prepare(true, edits...); err != nil {
 		return nil, err
 	}
 	if err := g.writePlanned(edits...); err != nil {
