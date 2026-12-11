@@ -224,6 +224,8 @@ docker run --rm --network none --user crm --entrypoint sh "$server_image" -ec '
     go test -mod=readonly ./...
 '
 first_identity=$(identity)
+[[ $(sql fixture-pg-password -c 'SELECT pg_get_userbyid(datdba) = current_user AND NOT rolsuper FROM pg_database, pg_roles WHERE datname = current_database() AND rolname = current_user') == t ]] ||
+    fail "configured login must own its database without superuser privileges"
 if sql wrong-password -c 'SELECT 1' >"$temporary/pg-auth.log" 2>&1; then
     fail "PostgreSQL accepted an incorrect password"
 fi

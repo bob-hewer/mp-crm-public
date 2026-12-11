@@ -20,7 +20,7 @@ services:
       retries: 180
 
   db:
-    image: postgres:18.7-alpine
+    image: postgres:19.0-alpine
     entrypoint: ["/bin/sh", "/opt/mpcrm/start-postgres.sh"]
     environment:
       DB_NAME: ${DB_NAME:?Set DB_NAME in the root .env}
@@ -50,7 +50,7 @@ services:
     stop_grace_period: 45s
 
   redis:
-    image: redis:8.12.0-alpine
+    image: redis:8.12.2-alpine
     entrypoint: ["/bin/sh", "/opt/mpcrm/start-redis.sh"]
     environment:
       REDIS_PASSWORD: ${REDIS_PASSWORD:?Set REDIS_PASSWORD in the root .env}
