@@ -84,10 +84,8 @@ func (r *RecordRepository) CreateBulkPage(ctx context.Context, p access.Principa
 		if err := t.allow(object, "read"); err != nil {
 			return err
 		}
-		for i, values := range rows {
-			if err := t.createImportedRecord(object, values); err != nil {
-				return jobs.AtRow(j.Processed+int64(i)+1, recordError(err))
-			}
+		if err := t.importRecords(object, rows, j.Processed); err != nil {
+			return err
 		}
 		if t.pendingRoles {
 			var err error

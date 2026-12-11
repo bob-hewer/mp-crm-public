@@ -11,6 +11,11 @@ import (
 	"mpcrm/internal/core/schema"
 )
 
+var insertRecordIdentities = `WITH ids AS (
+ INSERT INTO ` + accountIdentities + `(id,object_key)
+ SELECT id::uuid,object_key FROM unnest($1::text[],$2::text[]) AS n(id,object_key) RETURNING id
+) INSERT INTO ` + lifecycle + `(id,version) SELECT id,1 FROM ids`
+
 // Create all identities, then the concrete rows. Business FKs are assigned
 // only after every concrete target exists. This also supports cycles across
 // tables. Per-row diagnostics can name the submitted draft without inspecting
@@ -29,7 +34,7 @@ func (g *recordGraph) writeRecords() error {
 		}
 	}
 	if len(ids) > 0 {
-		if _, err := g.t.Exec(g.t.ctx, "WITH ids AS (INSERT INTO "+accountIdentities+"(id,object_key) SELECT id::uuid,object_key FROM unnest($1::text[],$2::text[]) AS n(id,object_key) RETURNING id) INSERT INTO "+lifecycle+"(id,version) SELECT id,1 FROM ids", ids, types); err != nil {
+		if _, err := g.t.Exec(g.t.ctx, insertRecordIdentities, ids, types); err != nil {
 			return err
 		}
 	}

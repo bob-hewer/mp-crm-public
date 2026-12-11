@@ -123,48 +123,9 @@ func (g *recordGraph) persistGraph(input *records.Graph) (*records.Graph, error)
 			}
 		}
 	}
-	// Check every identity before returning any field diagnostics.
-	for _, r := range graph.Records() {
-		if err := t.authorizeGraphNode(r); err != nil {
-			return nil, err
-		}
-	}
-	values, err := t.decoder.ValidateGraph(graph, t.actor)
-	if err != nil {
-		if !errors.Is(err, records.ErrInvalid) {
-			return nil, err
-		}
-		validation := err
-		for _, problem := range records.ValidationIssues(validation) {
-			ref := records.Ref{Object: problem.Object, ID: problem.ID}
-			r, ok := graph.Lookup(ref)
-			if !ok {
-				return nil, records.ErrInvalid
-			}
-			// A misspelled field supplied by this caller discloses no stored
-			// value. For real fields, verify access on the addressed row.
-			if _, _, ok := t.cat.RecordField(ref.Object, problem.Field); !ok {
-				continue
-			}
-			if err := t.checkGraphFields(graph, r, []string{problem.Field}); err != nil {
-				return nil, err
-			}
-		}
-		// Reuse the collected details, never a partial input.
-		return nil, validation
-	}
 	root := graph.Root().Ref()
-	for _, rec := range graph.Records() {
-		ref := rec.Ref()
-		data := values[ref]
-		fields := t.writtenFields(ref.Object, data)
-		if err := t.checkGraphFields(graph, rec, fields); err != nil {
-			return nil, err
-		}
-		g.nodes[ref.ID] = &plannedRecord{ref: ref, create: rec.IsDraft(), data: data}
-		if rec.IsDraft() || len(data.Values) > 0 {
-			g.changed[ref] = true
-		}
+	if err := g.planGraphNodes(graph); err != nil {
+		return nil, err
 	}
 	edits := graph.MembershipEdits()
 	if len(edits) > 2048 {
@@ -180,7 +141,11 @@ func (g *recordGraph) persistGraph(input *records.Graph) (*records.Graph, error)
 	var touched []endpoint
 	for _, e := range edits {
 		ep := endpoint{e.Anchor, e.Field}
-		if _, replaced := values[e.Anchor].Relations[e.Field]; replaced {
+		node := g.nodes[e.Anchor.ID]
+		if node == nil || node.ref != e.Anchor {
+			return nil, records.ErrInvalid
+		}
+		if _, replaced := node.data.Relations[e.Field]; replaced {
 			return nil, records.ErrInvalid
 		}
 		if err := g.prepareMembership(e); err != nil {
@@ -202,10 +167,61 @@ func (g *recordGraph) persistGraph(input *records.Graph) (*records.Graph, error)
 			return nil, err
 		}
 	}
+	t.notifyGraphCommit(root)
+	return graph, nil
+}
+
+func (t *recordTx) notifyGraphCommit(root records.Ref) {
 	if done := t.rules.Committed; done != nil {
 		t.afterCommit = append(t.afterCommit, func() { done(t.actor, root) })
 	}
-	return graph, nil
+}
+
+func (g *recordGraph) planGraphNodes(graph *records.Graph) error {
+	t := g.t
+	// Check every identity before returning any field diagnostics.
+	for _, r := range graph.Records() {
+		if err := t.authorizeGraphNode(r); err != nil {
+			return err
+		}
+	}
+	values, err := t.decoder.ValidateGraph(graph, t.actor)
+	if err != nil {
+		if !errors.Is(err, records.ErrInvalid) {
+			return err
+		}
+		validation := err
+		for _, problem := range records.ValidationIssues(validation) {
+			ref := records.Ref{Object: problem.Object, ID: problem.ID}
+			r, ok := graph.Lookup(ref)
+			if !ok {
+				return records.ErrInvalid
+			}
+			// A misspelled field supplied by this caller discloses no stored
+			// value. For real fields, verify access on the addressed row.
+			if _, _, ok := t.cat.RecordField(ref.Object, problem.Field); !ok {
+				continue
+			}
+			if err := t.checkGraphFields(graph, r, []string{problem.Field}); err != nil {
+				return err
+			}
+		}
+		// Reuse the collected details, never a partial input.
+		return validation
+	}
+	for _, rec := range graph.Records() {
+		ref := rec.Ref()
+		data := values[ref]
+		fields := t.writtenFields(ref.Object, data)
+		if err := t.checkGraphFields(graph, rec, fields); err != nil {
+			return err
+		}
+		g.nodes[ref.ID] = &plannedRecord{ref: ref, create: rec.IsDraft(), data: data}
+		if rec.IsDraft() || len(data.Values) > 0 {
+			g.changed[ref] = true
+		}
+	}
+	return nil
 }
 
 func (t *recordTx) readGraph(graph *records.Graph) (map[records.Ref]records.Row, error) {
