@@ -8,6 +8,8 @@
 /mpcrm-data/**
 !/mpcrm-data/custom/
 !/mpcrm-data/custom/.gitkeep
+!/mpcrm-data/custom/metadata/
+!/mpcrm-data/custom/metadata/.gitkeep
 /deploy/packages/
 .deploy/
 var/

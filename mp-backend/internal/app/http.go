@@ -10,5 +10,5 @@ import (
 // Neither identity provider exists in this build. The routers expose the
 // transport contract but cannot authenticate anyone until IAM is wired here.
 func openHTTP(cfg config.Config) (*api.Server, error) {
-	return api.Listen(cfg.HTTPAddress, web.NewRouter(cfg.HTTPTrustedOrigin, nil), v1.NewRouter(nil))
+	return api.Listen(cfg.HTTPAddress, web.NewRouter(cfg.HTTPTrustedOrigin, nil, nil), v1.NewRouter(nil))
 }

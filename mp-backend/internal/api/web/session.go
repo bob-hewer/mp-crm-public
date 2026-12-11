@@ -2,10 +2,9 @@ package web
 
 import (
 	"crypto/subtle"
-	"encoding/json"
+
 	"errors"
-	"io"
-	"mime"
+
 	"net/http"
 	"strings"
 
@@ -96,30 +95,11 @@ func (rt *Router) login(w http.ResponseWriter, r *http.Request) {
 		reject(w, 403, "invalid_csrf")
 		return
 	}
-	typ, _, err := mime.ParseMediaType(single(r.Header, "Content-Type"))
-	if err != nil || typ != "application/json" {
-		reject(w, 415, "unsupported_media_type")
-		return
-	}
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10))
-	dec.DisallowUnknownFields()
 	var in loginRequest
-	err = dec.Decode(&in)
-	if err == nil {
-		var extra any
-		err = dec.Decode(&extra)
-		if errors.Is(err, io.EOF) {
-			err = nil
-		} else if err == nil {
-			err = errors.New("extra input")
-		}
-	}
-	var tooLarge *http.MaxBytesError
-	if errors.As(err, &tooLarge) {
-		reject(w, 413, "request_too_large")
+	if !decodeBody(w, r, &in, "invalid_login_request") {
 		return
 	}
-	if err != nil || in.Login == "" || in.Password == "" {
+	if in.Login == "" || in.Password == "" {
 		reject(w, 400, "invalid_login_request")
 		return
 	}
