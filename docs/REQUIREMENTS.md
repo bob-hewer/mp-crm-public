@@ -55,7 +55,9 @@ Browser IAM must stop accepting cached credentials after detection of untrusted 
 
 ### Initial account registration
 
-In the Go/React stack, a fresh installation with no users and no business records permits one registration without an invitation. That account becomes the administrator. Completing initial setup permanently closes uninvited registration, even if all accounts and records are later deleted. All subsequent registrations require a valid invitation. The [web IAM contract](ARCHITECTURE.md#browser-and-integration-api-contracts) describes enforcement and current implementation status.
+The Go backend must distinguish human, API and system identities through the hidden `User.userType` enum. Its values are `user`, `api` and `system`. Installation must create a `system` user for actions performed by the system.
+
+An installation permits one registration without an invitation while setup has never been completed, no `User` of type `user` exists and there are no CRM business records. The check for business records excludes the `User` object, whose human accounts are checked separately. In particular, creating the built-in system user must leave initial registration available. The first successful uninvited registration creates a human administrator and closes initial setup in the same transaction. Deleting users or business records later must never reopen uninvited registration. All subsequent registrations require a valid invitation. The [web IAM contract](ARCHITECTURE.md#browser-and-integration-api-contracts) describes enforcement and current implementation status.
 
 ## Initial Product Scope
 
