@@ -1,7 +1,6 @@
-package app
+package cli
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"os"
@@ -11,25 +10,25 @@ import (
 	"syscall"
 	"testing"
 	"time"
-
-	"mpcrm/internal/cli"
-	"mpcrm/resources"
 )
 
-func TestChildArgumentsSelectForegroundWhenCatalogDefaultsChange(t *testing.T) {
-	raw := bytes.Replace(resources.Protocol(), []byte(`"default": false`), []byte(`"default": true`), 1)
-	raw = bytes.ReplaceAll(raw, []byte(`"--detach"`), []byte(`"--background"`))
-	raw = bytes.Replace(raw, []byte(`"default": "text"`), []byte(`"default": "ndjson"`), 1)
-	c, err := cli.Load(raw)
-	if err != nil {
-		t.Fatal(err)
-	}
+func TestChildArgumentsSelectForegroundWhenCommandDefaultsChange(t *testing.T) {
+	c := newCommands()
+	start, _ := c.Command("start")
+	detach := start.Params["detach"]
+	detach.Default = true
+	detach.CLI.Flags = []string{"--background"}
+	start.Params["detach"] = detach
+	c.entries["start"] = &start
+	output := c.globals["output"]
+	output.Default = "ndjson"
+	c.globals["output"] = output
 	// The service only becomes ready if re-execution parses as foreground start.
 	args, err := c.ForegroundArgs("/tmp/example-instance")
 	if err != nil {
 		t.Fatal(err)
 	}
-	launch, err := cli.Parse(c, args)
+	launch, err := Parse(c, args)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -39,14 +38,11 @@ func TestChildArgumentsSelectForegroundWhenCatalogDefaultsChange(t *testing.T) {
 }
 
 func TestInterruptedStartupReapsItsUnreadyChild(t *testing.T) {
-	c, err := cli.Load(resources.Protocol())
-	if err != nil {
-		t.Fatal(err)
-	}
+	c := newCommands()
 	dir := privateDir(t)
 	// Simulate an executable still initializing, before it creates a listener.
 	script := filepath.Join(dir, "slow-start")
-	if err = os.WriteFile(script, []byte("#!/bin/sh\necho $$ > \"$2/child.pid\"\nexec sleep 60\n"), 0700); err != nil {
+	if err := os.WriteFile(script, []byte("#!/bin/sh\necho $$ > \"$2/child.pid\"\nexec sleep 60\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
 	timeout, cancel := context.WithTimeout(context.Background(), 4*time.Second)

@@ -1,8 +1,7 @@
-package app
+package cli
 
 import (
 	"context"
-
 	"errors"
 	"fmt"
 	"os"
@@ -10,13 +9,11 @@ import (
 	"path/filepath"
 	"syscall"
 	"time"
-
-	"mpcrm/internal/cli"
 )
 
 // Detach transfers ownership of a child only after status identifies that
 // exact process. Failed starts may signal this child, never a PID from status.
-func Detach(ctx context.Context, c *cli.Catalog, socket string) (string, error) {
+func Detach(ctx context.Context, c *commands, socket string) (string, error) {
 	dir := filepath.Dir(socket)
 	logPath := filepath.Join(dir, "app.log")
 	exe, err := os.Executable()
@@ -30,7 +27,7 @@ func Detach(ctx context.Context, c *cli.Catalog, socket string) (string, error) 
 	return msg, nil
 }
 
-func detach(ctx context.Context, c *cli.Catalog, socket, logPath, exe string) (string, error) {
+func detach(ctx context.Context, c *commands, socket, logPath, exe string) (string, error) {
 	startup, finish := context.WithTimeout(ctx, startupTimeout)
 	defer finish()
 	dir := filepath.Dir(socket)
@@ -91,8 +88,8 @@ func detach(ctx context.Context, c *cli.Catalog, socket, logPath, exe string) (s
 	return fmt.Sprintf("Application ready (PID %d, instance %s). Log: %s", cmd.Process.Pid, status, logPath), nil
 }
 
-func readyInstance(ctx context.Context, c *cli.Catalog, socket string, pid int) (string, error) {
-	client := cli.NewClient(socket, c)
+func readyInstance(ctx context.Context, c *commands, socket string, pid int) (string, error) {
+	client := newClient(socket, c)
 	for {
 		instance, err := client.Instance(ctx)
 		if err == nil {
@@ -107,7 +104,7 @@ func readyInstance(ctx context.Context, c *cli.Catalog, socket string, pid int) 
 		if ctx.Err() != nil {
 			return "", ctx.Err()
 		}
-		if !cli.IsOffline(err) {
+		if !IsOffline(err) {
 			return "", err
 		}
 		select {

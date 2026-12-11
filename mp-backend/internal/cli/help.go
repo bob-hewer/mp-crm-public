@@ -10,32 +10,34 @@ import (
 )
 
 // Help renders metadata in a stable order and preserves example argument boundaries.
-func Help(c *Catalog, name string) string {
+func Help(c *commands, name string) string {
 	var out strings.Builder
 	bin := c.CLI().Name
 	if name == "" {
 		fmt.Fprintf(&out, "%s\n\nUsage: %s [global flags] COMMAND [flags]\n\nCommands:\n", c.CLI().Summary, bin)
 		for _, key := range c.Names() {
 			cmd, _ := c.Command(key)
-			fmt.Fprintf(&out, "  %-14s %s\n", key, cmd.Summary)
+			label := strings.TrimSpace(key + " " + cmd.OperandUsage)
+			fmt.Fprintf(&out, "  %-14s %s\n", label, cmd.Summary)
 		}
-		fmt.Fprintf(&out, "  %-14s %s\n", "help [COMMAND]", "Show help")
 		fmt.Fprintln(&out, "\nGlobal flags:")
-		writeFlags(&out, c.Globals())
-		fmt.Fprintln(&out, "  -h, --help  Show help")
+		c.writeFlags(&out, c.Globals())
 		return out.String()
 	}
 	cmd, ok := c.Command(name)
 	if !ok {
 		return ""
 	}
-	fmt.Fprintf(&out, "%s\n\nUsage: %s [global flags] %s [flags]\n", cmd.Summary, bin, name)
+	usage := cmd.OperandUsage
+	if usage == "" {
+		usage = "[flags]"
+	}
+	fmt.Fprintf(&out, "%s\n\nUsage: %s [global flags] %s %s\n", cmd.Summary, bin, name, usage)
 	if cmd.Description != "" {
 		fmt.Fprintf(&out, "\n%s\n", cmd.Description)
 	}
 	fmt.Fprintln(&out, "\nFlags:")
-	writeFlags(&out, cmd.Params)
-	fmt.Fprintln(&out, "  -h, --help  Show help")
+	c.writeFlags(&out, cmd.Params)
 	if len(cmd.Examples) > 0 {
 		fmt.Fprintln(&out, "\nExamples:")
 		for _, example := range cmd.Examples {
@@ -49,7 +51,7 @@ func Help(c *Catalog, name string) string {
 	return out.String()
 }
 
-func writeFlags(out *strings.Builder, fields map[string]Field) {
+func (r *commands) writeFlags(out *strings.Builder, fields map[string]Field) {
 	for _, name := range slices.Sorted(maps.Keys(fields)) {
 		field := fields[name]
 		label := strings.Join(field.CLI.Flags, ", ")
@@ -58,6 +60,7 @@ func writeFlags(out *strings.Builder, fields map[string]Field) {
 		}
 		fmt.Fprintf(out, "  %s  %s (%s)\n", label, field.CLI.Description, describe(field))
 	}
+	fmt.Fprintf(out, "  %s  %s\n", strings.Join(r.helpFlag.Flags, ", "), r.helpFlag.Description)
 }
 
 func describe(field Field) string {

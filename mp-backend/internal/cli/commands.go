@@ -2,80 +2,61 @@ package cli
 
 import (
 	"context"
-	"fmt"
+	"errors"
 )
 
-// Handler is the signature of a subscriber to one typed command.
-type Handler[T any] func(context.Context, T) (Reply, error)
+// commands declares the names, arguments and help available in both CLI modes.
+// A server uses CLI.Subscribe separately to associate a handler with a declaration.
+type commands struct {
+	globals  map[string]Field
+	helpFlag FlagSpec
+	entries  map[string]*CommandSpec
+}
 
-// Command identifies a command and converts validated flags to its Go arguments.
+func newCommands() *commands {
+	r := &commands{
+		globals:  globalFlags(),
+		helpFlag: FlagSpec{Flags: []string{"-h", "--help"}, Description: "Show help"},
+		entries:  make(map[string]*CommandSpec),
+	}
+	r.register(helpCommand)
+	r.register(start)
+	r.register(Status)
+	r.register(EchoCommand)
+	r.register(Shutdown)
+	return r
+}
+
+// Handler receives the validated arguments of one command. A successful
+// handler ends its caller's response with End. Returning an error fails the command.
+type Handler[T any] func(context.Context, T) error
+
+// Command declares flags and help alongside the conversion to its Go arguments.
+// The declaration identifies the command when a service subscribes.
 type Command[T any] struct {
 	name   string
+	spec   *CommandSpec
 	decode func(map[string]any) (T, error)
 }
 
-func NewCommand[T any](name string, decode func(map[string]any) (T, error)) Command[T] {
-	return Command[T]{name: name, decode: decode}
+func NewCommand[T any](name string, spec CommandSpec, decode func(map[string]any) (T, error)) Command[T] {
+	return Command[T]{name: name, spec: &spec, decode: decode}
 }
 
-// Subscribe is called while the application wires its services, before Prepare.
-func (command Command[T]) Subscribe(bus *CLI, handler Handler[T]) error {
-	spec, ok := bus.catalog.Command(command.name)
-	if !ok || spec.Execution != "remote" {
-		return fmt.Errorf("unknown remote command %q", command.name)
+func (r *commands) register[T any](cmd Command[T]) {
+	if _, exists := r.entries[cmd.name]; exists {
+		panic("duplicate CLI declaration: " + cmd.name)
 	}
-	if handler == nil || command.decode == nil {
-		return fmt.Errorf("missing decoder or handler for %q", command.name)
-	}
-	if bus.dispatcher != nil {
-		return fmt.Errorf("cannot subscribe after the CLI has started")
-	}
-	if bus.handlers[command.name] != nil {
-		return fmt.Errorf("duplicate subscriber for %q", command.name)
-	}
-	bus.handlers[command.name] = func(ctx context.Context, params map[string]any, emit emitFrame) (Reply, error) {
-		args, err := command.decode(params)
-		if err != nil {
-			return Reply{}, err
-		}
-		ctx = context.WithValue(ctx, outputKey{}, outputRoute{bus: bus, send: emit})
-		return handler(ctx, args)
-	}
-	return nil
-}
-
-type EchoArgs struct {
-	Text       string
-	Count      int64
-	IntervalMs int64
+	r.entries[cmd.name] = cmd.spec
 }
 
 type StatusArgs struct{}
 type ShutdownArgs struct{}
 
-var (
-	Status      = NewCommand("status", noFlags[StatusArgs])
-	Shutdown    = NewCommand("shutdown", noFlags[ShutdownArgs])
-	EchoCommand = NewCommand("echo", echoArgs)
-)
-
 func noFlags[T any](params map[string]any) (T, error) {
 	var args T
 	if len(params) != 0 {
-		return args, fmt.Errorf("unexpected command parameters")
+		return args, errors.New("unexpected command parameters")
 	}
 	return args, nil
-}
-
-func echoArgs(params map[string]any) (EchoArgs, error) {
-	var args EchoArgs
-	var err error
-	if args.Text, err = Value[string](params, "text"); err != nil {
-		return args, err
-	}
-	if args.Count, err = Value[int64](params, "count"); err != nil {
-		return args, err
-	}
-	args.IntervalMs, err = Value[int64](params, "intervalMs")
-	return args, err
 }

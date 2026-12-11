@@ -10,52 +10,6 @@ import (
 	"unicode/utf8"
 )
 
-func (f *Field) check() error {
-	if f.Type != "string" && f.Type != "boolean" && f.Type != "integer" {
-		return fmt.Errorf("unsupported input type %q", f.Type)
-	}
-	if f.Min != nil && f.Max != nil && *f.Min > *f.Max {
-		return errors.New("min exceeds max")
-	}
-	if f.MinLength != nil && *f.MinLength < 0 {
-		return errors.New("minLength must be nonnegative")
-	}
-	if (f.Min != nil || f.Max != nil) && f.Type != "integer" {
-		return errors.New("min and max apply only to integers")
-	}
-	if f.MinLength != nil && f.Type != "string" {
-		return errors.New("minLength applies only to strings")
-	}
-	if f.Enum != nil {
-		if len(f.Enum) == 0 {
-			return errors.New("enum requires one or more scalar values")
-		}
-		seen := map[any]bool{}
-		for i, v := range f.Enum {
-			normalized, err := f.normalizeScalar(v)
-			if err != nil {
-				return fmt.Errorf("enum[%d]: %w", i, err)
-			}
-			if seen[normalized] {
-				return fmt.Errorf("duplicate enum value %v", normalized)
-			}
-			seen[normalized] = true
-			f.Enum[i] = normalized
-		}
-	}
-	if f.Default != nil {
-		if f.Required {
-			return errors.New("a required field cannot have a default")
-		}
-		value, err := f.normalize(f.Default)
-		if err != nil {
-			return fmt.Errorf("default: %w", err)
-		}
-		f.Default = value
-	}
-	return nil
-}
-
 // Normalize returns a fresh object with defaults applied only to absent keys.
 // Integer values are always represented as int64 at the handler boundary.
 func Normalize(fields map[string]Field, data map[string]any) (map[string]any, error) {

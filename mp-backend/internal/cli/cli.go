@@ -1,117 +1,110 @@
-// Package cli binds typed commands to service methods and streams their output.
+// Package cli selects the process mode and owns command input, transport and output.
 package cli
 
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log"
-	"net"
-	"net/http"
-	"sync"
 )
 
-// Reply is the single terminal result. Data carries optional machine-readable
-// fields independently of the text intended for an operator.
-type Reply struct {
-	Message string
-	Data    map[string]any
+// Current represents the role of this process for one invocation.
+type Current interface {
+	run(context.Context) (int, error)
+	response(context.Context, Event) error
+	end(context.Context, Reply, int) error
 }
 
-// CLI binds typed commands to service methods and routes their output.
-// Components share this instance. A context selects the destination of a line.
 type CLI struct {
-	catalog    *Catalog
-	console    *log.Logger
-	handlers   map[string]wireHandler
-	dispatcher *dispatcher
-	server     *http.Server
-
-	mu        sync.Mutex
-	observers map[*Observation]struct{}
+	Current     Current
+	commands    *commands
+	console     *log.Logger
+	diagnostics io.Writer
 }
 
-func New(c *Catalog, console io.Writer) *CLI {
-	return &CLI{
-		catalog:   c,
-		console:   log.New(console, "", log.LstdFlags),
-		handlers:  make(map[string]wireHandler),
-		observers: make(map[*Observation]struct{}),
-	}
-}
-
-func (bus *CLI) Version() int { return bus.catalog.Version() }
-
-// Prepare checks that every remote command has exactly one subscriber before
-// the application opens its socket.
-func (bus *CLI) Prepare(ordinary context.Context) error {
-	dispatcher, err := newDispatcher(bus.catalog, bus.handlers, ordinary)
+// New selects the mode before App initializes any server-only services.
+// A detached start is a client invocation. Its child re-enters here with foreground arguments.
+func New(args []string, out, diagnostics io.Writer) (*CLI, error) {
+	registry := newCommands()
+	in, err := Parse(registry, args)
 	if err != nil {
-		return err
+		return nil, &usageError{fmt.Errorf("%w\nRun '%s help' for usage.", err, registry.CLI().Name)}
 	}
-	bus.dispatcher = dispatcher
-	bus.server = newServer(dispatcher)
-	bus.server.ErrorLog = bus.console
-	return nil
-}
-
-func (bus *CLI) Serve(listener net.Listener) error {
-	err := bus.server.Serve(listener)
-	if errors.Is(err, http.ErrServerClosed) {
-		return nil
+	c := &CLI{commands: registry, diagnostics: diagnostics}
+	var socket string
+	if !in.Help {
+		dir, _ := in.Globals["runtimeDir"].(string)
+		socket, err = ResolveSocket(dir)
+		if err != nil {
+			return nil, err
+		}
 	}
-	return err
-}
-
-// Shutdown allows the last reply to flush and bounds the lifetime of stalled connections.
-func (bus *CLI) Shutdown(ctx context.Context) error {
-	if err := bus.server.Shutdown(ctx); err != nil {
-		return errors.Join(err, bus.server.Close())
+	// Parse has validated and normalized detach to a bool, including its default.
+	if !in.Help && in.Command == start.name && in.Params["detach"] == false {
+		c.console = log.New(diagnostics, "", log.LstdFlags)
+		server := newServerMode(c, socket)
+		c.Current = server
+		if err := server.subscribe(); err != nil {
+			return nil, err
+		}
+	} else {
+		c.Current = newClientMode(in, socket, registry, out)
 	}
-	return nil
+	return c, nil
 }
 
-// Drain waits for ordinary requests, including their last writes. Shutdown
-// subscribers remain live to receive cleanup progress and their own result.
-func (bus *CLI) Drain(ctx context.Context) error { return bus.dispatcher.Drain(ctx) }
-
-type outputKey struct{}
-type outputRoute struct {
-	bus  *CLI
-	send emitFrame
-}
-
-// LifecycleContext marks output from host-owned work, including cleanup after
-// a component's own lifetime context has been cancelled.
-func (bus *CLI) LifecycleContext(parent context.Context) context.Context {
-	return context.WithValue(parent, outputKey{}, outputRoute{bus: bus})
-}
-
-func (bus *CLI) Echo(ctx context.Context, message string) error {
-	return bus.EchoItem(ctx, "log", message, nil)
-}
-
-// Summary records a service's last line locally and returns it for the
-// caller's terminal frame. A shared operation may log once and return the
-// same Reply to several observers.
-func (bus *CLI) Summary(message string, data map[string]any) Reply {
-	bus.console.Print(message)
-	return Reply{Message: message, Data: data}
-}
-
-// EchoItem adds structured fields to the same line in machine-readable output.
-// The caller owns data until EchoItem returns.
-func (bus *CLI) EchoItem(ctx context.Context, name, message string, data map[string]any) error {
-	bus.console.Print(message)
-	r, ok := ctx.Value(outputKey{}).(outputRoute)
-	if !ok || r.bus != bus {
-		return nil
+func (c *CLI) Run() int {
+	ctx, stop := commandContext()
+	defer stop()
+	code, err := c.Current.run(ctx)
+	if err != nil {
+		fmt.Fprintln(c.diagnostics, err)
 	}
-	if data == nil {
-		data = map[string]any{}
+	return code
+}
+
+type usageError struct{ error }
+
+// ExitCode maps invalid input and command failures to process exit codes.
+func ExitCode(err error) int {
+	if err == nil {
+		return 0
 	}
-	if r.send != nil {
-		return r.send(name, message, data)
+	var usage *usageError
+	if errors.As(err, &usage) {
+		return 2
 	}
-	return bus.publishProgress(name, message, data)
+	var failure *CommandError
+	if errors.As(err, &failure) {
+		return failure.ExitCode()
+	}
+	return 1
+}
+
+// Subscribe attaches a service method while the server is being configured.
+// The command fixes the argument type at compile time. The adapter converts
+// validated wire parameters once, before invoking the typed subscriber.
+func (c *CLI) Subscribe[T any](command Command[T], handler Handler[T]) error {
+	server, ok := c.Current.(*Server)
+	if !ok {
+		return errors.New("only the server can subscribe to commands")
+	}
+	spec, ok := c.commands.entries[command.name]
+	if !ok || spec.Execution != "remote" {
+		return fmt.Errorf("unknown remote command %q", command.name)
+	}
+	if spec != command.spec {
+		return fmt.Errorf("command %q refers to a different declaration", command.name)
+	}
+	if command.decode == nil || handler == nil {
+		return fmt.Errorf("missing decoder or handler for %q", command.name)
+	}
+	return server.dispatcher.subscribe(command.name, func(ctx context.Context, params map[string]any) error {
+		args, err := command.decode(params)
+		if err != nil {
+			return err
+		}
+		return handler(ctx, args)
+	})
 }

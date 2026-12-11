@@ -1,135 +1,114 @@
 package cli
 
 import (
-	"bufio"
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"mime"
-	"net"
+	"io"
 	"net/http"
-	"syscall"
 )
 
+// Client executes one console invocation and renders its output locally.
 type Client struct {
-	http    *http.Client
-	catalog *Catalog
+	outputErr  error
+	invocation Invocation
+	socket     string
+	out        io.Writer
+	render     func(Event) error
+	ended      bool
+	exitCode   int
+	http       *http.Client
+	commands   *commands
 }
 
-func NewClient(socket string, c *Catalog) *Client {
-	dialer := net.Dialer{Timeout: connectTimeout}
-	transport := &http.Transport{
-		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			return dialer.DialContext(ctx, "unix", socket)
-		},
-		ResponseHeaderTimeout: requestTimeout, DisableKeepAlives: true, DisableCompression: true,
-	}
-	return &Client{http: &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, catalog: c}
+func newClientMode(in Invocation, socket string, registry *commands, out io.Writer) *Client {
+	c := newClient(socket, registry)
+	c.invocation, c.socket, c.out = in, socket, out
+	mode, _ := in.Globals["output"].(string)
+	c.render = Render(out, mode)
+	return c
 }
 
-// Call delivers frames synchronously and closes the response as soon as the
-// terminal arrives. The caller can abort reception by returning a callback error.
-func (c *Client) Call(ctx context.Context, name string, params map[string]any, onEvent func(Event) error) error {
-	cmd, ok := c.catalog.Command(name)
-	if !ok || cmd.Execution != "remote" {
-		return fmt.Errorf("unknown remote command %q", name)
+// run handles commands that do not own a listening socket.
+func (c *Client) run(ctx context.Context) (int, error) {
+	if c.ended {
+		return c.outcome(ctx, nil)
 	}
-	body, err := json.Marshal(request{c.catalog.Version(), name, params})
-	if err != nil {
-		return err
+	in := c.invocation
+	if in.Help {
+		_, err := fmt.Fprint(c.out, Help(c.commands, in.Command))
+		return ExitCode(err), err
 	}
-	if len(body) > maxRequest {
-		return fmt.Errorf("request exceeds %d bytes", maxRequest)
-	}
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://unix/command", bytes.NewReader(body))
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := c.http.Do(req)
-	if err != nil {
-		return fmt.Errorf("%w: %w", errNoResult, err)
-	}
-	defer resp.Body.Close()
-	media, _, err := mime.ParseMediaType(resp.Header.Get("Content-Type"))
-	if err != nil || media != mediaNDJSON {
-		return fmt.Errorf("%w: unexpected HTTP %d content type %q", errNoResult, resp.StatusCode, resp.Header.Get("Content-Type"))
+	if in.Command == start.name {
+		message, err := Detach(ctx, c.commands, c.socket)
+		if err == nil {
+			err = c.end(ctx, Reply{Message: message}, 0)
+		}
+		return c.outcome(ctx, err)
 	}
 
-	// ReadSlice requires a delimiter, unlike Scanner, which would accept a
-	// truncated final line at EOF. The buffer bounds even an unterminated frame.
-	reader := bufio.NewReaderSize(resp.Body, maxFrame)
-	for {
-		frame, err := reader.ReadSlice('\n')
-		if err != nil {
-			return fmt.Errorf("%w: %w", errNoResult, err)
-		}
-		e, err := decodeEvent(frame)
-		if err != nil {
-			return fmt.Errorf("%w: %w", errNoResult, err)
-		}
-		if resp.StatusCode != http.StatusOK && e.Error == nil {
-			return fmt.Errorf("%w: unexpected success on HTTP %d", errNoResult, resp.StatusCode)
-		}
-		if onEvent != nil {
-			if err := onEvent(e); err != nil {
-				return err
+	err := c.Call(ctx, in.Command, in.Params, func(e Event) error { return c.consume(ctx, e) })
+	if in.Command == Status.name && IsOffline(err) && ctx.Err() == nil {
+		var active bool
+		active, err = InstanceActive(c.socket)
+		if err == nil {
+			message, state := "Server is not running", "stopped"
+			if active {
+				message, state = "Server is running, control interface unavailable", "unavailable"
 			}
+			err = c.end(ctx, Reply{Message: message, Data: map[string]any{"applicationState": state}}, 0)
 		}
+	}
+	return c.outcome(ctx, err)
+}
+
+// A local End chooses the process status. An interrupted or failed transport takes precedence.
+func (c *Client) outcome(ctx context.Context, err error) (int, error) {
+	if err == nil {
+		err = c.outputErr
+	}
+	if err == nil && c.ended {
+		return c.exitCode, nil
+	}
+	return clientExitCode(ctx, err), err
+}
+
+// InstanceStatus is the identity and state needed to recognize a launched child.
+type InstanceStatus struct {
+	ID    string
+	PID   int64
+	State string
+}
+
+func (c *Client) Instance(ctx context.Context) (InstanceStatus, error) {
+	var result map[string]any
+	err := c.Call(ctx, Status.name, map[string]any{}, func(e Event) error {
 		if e.Type == "result" {
-			if e.Error != nil {
-				return e.Error
-			}
-			return nil
+			result = e.Data
 		}
+		return nil
+	})
+	if err != nil {
+		return InstanceStatus{}, err
 	}
+	id, idErr := Value[string](result, "instanceId")
+	pid, pidErr := readInteger(result, "pid")
+	version, versionErr := readInteger(result, "protocolVersion")
+	state, stateErr := Value[string](result, "applicationState")
+	if err := errors.Join(idErr, pidErr, versionErr, stateErr); err != nil {
+		return InstanceStatus{}, err
+	}
+	if version != int64(c.commands.Version()) || id == "" || pid <= 0 {
+		return InstanceStatus{}, errors.New("incompatible status response")
+	}
+	return InstanceStatus{ID: id, PID: pid, State: state}, nil
 }
 
-// IsOffline identifies connections that never reached an application. Errors
-// after connection (including EOF before the terminal) carry no such guarantee.
-func IsOffline(err error) bool {
-	var op *net.OpError
-	return errors.As(err, &op) && op.Op == "dial" && op.Net == "unix" &&
-		(errors.Is(op.Err, syscall.ENOENT) || errors.Is(op.Err, syscall.ECONNREFUSED))
-}
-
-func decodeEvent(frame []byte) (Event, error) {
-	var obj map[string]any
-	if err := Decode(frame, &obj); err != nil {
-		return Event{}, err
+func readInteger(result map[string]any, name string) (int64, error) {
+	number, err := Value[json.Number](result, name)
+	if err != nil {
+		return 0, err
 	}
-	message, hasMessage := obj["message"].(string)
-	data, hasData := obj["data"].(map[string]any)
-	switch obj["type"] {
-	case "event":
-		name, _ := obj["event"].(string)
-		if len(obj) != 4 || name == "" || !hasMessage || !hasData {
-			return Event{}, errors.New("invalid event envelope")
-		}
-		return Event{Type: "event", Event: name, Message: message, Data: data}, nil
-	case "result":
-		ok, present := obj["ok"].(bool)
-		if !present {
-			return Event{}, errors.New("result requires boolean ok")
-		}
-		if ok {
-			if len(obj) != 4 || !hasMessage || !hasData {
-				return Event{}, errors.New("invalid success envelope")
-			}
-			return success(Reply{Message: message, Data: data}), nil
-		}
-		fault, _ := obj["error"].(map[string]any)
-		code, _ := fault["code"].(string)
-		detail, _ := fault["message"].(string)
-		if len(obj) != 3 || len(fault) != 2 || code == "" || detail == "" {
-			return Event{}, errors.New("invalid error envelope")
-		}
-		return failure(code, detail), nil
-	default:
-		return Event{}, errors.New("unknown event type")
-	}
+	return number.Int64()
 }

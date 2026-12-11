@@ -3,9 +3,9 @@ package main
 import (
 	"os"
 
-	"mpcrm/internal/launcher"
+	"mpcrm/internal/app"
 )
 
 func main() {
-	os.Exit(launcher.Run(os.Args[1:], os.Stdout, os.Stderr))
+	os.Exit(app.Run(os.Args[1:], os.Stdout, os.Stderr))
 }

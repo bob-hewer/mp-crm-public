@@ -16,30 +16,47 @@ import (
 	"syscall"
 	"testing"
 	"time"
-
-	"mpcrm/resources"
 )
 
-func catalog(t *testing.T) *Catalog {
+func catalog(t *testing.T) *commands {
 	t.Helper()
-	c, err := Load(resources.Protocol())
-	if err != nil {
-		t.Fatal(err)
-	}
-	return c
+	return newCommands()
 }
 
-func handlers(c *Catalog, echo wireHandler) map[string]wireHandler {
+// Production servers subscribe the same way, using typed command adapters.
+func prepareTestDispatcher(commands *commands, owner *CLI, handlers map[string]wireHandler, ordinary context.Context) (*dispatcher, error) {
+	d := newCommandDispatcher(commands, owner)
+	for name, handler := range handlers {
+		if err := d.subscribe(name, handler); err != nil {
+			return nil, err
+		}
+	}
+	return d, d.prepare(ordinary)
+}
+
+type emitFrame func(name, message string, data map[string]any) error
+type handlerFixture func(context.Context, map[string]any, emitFrame) (Reply, error)
+
+func (f handlerFixture) run(ctx context.Context, params map[string]any) error {
+	out := ctx.Value(streamKey{}).(*stream)
+	reply, err := f(ctx, params, out.emit)
+	if err != nil {
+		return err
+	}
+	return out.end(reply, 0)
+}
+
+func handlers(c *commands, echo handlerFixture) map[string]wireHandler {
 	m := make(map[string]wireHandler)
 	for _, name := range c.Names() {
 		cmd, _ := c.Command(name)
 		if cmd.Execution == "remote" {
-			m[name] = func(context.Context, map[string]any, emitFrame) (Reply, error) {
-				return Reply{}, errors.New("unexpected command")
+			m[name] = func(context.Context, map[string]any) error {
+				return errors.New("unexpected command")
 			}
 		}
 	}
-	m["echo"] = echo
+	m["echo"] = echo.run
 	return m
 }
 
@@ -83,11 +100,11 @@ func TestUnixStreaming(t *testing.T) {
 			return Reply{Message: "finished", Data: map[string]any{"count": int64(1)}}, nil
 		}
 	}
-	d, err := newDispatcher(c, handlers(c, echo), context.Background())
+	d, err := prepareTestDispatcher(c, nil, handlers(c, echo), context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
-	client := NewClient(serve(t, d), c)
+	client := newClient(serve(t, d), c)
 	var wg sync.WaitGroup
 	for _, msg := range []string{"a {name} \"quote\"\nпуть\\to", strings.Repeat("x", 50000)} {
 		wg.Add(1)
@@ -128,11 +145,11 @@ func TestRequestRejection(t *testing.T) {
 		t.Error("rejected request ran handler")
 		return Reply{}, nil
 	}
-	d, err := newDispatcher(c, handlers(c, echo), ordinary)
+	d, err := prepareTestDispatcher(c, nil, handlers(c, echo), ordinary)
 	if err != nil {
 		t.Fatal(err)
 	}
-	client := NewClient(serve(t, d), c)
+	client := newClient(serve(t, d), c)
 	valid := fmt.Sprintf(`{"protocolVersion":%d,"command":"echo","params":{"text":"x"}}`, c.Version())
 	for _, tc := range []struct {
 		body, method, media string
@@ -185,7 +202,7 @@ func TestStreamFailures(t *testing.T) {
 	c := catalog(t)
 	for _, tc := range []struct {
 		name  string
-		after wireHandler
+		after handlerFixture
 		code  string
 	}{
 		{"empty event name", func(_ context.Context, _ map[string]any, emit emitFrame) (Reply, error) {
@@ -214,11 +231,11 @@ func TestStreamFailures(t *testing.T) {
 				}
 				return tc.after(ctx, p, emit)
 			}
-			d, err := newDispatcher(c, handlers(c, echo), context.Background())
+			d, err := prepareTestDispatcher(c, nil, handlers(c, echo), context.Background())
 			if err != nil {
 				t.Fatal(err)
 			}
-			client := NewClient(serve(t, d), c)
+			client := newClient(serve(t, d), c)
 			var events []string
 			err = client.Call(context.Background(), "echo", map[string]any{"text": "x"}, func(e Event) error { events = append(events, e.Type); return nil })
 			var ce *CommandError
@@ -250,7 +267,7 @@ func TestClientRefusesIncompleteOrCorruptStreams(t *testing.T) {
 				_, _ = io.WriteString(w, item+tc.tail)
 			}))
 			var seen []string
-			err := NewClient(path, c).Call(context.Background(), "echo", map[string]any{"text": "x"}, func(e Event) error { seen = append(seen, e.Type); return nil })
+			err := newClient(path, c).Call(context.Background(), "echo", map[string]any{"text": "x"}, func(e Event) error { seen = append(seen, e.Type); return nil })
 			if IsOffline(err) || !errors.Is(err, errNoResult) || strings.Join(seen, ",") != "event" {
 				t.Fatalf("events %v error %v", seen, err)
 			}
@@ -269,14 +286,14 @@ func TestStreamCancelledByOutputFailure(t *testing.T) {
 		<-ctx.Done()
 		return Reply{}, ctx.Err()
 	}
-	d, err := newDispatcher(c, handlers(c, echo), context.Background())
+	d, err := prepareTestDispatcher(c, nil, handlers(c, echo), context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	failed := errors.New("output closed")
-	err = NewClient(serve(t, d), c).Call(ctx, "echo", map[string]any{"text": "x"}, func(Event) error { return failed })
+	err = newClient(serve(t, d), c).Call(ctx, "echo", map[string]any{"text": "x"}, func(Event) error { return failed })
 	if !errors.Is(err, failed) {
 		t.Fatal(err)
 	}
@@ -289,12 +306,12 @@ func TestStreamCancelledByOutputFailure(t *testing.T) {
 
 func TestRegistry(t *testing.T) {
 	c := catalog(t)
-	if _, err := newDispatcher(c, map[string]wireHandler{}, context.Background()); err == nil {
+	if _, err := prepareTestDispatcher(c, nil, map[string]wireHandler{}, context.Background()); err == nil {
 		t.Fatal("missing handler accepted")
 	}
 	m := handlers(c, func(context.Context, map[string]any, emitFrame) (Reply, error) { return Reply{}, nil })
 	m["start"] = m["echo"]
-	if _, err := newDispatcher(c, m, context.Background()); err == nil {
+	if _, err := prepareTestDispatcher(c, nil, m, context.Background()); err == nil {
 		t.Fatal("local handler accepted by remote registry")
 	}
 }
@@ -311,7 +328,7 @@ func TestSlowReaderReleasesHandler(t *testing.T) {
 			}
 		}
 	}
-	d, err := newDispatcher(c, handlers(c, echo), context.Background())
+	d, err := prepareTestDispatcher(c, nil, handlers(c, echo), context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -352,13 +369,13 @@ func TestWriteDeadlineDoesNotCoverHandlerPause(t *testing.T) {
 		}
 		return Reply{Message: "finished", Data: map[string]any{"count": int64(1)}}, nil
 	}
-	d, err := newDispatcher(c, handlers(c, echo), context.Background())
+	d, err := prepareTestDispatcher(c, nil, handlers(c, echo), context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
 	d.writeBudget = 50 * time.Millisecond
 	path := serve(t, d)
-	err = NewClient(path, c).Call(context.Background(), "echo", map[string]any{"text": "x"}, func(e Event) error {
+	err = newClient(path, c).Call(context.Background(), "echo", map[string]any{"text": "x"}, func(e Event) error {
 		if e.Type == "event" {
 			time.Sleep(3 * d.writeBudget)
 			close(resume)
@@ -381,7 +398,7 @@ func TestTerminalDoesNotWaitForHTTPBodyEOF(t *testing.T) {
 	}))
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	err := NewClient(path, c).Call(ctx, "echo", map[string]any{"text": "x"}, nil)
+	err := newClient(path, c).Call(ctx, "echo", map[string]any{"text": "x"}, nil)
 	if err != nil || ctx.Err() != nil {
 		t.Fatalf("client waited past the terminal: %v", err)
 	}
@@ -402,7 +419,7 @@ func TestClientRefusesUnexpectedHTTPResponses(t *testing.T) {
 			w.WriteHeader(tc.status)
 			io.WriteString(w, tc.body)
 		}))
-		err := NewClient(path, c).Call(context.Background(), "echo", map[string]any{"text": "x"}, func(Event) error {
+		err := newClient(path, c).Call(context.Background(), "echo", map[string]any{"text": "x"}, func(Event) error {
 			t.Error("rendered an invalid response")
 			return nil
 		})
@@ -423,15 +440,15 @@ func TestOrdinaryCancellationKeepsLifecycleRequestAlive(t *testing.T) {
 		return Reply{}, ctx.Err()
 	}
 	m := handlers(c, echo)
-	m["shutdown"] = func(_ context.Context, _ map[string]any, _ emitFrame) (Reply, error) {
+	m["shutdown"] = handlerFixture(func(_ context.Context, _ map[string]any, _ emitFrame) (Reply, error) {
 		stop()
 		return Reply{Message: "Shutdown requested", Data: map[string]any{"state": "stopping", "instanceId": "test", "pid": int64(1)}}, nil
-	}
-	d, err := newDispatcher(c, m, ordinary)
+	}).run
+	d, err := prepareTestDispatcher(c, nil, m, ordinary)
 	if err != nil {
 		t.Fatal(err)
 	}
-	client := NewClient(serve(t, d), c)
+	client := newClient(serve(t, d), c)
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	finished := make(chan error, 1)
@@ -474,7 +491,7 @@ func TestOfflineOnlyForUnixConnectErrors(t *testing.T) {
 	}
 	c := catalog(t)
 	missing := filepath.Join(t.TempDir(), "missing.sock")
-	err := NewClient(missing, c).Call(context.Background(), "echo", map[string]any{"text": "x"}, nil)
+	err := newClient(missing, c).Call(context.Background(), "echo", map[string]any{"text": "x"}, nil)
 	if !IsOffline(err) {
 		t.Fatalf("missing socket: %v", err)
 	}
@@ -501,8 +518,8 @@ func TestDrainWaitsForFinalWriteAndSealsOnlyOrdinaryAdmission(t *testing.T) {
 		return Reply{Message: "finished"}, nil
 	}
 	m := handlers(c, answer)
-	m["status"] = answer
-	d, err := newDispatcher(c, m, context.Background())
+	m["status"] = handlerFixture(answer).run
+	d, err := prepareTestDispatcher(c, nil, m, context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -514,7 +531,7 @@ func TestDrainWaitsForFinalWriteAndSealsOnlyOrdinaryAdmission(t *testing.T) {
 		request.Do(func() { w = gatedWriter{w, entered, release} })
 		d.ServeHTTP(w, r)
 	}))
-	client := NewClient(path, c)
+	client := newClient(path, c)
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	finished := make(chan error, 1)

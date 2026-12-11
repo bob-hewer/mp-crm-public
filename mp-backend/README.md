@@ -1,6 +1,6 @@
 # MP CRM Go control interface
 
-`mpcrm` starts the Go application and sends commands to one running instance. This part of the CRM refactoring targets Linux and WSL. It runs locally without PostgreSQL, Redis, S3, or a Compose stack. Startup opens the control socket. Business services and workers have their own lifecycle.
+`mpcrm` starts the Go application and sends commands to one running instance. This part of the CRM refactoring targets Linux and WSL. It runs locally without PostgreSQL, Redis, S3, or a Compose stack. Startup opens the control socket. No business services are initialized yet.
 
 ## Build and run
 
@@ -13,6 +13,17 @@ go build -o /tmp/mpcrm ./cmd
 /tmp/mpcrm start
 ```
 
+To run the binary as `mpcrm` from any directory:
+
+```sh
+mkdir -p "$HOME/.local/bin"
+go build -o "$HOME/.local/bin/mpcrm" ./cmd
+export PATH="$HOME/.local/bin:$PATH"
+mpcrm help echo
+```
+
+If `~/.local/bin` is missing from your PATH in new terminals, add the export line to your shell profile.
+
 Foreground startup writes logs to the terminal. Use another terminal for commands, or press Ctrl+C to shut down the foreground application. To launch a background instance and stream a diagnostic command:
 
 ```sh
@@ -22,26 +33,40 @@ Foreground startup writes logs to the terminal. Use another terminal for command
 /tmp/mpcrm shutdown
 ```
 
-A successful detached start reports the PID and log path after a status response from that child. A running application reports its component states followed by its own snapshot. With no listener, the CLI checks the instance lock locally. A free or absent lock yields `Server is not running` (exit 0, NDJSON state `stopped`). A held lock yields `Server is running, control interface unavailable` (state `unavailable`). Permission, protocol and mid-stream errors are reported as failures.
+A successful detached start reports the PID and log path after a status response from that child. Online status includes state, PID, protocol version and uptime. NDJSON also includes the instance ID. With no listener, the CLI checks the instance lock locally. A free or absent lock yields `Server is not running` (exit 0, NDJSON state `stopped`). A held lock yields `Server is running, control interface unavailable` (state `unavailable`). Permission, protocol and mid-stream errors are reported as failures.
 
-`shutdown` streams cleanup progress while components release their resources and active commands finish. Each activated component reports its final state. A successful terminal reply prints `Shutting down` immediately before the application finishes closing the control interface. A cleanup failure returns an error. Repeating the request observes the remaining work under the original ten-second deadline. Disconnecting the client leaves cleanup running. Foreground startup and shutdown by signal use the same local log.
+`shutdown` prints `Waiting for active commands` while the server cancels and drains active requests. The client waits for the terminal reply, whose final line is `Shutting down`. The server then closes the control interface. A repeated request shares the original ten-second shutdown deadline. Disconnecting the client leaves shutdown running. The foreground console and detached log also receive shutdown progress.
 
 Use the global `--runtime-dir DIR` **before the command** on every call to address a separate instance. The default directory is `$XDG_RUNTIME_DIR/mpcrm`, falling back to `mpcrm-<uid>` under the temporary directory. The instance directory belongs to the caller and has mode `0700`. It holds `control.sock`, a persistent `daemon.lock`, and, for detached launches, the append-only `app.log`. Files and socket have mode `0600`.
 
-CLI exit codes are 0 for success, 2 for invalid arguments and 1 for command, transport or protocol errors. A remote CLI interrupted by SIGINT or SIGTERM exits with 130 or 143 respectively. A foreground application that drains successfully exits with 0. Operational diagnostics go to stderr. Machine output on stdout consists of one complete JSON object per line. An interrupted or truncated stream can contain partial results.
+CLI exit codes are 0 for success, 2 for invalid arguments and 1 for transport and protocol errors. A handler can choose an exit code from 1 through 255 with `End`. A remote CLI interrupted by SIGINT or SIGTERM exits with 130 or 143 respectively. A foreground application that drains successfully exits with 0. Operational diagnostics go to stderr. Machine output on stdout consists of one complete JSON object per line. An interrupted or truncated stream can contain partial results.
 
 ## Typed commands and service output
 
-The application constructs one [CLI](internal/cli/cli.go) and passes it to services during initialization. Each remote command has one subscriber. Its event is a `Command[T]`, where `T` is a struct containing the command's flags. A bound service method satisfies the named Go function type `Handler[T]`. Requests run concurrently, and each command context routes output to its own client. Local `start` and offline help run before a daemon connection is available.
+[main.go](cmd/main.go) calls [app.Run](internal/app/app.go). App creates one [CLI](internal/cli/cli.go) and checks `console.Current` before initializing server-only services. A `*cli.Client` runs the console invocation and returns immediately. Foreground `start` selects `*cli.Server`. For `start -d`, the parent is a client and the re-executed child is the server.
 
-Follow the working `echo` command to add a service:
+To follow `mpcrm echo -t Hello -n 2`, start with the two lines that connect its declaration to execution. They run in different places.
 
-1. Declare the input in [the catalog](resources/cli/protocol.json). It owns the command name, execution mode, CLI aliases, defaults, input constraints and help. Both CLI and daemon validate the inputs.
-2. In [commands.go](internal/cli/commands.go), define an argument struct and a typed command. Its decoder reads canonical values from the normalized inputs. For example, `EchoCommand` produces `EchoArgs` with `Text`, `Count` and `IntervalMs`.
-3. Give the service the application's CLI at initialization and subscribe its method. For example, `cli.EchoCommand.Subscribe(bus, service.handle)` checks the handler signature at compile time. Duplicate subscriptions and missing subscribers are startup errors. [Echo service](internal/app/echo.go)
-4. Use `bus.Echo(ctx, "message")` for a progress line, or `bus.EchoItem(ctx, name, message, data)` to also send structured fields. Pass the command context through calls to other services. Each line goes to the application console (or detached log) and the calling CLI. For a terminal summary, return `bus.Summary(message, data), nil`. For a successful operation with only progress output, return `cli.Reply{}, nil`. Returning `*cli.CommandError` gives the client a stable domain error code. The CLI writes exactly one terminal result when the handler returns and the connection is writable.
+| Where | Code | Purpose |
+| --- | --- | --- |
+| [commands.go](internal/cli/commands.go) | `r.register(EchoCommand)` | Makes the Go declaration available by the name `echo` for parsing, validation and help. |
+| [Server.subscribe](internal/cli/server.go) | `s.cli.Subscribe(EchoCommand, s.echo)` | Installs the method that this server will call. Its argument must be `EchoArgs`. |
 
-The host passes a lifecycle context to independently running components. During shutdown, component output written with that context goes to the console and clients observing that shutdown. For example, a component can call `bus.Echo(ctx, "Postgres disconnected")` after closing its connection. Completion is recorded when the component returns after cleanup. The initial Go application registers zero business components.
+1. [cli.go](internal/cli/cli.go) selects the client. [Client.run](internal/cli/client.go) sends the command and normalized flags over the Unix socket.
+2. On the running server, the [HTTP endpoint](internal/cli/server_http.go) validates the request. The [dispatcher](internal/cli/dispatcher.go) finds the subscriber for `echo`.
+3. The subscriber in [echo.go](internal/cli/echo.go) receives `EchoArgs`. It emits one frame per item and ends the response with a summary.
+4. [response.go](internal/cli/response.go) routes the output to the calling client and the server log. The client prints each frame as it arrives and returns on the terminal frame. Other requests continue independently.
+
+For a new remote command, declare its inputs and help in Go alongside [the built-in declarations](internal/cli/builtins.go), then add its declaration to `newCommands`. The service that owns the work subscribes its handler during server initialization. Pass the command context into any service that produces output. For example, a service with a `console *cli.CLI` field can implement its handler body like this:
+
+```go
+if err := s.console.Response(ctx, "Import complete"); err != nil {
+    return err
+}
+return s.console.End(ctx, 0)
+```
+
+`Response` writes one progress line. `End` writes the terminal result with the chosen process exit code. Return after calling `End`. A returned error also terminates the request. The server continues listening after ordinary commands. Only an explicit shutdown request or a termination signal starts server shutdown. The Go registry supplies inputs, help text, examples and the help command itself. Run `mpcrm help help` to see its usage. Each handler owns its output. JSON is used only on the wire and for machine-readable output.
 
 ## Wire format and upgrades
 
@@ -52,7 +77,7 @@ The client sends one JSON request to `POST /command` on a Unix socket. In protoc
 {"type":"result","ok":true,"message":"Items sent: 1","data":{"count":1}}
 ```
 
-A failed terminal frame contains `ok: false` and an `error` object with a code and message. A connection loss before the terminal frame indicates incomplete output. Rebuild the binary after changing the catalog. When upgrading from v1, stop the old daemon with its matching binary, then start the v2 binary. A version mismatch produces `PROTOCOL_MISMATCH`.
+A failed terminal frame contains `ok: false` and an `error` object with a code and message. A connection loss before the terminal frame indicates incomplete output. Rebuild the binary after changing a command declaration. When upgrading from v1, stop the old daemon with its matching binary, then start the v2 binary. A version mismatch produces `PROTOCOL_MISMATCH`.
 
 ## Verify
 

@@ -138,14 +138,14 @@ func TestDetachedLifecycleAndClientSignals(t *testing.T) {
 		Data struct {
 			InstanceID       string
 			ApplicationState string
-			ComponentCount   int
-			PID              int
+
+			PID int
 		}
 	}
 	if err := json.Unmarshal([]byte(status), &snapshot); err != nil {
 		t.Fatal(err, status)
 	}
-	if snapshot.Type != "result" || !snapshot.OK || snapshot.Data.InstanceID == "" || snapshot.Data.ApplicationState != "ready" || snapshot.Data.ComponentCount != 0 || snapshot.Data.PID <= 0 {
+	if snapshot.Type != "result" || !snapshot.OK || snapshot.Data.InstanceID == "" || snapshot.Data.ApplicationState != "ready" || snapshot.Data.PID <= 0 {
 		t.Fatalf("unexpected status: %s", status)
 	}
 
@@ -178,8 +178,14 @@ func TestDetachedLifecycleAndClientSignals(t *testing.T) {
 		}
 	}
 
+	if got := expectExit(t, ctx, dir, 0, "echo", "-t", "hello", "-n", "1"); got != "hello\nItems sent: 1\n" {
+		t.Fatalf("echo did not end normally: %q", got)
+	}
+	if current := expectExit(t, ctx, dir, 0, "--output", "ndjson", "status"); !strings.Contains(current, snapshot.Data.InstanceID) {
+		t.Fatalf("End stopped or replaced the server: %s", current)
+	}
 	progress := expectExit(t, ctx, dir, 0, "shutdown")
-	if !strings.HasPrefix(progress, "Stopping components\n") || !strings.HasSuffix(progress, "Shutting down\n") {
+	if !strings.HasPrefix(progress, "Waiting for active commands\n") || !strings.HasSuffix(progress, "Shutting down\n") {
 		t.Fatalf("unexpected shutdown progress: %q", progress)
 	}
 	deadline := time.Now().Add(4 * time.Second)

@@ -4,7 +4,7 @@ MP CRM is a metadata-driven application. Factory and custom objects share record
 
 ## Runtime Boundaries
 
-The [Go backend under development](../mp-backend/README.md) has its own local CLI and application lifecycle. Its Unix socket serves operator commands. Starting that process makes the control interface available before any business components are activated.
+The [Go backend under development](../mp-backend/README.md) has its own local CLI and application lifecycle. Its Unix socket serves operator commands. The CLI selects client or server mode before App initializes any server-only services.
 
 The [Vue application](../app/client/src/bootstrap/main.ts) uses typed HTTP adapters for server state. The [Caddy web service](architecture/API.md#browser-entry-point) serves the built application and forwards API traffic to the backend. The [FastAPI process](../app/server/src/mp_crm/bootstrap/application.py) mounts HTTP and live routes and assembles application services. The services own permissions and domain commands, while persistence adapters and database constraints enforce storage and transaction contracts.
 

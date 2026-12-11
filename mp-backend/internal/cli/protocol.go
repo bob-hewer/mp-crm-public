@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
+	"strings"
 	"time"
 )
 
@@ -17,8 +19,13 @@ const (
 	mediaNDJSON    = "application/x-ndjson"
 )
 
-type emitFrame func(name, message string, data map[string]any) error
-type wireHandler func(context.Context, map[string]any, emitFrame) (Reply, error)
+// Reply carries a terminal message and optional machine-readable fields.
+type Reply struct {
+	Message string
+	Data    map[string]any
+}
+
+type wireHandler func(context.Context, map[string]any) error
 
 // CommandError is a deliberate, user-visible failure. Other errors stay in the application log.
 type CommandError struct {
@@ -27,6 +34,24 @@ type CommandError struct {
 }
 
 func (e *CommandError) Error() string { return e.Code + ": " + e.Message }
+
+// End reserves EXIT_1 through EXIT_255 in the existing command error envelope.
+// Domain and transport failures retain the ordinary process exit status of 1.
+func (e *CommandError) ExitCode() int {
+	suffix, ok := strings.CutPrefix(e.Code, "EXIT_")
+	code, err := strconv.Atoi(suffix)
+	if !ok || err != nil || code < 1 || code > 255 || strconv.Itoa(code) != suffix {
+		return 1
+	}
+	return code
+}
+
+func terminalEvent(reply Reply, code int) Event {
+	if code == 0 {
+		return success(reply)
+	}
+	return failure("EXIT_"+strconv.Itoa(code), fmt.Sprintf("Command exited with status %d", code))
+}
 
 type Event struct {
 	Type    string         `json:"type"`

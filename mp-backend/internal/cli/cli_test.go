@@ -1,24 +1,12 @@
 package cli
 
 import (
-	"encoding/json"
 	"strings"
 	"testing"
-
-	"mpcrm/resources"
 )
 
-func testCatalog(t *testing.T, data []byte) *Catalog {
-	t.Helper()
-	catalog, err := Load(data)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return catalog
-}
-
 func TestHelpAndFlagGrammar(t *testing.T) {
-	c := testCatalog(t, resources.Protocol())
+	c := newCommands()
 	for _, args := range [][]string{nil, {"--help"}, {"-h"}, {"help"}, {"help", "echo"}, {"echo", "-h"}, {"echo", "--help"}} {
 		in, err := Parse(c, args)
 		if err != nil || !in.Help {
@@ -43,23 +31,17 @@ func TestHelpAndFlagGrammar(t *testing.T) {
 }
 
 func TestCatalogChangesCLIWithoutChangingHandler(t *testing.T) {
-	var source map[string]any
-	if err := json.Unmarshal(resources.Protocol(), &source); err != nil {
-		t.Fatal(err)
-	}
-	cmd := source["commands"].(map[string]any)["echo"].(map[string]any)
-	fields := cmd["params"].(map[string]any)
-	textField := fields["text"].(map[string]any)
-	delete(textField, "required")
-	textField["default"] = "default {text}"
-	flag := textField["cli"].(map[string]any)
-	flag["flags"] = []string{"--payload"}
-	flag["description"] = "Payload for this invocation"
-	raw, err := json.Marshal(source)
-	if err != nil {
-		t.Fatal(err)
-	}
-	c := testCatalog(t, raw)
+	c := newCommands()
+	// Change one declaration in this process only. Parser and help must agree.
+	spec, _ := c.Command("echo")
+	c.entries["echo"] = &spec
+	fields := spec.Params
+	text := fields["text"]
+	text.Required = false
+	text.Default = "default {text}"
+	text.CLI.Flags = []string{"--payload"}
+	text.CLI.Description = "Payload for this invocation"
+	fields["text"] = text
 	in, err := Parse(c, []string{"echo"})
 	if err != nil || in.Params["text"] != "default {text}" {
 		t.Fatal(in, err)
@@ -75,6 +57,45 @@ func TestCatalogChangesCLIWithoutChangingHandler(t *testing.T) {
 	for _, part := range []string{"--payload", "Payload for this invocation", "default {text}", "count", "10000"} {
 		if !strings.Contains(help, part) {
 			t.Fatalf("missing %q in help:\n%s", part, help)
+		}
+	}
+}
+
+func TestHelpCommandDescribesItself(t *testing.T) {
+	c := newCommands()
+	for _, args := range [][]string{{"help", "help"}, {"help", "--help"}, {"help", "-h"}} {
+		in, err := Parse(c, args)
+		if err != nil || !in.Help || in.Command != "help" {
+			t.Fatalf("%v: %+v %v", args, in, err)
+		}
+		page := Help(c, in.Command)
+		for _, text := range []string{"help [COMMAND]", "mpcrm help echo"} {
+			if !strings.Contains(page, text) {
+				t.Fatalf("missing %q: %s", text, page)
+			}
+		}
+	}
+	if strings.Count(Help(c, ""), "help [COMMAND]") != 1 {
+		t.Fatalf("duplicate or missing help command: %s", Help(c, ""))
+	}
+}
+
+func TestHelpFlagUsesTheRegisteredAliasesAndDescription(t *testing.T) {
+	c := newCommands()
+	c.helpFlag = FlagSpec{Flags: []string{"-?", "--usage"}, Description: "Read command usage"}
+	for _, args := range [][]string{{"--usage"}, {"echo", "-?"}, {"help", "--usage"}} {
+		in, err := Parse(c, args)
+		if err != nil || !in.Help {
+			t.Fatalf("%q: %#v %v", args, in, err)
+		}
+	}
+	if _, err := Parse(c, []string{"--help"}); err == nil {
+		t.Fatal("obsolete help alias still recognized")
+	}
+	for _, name := range []string{"", "echo", "help"} {
+		page := Help(c, name)
+		if strings.Count(page, "-?, --usage  Read command usage") != 1 || strings.Contains(page, "-h, --help") {
+			t.Fatalf("%q: %s", name, page)
 		}
 	}
 }

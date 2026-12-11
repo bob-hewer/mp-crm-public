@@ -1,4 +1,4 @@
-package launcher
+package cli
 
 import (
 	"context"
@@ -39,5 +39,5 @@ func clientExitCode(ctx context.Context, err error) int {
 		}
 		return 130
 	}
-	return 1
+	return ExitCode(err)
 }
