@@ -23,12 +23,13 @@ it.each(['badge', 'pill'] as const)('keeps the %s frame when adding a keyboard a
   const { container, rerender } = render(<Tag {...props} />)
   const frame = container.firstElementChild!
   const classes = frame.className
-  expect(frame).toHaveClass('h-control-xs', 'text-xs', shape === 'pill' ? 'rounded-full' : 'rounded-md')
+  expect(frame).toHaveClass('cursor-default', 'h-control-xs', 'text-xs', shape === 'pill' ? 'rounded-full' : 'rounded-md')
   expect(screen.queryByRole('button')).toBeNull()
   rerender(<Tag {...props} onClick={onClick} />)
   expect(container.firstElementChild?.className).toBe(classes)
   await user.tab()
   expect(screen.getByRole('button', { name: 'Client' })).toHaveFocus()
+  expect(screen.getByRole('button', { name: 'Client' })).toHaveClass('cursor-pointer')
   await user.keyboard('{Enter} ')
   expect(onClick).toHaveBeenCalledTimes(2)
 })

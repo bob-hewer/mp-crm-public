@@ -51,7 +51,7 @@ export function Tag({
   }
 
   return (
-    <span style={frame.style} className={`relative isolate justify-center align-middle whitespace-nowrap font-medium
+    <span style={frame.style} className={`relative isolate cursor-default justify-center align-middle whitespace-nowrap font-medium
       ${frame.className} ${controlSizeClasses(size, fontSize, false)}`}>
       {leadingAction && action(leadingAction)}
       {/* A separate hit area keeps both actions independent and avoids nesting buttons. */}

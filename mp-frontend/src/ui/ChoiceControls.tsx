@@ -71,7 +71,7 @@ export function ComboboxControl({
   const item = itemClasses(appearance)
   function input(decorated: boolean) {
     return <Combobox.Input ref={ref} aria-label={label} placeholder={placeholder}
-      className={`h-full min-w-0 flex-1 bg-transparent outline-none placeholder:text-current/60 ${decorated ? 'not-focus:opacity-0' : ''}`} />
+      className={`h-full min-w-0 flex-1 bg-transparent outline-none placeholder:text-current/60 ${decorated ? 'not-focus:cursor-default not-focus:opacity-0' : ''}`} />
   }
   return (
     <Combobox.Root<string> items={items} autoHighlight {...root}>
