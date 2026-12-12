@@ -69,6 +69,8 @@
 
 /* Shared dimensions for single-line controls. */
 @theme {
+  --spacing-entry: 8ch;
+  --spacing-segment: 5ch;
   --spacing-control-xs: 1.5rem;
   --spacing-inset-xs: 0.5rem;
   --spacing-icon-xs: 0.875rem;
@@ -107,6 +109,10 @@
   --spacing-gutter-5xl: 1.25rem;
 }
 
+@layer base {
+  :focus-visible { @apply outline-1 -outline-offset-1; }
+}
+
 .auth-page {
   @apply grid min-h-screen place-items-center bg-slate-50 p-5 text-slate-900;
 }
@@ -121,6 +127,5 @@
 .auth-panel label { @apply text-sm font-medium; }
 .auth-panel input { @apply rounded-md border border-slate-400 px-3 py-2 text-base; }
 .auth-panel button { @apply cursor-pointer rounded-md bg-slate-900 px-4 py-2 font-semibold text-white disabled:cursor-wait disabled:opacity-60; }
-.auth-panel :focus-visible { @apply outline-2 outline-offset-2 outline-blue-700; }
 .auth-panel [role="alert"] { @apply text-red-800; }
 .auth-panel a { @apply text-blue-800 underline; }

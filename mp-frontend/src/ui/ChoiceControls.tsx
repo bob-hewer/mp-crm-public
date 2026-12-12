@@ -1,0 +1,95 @@
+import { Combobox } from '@base-ui/react/combobox'
+import { Select } from '@base-ui/react/select'
+import { IconChevronDown } from '@tabler/icons-react'
+import { useContext, type Ref } from 'react'
+import { controlProps, iconClass, type ControlAppearance } from './control-appearance'
+import { ControlPortalContext } from './control-portal'
+import { controlSizeClasses } from './control-size'
+import type { TextSize } from './typography'
+
+type ChoiceProps = {
+  appearance: ControlAppearance
+  label: string
+  items: readonly string[]
+  defaultValue?: string
+  value?: string | null
+  onValueChange?: (value: string | null) => void
+  placeholder?: string
+  arrow?: TextSize | 'none'
+  emptyLabel: string
+  disabled?: boolean
+  name?: string
+}
+
+const popup = 'min-w-(--anchor-width) max-w-(--available-width) max-h-(--available-height) overflow-auto rounded-md border border-outline bg-surface p-1 text-content shadow-md'
+function itemClasses({ size, fontSize }: ControlAppearance) {
+  return `flex cursor-pointer items-center rounded ${controlSizeClasses(size, fontSize)} data-highlighted:bg-current/10 data-selected:font-bold`
+}
+
+export function SelectControl({
+  appearance, label, items, arrow = appearance.size, emptyLabel, placeholder, ref, ...root
+}: ChoiceProps & { ref?: Ref<HTMLButtonElement> }) {
+  const { className, style } = controlProps(appearance)
+  const portal = useContext(ControlPortalContext)
+  const item = itemClasses(appearance)
+  return (
+    <Select.Root<string> {...root}>
+      <Select.Trigger ref={ref} aria-label={label} style={style}
+        className={`${className} w-full min-w-0 cursor-pointer justify-between`}>
+        <Select.Value className="truncate" placeholder={placeholder} />
+        {arrow !== 'none' && (
+          <Select.Icon className="shrink-0">
+            <IconChevronDown aria-hidden className={iconClass(arrow)} />
+          </Select.Icon>
+        )}
+      </Select.Trigger>
+      <Select.Portal container={portal}>
+        <Select.Positioner alignItemWithTrigger={false} sideOffset={4} className="z-20">
+          <Select.Popup className={popup}>
+            {items.length === 0 && <div className="p-2 text-sm text-muted">{emptyLabel}</div>}
+            {items.map(value => (
+              <Select.Item key={value} value={value} className={item}>
+                <Select.ItemText className="truncate">{value}</Select.ItemText>
+              </Select.Item>
+            ))}
+          </Select.Popup>
+        </Select.Positioner>
+      </Select.Portal>
+    </Select.Root>
+  )
+}
+
+export function ComboboxControl({
+  appearance, label, items, arrow = appearance.size, emptyLabel, placeholder, ref, ...root
+}: ChoiceProps & { ref?: Ref<HTMLInputElement> }) {
+  const { className, style } = controlProps(appearance)
+  const portal = useContext(ControlPortalContext)
+  const item = itemClasses(appearance)
+  return (
+    <Combobox.Root<string> items={items} autoHighlight {...root}>
+      <Combobox.InputGroup style={style} className={`${className} w-full min-w-0 cursor-text`}>
+        <Combobox.Input ref={ref} aria-label={label} placeholder={placeholder}
+          className="h-full min-w-0 flex-1 bg-transparent outline-none placeholder:text-current/60" />
+        {arrow !== 'none' && (
+          <Combobox.Trigger aria-label={label} className="shrink-0 cursor-pointer">
+            <IconChevronDown aria-hidden className={iconClass(arrow)} />
+          </Combobox.Trigger>
+        )}
+      </Combobox.InputGroup>
+      <Combobox.Portal container={portal}>
+        <Combobox.Positioner sideOffset={4} className="z-20">
+          <Combobox.Popup className={popup}>
+            <Combobox.Empty className="p-2 text-sm text-muted empty:hidden">{emptyLabel}</Combobox.Empty>
+            <Combobox.List>
+              {(value: string) => (
+                <Combobox.Item key={value} value={value} className={item}>
+                  <span className="truncate">{value}</span>
+                </Combobox.Item>
+              )}
+            </Combobox.List>
+          </Combobox.Popup>
+        </Combobox.Positioner>
+      </Combobox.Portal>
+    </Combobox.Root>
+  )
+}

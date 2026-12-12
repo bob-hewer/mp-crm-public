@@ -1,0 +1,61 @@
+import { render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { expect, it } from 'vitest'
+import { CheckboxControl, NumberControl, RadioControl, SwitchControl, TextareaControl } from './ValueControls'
+import { defaultAppearance } from './control-appearance'
+
+const appearance = { ...defaultAppearance, variant: 'soft' as const }
+
+it('lets Base UI step a numeric value by button or keyboard within its range', async () => {
+  const user = userEvent.setup()
+  render(<NumberControl appearance={appearance} label="Count" increase="More" decrease="Less" defaultValue={2} max={3} />)
+  const input = screen.getByLabelText('Count')
+  await user.click(screen.getByRole('button', { name: 'More' }))
+  expect(input).toHaveValue('3')
+  await user.click(input)
+  await user.keyboard('{ArrowUp}')
+  expect(input).toHaveValue('3')
+  await user.keyboard('{ArrowDown}')
+  expect(input).toHaveValue('2')
+  await user.click(screen.getByRole('button', { name: 'Less' }))
+  expect(input).toHaveValue('1')
+})
+
+it('preserves multiline input and control state when switching variants', async () => {
+  const user = userEvent.setup()
+  const { rerender } = render(<TextareaControl appearance={appearance} label="Notes" />)
+  const notes = screen.getByRole('textbox', { name: 'Notes' })
+  await user.type(notes, 'One{Enter}Two')
+  rerender(<TextareaControl appearance={{ ...appearance, variant: 'none' }} label="Notes" />)
+  expect(notes).toHaveValue('One\nTwo')
+})
+
+it('allows pointer and keyboard activation of the binary controls', async () => {
+  const user = userEvent.setup()
+  render(<>
+    <CheckboxControl appearance={appearance} label="Active" />
+    <SwitchControl appearance={appearance} label="Sync" />
+  </>)
+  const check = screen.getByRole('checkbox', { name: 'Active' })
+  const toggle = screen.getByRole('switch', { name: 'Sync' })
+  await user.click(check)
+  expect(check).toBeChecked()
+  await user.tab()
+  expect(toggle).toHaveFocus()
+  await user.keyboard(' ')
+  expect(toggle).toBeChecked()
+  await user.click(toggle)
+  expect(toggle).not.toBeChecked()
+})
+
+it('keeps radio selection exclusive and supports arrow navigation', async () => {
+  const user = userEvent.setup()
+  render(<RadioControl appearance={appearance} label="Mode" options={['One', 'Two']} />)
+  const first = screen.getByRole('radio', { name: 'One' })
+  const second = screen.getByRole('radio', { name: 'Two' })
+  await user.click(first)
+  expect(first).toBeChecked()
+  await user.keyboard('{ArrowRight}')
+  expect(second).toBeChecked()
+  expect(first).not.toBeChecked()
+})

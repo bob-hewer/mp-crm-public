@@ -34,6 +34,12 @@ The [stylesheet](../../mp-frontend/src/styles.css) extends Tailwind's spacing sc
 
 Changes apply in both modes. The panel retains its own sizing. Selecting Large sizes reveals the four largest columns. Copy all includes a Tailwind `@theme` block. Reset sizes or reload the story to restore the stylesheet defaults. These experiments stay out of both server documents.
 
+**Control primitives.** The [Primitives story](../../mp-frontend/src/ui/Primitives.stories.tsx) compares the Base UI controls in both themes. Size, text size, radius and border settings apply across the sample. Auto follows the control size or variant defaults. Open a column heading to change icons, actions, arrows or group segments. Copy exports the local options as JSON. These experiments stay in Storybook.
+
+The [appearance adapter](../../mp-frontend/src/ui/control-appearance.ts) provides outline, soft, subtle and ghost. Buttons also support solid and link. Other controls use none for a bare surface. Focus preserves the resting fill and uses the existing border. A [group](../../mp-frontend/src/ui/ControlGroup.tsx) owns the outer border, height and corners. Segments can mix control types, variants and tones. Grouped buttons default to the group tone.
+
+[MonacoInput](../../mp-frontend/src/ui/MonacoInput.tsx) shares the input frame, adornments and group sizing. The editor and worker load locally on demand. Monaco reads the computed Tailwind font metrics for its pixel-based layout and draws its caret in the inherited text color. Enter does not insert a line, pasted line breaks become spaces and Tab moves focus.
+
 **Theme documents.** The [browser client](../../mp-frontend/src/theme.ts) reads the shared and personal documents together. The [format adapter](../../mp-frontend/src/ui/theme-settings.ts) translates version 1 values to the settings used by the order preview. The standalone preview keeps its local state and makes no requests. The client does not yet load a theme on sign-in.
 
 Each key names one atomic value. A dot groups related names for readability. A color or paint is replaced as a unit. For example, a shared document can contain the following values.

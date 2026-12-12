@@ -30,7 +30,7 @@ export function ControlSizeEditor({ t, scale, change }: {
         </thead>
         <tbody>
           {controlSizes.map(size => (
-            <tr key={size} className="border-t border-current/10 focus-within:bg-blue-500/10">
+            <tr key={size} className="border-t border-current/10">
               <th scope="row" className="text-start">{size}
                 <span className="block font-mono text-[10px] font-normal opacity-70">{controlTokens(size).font.slice(2)}</span>
               </th>

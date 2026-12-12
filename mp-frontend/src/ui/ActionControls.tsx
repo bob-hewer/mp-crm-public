@@ -1,0 +1,130 @@
+import { Button } from '@base-ui/react/button'
+import { Input } from '@base-ui/react/input'
+import { IconLoader2, IconPlus } from '@tabler/icons-react'
+import { useContext, type ComponentProps, type ReactNode } from 'react'
+import { GroupTone } from './ControlGroup'
+import { controlProps, iconClass, smallerSize, squareClass, type ControlAppearance } from './control-appearance'
+import type { Variant } from './button-preview'
+import type { TextSize } from './typography'
+
+type Adornments = {
+  label: string
+  leading?: ReactNode
+  trailing?: ReactNode
+}
+
+function IconSlot({ children, size }: { children: ReactNode; size: TextSize }) {
+  if (!children) return null
+  return (
+    <span aria-hidden="true"
+      className={`pointer-events-none inline-flex items-center justify-center [&_svg]:size-full ${iconClass(size)}`}>
+      {children}
+    </span>
+  )
+}
+
+export type ButtonControlProps = Omit<ComponentProps<typeof Button>, 'children'> & Adornments & {
+  appearance: ControlAppearance<Variant>
+  iconOnly?: boolean
+  iconSize?: TextSize
+  loading?: 'left' | 'right' | 'both'
+}
+
+export function ButtonControl({
+  appearance, label, leading, trailing, iconOnly = false, iconSize = appearance.size,
+  loading, disabled, className, style, ...props
+}: ButtonControlProps) {
+  const groupTone = useContext(GroupTone)
+  const frame = controlProps({ ...appearance, tone: appearance.tone ?? groupTone }, 'accent')
+  const spinner = <IconLoader2 className="motion-safe:animate-spin" />
+  const left = loading === 'left' || loading === 'both' ? spinner : leading
+  const right = loading === 'right' || loading === 'both' ? spinner : trailing
+  const shape = iconOnly ? squareClass(appearance.size) : ''
+  return (
+    <Button type="button" aria-label={label} {...props} aria-busy={loading ? true : undefined}
+      disabled={disabled || Boolean(loading)}
+      className={state => [
+        frame.className, shape, 'cursor-pointer justify-center whitespace-nowrap font-medium',
+        typeof className === 'function' ? className(state) : className,
+      ].join(' ')}
+      style={state => ({ ...frame.style, ...(typeof style === 'function' ? style(state) : style) })}>
+      {iconOnly ? (
+        <IconSlot size={iconSize}>{loading ? spinner : leading || trailing || <IconPlus />}</IconSlot>
+      ) : (
+        <>
+          <IconSlot size={iconSize}>{left}</IconSlot>
+          {label}
+          <IconSlot size={iconSize}>{right}</IconSlot>
+        </>
+      )}
+    </Button>
+  )
+}
+
+type InputAction = {
+  label: string
+  icon: ReactNode
+  onClick: () => void
+}
+
+export type InputFrameProps = Adornments & {
+  appearance: ControlAppearance
+  leadingAction?: InputAction
+  trailingAction?: InputAction
+  disabled?: boolean
+}
+
+export function InputFrame({
+  appearance, leading, trailing, leadingAction, trailingAction, disabled, children, focus,
+}: Omit<InputFrameProps, 'label'> & { children: ReactNode; focus?: () => void }) {
+  const frame = controlProps(appearance)
+  const actionSize = smallerSize(appearance.size)
+
+  function actionButton(action: InputAction) {
+    return (
+      <Button type="button" disabled={disabled} aria-label={action.label} onClick={action.onClick}
+        className={`inline-flex shrink-0 cursor-pointer items-center justify-center text-inherit
+          hover:bg-current/10 active:bg-current/20 disabled:cursor-default ${appearance.radius} ${squareClass(actionSize)}`}>
+        <IconSlot size={actionSize}>{action.icon}</IconSlot>
+      </Button>
+    )
+  }
+
+  return (
+    <div style={frame.style} className={`${frame.className} w-full min-w-0 cursor-text has-disabled:cursor-not-allowed has-disabled:opacity-50`}
+      onClick={event => {
+        if (event.target !== event.currentTarget || disabled) return
+        if (focus) focus()
+        else event.currentTarget.querySelector('input')?.focus()
+      }}>
+      {leadingAction && actionButton(leadingAction)}
+      <IconSlot size={appearance.size}>{leading}</IconSlot>
+      {children}
+      <IconSlot size={appearance.size}>{trailing}</IconSlot>
+      {trailingAction && actionButton(trailingAction)}
+    </div>
+  )
+}
+
+export function useEntryClass() {
+  const compact = useContext(GroupTone) !== undefined
+  return `min-w-0 flex-auto ${compact ? 'w-segment' : 'w-entry'}`
+}
+
+export type InputControlProps = Omit<ComponentProps<typeof Input>, 'children'> & InputFrameProps
+
+export function InputControl({
+  appearance, label, leading, trailing, leadingAction, trailingAction, className, ...props
+}: InputControlProps) {
+  const width = useEntryClass()
+  return (
+    <InputFrame appearance={appearance} disabled={props.disabled} leading={leading} trailing={trailing}
+      leadingAction={leadingAction} trailingAction={trailingAction}>
+      <Input aria-label={label} {...props}
+        className={state => [
+          width, 'h-full bg-transparent outline-none placeholder:text-current/60',
+          typeof className === 'function' ? className(state) : className,
+        ].join(' ')} />
+    </InputFrame>
+  )
+}

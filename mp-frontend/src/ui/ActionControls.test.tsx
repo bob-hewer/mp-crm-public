@@ -1,0 +1,89 @@
+import { render, screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { createRef } from 'react'
+import { expect, it, vi } from 'vitest'
+import { ButtonControl, InputControl } from './ActionControls'
+import { ControlGroup } from './ControlGroup'
+import { defaultAppearance, iconClass, squareClass } from './control-appearance'
+
+const appearance = { ...defaultAppearance, size: 'md' as const }
+
+it('keeps the button ref and accessible label when showing only an icon', async () => {
+  const user = userEvent.setup()
+  const ref = createRef<HTMLButtonElement>()
+  const onClick = vi.fn()
+  const { rerender } = render(
+    <ButtonControl ref={ref} appearance={appearance} label="Save" iconOnly onClick={onClick} />,
+  )
+  const button = screen.getByRole('button', { name: 'Save' })
+  expect(ref.current).toBe(button)
+  expect(button).toHaveClass(...squareClass('md').split(' '))
+  expect(button).not.toHaveTextContent('Save')
+  expect(button.querySelectorAll('svg')).toHaveLength(1)
+  await user.click(button)
+  expect(onClick).toHaveBeenCalledOnce()
+  rerender(<ButtonControl appearance={appearance} label="Save" iconOnly loading="right" onClick={onClick} />)
+  expect(button).toHaveAttribute('aria-busy', 'true')
+  expect(button).toBeDisabled()
+  expect(button.querySelectorAll('svg')).toHaveLength(1)
+  await user.click(button)
+  expect(onClick).toHaveBeenCalledOnce()
+})
+
+it.each(['left', 'right', 'both'] as const)('replaces icons independently when loading on %s', loading => {
+  render(<ButtonControl appearance={appearance} label="Save" leading="before" trailing="after"
+    iconSize="lg" loading={loading} />)
+  const button = screen.getByRole('button', { name: 'Save' })
+  expect(button).toHaveTextContent('Save')
+  expect(button.querySelectorAll('svg')).toHaveLength(loading === 'both' ? 2 : 1)
+  expect(button.textContent?.includes('before')).toBe(loading === 'right')
+  expect(button.textContent?.includes('after')).toBe(loading === 'left')
+  expect(button.firstElementChild).toHaveClass(...iconClass('lg').split(' '))
+})
+
+it.each([['md', 'sm'], ['xs', 'xs']] as const)('keeps both input icons and actions at %s', async (size, step) => {
+  const user = userEvent.setup()
+  const ref = createRef<HTMLInputElement>()
+  const onValueChange = vi.fn()
+  const leadingAction = { label: 'Open', icon: <svg />, onClick: vi.fn() }
+  const trailingAction = { label: 'Clear', icon: <svg />, onClick: vi.fn() }
+  const props = {
+    appearance: { ...appearance, size }, label: 'Order', leading: 'before', trailing: 'after',
+    leadingAction, trailingAction, onValueChange,
+  }
+  const { rerender } = render(<InputControl ref={ref} {...props} />)
+  const input = screen.getByRole('textbox', { name: 'Order' })
+  expect(ref.current).toBe(input)
+  await user.click(input.parentElement!)
+  expect(input).toHaveFocus()
+  expect(screen.getByText('before')).toHaveAttribute('aria-hidden', 'true')
+  expect(screen.getByText('after')).toHaveAttribute('aria-hidden', 'true')
+  await user.type(input, 'A')
+  expect(onValueChange).toHaveBeenCalledWith('A', expect.anything())
+  for (const action of [leadingAction, trailingAction]) {
+    const button = screen.getByRole('button', { name: action.label })
+    expect(button).toHaveClass(...squareClass(step).split(' '))
+    expect(button.firstElementChild).toHaveClass(...iconClass(step).split(' '))
+    expect(within(button).queryByRole('button')).toBeNull()
+    await user.click(button)
+    expect(action.onClick).toHaveBeenCalledOnce()
+  }
+  rerender(<InputControl {...props} disabled />)
+  expect(input).toBeDisabled()
+  for (const button of screen.getAllByRole('button')) expect(button).toBeDisabled()
+})
+
+it('uses the group width and tone while allowing a button to opt into its own color', () => {
+  render(
+    <ControlGroup appearance={appearance} label="Amount">
+      <InputControl appearance={appearance} label="Value" />
+      <ButtonControl appearance={appearance} label="Add" />
+      <ButtonControl appearance={{ ...appearance, tone: 'accent', variant: 'solid' }} label="Apply" />
+    </ControlGroup>,
+  )
+  const group = within(screen.getByRole('group', { name: 'Amount' }))
+  expect(group.getByRole('textbox')).toHaveClass('w-segment')
+  const accent = (name: string) => group.getByRole('button', { name }).style.getPropertyValue('--color-accent')
+  expect(accent('Add')).toBe('var(--color-content)')
+  expect(accent('Apply')).not.toBe(accent('Add'))
+})

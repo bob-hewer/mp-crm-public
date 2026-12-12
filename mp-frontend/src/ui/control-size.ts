@@ -8,19 +8,31 @@ export type ControlScale = Record<TextSize, ControlDimensions>
 
 // Keep utilities static for Tailwind's source scanner.
 const controlClasses = {
-  'xs': 'h-control-xs px-inset-xs gap-gutter-xs [&_svg]:size-icon-xs',
-  'sm': 'h-control-sm px-inset-sm gap-gutter-sm [&_svg]:size-icon-sm',
-  'md': 'h-control-md px-inset-md gap-gutter-md [&_svg]:size-icon-md',
-  'lg': 'h-control-lg px-inset-lg gap-gutter-lg [&_svg]:size-icon-lg',
-  'xl': 'h-control-xl px-inset-xl gap-gutter-xl [&_svg]:size-icon-xl',
-  '2xl': 'h-control-2xl px-inset-2xl gap-gutter-2xl [&_svg]:size-icon-2xl',
-  '3xl': 'h-control-3xl px-inset-3xl gap-gutter-3xl [&_svg]:size-icon-3xl',
-  '4xl': 'h-control-4xl px-inset-4xl gap-gutter-4xl [&_svg]:size-icon-4xl',
-  '5xl': 'h-control-5xl px-inset-5xl gap-gutter-5xl [&_svg]:size-icon-5xl',
+  'xs': 'h-control-xs px-inset-xs gap-gutter-xs',
+  'sm': 'h-control-sm px-inset-sm gap-gutter-sm',
+  'md': 'h-control-md px-inset-md gap-gutter-md',
+  'lg': 'h-control-lg px-inset-lg gap-gutter-lg',
+  'xl': 'h-control-xl px-inset-xl gap-gutter-xl',
+  '2xl': 'h-control-2xl px-inset-2xl gap-gutter-2xl',
+  '3xl': 'h-control-3xl px-inset-3xl gap-gutter-3xl',
+  '4xl': 'h-control-4xl px-inset-4xl gap-gutter-4xl',
+  '5xl': 'h-control-5xl px-inset-5xl gap-gutter-5xl',
 } satisfies Record<TextSize, string>
 
-export function controlSizeClasses(size: TextSize) {
-  return `${controlClasses[size]} ${textSize[size]}`
+const descendantIcons = {
+  'xs': '[&_svg]:size-icon-xs',
+  'sm': '[&_svg]:size-icon-sm',
+  'md': '[&_svg]:size-icon-md',
+  'lg': '[&_svg]:size-icon-lg',
+  'xl': '[&_svg]:size-icon-xl',
+  '2xl': '[&_svg]:size-icon-2xl',
+  '3xl': '[&_svg]:size-icon-3xl',
+  '4xl': '[&_svg]:size-icon-4xl',
+  '5xl': '[&_svg]:size-icon-5xl',
+} satisfies Record<TextSize, string>
+
+export function controlSizeClasses(size: TextSize, fontSize: TextSize = size, defaultIcons = true) {
+  return [controlClasses[size], textSize[fontSize], defaultIcons && descendantIcons[size]].filter(Boolean).join(' ')
 }
 
 export function controlTokens(size: TextSize) {

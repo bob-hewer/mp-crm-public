@@ -5,13 +5,14 @@ import type { useTypePreview } from './type-preview'
 
 type PanelProps = {
   t: ReturnType<typeof useTypePreview>['t']
+  compact?: boolean
   dark: boolean
   close: () => void
   toolbar: ReactNode
   children: ReactNode
 }
 
-export function FloatingPreviewPanel({ t, dark, close, toolbar, children }: PanelProps) {
+export function FloatingPreviewPanel({ t, dark, close, toolbar, children, compact }: PanelProps) {
   const bounds = useRef<HTMLDivElement>(null)
   const panel = useRef<HTMLElement>(null)
   const drag = useDragControls()
@@ -36,7 +37,8 @@ export function FloatingPreviewPanel({ t, dark, close, toolbar, children }: Pane
       <motion.aside ref={panel} aria-label={t('settingsTitle')} drag dragControls={drag}
         dragListener={false} dragConstraints={bounds} dragMomentum={false} dragElastic={0}
         style={{ x, y }}
-        className={`pointer-events-auto flex h-[50dvh] max-h-full w-full max-w-[610px] flex-col overflow-hidden rounded-xl border border-current/15 shadow-xl min-[1120px]:h-[600px] ${dark
+        className={`pointer-events-auto flex max-h-full w-full flex-col overflow-hidden rounded-xl border border-current/15 shadow-xl ${compact
+          ? 'max-w-sm' : 'h-[50dvh] max-w-[610px] min-[1120px]:h-[600px]'} ${dark
           ? 'bg-slate-900 text-slate-100' : 'bg-white text-slate-950'}`}>
         <header className="flex shrink-0 flex-wrap items-center gap-1 border-b border-current/10 p-2 text-xs">
           <button type="button" aria-label={t('move')} title={t('move')}

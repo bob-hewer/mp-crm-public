@@ -29,7 +29,7 @@ function Example({ variant, recipe, size, mode, preview }: {
   const state = mode === 'auto' ? (pressed ? 'pressed' : hover ? 'hover' : 'normal') : mode
   return (
     <Button type="button" aria-label={`${variant} ${size} · ${preview.t('buttonLabel')}`}
-      className={`inline-flex cursor-pointer items-center justify-center whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2
+      className={`inline-flex cursor-pointer items-center justify-center whitespace-nowrap
         border-action ${stateClasses[state]} ${recipe.radius} ${controlSizeClasses(size)} ${textMetrics('strong', preview.draft.strong)}
         ${variant === 'link' ? 'underline underline-offset-2' : ''}`}
       onPointerEnter={event => setHover(event.pointerType !== 'touch')}
@@ -108,7 +108,7 @@ export function OrderButtons({ preview, styles, edit }: {
                 </th>
                 {visible.map(size => {
                   const control = `${controlSizeClasses(size)} ${textMetrics('body', preview.draft.body)}
-                    rounded-md border border-outline bg-surface focus-visible:outline-2 focus-visible:outline-offset-2`
+                    rounded-md border border-outline bg-surface focus-visible:border-content`
                   const label = `${t(kind)} ${size}`
                   return (
                     <td key={size} className="px-2 py-2">

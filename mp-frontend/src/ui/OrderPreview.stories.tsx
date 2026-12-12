@@ -35,7 +35,7 @@ function Matrix({ preview, dark }: { preview: Preview; dark: boolean }) {
   const stepButton = 'grid size-6 shrink-0 cursor-pointer place-items-center rounded border border-current/20 hover:bg-blue-500/10 disabled:cursor-default disabled:opacity-40'
   const surface = dark ? 'bg-slate-900' : 'bg-white'
   const head = dark ? 'bg-slate-800 text-slate-300' : 'bg-slate-100 text-slate-600'
-  const select = `w-full cursor-pointer rounded border px-1 py-1 text-xs tabular-nums focus:outline-2 focus:outline-blue-500 ${dark
+  const select = `w-full cursor-pointer rounded border px-1 py-1 text-xs tabular-nums ${dark
     ? 'border-slate-700 bg-slate-900 hover:border-slate-400'
     : 'border-slate-200 bg-white hover:border-slate-400'}`
 
@@ -93,7 +93,7 @@ function Matrix({ preview, dark }: { preview: Preview; dark: boolean }) {
           </thead>
           <tbody>
             {roles.map(role => (
-              <tr key={role} className="focus-within:bg-blue-500/10 hover:bg-blue-500/5 [&>td]:p-0.5">
+              <tr key={role} className="hover:bg-blue-500/5 [&>td]:p-0.5">
                 <th scope="row" className={`sticky left-0 px-2 font-medium ${surface}`}>
                   {role in shortNames ? t(shortNames[role as keyof typeof shortNames]) : label(role)}
                 </th>
