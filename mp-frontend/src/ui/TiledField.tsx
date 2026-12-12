@@ -23,16 +23,18 @@ type Tile = {
   disabled?: boolean
 }
 
-export function TiledField({ label, fieldType, dark, required, disabled = false, children }: Tile & {
+export function TiledField({ controlId, outline = 'focus', label, fieldType, dark, required, disabled = false, children }: Tile & {
+  controlId?: string
+  outline?: 'focus' | 'always'
   dark: boolean
   required?: boolean
   children: (control: TileControl) => ReactNode
 }) {
   const [hasFocus, setFocused] = useState(false)
-  const focused = hasFocus && !disabled
+  const outlined = outline === 'always' || (hasFocus && !disabled)
   const appearance: TileControl['appearance'] = {
-    ...defaultAppearance, dark, variant: focused ? 'outline' : 'ghost',
-    border: { ...defaultAppearance.border, width: 1, alpha: focused ? 100 : 0 },
+    ...defaultAppearance, dark, variant: outlined ? 'outline' : 'ghost',
+    border: { ...defaultAppearance.border, width: 1, alpha: outlined ? 100 : 0 },
   }
   return (
     <Field.Root disabled={disabled} className={tile} data-field-type={fieldType}
@@ -40,7 +42,7 @@ export function TiledField({ label, fieldType, dark, required, disabled = false,
       onBlurCapture={event => {
         if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false)
       }}>
-      <Field.Label className={caption}>
+      <Field.Label className={caption} {...(controlId ? { htmlFor: controlId } : {})}>
         <span>{label}</span>{required && <span aria-hidden className="ms-1">*</span>}
       </Field.Label>
       {children({ label, appearance, required, disabled })}

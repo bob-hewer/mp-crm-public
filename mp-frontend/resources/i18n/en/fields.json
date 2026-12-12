@@ -69,5 +69,20 @@
   "amount": "RUB 1,080",
   "mailKind": "Email",
   "phoneKind": "Tel.",
-  "webKind": "URL"
+  "webKind": "URL",
+  "expressions": "Expressions and substitutions",
+  "formulaEditor": "Expression",
+  "dynamicFilter": "Dynamic filter",
+  "wrappedExpression": "Rounded amount",
+  "formula": "Formula",
+  "formulaMode": "Expression mode",
+  "insertField": "Insert field",
+  "insertFormula": "Insert field or function",
+  "aggregates": "Aggregates",
+  "math": "Math",
+  "counting": "Counting",
+  "discount": "Discount",
+  "fullName": "Full name",
+  "company": "Company",
+  "companyName": "Company name"
 }

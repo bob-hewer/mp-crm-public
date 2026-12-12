@@ -5,6 +5,7 @@ import { IconMoon, IconRefresh, IconSun } from '@tabler/icons-react'
 import { useMemo, useRef, useState } from 'react'
 import en from '../../resources/i18n/en/fields.json'
 import ru from '../../resources/i18n/ru/fields.json'
+import { ExpressionSamples } from './ExpressionSamples'
 import { previewTool } from './PreviewHeader'
 import { TiledField, TiledValue } from './TiledField'
 import { SwitchControl } from './ValueControls'
@@ -56,6 +57,12 @@ function Fields({ locale }: { locale: 'ru' | 'en' }) {
             </div>
           </header>
           <div className="grid grid-cols-1 gap-3" key={`${locale}-${revision}`}>
+            <section className={block}>
+              <h2 className={heading}>{t('expressions')}</h2>
+              <div className="flex flex-wrap items-start">
+                <ExpressionSamples t={t} dark={dark} disabled={disabled} showTypes={showTypes} />
+              </div>
+            </section>
             {Object.entries(sections).map(([section, types]) => (
               <section key={section} className={block}>
                 <h2 className={heading}>{t(section as keyof typeof sections)}</h2>

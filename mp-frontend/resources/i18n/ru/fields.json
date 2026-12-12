@@ -69,5 +69,20 @@
   "amount": "1 080 ₽",
   "mailKind": "Почта",
   "phoneKind": "Тел.",
-  "webKind": "Сайт"
+  "webKind": "Сайт",
+  "expressions": "Выражения и подстановки",
+  "formulaEditor": "Выражение",
+  "dynamicFilter": "Динамический фильтр",
+  "wrappedExpression": "Сумма с округлением",
+  "formula": "Формула",
+  "formulaMode": "Режим выражения",
+  "insertField": "Подставить поле",
+  "insertFormula": "Подставить поле или функцию",
+  "aggregates": "Агрегатные",
+  "math": "Математические",
+  "counting": "Подсчёт",
+  "discount": "Скидка",
+  "fullName": "ФИО",
+  "company": "Компания",
+  "companyName": "Название компании"
 }

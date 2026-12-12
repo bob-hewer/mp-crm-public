@@ -135,3 +135,21 @@ it('skips disabled tiles and preserves edits when enabling nested controls again
   expect(screen.getByRole('button', { name: 'remove multi_contact 2' })).toBeEnabled()
   expect(screen.getByLabelText('attachments')).toBeEnabled()
 })
+
+it('keeps the admin outline and focuses a control with an explicit id from its caption', async () => {
+  const user = userEvent.setup()
+  render(<>
+    <TiledField fieldType="formula" dark={false} outline="always" label="Formula" controlId="source">
+      {({ appearance }) => <textarea id="source" data-variant={appearance.variant} />}
+    </TiledField>
+    <button>Next</button>
+  </>)
+  const input = screen.getByRole('textbox', { name: 'Formula' })
+  expect(input).toHaveAttribute('data-variant', 'outline')
+  await user.click(screen.getByText('Formula'))
+  expect(input).toHaveFocus()
+  expect(input).toHaveAttribute('data-variant', 'outline')
+  await user.tab()
+  expect(input).not.toHaveFocus()
+  expect(input).toHaveAttribute('data-variant', 'outline')
+})

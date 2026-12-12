@@ -6,6 +6,8 @@ globalThis.MonacoEnvironment ??= { getWorker: () => new EditorWorker() }
 
 type Props = {
   ref: Ref<{ focus(): void }>
+  inputId?: string
+  onReady?: (editor: editor.IStandaloneCodeEditor | null) => void
   label: string
   value: string
   singleLine?: boolean
@@ -28,7 +30,7 @@ function flatten(text: string) {
   return text.replace(/\r\n|[\r\n\u2028\u2029]/g, ' ')
 }
 
-export default function MonacoEditor({ ref, label, value, singleLine, disabled, onChange }: Props) {
+export default function MonacoEditor({ ref, inputId, onReady, label, value, singleLine, disabled, onChange }: Props) {
   const text = singleLine ? flatten(value) : value
   const wordWrap = singleLine ? 'off' : 'on'
   const ruler = useRef<HTMLDivElement>(null)
@@ -85,6 +87,20 @@ export default function MonacoEditor({ ref, label, value, singleLine, disabled, 
       instance.current = null
     }
   }, [])
+
+  useLayoutEffect(() => {
+    // With editContext disabled, Monaco owns this textarea. It exposes its
+    // accessible name via ariaLabel, but has no option for a native label id.
+    const textarea = host.current?.querySelector('textarea')
+    if (!textarea || !inputId) return
+    textarea.id = inputId
+    return () => textarea.removeAttribute('id')
+  }, [inputId])
+
+  useLayoutEffect(() => {
+    onReady?.(instance.current)
+    return () => onReady?.(null)
+  }, [onReady])
 
   useLayoutEffect(() => {
     change.current = onChange

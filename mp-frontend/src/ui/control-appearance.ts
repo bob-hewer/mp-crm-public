@@ -1,6 +1,6 @@
 import { buttonDefaults, buttonVariables, radii, states, stateClasses, type State, type Variant } from './button-preview'
 import { controlSizeClasses, controlSizes, type CompactSize } from './control-size'
-import { color, type Tone, type widths } from './order-theme'
+import { color, controlBorderShade, type Tone, type widths } from './order-theme'
 import type { TextSize } from './typography'
 
 export const borderStyles = ['solid', 'dashed', 'dotted'] as const
@@ -30,7 +30,7 @@ const hover = 'not-data-disabled:hover:bg-action-hover-fill/(--opacity-action-ho
 const inputHover = 'not-data-disabled:not-focus-within:hover:bg-action-hover-fill/(--opacity-action-hover-fill) not-data-disabled:not-focus-within:hover:border-action-hover-stroke/(--opacity-action-hover-stroke) not-data-disabled:not-focus-within:hover:text-action-hover-ink/(--opacity-action-hover-ink)'
 const active = 'not-data-disabled:active:bg-action-pressed-fill/(--opacity-action-pressed-fill) not-data-disabled:active:border-action-pressed-stroke/(--opacity-action-pressed-stroke) not-data-disabled:active:text-action-pressed-ink/(--opacity-action-pressed-ink)'
 
-type Kind = 'button' | 'input' | 'control'
+type Kind = 'button' | 'segmentButton' | 'input' | 'control'
 
 export function controlProps(appearance: ControlAppearance<Variant | 'none'>, kind: Kind = 'control') {
   const frame = controlFrame(appearance, kind)
@@ -48,10 +48,15 @@ export function controlFrame(
   const { radius, variant, dark, border } = appearance
   const plain = variant === 'none'
   const recipe = recipes[dark ? 'dark' : 'light'][plain ? 'ghost' : variant]
-  const button = kind === 'button'
+  const button = kind === 'button' || kind === 'segmentButton'
   const tone = appearance.tone ?? (button ? 'accent' : 'content')
-  const style = buttonVariables(recipe, !appearance.tone || tone === 'accent' ? recipe.tone : tone)
-  const stroke = border.tone ? color(border.tone) : 'var(--color-control-border)'
+  const palette = !appearance.tone || tone === 'accent' ? recipe.tone : tone
+  const style = buttonVariables(recipe, palette)
+  // An individually framed segment keeps its palette but joins the field at
+  // the same shade as adjacent controls, even while pressed or hovered.
+  const stroke = kind === 'segmentButton'
+    ? palette === 'content' ? 'var(--color-control-border)' : color({ ...palette, shade: controlBorderShade(dark) })
+    : border.tone ? color(border.tone) : 'var(--color-control-border)'
   if (border.width !== undefined) style['--border-width-action'] = `${border.width}px`
   for (const state of states) {
     if (variant === 'solid' && tone !== 'accent' && (tone === 'content' || tone.shade !== recipe.tone.shade)) {
@@ -63,7 +68,7 @@ export function controlFrame(
       style[`--color-action-${state}-fill`] = 'var(--color-content)'
       style[`--color-action-${state}-ink`] = 'var(--color-content)'
     }
-    if (!button) style[`--color-action-${state}-stroke`] = stroke
+    if (kind !== 'button') style[`--color-action-${state}-stroke`] = stroke
     style[`--opacity-action-${state}-stroke`] = button ? '100%' : `${border.alpha ?? 100}%`
   }
   const className = [

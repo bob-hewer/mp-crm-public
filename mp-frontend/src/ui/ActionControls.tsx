@@ -35,9 +35,10 @@ function useButtonPresentation({
   appearance, label, leading, trailing, iconOnly = false, iconSize = appearance.size,
   loading, disabled,
 }: ButtonOptions & { disabled?: boolean }) {
-  const groupTone = useContext(GroupSegment)?.tone
+  const group = useContext(GroupSegment)
   const unavailable = useControlDisabled(disabled || Boolean(loading))
-  const frame = controlProps({ ...appearance, tone: appearance.tone ?? groupTone }, 'button')
+  const frame = controlProps({ ...appearance, tone: appearance.tone ?? group?.tone },
+    group?.segmentBorders ? 'segmentButton' : 'button')
   const spinner = <IconLoader2 className="motion-safe:animate-spin" />
   const left = loading === 'left' || loading === 'both' ? spinner : leading
   const right = loading === 'right' || loading === 'both' ? spinner : trailing

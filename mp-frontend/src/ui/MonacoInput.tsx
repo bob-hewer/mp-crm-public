@@ -1,10 +1,14 @@
-import { lazy, Suspense, useRef, useState } from 'react'
+import { lazy, Suspense, useRef, useState, type ReactNode } from 'react'
+import type { editor as Monaco } from 'monaco-editor/editor/editor.api.js'
 import { useEntryClass, InputFrame, type InputFrameProps } from './ActionControls'
 import { useControlDisabled } from './ControlGroup'
 
 const Editor = lazy(() => import('./MonacoEditor'))
 
 type Props = InputFrameProps & {
+  inputId?: string
+  onReady?: (editor: Monaco.IStandaloneCodeEditor | null) => void
+  projection?: ReactNode
   singleLine?: boolean
   value?: string
   defaultValue?: string
@@ -13,7 +17,7 @@ type Props = InputFrameProps & {
 }
 
 export function MonacoInput({
-  label, singleLine, value, defaultValue = '', placeholder, onValueChange, ...frame
+  label, inputId, singleLine, projection, onReady, value, defaultValue = '', placeholder, onValueChange, ...frame
 }: Props) {
   const [draft, setDraft] = useState(defaultValue)
   const editor = useRef<{ focus(): void }>(null)
@@ -25,13 +29,16 @@ export function MonacoInput({
       {/* The inert editor keeps its layout and undo history but leaves the accessibility tree. */}
       {disabled && <textarea className="sr-only" aria-label={label} value={text} disabled />}
       <div inert={disabled} className={`relative min-h-lh leading-[normal] overflow-hidden ${width}`}>
-        <Suspense fallback={<span className="flex h-full items-center truncate">{text}</span>}>
-          <Editor ref={editor} singleLine={singleLine} label={label} value={text} disabled={disabled}
-            onChange={next => {
-              if (value === undefined) setDraft(next)
-              onValueChange?.(next)
-            }} />
-        </Suspense>
+        {projection}
+        <div className={projection ? 'pointer-events-none absolute inset-x-0 top-0 opacity-0' : 'contents'}>
+          <Suspense fallback={<span className="flex h-full items-center truncate">{text}</span>}>
+            <Editor ref={editor} inputId={inputId} onReady={onReady} singleLine={singleLine} label={label} value={text} disabled={disabled}
+              onChange={next => {
+                if (value === undefined) setDraft(next)
+                onValueChange?.(next)
+              }} />
+          </Suspense>
+        </div>
         {!text && placeholder && <span className="pointer-events-none absolute inset-0 flex items-center truncate text-current/60">
           {placeholder}
         </span>}
