@@ -63,7 +63,7 @@ function Matrix({ preview, dark, close }: { preview: Preview; dark: boolean; clo
             min={lowercaseAxis.min} max={lowercaseAxis.max} step={1} value={preview.lowercaseHeight}
             onChange={event => preview.changeHeight(event.target.valueAsNumber)} />
           <output htmlFor="order-ytlc" className="font-semibold">{preview.lowercaseHeight}</output>
-          {[lowercaseAxis.min, lowercaseAxis.default, lowercaseAxis.max].map(value => (
+          {[lowercaseAxis.min, 500, lowercaseAxis.default, lowercaseAxis.max].map(value => (
             <button key={value} aria-pressed={value === preview.lowercaseHeight}
               className="cursor-pointer rounded border border-current/20 px-1.5 py-1 hover:bg-blue-500/10 aria-pressed:bg-blue-600 aria-pressed:text-white"
               onClick={() => preview.changeHeight(value)}>{value}</button>
@@ -148,8 +148,8 @@ function OrderPreview({ locale }: { locale: 'ru' | 'en' }) {
           </button>
         </header>
         <main className={`@container grid wrap-anywhere ${font} ${gaps[gap]}`}
-          style={preview.lowercaseHeight === undefined ? undefined : {
-            fontVariationSettings: `"YTLC" ${preview.lowercaseHeight}`,
+          style={{
+            fontVariationSettings: preview.lowercaseHeight === undefined ? 'normal' : `"YTLC" ${preview.lowercaseHeight}`,
           }}>
           <div className="flex flex-wrap items-center gap-3">
             <h1 className={text('h1')}>{t('order')}</h1>

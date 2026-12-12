@@ -13,6 +13,13 @@ export const textSize = {
 
 export type TextSize = keyof typeof textSize
 
+export const gaps = {
+  0: 'gap-y-0', 4: 'gap-y-1', 8: 'gap-y-2', 12: 'gap-y-3',
+  16: 'gap-y-4', 20: 'gap-y-5', 24: 'gap-y-6', 32: 'gap-y-8',
+}
+
+export const defaultGap = 12
+
 export const textWeight = {
   300: 'font-light',
   400: 'font-normal',
@@ -75,7 +82,7 @@ function style(
   return { size, weight, leading, tracking, words }
 }
 
-const regular = style('md', 300, 1.25)
+const regular = style('md', 400, 1.25)
 const emphasis = style('md', 500, 1.25)
 
 export const textStyles = {

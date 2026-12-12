@@ -3,7 +3,7 @@ import { useMemo, useState } from 'react'
 import en from '../../resources/i18n/en/type-scale.json'
 import ru from '../../resources/i18n/ru/type-scale.json'
 import {
-  letterSpacing, lineHeight, textMetrics, textSize, textStyles as initial, textWeight, wordSpacing,
+  defaultGap, gaps, letterSpacing, lineHeight, textMetrics, textSize, textStyles as initial, textWeight, wordSpacing,
   type TextRole as Role, type TextStyle,
 } from './typography'
 
@@ -15,11 +15,6 @@ export const sizes = {
   '32px': 'text-[32px]', '4xl': textSize['4xl'], '40px': 'text-[40px]', '5xl': textSize['5xl'],
 }
 const pixels = { xs: 12, sm: 14, md: 16, lg: 18, xl: 20, '2xl': 24, '3xl': 30, '4xl': 36, '5xl': 48 }
-export const gaps = {
-  0: 'gap-y-0', 4: 'gap-y-1', 8: 'gap-y-2', 12: 'gap-y-3',
-  16: 'gap-y-4', 20: 'gap-y-5', 24: 'gap-y-6', 32: 'gap-y-8',
-}
-
 export type Size = keyof typeof sizes
 
 export function sizeLabel(size: Size) {
@@ -33,9 +28,9 @@ export function classes(role: Role, value: PreviewStyle) {
 }
 
 export const roles = Object.keys(initial) as Role[]
-export const defaultGap = 16
+export { defaultGap, gaps }
 const defaultFamily = 'Nunito Sans'
-export const lowercaseAxis = { family: 'Nunito Sans', min: 440, default: 500, max: 540 } as const
+export const lowercaseAxis = { family: 'Nunito Sans', min: 440, default: 520, max: 540 } as const
 
 function options(map: object) {
   return Object.keys(map).map(Number).sort((a, b) => a - b)

@@ -20,7 +20,7 @@ The [type scale stories](../../mp-frontend/src/ui/TypeScale.stories.tsx) compare
 
 The [order preview](../../mp-frontend/src/ui/OrderPreview.stories.tsx) shows the same roles together in a sample order without an API connection. Use the matrix to edit each role independently. The typeface and vertical gap apply to the entire sample. Switching themes or collapsing the panel preserves the edits. Copy settings exports the typography independently of the theme. The preview and its settings panel are Storybook-only.
 
-The Storybook entry loads the Nunito Sans files with a variable lowercase height axis (`YTLC`) for upright and italic text. The order preview can adjust this axis from 440 to 540 independently of weight. Reset restores 500. Only Nunito Sans exports the axis value. The application entry retains the weight-only files.
+The shared Tailwind theme loads Nunito Sans with the variable lowercase height axis (`YTLC`) for upright and italic text. The order preview can adjust this axis from 440 to 540 independently of weight. Reset restores the theme value of 520 and the default text block gap of `gap-y-3`. Only Nunito Sans exports the axis value.
 
 ### Libraries available to features
 

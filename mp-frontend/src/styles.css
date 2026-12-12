@@ -1,7 +1,10 @@
 @import "tailwindcss";
+@import "@fontsource-variable/nunito-sans/ytlc.css";
+@import "@fontsource-variable/nunito-sans/ytlc-italic.css";
 
 @theme {
   --font-sans: "Nunito Sans Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-sans--font-variation-settings: "YTLC" 520;
 }
 
 .auth-page {

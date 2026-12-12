@@ -5,8 +5,6 @@ import { I18nProvider } from '@lingui/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { App } from './App'
 import { createI18n } from './i18n'
-import '@fontsource-variable/nunito-sans/wght.css'
-import '@fontsource-variable/nunito-sans/wght-italic.css'
 import './styles.css'
 
 // Make the Storybook alternatives available for comparison on real screens during development.
