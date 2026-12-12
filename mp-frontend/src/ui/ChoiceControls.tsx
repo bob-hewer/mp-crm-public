@@ -3,6 +3,7 @@ import { Select } from '@base-ui/react/select'
 import { IconChevronDown } from '@tabler/icons-react'
 import { useContext, type ReactNode, type Ref } from 'react'
 import { controlProps, iconClass, type ControlAppearance } from './control-appearance'
+import { ChoiceContent, popupWidth, useChoiceWidth, type ChoiceWidth } from './ChoiceWidth'
 import { useControlDisabled } from './ControlGroup'
 import { ControlPortalContext } from './control-portal'
 import { controlSizeClasses } from './control-size'
@@ -12,6 +13,7 @@ type ChoiceProps = {
   appearance: ControlAppearance
   label: string
   items: readonly string[]
+  width?: ChoiceWidth
   renderItem?: (value: string) => ReactNode
   defaultValue?: string
   value?: string | null
@@ -24,25 +26,28 @@ type ChoiceProps = {
 }
 
 const decorated = 'flex min-w-0 items-center overflow-hidden'
-export const popup = 'min-w-(--anchor-width) max-w-(--available-width) max-h-(--available-height) overflow-auto rounded-md border border-popup-border bg-surface p-1 text-content shadow-md'
+export const popup = `${popupWidth} max-h-(--available-height) overflow-auto rounded-md border border-popup-border bg-surface p-1 text-content shadow-md`
 export function itemClasses({ size, fontSize }: ControlAppearance) {
   return `flex cursor-pointer items-center rounded ${controlSizeClasses(size, fontSize)} data-highlighted:bg-current/10 data-selected:font-bold`
 }
 
 export function SelectControl({
-  appearance, label, items, renderItem, arrow = appearance.size, emptyLabel, placeholder, ref, ...root
+  appearance, label, items, width, renderItem, arrow = appearance.size, emptyLabel, placeholder, ref, ...root
 }: ChoiceProps & { ref?: Ref<HTMLButtonElement> }) {
   const { className, style } = controlProps(appearance)
   const portal = useContext(ControlPortalContext)
   const disabled = useControlDisabled(root.disabled)
   const item = itemClasses(appearance)
+  const sizing = useChoiceWidth(width)
   return (
     <Select.Root<string> {...root} disabled={disabled}>
       <Select.Trigger ref={ref} aria-label={label} style={style}
-        className={`${className} w-full min-w-0 cursor-pointer justify-between`}>
-        <Select.Value className={renderItem ? decorated : 'truncate'} placeholder={placeholder}>
-          {renderItem && ((value: string | null) => value == null ? placeholder : renderItem(value))}
-        </Select.Value>
+        className={`${className} ${sizing.className} min-w-0 cursor-pointer justify-between`}>
+        <ChoiceContent auto={sizing.auto} items={items} renderItem={renderItem} fallback={placeholder ?? emptyLabel}>
+          <Select.Value className={renderItem ? decorated : 'truncate'} placeholder={placeholder}>
+            {renderItem && ((value: string | null) => value == null ? placeholder : renderItem(value))}
+          </Select.Value>
+        </ChoiceContent>
         {arrow !== 'none' && (
           <Select.Icon className="shrink-0">
             <IconChevronDown aria-hidden className={iconClass(arrow)} />
@@ -66,33 +71,36 @@ export function SelectControl({
 }
 
 export function ComboboxControl({
-  appearance, label, items, renderItem, arrow = appearance.size, emptyLabel, placeholder, ref, ...root
+  appearance, label, items, width, renderItem, arrow = appearance.size, emptyLabel, placeholder, ref, ...root
 }: ChoiceProps & { ref?: Ref<HTMLInputElement> }) {
   const { className, style } = controlProps(appearance, 'input')
   const portal = useContext(ControlPortalContext)
   const disabled = useControlDisabled(root.disabled)
   const item = itemClasses(appearance)
+  const sizing = useChoiceWidth(width)
   function input(decorated: boolean) {
     return <Combobox.Input ref={ref} aria-label={label} placeholder={placeholder}
       className={`h-full min-w-0 flex-1 bg-transparent outline-none placeholder:text-current/60 ${decorated ? 'not-focus:cursor-default not-focus:opacity-0' : ''}`} />
   }
   return (
     <Combobox.Root<string> items={items} autoHighlight {...root} disabled={disabled}>
-      <Combobox.InputGroup style={style} className={`${className} w-full min-w-0 cursor-text`}>
-        {renderItem ? (
-          <Combobox.Value>
-            {(value: string | null) => (
-              <span className="group relative flex h-full min-w-0 flex-1 items-center">
-                {input(value != null)}
-                {value != null && (
-                  <span aria-hidden className={`pointer-events-none absolute inset-x-0 group-focus-within:hidden ${decorated}`}>
-                    {renderItem(value)}
-                  </span>
-                )}
-              </span>
-            )}
-          </Combobox.Value>
-        ) : input(false)}
+      <Combobox.InputGroup style={style} className={`${className} ${sizing.className} min-w-0 cursor-text`}>
+        <ChoiceContent auto={sizing.auto} items={items} renderItem={renderItem} fallback={placeholder ?? emptyLabel}>
+          {renderItem ? (
+            <Combobox.Value>
+              {(value: string | null) => (
+                <span className="group relative flex h-full min-w-0 flex-1 items-center">
+                  {input(value != null)}
+                  {value != null && (
+                    <span aria-hidden className={`pointer-events-none absolute inset-x-0 group-focus-within:hidden ${decorated}`}>
+                      {renderItem(value)}
+                    </span>
+                  )}
+                </span>
+              )}
+            </Combobox.Value>
+          ) : input(false)}
+        </ChoiceContent>
         {arrow !== 'none' && (
           <Combobox.Trigger aria-label={label} className="shrink-0 cursor-pointer">
             <IconChevronDown aria-hidden className={iconClass(arrow)} />

@@ -4,7 +4,7 @@ import { useRef, useState, type Ref } from 'react'
 import type en from '../../resources/i18n/en/fields.json'
 import { InputControl, type InputControlProps } from './ActionControls'
 import { ComboboxControl, SelectControl } from './ChoiceControls'
-import { ControlGroup, ControlRows } from './ControlGroup'
+import { ControlGroup } from './ControlGroup'
 import { MultiChoiceControl } from './MultiChoiceControl'
 import { Tag } from './Tag'
 import type { TileControl } from './TiledField'
@@ -48,7 +48,7 @@ function Contact({ label, appearance, t, action, blank, ref }: {
   const [kind, setKind] = useState<typeof contactTypes[number]>('email')
   const options = [t('mailKind'), t('phoneKind'), t('webKind')]
   return (
-    <>
+    <ControlGroup orientation="vertical" appearance={appearance}>
       <ControlGroup appearance={appearance} label={label} growIndex={0}>
         <InputControl ref={ref} autoFocus={blank} label={label} appearance={appearance} type={examples[kind].type}
           defaultValue={blank ? '' : examples.email.defaultValue} placeholder={t(kind)} />
@@ -62,7 +62,7 @@ function Contact({ label, appearance, t, action, blank, ref }: {
       <Field.Root>
         <InputControl appearance={appearance} label={t('note')} trailingAction={action} placeholder={t('note')} defaultValue={blank ? '' : t('work')} />
       </Field.Root>
-    </>
+    </ControlGroup>
   )
 }
 
@@ -82,25 +82,25 @@ function Collection({ fieldType, label, appearance, t }: Sample & { fieldType: k
     setRows(rows.filter(row => row !== id))
   }
 
-  function entry(id: number, index: number, inner: ControlAppearance) {
+  function entry(id: number, index: number) {
     const ref = id === 0 ? first : undefined
     const name = index === 0 ? label : `${label} ${index + 1}`
     const action = index === 0
       ? { label: t('add'), icon: <IconPlus />, onClick: () => setRows([...rows, nextId.current++]) }
       : { label: `${t('remove')} ${name}`, icon: <IconX />, onClick: () => remove(id) }
     if (fieldType === 'multi_contact') {
-      return <Contact ref={ref} appearance={inner} label={name} t={t} action={action} blank={id !== 0} />
+      return <Contact ref={ref} appearance={appearance} label={name} t={t} action={action} blank={id !== 0} />
     }
     const example = lists[fieldType]
-    return <InputControl ref={ref} autoFocus={id !== 0} appearance={inner} label={name} type={example.type} placeholder={label}
+    return <InputControl ref={ref} autoFocus={id !== 0} appearance={appearance} label={name} type={example.type} placeholder={label}
       defaultValue={id === 0 ? example.defaultValue || t('alias') : ''} trailingAction={action} />
   }
 
   return (
-    <ControlRows appearance={appearance}>
-      {inner => rows.map((id, index) => id === 0 ? <div key={id}>{entry(id, index, inner)}</div>
-        : <Field.Root key={id}>{entry(id, index, inner)}</Field.Root>)}
-    </ControlRows>
+    <ControlGroup orientation="vertical" label={label} appearance={appearance}>
+      {rows.map((id, index) => id === 0 ? <div key={id}>{entry(id, index)}</div>
+        : <Field.Root key={id}>{entry(id, index)}</Field.Root>)}
+    </ControlGroup>
   )
 }
 
@@ -130,9 +130,7 @@ export function FieldSample({ fieldType, ...props }: Sample & { fieldType: Field
     case 'phone':
     case 'email':
     case 'url': return <InputControl {...control} {...examples[fieldType]} />
-    case 'contact': return (
-      <ControlRows appearance={appearance}>{inner => <Contact {...props} appearance={inner} />}</ControlRows>
-    )
+    case 'contact': return <Contact {...props} />
     case 'integer':
     case 'decimal':
     case 'duration': return <InputControl {...control} inputMode={fieldType === 'decimal' ? 'decimal' : 'numeric'}

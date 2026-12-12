@@ -3,6 +3,7 @@ import { Input } from '@base-ui/react/input'
 import { Select } from '@base-ui/react/select'
 import { IconChevronDown, IconPlus } from '@tabler/icons-react'
 import { controlSizeClasses, controlSizes, scaleVariables, type ControlScale } from './control-size'
+import { ChoiceContent, popupWidth } from './ChoiceWidth'
 import { TonePicker } from './TonePicker'
 import { useRef, useState } from 'react'
 import {
@@ -119,12 +120,14 @@ export function OrderButtons({ preview, styles, edit }: {
                         <Select.Root defaultValue="new" items={statuses}>
                           <Select.Trigger aria-label={label}
                             className={`${control} inline-flex cursor-pointer items-center justify-between whitespace-nowrap`}>
-                            <Select.Value />
+                            <ChoiceContent auto items={Object.values(statuses)}>
+                              <Select.Value />
+                            </ChoiceContent>
                             <Select.Icon><IconChevronDown /></Select.Icon>
                           </Select.Trigger>
                           <Select.Portal container={portal}>
                             <Select.Positioner alignItemWithTrigger={false} sideOffset={4} className="z-10">
-                              <Select.Popup className="min-w-(--anchor-width) rounded-md border border-outline bg-surface p-1 shadow-md">
+                              <Select.Popup className={`${popupWidth} rounded-md border border-outline bg-surface p-1 shadow-md`}>
                                 {Object.entries(statuses).map(([status, name]) => (
                                   <Select.Item key={status} value={status}
                                     className={`flex cursor-pointer items-center rounded ${controlSizeClasses(size)} data-highlighted:bg-current/10 data-selected:font-bold`}>

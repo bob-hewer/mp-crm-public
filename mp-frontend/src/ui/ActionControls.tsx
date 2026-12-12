@@ -3,7 +3,7 @@ import { Toggle } from '@base-ui/react/toggle'
 import { Input } from '@base-ui/react/input'
 import { IconLoader2, IconPlus } from '@tabler/icons-react'
 import { useContext, type ComponentProps, type ReactNode } from 'react'
-import { GroupTone, useControlDisabled } from './ControlGroup'
+import { GroupSegment, useControlDisabled } from './ControlGroup'
 import { controlProps, iconClass, minimumHeight, smallerSize, squareClass, type ControlAppearance } from './control-appearance'
 import type { Variant } from './button-preview'
 import type { TextSize } from './typography'
@@ -35,7 +35,7 @@ function useButtonPresentation({
   appearance, label, leading, trailing, iconOnly = false, iconSize = appearance.size,
   loading, disabled,
 }: ButtonOptions & { disabled?: boolean }) {
-  const groupTone = useContext(GroupTone)
+  const groupTone = useContext(GroupSegment)?.tone
   const unavailable = useControlDisabled(disabled || Boolean(loading))
   const frame = controlProps({ ...appearance, tone: appearance.tone ?? groupTone }, 'button')
   const spinner = <IconLoader2 className="motion-safe:animate-spin" />
@@ -134,7 +134,7 @@ export function InputFrame({
 }
 
 export function useEntryClass() {
-  const compact = useContext(GroupTone) !== undefined
+  const compact = useContext(GroupSegment)?.autoWidth
   return `min-w-0 flex-auto ${compact ? 'w-segment' : 'w-entry'}`
 }
 

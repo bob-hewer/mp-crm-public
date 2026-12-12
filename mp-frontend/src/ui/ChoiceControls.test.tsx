@@ -101,6 +101,62 @@ it.each([SelectControl, ComboboxControl])('renders decorated choices and selects
   expect(within(container).getByText('Ready').tagName).toBe('STRONG')
 })
 
+it.each([SelectControl, ComboboxControl])('updates the grouped width sample without exposing extra options or resetting the selection', async Control => {
+  const user = userEvent.setup()
+  const sample = (items: string[], width?: 'full') => (
+    <ControlGroup appearance={defaultAppearance} label="Filters">
+      <Control {...props} items={items} width={width} defaultValue="New" />
+    </ControlGroup>
+  )
+  const { container, rerender } = render(sample(props.items))
+  const measure = () => container.querySelector('[aria-hidden="true"][inert]')
+  expect(measure()).toHaveTextContent('Closed')
+  expect(screen.queryByRole('option')).not.toBeInTheDocument()
+  await user.click(screen.getByRole('combobox', { name: props.label }))
+  const ready = await screen.findByRole('option', { name: 'Ready' })
+  expect(screen.getAllByRole('option')).toHaveLength(props.items.length)
+  await user.click(ready)
+  await waitFor(() => expect(screen.queryByRole('listbox')).not.toBeInTheDocument())
+
+  const items = ['New', 'Ready', 'Awaiting final approval']
+  rerender(sample(items))
+  expect(measure()).toHaveTextContent('Awaiting final approval')
+  expect(measure()).not.toHaveTextContent('Closed')
+  rerender(sample(items, 'full'))
+  expect(measure()).toBeNull()
+  const trigger = screen.getByRole('combobox', { name: props.label })
+  if (trigger instanceof HTMLInputElement) expect(trigger).toHaveValue('Ready')
+  else expect(trigger).toHaveTextContent('Ready')
+})
+
+it.each([SelectControl, ComboboxControl])('measures rendered labels only when a standalone choice requests auto width', Control => {
+  const renderItem = (value: string) => <strong>{value}</strong>
+  const { container, rerender } = render(<Control {...props} defaultValue="New" renderItem={renderItem} />)
+  const measure = () => container.querySelector('[aria-hidden="true"][inert]')
+  expect(measure()).toBeNull()
+  rerender(<Control {...props} defaultValue="New" renderItem={renderItem} width="auto" />)
+  expect(Array.from(measure()!.querySelectorAll('strong'), node => node.textContent)).toEqual(props.items)
+  expect(screen.getAllByRole('combobox')).toHaveLength(1)
+})
+
+it('lets vertical and flexible segments use the full space supplied by the group', () => {
+  const { container, rerender } = render(
+    <ControlGroup orientation="vertical" appearance={defaultAppearance} label="Filters">
+      <SelectControl {...props} defaultValue="Closed" />
+      <ComboboxControl {...props} label="Category" defaultValue="New" />
+    </ControlGroup>,
+  )
+  expect(container.querySelector('[aria-hidden="true"][inert]')).toBeNull()
+  rerender(
+    <ControlGroup appearance={defaultAppearance} label="Filters" growIndex={0}>
+      <SelectControl {...props} defaultValue="Closed" />
+      <ComboboxControl {...props} label="Category" defaultValue="New" />
+    </ControlGroup>,
+  )
+  expect(screen.getByRole('combobox', { name: 'Status' })).toHaveClass('w-full')
+  expect(container.querySelectorAll('[aria-hidden="true"][inert]')).toHaveLength(1)
+})
+
 it('disables both choices and the popup trigger with their group', async () => {
   const user = userEvent.setup()
   render(

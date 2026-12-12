@@ -90,5 +90,7 @@ it('disables filtering, the trigger and individual tag removal in a disabled gro
   expect(input).toHaveValue('')
   expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
   expect(change).not.toHaveBeenCalled()
-  expect(screen.getByText('Author')).toBeVisible()
+  const chip = screen.getByRole('button', { name: 'Remove Author' }).parentElement!
+  expect(chip).toBeVisible()
+  expect(chip).toHaveTextContent('Author')
 })

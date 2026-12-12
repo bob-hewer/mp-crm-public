@@ -4,6 +4,7 @@ import { useContext, type Ref } from 'react'
 import { itemClasses, popup } from './ChoiceControls'
 import { Tag } from './Tag'
 import { controlProps, iconClass, minimumHeight, type ControlAppearance } from './control-appearance'
+import { ChoiceContent, useChoiceWidth, type ChoiceWidth } from './ChoiceWidth'
 import { useControlDisabled } from './ControlGroup'
 import { ControlPortalContext } from './control-portal'
 import type { TextSize } from './typography'
@@ -12,6 +13,7 @@ type MultiChoiceProps = {
   appearance: ControlAppearance
   label: string
   items: readonly string[]
+  width?: ChoiceWidth
   defaultValue?: string[]
   value?: string[]
   onValueChange?: (value: string[]) => void
@@ -25,28 +27,40 @@ type MultiChoiceProps = {
 }
 
 export function MultiChoiceControl({
-  appearance, label, items, emptyLabel, removeLabel, placeholder, arrow = appearance.size, ref, ...root
+  appearance, label, items, width, emptyLabel, removeLabel, placeholder, arrow = appearance.size, ref, ...root
 }: MultiChoiceProps) {
   const { className, style } = controlProps(appearance, 'input')
   const portal = useContext(ControlPortalContext)
   const disabled = useControlDisabled(root.disabled)
   const item = itemClasses(appearance)
+  const sizing = useChoiceWidth(width)
+  const badge = { dark: appearance.dark, border: { line: 'solid' } } as const
+  function measureTag(value: string) {
+    return (
+      <span className="inline-flex gap-1">
+        <Tag shape="badge" label={value} appearance={badge} trailing={<IconX />} />
+        <span className="w-8" />
+      </span>
+    )
+  }
   return (
     <Combobox.Root<string, true> multiple items={items} autoHighlight {...root} disabled={disabled}>
       <Combobox.InputGroup style={style}
-        className={`${className} ${minimumHeight[appearance.size]} h-auto! w-full min-w-0 cursor-text py-0.5`}>
-        <Combobox.Chips aria-label={label} className="flex min-w-0 flex-1 flex-wrap items-center gap-1">
-          <Combobox.Value>
-            {(selected: string[]) => selected.map(value => (
-              <Combobox.Chip key={value} className="inline-flex max-w-full rounded-md">
-                <Tag shape="badge" label={value} appearance={{ dark: appearance.dark, border: { line: 'solid' } }}
-                  trailingAction={{ label: `${removeLabel} ${value}`, icon: <IconX aria-hidden />, component: Combobox.ChipRemove }} />
-              </Combobox.Chip>
-            ))}
-          </Combobox.Value>
-          <Combobox.Input ref={ref} size={1} aria-label={label} placeholder={placeholder}
-            className="min-w-8 flex-1 bg-transparent outline-none placeholder:text-current/60" />
-        </Combobox.Chips>
+        className={`${className} ${minimumHeight[appearance.size]} h-auto! ${sizing.className} min-w-0 cursor-text py-0.5`}>
+        <ChoiceContent as="div" auto={sizing.auto} items={items} renderItem={measureTag} fallback={placeholder ?? emptyLabel}>
+          <Combobox.Chips aria-label={label} className="flex min-w-0 flex-1 flex-wrap items-center gap-1">
+            <Combobox.Value>
+              {(selected: string[]) => selected.map(value => (
+                <Combobox.Chip key={value} className="inline-flex max-w-full rounded-md">
+                  <Tag shape="badge" label={value} appearance={badge}
+                    trailingAction={{ label: `${removeLabel} ${value}`, icon: <IconX aria-hidden />, component: Combobox.ChipRemove }} />
+                </Combobox.Chip>
+              ))}
+            </Combobox.Value>
+            <Combobox.Input ref={ref} size={1} aria-label={label} placeholder={placeholder}
+              className="min-w-8 flex-1 bg-transparent outline-none placeholder:text-current/60" />
+          </Combobox.Chips>
+        </ChoiceContent>
         {arrow !== 'none' && (
           <Combobox.Trigger aria-label={label} className="shrink-0 cursor-pointer">
             <IconChevronDown aria-hidden className={iconClass(arrow)} />

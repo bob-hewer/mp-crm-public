@@ -49,6 +49,10 @@ it('keeps focus in the collection when a row is added or removed and releases it
   const frame = initial.closest('[data-field-type]')!.querySelector<HTMLElement>('.control-frame')!
   await user.click(screen.getByRole('button', { name: 'add' }))
   expect(screen.getByRole('textbox', { name: 'Phones 2' })).toHaveFocus()
+  expect(frame).toHaveClass('bg-transparent!')
+  for (const input of screen.getAllByRole('textbox')) {
+    expect(input.parentElement).toHaveClass(/not-focus-within:hover:bg-action-hover-fill/)
+  }
   await user.keyboard('+12025550155')
   await user.click(screen.getByRole('button', { name: 'remove Phones 2' }))
   expect(initial).toHaveFocus()
@@ -67,13 +71,19 @@ it.each(['currency', 'contact'] as const)('shows %s separators only while the ti
     <button>Next</button>
   </>)
   const group = screen.getByRole('group', { name: 'Value' })
-  const outer = fieldType === 'contact' ? group.parentElement! : group
+  const outer = fieldType === 'contact' ? group.parentElement!.closest('.control-frame')! : group
   expect(outer).toHaveClass('rounded-md', 'overflow-clip', '[&_.control-frame]:rounded-none!')
   const separator = group.children[1]
   function checkDividers(focused: boolean) {
     expect(separator).toHaveClass('not-first:border-s', focused ? 'border-control-border' : 'border-transparent')
     if (fieldType === 'contact') {
-      expect(group.parentElement).toHaveClass('divide-y!', focused ? 'divide-divider!' : 'divide-transparent!')
+      expect(outer).toHaveClass('flex-col', 'bg-transparent!')
+      expect(outer.children[1]).toHaveClass('not-first:border-t', focused ? 'border-divider' : 'border-transparent')
+      expect(group).toHaveClass('bg-transparent!')
+      for (const input of screen.getAllByRole('textbox')) {
+        expect(input.parentElement).toHaveClass(/not-focus-within:hover:bg-action-hover-fill/)
+      }
+      expect(screen.getByRole('combobox')).toHaveClass(/:hover:bg-action-hover-fill/)
     }
   }
   checkDividers(false)
