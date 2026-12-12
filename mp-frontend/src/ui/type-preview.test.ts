@@ -34,3 +34,27 @@ it('keeps lowercase height specific to Nunito Sans until reset', () => {
   act(() => result.current.reset())
   expect(result.current.lowercaseHeight).toBe(520)
 })
+
+it('steps all roles through named sizes while preserving independent edits and limits', () => {
+  const { result } = renderHook(() => useTypePreview('ru'))
+  act(() => {
+    result.current.update('body', 'size', '15px')
+    result.current.update('body', 'weight', '600')
+    result.current.resizeAll(-1)
+  })
+  expect(result.current.draft.body).toMatchObject({ size: 'sm', weight: 600 })
+  expect(result.current.draft.small.size).toBe('xs')
+  expect(result.current.draft.h1.size).toBe('3xl')
+  act(() => {
+    result.current.update('body', 'size', '15px')
+    result.current.resizeAll(1)
+  })
+  expect(result.current.settings).toContain('body (md): text-base font-semibold')
+  for (const direction of [1, -1] as const) {
+    act(() => {
+      for (let i = 0; i < 10; i++) result.current.resizeAll(direction)
+    })
+    expect(result.current.canResize(direction)).toBe(false)
+    expect(Object.values(result.current.draft).every(style => style.size === (direction === 1 ? '5xl' : 'xs'))).toBe(true)
+  }
+})

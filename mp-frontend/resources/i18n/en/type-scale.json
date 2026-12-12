@@ -4,6 +4,8 @@
   "draft": "Your version",
   "reset": "Reset all",
   "role": "Text style",
+  "decreaseAll": "Decrease all styles by one Tailwind step",
+  "increaseAll": "Increase all styles by one Tailwind step",
   "size": "Size",
   "weight": "Weight",
   "leading": "Line height",

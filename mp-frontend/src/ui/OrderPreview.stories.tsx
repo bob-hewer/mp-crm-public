@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
-import { IconAdjustments, IconCopy, IconMoon, IconSun, IconTruck, IconX } from '@tabler/icons-react'
+import { IconAdjustments, IconCopy, IconMinus, IconMoon, IconPlus, IconSun, IconTruck, IconX } from '@tabler/icons-react'
 import { useState } from 'react'
 import { fonts } from './preview-fonts'
 import './preview-fonts.css'
@@ -27,6 +27,7 @@ function Matrix({ preview, dark, close }: { preview: Preview; dark: boolean; clo
   const {
     t, label, family, changeFamily, draft, gap, update, reset, settings, copySettings, copyState,
   } = preview
+  const stepButton = 'grid size-6 shrink-0 cursor-pointer place-items-center rounded border border-current/20 hover:bg-blue-500/10 disabled:cursor-default disabled:opacity-40'
   const surface = dark ? 'bg-slate-900' : 'bg-white'
   const head = dark ? 'bg-slate-800 text-slate-300' : 'bg-slate-100 text-slate-600'
   const select = `w-full cursor-pointer rounded border px-1 py-1 text-xs tabular-nums focus:outline-2 focus:outline-blue-500 ${dark
@@ -75,7 +76,19 @@ function Matrix({ preview, dark, close }: { preview: Preview; dark: boolean; clo
           <thead className={`sticky top-0 z-10 ${head}`}>
             <tr className="[&>th]:px-2 [&>th]:py-2 [&>th]:font-medium">
               <th scope="col" className={`sticky left-0 w-32 ${head}`}>{t('role')}</th>
-              <th scope="col" className="w-28">{t('size')}</th>
+              <th scope="col" className="w-28">
+                <div className="flex items-center justify-between">
+                  <button type="button" className={stepButton} disabled={!preview.canResize(-1)}
+                    aria-label={t('decreaseAll')} title={t('decreaseAll')} onClick={() => preview.resizeAll(-1)}>
+                    <IconMinus size={15} />
+                  </button>
+                  {t('size')}
+                  <button type="button" className={stepButton} disabled={!preview.canResize(1)}
+                    aria-label={t('increaseAll')} title={t('increaseAll')} onClick={() => preview.resizeAll(1)}>
+                    <IconPlus size={15} />
+                  </button>
+                </div>
+              </th>
               {columns.map(key => <th scope="col" key={key} title={t(key)}>{t(headings[key])}</th>)}
             </tr>
           </thead>

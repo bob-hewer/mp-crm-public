@@ -17,6 +17,17 @@ export const sizes = {
 const pixels = { xs: 12, sm: 14, md: 16, lg: 18, xl: 20, '2xl': 24, '3xl': 30, '4xl': 36, '5xl': 48 }
 export type Size = keyof typeof sizes
 
+// The picker also contains custom pixel values. Group changes only land on Tailwind steps.
+const orderedSizes = Object.keys(sizes) as Size[]
+
+function nextSize(size: Size, direction: -1 | 1): Size {
+  for (let i = orderedSizes.indexOf(size) + direction; i >= 0 && i < orderedSizes.length; i += direction) {
+    const candidate = orderedSizes[i]
+    if (candidate in textSize) return candidate
+  }
+  return size
+}
+
 export function sizeLabel(size: Size) {
   return size in pixels ? `${size} · ${pixels[size as keyof typeof pixels]}px` : size
 }
@@ -81,6 +92,21 @@ export function useTypePreview(locale: 'ru' | 'en') {
     setDraft(current => ({ ...current, [role]: { ...current[role], [key]: value } }))
   }
 
+  function canResize(direction: -1 | 1) {
+    return roles.some(role => nextSize(draft[role].size, direction) !== draft[role].size)
+  }
+
+  function resizeAll(direction: -1 | 1) {
+    setCopyState('copy')
+    setDraft(current => {
+      const next = { ...current }
+      for (const role of roles) {
+        next[role] = { ...current[role], size: nextSize(current[role].size, direction) }
+      }
+      return next
+    })
+  }
+
   function reset() {
     setCopyState('copy')
     setDraft(initial)
@@ -101,6 +127,6 @@ export function useTypePreview(locale: 'ru' | 'en') {
 
   return {
     t, label, draft, gap, changeGap, family, changeFamily, lowercaseHeight, changeHeight,
-    update, reset, settings, copySettings, copyState,
+    update, canResize, resizeAll, reset, settings, copySettings, copyState,
   }
 }
