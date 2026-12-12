@@ -139,7 +139,7 @@ function Matrix({ t, options, dark, open, headings = columns }: {
   const caption = headings === choices ? t('choiceControls') : headings === entries ? t('additional') : t('primaryControls')
   const variants = headings === choices ? choiceRows : rows
   return (
-    <section className="overflow-auto rounded-xl border-card border-outline bg-surface">
+    <section className="overflow-auto rounded-lg border-card border-outline bg-surface">
       <table className="w-full text-start" aria-label={caption}>
         <thead className="text-sm text-muted">
           <tr>
@@ -218,7 +218,7 @@ function Primitives({ locale }: { locale: 'ru' | 'en' }) {
             </div>
           </header>
           {copy === 'manual' && <label>{t('manual')}<textarea className="block w-full font-mono" readOnly value={serialized} onFocus={e => e.target.select()} /></label>}
-          <div className="flex flex-wrap items-end gap-3 rounded-xl border-card border-outline bg-surface p-4">
+          <div className="flex flex-wrap items-end gap-3 rounded-lg border-card border-outline bg-surface p-4">
             <CommonSettings t={t} options={options} change={change} />
             <Button className={tool} onClick={() => show('frame')}>
               <IconAdjustmentsHorizontal className="size-4" />{t('frame')}
@@ -226,7 +226,7 @@ function Primitives({ locale }: { locale: 'ru' | 'en' }) {
             <p className="self-center text-sm text-muted lg:ms-auto">{t('columnHint')}</p>
           </div>
           {(['button', 'toggle'] as const).map(kind => (
-            <section key={kind} className="flex flex-wrap items-center gap-5 overflow-auto rounded-xl border-card border-outline bg-surface px-4 py-3">
+            <section key={kind} className="flex flex-wrap items-center gap-5 overflow-auto rounded-lg border-card border-outline bg-surface px-4 py-3">
               <Button className="inline-flex cursor-pointer items-center gap-2 text-sm font-semibold text-muted hover:text-content"
                 onClick={() => show('button')}>
                 {t(kind)}<IconAdjustmentsHorizontal aria-hidden className="size-4" />

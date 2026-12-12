@@ -213,7 +213,7 @@ function OrderPreview({ locale }: { locale: 'ru' | 'en' }) {
   const font = fonts.find(font => font.name === family)?.family
   const text = (role: TextRole) => classes(role, draft[role])
   const surface = dark ? 'bg-slate-900 border-slate-700' : 'bg-white border-slate-200'
-  const card = `min-w-0 rounded-2xl p-5 bg-surface border-card border-outline ${theme.elevation} shadow-elevation/(--opacity-elevation)`
+  const card = `min-w-0 rounded-lg p-5 bg-surface border-card border-outline ${theme.elevation} shadow-elevation/(--opacity-elevation)`
   const muted = 'text-muted'
   const sampleTokens = {
     ...scaleVariables(scale),
