@@ -13,6 +13,7 @@ var baseObjectSettings = map[string]SettingDefinition{
 	"archived":       {Kind: "boolean"},
 	"optionCatalogs": {Kind: "optionCatalogs"},
 	"indexes":        {Kind: "indexes"},
+	"pipeline":       {Kind: "pipeline"},
 	"label":          {Kind: "text"},
 	"description":    {Kind: "text"},
 	"titleField":     {Kind: "text"},

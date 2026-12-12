@@ -68,36 +68,47 @@ func TestOpenAPIDescribesEveryPublicOperation(t *testing.T) {
 	doc := openAPI(t)
 	const collection = "/api/v1/records/{object}"
 	specs := map[string]map[string][]string{
-		"/api/v1/expressions/functions":        {"get": {"200", "ExpressionFunctions", ""}},
-		collection + "/schema":                 {"get": {"200", "RecordSchema", ""}},
-		"/api/v1/records":                      {"get": {"200", "ObjectCatalog", ""}},
-		collection + "/duplicates":             {"post": {"200", "DuplicateMatches", "DuplicateRequest"}},
-		collection + "/merge":                  {"post": {"200", "MergeResult", "MergeCommand"}},
-		collection + "/upsert":                 {"post": {"200", "Record", "UpsertCommand"}},
-		collection + "/capabilities":           {"post": {"200", "RowCapabilities", "CapabilityRequest"}},
-		collection + "/selections":             {"post": {"201", "RecordSelection", "SelectionRequest"}},
-		collection + "/bulk":                   {"post": {"200", "BatchResult", "BatchCommand"}},
-		collection + "/bulk/{id}":              {"get": {"200", "BatchResult", ""}},
-		collection + "/trash/empty":            {"post": {"201", "BatchResult", "EmptyTrashCommand"}},
-		collection + "/trash":                  {"get": {"200", "TrashPage", ""}},
-		collection + "/trash/{id}":             {"get": {"200", "TrashedRow", ""}},
-		collection + "/trash/{id}/restore":     {"post": {"200", "Record", "LifecycleCommand"}},
-		collection + "/trash/{id}/purge":       {"post": {"204", "", "PurgeCommand"}},
-		collection + "/{id}/lifecycle-preview": {"post": {"200", "LifecyclePreview", "LifecyclePreviewRequest"}},
-		collection + "/{id}/archive":           {"post": {"204", "", "LifecycleCommand"}},
-		collection + "/views":                  {"get": {"200", "ViewList", ""}, "post": {"201", "SavedView", "ViewSpec"}},
-		collection + "/views/{id}":             {"put": {"200", "SavedView", "ReplaceView"}, "delete": {"204", "", ""}},
-		collection + "/views/preferences":      {"put": {"200", "ViewPreferences", "ViewPreferences"}},
-		collection + "/query":                  {"post": {"200", "QueryPage", "RecordQuery"}},
-		"/api/v1/search":                       {"post": {"200", "SearchPage", "RecordSearch"}},
-		"/api/v1/attachments":                  {"post": {"201", "Attachment", "binary"}},
-		"/api/v1/attachments/{id}":             {"get": {"200", "FileBytes", ""}, "delete": {"204", "", ""}},
-		"/api/v1/attachments/{id}/info":        {"get": {"200", "Attachment", ""}},
-		"/api/v1/attachments/{id}/crop":        {"post": {"200", "Attachment", "ImageCrop"}},
-		"/api/v1/storage/{purpose}":            {"post": {"201", "StoredFile", "binary"}},
-		"/api/v1/storage/{purpose}/{id}":       {"get": {"200", "FileBytes", ""}},
-		"/api/v1":                              {"get": {"200", "Version", ""}},
-		collection:                             {"get": {"200", "RecordPage", ""}, "post": {"201", "Record", "CreateRecord"}},
+		"/api/v1/actions":                       {"get": {"200", "WorkflowActions", ""}},
+		"/api/v1/actions/{key}/preview":         {"post": {"200", "WorkflowPreview", "WorkflowInput"}},
+		"/api/v1/actions/{key}/run":             {"post": {"202", "WorkflowReceipt", "WorkflowInput"}},
+		"/api/v1/webhooks/{key}":                {"post": {"202", "WorkflowReceipt", "WorkflowInput"}},
+		"/api/v1/workflow-runs/{id}":            {"get": {"200", "WorkflowRun", ""}},
+		"/api/v1/workflow-runs/{id}/cancel":     {"post": {"204", "", ""}},
+		"/api/v1/workflow-runs/{id}/retry":      {"post": {"204", "", ""}},
+		"/api/v1/openapi.json":                  {"get": {"200", "OpenAPI", ""}},
+		"/api/v1/expressions/functions":         {"get": {"200", "ExpressionFunctions", ""}},
+		collection + "/schema":                  {"get": {"200", "RecordSchema", ""}},
+		"/api/v1/records":                       {"get": {"200", "ObjectCatalog", ""}},
+		collection + "/duplicates":              {"post": {"200", "DuplicateMatches", "DuplicateRequest"}},
+		collection + "/merge":                   {"post": {"200", "MergeResult", "MergeCommand"}},
+		collection + "/upsert":                  {"post": {"200", "Record", "UpsertCommand"}},
+		collection + "/capabilities":            {"post": {"200", "RowCapabilities", "CapabilityRequest"}},
+		collection + "/selections":              {"post": {"201", "RecordSelection", "SelectionRequest"}},
+		collection + "/bulk":                    {"post": {"200", "BatchResult", "BatchCommand"}},
+		collection + "/bulk/{id}":               {"get": {"200", "BatchResult", ""}},
+		collection + "/trash/empty":             {"post": {"201", "BatchResult", "EmptyTrashCommand"}},
+		collection + "/trash":                   {"get": {"200", "TrashPage", ""}},
+		collection + "/trash/{id}":              {"get": {"200", "TrashedRow", ""}},
+		collection + "/trash/{id}/restore":      {"post": {"200", "Record", "LifecycleCommand"}},
+		collection + "/trash/{id}/purge":        {"post": {"204", "", "PurgeCommand"}},
+		collection + "/{id}/pipeline":           {"get": {"200", "PipelineState", ""}},
+		collection + "/{id}/transition":         {"post": {"200", "Record", "TransitionCommand"}},
+		collection + "/{id}/transition-preview": {"post": {"200", "Record", "TransitionCommand"}},
+		collection + "/{id}/lifecycle-preview":  {"post": {"200", "LifecyclePreview", "LifecyclePreviewRequest"}},
+		collection + "/{id}/archive":            {"post": {"204", "", "LifecycleCommand"}},
+		collection + "/views":                   {"get": {"200", "ViewList", ""}, "post": {"201", "SavedView", "ViewSpec"}},
+		collection + "/views/{id}":              {"put": {"200", "SavedView", "ReplaceView"}, "delete": {"204", "", ""}},
+		collection + "/views/preferences":       {"put": {"200", "ViewPreferences", "ViewPreferences"}},
+		collection + "/query":                   {"post": {"200", "QueryPage", "RecordQuery"}},
+		"/api/v1/search":                        {"post": {"200", "SearchPage", "RecordSearch"}},
+		"/api/v1/attachments":                   {"post": {"201", "Attachment", "binary"}},
+		"/api/v1/attachments/{id}":              {"get": {"200", "FileBytes", ""}, "delete": {"204", "", ""}},
+		"/api/v1/attachments/{id}/info":         {"get": {"200", "Attachment", ""}},
+		"/api/v1/attachments/{id}/crop":         {"post": {"200", "Attachment", "ImageCrop"}},
+		"/api/v1/storage/{purpose}":             {"post": {"201", "StoredFile", "binary"}},
+		"/api/v1/storage/{purpose}/{id}":        {"get": {"200", "FileBytes", ""}},
+		"/api/v1":                               {"get": {"200", "Version", ""}},
+		collection:                              {"get": {"200", "RecordPage", ""}, "post": {"201", "Record", "CreateRecord"}},
 
 		collection + "/{id}":                                             {"get": {"200", "Record", ""}, "patch": {"200", "Record", "UpdateRecord"}, "delete": {"204", "", ""}},
 		collection + "/{id}/relations/{field}":                           {"get": {"200", "Record", ""}, "put": {"200", "Record", "SetRelation"}, "delete": {"204", "", ""}},
@@ -138,9 +149,15 @@ func TestOpenAPIDescribesEveryPublicOperation(t *testing.T) {
 		}
 	}
 	for path, methods := range map[string]map[string][]string{
-		collection + "/duplicates": {"post": {"ObjectKey"}},
-		collection + "/merge":      {"post": {"ObjectKey"}},
-		collection + "/upsert":     {"post": {"ObjectKey", "IdempotencyKey"}},
+		"/api/v1/actions/{key}/preview":     {"post": {"WorkflowKey"}},
+		"/api/v1/actions/{key}/run":         {"post": {"WorkflowKey", "WorkflowRequestKey"}},
+		"/api/v1/webhooks/{key}":            {"post": {"WorkflowKey", "WorkflowRequestKey"}},
+		"/api/v1/workflow-runs/{id}":        {"get": {"WorkflowRunID"}},
+		"/api/v1/workflow-runs/{id}/cancel": {"post": {"WorkflowRunID"}},
+		"/api/v1/workflow-runs/{id}/retry":  {"post": {"WorkflowRunID"}},
+		collection + "/duplicates":          {"post": {"ObjectKey"}},
+		collection + "/merge":               {"post": {"ObjectKey"}},
+		collection + "/upsert":              {"post": {"ObjectKey", "IdempotencyKey"}},
 	} {
 		for method, names := range methods {
 			var expected []any
@@ -185,6 +202,29 @@ func TestOpenAPIDescribesEveryPublicOperation(t *testing.T) {
 		t.Fatal("form schema on public API")
 	}
 
+}
+
+func TestOpenAPIWorkflowContracts(t *testing.T) {
+	doc := openAPI(t)
+	key := objectAt(t, doc, "components", "parameters", "WorkflowRequestKey")
+	if key["name"] != "Idempotency-Key" || key["required"] != true || key["in"] != "header" {
+		t.Fatal(key)
+	}
+	schemas := objectAt(t, doc, "components", "schemas")
+	input := objectAt(t, schemas, "WorkflowInput")
+	ids := objectAt(t, input, "properties", "ids")
+	if ids["maxItems"] != float64(200) || ids["uniqueItems"] != true || input["additionalProperties"] != false ||
+		!reflect.DeepEqual(objectAt(t, input, "not")["required"], []any{"id", "ids"}) {
+		t.Fatal(input)
+	}
+	if objectAt(t, schemas, "WorkflowPreview", "properties")["id"] != nil ||
+		!reflect.DeepEqual(objectAt(t, schemas, "WorkflowReceipt")["required"], []any{"id", "version"}) {
+		t.Fatal("only accepted runs have an identity")
+	}
+	if objectAt(t, schemas, "Error", "properties", "issue")["$ref"] != "#/components/schemas/WorkflowIssue" ||
+		objectAt(t, doc, "paths", "/api/v1/webhooks/{key}", "post")["x-integration-only"] != true {
+		t.Fatal("missing workflow error or integration boundary")
+	}
 }
 
 func TestOpenAPIRecordIndexes(t *testing.T) {

@@ -17,7 +17,9 @@ import (
 
 	"mpcrm/internal/core/expressions"
 	"mpcrm/internal/core/metadata"
+	"mpcrm/internal/core/pipelines"
 	"mpcrm/internal/core/records"
+	"mpcrm/internal/core/workflows"
 	"mpcrm/internal/iam"
 )
 
@@ -27,6 +29,8 @@ type Handler struct {
 	Snapshot   func() *metadata.Catalog
 }
 type Route struct {
+	workflow                         bool
+	presentation                     bool
 	operation                        string
 	Object, ID, Field, Methods       string
 	Target                           records.Ref
@@ -36,11 +40,19 @@ type Route struct {
 }
 
 // IntegrationOnly excludes commands that require an API key from the browser router.
-func (r Route) IntegrationOnly() bool { return r.operation == "upsert" }
+func (r Route) IntegrationOnly() bool {
+	return r.operation == "upsert" || r.workflow && r.operation == "webhook"
+}
 
-// BrowserOnly keeps private form state and administrative conflict review off the key-authenticated API.
+// BrowserOnly keeps private forms, presentation and administrative conflict review off the key-authenticated API.
 func (r Route) BrowserOnly() bool {
-	return r.draft || r.operation == "conflicts" || r.operation == "resolve"
+	if r.workflow {
+		switch r.operation {
+		case "workflow_draft", "workflow_publish", "workflow_inbox", "answer":
+			return true
+		}
+	}
+	return r.presentation || r.draft || r.operation == "conflicts" || r.operation == "resolve"
 }
 
 // Action identifies the rejected request without exposing a path or any values.
@@ -77,6 +89,14 @@ func (r Route) Action(method string) string {
 var fieldKey = regexp.MustCompile(`^[a-z][A-Za-z0-9]{0,127}$`)
 
 func Match(path string) (Route, bool) {
+	if op, ok := strings.CutPrefix(path, "/presentation/"); ok {
+		switch op {
+		case "kanban", "calendar", "analytics", "kanban/move", "calendar/move":
+			return Route{Methods: "POST", operation: op, presentation: true}, true
+		default:
+			return Route{}, false
+		}
+	}
 	if path == "/records" {
 		return Route{Methods: "GET", operation: "catalog"}, true
 	}
@@ -89,7 +109,7 @@ func Match(path string) (Route, bool) {
 	var route Route
 	remainder, ok := strings.CutPrefix(path, "/records/")
 	if !ok {
-		return route, false
+		return matchWorkflow(path)
 	}
 	parts := strings.Split(remainder, "/")
 	if !metadata.ValidObjectKey(parts[0]) {
@@ -145,6 +165,12 @@ func (h *Handler) Execute(w http.ResponseWriter, r *http.Request, p iam.Principa
 	q, err := url.ParseQuery(r.URL.RawQuery)
 	if err != nil {
 		return Result{}, records.ErrInvalid
+	}
+	if route.workflow {
+		return h.executeWorkflow(w, r, p, route)
+	}
+	if route.presentation {
+		return h.executePresentation(w, r, p, route.operation)
 	}
 	if route.operation != "" {
 		return h.recordOperation(w, r, p, route, q)
@@ -415,13 +441,17 @@ func onlyQuery(q url.Values, keys ...string) bool {
 }
 
 type Problem struct {
+	Workflow      *workflows.Issue
 	Status        int
 	Code, Message string
 	Issues        []records.FieldError
 }
 
 func Failure(err error) Problem {
+	var issue *workflows.Issue
 	switch {
+	case errors.As(err, &issue):
+		return Problem{Status: 400, Code: "INVALID_RECORD", Message: "Invalid workflow input.", Workflow: issue}
 	case errors.Is(err, records.ErrQueryTooLarge):
 		return Problem{Status: 413, Code: "QUERY_ROW_TOO_LARGE", Message: "The query result exceeds a size limit."}
 	case errors.Is(err, errTooLarge):
@@ -446,6 +476,10 @@ func Failure(err error) Problem {
 		return Problem{Status: 403, Code: "RECORD_FORBIDDEN", Message: "Access to this record operation is forbidden."}
 	case errors.Is(err, records.ErrNotFound):
 		return Problem{Status: 404, Code: "RECORD_NOT_FOUND", Message: "Record or relation not found."}
+	case errors.Is(err, pipelines.ErrModelRevision):
+		return Problem{Status: 409, Code: "PIPELINE_MODEL_CONFLICT", Message: "The pipeline model has changed."}
+	case errors.Is(err, pipelines.ErrWIP):
+		return Problem{Status: 409, Code: "PIPELINE_CAPACITY", Message: "The pipeline has reached its work in progress limit."}
 	case errors.Is(err, records.ErrVersionConflict):
 		return Problem{Status: 409, Code: "RECORD_VERSION_CONFLICT", Message: "The record version has changed."}
 	case errors.Is(err, records.ErrReplayKeyConflict):

@@ -8,6 +8,7 @@ import (
 	"slices"
 
 	"mpcrm/internal/core/metadata"
+	"mpcrm/internal/core/pipelines"
 	"mpcrm/internal/core/records"
 	"mpcrm/internal/core/schema"
 	"mpcrm/internal/iam"
@@ -31,6 +32,7 @@ type edge struct {
 // directions to the owning FK or edge table and verify each supplied endpoint
 // again against the final graph. No traversal commits intermediate rows.
 type recordGraph struct {
+	transition     *pipelines.Transition
 	ruleEdits      map[endpoint][]endpoint
 	relationScopes relationScopes
 	merge          *mergePlan

@@ -91,30 +91,35 @@ func (c *filterCompiler) formulaCall(f *expressions.Formula) (operand, error) {
 }
 
 func reductionSQL(name, kind string) (string, error) {
+	return reductionColumnSQL(name, kind, "value")
+}
+
+// column is always an internal SQL alias supplied by the compiler.
+func reductionColumnSQL(name, kind, column string) (string, error) {
 	if (name == "MAX" || name == "MIN") && (kind == "date" || kind == "datetime") {
-		return name + "(value)", nil
+		return name + "(" + column + ")", nil
 	}
 	switch name {
 	case "COUNT":
-		return "count(value)::numeric", nil
+		return "count(" + column + ")::numeric", nil
 	case "COUNTBLANK":
-		return "(count(*) - count(value))::numeric", nil
+		return "(count(*) - count(" + column + "))::numeric", nil
 	case "COUNT_DISTINCT":
 		if kind == "text" {
-			return `count(DISTINCT value COLLATE "C")::numeric`, nil
+			return "count(DISTINCT " + column + ` COLLATE "C")::numeric`, nil
 		}
-		return "count(DISTINCT value)::numeric", nil
+		return "count(DISTINCT " + column + ")::numeric", nil
 	case "SUM":
-		return "COALESCE(sum(value::numeric),0)", nil
+		return "COALESCE(sum(" + column + "::numeric),0)", nil
 	case "MAX":
-		return "max(value::numeric)", nil
+		return "max(" + column + "::numeric)", nil
 	case "MIN":
-		return "min(value::numeric)", nil
+		return "min(" + column + "::numeric)", nil
 	case "AVG":
 		// PostgreSQL division chooses its own scale. Truncate at one extra
 		// decimal place before rounding once, including exact negative ties.
 		digits := expressions.DivisionScale + 1
-		return fmt.Sprintf("round(div(sum(value::numeric) * 1e%d, NULLIF(count(value),0)) * 1e-%d, %d)", digits, digits, expressions.DivisionScale), nil
+		return fmt.Sprintf("round(div(sum(%s::numeric) * 1e%d, NULLIF(count(%s),0)) * 1e-%d, %d)", column, digits, column, digits, expressions.DivisionScale), nil
 	default:
 		return "", records.ErrInvalid
 	}

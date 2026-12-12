@@ -178,7 +178,20 @@ func checkQueryTransports(t *testing.T, web recordHTTPFixture, expected records.
 		web.call("PUT", fmt.Sprintf("%s?version=%d", path, role.Version), nil, 200, &linked)
 		client := recordHTTPFixture{T: t, addr: web.addr, client: &http.Client{Timeout: 10 * time.Second}, key: key.Token}
 		verify(client, "/api/v1", tc.status)
+		checkDiscovery := func(visible bool) {
+			t.Helper()
+			var spec struct {
+				Paths map[string]map[string]json.RawMessage
+			}
+			client.call("GET", "/api/v1/openapi.json", nil, tc.status, &spec)
+			path := spec.Paths["/api/v1/records/Tag"]
+			if (path["get"] != nil) != visible || path["post"] != nil {
+				t.Fatalf("unexpected Tag operations with %s and visibility %t", tc.scope, visible)
+			}
+		}
+		checkDiscovery(tc.status == 200)
 		web.call("DELETE", fmt.Sprintf("%s?version=%d", path, linked.Version), nil, 204, nil)
+		checkDiscovery(false)
 		client.call("POST", "/api/v1/records/Tag/query", query, 403, nil)
 	}
 }
@@ -421,7 +434,7 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 		}
 		testmetadata.AssertObjectACL(t, raw, 1, testmetadata.InitialGeneralGrants(), nil)
 	}
-	var key struct{ Token, UserID string }
+	var key struct{ Token, UserID, ID string }
 	web.call("POST", "/api/web/admin/api-keys", objectMap{"name": "Graph integration", "scopes": []string{"records:read", "records:write"}}, 201, &key)
 	if key.Token == "" {
 		t.Fatal("missing integration credential")
@@ -446,6 +459,10 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 	general := web.get("Role", core.GeneralRoleID)
 	var assigned records.Row
 	web.call("PUT", fmt.Sprintf("%s/%s/relations/users/User/%s?version=%d", web.recordsPath("Role"), general.ID, key.UserID, general.Version), nil, 200, &assigned)
+	if _, err := db.OpenJobs(ctx); err != nil {
+		t.Fatal(err)
+	}
+	checkWorkflowTransports(t, web, public, key.ID)
 	checkQuoteExample(t, web, public)
 	for _, client := range []recordHTTPFixture{public, web} {
 		var info struct {

@@ -1,0 +1,205 @@
+package postgres
+
+import (
+	"context"
+	"encoding/json"
+	"slices"
+
+	"mpcrm/internal/core/access"
+	"mpcrm/internal/core/presentation"
+	"mpcrm/internal/core/records"
+)
+
+var _ presentation.Repository = (*RecordRepository)(nil)
+
+// The ACL revision, change head, counts and projections all belong to one
+// serializable snapshot. Include readable linked inputs resolved by the plan,
+// never a hidden computation's private dependencies.
+func (t *recordTx) presentationScope() (presentation.Scope, error) {
+	acl, err := recordACLRevision(t.ctx, t.Tx)
+	if err != nil {
+		return presentation.Scope{}, err
+	}
+	scope := presentation.Scope{Revision: t.cat.Digest(), ACL: acl}
+	for key, allowed := range t.permissions {
+		if allowed && key[1] == "read" {
+			scope.Objects = append(scope.Objects, key[0])
+		}
+	}
+	slices.Sort(scope.Objects)
+	err = t.QueryRow(t.ctx, changeHeadSQL).Scan(&scope.Cursor)
+	return scope, err
+}
+
+// One response budget covers every column/source, including continuations
+// and generated drilldowns. An early failure avoids retaining many wide pages.
+func consumeViewBytes(remaining *int, v any) error {
+	var size rowSize
+	if err := json.NewEncoder(&size).Encode(v); err != nil {
+		return err
+	}
+	*remaining -= int(size)
+	if *remaining < 0 {
+		return records.ErrQueryTooLarge
+	}
+	return nil
+}
+
+func (t *recordTx) viewPlan(object string, q records.Query) (selection, error) {
+	if q.Source != nil || q.CandidateField != "" || q.CountOnly || !validQuery(q) {
+		return selection{}, records.ErrInvalid
+	}
+	if err := t.allow(object, "read"); err != nil {
+		return selection{}, err
+	}
+	return t.querySelection(object, &q)
+}
+
+func (t *recordTx) viewPage(object string, q records.Query) (records.QueryPage, error) {
+	plan, err := t.viewPlan(object, q)
+	if err != nil {
+		return records.QueryPage{}, err
+	}
+	return t.pageFromSelection(object, q, plan)
+}
+
+func (r *RecordRepository) Kanban(ctx context.Context, p access.Principal, b presentation.Board) (presentation.BoardPage, error) {
+	pages, err := b.Pages()
+	if err != nil {
+		return presentation.BoardPage{}, err
+	}
+	out := presentation.BoardPage{}
+	err = r.run(ctx, p, func(t *recordTx) error {
+		remaining := queryPageBytes
+		for _, q := range pages {
+			page, err := t.viewPage(b.Object, q)
+			if err != nil {
+				return err
+			}
+			if err = consumeViewBytes(&remaining, page); err != nil {
+				return err
+			}
+			out.Columns = append(out.Columns, page)
+		}
+		var err error
+		out.Scope, err = t.presentationScope()
+		return err
+	})
+	if err != nil {
+		return presentation.BoardPage{}, err
+	}
+	return out, nil
+}
+
+func (r *RecordRepository) Calendar(ctx context.Context, p access.Principal, c presentation.Calendar) (presentation.CalendarPage, error) {
+	loc, err := c.Location()
+	if err != nil {
+		return presentation.CalendarPage{}, err
+	}
+	var out presentation.CalendarPage
+	err = r.run(ctx, p, func(t *recordTx) error {
+		pages := make([]records.QueryPage, len(c.Sources))
+		allDay := make([]bool, len(c.Sources))
+		remaining := queryPageBytes
+		for i, s := range c.Sources {
+			if err := t.allow(s.Object, "read"); err != nil {
+				return err
+			}
+			kind, err := s.Kind(t.cat)
+			if err != nil {
+				return err
+			}
+			allDay[i] = kind == "date"
+			q, err := c.PageQuery(i, loc, allDay[i])
+			if err != nil {
+				return err
+			}
+			pages[i], err = t.viewPage(s.Object, q)
+			if err != nil {
+				return err
+			}
+			if err = consumeViewBytes(&remaining, pages[i]); err != nil {
+				return err
+			}
+		}
+		out = c.Merge(loc, pages, allDay)
+		var err error
+		out.Scope, err = t.presentationScope()
+		return err
+	})
+	if err != nil {
+		return presentation.CalendarPage{}, err
+	}
+	return out, nil
+}
+
+func (r *RecordRepository) Analytics(ctx context.Context, p access.Principal, d presentation.Dataset) (presentation.DatasetPage, error) {
+	if err := d.Validate(); err != nil {
+		return presentation.DatasetPage{}, err
+	}
+	var out presentation.DatasetPage
+	err := r.run(ctx, p, func(t *recordTx) error {
+		q := d.Query
+		if q.Limit == 0 {
+			q.Limit = records.DefaultPageSize
+		}
+		plan, err := t.viewPlan(d.Object, q)
+		if err != nil {
+			return err
+		}
+		switch d.Kind {
+		case "records":
+			var page records.QueryPage
+			page, err = t.pageFromSelection(d.Object, q, plan)
+			out.Records = &page
+		case "activity":
+			out.Activity, err = t.activityPage(d.Object, plan, d.Before, q.Limit)
+		default:
+			out.Groups, err = t.aggregateGroups(d, plan)
+		}
+		if err != nil {
+			return err
+		}
+		out.Scope, err = t.presentationScope()
+		return err
+	})
+	if err != nil {
+		return presentation.DatasetPage{}, err
+	}
+	return out, nil
+}
+
+func (t *recordTx) activityPage(object string, plan selection, before int64, limit int) (*presentation.ActivityPage, error) {
+	// Historical timestamps require the feed grant on each matching card.
+	// The base plan already enforces present-day read access and criteria.
+	if err := t.allow(object, "read_feed"); err != nil {
+		return nil, err
+	}
+	plan.from += " AND " + t.scopeFilter(object, t.decisions[object], "read_feed", &plan.args)
+	plan.tables += " JOIN " + recordChanges + " h ON h.record_id=o.id AND h.object_key=$1"
+	plan.from += " AND h.action<>'purge'"
+	if before != 0 {
+		plan.from += " AND h.event_id<" + addArg(&plan.args, before)
+	}
+	stmt := "SELECT h.event_id,h.record_id::text,h.version,h.action,h.changed_at" + plan.tables + plan.from +
+		" ORDER BY h.event_id DESC LIMIT " + addArg(&plan.args, limit+1)
+	rows, err := t.Query(t.ctx, stmt, plan.args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	page := &presentation.ActivityPage{Items: []presentation.Activity{}}
+	for rows.Next() {
+		if len(page.Items) == limit {
+			page.NextBefore = page.Items[limit-1].EventID
+			break
+		}
+		var a presentation.Activity
+		a.Object = object
+		if err := rows.Scan(&a.EventID, &a.ID, &a.Version, &a.Action, &a.At); err != nil {
+			return nil, err
+		}
+		page.Items = append(page.Items, a)
+	}
+	return page, rows.Err()
+}

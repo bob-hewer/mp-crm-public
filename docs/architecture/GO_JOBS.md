@@ -8,8 +8,8 @@ A group selects which work can run and when it is eligible. A queue is a service
 
 | Group | Initial queues | Initial release policy | Consumers in this backend |
 | --- | ---: | --- | --- |
-| `workflows` | 2 | Immediate | Reserved for workflow and automation execution |
-| `webhooks` | 1 | Immediate | [Browser push delivery and subscription expiry](GO_PUSH.md) |
+| `workflows` | 2 | Immediate | [Process steps, timers and scheduled occurrences](GO_WORKFLOWS.md) |
+| `webhooks` | 1 | Immediate | [Browser push delivery and subscription expiry](GO_PUSH.md), [outgoing record webhooks](GO_WEBHOOKS.md) |
 | `mail` | 1 | Every five minutes, UTC | Reserved for mailbox polling |
 | `bulk` | 1 | Immediate | Record import, export, batch changes and trash retention |
 | `storage` | 1 | Immediate | Recovery of missing or corrupt file copies |
@@ -22,9 +22,9 @@ The local operator can run `mpcrm jobs status` for all groups or `mpcrm jobs sta
 
 A **group release** makes already submitted work eligible. For example, configuring `webhooks` with `* * * * *` releases the accumulated work once a minute. Every queue in the group shares the cutoff. Adding capacity cannot trigger a second release. Admitted work can finish its remaining batches or retry after the cutoff. Pausing a group stops new claims. A worker already executing a step may finish it.
 
-A **job schedule** creates a run for a registered operation on behalf of its owner. A recurring record export uses the existing bulk queues. The same mechanism lets a future workflow start on a timer and enter the existing workflow queues. Each schedule has its own identity, time zone and next occurrence. The scheduler records a run and advances the cursor in one transaction. If the daemon was down for several occurrences, it creates one catch-up run, then resumes at the next future occurrence. A group can accumulate submitted runs while waiting for its own release. Administrators can inspect the next release and next scheduled runs separately. The owner can find past exports by schedule UUID in [their run list](GO_JOBS_API.md#bulk-imports-and-exports), even after the schedule has been deleted.
+A **job schedule** creates a run for a registered operation on behalf of its owner. A recurring record export uses the existing bulk queues. Each schedule has its own identity, time zone and next occurrence. The scheduler records a run and advances the cursor in one transaction. If the daemon was down for several occurrences, it creates one catch-up run, then resumes at the next future occurrence. A group can accumulate submitted runs while waiting for its own release. Administrators can inspect the next release and next scheduled runs separately. The owner can find past exports by schedule UUID in [their run list](GO_JOBS_API.md#bulk-imports-and-exports), even after the schedule has been deleted.
 
-A producer can also submit a single job with a `NotBefore` time. An unfinished handler can return a checkpoint with its own `NotBefore` time and release the queue. For example, a future payment-check handler can wait five minutes between checks while unrelated work continues in the same queues. Deferred jobs use PostgreSQL time to establish when they may run. No per-payment queue or repeating cron entry is needed.
+A producer can also submit a single job with a `NotBefore` time. An unfinished handler can return a checkpoint with its own `NotBefore` time and release the queue. [Workflow timers and triggers](GO_WORKFLOWS.md#triggers-and-human-work) use deferred jobs. Each workflow cron occurrence schedules its successor in the same transaction that starts the process. Deferred jobs use PostgreSQL time to establish when they may run. A wait requires no dedicated queue or sleeping worker.
 
 Expressions use five cron fields with minute precision and a separate IANA time zone. Database timestamps are authoritative. Due events are checked about once per second while the daemon is running. Finishing a step also wakes the dispatcher so short batches can continue without an extra polling delay.
 

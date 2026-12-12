@@ -73,29 +73,34 @@ func (r *RecordRepository) ObjectCatalog(ctx context.Context, p access.Principal
 		if err != nil {
 			return err
 		}
-		out = records.ObjectCatalog{Revision: t.cat.Digest(), Items: []records.ObjectActions{}}
-		for _, object := range slices.Sorted(t.cat.RecordObjects()) {
-			use := t.cat.ObjectUse(object)
-			if !use.Visible {
-				continue
-			}
-			d, err := t.decision(object)
-			if err != nil {
-				return err
-			}
-			if !d.AllowsObject(object, "read") {
-				continue
-			}
-			item := records.ObjectActions{Object: object, Navigation: use.Navigation, Actions: actions(d, records.Ref{Object: object}, metadata.AnyScope, write, false)}
-			if raw := t.defs.Objects[object].Settings["label"]; raw != nil && t.cat.ObjectSetting(object, "/settings/label").Visible {
-				_ = json.Unmarshal(raw, &item.Label)
-			}
-			out.Items = append(out.Items, item)
-		}
-		return nil
+		out, err = t.objectCatalog(write)
+		return err
 	})
 	if err != nil {
 		return records.ObjectCatalog{}, err
+	}
+	return out, nil
+}
+
+func (t *recordTx) objectCatalog(write bool) (records.ObjectCatalog, error) {
+	out := records.ObjectCatalog{Revision: t.cat.Digest(), Items: []records.ObjectActions{}}
+	for _, object := range slices.Sorted(t.cat.RecordObjects()) {
+		use := t.cat.ObjectUse(object)
+		if !use.Visible {
+			continue
+		}
+		d, err := t.decision(object)
+		if err != nil {
+			return records.ObjectCatalog{}, err
+		}
+		if !d.AllowsObject(object, "read") {
+			continue
+		}
+		item := records.ObjectActions{Object: object, Navigation: use.Navigation, Actions: actions(d, records.Ref{Object: object}, metadata.AnyScope, write, false)}
+		if raw := t.defs.Objects[object].Settings["label"]; raw != nil && t.cat.ObjectSetting(object, "/settings/label").Visible {
+			_ = json.Unmarshal(raw, &item.Label)
+		}
+		out.Items = append(out.Items, item)
 	}
 	return out, nil
 }

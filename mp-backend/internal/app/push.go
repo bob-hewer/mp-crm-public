@@ -3,21 +3,18 @@ package app
 import (
 	"context"
 	"errors"
-	"net"
 	"net/http"
-	"net/netip"
 	"strings"
-	"syscall"
-	"time"
 
 	webpush "github.com/SherClockHolmes/webpush-go"
+	"mpcrm/internal/adapters/outbound"
 	"mpcrm/internal/core/jobs"
 	"mpcrm/internal/core/push"
 	"mpcrm/internal/postgres"
 )
 
 func registerPush(handlers *jobs.Registry, store *postgres.RecordRepository, origin string) {
-	worker := push.Worker{Store: store, Send: pushSender(pushClient(), origin)}
+	worker := push.Worker{Store: store, Send: pushSender(outbound.HTTPClient(), origin)}
 	handlers.Register(push.Group, push.WakeKind, worker.Run, nil)
 	handlers.Register(push.Group, push.ExpireKind, worker.Run, nil)
 }
@@ -43,28 +40,4 @@ func pushSender(client *http.Client, origin string) func(context.Context, push.T
 		defer response.Body.Close()
 		return response.StatusCode, nil
 	}
-}
-
-func pushClient() *http.Client {
-	dialer := net.Dialer{Control: checkPushAddress}
-	transport := &http.Transport{
-		DialContext: dialer.DialContext, ForceAttemptHTTP2: true,
-		IdleConnTimeout: 30 * time.Second, MaxIdleConns: 8,
-		MaxResponseHeaderBytes: 16 << 10, DisableCompression: true,
-	}
-	return &http.Client{Transport: transport, Timeout: 8 * time.Second,
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-}
-
-var sharedNetwork = netip.MustParsePrefix("100.64.0.0/10")
-
-// net.Dialer calls Control with the actual address selected for this socket,
-// after DNS. Never use a proxy or allow a redirect to choose another host.
-func checkPushAddress(_, address string, _ syscall.RawConn) error {
-	remote, err := netip.ParseAddrPort(address)
-	ip := remote.Addr().Unmap()
-	if err != nil || remote.Port() != 443 || !ip.IsGlobalUnicast() || ip.IsPrivate() || sharedNetwork.Contains(ip) {
-		return errors.New("unsupported push destination")
-	}
-	return nil
 }

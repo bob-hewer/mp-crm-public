@@ -2511,6 +2511,556 @@
           }
         }
       }
+    },
+    "/api/v1/records/{object}/{id}/pipeline": {
+      "get": {
+        "operationId": "getRecordPipeline",
+        "summary": "Read the current stage, transitions and stage history",
+        "description": "Requires records:read. Stage history also requires read_feed. Supply nextBefore as before for earlier visits.",
+        "security": [
+          {
+            "apiKeyBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ObjectKey"
+          },
+          {
+            "$ref": "#/components/parameters/RecordID"
+          },
+          {
+            "name": "before",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/PipelineState"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRecord"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/RecordForbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/MissingRecord"
+          },
+          "405": {
+            "$ref": "#/components/responses/RecordMethodNotAllowed"
+          },
+          "503": {
+            "$ref": "#/components/responses/RecordUnavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/records/{object}/{id}/transition-preview": {
+      "post": {
+        "operationId": "previewRecordTransition",
+        "summary": "Preview a record stage transition",
+        "description": "Requires records:read and records:write. Read the version and modelRevision from the current pipeline state. Submit values together, omitting the stage and effect targets. Returns the proposed record and rolls back. No capacity is reserved.",
+        "security": [
+          {
+            "apiKeyBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ObjectKey"
+          },
+          {
+            "$ref": "#/components/parameters/RecordID"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TransitionCommand"
+              }
+            }
+          }
+        },
+        "responses": {
+          "400": {
+            "$ref": "#/components/responses/BadRecord"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/RecordForbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/MissingRecord"
+          },
+          "405": {
+            "$ref": "#/components/responses/RecordMethodNotAllowed"
+          },
+          "413": {
+            "$ref": "#/components/responses/RequestTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "503": {
+            "$ref": "#/components/responses/RecordUnavailable"
+          },
+          "409": {
+            "$ref": "#/components/responses/RecordConflict"
+          },
+          "200": {
+            "$ref": "#/components/responses/Record"
+          }
+        }
+      }
+    },
+    "/api/v1/records/{object}/{id}/transition": {
+      "post": {
+        "operationId": "transitionRecord",
+        "summary": "Apply a record stage transition",
+        "description": "Requires records:read and records:write. Read the version and modelRevision from the current pipeline state. Submit values together, omitting the stage and effect targets. Applies edits, effects and stage change atomically. Use an idempotency key to retry a lost response.",
+        "security": [
+          {
+            "apiKeyBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ObjectKey"
+          },
+          {
+            "$ref": "#/components/parameters/RecordID"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TransitionCommand"
+              }
+            }
+          }
+        },
+        "responses": {
+          "400": {
+            "$ref": "#/components/responses/BadRecord"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/RecordForbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/MissingRecord"
+          },
+          "405": {
+            "$ref": "#/components/responses/RecordMethodNotAllowed"
+          },
+          "413": {
+            "$ref": "#/components/responses/RequestTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "503": {
+            "$ref": "#/components/responses/RecordUnavailable"
+          },
+          "409": {
+            "$ref": "#/components/responses/RecordConflict"
+          },
+          "200": {
+            "$ref": "#/components/responses/Record"
+          }
+        }
+      }
+    },
+    "/api/v1/openapi.json": {
+      "get": {
+        "operationId": "getIntegrationOpenAPI",
+        "summary": "Describe the integration API for the current key",
+        "description": "The permitted CRM schema and actions are computed for this credential. Never reuse this document with another credential.",
+        "security": [
+          {
+            "apiKeyBearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/OpenAPI"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/RecordForbidden"
+          },
+          "503": {
+            "$ref": "#/components/responses/RecordUnavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/actions": {
+      "get": {
+        "operationId": "listWorkflowActions",
+        "summary": "List available actions and input parameters",
+        "security": [
+          {
+            "apiKeyBearer": []
+          }
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/WorkflowActions"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRecord"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/RecordForbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/MissingRecord"
+          },
+          "405": {
+            "$ref": "#/components/responses/RecordMethodNotAllowed"
+          },
+          "409": {
+            "$ref": "#/components/responses/RecordConflict"
+          },
+          "503": {
+            "$ref": "#/components/responses/RecordUnavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/actions/{key}/preview": {
+      "post": {
+        "operationId": "previewWorkflowAction",
+        "summary": "Check action input and access without starting a run",
+        "security": [
+          {
+            "apiKeyBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/WorkflowKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkflowInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/WorkflowPreview"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRecord"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/RecordForbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/MissingRecord"
+          },
+          "405": {
+            "$ref": "#/components/responses/RecordMethodNotAllowed"
+          },
+          "409": {
+            "$ref": "#/components/responses/RecordConflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/RequestTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "503": {
+            "$ref": "#/components/responses/RecordUnavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/actions/{key}/run": {
+      "post": {
+        "operationId": "startWorkflowAction",
+        "summary": "Start a published action",
+        "security": [
+          {
+            "apiKeyBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/WorkflowKey"
+          },
+          {
+            "$ref": "#/components/parameters/WorkflowRequestKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkflowInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "$ref": "#/components/responses/WorkflowReceipt"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRecord"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/RecordForbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/MissingRecord"
+          },
+          "405": {
+            "$ref": "#/components/responses/RecordMethodNotAllowed"
+          },
+          "409": {
+            "$ref": "#/components/responses/RecordConflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/RequestTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "503": {
+            "$ref": "#/components/responses/RecordUnavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/workflow-runs/{id}": {
+      "get": {
+        "operationId": "getWorkflowRun",
+        "summary": "Read run status and step history",
+        "security": [
+          {
+            "apiKeyBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/WorkflowRunID"
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/WorkflowRun"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRecord"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/RecordForbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/MissingRecord"
+          },
+          "405": {
+            "$ref": "#/components/responses/RecordMethodNotAllowed"
+          },
+          "409": {
+            "$ref": "#/components/responses/RecordConflict"
+          },
+          "503": {
+            "$ref": "#/components/responses/RecordUnavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/workflow-runs/{id}/cancel": {
+      "post": {
+        "operationId": "cancelWorkflowRun",
+        "summary": "Cancel a workflow run",
+        "security": [
+          {
+            "apiKeyBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/WorkflowRunID"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Cancel a workflow run"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRecord"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/RecordForbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/MissingRecord"
+          },
+          "405": {
+            "$ref": "#/components/responses/RecordMethodNotAllowed"
+          },
+          "409": {
+            "$ref": "#/components/responses/RecordConflict"
+          },
+          "503": {
+            "$ref": "#/components/responses/RecordUnavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/workflow-runs/{id}/retry": {
+      "post": {
+        "operationId": "retryWorkflowRun",
+        "summary": "Retry a failed workflow run",
+        "security": [
+          {
+            "apiKeyBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/WorkflowRunID"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Retry a failed workflow run"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRecord"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/RecordForbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/MissingRecord"
+          },
+          "405": {
+            "$ref": "#/components/responses/RecordMethodNotAllowed"
+          },
+          "409": {
+            "$ref": "#/components/responses/RecordConflict"
+          },
+          "503": {
+            "$ref": "#/components/responses/RecordUnavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/webhooks/{key}": {
+      "post": {
+        "operationId": "receiveWorkflowWebhook",
+        "summary": "Start the active process bound to this integration key",
+        "security": [
+          {
+            "apiKeyBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/WorkflowKey"
+          },
+          {
+            "$ref": "#/components/parameters/WorkflowRequestKey"
+          }
+        ],
+        "x-integration-only": true,
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkflowInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "$ref": "#/components/responses/WorkflowReceipt"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRecord"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/RecordForbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/MissingRecord"
+          },
+          "405": {
+            "$ref": "#/components/responses/RecordMethodNotAllowed"
+          },
+          "409": {
+            "$ref": "#/components/responses/RecordConflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/RequestTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "503": {
+            "$ref": "#/components/responses/RecordUnavailable"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -2575,7 +3125,9 @@
               "RECORD_RESTORE_UNIQUE_CONFLICT",
               "RECORD_IN_USE",
               "CASCADE_LIMIT",
-              "QUERY_ROW_TOO_LARGE"
+              "QUERY_ROW_TOO_LARGE",
+              "PIPELINE_CAPACITY",
+              "PIPELINE_MODEL_CONFLICT"
             ],
             "description": "A rejected record command with a required or invalid_when issue returns VALIDATION_FAILED. Correct the indicated fields and retry the complete operation."
           },
@@ -2591,6 +3143,9 @@
           "action": {
             "type": "string",
             "description": "The rejected record operation, for example update, merge or restore."
+          },
+          "issue": {
+            "$ref": "#/components/schemas/WorkflowIssue"
           }
         }
       },
@@ -2603,6 +3158,274 @@
         "type": "integer",
         "format": "int64",
         "minimum": 1
+      },
+      "WorkflowIssue": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "node": {
+            "type": "string"
+          },
+          "input": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "input"
+        ]
+      },
+      "WorkflowKey": {
+        "type": "string",
+        "pattern": "^[a-z][A-Za-z0-9]{0,62}$"
+      },
+      "WorkflowParameter": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "type": "string",
+            "pattern": "^(integer|boolean|text|decimal|uuid|datetime|date|json)(\\[\\])?$",
+            "description": "Append [] for a collection of at most 200 non-null elements. Send dates as calendar days, datetimes with an offset and exact decimals as strings."
+          },
+          "required": {
+            "type": "boolean",
+            "default": false
+          }
+        },
+        "required": [
+          "kind"
+        ]
+      },
+      "WorkflowParameters": {
+        "type": "object",
+        "maxProperties": 128,
+        "propertyNames": {
+          "$ref": "#/components/schemas/WorkflowKey"
+        },
+        "additionalProperties": {
+          "$ref": "#/components/schemas/WorkflowParameter"
+        }
+      },
+      "WorkflowAction": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "key": {
+            "$ref": "#/components/schemas/WorkflowKey"
+          },
+          "label": {
+            "type": "string"
+          },
+          "version": {
+            "$ref": "#/components/schemas/RecordVersion"
+          },
+          "object": {
+            "type": "string"
+          },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "object",
+              "record",
+              "selection"
+            ]
+          },
+          "parameters": {
+            "$ref": "#/components/schemas/WorkflowParameters"
+          },
+          "placements": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "button",
+                "api"
+              ]
+            },
+            "uniqueItems": true
+          }
+        },
+        "required": [
+          "key",
+          "label",
+          "version",
+          "object",
+          "scope"
+        ]
+      },
+      "WorkflowActions": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkflowAction"
+            }
+          }
+        },
+        "required": [
+          "items"
+        ]
+      },
+      "WorkflowInput": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/RecordId"
+          },
+          "ids": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RecordId"
+            },
+            "minItems": 1,
+            "maxItems": 200,
+            "uniqueItems": true
+          },
+          "values": {
+            "type": "object",
+            "propertyNames": {
+              "$ref": "#/components/schemas/WorkflowKey"
+            },
+            "maxProperties": 128,
+            "description": "Parameters declared by the published process. Omitted optional parameters are null."
+          }
+        },
+        "not": {
+          "required": [
+            "id",
+            "ids"
+          ]
+        },
+        "description": "Supply id for record scope or ids for selection scope. Omit both for object scope. Supply {} when no other input is needed."
+      },
+      "WorkflowPreview": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "version": {
+            "$ref": "#/components/schemas/RecordVersion"
+          }
+        },
+        "required": [
+          "version"
+        ]
+      },
+      "WorkflowReceipt": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/RecordId"
+          },
+          "version": {
+            "$ref": "#/components/schemas/RecordVersion"
+          }
+        },
+        "required": [
+          "id",
+          "version"
+        ]
+      },
+      "WorkflowEntry": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "node": {
+            "$ref": "#/components/schemas/WorkflowKey"
+          },
+          "iteration": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "status": {
+            "type": "string"
+          },
+          "child": {
+            "$ref": "#/components/schemas/RecordId"
+          },
+          "delivery": {
+            "type": "string"
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "node",
+          "iteration",
+          "status",
+          "at"
+        ]
+      },
+      "WorkflowRun": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/RecordId"
+          },
+          "object": {
+            "type": "string"
+          },
+          "recordId": {
+            "$ref": "#/components/schemas/RecordId"
+          },
+          "process": {
+            "$ref": "#/components/schemas/WorkflowKey"
+          },
+          "version": {
+            "$ref": "#/components/schemas/RecordVersion"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "running",
+              "waiting",
+              "completed",
+              "failed",
+              "cancelled"
+            ]
+          },
+          "node": {
+            "$ref": "#/components/schemas/WorkflowKey"
+          },
+          "parent": {
+            "$ref": "#/components/schemas/RecordId"
+          },
+          "cause": {
+            "type": "string"
+          },
+          "assignee": {
+            "$ref": "#/components/schemas/RecordId"
+          },
+          "form": {
+            "$ref": "#/components/schemas/WorkflowParameters"
+          },
+          "wakeAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "history": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkflowEntry"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "object",
+          "process",
+          "version",
+          "status",
+          "node",
+          "history"
+        ]
       },
       "Document": {
         "type": "object",
@@ -3205,14 +4028,37 @@
       "QueryContext": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["context"],
+        "required": [
+          "context"
+        ],
         "properties": {
-          "context": {"enum": ["actor", "today", "now"]},
-          "timeZone": {"type":"string","minLength":1,"maxLength":96,"description":"IANA time zone for today. Default UTC."}
+          "context": {
+            "enum": [
+              "actor",
+              "today",
+              "now"
+            ]
+          },
+          "timeZone": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 96,
+            "description": "IANA time zone for today. Default UTC."
+          }
         },
-        "if": {"required":["timeZone"]},
-        "then": {"properties":{"context":{"const":"today"}}},
-        "description":"Trusted subject UUID, calendar date or instant for one evaluation."
+        "if": {
+          "required": [
+            "timeZone"
+          ]
+        },
+        "then": {
+          "properties": {
+            "context": {
+              "const": "today"
+            }
+          }
+        },
+        "description": "Trusted subject UUID, calendar date or instant for one evaluation."
       },
       "QueryFilter": {
         "description": "Up to 64 nodes, depth 10 and 16 KiB. Paths support two relation hops and at most eight distinct joins. Qualify polymorphic hops as owner:Company.name.",
@@ -3315,7 +4161,9 @@
                     ],
                     "description": "Resolve an operand from the stored record identified by the top-level source."
                   },
-                  {"$ref":"#/components/schemas/QueryContext"}
+                  {
+                    "$ref": "#/components/schemas/QueryContext"
+                  }
                 ]
               }
             },
@@ -3335,8 +4183,18 @@
               "properties": {
                 "value": {
                   "oneOf": [
-                    {"type":"string","format":"uuid"},
-                    {"$ref":"#/components/schemas/QueryContext","properties":{"context":{"const":"actor"}}}
+                    {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    {
+                      "$ref": "#/components/schemas/QueryContext",
+                      "properties": {
+                        "context": {
+                          "const": "actor"
+                        }
+                      }
+                    }
                   ]
                 },
                 "field": {
@@ -4282,7 +5140,9 @@
                   "source"
                 ]
               },
-              {"$ref":"#/components/schemas/QueryContext"},
+              {
+                "$ref": "#/components/schemas/QueryContext"
+              },
               {
                 "$ref": "#/components/schemas/QueryExpressionValue"
               }
@@ -5355,6 +6215,154 @@
             }
           }
         }
+      },
+      "PipelineAction": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "move",
+              "complete",
+              "cancel",
+              "reopen"
+            ]
+          },
+          "to": {
+            "type": "string",
+            "minLength": 1
+          },
+          "required": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "from": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "from",
+          "to",
+          "kind"
+        ]
+      },
+      "PipelineVisit": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "stage": {
+            "type": "string",
+            "minLength": 1
+          },
+          "enteredAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "exitedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "durationSeconds": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "stage",
+          "enteredAt",
+          "durationSeconds"
+        ]
+      },
+      "PipelineState": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "version": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "modelRevision": {
+            "type": "string",
+            "minLength": 1
+          },
+          "field": {
+            "type": "string",
+            "minLength": 1
+          },
+          "stage": {
+            "type": "string",
+            "minLength": 1
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "start",
+              "normal",
+              "success",
+              "failure"
+            ]
+          },
+          "transitions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PipelineAction"
+            }
+          },
+          "history": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PipelineVisit"
+            }
+          },
+          "nextBefore": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "version",
+          "modelRevision",
+          "field",
+          "stage",
+          "kind",
+          "transitions",
+          "history"
+        ]
+      },
+      "TransitionCommand": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "version": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "modelRevision": {
+            "type": "string",
+            "minLength": 1
+          },
+          "to": {
+            "type": "string",
+            "minLength": 1
+          },
+          "values": {
+            "$ref": "#/components/schemas/RecordValues"
+          }
+        },
+        "required": [
+          "version",
+          "modelRevision",
+          "to",
+          "values"
+        ]
       }
     },
     "responses": {
@@ -5847,6 +6855,86 @@
             }
           }
         }
+      },
+      "PipelineState": {
+        "description": "Transitions allowed by current grants and the latest 50 visits visible to this reader. Conditions and capacity are checked on preview and commit.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/PipelineState"
+            }
+          }
+        }
+      },
+      "OpenAPI": {
+        "description": "OpenAPI 3.1 document scoped to the current integration",
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "required": [
+                "openapi",
+                "info",
+                "paths",
+                "components"
+              ],
+              "properties": {
+                "openapi": {
+                  "const": "3.1.0"
+                },
+                "info": {
+                  "type": "object"
+                },
+                "paths": {
+                  "type": "object"
+                },
+                "components": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        }
+      },
+      "WorkflowActions": {
+        "description": "Published actions available to this caller.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/WorkflowActions"
+            }
+          }
+        }
+      },
+      "WorkflowPreview": {
+        "description": "Validated input and active definition version. Preview creates no run.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/WorkflowPreview"
+            }
+          }
+        }
+      },
+      "WorkflowReceipt": {
+        "description": "Accepted run ID and pinned definition version. Check the run for execution status.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/WorkflowReceipt"
+            }
+          }
+        }
+      },
+      "WorkflowRun": {
+        "description": "Authorized run status and step history.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/WorkflowRun"
+            }
+          }
+        }
       }
     },
     "parameters": {
@@ -5954,6 +7042,36 @@
           "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$"
         },
         "description": "Nonzero canonical lowercase UUID returned by upload."
+      },
+      "WorkflowKey": {
+        "name": "key",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "$ref": "#/components/schemas/WorkflowKey"
+        },
+        "description": "Technical key of the published process."
+      },
+      "WorkflowRunID": {
+        "name": "id",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "$ref": "#/components/schemas/RecordId"
+        },
+        "description": "Run ID from the accepted request."
+      },
+      "WorkflowRequestKey": {
+        "name": "Idempotency-Key",
+        "in": "header",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[ -~]+$"
+        },
+        "description": "Use a distinct key for each launch. Retry the same request with the original key after a lost reply. A conflicting request returns 409."
       }
     }
   }

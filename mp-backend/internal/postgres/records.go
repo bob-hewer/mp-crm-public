@@ -16,8 +16,10 @@ import (
 	"mpcrm/internal/core/access"
 	"mpcrm/internal/core/expressions"
 	"mpcrm/internal/core/metadata"
+	"mpcrm/internal/core/pipelines"
 	"mpcrm/internal/core/records"
 	"mpcrm/internal/core/schema"
+	"mpcrm/internal/core/workflows"
 	"mpcrm/internal/iam"
 	"mpcrm/internal/migrations"
 )
@@ -79,6 +81,12 @@ ALTER TABLE `+accountRegistration+` ALTER COLUMN record_lifecycle_store SET NOT 
 	if err := reconcileSelections(ctx, tx); err != nil {
 		return err
 	}
+	if err := reconcileWorkflows(ctx, tx); err != nil {
+		return err
+	}
+	if err := reconcilePipelineStore(ctx, tx); err != nil {
+		return err
+	}
 	if err := reconcileHistory(ctx, tx); err != nil {
 		return err
 	}
@@ -91,6 +99,9 @@ ALTER TABLE `+accountRegistration+` ALTER COLUMN record_lifecycle_store SET NOT 
 	if err := reconcileUploads(ctx, tx); err != nil {
 		return err
 	}
+	if err := reconcileWebhooks(ctx, tx); err != nil {
+		return err
+	}
 	if err := reconcilePush(ctx, tx); err != nil {
 		return err
 	}
@@ -98,6 +109,7 @@ ALTER TABLE `+accountRegistration+` ALTER COLUMN record_lifecycle_store SET NOT 
 }
 
 type RecordRepository struct {
+	workflowHTTP workflows.Transport
 	draftExpiry  func(context.Context, string, records.Ref) (time.Time, error)
 	publishRoles func(context.Context) error
 	rules        records.GraphRules
@@ -107,6 +119,7 @@ type RecordRepository struct {
 	models       *atomic.Pointer[recordModel]
 }
 type recordModel struct {
+	pipelines     map[string]*pipelines.Model
 	generators    map[string][]fieldGenerator
 	duplicateKeys map[string][]schema.CompositeKey
 	uniqueFields  map[string]map[string]schema.CompositeKey
@@ -155,7 +168,16 @@ func newRecordModel(c *metadata.Catalog) *recordModel {
 	}
 	plan, err := expressions.CompileRules(c)
 	defaults, defaultErr := records.CompileDefaults(c)
-	return &recordModel{dynamic: plan, ruleError: err,
+	models, pipelineErr := pipelines.Compile(c, defs)
+	if err == nil {
+		err = pipelineErr
+	}
+	for object, m := range models {
+		if defaultErr == nil && defs.Objects[object].Fields[m.Field].Settings["defaultValue"] == nil {
+			defaults[object] = append(defaults[object], records.FieldDefault{Field: m.Field, Columns: map[string]any{m.Field: m.Start}})
+		}
+	}
+	return &recordModel{dynamic: plan, ruleError: err, pipelines: models,
 		cat: c, defs: defs, duplicateKeys: hints, uniqueFields: fields, retries: retries, compositeKeys: keys, calculations: calculationPlan(c),
 		previewFields: draftFields(c),
 		generators:    generatorPlan(c),
@@ -204,6 +226,9 @@ func (t *recordTx) environment() expressions.Environment {
 }
 
 type recordTx struct {
+	workflowDepth        int
+	workflowCause        string
+	suppressWorkflows    bool
 	evaluationTime       time.Time
 	draftExpiry          func(context.Context, string, records.Ref) (time.Time, error)
 	history              map[string]*pendingChange

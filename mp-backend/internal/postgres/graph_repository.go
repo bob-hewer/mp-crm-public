@@ -189,6 +189,9 @@ func (g *recordGraph) persistGraph(input *records.Graph) (*records.Graph, error)
 			return nil, err
 		}
 	}
+	if err := g.finishPipelines(); err != nil {
+		return nil, err
+	}
 	t.notifyGraphCommit(root)
 	for _, id := range g.batchRoots {
 		if id != root.ID {
@@ -258,6 +261,9 @@ func (g *recordGraph) planGraphNodes(graph *records.Graph) error {
 			return err
 		}
 		g.nodes[ref.ID] = &plannedRecord{ref: ref, create: rec.IsDraft(), data: data}
+		if err := g.checkStageAssignment(g.nodes[ref.ID]); err != nil {
+			return err
+		}
 		if rec.IsDraft() || len(data.Values) > 0 {
 			g.changed[ref] = true
 		}

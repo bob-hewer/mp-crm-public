@@ -1,0 +1,55 @@
+package main
+
+import (
+	"maps"
+	"mpcrm/internal/core/integrations"
+	"slices"
+)
+
+func webhookEndpoints() []endpoint {
+	return []endpoint{
+		{"GET", "/admin/webhooks", "List outgoing subscriptions for an API key", "200", ""},
+		{"POST", "/admin/webhooks", "Subscribe an API key to record events and receive a one-time signing secret", "201", "SubscribeWebhook"},
+		{"DELETE", "/admin/webhooks/{id}", "Remove an outgoing subscription", "204", ""},
+	}
+}
+
+func webhookSchemas() map[string]obj {
+	uuid := obj{"type": "string", "format": "uuid"}
+	object := obj{"type": "string", "description": "Visible record object with read and read_feed grants for the API user."}
+	actions := obj{"type": "array", "uniqueItems": true, "minItems": 1, "maxItems": 4,
+		"items": obj{"type": "string", "enum": []string{"create", "update", "delete", "restore"}}}
+	schema := func(properties obj) obj {
+		return obj{"type": "object", "additionalProperties": false, "required": slices.Sorted(maps.Keys(properties)), "properties": properties}
+	}
+	origin := obj{"type": "string", "format": "uri", "description": "Public HTTPS origin without the private URL path."}
+	return map[string]obj{
+		"SubscribeWebhook": schema(obj{"keyId": uuid, "object": object, "actions": actions,
+			"endpoint": obj{"type": "string", "format": "uri", "writeOnly": true, "maxLength": integrations.MaxEndpointBytes,
+				"description": "HTTPS URL with a lowercase DNS host and implicit port 443. Credentials, query and fragment are forbidden."}}),
+		"WebhookSubscription": schema(obj{"id": uuid, "keyId": uuid, "object": object, "actions": actions, "origin": origin}),
+		"IssuedWebhook": schema(obj{"id": uuid, "keyId": uuid, "object": object, "actions": actions, "origin": origin,
+			"secret": obj{"type": "string", "pattern": "^[A-Za-z0-9_-]{43}$", "description": "One-time base64url encoding of the 32-byte HMAC-SHA256 key. Decode before use."}}),
+		"WebhookList": schema(obj{"items": obj{"type": "array", "items": ref("WebhookSubscription"), "maxItems": integrations.MaxSubscriptions}}),
+	}
+}
+
+func webhookParameters(r endpoint, params []any, success, responses obj) []any {
+	if r.path != "/admin/webhooks" && r.path != "/admin/webhooks/{id}" {
+		return params
+	}
+	for _, code := range []string{"400", "401", "403", "503"} {
+		responses[code] = webError(code)
+	}
+	switch r.method {
+	case "POST":
+		for _, code := range []string{"404", "409", "413", "415"} {
+			responses[code] = webError(code)
+		}
+		success["content"] = jsonContent(ref("IssuedWebhook"))
+	case "GET":
+		params = append(params, obj{"name": "keyId", "in": "query", "required": true, "schema": obj{"type": "string", "format": "uuid"}})
+		success["content"] = jsonContent(ref("WebhookList"))
+	}
+	return params
+}

@@ -106,6 +106,9 @@ func (s *Service) publishCatalog(ctx context.Context, c *metadata.Catalog, allow
 		}
 		defs := c.Definitions()
 		roles := map[string]bool{}
+		if err := publishPipelines(ctx, tx, c, defs, roles); err != nil {
+			return err
+		}
 		for _, id := range c.ResourceRoleIDs() {
 			roles[id] = true
 		}

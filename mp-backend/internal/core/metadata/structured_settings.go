@@ -60,6 +60,7 @@ var structuredSettings = func() map[string]SettingShape {
 		"date": choiceShape("year", "month", "day", "time", "date", "datetime"), "path": text, "mode": lookupMode, "expression": text}, "id", "kind")
 	minID, maxID := int64(1), MaxIndexGroupID
 	return map[string]SettingShape{
+		"pipeline": pipelineShape(),
 		"indexes": objectShape(members{
 			"fields": keyedArrayShape(objectShape(members{"field": nonempty, "unique": boolean, "dedup": boolean}, "field"), 0, 0, "field"),
 			"groups": keyedArrayShape(objectShape(members{"id": {Kind: "integer", Minimum: &minID, Maximum: &maxID}, "fields": arrayShape(nonempty, 2, MaxUniqueFields), "unique": fixedBool(true), "dedup": fixedBool(false)}, "fields", "unique"), 0, MaxUniqueSets, "id"),

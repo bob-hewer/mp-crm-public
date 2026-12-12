@@ -15,6 +15,7 @@ import (
 
 	"mpcrm/internal/api/recordhttp"
 	"mpcrm/internal/clientip"
+	"mpcrm/internal/core/integrations"
 	"mpcrm/internal/core/storage"
 	"mpcrm/internal/core/storage/httpapi"
 	"mpcrm/internal/iam"
@@ -40,6 +41,7 @@ type Registration interface {
 
 // Providers are independent so restored sessions work before account provisioning is available.
 type Providers struct {
+	Webhooks          *integrations.Outbound
 	Credentials       CredentialService
 	Profile           ProfileStore
 	Invitations       InvitationIssuer
@@ -66,6 +68,7 @@ type Providers struct {
 }
 
 type Router struct {
+	webhooks          *integrations.Outbound
 	credentials       CredentialService
 	profiles          ProfileStore
 	invitations       InvitationIssuer
@@ -96,7 +99,7 @@ type Router struct {
 func NewRouter(trustedOrigin string, p Providers) *Router {
 	// Browser cookies do not distinguish ports. Scope their names to this deployment.
 	sum := sha256.Sum256([]byte(trustedOrigin))
-	return &Router{profiles: p.Profile, invitations: p.Invitations, live: newLiveHub(p.Live), collaboration: p.Collaboration, push: p.Push, preferences: p.Preferences, jobs: p.Jobs, clientIP: p.ClientIP, loginRestrictions: p.LoginRestrictions,
+	return &Router{profiles: p.Profile, invitations: p.Invitations, live: newLiveHub(p.Live), collaboration: p.Collaboration, push: p.Push, webhooks: p.Webhooks, preferences: p.Preferences, jobs: p.Jobs, clientIP: p.ClientIP, loginRestrictions: p.LoginRestrictions,
 		attachments: p.Attachments,
 		storage: httpapi.Admin{
 			Provider: p.Storage, Folders: p.StorageFolders, CanAccessResource: p.CanAccessResource, SettingsAction: settingsAction,
@@ -154,6 +157,9 @@ func (rt *Router) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		method, action, matched = rt.recordKeyRoute(r.URL.Path)
 		if !matched {
 			method, action, matched = rt.credentialRoute(r.URL.Path)
+		}
+		if !matched {
+			method, action, matched = rt.webhookRoute(r.URL.Path)
 		}
 		if !matched {
 			method, action, matched = rt.pushRoute(r.URL.Path)

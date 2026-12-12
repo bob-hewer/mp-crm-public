@@ -70,6 +70,12 @@ A user must be able to combine nested conditions, compare a candidate with a sav
 
 The client must be able to discover [readable objects and available actions](architecture/QUERY_API_GO.md#object-catalog-and-row-actions) and apply [personal and shared views](architecture/QUERY_API_GO.md#saved-views). A view must preserve its criteria and respect the current reader's permissions. Losing access to a filter input must never silently broaden the selection.
 
+### Record views and stages in the Go backend
+
+[Boards, calendars and dashboard widgets](architecture/GO_PRESENTATION.md) must use the same accessible selection as the record table. Users must be able to page a column or calendar source independently, move a card, reschedule an event and open the records behind a chart. Counts, reductions and activity must respect row and field visibility. All-day events must preserve calendar dates across time zones.
+
+A [pipeline](architecture/GO_PIPELINES.md) must enforce the same transitions, required inputs and capacity limits for board moves, actions and API calls. The user must be able to preview a move, see time spent in a stage and reopen a finished card when permitted. A rejected or conflicting move must leave the record, history and follow-up work unchanged.
+
 ### Editing and selecting records in the Go backend
 
 A new record or related node must receive [configured defaults](architecture/FIELD_VALUES_GO.md#creation-defaults) for omitted inputs. Explicit clearing must preserve an empty value where allowed and report an error for a required field. A [draft](architecture/CALCULATIONS.md#private-draft-results) must expose authorized calculations for the proposed graph separately from user edits. Preview must leave persisted records untouched.
@@ -81,6 +87,12 @@ Users with the corresponding permissions must be able to inspect the [trash](arc
 Administrators must be able to inspect queue groups, add capacity without routing individual jobs and configure immediate or scheduled release for a group. Recurring jobs must use their group's existing queues. Accepted work, its owner and progress must survive a daemon restart. Ordinary record reads and writes remain synchronous. Import, export and explicitly requested background changes must process bounded batches under the initiating user's current record permissions. See [Go background jobs](architecture/GO_JOBS.md).
 
 Redis is required at startup and for private drafts. Retrying a completed command must never repeat its effects. [Response cleanup](architecture/GO_JOBS.md#receipt-cleanup-and-cancellation) may clear permanently inaccessible copies after a permissions revision. Preserve command keys, fingerprints and record history. Users must be able to cancel supported jobs while retaining batches already committed.
+
+### Processes and integrations in the Go backend
+
+Administrators must be able to edit and publish [processes](architecture/GO_WORKFLOWS.md) independently of runs already in progress. Users can preview action inputs, start work on an object, record or selection, and answer assigned forms and approvals. Automatic starts, timers and manual retries must survive a restart and preserve completed work. Each continuation must respect the executor's current permissions. History must distinguish an uncertain external delivery from a confirmed outcome.
+
+An integration must be able to discover [its authorized API](architecture/GO_OPENAPI.md), start published actions, invoke a bound process and receive [signed events](architecture/GO_WEBHOOKS.md) under its current permissions. Administrators must be able to rotate an API credential without replacing the integration user and revoke it without losing attribution. Retries must carry a stable delivery identity.
 
 ### File storage in the Go backend
 

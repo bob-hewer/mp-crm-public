@@ -10,16 +10,19 @@ import (
 	"sync"
 	"time"
 
+	"mpcrm/internal/adapters/outbound"
 	storageadapter "mpcrm/internal/adapters/storage"
 	"mpcrm/internal/api"
 	"mpcrm/internal/cli/metadatacmd"
 	"mpcrm/internal/config"
 	"mpcrm/internal/core/drafts"
+	"mpcrm/internal/core/integrations"
 	"mpcrm/internal/core/jobs"
 	"mpcrm/internal/core/jobs/bulk"
 	"mpcrm/internal/core/metadata/instance"
 	"mpcrm/internal/core/metadata/publication"
 	"mpcrm/internal/core/storage"
+	"mpcrm/internal/core/workflows"
 	"mpcrm/internal/diagnostic"
 	"mpcrm/internal/iam"
 	"mpcrm/internal/postgres"
@@ -68,6 +71,10 @@ func openApplication(ctx context.Context) (*App, error) {
 	if err != nil {
 		return nil, errors.Join(err, cache.Close(), db.Close())
 	}
+	hookKey, err := storage.CredentialKey(filepath.Join(stateDir, "webhooks"))
+	if err != nil {
+		return nil, errors.Join(err, cache.Close(), db.Close())
+	}
 	localRoot := cfg.StorageDir
 	if localRoot == "" {
 		localRoot = filepath.Join(stateDir, "storage-data")
@@ -102,18 +109,28 @@ func openApplication(ctx context.Context) (*App, error) {
 	namespace := fmt.Sprintf("%s:%d/%s", cfg.Postgres.Host, cfg.Postgres.Port, cfg.Postgres.Database)
 	draftStore := cache.NewDraftStore(namespace)
 	store := db.Records(catalog.Snapshot).WithRolePublication(catalog.PublishPendingRoles).WithDraftExpiry(draftStore.DraftExpiry)
+	hooks, err := integrations.NewOutbound(store, hookKey, outbound.NewClient().Post)
+	if err != nil {
+		stopSessions()
+		return nil, errors.Join(err, cache.Close(), db.Close())
+	}
+	store = store.WithWorkflowTransport(hooks)
 	adminJobs, handlers := jobServices(queue, store, catalog.Snapshot, store.FileRepair(files))
+	handlers.Register(integrations.OutboundGroup, integrations.OutboundKind, hooks.Run, nil)
 	handlers.Register(bulk.Group, postgres.UploadCleanupKind, store.UploadCleanup(files), nil)
 	catalog.RegisterSchemaPlans(handlers)
 	handlers.Register(bulk.Group, postgres.ReservationCleanupKind, store.RunReservationCleanup, nil)
 	handlers.Register(bulk.Group, postgres.ReplayCleanupKind, store.RunReplayCleanup, nil)
 	registerPush(handlers, store, cfg.HTTPTrustedOrigin)
+	handlers.RegisterRecovery(workflows.Group, workflows.JobKind, store.RunWorkflow)
+	handlers.RegisterRecovery(workflows.Group, workflows.ScheduleKind, store.RunOccurrence)
 	var web *api.Server
 	if cfg.HTTPEnabled {
 		accounts := db.Accounts().WithLoginLimits(cfg.LoginLimits)
 		accounts = accounts.WithPreferenceCache(cache.NewPreferenceCache(namespace))
 		data := recordAPI{repository: store, drafts: drafts.NewService(draftStore, store), keys: accounts, snapshot: catalog.Snapshot}
 		providers := webProviders(accounts, sessions, catalog, store)
+		providers.Webhooks = hooks
 		providers.Jobs = adminJobs
 		providers.StorageFolders = adapters
 		providers.Storage = storageRepo.WithCatalog(catalog.Snapshot)

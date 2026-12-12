@@ -281,11 +281,22 @@ func (t *recordTx) flushHistory() error {
 	if _, err := t.Exec(t.ctx, changeCommitLock); err != nil {
 		return err
 	}
-	_, err = t.Exec(t.ctx, `WITH inserted AS (
+	var webhookEvents, workflowEvents []int64
+	err = t.QueryRow(t.ctx, `WITH inserted AS (
  INSERT INTO `+recordChanges+`(object_key,record_id,version,action,actor_id,values_before,values_after)
  SELECT c.object_key,c.record_id,coalesce(c.purge_version,l.version),c.action,$2,c.values_before,c.values_after
  FROM pg_catalog.jsonb_to_recordset($1::jsonb) AS c(object_key text,record_id uuid,purge_version bigint,action text,values_before jsonb,values_after jsonb)
  LEFT JOIN `+lifecycle+` l ON l.id=c.record_id
-) SELECT pg_catalog.pg_notify('mpcrm_record_changes','')`, raw, actor)
-	return err
+ RETURNING event_id,object_key,action
+), wake AS (SELECT pg_catalog.pg_notify('mpcrm_record_changes',''))
+ SELECT ARRAY(SELECT h.event_id FROM inserted h WHERE EXISTS (
+   SELECT FROM `+webhookSubscriptions+` s WHERE s.object_key=h.object_key AND h.action=ANY(s.actions)
+ )), `+workflowInterests+` FROM wake`, raw, actor).Scan(&webhookEvents, &workflowEvents)
+	if err != nil {
+		return err
+	}
+	if err := t.triggerWorkflows(workflowEvents); err != nil {
+		return err
+	}
+	return t.enqueueWebhooks(webhookEvents)
 }

@@ -94,16 +94,22 @@ func generate(origin string, raw []byte) (obj, error) {
 	for name, schema := range themeSchemas() {
 		components["schemas"][name] = schema
 	}
-	for _, schemas := range []map[string]obj{credentialSchemas(), profileSchemas(), collaborationSchemas(), pushSchemas(), liveSchemas()} {
+	for _, schemas := range []map[string]obj{credentialSchemas(), profileSchemas(), collaborationSchemas(), pushSchemas(), webhookSchemas(), liveSchemas()} {
 		for name, schema := range schemas {
 			components["schemas"][name] = schema
 		}
+	}
+	for name, schema := range workflowSchemas() {
+		shared.Components["schemas"][name] = schema
+	}
+	for name, schema := range presentationSchemas() {
+		shared.Components["schemas"][name] = schema
 	}
 	for name, schema := range documentSchemas() {
 		shared.Components["schemas"][name] = schema
 	}
 	paths := obj{}
-	operations := slices.Concat(browserOperations, credentialEndpoints(), avatarEndpoints(), documentEndpoints(), profileEndpoints(), collaborationEndpoints(), pushEndpoints(), liveEndpoints())
+	operations := slices.Concat(browserOperations, presentationEndpoints(), workflowEndpoints(), credentialEndpoints(), avatarEndpoints(), documentEndpoints(), profileEndpoints(), collaborationEndpoints(), pushEndpoints(), webhookEndpoints(), liveEndpoints())
 	for _, r := range operations {
 		path := "/api/web" + r.path
 		if paths[path] == nil {
@@ -117,7 +123,7 @@ func generate(origin string, raw []byte) (obj, error) {
 		group[method] = browserOperation(r)
 	}
 	for path, methods := range shared.Paths {
-		if path != "/api/v1/attachments" && !strings.HasPrefix(path, "/api/v1/attachments/") && path != "/api/v1/expressions/functions" && path != "/api/v1/search" && path != "/api/v1/records" && !strings.HasPrefix(path, "/api/v1/records/") {
+		if !sharedBrowserPath(path) {
 			continue
 		}
 		group := obj{}
@@ -163,12 +169,24 @@ func generate(origin string, raw []byte) (obj, error) {
 	if err := copyReferences(paths, components, shared.Components); err != nil {
 		return nil, err
 	}
+	if err := copyReferences(components["schemas"]["WebError"], components, shared.Components); err != nil {
+		return nil, err
+	}
 	for path, group := range paths {
 		if err := verifyMethods(rt, strings.TrimPrefix(path, "/api/web"), group.(obj)); err != nil {
 			return nil, err
 		}
 	}
 	return obj{"openapi": "3.1.0", "info": obj{"title": "MP CRM browser API", "version": "development", "description": "Browser requests other than GET, HEAD and OPTIONS require the configured trusted Origin (or same-origin Referer). Authorization headers are rejected. Record values depend on the active metadata and caller permissions. Storage provider options and record values depend on the selected adapter and object."}, "servers": []obj{{"url": origin}}, "paths": paths, "components": components}, nil
+}
+
+func sharedBrowserPath(path string) bool {
+	switch path {
+	case "/api/v1/attachments", "/api/v1/expressions/functions", "/api/v1/search", "/api/v1/records", "/api/v1/actions":
+		return true
+	}
+	return strings.HasPrefix(path, "/api/v1/attachments/") || strings.HasPrefix(path, "/api/v1/records/") ||
+		strings.HasPrefix(path, "/api/v1/actions/") || strings.HasPrefix(path, "/api/v1/workflow-runs/")
 }
 
 func secure(op obj, method, path string) {
@@ -295,6 +313,7 @@ func browserSchemas() map[string]obj {
 			},
 		},
 		"WebError": object([]string{"error"}, obj{
+			"issue":   ref("WorkflowIssue"),
 			"current": obj{"$ref": "#/components/schemas/Record", "description": "Optional current root for comparison after a stale card PATCH. Preserve the pending edit."},
 			"error":   obj{"type": "string", "description": "A rejected record command with a required or invalid_when issue returns validation_failed. Keep the pending input and correct the indicated fields together."},
 			"action":  str, "message": str, "issues": obj{"type": "array", "items": ref("FieldIssue")},
@@ -323,6 +342,7 @@ func browserSchemas() map[string]obj {
 			"files":   obj{"type": "object", "additionalProperties": obj{"type": "object", "additionalProperties": obj{"type": "boolean"}}},
 		})}),
 		"ObjectPolicy": object([]string{"revision", "grants"}, obj{"revision": str, "grants": obj{"type": "array", "items": object([]string{"roleId", "action", "scope"}, obj{"roleId": str, "action": str, "scope": str, "fields": stringsArray, "fieldAccess": obj{"type": "object"}, "attributeAccess": obj{"type": "object"}})}, "defaultRoleId": str, "ownerField": str, "groupField": str, "availableScopes": stringsArray}),
+		"KeyGrant":     object([]string{"id", "userId", "token", "scopes"}, obj{"id": ref("RecordId"), "userId": ref("RecordId"), "token": obj{"type": "string", "description": "Returned only in this response."}, "scopes": stringsArray}),
 		"KeyRequest":   object([]string{"name", "scopes"}, obj{"name": str, "scopes": stringsArray}),
 		"IPReset":      object([]string{"ip"}, obj{"ip": str}),
 	}
@@ -364,6 +384,9 @@ func browserOperation(r endpoint) obj {
 	}
 	responses := obj{r.status: success, "default": webError("default")}
 	addCredentialResponses(r, success, responses)
+	if r.method == "POST" && (r.path == "/admin/api-keys" || r.path == "/admin/api-keys/{id}/rotate") {
+		success["content"] = jsonContent(ref("KeyGrant"))
+	}
 	if (r.path == "/profile" || r.path == "/admin/iam/invitations") && r.method != "GET" {
 		for _, code := range []string{"400", "401", "403", "409", "413", "415", "503"} {
 			responses[code] = webError(code)
@@ -443,7 +466,10 @@ func browserOperation(r endpoint) obj {
 			params = append(params, parameter(q, "query", "integer", "Optional pagination setting."))
 		}
 	}
+	params = webhookParameters(r, params, success, responses)
 	params = addCollaborationParameters(r, params)
+	params = presentationParameters(r, params, success, responses)
+	params = workflowParameters(r, params, success, responses)
 	params = liveParameters(r, params, success, op)
 	if len(params) > 0 {
 		op["parameters"] = params

@@ -1,6 +1,7 @@
 package expressions
 
 import (
+	"encoding/json"
 	"regexp"
 	"strings"
 	"unicode/utf8"
@@ -28,6 +29,19 @@ func (p *filterText) advance() {
 	p.rest = strings.TrimLeft(p.rest, " \r\n\t")
 	p.token = filterToken.FindString(p.rest)
 	p.rest = p.rest[len(p.token):]
+}
+
+// FilterJSON preserves the input AST when another consumer needs to combine
+// a textual selection with server-generated predicates before binding.
+func FilterJSON(text string) (json.RawMessage, error) {
+	if len(text) > maxFilterBytes {
+		return nil, records.ErrInvalid
+	}
+	root, err := parseFilterText(text)
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(root)
 }
 
 func parseFilterText(text string) (map[string]any, error) {

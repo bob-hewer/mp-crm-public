@@ -40,7 +40,7 @@ func TestRecordKeyStorageAndTransactionalAuthorization(t *testing.T) {
 	}
 	admin := iam.Principal{SubjectID: adminID}
 	// Simulate the last released IAM schema on an existing, sealed installation.
-	if _, err = pool.Exec(ctx, `ALTER TABLE mpcrm_iam.registration DROP COLUMN api_key_store; DROP TABLE mpcrm_iam.record_keys`); err != nil {
+	if _, err = pool.Exec(ctx, `ALTER TABLE mpcrm_iam.registration DROP COLUMN api_key_store, DROP COLUMN webhook_store; DROP TABLE `+webhookSubscriptions+`; DROP TABLE mpcrm_iam.record_keys`); err != nil {
 		t.Fatal(err)
 	}
 	if err = db.PublishCatalog(ctx, c, false); err != nil {
@@ -107,11 +107,32 @@ func TestRecordKeyStorageAndTransactionalAuthorization(t *testing.T) {
 	if err = tx.Commit(ctx); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := accounts.RotateRecordKey(ctx, p, p.KeyID); !errors.Is(err, iam.ErrKeyForbidden) {
+		t.Fatal("API user rotated its own credential", err)
+	}
+	rotated, err := accounts.RotateRecordKey(ctx, admin, p.KeyID)
+	if err != nil || rotated.ID != issued.ID || rotated.UserID != issued.UserID || rotated.Token == issued.Token || len(rotated.Scopes) != 1 || rotated.Scopes[0] != iam.RecordReadScope {
+		t.Fatal("rotation must preserve the identity and scopes", err)
+	}
+	if _, err = accounts.AuthenticateKey(ctx, issued.Token); !errors.Is(err, iam.ErrInvalidCredential) {
+		t.Fatal("old token still authenticates", err)
+	}
+	err = pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error { return authorizeRecord(ctx, tx, p, "Deal", "read") })
+	if !errors.Is(err, iam.ErrInvalidCredential) {
+		t.Fatal("old authentication proof survived rotation", err)
+	}
+	p, err = accounts.AuthenticateKey(ctx, rotated.Token)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err = accounts.RevokeRecordKey(ctx, admin, p.KeyID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := accounts.AuthenticateKey(ctx, issued.Token); !errors.Is(err, iam.ErrInvalidCredential) {
+	if _, err := accounts.AuthenticateKey(ctx, rotated.Token); !errors.Is(err, iam.ErrInvalidCredential) {
 		t.Fatal("revoked credential returned", err)
+	}
+	if _, err := accounts.RotateRecordKey(ctx, admin, p.KeyID); !errors.Is(err, iam.ErrKeyNotFound) {
+		t.Fatal("rotation reactivated a revoked key", err)
 	}
 	err = pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error { return authorizeRecord(ctx, tx, p, "Deal", "read") })
 	if !errors.Is(err, iam.ErrInvalidCredential) {
@@ -161,7 +182,7 @@ func TestRecordKeyStorageAndTransactionalAuthorization(t *testing.T) {
 	if err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error { return authorizeRecord(ctx, tx, p, "Deal", "read") }); !errors.Is(err, iam.ErrInvalidCredential) {
 		t.Fatal("changed user type ignored", err)
 	}
-	if _, err := pool.Exec(ctx, "DROP TABLE mpcrm_iam.record_keys"); err != nil {
+	if _, err := pool.Exec(ctx, "DROP TABLE mpcrm_iam.record_keys CASCADE"); err != nil {
 		t.Fatal(err)
 	}
 	if err = db.PublishCatalog(ctx, c, false); err == nil {

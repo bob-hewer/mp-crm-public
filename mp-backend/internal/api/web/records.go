@@ -7,6 +7,7 @@ import (
 
 	"mpcrm/internal/api/recordhttp"
 	"mpcrm/internal/core/records"
+	"mpcrm/internal/core/workflows"
 	"mpcrm/internal/iam"
 )
 
@@ -38,12 +39,13 @@ func (rt *Router) serveRecord(w http.ResponseWriter, r *http.Request, route reco
 			}
 		}
 		reply(w, problem.Status, struct {
-			Current *records.Row         `json:"current,omitempty"`
-			Action  string               `json:"action"`
-			Error   string               `json:"error"`
-			Message string               `json:"message"`
-			Issues  []records.FieldError `json:"issues,omitempty"`
-		}{current, route.Action(r.Method), strings.ToLower(problem.Code), problem.Message, problem.Issues})
+			Workflow *workflows.Issue     `json:"issue,omitempty"`
+			Current  *records.Row         `json:"current,omitempty"`
+			Action   string               `json:"action"`
+			Error    string               `json:"error"`
+			Message  string               `json:"message"`
+			Issues   []records.FieldError `json:"issues,omitempty"`
+		}{problem.Workflow, current, route.Action(r.Method), strings.ToLower(problem.Code), problem.Message, problem.Issues})
 		return
 	}
 	if result.WriteStream(w, r) {

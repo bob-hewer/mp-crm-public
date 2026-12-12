@@ -11,9 +11,10 @@ import (
 )
 
 // The implementation verifies the issuer's current administrative grant in the
-// same transaction as creation or revocation. A browser session alone cannot issue a key.
+// same transaction as issue, rotation or revocation. A browser session alone cannot issue a key.
 type RecordKeys interface {
 	IssueRecordKey(context.Context, iam.Principal, string, []string) (iam.RecordKeyGrant, error)
+	RotateRecordKey(context.Context, iam.Principal, string) (iam.RecordKeyGrant, error)
 	RevokeRecordKey(context.Context, iam.Principal, string) error
 }
 
@@ -24,6 +25,9 @@ func (rt *Router) recordKeyRoute(path string) (string, http.HandlerFunc, bool) {
 		return "POST", rt.recordKey, true
 	}
 	id, ok := strings.CutPrefix(path, recordKeyPath+"/")
+	if key, rotate := strings.CutSuffix(id, "/rotate"); ok && rotate && key != "" && !strings.Contains(key, "/") {
+		return "POST", rt.recordKey, true
+	}
 	if ok && id != "" && !strings.Contains(id, "/") {
 		return "DELETE", rt.recordKey, true
 	}
@@ -74,6 +78,20 @@ func (rt *Router) recordKey(w http.ResponseWriter, r *http.Request) {
 		reject(w, 503, "api_keys_unavailable")
 		return
 	}
+	id := strings.TrimPrefix(r.URL.Path, recordKeyPath+"/")
+	if key, rotate := strings.CutSuffix(id, "/rotate"); rotate {
+		if r.ContentLength != 0 || r.URL.RawQuery != "" || len(r.Header.Values("Idempotency-Key")) != 0 {
+			reject(w, 400, "invalid_key_request")
+			return
+		}
+		grant, err := rt.recordKeys.RotateRecordKey(r.Context(), session.Principal, key)
+		if err != nil {
+			recordKeyError(w, err)
+			return
+		}
+		reply(w, http.StatusOK, grant)
+		return
+	}
 	if r.Method == http.MethodPost {
 		var body issueKeyRequest
 		if !decodeBody(w, r, &body, "invalid_key_request") {
@@ -87,7 +105,6 @@ func (rt *Router) recordKey(w http.ResponseWriter, r *http.Request) {
 		reply(w, http.StatusCreated, grant)
 		return
 	}
-	id := strings.TrimPrefix(r.URL.Path, recordKeyPath+"/")
 	if err := rt.recordKeys.RevokeRecordKey(r.Context(), session.Principal, id); err != nil {
 		recordKeyError(w, err)
 		return

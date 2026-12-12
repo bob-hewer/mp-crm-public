@@ -4,6 +4,10 @@
 
 ### Added
 
+- The Go browser API supports [kanban, calendars and analytics](docs/architecture/GO_PRESENTATION.md). Both APIs can preview and commit [pipeline transitions](docs/architecture/GO_PIPELINES.md) with capacity limits and stage history.
+- Administrators can publish [versioned processes](docs/architecture/GO_WORKFLOWS.md) in Go. Buttons, API calls, record changes, pipeline transitions and schedules can start work that continues across restarts, including forms and approvals.
+- Administrators can rotate integration credentials. API clients can invoke bound processes, receive [signed webhooks](docs/architecture/GO_WEBHOOKS.md) and discover [their permitted API](docs/architecture/GO_OPENAPI.md).
+
 - The Go [browser and integration APIs](docs/architecture/QUERY_API_GO.md) support selected record fields, typed and text filters, cursor pagination, sorting, optional totals, NDJSON pages and title search across accessible objects.
 
 - The Go [storage settings API](docs/architecture/GO_STORAGE.md#browse-and-create-cloud-folders) can browse and create folders on Google Drive and Yandex Disk before saving a connection.

@@ -1,0 +1,58 @@
+# Boards, calendars and dashboard data in Go
+
+## Shared selection and invalidation
+
+Use [record queries](QUERY_API_GO.md) for a table, compact list or picker and the [export API](GO_JOBS_API.md) for files. A browser can request the additional projections below with a session, trusted Origin and CSRF header. Each is a POST under `/api/web/presentation`. The [browser contract](../ARCHITECTURE.md#browser-and-integration-api-contracts) includes request and response schemas.
+
+[Presentation](../../mp-backend/internal/core/presentation) narrows the supplied `query` using the table's filter language. [PostgreSQL](../../mp-backend/internal/postgres/presentation.go) builds the same authorized selection as the table. Every column or source in one request uses one serializable snapshot. Invalid criteria fail the request. Never fall back to an unfiltered selection. A draft or candidate selection stays on the picker endpoint.
+
+Request only the necessary logical fields. Pass `fields: []` to get just identity and version. Calendar mappings add their own fields. Fetch [row actions](QUERY_API_GO.md#object-catalog-and-row-actions) only for the visible IDs that need controls. Match each hint by ID, version and catalog revision. Writes always recheck permissions.
+
+Every read here returns `scope` with catalog `revision`, `acl` revision, `objects` and a committed event `cursor`. Resume [object subscriptions](LIVE_UPDATES.md#go-browser-protocol) after that cursor. Invalidate related pages, counts and widgets when any listed object changes. A row outside the current page can enter the selection. Drop all cached results after an identity, catalog or ACL change, missed updates or reconnect. Refresh time-relative queries when their time context changes.
+
+An individual row can be reused across modes under that scope only for the same object, ID, version and field projection. Reusing an entire page also requires identical criteria, sort, position, page size and count request. Include the group predicate or calendar boundaries and mappings when comparing criteria. A column's page and a records widget have the ordinary query page shape. Separate endpoints let the client refresh one widget, source or column independently.
+
+The [root limit](RECORDS.md#root-record-limit) applies across all streams in the request. The default per stream is the smaller of 50 and 200 divided by the number of streams, rounded down. Reduce explicit limits if their sum exceeds 200. Columns and calendar sources also share a 4 MiB page budget. For HTTP 413 narrow the request or load streams separately. An invalid cursor requires restarting that selection.
+
+## Kanban
+
+Send `POST /kanban` with columns in display order. Each entry in `columns` in the response is a table page with its own `total` and optional `nextCursor`. To load more for one column send just that column with `cursor` and the unchanged base query. A null value selects readable empty values. Use the record schema for configured options or a grouped count on the analytics endpoint for observed groups.
+
+```json
+{"object":"Deal","groupBy":"phase","columns":[{"value":"new"},{"value":"done"},{"value":null}],"query":{"fields":["name","rank"],"sort":[{"field":"rank"}],"limit":10}}
+```
+
+For an ordinary group use `POST /kanban/move`. A sortable field on the card can store manual order. Send the destination value and the new sorting value together, for example `{"object":"Deal","id":"f30bf683-20ab-407a-b45d-b220cd9852b7","version":3,"groupBy":"phase","value":"done","orderField":"rank","order":5}`. Omit both order properties to retain the rank. Equal ranks use the normal ID tie-breaker. For a pipeline stage use the card's `transition-preview` and `transition` operations instead. Include the order change in the transition inputs. The record writer rejects ordinary changes to a pipeline stage.
+
+## Object and global calendars
+
+Send `POST /calendar` with one to sixteen sources. Each source can have an independent filter, projection, limit, count request and continuation. The server orders by start then ID. It merges the requested pages chronologically and returns `items` with a zero-based `source` index, `allDay` and ordinary projected `row`. Map fields from `row.values` using that source's keys. Optional titles and colors remain subject to row-level visibility. The parallel `sources` array contains each total when requested and `nextCursor` when another page exists. To continue, pass that source's cursor in its `query`. Merge the returned page into the visible set by source and record ID.
+
+```json
+{"from":"2026-03-08","to":"2026-03-09","timeZone":"America/New_York","sources":[{"object":"Visit","startField":"starts","endField":"ends","titleField":"name","colorField":"color","query":{"includeTotal":true}},{"object":"Holiday","startField":"day","titleField":"name"}]}
+```
+
+The local dates define a half-open range. Both mapped endpoints must have the same kind. Calendar `date` values stay unchanged and imply all-day events. For `datetime` the server resolves each day boundary separately in the requested IANA zone. A repeated midnight uses its first occurrence and a skipped midnight starts at the transition. A spring weekend can therefore have a 23-hour Sunday. An interval overlaps if it has positive duration, starts before the upper bound and ends after the lower bound. A missing end represents a point selected by its start. Sort and filter permissions must cover the selected start field. End values used for overlap need filter access.
+
+Use `POST /calendar/move` to drag or resize. Send the complete target interval in the [field value format](FIELD_VALUES_GO.md), preserving dates or explicit offset timestamps. End is exclusive and must follow start. For a point omit both end properties.
+
+```json
+{"object":"Visit","id":"f30bf683-20ab-407a-b45d-b220cd9852b7","version":3,"startField":"starts","start":"2026-03-08T09:00:00-04:00","endField":"ends","end":"2026-03-08T10:30:00-04:00"}
+```
+
+Both move requests require `Idempotency-Key`. The adapter maps the command inside the pinned [record transaction](RECORDS.md) and returns the saved row. Retry a lost reply with the same body and key. Preserve pending edits on validation failure. On a version conflict reload the record before submitting a revised command with a new key.
+
+## Dashboard datasets and table totals
+
+Send `POST /analytics` per widget. Use `query.filter` or `query.filterText` and `query.search` to restrict the entire dataset. Counts and reductions operate in SQL over all active matches before pagination.
+
+```json
+{"kind":"chart","object":"Deal","query":{"filterText":"rank > 0"},"groupBy":["phase"],"measures":[{"op":"count"},{"op":"sum","field":"price"},{"op":"avg","field":"price"}]}
+```
+
+* `metric` returns one group without keys. A table can request totals separately from its row page.
+* `chart` groups by one to four direct scalar attributes. Each group contains `keys` and `values` in request order and a `drilldown` query. Set the desired `fields` and submit that query to the object's table endpoint. It retains the original search and predicate together with the group's exact values, including nulls. More than 200 groups returns 413 to avoid displaying partial totals.
+* `records` returns a `records` page, using an explicit field list and the usual row cursor.
+* `activity` returns `activity.items` with time and minimal change events for currently matching active rows. Both `read` and `read_feed` must cover each card. Send the returned `nextBefore` as top-level `before` to continue backwards. Use [card history](GO_HISTORY.md) for authorized values and actor details.
+
+Up to sixteen measures can share a query. `count` counts matching rows, or present authorized values when given a field. Other measures follow the [expression reductions](QUERY_FILTERS_GO.md#functions-and-aggregation). `sum` and `avg` take numbers, `min` and `max` also take dates and timestamps. Numeric reductions return exact decimal strings, counts return integers. Unfixed currency amounts require grouping by the corresponding currency attribute. A group key outside a row's read scope excludes the row from the chart. An inaccessible measure input contributes nothing to that measure and leaves independent counts intact. A field unavailable in every scope fails the request. The server rechecks all grants on subsequent pages and drilldowns.

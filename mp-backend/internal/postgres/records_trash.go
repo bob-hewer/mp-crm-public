@@ -240,6 +240,9 @@ func (t *recordTx) applyLifecycle(p *lifecyclePlan, action string) error {
 				change.Action = "restore"
 			}
 		}
+		if err := t.pipelineLifecycle(object, ids, restoring); err != nil {
+			return err
+		}
 		if err := t.auditRecords(object, ids, action); err != nil {
 			var cause *pgconn.PgError
 			if restoring && errors.As(err, &cause) && cause.Code == "23505" {

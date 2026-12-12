@@ -10,6 +10,14 @@ Exercise the [root record limit](architecture/RECORDS.md#root-record-limit) with
 
 For record query changes, use the disposable PostgreSQL and Redis settings above and run `go test -race -count=1 ./internal/core/expressions/... ./internal/core/metadata/... ./internal/postgres ./internal/api/... ./internal/app ./tools/webopenapi` from `mp-backend`. Include [shared filter examples](../mp-backend/internal/core/expressions/testdata/filter-cases.json) when changing operand semantics. The Go tests check these examples, compare stored queries with in-memory evaluation, cancel a blocked database read and exercise both HTTP contracts. Without the disposable services, integration tests can skip.
 
+For [views](architecture/GO_PRESENTATION.md), [pipelines](architecture/GO_PIPELINES.md), [processes](architecture/GO_WORKFLOWS.md) and [integrations](architecture/GO_WEBHOOKS.md), use both disposable services and run the following from `mp-backend`.
+
+```sh
+go test -race -count=1 -run 'Presentation|Calendar|Pipeline|Workflow|PublicationRejectsAmbiguous|RecordKey|Webhook|OpenAPI|RecordGraphThroughBrowserAndPublicAPI|WebContract' ./internal/core/{presentation,pipelines,workflows} ./internal/postgres ./internal/api/... ./internal/adapters/outbound ./internal/app ./tools/webopenapi
+```
+
+Check restricted totals and drilldowns, date boundaries, concurrent admission to the last stage slot, transactional rollback, worker recovery, approval after permission changes and replay of a lost response. The outbound adapter uses a local TLS receiver. Run `go test -race -count=1 ./internal/adapters/outbound ./internal/core/integrations` for the complete delivery and signing checks.
+
 For [browser settings](architecture/PREFERENCES.md#browser-theme-in-go), use disposable PostgreSQL and Redis with `go test -race -count=1 ./internal/api/web ./internal/app ./internal/postgres ./internal/redis ./tools/webopenapi` from `mp-backend`. Cover the two-account browser workflow, lost-update protection, format changes, cache separation, corruption and revocation of the live administrator grant.
 
 When changing [object indexes](architecture/GO_METADATA.md#object-indexes), exercise metadata publication and replay, storage verification, filtering, matching and both scoped record schemas with the [Go database fixtures](../mp-backend/README.md). Check query plans with selective values as well as result semantics for null and inaccessible fields.

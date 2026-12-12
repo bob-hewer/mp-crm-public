@@ -23,6 +23,7 @@ var browserOperations = []endpoint{
 	{"GET", "/admin/acl/{object}", "Read object policy and revision", "200", ""},
 	{"PUT", "/admin/acl/{object}", "Replace the object policy at the observed revision", "204", "ObjectPolicy"},
 	{"POST", "/admin/api-keys", "Issue an API key", "201", "KeyRequest"},
+	{"POST", "/admin/api-keys/{id}/rotate", "Replace the secret of an active API key", "200", ""},
 	{"DELETE", "/admin/api-keys/{id}", "Revoke an API key", "204", ""},
 	{"POST", "/admin/storage/folders/list", "Browse cloud folders before saving a connection", "200", "StorageFolderList"},
 	{"POST", "/admin/storage/folders/create", "Create a folder in the selected cloud parent", "201", "StorageFolderCreate"},

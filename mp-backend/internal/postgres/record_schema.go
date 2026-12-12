@@ -22,35 +22,40 @@ func (r *RecordRepository) RecordSchema(ctx context.Context, p access.Principal,
 		if err != nil {
 			return err
 		}
-		view = records.RecordSchema{Object: object, Revision: t.cat.Digest(), MaxHops: expressions.MaxHops, Fields: map[string]records.FieldDescription{}}
-		attrs := map[string][]metadata.Attribute{}
-		for _, a := range t.cat.Attributes(object) {
-			attrs[a.Field] = append(attrs[a.Field], a)
-		}
-		keys, _ := t.cat.RecordFields(object)
-		for _, key := range keys {
-			field, err := t.describeRecordField(object, key, attrs[key], canWrite)
-			if err != nil {
-				return err
-			}
-			if len(field.Attributes) != 0 {
-				view.Fields[key] = field
-			}
-		}
-		t.describeIndexes(&view)
-		if err := t.describeLocalRules(view); err != nil {
-			return err
-		}
-		var title string
-		if json.Unmarshal(t.defs.Objects[object].Settings["titleField"], &title) == nil {
-			if _, visible := view.Fields[title]; visible {
-				view.TitleField = title
-			}
-		}
-		return nil
+		view, err = t.recordSchema(object, canWrite)
+		return err
 	})
 	if err != nil {
 		return records.RecordSchema{}, err
+	}
+	return view, nil
+}
+
+func (t *recordTx) recordSchema(object string, canWrite bool) (records.RecordSchema, error) {
+	view := records.RecordSchema{Object: object, Revision: t.cat.Digest(), MaxHops: expressions.MaxHops, Fields: map[string]records.FieldDescription{}}
+	attrs := map[string][]metadata.Attribute{}
+	for _, a := range t.cat.Attributes(object) {
+		attrs[a.Field] = append(attrs[a.Field], a)
+	}
+	keys, _ := t.cat.RecordFields(object)
+	for _, key := range keys {
+		field, err := t.describeRecordField(object, key, attrs[key], canWrite)
+		if err != nil {
+			return records.RecordSchema{}, err
+		}
+		if len(field.Attributes) != 0 {
+			view.Fields[key] = field
+		}
+	}
+	t.describeIndexes(&view)
+	if err := t.describeLocalRules(view); err != nil {
+		return records.RecordSchema{}, err
+	}
+	var title string
+	if json.Unmarshal(t.defs.Objects[object].Settings["titleField"], &title) == nil {
+		if _, visible := view.Fields[title]; visible {
+			view.TitleField = title
+		}
 	}
 	return view, nil
 }
@@ -156,6 +161,9 @@ func (t *recordTx) describeRecordField(object, key string, attrs []metadata.Attr
 		return ft.Relation == "" || t.checkFields(object, d, relationAction(d, key), metadata.AnyScope, []string{key}) == nil
 	}
 	out.Create, out.Update = can("create"), can("update")
+	if m := t.pipelines[object]; m != nil && key == m.Field {
+		out.Update = false
+	}
 	for _, a := range attrs {
 		use := t.cat.AttributeUse(object, a.Key)
 		if !use.Visible || !d.PermitsValue("read", metadata.AnyScope, key, a.Key) {

@@ -20,11 +20,16 @@ func validSearch(s string) bool {
 	return strings.TrimSpace(s) != "" && utf8.ValidString(s) && utf8.RuneCountInString(s) <= 256 && !strings.ContainsRune(s, 0)
 }
 
+func validQuery(q records.Query) bool {
+	return q.Limit >= 1 && q.Limit <= records.MaxRequestRecords && len(q.Fields) <= 1000 && len(q.Sort) <= 5 &&
+		(!q.CountOnly || q.Cursor == "") && (q.Search == "" || validSearch(q.Search))
+}
+
 func (r *RecordRepository) Query(ctx context.Context, p iam.Principal, object string, q records.Query) (records.QueryPage, error) {
 	if q.Limit == 0 {
 		q.Limit = records.DefaultPageSize
 	}
-	if q.Limit < 1 || q.Limit > records.MaxRequestRecords || len(q.Fields) > 1000 || len(q.Sort) > 5 || q.CountOnly && q.Cursor != "" || q.Search != "" && !validSearch(q.Search) {
+	if !validQuery(q) {
 		return records.QueryPage{}, records.ErrInvalid
 	}
 	var page records.QueryPage
@@ -43,7 +48,16 @@ func (r *RecordRepository) Query(ctx context.Context, p iam.Principal, object st
 }
 
 func (t *recordTx) queryPage(object string, q records.Query) (records.QueryPage, error) {
-	page := records.QueryPage{Items: []records.Row{}}
+	plan, err := t.querySelection(object, &q)
+	if err != nil {
+		return records.QueryPage{}, err
+	}
+	return t.pageFromSelection(object, q, plan)
+}
+
+// The table, board, calendar, metrics and activity share projection checks,
+// active rows, SQL permissions, the filter compiler and title search.
+func (t *recordTx) querySelection(object string, q *records.Query) (selection, error) {
 	plan := t.baseSelection(object)
 	plan.source = q.Source
 	if q.CandidateField != "" && q.Fields == nil {
@@ -57,7 +71,7 @@ func (t *recordTx) queryPage(object string, q records.Query) (records.QueryPage,
 		plan.fields = make(map[string]bool, len(q.Fields))
 		for _, key := range q.Fields {
 			if _, ok := t.defs.Objects[object].Fields[key]; !ok || plan.fields[key] || !records.ReadableField(t.cat, t.actor, object, key) || !t.decisions[object].Permits("read", metadata.AnyScope, key) {
-				return page, records.ErrInvalid
+				return plan, records.ErrInvalid
 			}
 			plan.fields[key] = true
 		}
@@ -65,19 +79,24 @@ func (t *recordTx) queryPage(object string, q records.Query) (records.QueryPage,
 	var predicate string
 	var err error
 	if q.CandidateField != "" {
-		predicate, err = t.candidateFilter(object, q, &plan)
+		predicate, err = t.candidateFilter(object, *q, &plan)
 	} else {
 		predicate, err = t.queryFilter(object, q.Filter, q.FilterText, &plan)
 	}
 	if err != nil {
-		return page, err
+		return plan, err
 	}
 	plan.from += " AND (" + predicate + ")"
 	if q.Search != "" {
 		if _, err := t.matchTitle(object, q.Search, &plan); err != nil {
-			return page, err
+			return plan, err
 		}
 	}
+	return plan, nil
+}
+
+func (t *recordTx) pageFromSelection(object string, q records.Query, plan selection) (records.QueryPage, error) {
+	page := records.QueryPage{Items: []records.Row{}}
 	countArgs := plan.args
 	order, err := t.queryOrder(object, q, &plan)
 	if err != nil {

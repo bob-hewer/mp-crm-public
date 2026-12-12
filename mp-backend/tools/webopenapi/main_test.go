@@ -56,6 +56,14 @@ func TestWebContract(t *testing.T) {
 		}
 	}
 	schemas := doc["components"].(map[string]map[string]obj)["schemas"]
+	for _, endpoint := range presentationEndpoints() {
+		action := op(endpoint.path, "post")
+		if dump(action["security"]) != `[{"csrf":[],"session":[]}]` || schemas[endpoint.body] == nil ||
+			!strings.Contains(dump(action["responses"]), "application/json") ||
+			strings.HasSuffix(endpoint.path, "/move") != strings.Contains(dump(action), "Idempotency-Key") {
+			t.Errorf("missing presentation contract for %s", endpoint.path)
+		}
+	}
 	for name, field := range map[string]string{"ImportInput": "rows", "ExportInput": "ids", "JobResultPage": "rows"} {
 		props := schemas[name]["properties"].(obj)
 		if props[field].(obj)["maxItems"] != 200 {
@@ -90,6 +98,31 @@ func TestWebContract(t *testing.T) {
 	}
 	if err := json.Unmarshal(raw, &public); err != nil {
 		t.Fatal(err)
+	}
+	for _, path := range []string{"/actions", "/actions/{key}/preview", "/actions/{key}/run", "/workflow-runs/{id}", "/workflow-runs/{id}/cancel", "/workflow-runs/{id}/retry", "/workflow-runs/{id}/answer", "/workflow-inbox", "/admin/workflows/{key}", "/admin/workflows/{key}/publish"} {
+		group, ok := paths["/api/web"+path].(obj)
+		if !ok {
+			t.Fatalf("missing workflow path %s", path)
+		}
+		for method, entry := range group {
+			security := dump(entry.(obj)["security"])
+			if !strings.Contains(security, "session") || strings.Contains(security, "csrf") != (method != "get") {
+				t.Fatalf("workflow security %s %s: %s", method, path, security)
+			}
+		}
+	}
+	if paths["/api/web/webhooks/{key}"] != nil || !strings.Contains(dump(schemas["WebError"]), "WorkflowIssue") {
+		t.Fatal("incorrect workflow transport")
+	}
+	for _, name := range []string{"WorkflowIssue", "WorkflowInput", "WorkflowRun", "WorkflowActions", "WorkflowReceipt", "WorkflowPreview"} {
+		if schemas[name] == nil || dump(schemas[name]) != dump(public.Components.Schemas[name]) {
+			t.Errorf("inconsistent workflow schema %s", name)
+		}
+	}
+	for _, name := range []string{"WorkflowDefinition", "WorkflowNode", "WorkflowCommand", "WorkflowBinding", "WorkflowDraft", "WorkflowInbox", "WorkflowAnswer", "SaveWorkflow", "PublishWorkflow"} {
+		if schemas[name] == nil || public.Components.Schemas[name] != nil {
+			t.Errorf("%s must be browser-only", name)
+		}
 	}
 	if paths["/api/web/records/{object}/upsert"] != nil || schemas["UpsertCommand"] != nil || schemas["UpsertAccepted"] != nil {
 		t.Fatal("integration-only upsert is exposed to the browser")

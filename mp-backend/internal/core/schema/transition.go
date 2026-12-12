@@ -128,6 +128,11 @@ func stableSettings(object, field string, before, after map[string]json.RawMessa
 				return migrationRequired(object, fmt.Errorf("changing option catalog requires conversion"), "fields", field, "settings", key)
 			}
 		}
+		if ft == nil && key == "pipeline" {
+			// The enum storage stays unchanged. Activation checks all current
+			// values, including archived rows, and enforces the candidate limits.
+			continue
+		}
 		if ft == nil && key == "indexes" {
 			// The SQL planner checks existing rows while installing each key.
 			continue

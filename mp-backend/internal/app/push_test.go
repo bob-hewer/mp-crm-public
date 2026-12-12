@@ -14,19 +14,9 @@ import (
 	"testing"
 
 	webpush "github.com/SherClockHolmes/webpush-go"
+	"mpcrm/internal/adapters/outbound"
 	"mpcrm/internal/core/push"
 )
-
-func TestPushClientRestrictsResolvedDestinations(t *testing.T) {
-	for _, addr := range []string{"127.0.0.1:443", "[::1]:443", "[::ffff:10.1.1.1]:443", "192.168.10.1:443", "169.254.169.254:443", "[fc00::1]:443", "100.64.10.1:443", "8.8.8.8:80"} {
-		if err := checkPushAddress("tcp", addr, nil); err == nil {
-			t.Errorf("accepted %q", addr)
-		}
-	}
-	if err := checkPushAddress("tcp", "8.8.8.8:443", nil); err != nil {
-		t.Fatal(err)
-	}
-}
 
 func TestPushSendsVAPIDWakeupAndStopsAtRedirect(t *testing.T) {
 	var calls atomic.Int32
@@ -70,7 +60,7 @@ func TestPushSendsVAPIDWakeupAndStopsAtRedirect(t *testing.T) {
 		w.WriteHeader(http.StatusTemporaryRedirect)
 	}))
 	defer server.Close()
-	client := pushClient()
+	client := outbound.HTTPClient()
 	transport := client.Transport.(*http.Transport)
 	defer transport.CloseIdleConnections()
 	if transport.Proxy != nil || client.Timeout <= 0 {
