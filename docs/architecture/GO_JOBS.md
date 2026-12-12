@@ -9,14 +9,14 @@ A group selects which work can run and when it is eligible. A queue is a service
 | Group | Initial queues | Initial release policy | Consumers in this backend |
 | --- | ---: | --- | --- |
 | `workflows` | 2 | Immediate | Reserved for workflow and automation execution |
-| `webhooks` | 1 | Immediate | Reserved for webhook delivery |
+| `webhooks` | 1 | Immediate | [Browser push delivery and subscription expiry](GO_PUSH.md) |
 | `mail` | 1 | Every five minutes, UTC | Reserved for mailbox polling |
 | `bulk` | 1 | Immediate | Record import, export, batch changes and trash retention |
 | `storage` | 1 | Immediate | Recovery of missing or corrupt file copies |
 
 Multiple jobs can wait for the same group. The dispatcher takes a free queue from that group and gives preference to groups that have waited longest since their last dispatch. Additional queues allow more jobs from one group to run concurrently, subject to a daemon-wide limit. Producers supply a group and handler kind. No producer or administrator assigns individual jobs to queue IDs. Pending work survives a restart even in immediate mode.
 
-The local operator can run `mpcrm jobs status` for all groups or `mpcrm jobs status bulk` for one. The command displays queued, running, successful and failed counts plus the age in seconds of the oldest queued run. `mpcrm --output ndjson jobs status` emits control-protocol frames over the private socket. Read `data.groups` from the successful terminal result frame. Text mode reports one line per group, for example `bulk  queued=2  running=1  succeeded=8  failed=0  oldest=12s`. A group name that does not exist returns a nonzero exit code. These read-only commands never include job input or exported records. Use the web settings API to change capacity or scheduling.
+The local operator can run `mpcrm jobs status` for all groups or `mpcrm jobs status bulk` for one. The command displays queued, running, successful, failed and canceled counts plus the age in seconds of the oldest queued run. `mpcrm --output ndjson jobs status` emits control-protocol frames over the private socket. Read `data.groups` from the successful terminal result frame. Text mode reports one line per group, for example `bulk  queued=2  running=1  succeeded=8  failed=0  canceled=0  oldest=12s`. A group name that does not exist returns a nonzero exit code. These read-only commands never include job input or exported records. Use the web settings API to change capacity or scheduling.
 
 ## Two uses of cron
 
@@ -46,6 +46,10 @@ The worker excludes User, Role and objects hidden from record operations. It kee
 
 ## Bulk records
 
+For [manual imports and exports](GO_JOBS_API.md#bulk-imports-and-exports), PostgreSQL keeps a user-supplied key and a SHA-256 digest of normalized input for the lifetime of the run history. The queue's unique index reserves that key by owner and operation through completion. The same index releases internal deduplication keys when their run ends. Scheduled jobs and unkeyed requests remain independent. Upgrade carries forward active manual keys. Older terminal runs cannot reserve a key retroactively because earlier versions allowed reuse and already discarded import digests.
+
+The streamed digest includes the normalized rows in order and the request descriptor covers object, batch size, representation and page counts. A retry validates the supplied input before comparing it with the original digest. An existing run returns its current progress without restoring deleted pages or repeating any work.
+
 The [record batch worker](../../mp-backend/internal/postgres/records_batch_job.go) handles `record_batch` submissions from the [record APIs](RECORDS.md#selecting-and-changing-multiple-records). Each step locks the current lease and checks the metadata digest, originating account, live credential scopes and record permissions. The record changes and the processed count commit together. A lost lease cannot advance the same page twice. The job owns its selection from submission through completion, including after the original token expires. Terminal cleanup drops the selection and submitted values while retaining the summary for polling. Unclaimed expired selections are reclaimed in bounded groups on later selection requests.
 
 An import accepts a bounded JSON request or a streamed NDJSON source of up to 100 MiB. The server validates the stream in a private temporary file before atomically queuing the complete input. No database connection is held while a browser sends the stream. The worker reads one stored input page at a time.
@@ -65,3 +69,13 @@ Implement one bounded, cancellable step as a `jobs.Handler`. Register its stable
 A database producer can call `postgres.EnqueueJobTx` in its existing transaction. For business writes, lock the live lease and call `postgres.FinishJobTx` inside the effects transaction. Report `Step.Committed` only after that transaction has committed. For external calls, use a stable provider idempotency key if the provider supports one. The dispatcher alone cannot guarantee exactly-once delivery to an external system.
 
 Back up the jobs schema with the rest of the CRM database, including records, storage metadata and the accepted metadata revision. Restore them to the same recovery point. The database contains job history, pending input, and export result references. Terminal record imports discard their input. History and export manifests currently have no automated retention policy. Restrict access to database backups accordingly.
+
+## Reservation cleanup
+
+Every 15 minutes a system schedule runs `reservation_cleanup` in the bulk group. It examines up to 250 expired number reservations per step. The [Redis deadline](../../mp-backend/internal/redis/draft_store.go) controls whether the corresponding form still exists. Checking it never refreshes the form. Failure to establish expiry leaves the number reserved. Confirmed discard allows earlier release. A committed business number is outside this cleanup.
+
+## Receipt cleanup and cancellation
+
+Every hour at minute 25 UTC `replay_cleanup` clears up to 250 response bodies per step whose saved ACL revision precedes the current installation revision. The monotonic revision makes those replies permanently unreadable. The job preserves fingerprints, keys, status, active replies and record history. A changed catalog digest alone cannot justify removal because the old definition might be republished. See [record commands](RECORDS.md#go-record-api).
+
+A [request to cancel](GO_JOBS_API.md#cancel-my-run) locks the run using the same serialization point as a fenced page commit. The losing page cannot commit further work. The queue statistics distinguish canceled runs from failures.

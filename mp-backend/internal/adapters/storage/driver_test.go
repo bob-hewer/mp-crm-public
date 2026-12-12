@@ -337,6 +337,14 @@ func TestWebDAVTransfersThroughRclone(t *testing.T) {
 	if got := readData(t, dst); got != "hello cloud\x00" {
 		t.Fatal("failed download replaced destination")
 	}
+	for range 2 {
+		if err := d.Remove(t.Context(), c, objectKey); err != nil {
+			t.Fatal("remove WebDAV file", err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, c.Root, objectKey)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("WebDAV file remains", err)
+	}
 	if err := os.WriteFile(filepath.Join(dir, "occupied"), []byte("file, not collection"), 0600); err != nil {
 		t.Fatal(err)
 	}

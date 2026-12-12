@@ -93,8 +93,17 @@ func generate(origin string, raw []byte) (obj, error) {
 	for name, schema := range themeSchemas() {
 		components["schemas"][name] = schema
 	}
+	for _, schemas := range []map[string]obj{credentialSchemas(), profileSchemas(), collaborationSchemas(), pushSchemas(), liveSchemas()} {
+		for name, schema := range schemas {
+			components["schemas"][name] = schema
+		}
+	}
+	for name, schema := range documentSchemas() {
+		shared.Components["schemas"][name] = schema
+	}
 	paths := obj{}
-	for _, r := range browserOperations {
+	operations := slices.Concat(browserOperations, credentialEndpoints(), avatarEndpoints(), documentEndpoints(), profileEndpoints(), collaborationEndpoints(), pushEndpoints(), liveEndpoints())
+	for _, r := range operations {
 		path := "/api/web" + r.path
 		if paths[path] == nil {
 			paths[path] = obj{}
@@ -107,7 +116,7 @@ func generate(origin string, raw []byte) (obj, error) {
 		group[method] = browserOperation(r)
 	}
 	for path, methods := range shared.Paths {
-		if path != "/api/v1/expressions/functions" && path != "/api/v1/search" && path != "/api/v1/records" && !strings.HasPrefix(path, "/api/v1/records/") {
+		if path != "/api/v1/attachments" && !strings.HasPrefix(path, "/api/v1/attachments/") && path != "/api/v1/expressions/functions" && path != "/api/v1/search" && path != "/api/v1/records" && !strings.HasPrefix(path, "/api/v1/records/") {
 			continue
 		}
 		group := obj{}
@@ -118,6 +127,15 @@ func generate(origin string, raw []byte) (obj, error) {
 			// Shared handlers own inputs and successful responses. Authentication,
 			// credential scopes and all error envelopes belong to each transport.
 			out := obj{"summary": op["summary"], "operationId": op["operationId"], "parameters": op["parameters"]}
+			if path == "/api/v1/attachments" {
+				out["description"] = "Use field=$comment with object and recordId for a discussion, or field=$avatar for your own picture. For regular fields recordId is optional."
+				out["parameters"] = append(op["parameters"].([]any), obj{"in": "query", "name": "draftId", "schema": obj{"type": "string", "format": "uuid"}, "description": "The current creation form for this object. Mutually exclusive with recordId."})
+				for _, param := range op["parameters"].([]any) {
+					if param.(obj)["name"] == "object" {
+						param.(obj)["required"] = false
+					}
+				}
+			}
 			if body, ok := op["requestBody"]; ok {
 				out["requestBody"] = body
 			}
@@ -158,7 +176,7 @@ func secure(op obj, method, path string) {
 	case "/iam/auth":
 		op["security"] = []obj{{}, auth}
 		return
-	case "/iam/register", "/iam/login/challenge":
+	case "/iam/register", "/iam/login/challenge", "/iam/password/reset":
 		op["security"] = []obj{}
 		return
 	case "/iam/login":
@@ -276,8 +294,9 @@ func browserSchemas() map[string]obj {
 			},
 		},
 		"WebError": object([]string{"error"}, obj{
-			"error":  obj{"type": "string", "description": "A rejected record command with a required or invalid_when issue returns validation_failed. Keep the pending input and correct the indicated fields together."},
-			"action": str, "message": str, "issues": obj{"type": "array", "items": ref("FieldIssue")},
+			"current": obj{"$ref": "#/components/schemas/Record", "description": "Optional current root for comparison after a stale card PATCH. Preserve the pending edit."},
+			"error":   obj{"type": "string", "description": "A rejected record command with a required or invalid_when issue returns validation_failed. Keep the pending input and correct the indicated fields together."},
+			"action":  str, "message": str, "issues": obj{"type": "array", "items": ref("FieldIssue")},
 		}),
 		"MetadataIssue": object([]string{"object", "code"}, obj{
 			"object": str, "field": str, "path": str, "code": str, "params": obj{"type": "object"},
@@ -285,11 +304,12 @@ func browserSchemas() map[string]obj {
 		"MetadataChangeError": object([]string{"error"}, obj{
 			"error": str, "issues": obj{"type": "array", "items": ref("MetadataIssue")},
 		}),
-		"Login":        object([]string{"login", "password"}, obj{"login": str, "password": str}),
+		"Login":        object([]string{"login", "password"}, obj{"login": str, "password": obj{"type": "string", "writeOnly": true}, "rememberMe": rememberMe()}),
 		"Registration": object([]string{"login", "password"}, obj{"login": str, "password": str, "invitationKey": str}),
 		"Publication": object([]string{"revision", "objects"}, obj{
 			"revision": str, "objects": obj{"type": "object", "additionalProperties": obj{"type": "object"}},
-			"retypes": obj{"type": "array", "minItems": 1, "uniqueItems": true, "items": ref("RetypeConfirmation")},
+			"background": obj{"type": "boolean", "description": "Queue a supported schema plan. Cannot be combined with retypes."},
+			"retypes":    obj{"type": "array", "minItems": 1, "uniqueItems": true, "items": ref("RetypeConfirmation")},
 		}),
 		"RetypeConfirmation": obj{"type": "object", "additionalProperties": false,
 			"description": "Confirm an irreversible change of a stored calculation result at the submitted revision. The old column is archived. Review the old and new result types before confirming.",
@@ -327,7 +347,27 @@ func browserOperation(r endpoint) obj {
 		success["content"] = jsonContent(ref("RoleDefinition"))
 	}
 	addJobOrStorageSuccess(r, success)
+	if strings.HasPrefix(r.path, "/profile/avatar") && r.method == "GET" {
+		success["content"] = jsonContent(obj{"type": "object", "required": []string{"value"}, "additionalProperties": false, "properties": obj{"value": obj{"oneOf": []any{ref("ImageValue"), obj{"type": "null"}}}}})
+	}
+	addCollaborationSuccess(r, success)
+	addPushSuccess(r, success)
+	if r.path == "/profile" {
+		success["content"] = jsonContent(ref("Profile"))
+	}
+	if r.path == "/admin/iam/invitations" {
+		success["content"] = jsonContent(ref("IssuedInvitation"))
+	}
+	if r.path == "/documents/convert" {
+		success["content"] = jsonContent(ref("DocumentConversion"))
+	}
 	responses := obj{r.status: success, "default": webError("default")}
+	addCredentialResponses(r, success, responses)
+	if (r.path == "/profile" || r.path == "/admin/iam/invitations") && r.method != "GET" {
+		for _, code := range []string{"400", "401", "403", "409", "413", "415", "503"} {
+			responses[code] = webError(code)
+		}
+	}
 	if r.path == "/admin/storage/folders/list" || r.path == "/admin/storage/folders/create" {
 		for _, code := range []string{"400", "401", "403", "404", "413", "415", "503"} {
 			responses[code] = webError(code)
@@ -341,6 +381,7 @@ func browserOperation(r endpoint) obj {
 		responses["409"] = webError("409")
 	}
 	if r.path == "/admin/metadata" && r.method == http.MethodPost {
+		responses["202"] = obj{"description": "Schema change queued. Existing revision remains active until completion. Poll Location.", "content": jsonContent(ref("OwnedJobRun"))}
 		responses["400"] = obj{"description": http.StatusText(http.StatusBadRequest), "content": jsonContent(ref("MetadataChangeError"))}
 	}
 	op := obj{"summary": r.summary, "responses": responses}
@@ -401,6 +442,8 @@ func browserOperation(r endpoint) obj {
 			params = append(params, parameter(q, "query", "integer", "Optional pagination setting."))
 		}
 	}
+	params = addCollaborationParameters(r, params)
+	params = liveParameters(r, params, success, op)
 	if len(params) > 0 {
 		op["parameters"] = params
 	}
@@ -409,7 +452,7 @@ func browserOperation(r endpoint) obj {
 		if r.path == "/jobs/imports" {
 			content["application/x-ndjson"] = obj{"schema": obj{"type": "string", "description": "One JSON object per line. Supply object and optional batchSize query parameters for streaming import."}}
 		}
-		op["requestBody"] = obj{"required": true, "content": content}
+		op["requestBody"] = obj{"required": r.path != "/iam/session/rotate", "content": content}
 	}
 	secure(op, strings.ToLower(r.method), r.path)
 	return op

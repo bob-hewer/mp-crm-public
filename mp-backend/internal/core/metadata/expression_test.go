@@ -241,3 +241,34 @@ func TestCustomCalculationKinds(t *testing.T) {
 		t.Fatal("rollup accepted a scalar path")
 	}
 }
+
+func TestExpressionCurrencyBinding(t *testing.T) {
+	const doc = `{"fields":{
+ "cash":{"type":"currency","settings":{"currency":"USD"}},
+ "cost":{"type":"currency","settings":{"currency":"EUR"}},
+ "fee":{"type":"currency","settings":{"currency":"USD"}},
+ "adjusted":{"type":"expression","settings":{"expressionTemplate":{"source":"ROUND({cashValue} * 0.9, 2)"}}},
+ "total":{"type":"expression","settings":{"expressionTemplate":{"source":"SOURCE"}}}
+ }}`
+	load := func(expr string) error {
+		_, err := Load(resources.Factory(), sourceFiles(map[string]string{"definition/objects/Cost.json": strings.Replace(doc, "SOURCE", expr, 1)}))
+		return err
+	}
+	for _, expr := range []string{"{adjusted} + {feeValue}", "{cashValue} / {feeValue} * {costValue}", "COUNT({cashValue},{costValue})", "{cashValue} USD, {costValue} EUR", "SAME_CURRENCY({cashCurrency},{costCurrency})"} {
+		if err := load(expr); err != nil {
+			t.Errorf("%s: %v", expr, err)
+		}
+	}
+	for _, expr := range []string{"{cashValue} + {costValue}", "{adjusted} / {costValue}", "{feeValue} > {costValue}", "SUM({cashValue}, {costValue})", "IF({cashValue}>0,{adjusted},{costValue})"} {
+		err := load(expr)
+		issue, ok := ObjectChangeIssue(err)
+		if !ok || issue.Code != "invalid_expression" || issue.Field != "total" || issue.Params["reason"] != "currency_mismatch" || issue.Params["node"] != "field" {
+			t.Error(expr, issue, err)
+		}
+	}
+	err := load("💰 {{ {cashCurrency} / 2 }}")
+	issue, ok := ObjectChangeIssue(err)
+	if !ok || issue.Params["start"] != 6 || issue.Params["end"] != 20 || issue.Params["node"] != "field" || issue.Params["actual"] != "text" || issue.Params["expected"] == nil {
+		t.Error(issue, err)
+	}
+}

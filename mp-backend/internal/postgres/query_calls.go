@@ -16,6 +16,7 @@ func (c *filterCompiler) formulaCall(f *expressions.Formula) (operand, error) {
 	}
 	var rows string
 	guard := "TRUE"
+	var choiceGuards [3]string
 	kinds := make([]string, len(f.Args))
 	values := make([]string, len(f.Args))
 	for i, arg := range f.Args {
@@ -37,7 +38,11 @@ func (c *filterCompiler) formulaCall(f *expressions.Formula) (operand, error) {
 		if err != nil {
 			return operand{}, err
 		}
-		guard = combineGuards(guard, v.guard)
+		if f.Name == "IF" {
+			choiceGuards[i] = v.guard
+		} else {
+			guard = combineGuards(guard, v.guard)
+		}
 		kinds[i] = v.kind
 		values[i] = "(" + v.sql + ")"
 		if v.kind == "integer" || v.kind == "decimal" {
@@ -53,6 +58,17 @@ func (c *filterCompiler) formulaCall(f *expressions.Formula) (operand, error) {
 	}
 	out := operand{guard: guard, kind: kind}
 	switch f.Name {
+	case "IF":
+		// Both branches were bound and authorized, but only the selected branch
+		// contributes row visibility. Never evaluate a hidden condition's value.
+		out.sql = chooseSQL(values[0], values[1], values[2])
+		if choiceGuards[1] == choiceGuards[2] {
+			out.guard = combineGuards(choiceGuards[0], choiceGuards[1])
+		} else {
+			out.guard = guarded(choiceGuards[0], chooseSQL(values[0], choiceGuards[1], choiceGuards[2]))
+		}
+	case "SAME_CURRENCY":
+		out.sql = sameCurrencySQL(values[0], values[1])
 	case "ABS":
 		out.sql = "abs(" + values[0] + ")"
 	case "ROUND":

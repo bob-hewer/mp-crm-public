@@ -246,12 +246,15 @@ func bindPredicate(c *metadata.Catalog, object, source string, list []json.RawMe
 				}
 				p.Inputs[n.Field] = collection
 				n.Op = "contains"
-				_, err = Literal(n.Op, collection.Kind, n.Value)
+				err = checkLiteral(n.Op, collection.Kind, n.Value)
 				return err
 			}
 			_, target, _ := strings.Cut(n.Field, ":")
 			p.Inputs[n.Field] = Path{Object: object, Kind: "relation", Attribute: a, Target: target}
-			_, err = Literal(n.Op, "relation", n.Value)
+			err = checkLiteral(n.Op, "relation", n.Value)
+			return err
+		}
+		if err := CheckCurrencies(c, n, object, source); err != nil {
 			return err
 		}
 		var left, right string
@@ -277,7 +280,7 @@ func bindPredicate(c *metadata.Catalog, object, source string, list []json.RawMe
 		case n.Source != "":
 			right, err = kind("$source." + n.Source)
 		default:
-			_, err = Literal(n.Op, left, n.Value)
+			err = checkLiteral(n.Op, left, n.Value)
 			if err == nil && strings.TrimSuffix(left, "[]") == "objectType" {
 				lhs, _ := n.Operands()
 				key := lhs.Field

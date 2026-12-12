@@ -110,7 +110,17 @@ Malformed request bodies or query parameters return `400 invalid_folder`. An uns
 4. An unresolved incident reaching one hour produces an administrator-intervention log entry. A separate monitor checks overdue incidents even while repairs are busy. It logs the warning and then acknowledges it in PostgreSQL. If it stops between those actions, the warning can repeat on recovery. The worker keeps trying. There is no task-tracker integration.
 5. On download, an unreadable or corrupt copy can be repaired from the other copy. Each adapter computes SHA-256 while writing the private staging file. The service checks its size and digest before serving it. If neither copy is usable, it returns an error. Failed local download staging and canceled transfers leave copy readiness intact.
 
-Remote writes and the SQL commit cannot be a distributed transaction. An interrupted or uncommitted upload can leave an unreferenced provider object. It cannot be downloaded by ID through the API. Before removing unreferenced data offline, account for in-flight uploads and all retained database snapshots. Removing a connection through the admin API never erases provider objects.
+For raw purpose uploads, an interrupted transfer can leave an unreferenced provider object. It cannot be downloaded by ID through the API. Before removing unreferenced data offline, account for in-flight uploads and all retained database snapshots. Removing a connection through the admin API never erases provider objects.
+
+See [record attachments](GO_ATTACHMENTS.md) for staging, binding, reading and removing record files.
+
+### Record upload cleanup
+
+For record attachments, comments and image variants the [upload service](../../mp-backend/internal/core/storage/service.go) stages the body, computes its size and checksum, then registers the owner, target and both intended destinations **before any provider write**. The registration pins the connection IDs until a file receipt takes over or cleanup succeeds. Reassigning a purpose cannot redirect cleanup. A failed transfer or a failed receipt transaction leaves enough information to remove copies even when neither readiness flag was committed.
+
+Staged files expire after 24 hours. Binding the file clears its deadline. Detaching a bound file makes it eligible for removal. The system [cleanup job](../../mp-backend/internal/postgres/upload_cleanup.go) runs every 15 minutes. It claims one due, unbound file per step. A claimed file cannot be attached or selected for a new repair. A repair that started first protects its file for 20 minutes, longer than the 16-minute maximum duration of the entire repair attempt.
+
+Provider operations run without an open database transaction. Cleanup removes both original destinations, including any interrupted copy, and accepts an already missing object on retry. Only the worker with a live job lease and the current deletion token can finish the step. It removes the upload registration, unused comment reference, file metadata, repairs and any resolved incident in the transaction that advances the job. A failed or interrupted deletion leaves its registration for another attempt after the 20-minute claim expires.
 
 ## Operator commands
 

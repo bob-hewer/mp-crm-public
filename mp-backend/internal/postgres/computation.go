@@ -35,6 +35,7 @@ type calculationStep struct {
 	stored     bool
 	validate   bool
 	inputs     []calculationInput
+	staging    map[calculationKey]bool
 }
 
 // Bind dependencies once per catalog. Every link in a path is itself an
@@ -107,6 +108,19 @@ func calculationPlan(c *metadata.Catalog) []calculationStep {
 // Publication compares executable programs and bound paths under the lock.
 // Labels, ACLs and unrelated settings do not affect stored results.
 func rebuildComputations(ctx context.Context, tx pgx.Tx, c, prior *metadata.Catalog) error {
+	for _, s := range changedComputations(c, prior) {
+		if _, err := s.apply(ctx, tx, c, nil, nil); err != nil {
+			if code := calculationIssueCode(err); code != "" {
+				return c.CalculationIssue(s.object, s.field, code, metadata.ErrInvalidChange)
+			}
+			return err
+		}
+	}
+	return nil
+}
+
+func changedComputations(c, prior *metadata.Catalog) []calculationStep {
+	var out []calculationStep
 	steps := calculationPlan(c)
 	if len(steps) == 0 {
 		return nil
@@ -133,17 +147,22 @@ func rebuildComputations(ctx context.Context, tx pgx.Tx, c, prior *metadata.Cata
 			continue
 		}
 		affected[s.calculationKey] = true
-		if !s.stored {
-			continue
-		}
-		if _, err := s.apply(ctx, tx, c, nil); err != nil {
-			if isCalculationOverflow(err) {
-				return c.CalculationIssue(s.object, s.field, "calculation_overflow", metadata.ErrInvalidChange)
-			}
-			return err
+		if s.stored {
+			out = append(out, s)
 		}
 	}
-	return nil
+	return out
+}
+
+func calculationIssueCode(err error) string {
+	switch {
+	case isCalculationOverflow(err):
+		return "calculation_overflow"
+	case isDivisionByZero(err):
+		return "calculation_division_by_zero"
+	default:
+		return ""
+	}
 }
 
 // Use the in-memory catalog only when it matches the locked publication. A
@@ -252,9 +271,15 @@ func (t *recordTx) refreshDirty(changed map[records.Ref]bool, dirty dirtyInputs,
 		}
 		ids := sortedKeys(candidates)
 		if step.stored || step.validate {
-			next, err := step.apply(t.ctx, t.Tx, t.cat, ids)
+			next, err := step.apply(t.ctx, t.Tx, t.cat, ids, func(id string, old json.RawMessage) {
+				change := t.trackChange(records.Ref{Object: step.object, ID: id})
+				if _, known := change.Before.Columns[step.field]; !known && change.Action != "create" {
+					change.Before.Columns[step.field] = old
+				}
+				change.After.Columns[step.field] = nil
+			})
 			if err != nil {
-				if isCalculationOverflow(err) {
+				if calculationIssueCode(err) != "" {
 					return t.calculationError(step, ids, graph, err)
 				}
 				return err
@@ -291,7 +316,7 @@ func (t *recordTx) calculationError(s calculationStep, ids []string, g *recordGr
 	var failure resultOverflow
 	identified := errors.As(err, &failure)
 	if !identified {
-		// A native PostgreSQL range error aborts the transaction before a row
+		// A native PostgreSQL arithmetic error aborts the transaction before a row
 		// can be identified. Expose only an already-authorized unambiguous row.
 		if len(ids) != 1 || !t.decisions[s.object].PermitsValue("read", metadata.ScopeAll, s.field, s.field) {
 			return records.ErrInvalid
@@ -313,7 +338,7 @@ func (t *recordTx) calculationError(s calculationStep, ids []string, g *recordGr
 			return records.ErrInvalid
 		}
 	}
-	issue := &records.FieldError{Object: s.object, ID: ref.ID, Field: s.field, Code: "calculation_overflow"}
+	issue := &records.FieldError{Object: s.object, ID: ref.ID, Field: s.field, Code: calculationIssueCode(err)}
 	node := g.nodes[ref.ID]
 	issue.CausedBy = t.calculationCauses(ref, s.field, mask, node.create, slices.Collect(maps.Keys(node.data.Values)))
 	return issue
@@ -364,12 +389,15 @@ func (t *recordTx) calculationCauses(ref records.Ref, field string, mask metadat
 }
 
 // A nil selection means all active rows during metadata publication.
-func (s calculationStep) apply(ctx context.Context, tx pgx.Tx, c *metadata.Catalog, ids []string) ([]string, error) {
-	value, state, err := computationSQL(c, s.object, s.field, "o")
+func (s calculationStep) apply(ctx context.Context, tx pgx.Tx, c *metadata.Catalog, ids []string, capture func(string, json.RawMessage)) ([]string, error) {
+	value, state, err := stagedComputationSQL(c, s.object, s.field, "o", s.staging)
 	if err != nil {
 		return nil, err
 	}
 	table, column := objectTable(s.object), attr(s.field)
+	if s.staging != nil {
+		column = pendingColumn(schema.AttributeColumn(s.field))
+	}
 	where := activeClause(s.object)
 	var args []any
 	if ids != nil {
@@ -380,13 +408,24 @@ func (s calculationStep) apply(ctx context.Context, tx pgx.Tx, c *metadata.Catal
 	test := "dst." + column + " IS DISTINCT FROM v.result"
 	if s.mode != "sync" {
 		saved := pgx.Identifier{schema.SnapshotColumn(s.field)}.Sanitize()
+		if s.staging != nil {
+			saved = pendingColumn(schema.SnapshotColumn(s.field))
+		}
 		set += "," + saved + "=v.fingerprint"
 		test = "dst." + saved + " IS DISTINCT FROM v.fingerprint"
-		if s.mode == "copy_once" {
+		if s.staging != nil {
+			// A new capture is provisional until activation. On a repeated
+			// pass the same link may still point to a changed value.
+			test = "(" + test + " OR dst." + column + " IS DISTINCT FROM v.result)"
+		} else if s.mode == "copy_once" {
 			where += " AND o." + saved + " IS NULL"
 		}
 	}
-	selectValues := "SELECT o.id,(" + value + ") AS result,(" + state + ") AS fingerprint FROM " + table +
+	previous := ""
+	if capture != nil && s.stored {
+		previous = ",o." + column + " AS original"
+	}
+	selectValues := "SELECT o.id,(" + value + ") AS result,(" + state + ") AS fingerprint" + previous + " FROM " + table +
 		" o LEFT JOIN " + lifecycle + " l ON l.id=o.id WHERE " + where
 	stmt := "WITH v AS MATERIALIZED (" + selectValues + ")"
 	invalid := "FALSE"
@@ -404,7 +443,12 @@ func (s calculationStep) apply(ctx context.Context, tx pgx.Tx, c *metadata.Catal
 			_, err := tx.Exec(ctx, stmt+" "+update)
 			return nil, err
 		}
-		stmt += ", changed AS (" + update + " RETURNING dst.id, v.result) SELECT v.id::text, COALESCE(" + invalid + ",false) FROM changed v"
+		returnOld, readOld := "", ""
+		if capture != nil {
+			returnOld = ", v.original"
+			readOld = ", to_jsonb(v.original)"
+		}
+		stmt += ", changed AS (" + update + " RETURNING dst.id, v.result" + returnOld + ") SELECT v.id::text, COALESCE(" + invalid + ",false)" + readOld + " FROM changed v"
 		if ids == nil {
 			stmt += " WHERE " + invalid + " LIMIT 1"
 		}
@@ -420,11 +464,19 @@ func (s calculationStep) apply(ctx context.Context, tx pgx.Tx, c *metadata.Catal
 	for rows.Next() {
 		var id string
 		var overflow bool
-		if err := rows.Scan(&id, &overflow); err != nil {
+		var old json.RawMessage
+		dest := []any{&id, &overflow}
+		if s.stored && capture != nil {
+			dest = append(dest, &old)
+		}
+		if err := rows.Scan(dest...); err != nil {
 			return nil, err
 		}
 		if overflow {
 			return nil, resultOverflow{id}
+		}
+		if s.stored && capture != nil {
+			capture(id, old)
 		}
 		changed = append(changed, id)
 	}

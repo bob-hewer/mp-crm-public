@@ -2,6 +2,16 @@
 
 ## Go record API
 
+### Shared example for the record editor
+
+[The quote fixture](../../mp-backend/internal/app/testdata/quote.json) supplies metadata, decimal prices, a leap day and expected record values for a fresh installation. [The HTTP test](../../mp-backend/internal/app/record_graph_integration_test.go) uses an administrator and a key with record access. Browser tests can replay the same steps.
+
+1. Submit `objects` with the current revision to `POST /api/web/admin/metadata`. Use an empty object namespace for the example so numbering starts at one.
+2. Create a `RateCard` through `/api/v1/records/RateCard` using `tariff` as `values`. Copy the returned UUID into `line.tariffId`.
+3. Create a `QuoteLine` through `/api/web/records/QuoteLine` using the extended `line` as `values`. Both price fields should equal the initial rate.
+4. PATCH the rate card with its latest version and `change` as `values`. Read the line on both transports. Compare the subset of `values` in `expected`. The stored offer keeps the original price until the tariff link changes. The live lookup follows the rate card immediately.
+5. Delete the line at its latest version. Its ordinary integration GET returns 404. See [file examples](GO_ATTACHMENTS.md) and [discussion examples](GO_COLLABORATION.md) for staging files and creating comments before deletion.
+
 [Computed fields](CALCULATIONS.md#computed-fields-in-go) use the ordinary read-only scalar representation in `values` for both API families. Omit these keys from writes. A missing result and an explicitly returned null have different meanings.
 
 The web and v1 adapters use the same [PostgreSQL record repository](../../mp-backend/internal/postgres/records.go). Both APIs expose the shared record routes by default. Creation drafts exist only on the browser API. The [object ACL](ACL.md) limits rows and values for each authenticated actor. Human sessions and integration keys remain separate credentials. Audit values and credential fields are server-owned. Generic mutations cannot modify the User object.
@@ -35,6 +45,8 @@ Record URLs are relative to either `/api/web` or `/api/v1`. See the [integration
 | `PUT` or `DELETE` on `/records/{object}/{id}/relations/{field}/{targetObject}/{targetId}?version=N` | Set or remove one member atomically. Other members of a collection are preserved. |
 
 For projected pages, filters, sorting, counts and cross-object title lookup, see [reading records over HTTP](QUERY_API_GO.md). The [query plan](QUERIES.md#go-record-queries) shares the authorization and projection path used here.
+
+The browser also supports [WebSocket updates and conflict comparison](LIVE_UPDATES.md#go-browser-protocol), [record history](GO_HISTORY.md), [comments and notifications](GO_COLLABORATION.md) and [Web Push](GO_PUSH.md).
 
 ### Trash and restoration
 
@@ -220,7 +232,7 @@ Use `EditMembership` to add or remove a single member. It updates earlier `SetLi
 
 The [repository](../../mp-backend/internal/postgres/graph_repository.go) authorizes the participating identities, checks versions, validates the graph and applies its SQL plan in one transaction. `Graph.Save` replaces its baselines and versions only after the commit is acknowledged, including any drafts added by a rule. On failure it retains the caller’s pending edits. An unacknowledged commit has an unknown outcome. API clients can replay the original idempotency key before attempting corrections.
 
-`GraphRules.BeforeSave` is a synchronous integration point for record saves. It receives a working copy in the transaction, with current authorized baselines for existing nodes. Changes it makes go through the same checks as user edits. A serialization retry can run this rule again. Rules must keep effects within the graph. The `Committed` callback runs only after an acknowledged commit, and replaying a stored response skips both callbacks. It is an in-process notification without durable delivery. An integration requiring delivery after a crash needs a transactional outbox.
+`GraphRules.BeforeSave` is a synchronous integration point for record saves. It receives a working copy in the transaction, with current authorized baselines for existing nodes. Changes it makes go through the same checks as user edits. A serialization retry can run this rule again. Rules must keep effects within the graph. The `Committed` callback runs only after an acknowledged commit, and replaying a stored response skips both callbacks. The callback is an in-process notification. [History](GO_HISTORY.md) records durable changes inside the transaction separately. Delivery to an external integration still requires its own acknowledged outbox.
 
 Reading a logical field through `Graph.Value` overlays its assigned attributes on its loaded attributes. Call `Current` for a detached snapshot of the complete record. Each published catalog indexes command attributes by logical field and lists the required fields for creation. Its repository model prepares codecs, write policies and value constraints once per revision. PATCH validates the submitted fields and [affected rules](FIELD_VALUES_GO.md#validation-on-partial-updates). Creation also checks omitted required scalar fields. Authorization uses the current principal and row scopes.
 

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"mpcrm/internal/core/records/identity"
 	"mpcrm/internal/iam"
 )
 
@@ -27,9 +28,8 @@ func loginLockKey(kind, value string) [32]byte {
 }
 
 // A transaction lock protects absent as well as existing counters. Busy
-// sign-ins leave immediately instead of consuming a pool connection waiting
-// for the expensive verification of a competing request. An operator resetting
-// an address waits for the current verifier, so it cannot reapply old failures.
+// sign-ins leave immediately. Reset invalidates the active admission, so a
+// verifier admitted before an operator reset cannot reapply old failures.
 func lockLoginKey(ctx context.Context, tx pgx.Tx, key [32]byte, wait bool) error {
 	n := int64(binary.BigEndian.Uint64(key[:8]))
 	if wait {
@@ -121,63 +121,119 @@ func (r *AccountRepository) LoginIPAllowed(ctx context.Context, ip netip.Addr) e
 	return nil
 }
 
-// AttemptLogin admits the request, checks credentials and records both
-// streaks in one serialized operation. The caller issues a session only
-// after this returns a verified identity and the state commit is confirmed.
-func (r *AccountRepository) AttemptLogin(ctx context.Context, ip netip.Addr, login string, verify func(subject, hash string) (bool, error)) (string, error) {
+// AttemptLogin is the verifier-only operation. Browser authentication also
+// requires the exact version that must still match during session creation.
+func (r *AccountRepository) AttemptLogin(ctx context.Context, ip netip.Addr, login string, verify func(string, string) (bool, error)) (string, error) {
+	verified, err := r.AttemptPasswordLogin(ctx, ip, login, verify)
+	return verified.SubjectID, err
+}
+
+// Keep exclusive admission across processes without retaining an open
+// transaction or a pooled connection while Argon2id runs. Only the original
+// token can record a result. Crashed workers lose admission after one minute.
+func (r *AccountRepository) AttemptPasswordLogin(ctx context.Context, ip netip.Addr, login string, verify func(string, string) (bool, error)) (iam.VerifiedLogin, error) {
 	addr, ok := iam.LoginAddress(ip)
 	if !ok || verify == nil {
-		return "", errors.New("invalid login verifier or source address")
+		return iam.VerifiedLogin{}, errors.New("invalid login verifier or source address")
 	}
-	tx, err := r.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
-	if err != nil {
-		return "", err
-	}
-	defer func() {
-		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), probeTimeout)
-		defer cancel()
-		_ = tx.Rollback(cleanup)
-	}()
-	if err = lockLoginKey(ctx, tx, loginLockKey("ip", addr.String()), false); err != nil {
-		return "", err
-	}
-	oldIP, now, err := readLoginIP(ctx, tx, addr)
-	if err != nil {
-		return "", err
-	}
-	if oldIP.Blocked(now) {
-		return "", iam.ErrLoginThrottled
-	}
-
-	var oldName iam.LoginNameState
-	var subject, hash string
-	key := loginLockKey("name", login)
+	ipKey, key := loginLockKey("ip", addr.String()), loginLockKey("name", login)
+	keys := [][]byte{ipKey[:]}
 	if login != "" {
-		if err = lockLoginKey(ctx, tx, key, false); err != nil {
-			return "", err
+		keys = append(keys, key[:])
+	}
+	token := identity.New()
+	var oldIP iam.LoginIPState
+	var oldName iam.LoginNameState
+	var now time.Time
+	var c credentialSnapshot
+	err := pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
+		if err := lockLoginKey(ctx, tx, ipKey, false); err != nil {
+			return err
 		}
-		oldName, err = readLoginName(ctx, tx, key[:])
+		var err error
+		oldIP, now, err = readLoginIP(ctx, tx, addr)
 		if err != nil {
-			return "", err
+			return err
 		}
-		if oldName.Blocked(now) {
-			return "", iam.ErrLoginThrottled
+		if oldIP.Blocked(now) {
+			return iam.ErrLoginThrottled
 		}
-		subject, hash, err = lookupCredential(ctx, tx, login)
-		if err != nil && !errors.Is(err, iam.ErrInvalidCredential) {
-			return "", err
+		if login != "" {
+			if err := lockLoginKey(ctx, tx, key, false); err != nil {
+				return err
+			}
+			oldName, err = readLoginName(ctx, tx, key[:])
+			if err != nil {
+				return err
+			}
+			if oldName.Blocked(now) {
+				return iam.ErrLoginThrottled
+			}
+			c, err = readCredential(ctx, tx, login)
+			if err != nil && !errors.Is(err, iam.ErrInvalidCredential) {
+				return err
+			}
 		}
-	}
-	match, err := verify(subject, hash)
+		tag, err := tx.Exec(ctx, `INSERT INTO `+loginAdmissions+` AS a(digest,token,deadline)
+ SELECT k,$2,clock_timestamp()+interval '1 minute' FROM unnest($1::bytea[]) k
+ ON CONFLICT(digest) DO UPDATE SET token=excluded.token,deadline=excluded.deadline
+ WHERE a.deadline<=clock_timestamp()`, keys, token)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() != int64(len(keys)) {
+			return iam.ErrLoginThrottled
+		}
+		_, err = tx.Exec(ctx, `DELETE FROM `+loginAdmissions+` WHERE digest IN
+ (SELECT digest FROM `+loginAdmissions+` WHERE deadline<statement_timestamp() LIMIT 8 FOR UPDATE SKIP LOCKED)`)
+		return err
+	})
 	if err != nil {
-		return "", err
+		return iam.VerifiedLogin{}, err
 	}
-	success := match && subject != ""
-	// Once a result is known the client may already have disconnected. Its
-	// cancellation cannot undo the consecutive failure count. Only the short
-	// database bookkeeping below continues independently of that request.
+	match, verifyErr := verify(c.id, c.verifier)
+	// A disconnected request must not erase a completed failure. A canceled
+	// verification with no result releases admission without counting it.
 	finish, cancel := context.WithTimeout(context.WithoutCancel(ctx), probeTimeout)
 	defer cancel()
+	tx, err := r.pool.Begin(finish)
+	if err != nil {
+		return iam.VerifiedLogin{}, err
+	}
+	defer tx.Rollback(finish)
+	if err = lockLoginKey(finish, tx, ipKey, true); err != nil {
+		return iam.VerifiedLogin{}, err
+	}
+	if login != "" {
+		if err = lockLoginKey(finish, tx, key, true); err != nil {
+			return iam.VerifiedLogin{}, err
+		}
+	}
+	tag, err := tx.Exec(finish, `DELETE FROM `+loginAdmissions+` WHERE digest=ANY($1::bytea[]) AND token=$2 AND deadline>clock_timestamp()`, keys, token)
+	if err != nil {
+		return iam.VerifiedLogin{}, err
+	}
+	if tag.RowsAffected() != int64(len(keys)) {
+		verifyErr = iam.ErrLoginThrottled
+	}
+	if verifyErr == nil && match && c.id != "" {
+		var current bool
+		err = tx.QueryRow(finish, `SELECT EXISTS(SELECT FROM `+activeHuman+`
+ WHERE u.id=$1 AND c.version=$2 AND u.`+attr("login")+`=$3 FOR SHARE OF u,i,c)`, c.id, c.version, login).Scan(&current)
+		if err != nil {
+			return iam.VerifiedLogin{}, err
+		}
+		if !current {
+			verifyErr = iam.ErrInvalidCredential
+		}
+	}
+	if verifyErr != nil {
+		if err = tx.Commit(finish); err != nil {
+			return iam.VerifiedLogin{}, err
+		}
+		return iam.VerifiedLogin{}, verifyErr
+	}
+	success := match && c.id != ""
 	var nextIP iam.LoginIPState
 	var nextName iam.LoginNameState
 	var result error
@@ -186,7 +242,7 @@ func (r *AccountRepository) AttemptLogin(ctx context.Context, ip netip.Addr, log
 		nextName = oldName.Succeeded()
 	} else {
 		if err = tx.QueryRow(finish, `SELECT clock_timestamp()`).Scan(&now); err != nil {
-			return "", err
+			return iam.VerifiedLogin{}, err
 		}
 		nextIP = oldIP.Failed(now, r.loginLimits)
 		result = iam.ErrInvalidCredential
@@ -198,20 +254,20 @@ func (r *AccountRepository) AttemptLogin(ctx context.Context, ip netip.Addr, log
 		}
 	}
 	if err = saveLoginIP(finish, tx, addr, oldIP, nextIP); err != nil {
-		return "", err
+		return iam.VerifiedLogin{}, err
 	}
 	if login != "" {
 		if err = saveLoginName(finish, tx, key[:], oldName, nextName); err != nil {
-			return "", err
+			return iam.VerifiedLogin{}, err
 		}
 	}
 	if err = tx.Commit(finish); err != nil {
-		return "", err
+		return iam.VerifiedLogin{}, err
 	}
 	if result != nil {
-		return "", result
+		return iam.VerifiedLogin{}, result
 	}
-	return subject, nil
+	return iam.VerifiedLogin{SubjectID: c.id, Version: c.version}, nil
 }
 
 // A reset clears the previous stage as well as the current run. It does not
@@ -235,7 +291,11 @@ func (r *AccountRepository) resetLoginIP(ctx context.Context, actor *iam.Princip
 			}
 			id = actor.SubjectID
 		}
-		if err := lockLoginKey(ctx, tx, loginLockKey("ip", addr.String()), true); err != nil {
+		ipKey := loginLockKey("ip", addr.String())
+		if err := lockLoginKey(ctx, tx, ipKey, true); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, "DELETE FROM "+loginAdmissions+" WHERE digest=$1", ipKey[:]); err != nil {
 			return err
 		}
 		_, err := tx.Exec(ctx, `WITH prev AS (DELETE FROM `+loginIPs+` WHERE address=$1

@@ -78,6 +78,30 @@ func (f *jobFixture) GetOwnedJob(_ context.Context, id, owner string) (jobs.Job,
 	}
 	return f.run, nil
 }
+func (f *jobFixture) CancelOwnedJob(ctx context.Context, id, owner string) (jobs.Job, error) {
+	job, err := f.GetOwnedJob(ctx, id, owner)
+	if err != nil {
+		return jobs.Job{}, err
+	}
+	job.State = "canceled"
+	return job, nil
+}
+func TestBrowserCancelsOnlyOwnedRun(t *testing.T) {
+	f, send := jobsBrowser(t)
+	f.run.Kind = bulk.ImportKind
+	f.run.Group = bulk.Group
+	path := "/jobs/" + webJobID
+	if w := send("DELETE", path, ""); w.Code != 200 || !strings.Contains(w.Body.String(), `"state":"canceled"`) || f.subjectChecked != "account" {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	if w := send("DELETE", path, "{}"); w.Code != 400 {
+		t.Fatal(w.Code)
+	}
+	f.run.SubjectID = "other"
+	if w := send("DELETE", path, ""); w.Code != 404 {
+		t.Fatal(w.Code)
+	}
+}
 func (f *jobFixture) JobResult(_ context.Context, id, owner string, after int64, limit int) ([]jobs.ResultPage, error) {
 	if f.run.ID != id || owner != f.run.SubjectID || limit != 1 {
 		return nil, jobs.ErrInvalid

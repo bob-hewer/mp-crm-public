@@ -66,11 +66,21 @@ func TestExpressionFunctionsRequireReadScope(t *testing.T) {
 	if w.Code != 200 || w.Header().Get("Cache-Control") != "no-store" || json.Unmarshal(w.Body.Bytes(), &catalog) != nil {
 		t.Fatal(w.Code, w.Body.String())
 	}
-	expected := map[string]bool{"SUM": true, "AVG": true, "MIN": true, "MAX": true, "COUNT": true, "COUNT_DISTINCT": true, "COUNTBLANK": true, "ABS": true, "ROUND": true}
+	expected := map[string]bool{"SUM": true, "AVG": true, "MIN": true, "MAX": true, "COUNT": true, "COUNT_DISTINCT": true, "COUNTBLANK": true, "ABS": true, "ROUND": true, "IF": true, "SAME_CURRENCY": true}
 	for _, fn := range catalog.Functions {
 		name, _ := fn["name"].(string)
 		args, _ := fn["arguments"].([]any)
 		size := 6
+		if name == "IF" {
+			size += 2
+			kinds, ok := fn["resultByKind"].(map[string]any)
+			if !ok || len(args) != 3 || fn["resultArgument"] != float64(2) || kinds["boolean"] != "boolean" || kinds["text"] != "text" || fn["result"] != "decimal" {
+				t.Fatal(fn)
+			}
+		}
+		if name == "SAME_CURRENCY" && (len(args) != 2 || fn["result"] != "boolean") {
+			t.Fatal(fn)
+		}
 		if name == "MIN" || name == "MAX" {
 			size++
 			kinds, ok := fn["resultByKind"].(map[string]any)

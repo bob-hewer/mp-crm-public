@@ -52,6 +52,9 @@ func (s *FileStore) CommitFile(ctx context.Context, f storage.File) (bool, error
 		if err != nil {
 			return fileStoreError(err)
 		}
+		if _, err = tx.Exec(ctx, `DELETE FROM mpcrm_filestore.pending_uploads WHERE id=$1`, f.ID); err != nil {
+			return err
+		}
 		switch {
 		case !f.PrimaryReady:
 			first, err = enqueueFileRepair(ctx, tx, f, f.PrimaryID)

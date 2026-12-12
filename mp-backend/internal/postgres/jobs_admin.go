@@ -81,10 +81,10 @@ func (r *JobRepository) Statistics(ctx context.Context) ([]jobs.Stats, error) {
 	rows, err := r.db.Query(ctx, `WITH counts AS (SELECT g.id,
  count(j.id) FILTER(WHERE j.state='queued' OR (j.state='running' AND j.lease_until<=statement_timestamp())) queued,
  count(j.id) FILTER(WHERE j.state='running' AND j.lease_until>statement_timestamp()) running,
- count(j.id) FILTER(WHERE j.state='succeeded') succeeded,count(j.id) FILTER(WHERE j.state='failed') failed,
+ count(j.id) FILTER(WHERE j.state='succeeded') succeeded,count(j.id) FILTER(WHERE j.state='failed') failed,count(j.id) FILTER(WHERE j.state='canceled') canceled,
  min(j.created_at) FILTER(WHERE j.state='queued' OR (j.state='running' AND j.lease_until<=statement_timestamp())) oldest
  FROM mpcrm_jobs.groups g LEFT JOIN mpcrm_jobs.jobs j ON j.group_id=g.id GROUP BY g.id)
- SELECT id,queued,running,succeeded,failed,oldest,coalesce(floor(extract(epoch FROM statement_timestamp()-oldest))::bigint,0) FROM counts ORDER BY id`)
+ SELECT id,queued,running,succeeded,failed,canceled,oldest,coalesce(floor(extract(epoch FROM statement_timestamp()-oldest))::bigint,0) FROM counts ORDER BY id`)
 
 	if err != nil {
 		return nil, err
@@ -99,7 +99,7 @@ func (r *JobRepository) ListJobs(ctx context.Context, f jobs.Filter) ([]jobs.Job
 		f.Limit = 50
 	}
 	switch f.State {
-	case "", "queued", "running", "failed", "succeeded":
+	case "", "queued", "running", "failed", "succeeded", "canceled":
 	default:
 		return nil, jobs.ErrInvalid
 	}

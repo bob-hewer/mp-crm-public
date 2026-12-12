@@ -17,11 +17,11 @@ type numericValue struct {
 }
 
 func numberValue(v Value) (numericValue, error) {
-	if v.Kind != "integer" && v.Kind != "decimal" {
-		return numericValue{}, records.ErrInvalid
-	}
 	if v.Inaccessible {
 		return numericValue{hidden: true}, nil
+	}
+	if !formula.NumericKind(v.Kind) {
+		return numericValue{}, records.ErrInvalid
 	}
 	if v.Data == nil {
 		return numericValue{number: decimal.Zero, null: true}, nil
@@ -56,11 +56,14 @@ func compareKind(kind string) string {
 	return kind
 }
 
-func evaluateFormulaCondition(condition *Node, resolve func(string) (Value, error)) (Truth, error) {
+func (env Environment) evaluateFormulaCondition(condition *Node, resolve func(string) (Value, error)) (Truth, error) {
 	left, right := condition.Operands()
 	a, err := evaluateFormula(left, resolve)
 	if err != nil {
 		return Unknown, err
+	}
+	if a.Inaccessible && a.Kind == "" {
+		return Unknown, nil
 	}
 	kind := compareKind(a.Kind)
 	if condition.Op == "isNull" {
@@ -75,12 +78,15 @@ func evaluateFormulaCondition(condition *Node, resolve func(string) (Value, erro
 	var b Value
 	if right != nil {
 		b, err = evaluateFormula(right, resolve)
+		if err == nil && b.Inaccessible && b.Kind == "" {
+			return Unknown, nil
+		}
 		if err == nil {
 			err = Validate(condition.Op, kind, compareKind(b.Kind))
 		}
 	} else {
 		b.Kind = kind
-		b.Data, err = Literal(condition.Op, kind, condition.Value)
+		b.Data, err = env.Literal(condition.Op, kind, condition.Value)
 	}
 	if err != nil {
 		return Unknown, err
@@ -116,7 +122,7 @@ func evaluateFormula(f *Formula, resolve func(string) (Value, error)) (Value, er
 		return Value{Kind: "decimal", Data: f.Number}, nil
 	case "field", "source":
 		return resolveValue(f, resolve)
-	case "+", "-", "*":
+	case "+", "-", "*", "/", "eq", "ne", "lt", "lte", "gt", "gte":
 	default:
 		return Value{}, records.ErrInvalid
 	}
@@ -144,7 +150,23 @@ func evaluateFormula(f *Formula, resolve func(string) (Value, error)) (Value, er
 			result.Data = a.number.Sub(b.number)
 		case "*":
 			result.Data = a.number.Mul(b.number)
+		case "/":
+			if b.number.IsZero() {
+				return Value{}, ErrDivisionByZero
+			}
+			result.Data = a.number.DivRound(b.number, DivisionScale)
+		default:
+			// A bare null is distinct from numeric zero, even inside IF.
+			var compared Truth
+			if a.null || b.null {
+				compared = compareNull(f.Op, a.null, b.null)
+			} else {
+				compared, err = compareTruth(f.Op, a.number.Cmp(b.number))
+			}
+			return Value{Kind: "boolean", Data: compared == True}, err
 		}
+	} else if f.Op != "+" && f.Op != "-" && f.Op != "*" && f.Op != "/" {
+		result.Kind = "boolean"
 	}
 	return result, nil
 }

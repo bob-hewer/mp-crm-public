@@ -237,3 +237,22 @@ func (m *SessionManager) Logout(ctx context.Context, token string) error {
 	_, err := whileReady(m, func() (struct{}, error) { return struct{}{}, m.logout(ctx, token) })
 	return err
 }
+
+// CheckSession verifies an open socket without counting a server wake-up
+// as user activity. In particular a sliding session can still expire.
+func (m *SessionManager) CheckSession(ctx context.Context, token string) (Session, error) {
+	return whileReady(m, func() (Session, error) {
+		if !validToken(token) || m.repo == nil {
+			return Session{}, ErrInvalidCredential
+		}
+		d, _ := digest(token)
+		row, err := m.repo.Find(ctx, d)
+		if err != nil {
+			return Session{}, err
+		}
+		if err = validateRecord(row, d, m.now()); err != nil {
+			return Session{}, err
+		}
+		return Session{Principal: Principal{SubjectID: row.SubjectID}, CSRFToken: row.CSRFToken}, nil
+	})
+}

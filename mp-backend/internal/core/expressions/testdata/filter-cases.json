@@ -1,5 +1,8 @@
 {
   "inputs": {
+    "costCurrency": {"kind":"text","data":"USD"},
+    "priceCurrency": {"kind":"text","data":"EUR"},
+    "emptyCurrency": {"kind":"text","data":null},
     "parentType": {"kind":"objectType","data":"Order"},
     "linksParentTypes": {"kind":"objectType[]","data":["Project","Payment"]},
     "title": {"kind":"text","data":"Alpha"},
@@ -18,6 +21,13 @@
     "emptyDeals.price": {"kind":"decimal[]","data":[]}
   },
   "cases": [
+    {"filter":{"expr":"IF(qty > 0, price / qty, 1 / 0)","op":"eq","value":"0.033333333333333333333333"},"expected":"true"},
+    {"filter":{"expr":"IF(enabled, 1 / 3 * 3, privateCost)","op":"eq","value":"0.999999999999999999999999"},"expected":"true"},
+    {"filter":{"expr":"IF(privateCost = 0, 1 / 0, 2 / 0)","op":"isNull"},"expected":"unknown"},
+    {"filter":{"expr":"IF(qty = 0, 1 / 0, privateCost)","op":"eq","value":"0"},"expected":"unknown"},
+    {"filter":{"expr":"SAME_CURRENCY(costCurrency, priceCurrency)","op":"eq","value":false},"expected":"true"},
+    {"filter":{"expr":"SAME_CURRENCY(emptyCurrency, priceCurrency)","op":"isNull"},"expected":"true"},
+    {"filter":{"expr":"IF(SAME_CURRENCY(costCurrency, costCurrency), price, 0)","op":"eq","value":"0.1"},"expected":"true"},
     {"filter":{"field":"parentType","op":"oneOf","value":["Order","Payment"]},"expected":"true"},
     {"filter":{"field":"linksParentTypes","op":"contains","value":"Payment"},"expected":"true"},
     {"filter":{"field":"parentType","op":"notOneOf","value":{"field":"linksParentTypes"}},"expected":"true"},

@@ -182,7 +182,7 @@ In a text template, a Numerator tag can appear alongside ordinary text and field
 
 The [existing reservation lifecycle](FIELDS.md) describes the creation draft, reuse on repeated previews and consumption on save. The [existing Expression state](#expression-templates) retains the assigned number across supported rebuilds. Keep allocation out of query planning, validation, previews and client-side recalculation. A client must never generate the next number from the visible list of records.
 
-The [Go query functions](QUERY_FILTERS_GO.md#functions-and-aggregation) evaluate typed comparisons. They do not allocate sequence numbers. The Numerator input contract concerns that subsequent integration. It imposes no specific tag appearance or text encoding on the editor.
+The [Go generator](GO_GENERATED_VALUES.md) binds a named tag to the same numeric value for direct text insertion and arithmetic. The [Go query functions](QUERY_FILTERS_GO.md#functions-and-aggregation) evaluate typed comparisons without allocating numbers.
 
 ## Computed fields in Go
 

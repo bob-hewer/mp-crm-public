@@ -66,6 +66,7 @@ Opening an interactive creation form assigns the record UUID and reserves any
 published UUID field, Numerator and Expression sequence values. The reservation
 belongs to the authenticated actor, object and draft UUID, separate from saved
 records. A repeated request returns the same allocations. Saving uses and clears
-the reservation in the record transaction. Cancelling removes the draft
-reservation and leaves a gap in its sequences. Imports and clients without a
-reservation allocate in the creation transaction.
+the reservation in the record transaction. In the Python backend cancelling
+leaves a gap. The [Go generator](GO_GENERATED_VALUES.md) returns cancelled and
+expired numbers for reuse. Imports and clients without a reservation allocate
+in the creation transaction.

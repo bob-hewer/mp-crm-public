@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"mpcrm/internal/core/access"
+	"mpcrm/internal/core/document"
 	"mpcrm/internal/core/expressions"
 	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
@@ -118,6 +119,9 @@ func (t *recordTx) describeRecordField(object, key string, attrs []metadata.Attr
 	}
 	f, ft, _ := t.cat.RecordField(object, key)
 	out.Type, out.Component, out.Relation = f.Type, ft.Component, ft.Relation
+	if f.Type == "rich_text" {
+		out.Document = document.Describe()
+	}
 	out.Multiple = ft.Collection || ft.Relation == "many" || ft.Relation == "parents"
 	if ft.Relation != "" {
 		for _, target := range t.cat.RelationTargets(object, key) {

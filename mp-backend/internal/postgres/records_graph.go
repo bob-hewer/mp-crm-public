@@ -380,6 +380,9 @@ func (g *recordGraph) planRelations(edits ...records.MembershipEdit) (relationPl
 func (g *recordGraph) writePlanned(edits ...records.MembershipEdit) error {
 	plan, err := g.planRelations(edits...)
 	if err == nil {
+		err = g.captureHistory(plan.touched)
+	}
+	if err == nil {
 		err = g.releaseTrashedOwners(plan)
 	}
 	if err != nil {
@@ -409,6 +412,9 @@ func (g *recordGraph) writePlanned(edits ...records.MembershipEdit) error {
 	if err := g.writeRecords(); err != nil {
 		return err
 	}
+	if err := g.writeGenerated(); err != nil {
+		return err
+	}
 	for b, owners := range plan.fks {
 		if err := g.writeFKs(b, owners, plan.submitted); err != nil {
 			return err
@@ -424,6 +430,9 @@ func (g *recordGraph) writePlanned(edits ...records.MembershipEdit) error {
 		return err
 	}
 	if err := g.checkRelationMutations(false); err != nil {
+		return err
+	}
+	if err := g.bindFiles(false); err != nil {
 		return err
 	}
 	if err := g.verifyMembership(plan.deltas); err != nil {

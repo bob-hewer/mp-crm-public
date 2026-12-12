@@ -48,7 +48,7 @@ func NewStorageRouter(keys APIKeys, repo *recordhttp.Handler, storage httpapi.Pu
 	})
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if method, action, ok := storage.Match(r.URL.Path, responses); ok {
-			if r.Method != method {
+			if !slices.Contains(strings.Split(method, ", "), r.Method) {
 				w.Header().Set("Allow", method)
 				writeError(w, 405, "METHOD_NOT_ALLOWED", "Method not allowed.")
 				return

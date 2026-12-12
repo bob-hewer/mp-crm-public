@@ -9,6 +9,7 @@ import (
 	"mime"
 	"net/http"
 
+	"mpcrm/internal/core/jobs"
 	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
 	"mpcrm/internal/iam"
@@ -20,6 +21,10 @@ import (
 type Metadata interface {
 	View(context.Context) (metadata.ManagerView, error)
 	SubmitAs(ctx context.Context, actor iam.Principal, expectedRevision string, objects map[string]json.RawMessage, retypes ...metadata.RetypeConfirmation) (string, error)
+}
+
+type backgroundMetadata interface {
+	QueueAs(context.Context, iam.Principal, string, map[string]json.RawMessage) (jobs.Job, error)
 }
 
 func (rt *Router) adminMetadata(w http.ResponseWriter, r *http.Request) {
@@ -65,6 +70,20 @@ func (rt *Router) adminMetadata(w http.ResponseWriter, r *http.Request) {
 	}
 	change, ok := readMetadataChange(w, r)
 	if !ok {
+		return
+	}
+	if change.background {
+		provider, ok := rt.metadataProvider.(backgroundMetadata)
+		if !ok || rt.jobs.Repository == nil {
+			reject(w, 503, "metadata_unavailable")
+			return
+		}
+		job, err := provider.QueueAs(r.Context(), session.Principal, change.revision, change.objects)
+		if err != nil {
+			metadataError(w, err, change.objects)
+			return
+		}
+		jobAccepted(w, job)
 		return
 	}
 	revision, err := rt.metadataProvider.SubmitAs(r.Context(), session.Principal, change.revision, change.objects, change.retypes...)
@@ -124,9 +143,10 @@ func validMetadataRevision(s string) bool {
 const maxMetadataChangeBytes = 1 << 20
 
 type metadataChange struct {
-	revision string
-	objects  map[string]json.RawMessage
-	retypes  []metadata.RetypeConfirmation
+	background bool
+	revision   string
+	objects    map[string]json.RawMessage
+	retypes    []metadata.RetypeConfirmation
 }
 
 func readMetadataChange(w http.ResponseWriter, r *http.Request) (metadataChange, bool) {
@@ -149,6 +169,15 @@ func readMetadataChange(w http.ResponseWriter, r *http.Request) (metadataChange,
 	// The envelope and its objects map add two levels to each standalone definition.
 	body, err := jsonutil.ParseObjectWithDepth(data, jsonutil.MaxDepth+2)
 	_, hasRetypes := body["retypes"]
+	if background, exists := body["background"]; exists {
+		enabled, ok := background.(bool)
+		if !ok || enabled && hasRetypes {
+			reject(w, 400, "invalid_metadata_request")
+			return out, false
+		}
+		out.background = enabled
+		delete(body, "background")
+	}
 	if err != nil || (!hasRetypes && len(body) != 2) || (hasRetypes && len(body) != 3) {
 		reject(w, 400, "invalid_metadata_request")
 		return out, false

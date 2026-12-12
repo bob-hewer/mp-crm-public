@@ -14,7 +14,7 @@ import (
 // Generate the same input tree as a JSON client. Literals are JSON tokens,
 // including strings with escapes and numbers with their original precision.
 
-var filterToken = regexp.MustCompile(`^(?:` + formula.PathToken + `|"(?:[^"\\]|\\.)*"|-?[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?|==|!=|<=|>=|[=()<>\[\],])`)
+var filterToken = regexp.MustCompile(`^(?:\$context\.[a-z]+|` + formula.PathToken + `|"(?:[^"\\]|\\.)*"|-?[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?|==|!=|<=|>=|[=()<>\[\],])`)
 
 var textOperators = map[string]string{
 	"==": "eq", "=": "eq", "!=": "ne", ">": "gt", ">=": "gte", "<": "lt", "<=": "lte",
@@ -146,6 +146,9 @@ func (p *filterText) operand(types bool) (any, error) {
 	}
 	token := p.token
 	p.advance()
+	if key, ok := strings.CutPrefix(token, "$context."); ok {
+		return map[string]any{"context": key}, nil
+	}
 	if source, ok := strings.CutPrefix(token, "$source."); ok {
 		return map[string]any{"source": source}, nil
 	}

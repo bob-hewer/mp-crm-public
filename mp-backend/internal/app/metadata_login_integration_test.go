@@ -395,12 +395,15 @@ func TestBrowserAdministratorPublishesDurableMetadata(t *testing.T) {
 		if len(own.Items) != 1 || own.Items[0].ID != created.ID || len(other.Items) != 0 {
 			t.Fatalf("unexpected group-scoped lists: creator=%v peer=%v", own.Items, other.Items)
 		}
+		testLiveUpdates(t, admin, creator, peer, created)
 	})
 	t.Run("theme defaults and personal preferences", func(t *testing.T) {
 		admin, member := *browser, *browser
 		admin.t, member.t = t, t
 		admin.client = &http.Client{Jar: jar, Timeout: 10 * time.Second}
 		testBrowserThemes(t, admin, member)
+		testBrowserPush(t, admin, member)
+		testBrowserProfiles(t, admin, member)
 	})
 	t.Run("delegated administrative settings", func(t *testing.T) {
 		admin, member := *browser, *browser

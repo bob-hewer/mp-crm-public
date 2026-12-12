@@ -30,12 +30,12 @@ func TestPasswordAndLoginPolicy(t *testing.T) {
 		t.Fatal(err)
 	}
 	second, _ := HashPassword(t.Context(), pw)
-	good, err := verifyPassword(t.Context(), pw, first)
-	bad, badErr := verifyPassword(t.Context(), strings.TrimSpace(pw), first)
+	good, err := VerifyPassword(t.Context(), pw, first)
+	bad, badErr := VerifyPassword(t.Context(), strings.TrimSpace(pw), first)
 	if first == second || err != nil || badErr != nil || !good || bad {
 		t.Fatal("incorrect verifier behavior")
 	}
-	if ok, err := verifyPassword(t.Context(), pw, "$argon2id$v=19$m=4294967295,t=2,p=1$abcd$bad"); err != nil || ok {
+	if ok, err := VerifyPassword(t.Context(), pw, "$argon2id$v=19$m=4294967295,t=2,p=1$abcd$bad"); err != nil || ok {
 		t.Fatal("accepted invalid costs")
 	}
 }
@@ -96,6 +96,10 @@ func (s *testLoginStore) LoginIPAllowed(_ context.Context, ip netip.Addr) error 
 		return s.allowed(ip)
 	}
 	return nil
+}
+func (s *testLoginStore) AttemptPasswordLogin(ctx context.Context, ip netip.Addr, name string, verify func(string, string) (bool, error)) (VerifiedLogin, error) {
+	id, err := s.AttemptLogin(ctx, ip, name, verify)
+	return VerifiedLogin{SubjectID: id, Version: 1}, err
 }
 func (s *testLoginStore) AttemptLogin(_ context.Context, ip netip.Addr, name string, verify func(string, string) (bool, error)) (string, error) {
 	if s.attempting != nil {

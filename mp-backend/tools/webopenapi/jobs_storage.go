@@ -10,7 +10,7 @@ func jobAndStorageSchemas() map[string]obj {
 	nullableTime := obj{"type": []string{"string", "null"}, "format": "date-time"}
 	purpose := obj{"enum": []string{"files", "backups", "logs"}}
 	adapter := obj{"enum": []string{"local", "s3", "webdav", "google_drive", "yandex_disk"}}
-	state := obj{"enum": []string{"queued", "running", "succeeded", "failed"}}
+	state := obj{"enum": []string{"queued", "running", "succeeded", "failed", "canceled"}}
 	dt := obj{"type": "string", "format": "date-time"}
 	batch := obj{"type": "integer", "minimum": 1, "maximum": 100, "default": 50}
 	object := func(props obj, required ...string) obj {
@@ -69,7 +69,7 @@ func jobAndStorageSchemas() map[string]obj {
 		"JobGroupSettings":  object(obj{"cron": stringType, "timezone": stringType, "enabled": boolean}, "cron", "enabled"),
 		"JobGroup":          object(obj{"id": stringType, "cron": stringType, "timezone": stringType, "enabled": boolean, "queues": count, "nextRun": nullableTime}, "id", "cron", "timezone", "enabled", "queues", "nextRun"),
 		"JobQueue":          object(obj{"id": uuid, "group": stringType, "jobId": uuid}, "id", "group"),
-		"JobStatistics":     object(obj{"group": stringType, "queued": count, "running": count, "succeeded": count, "failed": count, "oldestAgeSeconds": count, "oldestQueuedAt": dt}, "group", "queued", "running", "succeeded", "failed", "oldestAgeSeconds"),
+		"JobStatistics":     object(obj{"group": stringType, "queued": count, "running": count, "succeeded": count, "failed": count, "canceled": count, "oldestAgeSeconds": count, "oldestQueuedAt": dt}, "group", "queued", "running", "succeeded", "failed", "canceled", "oldestAgeSeconds"),
 		"JobRun":            summary(false),
 		"OwnedJobRun":       summary(true),
 		"ImportRowFailure": object(obj{
@@ -116,7 +116,7 @@ func addJobOrStorageSuccess(r endpoint, success obj) {
 		schema = "JobSchedule"
 		list = r.method == "GET"
 	case "/jobs/imports", "/jobs/exports":
-		schema = "JobRun"
+		schema = "OwnedJobRun"
 		success["headers"] = obj{"Location": obj{"description": "Path to the owner's run summary", "schema": obj{"type": "string", "format": "uri-reference"}}}
 	case "/jobs":
 		schema = "OwnedJobRun"

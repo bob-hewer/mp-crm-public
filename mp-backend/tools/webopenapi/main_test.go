@@ -18,7 +18,7 @@ func TestWebContract(t *testing.T) {
 		t.Fatal(err)
 	}
 	paths := doc["paths"].(obj)
-	for _, p := range []string{"/expressions/functions", "/iam/auth", "/admin/metadata", "/admin/acl/{object}", "/admin/acl/roles/{key}", "/jobs/imports", "/admin/storage/assignments/{purpose}", "/records/{object}/drafts/{id}/save"} {
+	for _, p := range []string{"/attachments", "/attachments/{id}", "/attachments/{id}/crop", "/attachments/{id}/info", "/profile/avatar", "/profile/avatar/{id}", "/documents/convert", "/expressions/functions", "/iam/auth", "/admin/metadata", "/admin/acl/{object}", "/admin/acl/roles/{key}", "/jobs/imports", "/admin/storage/assignments/{purpose}", "/records/{object}/drafts/{id}/save"} {
 		if paths["/api/web"+p] == nil {
 			t.Fatalf("missing %s", p)
 		}
@@ -34,6 +34,15 @@ func TestWebContract(t *testing.T) {
 	if dump(op("/iam/register", "post")["security"]) != "[]" || !strings.Contains(dump(op("/iam/login", "post")["security"]), "challenge") {
 		t.Fatal("incorrect login boundary")
 	}
+	if dump(op("/iam/password/reset", "post")["security"]) != "[]" {
+		t.Fatal("reset key redemption requires a session")
+	}
+	for _, path := range []string{"/iam/session/rotate", "/iam/password/change", "/iam/sessions/revoke", "/admin/iam/accounts/{id}/block", "/admin/iam/accounts/{id}/password-reset"} {
+		auth := dump(op(path, "post")["security"])
+		if !strings.Contains(auth, "session") || !strings.Contains(auth, "csrf") {
+			t.Fatalf("missing browser credential checks %s", path)
+		}
+	}
 	if !strings.Contains(dump(op("/records/{object}/drafts/{id}/save", "post")), "SaveDraft") || !strings.Contains(dump(op("/admin/acl/{object}", "put")["requestBody"]), "ObjectPolicy") {
 		t.Fatal("missing mutation schemas")
 	}
@@ -47,6 +56,26 @@ func TestWebContract(t *testing.T) {
 		}
 	}
 	schemas := doc["components"].(map[string]map[string]obj)["schemas"]
+	for _, endpoint := range profileEndpoints() {
+		operation := op(endpoint.path, strings.ToLower(endpoint.method))
+		if endpoint.method != "GET" && (dump(operation["security"]) != `[{"csrf":[],"session":[]}]` || !strings.Contains(dump(operation["responses"]), "409")) {
+			t.Fatal(operation)
+		}
+	}
+	for _, name := range []string{"Profile", "ProfileChange", "IssuedInvitation", "InvitationRequest"} {
+		if schemas[name] == nil {
+			t.Errorf("missing profile contract %s", name)
+		}
+	}
+	conversion := op("/documents/convert", "post")
+	if dump(conversion["security"]) != `[{"csrf":[],"session":[]}]` || !strings.Contains(dump(conversion["responses"]), "DocumentConversion") {
+		t.Fatal(conversion)
+	}
+	for _, name := range []string{"DocumentConversion", "DocumentConversionInput", "Document", "DocumentNode", "DocumentMark", "DocumentSchema"} {
+		if schemas[name] == nil {
+			t.Errorf("missing document contract %s", name)
+		}
+	}
 	var public struct {
 		Components struct{ Schemas map[string]obj }
 	}

@@ -576,6 +576,527 @@
         }
       }
     },
+    "/api/v1/attachments": {
+      "post": {
+        "operationId": "stageAttachment",
+        "summary": "Stage an upload for a record field",
+        "security": [
+          {
+            "apiKeyBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "in": "query",
+            "name": "object",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "in": "query",
+            "name": "field",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "in": "query",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "in": "query",
+            "name": "recordId",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "$ref": "#/components/responses/Attachment"
+          },
+          "400": {
+            "description": "Invalid file input",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Missing file or record grant",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "File unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflicting binding",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Upload over limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Unsupported body",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Storage unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/attachments/{id}": {
+      "get": {
+        "operationId": "downloadAttachment",
+        "summary": "Download bytes with current file and record access",
+        "security": [
+          {
+            "apiKeyBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/FileBytes"
+          },
+          "400": {
+            "description": "Invalid file input",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Missing file or record grant",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "File unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflicting binding",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Storage unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "discardAttachment",
+        "summary": "Cancel an unbound upload",
+        "security": [
+          {
+            "apiKeyBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Staging canceled"
+          },
+          "400": {
+            "description": "Invalid file input",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Missing file or record grant",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "File unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflicting binding",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Storage unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/attachments/{id}/info": {
+      "get": {
+        "operationId": "attachmentInfo",
+        "summary": "Read metadata and saved crop",
+        "security": [
+          {
+            "apiKeyBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Attachment"
+          },
+          "400": {
+            "description": "Invalid file input",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Missing file or record grant",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "File unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflicting binding",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Storage unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/attachments/{id}/crop": {
+      "post": {
+        "operationId": "recropAttachment",
+        "summary": "Render a replacement crop using original pixels",
+        "security": [
+          {
+            "apiKeyBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Attachment"
+          },
+          "400": {
+            "description": "Invalid file input",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Missing file or record grant",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "File unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflicting binding",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Upload over limit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Unsupported body",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Storage unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ImageCrop"
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/storage/{purpose}": {
       "post": {
         "operationId": "uploadFile",
@@ -2083,10 +2604,162 @@
         "format": "int64",
         "minimum": 1
       },
+      "Document": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "schemaVersion",
+          "doc"
+        ],
+        "properties": {
+          "schemaVersion": {
+            "type": "integer",
+            "const": 1
+          },
+          "doc": {
+            "$ref": "#/components/schemas/DocumentNode",
+            "properties": {
+              "type": {
+                "const": "doc"
+              }
+            },
+            "required": [
+              "content"
+            ]
+          }
+        },
+        "description": "Canonical rich_text value. Only declared parent-child combinations and type-specific attributes are accepted. See the document contract in FIELD_VALUES_GO.md.",
+        "example": {
+          "schemaVersion": 1,
+          "doc": {
+            "type": "doc",
+            "content": [
+              {
+                "type": "paragraph",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "Hello"
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      },
+      "DocumentNode": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "type"
+        ],
+        "properties": {
+          "type": {
+            "enum": [
+              "doc",
+              "paragraph",
+              "heading",
+              "blockquote",
+              "codeBlock",
+              "horizontalRule",
+              "bulletList",
+              "orderedList",
+              "taskList",
+              "listItem",
+              "taskItem",
+              "text",
+              "hardBreak",
+              "mention"
+            ]
+          },
+          "attrs": {
+            "type": "object",
+            "description": "Type-specific attributes only. Heading requires level 1..6. Mention requires a canonical UUID."
+          },
+          "text": {
+            "type": "string",
+            "minLength": 1
+          },
+          "marks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DocumentMark"
+            }
+          },
+          "content": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DocumentNode"
+            }
+          }
+        }
+      },
+      "DocumentMark": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "type"
+        ],
+        "properties": {
+          "type": {
+            "enum": [
+              "bold",
+              "code",
+              "italic",
+              "link",
+              "strike",
+              "underline"
+            ]
+          },
+          "attrs": {
+            "type": "object",
+            "description": "Links take an HTTP(S) or record URL and restricted presentation attributes."
+          }
+        }
+      },
+      "DocumentSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "schemaVersion",
+          "nodes",
+          "marks",
+          "maxBytes",
+          "maxDepth",
+          "maxNodes"
+        ],
+        "properties": {
+          "schemaVersion": {
+            "type": "integer",
+            "const": 1
+          },
+          "nodes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "marks": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "maxBytes": {
+            "type": "integer"
+          },
+          "maxDepth": {
+            "type": "integer"
+          },
+          "maxNodes": {
+            "type": "integer"
+          }
+        }
+      },
       "RecordValues": {
         "type": "object",
         "additionalProperties": true,
-        "description": "Properties are determined by the published object and the credential. Singular fields use flat attribute names such as amountValue, amountCurrency, payerId and payerParentType. Multiple compound fields are arrays of items, for example contacts containing id and name. Title attributes and names in relation items are server outputs. Submit only the relation ID and, for polymorphic links, its parent type."
+        "description": "Properties are determined by the published object and the credential. A rich_text field accepts a Document value or null when optional. Singular fields use flat attribute names such as amountValue, amountCurrency, payerId and payerParentType. Multiple compound fields are arrays of items, for example contacts containing id and name. Title attributes and names in relation items are server outputs. Submit only the relation ID and, for polymorphic links, its parent type."
       },
       "Record": {
         "type": "object",
@@ -2378,6 +3051,168 @@
           }
         }
       },
+      "ImageCrop": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "x",
+          "y",
+          "width",
+          "height"
+        ],
+        "properties": {
+          "x": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 8191
+          },
+          "y": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 8191
+          },
+          "width": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 8192
+          },
+          "height": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 8192
+          }
+        }
+      },
+      "ImageVariant": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "width",
+          "height"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "width": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 8192
+          },
+          "height": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 8192
+          }
+        }
+      },
+      "ImageInfo": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "format",
+          "width",
+          "height",
+          "crop",
+          "small",
+          "preview"
+        ],
+        "properties": {
+          "format": {
+            "enum": [
+              "png",
+              "jpeg",
+              "webp"
+            ]
+          },
+          "width": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 8192
+          },
+          "height": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 8192
+          },
+          "crop": {
+            "$ref": "#/components/schemas/ImageCrop"
+          },
+          "small": {
+            "$ref": "#/components/schemas/ImageVariant"
+          },
+          "preview": {
+            "$ref": "#/components/schemas/ImageVariant"
+          }
+        }
+      },
+      "ImageValue": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "image"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "image": {
+            "$ref": "#/components/schemas/ImageInfo"
+          }
+        }
+      },
+      "Attachment": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "name",
+          "size",
+          "sha256"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "size": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "value": {
+            "$ref": "#/components/schemas/ImageValue"
+          }
+        }
+      },
+      "QueryContext": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["context"],
+        "properties": {
+          "context": {"enum": ["actor", "today", "now"]},
+          "timeZone": {"type":"string","minLength":1,"maxLength":96,"description":"IANA time zone for today. Default UTC."}
+        },
+        "if": {"required":["timeZone"]},
+        "then": {"properties":{"context":{"const":"today"}}},
+        "description":"Trusted subject UUID, calendar date or instant for one evaluation."
+      },
       "QueryFilter": {
         "description": "Up to 64 nodes, depth 10 and 16 KiB. Paths support two relation hops and at most eight distinct joins. Qualify polymorphic hops as owner:Company.name.",
         "oneOf": [
@@ -2478,7 +3313,8 @@
                       "source"
                     ],
                     "description": "Resolve an operand from the stored record identified by the top-level source."
-                  }
+                  },
+                  {"$ref":"#/components/schemas/QueryContext"}
                 ]
               }
             },
@@ -2497,8 +3333,10 @@
             "then": {
               "properties": {
                 "value": {
-                  "type": "string",
-                  "format": "uuid"
+                  "oneOf": [
+                    {"type":"string","format":"uuid"},
+                    {"$ref":"#/components/schemas/QueryContext","properties":{"context":{"const":"actor"}}}
+                  ]
                 },
                 "field": {
                   "pattern": "^[a-z][a-zA-Z0-9]{0,127}(?::[A-Z][a-zA-Z0-9]{0,127})?$"
@@ -2871,7 +3709,7 @@
         "type": "string",
         "minLength": 1,
         "pattern": "\\S",
-        "description": "A typed scalar operand composed of field and $source paths, base-ten literals, function calls, +, -, *, parentheses and unary minus. GET /expressions/functions under the current API prefix lists signatures and examples. Use {qty} and {$source.limit} to delimit paths. Bare and square-bracketed paths are also accepted here. One pair of {{ }} may enclose the entire expression. Maximum 31 nodes, 16 leaves and depth 10 per operand. Nodes count toward the filter budget.",
+        "description": "A typed scalar operand composed of field and $source paths, base-ten literals, function calls, +, -, *, /, parentheses, unary minus and numeric comparisons (=, !=, <, <=, >, >=). Division rounds to 24 fractional digits, ties away from zero. Use IF to guard a zero or null denominator. GET /expressions/functions under the current API prefix lists signatures and examples. Use {qty} and {$source.limit} to delimit paths. Bare and square-bracketed paths are also accepted here. One pair of {{ }} may enclose the entire expression. Maximum 31 nodes, 16 leaves and depth 10 per operand. Nodes count toward the filter budget.",
         "examples": [
           "qty * price",
           "$source.limit - used",
@@ -2984,6 +3822,12 @@
                 "sql"
               ]
             }
+          },
+          "resultArgument": {
+            "type": "integer",
+            "minimum": 1,
+            "default": 1,
+            "description": "One-based argument whose kind selects a resultByKind override."
           },
           "resultByKind": {
             "type": "object",
@@ -3147,6 +3991,9 @@
         "type": "object",
         "additionalProperties": false,
         "properties": {
+          "document": {
+            "$ref": "#/components/schemas/DocumentSchema"
+          },
           "type": {
             "type": "string"
           },
@@ -3432,6 +4279,7 @@
                   "source"
                 ]
               },
+              {"$ref":"#/components/schemas/QueryContext"},
               {
                 "$ref": "#/components/schemas/QueryExpressionValue"
               }
@@ -3925,7 +4773,8 @@
               "queued",
               "running",
               "succeeded",
-              "failed"
+              "failed",
+              "canceled"
             ]
           },
           "total": {
@@ -4719,6 +5568,16 @@
           "application/json": {
             "schema": {
               "$ref": "#/components/schemas/ErrorResponse"
+            }
+          }
+        }
+      },
+      "Attachment": {
+        "description": "Attachment metadata. A staged upload has expiresAt. Store the complete value object in an image field or just the file ID in an attachments array.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Attachment"
             }
           }
         }

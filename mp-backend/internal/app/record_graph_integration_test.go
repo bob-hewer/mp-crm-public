@@ -306,6 +306,11 @@ func checkNumericQuery(t *testing.T, client recordHTTPFixture) {
 	if len(precise.Items) != 1 || precise.Items[0].ID != first.Items[0].ID {
 		t.Fatal(precise)
 	}
+	var divided records.QueryPage
+	client.call("POST", path+"/query", body{"filter": body{"expr": "price / qty", "op": "eq", "value": "2.625"}}, 200, &divided)
+	if len(divided.Items) != 1 || divided.Items[0].ID != first.Items[0].ID {
+		t.Fatal(divided)
+	}
 	var called records.QueryPage
 	client.call("POST", path+"/query", body{
 		"source":    source,
@@ -328,7 +333,7 @@ func checkNumericQuery(t *testing.T, client recordHTTPFixture) {
 		{"expr": "ROUND(price, 25)", "op": "gt", "value": 0},
 		{"expr": "ABS(name)", "op": "gt", "value": 0},
 		{"expr": "UNKNOWN(price)", "op": "gt", "value": 0},
-		{"expr": "qty / price", "op": "gt", "value": 0},
+		{"expr": "qty / name", "op": "gt", "value": 0},
 		{"expr": "qty + name", "op": "eq", "value": 0},
 		{"expr": "qty + 2", "op": "contains", "value": 1},
 		{"expr": "qty * price", "field": "qty", "op": "gt", "value": 0},
@@ -441,6 +446,7 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 	general := web.get("Role", core.GeneralRoleID)
 	var assigned records.Row
 	web.call("PUT", fmt.Sprintf("%s/%s/relations/users/User/%s?version=%d", web.recordsPath("Role"), general.ID, key.UserID, general.Version), nil, 200, &assigned)
+	checkQuoteExample(t, web, public)
 	for _, client := range []recordHTTPFixture{public, web} {
 		var info struct {
 			Revision, TitleField string
@@ -993,4 +999,48 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 		}
 	})
 
+}
+
+// The same JSON is consumable by browser contract tests. Real UUIDs,
+// versions and the installation revision come from the HTTP responses.
+func checkQuoteExample(t *testing.T, web, public recordHTTPFixture) {
+	t.Helper()
+	var example struct {
+		Objects              map[string]json.RawMessage
+		Tariff, Line, Change map[string]any
+		Expected             map[string]string
+	}
+	b, err := os.ReadFile("testdata/quote.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = json.Unmarshal(b, &example); err != nil || len(example.Expected) != 4 {
+		t.Fatal("invalid quote fixture", err)
+	}
+	const manager = "/api/web/admin/metadata"
+	var catalog struct{ Revision string }
+	web.call("GET", manager, nil, 200, &catalog)
+	web.call("POST", manager, map[string]any{"revision": catalog.Revision, "objects": example.Objects}, 200, nil)
+	var tariff, line records.Row
+	public.call("POST", public.recordsPath("RateCard"), map[string]any{"values": example.Tariff}, 201, &tariff)
+	example.Line["tariffId"] = tariff.ID
+	web.call("POST", web.recordsPath("QuoteLine"), map[string]any{"values": example.Line}, 201, &line)
+	if line.Values["captured"] != example.Tariff["price"] || line.Values["current"] != example.Tariff["price"] {
+		t.Fatalf("initial rate: %v", line.Values)
+	}
+	current := web.get("RateCard", tariff.ID)
+	web.call("PATCH", web.recordsPath("RateCard")+"/"+tariff.ID, map[string]any{"version": current.Version, "values": example.Change}, 200, nil)
+	for _, f := range []recordHTTPFixture{public, web} {
+		got := f.get("QuoteLine", line.ID)
+		if got.Values["tariffId"] != tariff.ID {
+			t.Fatal("wrong tariff reference")
+		}
+		for field, want := range example.Expected {
+			if got.Values[field] != want {
+				t.Errorf("%s.%s = %v, want %s", f.recordsPath("QuoteLine"), field, got.Values[field], want)
+			}
+		}
+	}
+	web.call("DELETE", web.recordsPath("QuoteLine")+"/"+line.ID+"?version="+fmt.Sprint(web.get("QuoteLine", line.ID).Version), nil, 204, nil)
+	public.call("GET", public.recordsPath("QuoteLine")+"/"+line.ID, nil, 404, nil)
 }

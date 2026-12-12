@@ -1,0 +1,37 @@
+# Go record history and live changes
+
+[Record commands](RECORDS.md#go-record-api) produce one committed change per affected identity per transaction. Two readers use the [history port](../../mp-backend/internal/core/records/history.go). The browser history route returns authorized differences for a single record. The live adapter uses IDs and versions to invalidate a card or list, then the client requests the current projection.
+
+## Commit boundary
+
+The PostgreSQL record transaction owns a [pending journal](../../mp-backend/internal/postgres/history_write.go). The graph captures addressed columns and relation endpoints before releasing any keys. Both ends of a paired link use the same physical membership as record reads. An incremental link edit reuses its complete graph baseline and the final membership read for the response, before row-level filtering. A subsequent edit within the transaction invalidates the final membership. The journal batches any remaining reads at commit. A changed materialized calculation contributes its old value from the calculation statement, including updates to other records. A successful set-based import registers all created rows. Its fallback discards the tentative state when rolling back the import savepoint. Lifecycle and merge operations include changed peers, cascades and redirects of inactive links.
+
+The first value survives subsequent edits in the same transaction. The final read follows all saves, calculations and rule checks. The journal drops unchanged values and uses the committed row version. Each change includes the initiating User, including API users and the system identity for automatic expiry. The version can advance even when there is no visible value difference. A trigger on a physical table would also observe temporary key releases and miss changes to inverse projections. New write paths must register their original values and changed identities before modifying them.
+
+The transaction enqueues any favorite notifications and appends the journal before returning control to PostgreSQL for commit. A failed operation, preview or discarded serialization attempt publishes nothing. A successful command replay reads its receipt without appending another event. Metadata publication and its initial materialization of new columns follow the catalog revision. Purely virtual results have no stored value history.
+
+Permanent purge removes that record's history and appends a value-free purge marker. This also applies to the source of a merge. A new draft with the same UUID has a new history. Earlier references from other records are suppressed using the target's latest purge marker. While a record exists, history has no automatic age limit. Backups therefore contain historical values even for fields now hidden. Large changed collections or text values increase the size of the transaction and the retained journal.
+
+## Browser history
+
+`GET /api/web/records/{object}/{id}/history` requires a human session and current `read` and `read_feed` grants for that row. The same row scopes apply in the trash. The [reader](../../mp-backend/internal/postgres/history_read.go) evaluates current metadata, field and attribute grants under both actions. It checks access to the author and linked targets again in that snapshot. Unavailable identities and historical display labels are omitted. An incompatible scalar after a field retype is omitted as well.
+
+The response contains `items` in descending `eventId` order and an optional `nextBefore`. Each item includes `object`, `id`, `version`, `eventId`, `action`, UTC `at`, and the `before` and `after` maps. The optional `actorId` requires access to the corresponding author identity. Maps use record attribute keys, group multiple values by item and retain only visible differences. An explicit clear can produce a null or empty list. A create has an empty `before`. Archive and delete both enter the trash and use `delete`. Lifecycle transitions can have empty maps. An update with no visible difference is omitted.
+
+| Query parameter | Meaning |
+| --- | --- |
+| `limit` | 1 through 100 visible entries, default 50. The 4 MiB item budget may end a page earlier. An oversized first item fails the request. |
+| `before` | Exclusive positive event ID from the previous page's `nextBefore`. Omit for the newest changes. |
+| `field` | Match a visible changed field or scalar attribute. |
+| `actorId` | Match a visible author UUID. |
+| `action` | Select `create`, `update`, `delete` or `restore`. A purge marker cannot be read as a record. |
+
+Filters combine by intersection. Pagination and field matching run on the projected differences. A hidden-only edit cannot produce a match or a continuation cursor. The reader scans bounded chunks to find the next visible item, so restrictive grants can require additional reads.
+
+## Live cursors
+
+[PostgreSQL](../../mp-backend/internal/postgres/history_events.go) keeps a durable event ID in the browser-safe integer range. Sequence allocation alone can leave a late commit behind a cursor already sent to a client. Writers acquire a transaction-scoped advisory lock immediately before the final append and use an identity sequence with a cache of one. This serializes the append and commit across writers, including independent objects. Regular graph planning, field validation and collection reads run before the lock. Aborts can leave gaps. Readers compare IDs by order and never assume consecutive numbers.
+
+The same transaction issues `NOTIFY mpcrm_record_changes` with an empty payload. The listener uses an independent connection, subscribes to record and collaboration changes and wakes its consumer immediately after subscribing. The consumer can then read everything committed up to its snapshot, including changes made during a disconnection. Wake-ups can be coalesced. The database supplies the cursor and events.
+
+The live reader verifies `read` on every request and returns changes in ascending order. It may advance the cursor over other objects or inaccessible records. A full page stops at its last returned event. A cursor beyond the current head requires resynchronization, as does a gap too large for the live adapter to replay. Permanent removal or loss of access invalidates a single-card subscription. Live events contain no field names or values and confer no right to save over a newer version.

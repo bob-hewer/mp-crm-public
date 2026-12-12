@@ -129,6 +129,12 @@ func digest(token string) (string, byte) {
 	return hex.EncodeToString(h[:]), h[0]
 }
 
+// SessionDigest is the durable lookup key for a browser session.
+func SessionDigest(token string) string {
+	d, _ := digest(token)
+	return d
+}
+
 func newSecret() string {
 	var b [32]byte
 	rand.Read(b[:])
@@ -229,7 +235,44 @@ func (m *SessionManager) issue(ctx context.Context, subjectID, ip, userAgent str
 	v := verified(r)
 	v.cached = m.put(ctx, r) == nil
 	m.remember(d, v)
+	g.ExpiresAt = r.ExpiresAt
 	return g, nil
+}
+
+// Rotate refreshes both secrets in a single guarded update. It preserves
+// the original creation and expiry policy, including fixed lifetimes.
+func (m *SessionManager) Rotate(ctx context.Context, token string) (Grant, error) {
+	return whileReady(m, func() (Grant, error) {
+		if !validToken(token) {
+			return Grant{}, ErrInvalidCredential
+		}
+		rotator, ok := m.repo.(interface {
+			Rotate(context.Context, string, string, string) (time.Time, error)
+		})
+		if !ok {
+			return Grant{}, ErrSessionUnavailable
+		}
+		old, b := digest(token)
+		lock := &m.locks[int(b)%len(m.locks)]
+		lock.Lock()
+		defer lock.Unlock()
+		g := Grant{Token: newSecret(), CSRFToken: newSecret()}
+		next, _ := digest(g.Token)
+		db, cancel := context.WithTimeout(ctx, repoTimeout)
+		defer cancel()
+		var err error
+		g.ExpiresAt, err = rotator.Rotate(db, old, next, g.CSRFToken)
+		m.forget(old)
+		if err != nil {
+			return Grant{}, err
+		}
+		if m.cache != nil {
+			c, stop := context.WithTimeout(ctx, cacheTimeout)
+			defer stop()
+			_ = m.cache.Delete(c, old)
+		}
+		return g, nil
+	})
 }
 
 func (m *SessionManager) load(ctx context.Context, d string, p verification, known bool) (SessionRecord, bool, error) {

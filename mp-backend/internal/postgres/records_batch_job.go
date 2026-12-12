@@ -118,7 +118,7 @@ func discardBatch(ctx context.Context, tx pgx.Tx, id string) error {
 	_, err := tx.Exec(ctx, `WITH done AS (
  UPDATE mpcrm_jobs.jobs SET payload=json_build_object('object',payload->'object','keyId',payload->'keyId',
  'total',payload->'total','command',json_build_object('action',payload->'command'->'action'))
- WHERE id=$1 AND kind=$2 AND state IN ('succeeded','failed') RETURNING id)
+ WHERE id=$1 AND kind=$2 AND state IN ('succeeded','failed','canceled') RETURNING id)
  DELETE FROM `+recordSelections+` s USING done WHERE s.job_id=done.id`, id, BatchJobKind)
 	return err
 }

@@ -14,6 +14,13 @@ type memoryBootstrap struct {
 	fail   bool
 }
 
+func (m *memoryBootstrap) CheckInvitation(_ context.Context, login, key string) error {
+	if key != "valid-invite" || login != "invited" {
+		return ErrInvalidInvitation
+	}
+	return nil
+}
+
 func (m *memoryBootstrap) State(context.Context) (RegistrationState, error) {
 	m.Lock()
 	defer m.Unlock()
@@ -65,13 +72,14 @@ func TestRegistrationCommitAndPermanentClosure(t *testing.T) {
 	initial := RegistrationState{NeverCompleted: true, NoUsers: true, NoBusinessData: true}
 	store := &memoryBootstrap{state: initial, fail: true}
 	reg := NewRegistration(store)
-	if err := reg.Register(t.Context(), "first", "secret", nil); err == nil || store.admins != 0 || store.state != initial {
+	const password = "sufficient test password"
+	if err := reg.Register(t.Context(), "first", password, nil); err == nil || store.admins != 0 || store.state != initial {
 		t.Fatal("failed transaction leaked state")
 	}
 	store.fail = false
 	results := make(chan error, 8)
 	for range cap(results) {
-		go func() { results <- reg.Register(t.Context(), "first", "secret", nil) }()
+		go func() { results <- reg.Register(t.Context(), "first", password, nil) }()
 	}
 	ok := 0
 	for range cap(results) {
@@ -107,12 +115,12 @@ func TestInvitedRegistrationNeverFallsBackToAdministrator(t *testing.T) {
 			t.Fatal(open, err)
 		}
 		for _, key := range []string{"", "wrong"} {
-			if err := r.Register(t.Context(), "invited", "password", &key); !errors.Is(err, ErrInvalidInvitation) || store.admins != 0 || store.state.NeverCompleted != fresh {
+			if err := r.Register(t.Context(), "invited", "invited user password", &key); !errors.Is(err, ErrInvalidInvitation) || store.admins != 0 || store.state.NeverCompleted != fresh {
 				t.Fatal("invalid invitation accepted", err)
 			}
 		}
 		key := "valid-invite"
-		if err := r.Register(t.Context(), "invited", "password", &key); err != nil || store.admins != 0 || store.state.NeverCompleted {
+		if err := r.Register(t.Context(), "invited", "invited user password", &key); err != nil || store.admins != 0 || store.state.NeverCompleted {
 			t.Fatal(err)
 		}
 	}

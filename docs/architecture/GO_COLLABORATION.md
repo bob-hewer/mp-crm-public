@@ -1,0 +1,40 @@
+# Record discussions, favorites and the inbox in Go
+
+The [browser handler](../../mp-backend/internal/api/web/collaboration.go) uses the current human session. The usual [origin and CSRF checks](../ARCHITECTURE.md#browser-and-integration-api-contracts) apply to all mutations. The browser never supplies a recipient account for inbox operations. These paths are relative to `/api/web`.
+
+| Request | Result |
+| --- | --- |
+| `GET /records/{object}/{id}/comments` | Page of comments including replies |
+| `POST /records/{object}/{id}/comments` | 201 with the posted comment or the original result for the same ID and content |
+| `PUT /records/{object}/{id}/favorite`, `DELETE /records/{object}/{id}/favorite` | 204 after adding or removing a personal favorite |
+| `GET /favorites` | Page of record references with `object`, `recordId` and `createdAt` |
+| `GET /notifications` | Page of inbox entries plus the unread count across all visible pages of the selected category |
+| `POST /notifications/{id}/read`, `POST /notifications/{id}/dismiss` | 204 after marking an entry read or removing it from the visible inbox |
+| `POST /notifications/read-all` | 204 after marking accessible entries read, optionally within one category |
+
+GET requests accept `limit` from 1 to 100, default 50. Lists use descending creation time with a UUID tie breaker. Pass `nextCursor` unchanged as `before` to continue with the same filters. An absent cursor ends the list. Both inbox listing and read-all accept the optional query parameter `category` with values `mention`, `reply` or `favorite`. Only comment creation accepts a request body. Send JSON up to 128 KiB.
+
+```json
+{
+  "id": "a9e5043c-e23f-482b-87fd-d2a23914d418",
+  "text": "Please review the delivery date.",
+  "replyTo": "dc5d4244-1746-4b89-b115-fb4f957244a5",
+  "mentions": ["5c233fc1-fde5-4c65-994b-24d4db79998a"]
+}
+```
+
+Generate a fresh UUID for each new comment. Keep it when retrying after a lost response. An ID reused by a different author, on another card or with different content returns 409. Invalid input returns 400, an inaccessible or missing reference returns 404, and a denied operation can return 403. Reload the current view before reconciling a conflict.
+
+## Discussion access and attachments
+
+The [record repository](../../mp-backend/internal/postgres/collaboration.go) checks the active card, row-level `read` and `read_feed` permissions in the same transaction. Posting also requires `comment`. Comments have independent identities and do not increment the edited card's version. Supply plain text up to 16 KiB in UTF-8. Blank text requires attachments. A reply targets a comment on the same card. The sender may mention up to 50 distinct readable human users. Reads filter `authorId` and `mentions` against current User permissions. Text is plain user content and must be rendered as text.
+
+The optional `attachments` array accepts up to 20 distinct IDs. The upload owner must have card-level `attach` plus `files/files` create and read access. The file service must first stage each accepted upload in `mpcrm_records.comment_uploads` with `file_id`, `record_id` and `owner_id`, leaving `comment_id` and `ordinal` null. Only this dedicated association permits binding. Use the [browser upload route](GO_ATTACHMENTS.md#stage-a-file) with `field=$comment` and the saved record ID. A generic file receipt or a UUID in a record field cannot authorize attachment. Posting claims all staged files in one transaction in input order. Any missing, previously bound or mismatched claim aborts the entire write. Readers without file access see no attachment IDs. Download must independently verify current access to the file and discussion.
+
+## Delivery and freshness
+
+The [inbox repository](../../mp-backend/internal/postgres/collaboration_inbox.go) checks each candidate recipient under their own live membership and the same published policy. The sender receives no self-notifications. One comment creates at most one entry per person. A direct mention takes priority over a reply to that person, then a favorite subscription. Record changes also notify eligible followers of favorites. The write, entry and any [Web Push jobs](GO_PUSH.md) commit together. Delivery checks run synchronously, so a large number of eligible followers increases write cost. A storage or enqueue failure rolls back the transaction.
+
+An entry exposes its ID, category, timestamps and record reference, with an optional comment ID. Load the card or discussion separately for current contents. The inbox carries no field names or values, usernames or comment text. Favorites require current read access. Inbox reads, counts, acknowledgments, read-all and pending push delivery additionally require current feed access. Revocation or trash hides the affected rows. Read-all does not acknowledge hidden entries. Permanent purge removes all discussion references through the record identity.
+
+The server updates a per-card comment token and a per-account revision inside the writing transaction. The payload-free `mpcrm_collaboration_changes` signal wakes live readers after commit. Readers compare the durable tokens under current access and refresh the corresponding lists. Reconnects can rebuild state from the HTTP endpoints even if signals were lost.

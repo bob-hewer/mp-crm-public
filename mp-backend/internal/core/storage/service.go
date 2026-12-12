@@ -116,6 +116,20 @@ func stageUpload(ctx context.Context, src io.Reader, limit int64) (path, digest 
 // Upload publishes a file ID only after one or more immutable copies and
 // their locations (including pending repairs) have been recorded durably.
 func (s *Service) Upload(ctx context.Context, purpose string, src io.Reader) (File, error) {
+	return s.upload(ctx, purpose, src, nil)
+}
+
+// UploadPrepared records the owner and both intended destinations before
+// the first remote write. The caller can recover a partial transfer even if
+// the final database transaction fails or the process stops mid-upload.
+func (s *Service) UploadPrepared(ctx context.Context, purpose string, src io.Reader, reserve func(context.Context, File) error) (File, error) {
+	if reserve == nil {
+		return File{}, ErrInvalid
+	}
+	return s.upload(ctx, purpose, src, reserve)
+}
+
+func (s *Service) upload(ctx context.Context, purpose string, src io.Reader, reserve func(context.Context, File) error) (File, error) {
 	if !ValidPurpose(purpose) || src == nil {
 		return File{}, ErrInvalid
 	}
@@ -129,6 +143,11 @@ func (s *Service) Upload(ctx context.Context, purpose string, src io.Reader) (Fi
 	}
 	defer os.Remove(path)
 	f := File{ID: identity.New(), Purpose: purpose, SHA256: digest, Size: size, PrimaryID: a.PrimaryID, ReplicaID: a.ReplicaID}
+	if reserve != nil {
+		if err := reserve(ctx, f); err != nil {
+			return File{}, err
+		}
+	}
 	key := blobKey(f)
 	var writes sync.WaitGroup
 	writes.Go(func() { f.PrimaryReady = s.put(ctx, a.PrimaryID, key, path, size) == nil })
@@ -243,6 +262,14 @@ func (s *Service) Download(ctx context.Context, purpose, id string) (File, io.Re
 	if f.Purpose != purpose {
 		return File{}, nil, ErrNotFound
 	}
+	body, err := s.downloadFile(ctx, f)
+	if err != nil {
+		return File{}, nil, err
+	}
+	return f, body, nil
+}
+
+func (s *Service) downloadFile(ctx context.Context, f File) (*stagedFile, error) {
 	ids := [2]string{f.PrimaryID, f.ReplicaID}
 	if !f.PrimaryReady && f.ReplicaReady {
 		ids[0], ids[1] = ids[1], ids[0]
@@ -253,16 +280,16 @@ func (s *Service) Download(ctx context.Context, purpose, id string) (File, io.Re
 		}
 		body, bad, err := s.verifiedCopy(ctx, f, target)
 		if err == nil {
-			return f, body, nil
+			return body, nil
 		}
 		if err = ctx.Err(); err != nil {
-			return File{}, nil, err
+			return nil, err
 		}
 		if bad {
 			s.markMissing(ctx, f, target)
 		}
 	}
-	return File{}, nil, ErrUnavailable
+	return nil, ErrUnavailable
 }
 
 func (s *Service) markMissing(ctx context.Context, f File, target string) {

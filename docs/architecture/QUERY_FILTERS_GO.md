@@ -134,11 +134,15 @@ For the last example, a quantity of 3 at 4.25 gives 12.75. With 2 already used a
 
 ### Grammar and evaluation
 
-The [formula parser](../../mp-backend/internal/core/expressions/formula/formula.go) accepts numeric literals, scalar paths, `$source.` paths, parentheses, unary minus, multiplication, addition and subtraction. Unary minus binds first, then multiplication, then addition and subtraction from left to right. Whitespace between tokens is insignificant. Write `0.5`, with a leading digit and a period. Exponents, thousands separators, leading zeroes on multi-digit integers, unary plus and division are unsupported. Function arguments are separated by commas. See [functions and aggregation](#functions-and-aggregation). A numeric token uses the record decimal codec with at most 1,000 characters.
+The [formula parser](../../mp-backend/internal/core/expressions/formula/formula.go) accepts numeric literals, scalar paths, `$source.` paths, parentheses, unary minus, arithmetic and numeric comparisons. Unary minus binds first, then multiplication and division, then addition and subtraction from left to right. A numeric comparison (`=`, `!=`, `<`, `<=`, `>`, `>=`) follows arithmetic and returns a boolean. Do not chain comparisons. Whitespace between tokens is insignificant. Write `0.5`, with a leading digit and a period. Exponents, thousands separators, leading zeroes on multi-digit integers and unary plus are unsupported. Function arguments are separated by commas. See [functions and aggregation](#functions-and-aggregation). A numeric token uses the record decimal codec with at most 1,000 characters.
 
 A formula has up to 31 nodes, 16 leaves and depth 10. Its nodes count toward the 64-node budget for the entire filter. Each literal, path, call or binary operation counts once. Literals and paths are leaves. Unary minus expands to subtraction from zero. Parentheses also consume parser nesting depth. These limits bound both planning and the scale of a product of up to 16 decimal inputs.
 
-The [Go evaluator](../../mp-backend/internal/core/expressions/formula_evaluate.go) and [SQL compiler](../../mp-backend/internal/postgres/query_formula.go) share parsed operands. SQL casts before multiplication so even large integer products remain exact. Neither side rounds intermediate results to display precision.
+The [Go evaluator](../../mp-backend/internal/core/expressions/formula_evaluate.go) and [SQL compiler](../../mp-backend/internal/postgres/query_formula.go) share parsed operands. SQL casts before multiplication so even large integer products remain exact. Neither side rounds intermediate results to display precision. Each division rounds once to 24 decimal places, with ties away from zero. For example, `1 / 3 * 3` yields `0.999999999999999999999999`. A null numerator becomes zero. A null or zero denominator fails the calculation. The SQL helper uses one extra truncated digit and defers constant division until execution so an unselected `IF` branch cannot fail during planning.
+
+For example, send `{"expr":"IF(qty > 0, ROUND(cost / qty, 2), 0)","op":"gt","value":"1.00"}`. An accessible null quantity fails the ordered comparison and selects the last argument. Null equals null and differs from zero. A hidden condition gives unknown without evaluating either branch. Both branches must pass path authorization and type checking before execution.
+
+A fixed `currency` setting gives the amount a known denomination during binding, including through a projected or computed field. Mixing different fixed currencies in an arithmetic operation, comparison, numeric aggregate or conditional result raises a validation error. Dividing two amounts in the same fixed currency gives a ratio. Counts and separate template insertions carry no currency. Variable-currency amounts remain decimals. Guard them with `IF(SAME_CURRENCY({cashCurrency}, {costCurrency}), {cashValue} - {costValue}, 0)` when a mismatch should yield zero. No conversion or exchange rate is implicit.
 
 | Input state | Expected behavior |
 | --- | --- |
@@ -184,6 +188,8 @@ For example, index `{qty} * {price}` under both dependencies. When qty changes f
 
 | Call | Inputs and result |
 | --- | --- |
+| `IF({enabled}, {price}, 0)` | Boolean condition and two scalar alternatives of the same kind. Numeric alternatives may mix integers and decimals and return decimal. Only true selects the second argument. False and null select the third. Only the chosen value is evaluated. |
+| `SAME_CURRENCY({priceCurrency}, {costCurrency})` | Two text values. Returns true for identical three-letter uppercase codes, null if either is null and false otherwise. |
 | `ABS([balance])` | One number. Returns its magnitude or null for a null input. |
 | `ROUND([price], 2)` | One number and an optional literal integer from 0 to 24. Default 0. Ties round away from zero. A null value stays null. |
 | `SUM([price], [delivery])` | Adds present numbers. Returns zero if none are present. |
@@ -261,3 +267,16 @@ The text equivalent is `price oneOf $source.deals.price`. The [source reader](..
 - Visible members with missing or inaccessible prices supply no match. A readable empty collection satisfies the negative test. If the collection itself is hidden for a candidate, neither polarity selects that row. The editor must never treat an unavailable input as proof that the collection is empty.
 - The [SQL compiler](../../mp-backend/internal/postgres/query_collection.go) uses an existence check for each candidate collection predicate. The count and page retain one row per candidate even if several members match. Each separate membership check consumes a join from the query budget, plus one if it traverses a further link inside that check. The single-valued prefix can be shared.
 - Two predicates such as `deals.price contains 150 and deals.stage contains "won"` may match **different deals**. This syntax does not express a requirement that both conditions hold on the same child.
+
+## Actor, instant and calendar date
+
+A right operand can request the authenticated subject UUID (`{"context":"actor"}`), the evaluation instant (`{"context":"now"}`) or a calendar date (`{"context":"today","timeZone":"Europe/Moscow"}`). Omit `timeZone` for UTC. Only `today` accepts a zone. Use an IANA name. The host setting `Local` is rejected. In a text filter use `createdBy has $context.actor` or `deadline < $context.today`. A quoted string stays literal. For a specific zone use JSON.
+
+```json
+{"op":"and","args":[
+  {"field":"createdBy","op":"has","value":{"context":"actor"}},
+  {"field":"deadline","op":"lt","value":{"context":"today","timeZone":"Europe/Moscow"}}
+]}
+```
+
+Keep the operand in saved views and field conditions. The [evaluation environment](../../mp-backend/internal/core/expressions/context.go) gets a new actor and instant for each transaction. The count, SQL selection and in-memory conditions share those inputs. A second page, retry or subsequent save may cross midnight. An integration uses the API subject. Field permissions and compatible types still apply. The browser may show a local preview but cannot substitute a subject or change the server clock. Context does not create stored field dependencies.

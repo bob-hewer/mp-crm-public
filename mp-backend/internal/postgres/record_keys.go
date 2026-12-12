@@ -165,9 +165,9 @@ func (r *AccountRepository) AuthenticateKey(ctx context.Context, token string) (
 func (t *recordTx) authorizeRecord(object, action string) error {
 	var scope string
 	switch action {
-	case "read", "list":
+	case "read", "list", "read_feed":
 		scope = iam.RecordReadScope
-	case "create", "update", "delete", "archive", "restore", "draft", "link", "unlink", "relate", "assign":
+	case "create", "update", "delete", "archive", "restore", "draft", "link", "unlink", "relate", "assign", "comment", "attach":
 		scope = iam.RecordWriteScope
 	default:
 		return records.ErrForbidden
@@ -195,7 +195,7 @@ func authorizePrincipal(ctx context.Context, tx pgx.Tx, p iam.Principal, scope s
 			return iam.ErrInvalidCredential
 		}
 		var allowed bool
-		err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM `+accountUsers+` u JOIN `+accountIdentities+` i ON i.id=u.id AND i.object_key='User' WHERE u.id=$1 AND u.id<>$2 AND u.`+schema.AttributeColumn("userType")+`='user' FOR SHARE OF u,i)`, id, iam.SystemUserID).Scan(&allowed)
+		err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM `+activeHuman+` WHERE u.id=$1 AND u.id<>$2 FOR SHARE OF u,i,c)`, id, iam.SystemUserID).Scan(&allowed)
 		if err != nil {
 			return err
 		}

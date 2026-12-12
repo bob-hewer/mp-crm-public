@@ -11,6 +11,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"mpcrm/internal/core/access"
+	"mpcrm/internal/core/document"
 	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
 	"mpcrm/internal/utils/jsonutil"
@@ -78,6 +79,15 @@ func (t *recordTx) linkItems(ids []string, object, field string, attrs []metadat
 	members, err := t.membersByAnchor(ids, b)
 	if err != nil {
 		return nil, err
+	}
+	for _, id := range ids {
+		if c := t.history[id]; c != nil && c.projecting {
+			if _, tracked := c.After.Links[field]; tracked {
+				// Keep identities before row-level filtering. A non-nil empty
+				// slice records a read that found the last member removed.
+				c.After.Links[field] = append([]records.Ref{}, members[id]...)
+			}
+		}
 	}
 	grouped := map[string]map[string]bool{}
 	for _, refs := range members {
@@ -481,39 +491,25 @@ func (t *recordTx) loadSelection(object string, plan *selection, warnings bool) 
 			if !d.Permits("read", r.scopes, field) {
 				continue
 			}
+			// Unsupported legacy documents remain in storage pending explicit
+			// import. Expose a warning only when the value itself is readable.
+			if obj.Fields[field].Type == "rich_text" && values[field] != nil && d.PermitsValue("read", r.scopes, field, field) {
+				if _, err := document.Parse(values[field]); err != nil {
+					r.row.Warnings = append(r.row.Warnings, records.FieldError{Object: object, ID: r.row.ID, Field: field, Code: "invalid_document", Severity: "warning"})
+					continue
+				}
+			}
 			ft := t.defs.FieldTypes[obj.Fields[field].Type]
 			if ft.Relation != "" {
 				loaded[field] = links[field][r.row.ID]
 				continue
 			}
 			if ft.Collection {
-				loaded[field] = nil
-				if values[field] == nil {
-					continue
+				items, err := storedCollection(field, ft, attrs[field], values[field])
+				if err != nil {
+					return nil, err
 				}
-				items, ok := values[field].([]any)
-				if !ok {
-					return nil, fmt.Errorf("stored %s is not a collection", field)
-				}
-				for _, v := range items {
-					item := records.Item{}
-					if len(ft.Attributes) == 1 {
-						item[attrs[field][0].Role] = v
-					} else {
-						tuple, ok := v.(map[string]any)
-						if !ok {
-							return nil, fmt.Errorf("malformed collection %s", field)
-						}
-						for _, a := range attrs[field] {
-							value, ok := tuple[a.Role]
-							if !ok {
-								return nil, fmt.Errorf("missing collection role %s.%s", field, a.Role)
-							}
-							item[a.Role] = value
-						}
-					}
-					loaded[field] = append(loaded[field], item)
-				}
+				loaded[field] = items
 			} else {
 				if single[index] == nil {
 					single[index] = []records.Item{{}}
@@ -562,6 +558,39 @@ func (t *recordTx) loadSelection(object string, plan *selection, warnings bool) 
 			}
 			row.Warnings = append(row.Warnings, missing...)
 		}
+	}
+	return out, nil
+}
+
+// Both a current record and its history use the same stored collection
+// representation. Attribute grants apply inside each tuple at projection.
+func storedCollection(field string, ft metadata.FieldType, attrs []metadata.Attribute, value any) ([]records.Item, error) {
+	if value == nil {
+		return nil, nil
+	}
+	items, ok := value.([]any)
+	if !ok {
+		return nil, fmt.Errorf("stored %s is not a collection", field)
+	}
+	out := make([]records.Item, 0, len(items))
+	for _, v := range items {
+		item := records.Item{}
+		if len(ft.Attributes) == 1 {
+			item[attrs[0].Role] = v
+		} else {
+			tuple, ok := v.(map[string]any)
+			if !ok {
+				return nil, fmt.Errorf("malformed collection %s", field)
+			}
+			for _, a := range attrs {
+				role, ok := tuple[a.Role]
+				if !ok {
+					return nil, fmt.Errorf("missing collection role %s.%s", field, a.Role)
+				}
+				item[a.Role] = role
+			}
+		}
+		out = append(out, item)
 	}
 	return out, nil
 }

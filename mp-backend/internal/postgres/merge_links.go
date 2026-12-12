@@ -231,6 +231,9 @@ func (g *recordGraph) redirectInactive() error {
 	t := g.t
 	affected := map[string]map[string]bool{}
 	for b, ids := range g.merge.inactive {
+		if err := t.captureRelation(b.OwnerObject, b.OwnerField, ids); err != nil {
+			return err
+		}
 		table, owner, member := relationStorage(b)
 		args := []any{g.merge.source.ID, g.root.ID, ids}
 		where := " WHERE e." + member + "=$1 AND e." + owner + "=ANY($3::text[]::uuid[])"

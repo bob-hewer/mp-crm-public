@@ -47,6 +47,16 @@ var browserOperations = []endpoint{
 	{"POST", "/jobs/imports", "Queue a record import", "202", "ImportInput"},
 	{"POST", "/jobs/exports", "Queue a record export", "202", "ExportInput"},
 	{"GET", "/jobs", "List the caller's bulk jobs", "200", ""},
+	{"DELETE", "/jobs/{id}", "Cancel your pending or running job after the last committed page", "200", ""},
 	{"GET", "/jobs/{id}", "Read the caller's job", "200", ""},
 	{"GET", "/jobs/{id}/result", "Read a page of job results", "200", ""},
+}
+
+func avatarEndpoints() []endpoint {
+	return []endpoint{
+		{"GET", "/profile/avatar", "Read your current avatar", "200", ""},
+		{"GET", "/profile/avatar/{id}", "Read a visible user's avatar", "200", ""},
+		{"PUT", "/profile/avatar", "Bind the returned image value to your profile", "204", "ImageValue"},
+		{"DELETE", "/profile/avatar", "Remove your avatar", "204", ""},
+	}
 }

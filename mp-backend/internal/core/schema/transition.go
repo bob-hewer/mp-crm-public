@@ -132,6 +132,9 @@ func stableSettings(object, field string, before, after map[string]json.RawMessa
 			// The SQL planner checks existing rows while installing each key.
 			continue
 		}
+		if ft == nil && key == "archived" {
+			continue
+		}
 		if ft == nil && key == "titleField" {
 			// The configured display field does not identify a stored record.
 			continue

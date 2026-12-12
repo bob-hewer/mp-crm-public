@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"mpcrm/internal/core/jobs"
 	"mpcrm/internal/core/jobs/bulk"
+	"mpcrm/internal/core/metadata/publication"
 	"mpcrm/internal/core/records/identity"
 )
 
@@ -161,6 +162,9 @@ func finishReservedJobTx(ctx context.Context, tx pgx.Tx, j jobs.Job, step jobs.S
 		return jobError(err)
 	}
 	if step.Done {
+		if j.Kind == publication.SchemaPlanKind {
+			return discardSchemaPlan(ctx, tx, j.ID, false)
+		}
 		if j.Kind == BatchJobKind {
 			return discardBatch(ctx, tx, j.ID)
 		}
@@ -170,10 +174,11 @@ func finishReservedJobTx(ctx context.Context, tx pgx.Tx, j jobs.Job, step jobs.S
 }
 
 // Completed imports keep their progress and diagnostics. The inline input and
-// streamed pages are needed for replay only while the job remains active.
+// streamed pages are needed only while active. Keep the digest of keyed
+// browser input so future retries can be compared after discarding the rows.
 func discardTerminalImport(ctx context.Context, tx pgx.Tx, id string) error {
 	_, err := tx.Exec(ctx, `WITH finished AS (
- UPDATE mpcrm_jobs.jobs SET payload='{}'::json,payload_digest=NULL WHERE id=$1 AND group_id=$2 AND kind=$3 AND state IN ('succeeded','failed') RETURNING id)
+ UPDATE mpcrm_jobs.jobs SET payload='{}'::json,payload_digest=CASE WHEN retain_key THEN payload_digest END WHERE id=$1 AND group_id=$2 AND kind=$3 AND state IN ('succeeded','failed','canceled') RETURNING id)
  DELETE FROM mpcrm_jobs.import_pages p USING finished f WHERE p.job_id=f.id`, id, bulk.Group, bulk.ImportKind)
 	return err
 }
@@ -212,6 +217,9 @@ func (r *JobRepository) Fail(ctx context.Context, j jobs.Job, delay time.Duratio
 			return jobs.ErrLeaseLost
 		}
 		if terminal {
+			if j.Kind == publication.SchemaPlanKind {
+				return discardSchemaPlan(ctx, tx, j.ID, true)
+			}
 			if j.Kind == BatchJobKind {
 				return discardBatch(ctx, tx, j.ID)
 			}
@@ -219,4 +227,47 @@ func (r *JobRepository) Fail(ctx context.Context, j jobs.Job, delay time.Duratio
 		}
 		return nil
 	})
+}
+
+// CancelOwnedJob uses the same row lock as a page commit. A running database
+// step either commits its effects and count first, or loses the lease before
+// it can write. No system work, other subject or credential is selectable.
+func (r *JobRepository) CancelOwnedJob(ctx context.Context, id, owner string) (jobs.Job, error) {
+	if !identity.Valid(id) || owner == "" {
+		return jobs.Job{}, jobs.ErrNotFound
+	}
+	var j jobs.Job
+	err := pgx.BeginFunc(ctx, r.db, func(tx pgx.Tx) error {
+		var err error
+		j, err = readJob(tx.QueryRow(ctx, `SELECT `+jobBaseFields+` FROM mpcrm_jobs.jobs
+ WHERE id=$1 AND subject_id=$2 AND group_id=$3 AND (kind IN ($4,$5,$6) OR (kind=$7 AND payload->>'keyId'='')) FOR UPDATE`,
+			id, owner, bulk.Group, bulk.ImportKind, bulk.ExportKind, publication.SchemaPlanKind, BatchJobKind))
+		if err != nil {
+			return err
+		}
+		switch j.State {
+		case "canceled":
+			return nil
+		case "queued", "running":
+		default:
+			return jobs.ErrConflict
+		}
+		j, err = readJob(tx.QueryRow(ctx, `UPDATE mpcrm_jobs.jobs SET state='canceled',token=NULL,lease_until=NULL,queue_id=NULL,checkpoint=NULL WHERE id=$1 RETURNING `+jobBaseFields, id))
+		if err != nil {
+			return err
+		}
+		switch j.Kind {
+		case publication.SchemaPlanKind:
+			return discardSchemaPlan(ctx, tx, id, true)
+		case BatchJobKind:
+			return discardBatch(ctx, tx, id)
+		case bulk.ImportKind:
+			return discardTerminalImport(ctx, tx, id)
+		case bulk.ExportKind:
+			_, err = tx.Exec(ctx, `DELETE FROM mpcrm_jobs.results WHERE job_id=$1`, id)
+			return err
+		}
+		return jobs.ErrInvalid
+	})
+	return j, err
 }

@@ -48,6 +48,12 @@ A business object can reserve individual values and combinations across its acti
 
 The [field rules](architecture/FIELD_VALUES_GO.md#dynamic-rules) for visibility, requiredness, editability, validation and available options share the query language. Evaluate conditions on the resulting graph, including omitted inputs. For a partial update, the submitted edits determine which violations block the command as described above. Editors need access to safe local conditions and current rule states without exposing private validation predicates.
 
+### Collaboration in the Go backend
+
+Committed record changes must survive a process restart. A second authorized user can receive [live updates](architecture/LIVE_UPDATES.md#go-browser-protocol), see editing presence and compare a failed save with the current record. Reconnection or a missed change must allow resynchronization without overwriting unsaved input. Current record and field permissions apply to [history](architecture/GO_HISTORY.md), including historical references. Failed commands and replayed responses create no new event.
+
+The browser provides [comments, replies, mentions, favorites and inbox notifications](architecture/GO_COLLABORATION.md). Recheck access after a role or ownership change. An optional [Web Push wake-up](architecture/GO_PUSH.md) can signal that the inbox needs refreshing without sending business content to push providers.
+
 ### Record permissions in the Go backend
 
 Both APIs must enforce the same additive role grants. A user obtains roles directly and through group membership. Each object's policy must be independently retrievable. Factory object definitions and ACLs provide inherited defaults. Factory definition overrides remain sparse. Object ACLs must explicitly store the roles generated for the object. Installation, role creation and object creation must publish the appropriate rights. A factory role migration must preserve operations previously customized by the administrator. Role assignments and group memberships remain transactional CRM data. General must be available on every object and apply only after explicit assignment to the user or one of their groups. A human administrator retains full access regardless of role membership. An ordinary operation requires a grant for the affected row and values. Field and attribute access inherit unless customized. Ownership covers the record's creator and its assigned responsible user, when one is configured. Group access covers owned records and records that share a group with the actor. It is available only for objects with an eligible Group relation. Scope selection and validation must not infer group ownership from the responsible user's memberships. See [authorization](architecture/ACL.md).
@@ -72,9 +78,13 @@ Users with the corresponding permissions must be able to inspect the [trash](arc
 
 Administrators must be able to inspect queue groups, add capacity without routing individual jobs and configure immediate or scheduled release for a group. Recurring jobs must use their group's existing queues. Accepted work, its owner and progress must survive a daemon restart. Ordinary record reads and writes remain synchronous. Import, export and explicitly requested background changes must process bounded batches under the initiating user's current record permissions. See [Go background jobs](architecture/GO_JOBS.md).
 
+Redis is required at startup and for private drafts. Retrying a completed command must never repeat its effects. [Response cleanup](architecture/GO_JOBS.md#receipt-cleanup-and-cancellation) may clear permanently inaccessible copies after a permissions revision. Preserve command keys, fingerprints and record history. Users must be able to cancel supported jobs while retaining batches already committed.
+
 ### File storage in the Go backend
 
 Files, backups and logs must each have a primary destination and may have one parallel replica. All three can reuse any configured connection with isolated directories. With two destinations either successful write is sufficient once the missing copy is durably scheduled. Log the first failure and alert the administrator in the log after an unresolved hour. Access to upload and download must be authorized independently for each purpose. During Google Drive and Yandex Disk setup, a storage administrator must be able to browse nested folders, select a destination and create a folder using the provider credentials. See [file storage](architecture/GO_STORAGE.md) for the API, adapter and CLI contracts.
+
+Both record APIs must support [file and image fields](architecture/GO_ATTACHMENTS.md). The browser must also support draft uploads, discussion files and personal avatars. Saving the owning resource binds its files atomically. An abandoned upload must expire without removing a saved file or a live draft attachment.
 
 ### Extensibility
 

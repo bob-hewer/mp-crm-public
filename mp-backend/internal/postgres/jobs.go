@@ -19,20 +19,34 @@ import (
 )
 
 const jobNamespace = "mpcrm_jobs"
+
+// Internal producers may reuse a key after an incident closes. A browser
+// retry can arrive after completion, so manual bulk keys live with the run.
+const jobKeyPredicate = `dedup_key<>'' AND (retain_key OR state IN ('queued','running'))`
+const jobKeyIndex = `CREATE UNIQUE INDEX jobs_dedup ON mpcrm_jobs.jobs(group_id,kind,subject_id,dedup_key) WHERE ` + jobKeyPredicate + `;`
+
+// Historical terminal submissions may have reused a key. Old imports already
+// discarded their digests. Only active keys can be carried across the upgrade.
+const jobKeyUpgrade = `ALTER TABLE mpcrm_jobs.jobs ADD COLUMN retain_key boolean NOT NULL DEFAULT false;
+ UPDATE mpcrm_jobs.jobs SET retain_key=true WHERE group_id='` + bulk.Group + `'
+ AND kind IN ('` + bulk.ImportKind + `','` + bulk.ExportKind + `') AND subject_id<>'' AND schedule_id IS NULL
+ AND dedup_key<>'' AND state IN ('queued','running');
+ DROP INDEX mpcrm_jobs.jobs_active_dedup;` + jobKeyIndex
+
 const jobSchema = `CREATE SCHEMA mpcrm_jobs;
  CREATE TABLE mpcrm_jobs.groups(id text PRIMARY KEY,enabled boolean NOT NULL DEFAULT true,
  cron text NOT NULL DEFAULT '',timezone text NOT NULL DEFAULT 'UTC',next_run timestamptz,cutoff timestamptz,last_claim timestamptz);
  CREATE TABLE mpcrm_jobs.queues(id uuid PRIMARY KEY DEFAULT pg_catalog.gen_random_uuid(),group_id text NOT NULL REFERENCES mpcrm_jobs.groups, created_at timestamptz NOT NULL DEFAULT clock_timestamp());
  CREATE INDEX queues_by_group ON mpcrm_jobs.queues(group_id);
  CREATE TABLE mpcrm_jobs.jobs(id uuid PRIMARY KEY DEFAULT pg_catalog.gen_random_uuid(),group_id text NOT NULL REFERENCES mpcrm_jobs.groups,kind text NOT NULL,
- subject_id text NOT NULL,dedup_key text NOT NULL,payload json NOT NULL CHECK(octet_length(payload::text)<=1048576),payload_digest bytea,
+ subject_id text NOT NULL,dedup_key text NOT NULL,retain_key boolean NOT NULL DEFAULT false,payload json NOT NULL CHECK(octet_length(payload::text)<=1048576),payload_digest bytea,
  checkpoint json CHECK(octet_length(checkpoint::text)<=1048576),processed bigint NOT NULL DEFAULT 0 CHECK(processed>=0),
- state text NOT NULL DEFAULT 'queued' CHECK(state IN ('queued','running','succeeded','failed')),queue_id uuid REFERENCES mpcrm_jobs.queues,
+ state text NOT NULL DEFAULT 'queued' CONSTRAINT job_lifecycle CHECK(state IN ('queued','running','succeeded','failed','canceled')),queue_id uuid REFERENCES mpcrm_jobs.queues,
  token text,lease_until timestamptz,attempts integer NOT NULL DEFAULT 0,admitted boolean NOT NULL DEFAULT false,
  last_error text NOT NULL DEFAULT '',last_failure_at timestamptz,
  requested_start timestamptz,due timestamptz NOT NULL DEFAULT clock_timestamp(),created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
  CHECK((state='running')=(token IS NOT NULL)),CHECK((state='running')=(lease_until IS NOT NULL)),CHECK(state<>'running' OR queue_id IS NOT NULL));
- CREATE UNIQUE INDEX jobs_active_dedup ON mpcrm_jobs.jobs(group_id,kind,subject_id,dedup_key) WHERE dedup_key<>'' AND state IN ('queued','running');
+ ` + jobKeyIndex + `
  CREATE UNIQUE INDEX jobs_active_lane ON mpcrm_jobs.jobs(queue_id) WHERE state='running';
  CREATE INDEX jobs_due ON mpcrm_jobs.jobs(group_id,kind,due,id) WHERE state='queued';
  CREATE INDEX jobs_expired ON mpcrm_jobs.jobs(group_id,lease_until) WHERE state='running';
@@ -77,10 +91,21 @@ func (s *Service) OpenJobs(ctx context.Context) (*JobRepository, error) {
 		}
 		if installed {
 			// Do not replace missing jobs or reset the operator's settings on restart.
-			var hasHistory, hasRowFailure bool
+			// This constraint had PostgreSQL's generated name before owner cancellation.
+			var updated bool
+			if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM pg_constraint WHERE conrelid='mpcrm_jobs.jobs'::regclass AND conname='job_lifecycle')`).Scan(&updated); err != nil {
+				return err
+			}
+			if !updated {
+				if _, err := tx.Exec(ctx, `ALTER TABLE mpcrm_jobs.jobs DROP CONSTRAINT jobs_state_check, ADD CONSTRAINT job_lifecycle CHECK(state IN ('queued','running','succeeded','failed','canceled'))`); err != nil {
+					return err
+				}
+			}
+			var hasHistory, hasRowFailure, hasRetainedKeys bool
 			if err := tx.QueryRow(ctx, `SELECT
-  coalesce(bool_or(attname='schedule_id'),false),coalesce(bool_or(attname='row_failure'),false)
-  FROM pg_attribute WHERE attrelid='mpcrm_jobs.jobs'::regclass AND attname IN ('schedule_id','row_failure') AND NOT attisdropped`).Scan(&hasHistory, &hasRowFailure); err != nil {
+  coalesce(bool_or(attname='schedule_id'),false),coalesce(bool_or(attname='row_failure'),false),
+  coalesce(bool_or(attname='retain_key'),false)
+  FROM pg_attribute WHERE attrelid='mpcrm_jobs.jobs'::regclass AND NOT attisdropped`).Scan(&hasHistory, &hasRowFailure, &hasRetainedKeys); err != nil {
 				return err
 			}
 			if !hasHistory {
@@ -93,7 +118,12 @@ func (s *Service) OpenJobs(ctx context.Context) (*JobRepository, error) {
 					return err
 				}
 			}
-			_, err := tx.Exec(ctx, `SELECT g.id,q.id,j.id,j.payload_digest,j.requested_start,j.row_failure,s.id,r.page,i.ordinal FROM mpcrm_jobs.groups g,mpcrm_jobs.queues q,mpcrm_jobs.jobs j,mpcrm_jobs.schedules s,mpcrm_jobs.results r,mpcrm_jobs.import_pages i LIMIT 0`)
+			if !hasRetainedKeys {
+				if _, err := tx.Exec(ctx, jobKeyUpgrade); err != nil {
+					return err
+				}
+			}
+			_, err := tx.Exec(ctx, `SELECT 'mpcrm_jobs.jobs_dedup'::regclass,g.id,q.id,j.id,j.payload_digest,j.requested_start,j.row_failure,s.id,r.page,i.ordinal FROM mpcrm_jobs.groups g,mpcrm_jobs.queues q,mpcrm_jobs.jobs j,mpcrm_jobs.schedules s,mpcrm_jobs.results r,mpcrm_jobs.import_pages i LIMIT 0`)
 			return err
 		}
 		if _, err := tx.Exec(ctx, jobSchema+jobHistorySchema+jobFailureSchema); err != nil {
@@ -167,7 +197,7 @@ func validJobJSON(b json.RawMessage) bool {
 }
 
 // Keep the submitted representation for readers. Hash a strict, stable encoding
-// only for active deduplication: object order and whitespace are immaterial,
+// for keyed input. Object order and whitespace are immaterial,
 // while numbers retain their exact spelling and are never expanded.
 func jobInput(raw json.RawMessage, deduplicate bool) (json.RawMessage, []byte, error) {
 	if len(raw) == 0 {
@@ -226,8 +256,9 @@ func (r *JobRepository) Enqueue(ctx context.Context, req jobs.Request) (jobs.Job
 	return j, err
 }
 
-// EnqueueJobTx joins the producer's transaction. Active deduplication is scoped
-// by owner and kind. Immutable input cannot change on a repeated submission.
+// EnqueueJobTx joins the producer's transaction. A single unique index
+// arbitrates concurrent claims of a key even as the worker finishes a run.
+// A matching retry returns current progress without restoring discarded input.
 func EnqueueJobTx(ctx context.Context, tx pgx.Tx, req jobs.Request) (jobs.Job, error) {
 	if !jobField(req.Group, 64, false) || !jobField(req.Kind, 128, false) || !jobField(req.SubjectID, 128, true) || !jobField(req.DedupKey, 512, true) {
 		return jobs.Job{}, jobs.ErrInvalid
@@ -236,12 +267,17 @@ func EnqueueJobTx(ctx context.Context, tx pgx.Tx, req jobs.Request) (jobs.Job, e
 	if err != nil {
 		return jobs.Job{}, err
 	}
+	retainKey := req.DedupKey != "" && req.SubjectID != "" && req.Group == bulk.Group && (req.Kind == bulk.ImportKind || req.Kind == bulk.ExportKind)
 	var j jobs.Job
-	err = tx.QueryRow(ctx, `INSERT INTO mpcrm_jobs.jobs AS existing(group_id,kind,subject_id,dedup_key,payload,requested_start,due,payload_digest) VALUES($1,$2,$3,$4,$5,$6,greatest(clock_timestamp(),$6::timestamptz),$7)
- ON CONFLICT(group_id,kind,subject_id,dedup_key) WHERE dedup_key<>'' AND state IN ('queued','running')
- DO UPDATE SET dedup_key=existing.dedup_key WHERE existing.payload_digest=excluded.payload_digest AND existing.requested_start IS NOT DISTINCT FROM excluded.requested_start RETURNING `+jobBaseFields, req.Group, req.Kind, req.SubjectID, req.DedupKey, payload, requestedStart(req.NotBefore), digest).Scan(jobFields(&j)...)
+	err = tx.QueryRow(ctx, `INSERT INTO mpcrm_jobs.jobs AS existing(
+ group_id,kind,subject_id,dedup_key,payload,requested_start,due,payload_digest,retain_key)
+ VALUES($1,$2,$3,$4,$5,$6,greatest(clock_timestamp(),$6::timestamptz),$7,$8)
+ ON CONFLICT(group_id,kind,subject_id,dedup_key) WHERE `+jobKeyPredicate+`
+ DO UPDATE SET dedup_key=existing.dedup_key
+ WHERE existing.payload_digest=excluded.payload_digest AND existing.requested_start IS NOT DISTINCT FROM excluded.requested_start
+ RETURNING `+jobBaseFields+`,row_failure`, req.Group, req.Kind, req.SubjectID, req.DedupKey, payload, requestedStart(req.NotBefore), digest, retainKey).Scan(append(jobFields(&j), &j.RowFailure)...)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return j, jobs.ErrConflict
+		return jobs.Job{}, jobs.ErrConflict
 	}
 	return j, jobError(err)
 }

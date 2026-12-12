@@ -13,7 +13,8 @@ import (
 // Computation describes the validated result independently of its storage.
 // The generated attribute remains derived even when backed by a SQL column.
 type Computation struct {
-	Program *formula.Program
+	Program   *formula.Program
+	Numerator formula.NumberTag
 	// SettingKind is the bound calculation setting. A free expression has none.
 	SettingKind string
 	Stored      bool
@@ -26,6 +27,7 @@ type Computation struct {
 const MaxExpandedNodes = formula.MaxNodes * formula.MaxNodes
 
 type fieldProgram struct {
+	currency      string
 	path          string
 	expandedNodes int
 	Computation
@@ -145,6 +147,25 @@ func expressionSource(f Field) (source, path string, err error) {
 	return "", "", nil
 }
 
+// FixedCurrency returns a declared currency for an amount attribute or a
+// previously bound calculation. Names and suffixes alone never imply money.
+func (c *Catalog) FixedCurrency(input FieldPath) string {
+	if input.Projection != nil {
+		input = *input.Projection
+	}
+	a := input.Attribute
+	if a.Storage == "derived" {
+		return c.programs[relationKey{input.Object, a.Field}].currency
+	}
+	f := c.definitions.Objects[input.Object].Fields[a.Field]
+	var code string
+	if f.Type == "currency" && a.Role == "value" && f.Settings["currency"] != nil {
+		// Metadata has already validated this as a three-letter uppercase code.
+		_ = json.Unmarshal(f.Settings["currency"], &code)
+	}
+	return code
+}
+
 func (c *Catalog) compileExpressions() error {
 	c.programs = make(map[relationKey]fieldProgram)
 	visiting := map[relationKey]bool{}
@@ -163,6 +184,12 @@ func (c *Catalog) compileExpressions() error {
 			result.SettingKind = c.definitions.FieldTypes[f.Type].Settings["calculation"].Kind
 		}
 		text, path, err := calculationSource(f, &result)
+		if err == nil && f.Settings["expressionTemplate"] != nil {
+			result.Numerator, err = c.numberTag(object, key, f)
+			if err != nil {
+				path = "/settings/expressionTemplate"
+			}
+		}
 		if path == "" && err == nil {
 			if !result.Stored {
 				return "", nil
@@ -172,13 +199,16 @@ func (c *Catalog) compileExpressions() error {
 		visiting[ref] = true
 		defer delete(visiting, ref)
 		var size int
+		var currency string
 		if err == nil {
 			costs := map[string]int{}
-			result.Program, err = formula.Compile(text, func(name string) (string, error) {
+			units := map[string]string{}
+			result.Program, err = formula.CompileWithNumber(text, func(name string) (string, error) {
 				attr, err := c.calculationPath(object, name, bind)
 				if err == nil && result.SettingKind == RollupCalculation && !strings.HasSuffix(attr.Kind, "[]") {
 					return "", formula.ErrInvalid
 				}
+				units[name] = c.FixedCurrency(attr)
 				input := attr
 				if attr.Projection != nil {
 					input = *attr.Projection
@@ -190,8 +220,9 @@ func (c *Catalog) compileExpressions() error {
 					}
 				}
 				return attr.Kind, err
-			})
+			}, result.Numerator)
 			if err == nil {
+				currency, err = result.Program.Root.FixedCurrency(func(path string) string { return units[path] })
 				size = expandedNodes(result.Program.Root, costs)
 				if size > MaxExpandedNodes {
 					err = fmt.Errorf("expanded program exceeds %d nodes", MaxExpandedNodes)
@@ -202,9 +233,9 @@ func (c *Catalog) compileExpressions() error {
 			if _, ok := ObjectChangeIssue(err); ok {
 				return "", err
 			}
-			return "", AtObjectSource(object, AtSourcePath(wireRule(key, path), InvalidSetting("invalid_expression", nil, err)))
+			return "", AtObjectSource(object, AtSourcePath(wireRule(key, path), InvalidSetting("invalid_expression", formula.DiagnosticParams(text, err), err)))
 		}
-		c.programs[ref] = fieldProgram{path: path, Computation: result, expandedNodes: size}
+		c.programs[ref] = fieldProgram{path: path, Computation: result, expandedNodes: size, currency: currency}
 		return result.Program.Result, nil
 	}
 	for _, object := range slices.Sorted(maps.Keys(c.definitions.Objects)) {
@@ -221,7 +252,7 @@ func (c *Catalog) compileExpressions() error {
 // text literals. This check is independent of permission to read record data.
 func (c *Catalog) VisibleProgram(object, key string) *formula.Program {
 	entry, ok := c.programs[relationKey{object, key}]
-	if !ok || !c.FieldSetting(object, key, entry.path).Visible {
+	if !ok || entry.Numerator.Tag != "" || !c.FieldSetting(object, key, entry.path).Visible {
 		return nil
 	}
 	if strings.HasPrefix(entry.path, "/settings/formula/") && !c.FieldSetting(object, key, "/settings/formula/enabled").Visible {

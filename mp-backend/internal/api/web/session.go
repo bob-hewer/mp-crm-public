@@ -10,8 +10,9 @@ import (
 )
 
 type loginRequest struct {
-	Login    *string `json:"login"`
-	Password *string `json:"password"`
+	Login      *string `json:"login"`
+	Password   *string `json:"password"`
+	RememberMe bool    `json:"rememberMe"`
 }
 type csrfResponse struct {
 	CSRFToken string `json:"csrfToken"`
@@ -44,7 +45,17 @@ func (rt *Router) expire(w http.ResponseWriter, name string) {
 	http.SetCookie(w, c)
 }
 func (rt *Router) issue(w http.ResponseWriter, name string, g iam.Grant) bool {
+	return rt.issueCookie(w, name, g, false)
+}
+func (rt *Router) issueCookie(w http.ResponseWriter, name string, g iam.Grant, remember bool) bool {
 	c := rt.cookie(name, g.Token)
+	if remember {
+		if g.ExpiresAt.IsZero() {
+			reject(w, 503, "iam_unavailable")
+			return false
+		}
+		c.Expires = g.ExpiresAt.UTC()
+	}
 	if g.Token == "" || g.CSRFToken == "" || c.Valid() != nil {
 		reject(w, 503, "iam_unavailable")
 		return false
@@ -120,7 +131,7 @@ func (rt *Router) login(w http.ResponseWriter, r *http.Request) {
 		reject(w, 503, "iam_unavailable")
 		return
 	}
-	if rt.issue(w, sessionCookie, g) {
+	if rt.issueCookie(w, sessionCookie, g, in.RememberMe) {
 		rt.expire(w, challengeCookie)
 		reply(w, 200, csrfResponse{g.CSRFToken})
 	}

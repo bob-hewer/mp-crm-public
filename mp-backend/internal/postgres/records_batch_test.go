@@ -41,6 +41,10 @@ func TestRecordBatchSelection(t *testing.T) {
 		if e != nil || got.Values["rank"] != want {
 			t.Fatal(got, e)
 		}
+		h, err := repo.History(ctx, p, records.Ref{Object: "Note", ID: row.ID}, records.HistoryQuery{Action: "update"})
+		if err != nil || want == 2 && len(h.Items) != 0 || want == 4 && (len(h.Items) != 1 || h.Items[0].Before["rank"] != int64(2) || h.Items[0].After["rank"] != want) {
+			t.Fatal("batch history", h, err)
+		}
 	}
 	if _, e := repo.ApplyBatch(ctx, p, "Note", cmd); e == nil {
 		t.Fatal("reused token")

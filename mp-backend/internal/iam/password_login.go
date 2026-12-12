@@ -14,7 +14,21 @@ import (
 // A callback error aborts the attempt without recording a wrong password.
 type LoginAttemptStore interface {
 	LoginIPAllowed(context.Context, netip.Addr) error
-	AttemptLogin(ctx context.Context, ip netip.Addr, login string, verify func(subject, hash string) (bool, error)) (string, error)
+	AttemptPasswordLogin(ctx context.Context, ip netip.Addr, login string, verify func(subject, hash string) (bool, error)) (VerifiedLogin, error)
+}
+
+type VerifiedLogin struct {
+	SubjectID string
+	Version   int64
+}
+
+type verifiedLoginKey struct{}
+
+// LoginVersion passes the result of verification to the durable issuer.
+// The proof is internal to this request and never serialized in the cookie.
+func LoginVersion(ctx context.Context) (VerifiedLogin, bool) {
+	v, ok := ctx.Value(verifiedLoginKey{}).(VerifiedLogin)
+	return v, ok
 }
 
 type loginChallenge struct {
@@ -154,28 +168,29 @@ func (s *PasswordLoginService) Login(ctx context.Context, ip netip.Addr, token, 
 	if _, err := s.challenge(token, true); err != nil {
 		return Grant{}, err
 	}
-	subject, err := s.attemptLogin(ctx, ip, login, password)
+	verified, err := s.attemptLogin(ctx, ip, login, password)
 	if err != nil {
 		return Grant{}, err
 	}
 	if err = ctx.Err(); err != nil {
 		return Grant{}, err
 	}
-	return s.issue(ctx, subject, ip.String(), "")
+	if verified.SubjectID == "" || verified.Version < 1 {
+		return Grant{}, ErrInvalidCredential
+	}
+	return s.issue(context.WithValue(ctx, verifiedLoginKey{}, verified), verified.SubjectID, ip.String(), "")
 }
 
 var errLoginBusy = errors.New("login verification capacity reached")
 
-// Limit the number of verification transactions before acquiring connections.
-// Registration may already own a transaction while waiting for an Argon2id
-// worker, so this gate must not reserve an Argon2id slot. A small bounded
-// queue absorbs normal bursts. Overload never advances a credential counter.
-func (s *PasswordLoginService) attemptLogin(ctx context.Context, ip netip.Addr, login, password string) (string, error) {
+// A small bounded queue absorbs normal bursts. Overload never advances
+// a credential counter. Hashing and registration share the Argon2id budget.
+func (s *PasswordLoginService) attemptLogin(ctx context.Context, ip netip.Addr, login, password string) (VerifiedLogin, error) {
 	select {
 	case s.admitted <- struct{}{}:
 		defer func() { <-s.admitted }()
 	default:
-		return "", errLoginBusy
+		return VerifiedLogin{}, errLoginBusy
 	}
 	t := time.NewTimer(time.Second)
 	defer t.Stop()
@@ -183,17 +198,17 @@ func (s *PasswordLoginService) attemptLogin(ctx context.Context, ip netip.Addr, 
 	case s.workers <- struct{}{}:
 		defer func() { <-s.workers }()
 	case <-ctx.Done():
-		return "", ctx.Err()
+		return VerifiedLogin{}, ctx.Err()
 	case <-t.C:
-		return "", errLoginBusy
+		return VerifiedLogin{}, errLoginBusy
 	}
 	if err := ctx.Err(); err != nil {
-		return "", err
+		return VerifiedLogin{}, err
 	}
 	// Invalid names have no account key. Their credential checks still count
 	// against the IP, exactly like a syntactically valid but unknown login.
 	name, _ := NormalizeLogin(login)
-	return s.store.AttemptLogin(ctx, ip, name, func(id, hash string) (bool, error) {
+	return s.store.AttemptPasswordLogin(ctx, ip, name, func(id, hash string) (bool, error) {
 		if err := ctx.Err(); err != nil {
 			return false, err
 		}
@@ -205,6 +220,6 @@ func (s *PasswordLoginService) attemptLogin(ctx context.Context, ip netip.Addr, 
 			_, err := computePassword(ctx, password, make([]byte, 16))
 			return false, err
 		}
-		return verifyPassword(ctx, password, hash)
+		return VerifyPassword(ctx, password, hash)
 	})
 }

@@ -41,6 +41,9 @@ func TestS3SignedTransfersThroughRclone(t *testing.T) {
 				contents = fmt.Sprintf(`<Contents><Key>office/%s</Key><LastModified>2020-01-01T00:00:00Z</LastModified><ETag>"%x"</ETag><Size>%d</Size><StorageClass>STANDARD</StorageClass></Contents>`, objectKey, md5.Sum(data), len(data))
 			}
 			fmt.Fprintf(w, `<ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><Name>test-bucket</Name><IsTruncated>false</IsTruncated>%s</ListBucketResult>`, contents)
+		case r.URL.Path == target && r.Method == "DELETE":
+			data = nil
+			w.WriteHeader(http.StatusNoContent)
 		case r.URL.Path == target && r.Method == "PUT":
 			var err error
 			data, err = io.ReadAll(r.Body)
@@ -72,5 +75,15 @@ func TestS3SignedTransfersThroughRclone(t *testing.T) {
 	}
 	if got := readData(t, dst); got != "fixture bytes\x00" {
 		t.Fatal("incorrect content")
+	}
+	for range 2 {
+		if err := d.Remove(t.Context(), c, objectKey); err != nil {
+			t.Fatal("remove S3 file", err)
+		}
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if data != nil {
+		t.Fatal("S3 file remains")
 	}
 }

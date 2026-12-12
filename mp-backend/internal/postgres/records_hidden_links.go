@@ -57,6 +57,9 @@ func (g *recordGraph) releaseTrashedOwners(plan relationPlan) error {
 				return err
 			}
 		}
+		if err = t.captureRelation(k.object, k.field, owners); err != nil {
+			return err
+		}
 		if _, err = t.Exec(t.ctx, "UPDATE "+table+" SET "+column+"=NULL WHERE id=ANY($1::text[]::uuid[])", owners); err != nil {
 			return err
 		}

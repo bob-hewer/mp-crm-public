@@ -79,10 +79,26 @@ ALTER TABLE `+accountRegistration+` ALTER COLUMN record_lifecycle_store SET NOT 
 	if err := reconcileSelections(ctx, tx); err != nil {
 		return err
 	}
+	if err := reconcileHistory(ctx, tx); err != nil {
+		return err
+	}
+	if err := reconcileCollaboration(ctx, tx); err != nil {
+		return err
+	}
+	if err := reconcileExpressionSQL(ctx, tx); err != nil {
+		return err
+	}
+	if err := reconcileUploads(ctx, tx); err != nil {
+		return err
+	}
+	if err := reconcilePush(ctx, tx); err != nil {
+		return err
+	}
 	return reconcileRolePublication(ctx, tx)
 }
 
 type RecordRepository struct {
+	draftExpiry  func(context.Context, string, records.Ref) (time.Time, error)
 	publishRoles func(context.Context) error
 	rules        records.GraphRules
 	transaction  *recordTx
@@ -91,6 +107,7 @@ type RecordRepository struct {
 	models       *atomic.Pointer[recordModel]
 }
 type recordModel struct {
+	generators    map[string][]fieldGenerator
 	duplicateKeys map[string][]schema.CompositeKey
 	uniqueFields  map[string]map[string]schema.CompositeKey
 	compositeKeys map[string][]schema.CompositeKey
@@ -141,6 +158,7 @@ func newRecordModel(c *metadata.Catalog) *recordModel {
 	return &recordModel{dynamic: plan, ruleError: err,
 		cat: c, defs: defs, duplicateKeys: hints, uniqueFields: fields, retries: retries, compositeKeys: keys, calculations: calculationPlan(c),
 		previewFields: draftFields(c),
+		generators:    generatorPlan(c),
 		defaults:      defaults,
 		defaultError:  defaultErr,
 		projector:     records.NewProjector(c),
@@ -181,7 +199,14 @@ func (r *RecordRepository) WithRolePublication(publish func(context.Context) err
 	return &next
 }
 
+func (t *recordTx) environment() expressions.Environment {
+	return expressions.Environment{Actor: t.actor.SubjectID, Now: t.evaluationTime}
+}
+
 type recordTx struct {
+	evaluationTime       time.Time
+	draftExpiry          func(context.Context, string, records.Ref) (time.Time, error)
+	history              map[string]*pendingChange
 	mergeRestoreObject   string
 	retriedUpsert        bool
 	rolePublisher        bool
@@ -286,8 +311,12 @@ func (r *RecordRepository) runOnce(ctx context.Context, p iam.Principal, preferI
 				return err
 			}
 		}
-		t = &recordTx{rolePublisher: r.publishRoles != nil, Tx: tx, ctx: ctx, recordModel: model, actor: p, rules: r.rules, permissions: make(map[[2]string]bool), decisions: make(map[string]metadata.RecordAccess)}
-		return op(t)
+		t = &recordTx{evaluationTime: time.Now().UTC().Truncate(time.Microsecond), rolePublisher: r.publishRoles != nil, Tx: tx, ctx: ctx, recordModel: model, actor: p, rules: r.rules, permissions: make(map[[2]string]bool), decisions: make(map[string]metadata.RecordAccess)}
+		t.draftExpiry = r.draftExpiry
+		if err := op(t); err != nil {
+			return err
+		}
+		return t.flushHistory()
 	})
 	if err == nil {
 		for _, notify := range t.afterCommit {
@@ -307,6 +336,8 @@ func recordError(err error) error {
 	var cause *pgconn.PgError
 	if errors.As(err, &cause) {
 		switch cause.Code {
+		case "22012":
+			return expressions.ErrDivisionByZero
 		case "40001", "40P01", "23505":
 			return fmt.Errorf("%w: concurrent or conflicting record change", records.ErrConflict)
 		case "23502", "23503", "23514", "22003", "22007", "22008", "22P02":

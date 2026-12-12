@@ -21,6 +21,13 @@ type Backend interface {
 	ReplayDraft(context.Context, access.Principal, records.Ref, int64, records.Mutation) (records.MutationResponse, Outcome, error)
 }
 
+// Generated values live outside the editable JSON. Only explicit writes
+// reserve them. Reads and query previews never advance a counter.
+type ReservationBackend interface {
+	ReserveDraft(context.Context, access.Principal, Snapshot) error
+	ReleaseDraft(context.Context, access.Principal, records.Ref) error
+}
+
 type Service struct {
 	cache   Store
 	backend Backend
@@ -48,6 +55,11 @@ func (s *Service) Open(ctx context.Context, p access.Principal, object, key stri
 	state, err := s.cache.Allocate(ctx, ForPrincipal(p), object, key)
 	if err != nil {
 		return records.DraftView{}, err
+	}
+	if b, ok := s.backend.(ReservationBackend); ok {
+		if err := b.ReserveDraft(ctx, p, state); err != nil {
+			return records.DraftView{}, err
+		}
 	}
 	result := view(state)
 	result.DraftProjection, err = s.backend.ProjectDraft(ctx, p, state.Root, state.Related, nil)
@@ -114,6 +126,11 @@ func (s *Service) Patch(ctx context.Context, p access.Principal, ref records.Ref
 		}
 		return records.DraftView{}, errors.Join(errs...)
 	}
+	if b, ok := s.backend.(ReservationBackend); ok {
+		if err := b.ReserveDraft(ctx, p, candidate); err != nil {
+			return records.DraftView{}, err
+		}
+	}
 	result := view(candidate)
 	result.DraftProjection, err = s.backend.ProjectDraft(ctx, p, candidate.Root, candidate.Related, selected)
 	if err != nil {
@@ -140,7 +157,13 @@ func (s *Service) Discard(ctx context.Context, p access.Principal, ref records.R
 	if err := s.backend.CanOpenDraft(ctx, p, ref.Object); err != nil {
 		return err
 	}
-	return s.cache.Discard(ctx, ForPrincipal(p), ref, revision)
+	if err := s.cache.Discard(ctx, ForPrincipal(p), ref, revision); err != nil {
+		return err
+	}
+	if b, ok := s.backend.(ReservationBackend); ok {
+		return b.ReleaseDraft(ctx, p, ref)
+	}
+	return nil
 }
 func (s *Service) Save(ctx context.Context, p access.Principal, ref records.Ref, revision int64) (records.Row, error) {
 	owner := ForPrincipal(p)

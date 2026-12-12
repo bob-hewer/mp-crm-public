@@ -150,19 +150,29 @@ func (s *Service) SubmitAs(ctx context.Context, p access.Principal, expected str
 func (s *Service) submitObjects(ctx context.Context, expected string, objects map[string]json.RawMessage, publish func(*metadata.Catalog, string) error) (string, error) {
 	s.publishLock.Lock()
 	defer s.publishLock.Unlock()
-	if err := s.recoverPending(ctx); err != nil {
+	src, changes, err := s.prepareObjects(ctx, expected, objects)
+	if err != nil {
 		return "", err
 	}
+	return s.save(ctx, src, expected, changes, publish)
+}
+
+// The caller holds publishLock. Both immediate and queued saves compile the
+// same complete definitions and apply the same factory and role policies.
+func (s *Service) prepareObjects(ctx context.Context, expected string, objects map[string]json.RawMessage) (sources, Changes, error) {
+	if err := s.recoverPending(ctx); err != nil {
+		return sources{}, Changes{}, err
+	}
 	if active := s.Snapshot(); active == nil {
-		return "", records.ErrUnavailable
+		return sources{}, Changes{}, records.ErrUnavailable
 	} else if expected == "" || active.Digest() != expected {
-		return "", metadata.ErrRevisionConflict
+		return sources{}, Changes{}, metadata.ErrRevisionConflict
 	}
 	if len(objects) == 0 {
-		return "", metadata.ErrInvalidChange
+		return sources{}, Changes{}, metadata.ErrInvalidChange
 	}
 	if !s.instance.HasCustom() {
-		return "", errors.New("instance metadata directory is not configured")
+		return sources{}, Changes{}, errors.New("instance metadata directory is not configured")
 	}
 	minimal, err := readSources(s.instance, func(custom fs.FS) (map[string]json.RawMessage, error) {
 		minimal, err := s.Snapshot().ManagerOverrides(s.factory, custom, objects)
@@ -172,16 +182,16 @@ func (s *Service) submitObjects(ctx context.Context, expected string, objects ma
 		return minimal, nil
 	})
 	if err != nil {
-		return "", err
+		return sources{}, Changes{}, err
 	}
 	src, err := s.sources(ctx)
 	if err != nil {
-		return "", err
+		return sources{}, Changes{}, err
 	}
 	changes := Changes{Objects: minimal}
 	candidate, err := src.candidate(changes)
 	if err != nil {
-		return "", invalidChange(err)
+		return sources{}, Changes{}, invalidChange(err)
 	}
 	newObjects := map[string]bool{}
 	for name := range objects {
@@ -190,9 +200,9 @@ func (s *Service) submitObjects(ctx context.Context, expected string, objects ma
 		}
 	}
 	if err := src.seedRoles(candidate, &changes, nil, newObjects, false); err != nil {
-		return "", err
+		return sources{}, Changes{}, err
 	}
-	return s.save(ctx, src, expected, changes, publish)
+	return src, changes, nil
 }
 
 // SubmitACL replaces the effective policy of one object under the same lock as

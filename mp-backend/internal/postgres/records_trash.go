@@ -233,6 +233,13 @@ func (t *recordTx) applyLifecycle(p *lifecyclePlan, action string) error {
 	}
 	for _, object := range objects {
 		ids := sortedKeys(p.versions[object])
+		for _, id := range ids {
+			change := t.trackChange(records.Ref{Object: object, ID: id})
+			change.Action = "delete"
+			if restoring {
+				change.Action = "restore"
+			}
+		}
 		if err := t.auditRecords(object, ids, action); err != nil {
 			var cause *pgconn.PgError
 			if restoring && errors.As(err, &cause) && cause.Code == "23505" {
@@ -313,17 +320,22 @@ func (t *recordTx) lifecyclePeers(object string, ids []string, selected map[stri
 				return nil, err
 			}
 			check := map[string]bool{}
+			peers := map[string]bool{}
 			for _, members := range others {
 				for _, other := range members {
 					if _, removed := selected[other.ID]; removed {
 						continue
 					}
 					affected.changed[other] = true
+					peers[other.ID] = true
 					affected.touchRuleInput(endpoint{other, field}, endpoint{})
 					if !restoring && mandatory {
 						check[other.ID] = true
 					}
 				}
+			}
+			if err := t.captureRelation(key, field, sortedKeys(peers)); err != nil {
+				return nil, err
 			}
 			if len(check) > 0 {
 				required[binding] = sortedKeys(check)

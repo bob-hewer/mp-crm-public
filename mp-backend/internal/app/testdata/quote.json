@@ -1,0 +1,31 @@
+{
+  "objects": {
+    "RateCard": {
+      "fields": {
+        "price": {"type": "decimal"}
+      }
+    },
+    "QuoteLine": {
+      "fields": {
+        "tariff": {"type": "relation"},
+        "number": {"type": "auto_number", "settings": {"prefix": "Q-", "digits": 4}},
+        "validUntil": {"type": "date"},
+        "captured": {
+          "type": "lookup",
+          "settings": {"materialized": true, "calculation": {"path": "tariff.price", "mode": "copy_on_relation_change"}}
+        },
+        "current": {"type": "lookup", "settings": {"calculation": {"path": "tariff.price", "mode": "sync"}}}
+      },
+      "relations": {"tariff": {"targets": ["RateCard"]}}
+    }
+  },
+  "tariff": {"name": "Standard", "price": "120.35"},
+  "line": {"name": "Sample line", "validUntil": "2028-02-29"},
+  "change": {"price": "130.05"},
+  "expected": {
+    "number": "Q-0001",
+    "validUntil": "2028-02-29",
+    "captured": "120.35",
+    "current": "130.05"
+  }
+}

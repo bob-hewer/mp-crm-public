@@ -138,7 +138,7 @@ Use the function `name` for insertion and its ordered `arguments` for completion
 
 For example, when editing `ROUND(SUM([deals.price]), 2)`, keep a stack of open calls. A comma advances the argument only within its own call. After the closing parenthesis of SUM, the next comma selects ROUND's `places` hint. Once a collection is selected for SUM, the call has no further argument slot. This can run locally from the catalog without sending unfinished text to the API. The [English](../../mp-frontend/resources/i18n/en/app.json) and [Russian](../../mp-frontend/resources/i18n/ru/app.json) catalogs provide the argument explanations. A client missing a translation can still show the parameter name and accepted kinds.
 
-The `result` identifies the default result kind. If present, look up the first argument kind in `resultByKind` before using that default. For example, `MAX` maps both `date` and `date[]` to `date` and both `datetime` and `datetime[]` to `datetime`. The `empty` policy describes the result for empty input, either `zero` or `null`. The `executors` list names supported evaluation contexts. A query filter requires SQL support. The catalog itself never executes a formula.
+The `result` identifies the default result kind. When `resultByKind` is present, look up the kind of argument `resultArgument` before using that default. The index starts at one and defaults to the first argument. For `IF`, the second argument determines the result after validation of both alternatives. For example, `MAX` maps both `date` and `date[]` to `date` and both `datetime` and `datetime[]` to `datetime`. The `empty` policy describes the result for empty input, either `zero` or `null`. The `executors` list names supported evaluation contexts. A query filter requires SQL support. The catalog itself never executes a formula.
 
 Missing or invalid credentials return 401. A valid key without `records:read` returns 403. A body, query parameters or Idempotency-Key returns 400. An unsupported method returns 405. A temporary authentication outage returns 503.
 
@@ -388,7 +388,7 @@ Search returns JSON without total or continuation. Narrow the search or reduce t
 
 ## Errors before streaming
 
-Read the HTTP status first. For example, `{"filter":{"expr":"qty / price","op":"gt","value":0}}` uses unsupported division and returns HTTP 400. The browser envelope exposes `error` as a string.
+Read the HTTP status first. For example, `{"filter":{"expr":"qty % price","op":"gt","value":0}}` uses unsupported remainder syntax and returns HTTP 400. The browser envelope exposes `error` as a string.
 
 ```json
 {"error":"invalid_record","message":"Invalid record or relation values."}

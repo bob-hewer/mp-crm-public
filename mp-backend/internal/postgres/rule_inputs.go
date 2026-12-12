@@ -24,6 +24,7 @@ type ruleInputs struct {
 	members  map[endpoint][]records.Ref
 	masks    map[records.Ref]metadata.RowScopes
 	computed map[endpoint]any
+	numbers  map[endpoint]int64
 }
 
 func (t *recordTx) ruleInputs(draft *records.Graph) *ruleInputs {
@@ -44,6 +45,9 @@ func (in *ruleInputs) load(refs []records.Ref) error {
 				}
 				in.masks[ref] = mask
 				in.values[ref] = rec.Current()
+				if err := in.loadReserved(ref); err != nil {
+					return err
+				}
 				continue
 			}
 		}
@@ -312,7 +316,7 @@ func (in *ruleInputs) match(ref, owner records.Ref, p *expressions.Predicate) (b
 		}
 		inputs[name] = expressions.Value{Kind: path.Kind, Data: data}
 	}
-	result, err := expressions.Evaluate(p.Tree, func(key string) (expressions.Value, error) {
+	result, err := in.t.environment().Evaluate(p.Tree, func(key string) (expressions.Value, error) {
 		data, ok := inputs[key]
 		if !ok {
 			return data, records.ErrInvalid

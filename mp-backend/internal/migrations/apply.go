@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/schema"
 )
 
@@ -103,7 +104,11 @@ func loadBaseline(ctx context.Context, tx pgx.Tx, writing bool) (baseline, error
 	if err != nil {
 		return state, fmt.Errorf("invalid stored model: %w", err)
 	}
-	actual, err := verifyCatalog(ctx, tx, state.model)
+	physical, err := state.model.Expanded()
+	if err != nil {
+		return state, err
+	}
+	actual, err := verifyCatalog(ctx, tx, physical)
 	if err != nil {
 		return state, err
 	}
@@ -139,8 +144,12 @@ func CurrentPublication(ctx context.Context, pool *pgxpool.Pool) (string, error)
 // Executor applies schema publications to one PostgreSQL database. Reconcile
 // participates in the same transaction before the accepted digest is updated.
 type Executor struct {
-	Pool      *pgxpool.Pool
-	Reconcile Reconcile
+	Purge            *metadata.PurgeTarget
+	BeforePurge      VerifyPurge
+	Pool             *pgxpool.Pool
+	Reconcile        Reconcile
+	Prepared         *schema.Stage
+	BeforeActivation func(context.Context, pgx.Tx) error
 }
 
 func (e Executor) Apply(ctx context.Context, p schema.Publication) (string, error) {
@@ -171,6 +180,18 @@ func (e Executor) Apply(ctx context.Context, p schema.Publication) (string, erro
 			}
 			return ErrPublicationConflict
 		}
+		if e.Purge != nil {
+			if expected == "" || digest == expected || previous.model.Version != model.Version || p.PrepareColumns == nil || check == nil {
+				return ErrInvalidModel
+			}
+			if err := e.purgeArchive(ctx, tx, &previous, definition); err != nil {
+				return err
+			}
+		}
+		model.Retired = previous.model.Retired
+		if err := model.CheckRetired(definition); err != nil {
+			return fmt.Errorf("%w: %w", ErrInvalidModel, err)
+		}
 		upgrading := previous.exists && previous.model.Version < model.Version
 		if previous.model.Version > model.Version {
 			return errors.New("metadata storage projection downgrade requires an explicit migration")
@@ -187,6 +208,9 @@ func (e Executor) Apply(ctx context.Context, p schema.Publication) (string, erro
 			if err := check(previous.definition, definition); err != nil {
 				return err
 			}
+		}
+		if err := e.settleStage(ctx, tx, &previous, model, digest); err != nil {
+			return err
 		}
 		initialModel := previous.model
 		if upgrading && initialModel.Version < schema.RelationIndexVersion {

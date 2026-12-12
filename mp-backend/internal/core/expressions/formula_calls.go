@@ -7,6 +7,7 @@ import (
 	"github.com/shopspring/decimal"
 
 	"mpcrm/internal/core/expressions/formula"
+	"mpcrm/internal/core/fieldtypes"
 	"mpcrm/internal/core/records"
 )
 
@@ -21,6 +22,46 @@ func evaluateCall(f *Formula, resolve func(string) (Value, error)) (Value, error
 	if err := ValidateCall(f.Name, f.Args); err != nil {
 		return Value{}, err
 	}
+	if f.Name == "IF" {
+		condition, err := evaluateFormula(f.Args[0], resolve)
+		if err != nil {
+			return Value{}, err
+		}
+		if condition.Inaccessible {
+			return Value{Inaccessible: true}, nil
+		}
+		if condition.Kind != "boolean" {
+			return Value{}, records.ErrInvalid
+		}
+		index := 2
+		if condition.Data != nil {
+			ok, valid := condition.Data.(bool)
+			if !valid {
+				return Value{}, records.ErrInvalid
+			}
+			if ok {
+				index = 1
+			}
+		}
+		selected, err := evaluateFormula(f.Args[index], resolve)
+		if err != nil || selected.Inaccessible {
+			return selected, err
+		}
+		if _, err := CallResult(f.Name, []string{"boolean", selected.Kind, selected.Kind}); err != nil {
+			return Value{}, err
+		}
+		if formula.NumericKind(selected.Kind) {
+			n, err := numberValue(selected)
+			if err != nil {
+				return Value{}, err
+			}
+			selected.Kind = "decimal"
+			if !n.null {
+				selected.Data = n.number
+			}
+		}
+		return selected, nil
+	}
 	args := make([]Value, len(f.Args))
 	kinds := make([]string, len(f.Args))
 	var result Value
@@ -28,6 +69,9 @@ func evaluateCall(f *Formula, resolve func(string) (Value, error)) (Value, error
 		v, err := evaluateFormula(arg, resolve)
 		if err != nil {
 			return Value{}, err
+		}
+		if v.Inaccessible && v.Kind == "" {
+			return v, nil
 		}
 		args[i], kinds[i] = v, v.Kind
 		result.Inaccessible = result.Inaccessible || v.Inaccessible
@@ -41,6 +85,17 @@ func evaluateCall(f *Formula, resolve func(string) (Value, error)) (Value, error
 	}
 	result.Kind = kind
 	if result.Inaccessible {
+		return result, nil
+	}
+	if f.Name == "SAME_CURRENCY" {
+		if args[0].Data != nil && args[1].Data != nil {
+			a, ok := args[0].Data.(string)
+			b, otherOK := args[1].Data.(string)
+			if !ok || !otherOK {
+				return Value{}, records.ErrInvalid
+			}
+			result.Data = fieldtypes.ValidCurrency(a) && a == b
+		}
 		return result, nil
 	}
 	if f.Name == "ABS" || f.Name == "ROUND" {

@@ -96,6 +96,9 @@ func (r *RecordRepository) PreviewDraft(ctx context.Context, p iam.Principal, ro
 			plan.nodes[ref.ID] = &plannedRecord{ref: ref, create: rec.IsDraft(), data: decoded[ref]}
 		}
 		err = plan.previewRelations(g, proposed, chosen)
+		if err == nil {
+			err = plan.bindFiles(true)
+		}
 		details := records.ValidationIssues(err)
 		if err != nil && len(details) == 0 {
 			return err

@@ -1,0 +1,50 @@
+package postgres
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"mpcrm/internal/core/expressions/formula"
+)
+
+func isDivisionByZero(err error) bool {
+	var cause *pgconn.PgError
+	return errors.As(err, &cause) && cause.Code == "22012"
+}
+
+// STABLE prevents the planner from evaluating a constant zero denominator
+// before CASE selects a branch. One exact guard digit via div() avoids
+// rounding twice when PostgreSQL chooses the quotient's scale.
+func reconcileExpressionSQL(ctx context.Context, tx pgx.Tx) error {
+	digits := formula.DivisionScale + 1
+	_, err := tx.Exec(ctx, fmt.Sprintf(`CREATE OR REPLACE FUNCTION mpcrm_records.decimal_divide(numeric,numeric)
+ RETURNS numeric LANGUAGE plpgsql STABLE PARALLEL SAFE SET search_path=pg_catalog AS $$
+ BEGIN
+  RETURN round(div(coalesce($1,0)*1e%d,coalesce($2,0))*1e-%d,%d);
+ END;
+ $$`, digits, digits, formula.DivisionScale))
+	return err
+}
+
+// Both catalog computations and ad hoc Fx use this numeric domain.
+func binaryFormulaSQL(op, a, b string) (string, string) {
+	switch op {
+	case "+", "-", "*":
+		return "(COALESCE(" + a + ",0) " + op + " COALESCE(" + b + ",0))", "decimal"
+	case "/":
+		return "mpcrm_records.decimal_divide(" + a + "," + b + ")", "decimal"
+	default:
+		return "(" + comparisonSQL(op, operand{sql: a, kind: "decimal"}, operand{sql: b, kind: "decimal"}) + ")", "boolean"
+	}
+}
+
+func chooseSQL(condition, yes, no string) string {
+	return "(CASE WHEN " + condition + " THEN " + yes + " ELSE " + no + " END)"
+}
+
+func sameCurrencySQL(a, b string) string {
+	return `(SELECT CASE WHEN code IS NOT NULL AND other IS NOT NULL THEN code COLLATE "C" ~ '^[A-Z]{3}$' AND code COLLATE "C" = other END FROM (VALUES ((` + a + `)::text,(` + b + `)::text)) AS codes(code,other))`
+}

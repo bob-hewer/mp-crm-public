@@ -14,7 +14,7 @@ import (
 	"mpcrm/internal/core/records"
 )
 
-func TestBulkStreamImportSpansPagesAndSupportsActiveDeduplication(t *testing.T) {
+func TestBulkStreamImportReplaysWithoutRestagingPages(t *testing.T) {
 	ctx := t.Context()
 	repo, pool, p := recordFixture(t, fstest.MapFS{"definition/objects/Note.json": {Data: []byte(`{"fields":{"detail":{"type":"long_text"}}}`)}})
 	jr, err := (&Service{sessionPool: pool}).OpenJobs(ctx)
@@ -76,6 +76,17 @@ func TestBulkStreamImportSpansPagesAndSupportsActiveDeduplication(t *testing.T) 
 		}
 	}
 	count(0)
+	again, err := submit(src)
+	if err != nil || again.ID != j.ID || again.State != "succeeded" || again.Processed != 2 {
+		t.Fatal("terminal stream replay lost its original result", again, err)
+	}
+	count(0)
+	if _, err := submit(row("changed")); !errors.Is(err, jobs.ErrConflict) {
+		t.Fatal("different stream replayed", err)
+	}
+	if _, err := svc.SubmitStream(ctx, p, "Note", 1, "client-stream", strings.NewReader(src)); !errors.Is(err, jobs.ErrConflict) {
+		t.Fatal("different batch size replayed", err)
+	}
 	var payload json.RawMessage
 	if err = pool.QueryRow(ctx, `SELECT payload FROM mpcrm_jobs.jobs WHERE id=$1`, j.ID).Scan(&payload); err != nil || string(payload) != "{}" {
 		t.Fatal(string(payload), err)

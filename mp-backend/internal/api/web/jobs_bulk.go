@@ -13,6 +13,7 @@ import (
 	"mpcrm/internal/core/jobs"
 	"mpcrm/internal/core/jobs/bulk"
 	"mpcrm/internal/core/metadata"
+	"mpcrm/internal/core/metadata/publication"
 	"mpcrm/internal/core/records"
 	"mpcrm/internal/core/records/identity"
 	"mpcrm/internal/iam"
@@ -100,9 +101,22 @@ func (rt *Router) bulkJobs(w http.ResponseWriter, r *http.Request, p iam.Princip
 		jobError(w, jobs.ErrInvalid)
 		return
 	}
+	if r.Method == http.MethodDelete {
+		j, err := rt.jobs.Repository.CancelOwnedJob(ctx, id, p.SubjectID)
+		if err != nil {
+			jobError(w, err)
+			return
+		}
+		reply(w, 200, summarizeOwnedJob(j))
+		return
+	}
 	j, err := rt.jobs.Repository.GetOwnedJob(ctx, id, p.SubjectID)
 	if err != nil {
 		jobError(w, err)
+		return
+	}
+	if !result && j.SubjectID == p.SubjectID && j.Group == bulk.Group && j.Kind == publication.SchemaPlanKind {
+		reply(w, 200, summarizeOwnedJob(j))
 		return
 	}
 	if !ownedBulkJob(j, p.SubjectID) {
@@ -215,7 +229,7 @@ func jobAccepted(w http.ResponseWriter, j jobs.Job) {
 	if w.Header().Get("Access-Control-Allow-Origin") != "" {
 		w.Header().Add("Access-Control-Expose-Headers", "Location")
 	}
-	reply(w, http.StatusAccepted, summarizeJob(j))
+	reply(w, http.StatusAccepted, summarizeOwnedJob(j))
 }
 
 // The streaming consumer authorizes the object before reading the bounded body.

@@ -240,6 +240,37 @@ func TestUploadLimitAppliesToNewFilesOnly(t *testing.T) {
 	}
 }
 
+func TestUploadPreparedRegistersBothDestinationsBeforeWrites(t *testing.T) {
+	s, r, _, _ := fixture(t)
+	ctx := t.Context()
+	calls := 0
+	var pending File
+	reserve := func(_ context.Context, f File) error {
+		calls++
+		pending = f
+		if f.ID == "" || f.Size != 3 || f.PrimaryID != "p" || f.ReplicaID != "r" || f.PrimaryReady || f.ReplicaReady || f.SHA256 != "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad" {
+			t.Fatal(f)
+		}
+		for _, dir := range r.dirs {
+			if _, err := os.Stat(filepath.Join(dir, f.Purpose, f.ID)); !os.IsNotExist(err) {
+				t.Fatalf("write before reservation: %v", err)
+			}
+		}
+		return ErrConflict
+	}
+	if _, err := s.WithUploadLimit(2).UploadPrepared(ctx, Files, strings.NewReader("abc"), reserve); !errors.Is(err, ErrTooLarge) || calls != 0 {
+		t.Fatal(err, calls)
+	}
+	if _, err := s.UploadPrepared(ctx, Files, strings.NewReader("abc"), reserve); !errors.Is(err, ErrConflict) || calls != 1 || r.file.ID != "" {
+		t.Fatal(err, calls, r.file)
+	}
+	for _, dir := range r.dirs {
+		if _, err := os.Stat(filepath.Join(dir, Files, pending.ID)); !os.IsNotExist(err) {
+			t.Fatal("write after rejected reservation", err)
+		}
+	}
+}
+
 func TestUploadOutcomes(t *testing.T) {
 	for _, tt := range []struct {
 		name                                          string

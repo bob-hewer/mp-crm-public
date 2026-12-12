@@ -24,9 +24,43 @@ const sessionColumns = "digest, subject_id, csrf_token, created_at, last_seen_at
 const activeSessions = "revoked_at IS NULL AND expires_at > CURRENT_TIMESTAMP"
 
 func (repo *SessionRepository) Create(ctx context.Context, r iam.SessionRecord) error {
-	_, err := repo.write(ctx, "INSERT INTO mpcrm_web_sessions ("+sessionColumns+") VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)",
-		r.Digest, r.SubjectID, r.CSRFToken, r.CreatedAt, r.LastSeenAt, r.ExpiresAt, int64(r.Lifetime), r.Sliding, r.IP, r.UserAgent)
+	const insert = "INSERT INTO mpcrm_web_sessions (" + sessionColumns + ") "
+	args := []any{r.Digest, r.SubjectID, r.CSRFToken, r.CreatedAt, r.LastSeenAt, r.ExpiresAt, int64(r.Lifetime), r.Sliding, r.IP, r.UserAgent}
+	stmt := insert + "VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)"
+	if proof, ok := iam.LoginVersion(ctx); ok {
+		if proof.SubjectID != r.SubjectID || proof.Version < 1 {
+			return iam.ErrInvalidCredential
+		}
+		// The password can change after the failure counters were committed.
+		// Lock the version through creation, so a change either prevents
+		// issuance or revokes the newly inserted session in the next commit.
+		stmt = insert + `SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9,$10 FROM ` + activeHuman + `
+		WHERE u.id=$2::text::uuid AND c.version=$11 FOR SHARE OF u,i,c`
+		args = append(args, proof.Version)
+	}
+	tag, err := repo.write(ctx, stmt, args...)
+	if err == nil && tag.RowsAffected() != 1 {
+		return iam.ErrInvalidCredential
+	}
 	return err
+}
+
+func (repo *SessionRepository) Rotate(ctx context.Context, old, next, csrf string) (time.Time, error) {
+	var expires time.Time
+	err := pgx.BeginFunc(ctx, repo.pool, func(tx pgx.Tx) error {
+		if _, err := repo.checkData(ctx, tx, false); err != nil {
+			return err
+		}
+		return tx.QueryRow(ctx, `WITH locked AS MATERIALIZED(
+		 SELECT digest,expires_at,revoked_at FROM mpcrm_web_sessions WHERE digest=$1 FOR UPDATE)
+		 UPDATE mpcrm_web_sessions s SET digest=$2,csrf_token=$3
+		 FROM locked WHERE s.digest=locked.digest AND locked.revoked_at IS NULL AND locked.expires_at>clock_timestamp()
+		 RETURNING s.expires_at`, old, next, csrf).Scan(&expires)
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return time.Time{}, iam.ErrInvalidCredential
+	}
+	return expires, sessionStoreError(err)
 }
 
 func scanSession(row pgx.Row) (iam.SessionRecord, error) {

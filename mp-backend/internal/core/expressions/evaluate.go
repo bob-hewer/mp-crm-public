@@ -40,6 +40,9 @@ func truth(b bool) Truth {
 // read prepared values without I/O. Callers authorize all referenced paths
 // before execution, since a decisive branch can skip a later operand.
 func Evaluate(root *Node, resolve func(string) (Value, error)) (Truth, error) {
+	return (Environment{}).Evaluate(root, resolve)
+}
+func (env Environment) Evaluate(root *Node, resolve func(string) (Value, error)) (Truth, error) {
 	if root == nil {
 		return True, nil
 	}
@@ -54,7 +57,7 @@ func Evaluate(root *Node, resolve func(string) (Value, error)) (Truth, error) {
 			if child == nil {
 				return Unknown, records.ErrInvalid
 			}
-			v, err := Evaluate(child, resolve)
+			v, err := env.Evaluate(child, resolve)
 			if err != nil {
 				return Unknown, err
 			}
@@ -75,7 +78,7 @@ func Evaluate(root *Node, resolve func(string) (Value, error)) (Truth, error) {
 		return Unknown, records.ErrInvalid
 	}
 	if root.LeftExpr != nil || root.RightExpr != nil {
-		return evaluateFormulaCondition(root, resolve)
+		return env.evaluateFormulaCondition(root, resolve)
 	}
 	left, err := resolve(root.Field)
 	if err != nil {
@@ -107,7 +110,7 @@ func Evaluate(root *Node, resolve func(string) (Value, error)) (Truth, error) {
 			return Unknown, err
 		}
 	} else {
-		right.Data, err = Literal(root.Op, left.Kind, root.Value)
+		right.Data, err = env.Literal(root.Op, left.Kind, root.Value)
 		if err != nil {
 			return Unknown, err
 		}

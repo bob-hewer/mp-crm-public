@@ -10,6 +10,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"mpcrm/internal/core/metadata"
 )
 
 // PublicationTable and the index prefix are reserved physical names.
@@ -18,6 +20,8 @@ const indexPrefix = "mpcrm_idx_"
 
 // Model describes only metadata-owned storage. Each table implicitly has an id UUID primary key.
 type Model struct {
+	Retired    []metadata.PurgeTarget       `json:"retired,omitempty"`
+	Stage      *Stage                       `json:"stage,omitempty"`
 	Version    int                          `json:"version,omitempty"`
 	Indexes    map[string][][]string        `json:"indexes,omitempty"`
 	Folded     map[string][][]string        `json:"folded,omitempty"`
@@ -66,6 +70,13 @@ func IndexName(table, kind string, columns ...string) string {
 
 // Validate checks the storage vocabulary and the consistency of all constraints.
 func (m Model) Validate() error {
+	if m.Stage != nil {
+		_, err := m.Expanded()
+		return err
+	}
+	if err := m.validateRetired(); err != nil {
+		return err
+	}
 	if m.Version < 0 || m.Version > FieldIndexVersion || m.Version < FieldIndexVersion && len(m.Folded) > 0 || m.Version == 0 && len(m.Indexes) != 0 {
 		return fmt.Errorf("unsupported metadata storage version %d or index specification", m.Version)
 	}
@@ -173,6 +184,8 @@ func DecodeModel(data []byte) (Model, error) {
 		return model, err
 	}
 	fields := map[string]any{"version": &model.Version, "indexes": &model.Indexes, "folded": &model.Folded, "tables": &model.Tables, "references": &model.References, "required": &model.Required, "unique": &model.Unique}
+	fields["stage"] = &model.Stage
+	fields["retired"] = &model.Retired
 	for _, key := range sortedKeys(members) {
 		destination, ok := fields[key]
 		if !ok {

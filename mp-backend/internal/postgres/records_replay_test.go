@@ -16,6 +16,8 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"mpcrm/internal/api/recordhttp"
 	"mpcrm/internal/core/drafts"
+	"mpcrm/internal/core/jobs"
+	"mpcrm/internal/core/jobs/bulk"
 	"mpcrm/internal/core/records"
 	"mpcrm/internal/iam"
 )
@@ -47,6 +49,53 @@ func (h replayHTTP) execute(t *testing.T, method, path, body, key string) (int, 
 	return result.Status, string(raw), err
 }
 
+func TestMaintenanceCompactsOnlyRevokedResponseBodies(t *testing.T) {
+	repo, pool, p := recordFixture(t, fstest.MapFS{"definition/objects/Note.json": {Data: []byte(`{}`)}})
+	ctx := t.Context()
+	h := replayHTTP{recordhttp.Handler{Repository: repo, Snapshot: repo.snapshot}, p}
+	const body = `{"values":{"name":"first"}}`
+	post := func(key string) (string, error) {
+		_, result, err := h.execute(t, "POST", "/records/Note", body, key)
+		return result, err
+	}
+	if _, err := post("old"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, "UPDATE "+accountRegistration+" SET acl_revision=acl_revision+1 WHERE singleton"); err != nil {
+		t.Fatal(err)
+	}
+	current, err := post("current")
+	if err != nil {
+		t.Fatal(err)
+	}
+	queue, err := (&Service{sessionPool: pool}).OpenJobs(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		if err = queue.EnsureRecordMaintenance(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	j := jobs.Job{Group: bulk.Group, Kind: ReplayCleanupKind, ScheduleID: replayCleanupSchedule}
+	unauthorized := j
+	unauthorized.SubjectID = p.SubjectID
+	if _, err = repo.RunReplayCleanup(ctx, unauthorized); !errors.Is(err, jobs.ErrPermanent) {
+		t.Fatal(err)
+	}
+	for _, want := range []int64{1, 0} {
+		step, err := repo.RunReplayCleanup(ctx, j)
+		if err != nil || !step.Done || step.Processed != want {
+			t.Fatal(step, err)
+		}
+	}
+	if _, err = post("old"); !errors.Is(err, records.ErrForbidden) {
+		t.Fatal("old key executed again", err)
+	}
+	if got, err := post("current"); err != nil || got != current {
+		t.Fatal("current receipt lost", err)
+	}
+}
 func TestRecordReplayPersistsCanonicalGraphResultAndDelete(t *testing.T) {
 	repo, pool, p := recordFixture(t, fstest.MapFS{"definition/objects/Note.json": {Data: []byte(`{"fields":{"next":{"type":"relation"}},"relations":{"next":{"targets":["Note"]}}}`)}})
 	h := replayHTTP{recordhttp.Handler{Repository: repo, Snapshot: repo.snapshot}, p}
@@ -231,13 +280,32 @@ func TestReplayRechecksIntegrationCredentialAndRowOwnership(t *testing.T) {
 	}
 	// A retyped identity can be valid on the other transport while its record
 	// projection differs. The actor UUID alone cannot authorize an old response.
+	verifier, err := iam.HashPassword(ctx, "browser identity test password")
+	if err != nil {
+		t.Fatal(err)
+	}
 	setType := func(kind string) {
 		t.Helper()
-		if _, err := pool.Exec(ctx, "UPDATE "+accountUsers+" SET "+attr("userType")+"=$2 WHERE id=$1", actor.SubjectID, kind); err != nil {
+		err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+			_, err := tx.Exec(ctx, "UPDATE "+accountUsers+" SET "+attr("userType")+"=$2,"+attr("login")+"=CASE WHEN $2='user' THEN 'browser.writer' END WHERE id=$1", actor.SubjectID, kind)
+			if err != nil {
+				return err
+			}
+			if kind == "user" {
+				_, err = tx.Exec(ctx, "INSERT INTO "+accountCredentials+"(user_id,verifier) VALUES($1,$2)", actor.SubjectID, verifier)
+			} else {
+				_, err = tx.Exec(ctx, "DELETE FROM "+accountCredentials+" WHERE user_id=$1", actor.SubjectID)
+			}
+			return err
+		})
+		if err != nil {
 			t.Fatal(err)
 		}
 	}
 	setType("user")
+	if id, _, err := accounts.Credential(ctx, "browser.writer"); err != nil || id != actor.SubjectID {
+		t.Fatal("human identity was not provisioned", err)
+	}
 	h.actor = iam.Principal{SubjectID: actor.SubjectID}
 	humanBody := `{"values":{"name":"human view"},"version":2}`
 	if status, _, err := h.execute(t, "PATCH", path, humanBody, "human-edit"); err != nil || status != 200 {

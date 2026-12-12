@@ -82,6 +82,9 @@ func Compile(input Definitions) (*Catalog, error) {
 		return nil, err
 	}
 	catalog.bindings = bindings
+	if err := catalog.validateArchives(); err != nil {
+		return nil, err
+	}
 	for _, object := range slices.Sorted(maps.Keys(defs.Objects)) {
 		relations := defs.Objects[object].Relations
 		for _, field := range slices.Sorted(maps.Keys(relations)) {
@@ -109,6 +112,7 @@ func Compile(input Definitions) (*Catalog, error) {
 	if err := catalog.compileExpressions(); err != nil {
 		return nil, err
 	}
+	catalog.indexActiveMembers()
 	if err := catalog.updateDigest(); err != nil {
 		return nil, err
 	}

@@ -23,27 +23,31 @@ const (
 // EnsureTrashRetention installs one system schedule. Preserve next_run across
 // restarts so the normal scheduler can coalesce missed occurrences.
 func (r *JobRepository) EnsureTrashRetention(ctx context.Context) error {
+	return r.ensureMaintenance(ctx, retentionScheduleID, TrashRetentionKind, retentionCron)
+}
+
+func (r *JobRepository) ensureMaintenance(ctx context.Context, id, kind, cron string) error {
 	return pgx.BeginFunc(ctx, r.db, func(tx pgx.Tx) error {
 		var now time.Time
 		if err := tx.QueryRow(ctx, "SELECT clock_timestamp()").Scan(&now); err != nil {
 			return err
 		}
-		next, err := jobs.Next(retentionCron, "UTC", now)
+		next, err := jobs.Next(cron, "UTC", now)
 		if err != nil {
 			return err
 		}
 		_, err = tx.Exec(ctx, `INSERT INTO mpcrm_jobs.schedules(id,group_id,kind,subject_id,cron,timezone,enabled,payload,next_run)
- VALUES($1,$2,$3,'',$4,'UTC',true,'{}',$5) ON CONFLICT(id) DO NOTHING`, retentionScheduleID, bulk.Group, TrashRetentionKind, retentionCron, next)
+ VALUES($1,$2,$3,'',$4,'UTC',true,'{}',$5) ON CONFLICT(id) DO NOTHING`, id, bulk.Group, kind, cron, next)
 		if err != nil {
 			return err
 		}
 		var valid bool
 		if err := tx.QueryRow(ctx, `SELECT group_id=$2 AND kind=$3 AND subject_id='' AND cron=$4 AND timezone='UTC' AND enabled AND next_run IS NOT NULL
- FROM mpcrm_jobs.schedules WHERE id=$1`, retentionScheduleID, bulk.Group, TrashRetentionKind, retentionCron).Scan(&valid); err != nil {
+ FROM mpcrm_jobs.schedules WHERE id=$1`, id, bulk.Group, kind, cron).Scan(&valid); err != nil {
 			return err
 		}
 		if !valid {
-			return errors.New("invalid system trash retention schedule")
+			return errors.New("invalid system maintenance schedule")
 		}
 		return nil
 	})

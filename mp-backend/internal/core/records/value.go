@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 
+	"mpcrm/internal/core/document"
 	"mpcrm/internal/core/metadata"
 )
 
@@ -38,7 +39,7 @@ func (v FieldValue) Empty() bool {
 	}
 	for _, item := range v.items {
 		for _, x := range item {
-			if !emptyAtom(x) {
+			if !emptyFieldAtom(v.typeKey, x) {
 				return false
 			}
 		}
@@ -80,6 +81,14 @@ func multiple(t metadata.FieldType) bool {
 func pointer(key string) string {
 	return "/" + strings.ReplaceAll(strings.ReplaceAll(key, "~", "~0"), "/", "~1")
 }
+func emptyFieldAtom(kind string, x any) bool {
+	if kind == "rich_text" && x != nil {
+		doc, err := document.Parse(x)
+		return err == nil && strings.TrimSpace(doc.Text()) == ""
+	}
+	return emptyAtom(x)
+}
+
 func emptyAtom(x any) bool {
 	if x == nil {
 		return true
@@ -204,6 +213,15 @@ func decodeField(key string, f metadata.Field, t metadata.FieldType, targets []s
 		if e != nil {
 			return v, e
 		}
+		if f.Type == "rich_text" {
+			doc, err := document.Parse(x)
+			if err != nil {
+				return v, issue(key, "invalid_document")
+			}
+			if required && strings.TrimSpace(doc.Text()) == "" {
+				return v, issue(key, "required")
+			}
+		}
 		tuple[a.Role] = x
 	}
 	if nulls > 0 && len(tuple) > 0 {
@@ -248,7 +266,7 @@ func RequiredWarningForState(c *metadata.Catalog, ref Ref, key string, values ma
 			if !ok {
 				return nil
 			}
-			if a.Storage != "derived" && emptyAtom(x) {
+			if a.Storage != "derived" && emptyFieldAtom(f.Type, x) {
 				empty = true
 			}
 		}

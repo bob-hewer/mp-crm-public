@@ -208,7 +208,9 @@ func TestBrowserRunsPagedImportAndExportWithCurrentRecordAccess(t *testing.T) {
 	payload := object{"object": "JobSample", "rows": rows, "batchSize": 40}
 	member.call("POST", path+"imports", payload, 403, nil)
 	var imp jobs.Job
-	admin.call("POST", path+"imports", payload, 202, &imp)
+	submit := admin
+	submit.idempotencyKey = "request-id"
+	submit.call("POST", path+"imports", payload, 202, &imp)
 	if !records.ValidID(imp.ID) {
 		t.Fatal("missing import ID")
 	}
@@ -237,9 +239,23 @@ func TestBrowserRunsPagedImportAndExportWithCurrentRecordAccess(t *testing.T) {
 		}
 	}
 	wait(admin, imp.ID, 101)
+	var replay jobs.Job
+	submit.call("POST", path+"imports", payload, 202, &replay)
+	if replay.ID != imp.ID || replay.State != "succeeded" || replay.Processed != 101 {
+		t.Fatal("wrong replayed import", replay)
+	}
+	submit.call("POST", path+"imports", object{"object": "JobSample", "rows": rows, "batchSize": 1}, 409, nil)
+	exporter := member
+	exporter.idempotencyKey = "request-id"
+	export := object{"object": "JobSample", "batchSize": 40}
 	var exp jobs.Job
-	member.call("POST", path+"exports", object{"object": "JobSample", "batchSize": 40}, 202, &exp)
+	exporter.call("POST", path+"exports", export, 202, &exp)
 	wait(member, exp.ID, 101)
+	exporter.call("POST", path+"exports", export, 202, &replay)
+	if replay.ID != exp.ID || replay.State != "succeeded" || replay.Processed != 101 {
+		t.Fatal("wrong replayed export", replay)
+	}
+	exporter.call("POST", path+"exports", object{"object": "JobSample"}, 409, nil)
 	admin.call("GET", path+exp.ID+"/result", nil, 404, nil)
 	type page struct {
 		Number *int64
@@ -263,6 +279,7 @@ func TestBrowserRunsPagedImportAndExportWithCurrentRecordAccess(t *testing.T) {
 		t.Fatal("lost rows across page boundaries")
 	}
 	setRead(false)
+	exporter.call("POST", path+"exports", export, 403, nil)
 	member.call("GET", path+exp.ID+"/result", nil, 403, nil)
 	member.call("POST", path+"exports", object{"object": "JobSample"}, 403, nil)
 	// Use the browser cookie and CSRF token for a second representation of the
@@ -276,6 +293,9 @@ func TestBrowserRunsPagedImportAndExportWithCurrentRecordAccess(t *testing.T) {
 		req.Header.Set("Origin", graphOrigin)
 		req.Header.Set("X-CSRF-Token", client.csrf)
 		req.Header.Set("Content-Type", "application/x-ndjson")
+		if client.idempotencyKey != "" {
+			req.Header.Set("Idempotency-Key", client.idempotencyKey)
+		}
 		resp, err := client.client.Do(req)
 		if err != nil {
 			t.Fatal(err)
@@ -301,16 +321,24 @@ func TestBrowserRunsPagedImportAndExportWithCurrentRecordAccess(t *testing.T) {
 	if len(after) != len(before) {
 		t.Fatal("rejected stream enqueued a job")
 	}
-	streamed := stream(admin, line+line, 202)
+	stream(submit, line+line, 409)
+	submit.idempotencyKey = "stream-request"
+	streamed := stream(submit, line+line, 202)
 	wait(admin, streamed.ID, 2)
+	if repeat := stream(submit, line+line, 202); repeat.ID != streamed.ID || repeat.Processed != 2 || repeat.State != "succeeded" {
+		t.Fatal("wrong replayed stream", repeat)
+	}
+	stream(submit, line, 409)
 
 	var failed jobs.Job
-	admin.call("POST", path+"imports", object{"object": "JobSample", "batchSize": 2, "rows": []object{
+	failing := object{"object": "JobSample", "batchSize": 2, "rows": []object{
 		{"values": object{"name": "committed first"}},
 		{"values": object{"name": "committed second"}},
 		{"values": object{"name": "rolled back third"}},
 		{"values": object{"name": "invalid fourth", "limited": "too long"}},
-	}}, 202, &failed)
+	}}
+	submit.idempotencyKey = "failed-request"
+	submit.call("POST", path+"imports", failing, 202, &failed)
 	assertFailure := func(id string, wantProcessed, wantRow int64) {
 		t.Helper()
 		var status struct {
@@ -343,8 +371,22 @@ func TestBrowserRunsPagedImportAndExportWithCurrentRecordAccess(t *testing.T) {
 		member.call("GET", path+id, nil, 404, nil)
 	}
 	assertFailure(failed.ID, 2, 4)
-	invalidStream := stream(admin, line+`{"values":{"name":"invalid second","limited":"too long"}}`+"\n", 202)
+	var failedReplay struct {
+		jobs.Job
+		RowFailure *jobs.RowFailure
+	}
+	submit.call("POST", path+"imports", failing, 202, &failedReplay)
+	if failedReplay.ID != failed.ID || failedReplay.State != "failed" || failedReplay.Processed != 2 || failedReplay.RowFailure == nil || failedReplay.RowFailure.Row != 4 {
+		t.Fatal("failed replay lost progress or diagnostics", failedReplay)
+	}
+	submit.idempotencyKey = "failed-stream"
+	invalidInput := line + `{"values":{"name":"invalid second","limited":"too long"}}` + "\n"
+	invalidStream := stream(submit, invalidInput, 202)
 	assertFailure(invalidStream.ID, 1, 2)
+	if repeat := stream(submit, invalidInput, 202); repeat.ID != invalidStream.ID || repeat.Processed != 1 || repeat.State != "failed" {
+		t.Fatal("failed stream lost progress", repeat)
+	}
+	stream(submit, line, 409)
 	// The same runner also consumes record commands. A retry of the original
 	// HTTP request must observe its job ID even after the job discarded its input.
 	checkQueuedRecordUpdate(t, ctx, admin)
