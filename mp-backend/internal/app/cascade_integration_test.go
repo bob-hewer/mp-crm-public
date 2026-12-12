@@ -22,28 +22,23 @@ func checkLifecycleAPI(t *testing.T, web recordHTTPFixture) {
 		"Seat":    json.RawMessage(`{"fields":{"booking":{"type":"relation"}},"relations":{"booking":{"targets":["Booking"],"cascadeDelete":true}}}`),
 	}}, 200, nil)
 	checkDraftOverflow(t, web)
-	var a, b, closed records.Row
+	var a, b records.Row
 	web.call("POST", web.recordsPath("Booking"), body{"values": body{"name": "new"}}, 201, &a)
 	path := web.recordsPath("Booking") + "/" + a.ID
-	web.call("PATCH", path, body{"version": a.Version, "values": body{"closed": true}}, 200, &closed)
-	if len(closed.Warnings) != 1 || closed.Warnings[0].Field != "reason" || len(closed.Warnings[0].CausedBy) != 1 || closed.Warnings[0].CausedBy[0].Field != "closed" {
-		t.Fatal(closed)
-	}
-	web.call("POST", web.recordsPath("Seat"), body{"values": body{"name": "01", "bookingId": a.ID}}, 201, &b)
-	var rejected struct {
-		Action string
-		Error  string
-		Issues []records.FieldError
-	}
-	web.call("PATCH", path, body{"version": closed.Version, "values": body{"reason": nil}}, 400, &rejected)
-	if rejected.Action != "update" || rejected.Error != "invalid_record" || len(rejected.Issues) != 1 || rejected.Issues[0].Field != "reason" || rejected.Issues[0].Code != "required" {
-		t.Fatal(rejected)
+	issues := web.rejectPatch(path, a.Version, body{"closed": true})
+	if len(issues) != 1 || issues[0].Field != "reason" || issues[0].Code != "required" || len(issues[0].CausedBy) != 1 || issues[0].CausedBy[0].Field != "closed" {
+		t.Fatal(issues)
 	}
 	var ready records.Row
-	web.call("PATCH", path, body{"version": closed.Version, "values": body{"reason": "cancelled"}}, 200, &ready)
+	web.call("PATCH", path, body{"version": a.Version, "values": body{"closed": true, "reason": "cancelled"}}, 200, &ready)
 	if len(ready.Warnings) != 0 {
 		t.Fatal(ready)
 	}
+	issues = web.rejectPatch(path, ready.Version, body{"reason": nil})
+	if len(issues) != 1 || issues[0].Field != "reason" || issues[0].Code != "required" {
+		t.Fatal(issues)
+	}
+	web.call("POST", web.recordsPath("Seat"), body{"values": body{"name": "01", "bookingId": a.ID}}, 201, &b)
 	var impact records.LifecyclePreview
 	web.call("POST", path+"/lifecycle-preview", body{"version": ready.Version, "action": "delete"}, 200, &impact)
 	if impact.Total != 2 || impact.Counts["Seat"] != 1 {

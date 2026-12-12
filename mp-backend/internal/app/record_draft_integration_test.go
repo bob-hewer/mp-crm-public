@@ -64,7 +64,7 @@ func testRecordDraftLifecycle(t *testing.T, pool *pgxpool.Pool, owner, other rec
 	}
 	expectedIssue := func(issues []records.FieldError, field, code string) {
 		t.Helper()
-		want := records.FieldError{Object: object, ID: id, Field: field, Code: code}
+		want := records.FieldError{Object: object, ID: id, Field: field, Code: code, Severity: "error"}
 		for _, issue := range issues {
 			if reflect.DeepEqual(want, issue) {
 				return

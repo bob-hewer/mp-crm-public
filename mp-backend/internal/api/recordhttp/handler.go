@@ -434,7 +434,14 @@ func Failure(err error) Problem {
 		if len(details) > 0 {
 			message = details[0].Error()
 		}
-		return Problem{Status: 400, Code: "INVALID_RECORD", Message: message, Issues: details}
+		code := "INVALID_RECORD"
+		for _, issue := range details {
+			if issue.Code == "required" || issue.Code == "invalid_when" {
+				code = "VALIDATION_FAILED"
+				break
+			}
+		}
+		return Problem{Status: 400, Code: code, Message: message, Issues: details}
 	case errors.Is(err, records.ErrForbidden):
 		return Problem{Status: 403, Code: "RECORD_FORBIDDEN", Message: "Access to this record operation is forbidden."}
 	case errors.Is(err, records.ErrNotFound):

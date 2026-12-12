@@ -8,7 +8,7 @@ The shared [record codecs](../../mp-backend/internal/core/records/value.go) hand
 
 * Omission on update preserves the existing value. Explicit null clears a singular field. All stored members of a compound field must be provided together, and must all be set or all be null.
 * A collection accepts an array or null, which clears it. Empty collections are returned as `[]`. A submitted collection has at most 2,048 items before normalization. Declared `minItems` and `maxItems` apply after normalization.
-* Every new node must satisfy its active, unconditionally required business fields after [creation defaults](#creation-defaults) have been applied. If the caller cannot supply a required field, creation fails without revealing the inaccessible field. Server-produced audit values are assigned in persistence. A required relation can be supplied from either endpoint in the graph. The repository checks the resulting edges. An explicit empty assignment to a required field is invalid, even if the stored value is already empty. Updates of other fields remain valid.
+* Every new node must satisfy its active, unconditionally required business fields after [creation defaults](#creation-defaults) have been applied. If the caller cannot supply a required field, creation fails without revealing the inaccessible field. Server-produced audit values are assigned in persistence. A required relation can be supplied from either endpoint in the graph. The repository checks the resulting edges. An explicit empty assignment to a required field is invalid, even if the stored value is already empty. An unrelated update may leave an older value empty. See [validation on partial updates](#validation-on-partial-updates).
 * Required text must contain a non-whitespace character. Zero and false are present. Optional ordinary text preserves spaces and empty strings, subject to declared length limits. Explicit `preserveEmpty: false` on long text converts an empty string to null. A required collection or relation must have a member. Null cannot satisfy a required JSON field.
 * Publication permits old empty values when requiredness is enabled. A fully readable, unfilled required field can produce a nonblocking warning on the detail view. A partial projection cannot establish that an entire field is empty.
 
@@ -192,7 +192,7 @@ For enum fields the repository checks new selections. A controlling field can ch
 
 ### Validation and related records
 
-`settings.rules.validation` requires `invalidWhen` and a correction `message`. A matching predicate rejects the operation. For a local rule the subject is the proposed row. A relation rule can set `relatedObject` to an allowed target. Each active linked record of that type is one subject for the whole predicate. A right operand such as `{"source":"limit"}` reads the owner. Any matching subject rejects the owner field. A missing link is handled by requiredness.
+`settings.rules.validation` requires `invalidWhen` and a correction `message`. An affected rule rejects a write when its predicate matches. For a local rule the subject is the proposed row. A relation rule can set `relatedObject` to an allowed target. Each active linked record of that type is one subject for the whole predicate. A right operand such as `{"source":"limit"}` reads the owner. Any matching subject makes the owner field invalid. A missing link is handled by requiredness.
 
 ```json
 {
@@ -205,11 +205,44 @@ For enum fields the repository checks new selections. A controlling field can ch
 }
 ```
 
-The optional `onEnter` gate runs the related validation when the owner enters a matching state or is created in that state. An edit that leaves the gate true does not retrigger the check. Without the gate, every owner save validates the selection. Separately, `settings.filters` maps target object keys to condition arrays for candidate selection. Both directions of a newly established link must satisfy the configured filters. Existing links do not disappear when an input changes.
+An optional `onEnter` limits a related check to a matching gate on creation or restoration and edits to the gate inputs that leave the gate true. For example, closing the order above checks each quantity. Later editing only `limit` can produce a warning. Without a gate, assigning the relation or editing an input of `invalidWhen` on the affected graph triggers the check. Independently, `settings.filters` maps target object keys to condition arrays for candidate selection. Both directions of a newly established link must satisfy the configured filters. Existing links remain when an input changes.
 
-[Graph validation](../../mp-backend/internal/postgres/rule_validation.go) captures previous conditions before mutation. It evaluates the resulting graph, including stored values omitted from the patch, computed inputs and affected inverse endpoints, before commit. The same guard runs for browser and integration commands, direct link changes and imports. A failed operation rolls back the graph. Deletion suppresses detailed errors about incident records. Each evaluated relation is limited to 500 active members. Inaccessible inputs cannot silently become missing values or filtered-out members during validation.
+### Validation on partial updates
 
-For autosave, marking a field mandatory and blocking a command are separate decisions. A PATCH that closes a ticket while omitting its empty reason succeeds and carries a [field warning](RECORDS.md#errors-and-warnings). This also applies if the requirement was published after the ticket was created. Creating, restoring, explicitly clearing the mandatory field or removing its last required link through the inverse endpoint requires a valid result. An explicit `invalidWhen` condition can still block a save. Use `input: "persisted"` against the original baseline of an existing node, even when previewing changes internally.
+The [graph validator](../../mp-backend/internal/postgres/rule_validation.go) separates **which checks apply** from **which values they see**. It selects checks from the submitted logical fields, then evaluates them on the proposed graph before commit. Stored inputs omitted from a patch still participate. A rule can fail even if its condition was already true before the operation. Publishing a stricter rule does not force an immediate repair of older records.
+
+| Operation | Blocking checks |
+| --- | --- |
+| Create a node or restore a record | All applicable requirements and validation rules on that node. |
+| Assign a field, including the same empty value | Its current requiredness and applicable validation. |
+| Edit an input of a requirement or validation | Recheck the affected rule. Include all branches of its condition, even when two different values both match. |
+| Change an unrelated field | Leave existing violations as [detail warnings](RECORDS.md#errors-and-warnings). |
+| Blur a field on a private creation form | Validate the selected fields and changed links. The remaining fields can be completed before submission. |
+
+The [input tracker](../../mp-backend/internal/postgres/rule_impact.go) follows bound paths, including computed dependencies, and matches the actual linked record. Both endpoints of an edited link participate. For a captured lookup, changing the link can replace the snapshot. Later changes to the captured source value alone do not update it. An independent write to a linked record does not rescan all referencing cards. An old violation on another card can appear as a warning when that card is next read.
+
+Consider these field definitions on `ServiceOrder`. The order can enter `work` or `review` only with a folder name and a balance different from the total. The example uses integer amounts and assumes both amounts are present.
+
+```json
+{
+  "stage":{"type":"enum","settings":{"options":["queue","work","review"]}},
+  "folder":{"type":"short_text","settings":{"rules":{"required":[
+    {"field":"stage","op":"oneOf","value":["work","review"]}
+  ]}}},
+  "total":{"type":"integer"},
+  "balance":{"type":"integer","settings":{"rules":{"validation":{
+    "invalidWhen":[
+      {"field":"stage","op":"oneOf","value":["work","review"]},
+      {"field":"balance","op":"eq","value":{"field":"total"}}
+    ],
+    "message":"Prepayment required"
+  }}}}
+}
+```
+
+An order in `work` when these rules are published can be renamed, moved back to `queue` or repaired one field at a time. Moving to `review` checks both rules. Changing only `balance` checks the payment condition. A folder still missing after payment remains a warning until an edit affects its rule. See the [request, response and retry](RECORDS.md#errors-and-warnings).
+
+Browser and integration commands, direct link changes and imports share the graph checks. A failure rolls back the transaction. Lifecycle operations suppress details about incident records. Each evaluated relation is limited to 500 active members. Beyond that limit a detail read omits the unevaluated hint. A write requiring that check fails without evaluating a partial set. Inaccessible inputs cannot silently become missing values or filtered-out members during validation. An option condition with `input: "persisted"` still uses the original baseline of an existing node, including in an internal preview.
 
 The private draft retains the submitted representation for restoration. For `ruleStates`, [preview](CALCULATIONS.md#private-draft-results) and `$source` the server applies the write codecs to a separate evaluation graph, including pending edits on new related nodes and active creation defaults. For example, `a@EXAMPLE.TEST` compares as `a@example.test`, phone values lose surrounding whitespace and repeated multi-enum keys count once. Clients evaluating the same rules locally should normalize a copy. Incomplete edits elsewhere can remain pending. A successful field preview does not validate the whole graph.
 

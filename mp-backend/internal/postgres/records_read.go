@@ -473,7 +473,7 @@ func (t *recordTx) loadSelection(object string, plan *selection, warnings bool) 
 				a := attrs[field][0]
 				if a.Kind == "decimal" || a.Kind == "integer" {
 					if _, ok := records.QueryScalar(a.Kind, values[a.Key]); !ok {
-						r.row.Warnings = append(r.row.Warnings, records.FieldError{Object: object, ID: r.row.ID, Field: field, Code: "calculation_overflow"})
+						r.row.Warnings = append(r.row.Warnings, records.FieldError{Object: object, ID: r.row.ID, Field: field, Code: "calculation_overflow", Severity: "warning"})
 						continue
 					}
 				}
@@ -550,6 +550,11 @@ func (t *recordTx) loadSelection(object string, plan *selection, warnings bool) 
 				if err != nil {
 					return nil, err
 				}
+				problems, err := in.validationWarnings(ref)
+				if err != nil {
+					return nil, err
+				}
+				row.Warnings = append(row.Warnings, problems...)
 			}
 			missing, err := t.requiredWarnings(ref, *row, scanned[i].scopes, warningTargets)
 			if err != nil {

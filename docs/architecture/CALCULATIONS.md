@@ -263,6 +263,7 @@ On a record write, show the issue at the result and highlight its `causedBy` fie
   "id": "30c7e37c-dc90-48a5-b629-79c0243d52c8",
   "field": "total",
   "code": "calculation_overflow",
+  "severity": "error",
   "causedBy": [
     {"object": "Purchase", "id": "30c7e37c-dc90-48a5-b629-79c0243d52c8", "field": "qty", "action": "update"}
   ]

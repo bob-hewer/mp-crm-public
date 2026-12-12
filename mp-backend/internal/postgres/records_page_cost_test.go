@@ -52,14 +52,18 @@ func TestRulePageCost(t *testing.T) {
 	c := t.Context()
 	r, pool, p := recordFixture(t, fstest.MapFS{
 		"definition/objects/Folder.json": {Data: []byte(`{"fields":{"active":{"type":"boolean"}}}`)},
-		"definition/objects/Entry.json":  {Data: []byte(`{"fields":{"folder":{"type":"relation"},"note":{"type":"short_text","settings":{"rules":{"visible":[{"field":"folder.active","op":"eq","value":true}]}}}},"relations":{"folder":{"targets":["Folder"]}}}`)},
+		"definition/objects/Entry.json":  {Data: []byte(`{"fields":{"folder":{"type":"relation"},"note":{"type":"short_text","settings":{"rules":{"visible":[{"field":"folder.active","op":"eq","value":true}],"validation":{"invalidWhen":[{"field":"folder.active","op":"eq","value":true}],"message":"Check folder"}}}}},"relations":{"folder":{"targets":["Folder"]}}}`)},
 	})
 	reader, tr := costReader(t, r, pool)
-	a := fCreate(t, r, p, "Folder", map[string]any{"name": "a", "active": true})
+	a := fCreate(t, r, p, "Folder", map[string]any{"name": "a", "active": false})
 	ids := []string{}
 	for range 100 {
 		b := fCreate(t, r, p, "Entry", map[string]any{"name": "b", "folderId": a.ID})
 		ids = append(ids, b.ID)
+	}
+	// A later change outside the entry graph makes the condition true.
+	if _, err := r.Update(c, p, "Folder", a.ID, records.Change{Version: a.Version, Values: map[string]any{"active": true}}); err != nil {
+		t.Fatal(err)
 	}
 	var one int64
 	for _, n := range []int{1, 10, 100} {
@@ -70,7 +74,7 @@ func TestRulePageCost(t *testing.T) {
 		}
 		for i, row := range page {
 			visible := row.RuleStates["note"].Visible
-			if row.ID != ids[i] || visible == nil || *visible {
+			if row.ID != ids[i] || visible == nil || *visible || len(row.Warnings) != 1 || row.Warnings[0].Code != "invalid_when" || row.Warnings[0].Severity != "warning" {
 				t.Fatal(i, row)
 			}
 		}
@@ -88,7 +92,7 @@ func TestRulePageCost(t *testing.T) {
 		t.Fatal(err, len(exported))
 	}
 	for i, row := range exported {
-		if row.ID != ids[i] || len(row.RuleStates) > 0 || row.Values["folderId"] != a.ID {
+		if row.ID != ids[i] || len(row.RuleStates) > 0 || len(row.Warnings) > 0 || row.Values["folderId"] != a.ID {
 			t.Fatal(row)
 		}
 	}

@@ -3,7 +3,6 @@ package postgres
 import (
 	"errors"
 
-	"mpcrm/internal/core/expressions"
 	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
 )
@@ -51,50 +50,33 @@ func (t *recordTx) requiredWarnings(ref records.Ref, row records.Row, matched me
 				continue
 			}
 		}
+		w.Severity = "warning"
 		warnings = append(warnings, *w)
 	}
 	return warnings, nil
 }
 
-// Restrict causes to local, readable inputs explicitly submitted by this edit.
-// Do not disclose private validation predicates or guess the last edit in a batch.
-func (t *recordTx) attributeRuleIssues(row *records.Row, ref records.Ref, submitted map[string]any) {
-	for i := range row.Warnings {
-		problem := &row.Warnings[i]
-		if problem.Code != "required" {
+// Existing violations are cues for an editor. The field, predicate inputs
+// and (for related rules) the entire membership must be readable before we
+// can disclose an administrator's correction message.
+func (in *ruleInputs) validationWarnings(ref records.Ref) ([]records.FieldError, error) {
+	var warnings []records.FieldError
+	for _, rule := range in.t.dynamic[ref.Object] {
+		if rule.Invalid == nil || !in.linkAllowed(ref, rule.Field) {
 			continue
 		}
-		for _, rule := range t.dynamic[ref.Object] {
-			if rule.Field != problem.Field || rule.Required == nil {
-				continue
-			}
-			problem.CausedBy = ruleCauses(ref, "update", func(field, attr string) bool {
-				_, sent := submitted[attr]
-				_, readable := row.Values[attr]
-				return sent && readable
-			}, rule.Required)
-		}
-	}
-}
-
-func ruleCauses(ref records.Ref, action string, canIdentify func(field, attr string) bool, predicates ...*expressions.Predicate) []records.IssueCause {
-	var causes []records.IssueCause
-	seen := map[string]bool{}
-	for _, pred := range predicates {
-		if pred == nil {
+		invalid, err := in.invalidWhen(ref, rule)
+		if errors.Is(err, records.ErrForbidden) || errors.Is(err, records.ErrNotFound) || errors.Is(err, errRuleLinkLimit) {
 			continue
 		}
-		for _, key := range sortedKeys(pred.Inputs) {
-			path := pred.Inputs[key]
-			field, attr := path.Attribute.Field, path.Attribute.Key
-			if len(path.Steps) > 0 {
-				field, attr = path.Steps[0].Link.Field, path.Steps[0].Link.Key
-			}
-			if !seen[field] && canIdentify(field, attr) {
-				seen[field] = true
-				causes = append(causes, records.IssueCause{Object: ref.Object, ID: ref.ID, Field: field, Action: action})
-			}
+		if err != nil {
+			return nil, err
+		}
+		if invalid {
+			problem := validationIssue(ref, rule)
+			problem.Severity = "warning"
+			warnings = append(warnings, *problem)
 		}
 	}
-	return causes
+	return warnings, nil
 }

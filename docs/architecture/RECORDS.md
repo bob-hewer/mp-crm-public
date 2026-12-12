@@ -222,27 +222,73 @@ The [repository](../../mp-backend/internal/postgres/graph_repository.go) authori
 
 `GraphRules.BeforeSave` is a synchronous integration point for record saves. It receives a working copy in the transaction, with current authorized baselines for existing nodes. Changes it makes go through the same checks as user edits. A serialization retry can run this rule again. Rules must keep effects within the graph. The `Committed` callback runs only after an acknowledged commit, and replaying a stored response skips both callbacks. It is an in-process notification without durable delivery. An integration requiring delivery after a crash needs a transactional outbox.
 
-Reading a logical field through `Graph.Value` overlays its assigned attributes on its loaded attributes. Call `Current` for a detached snapshot of the complete record. Each published catalog indexes command attributes by logical field and lists the required fields for creation. Its repository model prepares codecs, write policies and value constraints once per revision. PATCH validates the submitted fields. Creation also checks omitted required scalar fields. Authorization uses the current principal and row scopes.
+Reading a logical field through `Graph.Value` overlays its assigned attributes on its loaded attributes. Call `Current` for a detached snapshot of the complete record. Each published catalog indexes command attributes by logical field and lists the required fields for creation. Its repository model prepares codecs, write policies and value constraints once per revision. PATCH validates the submitted fields and [affected rules](FIELD_VALUES_GO.md#validation-on-partial-updates). Creation also checks omitted required scalar fields. Authorization uses the current principal and row scopes.
 
 ### Errors and warnings
 
-The web response to a value error contains `error`, `message` and an `issues` array. The public API keeps its envelope and places the same array in `error.issues`. Each addressed issue has the object, record or draft ID, logical field and a stable reason code. A compound attribute, a collection path and localization parameters are included when applicable. Neither the human-readable message nor a SQL constraint name is needed to locate the field. For example, a missing title on a new payment line gets the line’s UUID and `field: "name"`, `code: "required"`. Independent problems can be returned together. Access denials and unavailable or unauthorized records carry no field diagnostics.
+For autosave, PATCH only the fields the user chose to edit. Omission preserves a stored value. Resubmitting the same value still selects its checks. An explicit null in a mandatory field is invalid even when the stored value is already null. Zero and false count as present. See [validation on partial updates](FIELD_VALUES_GO.md#validation-on-partial-updates) for the example order definition and the rules that select checks.
 
-A single-record GET or successful root PATCH returns 200 with optional `warnings` when a visible required value is missing. The list omits these checks. Partially visible fields and filtered relations do not reveal hidden values through warnings. POST and PATCH use the same definition of an empty value. Zero and false are valid values for their respective types. An explicit null in a required field is invalid even when its stored value is already null. This permits autosaving a different field while an old record is incomplete.
+| Result | Browser API | Public API |
+| --- | --- | --- |
+| Detail GET or accepted root PATCH, HTTP 200 | `warnings[]` if any | `warnings[]` if any |
+| Rejected command with an addressed `required` or `invalid_when`, HTTP 400 | `error: "validation_failed"`, `action`, `issues[]` | `error.code: "VALIDATION_FAILED"`, `error.action`, `error.issues[]` |
+| Other invalid record values, HTTP 400 | `error: "invalid_record"`, optional `issues[]` | `error.code: "INVALID_RECORD"`, optional `error.issues[]` |
 
-After an accepted autosave, keep the returned version and reconcile inline errors from the new `warnings` array. An omitted array clears the previous warnings for that response. For example, closing a ticket can leave `reason` empty. A response fragment follows.
+Use the status and reason codes for control flow. Every field diagnostic has a `severity` of `warning` or `error`. Group by `object`, `id` and logical `field`. One command can affect several records and several issues can refer to the same field. Preserve `attribute`, `path` and `params` when provided. An issue may identify the submitted edits responsible for the failure in `causedBy`. Each entry addresses a visible input and its action. Unknown or private causes can be omitted. The array does not establish chronological order. A [calculation overflow](CALCULATIONS.md#result-limits-and-recovery) can identify both the result and an edited quantity.
+
+#### Outstanding problems on a saved record
+
+Suppose an order is already in `work` when the administrator introduces two new rules. A detail GET or a successful PATCH changing only its title can include the following fragment.
 
 ```json
 {
-  "warnings":[{
-    "object":"Ticket","id":"09aa57a3-82d0-468c-9091-95706e6c6d15",
-    "field":"reason","code":"required",
-    "causedBy":[{"object":"Ticket","id":"09aa57a3-82d0-468c-9091-95706e6c6d15","field":"closed","action":"update"}]
-  }]
+  "warnings":[
+    {
+      "object":"ServiceOrder","id":"09aa57a3-82d0-468c-9091-95706e6c6d15",
+      "field":"folder","code":"required","severity":"warning"
+    },
+    {
+      "object":"ServiceOrder","id":"09aa57a3-82d0-468c-9091-95706e6c6d15",
+      "field":"balance","code":"invalid_when","severity":"warning",
+      "params":{"message":"Prepayment required"}
+    }
+  ]
 }
 ```
 
-A rejected write has no new version. Keep the pending input and attach `issues` to the indicated fields. `action` alongside the error code identifies the failed operation. When available, `causedBy` on an issue or warning identifies relevant visible submitted changes. Highlight those inputs as well as the affected result. Do not infer the order of edits from JSON key order. Unknown or private causes can be omitted. For example, a `calculation_overflow` issue can name a total and point to the edited quantity. The [calculation contract](CALCULATIONS.md) explains how to display a result without a local program.
+Keep the returned version and replace the saved card's warnings after each detail response. Missing `warnings` clears earlier warnings for that card. Highlight them inline without blocking unrelated edits. A warning does not imply the last edit caused the problem. List and query projections skip editor checks. They cannot establish that a card has no warnings. Inaccessible inputs, incomplete field projections and filtered memberships can prevent a warning from being shown.
+
+#### Correcting a rejected operation
+
+Sending `{"version":4,"values":{"stage":"review"}}` to `PATCH /api/web/records/ServiceOrder/09aa57a3-82d0-468c-9091-95706e6c6d15` checks the same two conditions from either `queue` or `work`. An example browser response follows.
+
+```json
+{
+  "error":"validation_failed",
+  "action":"update",
+  "message":"ServiceOrder 09aa57a3-82d0-468c-9091-95706e6c6d15: balance: invalid_when",
+  "issues":[
+    {
+      "object":"ServiceOrder","id":"09aa57a3-82d0-468c-9091-95706e6c6d15",
+      "field":"balance","code":"invalid_when","severity":"error",
+      "params":{"message":"Prepayment required"},
+      "causedBy":[{"object":"ServiceOrder","id":"09aa57a3-82d0-468c-9091-95706e6c6d15","field":"stage","action":"update"}]
+    },
+    {
+      "object":"ServiceOrder","id":"09aa57a3-82d0-468c-9091-95706e6c6d15",
+      "field":"folder","code":"required","severity":"error",
+      "causedBy":[{"object":"ServiceOrder","id":"09aa57a3-82d0-468c-9091-95706e6c6d15","field":"stage","action":"update"}]
+    }
+  ]
+}
+```
+
+1. Keep the saved version, saved stage and pending input separately. The rejected operation changed nothing. Canceling the edit leaves the order at its previous stage.
+2. Use the same response for every editor. A board or table can open a correction dialog with all reasons and the available editors. An open card can mark each affected field and show a summary at the triggering control. Obtain labels, types and write permissions from the authorized schema and card. A failing condition may require a separate business action. Render `params.message` as plain text and localize `required` by code. Avoid inferring edit permission from the presence of an issue.
+3. Submit the intended stage and corrections together. With an editable balance and a total of 100, a possible retry is `{"version":4,"values":{"stage":"review","folder":"Project","balance":80}}`. If a separate payment has already changed the order, refresh the version and issue the stage and folder change against the updated record. Use a fresh idempotency key for changed payloads. On HTTP 409 `record_version_conflict`, reload and reconcile pending edits.
+4. Replace the errors for that attempt with the new result. After payment alone, another failed transition will identify only the missing folder. On success, use the returned values, version and warnings.
+
+Independent affected rules are checked together on a valid proposed graph. A malformed field, a failed access check or a failure to construct the graph can prevent later checks. Access denials and unavailable or unauthorized records carry no field diagnostics. The correction flow uses ordinary atomic record commands on both APIs. It needs no server-side editing session or pipeline endpoint.
 
 A known duplicate business value or occupied unique relation returns 400, associated with the submitted field when it can be safely disclosed. A stale record version and reuse of an idempotency key for different input return separate 409 codes. An authorized replacement through the inverse endpoint releases the old FK before the new member claims it, provided the final graph satisfies requiredness and cardinality.
 

@@ -1,6 +1,7 @@
 package records
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -25,8 +26,19 @@ type FieldError struct {
 	Attribute string         `json:"attribute,omitempty"`
 	Path      string         `json:"path,omitempty"`
 	Code      string         `json:"code"`
+	Severity  string         `json:"severity"`
 	Params    map[string]any `json:"params,omitempty"`
 	Reason    string         `json:"-"`
+}
+
+// Issues are errors by default. A projection must explicitly mark a
+// warning, including when its reason is the same as a rejected edit.
+func (e FieldError) MarshalJSON() ([]byte, error) {
+	type wire FieldError
+	if e.Severity == "" {
+		e.Severity = "error"
+	}
+	return json.Marshal(wire(e))
 }
 
 func (e *FieldError) Error() string {

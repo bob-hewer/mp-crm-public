@@ -275,7 +275,10 @@ func browserSchemas() map[string]obj {
 				"values": obj{"$ref": "#/components/schemas/RecordValues", "description": "Only these edits are applied. Send {} to retain the target unchanged. The original submission is retained for review."},
 			},
 		},
-		"WebError": object([]string{"error"}, obj{"error": str, "action": str, "message": str, "issues": obj{"type": "array", "items": ref("FieldIssue")}}),
+		"WebError": object([]string{"error"}, obj{
+			"error":  obj{"type": "string", "description": "A rejected record command with a required or invalid_when issue returns validation_failed. Keep the pending input and correct the indicated fields together."},
+			"action": str, "message": str, "issues": obj{"type": "array", "items": ref("FieldIssue")},
+		}),
 		"MetadataIssue": object([]string{"object", "code"}, obj{
 			"object": str, "field": str, "path": str, "code": str, "params": obj{"type": "object"},
 		}),

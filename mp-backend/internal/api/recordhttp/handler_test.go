@@ -46,3 +46,25 @@ func TestExpressionCompilerHasNoHTTPRoute(t *testing.T) {
 		t.Fatal("the shared record router exposed compilation")
 	}
 }
+
+func TestRecordValidationFailureClassification(t *testing.T) {
+	required := &records.FieldError{Field: "folder", Code: "required"}
+	invalid := &records.FieldError{Field: "balance", Code: "invalid_when"}
+	duplicate := &records.FieldError{Field: "email", Code: "unique"}
+	for _, tc := range []struct {
+		err  error
+		code string
+		n    int
+	}{
+		{required, "VALIDATION_FAILED", 1},
+		{invalid, "VALIDATION_FAILED", 1},
+		{errors.Join(duplicate, required, invalid), "VALIDATION_FAILED", 3},
+		{duplicate, "INVALID_RECORD", 1},
+		{records.ErrInvalid, "INVALID_RECORD", 0},
+		{errors.Join(invalid, records.ErrForbidden), "INVALID_RECORD", 0},
+	} {
+		if got := Failure(tc.err); got.Status != 400 || got.Code != tc.code || len(got.Issues) != tc.n {
+			t.Errorf("%v: %+v", tc.err, got)
+		}
+	}
+}

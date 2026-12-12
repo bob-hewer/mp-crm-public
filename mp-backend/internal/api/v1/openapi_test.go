@@ -5,6 +5,7 @@ import (
 	"os"
 	"reflect"
 	"regexp"
+	"slices"
 	"testing"
 )
 
@@ -327,5 +328,21 @@ func TestOpenAPICardAndCandidateContracts(t *testing.T) {
 	}
 	if objectAt(t, field, "optionRules", "items", "properties", "conditions", "items")["$ref"] != "#/components/schemas/QueryFilter" {
 		t.Error("availability conditions")
+	}
+}
+
+func TestOpenAPIRecordValidation(t *testing.T) {
+	schemas := objectAt(t, openAPI(t), "components", "schemas")
+	codes := objectAt(t, schemas, "Error", "properties", "code")["enum"].([]any)
+	if !slices.Contains(codes, "VALIDATION_FAILED") || !slices.Contains(codes, "INVALID_RECORD") {
+		t.Errorf("validation codes: %v", codes)
+	}
+	issue := objectAt(t, schemas, "FieldIssue")
+	if !slices.Contains(issue["required"].([]any), "severity") {
+		t.Error("severity must be explicit")
+	}
+	levels := objectAt(t, issue, "properties", "severity")["enum"].([]any)
+	if len(levels) != 2 || !slices.Contains(levels, "error") || !slices.Contains(levels, "warning") {
+		t.Fatal(levels)
 	}
 }

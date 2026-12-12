@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"errors"
+	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -98,6 +99,10 @@ func (in *ruleInputs) available(ref records.Ref, field, attribute string) bool {
 
 const maxRuleLinks = 500
 
+// An incomplete membership cannot prove a rule false. Writes fail closed.
+// A detail read can still display the card without this particular hint.
+var errRuleLinkLimit = fmt.Errorf("%w: too many members for a field rule", records.ErrInvalid)
+
 // Fetch the next relation hop once for the current frontier. A second hop
 // can discover more anchors of the same type. Never infer completeness from
 // display links, which omit inaccessible targets.
@@ -133,7 +138,7 @@ func (in *ruleInputs) pageLinks(ep endpoint) ([]records.Ref, error) {
 	}
 	refs := in.members[ep]
 	if len(refs) > maxRuleLinks {
-		return nil, records.ErrInvalid
+		return nil, errRuleLinkLimit
 	}
 	for _, ref := range refs {
 		if _, ok := in.values[ref]; !ok {
@@ -186,7 +191,7 @@ func (in *ruleInputs) links(ref records.Ref, field string) ([]records.Ref, error
 		}
 	}
 	if len(refs) > maxRuleLinks {
-		return nil, records.ErrInvalid
+		return nil, errRuleLinkLimit
 	}
 	// Never accept the ACL-trimmed display list as evidence that all members
 	// satisfy a rule. The physical membership and visible rows must agree.

@@ -289,14 +289,14 @@ func (g *recordGraph) prepareMerge() error {
 	object := g.root.Object
 	g.changed[g.root] = true
 	if !m.sourceDeleted {
-		required, err := t.lifecyclePeers(object, []string{m.source.ID}, map[string]int64{m.source.ID: 1}, g.changed, false)
+		required, err := t.lifecyclePeers(object, []string{m.source.ID}, map[string]int64{m.source.ID: 1}, g, false)
 		if err != nil {
 			return err
 		}
 		m.required = required
 	}
 	if m.restore {
-		required, err := t.lifecyclePeers(object, []string{g.root.ID}, map[string]int64{g.root.ID: 1}, g.changed, true)
+		required, err := t.lifecyclePeers(object, []string{g.root.ID}, map[string]int64{g.root.ID: 1}, g, true)
 		if err != nil {
 			return err
 		}

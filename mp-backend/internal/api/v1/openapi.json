@@ -2042,6 +2042,7 @@
               "NOT_FOUND",
               "METHOD_NOT_ALLOWED",
               "INVALID_RECORD",
+              "VALIDATION_FAILED",
               "RECORD_FORBIDDEN",
               "RECORD_NOT_FOUND",
               "RECORD_CONFLICT",
@@ -2054,7 +2055,8 @@
               "RECORD_IN_USE",
               "CASCADE_LIMIT",
               "QUERY_ROW_TOO_LARGE"
-            ]
+            ],
+            "description": "A rejected record command with a required or invalid_when issue returns VALIDATION_FAILED. Correct the indicated fields and retry the complete operation."
           },
           "message": {
             "type": "string"
@@ -2109,7 +2111,7 @@
             "items": {
               "$ref": "#/components/schemas/FieldIssue"
             },
-            "description": "Nonblocking required-field warnings on the single-record GET."
+            "description": "Visible nonblocking field problems. Refresh these on detail reads and successful saves. Absence of warnings clears earlier warnings."
           },
           "ruleStates": {
             "type": "object",
@@ -2280,7 +2282,8 @@
         "additionalProperties": false,
         "required": [
           "field",
-          "code"
+          "code",
+          "severity"
         ],
         "properties": {
           "object": {
@@ -2299,7 +2302,8 @@
             "type": "string"
           },
           "code": {
-            "type": "string"
+            "type": "string",
+            "description": "Stable field reason, such as required or invalid_when. For invalid_when, render params.message as plain text."
           },
           "params": {
             "type": "object",
@@ -2326,6 +2330,14 @@
                 }
               }
             }
+          },
+          "severity": {
+            "type": "string",
+            "enum": [
+              "error",
+              "warning"
+            ],
+            "description": "Errors identify invalid fields. Warnings describe existing problems that did not prevent the operation."
           }
         }
       },
@@ -3507,7 +3519,7 @@
             "items": {
               "$ref": "#/components/schemas/FieldIssue"
             },
-            "description": "Nonblocking required-field warnings on the single-record GET."
+            "description": "Optional diagnostics on readable values. Trash views skip active form rules."
           },
           "ruleStates": {
             "type": "object",

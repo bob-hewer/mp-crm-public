@@ -216,7 +216,7 @@ func (t *recordTx) applyLifecycle(p *lifecyclePlan, action string) error {
 	affected := t.newGraph(records.Ref{Object: objects[0], ID: sortedKeys(p.versions[objects[0]])[0]})
 	required := map[metadata.RelationBinding][]string{}
 	for _, object := range objects {
-		checks, err := t.lifecyclePeers(object, sortedKeys(p.versions[object]), p.all, affected.changed, restoring)
+		checks, err := t.lifecyclePeers(object, sortedKeys(p.versions[object]), p.all, affected, restoring)
 		if err != nil {
 			return err
 		}
@@ -293,7 +293,7 @@ func (t *recordTx) applyLifecycle(p *lifecyclePlan, action string) error {
 
 // Look up active neighbours once per logical relation, including inverse
 // endpoints. Requiredness is checked after every selected row changes state.
-func (t *recordTx) lifecyclePeers(object string, ids []string, selected map[string]int64, changed map[records.Ref]bool, restoring bool) (map[metadata.RelationBinding][]string, error) {
+func (t *recordTx) lifecyclePeers(object string, ids []string, selected map[string]int64, affected *recordGraph, restoring bool) (map[metadata.RelationBinding][]string, error) {
 	required := map[metadata.RelationBinding][]string{}
 	for key, def := range t.defs.Objects {
 		for field, rel := range def.Relations {
@@ -318,7 +318,8 @@ func (t *recordTx) lifecyclePeers(object string, ids []string, selected map[stri
 					if _, removed := selected[other.ID]; removed {
 						continue
 					}
-					changed[other] = true
+					affected.changed[other] = true
+					affected.touchRuleInput(endpoint{other, field}, endpoint{})
 					if !restoring && mandatory {
 						check[other.ID] = true
 					}

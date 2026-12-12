@@ -667,7 +667,7 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 			Issues         []records.FieldError
 		}
 		web.call("POST", web.recordsPath("Ticket"), graph(g, values, related), 400, &problem)
-		if where == "last leaf" && (problem.Error != "invalid_record" || len(problem.Issues) != 1 || problem.Issues[0].Object != "Tag" || problem.Issues[0].ID != g.last || problem.Issues[0].Field != "name" || problem.Issues[0].Code != "required") {
+		if where == "last leaf" && (problem.Error != "validation_failed" || len(problem.Issues) != 1 || problem.Issues[0].Object != "Tag" || problem.Issues[0].ID != g.last || problem.Issues[0].Field != "name" || problem.Issues[0].Code != "required") {
 			t.Fatalf("validation error did not identify the last draft and field: %+v", problem)
 		}
 		assertAbsent(g)
@@ -773,6 +773,7 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 	leafRow := web.get("Tag", g.first)
 	public.call("DELETE", public.recordsPath("Tag")+"/"+g.first+"?version="+fmt.Sprint(leafRow.Version), nil, 204, nil)
 	web.call("GET", web.recordsPath("Tag")+"/"+g.first, nil, 404, nil)
+	t.Run("conditional validation on both transports", func(t *testing.T) { checkConditionalValidation(t, web, public) })
 	// A blur on an unrelated field must remain possible for an old incomplete
 	// row, including when a freshly required field still contains SQL NULL.
 	aclFile := filepath.Join(directory, "acl", "objects", "Tag.json")
@@ -789,24 +790,15 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 	}
 	for _, client := range []recordHTTPFixture{web, public} {
 		legacy := client.get("Tag", g.last)
-		if len(legacy.Warnings) != 1 || legacy.Warnings[0].ID != g.last || legacy.Warnings[0].Field != "reference" || legacy.Warnings[0].Code != "required" {
+		if len(legacy.Warnings) != 1 || legacy.Warnings[0].ID != g.last || legacy.Warnings[0].Field != "reference" || legacy.Warnings[0].Code != "required" || legacy.Warnings[0].Severity != "warning" {
 			t.Fatalf("missing nonblocking required warning: %#v", legacy)
 		}
 		var changed records.Row
 		client.call("PATCH", client.recordsPath("Tag")+"/"+legacy.ID, objectMap{"version": legacy.Version, "values": objectMap{"name": "Edited on blur"}}, 200, &changed)
-		var webProblem struct{ Issues []records.FieldError }
-		var apiProblem struct {
-			Error struct{ Issues []records.FieldError }
+		if len(changed.Warnings) != 1 || changed.Warnings[0].Severity != "warning" || changed.Warnings[0].Field != "reference" {
+			t.Fatal("missing warning on saved partial edit", changed)
 		}
-		var response any = &webProblem
-		if client.key != "" {
-			response = &apiProblem
-		}
-		client.call("PATCH", client.recordsPath("Tag")+"/"+legacy.ID, objectMap{"version": changed.Version, "values": objectMap{"reference": nil}}, 400, response)
-		issues := webProblem.Issues
-		if client.key != "" {
-			issues = apiProblem.Error.Issues
-		}
+		issues := client.rejectPatch(client.recordsPath("Tag")+"/"+legacy.ID, changed.Version, objectMap{"reference": nil})
 		if len(issues) != 1 || issues[0].Code != "required" || issues[0].ID != legacy.ID || issues[0].Field != "reference" {
 			t.Fatal("explicit null did not identify the field", issues)
 		}

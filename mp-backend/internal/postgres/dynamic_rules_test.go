@@ -43,14 +43,12 @@ func TestDynamicRulesFinalGraph(t *testing.T) {
 		}
 		return err
 	}
-	if err := update(map[string]any{"closed": true}); err != nil || len(row.Warnings) != 1 || row.Warnings[0].Field != "note" || len(row.Warnings[0].CausedBy) != 1 || row.Warnings[0].CausedBy[0].Field != "closed" {
-		t.Fatal(row, err)
+	err = update(map[string]any{"closed": true})
+	expectDynamicIssue(t, err, "note", "required")
+	if issue := records.ValidationIssues(err)[0]; len(issue.CausedBy) != 1 || issue.CausedBy[0].Field != "closed" {
+		t.Fatal(issue)
 	}
-	if err := update(map[string]any{"name": "renamed"}); err != nil || len(row.Warnings) != 1 {
-		t.Fatal(row, err)
-	}
-	expectDynamicIssue(t, update(map[string]any{"note": nil}), "note", "required")
-	if err := update(map[string]any{"closed": false}); err != nil || len(row.Warnings) != 0 {
+	if err := update(map[string]any{"name": "renamed"}); err != nil || len(row.Warnings) != 0 {
 		t.Fatal(row, err)
 	}
 	err = update(map[string]any{"limit": 2})
@@ -106,6 +104,33 @@ func TestDynamicRelatedRules(t *testing.T) {
 	if err := update(map[string]any{"limit": 2}); err != nil {
 		t.Fatal(err)
 	}
+	row, err := repo.Get(ctx, p, "Order", order.ID)
+	if err != nil || len(row.Warnings) != 1 || row.Warnings[0].Field != "items" || row.Warnings[0].Code != "invalid_when" || row.Warnings[0].Severity != "warning" {
+		t.Fatal(row, err)
+	}
+	expectDynamicIssue(t, update(map[string]any{"closed": true}), "items", "invalid_when")
+	// The page loader stores an oversized membership without loading its
+	// targets. Detail warnings must not turn it into a failed read.
+	err = repo.run(ctx, p, func(tx *recordTx) error {
+		ref := records.Ref{Object: "Order", ID: order.ID}
+		in := tx.ruleInputs(nil)
+		if e := in.load([]records.Ref{ref}); e != nil {
+			return e
+		}
+		in.page = true
+		in.members[endpoint{ref, "items"}] = make([]records.Ref, maxRuleLinks+1)
+		warnings, e := in.validationWarnings(ref)
+		if e != nil || len(warnings) != 0 {
+			t.Errorf("unknown membership: %v %v", warnings, e)
+		}
+		if _, e = in.links(ref, "items"); !errors.Is(e, records.ErrInvalid) {
+			t.Errorf("expected a strict check on write: %v", e)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestDynamicDraftStates(t *testing.T) {
@@ -130,8 +155,14 @@ func TestDynamicDraftStates(t *testing.T) {
 		}
 	}
 	check(states)
+	issues, err := repo.PreviewDraft(ctx, p, candidate, nil, map[records.Ref]map[string]any{{Object: "Proposal", ID: id}: {"qty": 2}})
+	if err != nil || len(issues) != 0 {
+		t.Fatal("blur should allow an unfinished creation form", issues, err)
+	}
+	_, err = repo.Create(ctx, p, "Proposal", records.Change{ID: id, Values: candidate.Values})
+	expectDynamicIssue(t, err, "note", "required")
 	candidate.Values["note"] = nil
-	issues, err := repo.PreviewDraft(ctx, p, candidate, nil, map[records.Ref]map[string]any{{Object: "Proposal", ID: id}: {"note": nil}})
+	issues, err = repo.PreviewDraft(ctx, p, candidate, nil, map[records.Ref]map[string]any{{Object: "Proposal", ID: id}: {"note": nil}})
 	if err != nil || len(issues) != 1 || issues[0].Field != "note" || issues[0].Code != "required" {
 		t.Fatal(issues, err)
 	}
@@ -196,6 +227,8 @@ func TestDynamicRuleScopesAndMessages(t *testing.T) {
 	ctx := t.Context()
 	repo, pool, admin := aclRecordFixture(t, fstest.MapFS{"definition/objects/Proposal.json": {Data: []byte(`{"fields":{
  "hiddenInput":{"type":"boolean"},
+ "entries":{"type":"relation_many","settings":{"rules":{"validation":{"relatedObject":"Entry","onEnter":[{"field":"hiddenInput","op":"eq","value":true}],"invalidWhen":[{"field":"qty","op":"gt","value":0}],"message":"Private related check"}}}},
+ "audit":{"type":"short_text","settings":{"rules":{"validation":{"invalidWhen":[{"field":"hiddenInput","op":"eq","value":true},{"field":"audit","op":"eq","value":"invalid"}],"message":"Private"}}}},
  "ownInput":{"type":"integer"},
  "qty":{"type":"integer"},
  "calc":{"type":"expression","settings":{"expressionTemplate":{"source":"{qty} * 2"}}},
@@ -204,7 +237,8 @@ func TestDynamicRuleScopesAndMessages(t *testing.T) {
  "restricted":{"type":"enum","settings":{"options":["a","b"],"optionRules":[{"conditions":[{"field":"ownInput","op":"lt","value":5}],"optionKeys":["b"]},{"conditions":[],"optionKeys":["a"]}]}},
  "note":{"type":"short_text","settings":{"rules":{"visible":[{"field":"hiddenInput","op":"eq","value":true}],"validation":{"invalidWhen":[{"op":"or","args":[{"field":"note","op":"eq","value":"forbidden"},{"field":"note","op":"eq","value":{"field":"name"}}]}],"message":"Choose another text"}}}},
  "protected":{"type":"short_text","settings":{"rules":{"editable":[{"field":"hiddenInput","op":"eq","value":true}]}}}
- }}`)}})
+ },"relations":{"entries":{"targets":["Entry"]}}}`)},
+		"definition/objects/Entry.json": {Data: []byte(`{"fields":{"qty":{"type":"integer"}}}`)}})
 	accounts := (&Service{sessionPool: pool}).Accounts()
 	key, err := accounts.IssueRecordKey(ctx, admin, "Client", []string{iam.RecordReadScope, iam.RecordWriteScope})
 	if err != nil {
@@ -251,6 +285,10 @@ func TestDynamicRuleScopesAndMessages(t *testing.T) {
 	}
 	if _, leaked := visible.RuleStates["protected"]; leaked {
 		t.Fatal(visible, err)
+	}
+	row, err = repo.Update(ctx, actor, "Proposal", row.ID, records.Change{Version: row.Version, Values: map[string]any{"qty": 3}})
+	if err != nil || len(row.Warnings) != 0 {
+		t.Fatal("unrelated edits must not require private inputs", row, err)
 	}
 	_, err = repo.Update(ctx, actor, "Proposal", row.ID, records.Change{Version: row.Version, Values: map[string]any{"protected": "try"}})
 	if !errors.Is(err, records.ErrForbidden) || len(records.ValidationIssues(err)) > 0 {

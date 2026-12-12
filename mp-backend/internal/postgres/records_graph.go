@@ -31,6 +31,7 @@ type edge struct {
 // directions to the owning FK or edge table and verify each supplied endpoint
 // again against the final graph. No traversal commits intermediate rows.
 type recordGraph struct {
+	ruleEdits      map[endpoint][]endpoint
 	relationScopes relationScopes
 	merge          *mergePlan
 	batchRoots     []string
@@ -123,9 +124,6 @@ func (r *RecordRepository) save(ctx context.Context, p iam.Principal, root recor
 			return err
 		}
 		result, err = t.readRecord(root, cmd.Version > 0)
-		if err == nil {
-			t.attributeRuleIssues(&result, root, cmd.Values)
-		}
 		return err
 	})
 	if err != nil {
@@ -299,8 +297,10 @@ func (g *recordGraph) edit(local endpoint, dst records.Ref, add bool) error {
 			}
 		}
 	}
+	g.touchRuleInput(e, local)
 	g.changed[owner] = true
 	if b.InverseField != "" {
+		g.touchRuleInput(endpoint{target, b.InverseField}, local)
 		g.changed[target] = true
 	}
 	if b.OwnerCardinality == "one" || b.OwnerCardinality == "parent" {
