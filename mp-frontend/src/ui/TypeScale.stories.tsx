@@ -59,7 +59,7 @@ function TypeScale({ locale }: { locale: 'ru' | 'en' }) {
           </label>
         )}
         <p className="mt-2 text-sm text-slate-600">{t('hint')}</p>
-        <div className="top-0 z-10 grid grid-cols-2 gap-3 bg-slate-50 py-4 text-xs font-medium sm:grid-cols-4 [@media(min-height:700px)]:sticky xl:grid-cols-8">
+        <div className="top-0 z-10 grid grid-cols-2 gap-3 bg-slate-50 py-4 text-xs font-medium sm:grid-cols-4 [@media(min-height:700px)]:sticky xl:grid-cols-7">
           <label className="col-span-2">{t('role')}
             <select className={selectClass} value={active} onChange={event => chooseRole(event.target.value as Role)}>
               {roles.map(role => <option key={role} value={role}>{label(role)}</option>)}

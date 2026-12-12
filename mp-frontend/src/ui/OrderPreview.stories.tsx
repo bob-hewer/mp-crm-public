@@ -15,9 +15,9 @@ import {
 } from './type-preview'
 import type { TextRole } from './typography'
 
-const columns = ['weight', 'leading', 'tracking', 'words'] as const
+const columns = ['weight', 'leading', 'tracking'] as const
 const headings = {
-  weight: 'shortWeight', leading: 'shortLeading', tracking: 'shortTracking', words: 'shortWords',
+  weight: 'shortWeight', leading: 'shortLeading', tracking: 'shortTracking',
 } as const
 const shortNames = {
   code: 'shortCode', body: 'shortBody', strong: 'shortStrong', del: 'shortDel', numbers: 'shortNumbers',
@@ -71,7 +71,7 @@ function Matrix({ preview, dark }: { preview: Preview; dark: boolean }) {
         </div>
       )}
       <div className="min-h-0 overflow-auto overscroll-contain">
-        <table className="w-full min-w-[560px] table-fixed text-left text-xs">
+        <table className="w-full min-w-120 table-fixed text-left text-xs">
           <thead className={`sticky top-0 z-10 ${head}`}>
             <tr className="[&>th]:px-2 [&>th]:py-2 [&>th]:font-medium">
               <th scope="col" className={`sticky left-0 w-32 ${head}`}>{t('role')}</th>

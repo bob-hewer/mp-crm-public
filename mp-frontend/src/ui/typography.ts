@@ -53,21 +53,11 @@ export const letterSpacing = {
   0.1: 'tracking-widest',
 } as const
 
-export const wordSpacing = {
-  [-0.05]: 'words-tight',
-  0: 'words-normal',
-  0.05: 'words-wide',
-  0.1: 'words-wider',
-  0.15: 'words-widest',
-  0.25: 'words-extra',
-} as const
-
 export type TextStyle = {
   size: TextSize
   weight: keyof typeof textWeight
   leading: keyof typeof lineHeight
   tracking: keyof typeof letterSpacing
-  words: keyof typeof wordSpacing
 }
 
 const headingWeight = 600
@@ -77,9 +67,8 @@ function style(
   weight: keyof typeof textWeight,
   leading: keyof typeof lineHeight = 1.5,
   tracking: keyof typeof letterSpacing = 0,
-  words: keyof typeof wordSpacing = 0,
 ): TextStyle {
-  return { size, weight, leading, tracking, words }
+  return { size, weight, leading, tracking }
 }
 
 const regular = style('md', 400, 1.25)
@@ -115,7 +104,7 @@ const accents: Partial<Record<TextRole, string>> = {
 export function textMetrics(role: TextRole, value: Omit<TextStyle, 'size'>) {
   return [
     textWeight[value.weight], lineHeight[value.leading],
-    letterSpacing[value.tracking], wordSpacing[value.words], accents[role],
+    letterSpacing[value.tracking], accents[role],
   ].filter(Boolean).join(' ')
 }
 

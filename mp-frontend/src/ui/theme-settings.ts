@@ -5,7 +5,7 @@ import { buttonPalettes, colorRoles, initialThemes, palettes, shades, shadows, w
 import { fonts } from './preview-fonts'
 import { lowercaseAxis, roles, sizes, type Size } from './type-preview'
 import {
-  defaultGap, gaps, letterSpacing, lineHeight, textStyles, textWeight, wordSpacing,
+  defaultGap, gaps, letterSpacing, lineHeight, textStyles, textWeight,
   type TextRole, type TextStyle,
 } from './typography'
 
@@ -23,7 +23,7 @@ function numericKeys<T extends number>(map: Record<T, string>) {
 
 const metrics = {
   weight: numericKeys(textWeight), leading: numericKeys(lineHeight),
-  tracking: numericKeys(letterSpacing), words: numericKeys(wordSpacing),
+  tracking: numericKeys(letterSpacing),
 }
 
 type Style = Omit<TextStyle, 'size'> & { size: Size }
@@ -59,7 +59,6 @@ function mapTheme(settings: ThemeSettings, token: Token): ThemeSettings {
       weight: token(key + '.weight', metrics.weight, base.weight),
       leading: token(key + '.leading', metrics.leading, base.leading),
       tracking: token(key + '.tracking', metrics.tracking, base.tracking),
-      words: token(key + '.words', metrics.words, base.words),
     }
   }
 

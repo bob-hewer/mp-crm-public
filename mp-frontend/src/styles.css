@@ -32,16 +32,6 @@
   --leading-spacious: 1.75;
   --tracking-near: -0.01em;
   --tracking-open: 0.01em;
-  --word-spacing-tight: -0.05em;
-  --word-spacing-normal: 0em;
-  --word-spacing-wide: 0.05em;
-  --word-spacing-wider: 0.1em;
-  --word-spacing-widest: 0.15em;
-  --word-spacing-extra: 0.25em;
-}
-
-@utility words-* {
-  word-spacing: --value(--word-spacing-*);
 }
 
 @theme {

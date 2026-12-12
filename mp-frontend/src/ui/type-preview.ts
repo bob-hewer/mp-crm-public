@@ -4,7 +4,7 @@ import { useMemo, useState } from 'react'
 import en from '../../resources/i18n/en/type-scale.json'
 import ru from '../../resources/i18n/ru/type-scale.json'
 import {
-  defaultGap, gaps, letterSpacing, lineHeight, textMetrics, textSize, textStyles as initial, textWeight, wordSpacing,
+  defaultGap, gaps, letterSpacing, lineHeight, textMetrics, textSize, textStyles as initial, textWeight,
   type TextRole as Role, type TextStyle,
 } from './typography'
 
@@ -54,7 +54,6 @@ export const controls = {
   weight: options(textWeight),
   leading: options(lineHeight),
   tracking: options(letterSpacing),
-  words: options(wordSpacing),
   gap: options(gaps),
 }
 export const controlNames = Object.keys(controls) as (keyof typeof controls)[]
