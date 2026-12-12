@@ -23,5 +23,13 @@ it('exports the same independent color and line settings used by the preview', (
   expect(day).toContain('divider: 2px slate-200')
   expect(day).toContain('shadow: shadow-lg black/35')
   expect(night).toContain('[dark]\npage: bg-black')
-  expect(night).toContain('border: 1px slate-700')
+  expect(night).toContain('border: 1px slate-900')
+})
+
+it('restores both palettes without enabling shadows', () => {
+  const [light, dark] = exportThemes(initialThemes).split('\n\n')
+  expect(light).toContain('page: bg-zinc-100\nsurface: bg-white\ntext: text-slate-900\nmuted: text-slate-600')
+  expect(light).toContain('shadow: shadow-none black/21')
+  expect(dark).toContain('page: bg-slate-950\nsurface: bg-slate-900\ntext: text-slate-50\nmuted: text-slate-300')
+  expect(dark).toContain('divider: 1px slate-800\nshadow: shadow-none black/10')
 })

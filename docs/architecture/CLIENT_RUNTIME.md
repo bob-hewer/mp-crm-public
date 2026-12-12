@@ -30,7 +30,7 @@ The [appearance adapter](../../mp-frontend/src/ui/order-theme.ts) resolves palet
 
 **Tailwind sizes.** In Order Preview, open Sizes in the floating panel to tune the scale from `xs` through `5xl`. Each row shows the matching Tailwind utility. Changing the font size updates all uses of that utility in the sample, including headings, body text and controls. The `md` alias maps to `text-base` and `--text-base`. Explicit pixel sizes stay fixed.
 
-The [stylesheet](../../mp-frontend/src/styles.css) extends Tailwind's spacing scale for controls. Combine `textSize[size]` and `controlClasses[size]` for buttons, inputs and selects. For example, `md` uses `h-control-md`, `px-inset-md`, `gap-gutter-md` and `size-icon-md` for SVG icons. The [adapter](../../mp-frontend/src/ui/control-size.ts) reads rem values from the root theme and displays design pixels at 16px per rem.
+The [stylesheet](../../mp-frontend/src/styles.css) extends Tailwind's spacing scale for controls. Use `controlSizeClasses(size)` for all single-line controls, including buttons, inputs and select triggers. They share the same height, font size, padding, icon size and gap. The default `md` is 32px tall with 16px text at the standard root size. For example, `md` uses `h-control-md`, `px-inset-md`, `gap-gutter-md` and `size-icon-md` for SVG icons. The [adapter](../../mp-frontend/src/ui/control-size.ts) reads rem values from the root theme and displays design pixels at 16px per rem.
 
 Changes apply in both modes. The panel retains its own sizing. Selecting Large sizes reveals the four largest columns. Copy all includes a Tailwind `@theme` block. Reset sizes or reload the story to restore the stylesheet defaults. These experiments stay out of both server documents.
 

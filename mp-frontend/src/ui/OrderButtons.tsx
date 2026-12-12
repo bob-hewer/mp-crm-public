@@ -2,7 +2,7 @@ import { Button } from '@base-ui/react/button'
 import { Input } from '@base-ui/react/input'
 import { Select } from '@base-ui/react/select'
 import { IconChevronDown, IconPlus } from '@tabler/icons-react'
-import { controlClasses, controlSizes, scaleVariables, type ControlScale } from './control-size'
+import { controlSizeClasses, controlSizes, scaleVariables, type ControlScale } from './control-size'
 import { TonePicker } from './TonePicker'
 import { useRef, useState } from 'react'
 import {
@@ -11,7 +11,7 @@ import {
 } from './button-preview'
 import { buttonPalettes, widths } from './order-theme'
 import type { useTypePreview } from './type-preview'
-import { textMetrics, textSize, type TextSize } from './typography'
+import { textMetrics, type TextSize } from './typography'
 
 type Preview = ReturnType<typeof useTypePreview> & { scale: ControlScale }
 type Mode = State | 'auto'
@@ -30,7 +30,7 @@ function Example({ variant, recipe, size, mode, preview }: {
   return (
     <Button type="button" aria-label={`${variant} ${size} · ${preview.t('buttonLabel')}`}
       className={`inline-flex cursor-pointer items-center justify-center whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2
-        border-action ${stateClasses[state]} ${recipe.radius} ${controlClasses[size]} ${textSize[size]} ${textMetrics('strong', preview.draft.strong)}
+        border-action ${stateClasses[state]} ${recipe.radius} ${controlSizeClasses(size)} ${textMetrics('strong', preview.draft.strong)}
         ${variant === 'link' ? 'underline underline-offset-2' : ''}`}
       onPointerEnter={event => setHover(event.pointerType !== 'touch')}
       onPointerLeave={() => { setHover(false); setPressed(false) }}
@@ -107,7 +107,7 @@ export function OrderButtons({ preview, styles, edit }: {
                   {t(kind)}
                 </th>
                 {visible.map(size => {
-                  const control = `${controlClasses[size]} ${textSize[size]} ${textMetrics('body', preview.draft.body)}
+                  const control = `${controlSizeClasses(size)} ${textMetrics('body', preview.draft.body)}
                     rounded-md border border-outline bg-surface focus-visible:outline-2 focus-visible:outline-offset-2`
                   const label = `${t(kind)} ${size}`
                   return (
@@ -127,7 +127,7 @@ export function OrderButtons({ preview, styles, edit }: {
                               <Select.Popup className="min-w-(--anchor-width) rounded-md border border-outline bg-surface p-1 shadow-md">
                                 {Object.entries(statuses).map(([status, name]) => (
                                   <Select.Item key={status} value={status}
-                                    className={`flex cursor-pointer items-center rounded ${controlClasses[size]} ${textSize[size]} data-highlighted:bg-current/10 data-selected:font-bold`}>
+                                    className={`flex cursor-pointer items-center rounded ${controlSizeClasses(size)} data-highlighted:bg-current/10 data-selected:font-bold`}>
                                     <Select.ItemText>{name}</Select.ItemText>
                                   </Select.Item>
                                 ))}

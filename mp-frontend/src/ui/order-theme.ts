@@ -22,14 +22,14 @@ function slate(shade: Tone['shade']): Tone {
 
 export const initialThemes: Record<'light' | 'dark', Theme> = {
   light: {
-    page: slate('100'), surface: slate('white'), text: slate('950'), muted: slate('600'),
+    page: { palette: 'zinc', shade: '100' }, surface: slate('white'), text: slate('900'), muted: slate('600'),
     border: slate('200'), divider: slate('200'), shadow: slate('black'),
-    borderWidth: 1, dividerWidth: 1, elevation: 'shadow-sm', alpha: 10,
+    borderWidth: 1, dividerWidth: 1, elevation: 'shadow-none', alpha: 21,
   },
   dark: {
-    page: slate('950'), surface: slate('900'), text: slate('100'), muted: slate('400'),
-    border: slate('700'), divider: slate('700'), shadow: slate('black'),
-    borderWidth: 1, dividerWidth: 1, elevation: 'shadow-sm', alpha: 10,
+    page: slate('950'), surface: slate('900'), text: slate('50'), muted: slate('300'),
+    border: slate('900'), divider: slate('800'), shadow: slate('black'),
+    borderWidth: 1, dividerWidth: 1, elevation: 'shadow-none', alpha: 10,
   },
 }
 

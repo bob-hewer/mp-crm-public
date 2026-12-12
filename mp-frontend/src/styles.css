@@ -35,14 +35,14 @@
 }
 
 @theme {
-  --color-page: var(--color-slate-100);
+  --color-page: var(--color-zinc-100);
   --color-surface: var(--color-white);
-  --color-content: var(--color-slate-950);
+  --color-content: var(--color-slate-900);
   --color-muted: var(--color-slate-600);
   --color-outline: var(--color-slate-200);
   --color-divider: var(--color-slate-200);
   --color-elevation: var(--color-black);
-  --opacity-elevation: 10%;
+  --opacity-elevation: 21%;
   --border-width-card: 1px;
   --border-width-rule: 1px;
   --border-width-action: 0px;
@@ -54,13 +54,13 @@
   --color-action-normal-ink: var(--color-white);
   --opacity-action-normal-ink: 100%;
   --color-action-hover-fill: var(--color-accent);
-  --opacity-action-hover-fill: 100%;
+  --opacity-action-hover-fill: 90%;
   --color-action-hover-stroke: var(--color-accent);
   --opacity-action-hover-stroke: 100%;
   --color-action-hover-ink: var(--color-white);
   --opacity-action-hover-ink: 100%;
   --color-action-pressed-fill: var(--color-accent);
-  --opacity-action-pressed-fill: 100%;
+  --opacity-action-pressed-fill: 80%;
   --color-action-pressed-stroke: var(--color-accent);
   --opacity-action-pressed-stroke: 100%;
   --color-action-pressed-ink: var(--color-white);
@@ -69,23 +69,23 @@
 
 /* Shared dimensions for single-line controls. */
 @theme {
-  --spacing-control-xs: 1.75rem;
+  --spacing-control-xs: 1.5rem;
   --spacing-inset-xs: 0.5rem;
   --spacing-icon-xs: 0.875rem;
   --spacing-gutter-xs: 0.25rem;
-  --spacing-control-sm: 2rem;
+  --spacing-control-sm: 1.75rem;
   --spacing-inset-sm: 0.75rem;
   --spacing-icon-sm: 1rem;
   --spacing-gutter-sm: 0.375rem;
-  --spacing-control-md: 2.5rem;
+  --spacing-control-md: 2rem;
   --spacing-inset-md: 1rem;
   --spacing-icon-md: 1.125rem;
   --spacing-gutter-md: 0.5rem;
-  --spacing-control-lg: 2.75rem;
+  --spacing-control-lg: 2.25rem;
   --spacing-inset-lg: 1.25rem;
   --spacing-icon-lg: 1.25rem;
   --spacing-gutter-lg: 0.5rem;
-  --spacing-control-xl: 3rem;
+  --spacing-control-xl: 2.625rem;
   --spacing-inset-xl: 1.5rem;
   --spacing-icon-xl: 1.375rem;
   --spacing-gutter-xl: 0.625rem;

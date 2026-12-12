@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { controlSizes, controlTokens, defaultControlScale, exportControlScale, scaleVariables } from './control-size'
+import { controlSizeClasses, controlSizes, controlTokens, defaultControlScale, exportControlScale, scaleVariables } from './control-size'
 
 function themeRoot() {
   const root = document.createElement('div').style
@@ -7,13 +7,13 @@ function themeRoot() {
     for (const token of Object.values(controlTokens(size))) root.setProperty(token, '1rem')
   }
   root.setProperty('--text-sm', '0.875rem')
-  root.setProperty('--spacing-control-md', '2.5rem')
+  root.setProperty('--spacing-control-md', '2rem')
   return root
 }
 
 it('reads Tailwind variables and maps only the md alias to text-base', () => {
   const scale = defaultControlScale(themeRoot())
-  expect(scale.md.height).toBe(40)
+  expect(scale.md.height).toBe(32)
   expect(scale.sm.font).toBe(14)
   expect(controlSizes.map(size => controlTokens(size).font)).toEqual([
     '--text-xs', '--text-sm', '--text-base', '--text-lg', '--text-xl',
@@ -33,4 +33,12 @@ it('scopes every metric to one grade and copies the same Tailwind declarations',
   expect(output).toContain('@theme {')
   expect(output).toContain('--text-base: 0.9375rem;')
   expect(output).not.toContain('--text-md:')
+})
+
+it.each(controlSizes)('combines all control dimensions and typography for %s', size => {
+  const classes = controlSizeClasses(size).split(' ')
+  expect(classes).toEqual(expect.arrayContaining([
+    `h-control-${size}`, `px-inset-${size}`, `gap-gutter-${size}`, `[&_svg]:size-icon-${size}`,
+    size === 'md' ? 'text-base' : `text-${size}`,
+  ]))
 })

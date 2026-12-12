@@ -7,7 +7,7 @@ type ControlDimensions = Record<typeof controlMetrics[number], number>
 export type ControlScale = Record<TextSize, ControlDimensions>
 
 // Keep utilities static for Tailwind's source scanner.
-export const controlClasses = {
+const controlClasses = {
   'xs': 'h-control-xs px-inset-xs gap-gutter-xs [&_svg]:size-icon-xs',
   'sm': 'h-control-sm px-inset-sm gap-gutter-sm [&_svg]:size-icon-sm',
   'md': 'h-control-md px-inset-md gap-gutter-md [&_svg]:size-icon-md',
@@ -18,6 +18,10 @@ export const controlClasses = {
   '4xl': 'h-control-4xl px-inset-4xl gap-gutter-4xl [&_svg]:size-icon-4xl',
   '5xl': 'h-control-5xl px-inset-5xl gap-gutter-5xl [&_svg]:size-icon-5xl',
 } satisfies Record<TextSize, string>
+
+export function controlSizeClasses(size: TextSize) {
+  return `${controlClasses[size]} ${textSize[size]}`
+}
 
 export function controlTokens(size: TextSize) {
   return {
