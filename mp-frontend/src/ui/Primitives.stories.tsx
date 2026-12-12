@@ -189,7 +189,7 @@ function Primitives({ locale }: { locale: 'ru' | 'en' }) {
   const props = { t, options, dark, open: show }
   return (
     <ControlPortalContext.Provider value={portal}>
-      <main lang={locale} style={themeVariables(initialThemes[dark ? 'dark' : 'light'])}
+      <main lang={locale} style={themeVariables(initialThemes[dark ? 'dark' : 'light'], dark)}
         className={`min-h-dvh bg-page px-3 py-5 font-sans text-content sm:p-6 ${dark ? 'scheme-dark' : 'scheme-light'}`}>
         <div className="mx-auto grid max-w-7xl grid-cols-1 gap-4">
           <header className="flex flex-wrap items-center justify-between gap-3">

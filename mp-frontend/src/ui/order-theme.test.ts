@@ -5,13 +5,16 @@ it('exports the same independent color and line settings used by the preview', (
   const light: Theme = {
     ...initialThemes.light,
     page: { palette: 'mist', shade: '100' },
+    text: { palette: 'stone', shade: '900' },
     borderWidth: 0,
     dividerWidth: 2,
     elevation: 'shadow-lg',
     alpha: 35,
   }
   const dark: Theme = { ...initialThemes.dark, page: { palette: 'zinc', shade: 'black' } }
-  const vars = themeVariables(light)
+  const vars = themeVariables(light, false)
+  expect(vars['--color-control-border']).toBe('var(--color-stone-300)')
+  expect(themeVariables(dark, true)['--color-control-border']).toBe('var(--color-slate-600)')
   expect(vars['--color-page']).toBe(color(light.page))
   expect(vars['--border-width-card']).toBe('0px')
   expect(vars['--border-width-rule']).toBe('2px')

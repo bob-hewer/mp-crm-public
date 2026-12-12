@@ -31,28 +31,36 @@ const interactive = [
   'active:bg-action-pressed-fill/(--opacity-action-pressed-fill) active:border-action-pressed-stroke/(--opacity-action-pressed-stroke) active:text-action-pressed-ink/(--opacity-action-pressed-ink)',
 ].join(' ')
 
-export function controlProps(appearance: ControlAppearance | ControlAppearance<Variant>, fallback: 'accent' | 'content' = 'content') {
+export function controlProps(appearance: ControlAppearance | ControlAppearance<Variant>, kind: 'button' | 'control' = 'control') {
   const { size, fontSize, radius, variant, dark, border } = appearance
   const plain = variant === 'none'
   const recipe = recipes[dark ? 'dark' : 'light'][plain ? 'ghost' : variant]
   const style = buttonVariables(recipe)
-  const tone = appearance.tone ?? fallback
-  if (tone !== 'accent') style['--color-accent'] = tone === 'content' ? 'var(--color-content)' : color(tone)
+  const button = kind === 'button'
+  const tone = appearance.tone ?? (button ? 'accent' : 'content')
+  if (appearance.tone && tone !== 'accent') {
+    style['--color-accent'] = tone === 'content' ? 'var(--color-content)' : color(tone)
+  }
+  const stroke = button ? 'var(--color-accent)' : border.tone ? color(border.tone) : 'var(--color-control-border)'
   if (border.width !== undefined) style['--border-width-action'] = `${border.width}px`
   for (const state of states) {
     if (variant === 'solid' && tone !== 'accent') {
       const ink = tone === 'content' ? 'surface' : tone.shade === 'white' || Number(tone.shade) <= 400 ? 'black' : 'white'
       style[`--color-action-${state}-ink`] = `var(--color-${ink})`
     }
-    if (border.tone) style[`--color-action-${state}-stroke`] = color(border.tone)
-    if (border.alpha !== undefined) style[`--opacity-action-${state}-stroke`] = `${border.alpha}%`
+    // Keep neutral labels and fills independent of the accent used by choice indicators.
+    if (!button && !appearance.tone) {
+      style[`--color-action-${state}-fill`] = 'var(--color-content)'
+      style[`--color-action-${state}-ink`] = 'var(--color-content)'
+    }
+    style[`--color-action-${state}-stroke`] = stroke
+    style[`--opacity-action-${state}-stroke`] = button ? '100%' : `${border.alpha ?? 100}%`
   }
   const className = [
     'inline-flex shrink-0 items-center border-action leading-tight focus-visible:outline-none',
     'disabled:cursor-not-allowed disabled:opacity-50',
     controlSizeClasses(size, fontSize, false), radius, lines[border.line], stateClasses.normal,
     plain ? '' : interactive,
-    'focus-within:border-current',
     variant === 'link' ? 'underline underline-offset-2' : '',
   ].join(' ')
   return { className, style }

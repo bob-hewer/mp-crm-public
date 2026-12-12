@@ -16,7 +16,7 @@ export function ControlGroup({ appearance, label, children }: {
       className={`${frame.className} gap-0! overflow-clip bg-transparent! px-0!`}>
       <GroupTone.Provider value={appearance.tone ?? 'content'}>
         {Children.map(children, child => child && (
-          <div className="flex h-full shrink-0 items-center border-current/20 not-first:border-s
+          <div className="flex h-full shrink-0 items-center border-control-border not-first:border-s
             [&>*]:h-full! [&_.border-action]:h-full! [&_.border-action]:min-h-0! [&_.border-action]:resize-none
             [&_.border-action]:rounded-none! [&_.border-action]:border-0!">
             {child}

@@ -221,7 +221,7 @@ function OrderPreview({ locale }: { locale: 'ru' | 'en' }) {
   }
 
   return (
-    <div lang={locale} style={themeVariables(theme)}
+    <div lang={locale} style={themeVariables(theme, dark)}
       className={`min-h-dvh bg-page text-content ${dark ? 'scheme-dark' : 'scheme-light'}`}>
       <div style={sampleTokens} className="mx-auto max-w-6xl px-3 pb-12 font-sans sm:px-6">
         <header className="flex flex-wrap items-center justify-between gap-2 py-4 text-sm">

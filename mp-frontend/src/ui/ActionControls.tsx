@@ -35,7 +35,7 @@ export function ButtonControl({
   loading, disabled, className, style, ...props
 }: ButtonControlProps) {
   const groupTone = useContext(GroupTone)
-  const frame = controlProps({ ...appearance, tone: appearance.tone ?? groupTone }, 'accent')
+  const frame = controlProps({ ...appearance, tone: appearance.tone ?? groupTone }, 'button')
   const spinner = <IconLoader2 className="motion-safe:animate-spin" />
   const left = loading === 'left' || loading === 'both' ? spinner : leading
   const right = loading === 'right' || loading === 'both' ? spinner : trailing

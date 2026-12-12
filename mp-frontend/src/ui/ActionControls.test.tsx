@@ -87,3 +87,22 @@ it('uses the group width and tone while allowing a button to opt into its own co
   expect(accent('Add')).toBe('var(--color-content)')
   expect(accent('Apply')).not.toBe(accent('Add'))
 })
+
+it('keeps button borders tied to the button tone when control borders are customized', () => {
+  const look = {
+    ...appearance, variant: 'subtle' as const,
+    border: { ...appearance.border, tone: { palette: 'stone', shade: '300' } as const, alpha: 50 },
+  }
+  render(<>
+    <ButtonControl appearance={look} label="Save" />
+    <InputControl appearance={look} label="Name" />
+  </>)
+  const button = screen.getByRole('button').style
+  const input = screen.getByRole('textbox').parentElement!.style
+  for (const state of ['normal', 'hover', 'pressed']) {
+    expect(button.getPropertyValue(`--color-action-${state}-stroke`)).toBe('var(--color-accent)')
+    expect(button.getPropertyValue(`--opacity-action-${state}-stroke`)).toBe('100%')
+    expect(input.getPropertyValue(`--color-action-${state}-stroke`)).toBe('var(--color-stone-300)')
+    expect(input.getPropertyValue(`--opacity-action-${state}-stroke`)).toBe('50%')
+  }
+})

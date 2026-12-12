@@ -63,7 +63,7 @@ export function CheckboxControl({ appearance, label, ...props }: Checkable) {
   return (
     <Checkbox.Root {...props} aria-label={label} style={frame.style}
       className={`${frame.className} w-full cursor-pointer whitespace-nowrap`}>
-      <span className={`${iconClass(appearance.size)} grid place-items-center rounded-sm border border-current`}>
+      <span className={`${iconClass(appearance.size)} grid place-items-center rounded-sm border border-current text-accent`}>
         <Checkbox.Indicator className="size-full">
           <IconCheck aria-hidden className="size-full" />
         </Checkbox.Indicator>
@@ -85,7 +85,7 @@ export function RadioControl({ appearance, label, options, ...props }: Choice) {
       {options.map(option => (
         <Radio.Root key={option} value={option} aria-label={option}
           className="inline-flex cursor-pointer items-center gap-1">
-          <span className={`${iconClass(appearance.size)} grid place-items-center rounded-full border border-current`}>
+          <span className={`${iconClass(appearance.size)} grid place-items-center rounded-full border border-current text-accent`}>
             <Radio.Indicator className="size-3/5 rounded-full bg-current" />
           </span>
           {option}
@@ -102,7 +102,7 @@ export function SwitchControl({ appearance, label, ...props }: Toggle) {
   return (
     <Switch.Root {...props} aria-label={label} style={frame.style}
       className={`${frame.className} w-full cursor-pointer whitespace-nowrap`}>
-      <span className="inline-grid shrink-0 grid-cols-2 rounded-full bg-current/20 p-0.5">
+      <span className="inline-grid shrink-0 grid-cols-2 rounded-full bg-current/20 p-0.5 text-accent">
         <Switch.Thumb className={`${iconClass(appearance.size)} rounded-full bg-current motion-safe:transition-transform data-checked:translate-x-full`} />
       </span>
       {label}
