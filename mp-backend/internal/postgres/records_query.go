@@ -22,9 +22,9 @@ func validSearch(s string) bool {
 
 func (r *RecordRepository) Query(ctx context.Context, p iam.Principal, object string, q records.Query) (records.QueryPage, error) {
 	if q.Limit == 0 {
-		q.Limit = 50
+		q.Limit = records.DefaultPageSize
 	}
-	if q.Limit < 1 || q.Limit > 1000 || len(q.Fields) > 1000 || len(q.Sort) > 5 || q.CountOnly && q.Cursor != "" || q.Search != "" && !validSearch(q.Search) {
+	if q.Limit < 1 || q.Limit > records.MaxRequestRecords || len(q.Fields) > 1000 || len(q.Sort) > 5 || q.CountOnly && q.Cursor != "" || q.Search != "" && !validSearch(q.Search) {
 		return records.QueryPage{}, records.ErrInvalid
 	}
 	var page records.QueryPage
@@ -233,9 +233,9 @@ func (t *recordTx) matchTitle(object, search string, plan *selection) (string, e
 
 func (r *RecordRepository) Search(ctx context.Context, p iam.Principal, q records.Search) (records.SearchPage, error) {
 	if q.Limit == 0 {
-		q.Limit = 20
+		q.Limit = records.DefaultPageSize
 	}
-	if q.Limit < 1 || q.Limit > 100 || !validSearch(q.Search) {
+	if q.Limit < 1 || q.Limit > records.MaxRequestRecords || !validSearch(q.Search) {
 		return records.SearchPage{}, records.ErrInvalid
 	}
 	page := records.SearchPage{Items: []records.SearchItem{}}

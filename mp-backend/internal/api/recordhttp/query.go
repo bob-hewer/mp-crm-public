@@ -160,7 +160,7 @@ func decodeQuery(m map[string]any, global bool) (records.Query, error) {
 			}
 			size, err := n.Int64()
 			q.Limit = int(size)
-			ok = err == nil && size > 0 && int64(q.Limit) == size
+			ok = err == nil && size > 0 && size <= records.MaxRequestRecords
 		}
 		if !ok {
 			return q, records.ErrInvalid

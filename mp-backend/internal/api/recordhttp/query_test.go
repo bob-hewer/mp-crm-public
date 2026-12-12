@@ -36,7 +36,7 @@ func TestQueryStrictBody(t *testing.T) {
 	route, _ := Match("/records/Invoice/query")
 	for _, body := range []string{
 		`{"Sort":[]}`, `{"sort":[{"field":"name","Desc":true}]}`, `{"sort":[{"desc":true}]}`,
-		`{"filter":{"op":"eq","op":"ne"}}`, `{"filter":null}`, `{"fields":[null]}`, `{"limit":0}`,
+		`{"filter":{"op":"eq","op":"ne"}}`, `{"filter":null}`, `{"fields":[null]}`, `{"limit":0}`, `{"limit":201}`,
 		`{"includeTotal":1}`, `{"countOnly":null}`, `{"offset":2}`, `{}{}`,
 	} {
 		r := httptest.NewRequest("POST", "/records/Invoice/query", strings.NewReader(body))
@@ -188,5 +188,27 @@ func TestCandidateQueryRequiresSourceAndField(t *testing.T) {
 	}
 	if _, ok := Match("/records/Deal/schema"); !ok {
 		t.Fatal("missing record schema")
+	}
+}
+
+func TestRootRecordCommands(t *testing.T) {
+	ids, items := make([]any, 201), make([]any, 201)
+	for i := range ids {
+		ids[i] = records.NewID()
+		items[i] = map[string]any{"id": ids[i], "version": json.Number("1")}
+	}
+	for _, n := range []int{200, 201} {
+		if _, ok := recordIDs(ids[:n]); ok != (n == 200) {
+			t.Errorf("capabilities %d: %v", n, ok)
+		}
+		if _, err := decodeSelection(map[string]any{"exclude": ids[:n]}); (err == nil) != (n == 200) {
+			t.Errorf("exclude %d: %v", n, err)
+		}
+		for _, mode := range []string{"atomic", "chunked"} {
+			_, err := decodeBatch(map[string]any{"mode": mode, "action": "delete", "items": items[:n]})
+			if (err == nil) != (n == 200) {
+				t.Errorf("%s %d: %v", mode, n, err)
+			}
+		}
 	}
 }

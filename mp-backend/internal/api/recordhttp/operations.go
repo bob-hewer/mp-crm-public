@@ -107,7 +107,7 @@ func (h *Handler) recordOperation(w http.ResponseWriter, r *http.Request, p iam.
 			row, err := repo.GetTrash(ctx, p, path.Object, path.ID)
 			return Result{200, row}, err
 		}
-		limit, ok := number(q, "limit", 50, 1, 100)
+		limit, ok := number(q, "limit", records.DefaultPageSize, 1, records.MaxRequestRecords)
 		offset, valid := number(q, "offset", 0, 0, 1<<31-1)
 		if !onlyQuery(q, "limit", "offset") || !ok || !valid {
 			return Result{}, records.ErrInvalid
@@ -152,7 +152,7 @@ func takeTrash(m map[string]any) (bool, error) {
 
 func recordIDs(raw any) ([]string, bool) {
 	list, ok := raw.([]any)
-	if !ok || len(list) > 1000 {
+	if !ok || len(list) > records.MaxRequestRecords {
 		return nil, false
 	}
 	ids := make([]string, len(list))
@@ -224,7 +224,7 @@ func decodeBatch(m map[string]any) (records.BatchCommand, error) {
 			ok = ok && b.Confirm
 		case "items":
 			items, valid := v.([]any)
-			if !valid || len(items) == 0 || len(items) > 1000 {
+			if !valid || len(items) == 0 || len(items) > records.MaxRequestRecords {
 				return b, records.ErrInvalid
 			}
 			for _, item := range items {

@@ -150,7 +150,7 @@ func (r *RecordRepository) Capabilities(ctx context.Context, p access.Principal,
 }
 
 func validRecordIDs(ids []string) bool {
-	if len(ids) > 1000 {
+	if len(ids) > records.MaxRequestRecords {
 		return false
 	}
 	seen := make(map[string]bool, len(ids))

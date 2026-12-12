@@ -45,7 +45,7 @@ func verifyTrashMarkers(ctx context.Context, tx pgx.Tx, c *metadata.Catalog) err
 var _ records.TrashRepository = (*RecordRepository)(nil)
 
 func (r *RecordRepository) ListTrash(ctx context.Context, p access.Principal, object string, limit, offset int) ([]records.TrashedRow, error) {
-	if limit < 1 || limit > 100 || offset < 0 {
+	if limit < 1 || limit > records.MaxRequestRecords || offset < 0 {
 		return nil, records.ErrInvalid
 	}
 	return r.readTrash(ctx, p, object, "", limit, offset)

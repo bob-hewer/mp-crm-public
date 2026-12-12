@@ -56,6 +56,15 @@ func TestWebContract(t *testing.T) {
 		}
 	}
 	schemas := doc["components"].(map[string]map[string]obj)["schemas"]
+	for name, field := range map[string]string{"ImportInput": "rows", "ExportInput": "ids", "JobResultPage": "rows"} {
+		props := schemas[name]["properties"].(obj)
+		if props[field].(obj)["maxItems"] != 200 {
+			t.Errorf("%s.%s does not enforce the root limit", name, field)
+		}
+		if batch, ok := props["batchSize"].(obj); ok && (batch["maximum"] != 200 || batch["default"] != 50) {
+			t.Errorf("%s batchSize %v", name, batch)
+		}
+	}
 	for _, endpoint := range profileEndpoints() {
 		operation := op(endpoint.path, strings.ToLower(endpoint.method))
 		if endpoint.method != "GET" && (dump(operation["security"]) != `[{"csrf":[],"session":[]}]` || !strings.Contains(dump(operation["responses"]), "409")) {

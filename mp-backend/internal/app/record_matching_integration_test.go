@@ -242,7 +242,8 @@ func checkUpsertConflict(t *testing.T, web, public recordHTTPFixture, first reco
 	public.call("GET", path+"/conflicts", nil, 404, nil)
 	public.call("POST", path+"/conflicts"+suffix, cmd, 404, nil)
 	queue := web.recordsPath(object) + "/conflicts"
-	for _, query := range []string{"?state=unknown", "?state=", "?state=open&state=resolved", "?offset=-1", "?limit=101", "?filter=x"} {
+	web.call("GET", queue+"?limit=200", nil, 200, nil)
+	for _, query := range []string{"?state=unknown", "?state=", "?state=open&state=resolved", "?offset=-1", "?limit=201", "?filter=x"} {
 		web.call("GET", queue+query, nil, 400, nil)
 	}
 	var page struct {

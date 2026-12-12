@@ -17,6 +17,7 @@ import (
 const (
 	TrashRetentionKind  = "trash_retention"
 	retentionScheduleID = "9c443445-b575-4293-8360-8a425d721e70"
+	retentionPageSize   = 100
 	retentionCron       = "0 3 * * *"
 )
 
@@ -91,7 +92,7 @@ func (r *RecordRepository) RunTrashRetention(ctx context.Context, j jobs.Job) (j
 }
 
 func (t *recordTx) retentionPage(start time.Time, after retentionCursor) (jobs.Step, error) {
-	args := []any{start, records.AtomicLimit}
+	args := []any{start, retentionPageSize}
 	// Cap the age at the database clock as well as the start of this run.
 	// Hours avoid shifts across daylight saving transitions.
 	stmt := `SELECT i.object_key,l.deleted_at,l.id::text FROM ` + lifecycle + ` l JOIN ` + accountIdentities + ` i USING(id)
@@ -116,7 +117,7 @@ func (t *recordTx) retentionPage(start time.Time, after retentionCursor) (jobs.S
 	if err != nil {
 		return jobs.Step{}, err
 	}
-	step := jobs.Step{Done: tag.RowsAffected() < records.AtomicLimit}
+	step := jobs.Step{Done: tag.RowsAffected() < retentionPageSize}
 	if !step.Done {
 		step.Checkpoint, err = json.Marshal(last)
 		if err != nil {

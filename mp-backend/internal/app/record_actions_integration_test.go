@@ -15,6 +15,35 @@ func checkRecordActions(t *testing.T, client recordHTTPFixture, groupID int64) {
 	t.Helper()
 	type body = map[string]any
 	path := client.recordsPath("BatchItem")
+	for _, suffix := range []string{"", "/trash"} {
+		var page struct{ Limit int }
+		client.call("GET", path+suffix, nil, 200, &page)
+		if page.Limit != 50 {
+			t.Fatalf("%s default %d", suffix, page.Limit)
+		}
+		client.call("GET", path+suffix+"?limit=200", nil, 200, &page)
+		if page.Limit != 200 {
+			t.Fatalf("%s limit %d", suffix, page.Limit)
+		}
+		client.call("GET", path+suffix+"?limit=201", nil, 400, nil)
+	}
+	for _, limit := range []int{200, 201} {
+		want := 200
+		if limit == 201 {
+			want = 400
+		}
+		client.call("POST", path+"/query", body{"limit": limit}, want, nil)
+		client.call("POST", strings.TrimSuffix(client.recordsPath(""), "/records/")+"/search", body{"search": "example", "limit": limit}, want, nil)
+		ids := make([]string, limit)
+		for i := range ids {
+			ids[i] = records.NewID()
+		}
+		client.call("POST", path+"/capabilities", body{"ids": ids}, want, nil)
+		if limit == 200 {
+			want = 201
+		}
+		client.call("POST", path+"/selections", body{"exclude": ids}, want, nil)
+	}
 	var catalog struct {
 		Revision string
 		Items    []struct {

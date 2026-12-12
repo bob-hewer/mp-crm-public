@@ -2822,6 +2822,7 @@
         "properties": {
           "items": {
             "type": "array",
+            "maxItems": 200,
             "items": {
               "$ref": "#/components/schemas/Record"
             }
@@ -2829,7 +2830,7 @@
           "limit": {
             "type": "integer",
             "minimum": 1,
-            "maximum": 100
+            "maximum": 200
           },
           "offset": {
             "type": "integer",
@@ -3503,7 +3504,7 @@
           "limit": {
             "type": "integer",
             "minimum": 1,
-            "maximum": 1000,
+            "maximum": 200,
             "default": 50
           },
           "cursor": {
@@ -3624,8 +3625,8 @@
           "limit": {
             "type": "integer",
             "minimum": 1,
-            "maximum": 100,
-            "default": 20
+            "maximum": 200,
+            "default": 50
           }
         },
         "required": [
@@ -3638,6 +3639,7 @@
         "properties": {
           "items": {
             "type": "array",
+            "maxItems": 200,
             "items": {
               "$ref": "#/components/schemas/Record"
             }
@@ -3663,6 +3665,7 @@
         "properties": {
           "items": {
             "type": "array",
+            "maxItems": 200,
             "items": {
               "type": "object",
               "additionalProperties": false,
@@ -4392,6 +4395,7 @@
         "properties": {
           "items": {
             "type": "array",
+            "maxItems": 200,
             "items": {
               "$ref": "#/components/schemas/TrashedRow"
             }
@@ -4399,7 +4403,7 @@
           "limit": {
             "type": "integer",
             "minimum": 1,
-            "maximum": 100
+            "maximum": 200
           },
           "offset": {
             "type": "integer",
@@ -4502,6 +4506,7 @@
           },
           "items": {
             "type": "array",
+            "maxItems": 200,
             "items": {
               "type": "object",
               "additionalProperties": false,
@@ -4553,7 +4558,7 @@
             "items": {
               "$ref": "#/components/schemas/RecordId"
             },
-            "maxItems": 1000,
+            "maxItems": 200,
             "uniqueItems": true,
             "minItems": 1
           },
@@ -4577,7 +4582,7 @@
             "items": {
               "$ref": "#/components/schemas/RecordId"
             },
-            "maxItems": 1000,
+            "maxItems": 200,
             "uniqueItems": true
           },
           "filter": {
@@ -4658,7 +4663,7 @@
               "$ref": "#/components/schemas/VersionedID"
             },
             "minItems": 1,
-            "maxItems": 1000,
+            "maxItems": 200,
             "uniqueItems": true
           },
           "values": {
@@ -4725,22 +4730,6 @@
                 "required": [
                   "confirm"
                 ]
-              }
-            }
-          },
-          {
-            "if": {
-              "properties": {
-                "mode": {
-                  "const": "atomic"
-                }
-              }
-            },
-            "then": {
-              "properties": {
-                "items": {
-                  "maxItems": 100
-                }
               }
             }
           }
@@ -5162,7 +5151,7 @@
             "items": {
               "$ref": "#/components/schemas/DuplicateMatch"
             },
-            "description": "One entry per matching unique key or independent field with dedup enabled. Advisory matches are limited to 50 cards per field. A record can match more than once."
+            "description": "One entry per matching unique key or independent field with dedup enabled. At most 200 distinct root IDs. Exact keys take priority. Advisory matches share the remaining places, with up to 50 per field. A card may have multiple entries."
           }
         },
         "required": [
@@ -5893,7 +5882,7 @@
         "schema": {
           "type": "integer",
           "minimum": 1,
-          "maximum": 100,
+          "maximum": 200,
           "default": 50
         }
       },

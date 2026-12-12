@@ -206,7 +206,7 @@ func (r *RecordRepository) ExportRows(ctx context.Context, p access.Principal, o
 }
 
 func (r *RecordRepository) getRows(ctx context.Context, p access.Principal, object string, ids []string, hints bool) ([]records.Row, error) {
-	if len(ids) > 100 {
+	if len(ids) > records.MaxRequestRecords {
 		return nil, records.ErrInvalid
 	}
 	for _, id := range ids {

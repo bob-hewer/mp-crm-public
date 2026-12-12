@@ -195,7 +195,7 @@ func (h *Handler) Execute(w http.ResponseWriter, r *http.Request, p iam.Principa
 		if !onlyQuery(q, "limit", "offset") {
 			return Result{}, records.ErrInvalid
 		}
-		limit, ok := number(q, "limit", 50, 1, 100)
+		limit, ok := number(q, "limit", records.DefaultPageSize, 1, records.MaxRequestRecords)
 		if !ok {
 			return Result{}, records.ErrInvalid
 		}

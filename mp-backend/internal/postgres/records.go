@@ -399,7 +399,7 @@ func (r *RecordRepository) Get(ctx context.Context, p iam.Principal, object, id 
 	return row, nil
 }
 func (r *RecordRepository) List(ctx context.Context, p iam.Principal, object string, limit, offset int) ([]records.Row, error) {
-	if limit < 1 || limit > 100 || offset < 0 {
+	if limit < 1 || limit > records.MaxRequestRecords || offset < 0 {
 		return nil, records.ErrInvalid
 	}
 	out := []records.Row{}

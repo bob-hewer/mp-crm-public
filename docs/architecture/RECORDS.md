@@ -2,6 +2,14 @@
 
 ## Go record API
 
+### Root record limit
+
+Count the records the client is listing or acting on. Both APIs accept up to **200 roots per request**. For example, 200 orders with several line items each occupy 200 slots. Fetching line items as the main object counts those items as roots. A relation picker counts candidates. References inside values, related records and cascade effects use their own graph limits. Byte limits still apply.
+
+- Use 50 as the default list, search and picker size. Send an integer `limit` from 1 to 200. An explicit 0 or 201 returns HTTP 400. A [query](QUERY_API_GO.md#query-one-object) can return fewer items when it reaches the size budget. Continue with `nextCursor`. The full matching count can exceed 200.
+- Each explicit list of roots has the same maximum, including `ids` for row capabilities, `exclude` for a selection, `items` for either bulk mode, JSON import `rows` and export `ids`. An oversized request is rejected before execution. The server never silently discards the extra inputs.
+- For larger selections use [all matching records](#selecting-and-changing-multiple-records) and `mode: "chunked"`. Use [NDJSON file import or whole-object export](GO_JOBS_API.md#bulk-imports-and-exports) for larger transfers. The server processes at most 200 roots per step. A selection token carries its own total. Separate HTTP requests have independent commit boundaries.
+
 ### Shared example for the record editor
 
 [The quote fixture](../../mp-backend/internal/app/testdata/quote.json) supplies metadata, decimal prices, a leap day and expected record values for a fresh installation. [The HTTP test](../../mp-backend/internal/app/record_graph_integration_test.go) uses an administrator and a key with record access. Browser tests can replay the same steps.
@@ -26,7 +34,7 @@ Record URLs are relative to either `/api/web` or `/api/v1`. See the [integration
 | `GET`, `PATCH`, `DELETE` on `/api/web/records/{object}/drafts/{id}` | Read the known draft, validate and apply an edit, or discard the draft. DELETE takes the draft revision in the query. |
 | `POST /api/web/records/{object}/drafts/{id}/save` | Validates and commits every node and relation. Takes the expected draft revision in the body. |
 | `POST /records/{object}` | Creates the record with the supplied UUID `id`, or generates one. Returns the committed `{id, version, values}`. |
-| `GET /records/{object}` and `GET /records/{object}/{id}` | Read a page ordered by ID or a single active record. The default `limit` is 50, with a maximum of 100. |
+| `GET /records/{object}` and `GET /records/{object}/{id}` | Read a page ordered by ID or a single active record. The default `limit` is 50, with a maximum of 200. |
 | `PATCH /records/{object}/{id}` | Applies the supplied `values` against the supplied record `version`. Omitted fields keep their values. |
 | `POST /records/{object}/duplicates` | Find [visible matches](#finding-duplicates) by submitted values. |
 | `POST /records/{object}/merge` | [Preview or confirm](#merging-two-cards) a versioned pair. |
@@ -52,7 +60,7 @@ The browser also supports [WebSocket updates and conflict comparison](LIVE_UPDAT
 
 Use the [trash repository](../../mp-backend/internal/postgres/records_trash.go) through the same URL prefix as the active record. Archiving and deleting both hide the record from active queries, details and relation membership. Each requires its own [row grant](ACL.md) and the current active version. A trashed business record retains its UUID, physical links and values. It releases its [unique keys](GO_METADATA.md#composite-uniqueness-in-go), including one-to-one claims, when the move commits. After 100 full days in the trash a record is eligible for [automatic purge](GO_JOBS.md#trash-retention). Show `deletedAt` and the retention period. Cleanup runs daily and can be delayed by required links, concurrent work or a paused queue. Restoring and then deleting a record restarts its retention period.
 
-To build a trash view, fetch `GET /records/Order/trash?limit=50&offset=0`. The server applies `read` scope before pagination and orders by deletion time descending, then UUID ascending. The default limit is 50, the range is 1–100 and the offset starts at zero. Each item and the separate trash detail response use the same shape. An authorized result can look like this.
+To build a trash view, fetch `GET /records/Order/trash?limit=50&offset=0`. The server applies `read` scope before pagination and orders by deletion time descending, then UUID ascending. The default limit is 50, the range is 1–200 and the offset starts at zero. Each item and the separate trash detail response use the same shape. An authorized result can look like this.
 
 ```json
 {
@@ -119,7 +127,7 @@ For explicit checkboxes submit `items` directly to `/bulk`. Send distinct IDs an
 }
 ```
 
-For **all matching records**, first POST to `/selections`. Carry over `filter` or `filterText` and optional `search` from the [object query](QUERY_API_GO.md#query-one-object). Omit paging, sort, projection, candidate and source options. Use `exclude` for up to 1,000 distinct unchecked IDs. An empty object selects every readable active record of that object. Set `trash` to true to select deleted rows instead.
+For **all matching records**, first POST to `/selections`. Carry over `filter` or `filterText` and optional `search` from the [object query](QUERY_API_GO.md#query-one-object). Omit paging, sort, projection, candidate and source options. Use `exclude` for up to 200 distinct unchecked IDs. An empty object selects every readable active record of that object. Set `trash` to true to select deleted rows instead.
 
 ```json
 {
@@ -130,7 +138,7 @@ For **all matching records**, first POST to `/selections`. Carry over `filter` o
 
 The server selects in UUID order and rejects the whole request when it finds a 100,001st match. Narrow the criteria after this error. Show the returned count before confirmation and disable execution for zero. Later matches cannot enter the selection. The token stores no field values and cannot be used for export. The issuing subject and key have 30 minutes to submit it against the same object and lifecycle state. A consumed, expired or foreign token returns 404. Changes to the publication or ACL revision before submission return 409. Rebuild the selection and ask the user to review its new count. Changing the UI filter also requires a fresh selection.
 
-Send exactly one of `items` (1–1,000) and `token` to `/bulk`. The following example submits a selection for background processing.
+Send exactly one of `items` (1–200) and `token` to `/bulk`. The following example submits a selection for background processing.
 
 ```json
 {
@@ -144,7 +152,7 @@ Send exactly one of `items` (1–1,000) and `token` to `/bulk`. The following ex
 * `archive` and `delete` move active records to the trash under their respective grants.
 * `restore` and `purge` require trashed rows. Only `purge` requires and accepts `"confirm": true`. Warn about permanent deletion first. The same [restrictions](#trash-and-restoration) apply as for a single record.
 
-Choose `atomic` for at most 100 records that must succeed together. The server checks every version and permission in one transaction. A failure rolls back the entire set. A successful response contains `mode`, `action`, `state: "succeeded"` and matching `processed` and `total` counts. Refresh affected rows, related rows and the list count after commit.
+Choose `atomic` for at most 200 records that must succeed together. The server checks every version and permission in one transaction. A failure rolls back the entire set. A successful response contains `mode`, `action`, `state: "succeeded"` and matching `processed` and `total` counts. Refresh affected rows, related rows and the list count after commit.
 
 Use `chunked` for independent edits when partial completion is acceptable. The initial result additionally includes `jobId`. Keep it across navigation and poll the progress URL with that ID. A lost submission response can be [retried with the same key](#retrying-a-mutation). A replay returns the original job receipt. Poll for the current state.
 
@@ -155,11 +163,11 @@ Use `chunked` for independent edits when partial completion is acceptable. The i
   "jobId": "c1b07aee-dbfb-4b89-b528-8ed6cca7e3fc",
   "state": "queued",
   "total": 231,
-  "processed": 100
+  "processed": 200
 }
 ```
 
-`queued` and `running` are intermediate states. Only `succeeded` and `failed` are terminal. `failure`, when present, is the last safe worker error code. Use `state` to decide when to stop polling. Each [job step](GO_JOBS.md#bulk-records) commits up to 100 records in input order or selection order. A conflict, rejected rule, revoked credential or changed publication can stop a later step. This includes a change to a later record caused by an earlier page. On failure report `processed` of `total`, refresh the data and review a new selection for any remaining work. Avoid resubmitting the entire command automatically.
+`queued` and `running` are intermediate states. Terminal states are `succeeded`, `failed` and `canceled`. `failure`, when present, is the last safe worker error code. Use `state` to decide when to stop polling. Each [job step](GO_JOBS.md#bulk-records) commits up to 200 records in input order or selection order. A conflict, rejected rule, revoked credential or changed publication can stop a later step. This includes a change to a later record caused by an earlier page. On failure report `processed` of `total`, refresh the data and review a new selection for any remaining work. Avoid resubmitting the entire command automatically.
 
 ### Retrying a mutation
 
@@ -327,7 +335,7 @@ For a form, offer a link to the matching card on blur, on a `unique` or `relatio
 }
 ```
 
-Group the response by `id` and display the matching logical fields together. Fetch the current card through its ordinary detail endpoint. A match with `unique: true` covers one complete key. A group match also includes `groupId`, for example `"groupId":48231` with `"fields":["invoice","order","orderLine"]`. Resolve it by `id` in `indexes.groups` for the same object. Single-field matches omit `groupId`. A match with `unique: false` is a suggestion from one [configured duplicate field](GO_METADATA.md#independent-duplicate-fields). Check each selected field independently. There is a separate limit of 50 active suggestions per field, in UUID order. Ignore missing, null and blank inputs for suggestions. A shared mailbox or a common name can belong to several people.
+Group the response by `id` and display the matching logical fields together. Fetch the current card through its ordinary detail endpoint. A match with `unique: true` covers one complete key. A group match also includes `groupId`, for example `"groupId":48231` with `"fields":["invoice","order","orderLine"]`. Resolve it by `id` in `indexes.groups` for the same object. Single-field matches omit `groupId`. A match with `unique: false` is a suggestion from one [configured duplicate field](GO_METADATA.md#independent-duplicate-fields). Check each selected field independently. Each field supplies up to 50 active suggestions in UUID order. The response covers at most 200 distinct cards. Exact unique matches take priority, then fields take turns filling the remaining places. A selected card retains all matching reasons, so `items` can have more than 200 entries. Group by card ID before counting. Ignore missing, null and blank inputs for suggestions. A shared mailbox or a common name can belong to several people.
 
 For example, with `settings.indexes` set to `{"fields":[{"field":"name","dedup":true},{"field":"email","dedup":true}]}`, send `{"values":{"name":"Anna Smith","email":"anna@new.example"}}`. A record named `ANNA SMITH` with a different email produces `fields: ["name"]` and `unique: false`. Offer comparison or merge even if the user can save the new record. If two fields match, show both reasons on the same card. The UI can send just the changed field for a single suggestion or several together. Cancel or ignore responses for values that have since changed.
 
@@ -407,7 +415,7 @@ The server queues an authorized submission for review if keys identify different
 
 Use a separate administrator view. Incoming values can describe multiple people, so access to one card cannot grant access to this [queue](../../mp-backend/internal/postgres/record_conflicts.go). Only a human administrator can list and resolve entries. Both routes use the browser session.
 
-* `GET /api/web/records/Customer/conflicts?state=open&limit=50&offset=0` returns `{items,limit,offset}`, newest first. The defaults are shown. Limit is 1–100. Each item has `id`, `createdAt`, `actorId` (the submitting API account), `reason` and the submitted `values` subject to current field visibility. Show an explanation for `multiple_matches` (different cards), `contact_mismatch` (a filled contact would change) or `key_occupied` (a collision during the write). Use `state=resolved` for history, which also includes `resolvedAt` and `targetId`.
+* `GET /api/web/records/Customer/conflicts?state=open&limit=50&offset=0` returns `{items,limit,offset}`, newest first. The defaults are shown. Limit is 1–200. Each item has `id`, `createdAt`, `actorId` (the submitting API account), `reason` and the submitted `values` subject to current field visibility. Show an explanation for `multiple_matches` (different cards), `contact_mismatch` (a filled contact would change) or `key_occupied` (a collision during the write). Use `state=resolved` for history, which also includes `resolvedAt` and `targetId`.
 * Use the submitted key attributes to search for current candidates. Keep the original data visible alongside the cards. The administrator can select a target, create a separate card or complete a merge first. Reload the destination before confirming.
 * `POST /api/web/records/Customer/conflicts/{id}/resolve` takes `{"target":{"id":"09aa57a3-82d0-468c-9091-95706e6c6d15","version":4},"values":{"name":"Alex"}}`. Supply only the reviewed patch. Explicit `"values":{}` records the decision to keep the target unchanged. HTTP 200 returns the destination record. This request does not accept `Idempotency-Key`. A stale target or an already resolved conflict returns 409. Refresh the view after a lost response.
 

@@ -48,7 +48,7 @@ func TestBulkImportBatchesIndependentRows(t *testing.T) {
 	service := bulk.New((&Service{sessionPool: traced}).Records(repo.snapshot))
 	var pageCalls int64
 	var cursor int64
-	for _, n := range []int{1, 10, 100} {
+	for _, n := range []int{1, 10, 100, 200} {
 		rows := make([]map[string]any, n)
 		for i := range rows {
 			rows[i] = map[string]any{"values": map[string]any{"name": fmt.Sprintf("note %d-%d", n, i)}}
@@ -70,7 +70,7 @@ func TestBulkImportBatchesIndependentRows(t *testing.T) {
 			t.Fatal(step, err)
 		}
 		calls := counter.n.Load()
-		changes, err := repo.Changes(ctx, p, records.Ref{Object: "Note"}, cursor, 100)
+		changes, err := repo.Changes(ctx, p, records.Ref{Object: "Note"}, cursor, records.MaxRequestRecords)
 		if err != nil || len(changes.Items) != n || changes.More {
 			t.Fatalf("import of %d rows published %d changes: %v", n, len(changes.Items), err)
 		}
@@ -87,7 +87,7 @@ func TestBulkImportBatchesIndependentRows(t *testing.T) {
 		if n == 10 {
 			pageCalls = calls
 		}
-		if n == 100 && calls > pageCalls {
+		if n > 10 && calls > pageCalls {
 			t.Errorf("statement count grew with independent rows: %d vs %d", calls, pageCalls)
 		}
 	}

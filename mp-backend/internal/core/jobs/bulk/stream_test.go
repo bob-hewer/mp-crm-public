@@ -103,3 +103,30 @@ func TestStreamBudgetCountsTheCompleteBody(t *testing.T) {
 		t.Fatal(info, err)
 	}
 }
+
+func TestStreamPageSizeDoesNotLimitFile(t *testing.T) {
+	const line = `{"values":{"name":"row"}}` + "\n"
+	actor := access.Principal{SubjectID: actorID}
+	if _, err := New(nil).SubmitStream(t.Context(), actor, "Note", 201, "", failRead{t}); !errors.Is(err, jobs.ErrInvalid) {
+		t.Error("oversized page", err)
+	}
+	for _, tc := range []struct{ batch, want int }{{0, 50}, {200, 200}} {
+		f := &streamFixture{fixture: fixture{actor: actor, allowed: true}}
+		s := New(f)
+		j, err := s.SubmitStream(t.Context(), f.actor, "Note", tc.batch, "", strings.NewReader(strings.Repeat(line, 201)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i := 0; i < 201; i += tc.want {
+			step, err := s.Import(t.Context(), j)
+			if err != nil || step.Processed != int64(min(201-i, tc.want)) || step.Done != (i+tc.want >= 201) {
+				t.Fatal(i, step, err)
+			}
+			j.Processed += step.Processed
+			j.Checkpoint = step.Checkpoint
+		}
+		if len(f.writes) != 201 {
+			t.Fatal("stream truncated", len(f.writes))
+		}
+	}
+}

@@ -59,7 +59,7 @@ func (rt *Router) bulkJobs(w http.ResponseWriter, r *http.Request, p iam.Princip
 		}
 		if streamed {
 			object := q.Get("object")
-			batch, err := jobNumber(q, "batchSize", 0, 1, 100)
+			batch, err := jobNumber(q, "batchSize", records.DefaultPageSize, 1, records.MaxRequestRecords)
 			if !metadata.ValidObjectKey(object) || err != nil {
 				jobError(w, jobs.ErrInvalid)
 				return

@@ -177,7 +177,7 @@ func TestValidateBulkSchema(t *testing.T) {
 	for _, test := range []struct{ kind, text string }{
 		{ImportKind, `{"object":"User","rows":[{"values":{},"id":"x"}]}`}, {ImportKind, `{"object":"Note","rows":[]}`},
 		{ExportKind, `{"object":"Note","ids":null}`}, {ExportKind, `{"object":"Note","ids":[]}`}, {ExportKind, `{"object":"Note","ids":["` + recordID(1) + `","` + recordID(1) + `"]}`},
-		{ExportKind, `{"object":"Note","batchSize":101}`}, {ExportKind, `{"object":"Note","object":"Other"}`},
+		{ExportKind, `{"object":"Note","batchSize":201}`}, {ExportKind, `{"object":"Note","object":"Other"}`},
 		{ImportKind, `{"object":"Note","rows":[{"values":{"secret":"` + strings.Repeat("x", 1<<20) + `"}}]}`},
 	} {
 		if ValidateRequest(test.kind, []byte(test.text)) == nil {
@@ -214,4 +214,77 @@ func (f *fixture) StageBulkImport(context.Context, access.Principal, string, job
 }
 func (f *fixture) BulkImportPage(context.Context, access.Principal, string, jobs.Job, int) (json.RawMessage, error) {
 	panic("unexpected staged page")
+}
+
+func TestRootLimitsAndQueuedPayloads(t *testing.T) {
+	ids := make([]string, 10_001)
+	rows := make([]map[string]any, len(ids))
+	for i := range ids {
+		ids[i] = recordID(i + 1)
+		rows[i] = map[string]any{"values": map[string]any{"name": "old"}}
+	}
+	// Linked IDs in a root's values do not consume additional record slots.
+	links := make([]map[string]string, 201)
+	for i := range links {
+		links[i] = map[string]string{"id": ids[i]}
+	}
+	rows[0] = map[string]any{"values": map[string]any{"name": "first", "links": links}}
+	for _, kind := range []string{ImportKind, ExportKind} {
+		t.Run(kind, func(t *testing.T) {
+			ctx := t.Context()
+			f := &fixture{actor: access.Principal{SubjectID: actorID}, allowed: true, rows: map[string]records.Row{}}
+			service := New(f)
+			payload := func(n, batch int) json.RawMessage {
+				input := map[string]any{"object": "Note", "batchSize": batch}
+				if kind == ImportKind {
+					input["rows"] = rows[:n]
+				} else {
+					input["ids"] = ids[:n]
+				}
+				raw, err := json.Marshal(input)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return raw
+			}
+			for _, tc := range []struct {
+				n, batch int
+				accept   bool
+			}{
+				{200, 1, true}, {200, 100, true}, {200, 101, true}, {200, 200, true},
+				{201, 1, false}, {201, 200, false}, {1, 0, false}, {1, 201, false}, {10_000, 50, false},
+			} {
+				raw := payload(tc.n, tc.batch)
+				if err := ValidateRequest(kind, raw); (err == nil) != tc.accept {
+					t.Errorf("validation %+v: %v", tc, err)
+				}
+				if err := service.Authorize(ctx, f.actor, kind, raw); (err == nil) != tc.accept {
+					t.Errorf("submission %+v: %v", tc, err)
+				}
+			}
+			// Workers may resume pre-upgrade JSON inputs from the former 10,000
+			// root limit. Exercise the last checkpoint without reprocessing the prefix.
+			for _, n := range []int{201, 10_000} {
+				j := makeJob(kind, string(payload(n, 100)))
+				j.Processed = int64((n - 1) / 100 * 100)
+				j.Checkpoint = json.RawMessage(fmt.Sprintf(`{"index":%d}`, j.Processed))
+				var step jobs.Step
+				var err error
+				if kind == ImportKind {
+					step, err = service.Import(ctx, j)
+				} else {
+					for _, id := range ids[j.Processed:n] {
+						f.rows[id] = records.Row{ID: id, Version: 1}
+					}
+					step, err = service.Export(ctx, j)
+				}
+				if err != nil || !step.Done || j.Processed+step.Processed != int64(n) {
+					t.Error("legacy job", n, step.Processed, err)
+				}
+			}
+			if _, _, _, err := start(makeJob(kind, string(payload(10_001, 100))), kind); !errors.Is(err, jobs.ErrPermanent) {
+				t.Fatal("unbounded stored payload", err)
+			}
+		})
+	}
 }

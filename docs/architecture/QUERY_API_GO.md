@@ -39,7 +39,7 @@ Start navigation with `GET /api/web/records` or `GET /api/v1/records`. Omit the 
 
 Use `object` as the stable key and as the fallback when the optional `label` is missing. Filter on `navigation` for the main menu. Objects such as User can still appear in relation controls. Load the [schema](#record-schema-for-editors) for each editor. The catalog does not contain field definitions or record counts.
 
-`actions` lists potential operations across all scopes. Use `create` for the new-record command. To render actions for visible rows, send `POST /records/{object}/capabilities` under either API prefix with `{"ids":["09aa57a3-82d0-468c-9091-95706e6c6d15"]}`. Supply 1–1,000 distinct record IDs and set `trash` to true only for the trash. A successful response looks like this.
+`actions` lists potential operations across all scopes. Use `create` for the new-record command. To render actions for visible rows, send `POST /records/{object}/capabilities` under either API prefix with `{"ids":["09aa57a3-82d0-468c-9091-95706e6c6d15"]}`. Supply 1–200 distinct record IDs and set `trash` to true only for the trash. A successful response looks like this.
 
 ```json
 {
@@ -176,7 +176,7 @@ A JSON response can look like this. The example uses a placeholder cursor. Copy 
 | `filter`, `filterText` | Supply at most one. A [typed filter or its text form](QUERY_FILTERS_GO.md) restricts the selection before counting and paging. In the example, `"filterText":"rank >= 2"` expresses the same predicate. |
 | `search` | Literal, case-insensitive title substring of 1–256 Unicode code points. Whitespace alone and U+0000 are invalid. Percent and underscore are ordinary characters. When combined with a filter, both must match. |
 | `sort` | Up to five distinct local scalar attribute keys, including stored and virtual calculations. Each entry requires `field`, with optional `desc` defaulting to false. Missing and inaccessible values sort last in both directions. Ascending ID breaks ties and is the default order. |
-| `limit` | Integer 1–1,000, default 50. The sum of encoded JSON row sizes is capped at 4 MiB. The page may end earlier than the requested limit. |
+| `limit` | Integer 1–200, default 50. The [root limit](RECORDS.md#root-record-limit) includes candidates and excludes related rows. The sum of encoded JSON row sizes is capped at 4 MiB. The page may end earlier than the requested limit. |
 | `cursor` | Continuation token, up to 64 KiB. Omit for the first page. Keep the same caller, object, selection, filter, search and sort. The limit and total preference may change. |
 | `includeTotal` | Boolean, default false. Requests an additional count of all matches before applying the cursor. |
 | `countOnly` | Boolean, default false. Omit the cursor. Returns an empty array and the total without fetching the rows. |
@@ -378,7 +378,7 @@ An empty page still has an end frame. Only advance after receiving that frame. F
 
 ## Global search
 
-Send `{"search":"invoice","limit":5}` to either search route. Only `search` (required, same rules as above) and `limit` (1–100, default 20) are accepted. The limit applies across all objects. Results are ordered by object key and then ID. Objects without a searchable, permitted title are skipped. The response includes only the title projection, ID and version. Fetch the record separately to open it.
+Send `{"search":"invoice","limit":5}` to either search route. Only `search` (required, same rules as above) and `limit` (1–200, default 50) are accepted. The limit applies across all objects. Results are ordered by object key and then ID. Objects without a searchable, permitted title are skipped. The response includes only the title projection, ID and version. Fetch the record separately to open it.
 
 ```json
 {"items":[{"object":"Invoice","row":{"id":"439d64f1-2432-4453-a3ba-911d5c9ca0cc","version":3,"values":{"name":"Invoice 42"}}}]}

@@ -271,3 +271,19 @@ func TestGraphReplacementSupersedesEarlierOppositeEdit(t *testing.T) {
 		t.Fatalf("later replacement lost: %v, %v", got, err)
 	}
 }
+
+func TestRelatedLimitRemainsIndependent(t *testing.T) {
+	c := paymentCatalog(t)
+	g, err := NewGraph(c, "Payment", Row{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 127 {
+		if _, err := g.Draft("Line"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := g.Draft("Line"); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("ordinary graph admitted 128 related nodes: %v", err)
+	}
+}

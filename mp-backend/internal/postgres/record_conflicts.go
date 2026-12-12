@@ -20,7 +20,7 @@ func (t *recordTx) allowConflictReview(object string) error {
 }
 
 func (r *RecordRepository) ListConflicts(ctx context.Context, p access.Principal, object string, resolved bool, limit, offset int) ([]records.UpsertConflict, error) {
-	if limit < 1 || limit > 100 || offset < 0 {
+	if limit < 1 || limit > records.MaxRequestRecords || offset < 0 {
 		return nil, records.ErrInvalid
 	}
 	var out []records.UpsertConflict

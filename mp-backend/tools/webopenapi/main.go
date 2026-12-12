@@ -17,6 +17,7 @@ import (
 	"mpcrm/internal/api/recordhttp"
 	"mpcrm/internal/api/web"
 	"mpcrm/internal/core/preferences"
+	"mpcrm/internal/core/records"
 )
 
 type obj = map[string]any
@@ -280,8 +281,8 @@ func browserSchemas() map[string]obj {
 			"type": "object", "additionalProperties": false,
 			"required": []string{"items", "limit", "offset"},
 			"properties": obj{
-				"items":  obj{"type": "array", "items": ref("UpsertConflict")},
-				"limit":  obj{"type": "integer", "minimum": 1, "maximum": 100},
+				"items":  obj{"type": "array", "maxItems": records.MaxRequestRecords, "items": ref("UpsertConflict")},
+				"limit":  obj{"type": "integer", "minimum": 1, "maximum": records.MaxRequestRecords},
 				"offset": obj{"type": "integer", "minimum": 0, "maximum": 2147483647},
 			},
 		},
@@ -424,7 +425,7 @@ func browserOperation(r endpoint) obj {
 			success["content"] = jsonContent(ref("Record"))
 		}
 	case "/jobs/imports":
-		params = append(params, parameter("object", "query", "string", "Required for NDJSON input. Omit for JSON."), parameter("batchSize", "query", "integer", "Optional NDJSON batch size from 1 to 100. Omit for JSON."))
+		params = append(params, parameter("object", "query", "string", "Required for NDJSON input. Omit for JSON."), obj{"name": "batchSize", "in": "query", "schema": recordBatchSize(), "description": "Optional NDJSON batch size. Omit for JSON."})
 		fallthrough
 	case "/jobs/exports":
 		params = append(params, parameter("Idempotency-Key", "header", "string", "Optional key for submission retries."))

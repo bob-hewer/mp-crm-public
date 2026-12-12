@@ -74,7 +74,7 @@ func (t *recordTx) workingGraph(input *records.Graph) (*records.Graph, error) {
 		var node *records.Record
 		var err error
 		if result == nil {
-			result, err = records.NewGraph(t.cat, source.Ref().Object, row)
+			result, err = records.NewGraphWithRoots(t.cat, source.Ref().Object, row, input.RootCount())
 			if err == nil {
 				node = result.Root()
 			}

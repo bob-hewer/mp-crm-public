@@ -9,6 +9,7 @@ import (
 	"net/http/cookiejar"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -201,11 +202,13 @@ func TestBrowserRunsPagedImportAndExportWithCurrentRecordAccess(t *testing.T) {
 		t.Fatal("administrator saw another user's work through the owner endpoint")
 	}
 	const path = "/api/web/jobs/"
-	rows := make([]object, 101)
+	rows := make([]object, 200)
 	for i := range rows {
 		rows[i] = object{"values": object{"name": fmt.Sprintf("row %03d", i), "memo": "imported"}}
 	}
-	payload := object{"object": "JobSample", "rows": rows, "batchSize": 40}
+	payload := object{"object": "JobSample", "rows": rows, "batchSize": 200}
+	oversizedImport := object{"object": "JobSample", "rows": append(rows, rows[0]), "batchSize": 1}
+	admin.call("POST", path+"imports", oversizedImport, 400, nil)
 	member.call("POST", path+"imports", payload, 403, nil)
 	var imp jobs.Job
 	submit := admin
@@ -238,21 +241,22 @@ func TestBrowserRunsPagedImportAndExportWithCurrentRecordAccess(t *testing.T) {
 			}
 		}
 	}
-	wait(admin, imp.ID, 101)
+	wait(admin, imp.ID, int64(len(rows)))
 	var replay jobs.Job
 	submit.call("POST", path+"imports", payload, 202, &replay)
-	if replay.ID != imp.ID || replay.State != "succeeded" || replay.Processed != 101 {
+	if replay.ID != imp.ID || replay.State != "succeeded" || replay.Processed != int64(len(rows)) {
 		t.Fatal("wrong replayed import", replay)
 	}
+	submit.call("POST", path+"imports", oversizedImport, 400, nil)
 	submit.call("POST", path+"imports", object{"object": "JobSample", "rows": rows, "batchSize": 1}, 409, nil)
 	exporter := member
 	exporter.idempotencyKey = "request-id"
-	export := object{"object": "JobSample", "batchSize": 40}
+	export := object{"object": "JobSample", "batchSize": 120}
 	var exp jobs.Job
 	exporter.call("POST", path+"exports", export, 202, &exp)
-	wait(member, exp.ID, 101)
+	wait(member, exp.ID, int64(len(rows)))
 	exporter.call("POST", path+"exports", export, 202, &replay)
-	if replay.ID != exp.ID || replay.State != "succeeded" || replay.Processed != 101 {
+	if replay.ID != exp.ID || replay.State != "succeeded" || replay.Processed != int64(len(rows)) {
 		t.Fatal("wrong replayed export", replay)
 	}
 	exporter.call("POST", path+"exports", object{"object": "JobSample"}, 409, nil)
@@ -262,7 +266,8 @@ func TestBrowserRunsPagedImportAndExportWithCurrentRecordAccess(t *testing.T) {
 		Rows   []records.Row
 	}
 	seen := map[string]bool{}
-	for cursor, want := range []int{40, 40, 21, 0} {
+	var ids []string
+	for cursor, want := range []int{120, 80, 0} {
 		var p page
 		member.call("GET", fmt.Sprintf("%s%s/result?after=%d", path, exp.ID, cursor), nil, 200, &p)
 		if len(p.Rows) != want || (p.Number == nil) != (want == 0) || (p.Number != nil && *p.Number != int64(cursor+1)) {
@@ -273,10 +278,30 @@ func TestBrowserRunsPagedImportAndExportWithCurrentRecordAccess(t *testing.T) {
 				t.Fatal("duplicated or incorrect export row", row.ID)
 			}
 			seen[row.ID] = true
+			ids = append(ids, row.ID)
 		}
 	}
-	if len(seen) != 101 {
+	if len(seen) != len(rows) {
 		t.Fatal("lost rows across page boundaries")
+	}
+	oversizedSelection := object{"object": "JobSample", "ids": append(ids, records.NewID()), "batchSize": 1}
+	member.call("POST", path+"exports", oversizedSelection, 400, nil)
+	schedule["payload"] = oversizedSelection
+	member.call("POST", settings+"schedules", schedule, 400, nil)
+	member.call("PUT", settings+"schedules/"+delegated.ID, schedule, 400, nil)
+	slices.Reverse(ids)
+	var selected jobs.Job
+	member.call("POST", path+"exports", object{"object": "JobSample", "ids": ids, "batchSize": 200}, 202, &selected)
+	wait(member, selected.ID, int64(len(ids)))
+	var result page
+	member.call("GET", path+selected.ID+"/result", nil, 200, &result)
+	if len(result.Rows) != len(ids) {
+		t.Fatal("lost selected rows", len(result.Rows))
+	}
+	for i, row := range result.Rows {
+		if row.ID != ids[i] {
+			t.Fatal("selection order changed", i)
+		}
 	}
 	setRead(false)
 	exporter.call("POST", path+"exports", export, 403, nil)
@@ -284,9 +309,9 @@ func TestBrowserRunsPagedImportAndExportWithCurrentRecordAccess(t *testing.T) {
 	member.call("POST", path+"exports", object{"object": "JobSample"}, 403, nil)
 	// Use the browser cookie and CSRF token for a second representation of the
 	// same import route. A malformed final line must never enqueue the first row.
-	stream := func(client recordHTTPFixture, input string, want int) jobs.Job {
+	streamBatch := func(client recordHTTPFixture, input string, batch, want int) jobs.Job {
 		t.Helper()
-		req, err := http.NewRequestWithContext(ctx, "POST", client.addr+path+"imports?object=JobSample&batchSize=1", strings.NewReader(input))
+		req, err := http.NewRequestWithContext(ctx, "POST", fmt.Sprintf("%s%simports?object=JobSample&batchSize=%d", client.addr, path, batch), strings.NewReader(input))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -312,15 +337,25 @@ func TestBrowserRunsPagedImportAndExportWithCurrentRecordAccess(t *testing.T) {
 		}
 		return result
 	}
+	stream := func(client recordHTTPFixture, input string, want int) jobs.Job {
+		t.Helper()
+		return streamBatch(client, input, 1, want)
+	}
 	const line = `{"values":{"name":"Streamed row","memo":"imported"}}` + "\n"
 	var before, after []jobs.Job
 	admin.call("GET", settings+"runs?group=bulk", nil, 200, &before)
+	streamBatch(admin, line, 201, 400)
 	stream(member, line, 403)
 	stream(admin, line+`{"values":false}`, 400)
 	admin.call("GET", settings+"runs?group=bulk", nil, 200, &after)
 	if len(after) != len(before) {
 		t.Fatal("rejected stream enqueued a job")
 	}
+	largeFile := streamBatch(admin, strings.Repeat(line, 201), 200, 202)
+	wait(admin, largeFile.ID, 201)
+	var all jobs.Job
+	admin.call("POST", path+"exports", object{"object": "JobSample", "batchSize": 200}, 202, &all)
+	wait(admin, all.ID, int64(len(rows)+201))
 	stream(submit, line+line, 409)
 	submit.idempotencyKey = "stream-request"
 	streamed := stream(submit, line+line, 202)

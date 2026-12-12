@@ -7,6 +7,7 @@ import (
 
 	"mpcrm/internal/core/jobs"
 	"mpcrm/internal/core/metadata"
+	"mpcrm/internal/core/records"
 	"mpcrm/internal/core/records/identity"
 	"mpcrm/internal/utils/jsonutil"
 )
@@ -16,7 +17,6 @@ const (
 	ImportKind = "record_import"
 	ExportKind = "record_export"
 	MaxBytes   = 1 << 20
-	maxRows    = 10_000
 )
 
 type request struct {
@@ -33,6 +33,10 @@ func ValidateRequest(kind string, raw json.RawMessage) error {
 	return err
 }
 func parse(kind string, raw json.RawMessage) (request, error) {
+	return parsePayload(kind, raw, records.MaxRequestRecords)
+}
+
+func parsePayload(kind string, raw json.RawMessage, maxRows int) (request, error) {
 	var q request
 	if len(raw) == 0 || len(raw) > MaxBytes {
 		return q, jobs.ErrInvalid
@@ -45,14 +49,14 @@ func parse(kind string, raw json.RawMessage) (request, error) {
 	if !metadata.ValidObjectKey(q.object) {
 		return q, jobs.ErrInvalid
 	}
-	q.batch = 50
+	q.batch = records.DefaultPageSize
 	if v, ok := doc["batchSize"]; ok {
 		n, ok := v.(json.Number)
 		if !ok {
 			return q, jobs.ErrInvalid
 		}
 		count, err := n.Int64()
-		if err != nil || count < 1 || count > 100 {
+		if err != nil || count < 1 || count > records.MaxRequestRecords {
 			return q, jobs.ErrInvalid
 		}
 		q.batch = int(count)

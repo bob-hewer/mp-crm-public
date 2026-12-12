@@ -84,7 +84,7 @@ func (h *Handler) conflicts(ctx context.Context, p iam.Principal, path Route, q 
 		row, err := repo.ResolveConflict(ctx, p, path.Object, path.ID, target, values)
 		return Result{http.StatusOK, row}, err
 	}
-	limit, validLimit := number(q, "limit", 50, 1, 100)
+	limit, validLimit := number(q, "limit", records.DefaultPageSize, 1, records.MaxRequestRecords)
 	offset, validOffset := number(q, "offset", 0, 0, 1<<31-1)
 	if !onlyQuery(q, "state", "limit", "offset") || !validLimit || !validOffset {
 		return Result{}, records.ErrInvalid

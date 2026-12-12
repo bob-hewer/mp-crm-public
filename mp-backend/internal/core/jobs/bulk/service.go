@@ -79,7 +79,10 @@ func start(j jobs.Job, kind string) (request, cursor, access.Principal, error) {
 		}
 		payload = compact.Bytes()
 	}
-	q, err := parse(kind, payload)
+	// Only the worker reads the larger JSON arrays accepted by earlier versions.
+	// Keep the full input so saved checkpoints still address the same rows.
+	const maxQueuedRows = 10_000
+	q, err := parsePayload(kind, payload, maxQueuedRows)
 	if err != nil && kind == ImportKind {
 		if stream, ok := parseStream(payload); ok {
 			q = stream
@@ -289,7 +292,7 @@ func (s *Service) Export(ctx context.Context, j jobs.Job) (jobs.Step, error) {
 // invalidate that page instead of disclosing stale or newly visible fields.
 func (s *Service) Result(ctx context.Context, p access.Principal, raw json.RawMessage) ([]records.Row, error) {
 	var page resultPage
-	if len(raw) > MaxBytes || json.Unmarshal(raw, &page) != nil || !metadata.ValidObjectKey(page.Object) || len(page.Rows) > 100 {
+	if len(raw) > MaxBytes || json.Unmarshal(raw, &page) != nil || !metadata.ValidObjectKey(page.Object) || len(page.Rows) > records.MaxRequestRecords {
 		return nil, jobs.ErrInvalid
 	}
 	if page.Subject != p.SubjectID {

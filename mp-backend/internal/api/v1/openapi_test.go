@@ -350,3 +350,25 @@ func TestOpenAPIRecordValidation(t *testing.T) {
 		t.Fatal(levels)
 	}
 }
+
+func TestOpenAPIRootRecordLimits(t *testing.T) {
+	spec := openAPI(t)
+	schemas := objectAt(t, spec, "components", "schemas")
+	for _, name := range []string{"RecordQuery", "RecordSearch", "RecordPage", "TrashPage"} {
+		size := objectAt(t, schemas, name, "properties", "limit")
+		if size["maximum"] != float64(200) || size["minimum"] != float64(1) {
+			t.Errorf("%s: %v", name, size)
+		}
+		if (name == "RecordQuery" || name == "RecordSearch") && size["default"] != float64(50) {
+			t.Errorf("wrong default for %s", name)
+		}
+	}
+	if size := objectAt(t, spec, "components", "parameters", "Limit", "schema"); size["maximum"] != float64(200) || size["default"] != float64(50) {
+		t.Error(size)
+	}
+	for name, field := range map[string]string{"CapabilityRequest": "ids", "SelectionRequest": "exclude", "BatchCommand": "items"} {
+		if objectAt(t, schemas, name, "properties", field)["maxItems"] != float64(200) {
+			t.Errorf("wrong bound for %s.%s", name, field)
+		}
+	}
+}
