@@ -2,12 +2,16 @@ import colors from 'tailwindcss/colors'
 import type { CSSProperties } from 'react'
 
 export const palettes = ['slate', 'gray', 'zinc', 'neutral', 'stone', 'mauve', 'olive', 'mist', 'taupe'] as const
+export const buttonPalettes = [
+  'red', 'orange', 'amber', 'yellow', 'lime', 'green', 'emerald', 'teal', 'cyan', 'sky',
+  'blue', 'indigo', 'violet', 'purple', 'fuchsia', 'pink', 'rose', ...palettes,
+] as const
 export const shades = ['white', '50', '100', '200', '300', '400', '500', '600', '700', '800', '900', '950', 'black'] as const
 export const colorRoles = ['page', 'surface', 'text', 'muted', 'border', 'divider', 'shadow'] as const
 export const shadows = ['shadow-none', 'shadow-2xs', 'shadow-xs', 'shadow-sm', 'shadow-md', 'shadow-lg', 'shadow-xl', 'shadow-2xl'] as const
 export const widths = [0, 1, 2, 3, 4] as const
 
-type Tone = { palette: typeof palettes[number]; shade: typeof shades[number] }
+export type Tone = { palette: typeof buttonPalettes[number]; shade: typeof shades[number] }
 export type Theme = Record<typeof colorRoles[number], Tone> & {
   borderWidth: typeof widths[number]
   dividerWidth: typeof widths[number]

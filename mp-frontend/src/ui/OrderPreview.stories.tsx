@@ -1,6 +1,8 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { IconAdjustments, IconCopy, IconMinus, IconMoon, IconPlus, IconSun, IconTruck } from '@tabler/icons-react'
 import { useState } from 'react'
+import { ButtonEditor, OrderButtons } from './OrderButtons'
+import { buttonDefaults, buttonSettings, type ButtonStyles, type Variant } from './button-preview'
 import { FloatingPreviewPanel } from './FloatingPreviewPanel'
 import { OrderThemeEditor } from './OrderThemeEditor'
 import { exportThemes, initialThemes, themeVariables, type Theme } from './order-theme'
@@ -118,7 +120,15 @@ function Matrix({ preview, dark }: { preview: Preview; dark: boolean }) {
   )
 }
 
+type Tab = 'appearance' | 'title' | 'buttons'
+
 type SettingsProps = {
+  active: Tab
+  show: (tab: Tab) => void
+  variant: Variant
+  choose: (value: Variant) => void
+  buttons: ButtonStyles
+  changeButtons: (value: ButtonStyles) => void
   preview: Preview
   dark: boolean
   toggle: () => void
@@ -127,14 +137,18 @@ type SettingsProps = {
   onChange: (theme: Theme) => void
 }
 
-function Settings({ preview, dark, toggle, close, theme, onChange }: SettingsProps) {
+function Settings({
+  preview, dark, toggle, close, theme, onChange, active, show, variant, choose, buttons, changeButtons,
+}: SettingsProps) {
   const { t, settings, copySettings, copyState } = preview
-  const [appearance, setAppearance] = useState(true)
-  const tab = 'cursor-pointer rounded-md px-2 py-1.5 font-medium aria-pressed:bg-blue-700 aria-pressed:text-white'
+  const tab = 'cursor-pointer rounded-md px-0.5 text-[11px] sm:px-2 sm:text-xs py-1.5 font-medium aria-pressed:bg-blue-700 aria-pressed:text-white'
   const toolbar = (
     <>
-      <button className={tab} aria-pressed={appearance} onClick={() => setAppearance(true)}>{t('appearance')}</button>
-      <button className={tab} aria-pressed={!appearance} onClick={() => setAppearance(false)}>{t('title')}</button>
+      {(['appearance', 'title', 'buttons'] as const).map(item => (
+        <button key={item} className={tab} aria-pressed={active === item} onClick={() => show(item)}>
+          {t(item)}
+        </button>
+      ))}
       <button className="flex cursor-pointer items-center gap-1 rounded p-1.5 hover:bg-current/10"
         aria-label={t(dark ? 'light' : 'dark')} title={t(dark ? 'light' : 'dark')} onClick={toggle}>
         {dark ? <IconSun size={16} /> : <IconMoon size={16} />}
@@ -144,9 +158,12 @@ function Settings({ preview, dark, toggle, close, theme, onChange }: SettingsPro
 
   return (
     <FloatingPreviewPanel t={t} dark={dark} close={close} toolbar={toolbar}>
-      {appearance
-        ? <OrderThemeEditor t={t} theme={theme} onChange={onChange} />
-        : <Matrix preview={preview} dark={dark} />}
+      {active === 'appearance' && <OrderThemeEditor t={t} theme={theme} onChange={onChange} />}
+      {active === 'title' && <Matrix preview={preview} dark={dark} />}
+      {active === 'buttons' && (
+        <ButtonEditor preview={preview} variant={variant} choose={choose} recipe={buttons[variant]}
+          change={recipe => changeButtons({ ...buttons, [variant]: recipe })} />
+      )}
       {copyState === 'manual' && (
         <label className="shrink-0 px-3 text-xs">{t('manual')}
           <textarea readOnly value={settings} rows={2} onFocus={event => event.target.select()}
@@ -155,9 +172,10 @@ function Settings({ preview, dark, toggle, close, theme, onChange }: SettingsPro
       )}
       <footer className="mt-auto flex shrink-0 items-center justify-between gap-2 border-t border-current/10 px-3 py-2 text-xs">
         <button className="cursor-pointer hover:underline" onClick={() => {
-          if (appearance) onChange(initialThemes[dark ? 'dark' : 'light'])
+          if (active === 'appearance') onChange(initialThemes[dark ? 'dark' : 'light'])
+          else if (active === 'buttons') changeButtons(buttonDefaults(dark))
           else preview.reset()
-        }}>{t(appearance ? 'resetTheme' : 'resetType')}</button>
+        }}>{t(active === 'appearance' ? 'resetTheme' : active === 'buttons' ? 'resetButtons' : 'resetType')}</button>
         <button className="flex cursor-pointer items-center gap-2 rounded-md bg-blue-700 px-3 py-2 font-medium text-white hover:bg-blue-800"
           onClick={copySettings}>
           <IconCopy size={15} />{t(copyState === 'copied' ? 'copied' : 'copyAll')}
@@ -172,7 +190,14 @@ function OrderPreview({ locale }: { locale: 'ru' | 'en' }) {
   const [themes, setThemes] = useState(initialThemes)
   const mode = dark ? 'dark' : 'light'
   const theme = themes[mode]
-  const preview = useTypePreview(locale, exportThemes(themes))
+  const [buttons, setButtons] = useState(() => ({ light: buttonDefaults(false), dark: buttonDefaults(true) }))
+  const [active, show] = useState<Tab>('appearance')
+  const [variant, choose] = useState<Variant>('solid')
+  const preview = useTypePreview(locale, [
+    exportThemes(themes),
+    '[buttons.light]', buttonSettings(buttons.light),
+    '[buttons.dark]', buttonSettings(buttons.dark),
+  ].join('\n'))
   const { t, draft, gap, family } = preview
   const [open, setOpen] = useState(true)
   const font = fonts.find(font => font.name === family)?.family
@@ -261,10 +286,19 @@ function OrderPreview({ locale }: { locale: 'ru' | 'en' }) {
               </p>
             </section>
           </div>
+          <section className={card}>
+            <OrderButtons preview={preview} styles={buttons[mode]} edit={row => {
+              choose(row)
+              show('buttons')
+              setOpen(true)
+            }} />
+          </section>
         </main>
       </div>
       <div className={open ? '' : 'invisible'} inert={!open}>
-        <Settings preview={preview} dark={dark} theme={theme} close={() => setOpen(false)}
+        <Settings active={active} show={show} variant={variant} choose={choose}
+          buttons={buttons[mode]} changeButtons={value => setButtons({ ...buttons, [mode]: value })}
+          preview={preview} dark={dark} theme={theme} close={() => setOpen(false)}
           toggle={() => setDark(!dark)} onChange={value => setThemes({ ...themes, [mode]: value })} />
       </div>
       {!open && <button onClick={() => setOpen(true)}

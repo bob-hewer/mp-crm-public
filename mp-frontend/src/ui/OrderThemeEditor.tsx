@@ -1,5 +1,5 @@
-import { IconCheck } from '@tabler/icons-react'
-import { color, colorName, colorRoles, palettes, shades, shadows, widths, type Theme } from './order-theme'
+import { TonePicker } from './TonePicker'
+import { colorRoles, palettes, shadows, widths, type Theme } from './order-theme'
 import type { useTypePreview } from './type-preview'
 
 type EditorProps = {
@@ -14,40 +14,10 @@ export function OrderThemeEditor({ t, theme, onChange }: EditorProps) {
   return (
     <div className="min-h-0 overflow-auto overscroll-contain px-3 pb-3 text-xs">
       <div className="divide-y divide-current/10">
-        {colorRoles.map(role => {
-          const tone = theme[role]
-          return (
-            <div key={role} className="flex flex-wrap items-center gap-x-3 gap-y-2 py-2.5">
-              <div className="me-auto w-32">
-                <div className="font-medium">{t(role)}</div>
-                <div className="font-mono opacity-75">{colorName(tone)}</div>
-              </div>
-              <select aria-label={`${t(role)} · ${t('palette')}`} value={tone.palette} className={select}
-                onChange={event => {
-                  const palette = palettes.find(value => value === event.target.value)
-                  if (palette) onChange({ ...theme, [role]: { ...tone, palette } })
-                }}>
-                {palettes.map(name => <option key={name}>{name}</option>)}
-              </select>
-              <div role="group" aria-label={t(role)} className="flex min-w-[250px] flex-1 gap-0.5">
-                {shades.map(shade => {
-                  const candidate = { ...tone, shade }
-                  const selected = shade === tone.shade
-                  const light = shade === 'white' || Number(shade) <= 400
-                  return (
-                    <button key={shade} type="button" aria-pressed={selected}
-                      title={colorName(candidate)} aria-label={`${t(role)} · ${colorName(candidate)}`}
-                      style={{ backgroundColor: color(candidate) }}
-                      className="grid h-8 flex-1 cursor-pointer place-items-center rounded-sm border border-black/10 hover:z-10 hover:ring-2 hover:ring-blue-400 aria-pressed:z-10 aria-pressed:ring-2 aria-pressed:ring-blue-500"
-                      onClick={() => onChange({ ...theme, [role]: candidate })}>
-                      {selected && <IconCheck size={14} stroke={3} className={light ? 'text-black' : 'text-white'} />}
-                    </button>
-                  )
-                })}
-              </div>
-            </div>
-          )
-        })}
+        {colorRoles.map(role => (
+          <TonePicker key={role} label={t(role)} paletteLabel={t('palette')} tone={theme[role]}
+            palettes={palettes} onChange={tone => onChange({ ...theme, [role]: tone })} />
+        ))}
       </div>
       <div className="grid grid-cols-2 gap-3 border-t border-current/10 pt-3 sm:grid-cols-3">
         {(['borderWidth', 'dividerWidth'] as const).map(key => (
