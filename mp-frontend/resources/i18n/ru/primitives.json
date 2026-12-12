@@ -1,6 +1,9 @@
 {
   "primitives": "Примитивы",
   "frame": "Рамка",
+  "toggle": "Тоггл",
+  "pin": "Закрепить",
+  "choiceControls": "Контролы выбора",
   "button": "Кнопка",
   "input": "Инпут",
   "select": "Селект",

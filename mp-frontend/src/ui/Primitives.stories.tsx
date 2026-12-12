@@ -1,11 +1,11 @@
 import { Button } from '@base-ui/react/button'
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import {
-  IconAdjustmentsHorizontal, IconArrowRight, IconCheck, IconCopy, IconMoon, IconPlus, IconRefresh,
+  IconAdjustmentsHorizontal, IconArrowRight, IconCheck, IconCopy, IconMoon, IconPlus, IconPin, IconRefresh,
   IconRestore, IconSearch, IconSun, IconX,
 } from '@tabler/icons-react'
 import { useRef, useState } from 'react'
-import { ButtonControl, InputControl } from './ActionControls'
+import { ButtonControl, InputControl, ToggleControl } from './ActionControls'
 import { ComboboxControl, SelectControl } from './ChoiceControls'
 import { MonacoInput } from './MonacoInput'
 import { ControlGroup } from './ControlGroup'
@@ -16,7 +16,7 @@ import type { ControlAppearance } from './control-appearance'
 import { ControlPortalContext } from './control-portal'
 import { initialThemes, themeVariables } from './order-theme'
 import {
-  buttonSegmentVariant, initialOptions, rows, secondary, segmentVariant, useLabels,
+  buttonSegmentVariant, choices, choiceRows, entries, initialOptions, rows, secondary, segmentVariant, useLabels,
   type Labels, type Options, type Panel, type Row, type Segment,
 } from './primitive-preview'
 
@@ -41,14 +41,15 @@ function InputSample({ t, options, appearance, monaco }: SampleProps & { monaco:
 function ValueSample({ t, appearance, column }: {
   t: Labels; appearance: ControlAppearance; column: typeof secondary[number]
 }) {
+  const choice = { ...appearance, variant: appearance.variant === 'none' ? 'none' as const : 'ghost' as const }
   switch (column) {
     case 'number': return <NumberControl appearance={appearance} label={t('number')} defaultValue={12}
       increase={t('increaseMetric')} decrease={t('decreaseMetric')} />
     case 'textarea': return <TextareaControl appearance={appearance} label={t('lineNote')} />
-    case 'checkbox': return <CheckboxControl appearance={appearance} label={t('pay')} defaultChecked />
-    case 'radio': return <RadioControl appearance={appearance} label={t('radio')}
+    case 'checkbox': return <CheckboxControl appearance={choice} label={t('pay')} defaultChecked />
+    case 'radio': return <RadioControl appearance={choice} label={t('radio')}
       options={[t('yes'), t('no')]} defaultValue={t('yes')} />
-    case 'switch': return <SwitchControl appearance={appearance} label={t('on')} defaultChecked />
+    case 'switch': return <SwitchControl appearance={choice} label={t('on')} defaultChecked />
   }
 }
 
@@ -60,6 +61,10 @@ function GroupSample({ t, options, appearance, row }: SampleProps & { row: Row }
     const look = { ...appearance, tone: item.tone, variant: segmentVariant(item, row) }
     const label = `${t(item.kind)} ${index + 1}`
     switch (item.kind) {
+      case 'toggle':
+        return <ToggleControl key={index} label={t('pin')} iconOnly leading={<IconPin />}
+          appearance={{ ...look, variant: buttonSegmentVariant(item, row) }}
+          iconSize={options.icon === 'auto' ? undefined : options.icon} />
       case 'button':
         return <ButtonControl key={index} label={t('add')} appearance={{ ...look, variant: buttonSegmentVariant(item, row) }} iconOnly leading={confirmed && amountIndex < 0 ? <IconCheck /> : <IconPlus />}
           iconSize={options.icon === 'auto' ? undefined : options.icon}
@@ -86,16 +91,19 @@ function GroupSample({ t, options, appearance, row }: SampleProps & { row: Row }
 const columns = ['input', 'monaco', 'select', 'combo', 'group'] as const
 type Column = typeof columns[number] | typeof secondary[number]
 
-function ButtonSample({ appearance, t, options }: {
+function ButtonSample({ appearance, t, options, toggle }: {
+  toggle: boolean
   appearance: ControlAppearance<Variant>; t: Labels; options: Options
 }) {
   const [done, setDone] = useState(false)
-  return <ButtonControl appearance={appearance}
-        label={done ? t('done') : t('buttonLabel')} onClick={() => setDone(!done)}
-        iconOnly={options.iconOnly} iconSize={options.icon === 'auto' ? undefined : options.icon}
-        leading={options.left && (done ? <IconCheck /> : <IconPlus />)}
-        trailing={options.right && <IconArrowRight />}
-        loading={options.loading === 'off' ? undefined : options.loading} />
+  const props = {
+    appearance, iconOnly: options.iconOnly, iconSize: options.icon === 'auto' ? undefined : options.icon,
+    trailing: options.right && <IconArrowRight />,
+    loading: options.loading === 'off' ? undefined : options.loading,
+  }
+  if (toggle) return <ToggleControl {...props} label={t('pin')} leading={options.left && <IconPin />} />
+  return <ButtonControl {...props} label={done ? t('done') : t('buttonLabel')} onClick={() => setDone(!done)}
+    leading={options.left && (done ? <IconCheck /> : <IconPlus />)} />
 }
 
 function sharedAppearance(options: Options, dark: boolean) {
@@ -125,11 +133,11 @@ function Sample({ t, options, appearance, column, row }: SampleProps & { column:
   }
 }
 
-function Matrix({ t, options, dark, open, extra = false }: {
-  t: Labels; options: Options; dark: boolean; open: (panel: Panel) => void; extra?: boolean
+function Matrix({ t, options, dark, open, headings = columns }: {
+  t: Labels; options: Options; dark: boolean; open: (panel: Panel) => void; headings?: readonly Column[]
 }) {
-  const headings = extra ? secondary : columns
-  const caption = extra ? t('additional') : t('primaryControls')
+  const caption = headings === choices ? t('choiceControls') : headings === entries ? t('additional') : t('primaryControls')
+  const variants = headings === choices ? choiceRows : rows
   return (
     <section className="overflow-auto rounded-xl border-card border-outline bg-surface">
       <table className="w-full text-start" aria-label={caption}>
@@ -149,7 +157,7 @@ function Matrix({ t, options, dark, open, extra = false }: {
           </tr>
         </thead>
         <tbody>
-          {rows.map(row => {
+          {variants.map(row => {
             const appearance = { ...sharedAppearance(options, dark), variant: row }
             return (
               <tr key={row} className="border-t-rule border-t-divider">
@@ -217,21 +225,26 @@ function Primitives({ locale }: { locale: 'ru' | 'en' }) {
             </Button>
             <p className="self-center text-sm text-muted lg:ms-auto">{t('columnHint')}</p>
           </div>
-          <section className="flex flex-wrap items-center gap-5 overflow-auto rounded-xl border-card border-outline bg-surface px-4 py-3">
-            <Button className="inline-flex cursor-pointer items-center gap-2 text-sm font-semibold text-muted hover:text-content"
-              onClick={() => show('button')}>
-              {t('button')}<IconAdjustmentsHorizontal aria-hidden className="size-4" />
-            </Button>
-            {variants.map(variant => (
-              <div key={variant} className="grid justify-items-center gap-2">
-                <span className="font-mono text-xs text-muted">{variant}</span>
-                <ButtonSample t={t} options={options} appearance={{ ...sharedAppearance(options, dark), variant }} />
-              </div>
-            ))}
-          </section>
+          {(['button', 'toggle'] as const).map(kind => (
+            <section key={kind} className="flex flex-wrap items-center gap-5 overflow-auto rounded-xl border-card border-outline bg-surface px-4 py-3">
+              <Button className="inline-flex cursor-pointer items-center gap-2 text-sm font-semibold text-muted hover:text-content"
+                onClick={() => show('button')}>
+                {t(kind)}<IconAdjustmentsHorizontal aria-hidden className="size-4" />
+              </Button>
+              {variants.map(variant => (
+                <div key={variant} className="grid justify-items-center gap-2">
+                  <span className="font-mono text-xs text-muted">{variant}</span>
+                  <ButtonSample toggle={kind === 'toggle'} t={t} options={options} appearance={{ ...sharedAppearance(options, dark), variant }} />
+                </div>
+              ))}
+            </section>
+          ))}
           <Matrix {...props} />
           <h2 className="mt-2 text-lg font-semibold">{t('additional')}</h2>
-          <Matrix {...props} extra />
+          <div className="grid items-start gap-4 xl:grid-cols-2">
+            <Matrix {...props} headings={entries} />
+            <Matrix {...props} headings={choices} />
+          </div>
         </div>
         <div ref={portal} />
         {panel && <PrimitiveSettings panel={panel} t={t} options={options} change={change}

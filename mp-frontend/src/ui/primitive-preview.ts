@@ -5,7 +5,7 @@ import ru from '../../resources/i18n/ru/primitives.json'
 import baseEn from '../../resources/i18n/en/type-scale.json'
 import baseRu from '../../resources/i18n/ru/type-scale.json'
 import { defaultAppearance, type ControlAppearance } from './control-appearance'
-import type { Variant } from './button-preview'
+import { variants, type Variant } from './button-preview'
 import type { TextSize } from './typography'
 
 const messages = { en: { ...baseEn, ...en }, ru: { ...baseRu, ...ru satisfies typeof en } }
@@ -16,11 +16,14 @@ export function useLabels(locale: 'ru' | 'en') {
 export type Labels = ReturnType<typeof useLabels>
 
 export const kinds = ['button', 'input', 'select', 'combo'] as const
-export const secondary = ['number', 'textarea', 'checkbox', 'radio', 'switch'] as const
-export const segmentKinds = [...kinds, 'monaco', ...secondary] as const
+export const entries = ['number', 'textarea'] as const
+export const choices = ['checkbox', 'radio', 'switch'] as const
+export const secondary = [...entries, ...choices] as const
+export const segmentKinds = [...kinds, 'toggle', 'monaco', ...secondary] as const
 export const panels = ['frame', ...kinds, 'group'] as const
 export type Panel = typeof panels[number]
-export const rows = ['outline', 'soft', 'subtle', 'ghost', 'none'] as const
+export const choiceRows = ['ghost', 'none'] as const
+export const rows = ['outline', 'soft', 'subtle', ...choiceRows] as const
 export type Row = typeof rows[number]
 export type Segment = { kind: typeof segmentKinds[number]; variant: Variant | 'none' | 'row'; tone?: ControlAppearance['tone'] }
 export type Options = {
@@ -53,6 +56,12 @@ export const initialOptions: Options = {
     { kind: 'input', variant: 'row' },
     { kind: 'button', variant: 'row' },
   ],
+}
+
+export function segmentVariants(kind: Segment['kind']): readonly Segment['variant'][] {
+  if (kind === 'button' || kind === 'toggle') return ['row', ...variants]
+  if (choices.some(choice => choice === kind)) return ['row', ...choiceRows]
+  return ['row', ...rows]
 }
 
 export function segmentVariant(segment: Segment, row: Row): Row {

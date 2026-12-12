@@ -26,12 +26,10 @@ export const defaultAppearance = {
 } satisfies ControlAppearance
 
 const recipes = { light: buttonDefaults(false), dark: buttonDefaults(true) }
-const interactive = [
-  'hover:bg-action-hover-fill/(--opacity-action-hover-fill) hover:border-action-hover-stroke/(--opacity-action-hover-stroke) hover:text-action-hover-ink/(--opacity-action-hover-ink)',
-  'active:bg-action-pressed-fill/(--opacity-action-pressed-fill) active:border-action-pressed-stroke/(--opacity-action-pressed-stroke) active:text-action-pressed-ink/(--opacity-action-pressed-ink)',
-].join(' ')
+const hover = 'hover:bg-action-hover-fill/(--opacity-action-hover-fill) hover:border-action-hover-stroke/(--opacity-action-hover-stroke) hover:text-action-hover-ink/(--opacity-action-hover-ink)'
+const active = 'active:bg-action-pressed-fill/(--opacity-action-pressed-fill) active:border-action-pressed-stroke/(--opacity-action-pressed-stroke) active:text-action-pressed-ink/(--opacity-action-pressed-ink)'
 
-export function controlProps(appearance: ControlAppearance | ControlAppearance<Variant>, kind: 'button' | 'control' = 'control') {
+export function controlProps(appearance: ControlAppearance | ControlAppearance<Variant>, kind: 'button' | 'input' | 'control' = 'control') {
   const { size, fontSize, radius, variant, dark, border } = appearance
   const plain = variant === 'none'
   const recipe = recipes[dark ? 'dark' : 'light'][plain ? 'ghost' : variant]
@@ -60,10 +58,16 @@ export function controlProps(appearance: ControlAppearance | ControlAppearance<V
     'inline-flex shrink-0 items-center border-action leading-tight focus-visible:outline-none',
     'disabled:cursor-not-allowed disabled:opacity-50',
     controlSizeClasses(size, fontSize, false), radius, lines[border.line], stateClasses.normal,
-    plain ? '' : interactive,
+    plain ? '' : hover,
+    plain || kind === 'input' ? '' : active,
     variant === 'link' ? 'underline underline-offset-2' : '',
   ].join(' ')
   return { className, style }
+}
+
+export const minimumHeight = {
+  xs: 'min-h-control-xs', sm: 'min-h-control-sm', md: 'min-h-control-md', lg: 'min-h-control-lg', xl: 'min-h-control-xl',
+  '2xl': 'min-h-control-2xl', '3xl': 'min-h-control-3xl', '4xl': 'min-h-control-4xl', '5xl': 'min-h-control-5xl',
 }
 
 const icons = {

@@ -6,7 +6,7 @@ import { RadioGroup } from '@base-ui/react/radio-group'
 import { Switch } from '@base-ui/react/switch'
 import { IconCheck, IconMinus, IconPlus } from '@tabler/icons-react'
 import type { ComponentProps } from 'react'
-import { controlProps, iconClass, type ControlAppearance } from './control-appearance'
+import { controlProps, iconClass, minimumHeight, type ControlAppearance } from './control-appearance'
 
 type Control = {
   appearance: ControlAppearance
@@ -42,12 +42,6 @@ export function NumberControl({ appearance, label, decrease, increase, ...props 
 type Multiline = Control & Pick<ComponentProps<typeof Field.Control>,
   'defaultValue' | 'value' | 'onValueChange' | 'readOnly' | 'placeholder'>
 
-// A multiline input can grow beyond the single-line control height.
-const minimumHeight = {
-  xs: 'min-h-control-xs', sm: 'min-h-control-sm', md: 'min-h-control-md', lg: 'min-h-control-lg', xl: 'min-h-control-xl',
-  '2xl': 'min-h-control-2xl', '3xl': 'min-h-control-3xl', '4xl': 'min-h-control-4xl', '5xl': 'min-h-control-5xl',
-}
-
 export function TextareaControl({ appearance, label, placeholder = label, ...props }: Multiline) {
   const frame = controlProps(appearance)
   return (
@@ -56,7 +50,9 @@ export function TextareaControl({ appearance, label, placeholder = label, ...pro
   )
 }
 
-type Checkable = Control & Pick<ComponentProps<typeof Checkbox.Root>, 'defaultChecked' | 'checked' | 'onCheckedChange'>
+type ChoiceControl = Omit<Control, 'appearance'> & { appearance: ControlAppearance<'ghost' | 'none'> }
+
+type Checkable = ChoiceControl & Pick<ComponentProps<typeof Checkbox.Root>, 'defaultChecked' | 'checked' | 'onCheckedChange'>
 
 export function CheckboxControl({ appearance, label, ...props }: Checkable) {
   const frame = controlProps(appearance)
@@ -73,7 +69,7 @@ export function CheckboxControl({ appearance, label, ...props }: Checkable) {
   )
 }
 
-type Choice = Control & Pick<RadioGroup.Props<string>, 'defaultValue' | 'value' | 'onValueChange'> & {
+type Choice = ChoiceControl & Pick<RadioGroup.Props<string>, 'defaultValue' | 'value' | 'onValueChange'> & {
   options: readonly [string, string]
 }
 
@@ -95,7 +91,7 @@ export function RadioControl({ appearance, label, options, ...props }: Choice) {
   )
 }
 
-type Toggle = Control & Pick<ComponentProps<typeof Switch.Root>, 'defaultChecked' | 'checked' | 'onCheckedChange'>
+type Toggle = ChoiceControl & Pick<ComponentProps<typeof Switch.Root>, 'defaultChecked' | 'checked' | 'onCheckedChange'>
 
 export function SwitchControl({ appearance, label, ...props }: Toggle) {
   const frame = controlProps(appearance)

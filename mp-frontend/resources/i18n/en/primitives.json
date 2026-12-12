@@ -1,6 +1,9 @@
 {
   "primitives": "Primitives",
   "frame": "Border",
+  "toggle": "Toggle",
+  "pin": "Pin",
+  "choiceControls": "Choice controls",
   "button": "Button",
   "input": "Input",
   "select": "Select",

@@ -12,10 +12,6 @@ type Props = {
   onChange: (value: string) => void
 }
 
-function singleLine(text: string) {
-  return text.replace(/\r\n|[\r\n\u2028\u2029]/g, ' ')
-}
-
 // Monaco measures glyphs and caret positions in pixels. Read the actual
 // inherited Tailwind metrics, including browser zoom and the Nunito Sans axis.
 function metrics(host: HTMLElement) {
@@ -27,7 +23,8 @@ function metrics(host: HTMLElement) {
   }
 }
 
-export default function MonacoLine({ ref, label, value, disabled, onChange }: Props) {
+export default function MonacoEditor({ ref, label, value, disabled, onChange }: Props) {
+  const ruler = useRef<HTMLDivElement>(null)
   const host = useRef<HTMLDivElement>(null)
   const instance = useRef<editor.IStandaloneCodeEditor | null>(null)
   const change = useRef(onChange)
@@ -36,80 +33,72 @@ export default function MonacoLine({ ref, label, value, disabled, onChange }: Pr
 
   useLayoutEffect(() => {
     const element = host.current!
-    const line = editor.create(element, {
-      value: singleLine(value), language: 'plaintext', ariaLabel: label,
+    const measure = ruler.current!
+    const control = editor.create(element, {
+      value, language: 'plaintext', ariaLabel: label,
       readOnly: disabled, tabIndex: disabled ? -1 : 0, tabFocusMode: true, editContext: false,
       minimap: { enabled: false }, lineNumbers: 'off', glyphMargin: false, folding: false,
       lineDecorationsWidth: 0, lineNumbersMinChars: 0, overviewRulerLanes: 0,
       overviewRulerBorder: false, hideCursorInOverviewRuler: true, renderLineHighlight: 'none', cursorWidth: 1,
-      scrollbar: { vertical: 'hidden', horizontal: 'hidden', handleMouseWheel: false, useShadows: false },
-      disableLayerHinting: true, wordWrap: 'off', scrollBeyondLastLine: false, scrollBeyondLastColumn: 0,
+      scrollbar: {
+        vertical: 'hidden', horizontal: 'hidden', verticalScrollbarSize: 0, horizontalScrollbarSize: 0,
+        handleMouseWheel: false, useShadows: false,
+      },
+      disableLayerHinting: true, wordWrap: 'on', wordWrapIndicator: false, wrappingStrategy: 'advanced', wrappingIndent: 'none',
+      scrollBeyondLastLine: false, scrollBeyondLastColumn: 0,
       guides: { indentation: false }, renderWhitespace: 'none', contextmenu: false,
       quickSuggestions: false, wordBasedSuggestions: 'off', occurrencesHighlight: 'off',
       selectionHighlight: false, links: false, dragAndDrop: false, multiCursorLimit: 1,
-      ...metrics(element),
+      ...metrics(measure),
     })
-    instance.current = line
+    instance.current = control
+    // Monaco reports visual lines, including soft wraps. Measure one line
+    // separately so resizing the editor never changes its own font metrics.
+    const fit = () => element.style.setProperty('--editor-height', `${control.getContentHeight()}px`)
+    const content = control.onDidContentSizeChange(fit)
+    fit()
     const resize = new ResizeObserver(() => {
-      line.updateOptions(metrics(element))
-      line.layout()
+      control.updateOptions(metrics(measure))
+      control.layout()
+      fit()
     })
+    resize.observe(measure)
     resize.observe(element)
-    const listener = line.onDidChangeModelContent(() => {
-      if (syncing.current) return
-      const raw = line.getValue()
-      const next = singleLine(raw)
-      if (next !== raw) {
-        line.setValue(next)
-        return
-      }
-      change.current(next)
+    const listener = control.onDidChangeModelContent(() => {
+      if (!syncing.current) change.current(control.getValue())
     })
     void document.fonts.ready.then(() => {
-      if (instance.current === line) editor.remeasureFonts()
+      if (instance.current === control) editor.remeasureFonts()
     })
     return () => {
       resize.disconnect()
+      content.dispose()
       listener.dispose()
-      line.dispose()
+      control.dispose()
       instance.current = null
     }
   }, [])
 
   useLayoutEffect(() => {
     change.current = onChange
-    const line = instance.current!
-    line.updateOptions({ ...metrics(host.current!), ariaLabel: label, readOnly: !!disabled, tabIndex: disabled ? -1 : 0 })
-    const next = singleLine(value)
-    if (line.getValue() !== next) {
+    const control = instance.current!
+    control.updateOptions({ ...metrics(ruler.current!), ariaLabel: label, readOnly: !!disabled, tabIndex: disabled ? -1 : 0 })
+    if (control.getValue() !== value) {
       syncing.current = true
-      try { line.setValue(next) } finally { syncing.current = false }
+      try { control.setValue(value) } finally { syncing.current = false }
     }
   })
 
   return (
-    <div ref={host}
-      className="absolute inset-0 [&_.monaco-editor]:bg-transparent! [&_.monaco-editor-background]:bg-transparent!
+    <>
+      <div ref={ruler} aria-hidden className="pointer-events-none invisible absolute inset-x-0 top-0 h-lh" />
+      <div ref={host}
+        className="relative h-(--editor-height) min-h-lh [&_.monaco-editor]:bg-transparent! [&_.monaco-editor-background]:bg-transparent!
         [&_.monaco-editor]:text-inherit! [&_.mtk1]:text-inherit! [&_.cursor]:text-inherit! [&_.cursor]:bg-current!
         [&_.monaco-editor]:outline-none! [&_textarea]:outline-none! [&_textarea]:bg-transparent!"
-      onKeyDownCapture={event => {
-        if (event.nativeEvent.isComposing) return
-        if (event.key === 'Enter' || event.key === 'Tab') {
-          event.stopPropagation()
-          if (event.key === 'Enter') event.preventDefault()
-        }
-      }}
-      onPasteCapture={event => {
-        if (disabled) return
-        const line = instance.current!
-        const range = line.getSelection()
-        const text = event.clipboardData.getData('text/plain')
-        if (!range || !text) return
-        event.preventDefault()
-        event.stopPropagation()
-        line.pushUndoStop()
-        line.executeEdits('paste', [{ range, text: singleLine(text) }])
-        line.pushUndoStop()
-      }} />
+        onKeyDownCapture={event => {
+          if (event.key === 'Tab' && !event.nativeEvent.isComposing) event.stopPropagation()
+        }} />
+    </>
   )
 }

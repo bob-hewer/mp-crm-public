@@ -1,7 +1,7 @@
 import { lazy, Suspense, useRef, useState } from 'react'
 import { useEntryClass, InputFrame, type InputFrameProps } from './ActionControls'
 
-const Editor = lazy(() => import('./MonacoLine'))
+const Editor = lazy(() => import('./MonacoEditor'))
 
 type Props = InputFrameProps & {
   value?: string
@@ -18,8 +18,8 @@ export function MonacoInput({
   const width = useEntryClass()
   const text = value ?? draft
   return (
-    <InputFrame {...frame} focus={() => editor.current?.focus()}>
-      <div className={`relative h-lh max-h-full leading-[normal] overflow-hidden ${width}`}>
+    <InputFrame {...frame} grow focus={() => editor.current?.focus()}>
+      <div className={`relative min-h-lh leading-[normal] overflow-hidden ${width}`}>
         <Suspense fallback={<span className="flex h-full items-center truncate">{text}</span>}>
           <Editor ref={editor} label={label} value={text} disabled={frame.disabled}
             onChange={next => {

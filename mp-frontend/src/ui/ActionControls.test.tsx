@@ -2,7 +2,7 @@ import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { createRef } from 'react'
 import { expect, it, vi } from 'vitest'
-import { ButtonControl, InputControl } from './ActionControls'
+import { ButtonControl, InputControl, ToggleControl } from './ActionControls'
 import { ControlGroup } from './ControlGroup'
 import { defaultAppearance, iconClass, squareClass } from './control-appearance'
 
@@ -105,4 +105,20 @@ it('keeps button borders tied to the button tone when control borders are custom
     expect(input.getPropertyValue(`--color-action-${state}-stroke`)).toBe('var(--color-stone-300)')
     expect(input.getPropertyValue(`--opacity-action-${state}-stroke`)).toBe('50%')
   }
+})
+
+it('toggles with a stable accessible name and ignores activation during loading', async () => {
+  const user = userEvent.setup()
+  const changed = vi.fn()
+  const props = { appearance, label: 'Pin', onPressedChange: changed }
+  const { rerender } = render(<ToggleControl {...props} />)
+  const toggle = screen.getByRole('button', { name: 'Pin', pressed: false })
+  await user.click(toggle)
+  expect(toggle).toHaveAttribute('aria-pressed', 'true')
+  await user.keyboard(' ')
+  expect(toggle).toHaveAttribute('aria-pressed', 'false')
+  rerender(<ToggleControl {...props} loading="left" iconOnly />)
+  await user.click(toggle)
+  expect(changed).toHaveBeenCalledTimes(2)
+  expect(toggle).toBeDisabled()
 })

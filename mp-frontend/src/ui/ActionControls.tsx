@@ -1,9 +1,10 @@
 import { Button } from '@base-ui/react/button'
+import { Toggle } from '@base-ui/react/toggle'
 import { Input } from '@base-ui/react/input'
 import { IconLoader2, IconPlus } from '@tabler/icons-react'
 import { useContext, type ComponentProps, type ReactNode } from 'react'
 import { GroupTone } from './ControlGroup'
-import { controlProps, iconClass, smallerSize, squareClass, type ControlAppearance } from './control-appearance'
+import { controlProps, iconClass, minimumHeight, smallerSize, squareClass, type ControlAppearance } from './control-appearance'
 import type { Variant } from './button-preview'
 import type { TextSize } from './typography'
 
@@ -23,42 +24,63 @@ function IconSlot({ children, size }: { children: ReactNode; size: TextSize }) {
   )
 }
 
-export type ButtonControlProps = Omit<ComponentProps<typeof Button>, 'children'> & Adornments & {
+type ButtonOptions = Adornments & {
   appearance: ControlAppearance<Variant>
   iconOnly?: boolean
   iconSize?: TextSize
   loading?: 'left' | 'right' | 'both'
 }
 
-export function ButtonControl({
+function useButtonPresentation({
   appearance, label, leading, trailing, iconOnly = false, iconSize = appearance.size,
-  loading, disabled, className, style, ...props
-}: ButtonControlProps) {
+  loading, disabled,
+}: ButtonOptions & { disabled?: boolean }) {
   const groupTone = useContext(GroupTone)
   const frame = controlProps({ ...appearance, tone: appearance.tone ?? groupTone }, 'button')
   const spinner = <IconLoader2 className="motion-safe:animate-spin" />
   const left = loading === 'left' || loading === 'both' ? spinner : leading
   const right = loading === 'right' || loading === 'both' ? spinner : trailing
   const shape = iconOnly ? squareClass(appearance.size) : ''
-  return (
-    <Button type="button" aria-label={label} {...props} aria-busy={loading ? true : undefined}
-      disabled={disabled || Boolean(loading)}
-      className={state => [
-        frame.className, shape, 'cursor-pointer justify-center whitespace-nowrap font-medium',
-        typeof className === 'function' ? className(state) : className,
-      ].join(' ')}
-      style={state => ({ ...frame.style, ...(typeof style === 'function' ? style(state) : style) })}>
-      {iconOnly ? (
-        <IconSlot size={iconSize}>{loading ? spinner : leading || trailing || <IconPlus />}</IconSlot>
-      ) : (
-        <>
-          <IconSlot size={iconSize}>{left}</IconSlot>
-          {label}
-          <IconSlot size={iconSize}>{right}</IconSlot>
-        </>
-      )}
-    </Button>
-  )
+  return {
+    'aria-label': label,
+    'aria-busy': loading ? true : undefined,
+    disabled: disabled || Boolean(loading),
+    className: [frame.className, shape, 'cursor-pointer justify-center whitespace-nowrap font-medium'].join(' '),
+    style: frame.style,
+    children: iconOnly ? (
+      <IconSlot size={iconSize}>{loading ? spinner : leading || trailing || <IconPlus />}</IconSlot>
+    ) : (
+      <>
+        <IconSlot size={iconSize}>{left}</IconSlot>
+        {label}
+        <IconSlot size={iconSize}>{right}</IconSlot>
+      </>
+    ),
+  }
+}
+
+export type ButtonControlProps = Omit<ComponentProps<typeof Button>, 'children'> & ButtonOptions
+export type ToggleControlProps = Omit<ComponentProps<typeof Toggle>, 'children'> & ButtonOptions
+
+export function ButtonControl({
+  appearance, label, leading, trailing, iconOnly, iconSize, loading, disabled, className, style, ...props
+}: ButtonControlProps) {
+  const view = useButtonPresentation({ appearance, label, leading, trailing, iconOnly, iconSize, loading, disabled })
+  return <Button type="button" {...view} {...props}
+    className={state => [view.className, typeof className === 'function' ? className(state) : className].join(' ')}
+    style={state => ({ ...view.style, ...(typeof style === 'function' ? style(state) : style) })} />
+}
+
+export function ToggleControl({
+  appearance, label, leading, trailing, iconOnly, iconSize, loading, disabled, className, style, ...props
+}: ToggleControlProps) {
+  const view = useButtonPresentation({ appearance, label, leading, trailing, iconOnly, iconSize, loading, disabled })
+  return <Toggle {...view} {...props}
+    className={state => [
+      view.className, 'aria-pressed:bg-action-pressed-fill/(--opacity-action-pressed-fill) aria-pressed:text-action-pressed-ink/(--opacity-action-pressed-ink)',
+      typeof className === 'function' ? className(state) : className,
+    ].join(' ')}
+    style={state => ({ ...view.style, ...(typeof style === 'function' ? style(state) : style) })} />
 }
 
 type InputAction = {
@@ -75,9 +97,10 @@ export type InputFrameProps = Adornments & {
 }
 
 export function InputFrame({
-  appearance, leading, trailing, leadingAction, trailingAction, disabled, children, focus,
-}: Omit<InputFrameProps, 'label'> & { children: ReactNode; focus?: () => void }) {
-  const frame = controlProps(appearance)
+  appearance, leading, trailing, leadingAction, trailingAction, disabled, children, focus, grow,
+}: Omit<InputFrameProps, 'label'> & { children: ReactNode; focus?: () => void; grow?: boolean }) {
+  const frame = controlProps(appearance, 'input')
+  const height = grow ? `h-auto! ${minimumHeight[appearance.size]}` : ''
   const actionSize = smallerSize(appearance.size)
 
   function actionButton(action: InputAction) {
@@ -91,7 +114,7 @@ export function InputFrame({
   }
 
   return (
-    <div style={frame.style} className={`${frame.className} w-full min-w-0 cursor-text has-disabled:cursor-not-allowed has-disabled:opacity-50`}
+    <div style={frame.style} className={`${frame.className} ${height} w-full min-w-0 cursor-text has-disabled:cursor-not-allowed has-disabled:opacity-50`}
       onClick={event => {
         if (event.target !== event.currentTarget || disabled) return
         if (focus) focus()

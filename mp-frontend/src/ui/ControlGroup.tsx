@@ -1,5 +1,5 @@
 import { Children, createContext, type ReactNode } from 'react'
-import { controlProps, type ControlAppearance } from './control-appearance'
+import { controlProps, minimumHeight, type ControlAppearance } from './control-appearance'
 
 export const GroupTone = createContext<ControlAppearance['tone']>(undefined)
 
@@ -13,11 +13,11 @@ export function ControlGroup({ appearance, label, children }: {
   const frame = controlProps(appearance)
   return (
     <div role="group" aria-label={label} style={frame.style}
-      className={`${frame.className} gap-0! overflow-clip bg-transparent! px-0!`}>
+      className={`${frame.className} ${minimumHeight[appearance.size]} h-auto! items-stretch! gap-0! overflow-clip bg-transparent! px-0!`}>
       <GroupTone.Provider value={appearance.tone ?? 'content'}>
         {Children.map(children, child => child && (
-          <div className="flex h-full shrink-0 items-center border-control-border not-first:border-s
-            [&>*]:h-full! [&_.border-action]:h-full! [&_.border-action]:min-h-0! [&_.border-action]:resize-none
+          <div className="flex shrink-0 items-stretch border-control-border not-first:border-s
+            [&>*]:h-auto! [&_.border-action]:h-auto! [&_.border-action]:min-h-0! [&_.border-action]:resize-none [&_textarea.border-action]:field-sizing-content [&_textarea.border-action]:py-0!
             [&_.border-action]:rounded-none! [&_.border-action]:border-0!">
             {child}
           </div>

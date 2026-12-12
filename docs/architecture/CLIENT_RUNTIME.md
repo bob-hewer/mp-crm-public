@@ -36,9 +36,19 @@ Changes apply in both modes. The panel retains its own sizing. Selecting Large s
 
 **Control primitives.** The [Primitives story](../../mp-frontend/src/ui/Primitives.stories.tsx) compares the Base UI controls in both themes. Size, text size, radius and border settings apply across the sample. Auto follows the control size or variant defaults. Open a column heading to change icons, actions, arrows or group segments. Copy exports the local options as JSON. These experiments stay in Storybook.
 
-The [appearance adapter](../../mp-frontend/src/ui/control-appearance.ts) provides outline, soft, subtle and ghost. Buttons also support solid and link. Other controls use none for a bare surface. Focus preserves the resting fill and border. Control borders default to shade 300 of the text palette in light mode and shade 600 in dark mode. Button borders always follow the button tone. Checkbox, radio and switch indicators use the accent by default and keep their labels in the text color. A [group](../../mp-frontend/src/ui/ControlGroup.tsx) owns the outer border, height and corners. Segments can mix control types, variants and tones. Grouped buttons default to the group tone.
+The [appearance adapter](../../mp-frontend/src/ui/control-appearance.ts) supplies the following variants for standalone controls and group segments.
 
-[MonacoInput](../../mp-frontend/src/ui/MonacoInput.tsx) shares the input frame, adornments and group sizing. The editor and worker load locally on demand. Monaco reads the computed Tailwind font metrics for its pixel-based layout and draws its caret in the inherited text color. Enter does not insert a line, pasted line breaks become spaces and Tab moves focus.
+| Primitives | Variants |
+| --- | --- |
+| Button and Toggle | solid, outline, soft, subtle, ghost, link |
+| Input, Monaco, Select, Combobox, Number, Textarea and the group frame | outline, soft, subtle, ghost, none |
+| Checkbox, Radio and Switch | ghost, none |
+
+The Base UI Toggle shares button sizing, adornments and loading behavior. Its pressed state persists until the next activation. Focus preserves the resting fill and border. Input and Monaco change fill on hover only. Control borders default to shade 300 of the text palette in light mode and shade 600 in dark mode. Button borders always follow the button tone. Checkbox, radio and switch indicators use the accent by default and keep their labels in the text color.
+
+A [group](../../mp-frontend/src/ui/ControlGroup.tsx) owns the outer border, height and corners. Segments can mix control types, variants and tones. Grouped buttons default to the group tone. A choice segment following an unsupported row uses ghost.
+
+[MonacoInput](../../mp-frontend/src/ui/MonacoInput.tsx) shares the input frame, adornments and single-line height. The editor and worker load locally on demand. Monaco reads the computed Tailwind font metrics for its pixel-based layout and draws its caret in the inherited text color. It grows and shrinks with visual lines, including soft wraps, Enter and pasted line breaks. Group segments stretch together to fit the tallest control. Tab moves focus.
 
 **Theme documents.** The [browser client](../../mp-frontend/src/theme.ts) reads the shared and personal documents together. The [format adapter](../../mp-frontend/src/ui/theme-settings.ts) translates version 1 values to the settings used by the order preview. The standalone preview keeps its local state and makes no requests. The client does not yet load a theme on sign-in.
 

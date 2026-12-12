@@ -1,10 +1,10 @@
 import { IconPlus, IconTrash } from '@tabler/icons-react'
-import { radii, variants } from './button-preview'
+import { radii } from './button-preview'
 import { borderStyles } from './control-appearance'
 import { controlSizes } from './control-size'
 import { FloatingPreviewPanel } from './FloatingPreviewPanel'
 import { buttonPalettes, widths } from './order-theme'
-import { panels, rows, segmentKinds, type Labels, type Options, type Panel, type Segment } from './primitive-preview'
+import { panels, segmentVariants, segmentKinds, type Labels, type Options, type Panel, type Segment } from './primitive-preview'
 import { TonePicker } from './TonePicker'
 
 type Editor = { t: Labels; options: Options; change: (patch: Partial<Options>) => void }
@@ -85,8 +85,8 @@ function Segments({ options: { segments }, change, t }: Editor) {
       {segments.map(({ kind, variant, tone }, index) => (
         <div key={index} className="grid grid-cols-[1fr_1fr_1fr_auto] items-end gap-2">
           <PickOne label={`${t('segment')} ${index + 1}`} items={segmentKinds} value={kind} display={t}
-            select={value => replace(index, { kind: value, variant: variant === 'row' || (value === 'button' ? variant !== 'none' : variant !== 'solid' && variant !== 'link') ? variant : 'row' })} />
-          <PickOne label={`${t('buttonVariant')} ${index + 1}`} items={kind === 'button' ? ['row', ...variants] : ['row', ...rows]}
+            select={value => replace(index, { kind: value, variant: segmentVariants(value).includes(variant) ? variant : 'row' })} />
+          <PickOne label={`${t('buttonVariant')} ${index + 1}`} items={segmentVariants(kind)}
             value={variant} select={value => replace(index, { variant: value })} display={item => item === 'row' ? t('row') : item} />
           <PickOne label={`${t('color')} ${index + 1}`} items={['group', 'accent', 'custom'] as const}
             value={typeof tone === 'object' ? 'custom' : tone === 'accent' ? 'accent' : 'group'}

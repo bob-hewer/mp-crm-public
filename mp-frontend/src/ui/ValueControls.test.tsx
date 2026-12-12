@@ -30,11 +30,13 @@ it('preserves multiline input and control state when switching variants', async 
   expect(notes).toHaveValue('One\nTwo')
 })
 
+const choice = { ...appearance, variant: 'ghost' as const }
+
 it('allows pointer and keyboard activation of the binary controls', async () => {
   const user = userEvent.setup()
   render(<>
-    <CheckboxControl appearance={appearance} label="Active" />
-    <SwitchControl appearance={appearance} label="Sync" />
+    <CheckboxControl appearance={choice} label="Active" />
+    <SwitchControl appearance={choice} label="Sync" />
   </>)
   const check = screen.getByRole('checkbox', { name: 'Active' })
   const toggle = screen.getByRole('switch', { name: 'Sync' })
@@ -50,7 +52,7 @@ it('allows pointer and keyboard activation of the binary controls', async () => 
 
 it('keeps radio selection exclusive and supports arrow navigation', async () => {
   const user = userEvent.setup()
-  render(<RadioControl appearance={appearance} label="Mode" options={['One', 'Two']} />)
+  render(<RadioControl appearance={choice} label="Mode" options={['One', 'Two']} />)
   const first = screen.getByRole('radio', { name: 'One' })
   const second = screen.getByRole('radio', { name: 'Two' })
   await user.click(first)
