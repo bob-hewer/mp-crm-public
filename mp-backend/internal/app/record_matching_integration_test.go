@@ -10,13 +10,17 @@ import (
 	"mpcrm/internal/core/records"
 )
 
-func batchItemIndexes() []map[string]any {
-	return []map[string]any{
-		{"field": "name", "unique": false, "dedup": true},
-		{"field": "email", "unique": false, "dedup": true},
-		{"field": "phone", "unique": true, "dedup": false},
-		{"fields": []any{"name", "position"}, "unique": true, "dedup": false},
-		{"field": "memo", "unique": false, "dedup": false},
+func batchItemIndexes() map[string]any {
+	return map[string]any{
+		"fields": []any{
+			map[string]any{"field": "name", "unique": false, "dedup": true},
+			map[string]any{"field": "email", "unique": false, "dedup": true},
+			map[string]any{"field": "phone", "unique": true, "dedup": false},
+			map[string]any{"field": "memo", "unique": false, "dedup": false},
+		},
+		"groups": []any{
+			map[string]any{"id": "name-position_1", "fields": []any{"name", "position"}, "unique": true, "dedup": false},
+		},
 	}
 }
 
@@ -41,15 +45,15 @@ func checkIndexManager(t *testing.T, web recordHTTPFixture) {
 			if prop.Path != "/settings/indexes" {
 				continue
 			}
-			if prop.Declaration == nil || prop.Declaration.Shape == nil || prop.Declaration.Shape.Items == nil {
+			if prop.Declaration == nil || prop.Declaration.Shape == nil || prop.Declaration.Shape.Kind != "object" {
 				t.Fatal(prop)
 			}
-			item := prop.Declaration.Shape.Items
-			if item.Kind != "oneOf" || len(item.Alternatives) != 2 {
-				t.Fatal(item)
+			lists := prop.Declaration.Shape.Properties
+			if lists["fields"].Items == nil || lists["groups"].Items == nil || lists["groups"].MaxItems != 8 || !slices.Contains(lists["groups"].Items.Required, "id") {
+				t.Fatal(lists)
 			}
-			single := item.Alternatives[0].Properties
-			group := item.Alternatives[1].Properties
+			single := lists["fields"].Items.Properties
+			group := lists["groups"].Items.Properties
 			if !slices.Contains(single["field"].Choices, "memo") || single["dedup"].Kind != "boolean" || single["unique"].Kind != "boolean" {
 				t.Fatal(single)
 			}
@@ -60,7 +64,7 @@ func checkIndexManager(t *testing.T, web recordHTTPFixture) {
 			if unique == nil || !*unique || dedup == nil || *dedup {
 				t.Fatal(group)
 			}
-			var indexes []map[string]any
+			var indexes map[string]any
 			if err := json.Unmarshal(prop.Value, &indexes); err != nil || !reflect.DeepEqual(indexes, batchItemIndexes()) {
 				t.Fatal(string(prop.Value), err)
 			}
@@ -96,11 +100,24 @@ func checkMatchingCommands(t *testing.T, web, public recordHTTPFixture) {
 	for _, client := range []recordHTTPFixture{web, public} {
 		var tag records.RecordSchema
 		client.call("GET", client.recordsPath("Tag")+"/schema", nil, 200, &tag)
-		if !reflect.DeepEqual(tag.Indexes, []metadata.FieldIndex{{Field: "code", Unique: true, Dedup: true}}) {
-			t.Fatal("expected both flags for the tag code", tag.Indexes)
+		if !reflect.DeepEqual(tag.Indexes, &metadata.ObjectIndexes{Fields: []metadata.FieldIndex{{Field: "code", Unique: true, Dedup: true}}, Groups: []metadata.IndexGroup{}}) {
+			t.Fatal("expected both flags for the tag code and an empty groups array", tag.Indexes)
+		}
+		var link records.RecordSchema
+		client.call("GET", client.recordsPath("BatchLink")+"/schema", nil, 200, &link)
+		if !reflect.DeepEqual(link.Indexes, &metadata.ObjectIndexes{Fields: []metadata.FieldIndex{}, Groups: []metadata.IndexGroup{{ID: "item-name", Fields: []string{"item", "name"}, Unique: true}}}) {
+			t.Fatal("expected a group and an empty fields array", link.Indexes)
 		}
 		path := client.recordsPath(object) + "/duplicates"
-		var hits struct{ Items []records.DuplicateMatch }
+		var hits struct {
+			Items []struct {
+				ID      string
+				Version int64
+				Fields  []string
+				Unique  bool
+				GroupID *string `json:"groupId"`
+			}
+		}
 		client.call("POST", path, body{"values": body{"memo": "Lookup only"}}, 200, &hits)
 		if hits.Items == nil || len(hits.Items) != 0 {
 			t.Fatal("lookup-only index contributed suggestions", hits)
@@ -122,12 +139,19 @@ func checkMatchingCommands(t *testing.T, web, public recordHTTPFixture) {
 			if hit.Unique != (hit.Fields[0] == "phone" || len(hit.Fields) == 2) {
 				t.Fatal(hit)
 			}
-			if hit.Unique && hit.Fields[0] == "name" && !slices.Equal(hit.Fields, []string{"name", "position"}) {
-				t.Fatal(hit)
+			if len(hit.Fields) > 1 {
+				if hit.GroupID == nil || *hit.GroupID != "name-position_1" || !slices.Equal(hit.Fields, []string{"name", "position"}) {
+					t.Fatal(hit)
+				}
+				seen[*hit.GroupID] = true
+				continue
+			}
+			if hit.GroupID != nil {
+				t.Fatal("unexpected group ID for a field", hit)
 			}
 			seen[hit.Fields[0]] = true
 		}
-		if !seen["name"] || !seen["phone"] || !seen["email"] {
+		if !seen["name"] || !seen["phone"] || !seen["email"] || !seen["name-position_1"] {
 			t.Fatal(hits)
 		}
 		query["excludeId"] = created.ID

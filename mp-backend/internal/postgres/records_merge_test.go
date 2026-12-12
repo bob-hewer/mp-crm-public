@@ -10,7 +10,7 @@ import (
 
 func TestMergeMovesRequiredLinksAndReclaimsKeyAtomically(t *testing.T) {
 	repo, _, admin := recordFixture(t, fstest.MapFS{
-		"definition/objects/Customer.json": {Data: []byte(`{"fields":{"email":{"type":"email","settings":{"unique":true}},"orders":{"type":"relation_many"}},"relations":{"orders":{"targets":["Order"],"inverseOf":"buyer"}}}`)},
+		"definition/objects/Customer.json": {Data: []byte(`{"settings":{"indexes":{"fields":[{"field":"email","dedup":true,"unique":true}]}},"fields":{"email":{"type":"email"},"orders":{"type":"relation_many"}},"relations":{"orders":{"targets":["Order"],"inverseOf":"buyer"}}}`)},
 		"definition/objects/Order.json":    {Data: []byte(`{"fields":{"buyer":{"type":"relation","settings":{"required":true}}},"relations":{"buyer":{"targets":["Customer"]}}}`)},
 	})
 	ctx := t.Context()

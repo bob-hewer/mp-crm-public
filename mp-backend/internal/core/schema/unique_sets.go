@@ -6,13 +6,14 @@ import "mpcrm/internal/core/metadata"
 // order so diagnostics can point to the exact definition after a failed DDL.
 type CompositeKey struct {
 	Fields, Attributes, Columns []string
-	Constraint                  string
+	GroupID, Constraint         string
 }
 
 func CompositeKeys(c *metadata.Catalog, object string) []CompositeKey {
 	var result []CompositeKey
-	for _, fields := range c.UniqueSets(object) {
-		group := ComparisonKey(c, object, fields)
+	for _, index := range c.Indexes(object).Groups {
+		group := ComparisonKey(c, object, index.Fields)
+		group.GroupID = index.ID
 		group.Constraint = IndexName(ObjectTable(object), "unique", group.Columns...)
 		result = append(result, group)
 	}

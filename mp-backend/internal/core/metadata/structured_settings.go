@@ -59,10 +59,10 @@ var structuredSettings = func() map[string]SettingShape {
 	tag := objectShape(members{"id": nonempty, "kind": choiceShape("text", "number", "date", "field", "formula"), "text": text, "digits": integer,
 		"date": choiceShape("year", "month", "day", "time", "date", "datetime"), "path": text, "mode": lookupMode, "expression": text}, "id", "kind")
 	return map[string]SettingShape{
-		"indexes": arrayShape(eitherShape(
-			objectShape(members{"field": nonempty, "unique": boolean, "dedup": boolean}, "field"),
-			objectShape(members{"fields": arrayShape(nonempty, 2, MaxUniqueFields), "unique": fixedBool(true), "dedup": fixedBool(false)}, "fields", "unique"),
-		), 0, 0),
+		"indexes": objectShape(members{
+			"fields": keyedArrayShape(objectShape(members{"field": nonempty, "unique": boolean, "dedup": boolean}, "field"), 0, 0, "field"),
+			"groups": keyedArrayShape(objectShape(members{"id": {Kind: "text", MinLength: 1, MaxLength: 64}, "fields": arrayShape(nonempty, 2, MaxUniqueFields), "unique": fixedBool(true), "dedup": fixedBool(false)}, "id", "fields", "unique"), 0, MaxUniqueSets, "id"),
+		}),
 		"apiAccess":          flagShape("read", "write"),
 		"queryAccess":        flagShape("filter", "sort", "search"),
 		"fieldPresentation":  flagShape("create", "detail", "compact", "list", "layoutEditor", "copyable", "inlineEditable"),
@@ -93,27 +93,14 @@ func validateStructuredSetting(decl SettingDefinition, value any) error {
 	if err != nil {
 		return err
 	}
-	// Both index variants are objects. Pick the declared branch before
-	// validation so a typo addresses the actual property, not the whole list.
-	if decl.Kind == "indexes" {
-		if list, ok := value.([]any); ok {
-			for i, item := range list {
-				m, _ := item.(map[string]any)
-				variant := s.Items.Alternatives[0]
-				if _, compound := m["fields"]; compound {
-					variant = s.Items.Alternatives[1]
-				}
-				if err := variant.validate(item); err != nil {
-					return sourceArrayIndex(fmt.Sprintf("/%d", i), "", err)
-				}
-			}
-			return nil
-		}
-	}
 	if err := s.validate(value); err != nil {
 		return err
 	}
 	switch decl.Kind {
+	case "indexes":
+		if len(value.(map[string]any)) == 0 {
+			return InvalidSetting("missing_member", nil, fmt.Errorf("%w: expected fields or groups", ambiguousSource))
+		}
 	case "fieldRules":
 		props, _ := value.(map[string]any)["validation"].(map[string]any)
 		if _, ok := props["onEnter"]; ok && props["relatedObject"] == nil {

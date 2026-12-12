@@ -14,7 +14,7 @@ import (
 
 func TestRecordValuesCanNarrowObjectWideGrants(t *testing.T) {
 	ctx := t.Context()
-	repo, pool, admin := aclRecordFixture(t, fstest.MapFS{"definition/objects/Deal.json": {Data: []byte(`{"settings":{"indexes":[{"field":"secret","dedup":true},{"field":"name","dedup":true},{"field":"serial","unique":true,"dedup":true},{"field":"quote","unique":true},{"fields":["secret","extra"],"unique":true},{"fields":["name","extra"],"unique":true}]},"fields":{"extra":{"type":"integer"},"serial":{"type":"short_text","settings":{"query":{"filter":false}}},"quote":{"type":"currency"},"owner":{"type":"relation"},"team":{"type":"relation_many"},"peers":{"type":"relation_many"},"amount":{"type":"currency"},"secret":{"type":"short_text"},"copyTitle":{"type":"expression","settings":{"expressionTemplate":{"source":"{name}"}}},"copySecret":{"type":"expression","settings":{"materialized":true,"expressionTemplate":{"source":"{secret}"}}},"viaCopy":{"type":"expression","settings":{"expressionTemplate":{"source":"{copySecret}"}}}},"relations":{"owner":{"targets":["User"]},"team":{"targets":["Group"]},"peers":{"targets":["Deal"]}}}`)}})
+	repo, pool, admin := aclRecordFixture(t, fstest.MapFS{"definition/objects/Deal.json": {Data: []byte(`{"settings":{"indexes":{"fields":[{"field":"secret","dedup":true},{"field":"name","dedup":true},{"field":"serial","unique":true,"dedup":true},{"field":"quote","unique":true}],"groups":[{"id":"private-group","fields":["secret","extra"],"unique":true},{"id":"name-extra","fields":["name","extra"],"unique":true}]}},"fields":{"extra":{"type":"integer"},"serial":{"type":"short_text","settings":{"query":{"filter":false}}},"quote":{"type":"currency"},"owner":{"type":"relation"},"team":{"type":"relation_many"},"peers":{"type":"relation_many"},"amount":{"type":"currency"},"secret":{"type":"short_text"},"copyTitle":{"type":"expression","settings":{"expressionTemplate":{"source":"{name}"}}},"copySecret":{"type":"expression","settings":{"materialized":true,"expressionTemplate":{"source":"{secret}"}}},"viaCopy":{"type":"expression","settings":{"expressionTemplate":{"source":"{copySecret}"}}}},"relations":{"owner":{"targets":["User"]},"team":{"targets":["Group"]},"peers":{"targets":["Deal"]}}}`)}})
 	accounts := (&Service{sessionPool: pool}).Accounts()
 	key, err := accounts.IssueRecordKey(ctx, admin, "Client", []string{iam.RecordReadScope, iam.RecordWriteScope})
 	if err != nil {
@@ -65,7 +65,10 @@ func TestRecordValuesCanNarrowObjectWideGrants(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantIndexes := []metadata.FieldIndex{{Field: "name", Dedup: true}, {Field: "serial", Unique: true}, {Fields: []string{"name", "extra"}, Unique: true}}
+	wantIndexes := &metadata.ObjectIndexes{
+		Fields: []metadata.FieldIndex{{Field: "name", Dedup: true}, {Field: "serial", Unique: true}},
+		Groups: []metadata.IndexGroup{{ID: "name-extra", Fields: []string{"name", "extra"}, Unique: true}},
+	}
 	if !reflect.DeepEqual(schema.Indexes, wantIndexes) {
 		t.Fatalf("restricted indexes %v", schema.Indexes)
 	}
@@ -73,7 +76,8 @@ func TestRecordValuesCanNarrowObjectWideGrants(t *testing.T) {
 		t.Fatal("expected a partially visible currency", schema.Fields["quote"])
 	}
 	full, err := repo.RecordSchema(ctx, admin, "Deal")
-	if err != nil || len(full.Indexes) != 6 || full.Indexes[0].Field != "secret" || full.Indexes[3].Field != "quote" || !slices.Equal(full.Indexes[4].Fields, []string{"secret", "extra"}) {
+	if err != nil || full.Indexes == nil || len(full.Indexes.Fields) != 4 || len(full.Indexes.Groups) != 2 ||
+		full.Indexes.Fields[0].Field != "secret" || full.Indexes.Fields[3].Field != "quote" || full.Indexes.Groups[0].ID != "private-group" {
 		t.Fatal(full.Indexes, err)
 	}
 	for _, key := range []string{"secret", "copySecret", "viaCopy"} {
@@ -101,7 +105,8 @@ func TestRecordValuesCanNarrowObjectWideGrants(t *testing.T) {
 		vals := map[string]any{"name": sample.owner, "secret": sample.owner, "ownerId": sample.owner, "extra": 42}
 		sampleRow := makeRow("Deal", vals)
 		hits, err := repo.Duplicates(ctx, actor, "Deal", map[string]any{"name": sample.owner, "secret": sample.owner, "extra": 42}, "")
-		if err != nil || len(hits) != sample.want || len(hits) > 0 && (!slices.Equal(hits[0].Fields, []string{"name", "extra"}) || !slices.Equal(hits[1].Fields, []string{"name"})) {
+		if err != nil || len(hits) != sample.want || len(hits) > 0 && (hits[0].GroupID != "name-extra" || hits[1].GroupID != "" ||
+			!slices.Equal(hits[0].Fields, []string{"name", "extra"}) || !slices.Equal(hits[1].Fields, []string{"name"})) {
 			t.Fatal(hits, err)
 		}
 		if err := repo.Delete(ctx, admin, "Deal", sampleRow.ID, sampleRow.Version); err != nil {
@@ -236,5 +241,16 @@ func TestRecordValuesCanNarrowObjectWideGrants(t *testing.T) {
 		if _, err := repo.Get(ctx, actor, "Deal", ref); !errors.Is(err, records.ErrNotFound) {
 			t.Fatalf("own-only grant exposed a foreign record (id=%s): %v", ref, err)
 		}
+	}
+	// A reader with no complete visible keys cannot distinguish hidden
+	// indexes from an object with no configured indexes.
+	restricted := access("read")
+	restricted.FieldAccess["name"] = metadata.AccessNone
+	restricted.FieldAccess["serial"] = metadata.AccessNone
+	policy.Grants[0] = restricted
+	put("Deal", policy)
+	limited, err := repo.RecordSchema(ctx, actor, "Deal")
+	if err != nil || limited.Indexes != nil {
+		t.Fatal(limited.Indexes, err)
 	}
 }

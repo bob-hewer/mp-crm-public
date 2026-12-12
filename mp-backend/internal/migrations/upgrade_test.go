@@ -26,7 +26,7 @@ func upgradedCatalog(t *testing.T, payment string) *metadata.Catalog {
 	return c
 }
 
-const upgradePayment = `{"fields":{"buyer":{"type":"relation","settings":{"required":true}},"seller":{"type":"relation","settings":{"unique":true}},"orders":{"type":"relation_many"}},"relations":{"buyer":{"targets":["User"]},"seller":{"targets":["User"]},"orders":{"targets":["Payment"]}}}`
+const upgradePayment = `{"settings":{"indexes":{"fields":[{"field":"seller","unique":true}]}},"fields":{"buyer":{"type":"relation","settings":{"required":true}},"seller":{"type":"relation"},"orders":{"type":"relation_many"}},"relations":{"buyer":{"targets":["User"]},"seller":{"targets":["User"]},"orders":{"targets":["Payment"]}}}`
 
 // The fixture is the serialized physical model from cbbaedc for upgradePayment
 // plus the factory catalog. Keeping it fixed exercises the released receipt shape.

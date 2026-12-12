@@ -101,7 +101,7 @@ func fixtureRoleAcceptance(db *Service, snapshot func() *metadata.Catalog) func(
 func TestInverseRequiredMembershipAndAtomicConstraints(t *testing.T) {
 	repo, pool, p := recordFixture(t, fstest.MapFS{
 		"definition/objects/Folder.json": {Data: []byte(`{"fields":{"entries":{"type":"relation_many"}},"relations":{"entries":{"targets":["Entry"],"inverseOf":"folder"}}}`)},
-		"definition/objects/Entry.json":  {Data: []byte(`{"fields":{"name":{"type":"short_text","settings":{"unique":true}},"folder":{"type":"relation","settings":{"required":true}}},"relations":{"folder":{"targets":["Folder"]}}}`)},
+		"definition/objects/Entry.json":  {Data: []byte(`{"settings":{"indexes":{"fields":[{"field":"name","unique":true}]}},"fields":{"name":{"type":"short_text"},"folder":{"type":"relation","settings":{"required":true}}},"relations":{"folder":{"targets":["Folder"]}}}`)},
 	})
 	ctx := t.Context()
 	parent, one, two := records.NewID(), records.NewID(), records.NewID()
@@ -282,7 +282,7 @@ func TestListLoadsMembershipsForWholePage(t *testing.T) {
 }
 
 func TestGraphUpdateReleasesUniqueValueForNewRelatedRow(t *testing.T) {
-	repo, _, p := recordFixture(t, fstest.MapFS{"definition/objects/Batch.json": {Data: []byte(`{"fields":{"code":{"type":"short_text","settings":{"unique":true}},"next":{"type":"relation"}},"relations":{"next":{"targets":["Batch"]}}}`)}})
+	repo, _, p := recordFixture(t, fstest.MapFS{"definition/objects/Batch.json": {Data: []byte(`{"settings":{"indexes":{"fields":[{"field":"code","unique":true}]}},"fields":{"code":{"type":"short_text"},"next":{"type":"relation"}},"relations":{"next":{"targets":["Batch"]}}}`)}})
 	ctx := t.Context()
 	root, err := repo.Create(ctx, p, "Batch", records.Change{Values: map[string]any{"name": "old", "code": "A"}})
 	if err != nil {

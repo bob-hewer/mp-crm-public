@@ -106,7 +106,7 @@ func TestQueryTupleMembersAndInverseUnique(t *testing.T) {
 	repo, _, actor := recordFixture(t, fstest.MapFS{
 		"definition/field-types/lines.json": {Data: []byte(`{"collection":true,"attributes":[{"role":"unit","suffix":"Unit","kind":"text","storage":"column"},{"role":"count","suffix":"Count","kind":"integer","storage":"column"}]}`)},
 		"definition/objects/Batch.json":     {Data: []byte(`{"fields":{"lines":{"type":"lines"},"summary":{"type":"relation"}},"relations":{"summary":{"targets":["Summary"],"inverseOf":"batch"}}}`)},
-		"definition/objects/Summary.json":   {Data: []byte(`{"fields":{"batch":{"type":"relation","settings":{"unique":true}}},"relations":{"batch":{"targets":["Batch"]}}}`)},
+		"definition/objects/Summary.json":   {Data: []byte(`{"settings":{"indexes":{"fields":[{"field":"batch","unique":true}]}},"fields":{"batch":{"type":"relation"}},"relations":{"batch":{"targets":["Batch"]}}}`)},
 	})
 	batch, err := repo.Create(ctx, actor, "Batch", records.Change{Values: map[string]any{"name": "red", "lines": []any{map[string]any{"unit": "red", "count": 1}, map[string]any{"unit": "blue", "count": 2}}}})
 	if err != nil {

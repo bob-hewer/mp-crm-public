@@ -69,7 +69,7 @@ func TestCandidateQueryHonorsFilterSourceAndCursor(t *testing.T) {
 func TestCandidateInverseFiltersAndOneToOne(t *testing.T) {
 	ctx := t.Context()
 	repo, _, p := recordFixture(t, fstest.MapFS{
-		"definition/objects/Permit.json": {Data: []byte(`{"fields":{"rating":{"type":"integer"},"car":{"type":"relation","settings":{"unique":true,"filters":{"Car":[{"field":"cost","op":"lte","value":{"source":"rating"}},{"field":"name","op":"oneOf","value":{"source":"models"}}]}}},"models":{"type":"string_array"}},"relations":{"car":{"targets":["Car"]}}}`)},
+		"definition/objects/Permit.json": {Data: []byte(`{"settings":{"indexes":{"fields":[{"field":"car","unique":true}]}},"fields":{"rating":{"type":"integer"},"car":{"type":"relation","settings":{"filters":{"Car":[{"field":"cost","op":"lte","value":{"source":"rating"}},{"field":"name","op":"oneOf","value":{"source":"models"}}]}}},"models":{"type":"string_array"}},"relations":{"car":{"targets":["Car"]}}}`)},
 		"definition/objects/Car.json":    {Data: []byte(`{"fields":{"cost":{"type":"integer"},"permit":{"type":"relation"}},"relations":{"permit":{"targets":["Permit"],"inverseOf":"car"}}}`)},
 	})
 	create := func(object string, v map[string]any) records.Row {

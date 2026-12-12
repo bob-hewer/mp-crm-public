@@ -7,14 +7,14 @@ import (
 
 func TestBusinessIndexesReuseCompatibleKeys(t *testing.T) {
 	cat := loadObjects(t, map[string]string{"Customer": `{
- "settings":{"indexes":[
+ "settings":{"indexes":{"fields":[
  {"field":"name","unique":true,"dedup":true},
  {"field":"email","unique":true,"dedup":true},
  {"field":"phone","dedup":true},
  {"field":"status"},
- {"field":"parent","dedup":true},
- {"fields":["parent","status"],"unique":true}
- ]},
+ {"field":"parent","dedup":true}],
+ "groups":[{"id":"parentStatus","fields":["parent","status"],"unique":true}
+ ]}},
  "fields":{"email":{"type":"email"},"phone":{"type":"phone"},"status":{"type":"integer"},"parent":{"type":"relation"}},
  "relations":{"parent":{"targets":["Customer"]}}}`})
 	m, err := Project(cat)

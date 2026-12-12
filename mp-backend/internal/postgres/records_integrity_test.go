@@ -13,7 +13,7 @@ import (
 func TestOneToOneOwnerAndInverse(t *testing.T) {
 	repo, _, p := recordFixture(t, fstest.MapFS{
 		"definition/objects/Vehicle.json": {Data: []byte(`{"fields":{"permit":{"type":"relation"},"permitCopy":{"type":"lookup","settings":{"materialized":true,"calculation":{"path":"permit.name"}}}},"relations":{"permit":{"targets":["Permit"],"inverseOf":"vehicle"}}}`)},
-		"definition/objects/Permit.json":  {Data: []byte(`{"fields":{"vehicle":{"type":"relation","settings":{"unique":true}}},"relations":{"vehicle":{"targets":["Vehicle"]}}}`)},
+		"definition/objects/Permit.json":  {Data: []byte(`{"settings":{"indexes":{"fields":[{"field":"vehicle","unique":true}]}},"fields":{"vehicle":{"type":"relation"}},"relations":{"vehicle":{"targets":["Vehicle"]}}}`)},
 	})
 	ctx := t.Context()
 	create := func(object, name string) records.Row {
@@ -66,7 +66,7 @@ func TestOneToOneOwnerAndInverse(t *testing.T) {
 
 func TestCompositeUniqueGraphAndPreview(t *testing.T) {
 	repo, _, p := recordFixture(t, fstest.MapFS{
-		"definition/objects/Allocation.json": {Data: []byte(`{"settings":{"uniqueSets":[["payment","code"]]},"fields":{"payment":{"type":"relation"},"code":{"type":"short_text"}},"relations":{"payment":{"targets":["Payment"]}}}`)},
+		"definition/objects/Allocation.json": {Data: []byte(`{"settings":{"indexes":{"groups":[{"id":"paymentCode","fields":["payment","code"],"unique":true}]}},"fields":{"payment":{"type":"relation"},"code":{"type":"short_text"}},"relations":{"payment":{"targets":["Payment"]}}}`)},
 		"definition/objects/Payment.json":    {Data: []byte(`{"fields":{"items":{"type":"relation_many"}},"relations":{"items":{"targets":["Allocation"],"inverseOf":"payment"}}}`)},
 	})
 	ctx := t.Context()
@@ -126,7 +126,7 @@ func TestCompositeUniqueGraphAndPreview(t *testing.T) {
 
 func TestCompositeUniqueConcurrentCreates(t *testing.T) {
 	repo, _, p := recordFixture(t, fstest.MapFS{
-		"definition/objects/Item.json": {Data: []byte(`{"settings":{"uniqueSets":[["code","name"]]},"fields":{"code":{"type":"integer"}}}`)},
+		"definition/objects/Item.json": {Data: []byte(`{"settings":{"indexes":{"groups":[{"id":"codeName","fields":["code","name"],"unique":true}]}},"fields":{"code":{"type":"integer"}}}`)},
 	})
 	ctx := t.Context()
 	results := make(chan error, 2)
@@ -150,7 +150,7 @@ func TestCompositeUniqueConcurrentCreates(t *testing.T) {
 }
 
 func TestCompositeUniqueGraphSwaps(t *testing.T) {
-	repo, _, p := recordFixture(t, fstest.MapFS{"definition/objects/Batch.json": {Data: []byte(`{"settings":{"uniqueSets":[["code","name"]]},"fields":{"code":{"type":"short_text"},"next":{"type":"relation"}},"relations":{"next":{"targets":["Batch"]}}}`)}})
+	repo, _, p := recordFixture(t, fstest.MapFS{"definition/objects/Batch.json": {Data: []byte(`{"settings":{"indexes":{"groups":[{"id":"codeName","fields":["code","name"],"unique":true}]}},"fields":{"code":{"type":"short_text"},"next":{"type":"relation"}},"relations":{"next":{"targets":["Batch"]}}}`)}})
 	ctx := t.Context()
 	child := records.NewID()
 	row, err := repo.Create(ctx, p, "Batch", records.Change{Values: map[string]any{"code": "A", "name": "same", "nextId": child}, Related: []records.Node{{Object: "Batch", ID: child, Values: map[string]any{"code": "B", "name": "same"}}}})
@@ -197,21 +197,27 @@ func TestCompositeUniquePublicationChecksTrash(t *testing.T) {
 			}
 		}
 	}
-	files["definition/objects/Item.json"].Data = []byte(`{"settings":{"indexes":[{"field":"code"},{"fields":["name","code"],"unique":true}]},"fields":{"code":{"type":"integer"}}}`)
-	c, err := metadata.Load(resources.Factory(), files)
-	if err != nil {
-		t.Fatal(err)
-	}
 	db := &Service{sessionPool: pool}
 	before := repo.snapshot().Digest()
-	err = db.PublishCatalogExpected(ctx, c, false, before)
-	issue, ok := metadata.ObjectChangeIssue(err)
-	if !ok || issue.Code != "unique_conflict" || issue.Object != "Item" || issue.Path != "/settings/indexes/1" {
-		t.Fatalf("expected addressed publication conflict, got %+v %v", issue, err)
+	checkConflict := func(indexes, path string) *metadata.Catalog {
+		t.Helper()
+		files["definition/objects/Item.json"].Data = []byte(`{"settings":{"indexes":` + indexes + `},"fields":{"code":{"type":"integer"}}}`)
+		c, err := metadata.Load(resources.Factory(), files)
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = db.PublishCatalogExpected(ctx, c, false, before)
+		issue, ok := metadata.ObjectChangeIssue(err)
+		if !ok || issue.Code != "unique_conflict" || issue.Object != "Item" || issue.Path != path {
+			t.Fatalf("expected publication conflict at %s, got %+v %v", path, issue, err)
+		}
+		if got, err := db.CatalogPublication(ctx); err != nil || got != before {
+			t.Fatal("publication changed on failure", got, err)
+		}
+		return c
 	}
-	if got, err := db.CatalogPublication(ctx); err != nil || got != before {
-		t.Fatal("publication changed on failure", got, err)
-	}
+	checkConflict(`{"fields":[{"field":"code","unique":true}]}`, "/settings/indexes/fields/0")
+	c := checkConflict(`{"fields":[{"field":"code"}],"groups":[{"id":"nameCode","fields":["name","code"],"unique":true}]}`, "/settings/indexes/groups/0")
 	if err := repo.Delete(ctx, p, "Item", duplicate.ID, duplicate.Version); err != nil {
 		t.Fatal(err)
 	}
@@ -223,7 +229,7 @@ func TestCompositeUniquePublicationChecksTrash(t *testing.T) {
 func TestRequiredOneToOnePreventsOrphanOnDelete(t *testing.T) {
 	repo, _, p := recordFixture(t, fstest.MapFS{
 		"definition/objects/Account.json": {Data: []byte(`{"fields":{"card":{"type":"relation","settings":{"required":true}}},"relations":{"card":{"targets":["Card"],"inverseOf":"account"}}}`)},
-		"definition/objects/Card.json":    {Data: []byte(`{"fields":{"account":{"type":"relation","settings":{"unique":true,"required":true}}},"relations":{"account":{"targets":["Account"]}}}`)},
+		"definition/objects/Card.json":    {Data: []byte(`{"settings":{"indexes":{"fields":[{"field":"account","unique":true}]}},"fields":{"account":{"type":"relation","settings":{"required":true}}},"relations":{"account":{"targets":["Account"]}}}`)},
 	})
 	ctx := t.Context()
 	id := records.NewID()
@@ -248,7 +254,7 @@ func TestInvoicePositionUniqueWithinInvoice(t *testing.T) {
 		"definition/objects/Invoice.json":     {Data: []byte(`{}`)},
 		"definition/objects/Order.json":       {Data: []byte(`{}`)},
 		"definition/objects/OrderLine.json":   {Data: []byte(`{}`)},
-		"definition/objects/InvoiceLine.json": {Data: []byte(`{"settings":{"indexes":[{"fields":["invoice","order","orderLine"],"unique":true}]},"fields":{"invoice":{"type":"relation"},"order":{"type":"relation"},"orderLine":{"type":"relation"}},"relations":{"invoice":{"targets":["Invoice"]},"order":{"targets":["Order"]},"orderLine":{"targets":["OrderLine"]}}}`)},
+		"definition/objects/InvoiceLine.json": {Data: []byte(`{"settings":{"indexes":{"groups":[{"id":"invoiceLine","fields":["invoice","order","orderLine"],"unique":true}]}},"fields":{"invoice":{"type":"relation"},"order":{"type":"relation"},"orderLine":{"type":"relation"}},"relations":{"invoice":{"targets":["Invoice"]},"order":{"targets":["Order"]},"orderLine":{"targets":["OrderLine"]}}}`)},
 	})
 	makeID := func(object string) string { return fCreate(t, repo, p, object, map[string]any{"name": "test"}).ID }
 	first, second, order, line := makeID("Invoice"), makeID("Invoice"), makeID("Order"), makeID("OrderLine")
@@ -293,7 +299,7 @@ func TestInvoicePositionUniqueWithinInvoice(t *testing.T) {
 }
 
 func TestUniqueContactsAndConcurrentRestore(t *testing.T) {
-	repo, pool, p := recordFixture(t, fstest.MapFS{"definition/objects/Person.json": {Data: []byte(`{"fields":{"email":{"type":"email","settings":{"unique":true}},"phone":{"type":"phone","settings":{"unique":true}},"parent":{"type":"parent","settings":{"unique":true}}},"relations":{"parent":{"targets":["Person"]}}}`)}})
+	repo, pool, p := recordFixture(t, fstest.MapFS{"definition/objects/Person.json": {Data: []byte(`{"settings":{"indexes":{"fields":[{"field":"email","dedup":true,"unique":true},{"field":"phone","dedup":true,"unique":true},{"field":"parent","unique":true}]}},"fields":{"email":{"type":"email"},"phone":{"type":"phone"},"parent":{"type":"parent"}},"relations":{"parent":{"targets":["Person"]}}}`)}})
 	ctx := t.Context()
 	parent := fCreate(t, repo, p, "Person", map[string]any{"name": "parent"})
 	data := map[string]any{"name": "first", "email": "a@example.test", "phone": "+12345", "parentId": parent.ID, "parentParentType": "Person"}

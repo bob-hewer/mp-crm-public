@@ -13,7 +13,7 @@ import (
 // submitted as an administrative definition. Action hints are upper bounds:
 // row ownership, workflow and the proposed graph can narrow them further.
 type RecordSchema struct {
-	Indexes    []metadata.FieldIndex       `json:"indexes,omitempty"`
+	Indexes    *metadata.ObjectIndexes     `json:"indexes,omitempty"`
 	Object     string                      `json:"object"`
 	Revision   string                      `json:"revision"`
 	TitleField string                      `json:"titleField,omitempty"`

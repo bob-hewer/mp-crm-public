@@ -3309,6 +3309,39 @@
           "functions"
         ]
       },
+      "RecordIndexes": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "Visible indexes in declaration order. Both arrays are present when any index is visible. Omitted entries do not imply that a value can be duplicated.",
+        "properties": {
+          "fields": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": {
+              "$ref": "#/components/schemas/RecordFieldIndex"
+            },
+            "description": "One index per logical field. Both flags false indicate a lookup index. Separate limits of eight apply to lookup-only indexes and indexes with dedup enabled."
+          },
+          "groups": {
+            "type": "array",
+            "uniqueItems": true,
+            "maxItems": 8,
+            "items": {
+              "$ref": "#/components/schemas/RecordCompositeIndex"
+            },
+            "description": "Complete visible composite keys. Use the group id to identify a matching rule across requests."
+          }
+        },
+        "required": [
+          "fields",
+          "groups"
+        ]
+      },
+      "IndexGroupId": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9_-]{1,64}$",
+        "description": "Index group identifier within the object. Returned as groupId for a matching composite key."
+      },
       "RecordFieldIndex": {
         "type": "object",
         "additionalProperties": false,
@@ -3338,6 +3371,9 @@
         "additionalProperties": false,
         "description": "Complete visible unique key, using all listed fields together. Incomplete tuples do not participate.",
         "properties": {
+          "id": {
+            "$ref": "#/components/schemas/IndexGroupId"
+          },
           "fields": {
             "type": "array",
             "minItems": 2,
@@ -3358,6 +3394,7 @@
           }
         },
         "required": [
+          "id",
           "fields",
           "unique",
           "dedup"
@@ -3386,19 +3423,7 @@
             }
           },
           "indexes": {
-            "type": "array",
-            "uniqueItems": true,
-            "items": {
-              "oneOf": [
-                {
-                  "$ref": "#/components/schemas/RecordFieldIndex"
-                },
-                {
-                  "$ref": "#/components/schemas/RecordCompositeIndex"
-                }
-              ]
-            },
-            "description": "Visible indexes in declaration order. Each logical field can have one individual index and belong to composite keys. Both flags false indicate a lookup index. Separate limits of eight apply to lookup-only indexes, indexes with dedup enabled and composite keys. Omitted entries do not imply that a value can be duplicated."
+            "$ref": "#/components/schemas/RecordIndexes"
           }
         },
         "required": [
@@ -4624,11 +4649,15 @@
             },
             "minItems": 1,
             "uniqueItems": true,
-            "description": "Logical field names of the matching key."
+            "description": "Logical field names of the matching key.",
+            "maxItems": 8
           },
           "unique": {
             "type": "boolean",
             "description": "Whether the matching rule enforces uniqueness."
+          },
+          "groupId": {
+            "$ref": "#/components/schemas/IndexGroupId"
           }
         },
         "required": [
@@ -4636,7 +4665,31 @@
           "version",
           "fields",
           "unique"
-        ]
+        ],
+        "if": {
+          "properties": {
+            "fields": {
+              "minItems": 2
+            }
+          }
+        },
+        "then": {
+          "required": [
+            "groupId"
+          ],
+          "properties": {
+            "unique": {
+              "const": true
+            }
+          }
+        },
+        "else": {
+          "not": {
+            "required": [
+              "groupId"
+            ]
+          }
+        }
       },
       "UpsertCommand": {
         "type": "object",

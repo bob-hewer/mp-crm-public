@@ -15,7 +15,7 @@ func TestTrashLifecycleAndRecalculation(t *testing.T) {
 	ctx := t.Context()
 	repo, _, p := recordFixture(t, fstest.MapFS{
 		"definition/objects/Vehicle.json": {Data: []byte(`{"fields":{"permit":{"type":"relation"},"permitCopy":{"type":"lookup","settings":{"materialized":true,"calculation":{"path":"permit.name"}}}},"relations":{"permit":{"targets":["Permit"],"inverseOf":"vehicle"}}}`)},
-		"definition/objects/Permit.json":  {Data: []byte(`{"fields":{"vehicle":{"type":"relation","settings":{"unique":true}}},"relations":{"vehicle":{"targets":["Vehicle"]}}}`)},
+		"definition/objects/Permit.json":  {Data: []byte(`{"settings":{"indexes":{"fields":[{"field":"vehicle","unique":true}]}},"fields":{"vehicle":{"type":"relation"}},"relations":{"vehicle":{"targets":["Vehicle"]}}}`)},
 	})
 	vehicle := fCreate(t, repo, p, "Vehicle", map[string]any{"name": "Car"})
 	permit := fCreate(t, repo, p, "Permit", map[string]any{"name": "Red", "vehicleId": vehicle.ID})

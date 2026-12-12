@@ -1,7 +1,6 @@
 package migrations
 
 import (
-	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -10,33 +9,17 @@ import (
 	fixture "mpcrm/internal/testutil/metadata"
 )
 
-func TestPublishLegacyIndexesOnPopulatedObject(t *testing.T) {
+func TestPublishIndexesOnPopulatedObject(t *testing.T) {
 	ctx := t.Context()
 	pool := fixture.Database(t)
 	publisher := Executor{Pool: pool}
-	next := upgradedCatalog(t, `{"settings":{"indexes":[{"field":"name","dedup":true},{"field":"email","unique":true,"dedup":true},{"fields":["name","code"],"unique":true}]},"fields":{"email":{"type":"email"},"code":{"type":"integer"}}}`)
-	old, err := schema.Project(next)
-	if err != nil {
+	const payment = `"fields":{"email":{"type":"email"},"code":{"type":"integer"}}`
+	before := upgradedCatalog(t, `{"settings":{"indexes":{"fields":[]}},`+payment+`}`)
+	next := upgradedCatalog(t, `{"settings":{"indexes":{"fields":[{"field":"name","dedup":true},{"field":"email","unique":true,"dedup":true}],"groups":[{"id":"nameCode","fields":["name","code"],"unique":true}]}},`+payment+`}`)
+	if err := schema.Publish(ctx, before, "", publisher.Apply); err != nil {
 		t.Fatal(err)
 	}
-	old.Version = schema.ActiveUniqueVersion
-	old.Folded = nil
-	d := next.Definitions()
-	obj := d.Objects["Payment"]
-	delete(obj.Settings, "indexes")
-	obj.Settings["duplicateFields"] = json.RawMessage(`["name","email"]`)
-	obj.Settings["uniqueSets"] = json.RawMessage(`[["name","code"]]`)
-	email := obj.Fields["email"]
-	email.Settings = map[string]json.RawMessage{"unique": json.RawMessage("true")}
-	obj.Fields["email"] = email
-	def, err := json.Marshal(d)
-	if err != nil {
-		t.Fatal(err)
-	}
-	digest, err := publisher.Apply(ctx, schema.Publication{Model: old, Definition: def})
-	if err != nil {
-		t.Fatal(err)
-	}
+	digest := before.Digest()
 	execSQL(t, pool, `INSERT INTO mpcrm_data.record_identity(id,object_key) VALUES('00000000-0000-0000-0000-000000000001','User'),('00000000-0000-0000-0000-000000000002','Payment');
  INSERT INTO mpcrm_data.obj_user(id,a_name,a_user_type,a_created_at,a_updated_at,a_created_by_id,a_updated_by_id)
  SELECT id,'example','user',now(),now(),id,id FROM mpcrm_data.record_identity WHERE object_key='User';

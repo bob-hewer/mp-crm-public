@@ -177,10 +177,7 @@ func catalogConstraintIssue(c *metadata.Catalog, err error) error {
 				return metadata.AtObjectSource(object, metadata.AtSourcePath(c.IndexPath(object, key.Fields), metadata.InvalidSetting(code, nil, err)))
 			}
 		}
-		for _, idx := range c.Indexes(object) {
-			if idx.Field == "" {
-				continue
-			}
+		for _, idx := range c.Indexes(object).Fields {
 			key := schema.ComparisonKey(c, object, []string{idx.Field})
 			name := schema.IndexName(constraint.Table, "lookup", key.Columns...)
 			if idx.Unique {

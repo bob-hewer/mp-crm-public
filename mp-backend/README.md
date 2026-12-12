@@ -6,7 +6,7 @@ One `mpcrm` binary runs the application or sends a command to a running instance
 
 Before starting the first server with [active record keys](../docs/architecture/GO_METADATA.md#composite-uniqueness-in-go), back up the database and accepted metadata together. Check for collection fields with `unique: true` and groups outside the documented bounds. Resolve these definitions explicitly on the previous version before upgrading. No collection interpretation or group removal is inferred. Stop every previous server and worker before applying the physical upgrade. Older writers do not maintain the trash marker and the metadata digest alone cannot distinguish them. Allow time and disk space to rebuild indexes. After the upgrade, run only the new binaries.
 
-Physical version 3 builds [configured lookup and duplicate indexes](../docs/architecture/GO_METADATA.md#object-indexes) at publication, including default email and phone lookups. Allow for index creation under the publication lock even if no field definitions changed. The loader converts previous keys and duplicate lists together. Update manager clients to write `settings.indexes` and record clients to read the scoped `indexes` array in both APIs. Never submit the old and new formats on the same object.
+Physical version 3 builds [configured lookup and duplicate indexes](../docs/architecture/GO_METADATA.md#object-indexes) at publication, including default email and phone lookups. Allow for index creation under the publication lock even if no field definitions changed. Manager clients write `settings.indexes.fields` and `settings.indexes.groups`. Record clients read the [scoped indexes](../docs/architecture/QUERY_API_GO.md#record-schema-for-editors) in both APIs.
 
 ## Development container
 

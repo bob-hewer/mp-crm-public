@@ -128,7 +128,7 @@ func stableSettings(object, field string, before, after map[string]json.RawMessa
 				return migrationRequired(object, fmt.Errorf("changing option catalog requires conversion"), "fields", field, "settings", key)
 			}
 		}
-		if ft == nil && (key == "indexes" || key == "uniqueSets" || key == "duplicateFields") {
+		if ft == nil && key == "indexes" {
 			// The SQL planner checks existing rows while installing each key.
 			continue
 		}

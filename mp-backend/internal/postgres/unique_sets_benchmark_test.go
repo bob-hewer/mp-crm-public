@@ -11,6 +11,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
 )
 
@@ -44,9 +45,9 @@ func measureUniqueSets(t *testing.T, groups, width int) {
 	for i := range sets {
 		sets[i] = append([]string{keys[0]}, keys[i+1:i+width]...)
 	}
-	indexes := make([]map[string]any, 0, len(sets))
-	for _, set := range sets {
-		indexes = append(indexes, map[string]any{"fields": set, "unique": true})
+	indexes := metadata.ObjectIndexes{Fields: []metadata.FieldIndex{}, Groups: make([]metadata.IndexGroup, len(sets))}
+	for i, set := range sets {
+		indexes.Groups[i] = metadata.IndexGroup{ID: fmt.Sprintf("line%d", i), Fields: set, Unique: true}
 	}
 	raw, err := json.Marshal(map[string]any{"settings": map[string]any{"indexes": indexes}, "fields": fields})
 	if err != nil {

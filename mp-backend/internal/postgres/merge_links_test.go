@@ -88,7 +88,7 @@ func TestMergeLinksRefusesUnsafeTransfers(t *testing.T) {
 	ctx := t.Context()
 	repo, _, admin := recordFixture(t, fstest.MapFS{
 		"definition/objects/Folder.json": {Data: []byte(`{"fields":{"previous":{"type":"relation"}},"relations":{"previous":{"targets":["Folder"]}}}`)},
-		"definition/objects/Entry.json":  {Data: []byte(`{"fields":{"folder":{"type":"relation","settings":{"unique":true}}},"relations":{"folder":{"targets":["Folder"]}}}`)},
+		"definition/objects/Entry.json":  {Data: []byte(`{"settings":{"indexes":{"fields":[{"field":"folder","unique":true}]}},"fields":{"folder":{"type":"relation"}},"relations":{"folder":{"targets":["Folder"]}}}`)},
 	})
 	type values = map[string]any
 	source := fCreate(t, repo, admin, "Folder", values{"name": "source"})

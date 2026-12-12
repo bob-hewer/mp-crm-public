@@ -1,14 +1,16 @@
 {
   "FormatVersion": 1,
-  "RevisionVersion": 2,
+  "RevisionVersion": 3,
   "settings": {
     "titleField": "name",
-    "indexes": [
-      {
-        "field": "key",
-        "unique": true
-      }
-    ]
+    "indexes": {
+      "fields": [
+        {
+          "field": "key",
+          "unique": true
+        }
+      ]
+    }
   },
   "fields": {
     "name": {

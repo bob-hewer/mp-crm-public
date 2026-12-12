@@ -143,14 +143,13 @@ func (c *Catalog) objectProperties(object string, o Object, p ManagerProtection)
 		raw := o.Settings[key]
 		if key == "indexes" {
 			// Dropping just the hidden keys would change the constraints on save.
-			choices := desc.Shape.Items.Alternatives[0].Properties["field"].Choices
+			choices := desc.Shape.Properties["fields"].Items.Properties["field"].Choices
 			hidden := func(key string) bool { _, found := slices.BinarySearch(choices, key); return !found }
 			indexes := c.indexes[object]
-			if slices.ContainsFunc(indexes, func(i FieldIndex) bool {
-				return i.Field != "" && hidden(i.Field) || slices.ContainsFunc(i.Fields, hidden)
-			}) {
+			if slices.ContainsFunc(indexes.Fields, func(i FieldIndex) bool { return hidden(i.Field) }) ||
+				slices.ContainsFunc(indexes.Groups, func(g IndexGroup) bool { return slices.ContainsFunc(g.Fields, hidden) }) {
 				raw = nil
-			} else if raw == nil && len(indexes) > 0 {
+			} else if raw == nil && len(indexes.Fields) > 0 {
 				raw, _ = json.Marshal(indexes)
 			}
 		}

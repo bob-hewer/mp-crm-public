@@ -189,9 +189,17 @@ func TestOpenAPIDescribesEveryPublicOperation(t *testing.T) {
 func TestOpenAPIRecordIndexes(t *testing.T) {
 	schemas := objectAt(t, openAPI(t), "components", "schemas")
 	props := objectAt(t, schemas, "RecordSchema", "properties")
-	indexes := objectAt(t, props, "indexes")
-	variants := []any{map[string]any{"$ref": "#/components/schemas/RecordFieldIndex"}, map[string]any{"$ref": "#/components/schemas/RecordCompositeIndex"}}
-	if props["duplicateFields"] != nil || props["uniqueSets"] != nil || indexes["maxItems"] != nil || !reflect.DeepEqual(objectAt(t, indexes, "items")["oneOf"], variants) {
+	if props["duplicateFields"] != nil || props["uniqueSets"] != nil || objectAt(t, props, "indexes")["$ref"] != "#/components/schemas/RecordIndexes" {
+		t.Fatal(props)
+	}
+	indexes := objectAt(t, schemas, "RecordIndexes")
+	if indexes["additionalProperties"] != false || !reflect.DeepEqual(indexes["required"], []any{"fields", "groups"}) {
+		t.Fatal(indexes)
+	}
+	singles := objectAt(t, indexes, "properties", "fields")
+	groups := objectAt(t, indexes, "properties", "groups")
+	if singles["maxItems"] != nil || objectAt(t, singles, "items")["$ref"] != "#/components/schemas/RecordFieldIndex" ||
+		groups["maxItems"] != float64(8) || objectAt(t, groups, "items")["$ref"] != "#/components/schemas/RecordCompositeIndex" {
 		t.Fatal(indexes)
 	}
 	index := objectAt(t, schemas, "RecordFieldIndex")
@@ -200,8 +208,19 @@ func TestOpenAPIRecordIndexes(t *testing.T) {
 	}
 	group := objectAt(t, schemas, "RecordCompositeIndex")
 	fields := objectAt(t, group, "properties", "fields")
-	if group["additionalProperties"] != false || !reflect.DeepEqual(group["required"], []any{"fields", "unique", "dedup"}) || fields["uniqueItems"] != true || fields["minItems"] != float64(2) || fields["maxItems"] != float64(8) {
+	if group["additionalProperties"] != false || !reflect.DeepEqual(group["required"], []any{"id", "fields", "unique", "dedup"}) || fields["uniqueItems"] != true || fields["minItems"] != float64(2) || fields["maxItems"] != float64(8) {
 		t.Fatal(group)
+	}
+	const groupID = "#/components/schemas/IndexGroupId"
+	match := objectAt(t, schemas, "DuplicateMatch")
+	if objectAt(t, group, "properties", "id")["$ref"] != groupID || objectAt(t, match, "properties", "groupId")["$ref"] != groupID ||
+		objectAt(t, schemas, "IndexGroupId")["pattern"] != "^[A-Za-z0-9_-]{1,64}$" {
+		t.Fatal("index and duplicate match group IDs must agree")
+	}
+	if objectAt(t, match, "if", "properties", "fields")["minItems"] != float64(2) ||
+		!reflect.DeepEqual(objectAt(t, match, "then")["required"], []any{"groupId"}) ||
+		!reflect.DeepEqual(objectAt(t, match, "else", "not")["required"], []any{"groupId"}) {
+		t.Fatal(match)
 	}
 	if objectAt(t, group, "properties", "unique")["const"] != true || objectAt(t, group, "properties", "dedup")["const"] != false {
 		t.Fatal(group)

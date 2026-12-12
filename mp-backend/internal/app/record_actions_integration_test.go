@@ -34,7 +34,7 @@ func checkRecordActions(t *testing.T, client recordHTTPFixture) {
 	}
 	// Inspect the wire format so an omitted false boolean cannot pass the test.
 	var schema struct {
-		Indexes         []map[string]any
+		Indexes         map[string]any
 		UniqueSets      [][]string
 		Fields          map[string]records.FieldDescription
 		DuplicateFields []string

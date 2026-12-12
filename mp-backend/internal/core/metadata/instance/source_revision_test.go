@@ -2,8 +2,6 @@ package instance
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"os"
@@ -15,48 +13,19 @@ import (
 	"mpcrm/resources"
 )
 
-// The old source stays intact until a normal publication commits. A later
-// manager save must replace the migrated keys, not overlay the old switches.
-func TestLegacyIndexesMigrateOnceAndCanBeEdited(t *testing.T) {
+func TestGroupIdentitySurvivesReorderAndRestart(t *testing.T) {
 	dir, state := t.TempDir(), filepath.Join(t.TempDir(), "state")
 	const file = "definition/objects/Lead.json"
 	path := filepath.Join(dir, file)
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		t.Fatal(err)
 	}
-	old := []byte(`{"FormatVersion":1,"RevisionVersion":7,"fields":{"mail":{"type":"email","settings":{"unique":true}},"phone":{"type":"phone"}},"settings":{"duplicateFields":["phone"],"uniqueSets":[["mail","phone"]]}}`)
+	old := []byte(`{"FormatVersion":1,"RevisionVersion":7,"fields":{"mail":{"type":"email"},"phone":{"type":"phone"}},"settings":{"indexes":{"fields":[{"field":"mail","unique":true}],"groups":[{"id":"contacts","fields":["mail","phone"],"unique":true},{"id":"named","fields":["name","mail"],"unique":true}]}}}`)
 	if err := os.WriteFile(path, old, 0600); err != nil {
 		t.Fatal(err)
 	}
-	catalog, err := metadata.Load(resources.Factory(), os.DirFS(dir))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defs := catalog.Definitions()
-	obj := defs.Objects["Lead"]
-	delete(obj.Settings, "indexes")
-	obj.Settings["duplicateFields"] = json.RawMessage(`["phone"]`)
-	obj.Settings["uniqueSets"] = json.RawMessage(`[["mail","phone"]]`)
-	obj.Fields["mail"] = metadata.Field{Type: "email", Settings: map[string]json.RawMessage{"unique": json.RawMessage("true")}}
-	grants := defs.Protection["objects/Lead"].Settings
-	grants["/settings/uniqueSets"] = grants["/settings/indexes"]
-	grants["/settings/duplicateFields"] = grants["/settings/indexes"]
-	delete(grants, "/settings/indexes")
-	receipt, err := json.Marshal(defs)
-	if err != nil {
-		t.Fatal(err)
-	}
-	prior, err := metadata.DecodeDefinitions(receipt)
-	if err != nil {
-		t.Fatal(err)
-	}
-	recompiled, err := metadata.Compile(prior)
-	if err != nil || recompiled.Digest() != catalog.Digest() {
-		t.Fatal("receipt differs from file", err)
-	}
-	acceptedFiles := map[string][]byte{file: old}
-	hash := sha256.Sum256(receipt)
-	digest := hex.EncodeToString(hash[:])
+	var digest string
+	var acceptedFiles map[string][]byte
 	reject := true
 	start := func() *publication.Service {
 		return publication.New(resources.Factory(), NewFiles(dir, state), publication.Acceptance{
@@ -87,23 +56,18 @@ func TestLegacyIndexesMigrateOnceAndCanBeEdited(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := svc.Snapshot()
-	if !c.IsUnique("Lead", "mail") || len(c.Indexes("Lead")) != 3 || c.IndexPath("Lead", []string{"mail", "phone"}) != "/settings/indexes/2" {
+	if !c.IsUnique("Lead", "mail") || c.IndexPath("Lead", []string{"mail", "phone"}) != "/settings/indexes/groups/0" {
 		t.Fatal(c.Indexes("Lead"))
 	}
-	migrated := digest
-	svc = start()
-	if err := svc.Publish(t.Context()); err != nil || migrated != digest {
-		t.Fatal("restart changed migrated digest", err)
-	}
-	stored, err := os.ReadFile(path)
+	body, _, _, err := metadata.DecodeSourceFile(file, old)
 	if err != nil {
 		t.Fatal(err)
 	}
-	body, _, revision, err := metadata.DecodeSourceFile(file, stored)
-	if err != nil || revision != 8 || string(acceptedFiles[file]) != string(stored) {
-		t.Fatal("migrated source", string(stored), err)
-	}
-	body["settings"] = map[string]any{"indexes": []any{map[string]any{"field": "phone", "unique": true}}}
+	indexes := c.Indexes("Lead")
+	indexes.Fields = []metadata.FieldIndex{{Field: "phone", Unique: true}}
+	indexes.Groups[0], indexes.Groups[1] = indexes.Groups[1], indexes.Groups[0]
+	indexes.Groups[0].Fields = []string{"name", "phone"}
+	body["settings"] = map[string]any{"indexes": indexes}
 	edited, err := json.Marshal(body)
 	if err != nil {
 		t.Fatal(err)
@@ -111,7 +75,16 @@ func TestLegacyIndexesMigrateOnceAndCanBeEdited(t *testing.T) {
 	if _, err := svc.Submit(t.Context(), digest, map[string]json.RawMessage{"Lead": edited}); err != nil {
 		t.Fatal(err)
 	}
-	protected := map[string]json.RawMessage{"User": json.RawMessage(`{"settings":{"indexes":[]}}`), "Role": json.RawMessage(`{"settings":{"indexes":[{"field":"key","unique":false}]}}`)}
+	accepted := digest
+	svc = start()
+	if err := svc.Publish(t.Context()); err != nil || digest != accepted {
+		t.Fatal("restart changed digest", err)
+	}
+	got := svc.Snapshot().Indexes("Lead")
+	if len(got.Groups) != 2 || got.Groups[0].ID != "named" || got.Groups[1].ID != "contacts" || svc.Snapshot().IndexPath("Lead", []string{"mail", "phone"}) != "/settings/indexes/groups/1" {
+		t.Fatal(got)
+	}
+	protected := map[string]json.RawMessage{"User": json.RawMessage(`{"settings":{"indexes":{"fields":[]}}}`), "Role": json.RawMessage(`{"settings":{"indexes":{"fields":[{"field":"key","unique":false}]}}}`)}
 	if _, err := svc.Submit(t.Context(), digest, protected); err != nil && !errors.Is(err, metadata.ErrChangeForbidden) {
 		t.Fatal(err)
 	}

@@ -127,9 +127,6 @@ func (c *Catalog) AvailableTypeSettings(key string) (map[string]SettingDescripti
 	}
 	out := make(map[string]SettingDescription, len(ft.Settings))
 	for name, d := range cloneSettingDefinitions(ft.Settings) {
-		if name == "unique" {
-			continue
-		}
 		entry := SettingDescription{SettingDefinition: d}
 		if s, err := declaredSettingShape(d); err == nil {
 			copy := s.clone()

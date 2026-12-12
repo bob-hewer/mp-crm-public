@@ -214,6 +214,7 @@ func (t *recordTx) findMatches(object, payload, excludeID string, keys []matchKe
 		if err := rows.Scan(&i, &h.ID, &h.Version); err != nil {
 			return nil, err
 		}
+		h.GroupID = keys[i].GroupID
 		h.Fields, h.Unique = slices.Clone(keys[i].Fields), keys[i].unique
 		hits = append(hits, h)
 	}

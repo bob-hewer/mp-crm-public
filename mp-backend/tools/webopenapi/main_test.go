@@ -64,7 +64,7 @@ func TestWebContract(t *testing.T) {
 	if dump(resolve["security"]) != `[{"csrf":[],"session":[]}]` || !strings.Contains(dump(resolve["requestBody"]), "ResolveConflict") || !strings.Contains(dump(resolve["responses"]), "schemas/Record") {
 		t.Fatal("missing administrator conflict resolution")
 	}
-	for _, name := range []string{"VersionedID", "DuplicateRequest", "DuplicateMatch", "DuplicateMatches", "MergeCommand", "MergeResult", "QueryFilter", "RecordAttributeDescription", "DraftPreview", "ObjectCatalog", "RowCapabilities", "BatchCommand", "BatchResult", "RecordSelection", "TrashPage", "EmptyTrashCommand", "RecordFieldIndex", "RecordCompositeIndex", "RecordSchema", "ViewList", "SavedView", "ViewPreferences"} {
+	for _, name := range []string{"VersionedID", "DuplicateRequest", "DuplicateMatch", "DuplicateMatches", "MergeCommand", "MergeResult", "QueryFilter", "RecordAttributeDescription", "DraftPreview", "ObjectCatalog", "RowCapabilities", "BatchCommand", "BatchResult", "RecordSelection", "TrashPage", "EmptyTrashCommand", "RecordIndexes", "RecordFieldIndex", "IndexGroupId", "RecordCompositeIndex", "RecordSchema", "ViewList", "SavedView", "ViewPreferences"} {
 		if schemas[name] == nil || dump(schemas[name]) != dump(public.Components.Schemas[name]) {
 			t.Fatalf("browser and public schemas diverge for %s", name)
 		}

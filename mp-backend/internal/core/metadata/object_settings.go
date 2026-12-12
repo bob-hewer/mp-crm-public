@@ -114,7 +114,7 @@ func (c *Catalog) AvailableObjectSettings(object string) (map[string]SettingDesc
 						choices = append(choices, key)
 					}
 				}
-				single, group := shape.Items.Alternatives[0].Properties, shape.Items.Alternatives[1].Properties
+				single, group := shape.Properties["fields"].Items.Properties, shape.Properties["groups"].Items.Properties
 				field := single["field"]
 				field.Choices = choices
 				single["field"] = field

@@ -14,7 +14,7 @@ import (
 func TestInverseReplacementReleasesOccupiedUniqueFKBeforeNewRows(t *testing.T) {
 	f, _, admin := recordFixture(t, fstest.MapFS{
 		"definition/objects/Container.json": {Data: []byte(`{"fields":{"contents":{"type":"relation_many"}},"relations":{"contents":{"targets":["Item"],"inverseOf":"container"}}}`)},
-		"definition/objects/Item.json":      {Data: []byte(`{"fields":{"container":{"type":"relation","settings":{"unique":true}}},"relations":{"container":{"targets":["Container"]}}}`)}})
+		"definition/objects/Item.json":      {Data: []byte(`{"settings":{"indexes":{"fields":[{"field":"container","unique":true}]}},"fields":{"container":{"type":"relation"}},"relations":{"container":{"targets":["Container"]}}}`)}})
 	ctx := t.Context()
 	add := func(obj string, values map[string]any) records.Row {
 		t.Helper()
@@ -128,7 +128,7 @@ func TestRequiredChecksOnlyNewAndTouchedEndpoints(t *testing.T) {
 func TestExplicitSwapThroughTwoSubmittedInverseEndpoints(t *testing.T) {
 	f, _, p := recordFixture(t, fstest.MapFS{
 		"definition/objects/Box.json":  {Data: []byte(`{"fields":{"next":{"type":"relation"},"items":{"type":"relation_many"}},"relations":{"next":{"targets":["Box"]},"items":{"targets":["Item"],"inverseOf":"box"}}}`)},
-		"definition/objects/Item.json": {Data: []byte(`{"fields":{"box":{"type":"relation","settings":{"unique":true,"required":true}}},"relations":{"box":{"targets":["Box"]}}}`)}})
+		"definition/objects/Item.json": {Data: []byte(`{"settings":{"indexes":{"fields":[{"field":"box","unique":true}]}},"fields":{"box":{"type":"relation","settings":{"required":true}}},"relations":{"box":{"targets":["Box"]}}}`)}})
 	ctx := t.Context()
 	root, err := f.Create(ctx, p, "Box", records.Change{Values: map[string]any{"name": "first"}})
 	if err != nil {
@@ -191,7 +191,7 @@ func TestGraphConnectivityUsesVisibleStoredLinksAndFinalPathsForDrafts(t *testin
 
 func TestGraphSwapsExistingUniqueScalarValuesAndAddressesConflictingChild(t *testing.T) {
 	f, _, p := recordFixture(t, fstest.MapFS{
-		"definition/objects/Batch.json": {Data: []byte(`{"fields":{"code":{"type":"short_text","settings":{"unique":true}},"next":{"type":"relation"}},"relations":{"next":{"targets":["Batch"]}}}`)}})
+		"definition/objects/Batch.json": {Data: []byte(`{"settings":{"indexes":{"fields":[{"field":"code","unique":true}]}},"fields":{"code":{"type":"short_text"},"next":{"type":"relation"}},"relations":{"next":{"targets":["Batch"]}}}`)}})
 	ctx := t.Context()
 	childID := records.NewID()
 	root, err := f.Create(ctx, p, "Batch", records.Change{Values: map[string]any{"name": "root", "code": "A", "nextId": childID}, Related: []records.Node{{Object: "Batch", ID: childID, Values: map[string]any{"name": "child", "code": "B"}}}})
@@ -225,7 +225,7 @@ func TestGraphSwapsExistingUniqueScalarValuesAndAddressesConflictingChild(t *tes
 func TestGraphSwapsUniqueFKsThroughExistingInverseEndpoints(t *testing.T) {
 	f, _, p := recordFixture(t, fstest.MapFS{
 		"definition/objects/Box.json":  {Data: []byte(`{"fields":{"peer":{"type":"relation"},"items":{"type":"relation_many"}},"relations":{"peer":{"targets":["Box"]},"items":{"targets":["Item"],"inverseOf":"box"}}}`)},
-		"definition/objects/Item.json": {Data: []byte(`{"fields":{"box":{"type":"relation","settings":{"required":true,"unique":true}}},"relations":{"box":{"targets":["Box"]}}}`)}})
+		"definition/objects/Item.json": {Data: []byte(`{"settings":{"indexes":{"fields":[{"field":"box","unique":true}]}},"fields":{"box":{"type":"relation","settings":{"required":true}}},"relations":{"box":{"targets":["Box"]}}}`)}})
 	ctx := t.Context()
 	a, b, one, two := records.NewID(), records.NewID(), records.NewID(), records.NewID()
 	refs := func(id string) []any { return []any{map[string]any{"id": id}} }
@@ -255,7 +255,7 @@ func TestGraphSwapsUniqueFKsThroughExistingInverseEndpoints(t *testing.T) {
 func TestInverseReplacementAddressesRequiredFieldOnlyWhenVisible(t *testing.T) {
 	f, pool, p := aclRecordFixture(t, fstest.MapFS{
 		"definition/objects/Container.json": {Data: []byte(`{"fields":{"contents":{"type":"relation_many"}},"relations":{"contents":{"targets":["Item"],"inverseOf":"container"}}}`)},
-		"definition/objects/Item.json":      {Data: []byte(`{"fields":{"container":{"type":"relation","settings":{"unique":true,"required":true}}},"relations":{"container":{"targets":["Container"]}}}`)}})
+		"definition/objects/Item.json":      {Data: []byte(`{"settings":{"indexes":{"fields":[{"field":"container","unique":true}]}},"fields":{"container":{"type":"relation","settings":{"required":true}}},"relations":{"container":{"targets":["Container"]}}}`)}})
 	ctx := t.Context()
 	old := records.NewID()
 	parent, err := f.Create(ctx, p, "Container", records.Change{Values: map[string]any{"name": "old", "contents": []any{map[string]any{"id": old}}}, Related: []records.Node{{Object: "Item", ID: old, Values: map[string]any{"name": "old item"}}}})

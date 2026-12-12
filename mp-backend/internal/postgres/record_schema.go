@@ -59,7 +59,7 @@ func (r *RecordRepository) RecordSchema(ctx context.Context, p access.Principal,
 func (t *recordTx) describeIndexes(view *records.RecordSchema) {
 	object := view.Object
 	indexes := t.cat.Indexes(object)
-	if len(indexes) == 0 || !t.cat.ObjectSetting(object, "/settings/indexes").Visible {
+	if (len(indexes.Fields) == 0 && len(indexes.Groups) == 0) || !t.cat.ObjectSetting(object, "/settings/indexes").Visible {
 		return
 	}
 	// Presence means readable. The value indicates whether the caller can
@@ -77,15 +77,13 @@ func (t *recordTx) describeIndexes(view *records.RecordSchema) {
 		_, ok := filterable[col]
 		return !ok
 	}
+	// Once either list is visible, the other is always an array, even if
+	// all of its entries are hidden from this principal.
+	visible := metadata.ObjectIndexes{Fields: []metadata.FieldIndex{}, Groups: []metadata.IndexGroup{}}
 	canFilter := t.cat.ObjectUse(object).Filterable
-	for _, index := range indexes {
-		var key schema.CompositeKey
-		switch {
-		case len(index.Fields) > 0:
-			key = schema.ComparisonKey(t.cat, object, index.Fields)
-		case index.Unique:
-			key = t.uniqueFields[object][index.Field]
-		default:
+	for _, index := range indexes.Fields {
+		key := t.uniqueFields[object][index.Field]
+		if !index.Unique {
 			key = schema.ComparisonKey(t.cat, object, []string{index.Field})
 		}
 		if len(key.Columns) == 0 || slices.ContainsFunc(key.Columns, hidden) {
@@ -99,7 +97,16 @@ func (t *recordTx) describeIndexes(view *records.RecordSchema) {
 			index.Dedup = false
 		}
 		index.Dedup = index.Dedup && schema.HasTrashMarker(object)
-		view.Indexes = append(view.Indexes, index)
+		visible.Fields = append(visible.Fields, index)
+	}
+	for _, group := range indexes.Groups {
+		key := schema.ComparisonKey(t.cat, object, group.Fields)
+		if len(key.Columns) != 0 && !slices.ContainsFunc(key.Columns, hidden) {
+			visible.Groups = append(visible.Groups, group)
+		}
+	}
+	if len(visible.Fields) != 0 || len(visible.Groups) != 0 {
+		view.Indexes = &visible
 	}
 }
 

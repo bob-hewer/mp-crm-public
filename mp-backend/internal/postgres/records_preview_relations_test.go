@@ -32,7 +32,7 @@ func TestPreviewAndSaveRejectContradictoryInverseReplacements(t *testing.T) {
 func TestPreviewExplicitUniqueInverseReplacementAgreesWithFinalSave(t *testing.T) {
 	repo, _, admin := recordFixture(t, fstest.MapFS{
 		"definition/objects/Container.json": {Data: []byte(`{"fields":{"items":{"type":"relation_many"}},"relations":{"items":{"targets":["Item"],"inverseOf":"owner"}}}`)},
-		"definition/objects/Item.json":      {Data: []byte(`{"fields":{"owner":{"type":"relation","settings":{"unique":true}}},"relations":{"owner":{"targets":["Container"]}}}`)},
+		"definition/objects/Item.json":      {Data: []byte(`{"settings":{"indexes":{"fields":[{"field":"owner","unique":true}]}},"fields":{"owner":{"type":"relation"}},"relations":{"owner":{"targets":["Container"]}}}`)},
 	})
 	ctx := t.Context()
 	add := func(obj string, values map[string]any) records.Row {
@@ -94,7 +94,7 @@ func TestPreviewExplicitUniqueInverseReplacementAgreesWithFinalSave(t *testing.T
 func TestPreviewRejectsMovingAnOccupiedInverseWithoutRelease(t *testing.T) {
 	repo, _, admin := recordFixture(t, fstest.MapFS{
 		"definition/objects/Container.json": {Data: []byte(`{"fields":{"items":{"type":"relation_many"}},"relations":{"items":{"targets":["Item"],"inverseOf":"owner"}}}`)},
-		"definition/objects/Item.json":      {Data: []byte(`{"fields":{"owner":{"type":"relation","settings":{"unique":true}}},"relations":{"owner":{"targets":["Container"]}}}`)},
+		"definition/objects/Item.json":      {Data: []byte(`{"settings":{"indexes":{"fields":[{"field":"owner","unique":true}]}},"fields":{"owner":{"type":"relation"}},"relations":{"owner":{"targets":["Container"]}}}`)},
 	})
 	parent := fCreate(t, repo, admin, "Container", map[string]any{"name": "original"})
 	item := fCreate(t, repo, admin, "Item", map[string]any{"name": "item", "ownerId": parent.ID})

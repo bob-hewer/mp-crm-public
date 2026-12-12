@@ -72,7 +72,7 @@ type Attribute struct {
 // Catalog is an immutable compiled snapshot. Its digest covers normalized
 // definitions, including the templates used to derive every attribute.
 type Catalog struct {
-	indexes                               map[string][]FieldIndex
+	indexes                               map[string]ObjectIndexes
 	uniqueFields                          map[relationKey]bool
 	sharedOptions                         map[relationKey]json.RawMessage
 	programs                              map[relationKey]fieldProgram
@@ -106,9 +106,7 @@ func (c *Catalog) AvailableSettings(object, field string) (map[string]SettingDef
 	if !ok {
 		return nil, false
 	}
-	settings := cloneSettingDefinitions(c.definitions.FieldTypes[f.Type].Settings)
-	delete(settings, "unique")
-	return settings, true
+	return cloneSettingDefinitions(c.definitions.FieldTypes[f.Type].Settings), true
 }
 
 func cloneSettingDefinitions(in map[string]SettingDefinition) map[string]SettingDefinition {

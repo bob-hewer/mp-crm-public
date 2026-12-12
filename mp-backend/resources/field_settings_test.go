@@ -137,7 +137,7 @@ func TestFactoryDeclaresLegacySettingsByType(t *testing.T) {
 		"attachments":   "minItems maxItems",
 		"relation":      "allowCreate filters",
 		"relation_many": "allowCreate filters",
-		"uuid":          "version unique",
+		"uuid":          "version",
 		"auto_number":   "prefix suffix digits start",
 		"expression":    "expressionTemplate",
 		"lookup":        "calculation",
@@ -147,6 +147,9 @@ func TestFactoryDeclaresLegacySettingsByType(t *testing.T) {
 	}
 	for kind, keys := range groups {
 		s := definitions[kind].Settings
+		if _, ok := s["unique"]; ok {
+			t.Errorf("%s exposes a field-level unique switch", kind)
+		}
 		for _, key := range strings.Fields("editability rules api query presentation archived deleted showInFeed hidden workflowService " + keys) {
 			if _, ok := s[key]; !ok {
 				t.Errorf("%s missing %s", kind, key)

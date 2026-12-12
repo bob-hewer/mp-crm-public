@@ -137,10 +137,7 @@ func project(c *metadata.Catalog, d metadata.Definitions) (Model, error) {
 	// can satisfy a compatible prefix without maintaining a redundant tree.
 	for _, object := range sortedKeys(d.Objects) {
 		table := ObjectTable(object)
-		for _, idx := range c.Indexes(object) {
-			if idx.Field == "" {
-				continue
-			}
+		for _, idx := range c.Indexes(object).Fields {
 			cols := ComparisonKey(c, object, []string{idx.Field}).Columns
 			if len(cols) == 0 {
 				return m, fmt.Errorf("missing column for index %s.%s", object, idx.Field)

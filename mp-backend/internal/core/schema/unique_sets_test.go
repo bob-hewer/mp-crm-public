@@ -11,9 +11,22 @@ import (
 	"mpcrm/resources"
 )
 
+func testGroups(sets [][]string) []metadata.IndexGroup {
+	groups := make([]metadata.IndexGroup, len(sets))
+	for i, fields := range sets {
+		groups[i] = metadata.IndexGroup{ID: fmt.Sprintf("g%d", i), Fields: fields, Unique: true}
+	}
+	return groups
+}
+
 func TestCompositeConstraintsFromSettings(t *testing.T) {
 	doc := func(sets string) string {
-		return `{"settings":{"uniqueSets":` + sets + `},"fields":{"code":{"type":"short_text"},"parent":{"type":"relation"},"peers":{"type":"relation_many"},"fee":{"type":"currency"},"derived":{"type":"expression"}},"relations":{"parent":{"targets":["Item"]},"peers":{"targets":["Item"]}}}`
+		var keys [][]string
+		if err := json.Unmarshal([]byte(sets), &keys); err != nil {
+			t.Fatal(err)
+		}
+		groups, _ := json.Marshal(testGroups(keys))
+		return `{"settings":{"indexes":{"groups":` + string(groups) + `}},"fields":{"code":{"type":"short_text"},"parent":{"type":"relation"},"peers":{"type":"relation_many"},"fee":{"type":"currency"},"derived":{"type":"expression"}},"relations":{"parent":{"targets":["Item"]},"peers":{"targets":["Item"]}}}`
 	}
 	for _, sets := range []string{`[["code"]]`, `[["missing","code"]]`, `[["code","code"]]`, `[["code","name"],["name","code"]]`, `[["peers","code"]]`, `[["code","createdAt"]]`, `[["code","derived"]]`} {
 		_, err := metadata.Load(resources.Factory(), fstest.MapFS{"definition/objects/Item.json": {Data: []byte(doc(sets))}})
@@ -38,6 +51,25 @@ func TestCompositeConstraintsFromSettings(t *testing.T) {
 	}
 }
 
+func TestReorderingIndexGroupsLeavesSQLKeysIntact(t *testing.T) {
+	const a = `{"id":"nameRegion","fields":["name","region"],"unique":true}`
+	const b = `{"id":"regionCode","fields":["region","code"],"unique":true}`
+	projectGroups := func(first, second string) Model {
+		t.Helper()
+		spec := `{"settings":{"indexes":{"groups":[` + first + "," + second + `]}},"fields":{"region":{"type":"integer"},"code":{"type":"integer"}}}`
+		cat := loadObjects(t, map[string]string{"Item": spec})
+		model, err := Project(cat)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return model
+	}
+	changes, err := Plan(projectGroups(a, b), projectGroups(b, a))
+	if err != nil || len(changes) != 0 {
+		t.Fatal(changes, err)
+	}
+}
+
 func TestUniqueSetLimits(t *testing.T) {
 	fields := map[string]any{}
 	var groups [][]string
@@ -55,7 +87,7 @@ func TestUniqueSetLimits(t *testing.T) {
 		for i := range tc.width {
 			sets[0] = append(sets[0], fmt.Sprintf("field%d", i))
 		}
-		raw, _ := json.Marshal(map[string]any{"fields": fields, "settings": map[string]any{"uniqueSets": sets}})
+		raw, _ := json.Marshal(map[string]any{"fields": fields, "settings": map[string]any{"indexes": map[string]any{"groups": testGroups(sets)}}})
 		_, err := metadata.Load(resources.Factory(), fstest.MapFS{"definition/objects/Invoice.json": {Data: raw}})
 		if (err == nil) != tc.ok {
 			t.Errorf("%+v: %v", tc, err)

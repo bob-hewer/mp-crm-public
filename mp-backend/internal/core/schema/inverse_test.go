@@ -107,7 +107,7 @@ func TestInverseCanBeAddedButCannotBeRedirected(t *testing.T) {
 func TestRelationLookupIndexesAndUniqueFieldNames(t *testing.T) {
 	c := loadObjects(t, map[string]string{
 		"Team":   `{"fields":{"members":{"type":"relation_many"}},"relations":{"members":{"targets":["Member"],"inverseOf":"team"}}}`,
-		"Member": `{"fields":{"team":{"type":"relation"},"payer":{"type":"parent"},"leader":{"type":"relation","settings":{"unique":true}},"cost":{"type":"currency","settings":{"unique":true}},"skills":{"type":"relation_many"}},"relations":{"team":{"targets":["Team"]},"payer":{"targets":["Team","Member"]},"leader":{"targets":["Team"]},"skills":{"targets":["Team"]}}}`,
+		"Member": `{"settings":{"indexes":{"fields":[{"field":"leader","unique":true},{"field":"cost","unique":true}]}},"fields":{"team":{"type":"relation"},"payer":{"type":"parent"},"leader":{"type":"relation"},"cost":{"type":"currency"},"skills":{"type":"relation_many"}},"relations":{"team":{"targets":["Team"]},"payer":{"targets":["Team","Member"]},"leader":{"targets":["Team"]},"skills":{"targets":["Team"]}}}`,
 	})
 	m, err := Project(c)
 	if err != nil {

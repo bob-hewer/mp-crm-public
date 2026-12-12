@@ -7,18 +7,38 @@ import (
 )
 
 func TestDuplicateHintsAreSeparateFromUniqueKeys(t *testing.T) {
-	repo, _, p := recordFixture(t, fstest.MapFS{"definition/objects/Customer.json": {Data: []byte(`{"settings":{"uniqueSets":[["name","region"]]},"fields":{"region":{"type":"integer"},"phone":{"type":"phone"},"email":{"type":"email","settings":{"unique":true}}}}`)}})
+	repo, _, p := recordFixture(t, fstest.MapFS{"definition/objects/Customer.json": {Data: []byte(`{"settings":{"indexes":{"fields":[{"field":"email","dedup":true,"unique":true},{"field":"phone","dedup":true}],"groups":[{"id":"regionalName","fields":["name","region"],"unique":true}]}},"fields":{"region":{"type":"integer"},"phone":{"type":"phone"},"email":{"type":"email"}}}`)}})
 	ctx := t.Context()
+	view, err := repo.RecordSchema(ctx, p, "Customer")
+	if err != nil || view.Indexes == nil || len(view.Indexes.Fields) != 2 || len(view.Indexes.Groups) != 1 {
+		t.Fatal(view, err)
+	}
+	group := view.Indexes.Groups[0]
+	if group.ID != "regionalName" || !group.Unique || !slices.Equal(group.Fields, []string{"name", "region"}) {
+		t.Fatal(group)
+	}
 	a := fCreate(t, repo, p, "Customer", map[string]any{"phone": "+12345", "email": "a@example.test", "name": "One", "region": 1})
 	b := fCreate(t, repo, p, "Customer", map[string]any{"phone": "+12345", "name": "Two"})
 	hints, err := repo.Duplicates(ctx, p, "Customer", map[string]any{"email": " a@EXAMPLE.TEST ", "phone": " +12345 ", "name": "One", "region": 1}, "")
 	if err != nil || len(hints) != 4 {
 		t.Fatal(hints, err)
 	}
+	groupHits := 0
 	for _, h := range hints {
-		if h.Version != 1 || h.Unique != (h.Fields[0] != "phone") || h.Unique && h.ID != a.ID {
+		if h.Version != 1 || len(h.Fields) == 0 || h.Unique != (h.Fields[0] != "phone") || h.Unique && h.ID != a.ID {
 			t.Fatal(h)
 		}
+		if slices.Equal(h.Fields, group.Fields) {
+			groupHits++
+			if h.GroupID != group.ID {
+				t.Fatal(h)
+			}
+		} else if h.GroupID != "" || len(h.Fields) != 1 {
+			t.Fatal(h)
+		}
+	}
+	if groupHits != 1 {
+		t.Fatal(hints)
 	}
 	hits, err := repo.Duplicates(ctx, p, "Customer", map[string]any{"phone": "+12345", "name": "One"}, a.ID)
 	if err != nil || len(hits) != 1 || hits[0].ID != b.ID || hits[0].Unique {
@@ -38,7 +58,7 @@ func TestDuplicateHintsAreSeparateFromUniqueKeys(t *testing.T) {
 
 func TestExactAndAdvisoryMatchesOnOneTextField(t *testing.T) {
 	ctx := t.Context()
-	repo, _, p := recordFixture(t, fstest.MapFS{"definition/objects/Customer.json": {Data: []byte(`{"settings":{"indexes":[{"field":"name","dedup":true,"unique":true}]}}`)}})
+	repo, _, p := recordFixture(t, fstest.MapFS{"definition/objects/Customer.json": {Data: []byte(`{"settings":{"indexes":{"fields":[{"field":"name","dedup":true,"unique":true}]}}}`)}})
 	first := fCreate(t, repo, p, "Customer", map[string]any{"name": "Анна"})
 	second := fCreate(t, repo, p, "Customer", map[string]any{"name": "АННА"})
 	hits, err := repo.Duplicates(ctx, p, "Customer", map[string]any{"name": "Анна"}, "")
@@ -49,17 +69,20 @@ func TestExactAndAdvisoryMatchesOnOneTextField(t *testing.T) {
 
 func TestIndependentDuplicateFields(t *testing.T) {
 	ctx := t.Context()
-	repo, _, p := recordFixture(t, fstest.MapFS{"definition/objects/Customer.json": {Data: []byte(`{"settings":{"titleField":"display","indexes":[{"field":"display","dedup":true},{"field":"region","dedup":true},{"field":"parent","dedup":true},{"field":"code","dedup":true},{"field":"email","unique":true},{"field":"phone"}]},"fields":{"code":{"type":"short_text","settings":{"query":{"filter":false}}},"display":{"type":"short_text","settings":{"editability":"read_only_after_create"}},"parent":{"type":"relation"},"region":{"type":"integer"},"phone":{"type":"phone"},"email":{"type":"email"}},"relations":{"parent":{"targets":["Customer"]}}}`)}})
+	repo, _, p := recordFixture(t, fstest.MapFS{"definition/objects/Customer.json": {Data: []byte(`{"settings":{"titleField":"display","indexes":{"fields":[{"field":"display","dedup":true},{"field":"region","dedup":true},{"field":"parent","dedup":true},{"field":"code","dedup":true},{"field":"email","unique":true},{"field":"phone"}]}},"fields":{"code":{"type":"short_text","settings":{"query":{"filter":false}}},"display":{"type":"short_text","settings":{"editability":"read_only_after_create"}},"parent":{"type":"relation"},"region":{"type":"integer"},"phone":{"type":"phone"},"email":{"type":"email"}},"relations":{"parent":{"targets":["Customer"]}}}`)}})
 	type vals = map[string]any
 	const obj = "Customer"
 	view, err := repo.RecordSchema(ctx, p, obj)
+	if err != nil || view.Indexes == nil || view.Indexes.Groups == nil || len(view.Indexes.Groups) != 0 {
+		t.Fatal(view, err)
+	}
 	var hints []string
-	for _, index := range view.Indexes {
+	for _, index := range view.Indexes.Fields {
 		if index.Dedup {
 			hints = append(hints, index.Field)
 		}
 	}
-	if err != nil || !slices.Equal(hints, []string{"display", "region", "parent"}) {
+	if !slices.Equal(hints, []string{"display", "region", "parent"}) {
 		t.Fatal(view, err)
 	}
 	parent := fCreate(t, repo, p, obj, vals{"name": "HQ"})

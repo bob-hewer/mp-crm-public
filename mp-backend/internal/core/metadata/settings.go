@@ -59,7 +59,9 @@ func validateSettingDeclarations(settings map[string]SettingDefinition) error {
 		// These declarations are consumed by the schema projector and record
 		// projector respectively. Custom types cannot reinterpret their inputs.
 		switch name {
-		case "required", "unique":
+		case "unique":
+			return fmt.Errorf("unique belongs to object indexes")
+		case "required":
 			if decl.Kind != "boolean" {
 				return fmt.Errorf("schema setting %q must be boolean", name)
 			}

@@ -85,7 +85,7 @@ func TestBulkImportBatchesIndependentRows(t *testing.T) {
 
 func TestBulkImportReportsFirstDuplicateAcrossPages(t *testing.T) {
 	ctx := t.Context()
-	repo, pool, p := recordFixture(t, fstest.MapFS{"definition/objects/Note.json": {Data: []byte(`{"fields":{"code":{"type":"short_text","settings":{"unique":true}},"quantity":{"type":"integer"}}}`)}})
+	repo, pool, p := recordFixture(t, fstest.MapFS{"definition/objects/Note.json": {Data: []byte(`{"settings":{"indexes":{"fields":[{"field":"code","unique":true}]}},"fields":{"code":{"type":"short_text"},"quantity":{"type":"integer"}}}`)}})
 	queue, err := (&Service{sessionPool: pool}).OpenJobs(ctx)
 	if err != nil {
 		t.Fatal(err)

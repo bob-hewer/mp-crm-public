@@ -10,7 +10,7 @@ import (
 
 func TestPreviewUniqueUsesFinalGraphAndDatabaseKeysWithoutWriting(t *testing.T) {
 	ctx := t.Context()
-	repo, _, p := recordFixture(t, fstest.MapFS{"definition/objects/Document.json": {Data: []byte(`{"fields":{"code":{"type":"short_text","settings":{"unique":true}},"cost":{"type":"currency","settings":{"unique":true}},"owner":{"type":"relation","settings":{"unique":true}}},"relations":{"owner":{"targets":["Document"]}}}`)}})
+	repo, _, p := recordFixture(t, fstest.MapFS{"definition/objects/Document.json": {Data: []byte(`{"settings":{"indexes":{"fields":[{"field":"code","unique":true},{"field":"cost","unique":true},{"field":"owner","unique":true}]}},"fields":{"code":{"type":"short_text"},"cost":{"type":"currency"},"owner":{"type":"relation"}},"relations":{"owner":{"targets":["Document"]}}}`)}})
 	makeRow := func(values map[string]any) records.Row {
 		t.Helper()
 		r, e := repo.Create(ctx, p, "Document", records.Change{Values: values})
@@ -89,7 +89,7 @@ func TestPreviewUniqueUsesFinalGraphAndDatabaseKeysWithoutWriting(t *testing.T) 
 }
 
 func TestDraftReportsOverlappingKeysWithoutRepeatingFields(t *testing.T) {
-	repo, _, p := recordFixture(t, fstest.MapFS{"definition/objects/Line.json": {Data: []byte(`{"settings":{"uniqueSets":[["a","b"],["c","d"],["a","d"]]},"fields":{"a":{"type":"integer"},"b":{"type":"integer"},"c":{"type":"integer"},"d":{"type":"integer"},"email":{"type":"email","settings":{"unique":true}}}}`)}})
+	repo, _, p := recordFixture(t, fstest.MapFS{"definition/objects/Line.json": {Data: []byte(`{"settings":{"indexes":{"fields":[{"field":"email","dedup":true,"unique":true}],"groups":[{"id":"ab","fields":["a","b"],"unique":true},{"id":"cd","fields":["c","d"],"unique":true},{"id":"ad","fields":["a","d"],"unique":true}]}},"fields":{"a":{"type":"integer"},"b":{"type":"integer"},"c":{"type":"integer"},"d":{"type":"integer"},"email":{"type":"email"}}}`)}})
 	vals := map[string]any{"name": "old", "a": 1, "b": 2, "c": 3, "d": 4, "email": "user@example.com"}
 	fCreate(t, repo, p, "Line", vals)
 	vals["email"] = "user@EXAMPLE.COM"

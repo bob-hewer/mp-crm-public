@@ -24,9 +24,9 @@ func TestProjectRequiredRelationMembership(t *testing.T) {
 }
 
 func TestProjectConditionalRequirednessLeavesColumnNullable(t *testing.T) {
-	c := loadCatalog(t, `{"fields":{
+	c := loadCatalog(t, `{"settings":{"indexes":{"fields":[{"field":"conditional","unique":true}]}},"fields":{
   "condition":{"type":"boolean"},
-  "conditional":{"type":"short_text","settings":{"required":true,"unique":true,"rules":{"required":[{"field":"condition","op":"eq","value":true}]}}},
+  "conditional":{"type":"short_text","settings":{"required":true,"rules":{"required":[{"field":"condition","op":"eq","value":true}]}}},
   "fixed":{"type":"short_text","settings":{"required":true,"rules":{"visible":[{"field":"condition","op":"eq","value":true}]}}},
   "owner":{"type":"relation","settings":{"required":true,"rules":{"required":[{"field":"condition","op":"eq","value":true}]}}}
  },"relations":{"owner":{"targets":["User"]}}}`)

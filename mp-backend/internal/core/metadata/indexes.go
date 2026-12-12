@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"regexp"
 	"slices"
 	"strings"
 )
@@ -16,21 +17,34 @@ const (
 	MaxUniqueColumns   = 16
 )
 
-// A single field can enforce uniqueness, suggest duplicates, do both or
-// provide a plain lookup index. Compound indexes enforce a complete key.
+// Individual fields have a natural key. Groups have a separate identity so a
+// client can reorder groups and change their members without losing references.
+type ObjectIndexes struct {
+	Fields []FieldIndex `json:"fields"`
+	Groups []IndexGroup `json:"groups"`
+}
+
 type FieldIndex struct {
-	Field  string   `json:"field,omitempty"`
-	Fields []string `json:"fields,omitempty"`
+	Field  string `json:"field"`
+	Unique bool   `json:"unique"`
+	Dedup  bool   `json:"dedup"`
+}
+
+type IndexGroup struct {
+	ID     string   `json:"id"`
+	Fields []string `json:"fields"`
 	Unique bool     `json:"unique"`
 	Dedup  bool     `json:"dedup"`
 }
 
-// Indexes returns effective indexes in authored order, including defaults
-// when the object has no explicit index configuration.
-func (c *Catalog) Indexes(object string) []FieldIndex {
-	out := slices.Clone(c.indexes[object])
-	for i := range out {
-		out[i].Fields = slices.Clone(out[i].Fields)
+var indexGroupID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+
+func (c *Catalog) Indexes(object string) ObjectIndexes {
+	out := c.indexes[object]
+	out.Fields = slices.Clone(out.Fields)
+	out.Groups = slices.Clone(out.Groups)
+	for i := range out.Groups {
+		out.Groups[i].Fields = slices.Clone(out.Groups[i].Fields)
 	}
 	return out
 }
@@ -39,28 +53,28 @@ func (c *Catalog) IsUnique(object, field string) bool {
 	return c.uniqueFields[relationKey{object, field}]
 }
 
-func (c *Catalog) UniqueSets(object string) [][]string {
-	var sets [][]string
-	for _, index := range c.indexes[object] {
-		if len(index.Fields) > 0 {
-			sets = append(sets, slices.Clone(index.Fields))
-		}
-	}
-	return sets
-}
-
-// IndexPath addresses the original mixed list, not the filtered UniqueSets.
+// JSON Pointers address positions in the submitted document, even though
+// the group ID remains stable when those positions change.
 func (c *Catalog) IndexPath(object string, fields []string) string {
-	for i, index := range c.indexes[object] {
-		if len(fields) == 1 && index.Field == fields[0] || len(fields) > 1 && slices.Equal(index.Fields, fields) {
-			return fmt.Sprintf("/settings/indexes/%d", i)
+	indexes := c.indexes[object]
+	if len(fields) == 1 {
+		for i, index := range indexes.Fields {
+			if index.Field == fields[0] {
+				return fmt.Sprintf("/settings/indexes/fields/%d", i)
+			}
+		}
+	} else {
+		for i, group := range indexes.Groups {
+			if slices.Equal(group.Fields, fields) {
+				return fmt.Sprintf("/settings/indexes/groups/%d", i)
+			}
 		}
 	}
 	return "/settings/indexes"
 }
 
 func defaultIndexes(o Object, types map[string]FieldType) []FieldIndex {
-	var out []FieldIndex
+	out := []FieldIndex{}
 	for _, key := range slices.Sorted(maps.Keys(o.Fields)) {
 		f := o.Fields[key]
 		if (f.Type == "email" || f.Type == "phone") && uniqueMemberColumns(o, types, key) > 0 {
@@ -73,48 +87,54 @@ func defaultIndexes(o Object, types map[string]FieldType) []FieldIndex {
 	return out
 }
 
-func compileFieldIndexes(o *Object, types map[string]FieldType) ([]FieldIndex, error) {
-	if _, err := upgradeIndexes(o, types); err != nil {
-		return nil, err
-	}
+func compileFieldIndexes(o *Object, types map[string]FieldType) (ObjectIndexes, error) {
 	raw, explicit := o.Settings["indexes"]
+	indexes := ObjectIndexes{Fields: []FieldIndex{}, Groups: []IndexGroup{}}
 	if !explicit {
-		return defaultIndexes(*o, types), nil
+		indexes.Fields = defaultIndexes(*o, types)
+		return indexes, nil
 	}
-	var indexes []FieldIndex
 	if err := json.Unmarshal(raw, &indexes); err != nil {
-		return nil, AtSourcePath("/settings/indexes", err)
+		return ObjectIndexes{}, AtSourcePath("/settings/indexes", err)
 	}
-	singles, groups := map[string]bool{}, map[string]bool{}
+	singles := map[string]bool{}
 	dedup, lookup := 0, 0
-	for i, index := range indexes {
-		path := fmt.Sprintf("/settings/indexes/%d", i)
-		if len(index.Fields) > 0 {
-			if err := validateIndexGroup(*o, types, index, path, groups); err != nil {
-				return nil, err
-			}
-			continue
-		}
+	for i, index := range indexes.Fields {
+		path := fmt.Sprintf("/settings/indexes/fields/%d", i)
 		if uniqueMemberColumns(*o, types, index.Field) == 0 || singles[index.Field] {
-			return nil, AtSourcePath(path+"/field", InvalidSetting("invalid_index_field", nil, fmt.Errorf("%w: expected a distinct active scalar or owning to-one field", ambiguousSource)))
+			return ObjectIndexes{}, AtSourcePath(path+"/field", InvalidSetting("invalid_index_field", nil, fmt.Errorf("%w: expected a distinct active scalar or owning to-one field", ambiguousSource)))
 		}
 		singles[index.Field] = true
 		if index.Dedup {
 			dedup++
 			if dedup > MaxDuplicateFields {
-				return nil, indexLimit(path+"/dedup", "too_many_dedup_indexes", MaxDuplicateFields)
+				return ObjectIndexes{}, indexLimit(path+"/dedup", "too_many_dedup_indexes", MaxDuplicateFields)
 			}
 		} else if !index.Unique {
 			lookup++
 			if lookup > MaxLookupIndexes {
-				return nil, indexLimit(path, "too_many_lookup_indexes", MaxLookupIndexes)
+				return ObjectIndexes{}, indexLimit(path, "too_many_lookup_indexes", MaxLookupIndexes)
 			}
+		}
+	}
+	ids, groups := map[string]bool{}, map[string]bool{}
+	for i, group := range indexes.Groups {
+		path := fmt.Sprintf("/settings/indexes/groups/%d", i)
+		if !indexGroupID.MatchString(group.ID) {
+			return ObjectIndexes{}, AtSourcePath(path+"/id", InvalidSetting("invalid_index_group_id", nil, fmt.Errorf("%w: invalid index group ID", ambiguousSource)))
+		}
+		if ids[group.ID] {
+			return ObjectIndexes{}, AtSourcePath(path+"/id", InvalidSetting("duplicate_index_group_id", nil, fmt.Errorf("%w: repeated index group ID", ambiguousSource)))
+		}
+		ids[group.ID] = true
+		if err := validateIndexGroup(*o, types, group, path, groups); err != nil {
+			return ObjectIndexes{}, err
 		}
 	}
 	// Explicit false and omitted optional flags describe the same catalog.
 	canonical, err := json.Marshal(indexes)
 	if err != nil {
-		return nil, err
+		return ObjectIndexes{}, err
 	}
 	o.Settings["indexes"] = canonical
 	return indexes, nil
@@ -124,7 +144,7 @@ func indexLimit(path, code string, max int) error {
 	return AtSourcePath(path, InvalidSetting(code, map[string]any{"max": max}, fmt.Errorf("%w: index count limit exceeded", ambiguousSource)))
 }
 
-func validateIndexGroup(o Object, types map[string]FieldType, index FieldIndex, path string, groups map[string]bool) error {
+func validateIndexGroup(o Object, types map[string]FieldType, index IndexGroup, path string, groups map[string]bool) error {
 	if !index.Unique {
 		return AtSourcePath(path+"/unique", InvalidSetting("invalid_choice", nil, fmt.Errorf("%w: compound indexes must be unique", ambiguousSource)))
 	}

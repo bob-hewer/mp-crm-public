@@ -16,7 +16,7 @@ func TestQueryLiteralEqualityUsesBTree(t *testing.T) {
 	ctx := t.Context()
 	const obj = "Task"
 	repo, pool, p := recordFixture(t, fstest.MapFS{"definition/objects/Task.json": {Data: []byte(`{
- "settings":{"indexes":[{"field":"price","unique":true},{"field":"stage"},{"field":"qty"},{"field":"name"}]},
+ "settings":{"indexes":{"fields":[{"field":"price","unique":true},{"field":"stage"},{"field":"qty"},{"field":"name"}]}},
  "fields":{"qty":{"type":"integer"},"price":{"type":"decimal"},"stage":{"type":"enum","settings":{"options":["open","done"]}}}
  }`)}})
 	table := objectTable(obj)

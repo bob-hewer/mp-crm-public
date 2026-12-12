@@ -46,7 +46,7 @@ func Compile(input Definitions) (*Catalog, error) {
 	}
 
 	attributes := make(map[string][]Attribute, len(defs.Objects))
-	indexes := make(map[string][]FieldIndex, len(defs.Objects))
+	indexes := make(map[string]ObjectIndexes, len(defs.Objects))
 	uniqueFields := map[relationKey]bool{}
 	for _, name := range slices.Sorted(maps.Keys(defs.Objects)) {
 		if !validIdentifier(name, objectName) {
@@ -65,12 +65,11 @@ func Compile(input Definitions) (*Catalog, error) {
 		if err != nil {
 			return nil, AtObjectSource(name, err)
 		}
-		for _, index := range indexes[name] {
-			if index.Unique && index.Field != "" {
+		for _, index := range indexes[name].Fields {
+			if index.Unique {
 				uniqueFields[relationKey{name, index.Field}] = true
 			}
 		}
-		upgradeIndexProtection(defs.Protection["objects/"+name])
 		defs.Objects[name] = object
 		attributes[name] = attrs
 	}
@@ -281,6 +280,9 @@ func installAudit(o *Object) error {
 
 func compileObject(d Definitions, o Object) ([]Attribute, error) {
 	if err := normalizeSettings(o.Settings, func(key string, value any) error {
+		if key == "uniqueSets" || key == "duplicateFields" {
+			return AtSourcePath("/settings/"+key, InvalidSetting("unknown_member", nil, fmt.Errorf("use object indexes")))
+		}
 		if _, known := baseObjectSettings[key]; known {
 			if err := validateSetting(baseObjectSettings, key, value); err != nil {
 				return prefixSourcePath("/settings/"+escapePointer(key), err)
@@ -314,9 +316,6 @@ func compileObject(d Definitions, o Object) ([]Attribute, error) {
 			return nil
 		}); err != nil {
 			return nil, err
-		}
-		if string(field.Settings["unique"]) == "true" && (ft.Collection || ft.Relation == "many" || ft.Relation == "parents" || o.Relations[key].InverseOf != "") {
-			return nil, AtSourcePath(settingsPath+"/unique", InvalidSetting("invalid_unique_field", nil, fmt.Errorf("%w: uniqueness needs a single stored value on its owning field", ambiguousSource)))
 		}
 		if err := validateValueLimits(field, ft); err != nil {
 			return nil, prefixSourcePath(settingsPath, err)
