@@ -1,14 +1,15 @@
 import { Button } from '@base-ui/react/button'
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import {
-  IconAdjustmentsHorizontal, IconArrowRight, IconCheck, IconCopy, IconMoon, IconPlus, IconPin, IconRefresh,
-  IconRestore, IconSearch, IconSun, IconX,
+  IconAdjustmentsHorizontal, IconArrowRight, IconCheck, IconPlus, IconPin,
+  IconRestore, IconSearch, IconX,
 } from '@tabler/icons-react'
 import { useRef, useState } from 'react'
 import { ButtonControl, InputControl, ToggleControl } from './ActionControls'
 import { ComboboxControl, SelectControl } from './ChoiceControls'
 import { MonacoInput } from './MonacoInput'
 import { ControlGroup } from './ControlGroup'
+import { PreviewHeader, previewTool } from './PreviewHeader'
 import { CommonSettings, PrimitiveSettings } from './PrimitiveSettings'
 import { CheckboxControl, NumberControl, RadioControl, SwitchControl, TextareaControl } from './ValueControls'
 import { variants, type Variant } from './button-preview'
@@ -180,19 +181,14 @@ function Matrix({ t, options, dark, open, headings = columns }: {
   )
 }
 
-const tool = 'inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-outline bg-surface px-3 py-2 text-sm font-medium hover:text-content'
-
 function Primitives({ locale }: { locale: 'ru' | 'en' }) {
   const t = useLabels(locale)
   const [dark, setDark] = useState(false)
   const [options, setOptions] = useState(initialOptions)
   const [panel, show] = useState<Panel | null>(null)
-  const [copy, setCopy] = useState<'copied' | 'manual'>()
   const portal = useRef<HTMLDivElement>(null)
-  const serialized = JSON.stringify(options, null, 2)
   function change(patch: Partial<Options>) {
     setOptions(current => ({ ...current, ...patch }))
-    setCopy(undefined)
   }
   const props = { t, options, dark, open: show }
   return (
@@ -200,27 +196,11 @@ function Primitives({ locale }: { locale: 'ru' | 'en' }) {
       <main lang={locale} style={themeVariables(initialThemes[dark ? 'dark' : 'light'], dark)}
         className={`min-h-dvh bg-page px-3 py-5 font-sans text-content sm:p-6 ${dark ? 'scheme-dark' : 'scheme-light'}`}>
         <div className="mx-auto grid max-w-7xl grid-cols-1 gap-4">
-          <header className="flex flex-wrap items-center justify-between gap-3">
-            <h1 className="text-2xl font-semibold tracking-tight">{t('primitives')}</h1>
-            <div className="flex flex-wrap items-center gap-2">
-              <Button className={tool} onClick={() => change(initialOptions)}>
-                <IconRefresh className="size-4" />{t('reset')}
-              </Button>
-              <Button className={tool} onClick={async () => {
-                try { await navigator.clipboard.writeText(serialized); setCopy('copied') }
-                catch { setCopy('manual') }
-              }}>
-                <IconCopy className="size-4" />{t(copy === 'copied' ? 'copied' : 'copyControls')}
-              </Button>
-              <Button className={tool} onClick={() => setDark(!dark)}>
-                {dark ? <IconSun className="size-4" /> : <IconMoon className="size-4" />}{t(dark ? 'light' : 'dark')}
-              </Button>
-            </div>
-          </header>
-          {copy === 'manual' && <label>{t('manual')}<textarea className="block w-full font-mono" readOnly value={serialized} onFocus={e => e.target.select()} /></label>}
+          <PreviewHeader title={t('primitives')} t={t} dark={dark} toggleTheme={() => setDark(!dark)}
+            reset={() => change(initialOptions)} settings={options} />
           <div className="flex flex-wrap items-end gap-3 rounded-lg border-card border-outline bg-surface p-4">
             <CommonSettings t={t} options={options} change={change} />
-            <Button className={tool} onClick={() => show('frame')}>
+            <Button className={previewTool} onClick={() => show('frame')}>
               <IconAdjustmentsHorizontal className="size-4" />{t('frame')}
             </Button>
             <p className="self-center text-sm text-muted lg:ms-auto">{t('columnHint')}</p>

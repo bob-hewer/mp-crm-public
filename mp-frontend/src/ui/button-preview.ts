@@ -1,4 +1,4 @@
-import { color as toneColor, colorName as toneName, type ThemeTokens, type Tone } from './order-theme'
+import { color as toneColor, colorName as toneName, subtleShade, type ThemeTokens, type Tone } from './order-theme'
 
 export const states = ['normal', 'hover', 'pressed'] as const
 export const layers = ['fill', 'stroke', 'ink'] as const
@@ -11,6 +11,7 @@ type Layer = typeof layers[number]
 type Radius = typeof radii[number]
 export type Recipe = {
   tone: Tone
+  strokeShade?: Tone['shade']
   radius: Radius
   width: number
   states: Record<State, Record<Layer, Paint>>
@@ -42,7 +43,7 @@ export function buttonDefaults(dark: boolean) {
     solid: recipe(tone, 0, [100, 90, 80], border, solidInk),
     outline: recipe(tone, 1, [0, 8, 16], [90, 100, 100], ink),
     soft: recipe(tone, 0, [12, 20, 28], border, ink),
-    subtle: recipe(tone, 1, [8, 16, 24], [30, 50, 70], ink),
+    subtle: { ...recipe(tone, 1, [8, 16, 24], [30, 50, 70], ink), strokeShade: subtleShade(dark) } satisfies Recipe,
     ghost: recipe(tone, 0, [0, 10, 20], border, ink),
     link: recipe(tone, 0, [0, 0, 0], border, [paint(100), paint(80), paint(65)]),
   }
@@ -54,7 +55,7 @@ export const variants = Object.keys(buttonDefaults(false)) as Variant[]
 
 export function buttonSettings(styles: ButtonStyles) {
   return variants.map(variant => {
-    const { tone, radius, width, states: values } = styles[variant]
+    const { tone, radius, width, states: values, strokeShade }: Recipe = styles[variant]
     const rows = states.map(state => {
       const row = layers.map(layer => {
         const { color, alpha } = values[state][layer]
@@ -62,7 +63,8 @@ export function buttonSettings(styles: ButtonStyles) {
       })
       return `${state}(${row.join(' ')})`
     })
-    return `${variant}: ${toneName(tone)} ${radius} ${width}px ${rows.join(' ')}`
+    const stroke = strokeShade ? ` strokeShade=${strokeShade}` : ''
+    return `${variant}: ${toneName(tone)} ${radius} ${width}px${stroke} ${rows.join(' ')}`
   }).join('\n')
 }
 
@@ -73,19 +75,21 @@ export const stateClasses = {
 } satisfies Record<State, string>
 
 // One set of tokens per variant. All sizes and interaction states share it.
-export function buttonVariables(recipe: Recipe): ThemeTokens {
+export function buttonVariables(recipe: Recipe, tone: Tone | 'content' = recipe.tone): ThemeTokens {
   const sources = {
     current: 'var(--color-accent)', surface: 'var(--color-surface)', text: 'var(--color-content)',
     white: 'var(--color-white)', black: 'var(--color-black)',
   }
+  const stroke = !recipe.strokeShade ? sources.current
+    : tone === 'content' ? 'var(--color-content-subtle)' : toneColor({ ...tone, shade: recipe.strokeShade })
   const tokens: ThemeTokens = {
-    '--color-accent': toneColor(recipe.tone),
+    '--color-accent': tone === 'content' ? 'var(--color-content)' : toneColor(tone),
     '--border-width-action': `${recipe.width}px`,
   }
   for (const state of states) {
     for (const layer of layers) {
       const paint = recipe.states[state][layer]
-      tokens[`--color-action-${state}-${layer}`] = sources[paint.color]
+      tokens[`--color-action-${state}-${layer}`] = layer === 'stroke' && paint.color === 'current' ? stroke : sources[paint.color]
       tokens[`--opacity-action-${state}-${layer}`] = `${paint.alpha}%`
     }
   }

@@ -1,5 +1,5 @@
-import { buttonDefaults, buttonVariables, radii, states, stateClasses, type Variant } from './button-preview'
-import { controlSizeClasses, controlSizes } from './control-size'
+import { buttonDefaults, buttonVariables, radii, states, stateClasses, type State, type Variant } from './button-preview'
+import { controlSizeClasses, controlSizes, type CompactSize } from './control-size'
 import { color, type Tone, type widths } from './order-theme'
 import type { TextSize } from './typography'
 
@@ -29,17 +29,27 @@ const recipes = { light: buttonDefaults(false), dark: buttonDefaults(true) }
 const hover = 'hover:bg-action-hover-fill/(--opacity-action-hover-fill) hover:border-action-hover-stroke/(--opacity-action-hover-stroke) hover:text-action-hover-ink/(--opacity-action-hover-ink)'
 const active = 'active:bg-action-pressed-fill/(--opacity-action-pressed-fill) active:border-action-pressed-stroke/(--opacity-action-pressed-stroke) active:text-action-pressed-ink/(--opacity-action-pressed-ink)'
 
-export function controlProps(appearance: ControlAppearance | ControlAppearance<Variant>, kind: 'button' | 'input' | 'control' = 'control') {
-  const { size, fontSize, radius, variant, dark, border } = appearance
+type Kind = 'button' | 'input' | 'control'
+
+export function controlProps(appearance: ControlAppearance<Variant | 'none'>, kind: Kind = 'control') {
+  const frame = controlFrame(appearance, kind)
+  const link = appearance.variant === 'link' ? 'underline underline-offset-2' : ''
+  const size = controlSizeClasses(appearance.size, appearance.fontSize, false)
+  return { ...frame, className: `${frame.className} ${size} ${link}` }
+}
+
+export function controlFrame(
+  appearance: Omit<ControlAppearance<Variant | 'none'>, 'size' | 'fontSize'>,
+  kind: Kind,
+  preview: State | 'auto' = 'auto',
+) {
+  const { radius, variant, dark, border } = appearance
   const plain = variant === 'none'
   const recipe = recipes[dark ? 'dark' : 'light'][plain ? 'ghost' : variant]
-  const style = buttonVariables(recipe)
   const button = kind === 'button'
   const tone = appearance.tone ?? (button ? 'accent' : 'content')
-  if (appearance.tone && tone !== 'accent') {
-    style['--color-accent'] = tone === 'content' ? 'var(--color-content)' : color(tone)
-  }
-  const stroke = button ? 'var(--color-accent)' : border.tone ? color(border.tone) : 'var(--color-control-border)'
+  const style = buttonVariables(recipe, !appearance.tone || tone === 'accent' ? recipe.tone : tone)
+  const stroke = border.tone ? color(border.tone) : 'var(--color-control-border)'
   if (border.width !== undefined) style['--border-width-action'] = `${border.width}px`
   for (const state of states) {
     if (variant === 'solid' && tone !== 'accent') {
@@ -51,16 +61,15 @@ export function controlProps(appearance: ControlAppearance | ControlAppearance<V
       style[`--color-action-${state}-fill`] = 'var(--color-content)'
       style[`--color-action-${state}-ink`] = 'var(--color-content)'
     }
-    style[`--color-action-${state}-stroke`] = stroke
+    if (!button) style[`--color-action-${state}-stroke`] = stroke
     style[`--opacity-action-${state}-stroke`] = button ? '100%' : `${border.alpha ?? 100}%`
   }
   const className = [
     'inline-flex shrink-0 items-center border-action leading-tight focus-visible:outline-none',
     'disabled:cursor-not-allowed disabled:opacity-50',
-    controlSizeClasses(size, fontSize, false), radius, lines[border.line], stateClasses.normal,
-    plain ? '' : hover,
-    plain || kind === 'input' ? '' : active,
-    variant === 'link' ? 'underline underline-offset-2' : '',
+    radius, lines[border.line], stateClasses[preview === 'auto' ? 'normal' : preview],
+    plain || preview !== 'auto' ? '' : hover,
+    plain || preview !== 'auto' || kind === 'input' ? '' : active,
   ].join(' ')
   return { className, style }
 }
@@ -71,6 +80,7 @@ export const minimumHeight = {
 }
 
 const icons = {
+  '2xs': 'size-icon-2xs',
   xs: 'size-icon-xs', sm: 'size-icon-sm', md: 'size-icon-md', lg: 'size-icon-lg', xl: 'size-icon-xl',
   '2xl': 'size-icon-2xl', '3xl': 'size-icon-3xl', '4xl': 'size-icon-4xl', '5xl': 'size-icon-5xl',
 }
@@ -79,7 +89,7 @@ const squares = {
   '2xl': 'size-control-2xl', '3xl': 'size-control-3xl', '4xl': 'size-control-4xl', '5xl': 'size-control-5xl',
 }
 
-export function iconClass(size: TextSize) {
+export function iconClass(size: CompactSize) {
   return `${icons[size]} shrink-0`
 }
 

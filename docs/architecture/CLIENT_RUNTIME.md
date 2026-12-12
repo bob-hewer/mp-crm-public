@@ -36,19 +36,23 @@ Changes apply in both modes. The panel retains its own sizing. Selecting Large s
 
 **Control primitives.** The [Primitives story](../../mp-frontend/src/ui/Primitives.stories.tsx) compares the Base UI controls in both themes. Size, text size, radius and border settings apply across the sample. Auto follows the control size or variant defaults. Open a column heading to change icons, actions, arrows or group segments. Copy exports the local options as JSON. These experiments stay in Storybook.
 
-The [appearance adapter](../../mp-frontend/src/ui/control-appearance.ts) supplies the following variants for standalone controls and group segments.
+Preview blocks and order cards use the Tailwind `rounded-lg` radius (8px at the standard root size). The [appearance adapter](../../mp-frontend/src/ui/control-appearance.ts) supplies the following variants for standalone controls and group segments.
 
 | Primitives | Variants |
 | --- | --- |
-| Button and Toggle | solid, outline, soft, subtle, ghost, link |
+| Button, Toggle, Pill and Badge | solid, outline, soft, subtle, ghost, link |
 | Input, Monaco, Select, Combobox, Number, Textarea and the group frame | outline, soft, subtle, ghost, none |
 | Checkbox, Radio and Switch | ghost, none |
 
-The Base UI Toggle shares button sizing, adornments and loading behavior. Its pressed state persists until the next activation. Focus preserves the resting fill and border. Input and Monaco change fill on hover only. Control borders default to shade 300 of the text palette in light mode and shade 600 in dark mode. Select and Combobox popups use the surface border in light mode and shade 800 of the text palette in dark mode. Button borders always follow the button tone. Checkbox, radio and switch indicators use the accent by default and keep their labels in the text color.
+The Base UI Toggle shares button sizing, adornments and loading behavior. Its pressed state persists until the next activation. Focus preserves the resting fill and border. Input and Monaco change fill on hover only. Control borders default to shade 300 of the text palette in light mode and shade 600 in dark mode. Select and Combobox popups use the surface border in light mode and shade 800 of the text palette in dark mode. Button and tag borders follow their palette. The subtle variant fixes the border at shade 500 in light mode and 600 in dark mode, independently of the selected shade. Checkbox, radio and switch indicators use the accent by default and keep their labels in the text color.
 
 A [group](../../mp-frontend/src/ui/ControlGroup.tsx) owns the outer border, height and corners. Segments can mix control types, variants and tones. Grouped buttons default to the group tone. A choice segment following an unsupported row uses ghost.
 
 [MonacoInput](../../mp-frontend/src/ui/MonacoInput.tsx) shares the input frame, adornments and single-line height. The editor and worker load locally on demand. Monaco reads the computed Tailwind font metrics for its pixel-based layout and draws its caret in the inherited text color. It grows and shrinks with visual lines, including soft wraps, Enter and pasted line breaks. Group segments stretch together to fit the tallest control. Tab moves focus.
+
+**Tags.** [Tag](../../mp-frontend/src/ui/Tag.tsx) supports two shapes. Pill uses `rounded-full` and Badge defaults to `rounded-md`. Both default to the compact `2xs` size (20px tall, 11px text and 12px icons). The remaining sizes use the shared control scale. A tag can show a leading Base UI avatar with initials as a fallback, icons and independent actions on either side. Passing `onClick` adds a keyboard-accessible Base UI button over the same frame. The side actions are sibling buttons, so activating one never triggers the tag.
+
+The [Tags story](../../mp-frontend/src/ui/Tags.stories.tsx) compares both shapes across all Tailwind palettes. Options apply to both matrices. Select a row name to override its shade, badge radius or border. The state selector previews hover and press without pointer interaction. Clicks display the action below the tables. Copy exports the shared options and row overrides as JSON.
 
 **Theme documents.** The [browser client](../../mp-frontend/src/theme.ts) reads the shared and personal documents together. The [format adapter](../../mp-frontend/src/ui/theme-settings.ts) translates version 1 values to the settings used by the order preview. The standalone preview keeps its local state and makes no requests. The client does not yet load a theme on sign-in.
 

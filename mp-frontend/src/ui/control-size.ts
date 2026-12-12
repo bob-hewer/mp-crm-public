@@ -6,8 +6,11 @@ export const controlMetrics = ['height', 'font', 'padding', 'icon', 'gap'] as co
 type ControlDimensions = Record<typeof controlMetrics[number], number>
 export type ControlScale = Record<TextSize, ControlDimensions>
 
+export type CompactSize = '2xs' | TextSize
+
 // Keep utilities static for Tailwind's source scanner.
 const controlClasses = {
+  '2xs': 'h-control-2xs px-inset-2xs gap-gutter-2xs',
   'xs': 'h-control-xs px-inset-xs gap-gutter-xs',
   'sm': 'h-control-sm px-inset-sm gap-gutter-sm',
   'md': 'h-control-md px-inset-md gap-gutter-md',
@@ -17,9 +20,10 @@ const controlClasses = {
   '3xl': 'h-control-3xl px-inset-3xl gap-gutter-3xl',
   '4xl': 'h-control-4xl px-inset-4xl gap-gutter-4xl',
   '5xl': 'h-control-5xl px-inset-5xl gap-gutter-5xl',
-} satisfies Record<TextSize, string>
+} satisfies Record<CompactSize, string>
 
 const descendantIcons = {
+  '2xs': '[&_svg]:size-icon-2xs',
   'xs': '[&_svg]:size-icon-xs',
   'sm': '[&_svg]:size-icon-sm',
   'md': '[&_svg]:size-icon-md',
@@ -29,10 +33,11 @@ const descendantIcons = {
   '3xl': '[&_svg]:size-icon-3xl',
   '4xl': '[&_svg]:size-icon-4xl',
   '5xl': '[&_svg]:size-icon-5xl',
-} satisfies Record<TextSize, string>
+} satisfies Record<CompactSize, string>
 
-export function controlSizeClasses(size: TextSize, fontSize: TextSize = size, defaultIcons = true) {
-  return [controlClasses[size], textSize[fontSize], defaultIcons && descendantIcons[size]].filter(Boolean).join(' ')
+export function controlSizeClasses(size: CompactSize, fontSize: CompactSize = size, defaultIcons = true) {
+  const font = fontSize === '2xs' ? 'text-11px' : textSize[fontSize]
+  return [controlClasses[size], font, defaultIcons && descendantIcons[size]].filter(Boolean).join(' ')
 }
 
 export function controlTokens(size: TextSize) {

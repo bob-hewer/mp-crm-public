@@ -58,5 +58,22 @@
   "columnHint": "Select a column heading to configure its controls.",
   "color": "Color",
   "accent": "Accent",
-  "monaco": "Monaco"
+  "monaco": "Monaco",
+  "tags": "Tags",
+  "pill": "Pill",
+  "badge": "Badge",
+  "tagSample": "Client",
+  "tagInitials": "AJ",
+  "tagLabel": "Tag text",
+  "avatar": "Avatar",
+  "clickable": "Clickable",
+  "allTags": "All tags",
+  "shade": "Shade",
+  "badgeRadius": "Badge radius",
+  "inheritTags": "Use shared settings",
+  "removeTag": "Remove tag",
+  "palettesCount": "palettes",
+  "previousColors": "Previous colors",
+  "nextColors": "Next colors",
+  "tagHint": "Select a variant to edit its row in both tables."
 }

@@ -1,0 +1,65 @@
+import { render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { expect, it, vi } from 'vitest'
+import { Tag, type TagAppearance } from './Tag'
+import { states, variants } from './button-preview'
+import { controlProps, defaultAppearance } from './control-appearance'
+
+const appearance = { variant: 'subtle', dark: false, border: { line: 'solid' } } satisfies TagAppearance
+
+it.each(['badge', 'pill'] as const)('keeps the %s frame when adding a keyboard action', async shape => {
+  const user = userEvent.setup()
+  const onClick = vi.fn()
+  const props = { shape, label: 'Client', appearance }
+  const { container, rerender } = render(<Tag {...props} />)
+  const frame = container.firstElementChild!
+  const classes = frame.className
+  expect(frame).toHaveClass('h-control-2xs', 'text-11px', shape === 'pill' ? 'rounded-full' : 'rounded-md')
+  expect(screen.queryByRole('button')).toBeNull()
+  rerender(<Tag {...props} onClick={onClick} />)
+  expect(container.firstElementChild?.className).toBe(classes)
+  await user.tab()
+  expect(screen.getByRole('button', { name: 'Client' })).toHaveFocus()
+  await user.keyboard('{Enter} ')
+  expect(onClick).toHaveBeenCalledTimes(2)
+})
+
+it('keeps avatar, both icons and both actions independent of the tag click', async () => {
+  const user = userEvent.setup()
+  const open = vi.fn()
+  const pin = vi.fn()
+  const remove = vi.fn()
+  const { container } = render(
+    <Tag shape="pill" label="Alex" appearance={appearance} onClick={open} avatar={{ initials: 'AJ' }}
+      leading={<svg />} trailing={<svg />}
+      leadingAction={{ label: 'Pin', icon: <svg />, onClick: pin }}
+      trailingAction={{ label: 'Remove', icon: <svg />, onClick: remove }} />,
+  )
+  expect(await screen.findByText('AJ')).toBeInTheDocument()
+  expect(container.querySelectorAll('svg')).toHaveLength(4)
+  expect(container.querySelector('button button')).toBeNull()
+  await user.click(screen.getByRole('button', { name: 'Pin' }))
+  await user.click(screen.getByRole('button', { name: 'Remove' }))
+  expect(pin).toHaveBeenCalledOnce()
+  expect(remove).toHaveBeenCalledOnce()
+  expect(open).not.toHaveBeenCalled()
+  await user.click(screen.getByRole('button', { name: 'Alex' }))
+  expect(open).toHaveBeenCalledOnce()
+})
+
+it.each([false, true])('shares button colors across variants and fixes the subtle shade in dark=%s', dark => {
+  const tone = { palette: 'teal', shade: '800' } as const
+  const { container, rerender } = render(<Tag shape="badge" label="Client" appearance={appearance} />)
+  for (const variant of variants) {
+    const look = { ...defaultAppearance, variant, dark, tone }
+    rerender(<Tag shape="badge" label="Client" appearance={look} />)
+    const style = (container.firstElementChild as HTMLElement).style
+    const button = controlProps(look, 'button')
+    for (const state of states) {
+      const stroke = `--color-action-${state}-stroke` as const
+      expect(style.getPropertyValue(stroke)).toBe(button.style[stroke])
+      expect(style.getPropertyValue(stroke)).toBe(variant === 'subtle'
+        ? `var(--color-teal-${dark ? '600' : '500'})` : 'var(--color-accent)')
+    }
+  }
+})

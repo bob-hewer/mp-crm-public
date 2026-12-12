@@ -10,7 +10,7 @@ import { TonePicker } from './TonePicker'
 type Editor = { t: Labels; options: Options; change: (patch: Partial<Options>) => void }
 const field = 'min-w-0 cursor-pointer rounded-md border border-current/20 bg-transparent px-2 py-1.5 text-sm font-medium'
 
-function PickOne<T extends string>({ label, value, items, display, select }: {
+export function PickOne<T extends string>({ label, value, items, display, select }: {
   label: string
   value: T
   items: readonly T[]

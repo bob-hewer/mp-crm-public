@@ -58,5 +58,22 @@
   "columnHint": "Нажмите на заголовок столбца, чтобы настроить контрол.",
   "color": "Цвет",
   "accent": "Акцент",
-  "monaco": "Monaco"
+  "monaco": "Monaco",
+  "tags": "Теги",
+  "pill": "Pill",
+  "badge": "Badge",
+  "tagSample": "Клиент",
+  "tagInitials": "АЖ",
+  "tagLabel": "Текст тега",
+  "avatar": "Аватар",
+  "clickable": "По клику",
+  "allTags": "Все теги",
+  "shade": "Оттенок",
+  "badgeRadius": "Радиус Badge",
+  "inheritTags": "Вернуть общие настройки",
+  "removeTag": "Убрать тег",
+  "palettesCount": "палитр",
+  "previousColors": "Предыдущие цвета",
+  "nextColors": "Следующие цвета",
+  "tagHint": "Нажмите на название варианта, чтобы настроить строку сразу в обеих таблицах."
 }
