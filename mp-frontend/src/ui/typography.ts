@@ -93,7 +93,7 @@ export const textStyles = {
   small: style('xs', 400),
   numbers: regular,
   del: regular,
-  mark: style('md', 400, 1.25),
+  mark: regular,
 }
 export type TextRole = keyof typeof textStyles
 

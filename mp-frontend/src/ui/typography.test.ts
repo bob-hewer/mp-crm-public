@@ -9,7 +9,7 @@ it.each([
   ['strong', 'font-medium'],
   ['code', 'font-medium'],
   ['link', 'font-medium'],
-  ['mark', 'font-normal'],
+  ['mark', 'font-light'],
 ] as const)('uses the compact medium scale for %s', (role, weight) => {
   expect(textClasses(role).split(' ')).toEqual(expect.arrayContaining(['text-base', 'leading-tight', weight]))
 })
