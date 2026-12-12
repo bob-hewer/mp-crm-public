@@ -213,13 +213,17 @@ function OrderPreview({ locale }: { locale: 'ru' | 'en' }) {
   const font = fonts.find(font => font.name === family)?.family
   const text = (role: TextRole) => classes(role, draft[role])
   const surface = dark ? 'bg-slate-900 border-slate-700' : 'bg-white border-slate-200'
-  const card = `min-w-0 rounded-2xl p-5 bg-(--order-surface) border-(length:--order-border-width) border-(--order-border) ${theme.elevation} shadow-(color:--order-shadow)`
-  const muted = 'text-(color:--order-muted)'
+  const card = `min-w-0 rounded-2xl p-5 bg-surface border-card border-outline ${theme.elevation} shadow-elevation/(--opacity-elevation)`
+  const muted = 'text-muted'
+  const sampleTokens = {
+    ...scaleVariables(scale),
+    '--font-sans--font-variation-settings': preview.lowercaseHeight === undefined ? 'normal' : `"YTLC" ${preview.lowercaseHeight}`,
+  }
 
   return (
     <div lang={locale} style={themeVariables(theme)}
-      className={`min-h-dvh bg-(--order-page) text-(color:--order-text) ${dark ? 'scheme-dark' : 'scheme-light'}`}>
-      <div style={scaleVariables(scale)} className="mx-auto max-w-6xl px-3 pb-12 sm:px-6">
+      className={`min-h-dvh bg-page text-content ${dark ? 'scheme-dark' : 'scheme-light'}`}>
+      <div style={sampleTokens} className="mx-auto max-w-6xl px-3 pb-12 font-sans sm:px-6">
         <header className="flex flex-wrap items-center justify-between gap-2 py-4 text-sm">
           <span className={muted}>{t('details')}</span>
           <button onClick={() => setDark(!dark)}
@@ -228,10 +232,7 @@ function OrderPreview({ locale }: { locale: 'ru' | 'en' }) {
             {t(dark ? 'light' : 'dark')}
           </button>
         </header>
-        <main className={`@container grid wrap-anywhere ${font} ${gaps[gap]}`}
-          style={{
-            fontVariationSettings: preview.lowercaseHeight === undefined ? 'normal' : `"YTLC" ${preview.lowercaseHeight}`,
-          }}>
+        <main className={`@container grid wrap-anywhere ${font} ${gaps[gap]}`}>
           <div className="flex flex-wrap items-center gap-3">
             <h1 className={text('h1')}>{t('order')}</h1>
             <span className={`${text('small')} rounded-full bg-teal-500/15 px-3 py-1 ${dark ? 'text-teal-300' : 'text-teal-800'}`}>
@@ -262,15 +263,16 @@ function OrderPreview({ locale }: { locale: 'ru' | 'en' }) {
             </div>
             <div className="overflow-auto">
               <table className="w-full text-left">
-                <thead className={`${text('small')} ${muted}`}>
-                  <tr className="[&>th]:py-2 [&>th]:font-[weight:inherit]">
-                    <th>{t('product')}</th><th className="text-center">{t('qty')}</th>
-                    <th className="text-right">{t('amount')}</th>
+                <thead className={muted}>
+                  <tr className="[&>th]:py-2">
+                    <th className={text('small')}>{t('product')}</th>
+                    <th className={`${text('small')} text-center`}>{t('qty')}</th>
+                    <th className={`${text('small')} text-right`}>{t('amount')}</th>
                   </tr>
                 </thead>
                 <tbody>
                   {products.map(([name, count, amount]) => (
-                    <tr key={name} className="border-t-(length:--order-divider-width) border-t-(--order-divider) [&>td]:py-2.5">
+                    <tr key={name} className="border-t-rule border-t-divider [&>td]:py-2.5">
                       <td className={text('body')}>{t(name)}</td>
                       <td className={`${text('numbers')} px-3 text-center`}>{count}</td>
                       <td className={`${text('numbers')} text-right whitespace-nowrap`}>{amount}</td>
@@ -282,7 +284,7 @@ function OrderPreview({ locale }: { locale: 'ru' | 'en' }) {
           </section>
           <div className={`grid gap-x-4 @2xl:grid-cols-2 ${gaps[gap]}`}>
             <section className={`${card} grid content-start gap-2`}>
-              <h5 className={`${text('h5')} flex items-center gap-2`}><IconTruck size={20} />{t('delivery')}</h5>
+              <h5 className={`${text('h5')} flex items-center gap-2`}><IconTruck className="size-5" />{t('delivery')}</h5>
               <p className={text('body')}>{t('address')}</p>
               <del className={`${text('del')} ${muted}`}>{t('before')}</del>
               <strong className={text('strong')}>{t('after')}</strong>

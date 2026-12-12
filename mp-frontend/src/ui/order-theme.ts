@@ -1,6 +1,3 @@
-import colors from 'tailwindcss/colors'
-import type { CSSProperties } from 'react'
-
 export const palettes = ['slate', 'gray', 'zinc', 'neutral', 'stone', 'mauve', 'olive', 'mist', 'taupe'] as const
 export const buttonPalettes = [
   'red', 'orange', 'amber', 'yellow', 'lime', 'green', 'emerald', 'teal', 'cyan', 'sky',
@@ -40,21 +37,24 @@ export function colorName({ palette, shade }: Tone) {
   return shade === 'white' || shade === 'black' ? shade : `${palette}-${shade}`
 }
 
-export function color({ palette, shade }: Tone) {
-  return shade === 'white' || shade === 'black' ? colors[shade] : colors[palette][shade]
+export function color(tone: Tone) {
+  return `var(--color-${colorName(tone)})`
 }
 
-export function themeVariables(theme: Theme): CSSProperties & Record<`--order-${string}`, string> {
+export type ThemeTokens = Record<`--${'color' | 'border-width' | 'opacity'}-${string}`, string>
+
+export function themeVariables(theme: Theme): ThemeTokens {
   return {
-    '--order-page': color(theme.page),
-    '--order-surface': color(theme.surface),
-    '--order-text': color(theme.text),
-    '--order-muted': color(theme.muted),
-    '--order-border': color(theme.border),
-    '--order-border-width': `${theme.borderWidth}px`,
-    '--order-divider': color(theme.divider),
-    '--order-divider-width': `${theme.dividerWidth}px`,
-    '--order-shadow': `color-mix(in srgb, ${color(theme.shadow)} ${theme.alpha}%, transparent)`,
+    '--color-page': color(theme.page),
+    '--color-surface': color(theme.surface),
+    '--color-content': color(theme.text),
+    '--color-muted': color(theme.muted),
+    '--color-outline': color(theme.border),
+    '--color-divider': color(theme.divider),
+    '--border-width-card': `${theme.borderWidth}px`,
+    '--border-width-rule': `${theme.dividerWidth}px`,
+    '--color-elevation': color(theme.shadow),
+    '--opacity-elevation': `${theme.alpha}%`,
   }
 }
 

@@ -58,3 +58,14 @@ it('steps all roles through named sizes while preserving independent edits and l
     expect(Object.values(result.current.draft).every(style => style.size === (direction === 1 ? '5xl' : 'xs'))).toBe(true)
   }
 })
+
+it('uses named Tailwind utilities for intermediate sizes and custom spacing', () => {
+  const { result } = renderHook(() => useTypePreview('ru'))
+  act(() => {
+    result.current.update('body', 'size', '15px')
+    result.current.update('body', 'leading', '1.1')
+    result.current.update('body', 'tracking', '0.01')
+    result.current.update('body', 'words', '0.15')
+  })
+  expect(result.current.settings).toContain('body (15px): text-15px font-normal leading-compact tracking-open words-widest')
+})

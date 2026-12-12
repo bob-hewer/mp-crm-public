@@ -10,23 +10,26 @@ const selectClass = 'mt-1 w-full rounded-md border border-slate-300 bg-white p-2
 function TypeScale({ locale }: { locale: 'ru' | 'en' }) {
   const [active, setActive] = useState<Role>('body')
   const { t, label, family, draft, gap, changeGap, update, reset, settings, copySettings, copyState } = useTypePreview(locale)
-  const samples = (side: 'base' | 'draft') => ({
-    h1: <h1>{t('h1')}</h1>,
-    h2: <h2>{t('h2')}</h2>,
-    h3: <h3>{t('h3')}</h3>,
-    h4: <h4>{t('h4')}</h4>,
-    h5: <h5>{t('h5')}</h5>,
-    h6: <h6>{t('h6')}</h6>,
-    body: <p>{t('paragraph')}</p>,
-    strong: <strong className="[font-weight:inherit]">{t('important')}</strong>,
-    em: <em>{t('note')}</em>,
-    code: <code className="font-[family-name:inherit]">CRM-2048 / order_id = 1024</code>,
-    link: <a href={'#' + side + '-h2'} className="text-blue-700 hover:text-blue-900">{t('action')}</a>,
-    small: <small className="text-[length:inherit] text-slate-600">{t('time')}</small>,
-    numbers: <p>11 111,11 ₽<br />78 904,60 ₽</p>,
-    del: <del className="text-slate-600">{t('old')}</del>,
-    mark: <mark className="bg-amber-100 text-inherit">{t('highlight')}</mark>,
-  })
+  const samples = (side: 'base' | 'draft', scale: typeof draft) => {
+    const text = (role: Role) => classes(role, scale[role])
+    return {
+      h1: <h1 className={text('h1')}>{t('h1')}</h1>,
+      h2: <h2 className={text('h2')}>{t('h2')}</h2>,
+      h3: <h3 className={text('h3')}>{t('h3')}</h3>,
+      h4: <h4 className={text('h4')}>{t('h4')}</h4>,
+      h5: <h5 className={text('h5')}>{t('h5')}</h5>,
+      h6: <h6 className={text('h6')}>{t('h6')}</h6>,
+      body: <p className={text('body')}>{t('paragraph')}</p>,
+      strong: <strong className={`${text('strong')} block`}>{t('important')}</strong>,
+      em: <em className={`${text('em')} block`}>{t('note')}</em>,
+      code: <code className={`${text('code')} block`}>CRM-2048 / order_id = 1024</code>,
+      link: <a href={'#' + side + '-h2'} className={`${text('link')} text-blue-700 hover:text-blue-900`}>{t('action')}</a>,
+      small: <small className={`${text('small')} block text-slate-600`}>{t('time')}</small>,
+      numbers: <p className={text('numbers')}>11 111,11 ₽<br />78 904,60 ₽</p>,
+      del: <del className={`${text('del')} text-slate-600`}>{t('old')}</del>,
+      mark: <mark className={`${text('mark')} bg-amber-100 text-inherit`}>{t('highlight')}</mark>,
+    }
+  }
   function chooseRole(role: Role) {
     setActive(role)
     document.getElementById('draft-' + role)?.scrollIntoView({ block: 'center' })
@@ -87,7 +90,7 @@ function TypeScale({ locale }: { locale: 'ru' | 'en' }) {
           {(['base', 'draft'] as const).map(side => {
             const editable = side === 'draft'
             const scale = editable ? draft : initial
-            const examples = samples(side)
+            const examples = samples(side, scale)
             return (
               <section key={side} className="min-w-0 rounded-xl border border-slate-200 bg-white p-4 last:order-first sm:p-6 md:last:order-none">
                 <div className="mb-4 border-b border-slate-200 pb-3 font-semibold">{t(side)}</div>
@@ -107,7 +110,7 @@ function TypeScale({ locale }: { locale: 'ru' | 'en' }) {
                           ) : label(role)}
                           <span className="font-mono">{sizeLabel(value.size)} / {value.leading} · {value.weight}</span>
                         </div>
-                        <div className={`${classes(role, value)} wrap-anywhere [&>strong]:block [&>small]:block [&>em]:block [&>code]:block`}>
+                        <div className="wrap-anywhere">
                           {examples[role]}
                         </div>
                       </div>

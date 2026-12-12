@@ -12,10 +12,11 @@ it('exports the same independent color and line settings used by the preview', (
   }
   const dark: Theme = { ...initialThemes.dark, page: { palette: 'zinc', shade: 'black' } }
   const vars = themeVariables(light)
-  expect(vars['--order-page']).toBe(color(light.page))
-  expect(vars['--order-border-width']).toBe('0px')
-  expect(vars['--order-divider-width']).toBe('2px')
-  expect(vars['--order-shadow']).toContain('35%')
+  expect(vars['--color-page']).toBe(color(light.page))
+  expect(vars['--border-width-card']).toBe('0px')
+  expect(vars['--border-width-rule']).toBe('2px')
+  expect(vars['--color-elevation']).toBe('var(--color-black)')
+  expect(vars['--opacity-elevation']).toBe('35%')
   const [day, night] = exportThemes({ light, dark }).split('\n\n')
   expect(day).toContain('[light]\npage: bg-mist-100')
   expect(day).toContain('border: 0px slate-200')

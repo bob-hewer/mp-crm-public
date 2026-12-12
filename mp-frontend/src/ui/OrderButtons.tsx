@@ -2,14 +2,14 @@ import { Button } from '@base-ui/react/button'
 import { Input } from '@base-ui/react/input'
 import { Select } from '@base-ui/react/select'
 import { IconChevronDown, IconPlus } from '@tabler/icons-react'
-import { controlClasses, controlSizes, controlTokens, scaleVariables, type ControlScale } from './control-size'
+import { controlClasses, controlSizes, scaleVariables, type ControlScale } from './control-size'
 import { TonePicker } from './TonePicker'
 import { useRef, useState } from 'react'
 import {
-  layers, paintColor, paints, radii, states, variants,
+  buttonVariables, layers, paints, radii, stateClasses, states, variants,
   type ButtonStyles, type Recipe, type State, type Variant,
 } from './button-preview'
-import { buttonPalettes, color, widths } from './order-theme'
+import { buttonPalettes, widths } from './order-theme'
 import type { useTypePreview } from './type-preview'
 import { textMetrics, textSize, type TextSize } from './typography'
 
@@ -27,18 +27,11 @@ function Example({ variant, recipe, size, mode, preview }: {
   const [hover, setHover] = useState(false)
   const [pressed, setPressed] = useState(false)
   const state = mode === 'auto' ? (pressed ? 'pressed' : hover ? 'hover' : 'normal') : mode
-  const values = recipe.states[state]
   return (
     <Button type="button" aria-label={`${variant} ${size} · ${preview.t('buttonLabel')}`}
       className={`inline-flex cursor-pointer items-center justify-center whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2
-        ${recipe.radius} ${controlClasses[size]} ${textSize[size]} ${textMetrics('strong', preview.draft.strong)}
+        border-action ${stateClasses[state]} ${recipe.radius} ${controlClasses[size]} ${textSize[size]} ${textMetrics('strong', preview.draft.strong)}
         ${variant === 'link' ? 'underline underline-offset-2' : ''}`}
-      style={{
-        borderWidth: recipe.width,
-        backgroundColor: paintColor(recipe.tone, values.fill),
-        color: paintColor(recipe.tone, values.ink),
-        borderColor: paintColor(recipe.tone, values.stroke),
-      }}
       onPointerEnter={event => setHover(event.pointerType !== 'touch')}
       onPointerLeave={() => { setHover(false); setPressed(false) }}
       onPointerDown={event => setPressed(event.button === 0)}
@@ -85,7 +78,7 @@ export function OrderButtons({ preview, styles, edit }: {
       </div>
       <div className="overflow-auto">
         <table className="w-full text-center">
-          <thead className="text-xs text-(color:--order-muted)">
+          <thead className="text-xs text-muted">
             <tr>
               <th className="text-left">{t('buttonVariant')}</th>
               {visible.map(size => <th key={size} className="py-2">{size}</th>)}
@@ -93,11 +86,11 @@ export function OrderButtons({ preview, styles, edit }: {
           </thead>
           <tbody>
             {variants.map(variant => (
-              <tr key={variant} className="border-t-(length:--order-divider-width) border-t-(--order-divider)">
-                <th scope="row" className="sticky left-0 bg-(--order-surface) pe-3 text-left">
+              <tr key={variant} style={buttonVariables(styles[variant])} className="border-t-rule border-t-divider">
+                <th scope="row" className="sticky left-0 bg-surface pe-3 text-left">
                   <Button className="flex cursor-pointer items-center gap-2 py-2 text-sm font-medium hover:underline"
                     aria-label={`${t('editRow')} ${variant}`} onClick={() => edit(variant)}>
-                    <span className="size-3 rounded-full border border-current/15" style={{ backgroundColor: color(styles[variant].tone) }} />
+                    <span className="size-3 rounded-full border border-current/15 bg-accent" />
                     {variant}
                   </Button>
                 </th>
@@ -109,19 +102,19 @@ export function OrderButtons({ preview, styles, edit }: {
               </tr>
             ))}
             {(['inputLabel', 'selectLabel'] as const).map(kind => (
-              <tr key={kind} className="border-t-(length:--order-divider-width) border-t-(--order-divider)">
-                <th scope="row" className="sticky left-0 bg-(--order-surface) pe-3 text-left text-sm font-medium">
+              <tr key={kind} className="border-t-rule border-t-divider">
+                <th scope="row" className="sticky left-0 bg-surface pe-3 text-left text-sm font-medium">
                   {t(kind)}
                 </th>
                 {visible.map(size => {
                   const control = `${controlClasses[size]} ${textSize[size]} ${textMetrics('body', preview.draft.body)}
-                    rounded-md border border-(--order-border) bg-(--order-surface) focus-visible:outline-2 focus-visible:outline-offset-2`
+                    rounded-md border border-outline bg-surface focus-visible:outline-2 focus-visible:outline-offset-2`
                   const label = `${t(kind)} ${size}`
                   return (
                     <td key={size} className="px-2 py-2">
                       {kind === 'inputLabel' ? (
                         <Input aria-label={label} defaultValue="0482"
-                          className={control} style={{ width: `calc(5em + 2 * var(${controlTokens(size).padding}))` }} />
+                          size={8} className={control} />
                       ) : (
                         <Select.Root defaultValue="new" items={statuses}>
                           <Select.Trigger aria-label={label}
@@ -131,7 +124,7 @@ export function OrderButtons({ preview, styles, edit }: {
                           </Select.Trigger>
                           <Select.Portal container={portal}>
                             <Select.Positioner alignItemWithTrigger={false} sideOffset={4} className="z-10">
-                              <Select.Popup className="min-w-(--anchor-width) rounded-md border border-(--order-border) bg-(--order-surface) p-1 shadow-md">
+                              <Select.Popup className="min-w-(--anchor-width) rounded-md border border-outline bg-surface p-1 shadow-md">
                                 {Object.entries(statuses).map(([status, name]) => (
                                   <Select.Item key={status} value={status}
                                     className={`flex cursor-pointer items-center rounded ${controlClasses[size]} ${textSize[size]} data-highlighted:bg-current/10 data-selected:font-bold`}>
@@ -192,7 +185,7 @@ export function ButtonEditor({ preview, variant, choose, recipe, change }: {
         <fieldset key={state} className="mt-3 grid grid-cols-3 gap-2 border-t border-current/15 pt-2">
           <legend className="pe-2 text-sm font-semibold">
             <span className="me-3">{t(state)}</span>
-            <span style={scaleVariables(preview.scale, ['sm'])}>
+            <span style={{ ...scaleVariables(preview.scale, ['sm']), ...buttonVariables(recipe) }}>
               <Example variant={variant} recipe={recipe} size="sm" preview={preview} mode={state} />
             </span>
           </legend>

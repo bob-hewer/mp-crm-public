@@ -1,5 +1,4 @@
-import colors from 'tailwindcss/colors'
-import { color as toneColor, colorName as toneName, type Tone } from './order-theme'
+import { color as toneColor, colorName as toneName, type ThemeTokens, type Tone } from './order-theme'
 
 export const states = ['normal', 'hover', 'pressed'] as const
 export const layers = ['fill', 'stroke', 'ink'] as const
@@ -67,10 +66,28 @@ export function buttonSettings(styles: ButtonStyles) {
   }).join('\n')
 }
 
-export function paintColor(tone: Tone, value: Paint) {
+export const stateClasses = {
+  normal: 'bg-action-normal-fill/(--opacity-action-normal-fill) border-action-normal-stroke/(--opacity-action-normal-stroke) text-action-normal-ink/(--opacity-action-normal-ink)',
+  hover: 'bg-action-hover-fill/(--opacity-action-hover-fill) border-action-hover-stroke/(--opacity-action-hover-stroke) text-action-hover-ink/(--opacity-action-hover-ink)',
+  pressed: 'bg-action-pressed-fill/(--opacity-action-pressed-fill) border-action-pressed-stroke/(--opacity-action-pressed-stroke) text-action-pressed-ink/(--opacity-action-pressed-ink)',
+} satisfies Record<State, string>
+
+// One set of tokens per variant. All sizes and interaction states share it.
+export function buttonVariables(recipe: Recipe): ThemeTokens {
   const sources = {
-    current: toneColor(tone), surface: 'var(--order-surface)', text: 'var(--order-text)',
-    white: colors.white, black: colors.black,
+    current: 'var(--color-accent)', surface: 'var(--color-surface)', text: 'var(--color-content)',
+    white: 'var(--color-white)', black: 'var(--color-black)',
   }
-  return `color-mix(in srgb, ${sources[value.color]} ${value.alpha}%, transparent)`
+  const tokens: ThemeTokens = {
+    '--color-accent': toneColor(recipe.tone),
+    '--border-width-action': `${recipe.width}px`,
+  }
+  for (const state of states) {
+    for (const layer of layers) {
+      const paint = recipe.states[state][layer]
+      tokens[`--color-action-${state}-${layer}`] = sources[paint.color]
+      tokens[`--opacity-action-${state}-${layer}`] = `${paint.alpha}%`
+    }
+  }
+  return tokens
 }

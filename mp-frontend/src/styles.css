@@ -1,10 +1,80 @@
-@import "tailwindcss";
+/* The palette picker can select colors absent from static utility names. */
+@import "tailwindcss" theme(static);
 @import "@fontsource-variable/nunito-sans/ytlc.css";
 @import "@fontsource-variable/nunito-sans/ytlc-italic.css";
 
 @theme {
   --font-sans: "Nunito Sans Variable", ui-sans-serif, system-ui, sans-serif;
   --font-sans--font-variation-settings: "YTLC" 520;
+}
+
+@theme {
+  --font-onest: "Onest Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-commissioner: "Commissioner Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-geologica: "Geologica Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-rubik: "Rubik Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-montserrat: "Montserrat Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-ibm-plex-sans: "IBM Plex Sans Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-source-sans-3: "Source Sans 3 Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-mulish: "Mulish Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-golos-text: "Golos Text Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-inter: "Inter Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-manrope: "Manrope Variable", ui-sans-serif, system-ui, sans-serif;
+  --text-11px: 11px;
+  --text-13px: 13px;
+  --text-15px: 15px;
+  --text-22px: 22px;
+  --text-28px: 28px;
+  --text-32px: 32px;
+  --text-40px: 40px;
+  --leading-compact: 1.1;
+  --leading-heading: 1.2;
+  --leading-spacious: 1.75;
+  --tracking-near: -0.01em;
+  --tracking-open: 0.01em;
+  --word-spacing-tight: -0.05em;
+  --word-spacing-normal: 0em;
+  --word-spacing-wide: 0.05em;
+  --word-spacing-wider: 0.1em;
+  --word-spacing-widest: 0.15em;
+  --word-spacing-extra: 0.25em;
+}
+
+@utility words-* {
+  word-spacing: --value(--word-spacing-*);
+}
+
+@theme {
+  --color-page: var(--color-slate-100);
+  --color-surface: var(--color-white);
+  --color-content: var(--color-slate-950);
+  --color-muted: var(--color-slate-600);
+  --color-outline: var(--color-slate-200);
+  --color-divider: var(--color-slate-200);
+  --color-elevation: var(--color-black);
+  --opacity-elevation: 10%;
+  --border-width-card: 1px;
+  --border-width-rule: 1px;
+  --border-width-action: 0px;
+  --color-accent: var(--color-blue-700);
+  --color-action-normal-fill: var(--color-accent);
+  --opacity-action-normal-fill: 100%;
+  --color-action-normal-stroke: var(--color-accent);
+  --opacity-action-normal-stroke: 100%;
+  --color-action-normal-ink: var(--color-white);
+  --opacity-action-normal-ink: 100%;
+  --color-action-hover-fill: var(--color-accent);
+  --opacity-action-hover-fill: 100%;
+  --color-action-hover-stroke: var(--color-accent);
+  --opacity-action-hover-stroke: 100%;
+  --color-action-hover-ink: var(--color-white);
+  --opacity-action-hover-ink: 100%;
+  --color-action-pressed-fill: var(--color-accent);
+  --opacity-action-pressed-fill: 100%;
+  --color-action-pressed-stroke: var(--color-accent);
+  --opacity-action-pressed-stroke: 100%;
+  --color-action-pressed-ink: var(--color-white);
+  --opacity-action-pressed-ink: 100%;
 }
 
 /* Shared dimensions for single-line controls. */

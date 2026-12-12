@@ -10,10 +10,10 @@ import {
 
 // Intermediate sizes remain available for experiments without expanding the component API.
 export const sizes = {
-  '11px': 'text-[11px]', xs: textSize.xs, '13px': 'text-[13px]', sm: textSize.sm,
-  '15px': 'text-[15px]', md: textSize.md, lg: textSize.lg, xl: textSize.xl,
-  '22px': 'text-[22px]', '2xl': textSize['2xl'], '28px': 'text-[28px]', '3xl': textSize['3xl'],
-  '32px': 'text-[32px]', '4xl': textSize['4xl'], '40px': 'text-[40px]', '5xl': textSize['5xl'],
+  '11px': 'text-11px', xs: textSize.xs, '13px': 'text-13px', sm: textSize.sm,
+  '15px': 'text-15px', md: textSize.md, lg: textSize.lg, xl: textSize.xl,
+  '22px': 'text-22px', '2xl': textSize['2xl'], '28px': 'text-28px', '3xl': textSize['3xl'],
+  '32px': 'text-32px', '4xl': textSize['4xl'], '40px': 'text-40px', '5xl': textSize['5xl'],
 }
 const pixels = { xs: 12, sm: 14, md: 16, lg: 18, xl: 20, '2xl': 24, '3xl': 30, '4xl': 36, '5xl': 48 }
 export type Size = keyof typeof sizes

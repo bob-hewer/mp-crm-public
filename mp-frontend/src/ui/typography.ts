@@ -32,34 +32,34 @@ export const textWeight = {
 
 export const lineHeight = {
   1: 'leading-none',
-  1.1: 'leading-[1.1]',
-  1.2: 'leading-[1.2]',
+  1.1: 'leading-compact',
+  1.2: 'leading-heading',
   1.25: 'leading-tight',
   1.375: 'leading-snug',
   1.5: 'leading-normal',
   1.625: 'leading-relaxed',
-  1.75: 'leading-[1.75]',
+  1.75: 'leading-spacious',
   2: 'leading-loose',
 } as const
 
 export const letterSpacing = {
   [-0.05]: 'tracking-tighter',
   [-0.025]: 'tracking-tight',
-  [-0.01]: 'tracking-[-0.01em]',
+  [-0.01]: 'tracking-near',
   0: 'tracking-normal',
-  0.01: 'tracking-[0.01em]',
+  0.01: 'tracking-open',
   0.025: 'tracking-wide',
   0.05: 'tracking-wider',
   0.1: 'tracking-widest',
 } as const
 
 export const wordSpacing = {
-  [-0.05]: '[word-spacing:-0.05em]',
-  0: '[word-spacing:0em]',
-  0.05: '[word-spacing:0.05em]',
-  0.1: '[word-spacing:0.1em]',
-  0.15: '[word-spacing:0.15em]',
-  0.25: '[word-spacing:0.25em]',
+  [-0.05]: 'words-tight',
+  0: 'words-normal',
+  0.05: 'words-wide',
+  0.1: 'words-wider',
+  0.15: 'words-widest',
+  0.25: 'words-extra',
 } as const
 
 export type TextStyle = {
