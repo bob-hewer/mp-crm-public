@@ -288,6 +288,11 @@ type relationPlan struct {
 	submitted map[endpoint]endpoint
 }
 
+// Unlinking keeps both records. A future delete-on-unlink option would be
+// separate from cascading on record deletion. In either case the flag belongs
+// to the endpoint that would be deleted. Compare its active members on this
+// relation before and after the entire command, so replacing the last link
+// never triggers deletion while the old foreign key is temporarily clear.
 func (g *recordGraph) planRelations(edits ...records.MembershipEdit) (relationPlan, error) {
 	if err := g.checkRelationMutations(true); err != nil {
 		return relationPlan{}, err
