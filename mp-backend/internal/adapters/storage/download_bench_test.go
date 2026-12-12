@@ -24,7 +24,7 @@ func BenchmarkVerifiedLocalDownload(b *testing.B) {
 	if err != nil {
 		b.Fatal(err)
 	}
-	if err = d.Put(b.Context(), c.Config, objectKey, src); err != nil {
+	if err = d.Put(b.Context(), c.Config, objectKey, src, repo.file.Size); err != nil {
 		b.Fatal(err)
 	}
 	svc := storage.NewService(repo, d, nil)

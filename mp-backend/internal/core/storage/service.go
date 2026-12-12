@@ -12,12 +12,13 @@ import (
 	"sync"
 	"time"
 
+	"mpcrm/internal/core/fieldtypes"
 	"mpcrm/internal/core/records/identity"
 )
 
 const (
-	MaxFileSize     int64 = 100 << 20
-	transferTimeout       = 5 * time.Minute
+	DefaultUploadLimit int64 = 200 << 20
+	transferTimeout          = 5 * time.Minute
 )
 
 var (
@@ -28,21 +29,24 @@ var (
 )
 
 // Driver arguments are server-generated blob keys and private staging paths.
-// Implementations must honor cancellation and enforce MaxFileSize on reads.
+// The byte ceiling is the staged or recorded file size. Enforce it on reads
+// even when the provider reports a smaller length. A new upload policy must
+// never prevent verification or repair of previously accepted files.
 // Get returns the hexadecimal SHA-256 of the bytes successfully staged.
 // It reports local destination failures as ErrLocalStaging. Other transfer
 // failures can make the source unavailable for verification or repair.
 type Driver interface {
-	Put(context.Context, Config, string, string) error
-	Get(context.Context, Config, string, string) (string, error)
+	Put(context.Context, Config, string, string, int64) error
+	Get(context.Context, Config, string, string, int64) (string, error)
 	Probe(context.Context, Config) error
 }
 
 type Service struct {
-	repo   Repository
-	driver Driver
-	log    *log.Logger
-	now    func() time.Time
+	uploadLimit int64
+	repo        Repository
+	driver      Driver
+	log         *log.Logger
+	now         func() time.Time
 }
 
 func NewService(repo Repository, driver Driver, logger *log.Logger) *Service {
@@ -50,6 +54,23 @@ func NewService(repo Repository, driver Driver, logger *log.Logger) *Service {
 		logger = log.Default()
 	}
 	return &Service{repo: repo, driver: driver, log: logger, now: time.Now}
+}
+
+// WithUploadLimit configures new uploads in bytes. Zero keeps the default for
+// applications that construct a Config without reading environment settings.
+func (s Service) WithUploadLimit(limit int64) *Service {
+	if limit < 0 || limit > fieldtypes.MaxSafeInteger {
+		panic("invalid upload limit")
+	}
+	s.uploadLimit = limit
+	return &s
+}
+
+func (s *Service) UploadLimit() int64 {
+	if s.uploadLimit == 0 {
+		return DefaultUploadLimit
+	}
+	return s.uploadLimit
 }
 
 // cancelReader checks cancellation between upload chunks.
@@ -102,7 +123,7 @@ func (s *Service) Upload(ctx context.Context, purpose string, src io.Reader) (Fi
 	if err != nil {
 		return File{}, err
 	}
-	path, digest, size, err := stageUpload(ctx, src, MaxFileSize)
+	path, digest, size, err := stageUpload(ctx, src, s.UploadLimit())
 	if err != nil {
 		return File{}, err
 	}
@@ -110,9 +131,9 @@ func (s *Service) Upload(ctx context.Context, purpose string, src io.Reader) (Fi
 	f := File{ID: identity.New(), Purpose: purpose, SHA256: digest, Size: size, PrimaryID: a.PrimaryID, ReplicaID: a.ReplicaID}
 	key := blobKey(f)
 	var writes sync.WaitGroup
-	writes.Go(func() { f.PrimaryReady = s.put(ctx, a.PrimaryID, key, path) == nil })
+	writes.Go(func() { f.PrimaryReady = s.put(ctx, a.PrimaryID, key, path, size) == nil })
 	if a.ReplicaID != "" {
-		writes.Go(func() { f.ReplicaReady = s.put(ctx, a.ReplicaID, key, path) == nil })
+		writes.Go(func() { f.ReplicaReady = s.put(ctx, a.ReplicaID, key, path, size) == nil })
 	}
 	writes.Wait()
 	if err = ctx.Err(); err != nil {
@@ -142,14 +163,14 @@ func (s *Service) logMissing(purpose, id string) {
 	s.log.Printf("file storage: copy unavailable, repair queued (purpose=%s connection=%s)", purpose, id)
 }
 
-func (s *Service) put(ctx context.Context, id, key, path string) error {
+func (s *Service) put(ctx context.Context, id, key, path string, size int64) error {
 	ctx, cancel := context.WithTimeout(ctx, transferTimeout)
 	defer cancel()
 	c, err := s.repo.GetConnection(ctx, id)
 	if err != nil {
 		return err
 	}
-	return s.driver.Put(ctx, c.Config, key, path)
+	return s.driver.Put(ctx, c.Config, key, path, size)
 }
 
 // verifiedCopy returns a private file positioned at byte zero. A bad copy is
@@ -161,6 +182,9 @@ func (s *Service) verifiedCopy(ctx context.Context, f File, id string) (body *st
 	c, err := s.repo.GetConnection(ctx, id)
 	if err != nil {
 		return nil, false, err
+	}
+	if f.Size < 0 || f.Size > fieldtypes.MaxSafeInteger {
+		return nil, false, ErrInvalid
 	}
 	tmp, err := os.CreateTemp("", "mpcrm-download-*")
 	if err != nil {
@@ -175,7 +199,7 @@ func (s *Service) verifiedCopy(ctx context.Context, f File, id string) (body *st
 	if err = tmp.Close(); err != nil {
 		return nil, false, err
 	}
-	digest, err := s.driver.Get(ctx, c.Config, blobKey(f), name)
+	digest, err := s.driver.Get(ctx, c.Config, blobKey(f), name, f.Size)
 	if err != nil {
 		badCopy := ctx.Err() == nil && !errors.Is(err, ErrLocalStaging) &&
 			!errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded)
@@ -197,7 +221,7 @@ func (s *Service) verifiedCopy(ctx context.Context, f File, id string) (body *st
 	if err := ctx.Err(); err != nil {
 		return nil, false, err
 	}
-	if !info.Mode().IsRegular() || info.Size() != f.Size || f.Size > MaxFileSize || f.Size < 0 {
+	if !info.Mode().IsRegular() || info.Size() != f.Size {
 		return nil, true, ErrUnavailable
 	}
 	if digest != f.SHA256 {

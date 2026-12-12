@@ -63,11 +63,11 @@ func TestS3SignedTransfersThroughRclone(t *testing.T) {
 		t.Fatalf("S3 list: %v", err)
 	}
 	src := fixtureFile(t, "fixture bytes\x00")
-	if err := d.Put(t.Context(), c, objectKey, src); err != nil {
+	if err := d.Put(t.Context(), c, objectKey, src, storage.DefaultUploadLimit); err != nil {
 		t.Fatalf("S3 upload: %v", err)
 	}
 	dst := fixtureFile(t, "old")
-	if _, err := d.Get(t.Context(), c, objectKey, dst); err != nil {
+	if _, err := d.Get(t.Context(), c, objectKey, dst, storage.DefaultUploadLimit); err != nil {
 		t.Fatalf("S3 download: %v", err)
 	}
 	if got := readData(t, dst); got != "fixture bytes\x00" {

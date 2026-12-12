@@ -89,7 +89,7 @@ func openApplication(ctx context.Context) (*App, error) {
 	if err := local.InitializeLocalVolume(); err != nil {
 		log.Print("file storage: local data volume unavailable or not recognized")
 	}
-	files := storage.NewService(storageRepo, adapters, nil)
+	files := storage.NewService(storageRepo, adapters, nil).WithUploadLimit(cfg.MaxUploadBytes)
 	sessions, stopSessions := openSessions(ctx, db, cache, cfg, filepath.Join(stateDir, "sessions"))
 	store := db.Records(catalog.Snapshot).WithRolePublication(catalog.PublishPendingRoles)
 	adminJobs, handlers := jobServices(queue, store, catalog.Snapshot, files.RepairJob)

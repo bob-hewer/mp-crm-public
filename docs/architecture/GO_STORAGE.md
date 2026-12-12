@@ -22,8 +22,10 @@ The metadata compiler loads the [factory policies](../../mp-backend/resources/me
 
 | Method and path | Request | Successful response |
 | --- | --- | --- |
-| `POST /api/v1/storage/{purpose}` | Raw bytes, including an empty file. Set `Content-Type: application/octet-stream`. Maximum 100 MiB (104857600 bytes). Requires `storage:{purpose}:write`. | `201` JSON with `id`, `purpose`, byte `size` and lowercase hex `sha256`. `Location` contains the download path. |
+| `POST /api/v1/storage/{purpose}` | Raw bytes, including an empty file. Set `Content-Type: application/octet-stream`. Default maximum 200 MiB (209715200 bytes). Requires `storage:{purpose}:write`. | `201` JSON with `id`, `purpose`, byte `size` and lowercase hex `sha256`. `Location` contains the download path. |
 | `GET /api/v1/storage/{purpose}/{id}` | A nonzero lowercase canonical UUID. Requires `storage:{purpose}:read`. | `200 application/octet-stream` with `Content-Length` and an attachment disposition. The service verifies the length and SHA-256 before sending bytes. |
+
+Set the optional `MAX_UPLOAD_SIZE_MIB` to a positive whole number of MiB (1–8589934591) in the root `.env` and recreate the server container, or restart the native server with that environment variable. The upper bound keeps byte counts exact in JSON clients. The server rejects empty or invalid settings at startup. The limit applies to each new file, regardless of purpose. An authorized request that exceeds it gets HTTP 413, whether the server detects this from `Content-Length` or while staging a stream of unknown length. No file ID is created. Reducing the limit preserves downloads and repairs of larger files already accepted. Each transfer uses its own recorded size as the byte ceiling and the service checks the checksum before delivery. [NDJSON import](GO_JOBS_API.md) has its own limit.
 
 For both paths, replace `{purpose}` with `files`, `backups` or `logs`. Send an archive as raw bytes. Multipart uploads and client-provided filenames are outside this contract. Each POST generates a new UUID, including a retry after a lost response. Keep the returned file ID in the calling application.
 

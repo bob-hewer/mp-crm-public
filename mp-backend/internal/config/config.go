@@ -16,12 +16,15 @@ import (
 	"time"
 
 	"github.com/joho/godotenv"
+	"mpcrm/internal/core/fieldtypes"
+	"mpcrm/internal/core/storage"
 	"mpcrm/internal/iam"
 )
 
 type Config struct {
 	LoginLimits              iam.LoginLimits
 	StorageDir               string
+	MaxUploadBytes           int64
 	MetadataDir              string
 	SessionTTL               time.Duration
 	SessionIdleTimeout       time.Duration
@@ -111,6 +114,13 @@ func Load(path string) (Config, error) {
 	if cfg.StorageDir != "" && !filepath.IsAbs(cfg.StorageDir) {
 		return Config{}, errors.New("STORAGE_DIR must be an absolute directory")
 	}
+	// Receipts expose size as an exact JSON integer. Check the bound before
+	// converting MiB to bytes so the shift cannot overflow.
+	uploadMiB, err := strconv.ParseUint(value("MAX_UPLOAD_SIZE_MIB", strconv.FormatInt(storage.DefaultUploadLimit>>20, 10)), 10, 64)
+	if err != nil || uploadMiB == 0 || uploadMiB > uint64(fieldtypes.MaxSafeInteger>>20) {
+		return Config{}, fmt.Errorf("MAX_UPLOAD_SIZE_MIB must be a whole number between 1 and %d", fieldtypes.MaxSafeInteger>>20)
+	}
+	cfg.MaxUploadBytes = int64(uploadMiB) << 20
 	cfg.SessionTTL, err = parseMinutes("SESSION_TTL_MINUTES", value("SESSION_TTL_MINUTES", "1440"), 1)
 	if err != nil {
 		return Config{}, err

@@ -164,7 +164,7 @@ func (d *diskDriver) Probe(_ context.Context, c Config) error {
 	}
 	return nil
 }
-func (d *diskDriver) Put(ctx context.Context, c Config, key, src string) error {
+func (d *diskDriver) Put(ctx context.Context, c Config, key, src string, limit int64) error {
 	if d.entered != nil {
 		select {
 		case d.entered <- c.Root:
@@ -184,19 +184,25 @@ func (d *diskDriver) Put(ctx context.Context, c Config, key, src string) error {
 	if err != nil {
 		return err
 	}
+	if int64(len(data)) != limit {
+		return errors.New("wrong staged byte limit")
+	}
 	path := filepath.Join(c.Root, key)
 	if err = os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return err
 	}
 	return os.WriteFile(path, data, 0600)
 }
-func (d *diskDriver) Get(ctx context.Context, c Config, key, dst string) (string, error) {
+func (d *diskDriver) Get(ctx context.Context, c Config, key, dst string, limit int64) (string, error) {
 	if err := d.Probe(ctx, c); err != nil {
 		return "", err
 	}
 	data, err := os.ReadFile(filepath.Join(c.Root, key))
 	if err != nil {
 		return "", err
+	}
+	if int64(len(data)) > limit {
+		return "", ErrTooLarge
 	}
 	return fmt.Sprintf("%x", sha256.Sum256(data)), os.WriteFile(dst, data, 0600)
 }
@@ -208,6 +214,30 @@ func fixture(t *testing.T) (*Service, *memoryStore, *diskDriver, *bytes.Buffer) 
 	s := NewService(r, d, log.New(buf, "", 0))
 	s.now = func() time.Time { return r.now }
 	return s, r, d, buf
+}
+
+func TestUploadLimitAppliesToNewFilesOnly(t *testing.T) {
+	s, _, _, _ := fixture(t)
+	if s.UploadLimit() != 200<<20 {
+		t.Fatalf("default %d", s.UploadLimit())
+	}
+	s = s.WithUploadLimit(3)
+	if _, err := s.Upload(t.Context(), "files", strings.NewReader("abcd")); !errors.Is(err, ErrTooLarge) {
+		t.Fatalf("oversized stream accepted: %v", err)
+	}
+	f, err := s.Upload(t.Context(), "files", strings.NewReader("abc"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, body, err := s.WithUploadLimit(1).Download(t.Context(), "files", f.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer body.Close()
+	got, err := io.ReadAll(body)
+	if err != nil || string(got) != "abc" {
+		t.Fatalf("old file: %q, %v", got, err)
+	}
 }
 
 func TestUploadOutcomes(t *testing.T) {
@@ -336,7 +366,7 @@ func TestWorkerWarnsOnceAndRepairsAfterRestart(t *testing.T) {
 	if strings.Count(logs.String(), "administrator") != 1 || strings.Contains(logs.String(), "secret") {
 		t.Fatalf("logs %q", logs)
 	}
-	s = NewService(r, d, log.New(logs, "", 0))
+	s = NewService(r, d, log.New(logs, "", 0)).WithUploadLimit(1)
 	s.now = func() time.Time { return r.now }
 	r.now = r.now.Add(time.Hour)
 	d.down[r.dirs["p"]] = false
@@ -560,7 +590,7 @@ type slowCopies struct {
 	stalledRoot string
 }
 
-func (d slowCopies) Put(ctx context.Context, c Config, key, src string) error {
+func (d slowCopies) Put(ctx context.Context, c Config, key, src string, limit int64) error {
 	if c.Root == d.stalledRoot {
 		<-ctx.Done()
 		return ctx.Err()
@@ -569,7 +599,7 @@ func (d slowCopies) Put(ctx context.Context, c Config, key, src string) error {
 	case <-ctx.Done():
 		return ctx.Err()
 	case <-time.After(45 * time.Second):
-		return d.Driver.Put(ctx, c, key, src)
+		return d.Driver.Put(ctx, c, key, src, limit)
 	}
 }
 func TestSlowSuccessfulWriteSurvivesStalledReplica(t *testing.T) {

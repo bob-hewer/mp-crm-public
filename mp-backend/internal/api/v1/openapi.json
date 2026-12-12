@@ -841,7 +841,7 @@
       "post": {
         "operationId": "uploadFile",
         "summary": "Upload one file",
-        "description": "Requires both the storage:<purpose>:write key scope and the published create grant for files/<purpose>. A repeat POST creates another file. Send the bytes directly without multipart encoding. Maximum 104857600 bytes.",
+        "description": "Requires both the storage:<purpose>:write key scope and the published create grant for files/<purpose>. A repeat POST creates another file. Send the bytes directly without multipart encoding. The default limit is 209715200 bytes. Administrators can override it with MAX_UPLOAD_SIZE_MIB.",
         "security": [
           {
             "apiKeyBearer": []
@@ -2658,7 +2658,8 @@
           "size": {
             "type": "integer",
             "minimum": 0,
-            "maximum": 104857600
+            "maximum": 9007199254740991,
+            "description": "Stored byte length."
           },
           "sha256": {
             "type": "string",
@@ -5050,7 +5051,7 @@
         }
       },
       "FileLimit": {
-        "description": "The upload is larger than 100 MiB.",
+        "description": "The upload exceeds the configured file size limit.",
         "content": {
           "application/json": {
             "schema": {

@@ -14,7 +14,7 @@ const credentials = "DB_USER=app\nDB_PASSWORD='file value!$'\nDB_NAME=crm\nREDIS
 
 func cleanEnvironment(t *testing.T) {
 	t.Helper()
-	for _, key := range strings.Fields("DB_HOST DB_PORT DB_USER DB_PASSWORD DB_NAME POSTGRES_PORT REDIS_HOST REDIS_PORT REDIS_PASSWORD HTTP_ENABLED HTTP_HOST HTTP_PORT HTTP_TRUSTED_ORIGIN HTTP_TRUSTED_PROXY MP_CRM_HOST MPCRM_ENV_FILE STORAGE_DIR METADATA_DIR SESSION_TTL_MINUTES SESSION_IDLE_MINUTES SESSION_SLIDING_EXPIRATION LOGIN_ACCOUNT_ATTEMPTS LOGIN_IP_INITIAL_ATTEMPTS LOGIN_IP_AFTER_HOUR_ATTEMPTS LOGIN_IP_AFTER_DAY_ATTEMPTS") {
+	for _, key := range strings.Fields("DB_HOST DB_PORT DB_USER DB_PASSWORD DB_NAME POSTGRES_PORT REDIS_HOST REDIS_PORT REDIS_PASSWORD HTTP_ENABLED HTTP_HOST HTTP_PORT HTTP_TRUSTED_ORIGIN HTTP_TRUSTED_PROXY MP_CRM_HOST MPCRM_ENV_FILE STORAGE_DIR MAX_UPLOAD_SIZE_MIB METADATA_DIR SESSION_TTL_MINUTES SESSION_IDLE_MINUTES SESSION_SLIDING_EXPIRATION LOGIN_ACCOUNT_ATTEMPTS LOGIN_IP_INITIAL_ATTEMPTS LOGIN_IP_AFTER_HOUR_ATTEMPTS LOGIN_IP_AFTER_DAY_ATTEMPTS") {
 		t.Setenv(key, "")
 		if err := os.Unsetenv(key); err != nil {
 			t.Fatal(err)
@@ -59,6 +59,31 @@ func TestExplicitFileRequired(t *testing.T) {
 	}
 	if _, err := Load("available"); err != nil {
 		t.Fatalf("explicit argument should take precedence over MPCRM_ENV_FILE: %v", err)
+	}
+}
+
+func TestUploadSizeMiB(t *testing.T) {
+	cleanEnvironment(t)
+	writeFile(t, "settings", credentials)
+	cfg, err := Load("settings")
+	if err != nil || cfg.MaxUploadBytes != 200<<20 {
+		t.Fatal(cfg.MaxUploadBytes, err)
+	}
+	writeFile(t, "settings", credentials+"MAX_UPLOAD_SIZE_MIB=500\n")
+	cfg, err = Load("settings")
+	if err != nil || cfg.MaxUploadBytes != 500<<20 {
+		t.Fatal(cfg.MaxUploadBytes, err)
+	}
+	t.Setenv("MAX_UPLOAD_SIZE_MIB", "1")
+	cfg, err = Load("settings")
+	if err != nil || cfg.MaxUploadBytes != 1<<20 {
+		t.Fatal(cfg.MaxUploadBytes, err)
+	}
+	for _, v := range []string{"", "0", "-1", "1.5", "8589934592", "18446744073709551616"} {
+		t.Setenv("MAX_UPLOAD_SIZE_MIB", v)
+		if _, err = Load("settings"); err == nil || !strings.Contains(err.Error(), "MAX_UPLOAD_SIZE_MIB") {
+			t.Fatalf("%q: %v", v, err)
+		}
 	}
 }
 

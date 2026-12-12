@@ -181,11 +181,11 @@ func TestGoogleDriveServiceAccountTransfersThroughRclone(t *testing.T) {
 		}
 	}))
 	driver := GoogleDrive{}
-	if err := driver.Put(t.Context(), c, objectKey, fixtureFile(t, content)); err != nil {
+	if err := driver.Put(t.Context(), c, objectKey, fixtureFile(t, content), storage.DefaultUploadLimit); err != nil {
 		t.Fatal("Drive upload", err)
 	}
 	dst := fixtureFile(t, "old")
-	if _, err := driver.Get(t.Context(), c, objectKey, dst); err != nil {
+	if _, err := driver.Get(t.Context(), c, objectKey, dst, storage.DefaultUploadLimit); err != nil {
 		t.Fatal("Drive download", err)
 	}
 	mu.Lock()

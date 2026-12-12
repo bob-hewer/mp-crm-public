@@ -51,15 +51,15 @@ func (a *Adapters) SameCredentialTarget(old, next Config) bool {
 	provider := a.byType[old.Type]
 	return old.Type == next.Type && provider != nil && provider.SameCredentialTarget(old, next)
 }
-func (a *Adapters) Put(ctx context.Context, c Config, key, path string) error {
+func (a *Adapters) Put(ctx context.Context, c Config, key, path string, limit int64) error {
 	if provider := a.byType[c.Type]; provider != nil {
-		return provider.Put(ctx, c, key, path)
+		return provider.Put(ctx, c, key, path, limit)
 	}
 	return ErrInvalid
 }
-func (a *Adapters) Get(ctx context.Context, c Config, key, path string) (string, error) {
+func (a *Adapters) Get(ctx context.Context, c Config, key, path string, limit int64) (string, error) {
 	if provider := a.byType[c.Type]; provider != nil {
-		return provider.Get(ctx, c, key, path)
+		return provider.Get(ctx, c, key, path, limit)
 	}
 	return "", ErrInvalid
 }

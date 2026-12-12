@@ -31,7 +31,7 @@ func result(ctx context.Context, err error) error {
 	return storage.ErrUnavailable
 }
 
-func upload(ctx context.Context, valid error, key, sourcePath string, write func(context.Context, string, string, *os.File) error) error {
+func upload(ctx context.Context, valid error, key, sourcePath string, limit int64, write func(context.Context, string, string, *os.File) error) error {
 	if valid != nil {
 		return valid
 	}
@@ -49,13 +49,13 @@ func upload(ctx context.Context, valid error, key, sourcePath string, write func
 		return result(ctx, err)
 	}
 	defer src.Close()
-	if err := checkSource(src); err != nil {
+	if err := checkSource(src, limit); err != nil {
 		return result(ctx, err)
 	}
 	return result(ctx, write(ctx, purpose, id, src))
 }
 
-func download(ctx context.Context, valid error, key, destinationPath string, read func(context.Context, string, string, io.Writer) error) (string, error) {
+func download(ctx context.Context, valid error, key, destinationPath string, limit int64, read func(context.Context, string, string, io.Writer) error) (string, error) {
 	if valid != nil {
 		return "", valid
 	}
@@ -77,7 +77,7 @@ func download(ctx context.Context, valid error, key, destinationPath string, rea
 	defer dest.Close()
 	hash := sha256.New()
 	var readErr error
-	err = atomicWrite(ctx, dest, filepath.Base(destinationPath), false, func(w io.Writer) error {
+	err = atomicWrite(ctx, dest, filepath.Base(destinationPath), false, limit, func(w io.Writer) error {
 		sink := &stagingWriter{dst: io.MultiWriter(w, hash)}
 		readErr = read(ctx, purpose, id, sink)
 		if sink.failed {
@@ -126,7 +126,7 @@ func probe(ctx context.Context, valid error, check func(context.Context) error) 
 	return result(ctx, check(ctx))
 }
 
-func checkSource(f *os.File) error {
+func checkSource(f *os.File, limit int64) error {
 	info, err := f.Stat()
 	if err != nil {
 		return err
@@ -134,7 +134,7 @@ func checkSource(f *os.File) error {
 	if !info.Mode().IsRegular() {
 		return storage.ErrUnavailable
 	}
-	if info.Size() > storage.MaxFileSize {
+	if info.Size() > limit {
 		return storage.ErrTooLarge
 	}
 	return nil
@@ -167,14 +167,14 @@ func (w *limitedWriter) Write(p []byte) (int, error) {
 	return n, err
 }
 
-func atomicWrite(ctx context.Context, r *os.Root, id string, durable bool, write func(io.Writer) error) error {
+func atomicWrite(ctx context.Context, r *os.Root, id string, durable bool, limit int64, write func(io.Writer) error) error {
 	name := ".pending-" + rand.Text()
 	f, err := r.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
 		return err
 	}
 	defer r.Remove(name)
-	err = write(&limitedWriter{ctx: ctx, dst: f, remaining: storage.MaxFileSize})
+	err = write(&limitedWriter{ctx: ctx, dst: f, remaining: limit})
 	if err == nil && durable {
 		err = f.Sync()
 	}

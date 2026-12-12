@@ -60,20 +60,20 @@ func TestLocalPurposesAndProbe(t *testing.T) {
 	dst := fixtureFile(t, "old")
 	for _, purpose := range []string{"files", "backups", "logs"} {
 		key := purpose + strings.TrimPrefix(objectKey, "files")
-		if err := d.Put(t.Context(), c, key, src); err != nil {
+		if err := d.Put(t.Context(), c, key, src, storage.DefaultUploadLimit); err != nil {
 			t.Fatal(err)
 		}
 		if got := readData(t, filepath.Join(d.LocalRoot, c.Root, key)); got != "fixture bytes\x00" {
 			t.Fatal("wrong stored bytes")
 		}
-		if digest, err := d.Get(t.Context(), c, key, dst); err != nil || digest != fmt.Sprintf("%x", sha256.Sum256([]byte("fixture bytes\x00"))) {
+		if digest, err := d.Get(t.Context(), c, key, dst, storage.DefaultUploadLimit); err != nil || digest != fmt.Sprintf("%x", sha256.Sum256([]byte("fixture bytes\x00"))) {
 			t.Fatalf("download digest %q, err %v", digest, err)
 		}
 		if got := readData(t, dst); got != "fixture bytes\x00" {
 			t.Fatal("wrong fetched bytes")
 		}
 	}
-	if _, err := d.Get(t.Context(), storage.Config{Type: "local"}, objectKey, dst); err == nil {
+	if _, err := d.Get(t.Context(), storage.Config{Type: "local"}, objectKey, dst, storage.DefaultUploadLimit); err == nil {
 		t.Fatal("read another root")
 	}
 	if got := readData(t, dst); got != "fixture bytes\x00" {
@@ -81,7 +81,7 @@ func TestLocalPurposesAndProbe(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if err := d.Put(ctx, c, objectKey, fixtureFile(t, "changed")); !errors.Is(err, context.Canceled) {
+	if err := d.Put(ctx, c, objectKey, fixtureFile(t, "changed"), storage.DefaultUploadLimit); !errors.Is(err, context.Canceled) {
 		t.Fatalf("cancelled put: %v", err)
 	}
 	if got := readData(t, filepath.Join(d.LocalRoot, c.Root, objectKey)); got != "fixture bytes\x00" {
@@ -112,7 +112,7 @@ func (s *localDownloadStore) MarkMissing(_ context.Context, _ string, target str
 
 type failingStagingLocal struct{ Local }
 
-func (d failingStagingLocal) Get(ctx context.Context, c storage.Config, key, path string) (string, error) {
+func (d failingStagingLocal) Get(ctx context.Context, c storage.Config, key, path string, limit int64) (string, error) {
 	// Replacing the staged placeholder with a directory makes the final rename
 	// fail after the real Local adapter has read all source bytes.
 	if err := os.Remove(path); err != nil {
@@ -122,7 +122,7 @@ func (d failingStagingLocal) Get(ctx context.Context, c storage.Config, key, pat
 		return "", err
 	}
 	defer os.Remove(path)
-	return d.Local.Get(ctx, c, key, path)
+	return d.Local.Get(ctx, c, key, path, limit)
 }
 
 func TestDownloadStagingFailureLeavesLocalCopiesReady(t *testing.T) {
@@ -139,7 +139,7 @@ func TestDownloadStagingFailureLeavesLocalCopiesReady(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := d.Put(t.Context(), c.Config, objectKey, src); err != nil {
+		if err := d.Put(t.Context(), c.Config, objectKey, src, storage.DefaultUploadLimit); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -163,29 +163,29 @@ func TestLocalConfinementAndLimits(t *testing.T) {
 	src := fixtureFile(t, "example")
 	dst := fixtureFile(t, "kept")
 	c := storage.Config{Type: "local", Root: "one"}
-	if err := d.Put(t.Context(), c, objectKey, src); err != nil {
+	if err := d.Put(t.Context(), c, objectKey, src, storage.DefaultUploadLimit); err != nil {
 		t.Fatal(err)
 	}
 	for _, root := range []string{"../one", "/one", "./one", "one//two", "one/", "x:y", "x\\y"} {
-		if err := d.Put(t.Context(), storage.Config{Type: "local", Root: root}, objectKey, src); err == nil {
+		if err := d.Put(t.Context(), storage.Config{Type: "local", Root: root}, objectKey, src, storage.DefaultUploadLimit); err == nil {
 			t.Errorf("accepted root %q", root)
 		}
 	}
 	for _, key := range []string{"../" + objectKey, "files/../" + objectKey, "files/NAME", "other/12345678-9abc-4def-89ab-cdef12345678", strings.ToUpper(objectKey), "files/00000000-0000-0000-0000-000000000000"} {
-		if _, err := d.Get(t.Context(), c, key, dst); err == nil {
+		if _, err := d.Get(t.Context(), c, key, dst, storage.DefaultUploadLimit); err == nil {
 			t.Errorf("accepted key %q", key)
 		}
 	}
 	if err := os.Symlink("one", filepath.Join(d.LocalRoot, "two")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := d.Get(t.Context(), storage.Config{Type: "local", Root: "two"}, objectKey, dst); err == nil {
+	if _, err := d.Get(t.Context(), storage.Config{Type: "local", Root: "two"}, objectKey, dst, storage.DefaultUploadLimit); err == nil {
 		t.Error("read via aliased connection")
 	}
 	if err := os.Symlink("../files", filepath.Join(d.LocalRoot, "one/backups")); err != nil {
 		t.Fatal(err)
 	}
-	if err := d.Put(t.Context(), c, strings.Replace(objectKey, "files/", "backups/", 1), src); err == nil {
+	if err := d.Put(t.Context(), c, strings.Replace(objectKey, "files/", "backups/", 1), src, storage.DefaultUploadLimit); err == nil {
 		t.Error("accepted symlink in purpose directory")
 	}
 	obj := filepath.Join(d.LocalRoot, c.Root, objectKey)
@@ -195,7 +195,7 @@ func TestLocalConfinementAndLimits(t *testing.T) {
 	if err := os.Symlink(src, obj); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := d.Get(t.Context(), c, objectKey, dst); err == nil {
+	if _, err := d.Get(t.Context(), c, objectKey, dst, storage.DefaultUploadLimit); err == nil {
 		t.Fatal("read symlink object")
 	}
 	if err := os.Remove(obj); err != nil {
@@ -204,16 +204,16 @@ func TestLocalConfinementAndLimits(t *testing.T) {
 	if err := os.WriteFile(obj, nil, 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Truncate(obj, storage.MaxFileSize+1); err != nil {
+	if err := os.Truncate(obj, storage.DefaultUploadLimit+1); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := d.Get(t.Context(), c, objectKey, dst); err == nil {
+	if _, err := d.Get(t.Context(), c, objectKey, dst, storage.DefaultUploadLimit); err == nil {
 		t.Fatal("read oversized object")
 	}
 	if got := readData(t, dst); got != "kept" {
 		t.Fatal("failed read changed destination")
 	}
-	if err := d.Put(t.Context(), c, objectKey, obj); err == nil {
+	if err := d.Put(t.Context(), c, objectKey, obj, storage.DefaultUploadLimit); err == nil {
 		t.Fatal("accepted oversized input")
 	}
 }
@@ -319,19 +319,19 @@ func TestWebDAVTransfersThroughRclone(t *testing.T) {
 	c.Root = "office"
 	src := fixtureFile(t, "hello cloud\x00")
 	dst := fixtureFile(t, "kept")
-	if err := d.Put(t.Context(), c, objectKey, src); err != nil {
+	if err := d.Put(t.Context(), c, objectKey, src, storage.DefaultUploadLimit); err != nil {
 		t.Fatal(err)
 	}
 	if got := readData(t, filepath.Join(dir, c.Root, objectKey)); got != "hello cloud\x00" {
 		t.Fatal("missing remote bytes")
 	}
-	if _, err := d.Get(t.Context(), c, objectKey, dst); err != nil {
+	if _, err := d.Get(t.Context(), c, objectKey, dst, storage.DefaultUploadLimit); err != nil {
 		t.Fatal(err)
 	}
 	if got := readData(t, dst); got != "hello cloud\x00" {
 		t.Fatal("wrong download")
 	}
-	if _, err := d.Get(t.Context(), c, strings.Replace(objectKey, "files", "logs", 1), dst); err == nil {
+	if _, err := d.Get(t.Context(), c, strings.Replace(objectKey, "files", "logs", 1), dst, storage.DefaultUploadLimit); err == nil {
 		t.Fatal("missing object accepted")
 	}
 	if got := readData(t, dst); got != "hello cloud\x00" {
@@ -363,7 +363,7 @@ func TestLocalMissingBaseRemainsUnavailableUntilPut(t *testing.T) {
 	if err := d.Probe(t.Context(), c); !errors.Is(err, storage.ErrUnavailable) {
 		t.Fatalf("missing base: %v", err)
 	}
-	if err := d.Put(t.Context(), c, objectKey, fixtureFile(t, "fixture")); err != nil {
+	if err := d.Put(t.Context(), c, objectKey, fixtureFile(t, "fixture"), storage.DefaultUploadLimit); err != nil {
 		t.Fatal(err)
 	}
 	if err := d.Probe(t.Context(), c); err != nil {
@@ -453,8 +453,8 @@ func TestLocalRootGuardPrecedesAccessToConnection(t *testing.T) {
 	}}
 	c := storage.Config{Type: "local", Root: "archive"}
 	tmp := fixtureFile(t, "data")
-	putErr := d.Put(t.Context(), c, objectKey, tmp)
-	_, getErr := d.Get(t.Context(), c, objectKey, tmp)
+	putErr := d.Put(t.Context(), c, objectKey, tmp, storage.DefaultUploadLimit)
+	_, getErr := d.Get(t.Context(), c, objectKey, tmp, storage.DefaultUploadLimit)
 	if putErr == nil || getErr == nil || d.Probe(t.Context(), c) == nil {
 		t.Fatal("unverified local volume accepted")
 	}

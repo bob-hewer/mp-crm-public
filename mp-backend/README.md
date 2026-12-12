@@ -44,6 +44,7 @@ The three session settings are optional. A root `.env` copied from the template 
 | `REDIS_HOST`, `REDIS_PORT`, `REDIS_PASSWORD` | Redis endpoint defaults to `redis:6379`. The password is required |
 | `MP_CRM_HOST` | Hostname accepted by Caddy, defaults to `localhost`. Supply only the host, without scheme, port or path |
 | `HTTP_PORT` | Host port published by Caddy on loopback, defaults to `3200` |
+| `MAX_UPLOAD_SIZE_MIB` | Optional [file upload limit](../docs/architecture/GO_STORAGE.md#integration-api) in whole MiB, default `200`. Applies to new files only. |
 | `METADATA_DIR` | Optional instance metadata directory. Set an explicit existing path to override discovery. Compose uses `/data/mpcrm/custom/metadata`, a native checkout uses `mpcrm-data/custom/metadata` and a standalone process uses a private custom metadata directory under its installation state. |
 | `SESSION_TTL_MINUTES` | Positive whole number of minutes, default `1440`. Determines the lifetime of newly issued sessions. |
 | `SESSION_IDLE_MINUTES` | Nonnegative whole number of minutes, default `60`. Reserved for a future PIN prompt. It does not expire or lock sessions today. |

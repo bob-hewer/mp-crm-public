@@ -80,11 +80,11 @@ func checkDiskRoundTrip(t *testing.T, payload string) {
 	}
 	defer f.Close()
 	client := diskClient{transport: tr}
-	if err := client.put(t.Context(), c, objectKey, f); err != nil || !checked {
+	if err := client.put(t.Context(), c, objectKey, f, storage.DefaultUploadLimit); err != nil || !checked {
 		t.Fatal("did not confirm async upload", err)
 	}
 	var dst strings.Builder
-	if err := client.get(t.Context(), c, objectKey, &dst); err != nil || dst.String() != payload {
+	if err := client.get(t.Context(), c, objectKey, &dst, storage.DefaultUploadLimit); err != nil || dst.String() != payload {
 		t.Fatal("download failed", err)
 	}
 }
@@ -103,7 +103,7 @@ func TestSignedDiskLinkRejectsForeignOriginAndUnsafeRedirect(t *testing.T) {
 			}
 			return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(body)), Header: h, Request: r}, nil
 		})
-		if err := (diskClient{transport: tr}).get(context.Background(), c, objectKey, io.Discard); err == nil {
+		if err := (diskClient{transport: tr}).get(context.Background(), c, objectKey, io.Discard, storage.DefaultUploadLimit); err == nil {
 			t.Fatal("accepted unsafe handoff")
 		}
 	}

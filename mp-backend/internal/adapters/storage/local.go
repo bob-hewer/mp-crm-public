@@ -136,19 +136,19 @@ func (d Local) Prepare(_ context.Context, c storage.Config) (storage.Config, err
 
 func (d Local) Destination(c storage.Config) string                { return destination(d.Type(), c.Root) }
 func (d Local) SameCredentialTarget(old, next storage.Config) bool { return sameTarget(d, old, next) }
-func (d Local) Put(ctx context.Context, c storage.Config, key, path string) error {
-	return upload(ctx, d.Validate(c), key, path, func(ctx context.Context, purpose, id string, src *os.File) error {
+func (d Local) Put(ctx context.Context, c storage.Config, key, path string, limit int64) error {
+	return upload(ctx, d.Validate(c), key, path, limit, func(ctx context.Context, purpose, id string, src *os.File) error {
 		root, err := d.directory(c.Root, purpose, true, false)
 		if err != nil {
 			return err
 		}
 		defer root.Close()
-		return atomicWrite(ctx, root, id, true, func(w io.Writer) error { _, err := io.Copy(w, src); return err })
+		return atomicWrite(ctx, root, id, true, limit, func(w io.Writer) error { _, err := io.Copy(w, src); return err })
 	})
 }
 
-func (d Local) Get(ctx context.Context, c storage.Config, key, path string) (string, error) {
-	return download(ctx, d.Validate(c), key, path, func(ctx context.Context, purpose, id string, w io.Writer) error {
+func (d Local) Get(ctx context.Context, c storage.Config, key, path string, limit int64) (string, error) {
+	return download(ctx, d.Validate(c), key, path, limit, func(ctx context.Context, purpose, id string, w io.Writer) error {
 		root, err := d.directory(c.Root, purpose, false, false)
 		if err != nil {
 			return err
@@ -159,7 +159,7 @@ func (d Local) Get(ctx context.Context, c storage.Config, key, path string) (str
 			return err
 		}
 		defer f.Close()
-		if err := checkSource(f); err != nil {
+		if err := checkSource(f, limit); err != nil {
 			return err
 		}
 		_, err = io.Copy(w, f)

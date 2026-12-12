@@ -19,6 +19,7 @@ import (
 )
 
 type FileTransfers interface {
+	UploadLimit() int64
 	Upload(context.Context, string, io.Reader) (storage.File, error)
 	Download(context.Context, string, string) (storage.File, io.ReadCloser, error)
 }
@@ -103,7 +104,7 @@ func (api Public) serve(w http.ResponseWriter, r *http.Request, p access.Princip
 			out.Error(w, 415, "UNSUPPORTED_MEDIA_TYPE", "Send an application/octet-stream body.")
 			return
 		}
-		if r.ContentLength > storage.MaxFileSize {
+		if r.ContentLength > api.Files.UploadLimit() {
 			out.fileError(w, storage.ErrTooLarge)
 			return
 		}

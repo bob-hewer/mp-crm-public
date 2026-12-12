@@ -87,6 +87,7 @@ services:
       LOGIN_IP_INITIAL_ATTEMPTS:
       LOGIN_IP_AFTER_HOUR_ATTEMPTS:
       LOGIN_IP_AFTER_DAY_ATTEMPTS:
+      MAX_UPLOAD_SIZE_MIB:
       STORAGE_DIR: /data/mpcrm/storage
       HTTP_ENABLED: "true"
       HTTP_HOST: 0.0.0.0

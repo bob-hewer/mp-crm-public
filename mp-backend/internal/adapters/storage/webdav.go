@@ -18,12 +18,12 @@ func (p WebDAV) Prepare(_ context.Context, c storage.Config) (storage.Config, er
 	return prepared(c, p.Validate(c))
 }
 
-func (p WebDAV) Put(ctx context.Context, c storage.Config, key, src string) error {
-	return uploadRemote(ctx, p, c, key, src)
+func (p WebDAV) Put(ctx context.Context, c storage.Config, key, src string, limit int64) error {
+	return uploadRemote(ctx, p, c, key, src, limit)
 }
 
-func (p WebDAV) Get(ctx context.Context, c storage.Config, key, dst string) (string, error) {
-	return downloadRemote(ctx, p, c, key, dst)
+func (p WebDAV) Get(ctx context.Context, c storage.Config, key, dst string, limit int64) (string, error) {
+	return downloadRemote(ctx, p, c, key, dst, limit)
 }
 
 func (p WebDAV) Probe(ctx context.Context, c storage.Config) error {
