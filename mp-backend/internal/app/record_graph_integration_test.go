@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"testing"
 	"time"
 
@@ -219,7 +220,15 @@ func checkNumericQuery(t *testing.T, client recordHTTPFixture) {
 	client.call("POST", path+"/drafts", nil, 201, &draft)
 	draftPath := path + "/drafts/" + draft.ID
 	client.call("PATCH", draftPath, body{"revision": draft.Revision, "values": body{"limit": 8}}, 200, &draft)
+	if v := draft.RuleStates["choice"].Visible; v == nil || *v {
+		t.Fatalf("expected hidden choice on draft: %+v", draft.RuleStates)
+	}
 	source := body{"object": "LineItem", "id": draft.ID, "draftRevision": draft.Revision}
+	var choices records.QueryPage
+	client.call("POST", client.recordsPath("Tag")+"/query", body{"candidateField": "choice", "source": source, "search": "Other"}, 200, &choices)
+	if len(choices.Items) != 1 || len(choices.Items[0].Values) != 1 || choices.Items[0].Values["name"] != "Other" {
+		t.Fatalf("picker: %+v", choices)
+	}
 	q := body{
 		"fields":       []string{"name"},
 		"source":       source,
@@ -234,6 +243,9 @@ func checkNumericQuery(t *testing.T, client recordHTTPFixture) {
 		t.Fatalf("first arithmetic page %+v", first)
 	}
 	line := client.get("LineItem", first.Items[0].ID)
+	if v := line.RuleStates["choice"].Visible; v == nil || !*v {
+		t.Fatalf("expected visible choice on record: %+v", line.RuleStates)
+	}
 	if line.Values["total"] != "10.50" || line.Values["display"] != "Line Alpha" {
 		t.Fatalf("computed values for %s: %#v", path, line.Values)
 	}
@@ -356,7 +368,7 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 	web.call("GET", manager, nil, 200, &catalog)
 	type objectMap = map[string]any
 	web.call("POST", manager, objectMap{"revision": catalog.Revision, "objects": map[string]json.RawMessage{
-		"LineItem": json.RawMessage(`{"fields":{"qty":{"type":"integer"},"price":{"type":"decimal"},"used":{"type":"integer"},"limit":{"type":"integer"},"total":{"type":"expression","settings":{"materialized":true,"expressionTemplate":{"source":"{qty} * {price}"}}},"display":{"type":"expression","settings":{"expressionTemplate":{"source":"Line {name}"}}}}}`),
+		"LineItem": json.RawMessage(`{"relations":{"choice":{"targets":["Tag"]}},"fields":{"choice":{"type":"relation","settings":{"rules":{"visible":[{"field":"limit","op":"eq","value":8}]}}},"qty":{"type":"integer"},"price":{"type":"decimal"},"used":{"type":"integer"},"limit":{"type":"integer"},"total":{"type":"expression","settings":{"materialized":true,"expressionTemplate":{"source":"{qty} * {price}"}}},"display":{"type":"expression","settings":{"expressionTemplate":{"source":"Line {name}"}}}}}`),
 		"Team":     json.RawMessage(`{"fields":{"tickets":{"type":"relation_many"}},"relations":{"tickets":{"targets":["Ticket"],"inverseOf":"team"}}}`),
 		"Ticket":   json.RawMessage(`{"fields":{"budget":{"type":"currency"},"team":{"type":"relation"},"tags":{"type":"relation_many"}},"relations":{"team":{"targets":["Team"]},"tags":{"targets":["Tag"]}}}`),
 		"Tag":      json.RawMessage(`{"fields":{"code":{"type":"short_text","settings":{"unique":true}},"tickets":{"type":"relation_many"}},"relations":{"tickets":{"targets":["Ticket"],"inverseOf":"tags"}}}`),
@@ -384,11 +396,31 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 	}
 	web.call("PUT", "/api/web/admin/acl/Ticket", objectMap{"revision": acl.Revision, "grants": []objectMap{{"roleId": records.NewID(), "action": "read", "scope": "group"}}}, 400, nil)
 	public.call("GET", public.recordsPath("Ticket"), nil, 403, nil)
+	public.call("GET", public.recordsPath("Ticket")+"/schema", nil, 403, nil)
 	// General is never implicit for an API subject. Its default delete scope
 	// follows the creator and is narrower than its object-wide read grant.
 	general := web.get("Role", core.GeneralRoleID)
 	var assigned records.Row
 	web.call("PUT", fmt.Sprintf("%s/%s/relations/users/User/%s?version=%d", web.recordsPath("Role"), general.ID, key.UserID, general.Version), nil, 200, &assigned)
+	for _, client := range []recordHTTPFixture{public, web} {
+		var info struct {
+			Revision, TitleField string
+			Fields               map[string]struct {
+				Type       string
+				Program    any
+				Attributes []struct {
+					Key, Kind string
+					Operators []string
+				}
+				Targets []string
+			}
+		}
+		client.call("GET", client.recordsPath("LineItem")+"/schema", nil, 200, &info)
+		price := info.Fields["price"]
+		if info.TitleField != "name" || info.Revision == "" || price.Type != "decimal" || len(price.Attributes) != 1 || price.Attributes[0].Kind != "decimal" || !slices.Contains(price.Attributes[0].Operators, "gt") || info.Fields["total"].Program == nil {
+			t.Fatalf("schema %#v", info)
+		}
+	}
 	var ownTag, otherTag records.Row
 	public.call("POST", public.recordsPath("Tag"), objectMap{"values": objectMap{"name": "Owned"}}, 201, &ownTag)
 	web.call("POST", web.recordsPath("Tag"), objectMap{"values": objectMap{"name": "Other"}}, 201, &otherTag)

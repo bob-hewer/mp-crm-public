@@ -10,7 +10,7 @@ import (
 )
 
 func TestEmptyObjectDiscoversTypedSettingsWithProtectedFieldChoices(t *testing.T) {
-	source := sourceFiles(map[string]string{"definition/objects/Empty.json": "{}", "definition/objects/Contact.json": `{"fields":{"caption":{"type":"long_text"},"address":{"type":"email"},"hiddenKey":{"type":"short_text"},"somethingElse":{"type":"currency"}},"settings":{"titleField":"hiddenKey"}}`})
+	source := sourceFiles(map[string]string{"definition/objects/Empty.json": "{}", "definition/objects/Contact.json": `{"fields":{"caption":{"type":"long_text"},"address":{"type":"email"},"hiddenKey":{"type":"short_text"},"somethingElse":{"type":"currency"}},"settings":{"titleField":"hiddenKey","uniqueSets":[["hiddenKey","caption"]]}}`})
 	c, err := Load(resources.Factory(), source)
 	if err != nil {
 		t.Fatal(err)
@@ -45,6 +45,9 @@ func TestEmptyObjectDiscoversTypedSettingsWithProtectedFieldChoices(t *testing.T
 		case "Contact":
 			if _, ok := properties["/settings/description"]; ok {
 				t.Fatal("hidden unset setting disclosed")
+			}
+			if key := properties["/settings/uniqueSets"]; key.Value != nil || key.Declaration == nil || key.Declaration.Shape == nil || key.Declaration.Shape.Items == nil || key.Declaration.Shape.Items.MinItems != 2 {
+				t.Errorf("hidden unique set disclosed or missing declaration: %+v", key)
 			}
 			title := properties["/settings/titleField"]
 			if title.Value != nil || title.Declaration == nil || !slices.Equal(title.Declaration.Choices, []string{"address", "caption", "name"}) {

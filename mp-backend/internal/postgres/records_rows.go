@@ -50,7 +50,7 @@ func (g *recordGraph) writeRecords() error {
 	releases := map[fieldColumn][]string{}
 	for _, r := range existing {
 		for _, field := range g.t.writtenFields(r.ref.Object, r.data) {
-			if _, ok := schema.UniqueFieldConstraint(g.t.cat, r.ref.Object, field); !ok {
+			if _, ok := schema.UniqueFieldConstraint(g.t.cat, r.ref.Object, field); !ok && !g.t.compositeMember(r.ref.Object, field, "") {
 				continue
 			}
 			for _, a := range g.t.cat.Attributes(r.ref.Object) {
@@ -71,7 +71,8 @@ func (g *recordGraph) writeRecords() error {
 		}
 	}
 	for key, refs := range releases {
-		if len(refs) > 1 {
+		// Rows can exchange tuples by editing different members.
+		if len(refs) > 1 || len(existing) > 1 && g.t.compositeMember(key.object, key.field, "") {
 			batch.Queue("UPDATE "+objectTable(key.object)+" SET "+attr(key.column)+"=NULL WHERE id IN (SELECT unnest($1::text[])::uuid)", refs)
 		}
 	}
@@ -146,6 +147,9 @@ func (g *recordGraph) scalarError(node *plannedRecord, err error) error {
 		return err
 	}
 	for _, field := range g.t.writtenFields(node.ref.Object, node.data) {
+		if cause.Code == "23505" && g.t.compositeMember(node.ref.Object, field, cause.ConstraintName) {
+			return fieldIssue(endpoint{node.ref, field}, "unique")
+		}
 		if name, ok := schema.UniqueFieldConstraint(g.t.cat, node.ref.Object, field); ok && cause.Code == "23505" && name == cause.ConstraintName {
 			return fieldIssue(endpoint{node.ref, field}, "unique")
 		}
@@ -163,6 +167,9 @@ func (g *recordGraph) writeFK(ep endpoint, target records.Ref, submitted endpoin
 	_, err := g.t.Exec(g.t.ctx, "UPDATE "+objectTable(ep.anchor.Object)+" SET "+attr(ep.field+"Id")+"=$2 WHERE id=$1", ep.anchor.ID, value)
 	var cause *pgconn.PgError
 	if errors.As(err, &cause) && cause.TableName == schema.ObjectTable(ep.anchor.Object) {
+		if cause.Code == "23505" && g.t.compositeMember(ep.anchor.Object, ep.field, cause.ConstraintName) {
+			return fieldIssue(submitted, "unique")
+		}
 		if name, ok := schema.UniqueFieldConstraint(g.t.cat, ep.anchor.Object, ep.field); ok && cause.Code == "23505" && name == cause.ConstraintName {
 			return fieldIssue(submitted, "relation_occupied")
 		}

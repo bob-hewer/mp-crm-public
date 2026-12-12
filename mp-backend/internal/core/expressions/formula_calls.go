@@ -1,6 +1,7 @@
 package expressions
 
 import (
+	"strconv"
 	"strings"
 
 	"github.com/shopspring/decimal"
@@ -16,89 +17,67 @@ func resolveValue(f *Formula, resolve func(string) (Value, error)) (Value, error
 	return resolve(f.Field)
 }
 
-// Preserve the input kind for registry checks. Computed decimals may exceed
-// the input codec's length limit, so keep them as exact intermediate values.
-type callArgument struct {
-	input    Value
-	computed *numericValue
-}
-
-func evaluateCall(f *Formula, resolve func(string) (Value, error)) (numericValue, error) {
+func evaluateCall(f *Formula, resolve func(string) (Value, error)) (Value, error) {
 	if err := ValidateCall(f.Name, f.Args); err != nil {
-		return numericValue{}, err
+		return Value{}, err
 	}
-	args := make([]callArgument, len(f.Args))
+	args := make([]Value, len(f.Args))
 	kinds := make([]string, len(f.Args))
-	hidden := false
+	var result Value
 	for i, arg := range f.Args {
-		switch arg.Op {
-		case "field", "source":
-			v, err := resolveValue(arg, resolve)
-			if err != nil {
-				return numericValue{}, err
-			}
-			args[i].input = v
-			kinds[i] = v.Kind
-			hidden = hidden || v.Inaccessible
-		default:
-			n, err := evaluateFormula(arg, resolve)
-			if err != nil {
-				return numericValue{}, err
-			}
-			args[i].computed = &n
-			kinds[i] = "decimal"
-			if f.Name == "ROUND" && i == 1 {
-				// ValidateCall already limited this parameter to an integer literal.
-				kinds[i] = "integer"
-			}
-			hidden = hidden || n.hidden
+		v, err := evaluateFormula(arg, resolve)
+		if err != nil {
+			return Value{}, err
 		}
+		args[i], kinds[i] = v, v.Kind
+		result.Inaccessible = result.Inaccessible || v.Inaccessible
 	}
-	if err := ValidateArguments(f.Name, kinds); err != nil {
-		return numericValue{}, err
+	if f.Name == "ROUND" && len(kinds) == 2 {
+		kinds[1] = "integer"
 	}
-	if hidden {
-		return numericValue{hidden: true}, nil
+	kind, err := formula.CallResult(f.Name, kinds)
+	if err != nil {
+		return Value{}, recordError(err)
+	}
+	result.Kind = kind
+	if result.Inaccessible {
+		return result, nil
 	}
 	if f.Name == "ABS" || f.Name == "ROUND" {
-		var n numericValue
-		if args[0].computed != nil {
-			n = *args[0].computed
-		} else {
-			var err error
-			n, err = numberValue(args[0].input)
-			if err != nil {
-				return numericValue{}, err
-			}
-		}
-		if n.null {
-			return n, nil
+		n, err := numberValue(args[0])
+		if err != nil || n.null {
+			return result, err
 		}
 		if f.Name == "ABS" {
-			n.number = n.number.Abs()
+			result.Data = n.number.Abs()
 		} else {
-			var places int64
-			if len(f.Args) == 2 {
-				places = args[1].computed.number.IntPart()
+			var places int
+			if len(args) == 2 {
+				// ValidateCall already required a bounded integer literal.
+				places, _ = strconv.Atoi(f.Args[1].Number)
 			}
-			n.number = n.number.Round(int32(places))
+			result.Data = n.number.Round(int32(places))
 		}
-		return n, nil
+		return result, nil
 	}
 	a := aggregate{name: f.Name}
 	if f.Name == "COUNT_DISTINCT" {
 		a.distinct = map[any]struct{}{}
 	}
 	for _, arg := range args {
-		if arg.computed != nil {
-			a.addNumber(*arg.computed)
-			continue
-		}
-		if err := a.addInput(arg.input); err != nil {
-			return numericValue{}, err
+		if err := a.addInput(arg); err != nil {
+			return Value{}, err
 		}
 	}
-	return a.result()
+	if kind == "date" || kind == "datetime" {
+		result.Data = a.bound
+		return result, nil
+	}
+	n, err := a.result()
+	if err == nil && !n.null {
+		result.Data = n.number
+	}
+	return result, err
 }
 
 // Stream collection values through the same reduction as scalar arguments.
@@ -108,6 +87,7 @@ type aggregate struct {
 	present, blank int64
 	distinct       map[any]struct{}
 	number         decimal.Decimal
+	bound          any
 }
 
 func (a *aggregate) addInput(v Value) error {
@@ -152,6 +132,11 @@ func (a *aggregate) addScalar(v Value) error {
 	data, ok := records.QueryScalar(v.Kind, v.Data)
 	if !ok {
 		return records.ErrInvalid
+	}
+	if a.name == "MIN" || a.name == "MAX" {
+		if a.bound == nil || a.name == "MIN" && compare(v.Kind, data, a.bound) < 0 || a.name == "MAX" && compare(v.Kind, data, a.bound) > 0 {
+			a.bound = data
+		}
 	}
 	a.present++
 	if a.distinct != nil {

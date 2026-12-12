@@ -76,12 +76,24 @@ func (r *RecordRepository) PreviewDraft(ctx context.Context, p iam.Principal, ro
 			issues = append(issues, found...)
 			plan.nodes[ref.ID] = &plannedRecord{ref: ref, create: rec.IsDraft(), data: decoded[ref]}
 		}
-		err = plan.previewRelations(g, proposed)
+		err = plan.previewRelations(g, proposed, chosen)
 		details := records.ValidationIssues(err)
 		if err != nil && len(details) == 0 {
 			return err
 		}
 		issues = append(issues, details...)
+		if len(issues) == 0 && len(t.dynamic) > 0 {
+			prior, err := plan.captureRules()
+			if err != nil {
+				return err
+			}
+			err = t.ruleInputs(g).validateRules(prior, chosen)
+			details := records.ValidationIssues(err)
+			if err != nil && len(details) == 0 {
+				return err
+			}
+			issues = append(issues, details...)
+		}
 		return nil
 	})
 	if err != nil {

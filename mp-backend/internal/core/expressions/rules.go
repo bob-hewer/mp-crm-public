@@ -1,0 +1,282 @@
+package expressions
+
+import (
+	"encoding/json"
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+
+	"mpcrm/internal/core/metadata"
+	"mpcrm/internal/core/records"
+)
+
+// RuleFilter converts the field editor's ordered conjunction into the exact
+// tree accepted by query and in-memory executors. Empty lists match all rows.
+func RuleFilter(conditions []json.RawMessage) (json.RawMessage, error) {
+	switch len(conditions) {
+	case 0:
+		return nil, nil
+	case 1:
+		return conditions[0], nil
+	default:
+		return json.Marshal(map[string]any{"op": "and", "args": conditions})
+	}
+}
+
+// Predicate stores every required input, including those in branches that
+// may short circuit. Resolve and authorize all of them before evaluation.
+type Predicate struct {
+	Tree   *Node
+	Inputs map[string]Path
+}
+
+type OptionRule struct {
+	Predicate *Predicate
+	Persisted bool
+	Keys      []string
+}
+
+type FieldRules struct {
+	Field                                         string
+	Visible, Required, Editable, Invalid, OnEnter *Predicate
+	RelatedObject, Message                        string
+	Options                                       []OptionRule
+	OptionKeys                                    []string
+	Filters                                       map[string]*Predicate
+}
+
+type RulePlan map[string][]FieldRules
+
+// CompileRules binds all conditions before schema publication. The resulting
+// immutable plan is also used for both record writes and private previews.
+func CompileRules(c *metadata.Catalog) (RulePlan, error) {
+	plan := RulePlan{}
+	for _, object := range slices.Sorted(c.RecordObjects()) {
+		fields, _ := c.RecordFields(object)
+		for _, field := range fields {
+			f, _, _ := c.RecordField(object, field)
+			if string(f.Settings["archived"]) == "true" || string(f.Settings["deleted"]) == "true" {
+				continue
+			}
+			var rule FieldRules
+			rule.Field = field
+			for _, setting := range []string{"rules", "optionRules", "filters"} {
+				raw := f.Settings[setting]
+				if raw == nil {
+					continue
+				}
+				if err := rule.compileSetting(c, object, f, setting, raw); err != nil {
+					issue := metadata.InvalidSetting("invalid_condition", nil, err)
+					return nil, metadata.AtObjectSource(object, metadata.AtSourcePath(metadata.SourcePointer("fields", field, "settings", setting), issue))
+				}
+			}
+			if rule.Visible != nil || rule.Required != nil || rule.Editable != nil || rule.Invalid != nil || len(rule.Options) > 0 || len(rule.Filters) > 0 {
+				plan[object] = append(plan[object], rule)
+			}
+		}
+	}
+	return plan, nil
+}
+
+func (r *FieldRules) compileSetting(c *metadata.Catalog, object string, f metadata.Field, setting string, raw json.RawMessage) error {
+	targets := c.RelationTargets(object, r.Field)
+	switch setting {
+	case "rules":
+		var v struct {
+			Visible, Required, Editable []json.RawMessage
+			Validation                  struct {
+				InvalidWhen, OnEnter   []json.RawMessage
+				Message, RelatedObject string
+			}
+		}
+		if err := json.Unmarshal(raw, &v); err != nil {
+			return err
+		}
+		var err error
+		if r.Visible, err = bindPredicate(c, object, "", v.Visible); err != nil {
+			return err
+		}
+		if r.Required, err = bindPredicate(c, object, "", v.Required); err != nil {
+			return err
+		}
+		if r.Editable, err = bindPredicate(c, object, "", v.Editable); err != nil {
+			return err
+		}
+		if len(v.Validation.InvalidWhen) == 0 {
+			return nil
+		}
+		r.Message = strings.TrimSpace(v.Validation.Message)
+		if r.Message == "" {
+			return records.ErrInvalid
+		}
+		subject, source := object, ""
+		r.RelatedObject = v.Validation.RelatedObject
+		if r.RelatedObject != "" {
+			if !slices.Contains(targets, r.RelatedObject) {
+				return records.ErrInvalid
+			}
+			subject, source = r.RelatedObject, object
+			if r.OnEnter, err = bindPredicate(c, object, "", v.Validation.OnEnter); err != nil {
+				return err
+			}
+		}
+		r.Invalid, err = bindPredicate(c, subject, source, v.Validation.InvalidWhen)
+		return err
+	case "optionRules":
+		var options []json.RawMessage
+		if data := f.Settings["options"]; data != nil {
+			if err := json.Unmarshal(data, &options); err != nil {
+				return err
+			}
+		}
+		keys := map[string]bool{}
+		for _, opt := range options {
+			var item struct {
+				Key    string
+				Active *bool
+			}
+			if json.Unmarshal(opt, &item.Key) != nil {
+				if err := json.Unmarshal(opt, &item); err != nil {
+					return err
+				}
+			}
+			keys[item.Key] = true
+			if item.Active == nil || *item.Active {
+				r.OptionKeys = append(r.OptionKeys, item.Key)
+			}
+		}
+		var list []struct {
+			Conditions []json.RawMessage
+			OptionKeys []string
+			Input      string
+		}
+		if err := json.Unmarshal(raw, &list); err != nil {
+			return err
+		}
+		for _, v := range list {
+			seen := map[string]bool{}
+			for _, key := range v.OptionKeys {
+				if !keys[key] || seen[key] {
+					return records.ErrInvalid
+				}
+				seen[key] = true
+			}
+			condition, err := bindPredicate(c, object, "", v.Conditions)
+			if err != nil {
+				return err
+			}
+			r.Options = append(r.Options, OptionRule{condition, v.Input == "persisted", v.OptionKeys})
+		}
+	case "filters":
+		var filters map[string][]json.RawMessage
+		if err := json.Unmarshal(raw, &filters); err != nil {
+			return err
+		}
+		r.Filters = map[string]*Predicate{}
+		for _, target := range slices.Sorted(maps.Keys(filters)) {
+			if !slices.Contains(targets, target) {
+				return records.ErrInvalid
+			}
+			p, err := bindPredicate(c, target, object, filters[target])
+			if err != nil {
+				return err
+			}
+			if p != nil {
+				r.Filters[target] = p
+			}
+		}
+	}
+	return nil
+}
+
+func bindPredicate(c *metadata.Catalog, object, source string, list []json.RawMessage) (*Predicate, error) {
+	if len(list) == 0 {
+		return nil, nil
+	}
+	raw, err := RuleFilter(list)
+	if err != nil {
+		return nil, err
+	}
+	tree, err := Parse(raw, "")
+	if err != nil {
+		return nil, err
+	}
+	p := &Predicate{tree, map[string]Path{}}
+	kind := func(key string) (string, error) {
+		obj, path := object, key
+		if strings.HasPrefix(key, "$source.") {
+			obj, path = source, strings.TrimPrefix(key, "$source.")
+		}
+		if obj == "" {
+			return "", records.ErrInvalid
+		}
+		bound, err := ResolvePath(c, obj, path)
+		if err != nil {
+			bound, err = ResolveCollection(c, obj, path)
+		}
+		if err != nil {
+			return "", err
+		}
+		p.Inputs[key] = bound
+		return bound.Kind, nil
+	}
+	var bind func(*Node) error
+	bind = func(n *Node) error {
+		if len(n.Args) > 0 {
+			for _, child := range n.Args {
+				if err := bind(child); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+		if n.Op == "has" {
+			a, err := LinkAttribute(c, object, n.Field)
+			if err != nil {
+				return err
+			}
+			_, target, _ := strings.Cut(n.Field, ":")
+			p.Inputs[n.Field] = Path{Object: object, Kind: "relation", Attribute: a, Target: target}
+			_, err = Literal(n.Op, "relation", n.Value)
+			return err
+		}
+		var left, right string
+		var err error
+		if n.LeftExpr != nil {
+			left, err = n.LeftExpr.ResultKind(kind)
+		} else {
+			left, err = kind(n.Field)
+		}
+		if err != nil {
+			return err
+		}
+		if n.LeftExpr != nil || n.RightExpr != nil {
+			left = compareKind(left)
+		}
+		switch {
+		case n.Op == "isNull":
+			return Validate(n.Op, left, "")
+		case n.RightExpr != nil:
+			right, err = n.RightExpr.ResultKind(kind)
+		case n.Reference != "":
+			right, err = kind(n.Reference)
+		case n.Source != "":
+			right, err = kind("$source." + n.Source)
+		default:
+			_, err = Literal(n.Op, left, n.Value)
+			return err
+		}
+		if err != nil {
+			return err
+		}
+		if n.LeftExpr != nil || n.RightExpr != nil {
+			right = compareKind(right)
+		}
+		return Validate(n.Op, left, right)
+	}
+	if err := bind(tree); err != nil {
+		return nil, fmt.Errorf("cannot bind %s predicate: %w", object, err)
+	}
+	return p, nil
+}

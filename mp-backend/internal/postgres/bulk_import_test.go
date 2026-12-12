@@ -171,3 +171,25 @@ func TestBulkImportChecksRequiredLinksAfterRules(t *testing.T) {
 		}
 	}
 }
+
+func TestBulkImportChecksDynamicRulesBeforeCommit(t *testing.T) {
+	ctx := t.Context()
+	repo, pool, p := recordFixture(t, fstest.MapFS{"definition/objects/Note.json": {Data: []byte(`{"fields":{"closed":{"type":"boolean"},"reason":{"type":"short_text","settings":{"rules":{"required":[{"field":"closed","op":"eq","value":true}]}}}}}`)}})
+	queue, err := (&Service{sessionPool: pool}).OpenJobs(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload := json.RawMessage(`{"object":"Note","rows":[{"values":{"name":"first","closed":false}},{"values":{"name":"second","closed":true}}]}`)
+	j, err := queue.Enqueue(ctx, jobs.Request{Group: bulk.Group, Kind: bulk.ImportKind, SubjectID: p.SubjectID, Payload: payload})
+	if err != nil {
+		t.Fatal(err)
+	}
+	runImportStep(t, queue, bulk.New(repo))
+	got, err := queue.GetOwnedJob(ctx, j.ID, p.SubjectID)
+	if err != nil || got.State != "failed" || got.Processed != 0 || got.RowFailure == nil || got.RowFailure.Row != 2 {
+		t.Fatal(got, err)
+	}
+	if page, err := repo.List(ctx, p, "Note", 100, 0); err != nil || len(page) != 0 {
+		t.Fatal(page, err)
+	}
+}

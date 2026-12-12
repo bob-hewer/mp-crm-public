@@ -182,7 +182,7 @@ In a text template, a Numerator tag can appear alongside ordinary text and field
 
 The [existing reservation lifecycle](FIELDS.md) describes the creation draft, reuse on repeated previews and consumption on save. The [existing Expression state](#expression-templates) retains the assigned number across supported rebuilds. Keep allocation out of query planning, validation, previews and client-side recalculation. A client must never generate the next number from the visible list of records.
 
-The [Go query functions](QUERY_FILTERS_GO.md#functions-and-aggregation) currently evaluate numeric comparisons. They do not allocate sequence numbers or provide materialized Expression templates. The Numerator input contract concerns that subsequent integration. It imposes no specific tag appearance or text encoding on the editor.
+The [Go query functions](QUERY_FILTERS_GO.md#functions-and-aggregation) evaluate typed comparisons. They do not allocate sequence numbers. The Numerator input contract concerns that subsequent integration. It imposes no specific tag appearance or text encoding on the editor.
 
 ## Computed fields in Go
 
@@ -227,7 +227,7 @@ With a reciprocal collection called `purchases`, the customer can have this fiel
 }
 ```
 
-Use technical paths with up to two relation hops and a concrete target at each hop. A projected collection can have one plural hop. The Rollup setting accepts `sum`, `avg`, `min`, `max`, `count` and `count_distinct`. Numeric reductions require numeric inputs. The setting has no nested filter. See [function signatures and empty sets](QUERY_FILTERS_GO.md#functions-and-aggregation). The SQL compiler inlines virtual dependencies and reads stored dependencies from their columns, so an expression referencing a captured value sees that exact copy.
+Use technical paths with up to two relation hops and a concrete target at each hop. A projected collection can have one plural hop. The Rollup setting accepts `sum`, `avg`, `min`, `max`, `count` and `count_distinct`. SUM and AVG require numeric inputs. MIN and MAX also accept a collection of dates or timestamps and return that scalar kind. The setting has no nested filter. See [function signatures and empty sets](QUERY_FILTERS_GO.md#functions-and-aggregation). The SQL compiler inlines virtual dependencies and reads stored dependencies from their columns, so an expression referencing a captured value sees that exact copy.
 
 ### Storage and capture
 
@@ -255,8 +255,8 @@ Use the existing [record routes](RECORDS.md#go-record-api) under `/api/web/recor
 {"values":{"amount":"10.50","caption":"Total 10.5","address":"X"}}
 ```
 
-Decimal values use strings. Templates trim insignificant decimal zeros, display timestamps in UTC and insert an empty string for null. A calculated value is read-only. Exclude it from submitted record edits even when sending a client preview. Record queries can select these fields. The filter and sort path validators still require ordinary queryable attributes.
+Decimal values use strings. Templates trim insignificant decimal zeros, display timestamps in UTC and insert an empty string for null. A calculated value is read-only. Exclude it from submitted record edits even when sending a client preview. Record queries can select, [filter and sort](QUERY_FILTERS_GO.md#computed-compound-and-polymorphic-inputs) these fields using their inferred kind.
 
 The [read guard](../../mp-backend/internal/postgres/computation_access.go) checks the result and all transitive inputs, including the relation ID and any captured source. Local inputs use the current row's scope. Related inputs currently require read access across all rows of the target, since a single owner or group check on the origin cannot establish visibility of a whole collection or a former source. An unavailable calculation is omitted. Never interpret omission as null or zero.
 
-A future client should cache programs by metadata revision, discard results whose type changed and recompute only with authorized, complete inputs. A partially loaded list cannot establish a full Rollup. The current record endpoints return server results for persisted records. Local draft evaluation, ordinary employee program delivery and the confirmation dialog remain frontend integration work.
+A future client should cache programs by metadata revision, discard results whose type changed and recompute only with authorized, complete inputs. A partially loaded list cannot establish a full Rollup. The current record endpoints return server results for persisted records. Ordinary employees can receive authorized programs from the [record schema](QUERY_API_GO.md#record-schema-for-editors). Local browser evaluation and the confirmation dialog remain frontend integration work.

@@ -49,7 +49,12 @@ func compileRelationBindings(d Definitions) (map[relationKey]RelationBinding, er
 			owner, found := bindings[physical]
 			// These are projections of the same identity and name. Extra stored roles
 			// cannot be resolved through another field's storage.
-			if reverse.OwnerCardinality != "many" || local == physical || !found || isAuditField(r.InverseOf) ||
+			// A singular inverse has no FK of its own. Only a UNIQUE
+			// constraint on the owning FK can guarantee one visible member.
+			inverseOK := reverse.OwnerCardinality == "many" || reverse.OwnerCardinality == "one" &&
+				owner.OwnerCardinality == "one" && string(d.Objects[physical.object].Fields[physical.field].Settings["unique"]) == "true" &&
+				string(o.Fields[field].Settings["unique"]) != "true"
+			if !inverseOK || local == physical || !found || isAuditField(r.InverseOf) ||
 				owner.TargetObject != name || d.Objects[physical.object].Relations[physical.field].InverseOf != "" ||
 				len(d.FieldTypes[o.Fields[field].Type].Attributes) != 2 || len(d.FieldTypes[d.Objects[physical.object].Fields[physical.field].Type].Attributes) != 2 ||
 				owner.InverseField != "" {

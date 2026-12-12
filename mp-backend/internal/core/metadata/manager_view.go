@@ -102,7 +102,7 @@ func (c *Catalog) ManagerView() ManagerView {
 			}
 			entry := ManagerFieldView{Key: field, Open: a.Open, Attributes: byField[field]}
 			if a.Open {
-				entry.Program = c.managerProgram(key, field)
+				entry.Program = c.VisibleProgram(key, field)
 				entry.Properties = c.fieldProperties(f.Type, func(path string) SettingAccess { return c.FieldSetting(key, field, path) }, field, &f, obj.Relations[field])
 			}
 			summary.Fields = append(summary.Fields, entry)
@@ -141,6 +141,10 @@ func (c *Catalog) objectProperties(object string, o Object, p ManagerProtection)
 	declarations, _ := c.AvailableObjectSettings(object)
 	for key, desc := range declarations {
 		raw := o.Settings[key]
+		if key == "uniqueSets" && raw != nil && !c.visibleUniqueSets(object) {
+			// A partial key would have different semantics. Hide the value as a unit.
+			raw = nil
+		}
 		if key == "titleField" && raw != nil {
 			// A visible setting may reference a hidden field. Do not disclose its
 			// identifier, even when the object allows choosing a different title.
@@ -180,7 +184,7 @@ func (c *Catalog) fieldProperties(typ string, access func(string) SettingAccess,
 	properties.collect("/type", "fieldType", nil, typeValue, nil)
 	if ft.Relation != "" {
 		shape := SettingShape{Kind: "object", Properties: map[string]SettingShape{"targets": {Kind: "array", Items: &SettingShape{Kind: "objectKey"}}}}
-		if ft.Relation == "many" {
+		if ft.Relation == "many" || ft.Relation == "one" {
 			shape.Properties["inverseOf"] = SettingShape{Kind: "fieldKey"}
 		}
 		declaration := SettingDescription{SettingDefinition: SettingDefinition{Kind: "relation"}, Shape: &shape}

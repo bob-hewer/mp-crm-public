@@ -2,6 +2,7 @@ package metadata
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 
 	"mpcrm/internal/core/expressions/formula"
@@ -13,6 +14,7 @@ type FieldPath struct {
 	// Projection is the scalar suffix after one to-many hop. The suffix may
 	// contain a single to-one link but no further collection projection.
 	Projection *FieldPath
+	Target     string // Concrete object selected at the collection hop.
 	Steps      []PathStep
 	Object     string
 	Attribute  Attribute
@@ -44,8 +46,41 @@ func (cat *Catalog) QueryPath(object, key string, collection bool) (FieldPath, e
 	return cat.resolveFieldPath(object, key, collection, nil)
 }
 func (cat *Catalog) QueryLink(object, key string) (Attribute, error) {
-	return cat.linkAttribute(object, key, false)
+	field, _, ok := cat.pathRelation(object, key, false)
+	if !ok {
+		return Attribute{}, formula.ErrInvalid
+	}
+	return cat.linkAttribute(object, field, false)
 }
+
+// Cardinality is a property of the endpoint. A reverse unique FK is scalar.
+func (cat *Catalog) SingularLink(object, field string) bool {
+	_, ft, ok := cat.RecordField(object, field)
+	return ok && (ft.Relation == "one" || ft.Relation == "parent")
+}
+
+// A polymorphic path explicitly narrows its target. The target must belong
+// to this relation's allowlist and is never inferred from user data.
+func (cat *Catalog) pathRelation(object, key string, calculation bool) (string, string, bool) {
+	field, target, typed := strings.Cut(key, ":")
+	b, ok := cat.RelationBinding(object, field)
+	if !ok {
+		return "", "", false
+	}
+	if typed {
+		if calculation || b.TargetObject != "" || !slices.Contains(cat.definitions.Objects[object].Relations[field].Targets, target) {
+			return "", "", false
+		}
+	} else {
+		target = b.TargetObject
+	}
+	if target == "" {
+		return "", "", false
+	}
+	use := cat.ObjectUse(target)
+	return field, target, (calculation && use.Calculable) || (!calculation && use.Filterable)
+}
+
 func (cat *Catalog) resolveFieldPath(object, path string, collection bool, computed func(string, string) (string, error)) (FieldPath, error) {
 	var result FieldPath
 	parts := strings.Split(path, ".")
@@ -54,39 +89,39 @@ func (cat *Catalog) resolveFieldPath(object, path string, collection bool, compu
 	}
 	part := &result
 	for _, key := range parts[:len(parts)-1] {
-		b, ok := cat.RelationBinding(object, key)
-		if !ok || b.TargetObject == "" || computed != nil && !cat.ObjectUse(b.TargetObject).Calculable {
+		field, target, ok := cat.pathRelation(object, key, computed != nil)
+		if !ok {
 			return result, formula.ErrInvalid
 		}
-		link, err := cat.linkAttribute(object, key, computed != nil)
+		link, err := cat.linkAttribute(object, field, computed != nil)
 		if err != nil {
 			return result, err
 		}
-		if b.Reversed || b.OwnerCardinality == "many" {
+		if !cat.SingularLink(object, field) {
 			if !collection {
 				return result, formula.ErrInvalid
 			}
-			result.Object, result.Attribute = object, link
+			result.Object, result.Attribute, result.Target = object, link, target
 			result.Projection = &FieldPath{}
 			part = result.Projection
 			collection = false
 		} else {
-			part.Steps = append(part.Steps, PathStep{object, link, b.TargetObject})
+			part.Steps = append(part.Steps, PathStep{object, link, target})
 		}
-		object = b.TargetObject
+		object = target
 	}
 	key := parts[len(parts)-1]
 	if collection {
-		if b, ok := cat.RelationBinding(object, key); ok {
+		if field, target, ok := cat.pathRelation(object, key, computed != nil); ok {
 			// A final membership lookup traverses the link to check target visibility.
-			if computed != nil && !cat.ObjectUse(b.TargetObject).Calculable || len(result.Steps) >= formula.MaxHops || b.TargetObject == "" || (!b.Reversed && b.OwnerCardinality != "many") {
+			if len(result.Steps) >= formula.MaxHops || cat.SingularLink(object, field) {
 				return result, formula.ErrInvalid
 			}
-			link, err := cat.linkAttribute(object, key, computed != nil)
+			link, err := cat.linkAttribute(object, field, computed != nil)
 			if err != nil {
 				return result, err
 			}
-			result.Object, result.Attribute, result.Kind = object, link, "uuid[]"
+			result.Object, result.Attribute, result.Kind, result.Target = object, link, "uuid[]", target
 			return result, nil
 		}
 	}
@@ -95,7 +130,7 @@ func (cat *Catalog) resolveFieldPath(object, path string, collection bool, compu
 			continue
 		}
 		f, ft, ok := cat.RecordField(object, a.Field)
-		if !ok || ft.Collection != collection || (collection && len(ft.Attributes) != 1) || ft.Relation != "" || a.Kind == "json" {
+		if !ok || ft.Collection != collection || (computed != nil && collection && len(ft.Attributes) != 1) || ft.Relation != "" || a.Kind == "json" {
 			break
 		}
 		if computed != nil {
@@ -116,8 +151,19 @@ func (cat *Catalog) resolveFieldPath(object, path string, collection bool, compu
 			} else if a.Storage != "column" {
 				break
 			}
-		} else if !QueryEnabled(f, "filter") || a.Storage != "column" || a.Kind == "result" {
-			break
+		} else {
+			if !QueryEnabled(f, "filter") {
+				break
+			}
+			if a.Kind == "result" {
+				calc, ok := cat.programs[relationKey{object, a.Field}]
+				if !ok {
+					break
+				}
+				a.Kind = calc.Program.Result
+			} else if a.Storage != "column" {
+				break
+			}
 		}
 		part.Object = object
 		part.Attribute = a

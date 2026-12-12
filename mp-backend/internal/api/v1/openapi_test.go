@@ -67,6 +67,7 @@ func TestOpenAPIDescribesEveryPublicOperation(t *testing.T) {
 	const collection = "/api/v1/records/{object}"
 	specs := map[string]map[string][]string{
 		"/api/v1/expressions/functions":        {"get": {"200", "ExpressionFunctions", ""}},
+		collection + "/schema":                 {"get": {"200", "RecordSchema", ""}},
 		collection + "/query":                  {"post": {"200", "QueryPage", "RecordQuery"}},
 		"/api/v1/search":                       {"post": {"200", "SearchPage", "RecordSearch"}},
 		"/api/v1/storage/{purpose}":            {"post": {"201", "StoredFile", "binary"}},
@@ -165,26 +166,26 @@ func TestOpenAPIQuerySources(t *testing.T) {
 	objectAt(t, doc, "paths", "/api/v1/records/{object}/query", "post", "responses", "409")
 }
 
-func TestOpenAPINumericComparisons(t *testing.T) {
+func TestOpenAPITypedComparisons(t *testing.T) {
 	schemas := objectAt(t, openAPI(t), "components", "schemas")
 	expression := objectAt(t, schemas, "QueryExpression")
 	if expression["type"] != "string" || expression["minLength"] != float64(1) {
 		t.Fatalf("invalid expression contract: %v", expression)
 	}
-	condition := objectAt(t, schemas, "QueryNumericComparison")
-	if !reflect.DeepEqual(objectAt(t, condition, "properties", "op")["enum"], []any{"eq", "ne", "lt", "lte", "gt", "gte"}) {
-		t.Fatal("numeric comparison operators")
+	condition := objectAt(t, schemas, "QueryExpressionComparison")
+	if !reflect.DeepEqual(objectAt(t, condition, "properties", "op")["enum"], []any{"eq", "ne", "lt", "lte", "gt", "gte", "contains", "startsWith"}) {
+		t.Fatal("expression comparison operators")
 	}
 	variants, ok := objectAt(t, schemas, "QueryFilter")["oneOf"].([]any)
 	if !ok {
 		t.Fatal("missing filter variants")
 	}
 	for _, v := range variants {
-		if reflect.DeepEqual(v, map[string]any{"$ref": "#/components/schemas/QueryNumericComparison"}) {
+		if reflect.DeepEqual(v, map[string]any{"$ref": "#/components/schemas/QueryExpressionComparison"}) {
 			return
 		}
 	}
-	t.Fatal("numeric comparison is unreachable from query filter")
+	t.Fatal("expression comparison is unreachable from query filter")
 }
 
 func TestExpressionFunctionContract(t *testing.T) {
@@ -204,5 +205,30 @@ func TestExpressionFunctionContract(t *testing.T) {
 		if objectAt(t, props, bound)["type"] != "number" {
 			t.Fatal(bound)
 		}
+	}
+}
+
+func TestOpenAPICardAndCandidateContracts(t *testing.T) {
+	schemas := objectAt(t, openAPI(t), "components", "schemas")
+	q := objectAt(t, schemas, "RecordQuery")
+	if !reflect.DeepEqual(objectAt(t, q, "dependentRequired")["candidateField"], []any{"source"}) {
+		t.Error("candidate field requires a record or draft source")
+	}
+	for _, name := range []string{"Record", "Draft"} {
+		if objectAt(t, schemas, name, "properties", "ruleStates", "additionalProperties")["$ref"] != "#/components/schemas/RuleState" {
+			t.Errorf("%s has no rule states", name)
+		}
+	}
+	field := objectAt(t, schemas, "RecordFieldDescription", "properties")
+	if objectAt(t, field, "program")["$ref"] != "#/components/schemas/FieldProgram" {
+		t.Error("no checked program on fields")
+	}
+	for _, name := range []string{"visible", "required", "editable"} {
+		if objectAt(t, field, "rules", "properties", name, "items")["$ref"] != "#/components/schemas/QueryFilter" {
+			t.Errorf("%s conditions", name)
+		}
+	}
+	if objectAt(t, field, "optionRules", "items", "properties", "conditions", "items")["$ref"] != "#/components/schemas/QueryFilter" {
+		t.Error("availability conditions")
 	}
 }

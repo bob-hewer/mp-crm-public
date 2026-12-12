@@ -32,6 +32,10 @@ func TestFunctionHintsMatchValidation(t *testing.T) {
 		{"COUNT_DISTINCT", []string{"date", "boolean"}, false},
 		{"ABS", []string{"integer[]"}, false},
 		{"MAX", nil, false},
+		{"MAX", []string{"datetime[]"}, true},
+		{"MAX", []string{"date", "datetime"}, false},
+		{"MIN", []string{"date", "date"}, true},
+		{"SUM", []string{"date"}, false},
 	} {
 		if (ValidateArguments(tc.name, tc.kinds) == nil) != tc.ok {
 			t.Error(tc)

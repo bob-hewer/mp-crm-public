@@ -27,10 +27,10 @@ type Handler struct {
 	Snapshot   func() *metadata.Catalog
 }
 type Route struct {
-	Object, ID, Field, Methods string
-	Target                     records.Ref
-	draft, saveDraft           bool
-	query, search, functions   bool
+	Object, ID, Field, Methods       string
+	Target                           records.Ref
+	draft, saveDraft                 bool
+	query, search, functions, schema bool
 }
 
 var fieldKey = regexp.MustCompile(`^[a-z][A-Za-z0-9]{0,127}$`)
@@ -55,6 +55,8 @@ func Match(path string) (Route, bool) {
 	switch {
 	case len(parts) == 1:
 		route.Methods = "GET, POST"
+	case len(parts) == 2 && parts[1] == "schema":
+		route.Methods, route.schema = "GET", true
 	case len(parts) == 2 && parts[1] == "query":
 		route.Methods, route.query = "POST", true
 	case len(parts) == 2 && parts[1] == "drafts":
@@ -97,6 +99,17 @@ func (h *Handler) Execute(w http.ResponseWriter, r *http.Request, p iam.Principa
 	q, err := url.ParseQuery(r.URL.RawQuery)
 	if err != nil {
 		return Result{}, records.ErrInvalid
+	}
+	if route.schema {
+		if len(q) != 0 || len(r.Header.Values("Idempotency-Key")) != 0 || !emptyBody(r) {
+			return Result{}, records.ErrInvalid
+		}
+		repo, ok := h.Repository.(records.SchemaRepository)
+		if !ok {
+			return Result{}, records.ErrUnavailable
+		}
+		view, err := repo.RecordSchema(r.Context(), p, route.Object)
+		return Result{http.StatusOK, view}, err
 	}
 	if route.functions {
 		// The registry contains only built-in signatures. No object or row

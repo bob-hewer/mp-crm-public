@@ -4,7 +4,6 @@ package expressions
 
 import (
 	"encoding/json"
-
 	"strings"
 
 	"mpcrm/internal/core/expressions/formula"
@@ -137,11 +136,6 @@ func parseNode(m map[string]any, depth int, nodes *int) (*Node, error) {
 	case bool, string, json.Number:
 		if n.Op == "oneOf" || n.Op == "notOneOf" {
 			return nil, records.ErrInvalid
-		}
-		if n.LeftExpr != nil {
-			if _, err := Literal(n.Op, "decimal", v); err != nil {
-				return nil, err
-			}
 		}
 		n.Value = v
 	default:

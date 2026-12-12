@@ -10,12 +10,13 @@ const DivisionScale = 24
 
 // Function is the public signature used by the editor and both executors.
 type Function struct {
-	Name      string     `json:"name"`
-	Arguments []Argument `json:"arguments"`
-	Result    string     `json:"result"`
-	Example   string     `json:"example"`
-	Empty     string     `json:"empty"`
-	Executors []string   `json:"executors"`
+	Name         string            `json:"name"`
+	Arguments    []Argument        `json:"arguments"`
+	Result       string            `json:"result"`
+	ResultByKind map[string]string `json:"resultByKind,omitempty"`
+	Example      string            `json:"example"`
+	Empty        string            `json:"empty"`
+	Executors    []string          `json:"executors"`
 }
 
 type Argument struct {
@@ -39,6 +40,12 @@ func functionCatalog() []Function {
 		arg := Argument{Name: "value", HintKey: "expression." + name + ".value", Kinds: kinds, Required: true, Variadic: variadic}
 		return Function{Name: name, Arguments: []Argument{arg}, Result: "decimal", Example: example, Empty: empty, Executors: []string{"go", "sql"}}
 	}
+	extremum := func(name string) Function {
+		kinds := append(slices.Clone(numericSet), "date", "date[]", "datetime", "datetime[]")
+		fn := signature(name, name+"(deals.price)", "null", kinds, true)
+		fn.ResultByKind = map[string]string{"date": "date", "date[]": "date", "datetime": "datetime", "datetime[]": "datetime"}
+		return fn
+	}
 	round := signature("ROUND", "ROUND(price, 2)", "null", numbers, false)
 	minimum, maximum := 0, DivisionScale
 	round.Arguments = append(round.Arguments, Argument{Name: "places", HintKey: "expression.ROUND.places", Kinds: []string{"integer"}, Minimum: &minimum, Maximum: &maximum})
@@ -48,8 +55,8 @@ func functionCatalog() []Function {
 		signature("COUNT", "COUNT(deals)", "zero", all, true),
 		signature("COUNT_DISTINCT", "COUNT_DISTINCT(deals.managerId)", "zero", all, true),
 		signature("COUNTBLANK", "COUNTBLANK(deals.price)", "zero", all, true),
-		signature("MAX", "MAX(deals.price)", "null", numericSet, true),
-		signature("MIN", "MIN(deals.price)", "null", numericSet, true),
+		extremum("MAX"),
+		extremum("MIN"),
 		round,
 		signature("SUM", "SUM(deals.price)", "zero", numericSet, true),
 	}
@@ -114,3 +121,16 @@ func ValidateArguments(name string, kinds []string) error {
 	return nil
 }
 func NumericKind(k string) bool { return k == "integer" || k == "decimal" }
+
+// CallResult uses the same overload information that a function picker receives.
+// Variadic arguments have one shared domain after validation.
+func CallResult(name string, kinds []string) (string, error) {
+	if err := ValidateArguments(name, kinds); err != nil {
+		return "", err
+	}
+	fn, _ := signatureFor(name, len(kinds))
+	if result := fn.ResultByKind[kinds[0]]; result != "" {
+		return result, nil
+	}
+	return fn.Result, nil
+}

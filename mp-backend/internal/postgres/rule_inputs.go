@@ -1,0 +1,242 @@
+package postgres
+
+import (
+	"maps"
+	"slices"
+	"strings"
+
+	"mpcrm/internal/core/expressions"
+	"mpcrm/internal/core/metadata"
+	"mpcrm/internal/core/records"
+)
+
+// A rule sees a single snapshot. Before and after a graph save use different
+// instances. Draft previews overlay their assignments on the authorized rows.
+type ruleInputs struct {
+	t        *recordTx
+	draft    *records.Graph
+	values   map[records.Ref]map[string]any
+	members  map[endpoint][]records.Ref
+	masks    map[records.Ref]metadata.RowScopes
+	computed map[endpoint]any
+}
+
+func (t *recordTx) ruleInputs(draft *records.Graph) *ruleInputs {
+	return &ruleInputs{t: t, draft: draft, values: map[records.Ref]map[string]any{}, members: map[endpoint][]records.Ref{}, masks: map[records.Ref]metadata.RowScopes{}}
+}
+
+func (in *ruleInputs) load(refs []records.Ref) error {
+	pending := map[string]map[string]bool{}
+	for _, ref := range refs {
+		if _, ok := in.values[ref]; ok {
+			continue
+		}
+		if in.draft != nil {
+			if rec, ok := in.draft.Lookup(ref); ok {
+				mask, _, err := in.t.draftReadScope(in.draft, rec)
+				if err != nil {
+					return err
+				}
+				in.masks[ref] = mask
+				if rec.IsDraft() {
+					in.values[ref] = rec.Current()
+					continue
+				}
+			}
+		}
+		if pending[ref.Object] == nil {
+			pending[ref.Object] = map[string]bool{}
+		}
+		pending[ref.Object][ref.ID] = true
+	}
+	for _, object := range sortedKeys(pending) {
+		rows, err := in.t.readMany(object, sortedKeys(pending[object]))
+		if err != nil {
+			return err
+		}
+		if len(rows) != len(pending[object]) {
+			return records.ErrForbidden
+		}
+		masks, err := in.t.readableTrackedRows(object, sortedKeys(pending[object]))
+		if err != nil {
+			return err
+		}
+		for _, row := range rows {
+			ref := records.Ref{Object: object, ID: row.ID}
+			in.masks[ref] = masks[row.ID]
+			if in.draft != nil {
+				if rec, ok := in.draft.Lookup(ref); ok {
+					maps.Copy(row.Values, rec.Assignments())
+				}
+			}
+			in.values[ref] = row.Values
+		}
+	}
+	return nil
+}
+
+// An omitted key on a persisted row is inaccessible. An unassigned field
+// on a new graph node can be an accessible null, subject to proposed scopes.
+func (in *ruleInputs) available(ref records.Ref, field, attribute string) bool {
+	if mask, ok := in.masks[ref]; ok {
+		return records.ReadableField(in.t.cat, in.t.actor, ref.Object, field) && in.t.cat.AttributeUse(ref.Object, attribute).Visible && in.t.decisions[ref.Object].PermitsValue("read", mask, field, attribute)
+	}
+	_, ok := in.values[ref][attribute]
+	return ok
+}
+
+const maxRuleLinks = 500
+
+func (in *ruleInputs) links(ref records.Ref, field string) ([]records.Ref, error) {
+	ep := endpoint{ref, field}
+	if members, ok := in.members[ep]; ok {
+		return members, nil
+	}
+	_, ft, _ := in.t.cat.RecordField(ref.Object, field)
+	for _, a := range ft.Attributes {
+		if !in.available(ref, field, field+a.Suffix) {
+			return nil, records.ErrForbidden
+		}
+	}
+	refs, err := in.t.members(ref, field)
+	if err != nil {
+		return nil, err
+	}
+	if in.draft != nil {
+		refs, err = in.draft.LinksFrom(ref, field, refs)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if len(refs) > maxRuleLinks {
+		return nil, records.ErrInvalid
+	}
+	// Never accept the ACL-trimmed display list as evidence that all members
+	// satisfy a rule. The physical membership and visible rows must agree.
+	if err := in.load(refs); err != nil {
+		return nil, err
+	}
+	in.members[ep] = refs
+	return refs, nil
+}
+
+func (in *ruleInputs) resolve(ref records.Ref, path expressions.Path) (any, error) {
+	for _, step := range path.Steps {
+		refs, err := in.links(ref, step.Link.Field)
+		if err != nil {
+			return nil, err
+		}
+		if len(refs) == 0 || refs[0].Object != step.Target {
+			if strings.HasSuffix(path.Kind, "[]") {
+				return []any{}, nil
+			}
+			return nil, nil
+		}
+		if len(refs) != 1 {
+			return nil, records.ErrInvalid
+		}
+		ref = refs[0]
+	}
+	a := path.Attribute
+	if a.Storage == "reference" {
+		refs, err := in.links(ref, a.Field)
+		if err != nil {
+			return nil, err
+		}
+		if path.Kind == "relation" {
+			ids := make([]string, 0, len(refs))
+			for _, r := range refs {
+				if path.Target == "" || r.Object == path.Target {
+					ids = append(ids, r.ID)
+				}
+			}
+			return ids, nil
+		}
+		list := make([]any, 0, len(refs))
+		for _, r := range refs {
+			if path.Target != "" && r.Object != path.Target {
+				continue
+			}
+			if path.Projection == nil {
+				list = append(list, r.ID)
+				continue
+			}
+			v, err := in.resolve(r, *path.Projection)
+			if err != nil {
+				return nil, err
+			}
+			list = append(list, v)
+		}
+		return list, nil
+	}
+	if !in.available(ref, a.Field, a.Key) {
+		return nil, records.ErrForbidden
+	}
+	if a.Storage == "derived" && in.draft != nil {
+		return in.draftComputed(ref, a.Field)
+	}
+	value, found := in.values[ref][a.Key]
+	_, ft, _ := in.t.cat.RecordField(ref.Object, a.Field)
+	if ft.Collection && len(ft.Attributes) > 1 {
+		return projectedRole(in.values[ref][a.Field], a.Role)
+	}
+	if !found && a.Storage == "derived" {
+		return nil, records.ErrForbidden
+	}
+	if strings.HasSuffix(path.Kind, "[]") && value == nil {
+		return []any{}, nil
+	}
+	return value, nil
+}
+
+func (in *ruleInputs) match(ref, owner records.Ref, p *expressions.Predicate) (bool, error) {
+	if p == nil {
+		return true, nil
+	}
+	inputs := make(map[string]expressions.Value, len(p.Inputs))
+	for _, name := range slices.Sorted(maps.Keys(p.Inputs)) {
+		path := p.Inputs[name]
+		subject := ref
+		if strings.HasPrefix(name, "$source.") {
+			subject = owner
+		}
+		data, err := in.resolve(subject, path)
+		if err != nil {
+			return false, err
+		}
+		inputs[name] = expressions.Value{Kind: path.Kind, Data: data}
+	}
+	result, err := expressions.Evaluate(p.Tree, func(key string) (expressions.Value, error) {
+		data, ok := inputs[key]
+		if !ok {
+			return data, records.ErrInvalid
+		}
+		return data, nil
+	})
+	return result == expressions.True, err
+}
+
+// An ACL may hide another role in the tuple. Read the selected role from
+// the authorized projection without requiring a writable, complete tuple.
+func projectedRole(collection any, role string) ([]any, error) {
+	if collection == nil {
+		return []any{}, nil
+	}
+	items, ok := collection.([]any)
+	if !ok {
+		return nil, records.ErrInvalid
+	}
+	list := make([]any, 0, len(items))
+	for _, item := range items {
+		tuple, ok := item.(map[string]any)
+		if !ok {
+			return nil, records.ErrInvalid
+		}
+		value, ok := tuple[role]
+		if !ok {
+			return nil, records.ErrForbidden
+		}
+		list = append(list, value)
+	}
+	return list, nil
+}

@@ -459,6 +459,16 @@ func (t *recordTx) loadSelection(object string, plan *selection, warnings bool) 
 		}
 		r.row.Values = wire
 		if warnings {
+			if len(t.dynamic[object]) > 0 {
+				ref := records.Ref{Object: object, ID: r.row.ID}
+				in := t.ruleInputs(nil)
+				in.values[ref] = wire
+				in.masks[ref] = r.scopes
+				r.row.RuleStates, err = in.states(ref)
+				if err != nil {
+					return nil, err
+				}
+			}
 			r.row.Warnings, err = t.requiredWarnings(records.Ref{Object: object, ID: r.row.ID}, r.row, r.scopes, warningTargets)
 			if err != nil {
 				return nil, err

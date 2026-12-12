@@ -13,6 +13,7 @@ import (
 )
 
 type Backend interface {
+	DraftRuleStates(context.Context, access.Principal, records.Node, []records.Node) (map[string]records.RuleState, error)
 	InspectDraft(context.Context, access.Principal, records.Node, []records.Node) ([]records.DraftVersionConflict, error)
 	CanOpenDraft(context.Context, access.Principal, string) error
 	PreviewDraft(context.Context, access.Principal, records.Node, []records.Node, map[records.Ref]map[string]any) ([]records.FieldError, error)
@@ -34,7 +35,12 @@ func (s *Service) Open(ctx context.Context, p access.Principal, object, key stri
 		return records.DraftView{}, err
 	}
 	state, err := s.cache.Allocate(ctx, ForPrincipal(p), object, key)
-	return view(state), err
+	if err != nil {
+		return records.DraftView{}, err
+	}
+	result := view(state)
+	result.RuleStates, err = s.backend.DraftRuleStates(ctx, p, state.Root, state.Related)
+	return result, err
 }
 func (s *Service) Get(ctx context.Context, p access.Principal, ref records.Ref) (records.DraftView, error) {
 	state, err := s.cache.Get(ctx, ForPrincipal(p), ref)
@@ -47,7 +53,10 @@ func (s *Service) Get(ctx context.Context, p access.Principal, ref records.Ref) 
 	}
 	result := view(state)
 	result.Conflicts = conflicts
-	return result, nil
+	if len(conflicts) == 0 {
+		result.RuleStates, err = s.backend.DraftRuleStates(ctx, p, state.Root, state.Related)
+	}
+	return result, err
 }
 func (s *Service) Patch(ctx context.Context, p access.Principal, ref records.Ref, revision int64, delta records.DraftPatch) (records.DraftView, error) {
 	owner := ForPrincipal(p)
@@ -77,10 +86,15 @@ func (s *Service) Patch(ctx context.Context, p access.Principal, ref records.Ref
 		}
 		return records.DraftView{}, errors.Join(errs...)
 	}
+	result := view(candidate)
+	result.RuleStates, err = s.backend.DraftRuleStates(ctx, p, candidate.Root, candidate.Related)
+	if err != nil {
+		return records.DraftView{}, err
+	}
 	if err := s.cache.CommitPatch(ctx, owner, prepared); err != nil {
 		return records.DraftView{}, err
 	}
-	return view(candidate), nil
+	return result, nil
 }
 func (s *Service) Discard(ctx context.Context, p access.Principal, ref records.Ref, revision int64) error {
 	if err := s.backend.CanOpenDraft(ctx, p, ref.Object); err != nil {

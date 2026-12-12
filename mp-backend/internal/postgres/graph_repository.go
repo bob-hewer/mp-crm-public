@@ -156,8 +156,17 @@ func (g *recordGraph) persistGraph(input *records.Graph) (*records.Graph, error)
 	if err := g.prepare(true, edits...); err != nil {
 		return nil, err
 	}
+	prior, err := g.captureRules()
+	if err != nil {
+		return nil, err
+	}
 	if err := g.writePlanned(edits...); err != nil {
 		return nil, err
+	}
+	if len(prior) > 0 {
+		if err := t.ruleInputs(nil).validateRules(prior, nil); err != nil {
+			return nil, err
+		}
 	}
 	for _, ep := range touched {
 		if err := t.checkAccess(ep.anchor, "update", []string{ep.field}); err != nil {

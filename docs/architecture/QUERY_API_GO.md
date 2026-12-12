@@ -6,6 +6,7 @@ A table needs a specific set of columns, a stable sort and the option to defer c
 
 | Browser | Integration | Result |
 | --- | --- | --- |
+| `GET /api/web/records/{object}/schema` | `GET /api/v1/records/{object}/schema` | [Record schema for editors](#record-schema-for-editors) |
 | `POST /api/web/records/{object}/query` | `POST /api/v1/records/{object}/query` | A page or a count for one published object |
 | `GET /api/web/expressions/functions` | `GET /api/v1/expressions/functions` | Built-in function signatures and argument hints |
 | `POST /api/web/search` | `POST /api/v1/search` | A bounded list of title matches across visible objects |
@@ -18,6 +19,37 @@ A table needs a specific set of columns, a stable sort and the option to defer c
 The [v1 OpenAPI contract](../../mp-backend/internal/api/v1/openapi.json) defines the shared request and success schemas. The [browser generator](../ARCHITECTURE.md#browser-and-integration-api-contracts) uses these schemas and supplies the browser authentication and error contracts. Update both route tests and regenerate the browser description when adding a shared operation.
 
 Field calculations travel with [published field metadata](GO_METADATA.md#field-expression-programs). A query sends its filter with the ordinary query request. The server compiles the filter to SQL. No separate compilation request is needed for either operation.
+
+## Record schema for editors
+
+Use `GET /api/web/records/{object}/schema` or `GET /api/v1/records/{object}/schema` with the same identity as the subsequent record request. The [repository](../../mp-backend/internal/postgres/record_schema.go) returns the caller's readable subset of one object. No record ID, administrator access or separate formula compilation call is needed. A key with only `records:read` receives false for both write hints.
+
+For example, a response for Deal can include the following field. The example omits other fields and shortens the revision.
+
+```json
+{
+  "object": "Deal",
+  "revision": "…",
+  "maxHops": 2,
+  "fields": {
+    "budget": {
+      "type": "integer", "component": "integer", "multiple": false,
+      "create": true, "update": true,
+      "settings": {"label": "Budget", "min": 0},
+      "attributes": [{
+        "key": "budget", "role": "value", "kind": "integer", "sortable": true,
+        "operators": ["eq","ne","lt","lte","gt","gte","oneOf","notOneOf","isNull"]
+      }]
+    }
+  }
+}
+```
+
+* Use logical keys from `fields` for projections. The optional `titleField` names the field used for display. A field's `type`, `component`, `multiple` and visible `settings` describe the [value format and constraints](FIELD_VALUES_GO.md). Some compound attributes can be absent even when their siblings are readable. Preserve the difference between withheld values and explicit nulls.
+* Use attribute keys for scalar comparisons, sorting and formula references. Only offer operators returned for the selected attribute. For example, use `feeValue` and `feeCurrency` independently. `sortable` applies to local attributes. With a relation, use the logical key for `has`. Open the schema of a permitted `targets` entry for nested choices, stopping at `maxHops`. A `parent` or `parents` endpoint requires an explicit qualifier, such as `owner:Company.name`. A to-many hop yields a collection. Offer membership and compatible reductions using the [function signatures](#discover-functions-for-an-expression-editor), retaining the original field as a choice.
+* `create` and `update` are upper bounds. Ownership, groups, the opposite endpoint, lifecycle and [dynamic rules](FIELD_VALUES_GO.md#dynamic-rules) can narrow them. Use `rules` and `optionRules` for immediate local changes when supplied. Apply `ruleStates` from the detail or draft response and reconcile server validation on save.
+* The optional [program](GO_METADATA.md#field-expression-programs) describes a checked calculation. The server withholds it when the source is protected or reading its inputs depends on row-specific grants. A value may still be available in a particular record. Evaluate only supported programs with complete, authorized inputs. A page of related rows cannot stand in for the entire collection. For a copied Lookup respect `settings.mode` and the [capture policy](CALCULATIONS.md#computed-fields-in-go).
+* Keep metadata separate per identity and object. Invalidate the local view after publication, role or credential changes, and discard stale pages and programs when the revision changes. A revision identifies metadata, never a permission grant. The submitted filter remains a server query.
 
 ## Discover functions for an expression editor
 
@@ -47,7 +79,7 @@ Use the function `name` for insertion and its ordered `arguments` for completion
 
 For example, when editing `ROUND(SUM([deals.price]), 2)`, keep a stack of open calls. A comma advances the argument only within its own call. After the closing parenthesis of SUM, the next comma selects ROUND's `places` hint. Once a collection is selected for SUM, the call has no further argument slot. This can run locally from the catalog without sending unfinished text to the API. The [English](../../mp-frontend/resources/i18n/en/app.json) and [Russian](../../mp-frontend/resources/i18n/ru/app.json) catalogs provide the argument explanations. A client missing a translation can still show the parameter name and accepted kinds.
 
-The `result` identifies the result kind. The `empty` policy describes the result for empty input, either `zero` or `null`. The `executors` list names supported evaluation contexts. A query filter requires SQL support. The catalog itself never executes a formula.
+The `result` identifies the default result kind. If present, look up the first argument kind in `resultByKind` before using that default. For example, `MAX` maps both `date` and `date[]` to `date` and both `datetime` and `datetime[]` to `datetime`. The `empty` policy describes the result for empty input, either `zero` or `null`. The `executors` list names supported evaluation contexts. A query filter requires SQL support. The catalog itself never executes a formula.
 
 Missing or invalid credentials return 401. A valid key without `records:read` returns 403. A body, query parameters or Idempotency-Key returns 400. An unsupported method returns 405. A temporary authentication outage returns 503.
 
@@ -79,11 +111,12 @@ A JSON response can look like this. The example uses a placeholder cursor. Copy 
 
 | Request member | Meaning |
 | --- | --- |
-| `fields` | Up to 1,000 distinct logical field keys. Omission requests all readable fields. An empty array keeps ID and version with empty values. A compound field can produce several [wire attributes](FIELD_VALUES_GO.md). Access is checked for each row and attribute. |
-| `source` | Identify the open record or private draft when the filter references values on that card. Omit for a filter using only candidate values and literals. |
+| `fields` | Up to 1,000 distinct logical field keys. Omission requests all readable fields for ordinary queries and the readable title for relation candidates. An empty array keeps ID and version with empty values. A compound field can produce several [wire attributes](FIELD_VALUES_GO.md). Access is checked for each row and attribute. |
+| `source` | Identify the open record or private draft for a source reference or candidate selection. Omit otherwise. |
+| `candidateField` | A relation field on `source`. Select [eligible targets](#relation-candidates) for this field. |
 | `filter`, `filterText` | Supply at most one. A [typed filter or its text form](QUERY_FILTERS_GO.md) restricts the selection before counting and paging. In the example, `"filterText":"rank >= 2"` expresses the same predicate. |
 | `search` | Literal, case-insensitive title substring of 1–256 Unicode code points. Whitespace alone and U+0000 are invalid. Percent and underscore are ordinary characters. When combined with a filter, both must match. |
-| `sort` | Up to five distinct stored scalar attribute keys. Each entry requires `field`, with optional `desc` defaulting to false. Missing and inaccessible values sort last in both directions. Ascending ID breaks ties and is the default order. |
+| `sort` | Up to five distinct local scalar attribute keys, including stored and virtual calculations. Each entry requires `field`, with optional `desc` defaulting to false. Missing and inaccessible values sort last in both directions. Ascending ID breaks ties and is the default order. |
 | `limit` | Integer 1–1,000, default 50. The sum of encoded JSON row sizes is capped at 4 MiB. The page may end earlier than the requested limit. |
 | `cursor` | Continuation token, up to 64 KiB. Omit for the first page. Keep the same caller, object, selection, filter, search and sort. The limit and total preference may change. |
 | `includeTotal` | Boolean, default false. Requests an additional count of all matches before applying the cursor. |
@@ -92,6 +125,39 @@ A JSON response can look like this. The example uses a placeholder cursor. Copy 
 For a deferred count send `{"filterText":"rank >= 2","countOnly":true}`. The example would return `{"items":[],"total":12}` if the selection has not changed. Omitting both count flags avoids a full count while scrolling.
 
 Follow `nextCursor` until absent, even on a short page. Restart from the beginning after changing the query or catalog. A cursor represents a position in the current ordering. Concurrent edits can move rows across that boundary between requests. Refresh by ID and version when reconciling changes. Separate page requests do not provide a frozen export snapshot.
+
+## Relation candidates
+
+Use the ordinary target query for a relation picker. Supply the logical endpoint on the **source** object as `candidateField`. For example, a Deal has a field `offer` pointing to Offer. Its field settings can include the following condition.
+
+```json
+{
+  "filters": {
+    "Offer": [
+      {"field":"price","op":"lte","value":{"expr":"$source.cap"}}
+    ]
+  }
+}
+```
+
+Send this body to `POST /api/web/records/Offer/query` or `POST /api/v1/records/Offer/query`. Here `cap` is a computed limit on the Deal. Omitting `draftRevision` identifies a saved Deal. Including it selects the exact revision of the caller's private draft. Keep draft values out of the request body.
+
+```json
+{
+  "candidateField": "offer",
+  "source": {"object":"Deal","id":"439d64f1-2432-4453-a3ba-911d5c9ca0cc","draftRevision":3},
+  "search": "Alpha",
+  "fields": ["name","price"],
+  "limit": 20,
+  "includeTotal": true
+}
+```
+
+The response is an ordinary query page. Omit `fields` for ID, version and the readable title. Pass explicit fields for a preview, or `[]` for identity and version alone. For polymorphic links send one request for the chosen permitted target. Restart the cursor when changing the endpoint, source, draft revision or selection.
+
+[Candidate selection](../../mp-backend/internal/postgres/candidates.go) checks the source relation, its read and mutation grants, target read access and any necessary opposite write grants. An integration key needs both `records:read` and `records:write`. Occupied unique links are excluded. Both endpoints' configured conditions, the optional user filter and the title search apply together before counting and paging. Each policy interprets `$source` relative to its own endpoint. On the inverse side this means the target row being offered. The caller cannot remove a configured condition with an OR group. A missing ad hoc filter is valid here.
+
+Selection reserves nothing. On save the server checks the proposed graph again, including changes to inputs or permissions since selection. An existing relationship stays intact when it stops matching. A search without `candidateField` remains a general record query and does not establish eligibility to link.
 
 ## Filter candidates using the open card
 
@@ -116,7 +182,7 @@ For example, send the following to `POST /api/web/records/Warehouse/query` or `P
 ```
 
 * For a **stored record**, send just `object` and `id`. For a **draft**, use its ID and include its positive `draftRevision`. Only the owner's server-side draft supplies pending values. The [draft read](../../mp-backend/internal/postgres/records_draft_read.go) also rechecks creation rights for new nodes and read access to existing nodes. An integration using a draft needs both `records:read` and `records:write`. A client cannot inject a draft graph or an arbitrary values map into the query. A query does not save the draft.
-* The left side refers to each candidate warehouse. On the right, `{"source":"company.region.code"}` starts at the order, while `{"field":"company.region.code"}` would start at each warehouse. The text form of the example is `regionCode = $source.company.region.code`. Supply the top-level source only when the expression uses it.
+* The left side refers to each candidate warehouse. On the right, `{"source":"company.region.code"}` starts at the order, while `{"field":"company.region.code"}` would start at each warehouse. The text form of the example is `regionCode = $source.company.region.code`. Outside candidate selection, supply the top-level source only when the expression uses it.
 * For a collection of eligible codes, use `{"field":"regionCode","op":"oneOf","value":{"source":"eligibleCodes"}}`. A literal array such as `["north","west"]` or a candidate field such as `{"field":"allowedCodes"}` can also supply the collection. Use `notOneOf` to exclude members. For a collection on the left, `contains` or `notContains` tests one member. See [filter semantics and limits](QUERY_FILTERS_GO.md).
 * Changing the draft revision changes the query. Restart paging with the new source after a card edit. A stale revision or a conflict with an existing related record returns HTTP 409. Reload the draft and reconcile conflicts before retrying. Another user's draft returns HTTP 404.
 

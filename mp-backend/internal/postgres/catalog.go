@@ -165,12 +165,17 @@ func catalogConstraintIssue(c *metadata.Catalog, err error) error {
 		if schema.ObjectTable(object) != constraint.Table {
 			continue
 		}
+		code := "unique_conflict"
+		if constraint.SQLState == "54000" {
+			code = "index_value_too_large"
+		}
+		for i, key := range schema.CompositeKeys(c, object) {
+			if key.Constraint == constraint.Constraint {
+				return metadata.AtObjectSource(object, metadata.AtSourcePath(fmt.Sprintf("/settings/uniqueSets/%d", i), metadata.InvalidSetting(code, nil, err)))
+			}
+		}
 		for field := range spec.Fields {
 			if name, ok := schema.UniqueFieldConstraint(c, object, field); ok && name == constraint.Constraint {
-				code := "unique_conflict"
-				if constraint.SQLState == "54000" {
-					code = "index_value_too_large"
-				}
 				return metadata.AtObjectSource(object, metadata.AtSourcePath("/fields/"+field+"/settings/unique", metadata.InvalidSetting(code, nil, err)))
 			}
 		}

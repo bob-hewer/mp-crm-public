@@ -1,5 +1,11 @@
 {
   "inputs": {
+    "title": {"kind":"text","data":"Alpha"},
+    "enabled": {"kind":"boolean","data":true},
+    "days": {"kind":"date[]","data":["2026-03-26",null,"2026-01-19"]},
+    "end": {"kind":"date","data":"2026-03-27"},
+    "emptyDays": {"kind":"date[]","data":[]},
+    "hours": {"kind":"datetime[]","data":["2026-01-01T10:01:02.03Z","2026-01-01T10:01:02Z"]},
     "qty": {"kind":"integer","data":3},
     "price": {"kind":"decimal","data":"0.1"},
     "$source.limit": {"kind":"decimal","data":"0.4"},
@@ -10,6 +16,13 @@
     "emptyDeals.price": {"kind":"decimal[]","data":[]}
   },
   "cases": [
+    {"filter":{"expr":"{title}","op":"contains","value":"pH"},"expected":"true"},
+    {"filter":{"expr":"{enabled}","op":"eq","value":false},"expected":"false"},
+    {"filter":{"expr":"MAX({days})","op":"lt","value":{"field":"end"}},"expected":"true"},
+    {"filter":{"expr":"MIN({days})","op":"eq","value":"2026-01-19"},"expected":"true"},
+    {"filter":{"expr":"MAX({emptyDays})","op":"isNull"},"expected":"true"},
+    {"filter":{"expr":"MAX(MIN({days}), {end})","op":"eq","value":"2026-03-27"},"expected":"true"},
+    {"filter":{"expr":"MAX({hours})","op":"eq","value":"2026-01-01T13:01:02.03+03:00"},"expected":"true"},
     {
       "filter":{"expr":"{{ ROUND([qty] * [price], 2) }}","op":"eq","value":"0.30"},
       "expected":"true"

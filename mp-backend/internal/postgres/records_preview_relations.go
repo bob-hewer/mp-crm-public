@@ -6,7 +6,7 @@ import (
 	"mpcrm/internal/core/schema"
 )
 
-func (g *recordGraph) previewRelations(graph *records.Graph, scopes map[records.Ref]metadata.RowScopes) error {
+func (g *recordGraph) previewRelations(graph *records.Graph, scopes map[records.Ref]metadata.RowScopes, chosen map[records.Ref]map[string]bool) error {
 	if err := g.prepare(false); err != nil {
 		return err
 	}
@@ -15,6 +15,10 @@ func (g *recordGraph) previewRelations(graph *records.Graph, scopes map[records.
 		return err
 	}
 	if err := g.previewUniqueFKs(plan); err != nil {
+		return err
+	}
+
+	if err := g.previewCompositeKeys(plan, chosen); err != nil {
 		return err
 	}
 

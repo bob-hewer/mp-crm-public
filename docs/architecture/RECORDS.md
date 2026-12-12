@@ -95,6 +95,14 @@ A single-record GET returns 200 with optional `warnings` when a visible required
 
 A known duplicate business value or occupied unique relation returns 400, associated with the submitted field when it can be safely disclosed. A stale record version and reuse of an idempotency key for different input return separate 409 codes. An authorized replacement through the inverse endpoint releases the old FK before the new member claims it, provided the final graph satisfies requiredness and cardinality.
 
+### Paired relations and unique sets
+
+The [metadata binding](GO_METADATA.md#default-titles-and-paired-relations) determines whether to render a single reference or a collection. In a one-to-one pairing both ends use flat IDs. For example, PATCH the vehicle with `{"version":4,"values":{"permitId":"16825381-3301-42b9-9b0c-e9c80f528eaf"}}`. On the Permit side the reciprocal attribute is `vehicleId`. Send an explicit null to clear a single reference. The same semantics apply to PUT on the relation resource under both API prefixes. Access checks cover the submitted endpoint, target visibility and the affected physical owner. A successful replacement updates versions for the affected records. Refresh the previous and current endpoints.
+
+A replacement can release the current member of the submitted endpoint. Claiming a member occupied by another row requires an explicit release in the same graph. A conflicting claim returns `relation_occupied` and contradictory graph assignments return `conflicting_relation`. The server rolls back the complete operation if any affected required relation would be empty. Deleting a record hides it from active relations and refreshes the surviving endpoints. If this would orphan a required relation the delete fails without exposing incident record identities. A trashed owner still occupies its unique foreign key.
+
+For [composite keys](GO_METADATA.md#composite-uniqueness-in-go), draft preview overlays submitted members onto stored values, including changes made through inverse endpoints. A preview cannot reserve a key. On save, the database constraint settles competing writes. A graph may exchange keys among existing records in one transaction. A duplicate returns HTTP 400 with `code: "unique"` on a submitted field. A duplicate introduced via an inverse assignment points to that submitted relation. The diagnostic omits the competing row's identity and any hidden values. Refresh and correct the indicated assignment before resubmitting.
+
 ## Go read projection
 
 The [Go projector](../../mp-backend/internal/core/records/projection.go) converts loaded record values to their JSON response shape. A reader must authorize the object, each field and any linked display values before calling it. The projector does not read storage or grant access. Both Go record transports use this projection.

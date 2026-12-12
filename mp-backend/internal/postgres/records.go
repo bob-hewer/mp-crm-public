@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"mpcrm/internal/core/access"
+	"mpcrm/internal/core/expressions"
 	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
 	"mpcrm/internal/core/schema"
@@ -71,21 +72,29 @@ type RecordRepository struct {
 	models       *atomic.Pointer[recordModel]
 }
 type recordModel struct {
-	calculations []calculationStep
-	cat          *metadata.Catalog
-	defs         metadata.Definitions
-	projector    *records.Projector
-	decoder      *records.CommandDecoder
-	retries      map[string]*atomic.Int64
+	compositeKeys map[string][]schema.CompositeKey
+	dynamic       expressions.RulePlan
+	ruleError     error
+	calculations  []calculationStep
+	cat           *metadata.Catalog
+	defs          metadata.Definitions
+	projector     *records.Projector
+	decoder       *records.CommandDecoder
+	retries       map[string]*atomic.Int64
 }
 
 func newRecordModel(c *metadata.Catalog) *recordModel {
+	keys := make(map[string][]schema.CompositeKey)
 	retries := make(map[string]*atomic.Int64)
 	for object := range c.RecordObjects() {
 		retries[object] = new(atomic.Int64)
+		if groups := schema.CompositeKeys(c, object); len(groups) > 0 {
+			keys[object] = groups
+		}
 	}
-	return &recordModel{
-		cat: c, defs: c.Definitions(), retries: retries, calculations: calculationPlan(c),
+	plan, err := expressions.CompileRules(c)
+	return &recordModel{dynamic: plan, ruleError: err,
+		cat: c, defs: c.Definitions(), retries: retries, compositeKeys: keys, calculations: calculationPlan(c),
 		projector: records.NewProjector(c),
 		decoder:   records.NewCommandDecoder(c),
 	}
@@ -355,6 +364,12 @@ func (r *RecordRepository) Delete(ctx context.Context, p iam.Principal, object, 
 				}
 			}
 		}
+		affected := t.newGraph(ref)
+		affected.changed = incident
+		before, err := affected.captureRules()
+		if err != nil {
+			return err
+		}
 		if _, err := t.Exec(ctx, "UPDATE "+lifecycle+" SET version=version+1, deleted_at=transaction_timestamp() WHERE id=$1", id); err != nil {
 			return err
 		}
@@ -374,6 +389,14 @@ func (r *RecordRepository) Delete(ctx context.Context, p iam.Principal, object, 
 		}
 		if err := t.refreshComputations(incident); err != nil {
 			return err
+		}
+		if len(before) > 0 {
+			if err := t.ruleInputs(nil).validateRules(before, nil); err != nil {
+				if errors.Is(err, records.ErrInvalid) {
+					return records.ErrInvalid
+				}
+				return err
+			}
 		}
 		if err := bumpRecordACLRevision(t.ctx, t.Tx); err != nil {
 			return err

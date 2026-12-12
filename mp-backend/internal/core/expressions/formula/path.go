@@ -17,9 +17,9 @@ const (
 	MaxNodes = 64
 )
 
-const PathToken = `(?:\$source\.)?[a-zA-Z][a-zA-Z0-9]*(?:\.[a-z][a-zA-Z0-9]*)*`
+const PathToken = `(?:\$source\.)?[a-zA-Z][a-zA-Z0-9]*(?::[A-Z][a-zA-Z0-9]*)?(?:\.[a-z][a-zA-Z0-9]*(?::[A-Z][a-zA-Z0-9]*)?)*`
 
-var pathPattern = regexp.MustCompile(`^[a-z][a-zA-Z0-9]{0,127}(?:\.[a-z][a-zA-Z0-9]{0,127})*$`)
+var pathPattern = regexp.MustCompile(`^[a-z][a-zA-Z0-9]{0,127}(?::[A-Z][a-zA-Z0-9]{0,127})?(?:\.[a-z][a-zA-Z0-9]{0,127}(?::[A-Z][a-zA-Z0-9]{0,127})?)*$`)
 
 func ValidPath(path string) bool {
 	return strings.Count(path, ".") <= MaxHops && pathPattern.MatchString(path)

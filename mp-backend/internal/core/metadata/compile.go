@@ -91,6 +91,9 @@ func Compile(input Definitions) (*Catalog, error) {
 			}
 		}
 	}
+	if err := catalog.bindOptionCatalogs(); err != nil {
+		return nil, err
+	}
 	if err := catalog.compileExpressions(); err != nil {
 		return nil, err
 	}
@@ -325,6 +328,9 @@ func compileObject(d Definitions, o Object) ([]Attribute, error) {
 		if _, ok := o.Fields[key]; !ok {
 			return nil, invalidRelation(key, "", "missing_relation_field", fmt.Errorf("relation %q has no corresponding field", key))
 		}
+	}
+	if err := validateUniqueSets(o, d.FieldTypes); err != nil {
+		return nil, err
 	}
 	if err := validateObjectTitle(o, d.FieldTypes); err != nil {
 		return nil, err

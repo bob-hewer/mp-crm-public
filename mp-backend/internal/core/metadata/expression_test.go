@@ -130,7 +130,7 @@ func TestComputedFieldBindings(t *testing.T) {
 		}
 	}
 	// The operation and source path are both recoverable from a program.
-	if c.managerProgram("Item", "sum") == nil || c.managerProgram("Item", "parentQty") == nil {
+	if c.VisibleProgram("Item", "sum") == nil || c.VisibleProgram("Item", "parentQty") == nil {
 		t.Fatal("configured calculations missing from the manager")
 	}
 	definitions := c.Definitions()
@@ -142,7 +142,7 @@ func TestComputedFieldBindings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if restricted.managerProgram("Item", "sum") != nil || restricted.managerProgram("Item", "parentQty") != nil {
+	if restricted.VisibleProgram("Item", "sum") != nil || restricted.VisibleProgram("Item", "parentQty") != nil {
 		t.Fatal("program disclosed a protected source")
 	}
 	rollup, _ := c.AvailableTypeSettings("rollup")

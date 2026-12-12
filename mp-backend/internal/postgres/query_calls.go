@@ -10,7 +10,7 @@ import (
 
 // Keep each reduction local to its own input. Joining two child collections
 // into the page would multiply rows and change both sums and pagination.
-func (c *filterCompiler) numericCall(f *expressions.Formula) (operand, error) {
+func (c *filterCompiler) formulaCall(f *expressions.Formula) (operand, error) {
 	if err := expressions.ValidateCall(f.Name, f.Args); err != nil {
 		return operand{}, err
 	}
@@ -33,16 +33,7 @@ func (c *filterCompiler) numericCall(f *expressions.Formula) (operand, error) {
 				break
 			}
 		}
-		var v operand
-		var err error
-		switch arg.Op {
-		case "field":
-			v, err = c.resolve(arg.Field)
-		case "source":
-			v, err = c.source(arg.Source)
-		default:
-			v, err = c.numericOperand(arg)
-		}
+		v, err := c.formulaOperand(arg, false)
 		if err != nil {
 			return operand{}, err
 		}
@@ -56,10 +47,11 @@ func (c *filterCompiler) numericCall(f *expressions.Formula) (operand, error) {
 			kinds[i] = "integer"
 		}
 	}
-	if err := expressions.ValidateArguments(f.Name, kinds); err != nil {
+	kind, err := expressions.CallResult(f.Name, kinds)
+	if err != nil {
 		return operand{}, err
 	}
-	out := operand{guard: guard, kind: "decimal"}
+	out := operand{guard: guard, kind: kind}
 	switch f.Name {
 	case "ABS":
 		out.sql = "abs(" + values[0] + ")"
@@ -83,6 +75,9 @@ func (c *filterCompiler) numericCall(f *expressions.Formula) (operand, error) {
 }
 
 func reductionSQL(name, kind string) (string, error) {
+	if (name == "MAX" || name == "MIN") && (kind == "date" || kind == "datetime") {
+		return name + "(value)", nil
+	}
 	switch name {
 	case "COUNT":
 		return "count(value)::numeric", nil

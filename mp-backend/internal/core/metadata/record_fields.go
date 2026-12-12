@@ -16,6 +16,9 @@ func (c *Catalog) RecordField(object, key string) (Field, FieldType, bool) {
 	}
 	t := c.definitions.FieldTypes[f.Type]
 	f.Settings = cloneSettings(f.Settings)
+	if list, ok := c.sharedOptions[relationKey{object, key}]; ok {
+		f.Settings["options"] = slices.Clone(list)
+	}
 	t.Settings = nil // declaration shapes belong to metadata authoring
 	t.Attributes = append([]AttributeTemplate(nil), t.Attributes...)
 	return f, t, true

@@ -1,0 +1,106 @@
+{
+  "FormatVersion": 1,
+  "RevisionVersion": 1,
+  "attributes": [
+    {
+      "role": "kind",
+      "suffix": "Kind",
+      "kind": "text",
+      "storage": "column"
+    },
+    {
+      "role": "value",
+      "suffix": "Value",
+      "kind": "text",
+      "storage": "column"
+    },
+    {
+      "role": "label",
+      "suffix": "Label",
+      "kind": "text",
+      "storage": "column"
+    }
+  ],
+  "component": "multi_contact",
+  "collection": true,
+  "settings": {
+    "label": {
+      "kind": "text"
+    },
+    "description": {
+      "kind": "text"
+    },
+    "required": {
+      "kind": "boolean"
+    },
+    "unique": {
+      "kind": "boolean"
+    },
+    "editability": {
+      "kind": "text",
+      "choices": [
+        "editable",
+        "read_only",
+        "api_only",
+        "read_only_after_create"
+      ]
+    },
+    "minLength": {
+      "kind": "integer",
+      "minimum": 0,
+      "maximum": 1000000
+    },
+    "maxLength": {
+      "kind": "integer",
+      "minimum": 0,
+      "maximum": 1000000
+    },
+    "minItems": {
+      "kind": "integer",
+      "minimum": 0,
+      "maximum": 1000
+    },
+    "maxItems": {
+      "kind": "integer",
+      "minimum": 0,
+      "maximum": 1000
+    },
+    "api": {
+      "kind": "apiAccess"
+    },
+    "query": {
+      "kind": "queryAccess",
+      "members": [
+        "/filter"
+      ]
+    },
+    "presentation": {
+      "kind": "fieldPresentation"
+    },
+    "showInFeed": {
+      "kind": "boolean"
+    },
+    "hidden": {
+      "kind": "boolean"
+    },
+    "archived": {
+      "kind": "boolean"
+    },
+    "deleted": {
+      "kind": "boolean"
+    },
+    "workflowService": {
+      "kind": "workflowService"
+    },
+    "rules": {
+      "kind": "fieldRules",
+      "members": [
+        "/editable",
+        "/required",
+        "/validation/invalidWhen",
+        "/validation/message",
+        "/visible"
+      ]
+    }
+  }
+}

@@ -104,6 +104,34 @@ func stableSettings(object, field string, before, after map[string]json.RawMessa
 		if string(old) == string(next) || key == "label" || key == "description" {
 			continue
 		}
+		if ft == nil && key == "optionCatalogs" {
+			var prev, candidate map[string]json.RawMessage
+			if len(old) == 0 {
+				continue
+			}
+			if json.Unmarshal(old, &prev) == nil && json.Unmarshal(next, &candidate) == nil {
+				keep := true
+				for id, items := range prev {
+					if !retainsOptions(items, candidate[id]) {
+						keep = false
+						break
+					}
+				}
+				if keep {
+					continue
+				}
+			}
+		}
+		if ft != nil && key == "optionSource" {
+			var previous, proposed struct{ CatalogID string }
+			if len(old) > 0 && json.Unmarshal(old, &previous) != nil || len(next) > 0 && json.Unmarshal(next, &proposed) != nil || previous.CatalogID != proposed.CatalogID {
+				return migrationRequired(object, fmt.Errorf("changing option catalog requires conversion"), "fields", field, "settings", key)
+			}
+		}
+		if ft == nil && key == "uniqueSets" {
+			// The SQL planner checks existing rows while installing each key.
+			continue
+		}
 		if ft == nil && key == "titleField" {
 			// The configured display field does not identify a stored record.
 			continue

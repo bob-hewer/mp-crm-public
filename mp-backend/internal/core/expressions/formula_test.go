@@ -21,6 +21,7 @@ func TestFormulaConditions(t *testing.T) {
 		"hidden":                {Kind: "integer", Inaccessible: true},
 		"text":                  {Kind: "text", Data: "1"},
 		"active":                {Kind: "boolean", Data: true},
+		"labels":                {Kind: "text[]", Data: []string{"abc"}},
 	}
 	resolve := func(path string) (Value, error) {
 		v, ok := values[path]
@@ -60,6 +61,9 @@ func TestFormulaConditions(t *testing.T) {
 	}
 	for _, raw := range []string{
 		`{"expr":"text+1","op":"eq","value":2}`,
+		`{"expr":"labels","op":"contains","value":"1"}`,
+		`{"expr":"qty","op":"contains","value":"1"}`,
+		`{"expr":"active","op":"lt","value":true}`,
 		`{"field":"active","op":"eq","value":{"expr":"qty"}}`,
 		`{"expr":"qty","op":"eq","value":{"field":"text"}}`,
 	} {
@@ -84,8 +88,6 @@ func TestRejectInvalidFormula(t *testing.T) {
 	}
 	for _, raw := range []string{
 		`{"expr":"a","field":"x","op":"eq","value":1}`,
-		`{"expr":"a","op":"contains","value":"1"}`,
-		`{"expr":"a","op":"isNull"}`,
 		`{"expr":1,"op":"eq","value":1}`,
 		`{"expr":"a","op":"eq","value":{"expr":"x","source":"a"}}`,
 		`{"field":"a","op":"oneOf","value":{"expr":"1+1"}}`,
@@ -97,9 +99,9 @@ func TestRejectInvalidFormula(t *testing.T) {
 	}
 }
 
-func TestNumericOperandsAndBudget(t *testing.T) {
+func TestOperandsAndBudget(t *testing.T) {
 	for _, tc := range []struct{ raw, left, right string }{
-		{`{"expr":"amount+2","op":"gte","value":-1.22}`, "+", "number"},
+		{`{"expr":"amount+2","op":"gte","value":-1.22}`, "+", ""},
 		{`{"field":"qty","op":"lt","value":{"expr":"$source.limit"}}`, "field", "source"},
 		{`{"expr":"-2","op":"eq","value":{"field":"balance"}}`, "-", "field"},
 		{`{"expr":"x","op":"eq","value":{"source":"balance"}}`, "field", "source"},
@@ -108,9 +110,9 @@ func TestNumericOperandsAndBudget(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		l, r, err := n.NumericOperands()
-		if err != nil || l == nil || r == nil || l.Op != tc.left || r.Op != tc.right {
-			t.Error(l, r, err)
+		l, r := n.Operands()
+		if l == nil || l.Op != tc.left || (tc.right == "" && (r != nil || n.Value == nil)) || (tc.right != "" && (r == nil || r.Op != tc.right)) {
+			t.Error(l, r, tc)
 		}
 	}
 	// A balanced formula with 16 leaves is exactly 31 nodes. Both sides

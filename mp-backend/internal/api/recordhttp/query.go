@@ -82,6 +82,9 @@ func decodeQuery(m map[string]any, global bool) (records.Query, error) {
 		}
 		var ok bool
 		switch name {
+		case "candidateField":
+			q.CandidateField, ok = value.(string)
+			ok = ok && fieldKey.MatchString(q.CandidateField)
 		case "source":
 			source, err := decodeQuerySource(value)
 			if err != nil {
@@ -160,7 +163,7 @@ func decodeQuery(m map[string]any, global bool) (records.Query, error) {
 			return q, records.ErrInvalid
 		}
 	}
-	if global && q.Search == "" {
+	if global && q.Search == "" || q.CandidateField != "" && q.Source == nil {
 		return q, records.ErrInvalid
 	}
 	return q, nil

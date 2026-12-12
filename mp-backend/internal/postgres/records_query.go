@@ -46,6 +46,13 @@ func (t *recordTx) queryPage(object string, q records.Query) (records.QueryPage,
 	page := records.QueryPage{Items: []records.Row{}}
 	plan := t.baseSelection(object)
 	plan.source = q.Source
+	if q.CandidateField != "" && q.Fields == nil {
+		var title string
+		q.Fields = []string{}
+		if json.Unmarshal(t.defs.Objects[object].Settings["titleField"], &title) == nil && records.ReadableField(t.cat, t.actor, object, title) && t.decisions[object].Permits("read", metadata.AnyScope, title) {
+			q.Fields = append(q.Fields, title)
+		}
+	}
 	if q.Fields != nil {
 		plan.fields = make(map[string]bool, len(q.Fields))
 		for _, key := range q.Fields {
@@ -55,7 +62,13 @@ func (t *recordTx) queryPage(object string, q records.Query) (records.QueryPage,
 			plan.fields[key] = true
 		}
 	}
-	predicate, err := t.queryFilter(object, q.Filter, q.FilterText, &plan)
+	var predicate string
+	var err error
+	if q.CandidateField != "" {
+		predicate, err = t.candidateFilter(object, q, &plan)
+	} else {
+		predicate, err = t.queryFilter(object, q.Filter, q.FilterText, &plan)
+	}
 	if err != nil {
 		return page, err
 	}

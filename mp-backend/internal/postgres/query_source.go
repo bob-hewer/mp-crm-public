@@ -14,9 +14,10 @@ import (
 // Resolve card values once per request. A candidate row never triggers a
 // fetch of the source graph. Draft assignments remain local to this graph.
 type queryInputs struct {
-	graph *records.Graph
-	masks map[records.Ref]metadata.RowScopes
-	bound map[string]operand
+	graph   *records.Graph
+	masks   map[records.Ref]metadata.RowScopes
+	bound   map[string]operand
+	preview *ruleInputs
 }
 
 func (t *recordTx) sourceGraph(s *records.QuerySource) (*records.Graph, error) {
@@ -44,6 +45,14 @@ func (t *recordTx) sourceGraph(s *records.QuerySource) (*records.Graph, error) {
 	return t.workingGraph(input)
 }
 
+func (t *recordTx) newQueryInputs(graph *records.Graph, source *records.QuerySource) *queryInputs {
+	inputs := &queryInputs{graph: graph, masks: map[records.Ref]metadata.RowScopes{}, bound: map[string]operand{}}
+	if source.Draft != nil {
+		inputs.preview = t.ruleInputs(graph)
+	}
+	return inputs
+}
+
 func (c *filterCompiler) source(key string) (operand, error) {
 	t := c.tx
 	if c.inputs == nil {
@@ -51,7 +60,7 @@ func (c *filterCompiler) source(key string) (operand, error) {
 		if err != nil {
 			return operand{}, err
 		}
-		c.inputs = &queryInputs{graph: graph, masks: map[records.Ref]metadata.RowScopes{}, bound: map[string]operand{}}
+		c.inputs = t.newQueryInputs(graph, c.plan.source)
 	}
 	in := c.inputs
 	if v, ok := in.bound[key]; ok {
@@ -102,9 +111,20 @@ func (in *queryInputs) check(t *recordTx, r *records.Record, a metadata.Attribut
 		}
 		in.masks[ref] = mask
 	}
-	use := t.cat.AttributeUse(ref.Object, a.Key)
-	if !use.Visible || !use.Filterable || !records.ReadableField(t.cat, t.actor, ref.Object, a.Field) || !t.decisions[ref.Object].PermitsValue("read", mask, a.Field, a.Key) {
+	permitted, err := t.queryPermits(ref.Object, a)
+	if err != nil {
+		if errors.Is(err, records.ErrInvalid) {
+			return records.ErrForbidden
+		}
+		return err
+	}
+	if !permitted(mask) {
 		return records.ErrForbidden
+	}
+	if a.Storage == "derived" && in.preview == nil {
+		if _, ok := r.Current()[a.Key]; !ok {
+			return records.ErrInvalid
+		}
 	}
 	return nil
 }
@@ -125,6 +145,9 @@ func (in *queryInputs) value(t *recordTx, path expressions.Path) (any, error) {
 				return []any{}, nil
 			}
 			return nil, nil
+		}
+		if refs[0].Object != step.Target {
+			return nil, records.ErrInvalid
 		}
 		next, ok := g.Lookup(refs[0])
 		if !ok {
@@ -148,16 +171,22 @@ func (in *queryInputs) value(t *recordTx, path expressions.Path) (any, error) {
 		if err != nil {
 			return nil, err
 		}
+		narrowed := make([]records.Ref, 0, len(refs))
+		for _, ref := range refs {
+			if ref.Object == path.Target {
+				narrowed = append(narrowed, ref)
+			}
+		}
 		if path.Projection != nil {
-			return in.projectMembers(t, refs, *path.Projection)
+			return in.projectMembers(t, narrowed, *path.Projection)
 		}
-		b, ok := t.cat.RelationBinding(path.Object, a.Field)
-		if !ok || b.TargetObject == "" {
-			return nil, records.ErrInvalid
-		}
-		return in.memberValues(t, refs, b.TargetObject, nil)
+		return in.memberValues(t, narrowed, path.Target, nil)
 	}
 	if strings.HasSuffix(path.Kind, "[]") {
+		_, ft, _ := t.cat.RecordField(path.Object, a.Field)
+		if len(ft.Attributes) > 1 {
+			return projectedRole(rec.Current()[a.Field], a.Role)
+		}
 		value, _, err := g.Value(rec.Ref(), a.Field)
 		if err != nil {
 			return nil, err
@@ -168,6 +197,17 @@ func (in *queryInputs) value(t *recordTx, path expressions.Path) (any, error) {
 			list = append(list, item[a.Role])
 		}
 		return list, nil
+	}
+	return in.scalar(rec, a)
+}
+
+func (in *queryInputs) scalar(rec *records.Record, a metadata.Attribute) (any, error) {
+	if in.preview != nil && a.Storage == "derived" {
+		ref := rec.Ref()
+		if err := in.preview.load([]records.Ref{ref}); err != nil {
+			return nil, err
+		}
+		return in.preview.draftComputed(ref, a.Field)
 	}
 	return rec.Current()[a.Key], nil
 }
@@ -216,7 +256,10 @@ func (in *queryInputs) memberValues(t *recordTx, refs []records.Ref, object stri
 			return nil, err
 		}
 		plan.from += " AND " + guard
-		column = "o." + attr(a.Key)
+		column, err = t.queryColumn(object, *a, "o")
+		if err != nil {
+			return nil, err
+		}
 	}
 	values := make([]any, 0, len(refs))
 	var ids []string
@@ -227,7 +270,8 @@ func (in *queryInputs) memberValues(t *recordTx, refs []records.Ref, object stri
 		rec, ok := in.graph.Lookup(ref)
 		// Read a stored FK before target projection. An inaccessible target
 		// must not look like a missing link to COUNTBLANK.
-		if !ok || (!rec.IsDraft() && (a == nil || !rec.IsAssigned(a.Key))) {
+		preview := a != nil && a.Storage == "derived" && in.preview != nil
+		if !ok || (!preview && !rec.IsDraft() && (a == nil || !rec.IsAssigned(a.Key))) {
 			ids = append(ids, ref.ID)
 			continue
 		}
@@ -259,7 +303,10 @@ func (in *queryInputs) memberValues(t *recordTx, refs []records.Ref, object stri
 			}
 			continue
 		}
-		value := rec.Current()[a.Key]
+		value, err := in.scalar(rec, *a)
+		if err != nil {
+			return nil, err
+		}
 		if value != nil {
 			value, ok = records.QueryScalar(a.Kind, value)
 			if !ok {

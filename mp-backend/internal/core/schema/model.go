@@ -108,6 +108,9 @@ func project(c *metadata.Catalog, d metadata.Definitions) (Model, error) {
 				return m, fmt.Errorf("%s.%s: %w", key, name, err)
 			}
 		}
+		for _, group := range CompositeKeys(c, key) {
+			m.Unique[table] = append(m.Unique[table], group.Columns)
+		}
 		m.Required[table] = append(m.Required[table], AttributeColumn("createdAt"), AttributeColumn("createdById"), AttributeColumn("updatedAt"), AttributeColumn("updatedById"))
 		slices.Sort(m.Required[table])
 		m.Required[table] = slices.Compact(m.Required[table])

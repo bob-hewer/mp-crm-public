@@ -59,6 +59,18 @@ func TestRecordValuesCanNarrowObjectWideGrants(t *testing.T) {
 	}
 	policy := records.ObjectACL{OwnerField: "owner", GroupField: "team", Grants: []records.RoleGrant{access("read"), access("create"), access("update"), grant("assign"), grant("relate")}}
 	put("Deal", policy)
+	schema, err := repo.RecordSchema(ctx, actor, "Deal")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"secret", "copySecret", "viaCopy"} {
+		if _, ok := schema.Fields[key]; ok {
+			t.Fatalf("schema exposes %s", key)
+		}
+	}
+	if title, ok := schema.Fields["copyTitle"]; !ok || title.Program != nil {
+		t.Fatalf("scoped title: %+v", title)
+	}
 	makeDeal := func(owner string, group bool, peers ...string) records.Row {
 		values := map[string]any{"name": "Title", "secret": "private", "ownerId": owner, "amountValue": "100.01", "amountCurrency": "RUB", "peers": refs(peers...)}
 		if group {
@@ -69,6 +81,25 @@ func TestRecordValuesCanNarrowObjectWideGrants(t *testing.T) {
 	foreign := makeDeal(admin.SubjectID, false)
 	shared := makeDeal(admin.SubjectID, true)
 	owned := makeDeal(actor.SubjectID, false, foreign.ID, shared.ID)
+	readOnly := actor
+	readOnly.KeyScopes = []string{iam.RecordReadScope}
+	view, err := repo.RecordSchema(ctx, readOnly, "Deal")
+	if err != nil || len(view.Fields) == 0 {
+		t.Fatal(view, err)
+	}
+	for _, f := range view.Fields {
+		if f.Create || f.Update {
+			t.Fatalf("read-only credential offered a write: %+v", f)
+		}
+	}
+	pick := records.Query{CandidateField: "peers", Source: &records.QuerySource{Object: "Deal", ID: owned.ID}}
+	if _, err := repo.Query(ctx, readOnly, "Deal", pick); !errors.Is(err, records.ErrForbidden) {
+		t.Fatal("read-only candidate", err)
+	}
+	pick.FilterText = "name = $source.secret"
+	if _, err := repo.Query(ctx, actor, "Deal", pick); !errors.Is(err, records.ErrForbidden) {
+		t.Fatal("hidden source", err)
+	}
 	for _, row := range []records.Row{owned, shared, foreign} {
 		got, err := repo.Get(ctx, actor, "Deal", row.ID)
 		if err != nil {

@@ -326,7 +326,7 @@ func (g *recordGraph) writePlanned(edits ...records.MembershipEdit) error {
 		if g.isNew(ep.anchor) {
 			continue
 		}
-		if _, ok := schema.UniqueFieldConstraint(t.cat, ep.anchor.Object, ep.field); ok {
+		if _, ok := schema.UniqueFieldConstraint(t.cat, ep.anchor.Object, ep.field); ok || t.compositeMember(ep.anchor.Object, ep.field, "") {
 			if err := g.writeFK(ep, records.Ref{}, plan.submitted[ep]); err != nil {
 				return err
 			}

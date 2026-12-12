@@ -201,7 +201,7 @@ func (c *Catalog) compileExpressions() error {
 
 // Manager projections must never reveal a hidden source via dependencies or
 // text literals. This check is independent of permission to read record data.
-func (c *Catalog) managerProgram(object, key string) *formula.Program {
+func (c *Catalog) VisibleProgram(object, key string) *formula.Program {
 	entry, ok := c.programs[relationKey{object, key}]
 	if !ok || !c.FieldSetting(object, key, entry.path).Visible {
 		return nil

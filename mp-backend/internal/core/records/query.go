@@ -28,16 +28,17 @@ type QuerySource struct {
 }
 
 type Query struct {
-	Source       *QuerySource    `json:"source,omitempty"`
-	Fields       []string        `json:"fields"`
-	Sort         []QuerySort     `json:"sort,omitempty"`
-	Filter       json.RawMessage `json:"filter,omitempty"`
-	FilterText   string          `json:"filterText,omitempty"`
-	Search       string          `json:"search,omitempty"`
-	Limit        int             `json:"limit,omitempty"`
-	Cursor       string          `json:"cursor,omitempty"`
-	IncludeTotal bool            `json:"includeTotal,omitempty"`
-	CountOnly    bool            `json:"countOnly,omitempty"`
+	CandidateField string          `json:"candidateField,omitempty"`
+	Source         *QuerySource    `json:"source,omitempty"`
+	Fields         []string        `json:"fields"`
+	Sort           []QuerySort     `json:"sort,omitempty"`
+	Filter         json.RawMessage `json:"filter,omitempty"`
+	FilterText     string          `json:"filterText,omitempty"`
+	Search         string          `json:"search,omitempty"`
+	Limit          int             `json:"limit,omitempty"`
+	Cursor         string          `json:"cursor,omitempty"`
+	IncludeTotal   bool            `json:"includeTotal,omitempty"`
+	CountOnly      bool            `json:"countOnly,omitempty"`
 }
 
 type QueryPage struct {

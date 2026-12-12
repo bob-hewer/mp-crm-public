@@ -51,18 +51,21 @@ var structuredSettings = func() map[string]SettingShape {
 		"key": nonempty, "label": {Kind: "text", MinLength: 1, MaxLength: 120}, "id": text, "order": integer,
 		"color": text, "active": boolean, "icon": text, "description": {Kind: "text", MaxLength: 1000},
 	}, "key", "label")
+	list := keyedArrayShape(eitherShape(nonempty, options), 0, 1000, "key")
 	rule := objectShape(members{"input": choiceShape("current", "persisted"), "conditions": filters, "optionKeys": arrayShape(nonempty, 0, 500)}, "conditions", "optionKeys")
 	source := eitherShape(text, objectShape(members{"version": integer, "source": text}, "version", "source"))
 	lookupMode := choiceShape("copy_once", "copy_on_relation_change", "sync")
 	tag := objectShape(members{"id": nonempty, "kind": choiceShape("text", "number", "date", "field", "formula"), "text": text, "digits": integer,
 		"date": choiceShape("year", "month", "day", "time", "date", "datetime"), "path": text, "mode": lookupMode, "expression": text}, "id", "kind")
 	return map[string]SettingShape{
+		"uniqueSets":         arrayShape(arrayShape(nonempty, 2, 32), 0, 0),
 		"apiAccess":          flagShape("read", "write"),
 		"queryAccess":        flagShape("filter", "sort", "search"),
 		"fieldPresentation":  flagShape("create", "detail", "compact", "list", "layoutEditor", "copyable", "inlineEditable"),
 		"workflowService":    flagShape("publishExternal"),
 		"fieldDefault":       {Kind: "value"},
-		"optionList":         keyedArrayShape(eitherShape(nonempty, options), 0, 1000, "key"),
+		"optionList":         list,
+		"optionCatalogs":     {Kind: "map", Values: &list},
 		"optionSource":       eitherShape(objectShape(members{"kind": choiceShape("local")}, "kind"), objectShape(members{"kind": choiceShape("catalog"), "catalogId": nonempty}, "kind", "catalogId")),
 		"optionRules":        arrayShape(rule, 0, 20),
 		"relationFilters":    {Kind: "map", Values: &filters},
@@ -94,6 +97,12 @@ func validateStructuredSetting(decl SettingDefinition, value any) error {
 		props, _ := value.(map[string]any)["validation"].(map[string]any)
 		if _, ok := props["onEnter"]; ok && props["relatedObject"] == nil {
 			return InvalidSetting("missing_member", nil, fmt.Errorf("%w: validation.onEnter requires relatedObject", ambiguousSource))
+		}
+	case "optionCatalogs":
+		for id, list := range value.(map[string]any) {
+			if err := validateStructuredSetting(SettingDefinition{Kind: "optionList"}, list); err != nil {
+				return prefixSourcePath("/"+escapePointer(id), err)
+			}
 		}
 	case "optionList":
 		// Referencing an option by key is ambiguous when two items share it.

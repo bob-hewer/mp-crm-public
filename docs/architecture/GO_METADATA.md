@@ -26,11 +26,11 @@ A field type declares its available settings and its attribute roles, suffixes, 
 
 Field keys ending in `ParentType` or `ParentTypes`, including `parentType` and `parentTypes` themselves, are reserved. The compiler checks all other generated names against fields and attributes in the same object. A scalar `payerType` and a polymorphic `payer` can coexist. An independent `payerId` conflicts with the generated ID of that relation. The complete candidate is checked before any DDL runs.
 
-Every object receives the four server-owned audit field types `createdAt`, `createdBy`, `updatedAt` and `updatedBy`. They reuse timestamps and single references to `User`. The catalog also contains the 28 earlier Python field kinds and the two polymorphic variants. A declared type supplies metadata. Generators, record validation, file management and expression evaluation each need their corresponding runtime. Lookup and rollup fields can be configured as derived attributes. They have no column, and record projection refuses to return a value until its result type can be resolved.
+Every object receives the four server-owned audit field types `createdAt`, `createdBy`, `updatedAt` and `updatedBy`. They reuse timestamps and single references to `User`. The catalog also contains the earlier Python field kinds, two polymorphic variants and [single and multiple contacts](FIELD_VALUES_GO.md#contacts-and-shared-choices). A declared type supplies metadata. Generators, record validation, file management and expression evaluation each need their corresponding runtime. Lookup and Rollup can be virtual or stored. Record projection requires a checked result type.
 
 ### Settings declared by a field type
 
-Even an empty custom object offers a label, description and optional title field. Title choices are restricted to eligible fields of that object. Each field type declares its own configurable settings. The technical key identifies the field and is read-only after creation. Settings include editability, presentation and copying, defaults and applicable query capabilities. Enum types also declare options and option sources. A setting declaration can restrict structured values to the members supported by that type. For example, an ordinary field can offer conditional visibility, editability, requiredness and invalidity (with a message). Generated and calculated types offer only visibility among those conditions. The catalog validates configuration and binds calculation programs. The [record repository](CALCULATIONS.md#computed-fields-in-go) evaluates computed fields and manages Lookup copies. Ordinary conditional rules are separate.
+Even an empty custom object offers a label, description and optional title field. Title choices are restricted to eligible fields of that object. Each field type declares its own configurable settings. The technical key identifies the field and is read-only after creation. Settings include editability, presentation and copying, defaults and applicable query capabilities. Enum types also declare options and option sources. A setting declaration can restrict structured values to the members supported by that type. For example, an ordinary field can offer conditional visibility, editability, requiredness and invalidity (with a message). Generated and calculated types offer only visibility among those conditions. The catalog validates configuration and binds calculation programs. The [record repository](CALCULATIONS.md#computed-fields-in-go) evaluates computed fields and manages Lookup copies. The [rule compiler](FIELD_VALUES_GO.md#dynamic-rules) binds ordinary conditions to the same catalog before publication.
 
 ### Default titles and paired relations
 
@@ -38,13 +38,55 @@ An ordinary new object receives a short text field named `name`, with `required:
 
 An upgrade can add a required title field to a populated object. Existing rows keep their values, including nulls. Publishing the definition does not generate titles or require a backfill. The [record write contract](RECORDS.md#go-record-api) determines when the field must be filled.
 
-A relation may have a named inverse. Both objects declare their respective fields. The owner declares ordinary targets. The reverse side must have one fixed target and a `relation_many` field. Its `inverseOf` names the owning field on the target. An inverse of `relation` reads the existing foreign key backwards (one-to-many). An inverse of `relation_many` reads the same edge table with its endpoints reversed (many-to-many). A new inverse may be added to an existing owner. Changing an already published binding requires a conversion.
+A relation may have a named inverse. Both objects declare their respective fields. The owner declares ordinary targets. The reverse side must have one fixed target. Its `inverseOf` names the owning field on that target. A new inverse may be added to an existing owner. Changing an already published binding requires a conversion.
+
+| Owner | Inverse | Physical storage |
+| --- | --- | --- |
+| `relation` with `settings.unique: true` | `relation` | One unique foreign key, read from either side as a single reference |
+| `relation` | `relation_many` | One foreign key, read in reverse as a collection |
+| `relation_many` | `relation_many` | One edge table with the endpoints reversed |
+
+For example, the following instance definitions pair a vehicle with at most one permit. The foreign key belongs to Permit. The inverse field cannot declare its own unique constraint. A second unpaired ordinary reference would be an independent link.
+
+```json
+{
+  "Vehicle": {
+    "fields": {"permit": {"type": "relation"}},
+    "relations": {"permit": {"targets": ["Permit"], "inverseOf": "vehicle"}}
+  },
+  "Permit": {
+    "fields": {"vehicle": {"type": "relation", "settings": {"unique": true}}},
+    "relations": {"vehicle": {"targets": ["Vehicle"]}}
+  }
+}
+```
+
+This excerpt shows the `objects` member of a manager save. On disk, place each entry in its own object definition. Both fields use the single-reference wire shape described under [relation changes](RECORDS.md#paired-relations-and-unique-sets).
+
+### Composite uniqueness in Go
+
+An object's `settings.uniqueSets` lists arrays of distinct logical field keys. The following Allocation definition allows a code in several payments and several codes for a payment. Each complete pair must occur at most once.
+
+```json
+{
+  "settings": {"uniqueSets": [["payment", "code"]]},
+  "fields": {
+    "payment": {"type": "relation"},
+    "code": {"type": "short_text"}
+  },
+  "relations": {"payment": {"targets": ["Payment"]}}
+}
+```
+
+Each set has two or more active fields and fits in 32 physical attributes. Use stored scalar fields, including compound scalars, or owning single references. A currency contributes both amount and currency code. A reference contributes its globally unique target ID. Collections, JSON documents, derived values, inverse fields, audit fields and credentials are ineligible. A repeated member returns `invalid_unique_member`. Repeating a set in another order returns `invalid_unique_set`. The manager omits the entire setting value if a referenced field key is hidden. To remove an object's composite constraints, submit an empty array through the normal authorized publication process.
+
+The [schema projector](../../mp-backend/internal/core/schema/unique_sets.go) expands each set into one PostgreSQL unique constraint on the owning table. An incomplete tuple with any SQL null does not collide. An empty string is a value. Trashed records retain their keys. Adding a constraint checks all existing rows. On conflict the publication returns `unique_conflict` at the set's JSON Pointer, such as `/settings/uniqueSets/0`. An unindexable value returns `index_value_too_large`. Neither failure publishes the new definition or removes old data.
 
 ## Factory protection
 
 Trusted policies use `protection/objects/<Object>.json` and `protection/field-types/<type>.json`. Only the factory layer supplies them. The object manager must check separately whether it may list an item, open its settings, show a particular setting and edit it. The field type declares which settings exist, including settings with no assigned value. Policies can further restrict a field of an individual object.
 
-Use of CRM data has separate capabilities. An object can be excluded from navigation while remaining a valid relation target, filter source or calculation source. A field and each of its attributes have independent visibility, filtering and calculation flags. The effective permission cannot exceed the restrictions on its owners. These trusted restrictions also apply to administrators and cannot be relaxed by an instance document. Actor-specific permissions on operations and individual records remain a separate check. No metadata or configuration endpoint is exposed on the public API.
+Use of CRM data has separate capabilities. An object can be excluded from navigation while remaining a valid relation target, filter source or calculation source. A field and each of its attributes have independent visibility, filtering and calculation flags. The effective permission cannot exceed the restrictions on its owners. These trusted restrictions also apply to administrators and cannot be relaxed by an instance document. Actor-specific permissions on operations and individual records remain a separate check. Public clients can read the [scoped record schema](QUERY_API_GO.md#record-schema-for-editors). Configuration management remains administrative.
 
 The [User policy](../../mp-backend/resources/metadata/protection/objects/User.json) separately permits references to users and offers User as a target when an administrator defines a relation. The candidate list requires both `relatable` and `manualRelationTarget`. The same check applies when an instance file introduces or rebinds a target. A factory-defined link may point to a target that is unavailable for new manual relationships. For example, the Python [task context mechanism](TASKS.md) creates system-managed relations for task-enabled objects. The Go backend has the eligibility rules for this case. It does not yet include a Task module.
 
@@ -58,7 +100,7 @@ The [currency declaration](../../mp-backend/resources/metadata/definition/field-
 
 The object and its fields can further limit the factory rules. A field uses stable role names such as `currency` to identify its attributes in policy. A missing attribute manager permission leaves the attribute closed. A role inherits the field's data-use permissions unless explicitly restricted. The four audit fields demonstrate this distinction on every object. Their settings remain closed while their values stay available. Policy changes participate in the revision fingerprint.
 
-The factory `User` is listed in the manager, with its settings closed. Its hidden identity discriminator distinguishes humans, API identities and System. The password verifier is credential-only. General record projection rejects it. A future query or calculation engine must check the corresponding catalog capability before binding a field or attribute.
+The factory `User` is listed in the manager, with its settings closed. Its hidden identity discriminator distinguishes humans, API identities and System. The password verifier is credential-only. General record projection rejects it. Queries and calculations check the corresponding catalog capability before binding a field or attribute.
 
 ### Identity membership
 
@@ -144,7 +186,7 @@ Use the original source property for editing. Save only authored definitions. Ne
 | `call` | Apply the named function in `name` to `args` using [function semantics](QUERY_FILTERS_GO.md#function-behavior). |
 | `template` | Concatenate the literal and computed parts in `args` order. |
 
-Only the administrative manager currently exposes these field descriptions. Its access controls are configuration permissions. They cannot establish a user's access to record inputs. Do not give ordinary clients the manager snapshot or the raw installation files. A future record editor needs an authorized metadata projection that omits inaccessible definitions and dependencies. Browser evaluation and filtering on unmaterialized results remain separate concerns. See [computed fields in Go](CALCULATIONS.md#computed-fields-in-go) for record reads, invalidation and storage. Ordinary [query predicates](QUERY_FILTERS_GO.md) compile directly to SQL under the querying principal.
+The administrative manager controls configuration access. Ordinary record editors use the [authorized record schema](QUERY_API_GO.md#record-schema-for-editors) for their object and identity. They receive permitted programs with the field descriptions, without access to the manager snapshot or installation files. See [computed fields in Go](CALCULATIONS.md#computed-fields-in-go) for record reads, invalidation and storage. Ordinary [query predicates](QUERY_FILTERS_GO.md) compile directly to SQL under the querying principal.
 
 ### Saving an object
 

@@ -10,9 +10,11 @@ import (
 // Common object settings are available before the first field exists. Other
 // factory-defined settings retain their own values and manager protections.
 var baseObjectSettings = map[string]SettingDefinition{
-	"label":       {Kind: "text"},
-	"description": {Kind: "text"},
-	"titleField":  {Kind: "text"},
+	"optionCatalogs": {Kind: "optionCatalogs"},
+	"uniqueSets":     {Kind: "uniqueSets"},
+	"label":          {Kind: "text"},
+	"description":    {Kind: "text"},
+	"titleField":     {Kind: "text"},
 }
 
 // An object title uses a live scalar text field from that same object. The
@@ -102,7 +104,12 @@ func (c *Catalog) AvailableObjectSettings(object string) (map[string]SettingDesc
 				}
 			}
 		}
-		out[name] = SettingDescription{SettingDefinition: decl}
+		desc := SettingDescription{SettingDefinition: decl}
+		if s, err := declaredSettingShape(decl); err == nil {
+			shape := s.clone()
+			desc.Shape = &shape
+		}
+		out[name] = desc
 	}
 	return out, true
 }
