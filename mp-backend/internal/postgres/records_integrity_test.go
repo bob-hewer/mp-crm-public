@@ -197,7 +197,7 @@ func TestCompositeUniquePublicationChecksTrash(t *testing.T) {
 			}
 		}
 	}
-	files["definition/objects/Item.json"].Data = []byte(`{"settings":{"uniqueSets":[["name","code"]]},"fields":{"code":{"type":"integer"}}}`)
+	files["definition/objects/Item.json"].Data = []byte(`{"settings":{"indexes":[{"field":"code"},{"fields":["name","code"],"unique":true}]},"fields":{"code":{"type":"integer"}}}`)
 	c, err := metadata.Load(resources.Factory(), files)
 	if err != nil {
 		t.Fatal(err)
@@ -206,7 +206,7 @@ func TestCompositeUniquePublicationChecksTrash(t *testing.T) {
 	before := repo.snapshot().Digest()
 	err = db.PublishCatalogExpected(ctx, c, false, before)
 	issue, ok := metadata.ObjectChangeIssue(err)
-	if !ok || issue.Code != "unique_conflict" || issue.Object != "Item" || issue.Path != "/settings/uniqueSets/0" {
+	if !ok || issue.Code != "unique_conflict" || issue.Object != "Item" || issue.Path != "/settings/indexes/1" {
 		t.Fatalf("expected addressed publication conflict, got %+v %v", issue, err)
 	}
 	if got, err := db.CatalogPublication(ctx); err != nil || got != before {
@@ -248,7 +248,7 @@ func TestInvoicePositionUniqueWithinInvoice(t *testing.T) {
 		"definition/objects/Invoice.json":     {Data: []byte(`{}`)},
 		"definition/objects/Order.json":       {Data: []byte(`{}`)},
 		"definition/objects/OrderLine.json":   {Data: []byte(`{}`)},
-		"definition/objects/InvoiceLine.json": {Data: []byte(`{"settings":{"uniqueSets":[["invoice","order","orderLine"]]},"fields":{"invoice":{"type":"relation"},"order":{"type":"relation"},"orderLine":{"type":"relation"}},"relations":{"invoice":{"targets":["Invoice"]},"order":{"targets":["Order"]},"orderLine":{"targets":["OrderLine"]}}}`)},
+		"definition/objects/InvoiceLine.json": {Data: []byte(`{"settings":{"indexes":[{"fields":["invoice","order","orderLine"],"unique":true}]},"fields":{"invoice":{"type":"relation"},"order":{"type":"relation"},"orderLine":{"type":"relation"}},"relations":{"invoice":{"targets":["Invoice"]},"order":{"targets":["Order"]},"orderLine":{"targets":["OrderLine"]}}}`)},
 	})
 	makeID := func(object string) string { return fCreate(t, repo, p, object, map[string]any{"name": "test"}).ID }
 	first, second, order, line := makeID("Invoice"), makeID("Invoice"), makeID("Order"), makeID("OrderLine")

@@ -8,11 +8,11 @@ import (
 // TableChange describes only differences in accepted storage. A new table's
 // implicit UUID primary key is part of Model and does not appear in Columns.
 type TableChange struct {
-	Name            string
-	Create          bool
-	Columns         []ColumnChange
-	References      []Reference
-	Unique, Indexes KeyChanges
+	Name                    string
+	Create                  bool
+	Columns                 []ColumnChange
+	References              []Reference
+	Unique, Indexes, Folded KeyChanges
 }
 
 // AddType is empty when an existing column changes requiredness.
@@ -80,7 +80,8 @@ func Plan(previous, next Model) ([]TableChange, error) {
 			}
 		}
 		d.Indexes = keyChanges(previous.Indexes[table], next.Indexes[table])
-		if d.Create || len(d.Columns) > 0 || len(d.References) > 0 || d.Unique.changed() || d.Indexes.changed() {
+		d.Folded = keyChanges(previous.Folded[table], next.Folded[table])
+		if d.Folded.changed() || d.Create || len(d.Columns) > 0 || len(d.References) > 0 || d.Unique.changed() || d.Indexes.changed() {
 			changes = append(changes, d)
 		}
 	}

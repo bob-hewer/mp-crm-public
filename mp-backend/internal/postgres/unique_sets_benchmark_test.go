@@ -44,7 +44,11 @@ func measureUniqueSets(t *testing.T, groups, width int) {
 	for i := range sets {
 		sets[i] = append([]string{keys[0]}, keys[i+1:i+width]...)
 	}
-	raw, err := json.Marshal(map[string]any{"settings": map[string]any{"uniqueSets": sets}, "fields": fields})
+	indexes := make([]map[string]any, 0, len(sets))
+	for _, set := range sets {
+		indexes = append(indexes, map[string]any{"fields": set, "unique": true})
+	}
+	raw, err := json.Marshal(map[string]any{"settings": map[string]any{"indexes": indexes}, "fields": fields})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -116,13 +120,13 @@ func measureUniqueSets(t *testing.T, groups, width int) {
 	if _, err := pool.Exec(ctx, "ANALYZE "+table); err != nil {
 		t.Fatal(err)
 	}
-	var rows, indexes, bytes int64
+	var rows, indexCount, bytes int64
 	if err := pool.QueryRow(ctx, "SELECT count(*) FROM "+table).Scan(&rows); err != nil || rows != (warmup+samples)*pageSize {
 		t.Fatal(rows, err)
 	}
 	if err := pool.QueryRow(ctx, `SELECT count(*), coalesce(sum(pg_relation_size(indexrelid)),0)::bigint
- FROM pg_index WHERE indrelid=$1::regclass AND indisunique AND indpred IS NOT NULL AND indnkeyatts>1`, table).Scan(&indexes, &bytes); err != nil || indexes != int64(groups) {
-		t.Fatal(indexes, err)
+ FROM pg_index WHERE indrelid=$1::regclass AND indisunique AND indpred IS NOT NULL AND indnkeyatts>1`, table).Scan(&indexCount, &bytes); err != nil || indexCount != int64(groups) {
+		t.Fatal(indexCount, err)
 	}
 	t.Logf("groups=%d width=%d rows=%d indexKiB=%d", groups, width, rows, bytes/1024)
 	preview := func(values map[string]any) (records.Node, map[records.Ref]map[string]any) {

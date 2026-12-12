@@ -20,7 +20,7 @@ func CompositeKeys(c *metadata.Catalog, object string) []CompositeKey {
 }
 
 // ComparisonKey expands validated logical fields to their stored attributes.
-// An advisory comparison uses the same columns without requiring an index.
+// Lookups, advisory comparisons and constraints share this expansion.
 func ComparisonKey(c *metadata.Catalog, object string, fields []string) CompositeKey {
 	group := CompositeKey{Fields: fields}
 	for _, field := range fields {

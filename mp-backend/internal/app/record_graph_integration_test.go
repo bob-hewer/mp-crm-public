@@ -379,12 +379,13 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 	type objectMap = map[string]any
 	web.call("POST", manager, objectMap{"revision": catalog.Revision, "objects": map[string]json.RawMessage{
 		"LineItem":  json.RawMessage(`{"relations":{"parent":{"targets":["Tag","Team"]},"choice":{"targets":["Tag"]}},"fields":{"parent":{"type":"parent"},"choice":{"type":"relation","settings":{"rules":{"visible":[{"field":"limit","op":"eq","value":8}]}}},"qty":{"type":"integer","settings":{"defaultValue":1}},"price":{"type":"decimal"},"used":{"type":"integer"},"limit":{"type":"integer"},"total":{"type":"expression","settings":{"materialized":true,"expressionTemplate":{"source":"{qty} * {price}"}}},"display":{"type":"expression","settings":{"expressionTemplate":{"source":"Line {name}"}}}}}`),
-		"BatchItem": json.RawMessage(`{"settings":{"duplicateFields":["name","email"],"uniqueSets":[["name","position"]]},"fields":{"phone":{"type":"phone","settings":{"unique":true}},"position":{"type":"integer"},"email":{"type":"email"},"memo":{"type":"short_text"}}}`),
+		"BatchItem": json.RawMessage(`{"settings":{"indexes":[{"field":"name","dedup":true},{"field":"email","dedup":true},{"field":"phone","unique":true},{"fields":["name","position"],"unique":true},{"field":"memo"}]},"fields":{"phone":{"type":"phone"},"position":{"type":"integer"},"email":{"type":"email"},"memo":{"type":"short_text"}}}`),
 		"BatchLink": json.RawMessage(`{"fields":{"item":{"type":"relation"}},"relations":{"item":{"targets":["BatchItem"]}}}`),
 		"Team":      json.RawMessage(`{"fields":{"tickets":{"type":"relation_many"}},"relations":{"tickets":{"targets":["Ticket"],"inverseOf":"team"}}}`),
 		"Ticket":    json.RawMessage(`{"fields":{"budget":{"type":"currency"},"team":{"type":"relation"},"tags":{"type":"relation_many"}},"relations":{"team":{"targets":["Team"]},"tags":{"targets":["Tag"]}}}`),
-		"Tag":       json.RawMessage(`{"fields":{"code":{"type":"short_text","settings":{"unique":true}},"tickets":{"type":"relation_many"}},"relations":{"tickets":{"targets":["Ticket"],"inverseOf":"tags"}}}`),
+		"Tag":       json.RawMessage(`{"settings":{"indexes":[{"field":"code","unique":true,"dedup":true}]},"fields":{"code":{"type":"short_text"},"tickets":{"type":"relation_many"}},"relations":{"tickets":{"targets":["Ticket"],"inverseOf":"tags"}}}`),
 	}}, 200, nil)
+	checkIndexManager(t, web)
 	for _, object := range []string{"Team", "Ticket", "Tag"} {
 		raw, err := os.ReadFile(filepath.Join(directory, "acl", "objects", object+".json"))
 		if err != nil {
@@ -759,7 +760,7 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 	}
 	web.call("GET", manager, nil, 200, &catalog)
 	web.call("POST", manager, objectMap{"revision": catalog.Revision, "objects": map[string]json.RawMessage{
-		"Tag": json.RawMessage(`{"fields":{"reference":{"type":"short_text","settings":{"required":true}},"code":{"type":"short_text","settings":{"unique":true}},"tickets":{"type":"relation_many"}},"relations":{"tickets":{"targets":["Ticket"],"inverseOf":"tags"}}}`),
+		"Tag": json.RawMessage(`{"settings":{"indexes":[{"field":"code","unique":true,"dedup":true}]},"fields":{"reference":{"type":"short_text","settings":{"required":true}},"code":{"type":"short_text"},"tickets":{"type":"relation_many"}},"relations":{"tickets":{"targets":["Ticket"],"inverseOf":"tags"}}}`),
 	}}, 200, nil)
 	if afterField, err := os.ReadFile(aclFile); err != nil || !bytes.Equal(afterField, beforeField) {
 		t.Fatalf("adding a field rewrote the object's ACL: %v, %s", err, afterField)

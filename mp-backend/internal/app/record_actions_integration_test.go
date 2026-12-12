@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -31,9 +32,15 @@ func checkRecordActions(t *testing.T, client recordHTTPFixture) {
 	if !found || catalog.Revision == "" {
 		t.Fatal(catalog)
 	}
-	var schema records.RecordSchema
+	// Inspect the wire format so an omitted false boolean cannot pass the test.
+	var schema struct {
+		Indexes         []map[string]any
+		UniqueSets      [][]string
+		Fields          map[string]records.FieldDescription
+		DuplicateFields []string
+	}
 	client.call("GET", path+"/schema", nil, 200, &schema)
-	if !slices.Equal(schema.DuplicateFields, []string{"name", "email"}) || len(schema.UniqueSets) != 1 || !slices.Equal(schema.UniqueSets[0], []string{"name", "position"}) || string(schema.Fields["phone"].Settings["unique"]) != "true" {
+	if !reflect.DeepEqual(schema.Indexes, batchItemIndexes()) || schema.DuplicateFields != nil || schema.UniqueSets != nil || schema.Fields["phone"].Settings["unique"] != nil {
 		t.Fatal(schema)
 	}
 	var row records.Row

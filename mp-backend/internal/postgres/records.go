@@ -109,11 +109,15 @@ func newRecordModel(c *metadata.Catalog) *recordModel {
 	retries := make(map[string]*atomic.Int64)
 	for object := range c.RecordObjects() {
 		retries[object] = new(atomic.Int64)
-		for _, field := range c.DuplicateFields(object) {
-			hints[object] = append(hints[object], schema.ComparisonKey(c, object, []string{field}))
-		}
-		for name, f := range defs.Objects[object].Fields {
-			if string(f.Settings["unique"]) != "true" {
+		for _, idx := range c.Indexes(object) {
+			name := idx.Field
+			if name == "" {
+				continue
+			}
+			if idx.Dedup {
+				hints[object] = append(hints[object], schema.ComparisonKey(c, object, []string{name}))
+			}
+			if !idx.Unique {
 				continue
 			}
 			key, ok := schema.UniqueFieldKey(c, object, name)

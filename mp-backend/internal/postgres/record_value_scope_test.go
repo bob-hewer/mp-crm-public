@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"errors"
+	"reflect"
 	"slices"
 	"testing"
 	"testing/fstest"
@@ -13,7 +14,7 @@ import (
 
 func TestRecordValuesCanNarrowObjectWideGrants(t *testing.T) {
 	ctx := t.Context()
-	repo, pool, admin := aclRecordFixture(t, fstest.MapFS{"definition/objects/Deal.json": {Data: []byte(`{"settings":{"duplicateFields":["secret","name"],"uniqueSets":[["secret","extra"],["name","extra"]]},"fields":{"extra":{"type":"integer"},"owner":{"type":"relation"},"team":{"type":"relation_many"},"peers":{"type":"relation_many"},"amount":{"type":"currency"},"secret":{"type":"short_text"},"copyTitle":{"type":"expression","settings":{"expressionTemplate":{"source":"{name}"}}},"copySecret":{"type":"expression","settings":{"materialized":true,"expressionTemplate":{"source":"{secret}"}}},"viaCopy":{"type":"expression","settings":{"expressionTemplate":{"source":"{copySecret}"}}}},"relations":{"owner":{"targets":["User"]},"team":{"targets":["Group"]},"peers":{"targets":["Deal"]}}}`)}})
+	repo, pool, admin := aclRecordFixture(t, fstest.MapFS{"definition/objects/Deal.json": {Data: []byte(`{"settings":{"indexes":[{"field":"secret","dedup":true},{"field":"name","dedup":true},{"field":"serial","unique":true,"dedup":true},{"field":"quote","unique":true},{"fields":["secret","extra"],"unique":true},{"fields":["name","extra"],"unique":true}]},"fields":{"extra":{"type":"integer"},"serial":{"type":"short_text","settings":{"query":{"filter":false}}},"quote":{"type":"currency"},"owner":{"type":"relation"},"team":{"type":"relation_many"},"peers":{"type":"relation_many"},"amount":{"type":"currency"},"secret":{"type":"short_text"},"copyTitle":{"type":"expression","settings":{"expressionTemplate":{"source":"{name}"}}},"copySecret":{"type":"expression","settings":{"materialized":true,"expressionTemplate":{"source":"{secret}"}}},"viaCopy":{"type":"expression","settings":{"expressionTemplate":{"source":"{copySecret}"}}}},"relations":{"owner":{"targets":["User"]},"team":{"targets":["Group"]},"peers":{"targets":["Deal"]}}}`)}})
 	accounts := (&Service{sessionPool: pool}).Accounts()
 	key, err := accounts.IssueRecordKey(ctx, admin, "Client", []string{iam.RecordReadScope, iam.RecordWriteScope})
 	if err != nil {
@@ -55,7 +56,7 @@ func TestRecordValuesCanNarrowObjectWideGrants(t *testing.T) {
 	access := func(action string) records.RoleGrant {
 		g := grant(action)
 		g.FieldAccess = map[string]metadata.AccessLevel{"name": metadata.AccessOwn, "secret": metadata.AccessNone}
-		g.AttributeAccess = map[string]metadata.AccessLevel{"amountCurrency": metadata.AccessGroup}
+		g.AttributeAccess = map[string]metadata.AccessLevel{"amountCurrency": metadata.AccessGroup, "quoteCurrency": metadata.AccessNone}
 		return g
 	}
 	policy := records.ObjectACL{OwnerField: "owner", GroupField: "team", Grants: []records.RoleGrant{access("read"), access("create"), access("update"), grant("assign"), grant("relate")}}
@@ -64,12 +65,16 @@ func TestRecordValuesCanNarrowObjectWideGrants(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(schema.DuplicateFields, []string{"name"}) || len(schema.UniqueSets) != 1 || !slices.Equal(schema.UniqueSets[0], []string{"name", "extra"}) {
-		t.Fatalf("restricted schema groups: %v", schema.UniqueSets)
+	wantIndexes := []metadata.FieldIndex{{Field: "name", Dedup: true}, {Field: "serial", Unique: true}, {Fields: []string{"name", "extra"}, Unique: true}}
+	if !reflect.DeepEqual(schema.Indexes, wantIndexes) {
+		t.Fatalf("restricted indexes %v", schema.Indexes)
+	}
+	if len(schema.Fields["quote"].Attributes) != 1 {
+		t.Fatal("expected a partially visible currency", schema.Fields["quote"])
 	}
 	full, err := repo.RecordSchema(ctx, admin, "Deal")
-	if err != nil || len(full.UniqueSets) != 2 {
-		t.Fatal(full.UniqueSets, err)
+	if err != nil || len(full.Indexes) != 6 || full.Indexes[0].Field != "secret" || full.Indexes[3].Field != "quote" || !slices.Equal(full.Indexes[4].Fields, []string{"secret", "extra"}) {
+		t.Fatal(full.Indexes, err)
 	}
 	for _, key := range []string{"secret", "copySecret", "viaCopy"} {
 		if _, ok := schema.Fields[key]; ok {

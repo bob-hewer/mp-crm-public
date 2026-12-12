@@ -13,6 +13,7 @@ import (
 // SettingShape describes configuration JSON. It never evaluates a record
 // predicate, computes a default value or checks a user's authority.
 type SettingShape struct {
+	Const        *bool                   `json:"const,omitempty"`
 	Kind         string                  `json:"kind"`
 	Properties   map[string]SettingShape `json:"properties,omitempty"`
 	Required     []string                `json:"required,omitempty"`
@@ -33,6 +34,10 @@ type SettingDescription struct {
 }
 
 func (s SettingShape) clone() SettingShape {
+	if s.Const != nil {
+		v := *s.Const
+		s.Const = &v
+	}
 	s.Properties = maps.Clone(s.Properties)
 	for k, v := range s.Properties {
 		s.Properties[k] = v.clone()
@@ -122,7 +127,7 @@ func (c *Catalog) AvailableTypeSettings(key string) (map[string]SettingDescripti
 	}
 	out := make(map[string]SettingDescription, len(ft.Settings))
 	for name, d := range cloneSettingDefinitions(ft.Settings) {
-		if name == "unique" && (ft.Collection || ft.Relation == "many" || ft.Relation == "parents") {
+		if name == "unique" {
 			continue
 		}
 		entry := SettingDescription{SettingDefinition: d}
@@ -174,7 +179,10 @@ func (s SettingShape) validate(v any) error {
 		}
 		return nil
 	case "boolean":
-		if _, ok := v.(bool); ok {
+		if b, ok := v.(bool); ok {
+			if s.Const != nil && b != *s.Const {
+				return InvalidSetting("invalid_choice", nil, fmt.Errorf("%w: expected %t", ambiguousSource, *s.Const))
+			}
 			return nil
 		}
 	case "integer":

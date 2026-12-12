@@ -20,6 +20,7 @@ const indexPrefix = "mpcrm_idx_"
 type Model struct {
 	Version    int                          `json:"version,omitempty"`
 	Indexes    map[string][][]string        `json:"indexes,omitempty"`
+	Folded     map[string][][]string        `json:"folded,omitempty"`
 	Tables     map[string]map[string]string `json:"tables"`
 	References map[string]map[string]string `json:"references,omitempty"`
 	Required   map[string][]string          `json:"required,omitempty"`
@@ -34,6 +35,10 @@ const RelationIndexVersion = 1
 // The physical definition carries the marker so this rule can be verified
 // from a receipt before loading the candidate metadata.
 const ActiveUniqueVersion = 2
+
+// FieldIndexVersion adds configured lookups and case-insensitive text keys.
+// A receipt describes columns only. SQL expressions are server-owned.
+const FieldIndexVersion = 3
 
 func (m Model) ActiveKeys(table string) bool {
 	return m.Version >= ActiveUniqueVersion && m.Tables[table][TrashColumn] == "boolean"
@@ -61,7 +66,7 @@ func IndexName(table, kind string, columns ...string) string {
 
 // Validate checks the storage vocabulary and the consistency of all constraints.
 func (m Model) Validate() error {
-	if m.Version < 0 || m.Version > ActiveUniqueVersion || m.Version == 0 && len(m.Indexes) != 0 {
+	if m.Version < 0 || m.Version > FieldIndexVersion || m.Version < FieldIndexVersion && len(m.Folded) > 0 || m.Version == 0 && len(m.Indexes) != 0 {
 		return fmt.Errorf("unsupported metadata storage version %d or index specification", m.Version)
 	}
 	if m.Tables == nil {
@@ -107,7 +112,7 @@ func (m Model) Validate() error {
 			return fmt.Errorf("invalid required columns for %s", table)
 		}
 	}
-	for _, byTable := range []map[string][][]string{m.Unique, m.Indexes} {
+	for _, byTable := range []map[string][][]string{m.Unique, m.Indexes, m.Folded} {
 		for table, groups := range byTable {
 			if len(groups) == 0 || len(uniqueGroups(groups)) != len(groups) {
 				return fmt.Errorf("invalid index groups for %s", table)
@@ -116,6 +121,13 @@ func (m Model) Validate() error {
 				if !validGroup(m.Tables[table], cols) {
 					return fmt.Errorf("invalid index columns for %s", table)
 				}
+			}
+		}
+	}
+	for table, groups := range m.Folded {
+		for _, cols := range groups {
+			if len(cols) != 1 || m.Tables[table][cols[0]] != "text" || !strings.HasPrefix(cols[0], "a_") {
+				return fmt.Errorf("invalid folded text index on %s", table)
 			}
 		}
 	}
@@ -160,7 +172,7 @@ func DecodeModel(data []byte) (Model, error) {
 	if err := json.Unmarshal(data, &members); err != nil {
 		return model, err
 	}
-	fields := map[string]any{"version": &model.Version, "indexes": &model.Indexes, "tables": &model.Tables, "references": &model.References, "required": &model.Required, "unique": &model.Unique}
+	fields := map[string]any{"version": &model.Version, "indexes": &model.Indexes, "folded": &model.Folded, "tables": &model.Tables, "references": &model.References, "required": &model.Required, "unique": &model.Unique}
 	for _, key := range sortedKeys(members) {
 		destination, ok := fields[key]
 		if !ok {
@@ -211,6 +223,9 @@ func CompatibleProjectionUpgrade(before, after Model) bool {
 				return false
 			}
 		}
+	}
+	if before.Version < FieldIndexVersion && after.Version >= FieldIndexVersion {
+		before.Folded = after.Folded
 	}
 	before.Version, before.Required, before.Indexes = after.Version, after.Required, after.Indexes
 	a, _ := json.Marshal(before)

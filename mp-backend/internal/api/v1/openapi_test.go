@@ -186,6 +186,33 @@ func TestOpenAPIDescribesEveryPublicOperation(t *testing.T) {
 
 }
 
+func TestOpenAPIRecordIndexes(t *testing.T) {
+	schemas := objectAt(t, openAPI(t), "components", "schemas")
+	props := objectAt(t, schemas, "RecordSchema", "properties")
+	indexes := objectAt(t, props, "indexes")
+	variants := []any{map[string]any{"$ref": "#/components/schemas/RecordFieldIndex"}, map[string]any{"$ref": "#/components/schemas/RecordCompositeIndex"}}
+	if props["duplicateFields"] != nil || props["uniqueSets"] != nil || indexes["maxItems"] != nil || !reflect.DeepEqual(objectAt(t, indexes, "items")["oneOf"], variants) {
+		t.Fatal(indexes)
+	}
+	index := objectAt(t, schemas, "RecordFieldIndex")
+	if index["additionalProperties"] != false || !reflect.DeepEqual(index["required"], []any{"field", "unique", "dedup"}) || objectAt(t, index, "properties", "field")["type"] != "string" {
+		t.Fatal(index)
+	}
+	group := objectAt(t, schemas, "RecordCompositeIndex")
+	fields := objectAt(t, group, "properties", "fields")
+	if group["additionalProperties"] != false || !reflect.DeepEqual(group["required"], []any{"fields", "unique", "dedup"}) || fields["uniqueItems"] != true || fields["minItems"] != float64(2) || fields["maxItems"] != float64(8) {
+		t.Fatal(group)
+	}
+	if objectAt(t, group, "properties", "unique")["const"] != true || objectAt(t, group, "properties", "dedup")["const"] != false {
+		t.Fatal(group)
+	}
+	for _, flag := range []string{"unique", "dedup"} {
+		if objectAt(t, index, "properties", flag)["type"] != "boolean" {
+			t.Fatal(flag)
+		}
+	}
+}
+
 func TestOpenAPIQuerySources(t *testing.T) {
 	doc := openAPI(t)
 	schemas := objectAt(t, doc, "components", "schemas")

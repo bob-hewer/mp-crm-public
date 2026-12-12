@@ -12,6 +12,7 @@ import (
 	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
 	"mpcrm/internal/core/schema"
+	"mpcrm/internal/migrations"
 )
 
 func (r *RecordRepository) Duplicates(ctx context.Context, p access.Principal, object string, values map[string]any, excludeID string) ([]records.DuplicateMatch, error) {
@@ -55,7 +56,8 @@ func (t *recordTx) duplicateMatches(object string, values map[string]any, exclud
 		return nil, err
 	}
 	var hints []schema.CompositeKey
-	if !exactOnly && t.cat.ObjectSetting(object, "/settings/duplicateFields").Visible {
+	visible := t.cat.ObjectSetting(object, "/settings/indexes").Visible
+	if !exactOnly && visible {
 		hints = t.duplicateKeys[object]
 	}
 	patch := map[string]any{}
@@ -88,12 +90,12 @@ func (t *recordTx) duplicateMatches(object string, values map[string]any, exclud
 	var keys []matchKey
 	for _, field := range sortedKeys(in.Values) {
 		if key, ok := t.uniqueFields[object][field]; ok {
-			if exactOnly || t.cat.FieldSetting(object, field, "/settings/unique").Visible {
+			if exactOnly || visible {
 				keys = append(keys, matchKey{key, true})
 			}
 		}
 	}
-	if exactOnly || t.cat.ObjectSetting(object, "/settings/uniqueSets").Visible {
+	if exactOnly || visible {
 		for _, key := range t.compositeKeys[object] {
 			keys = append(keys, matchKey{key, true})
 		}
@@ -144,13 +146,13 @@ func (t *recordTx) duplicateMatches(object string, values map[string]any, exclud
 
 func (t *recordTx) isFreeText(object, field string) bool {
 	typ := t.defs.Objects[object].Fields[field].Type
-	return typ == "short_text" || typ == "long_text"
+	return schema.FoldedDuplicateText(typ)
 }
 
 func (t *recordTx) findMatches(object, payload, excludeID string, keys []matchKey, attrs map[string]metadata.Attribute, exactOnly bool) ([]records.DuplicateMatch, error) {
 	plan := t.baseSelection(object)
 	row := addArg(&plan.args, payload)
-	where := plan.from + " AND o." + schema.TrashColumn + " IS NULL"
+	where := plan.from
 	if excludeID != "" {
 		where += " AND o.id<>" + addArg(&plan.args, excludeID)
 	}
@@ -180,8 +182,8 @@ func (t *recordTx) findMatches(object, payload, excludeID string, keys []matchKe
 				if _, hard := t.uniqueFields[object][key.Fields[0]]; hard {
 					conditions += " AND " + left + "<>" + right
 				}
-				left = lowerQueryText("btrim(" + left + ")")
-				right = lowerQueryText("btrim(" + right + ")")
+				left = migrations.FoldedText(left)
+				right = migrations.FoldedText(right)
 			}
 			conditions += " AND " + guarded(guard, left+"="+right)
 		}

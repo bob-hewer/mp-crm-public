@@ -1,12 +1,77 @@
 package app
 
 import (
+	"encoding/json"
 	"reflect"
 	"slices"
 	"testing"
 
+	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
 )
+
+func batchItemIndexes() []map[string]any {
+	return []map[string]any{
+		{"field": "name", "unique": false, "dedup": true},
+		{"field": "email", "unique": false, "dedup": true},
+		{"field": "phone", "unique": true, "dedup": false},
+		{"fields": []any{"name", "position"}, "unique": true, "dedup": false},
+		{"field": "memo", "unique": false, "dedup": false},
+	}
+}
+
+func checkIndexManager(t *testing.T, web recordHTTPFixture) {
+	t.Helper()
+	var manager metadata.ManagerView
+	web.call("GET", "/api/web/admin/metadata", nil, 200, &manager)
+	for _, object := range manager.Objects {
+		if object.Key != "BatchItem" {
+			continue
+		}
+		for _, field := range object.Fields {
+			if slices.ContainsFunc(field.Properties, func(p metadata.ManagerProperty) bool { return p.Path == "/settings/unique" }) {
+				t.Fatal("legacy unique property on field", field.Key)
+			}
+		}
+		found := false
+		for _, prop := range object.Properties {
+			if prop.Path == "/settings/uniqueSets" || prop.Path == "/settings/duplicateFields" {
+				t.Fatal(prop.Path)
+			}
+			if prop.Path != "/settings/indexes" {
+				continue
+			}
+			if prop.Declaration == nil || prop.Declaration.Shape == nil || prop.Declaration.Shape.Items == nil {
+				t.Fatal(prop)
+			}
+			item := prop.Declaration.Shape.Items
+			if item.Kind != "oneOf" || len(item.Alternatives) != 2 {
+				t.Fatal(item)
+			}
+			single := item.Alternatives[0].Properties
+			group := item.Alternatives[1].Properties
+			if !slices.Contains(single["field"].Choices, "memo") || single["dedup"].Kind != "boolean" || single["unique"].Kind != "boolean" {
+				t.Fatal(single)
+			}
+			if fields := group["fields"]; fields.Items == nil || !slices.Contains(fields.Items.Choices, "position") || fields.MinItems != 2 || fields.MaxItems != 8 {
+				t.Fatal(group)
+			}
+			unique, dedup := group["unique"].Const, group["dedup"].Const
+			if unique == nil || !*unique || dedup == nil || *dedup {
+				t.Fatal(group)
+			}
+			var indexes []map[string]any
+			if err := json.Unmarshal(prop.Value, &indexes); err != nil || !reflect.DeepEqual(indexes, batchItemIndexes()) {
+				t.Fatal(string(prop.Value), err)
+			}
+			found = true
+		}
+		if found {
+			return
+		}
+	}
+	t.Fatal("index settings missing from object manager")
+}
 
 func checkMatchingCommands(t *testing.T, web, public recordHTTPFixture) {
 	t.Helper()
@@ -14,7 +79,7 @@ func checkMatchingCommands(t *testing.T, web, public recordHTTPFixture) {
 	const object = "BatchItem"
 	const phone = "+111222"
 	const name = "Matched contact"
-	input := body{"values": body{"name": name, "phone": phone, "position": 7, "email": "contact@example.test"}}
+	input := body{"values": body{"name": name, "phone": phone, "position": 7, "email": "contact@example.test", "memo": "Lookup only"}}
 	web.call("POST", web.recordsPath(object)+"/upsert", input, 404, nil)
 	upsert := public.recordsPath(object) + "/upsert"
 	public.call("POST", upsert, body{"values": body{"name": name}}, 400, nil)
@@ -29,9 +94,22 @@ func checkMatchingCommands(t *testing.T, web, public recordHTTPFixture) {
 	change := body{"values": body{"phone": " " + phone + " ", "name": "Renamed"}}
 	keyed.call("POST", upsert, change, 409, nil)
 	for _, client := range []recordHTTPFixture{web, public} {
+		var tag records.RecordSchema
+		client.call("GET", client.recordsPath("Tag")+"/schema", nil, 200, &tag)
+		if !reflect.DeepEqual(tag.Indexes, []metadata.FieldIndex{{Field: "code", Unique: true, Dedup: true}}) {
+			t.Fatal("expected both flags for the tag code", tag.Indexes)
+		}
 		path := client.recordsPath(object) + "/duplicates"
 		var hits struct{ Items []records.DuplicateMatch }
-		query := body{"values": body{"name": name, "position": 7, "phone": " " + phone + " ", "email": " contact@EXAMPLE.TEST "}}
+		client.call("POST", path, body{"values": body{"memo": "Lookup only"}}, 200, &hits)
+		if hits.Items == nil || len(hits.Items) != 0 {
+			t.Fatal("lookup-only index contributed suggestions", hits)
+		}
+		client.call("POST", path, body{"values": body{"name": name}}, 200, &hits)
+		if len(hits.Items) != 1 || hits.Items[0].ID != created.ID || hits.Items[0].Unique || !slices.Equal(hits.Items[0].Fields, []string{"name"}) {
+			t.Fatal("expected an advisory match on the name alone", hits)
+		}
+		query := body{"values": body{"name": name, "position": 7, "phone": " " + phone + " ", "email": " contact@EXAMPLE.TEST ", "memo": "Lookup only"}}
 		client.call("POST", path, query, 200, &hits)
 		if len(hits.Items) != 4 {
 			t.Fatal(hits)

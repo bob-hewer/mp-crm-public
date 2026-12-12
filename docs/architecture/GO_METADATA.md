@@ -42,7 +42,7 @@ A relation may have a named inverse. Both objects declare their respective field
 
 | Owner | Inverse | Physical storage |
 | --- | --- | --- |
-| `relation` with `settings.unique: true` | `relation` | One unique foreign key, read from either side as a single reference |
+| `relation` with an individual `unique` index | `relation` | One unique foreign key, read from either side as a single reference |
 | `relation` | `relation_many` | One foreign key, read in reverse as a collection |
 | `relation_many` | `relation_many` | One edge table with the endpoints reversed |
 
@@ -55,7 +55,8 @@ For example, the following instance definitions pair a vehicle with at most one 
     "relations": {"permit": {"targets": ["Permit"], "inverseOf": "vehicle"}}
   },
   "Permit": {
-    "fields": {"vehicle": {"type": "relation", "settings": {"unique": true}}},
+    "settings": {"indexes": [{"field": "vehicle", "unique": true}]},
+    "fields": {"vehicle": {"type": "relation"}},
     "relations": {"vehicle": {"targets": ["Vehicle"]}}
   }
 }
@@ -63,45 +64,64 @@ For example, the following instance definitions pair a vehicle with at most one 
 
 This excerpt shows the `objects` member of a manager save. On disk, place each entry in its own object definition. Both fields use the single-reference wire shape described under [relation changes](RECORDS.md#paired-relations-and-unique-sets).
 
-### Composite uniqueness in Go
+### Object indexes
 
-Enable `settings.unique: true` on a supported single stored field to reserve its value among active rows of one object. Keep it off for shared phone numbers. A compound value compares all its stored components. An owning one-to-one field reserves a target UUID. Collections have no implied ordering, set or per-item uniqueness policy. The manager hides the switch for collections and inverse links. Setting it to true there fails with `invalid_unique_field`. Computations without this setting in their declaration cannot become keys.
-
-An object's `settings.uniqueSets` lists arrays of distinct logical field keys. The following Allocation definition allows a code in several payments and several codes for a payment. Each complete pair must occur at most once.
-
-```json
-{
-  "settings": {"uniqueSets": [["payment", "code"]]},
-  "fields": {
-    "payment": {"type": "relation"},
-    "code": {"type": "short_text"}
-  },
-  "relations": {"payment": {"targets": ["Payment"]}}
-}
-```
-
-For an invoice line, use `{"settings":{"uniqueSets":[["invoice","order","orderLine"]]}}` with three owning references. Another invoice can cover the same line. Omitting `invoice` would prohibit this across all invoices. These keys do not check that the order line belongs to the order. Use the relation filter for that business rule.
-
-Allow at most eight sets per object, each with two to eight distinct active logical fields and at most sixteen physical columns. Each group adds a maintained index. A single edit can affect every overlapping group. The bounds limit both write amplification and the work per preview. They do not limit the number of individually unique fields. The manager supplies the eligible logical keys under `declaration.shape.items.items.choices` of `/settings/uniqueSets`. Use stored scalar fields, including compound scalars, or owning single references. A currency contributes both amount and currency code. A reference contributes its globally unique target ID. Collections, JSON documents, derived values, inverse fields, audit fields and credentials are ineligible. A repeated member returns `invalid_unique_member`. Repeating a set in another order returns `invalid_unique_set`. The manager omits the entire setting value if a referenced field key is hidden. To remove an object's composite constraints, submit an empty array through the normal authorized publication process.
-
-The [schema projector](../../mp-backend/internal/core/schema/unique_sets.go) expands each set into one PostgreSQL unique index on the owning table. An incomplete tuple with any SQL null does not collide. An empty string is a value. Moving a business record to the trash releases its keys. [Restoring](RECORDS.md#trash-and-restoration) must reacquire them. Adding uniqueness checks the existing active rows. On conflict the publication returns `unique_conflict` at the set's JSON Pointer, such as `/settings/uniqueSets/0`. An unindexable value returns `index_value_too_large`. Neither failure publishes the new definition or removes old data.
-
-### Independent duplicate fields
-
-Configure advisory matches independently of unique indexes. For example, on a contact object the following fields suggest possible duplicates by title, email or company. Each of the three can match a different record.
+Declare the object's complete list in `settings.indexes`. A single entry has either `field` for one logical field or `fields` for a combination. Use field keys from the same object. The following example reserves each email address, checks names independently for possible duplicates and indexes status for ordinary filtering.
 
 ```json
 {
   "settings": {
-    "titleField": "displayName",
-    "duplicateFields": ["displayName", "email", "company"]
+    "indexes": [
+      {"field": "email", "unique": true, "dedup": true},
+      {"field": "name", "dedup": true},
+      {"field": "status"}
+    ]
   }
 }
 ```
 
-Select the actual title field key (`name` by default). Changing the title does not silently change the selected list. The manager exposes `/settings/duplicateFields` and its `declaration.shape.items.choices`. Accept up to eight distinct active stored logical fields in the desired order. Eligibility follows the scalar and owning reference rules for [composite keys](#composite-uniqueness-in-go), excluding system-managed values. A repeated or ineligible member returns `invalid_duplicate_field` at that index. The manager withholds a list containing a hidden key.
+| Entry | May the value repeat? | How clients use it |
+| --- | --- | --- |
+| `{"field":"status"}` | Yes | Ordinary lookup. No duplicate suggestions. |
+| `{"field":"name","dedup":true}` | Yes | Offer a comparison when the name matches. |
+| `{"field":"code","unique":true}` | No | Identify one active record by its exact key and allow navigation on collision. |
+| `{"field":"name","unique":true,"dedup":true}` | Only distinct stored spellings | Enforce the key and also suggest names differing in case or outer spaces. |
+| `{"fields":["invoice","order","orderLine"],"unique":true}` | Only individual components may repeat in a complete tuple | Check the combination as one key. |
 
-When the setting is absent the first eight eligible single email and phone fields in key order are candidates. An explicit list replaces the defaults. An empty list turns off advisory matching. Neither changes hard uniqueness, creates a new database index or changes the keys used by integrations. Apply changes through ordinary metadata publication. See [finding duplicates](RECORDS.md#finding-duplicates) for comparisons and permissions.
+Optional flags default to false. Responses include both booleans. A field may have a single individual entry and also participate in multiple groups. Set both flags on that one entry if both behaviors are needed. Repeating a single-field entry or using an ineligible field returns `invalid_index_field`. The object accepts up to eight lookup-only entries and up to eight entries with `dedup` enabled, including those also marked unique. Individual unique keys have no separate count limit.
+
+Use active stored scalars, including compound scalars, and owning single references. A currency contributes both amount and currency code. A relation contributes its globally unique target ID. Collections, JSON documents, derived values, inverse links, system-managed fields, audit fields and credentials are ineligible.
+
+In the manager, find `/settings/indexes`. Its `declaration.shape.items.alternatives` describes both forms. Populate the single picker from `properties.field.choices` and the group picker from `properties.fields.items.choices` on their respective alternatives. Preserve the order of the list and each group. The manager withholds the entire value when it references a hidden field. Never initialize a missing or hidden value to an empty list on save. The [record schema](QUERY_API_GO.md#record-schema-for-editors) contains a reader-specific subset and cannot serve as a manager save payload.
+
+### Composite uniqueness in Go
+
+On an invoice line, declare the following key with three owning references.
+
+```json
+{
+  "settings": {
+    "indexes": [
+      {"field": "code", "dedup": true},
+      {"fields": ["invoice", "order", "orderLine"], "unique": true}
+    ]
+  }
+}
+```
+
+Another invoice can cover the same line. Omitting `invoice` would prohibit this across all invoices. The key does not check whether the line belongs to the order. Use the relation filter for that business rule.
+
+A group requires `unique: true` and permits only false or omitted `dedup`. Configure an independent suggestion on a member with a separate `field` entry. Allow up to eight groups per object, each with two to eight distinct fields and at most sixteen physical columns. The limits bound write and preview costs when groups overlap. A repeated member returns `invalid_unique_member`. Repeating a set in another order returns `invalid_unique_set`.
+
+The [projector](../../mp-backend/internal/core/schema/unique_sets.go) expands each group into one unique index. An incomplete key with any SQL null does not collide. An empty string is a value. Moving a business record to the trash releases its keys. [Restoring](RECORDS.md#trash-and-restoration) must reacquire them. Enabling uniqueness checks existing active rows. If the combination above already occurs twice, publication returns `unique_conflict` at `/settings/indexes/1`. The position counts every entry, including lookup and suggestion fields. An unindexable value can return `index_value_too_large`. A failed publication preserves the accepted definition and records.
+
+### Independent duplicate fields
+
+Each `dedup: true` entry provides an independent reason to show a matching record, even when other fields disagree. To match by title, select the current title field key (`name` by default). Changing the title does not retarget an explicit index. Only complete unique keys can identify records for integration updates. See [finding duplicates](RECORDS.md#finding-duplicates) for comparisons, permissions and examples.
+
+If `indexes` is absent, the first eight eligible email and phone fields in key order supply default suggestions. An explicit array replaces the defaults. An empty array removes all configurable indexes, including unique keys. To disable suggestions while retaining uniqueness, keep the keys and set `dedup` to false. Protected identity keys remain mandatory.
+
+Older object definitions with field `settings.unique`, object `settings.uniqueSets` or `settings.duplicateFields` are converted on load. The loader keeps configured suggestion order, combines flags on the same field, then appends the remaining unique fields and groups. Implicit contact suggestions are included when converting existing keys. Publication persists converted custom definitions through the normal metadata journal. Mixing old and new declarations on one object returns `conflicting_indexes`. New clients should send only `settings.indexes`.
 
 ## Factory protection
 
@@ -141,9 +161,13 @@ An upgrade adds both objects and all three empty edge tables to an installation 
 
 The [SQL model](../../mp-backend/internal/core/schema) maps objects to tables in `mpcrm_data`. Each record has a UUID and a row in `record_identity`. Ordinary single references have a foreign key to the target table. Multiple references use an edge table with non-null endpoints and a unique pair. Polymorphic references point to the identity table, where the target's object key is stored. A writer must also enforce the allowed object types and keep identities and concrete record rows consistent in the same transaction. An object-specific foreign key alone cannot enforce those checks for a polymorphic target. The [record repository](RECORDS.md#go-record-api) checks these invariants during the transaction that creates or changes a record graph.
 
-Typed scalar attributes have native PostgreSQL columns. An ordinary value collection uses one JSONB column to keep item attributes together. The record writer enforces product requiredness at creation and when the field is submitted or cleared. Enabling it preserves existing empty values. Physical non-null constraints protect record identifiers, the identity's object key, audit fields, the User account-type discriminator and both endpoints of each edge. The physical projection at version 2 maintains partial unique indexes with `WHERE in_trash IS NULL`. The record writer changes this marker to true on deletion or archive in the same transaction as the lifecycle and audit fields. User and Role retain unconditional keys for authentication and policy identity. A linked record's display name is derived on read. Edge collections do not store a user-selected order.
+Typed scalar attributes have native PostgreSQL columns. An ordinary value collection uses one JSONB column to keep item attributes together. The record writer enforces product requiredness at creation and when the field is submitted or cleared. Enabling it preserves existing empty values. Physical non-null constraints protect record identifiers, the identity's object key, audit fields, the User account-type discriminator and both endpoints of each edge. The physical projection since version 2 maintains partial unique indexes with `WHERE in_trash IS NULL`. The record writer changes this marker to true on deletion or archive in the same transaction as the lifecycle and audit fields. User and Role retain unconditional keys for authentication and policy identity. A linked record's display name is derived on read. Edge collections do not store a user-selected order.
 
 A single foreign key has a supporting B-tree index for reverse lookups. A primary key, unconditional unique key or modeled index with that column first covers the lookup. A partial key needs a separate lookup index because reverse traversal and purge also inspect tombstones. Edge tables have a unique key on `(source_id, target_id)` and a reverse index on `(target_id, source_id)`. Both ends of a reciprocal relation share those indexes. Changes to field uniqueness transfer lookups between the unique and ordinary indexes as needed.
+
+Version 3 projects [object indexes](#object-indexes) onto PostgreSQL. Plain lookups and exact comparisons use B-trees. A compatible leading key of an existing index can serve the same search. The active-row condition lets ordinary filters and duplicate checks use partial unique indexes. PostgreSQL decides whether an index is useful for a particular query. Very wide B-tree entries can exceed the server's tuple limit.
+
+For short and long text suggestions, a hash index covers the same server-defined lowercase and trim expression used by the matcher. This handles equality on long names without storing a full B-tree key. PostgreSQL rechecks the expression on matches. A simultaneous unique key still uses the original stored value. A single logical entry can therefore require two physical indexes. Removing a declaration retains any index required by a relation or another key.
 
 The [migrator](../../mp-backend/internal/migrations) takes a transaction-scoped advisory lock. It verifies the accepted definition, tables, columns, constraints and supporting indexes before applying a change. It can add an object or field without rewriting old values. Enabling a unique constraint checks the stored rows. Duplicates or an unindexable value reject the save. Removing or retyping a stored field requires a conversion.
 
@@ -213,7 +237,7 @@ The administrative manager controls configuration access. Ordinary record editor
 
 The web manager uses the [administrative section permissions](ACL.md#file-and-administration-permissions) for viewing and explicitly saving definitions. `GET /api/web/admin/metadata` reads the active catalog, including the publication digest, available settings and their effective protection. It never writes files. `POST` to the same route accepts a trusted origin, the session cookie and its CSRF header. The JSON body contains the digest returned by GET in `revision` and an `objects` map of object keys to complete **instance** documents. The server reduces an override of a factory object to the settings that differ. Restoring factory values removes redundant overrides. An object defined solely by the installation keeps its own definition, including an explicit empty object. Generated fields need no entries in these files. One save may include both ends of a relation. A malformed definition returns 400 and insufficient administrator rights returns 403, and a stale publication returns 409. No part of this interface is exposed on `/api/v1`.
 
-A rejected definition returns `invalid_metadata_change`. When the server can locate the problem in a submitted object, the response includes an `issues` array with the object key, an optional field key, a JSON Pointer within the object document when available, a stable reason code and any safe localization parameters. For example, `invalid_type` can include the expected value kind, `value_out_of_range` can include the declared bounds, and an existing duplicate blocking a unique constraint produces `unique_conflict` at the field's `unique` setting. The response omits internal diagnostics and existing record values.
+A rejected definition returns `invalid_metadata_change`. When the server can locate the problem in a submitted object, the response includes an `issues` array with the object key, an optional field key, a JSON Pointer within the object document when available, a stable reason code and any safe localization parameters. For example, `invalid_type` can include the expected value kind, `value_out_of_range` can include the declared bounds, and an existing duplicate blocking a unique constraint produces `unique_conflict` at the corresponding `/settings/indexes/{i}` entry. The response omits internal diagnostics and existing record values.
 
 Under the publication lock, the migrator checks the accepted definition before planning physical changes. This preserves the source address when both checks would reject an edit. A change that needs conversion returns `migration_required` at the affected property, such as `/fields/amount/type`. Removing a field identifies its former path. The compiler reports `unknown_relation_target` or `invalid_relation_target` at the submitted target index before sorting the allowlist. It reports `duplicate_relation_target` and `invalid_target_count` on the list, and `invalid_inverse` on the reverse field's `inverseOf` property. A relation error may involve several declarations, so its address helps the author locate it without directing automatic source recovery to rewrite one endpoint.
 

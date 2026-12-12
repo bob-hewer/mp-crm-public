@@ -164,7 +164,7 @@ func catalogConstraintIssue(c *metadata.Catalog, err error) error {
 	if !errors.As(err, &constraint) {
 		return err
 	}
-	for object, spec := range c.Definitions().Objects {
+	for object := range c.RecordObjects() {
 		if schema.ObjectTable(object) != constraint.Table {
 			continue
 		}
@@ -172,14 +172,22 @@ func catalogConstraintIssue(c *metadata.Catalog, err error) error {
 		if constraint.SQLState == "54000" {
 			code = "index_value_too_large"
 		}
-		for i, key := range schema.CompositeKeys(c, object) {
+		for _, key := range schema.CompositeKeys(c, object) {
 			if key.Constraint == constraint.Constraint {
-				return metadata.AtObjectSource(object, metadata.AtSourcePath(fmt.Sprintf("/settings/uniqueSets/%d", i), metadata.InvalidSetting(code, nil, err)))
+				return metadata.AtObjectSource(object, metadata.AtSourcePath(c.IndexPath(object, key.Fields), metadata.InvalidSetting(code, nil, err)))
 			}
 		}
-		for field := range spec.Fields {
-			if name, ok := schema.UniqueFieldConstraint(c, object, field); ok && name == constraint.Constraint {
-				return metadata.AtObjectSource(object, metadata.AtSourcePath("/fields/"+field+"/settings/unique", metadata.InvalidSetting(code, nil, err)))
+		for _, idx := range c.Indexes(object) {
+			if idx.Field == "" {
+				continue
+			}
+			key := schema.ComparisonKey(c, object, []string{idx.Field})
+			name := schema.IndexName(constraint.Table, "lookup", key.Columns...)
+			if idx.Unique {
+				name, _ = schema.UniqueFieldConstraint(c, object, idx.Field)
+			}
+			if name == constraint.Constraint {
+				return metadata.AtObjectSource(object, metadata.AtSourcePath(c.IndexPath(object, key.Fields), metadata.InvalidSetting(code, nil, err)))
 			}
 		}
 	}

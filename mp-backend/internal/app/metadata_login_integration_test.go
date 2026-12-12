@@ -236,7 +236,7 @@ func TestBrowserAdministratorPublishesDurableMetadata(t *testing.T) {
 	// Existing equal titles must reject the unique setting and report its source address.
 	call("POST", "/api/web/records/ProjectSite", session.CSRFToken, []byte(`{"values":{"name":"first","title":"duplicate"}}`), 201, nil)
 	call("POST", "/api/web/records/ProjectSite", session.CSRFToken, []byte(`{"values":{"name":"second","title":"duplicate"}}`), 201, nil)
-	checkIssue(`{"fields":{"title":{"type":"short_text","settings":{"unique":true}}}}`, "title", "/fields/title/settings/unique", "unique_conflict")
+	checkIssue(`{"settings":{"indexes":[{"field":"title","unique":true}]},"fields":{"title":{"type":"short_text"}}}`, "", "/settings/indexes/0", "unique_conflict")
 	readSpec()
 	// A protected-only edit is discarded and leaves the committed digest unchanged.
 	call("POST", manager, session.CSRFToken, save(saved.Revision, "User", spec), 200, nil)

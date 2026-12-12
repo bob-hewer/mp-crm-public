@@ -4,7 +4,6 @@ package schema
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"fmt"
 	"maps"
 	"slices"
@@ -62,19 +61,8 @@ func RelationTable(object, field string) string { return physical("rel_", object
 
 var sqlTypes = map[string]string{"text": "text", "uuid": "uuid", "decimal": "numeric", "integer": "bigint", "boolean": "boolean", "date": "date", "datetime": "timestamptz", "json": "jsonb"}
 
-func flag(settings map[string]json.RawMessage, key string) (bool, error) {
-	raw, ok := settings[key]
-	if !ok {
-		return false, nil
-	}
-	switch string(raw) {
-	case "true":
-		return true, nil
-	case "false":
-		return false, nil
-	}
-	return false, fmt.Errorf("%s must be a boolean", key)
-}
+// FoldedDuplicateText is shared by the schema projector and duplicate matcher.
+func FoldedDuplicateText(kind string) bool { return kind == "short_text" || kind == "long_text" }
 
 // Project emits columns only for stored values. A polymorphic target's
 // identity row owns its type, so the record does not store a second type value.
@@ -82,7 +70,8 @@ func Project(c *metadata.Catalog) (Model, error) { return project(c, c.Definitio
 
 func project(c *metadata.Catalog, d metadata.Definitions) (Model, error) {
 	m := Model{
-		Version:    ActiveUniqueVersion,
+		Version:    FieldIndexVersion,
+		Folded:     map[string][][]string{},
 		Tables:     map[string]map[string]string{IdentityTable: {"object_key": "text"}},
 		Required:   map[string][]string{IdentityTable: {"object_key"}},
 		References: map[string]map[string]string{},
@@ -121,7 +110,7 @@ func project(c *metadata.Catalog, d metadata.Definitions) (Model, error) {
 					m.Tables[table][SnapshotColumn(name)] = "jsonb"
 				}
 			}
-			if err := bindField(&m, key, name, ft, fields[name], o.Relations[name], f.Settings); err != nil {
+			if err := bindField(&m, key, name, ft, fields[name], o.Relations[name], c.IsUnique(key, name)); err != nil {
 				return m, fmt.Errorf("%s.%s: %w", key, name, err)
 			}
 		}
@@ -144,7 +133,30 @@ func project(c *metadata.Catalog, d metadata.Definitions) (Model, error) {
 			m.Indexes[table] = append(m.Indexes[table], []string{col})
 		}
 	}
+	// Bind configured lookups last so the primary, unique and FK indexes
+	// can satisfy a compatible prefix without maintaining a redundant tree.
+	for _, object := range sortedKeys(d.Objects) {
+		table := ObjectTable(object)
+		for _, idx := range c.Indexes(object) {
+			if idx.Field == "" {
+				continue
+			}
+			cols := ComparisonKey(c, object, []string{idx.Field}).Columns
+			if len(cols) == 0 {
+				return m, fmt.Errorf("missing column for index %s.%s", object, idx.Field)
+			}
+			if idx.Dedup && FoldedDuplicateText(d.Objects[object].Fields[idx.Field].Type) {
+				m.Folded[table] = append(m.Folded[table], cols)
+			} else if !idx.Unique && !coversKey(m.Unique[table], cols) && !coversKey(m.Indexes[table], cols) {
+				m.Indexes[table] = append(m.Indexes[table], cols)
+			}
+		}
+	}
 	return m, nil
+}
+
+func coversKey(groups [][]string, cols []string) bool {
+	return slices.ContainsFunc(groups, func(group []string) bool { return len(group) >= len(cols) && slices.Equal(group[:len(cols)], cols) })
 }
 
 func coversColumn(groups [][]string, col string) bool {
@@ -183,8 +195,8 @@ func UniqueFieldConstraint(c *metadata.Catalog, object, field string) (string, b
 // UniqueFieldKey follows the actual storage projection. In particular a
 // polymorphic reference stores only the UUID, never its wire discriminator.
 func UniqueFieldKey(c *metadata.Catalog, object, field string) (CompositeKey, bool) {
-	f, ft, ok := c.RecordField(object, field)
-	if !ok || string(f.Settings["unique"]) != "true" {
+	_, ft, ok := c.RecordField(object, field)
+	if !ok || !c.IsUnique(object, field) {
 		return CompositeKey{}, false
 	}
 	if b, ok := c.RelationBinding(object, field); ok && b.Reversed {
@@ -201,7 +213,7 @@ func UniqueFieldKey(c *metadata.Catalog, object, field string) (CompositeKey, bo
 	return key, true
 }
 
-func bindField(m *Model, object, key string, ft metadata.FieldType, attrs []metadata.Attribute, r metadata.Relation, settings map[string]json.RawMessage) error {
+func bindField(m *Model, object, key string, ft metadata.FieldType, attrs []metadata.Attribute, r metadata.Relation, unique bool) error {
 	table := ObjectTable(object)
 	target := IdentityTable
 	if ft.Relation == "one" || ft.Relation == "many" {
@@ -239,10 +251,6 @@ func bindField(m *Model, object, key string, ft metadata.FieldType, attrs []meta
 	// of UI requiredness. Product fields can contain legacy empty values.
 	if object == "User" && key == "userType" {
 		m.Required[table] = append(m.Required[table], members...)
-	}
-	unique, err := flag(settings, "unique")
-	if err != nil {
-		return err
 	}
 	if unique && (len(members) == 0 || many) {
 		return fmt.Errorf("constraint on a relation collection or derived value requires an explicit migration")

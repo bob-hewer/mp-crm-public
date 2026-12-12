@@ -22,7 +22,7 @@ func (c *Catalog) RelationBinding(object, field string) (RelationBinding, bool) 
 
 // The declared owner never moves merely because the opposite endpoint is added.
 // A child FK can be read in reverse, as can the endpoints of a many-to-many edge.
-func compileRelationBindings(d Definitions) (map[relationKey]RelationBinding, error) {
+func compileRelationBindings(d Definitions, isUnique func(string, string) bool) (map[relationKey]RelationBinding, error) {
 	bindings := map[relationKey]RelationBinding{}
 	objects := slices.Sorted(maps.Keys(d.Objects))
 	for _, name := range objects {
@@ -52,8 +52,8 @@ func compileRelationBindings(d Definitions) (map[relationKey]RelationBinding, er
 			// A singular inverse has no FK of its own. Only a UNIQUE
 			// constraint on the owning FK can guarantee one visible member.
 			inverseOK := reverse.OwnerCardinality == "many" || reverse.OwnerCardinality == "one" &&
-				owner.OwnerCardinality == "one" && string(d.Objects[physical.object].Fields[physical.field].Settings["unique"]) == "true" &&
-				string(o.Fields[field].Settings["unique"]) != "true"
+				owner.OwnerCardinality == "one" && isUnique(physical.object, physical.field) &&
+				!isUnique(name, field)
 			if !inverseOK || local == physical || !found || isAuditField(r.InverseOf) ||
 				owner.TargetObject != name || d.Objects[physical.object].Relations[physical.field].InverseOf != "" ||
 				len(d.FieldTypes[o.Fields[field].Type].Attributes) != 2 || len(d.FieldTypes[d.Objects[physical.object].Fields[physical.field].Type].Attributes) != 2 ||

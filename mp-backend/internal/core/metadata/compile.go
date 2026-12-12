@@ -46,7 +46,8 @@ func Compile(input Definitions) (*Catalog, error) {
 	}
 
 	attributes := make(map[string][]Attribute, len(defs.Objects))
-	duplicateFields := make(map[string][]string, len(defs.Objects))
+	indexes := make(map[string][]FieldIndex, len(defs.Objects))
+	uniqueFields := map[relationKey]bool{}
 	for _, name := range slices.Sorted(maps.Keys(defs.Objects)) {
 		if !validIdentifier(name, objectName) {
 			return nil, fmt.Errorf("invalid object key %q", name)
@@ -60,21 +61,28 @@ func Compile(input Definitions) (*Catalog, error) {
 		if err != nil {
 			return nil, AtObjectSource(name, err)
 		}
-		duplicateFields[name], err = compileDuplicateFields(object, defs.FieldTypes)
+		indexes[name], err = compileFieldIndexes(&object, defs.FieldTypes)
 		if err != nil {
 			return nil, AtObjectSource(name, err)
 		}
+		for _, index := range indexes[name] {
+			if index.Unique && index.Field != "" {
+				uniqueFields[relationKey{name, index.Field}] = true
+			}
+		}
+		upgradeIndexProtection(defs.Protection["objects/"+name])
 		defs.Objects[name] = object
 		attributes[name] = attrs
 	}
 	if err := prepareProtection(&defs); err != nil {
 		return nil, fmt.Errorf("metadata protection: %w", err)
 	}
-	bindings, err := compileRelationBindings(defs)
+	catalog := &Catalog{definitions: defs, attributes: attributes, recordFields: indexRecordFields(defs), indexes: indexes, uniqueFields: uniqueFields}
+	bindings, err := compileRelationBindings(defs, catalog.IsUnique)
 	if err != nil {
 		return nil, err
 	}
-	catalog := &Catalog{definitions: defs, attributes: attributes, bindings: bindings, recordFields: indexRecordFields(defs), duplicateFields: duplicateFields}
+	catalog.bindings = bindings
 	for _, object := range slices.Sorted(maps.Keys(defs.Objects)) {
 		relations := defs.Objects[object].Relations
 		for _, field := range slices.Sorted(maps.Keys(relations)) {
@@ -337,9 +345,6 @@ func compileObject(d Definitions, o Object) ([]Attribute, error) {
 		if _, ok := o.Fields[key]; !ok {
 			return nil, invalidRelation(key, "", "missing_relation_field", fmt.Errorf("relation %q has no corresponding field", key))
 		}
-	}
-	if err := validateUniqueSets(o, d.FieldTypes); err != nil {
-		return nil, err
 	}
 	if err := validateObjectTitle(o, d.FieldTypes); err != nil {
 		return nil, err

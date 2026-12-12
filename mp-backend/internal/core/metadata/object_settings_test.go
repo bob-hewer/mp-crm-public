@@ -46,16 +46,15 @@ func TestEmptyObjectDiscoversTypedSettingsWithProtectedFieldChoices(t *testing.T
 			if _, ok := properties["/settings/description"]; ok {
 				t.Fatal("hidden unset setting disclosed")
 			}
-			if key := properties["/settings/uniqueSets"]; key.Value != nil || key.Declaration == nil || key.Declaration.Shape == nil || key.Declaration.Shape.Items == nil || key.Declaration.Shape.Items.MinItems != 2 {
-				t.Errorf("hidden unique set disclosed or missing declaration: %+v", key)
+			matches := properties["/settings/indexes"]
+			if matches.Value != nil || !matches.Editable || matches.Declaration == nil || matches.Declaration.Shape == nil || matches.Declaration.Shape.Items == nil || len(matches.Declaration.Shape.Items.Alternatives) != 2 {
+				t.Fatalf("protected index exposed or missing declaration: %+v", matches)
 			}
-			sets := properties["/settings/uniqueSets"].Declaration.Shape
-			if sets.MaxItems != 8 || sets.Items.MaxItems != 8 || !slices.Equal(sets.Items.Items.Choices, []string{"address", "caption", "name", "somethingElse"}) {
-				t.Fatalf("incorrect unique set choices: %+v", sets.Items.Items)
-			}
-			matches := properties["/settings/duplicateFields"]
-			if matches.Value != nil || !matches.Editable || matches.Declaration == nil || matches.Declaration.Shape == nil || matches.Declaration.Shape.Items == nil || matches.Declaration.Shape.MaxItems != 8 || !slices.Equal(matches.Declaration.Shape.Items.Choices, []string{"address", "caption", "name", "somethingElse"}) {
-				t.Fatalf("protected duplicate key exposed or wrong choices: %+v", matches)
+			variants := matches.Declaration.Shape.Items.Alternatives
+			want := []string{"address", "caption", "name", "somethingElse"}
+			fields := variants[1].Properties["fields"]
+			if !slices.Equal(variants[0].Properties["field"].Choices, want) || fields.MinItems != 2 || fields.MaxItems != 8 || !slices.Equal(fields.Items.Choices, want) || !*variants[1].Properties["unique"].Const || *variants[1].Properties["dedup"].Const {
+				t.Fatalf("wrong index choices: %+v", variants)
 			}
 			title := properties["/settings/titleField"]
 			if title.Value != nil || title.Declaration == nil || !slices.Equal(title.Declaration.Choices, []string{"address", "caption", "name"}) {

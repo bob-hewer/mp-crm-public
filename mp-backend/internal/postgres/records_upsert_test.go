@@ -22,8 +22,8 @@ func upsertFixture(t *testing.T, scope string, actions ...string) (*aclFixture, 
 	t.Helper()
 	ctx := t.Context()
 	repo, pool, admin := aclRecordFixture(t, fstest.MapFS{"definition/objects/Lead.json": {Data: []byte(`{
- "settings":{"duplicateFields":["name","email","phone"],"uniqueSets":[["source","external"]]},
- "fields":{"phone":{"type":"phone"},"amount":{"type":"decimal"},"restricted":{"type":"phone"},"email":{"type":"email","settings":{"unique":true}},"source":{"type":"short_text"},"external":{"type":"integer"}}
+ "settings":{"indexes":[{"field":"name","dedup":true},{"field":"email","unique":true,"dedup":true},{"field":"phone","dedup":true},{"fields":["source","external"],"unique":true}]},
+ "fields":{"phone":{"type":"phone"},"amount":{"type":"decimal"},"restricted":{"type":"phone"},"email":{"type":"email"},"source":{"type":"short_text"},"external":{"type":"integer"}}
  }`)}})
 	accounts := (&Service{sessionPool: pool}).Accounts()
 	key, err := accounts.IssueRecordKey(ctx, admin, "Integrator", []string{iam.RecordReadScope, iam.RecordWriteScope})

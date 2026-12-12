@@ -141,18 +141,17 @@ func (c *Catalog) objectProperties(object string, o Object, p ManagerProtection)
 	declarations, _ := c.AvailableObjectSettings(object)
 	for key, desc := range declarations {
 		raw := o.Settings[key]
-		if key == "uniqueSets" && raw != nil && !c.visibleUniqueSets(object) {
-			// A partial key would have different semantics. Hide the value as a unit.
-			raw = nil
-		}
-		if key == "duplicateFields" && raw != nil {
-			// A partial list would silently disable matches on hidden keys
-			// when the manager saves the visible values.
-			for _, field := range c.DuplicateFields(object) {
-				if !slices.Contains(desc.Shape.Items.Choices, field) {
-					raw = nil
-					break
-				}
+		if key == "indexes" {
+			// Dropping just the hidden keys would change the constraints on save.
+			choices := desc.Shape.Items.Alternatives[0].Properties["field"].Choices
+			hidden := func(key string) bool { _, found := slices.BinarySearch(choices, key); return !found }
+			indexes := c.indexes[object]
+			if slices.ContainsFunc(indexes, func(i FieldIndex) bool {
+				return i.Field != "" && hidden(i.Field) || slices.ContainsFunc(i.Fields, hidden)
+			}) {
+				raw = nil
+			} else if raw == nil && len(indexes) > 0 {
+				raw, _ = json.Marshal(indexes)
 			}
 		}
 		if key == "titleField" && raw != nil {
@@ -202,9 +201,6 @@ func (c *Catalog) fieldProperties(typ string, access func(string) SettingAccess,
 	}
 	declarations, _ := c.AvailableTypeSettings(typ)
 	for name, description := range declarations {
-		if name == "unique" && relation.InverseOf != "" {
-			continue
-		}
 		if description.Members != nil && len(description.Members) == 0 {
 			continue
 		}

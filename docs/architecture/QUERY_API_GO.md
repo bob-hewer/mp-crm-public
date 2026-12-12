@@ -88,9 +88,22 @@ For example, a response for Deal can include the following field. The example om
 * The optional [program](GO_METADATA.md#field-expression-programs) describes a checked calculation. The server withholds it when the source is protected or reading its inputs depends on row-specific grants. A value may still be available in a particular record. Evaluate only supported programs with complete, authorized inputs. A page of related rows cannot stand in for the entire collection. For a copied Lookup respect `settings.mode` and the [capture policy](CALCULATIONS.md#computed-fields-in-go).
 * Keep metadata separate per identity and object. Invalidate the local view after publication, role or credential changes, and discard stale pages and programs when the revision changes. A revision identifies metadata, never a permission grant. The submitted filter remains a server query.
 
-Optional `duplicateFields` is the effective list of independently searchable logical keys for this reader. Offer the [comparison action](RECORDS.md#finding-duplicates) for any selected key, even when it is also the object's `titleField`. Read-only fields can be searchable. If the list is absent, skip advisory lookup. The server has already applied the metadata defaults.
+Both record APIs return optional top-level `indexes` in declaration order. The following fragment shows the effective, readable [object indexes](GO_METADATA.md#object-indexes).
 
-A field with `settings.unique: true` has an individual key. Optional top-level `uniqueSets` lists complete composite keys such as `[["invoice","order","orderLine"]]`. Members are logical field names. Check the whole combination when one member changes. Field permissions and metadata visibility can hide a key or narrow it for a particular row. Missing key information gives no guarantee that a write will succeed. See [duplicate detection](RECORDS.md#finding-duplicates) for navigation after a collision.
+```json
+{
+  "indexes": [
+    {"field":"code","unique":true,"dedup":true},
+    {"field":"status","unique":false,"dedup":false},
+    {"fields":["invoice","order","orderLine"],"unique":true,"dedup":false}
+  ]
+}
+```
+
+* Resolve `field` or each member of `fields` through the logical `fields` map. Send values using the ordinary write attributes, such as `invoiceId` for the invoice reference.
+* Offer the [comparison action](RECORDS.md#finding-duplicates) independently for every `dedup` entry, including a title or a read-only field. The server has applied contact defaults. Both flags false describe an ordinary lookup.
+* For `unique`, check the complete key when any member changes. A composite never implies individual uniqueness. Search for a collision only with readable, filterable inputs.
+* Treat an absent list as no advertised indexes. The server omits incomplete or hidden keys. It can disclose readable uniqueness while suppressing `dedup` when filtering is unavailable. Row permissions can further narrow results. Missing metadata or an empty comparison result cannot guarantee a successful write. See [duplicate detection](RECORDS.md#finding-duplicates) for navigation after a collision.
 
 ## Discover functions for an expression editor
 

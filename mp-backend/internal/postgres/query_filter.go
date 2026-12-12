@@ -286,6 +286,14 @@ func (c *filterCompiler) node(n *expressions.Node) (string, error) {
 		case "uuid":
 			right.sql += "::text::uuid"
 		}
+		// Literal rejects null. For a direct column, expose the B-tree equality
+		// to the planner and make a stored null false even under NOT. Keep
+		// the ACL guard outside both terms so hidden data stays unknown.
+		// Generated text columns use deterministic database equality. An
+		// explicit COLLATE "C" here would prevent using their plain indexes.
+		if n.Op == "eq" && !fx && left.sql == "o."+attr(n.Field) {
+			return guarded(left.guard, left.sql+" IS NOT NULL AND "+left.sql+" = "+right.sql), nil
+		}
 	}
 	return guarded(combineGuards(left.guard, right.guard), comparisonSQL(n.Op, left, right)), nil
 }

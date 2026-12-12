@@ -12,19 +12,24 @@ import (
 )
 
 // Constraint-backed indexes are verified with their owning constraints.
-// Independent indexes must be usable default B-tree keys in modeled order.
+// Independent indexes use default B-tree keys or one server-owned hash expression.
 // Lookups cover every row. Business keys have exactly one allowed predicate.
 const lookupIndexesSQL = `SELECT t.relname::text,idx.relname::text,
  ARRAY(SELECT a.attname::text FROM unnest(i.indkey) WITH ORDINALITY AS col(num,ord)
    JOIN pg_catalog.pg_attribute a ON a.attrelid=t.oid AND a.attnum=col.num ORDER BY col.ord),
- am.amname='btree' AND idx.relkind='i' AND i.indisvalid AND i.indislive AND i.indisready
+ idx.relkind='i' AND i.indisvalid AND i.indislive AND i.indisready
  AND NOT i.indnullsnotdistinct AND NOT i.indisexclusion AND NOT i.indisreplident
- AND i.indexprs IS NULL AND i.indnatts=i.indnkeyatts
+ AND i.indnatts=i.indnkeyatts,
+ am.amname='btree' AND i.indexprs IS NULL
  AND NOT EXISTS (SELECT FROM generate_series(0,i.indnkeyatts-1) pos
    JOIN pg_catalog.pg_opclass op ON op.oid=i.indclass[pos]
    JOIN pg_catalog.pg_attribute a ON a.attrelid=t.oid AND a.attnum=i.indkey[pos]
    WHERE NOT op.opcdefault OR i.indoption[pos]<>0 OR i.indcollation[pos]<>a.attcollation),
- i.indisunique,coalesce(pg_catalog.pg_get_expr(i.indpred,i.indrelid),'')
+ i.indisunique,coalesce(pg_catalog.pg_get_expr(i.indpred,i.indrelid),''),
+ CASE WHEN am.amname='hash' AND NOT i.indisunique AND i.indnkeyatts=1 AND i.indkey[0]=0
+   AND i.indoption[0]=0 AND i.indcollation[0]='pg_catalog.pg_c_utf8'::regcollation
+   AND EXISTS(SELECT FROM pg_catalog.pg_opclass op WHERE op.oid=i.indclass[0] AND op.opcdefault AND op.opcintype='text'::regtype)
+ THEN pg_catalog.pg_get_expr(i.indexprs,i.indrelid) ELSE '' END
  FROM pg_catalog.pg_index i JOIN pg_catalog.pg_class t ON t.oid=i.indrelid
  JOIN pg_catalog.pg_class idx ON idx.oid=i.indexrelid
  JOIN pg_catalog.pg_am am ON am.oid=idx.relam
@@ -33,11 +38,12 @@ const lookupIndexesSQL = `SELECT t.relname::text,idx.relname::text,
    WHERE k.conindid=i.indexrelid AND k.contype IN ('p','u','x'))`
 
 type lookupIndex struct {
-	table, name string
-	columns     []string
-	plain       bool
-	unique      bool
-	predicate   string
+	table, name  string
+	columns      []string
+	valid, plain bool
+	expression   string
+	unique       bool
+	predicate    string
 }
 
 func loadIndexes(ctx context.Context, tx pgx.Tx) ([]lookupIndex, error) {
@@ -47,7 +53,7 @@ func loadIndexes(ctx context.Context, tx pgx.Tx) ([]lookupIndex, error) {
 	}
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (lookupIndex, error) {
 		var idx lookupIndex
-		err := row.Scan(&idx.table, &idx.name, &idx.columns, &idx.plain, &idx.unique, &idx.predicate)
+		err := row.Scan(&idx.table, &idx.name, &idx.columns, &idx.valid, &idx.plain, &idx.unique, &idx.predicate, &idx.expression)
 		return idx, err
 	})
 }
@@ -71,12 +77,30 @@ func verifyIndexes(ctx context.Context, tx pgx.Tx, m schema.Model) error {
 			expected[schema.IndexName(table, "unique", group...)] = true
 		}
 	}
+	type foldedIndex struct{ table, expr string }
+	folded := map[string]foldedIndex{}
+	for table, groups := range m.Folded {
+		for _, cols := range groups {
+			name := schema.IndexName(table, "folded", cols...)
+			expected[name] = true
+			// pg_get_expr prints the canonical expression without redundant text
+			// casts. Folded columns have validated, unquoted a_ identifiers.
+			folded[name] = foldedIndex{table, "lower((btrim(" + cols[0] + ") COLLATE pg_c_utf8))"}
+		}
+	}
 	for _, idx := range actual {
+		if item, ok := folded[idx.name]; ok {
+			if !idx.valid || idx.table != item.table || idx.predicate != "" || idx.expression != item.expr {
+				return fmt.Errorf("unexpected folded index %s on metadata table %s", idx.name, idx.table)
+			}
+			delete(expected, idx.name)
+			continue
+		}
 		kind, predicate := "lookup", ""
 		if idx.unique {
 			kind, predicate = "unique", "("+schema.TrashColumn+" IS NULL)"
 		}
-		if !idx.plain || idx.predicate != predicate || !expected[idx.name] || schema.IndexName(idx.table, kind, idx.columns...) != idx.name {
+		if !idx.valid || !idx.plain || idx.predicate != predicate || !expected[idx.name] || schema.IndexName(idx.table, kind, idx.columns...) != idx.name {
 			return fmt.Errorf("unexpected index %s on metadata table %s", idx.name, idx.table)
 		}
 		delete(expected, idx.name)
@@ -99,7 +123,7 @@ func adoptMembershipIndexes(ctx context.Context, tx pgx.Tx, previous schema.Mode
 	previous.Version = schema.RelationIndexVersion
 	previous.Indexes = map[string][][]string{}
 	for _, idx := range actual {
-		if !idx.plain || idx.unique || idx.predicate != "" || legacy[idx.name] != idx.table || !slices.Equal(idx.columns, []string{"target_id", "source_id"}) {
+		if !idx.valid || !idx.plain || idx.unique || idx.predicate != "" || legacy[idx.name] != idx.table || !slices.Equal(idx.columns, []string{"target_id", "source_id"}) {
 			return previous, fmt.Errorf("unrecognized pre-upgrade index %s on %s", idx.name, idx.table)
 		}
 		_, err := tx.Exec(ctx, "ALTER INDEX "+qualified(idx.name)+" RENAME TO "+indexName(idx.table, "lookup", idx.columns...))

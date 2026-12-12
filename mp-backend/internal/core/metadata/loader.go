@@ -220,6 +220,10 @@ func readChanges(factory, custom fs.FS, objects, policies map[string]json.RawMes
 		o := result.Objects[name]
 		p := result.Protection[key]
 		if base.definitions[file] == nil {
+			if err := upgradeIndexSource(&o, result.FieldTypes, overrides[name]); err != nil {
+				return sourceDefinitions{}, AtObjectSource(name, err)
+			}
+			result.Objects[name] = o
 			p = defaultCustomObject(o, result)
 		} else {
 			if len(added[file]) > 0 && p.Fields == nil {

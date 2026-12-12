@@ -20,6 +20,13 @@ func sortedKeys[V any](m map[string]V) []string { return slices.Sorted(maps.Keys
 func indexName(table, kind string, cols ...string) string {
 	return quoted(schema.IndexName(table, kind, cols...))
 }
+
+// FoldedText is the exact expression matched by the duplicate query. A hash
+// index supports equality even for text longer than a B-tree index tuple.
+func FoldedText(column string) string {
+	return "lower((btrim(" + column + "))::text COLLATE pg_catalog.pg_c_utf8)"
+}
+
 func columnList(cols []string) string {
 	names := make([]string, len(cols))
 	for i, col := range cols {
@@ -108,11 +115,17 @@ func plan(previous, next schema.Model) ([]ddlStep, error) {
 			columns = append([]string{"id uuid CONSTRAINT " + indexName(table, "primary", "id") + " PRIMARY KEY"}, columns...)
 			ddl = append(ddl, ddlStep{sql: "CREATE TABLE " + qualified(table) + " (" + strings.Join(columns, ", ") + ")"})
 		}
+		for _, cols := range d.Folded.Drop {
+			indexes = append(indexes, ddlStep{sql: "DROP INDEX " + qualified(schema.IndexName(table, "folded", cols...))})
+		}
+		for _, cols := range d.Folded.Add {
+			indexes = append(indexes, ddlStep{sql: "CREATE INDEX " + indexName(table, "folded", cols...) + " ON " + qualified(table) + " USING hash ((" + FoldedText(quoted(cols[0])) + "))"})
+		}
 		for _, cols := range d.Indexes.Drop {
 			indexes = append(indexes, ddlStep{sql: "DROP INDEX " + qualified(schema.IndexName(table, "lookup", cols...))})
 		}
 		for _, cols := range d.Indexes.Add {
-			indexes = append(indexes, ddlStep{sql: "CREATE INDEX " + indexName(table, "lookup", cols...) + " ON " + qualified(table) + " (" + columnList(cols) + ")"})
+			indexes = append(indexes, ddlStep{table: table, constraint: schema.IndexName(table, "lookup", cols...), sql: "CREATE INDEX " + indexName(table, "lookup", cols...) + " ON " + qualified(table) + " (" + columnList(cols) + ")"})
 		}
 	}
 	// References may point to a table created later in the plan.

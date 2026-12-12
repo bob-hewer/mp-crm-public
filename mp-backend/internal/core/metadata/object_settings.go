@@ -10,12 +10,11 @@ import (
 // Common object settings are available before the first field exists. Other
 // factory-defined settings retain their own values and manager protections.
 var baseObjectSettings = map[string]SettingDefinition{
-	"optionCatalogs":  {Kind: "optionCatalogs"},
-	"uniqueSets":      {Kind: "uniqueSets"},
-	"duplicateFields": {Kind: "duplicateFields"},
-	"label":           {Kind: "text"},
-	"description":     {Kind: "text"},
-	"titleField":      {Kind: "text"},
+	"optionCatalogs": {Kind: "optionCatalogs"},
+	"indexes":        {Kind: "indexes"},
+	"label":          {Kind: "text"},
+	"description":    {Kind: "text"},
+	"titleField":     {Kind: "text"},
 }
 
 // An object title uses a live scalar text field from that same object. The
@@ -108,20 +107,18 @@ func (c *Catalog) AvailableObjectSettings(object string) (map[string]SettingDesc
 		desc := SettingDescription{SettingDefinition: decl}
 		if s, err := declaredSettingShape(decl); err == nil {
 			shape := s.clone()
-			if name == "uniqueSets" || name == "duplicateFields" {
-				item := shape.Items
-				eligible := canMatchDuplicate
-				if name == "uniqueSets" {
-					item = item.Items
-					eligible = func(o Object, types map[string]FieldType, key string) bool {
-						return uniqueMemberColumns(o, types, key) > 0
-					}
-				}
+			if name == "indexes" {
+				var choices []string
 				for _, key := range slices.Sorted(maps.Keys(o.Fields)) {
-					if eligible(o, c.definitions.FieldTypes, key) && c.FieldAccess(object, key).Visible && c.FieldSetting(object, key, "/key").Visible {
-						item.Choices = append(item.Choices, key)
+					if uniqueMemberColumns(o, c.definitions.FieldTypes, key) > 0 && c.FieldAccess(object, key).Visible && c.FieldSetting(object, key, "/key").Visible {
+						choices = append(choices, key)
 					}
 				}
+				single, group := shape.Items.Alternatives[0].Properties, shape.Items.Alternatives[1].Properties
+				field := single["field"]
+				field.Choices = choices
+				single["field"] = field
+				group["fields"].Items.Choices = slices.Clone(choices)
 			}
 			desc.Shape = &shape
 		}

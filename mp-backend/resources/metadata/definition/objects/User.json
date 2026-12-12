@@ -1,8 +1,14 @@
 {
   "FormatVersion": 1,
-  "RevisionVersion": 1,
+  "RevisionVersion": 2,
   "settings": {
-    "titleField": "name"
+    "titleField": "name",
+    "indexes": [
+      {
+        "field": "login",
+        "unique": true
+      }
+    ]
   },
   "fields": {
     "name": {
@@ -12,10 +18,7 @@
       }
     },
     "login": {
-      "type": "short_text",
-      "settings": {
-        "unique": true
-      }
+      "type": "short_text"
     },
     "userType": {
       "type": "enum",

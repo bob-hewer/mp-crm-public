@@ -38,6 +38,7 @@ func TestUpgradeUnchangedCBBAEDCPhysicalModel(t *testing.T) {
 	// subsequent factory change, so its DDL belongs to a later publication.
 	beforeKey := catalog.Definitions()
 	delete(beforeKey.Objects["Role"].Fields, "key")
+	delete(beforeKey.Objects["Role"].Settings, "indexes")
 	delete(beforeKey.Protection["objects/Role"].Fields, "key")
 	prior, err := metadata.Compile(beforeKey)
 	if err != nil {

@@ -240,7 +240,9 @@ func (t *recordTx) projectSelection(object string, ids []string, limit, offset i
 // baseSelection is shared with counts and cursor pages. All predicates run
 // against the same active rows and the same authorization snapshot.
 func (t *recordTx) baseSelection(object string) selection {
-	return t.lifecycleSelection(object, activeClause(object))
+	// Match the partial unique predicate as well as authoritative lifecycle
+	// state so normal active queries can reuse the same index.
+	return t.lifecycleSelection(object, activeKeyPredicate(object, "o")+activeClause(object))
 }
 
 func (t *recordTx) trashSelection(object string) selection {

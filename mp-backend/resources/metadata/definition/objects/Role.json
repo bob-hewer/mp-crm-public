@@ -1,8 +1,14 @@
 {
   "FormatVersion": 1,
-  "RevisionVersion": 1,
+  "RevisionVersion": 2,
   "settings": {
-    "titleField": "name"
+    "titleField": "name",
+    "indexes": [
+      {
+        "field": "key",
+        "unique": true
+      }
+    ]
   },
   "fields": {
     "name": {
@@ -15,7 +21,6 @@
       "type": "short_text",
       "settings": {
         "required": true,
-        "unique": true,
         "editability": "read_only_after_create"
       }
     },

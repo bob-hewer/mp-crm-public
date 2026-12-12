@@ -3309,6 +3309,60 @@
           "functions"
         ]
       },
+      "RecordFieldIndex": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "field": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Logical key in the fields map."
+          },
+          "unique": {
+            "type": "boolean",
+            "description": "This field individually enforces uniqueness."
+          },
+          "dedup": {
+            "type": "boolean",
+            "description": "This reader can request independent duplicate suggestions for the field. A suggestion never triggers an automatic merge or update."
+          }
+        },
+        "required": [
+          "field",
+          "unique",
+          "dedup"
+        ]
+      },
+      "RecordCompositeIndex": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "Complete visible unique key, using all listed fields together. Incomplete tuples do not participate.",
+        "properties": {
+          "fields": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 8,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "unique": {
+            "type": "boolean",
+            "const": true
+          },
+          "dedup": {
+            "type": "boolean",
+            "const": false
+          }
+        },
+        "required": [
+          "fields",
+          "unique",
+          "dedup"
+        ]
+      },
       "RecordSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -3331,30 +3385,20 @@
               "$ref": "#/components/schemas/RecordFieldDescription"
             }
           },
-          "duplicateFields": {
+          "indexes": {
             "type": "array",
-            "maxItems": 8,
             "uniqueItems": true,
             "items": {
-              "type": "string",
-              "minLength": 1
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/RecordFieldIndex"
+                },
+                {
+                  "$ref": "#/components/schemas/RecordCompositeIndex"
+                }
+              ]
             },
-            "description": "Visible logical fields used independently for suggestions. No automatic update or merge is based on a suggestion."
-          },
-          "uniqueSets": {
-            "type": "array",
-            "maxItems": 8,
-            "items": {
-              "type": "array",
-              "minItems": 2,
-              "maxItems": 8,
-              "uniqueItems": true,
-              "items": {
-                "type": "string",
-                "minLength": 1
-              }
-            },
-            "description": "Complete visible uniqueness groups in declaration order. A group uses logical field names and ignores incomplete tuples. Never treat omitted groups as permission to duplicate a key."
+            "description": "Visible indexes in declaration order. Each logical field can have one individual index and belong to composite keys. Both flags false indicate a lookup index. Separate limits of eight apply to lookup-only indexes, indexes with dedup enabled and composite keys. Omitted entries do not imply that a value can be duplicated."
           }
         },
         "required": [
@@ -3400,7 +3444,12 @@
           },
           "settings": {
             "type": "object",
-            "description": "Visible presentation and value constraints only. Omitted settings are not supplied to this client."
+            "description": "Visible presentation and value constraints. Read individual uniqueness from the object schema indexes.",
+            "not": {
+              "required": [
+                "unique"
+              ]
+            }
           },
           "program": {
             "$ref": "#/components/schemas/FieldProgram"
@@ -4550,7 +4599,7 @@
             "items": {
               "$ref": "#/components/schemas/DuplicateMatch"
             },
-            "description": "One entry per matching key or independent duplicate field. Advisory matches are limited to 50 cards per field. A record can match more than once."
+            "description": "One entry per matching unique key or independent field with dedup enabled. Advisory matches are limited to 50 cards per field. A record can match more than once."
           }
         },
         "required": [

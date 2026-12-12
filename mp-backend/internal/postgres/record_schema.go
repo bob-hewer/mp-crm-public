@@ -36,36 +36,7 @@ func (r *RecordRepository) RecordSchema(ctx context.Context, p access.Principal,
 				view.Fields[key] = field
 			}
 		}
-		// Only disclose complete keys. A partial composite would incorrectly
-		// imply a stronger constraint and could reveal hidden attributes.
-		if t.cat.ObjectSetting(object, "/settings/uniqueSets").Visible {
-			visible := map[string]bool{}
-			for name, f := range view.Fields {
-				if !t.cat.FieldSetting(object, name, "/key").Visible {
-					continue
-				}
-				for _, a := range f.Attributes {
-					visible[schema.AttributeColumn(a.Key)] = true
-				}
-			}
-			for _, key := range t.compositeKeys[object] {
-				if !slices.ContainsFunc(key.Columns, func(col string) bool { return !visible[col] }) {
-					view.UniqueSets = append(view.UniqueSets, slices.Clone(key.Fields))
-				}
-			}
-		}
-		if schema.HasTrashMarker(object) && t.cat.ObjectUse(object).Filterable && t.cat.ObjectSetting(object, "/settings/duplicateFields").Visible {
-			for _, key := range t.duplicateKeys[object] {
-				name := key.Fields[0]
-				f, ok := view.Fields[name]
-				if !ok || !t.cat.FieldSetting(object, name, "/key").Visible {
-					continue
-				}
-				if filterableKey(f, key) {
-					view.DuplicateFields = append(view.DuplicateFields, name)
-				}
-			}
-		}
+		t.describeIndexes(&view)
 		if err := t.describeLocalRules(view); err != nil {
 			return err
 		}
@@ -83,13 +54,53 @@ func (r *RecordRepository) RecordSchema(ctx context.Context, p access.Principal,
 	return view, nil
 }
 
-func filterableKey(f records.FieldDescription, key schema.CompositeKey) bool {
-	for _, attr := range key.Attributes {
-		if !slices.ContainsFunc(f.Attributes, func(a records.AttributeDescription) bool { return a.Key == attr && len(a.Operators) > 0 }) {
-			return false
+// A partial key would misrepresent a constraint and could reveal hidden
+// attributes. Use the same physical columns as the corresponding index.
+func (t *recordTx) describeIndexes(view *records.RecordSchema) {
+	object := view.Object
+	indexes := t.cat.Indexes(object)
+	if len(indexes) == 0 || !t.cat.ObjectSetting(object, "/settings/indexes").Visible {
+		return
+	}
+	// Presence means readable. The value indicates whether the caller can
+	// also use the attribute to filter records.
+	filterable := map[string]bool{}
+	for name, f := range view.Fields {
+		if !t.cat.FieldSetting(object, name, "/key").Visible {
+			continue
+		}
+		for _, a := range f.Attributes {
+			filterable[schema.AttributeColumn(a.Key)] = len(a.Operators) > 0
 		}
 	}
-	return true
+	hidden := func(col string) bool {
+		_, ok := filterable[col]
+		return !ok
+	}
+	canFilter := t.cat.ObjectUse(object).Filterable
+	for _, index := range indexes {
+		var key schema.CompositeKey
+		switch {
+		case len(index.Fields) > 0:
+			key = schema.ComparisonKey(t.cat, object, index.Fields)
+		case index.Unique:
+			key = t.uniqueFields[object][index.Field]
+		default:
+			key = schema.ComparisonKey(t.cat, object, []string{index.Field})
+		}
+		if len(key.Columns) == 0 || slices.ContainsFunc(key.Columns, hidden) {
+			continue
+		}
+		// A readable unique constraint still applies when searching is disabled.
+		if !canFilter || slices.ContainsFunc(key.Columns, func(col string) bool { return !filterable[col] }) {
+			if !index.Unique {
+				continue
+			}
+			index.Dedup = false
+		}
+		index.Dedup = index.Dedup && schema.HasTrashMarker(object)
+		view.Indexes = append(view.Indexes, index)
+	}
 }
 
 func (t *recordTx) describeRecordField(object, key string, attrs []metadata.Attribute, canWrite bool) (records.FieldDescription, error) {
@@ -119,7 +130,7 @@ func (t *recordTx) describeRecordField(object, key string, attrs []metadata.Attr
 	// Never send raw object definitions, candidate policies, validation
 	// predicates, hidden program inputs, defaults, ACLs or workflow settings.
 	out.Settings = map[string]json.RawMessage{}
-	for _, name := range []string{"label", "description", "presentation", "required", "editability", "nullable", "min", "max", "minLength", "maxLength", "minItems", "maxItems", "preserveEmpty", "precision", "currency", "allowCustomOptions", "options", "materialized", "allowCreate", "unique"} {
+	for _, name := range []string{"label", "description", "presentation", "required", "editability", "nullable", "min", "max", "minLength", "maxLength", "minItems", "maxItems", "preserveEmpty", "precision", "currency", "allowCustomOptions", "options", "materialized", "allowCreate"} {
 		if raw := f.Settings[name]; raw != nil && t.cat.FieldSetting(object, key, "/settings/"+name).Visible {
 			out.Settings[name] = raw
 		}
