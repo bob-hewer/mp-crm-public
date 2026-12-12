@@ -34,6 +34,7 @@ export function classes(role: Role, value: PreviewStyle) {
 
 export const roles = Object.keys(initial) as Role[]
 export const defaultGap = 16
+const defaultFamily = 'Nunito Sans'
 
 function options(map: object) {
   return Object.keys(map).map(Number).sort((a, b) => a - b)
@@ -49,7 +50,7 @@ export const controls = {
 export const controlNames = Object.keys(controls) as (keyof typeof controls)[]
 
 export function useTypePreview(locale: 'ru' | 'en') {
-  const [family, setFamily] = useState('Rubik')
+  const [family, setFamily] = useState(defaultFamily)
   const i18n = useMemo(() => setupI18n({ locale, messages: { en, ru: ru satisfies typeof en } }), [locale])
   const t = (id: keyof typeof en) => i18n._(id)
   const [draft, setDraft] = useState<Record<Role, PreviewStyle>>(initial)
@@ -85,7 +86,7 @@ export function useTypePreview(locale: 'ru' | 'en') {
   function reset() {
     setCopyState('copy')
     setDraft(initial)
-    setFamily('Rubik')
+    setFamily(defaultFamily)
     setGap(defaultGap)
   }
 

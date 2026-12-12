@@ -1,9 +1,9 @@
 @import "tailwindcss";
-@import "@fontsource-variable/rubik";
-@import "@fontsource-variable/rubik/wght-italic.css";
+@import "@fontsource-variable/nunito-sans";
+@import "@fontsource-variable/nunito-sans/wght-italic.css";
 
 @theme {
-  --font-sans: "Rubik Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "Nunito Sans Variable", ui-sans-serif, system-ui, sans-serif;
 }
 
 .auth-page {

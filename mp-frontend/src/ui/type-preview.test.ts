@@ -5,6 +5,7 @@ import { useTypePreview } from './type-preview'
 it('exports independent role edits with global preview settings and resets them together', () => {
   const { result } = renderHook(() => useTypePreview('ru'))
   const original = result.current.settings
+  expect(original.split('\n')[0]).toBe('Nunito Sans · gap-y-4')
   act(() => {
     result.current.changeFamily('Onest')
     result.current.changeGap('8')

@@ -9,7 +9,7 @@ const selectClass = 'mt-1 w-full rounded-md border border-slate-300 bg-white p-2
 
 function TypeScale({ locale }: { locale: 'ru' | 'en' }) {
   const [active, setActive] = useState<Role>('body')
-  const { t, label, draft, gap, changeGap, update, reset, settings, copySettings, copyState } = useTypePreview(locale)
+  const { t, label, family, draft, gap, changeGap, update, reset, settings, copySettings, copyState } = useTypePreview(locale)
   const samples = (side: 'base' | 'draft') => ({
     h1: <h1>{t('h1')}</h1>,
     h2: <h2>{t('h2')}</h2>,
@@ -36,7 +36,7 @@ function TypeScale({ locale }: { locale: 'ru' | 'en' }) {
     <main lang={locale} className="min-h-screen bg-slate-50 p-3 text-slate-950 sm:p-6">
       <div className="mx-auto max-w-7xl">
         <header className="flex flex-wrap items-center gap-3">
-          <div className="me-auto text-2xl font-semibold">{t('title')} · Rubik</div>
+          <div className="me-auto text-2xl font-semibold">{t('title')} · {family}</div>
           <button className="cursor-pointer rounded-md bg-blue-700 px-3 py-2 text-sm font-medium text-white"
             onClick={copySettings}>
             {t(copyState === 'copied' ? 'copied' : 'copy')}
