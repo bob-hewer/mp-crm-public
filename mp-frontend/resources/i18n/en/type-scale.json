@@ -4,7 +4,7 @@
   "draft": "Your version",
   "reset": "Reset all",
   "role": "Text style",
-  "size": "Size, px",
+  "size": "Size",
   "weight": "Weight",
   "leading": "Line height",
   "tracking": "Letter spacing, em",
@@ -32,5 +32,8 @@
   "del": "Strikethrough",
   "old": "Shipping paid by customer",
   "mark": "Highlight",
-  "highlight": "Confirmation required"
+  "highlight": "Confirmation required",
+  "copy": "Copy settings",
+  "copied": "Copied",
+  "manual": "Copy the settings manually"
 }

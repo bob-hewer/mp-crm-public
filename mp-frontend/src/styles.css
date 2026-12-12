@@ -1,5 +1,6 @@
 @import "tailwindcss";
 @import "@fontsource-variable/rubik";
+@import "@fontsource-variable/rubik/wght-italic.css";
 
 @theme {
   --font-sans: "Rubik Variable", ui-sans-serif, system-ui, sans-serif;

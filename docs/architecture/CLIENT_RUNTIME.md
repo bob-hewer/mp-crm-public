@@ -14,7 +14,9 @@ Use `/register#invitationKey=<encoded-key>` for an invitation. A URL fragment do
 
 The Tailwind theme sets `--font-sans` to locally hosted Rubik for the React client and Storybook. Controls inherit the default family. The [typography stories](../../mp-frontend/src/ui/Typography.stories.tsx) and Vite development entry also load [alternative font declarations](../../mp-frontend/src/ui/preview-fonts.css) for comparison. Browsers request font files as needed. The production entry excludes these alternatives.
 
-The [type scale stories](../../mp-frontend/src/ui/TypeScale.stories.tsx) compare a reference scale with an editable preview. Size, weight, line height, letter spacing and word spacing belong to each text style. The gap between blocks applies to the whole preview. These values are local to the story and do not define application styles.
+Use the [typography adapter](../../mp-frontend/src/ui/typography.ts) for text roles and sizes. Components with a text size option accept `TextSize` and use `textClasses(role, size)`. For example, `textClasses('code', 'sm')` keeps the monospace family and weight while changing the size. The component size `md` maps to Tailwind `text-base` (1rem). Keep utility names explicit so Tailwind can discover them at build time.
+
+The [type scale stories](../../mp-frontend/src/ui/TypeScale.stories.tsx) compare these defaults with an editable preview, including intermediate sizes outside the component API. The gap between blocks applies to the whole preview. Copy settings to share the selected classes. Edits stay in the story until reset or reload and never change the application.
 
 ### Libraries available to features
 
