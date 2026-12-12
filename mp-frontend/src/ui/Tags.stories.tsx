@@ -92,8 +92,8 @@ function Settings({ t, options, change, panel, show, dark }: Editor & {
   )
 }
 
-function swatch(palette: Tone['palette']): ThemeTokens {
-  return { '--color-accent': color({ palette, shade: '500' }) }
+function swatch(palette: Tone['palette'], dark: boolean): ThemeTokens {
+  return { '--color-accent': color(buttonTone(dark, palette)) }
 }
 
 function Matrix({ shape, t, dark, options, show, report }: {
@@ -115,7 +115,7 @@ function Matrix({ shape, t, dark, options, show, report }: {
           {buttonPalettes.map(palette => (
             <th key={palette} scope="col" className="px-2 py-3 text-xs font-medium text-muted">
               <span className="inline-flex items-center gap-1.5">
-                <span className="size-2 rounded-full bg-accent" style={swatch(palette)} />
+                <span className="size-2 rounded-full bg-accent" style={swatch(palette, dark)} />
                 {palette}
               </span>
             </th>

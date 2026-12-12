@@ -39,8 +39,11 @@
   --color-page: var(--color-zinc-100);
   --color-surface: var(--color-white);
   --color-content: var(--color-slate-900);
+  --color-neutral-ink: var(--color-slate-700);
+  --color-elevated: var(--color-slate-100);
+  --color-accented: var(--color-slate-200);
   --color-control-border: var(--color-slate-300);
-  --color-popup-border: var(--color-outline);
+  --color-popup-border: var(--color-slate-200);
   --color-muted: var(--color-slate-600);
   --color-outline: var(--color-slate-200);
   --color-divider: var(--color-slate-200);
@@ -49,7 +52,7 @@
   --border-width-card: 1px;
   --border-width-rule: 1px;
   --border-width-action: 0px;
-  --color-accent: var(--color-blue-700);
+  --color-accent: var(--color-blue-500);
   --color-action-normal-fill: var(--color-accent);
   --opacity-action-normal-fill: 100%;
   --color-action-normal-stroke: var(--color-accent);
@@ -57,13 +60,13 @@
   --color-action-normal-ink: var(--color-white);
   --opacity-action-normal-ink: 100%;
   --color-action-hover-fill: var(--color-accent);
-  --opacity-action-hover-fill: 90%;
+  --opacity-action-hover-fill: 75%;
   --color-action-hover-stroke: var(--color-accent);
   --opacity-action-hover-stroke: 100%;
   --color-action-hover-ink: var(--color-white);
   --opacity-action-hover-ink: 100%;
   --color-action-pressed-fill: var(--color-accent);
-  --opacity-action-pressed-fill: 80%;
+  --opacity-action-pressed-fill: 75%;
   --color-action-pressed-stroke: var(--color-accent);
   --opacity-action-pressed-stroke: 100%;
   --color-action-pressed-ink: var(--color-white);

@@ -1,4 +1,5 @@
 import { Children, createContext, useContext, type ReactNode } from 'react'
+import { colorTransition } from './button-preview'
 import { controlProps, minimumHeight, type ControlAppearance } from './control-appearance'
 
 type Segment = {
@@ -6,7 +7,6 @@ type Segment = {
   disabled: boolean
   hideDividers: boolean
   autoWidth: boolean
-  segmentBorders: boolean
 }
 
 export const GroupSegment = createContext<Segment | null>(null)
@@ -26,13 +26,16 @@ type GroupProps = {
 )
 
 // Only the controls paint their hover fill.
-const groupFrame = `h-auto! items-stretch! gap-0! overflow-clip bg-transparent! px-0!
+const groupFrame = `h-auto! items-stretch! align-middle gap-0! overflow-clip bg-transparent! px-0!
   data-disabled:[&_.control-frame]:opacity-100`
-const sharedFrame = '[&_.control-frame]:rounded-none! [&_.control-frame]:border-0!'
-// Mixed variants can keep their individual strokes instead. Overlap adjacent
-// one-pixel strokes so the following segment supplies the shared edge.
-const joined = `not-first:-ms-px not-first:[&>.control-frame]:rounded-s-none!
-  not-last:[&>.control-frame]:rounded-e-none!`
+const sharedFrame = '[&_.control-frame]:rounded-none! [&_.control-frame]:border-0! [&_.control-frame]:inset-ring-0!'
+// Draw above the child fills. Nested groups contribute only their dividers.
+const sharedStroke = `relative inset-ring-0! after:pointer-events-none after:absolute after:inset-0 after:rounded-[inherit]
+  after:inset-ring-(length:--border-width-action) after:inset-ring-action-normal-stroke/(--opacity-action-normal-stroke)
+  motion-safe:after:transition-shadow motion-safe:after:duration-150 motion-safe:after:ease-out`
+// Clip the trailing stroke so only the next segment paints a translucent join.
+const joined = `not-last:overflow-clip not-last:[&>*]:-me-(--border-width-action) not-last:[&>*]:grow
+  not-first:[&_.control-frame]:rounded-s-none! not-last:[&_.control-frame]:rounded-e-none!`
 
 // Vertical rows share one pixel with the divider to keep the sum of their control heights.
 const verticalSegment = 'flex min-w-0 flex-col not-first:-mt-px not-first:border-t'
@@ -49,22 +52,23 @@ export function ControlGroup({
   const disabled = useControlDisabled(disabledProp)
   const hideDividers = parent?.hideDividers || appearance.variant === 'ghost'
   const tone = appearance.tone ?? parent?.tone ?? 'content'
-  const divider = hideDividers ? 'border-transparent' : vertical ? 'border-divider' : 'border-control-border'
+  const divider = hideDividers ? 'border-transparent' : 'border-control-border'
   const separate = !!segmentBorders && !parent
+  const stroke = !parent && !separate && appearance.border.line === 'solid' ? sharedStroke : ''
   const edge = separate ? joined : vertical ? divider : `not-first:border-s ${divider}`
   const width = vertical || growIndex !== undefined ? 'w-full min-w-0' : ''
   return (
     <div role={label ? 'group' : undefined} aria-label={label} aria-disabled={disabled || undefined}
       data-disabled={disabled ? '' : undefined} style={frame.style}
-      className={`${frame.className} ${minimumHeight[appearance.size]} ${width} ${groupFrame} ${separate ? 'border-0!' : sharedFrame} ${vertical ? 'flex-col' : ''}`}>
+      className={`${frame.className} ${minimumHeight[appearance.size]} ${width} ${groupFrame} ${stroke} ${separate ? 'border-0! inset-ring-0!' : sharedFrame} ${vertical ? 'flex-col' : ''}`}>
       {Children.map(children, (child, index) => {
         if (!child) return null
         const autoWidth = !vertical && index !== growIndex
         const layout = vertical ? verticalSegment
           : `${horizontalSegment} ${autoWidth ? 'shrink-0' : 'min-w-0 flex-1'}`
         return (
-          <div className={`${layout} ${edge}`}>
-            <GroupSegment.Provider value={{ tone, disabled, hideDividers, autoWidth, segmentBorders: separate }}>
+          <div className={`${layout} ${edge} ${colorTransition}`}>
+            <GroupSegment.Provider value={{ tone, disabled, hideDividers, autoWidth }}>
               {child}
             </GroupSegment.Provider>
           </div>

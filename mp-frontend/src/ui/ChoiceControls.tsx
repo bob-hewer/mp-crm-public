@@ -2,6 +2,7 @@ import { Combobox } from '@base-ui/react/combobox'
 import { Select } from '@base-ui/react/select'
 import { IconChevronDown } from '@tabler/icons-react'
 import { useContext, type ReactNode, type Ref } from 'react'
+import { colorTransition } from './button-preview'
 import { controlProps, iconClass, type ControlAppearance } from './control-appearance'
 import { ChoiceContent, popupWidth, useChoiceWidth, type ChoiceWidth } from './ChoiceWidth'
 import { useControlDisabled } from './ControlGroup'
@@ -26,9 +27,9 @@ type ChoiceProps = {
 }
 
 const decorated = 'flex min-w-0 items-center overflow-hidden'
-export const popup = `${popupWidth} max-h-(--available-height) overflow-auto rounded-md border border-popup-border bg-surface p-1 text-content shadow-md`
+export const popup = `${popupWidth} max-h-(--available-height) overflow-auto rounded-md ring ring-popup-border bg-surface p-1 text-content shadow-md`
 export function itemClasses({ size, fontSize }: ControlAppearance) {
-  return `flex cursor-pointer items-center rounded ${controlSizeClasses(size, fontSize)} data-highlighted:bg-current/10 data-selected:font-bold`
+  return `flex cursor-pointer items-center rounded ${controlSizeClasses(size, fontSize)} ${colorTransition} data-highlighted:bg-elevated/50 data-selected:font-bold`
 }
 
 export function SelectControl({

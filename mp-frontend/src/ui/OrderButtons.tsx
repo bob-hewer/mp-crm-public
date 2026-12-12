@@ -3,11 +3,13 @@ import { Input } from '@base-ui/react/input'
 import { Select } from '@base-ui/react/select'
 import { IconChevronDown, IconPlus } from '@tabler/icons-react'
 import { controlSizeClasses, controlSizes, scaleVariables, type ControlScale } from './control-size'
-import { ChoiceContent, popupWidth } from './ChoiceWidth'
+import { ChoiceContent } from './ChoiceWidth'
+import { itemClasses, popup } from './ChoiceControls'
+import { controlFrame, defaultAppearance } from './control-appearance'
 import { TonePicker } from './TonePicker'
 import { useRef, useState } from 'react'
 import {
-  buttonVariables, layers, paints, radii, stateClasses, states, variants,
+  buttonVariables, colorTransition, insetStroke, layers, paints, radii, stateClasses, states, variants,
   type ButtonStyles, type Recipe, type State, type Variant,
 } from './button-preview'
 import { buttonPalettes, widths } from './order-theme'
@@ -31,7 +33,7 @@ function Example({ variant, recipe, size, mode, preview }: {
   return (
     <Button type="button" aria-label={`${variant} ${size} · ${preview.t('buttonLabel')}`}
       className={`inline-flex cursor-pointer items-center justify-center whitespace-nowrap
-        border-action ${stateClasses[state]} ${recipe.radius} ${controlSizeClasses(size)} ${textMetrics('strong', preview.draft.strong)}
+        ${insetStroke} ${colorTransition} ${stateClasses[state]} ${recipe.radius} ${controlSizeClasses(size)} ${textMetrics('strong', preview.draft.strong)}
         ${variant === 'link' ? 'underline underline-offset-2' : ''}`}
       onPointerEnter={event => setHover(event.pointerType !== 'touch')}
       onPointerLeave={() => { setHover(false); setPressed(false) }}
@@ -49,7 +51,8 @@ function Example({ variant, recipe, size, mode, preview }: {
   )
 }
 
-export function OrderButtons({ preview, styles, edit }: {
+export function OrderButtons({ preview, dark, styles, edit }: {
+  dark: boolean
   preview: Preview
   styles: ButtonStyles
   edit: (variant: Variant) => void
@@ -108,18 +111,19 @@ export function OrderButtons({ preview, styles, edit }: {
                   {t(kind)}
                 </th>
                 {visible.map(size => {
-                  const control = `${controlSizeClasses(size)} ${textMetrics('body', preview.draft.body)}
-                    rounded-md border border-outline bg-surface focus-visible:border-content`
+                  const look = { ...defaultAppearance, size, fontSize: size, dark }
+                  const frame = controlFrame(look, kind === 'inputLabel' ? 'input' : 'control')
+                  const control = `${frame.className} ${controlSizeClasses(size)} ${textMetrics('body', preview.draft.body)}`
                   const label = `${t(kind)} ${size}`
                   return (
                     <td key={size} className="px-2 py-2">
                       {kind === 'inputLabel' ? (
                         <Input aria-label={label} defaultValue="0482"
-                          size={8} className={control} />
+                          size={8} style={frame.style} className={control} />
                       ) : (
                         <Select.Root defaultValue="new" items={statuses}>
-                          <Select.Trigger aria-label={label}
-                            className={`${control} inline-flex cursor-pointer items-center justify-between whitespace-nowrap`}>
+                          <Select.Trigger aria-label={label} style={frame.style}
+                            className={`${control} cursor-pointer justify-between whitespace-nowrap`}>
                             <ChoiceContent auto items={Object.values(statuses)}>
                               <Select.Value />
                             </ChoiceContent>
@@ -127,10 +131,10 @@ export function OrderButtons({ preview, styles, edit }: {
                           </Select.Trigger>
                           <Select.Portal container={portal}>
                             <Select.Positioner alignItemWithTrigger={false} sideOffset={4} className="z-10">
-                              <Select.Popup className={`${popupWidth} rounded-md border border-outline bg-surface p-1 shadow-md`}>
+                              <Select.Popup className={popup}>
                                 {Object.entries(statuses).map(([status, name]) => (
                                   <Select.Item key={status} value={status}
-                                    className={`flex cursor-pointer items-center rounded ${controlSizeClasses(size)} data-highlighted:bg-current/10 data-selected:font-bold`}>
+                                    className={itemClasses(look)}>
                                     <Select.ItemText>{name}</Select.ItemText>
                                   </Select.Item>
                                 ))}

@@ -1,5 +1,5 @@
 import { IconPlus, IconTrash } from '@tabler/icons-react'
-import { radii } from './button-preview'
+import { buttonTone, radii } from './button-preview'
 import { borderStyles } from './control-appearance'
 import { controlSizes } from './control-size'
 import { FloatingPreviewPanel } from './FloatingPreviewPanel'
@@ -47,7 +47,7 @@ export function CommonSettings({ t, options, change }: Editor) {
   )
 }
 
-function FrameSettings({ t, options: { border }, change }: Editor) {
+function FrameSettings({ t, options: { border }, change, dark }: Editor & { dark: boolean }) {
   function set(patch: Partial<Options['border']>) {
     change({ border: { ...border, ...patch } })
   }
@@ -56,7 +56,7 @@ function FrameSettings({ t, options: { border }, change }: Editor) {
       <PickOne label={t('line')} value={border.line} items={borderStyles} display={t} select={line => set({ line })} />
       <label className="flex items-center gap-2">
         <input type="checkbox" checked={Boolean(border.tone)}
-          onChange={event => set({ tone: event.target.checked ? { palette: 'blue', shade: '600' } : undefined })} />
+          onChange={event => set({ tone: event.target.checked ? buttonTone(dark) : undefined })} />
         {t('custom')}
       </label>
       {border.tone && <TonePicker tone={border.tone} palettes={buttonPalettes}
@@ -75,7 +75,7 @@ function FrameSettings({ t, options: { border }, change }: Editor) {
   )
 }
 
-function Segments({ options: { segments }, change, t }: Editor) {
+function Segments({ options: { segments }, change, t, dark }: Editor & { dark: boolean }) {
   function replace(index: number, patch: Partial<Segment>) {
     change({ segments: segments.map((item, i) => i === index ? { ...item, ...patch } : item) })
   }
@@ -91,7 +91,7 @@ function Segments({ options: { segments }, change, t }: Editor) {
           <PickOne label={`${t('color')} ${index + 1}`} items={['group', 'accent', 'custom'] as const}
             value={typeof tone === 'object' ? 'custom' : tone === 'accent' ? 'accent' : 'group'}
             select={value => replace(index, {
-              tone: value === 'group' ? undefined : value === 'accent' ? 'accent' : { palette: 'teal', shade: '600' },
+              tone: value === 'group' ? undefined : value === 'accent' ? 'accent' : buttonTone(dark, 'teal'),
             })} display={t} />
           <button className="cursor-pointer rounded p-2 hover:bg-current/10 disabled:opacity-30" disabled={segments.length === 1}
             aria-label={`${t('removeSegment')} ${index + 1}`} onClick={() => change({ segments: segments.filter((_, i) => i !== index) })}>
@@ -130,7 +130,7 @@ export function PrimitiveSettings({ panel, show, close, dark, ...editor }: Edito
         {panels.map(item => <option key={item} value={item}>{t(item)}</option>)}
       </select>}>
       <div className="grid min-h-0 gap-3 overflow-auto overscroll-contain p-4 text-sm">
-        {panel === 'frame' && <FrameSettings {...editor} />}
+        {panel === 'frame' && <FrameSettings dark={dark} {...editor} />}
         {panel === 'button' && <>
           <div className="grid grid-cols-2 gap-3">
             {flag('left', t('leftIcon'))}{flag('right', t('rightIcon'))}
@@ -150,7 +150,7 @@ export function PrimitiveSettings({ panel, show, close, dark, ...editor }: Edito
             display={item => item === 'auto' || item === 'none' ? t(item) : item}
             select={item => change({ [panel]: item })} />
         )}
-        {panel === 'group' && <Segments {...editor} />}
+        {panel === 'group' && <Segments dark={dark} {...editor} />}
       </div>
     </FloatingPreviewPanel>
   )

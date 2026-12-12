@@ -1,6 +1,6 @@
-import { buttonDefaults, buttonVariables, radii, states, stateClasses, type State, type Variant } from './button-preview'
+import { buttonDefaults, buttonVariables, colorTransition, insetStroke, radii, states, stateClasses, type State, type Variant } from './button-preview'
 import { controlSizeClasses, controlSizes, type CompactSize } from './control-size'
-import { color, controlBorderShade, type Tone, type widths } from './order-theme'
+import { color, type ThemeTokens, type Tone, type widths } from './order-theme'
 import type { TextSize } from './typography'
 
 export const borderStyles = ['solid', 'dashed', 'dotted'] as const
@@ -26,11 +26,11 @@ export const defaultAppearance = {
 } satisfies ControlAppearance
 
 const recipes = { light: buttonDefaults(false), dark: buttonDefaults(true) }
-const hover = 'not-data-disabled:hover:bg-action-hover-fill/(--opacity-action-hover-fill) not-data-disabled:hover:border-action-hover-stroke/(--opacity-action-hover-stroke) not-data-disabled:hover:text-action-hover-ink/(--opacity-action-hover-ink)'
-const inputHover = 'not-data-disabled:not-focus-within:hover:bg-action-hover-fill/(--opacity-action-hover-fill) not-data-disabled:not-focus-within:hover:border-action-hover-stroke/(--opacity-action-hover-stroke) not-data-disabled:not-focus-within:hover:text-action-hover-ink/(--opacity-action-hover-ink)'
-const active = 'not-data-disabled:active:bg-action-pressed-fill/(--opacity-action-pressed-fill) not-data-disabled:active:border-action-pressed-stroke/(--opacity-action-pressed-stroke) not-data-disabled:active:text-action-pressed-ink/(--opacity-action-pressed-ink)'
+const hover = 'not-data-disabled:hover:bg-action-hover-fill/(--opacity-action-hover-fill) not-data-disabled:hover:border-action-hover-stroke/(--opacity-action-hover-stroke) not-data-disabled:hover:inset-ring-action-hover-stroke/(--opacity-action-hover-stroke) not-data-disabled:hover:text-action-hover-ink/(--opacity-action-hover-ink)'
+const inputHover = 'not-data-disabled:not-focus-within:hover:bg-action-hover-fill/(--opacity-action-hover-fill) not-data-disabled:not-focus-within:hover:border-action-hover-stroke/(--opacity-action-hover-stroke) not-data-disabled:not-focus-within:hover:inset-ring-action-hover-stroke/(--opacity-action-hover-stroke) not-data-disabled:not-focus-within:hover:text-action-hover-ink/(--opacity-action-hover-ink)'
+const active = 'not-data-disabled:active:bg-action-pressed-fill/(--opacity-action-pressed-fill) not-data-disabled:active:border-action-pressed-stroke/(--opacity-action-pressed-stroke) not-data-disabled:active:inset-ring-action-pressed-stroke/(--opacity-action-pressed-stroke) not-data-disabled:active:text-action-pressed-ink/(--opacity-action-pressed-ink)'
 
-type Kind = 'button' | 'segmentButton' | 'input' | 'control'
+type Kind = 'button' | 'input' | 'control'
 
 export function controlProps(appearance: ControlAppearance<Variant | 'none'>, kind: Kind = 'control') {
   const frame = controlFrame(appearance, kind)
@@ -38,6 +38,47 @@ export function controlProps(appearance: ControlAppearance<Variant | 'none'>, ki
   const size = controlSizeClasses(appearance.size, appearance.fontSize, false)
   // Group segments share a frame, but tags inside a segment keep their own borders and corners.
   return { ...frame, className: `control-frame ${frame.className} ${size} ${link}` }
+}
+
+// Neutral surfaces and secondary actions follow the text palette. The
+// stronger content color and the accent remain available to values and indicators.
+function neutralColors(style: ThemeTokens, variant: Variant | 'none', button: boolean) {
+  const ink = button ? 'neutral-ink' : 'content'
+  for (const state of states) {
+    const rest = state === 'normal'
+    let background = 'elevated'
+    let opacity = rest ? 0 : 100
+    let foreground = ink
+    switch (variant) {
+      case 'solid':
+        foreground = 'surface'
+        background = 'content'
+        opacity = rest ? 100 : 90
+        break
+      case 'outline':
+        background = rest ? 'surface' : 'elevated'
+        opacity = 100
+        break
+      case 'soft':
+      case 'subtle':
+        background = rest ? 'elevated' : 'accented'
+        opacity = rest ? 100 : 75
+        break
+      case 'link':
+        foreground = rest ? 'muted' : ink
+        opacity = 0
+        break
+      case 'none':
+        opacity = 0
+        break
+    }
+    style[`--color-action-${state}-fill`] = `var(--color-${background})`
+    style[`--opacity-action-${state}-fill`] = `${opacity}%`
+    style[`--color-action-${state}-ink`] = `var(--color-${foreground})`
+    style[`--opacity-action-${state}-ink`] = '100%'
+    style[`--color-action-${state}-stroke`] = 'var(--color-control-border)'
+    style[`--opacity-action-${state}-stroke`] = '100%'
+  }
 }
 
 export function controlFrame(
@@ -48,32 +89,23 @@ export function controlFrame(
   const { radius, variant, dark, border } = appearance
   const plain = variant === 'none'
   const recipe = recipes[dark ? 'dark' : 'light'][plain ? 'ghost' : variant]
-  const button = kind === 'button' || kind === 'segmentButton'
+  const button = kind === 'button'
   const tone = appearance.tone ?? (button ? 'accent' : 'content')
-  const palette = !appearance.tone || tone === 'accent' ? recipe.tone : tone
-  const style = buttonVariables(recipe, palette)
-  // An individually framed segment keeps its palette but joins the field at
-  // the same shade as adjacent controls, even while pressed or hovered.
-  const stroke = kind === 'segmentButton'
-    ? palette === 'content' ? 'var(--color-control-border)' : color({ ...palette, shade: controlBorderShade(dark) })
-    : border.tone ? color(border.tone) : 'var(--color-control-border)'
+  const style = buttonVariables(recipe, !appearance.tone || tone === 'accent' ? recipe.tone : tone)
   if (border.width !== undefined) style['--border-width-action'] = `${border.width}px`
+  if (tone === 'content') neutralColors(style, variant, button)
   for (const state of states) {
-    if (variant === 'solid' && tone !== 'accent' && (tone === 'content' || tone.shade !== recipe.tone.shade)) {
-      const ink = tone === 'content' ? 'surface' : tone.shade === 'white' || Number(tone.shade) <= 400 ? 'black' : 'white'
+    if (variant === 'solid' && tone !== 'content' && tone !== 'accent' && tone.shade !== recipe.tone.shade) {
+      const ink = tone.shade === 'white' || Number(tone.shade) <= 400 ? 'black' : 'white'
       style[`--color-action-${state}-ink`] = `var(--color-${ink})`
     }
-    // Keep neutral labels and fills independent of the accent used by choice indicators.
-    if (!button && !appearance.tone) {
-      style[`--color-action-${state}-fill`] = 'var(--color-content)'
-      style[`--color-action-${state}-ink`] = 'var(--color-content)'
-    }
-    if (kind !== 'button') style[`--color-action-${state}-stroke`] = stroke
-    style[`--opacity-action-${state}-stroke`] = button ? '100%' : `${border.alpha ?? 100}%`
+    if (!button && border.tone) style[`--color-action-${state}-stroke`] = color(border.tone)
+    if (!button && border.alpha !== undefined) style[`--opacity-action-${state}-stroke`] = `${border.alpha}%`
   }
   const className = [
-    'inline-flex shrink-0 items-center border-action leading-tight focus-visible:outline-none',
+    'inline-flex shrink-0 items-center leading-tight focus-visible:outline-none',
     'data-disabled:cursor-not-allowed data-disabled:opacity-50 data-disabled:*:pointer-events-none',
+    colorTransition, border.line === 'solid' ? insetStroke : 'border-action',
     radius, lines[border.line], stateClasses[preview === 'auto' ? 'normal' : preview],
     plain || preview !== 'auto' ? '' : kind === 'input' ? inputHover : hover,
     plain || preview !== 'auto' || kind === 'input' ? '' : active,

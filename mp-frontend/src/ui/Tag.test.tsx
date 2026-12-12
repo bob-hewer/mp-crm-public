@@ -11,8 +11,8 @@ it('defaults to a subtle tag with the current theme accent', () => {
   const { container } = render(<Tag shape="badge" label="Alex" appearance={{ dark: true, border: { line: 'solid' } }} />)
   const frame = container.firstElementChild as HTMLElement
   expect(tagDefaults.variant).toBe('subtle')
-  expect(frame.style.getPropertyValue('--color-accent')).toBe('var(--color-blue-500)')
-  expect(frame.style.getPropertyValue('--opacity-action-normal-fill')).toBe('8%')
+  expect(frame.style.getPropertyValue('--color-accent')).toBe('var(--color-blue-400)')
+  expect(frame.style.getPropertyValue('--opacity-action-normal-fill')).toBe('10%')
   expect(frame.style.getPropertyValue('--border-width-action')).toBe('1px')
 })
 
@@ -85,6 +85,8 @@ it.each([false, true])('shares button colors and keeps the subtle border tied to
       expect(style.getPropertyValue(stroke)).toBe('var(--color-accent)')
       if (variant === 'subtle') {
         expect(style.getPropertyValue(stroke)).toBe(style.getPropertyValue(`--color-action-${state}-ink`))
+        expect(style.getPropertyValue(`--opacity-action-${state}-stroke`)).toBe('25%')
+        expect(style.getPropertyValue(`--opacity-action-${state}-ink`)).toBe('100%')
       }
     }
   }

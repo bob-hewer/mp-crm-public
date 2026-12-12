@@ -42,7 +42,7 @@ function ExpressionControl({
   const fx = filter?.fx ?? true
   const items = fx ? [formulas, ...fields] : fields
   const projection = useExpressionView(control, value, items, appearance.dark)
-  const tone = fx || (hover && !disabled) ? buttonTone(appearance.dark, 'teal') : 'content'
+  const activeTone = buttonTone(appearance.dark, 'teal')
 
   useLayoutEffect(() => {
     const model = control?.getModel()
@@ -75,7 +75,8 @@ function ExpressionControl({
         onReady={setControl} projection={projection} onValueChange={onValueChange} />
       <ExpressionMenu label={insertLabel} appearance={appearance} items={items} disabled={!control} onPick={insert} />
       <ToggleControl label={fxLabel} leading={<IconMathFunction />} iconOnly pressed={fx}
-        appearance={{ ...appearance, variant: 'subtle', tone }}
+        appearance={{ ...appearance, variant: 'subtle', tone: hover && !disabled ? activeTone : 'content' }}
+        activeTone={activeTone} activeVariant="subtle"
         onPointerEnter={event => setHover(event.pointerType !== 'touch')} onPointerLeave={() => setHover(false)}
         onPressedChange={next => {
           filter?.onFxChange(next)

@@ -40,7 +40,7 @@ it('opens both levels in the themed portal and returns the selected path to the 
   await waitFor(() => expect(screen.getAllByRole('menu')).toHaveLength(3))
   for (const menu of screen.getAllByRole('menu')) {
     expect(portal.current).toContainElement(menu)
-    expect(menu).toHaveClass('w-max', 'border-popup-border')
+    expect(menu).toHaveClass('w-max', 'ring', 'ring-popup-border')
   }
   await user.keyboard('{Enter}')
   await waitFor(() => expect(screen.queryByRole('menu')).not.toBeInTheDocument())

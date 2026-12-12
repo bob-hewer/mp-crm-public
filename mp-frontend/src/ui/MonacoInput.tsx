@@ -1,6 +1,7 @@
 import { lazy, Suspense, useRef, useState, type ReactNode } from 'react'
 import type { editor as Monaco } from 'monaco-editor/editor/editor.api.js'
 import { useEntryClass, InputFrame, type InputFrameProps } from './ActionControls'
+import { editorInset, editorRowVariables } from './control-size'
 import { useControlDisabled } from './ControlGroup'
 
 const Editor = lazy(() => import('./MonacoEditor'))
@@ -24,13 +25,15 @@ export function MonacoInput({
   const width = useEntryClass()
   const disabled = useControlDisabled(frame.disabled)
   const text = value ?? draft
+  const row = editorRowVariables(frame.appearance.size, frame.appearance.border.line !== 'solid')
+  const layout = projection ? 'pointer-events-none absolute inset-x-0 top-0 opacity-0' : singleLine ? 'contents' : editorInset
   return (
     <InputFrame {...frame} disabled={disabled} grow={!singleLine} focus={() => editor.current?.focus()}>
       {/* The inert editor keeps its layout and undo history but leaves the accessibility tree. */}
       {disabled && <textarea className="sr-only" aria-label={label} value={text} disabled />}
-      <div inert={disabled} className={`relative min-h-lh leading-[normal] overflow-hidden ${width}`}>
+      <div inert={disabled} style={row} className={`relative min-h-lh leading-[normal] overflow-hidden ${width}`}>
         {projection}
-        <div className={projection ? 'pointer-events-none absolute inset-x-0 top-0 opacity-0' : 'contents'}>
+        <div className={layout}>
           <Suspense fallback={<span className="flex h-full items-center truncate">{text}</span>}>
             <Editor ref={editor} inputId={inputId} onReady={onReady} singleLine={singleLine} label={label} value={text} disabled={disabled}
               onChange={next => {

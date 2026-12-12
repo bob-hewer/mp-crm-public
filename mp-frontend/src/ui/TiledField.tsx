@@ -5,9 +5,8 @@ import { textClasses } from './typography'
 
 // Dim the whole tile once, including its caption, embedded tags and nested groups.
 const tile = `m-1.25 w-77.5 min-w-0 max-w-full px-1.25
-  data-disabled:grayscale data-disabled:opacity-50 data-disabled:[&_.border-action]:text-content data-disabled:[&_.control-frame]:opacity-100`
-// The label and static value share the control's inset and reserved stroke.
-const inset = 'border-x border-transparent px-inset-md'
+  data-disabled:grayscale data-disabled:opacity-50 data-disabled:[&_.control-frame]:text-content data-disabled:[&_.tag-frame]:text-content data-disabled:[&_.control-frame]:opacity-100`
+const inset = 'px-inset-md'
 const caption = `block truncate text-muted ${inset} ${textClasses('small')}`
 
 export type TileControl = {

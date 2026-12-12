@@ -20,35 +20,30 @@ function paint(alpha: number, color: Paint['color'] = 'current'): Paint {
   return { color, alpha }
 }
 
-type Triple<T> = readonly [T, T, T]
-
-function recipe(tone: Tone, width: number, fill: Triple<number>, stroke: Triple<number>, ink: Triple<Paint>): Recipe {
-  function at(i: number) {
-    return { fill: paint(fill[i]), stroke: paint(stroke[i]), ink: ink[i] }
+function recipe(tone: Tone, fill: [number, number], stroke: number | null = null, ink: Paint['color'] = 'current', hoverInk = 100): Recipe {
+  function at(i: 0 | 1) {
+    return { fill: paint(fill[i]), stroke: paint(stroke ?? 100), ink: paint(i ? hoverInk : 100, ink) }
   }
+  // The theme editor can still override each state independently.
   return {
-    tone, radius: 'rounded-md', width,
-    states: { normal: at(0), hover: at(1), pressed: at(2) },
+    tone: { ...tone }, radius: 'rounded-md', width: stroke === null ? 0 : 1,
+    states: { normal: at(0), hover: at(1), pressed: at(1) },
   }
 }
 
 export function buttonTone(dark: boolean, palette: Tone['palette'] = 'blue'): Tone {
-  return { palette, shade: dark ? '500' : '700' }
+  return { palette, shade: dark ? '400' : '500' }
 }
 
 export function buttonDefaults(dark: boolean) {
   const tone = buttonTone(dark)
-  const contrast = paint(100, dark ? 'black' : 'white')
-  const solidInk: Triple<Paint> = [contrast, contrast, contrast]
-  const ink: Triple<Paint> = [paint(100), paint(100), paint(100)]
-  const border: Triple<number> = [100, 100, 100]
   return {
-    solid: recipe(tone, 0, [100, 90, 80], border, solidInk),
-    outline: recipe(tone, 1, [0, 8, 16], [90, 100, 100], ink),
-    soft: recipe(tone, 0, [12, 20, 28], border, ink),
-    subtle: recipe(tone, 1, [8, 16, 24], [30, 50, 70], ink),
-    ghost: recipe(tone, 0, [0, 10, 20], border, ink),
-    link: recipe(tone, 0, [0, 0, 0], border, [paint(100), paint(80), paint(65)]),
+    solid: recipe(tone, [100, 75], null, dark ? 'black' : 'white'),
+    outline: recipe(tone, [0, 10], 50),
+    soft: recipe(tone, [10, 15]),
+    subtle: recipe(tone, [10, 15], 25),
+    ghost: recipe(tone, [0, 10]),
+    link: recipe(tone, [0, 0], null, 'current', 75),
   }
 }
 
@@ -70,10 +65,13 @@ export function buttonSettings(styles: ButtonStyles) {
   }).join('\n')
 }
 
+export const colorTransition = 'motion-safe:transition-[color,background-color,border-color,box-shadow] motion-safe:duration-150 motion-safe:ease-out'
+export const insetStroke = 'inset-ring-(length:--border-width-action)'
+
 export const stateClasses = {
-  normal: 'bg-action-normal-fill/(--opacity-action-normal-fill) border-action-normal-stroke/(--opacity-action-normal-stroke) text-action-normal-ink/(--opacity-action-normal-ink)',
-  hover: 'bg-action-hover-fill/(--opacity-action-hover-fill) border-action-hover-stroke/(--opacity-action-hover-stroke) text-action-hover-ink/(--opacity-action-hover-ink)',
-  pressed: 'bg-action-pressed-fill/(--opacity-action-pressed-fill) border-action-pressed-stroke/(--opacity-action-pressed-stroke) text-action-pressed-ink/(--opacity-action-pressed-ink)',
+  normal: 'bg-action-normal-fill/(--opacity-action-normal-fill) border-action-normal-stroke/(--opacity-action-normal-stroke) inset-ring-action-normal-stroke/(--opacity-action-normal-stroke) text-action-normal-ink/(--opacity-action-normal-ink)',
+  hover: 'bg-action-hover-fill/(--opacity-action-hover-fill) border-action-hover-stroke/(--opacity-action-hover-stroke) inset-ring-action-hover-stroke/(--opacity-action-hover-stroke) text-action-hover-ink/(--opacity-action-hover-ink)',
+  pressed: 'bg-action-pressed-fill/(--opacity-action-pressed-fill) border-action-pressed-stroke/(--opacity-action-pressed-stroke) inset-ring-action-pressed-stroke/(--opacity-action-pressed-stroke) text-action-pressed-ink/(--opacity-action-pressed-ink)',
 } satisfies Record<State, string>
 
 // One set of tokens per variant. All sizes and interaction states share it.

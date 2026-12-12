@@ -43,17 +43,16 @@ export function color(tone: Tone) {
 
 export type ThemeTokens = Record<`--${'color' | 'border-width' | 'opacity'}-${string}`, string>
 
-export function controlBorderShade(dark: boolean): Tone['shade'] {
-  return dark ? '600' : '300'
-}
-
 export function themeVariables(theme: Theme, dark: boolean): ThemeTokens {
   return {
     '--color-page': color(theme.page),
     '--color-surface': color(theme.surface),
     '--color-content': color(theme.text),
-    '--color-control-border': color({ ...theme.text, shade: controlBorderShade(dark) }),
-    '--color-popup-border': dark ? color({ ...theme.text, shade: '800' }) : color(theme.border),
+    '--color-neutral-ink': color({ ...theme.text, shade: dark ? '200' : '700' }),
+    '--color-elevated': color({ ...theme.text, shade: dark ? '800' : '100' }),
+    '--color-accented': color({ ...theme.text, shade: dark ? '700' : '200' }),
+    '--color-control-border': color({ ...theme.text, shade: dark ? '700' : '300' }),
+    '--color-popup-border': color({ ...theme.text, shade: dark ? '800' : '200' }),
     '--color-muted': color(theme.muted),
     '--color-outline': color(theme.border),
     '--color-divider': color(theme.divider),

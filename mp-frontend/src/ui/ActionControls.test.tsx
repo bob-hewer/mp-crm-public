@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { createRef } from 'react'
 import { expect, it, vi } from 'vitest'
 import { ButtonControl, InputControl, ToggleControl } from './ActionControls'
+import { buttonTone } from './button-preview'
 import { ControlGroup } from './ControlGroup'
 import { defaultAppearance, iconClass, squareClass } from './control-appearance'
 
@@ -139,7 +140,7 @@ it.each(['outline', 'subtle'] as const)('keeps %s button borders independent of 
   const input = screen.getByRole('textbox').parentElement!.style
   for (const state of ['normal', 'hover', 'pressed']) {
     expect(button.getPropertyValue(`--color-action-${state}-stroke`)).toBe('var(--color-accent)')
-    expect(button.getPropertyValue(`--opacity-action-${state}-stroke`)).toBe('100%')
+    expect(button.getPropertyValue(`--opacity-action-${state}-stroke`)).toBe(variant === 'subtle' ? '25%' : '50%')
     expect(input.getPropertyValue(`--color-action-${state}-stroke`)).toBe('var(--color-stone-300)')
     expect(input.getPropertyValue(`--opacity-action-${state}-stroke`)).toBe('50%')
   }
@@ -161,22 +162,22 @@ it('toggles with a stable accessible name and ignores activation during loading'
   expect(toggle).toBeDisabled()
 })
 
-it.each([false, true])('joins segment borders at the field shade while preserving standalone colors in dark=%s', dark => {
+it.each([false, true])('keeps neutral and colored strokes consistent inside and outside groups in dark=%s', dark => {
   const subtle = { ...appearance, dark, variant: 'subtle' as const }
-  const teal = { ...subtle, tone: { palette: 'teal', shade: dark ? '500' : '700' } as const }
+  const teal = { ...subtle, tone: buttonTone(dark, 'teal') }
   render(<>
     <ControlGroup appearance={{ ...appearance, dark }} growIndex={0} label="Formula" segmentBorders>
       <InputControl appearance={appearance} label="Source" />
       <ButtonControl appearance={subtle} label="Choose" />
-      <ToggleControl label="Fx" pressed appearance={teal} />
+      <ToggleControl label="Fx" pressed appearance={subtle} activeTone={teal.tone} activeVariant="subtle" />
     </ControlGroup>
     <ButtonControl appearance={teal} label="Apply" />
   </>)
   const group = screen.getByRole('group', { name: 'Formula' })
-  expect(group).toHaveClass('border-0!')
+  expect(group).toHaveClass('border-0!', 'inset-ring-0!')
   expect(group).not.toHaveClass('[&_.control-frame]:border-0!')
   for (const button of within(group).getAllByRole('button')) {
-    expect(button.parentElement).toHaveClass('not-first:-ms-px')
+    expect(button.parentElement).toHaveClass('not-last:overflow-clip', 'not-last:[&>*]:-me-(--border-width-action)')
     expect(button.parentElement).not.toHaveClass('not-first:border-s')
     expect(button.style.getPropertyValue('--border-width-action')).toBe('1px')
   }
@@ -184,7 +185,16 @@ it.each([false, true])('joins segment borders at the field shade while preservin
     const stroke = (name: string) => screen.getByRole('button', { name }).style
       .getPropertyValue(`--color-action-${state}-stroke`)
     expect(stroke('Choose')).toBe('var(--color-control-border)')
-    expect(stroke('Fx')).toBe(`var(--color-teal-${dark ? '600' : '300'})`)
-    expect(stroke('Apply')).toBe('var(--color-accent)')
+    expect(stroke('Fx')).toBe('var(--color-accent)')
+    expect(stroke('Apply')).toBe(stroke('Fx'))
+    const choose = screen.getByRole('button', { name: 'Choose' }).style
+    expect(choose.getPropertyValue(`--opacity-action-${state}-stroke`)).toBe('100%')
+    expect(choose.getPropertyValue(`--color-action-${state}-ink`)).toBe('var(--color-neutral-ink)')
+    for (const name of ['Apply', 'Fx']) {
+      const button = screen.getByRole('button', { name }).style
+      expect(button.getPropertyValue('--color-accent')).toBe(`var(--color-teal-${dark ? '400' : '500'})`)
+      expect(button.getPropertyValue(`--opacity-action-${state}-stroke`)).toBe('25%')
+      expect(button.getPropertyValue(`--opacity-action-${state}-ink`)).toBe('100%')
+    }
   }
 })

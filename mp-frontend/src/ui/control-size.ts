@@ -40,6 +40,17 @@ export function controlSizeClasses(size: CompactSize, fontSize: CompactSize = si
   return [controlClasses[size], font, defaultIcons && descendantIcons[size]].filter(Boolean).join(' ')
 }
 
+// Keep the first line at the same offset after a wrap. Each renderer supplies
+// its own line height (native text or an inline row of badges).
+export const editorInset = 'py-[max(0px,(var(--spacing-editor-row)-1lh)/2)]'
+
+export function editorRowVariables(size: TextSize, physicalBorder: boolean): CSSProperties & Record<string, string> {
+  const height = `var(${controlTokens(size).height})`
+  return {
+    '--spacing-editor-row': physicalBorder ? `calc(${height} - 2 * var(--border-width-action))` : height,
+  }
+}
+
 export function controlTokens(size: TextSize) {
   return {
     height: `--spacing-control-${size}`,

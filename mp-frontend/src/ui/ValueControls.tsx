@@ -6,6 +6,7 @@ import { RadioGroup } from '@base-ui/react/radio-group'
 import { Switch } from '@base-ui/react/switch'
 import { IconCheck, IconMinus, IconPlus } from '@tabler/icons-react'
 import type { ComponentProps } from 'react'
+import { colorTransition } from './button-preview'
 import { useControlDisabled } from './ControlGroup'
 import { controlProps, iconClass, minimumHeight, type ControlAppearance } from './control-appearance'
 
@@ -25,7 +26,7 @@ type Numeric = Control & Pick<ComponentProps<typeof NumberField.Root>,
 export function NumberControl({ appearance, label, decrease, increase, ...props }: Numeric) {
   const frame = controlProps(appearance, 'input')
   const disabled = useControlDisabled(props.disabled)
-  const step = `inline-flex h-full cursor-pointer items-center rounded enabled:hover:bg-current/10 disabled:cursor-default
+  const step = `inline-flex h-full cursor-pointer items-center rounded ${colorTransition} enabled:hover:bg-current/10 disabled:cursor-default
     ${disabled ? '' : 'disabled:opacity-50'}`
   return (
     <NumberField.Root {...props} disabled={disabled}>

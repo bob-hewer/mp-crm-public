@@ -299,7 +299,7 @@ function OrderPreview({ locale }: { locale: 'ru' | 'en' }) {
             </section>
           </div>
           <section className={card}>
-            <OrderButtons preview={preview} styles={buttons[mode]} edit={row => {
+            <OrderButtons dark={dark} preview={preview} styles={buttons[mode]} edit={row => {
               choose(row)
               show('buttons')
               setOpen(true)

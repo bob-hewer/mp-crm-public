@@ -1,7 +1,7 @@
 import { Avatar } from '@base-ui/react/avatar'
 import { Button } from '@base-ui/react/button'
 import type { ComponentPropsWithoutRef, ComponentType, ReactNode } from 'react'
-import type { State, Variant } from './button-preview'
+import { colorTransition, type State, type Variant } from './button-preview'
 import { controlFrame, iconClass, type ControlAppearance } from './control-appearance'
 import { controlSizeClasses, controlSizes, type CompactSize } from './control-size'
 
@@ -47,7 +47,7 @@ export function Tag({
     const ActionButton = item.component ?? Button
     return (
       <ActionButton type="button" aria-label={item.label} onClick={item.onClick}
-        className={`relative z-1 inline-grid cursor-pointer place-items-center rounded-full hover:bg-current/15 active:bg-current/25
+        className={`relative z-1 inline-grid cursor-pointer place-items-center rounded-full ${colorTransition} hover:bg-current/15 active:bg-current/15
           before:absolute before:-inset-0.5 [&_svg]:size-full ${icon}`}>
         {item.icon}
       </ActionButton>
@@ -55,7 +55,7 @@ export function Tag({
   }
 
   return (
-    <span style={frame.style} className={`relative isolate max-w-full cursor-default justify-center align-middle whitespace-nowrap font-medium
+    <span style={frame.style} className={`tag-frame relative isolate max-w-full cursor-default justify-center align-middle whitespace-nowrap font-medium
       ${frame.className} ${controlSizeClasses(size, fontSize, false)}`}>
       {leadingAction && action(leadingAction)}
       {/* A separate hit area keeps both actions independent and avoids nesting buttons. */}

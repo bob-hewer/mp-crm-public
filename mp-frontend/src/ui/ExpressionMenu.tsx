@@ -25,7 +25,7 @@ function ExpressionPopup({ appearance, items, onPick, finalFocus }: MenuItems & 
         <Menu.Popup finalFocus={finalFocus} className={`${popup} outline-none`}>
           {items.map(item => item.kind === 'group' ? (
             <Menu.SubmenuRoot key={item.label}>
-              <Menu.SubmenuTrigger className={`${row} justify-between data-popup-open:bg-current/10`}>
+              <Menu.SubmenuTrigger className={`${row} justify-between data-popup-open:bg-elevated/50`}>
                 <span className="truncate">{item.label}</span>
                 <IconChevronRight aria-hidden className="shrink-0" />
               </Menu.SubmenuTrigger>

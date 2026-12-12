@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { controlSizeClasses, controlSizes, controlTokens, defaultControlScale, exportControlScale, scaleVariables } from './control-size'
+import { controlSizeClasses, controlSizes, controlTokens, defaultControlScale, editorRowVariables, exportControlScale, scaleVariables } from './control-size'
 
 function themeRoot() {
   const root = document.createElement('div').style
@@ -41,4 +41,12 @@ it.each(controlSizes)('combines all control dimensions and typography for %s', s
     `h-control-${size}`, `px-inset-${size}`, `gap-gutter-${size}`, `[&_svg]:size-icon-${size}`,
     size === 'md' ? 'text-base' : `text-${size}`,
   ]))
+})
+
+it('centers editor rows using the control height and only subtracts physical borders', () => {
+  for (const size of controlSizes) {
+    const height = `var(--spacing-control-${size})`
+    expect(editorRowVariables(size, false)['--spacing-editor-row']).toBe(height)
+    expect(editorRowVariables(size, true)['--spacing-editor-row']).toBe(`calc(${height} - 2 * var(--border-width-action))`)
+  }
 })

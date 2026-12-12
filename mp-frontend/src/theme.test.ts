@@ -28,7 +28,7 @@ it('resolves known tokens individually and ignores invalid or unknown values', (
   expect(settings.themes.dark.surface).toEqual({ palette: 'stone', shade: '900' })
   expect(settings.themes.light.surface.shade).toBe('white')
   expect(settings.buttons.dark.solid.states.hover.fill).toEqual({ color: 'text', alpha: 30 })
-  expect(settings.buttons.dark.solid.states.pressed.fill.alpha).toBe(80)
+  expect(settings.buttons.dark.solid.states.pressed.fill.alpha).toBe(75)
   expect(settings.buttons.dark.outline.radius).toBe('rounded-md')
   const values = themePreset(settings)
   expect(values).not.toHaveProperty('future.data')

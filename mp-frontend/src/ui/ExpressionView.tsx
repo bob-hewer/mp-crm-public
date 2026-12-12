@@ -1,6 +1,7 @@
 import { Fragment, useEffectEvent, useLayoutEffect, useRef, useState, type MouseEvent } from 'react'
 import type { editor } from 'monaco-editor/editor/editor.api.js'
 import { Tag } from './Tag'
+import { editorInset } from './control-size'
 import { buttonTone } from './button-preview'
 import { expressionTokens, type ExpressionItem, type ExpressionToken } from './expression'
 
@@ -127,7 +128,7 @@ function FoldedSource({ control, source, tokens, caret, dark, beginSelection }: 
   }
 
   return (
-    <div aria-hidden className="cursor-text whitespace-pre-wrap wrap-anywhere leading-(--spacing-control-sm)"
+    <div aria-hidden className={`${editorInset} cursor-text whitespace-pre-wrap wrap-anywhere leading-(--spacing-control-sm)`}
       onMouseDown={beginSelection} onMouseUp={select}>
       {tokens.map(({ start, end, palette, label }, index) => (
         <Fragment key={start}>

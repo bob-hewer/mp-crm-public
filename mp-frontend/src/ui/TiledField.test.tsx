@@ -72,13 +72,13 @@ it.each(['currency', 'contact'] as const)('shows %s separators only while the ti
   </>)
   const group = screen.getByRole('group', { name: 'Value' })
   const outer = fieldType === 'contact' ? group.parentElement!.closest('.control-frame')! : group
-  expect(outer).toHaveClass('rounded-md', 'overflow-clip', '[&_.control-frame]:rounded-none!')
+  expect(outer).toHaveClass('rounded-md', 'overflow-clip', '[&_.control-frame]:rounded-none!', '[&_.control-frame]:inset-ring-0!')
   const separator = group.children[1]
   function checkDividers(focused: boolean) {
     expect(separator).toHaveClass('not-first:border-s', focused ? 'border-control-border' : 'border-transparent')
     if (fieldType === 'contact') {
       expect(outer).toHaveClass('flex-col', 'bg-transparent!')
-      expect(outer.children[1]).toHaveClass('not-first:border-t', focused ? 'border-divider' : 'border-transparent')
+      expect(outer.children[1]).toHaveClass('not-first:border-t', focused ? 'border-control-border' : 'border-transparent')
       expect(group).toHaveClass('bg-transparent!')
       for (const input of screen.getAllByRole('textbox')) {
         expect(input.parentElement).toHaveClass(/not-focus-within:hover:bg-action-hover-fill/)
