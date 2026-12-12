@@ -6,19 +6,55 @@ A table needs a specific set of columns, a stable sort and the option to defer c
 
 | Browser | Integration | Result |
 | --- | --- | --- |
+| `GET /api/web/records` | `GET /api/v1/records` | [Readable objects and potential actions](#object-catalog-and-row-actions) |
+| `POST /api/web/records/{object}/capabilities` | `POST /api/v1/records/{object}/capabilities` | [Actions on the requested rows](#object-catalog-and-row-actions) |
 | `GET /api/web/records/{object}/schema` | `GET /api/v1/records/{object}/schema` | [Record schema for editors](#record-schema-for-editors) |
+| `GET /api/web/records/{object}/views` | `GET /api/v1/records/{object}/views` | [Saved views, favorites and the default selection](#saved-views) |
 | `POST /api/web/records/{object}/query` | `POST /api/v1/records/{object}/query` | A page or a count for one published object |
 | `GET /api/web/expressions/functions` | `GET /api/v1/expressions/functions` | Built-in function signatures and argument hints |
 | `POST /api/web/search` | `POST /api/v1/search` | A bounded list of title matches across visible objects |
 
-* The browser sends the session cookie. Every browser POST, including a read, also requires a trusted Origin (or same-origin Referer) and `X-CSRF-Token` from the session. The browser API rejects Authorization headers.
-* The integration sends `Authorization: Bearer <key>` with the `records:read` scope. The credential identifies its own API user. Browser cookies grant no access here.
+* The browser sends the session cookie. Every browser POST, PUT or DELETE, including a POST used for reading, also requires a trusted Origin (or same-origin Referer) and `X-CSRF-Token` from the session. The browser API rejects Authorization headers.
+* The integration sends `Authorization: Bearer <key>` with the `records:read` scope. Changes to saved views and preferences also require `records:write`. The credential identifies its own API user. Browser cookies grant no access here.
 * For queries and searches both adapters pass the authenticated identity to the same repository. [Object, row and attribute grants](ACL.md#go-record-api) apply on every call, including calls with a valid cursor. Hiding a column in a table is independent of permission to read it.
-* Omit query parameters and Idempotency-Key. Send GET without a body. For POST send one UTF-8 JSON object with `Content-Type: application/json`, up to 1 MiB. Property names are case-sensitive. Duplicate names, null options, unknown properties and trailing documents are rejected.
+* Omit Idempotency-Key for the operations in this guide. See [bulk commands](RECORDS.md#selecting-and-changing-multiple-records) for mutation retries. Only deletion of a saved view takes a query parameter. Send GET and DELETE without a body. For POST and PUT send one UTF-8 JSON object with `Content-Type: application/json`, up to 1 MiB. Property names are case-sensitive. Duplicate names, null options, unknown properties and trailing documents are rejected.
 
 The [v1 OpenAPI contract](../../mp-backend/internal/api/v1/openapi.json) defines the shared request and success schemas. The [browser generator](../ARCHITECTURE.md#browser-and-integration-api-contracts) uses these schemas and supplies the browser authentication and error contracts. Update both route tests and regenerate the browser description when adding a shared operation.
 
 Field calculations travel with [published field metadata](GO_METADATA.md#field-expression-programs). A query sends its filter with the ordinary query request. The server compiles the filter to SQL. No separate compilation request is needed for either operation.
+
+## Object catalog and row actions
+
+Start navigation with `GET /api/web/records` or `GET /api/v1/records`. Omit the trailing slash. The response includes readable objects in ascending object-key order. An example with a shortened revision follows.
+
+```json
+{
+  "revision": "41e5...",
+  "items": [
+    {"object": "Deal", "label": "Deals", "navigation": true, "actions": ["read", "create", "update", "archive"]},
+    {"object": "User", "navigation": false, "actions": ["read"]}
+  ]
+}
+```
+
+Use `object` as the stable key and as the fallback when the optional `label` is missing. Filter on `navigation` for the main menu. Objects such as User can still appear in relation controls. Load the [schema](#record-schema-for-editors) for each editor. The catalog does not contain field definitions or record counts.
+
+`actions` lists potential operations across all scopes. Use `create` for the new-record command. To render actions for visible rows, send `POST /records/{object}/capabilities` under either API prefix with `{"ids":["09aa57a3-82d0-468c-9091-95706e6c6d15"]}`. Supply 1–1,000 distinct record IDs and set `trash` to true only for the trash. A successful response looks like this.
+
+```json
+{
+  "revision": "41e5...",
+  "items": [
+    {"id": "09aa57a3-82d0-468c-9091-95706e6c6d15", "version": 5, "actions": ["read", "update"]}
+  ]
+}
+```
+
+Join by ID. The server orders by UUID and omits missing, unreadable and wrong-state rows. Hide actions for omitted rows. If the returned version differs from the displayed one, reload the row before editing it. Substituting a newer version into an old edit would overwrite concurrent work.
+
+Active rows can advertise `read`, `update`, `assign`, `relate`, `archive` and `delete`. Trash rows can advertise `read`, `restore` and `purge`. Assignment and relation changes also need the appropriate field and target grants. See [trash and restoration](RECORDS.md#trash-and-restoration) for dependency checks. Key scopes, account status and the current owner and group can narrow these actions. Each command checks authorization again.
+
+`revision` identifies the metadata publication shared with the object schema. Refresh after an identity, permissions, membership or publication change, after an ownership change and on an access error. Permissions can change at the same revision. Keep these responses private to the current identity.
 
 ## Record schema for editors
 
@@ -126,6 +162,72 @@ A JSON response can look like this. The example uses a placeholder cursor. Copy 
 For a deferred count send `{"filterText":"rank >= 2","countOnly":true}`. The example would return `{"items":[],"total":12}` if the selection has not changed. Omitting both count flags avoids a full count while scrolling.
 
 Follow `nextCursor` until absent, even on a short page. Restart from the beginning after changing the query or catalog. A cursor represents a position in the current ordering. Concurrent edits can move rows across that boundary between requests. Refresh by ID and version when reconciling changes. Separate page requests do not provide a frozen export snapshot.
+
+## Saved views
+
+A saved view holds the criteria for a repeatable selection and optional table settings for one object. Both APIs use the following paths under `/api/web` or `/api/v1`. Every operation requires read access to the object. A reader can manage personal views even when they cannot edit the records.
+
+| Method and path | Request | Success |
+| --- | --- | --- |
+| `GET /records/{object}/views` | No body | 200 with the available items and personal preferences |
+| `POST /records/{object}/views` | New definition | 201 with the saved item at version 1 |
+| `PUT /records/{object}/views/{id}` | Complete definition including the current `version` | 200 with the replacement and its incremented version |
+| `DELETE /records/{object}/views/{id}?version=2` | Current positive version in the URL | 204 with no body |
+| `PUT /records/{object}/views/preferences` | Complete personal preferences including their current `version` | 200 with the new preferences and incremented version |
+
+For example, the following request creates a personal view for Invoice.
+
+```json
+{
+  "name": "High priority",
+  "scope": "personal",
+  "filter": {"field":"rank","op":"gte","value":2},
+  "sort": [{"field":"rank","desc":true}],
+  "columns": [
+    {"field":"name","width":240,"pinned":"left"},
+    {"field":"rank","hidden":true}
+  ]
+}
+```
+
+* `name` and `scope` are required. Use a nonblank name of up to 128 Unicode code points. Identify items by UUID. Personal views belong to the authenticated user, including the independent user attached to an integration key. Even administrators cannot inspect another user's personal views. Only an administrator can create, edit or delete a `shared` view. Scope stays fixed. To publish a personal view, deliberately create a separate shared copy.
+* `filter` accepts the [JSON condition tree](QUERY_FILTERS_GO.md) for this object, including Fx. `sort` accepts up to five terms in [query format](#query-one-object). Both are optional. A filter-only preset can omit sort and columns. Keep one-off search, `filterText`, open-card references including `$source`, draft state, cursors and pagination outside the definition.
+* `columns` is optional. When supplied, list 1–1,000 distinct logical field keys in display order. Each entry requires `field`. Optional settings are `width` in CSS pixels from 40 to 4,096, `hidden` (default false), and `pinned` (`left` or `right`, omitted for an unpinned column). An omitted list leaves the current column layout to the client.
+* The encoded definition is limited to 64 KiB. Each object supports up to 100 personal views per user and 100 shared views. The saved item adds `id`, `version` and `editable`. Only send the definition and the current version on replacement. Omitted options are cleared.
+
+A list response can look like the following. The two versions have independent owners. Setting a shared view as a favorite leaves its definition unchanged.
+
+```json
+{
+  "items": [{
+    "id":"a45d5ad5-2362-4c8f-a691-501c310dda7d",
+    "version":3,
+    "editable":false,
+    "name":"Recent priorities",
+    "scope":"shared",
+    "filter":{"field":"rank","op":"gte","value":2}
+  }],
+  "preferences":{"version":0,"favorites":[]},
+  "canCreatePersonal":true,
+  "canCreateShared":false
+}
+```
+
+To select this view on the next visit and mark it as a favorite, PUT the following body to `/records/Invoice/views/preferences`.
+
+```json
+{
+  "version":0,
+  "favorites":["a45d5ad5-2362-4c8f-a691-501c310dda7d"],
+  "defaultId":"a45d5ad5-2362-4c8f-a691-501c310dda7d"
+}
+```
+
+Use version 0 for the first write. Thereafter use the returned version. Supply the entire ordered array of up to 200 distinct favorite IDs. An empty array clears favorites. Omit `defaultId` to clear the default. It can name any visible view of the same object, independently of favorites. Deleting a view removes its ID from affected preferences and increments their versions in the same transaction. On HTTP 409, reload the list and reconcile edits before retrying. Check the per-scope limit when creation conflicts.
+
+To apply a view, copy its `filter` and `sort` into the ordinary query request. Derive `fields` from visible columns and add other fields the renderer needs. For the creation example the resulting body is the one in [Query one object](#query-one-object). Start a new page sequence after a selection change. The server never applies a default implicitly to queries, exports or writes.
+
+A shared view publishes its name and literal criteria to eligible readers. Avoid putting private text in these settings. The [repository](../../mp-backend/internal/postgres/views_access.go) validates the definition on save and again for each list reader against the current catalog and permissions. This includes hidden columns, every predicate branch, sort keys and row access to literal relation IDs. If a dependency is inaccessible or invalid, the entire item and its preference references are withheld. Refresh on schema or permission changes. If an active selection disappears, ask the user to select another before fetching more rows. Silently dropping a predicate could return a much broader selection. Record queries still enforce row and attribute grants independently.
 
 ## Relation candidates
 
@@ -284,7 +386,7 @@ Use the error code for decisions and a localized explanation for the user. A 400
 | 401 | Invalid credential. Reauthenticate with the credential for the chosen API. |
 | 403 | Insufficient access or browser origin/CSRF failure. Check the caller and the request context. |
 | 404 / 405 | Unknown resource or unsupported method. Check the route and object key. |
-| 409 | The source draft revision changed or an existing member of the draft graph has a version conflict. |
+| 409 | A source draft or graph member changed, a saved view or preferences version is stale, or creation would exceed the saved view limit. |
 | 413 | Request, projected row, continuation or search results exceed a size limit. Reduce the body, projection, size of sort values or global result limit as applicable. Fields are never silently truncated. |
 | 415 | Expected application/json input, even when requesting NDJSON output. |
 | 503 | Authentication or record storage unavailable. Retry once service is restored. |

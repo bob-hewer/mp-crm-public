@@ -11,10 +11,11 @@ import (
 )
 
 type ruleBefore struct {
-	rule    expressions.FieldRules
-	values  map[string]any
-	links   []records.Ref
-	matches map[*expressions.Predicate]bool
+	restoring bool
+	rule      expressions.FieldRules
+	values    map[string]any
+	links     []records.Ref
+	matches   map[*expressions.Predicate]bool
 }
 
 type ruleBaseline map[endpoint]ruleBefore
@@ -167,6 +168,11 @@ func (in *ruleInputs) validateField(ep endpoint, before ruleBefore, selected map
 				}
 			}
 		}
+	}
+	// Reactivation checks today's requirements, validation and relation
+	// predicates. Existing values weren't edited or picked from an option list.
+	if before.restoring {
+		changed = false
 	}
 	// A blur may leave other mandatory fields incomplete. Save always checks
 	// every rule against the final state, including omitted persisted inputs.

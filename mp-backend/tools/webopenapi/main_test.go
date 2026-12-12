@@ -37,7 +37,7 @@ func TestWebContract(t *testing.T) {
 	if !strings.Contains(dump(op("/records/{object}/drafts/{id}/save", "post")), "SaveDraft") || !strings.Contains(dump(op("/admin/acl/{object}", "put")["requestBody"]), "ObjectPolicy") {
 		t.Fatal("missing mutation schemas")
 	}
-	for _, path := range []string{"/records/{object}/query", "/search"} {
+	for _, path := range []string{"/records/{object}/query", "/search", "/records/{object}/bulk", "/records/{object}/selections", "/records/{object}/capabilities", "/records/{object}/trash/{id}/purge", "/records/{object}/views"} {
 		if paths["/api/web"+path] == nil {
 			t.Fatalf("missing %s", path)
 		}
@@ -53,7 +53,7 @@ func TestWebContract(t *testing.T) {
 	if err := json.Unmarshal(raw, &public); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"QueryFilter", "RecordAttributeDescription"} {
+	for _, name := range []string{"QueryFilter", "RecordAttributeDescription", "DraftPreview", "ObjectCatalog", "RowCapabilities", "BatchCommand", "BatchResult", "RecordSelection", "TrashPage", "ViewList", "SavedView", "ViewPreferences"} {
 		if schemas[name] == nil || dump(schemas[name]) != dump(public.Components.Schemas[name]) {
 			t.Fatalf("browser and public schemas diverge for %s", name)
 		}

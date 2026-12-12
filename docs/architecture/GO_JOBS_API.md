@@ -2,6 +2,8 @@
 
 These routes live under `/api/web` on the Go daemon. The browser sends its CRM session cookie. Mutating requests also require a trusted Origin or Referer and the session’s `X-CSRF-Token`. The web router rejects bearer credentials. The versioned integration API does not publish these routes. The examples below assume the installation has published an `Invoice` object with a writable `name` field.
 
+For a batch update, archive, deletion, restoration or purge use the [record batch routes](RECORDS.md#selecting-and-changing-multiple-records) on either API. Keep the returned `jobId`. The owner list for imports and exports excludes these changes.
+
 ## Operating the queues
 
 The published `admin/jobs` resource has `read` and `update` actions. GET requests require `read`. Creating, updating and deleting settings require `update`. The two grants are independent. The factory grants neither to the General role. A human with the administrative bypass or the corresponding delegated grant can use the settings endpoints. The server checks the current grant again inside the database transaction that performs the operation.

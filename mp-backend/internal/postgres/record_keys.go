@@ -167,7 +167,7 @@ func (t *recordTx) authorizeRecord(object, action string) error {
 	switch action {
 	case "read", "list":
 		scope = iam.RecordReadScope
-	case "create", "update", "delete", "draft", "link", "unlink", "relate", "assign":
+	case "create", "update", "delete", "archive", "restore", "draft", "link", "unlink", "relate", "assign":
 		scope = iam.RecordWriteScope
 	default:
 		return records.ErrForbidden

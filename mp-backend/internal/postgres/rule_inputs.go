@@ -33,16 +33,14 @@ func (in *ruleInputs) load(refs []records.Ref) error {
 			continue
 		}
 		if in.draft != nil {
-			if rec, ok := in.draft.Lookup(ref); ok {
+			if rec, ok := in.draft.Lookup(ref); ok && rec.IsDraft() {
 				mask, _, err := in.t.draftReadScope(in.draft, rec)
 				if err != nil {
 					return err
 				}
 				in.masks[ref] = mask
-				if rec.IsDraft() {
-					in.values[ref] = rec.Current()
-					continue
-				}
+				in.values[ref] = rec.Current()
+				continue
 			}
 		}
 		if pending[ref.Object] == nil {
@@ -51,14 +49,17 @@ func (in *ruleInputs) load(refs []records.Ref) error {
 		pending[ref.Object][ref.ID] = true
 	}
 	for _, object := range sortedKeys(pending) {
-		rows, err := in.t.readMany(object, sortedKeys(pending[object]))
+		// Read and authorize tracked existing nodes with the rest of the
+		// object batch. Their projected versions fence the pending edits.
+		ids := sortedKeys(pending[object])
+		rows, err := in.t.readMany(object, ids)
 		if err != nil {
 			return err
 		}
 		if len(rows) != len(pending[object]) {
 			return records.ErrForbidden
 		}
-		masks, err := in.t.readableTrackedRows(object, sortedKeys(pending[object]))
+		masks, err := in.t.readableTrackedRows(object, ids)
 		if err != nil {
 			return err
 		}
@@ -67,6 +68,9 @@ func (in *ruleInputs) load(refs []records.Ref) error {
 			in.masks[ref] = masks[row.ID]
 			if in.draft != nil {
 				if rec, ok := in.draft.Lookup(ref); ok {
+					if rec.Version() != row.Version {
+						return records.ErrVersionConflict
+					}
 					maps.Copy(row.Values, rec.Assignments())
 				}
 			}
@@ -99,9 +103,20 @@ func (in *ruleInputs) links(ref records.Ref, field string) ([]records.Ref, error
 			return nil, records.ErrForbidden
 		}
 	}
-	refs, err := in.t.members(ref, field)
-	if err != nil {
-		return nil, err
+	// A new node has no stored baseline. Even a colliding UUID cannot
+	// inherit links from an existing row during a private preview.
+	var refs []records.Ref
+	var err error
+	var fresh bool
+	if in.draft != nil {
+		rec, tracked := in.draft.Lookup(ref)
+		fresh = tracked && rec.IsDraft()
+	}
+	if !fresh {
+		refs, err = in.t.members(ref, field)
+		if err != nil {
+			return nil, err
+		}
 	}
 	if in.draft != nil {
 		refs, err = in.draft.LinksFrom(ref, field, refs)

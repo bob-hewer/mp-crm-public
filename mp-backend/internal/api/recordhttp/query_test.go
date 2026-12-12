@@ -137,7 +137,7 @@ type queryDraftStore struct {
 	ref   records.Ref
 }
 
-func (d *queryDraftStore) Get(_ context.Context, p iam.Principal, ref records.Ref) (records.DraftView, error) {
+func (d *queryDraftStore) QueryInput(_ context.Context, p iam.Principal, ref records.Ref) (records.DraftView, error) {
 	d.actor, d.ref = p, ref
 	return d.view, nil
 }

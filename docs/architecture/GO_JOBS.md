@@ -11,7 +11,7 @@ A group selects which work can run and when it is eligible. A queue is a service
 | `workflows` | 2 | Immediate | Reserved for workflow and automation execution |
 | `webhooks` | 1 | Immediate | Reserved for webhook delivery |
 | `mail` | 1 | Every five minutes, UTC | Reserved for mailbox polling |
-| `bulk` | 1 | Immediate | Record import and export |
+| `bulk` | 1 | Immediate | Record import, export and batch changes |
 | `storage` | 1 | Immediate | Recovery of missing or corrupt file copies |
 
 Multiple jobs can wait for the same group. The dispatcher takes a free queue from that group and gives preference to groups that have waited longest since their last dispatch. Additional queues allow more jobs from one group to run concurrently, subject to a daemon-wide limit. Producers supply a group and handler kind. No producer or administrator assigns individual jobs to queue IDs. Pending work survives a restart even in immediate mode.
@@ -37,6 +37,8 @@ Expressions use five cron fields with minute precision and a separate IANA time 
 5. Transient errors back off from five seconds to five minutes. Ordinary jobs fail after eight unsuccessful attempts at the same step. If a worker repeatedly disappears before it can record a failure, the next valid claim closes the exhausted job. A permanent rejection ends the run immediately. Successful checkpoints reset the step attempt count. [Storage repair](GO_STORAGE.md#replication-and-recovery) keeps retrying, including after the separate hour-old incident warning. Queue inspection exposes safe failure codes and times. Provider errors and input data stay out of administrative summaries.
 
 ## Bulk records
+
+The [record batch worker](../../mp-backend/internal/postgres/records_batch_job.go) handles `record_batch` submissions from the [record APIs](RECORDS.md#selecting-and-changing-multiple-records). Each step locks the current lease and checks the metadata digest, originating account, live credential scopes and record permissions. The record changes and the processed count commit together. A lost lease cannot advance the same page twice. The job owns its selection from submission through completion, including after the original token expires. Terminal cleanup drops the selection and submitted values while retaining the summary for polling. Unclaimed expired selections are reclaimed in bounded groups on later selection requests.
 
 An import accepts a bounded JSON request or a streamed NDJSON source of up to 100 MiB. The server validates the stream in a private temporary file before atomically queuing the complete input. No database connection is held while a browser sends the stream. The worker reads one stored input page at a time.
 

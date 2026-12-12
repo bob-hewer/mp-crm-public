@@ -1,0 +1,250 @@
+package postgres
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"slices"
+
+	"github.com/jackc/pgx/v5"
+
+	"mpcrm/internal/core/records"
+	"mpcrm/internal/iam"
+)
+
+var _ records.ViewRepository = (*RecordRepository)(nil)
+
+func (r *RecordRepository) Views(ctx context.Context, p iam.Principal, object string) (records.ViewList, error) {
+	var list records.ViewList
+	err := r.run(ctx, p, func(t *recordTx) error {
+		write, err := t.readWithWriteScope(object)
+		if err != nil {
+			return err
+		}
+		list.CanCreatePersonal = write
+		list.CanCreateShared = write && t.decisions[object].Admin
+		list.Items, err = t.listViews(object, write, nil)
+		if err != nil {
+			return err
+		}
+		prefs := records.ViewPreferences{Favorites: []string{}}
+		err = t.QueryRow(ctx, "SELECT version,favorites::text[],coalesce(default_id::text,'') FROM "+viewPreferences+" WHERE object_key=$1 AND user_id=$2", object, p.SubjectID).Scan(&prefs.Version, &prefs.Favorites, &prefs.DefaultID)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		// Revoked access must also hide references from preferences.
+		visible := viewIDs(list.Items)
+		if !visible[prefs.DefaultID] {
+			prefs.DefaultID = ""
+		}
+		prefs.Favorites = slices.DeleteFunc(prefs.Favorites, func(id string) bool { return !visible[id] })
+		list.Preferences = prefs
+		return nil
+	})
+	if err != nil {
+		return records.ViewList{}, err
+	}
+	return list, nil
+}
+
+func viewIDs(items []records.SavedView) map[string]bool {
+	ids := make(map[string]bool, len(items))
+	for _, item := range items {
+		ids[item.ID] = true
+	}
+	return ids
+}
+
+func (t *recordTx) listViews(object string, write bool, ids []string) ([]records.SavedView, error) {
+	stmt := "SELECT id::text,version,owner_id IS NULL,spec FROM " + savedViews + " WHERE object_key=$1 AND (owner_id=$2 OR owner_id IS NULL)"
+	args := []any{object, t.actor.SubjectID}
+	if ids != nil {
+		stmt += " AND id=ANY($3::text[]::uuid[])"
+		args = append(args, ids)
+	}
+	rows, err := t.Query(t.ctx, stmt+" ORDER BY id", args...)
+	if err != nil {
+		return nil, err
+	}
+	var id string
+	var shared bool
+	var version int64
+	var raw []byte
+	var items []records.SavedView
+	_, err = pgx.ForEachRow(rows, []any{&id, &version, &shared, &raw}, func() error {
+		view := records.SavedView{ID: id, Version: version, Editable: write && (!shared || t.decisions[object].Admin)}
+		if err := json.Unmarshal(raw, &view.ViewSpec); err != nil || shared != (view.Scope == records.SharedView) {
+			return records.ErrUnavailable
+		}
+		items = append(items, view)
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return t.visibleViews(object, items)
+}
+
+func (r *RecordRepository) CreateView(ctx context.Context, p iam.Principal, object string, spec records.ViewSpec) (records.SavedView, error) {
+	return r.saveView(ctx, p, object, "", 0, spec)
+}
+
+func (r *RecordRepository) ReplaceView(ctx context.Context, p iam.Principal, object, id string, version int64, spec records.ViewSpec) (records.SavedView, error) {
+	if !records.ValidID(id) || version < 1 {
+		return records.SavedView{}, records.ErrInvalid
+	}
+	return r.saveView(ctx, p, object, id, version, spec)
+}
+
+// Scope and ownership are immutable. Creating a shared copy is a separate
+// operation, so editing another administrator's view cannot privatize it.
+func (r *RecordRepository) saveView(ctx context.Context, p iam.Principal, object, id string, version int64, spec records.ViewSpec) (records.SavedView, error) {
+	view := records.SavedView{ID: id, Version: version, ViewSpec: spec, Editable: true}
+	data, err := json.Marshal(spec)
+	if err != nil || len(data) > 65536 {
+		return records.SavedView{}, records.ErrInvalid
+	}
+	err = r.runMutation(ctx, p, object, func(t *recordTx) error {
+		write, err := t.readWithWriteScope(object)
+		if err != nil {
+			return err
+		}
+		if !write || spec.Scope == records.SharedView && !t.decisions[object].Admin {
+			return records.ErrForbidden
+		}
+		if id != "" {
+			shared, err := t.lockView(object, id, version)
+			if err != nil {
+				return err
+			}
+			if shared != (spec.Scope == records.SharedView) {
+				return records.ErrInvalid
+			}
+		}
+		valid, err := t.visibleViews(object, []records.SavedView{view})
+		if err != nil {
+			return err
+		}
+		if len(valid) == 0 {
+			return records.ErrInvalid
+		}
+		if id != "" {
+			return t.QueryRow(ctx, "UPDATE "+savedViews+" SET version=version+1,spec=$2 WHERE id=$1 RETURNING version", id, data).Scan(&view.Version)
+		}
+		var owner *string
+		if spec.Scope == records.PersonalView {
+			owner = &p.SubjectID
+		}
+		// The SERIALIZABLE predicate read enforces the limit across creators.
+		err = t.QueryRow(ctx, `INSERT INTO `+savedViews+`(object_key,owner_id,version,spec)
+ SELECT $1,$2,1,$3 WHERE (SELECT count(*) FROM `+savedViews+`
+ WHERE object_key=$1 AND owner_id IS NOT DISTINCT FROM $2::uuid)<$4
+ RETURNING id::text,version`, object, owner, data, records.MaxViewsPerScope).Scan(&view.ID, &view.Version)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return records.ErrConflict
+		}
+		return err
+	})
+	if err != nil {
+		return records.SavedView{}, err
+	}
+	return view, nil
+}
+
+func (t *recordTx) lockView(object, id string, version int64) (bool, error) {
+	var shared bool
+	var current int64
+	err := t.QueryRow(t.ctx, "SELECT owner_id IS NULL,version FROM "+savedViews+" WHERE object_key=$1 AND id=$2 AND (owner_id=$3 OR owner_id IS NULL) FOR UPDATE", object, id, t.actor.SubjectID).Scan(&shared, &current)
+	if err != nil {
+		return false, err
+	}
+	if shared && !t.decisions[object].Admin {
+		return false, records.ErrForbidden
+	}
+	if version != current {
+		return false, records.ErrVersionConflict
+	}
+	return shared, nil
+}
+
+func (r *RecordRepository) DeleteView(ctx context.Context, p iam.Principal, object, id string, version int64) error {
+	if !records.ValidID(id) || version < 1 {
+		return records.ErrInvalid
+	}
+	return r.runMutation(ctx, p, object, func(t *recordTx) error {
+		write, err := t.readWithWriteScope(object)
+		if err != nil {
+			return err
+		}
+		if !write {
+			return records.ErrForbidden
+		}
+		if _, err := t.lockView(object, id, version); err != nil {
+			return err
+		}
+		if _, err := t.Exec(ctx, "DELETE FROM "+savedViews+" WHERE id=$1", id); err != nil {
+			return err
+		}
+		// Invalidate just the readers whose personal choices changed.
+		_, err = t.Exec(ctx, `UPDATE `+viewPreferences+` SET version=version+1,
+ favorites=array_remove(favorites,$2::uuid),default_id=nullif(default_id,$2::uuid)
+ WHERE object_key=$1 AND (default_id=$2 OR $2=ANY(favorites))`, object, id)
+		return err
+	})
+}
+
+func (r *RecordRepository) SetViewPreferences(ctx context.Context, p iam.Principal, object string, prefs records.ViewPreferences) (records.ViewPreferences, error) {
+	if err := prefs.Validate(); err != nil {
+		return records.ViewPreferences{}, err
+	}
+	err := r.runMutation(ctx, p, object, func(t *recordTx) error {
+		write, err := t.readWithWriteScope(object)
+		if err != nil {
+			return err
+		}
+		if !write {
+			return records.ErrForbidden
+		}
+		if prefs.DefaultID != "" || len(prefs.Favorites) > 0 {
+			// A preferences change only needs to authorize referenced views.
+			ids := prefs.Favorites
+			if prefs.DefaultID != "" {
+				ids = append(slices.Clone(ids), prefs.DefaultID)
+			}
+			items, err := t.listViews(object, write, ids)
+			if err != nil {
+				return err
+			}
+			visible := viewIDs(items)
+			if prefs.DefaultID != "" && !visible[prefs.DefaultID] {
+				return records.ErrInvalid
+			}
+			for _, id := range prefs.Favorites {
+				if !visible[id] {
+					return records.ErrInvalid
+				}
+			}
+		}
+		args := []any{object, p.SubjectID, prefs.Favorites, prefs.DefaultID}
+		stmt := `INSERT INTO ` + viewPreferences + `(object_key,user_id,version,favorites,default_id)
+ VALUES($1,$2,1,$3::text[]::uuid[],nullif($4,'')::uuid) ON CONFLICT DO NOTHING`
+		if prefs.Version > 0 {
+			stmt = `UPDATE ` + viewPreferences + ` SET version=version+1,favorites=$3::text[]::uuid[],default_id=nullif($4,'')::uuid
+ WHERE object_key=$1 AND user_id=$2 AND version=$5`
+			args = append(args, prefs.Version)
+		}
+		tag, err := t.Exec(ctx, stmt, args...)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() != 1 {
+			return records.ErrVersionConflict
+		}
+		return nil
+	})
+	if err != nil {
+		return records.ViewPreferences{}, err
+	}
+	prefs.Version++
+	return prefs, nil
+}

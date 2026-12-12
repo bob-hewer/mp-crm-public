@@ -38,7 +38,7 @@ func (t *recordTx) sourceGraph(s *records.QuerySource) (*records.Graph, error) {
 	if d.ID != s.ID || d.Revision != s.DraftRevision || d.Revision <= 0 || len(d.Conflicts) > 0 {
 		return nil, records.ErrVersionConflict
 	}
-	input, err := t.normalizedDraftGraph(records.Node{ID: s.ID, Object: s.Object, Values: d.Values}, d.Related)
+	input, _, err := t.normalizedDraftGraph(records.Node{ID: s.ID, Object: s.Object, Values: d.Values}, d.Related)
 	if err != nil {
 		return nil, err
 	}

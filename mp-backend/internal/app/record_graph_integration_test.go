@@ -216,10 +216,20 @@ func checkNumericQuery(t *testing.T, client recordHTTPFixture) {
 	t.Helper()
 	type body = map[string]any
 	path := client.recordsPath("LineItem")
+	var initial records.DraftView
+	client.call("POST", path+"/drafts", nil, 201, &initial)
+	if len(initial.Preview) != 1 || initial.Preview[0].Values["qty"] != float64(1) || len(initial.Values) != 0 {
+		t.Fatalf("%s initial defaults: %+v", path, initial)
+	}
+	draftPath := path + "/drafts/" + initial.ID
 	var draft records.DraftView
-	client.call("POST", path+"/drafts", nil, 201, &draft)
-	draftPath := path + "/drafts/" + draft.ID
-	client.call("PATCH", draftPath, body{"revision": draft.Revision, "values": body{"limit": 8}}, 200, &draft)
+	client.call("PATCH", draftPath, body{"revision": initial.Revision, "values": body{"limit": 8, "name": "Preview", "qty": 2, "price": "5.25"}}, 200, &draft)
+	var restored records.DraftView
+	client.call("GET", draftPath, nil, 200, &restored)
+	wantPreview := []records.DraftResult{{Object: "LineItem", ID: draft.ID, Values: body{"total": "10.5", "display": "Line Preview"}}}
+	if !reflect.DeepEqual(draft.Preview, wantPreview) || !reflect.DeepEqual(restored.Preview, wantPreview) || len(restored.Values) != 4 {
+		t.Fatalf("%s draft preview: %+v restored: %+v", path, draft, restored)
+	}
 	if v := draft.RuleStates["choice"].Visible; v == nil || *v {
 		t.Fatalf("expected hidden choice on draft: %+v", draft.RuleStates)
 	}
@@ -368,10 +378,11 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 	web.call("GET", manager, nil, 200, &catalog)
 	type objectMap = map[string]any
 	web.call("POST", manager, objectMap{"revision": catalog.Revision, "objects": map[string]json.RawMessage{
-		"LineItem": json.RawMessage(`{"relations":{"parent":{"targets":["Tag","Team"]},"choice":{"targets":["Tag"]}},"fields":{"parent":{"type":"parent"},"choice":{"type":"relation","settings":{"rules":{"visible":[{"field":"limit","op":"eq","value":8}]}}},"qty":{"type":"integer"},"price":{"type":"decimal"},"used":{"type":"integer"},"limit":{"type":"integer"},"total":{"type":"expression","settings":{"materialized":true,"expressionTemplate":{"source":"{qty} * {price}"}}},"display":{"type":"expression","settings":{"expressionTemplate":{"source":"Line {name}"}}}}}`),
-		"Team":     json.RawMessage(`{"fields":{"tickets":{"type":"relation_many"}},"relations":{"tickets":{"targets":["Ticket"],"inverseOf":"team"}}}`),
-		"Ticket":   json.RawMessage(`{"fields":{"budget":{"type":"currency"},"team":{"type":"relation"},"tags":{"type":"relation_many"}},"relations":{"team":{"targets":["Team"]},"tags":{"targets":["Tag"]}}}`),
-		"Tag":      json.RawMessage(`{"fields":{"code":{"type":"short_text","settings":{"unique":true}},"tickets":{"type":"relation_many"}},"relations":{"tickets":{"targets":["Ticket"],"inverseOf":"tags"}}}`),
+		"LineItem":  json.RawMessage(`{"relations":{"parent":{"targets":["Tag","Team"]},"choice":{"targets":["Tag"]}},"fields":{"parent":{"type":"parent"},"choice":{"type":"relation","settings":{"rules":{"visible":[{"field":"limit","op":"eq","value":8}]}}},"qty":{"type":"integer","settings":{"defaultValue":1}},"price":{"type":"decimal"},"used":{"type":"integer"},"limit":{"type":"integer"},"total":{"type":"expression","settings":{"materialized":true,"expressionTemplate":{"source":"{qty} * {price}"}}},"display":{"type":"expression","settings":{"expressionTemplate":{"source":"Line {name}"}}}}}`),
+		"BatchItem": json.RawMessage(`{"fields":{}}`),
+		"Team":      json.RawMessage(`{"fields":{"tickets":{"type":"relation_many"}},"relations":{"tickets":{"targets":["Ticket"],"inverseOf":"team"}}}`),
+		"Ticket":    json.RawMessage(`{"fields":{"budget":{"type":"currency"},"team":{"type":"relation"},"tags":{"type":"relation_many"}},"relations":{"team":{"targets":["Team"]},"tags":{"targets":["Tag"]}}}`),
+		"Tag":       json.RawMessage(`{"fields":{"code":{"type":"short_text","settings":{"unique":true}},"tickets":{"type":"relation_many"}},"relations":{"tickets":{"targets":["Ticket"],"inverseOf":"tags"}}}`),
 	}}, 200, nil)
 	for _, object := range []string{"Team", "Ticket", "Tag"} {
 		raw, err := os.ReadFile(filepath.Join(directory, "acl", "objects", object+".json"))
@@ -456,6 +467,8 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 	}
 	checkNumericQuery(t, web)
 	checkNumericQuery(t, public)
+	checkRecordActions(t, web)
+	checkRecordActions(t, public)
 	checkQueryDraftSource(t, web, public, otherTag)
 	checkQueryDraftSource(t, public, web, otherTag)
 	public.call("DELETE", fmt.Sprintf("%s/%s?version=%d", public.recordsPath("Tag"), otherTag.ID, otherTag.Version), nil, 404, nil)

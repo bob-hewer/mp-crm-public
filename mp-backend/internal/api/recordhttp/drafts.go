@@ -15,6 +15,7 @@ import (
 type DraftService interface {
 	Open(context.Context, iam.Principal, string, string) (records.DraftView, error)
 	Get(context.Context, iam.Principal, records.Ref) (records.DraftView, error)
+	QueryInput(context.Context, iam.Principal, records.Ref) (records.DraftView, error)
 	Patch(context.Context, iam.Principal, records.Ref, int64, records.DraftPatch) (records.DraftView, error)
 	Discard(context.Context, iam.Principal, records.Ref, int64) error
 	Save(context.Context, iam.Principal, records.Ref, int64) (records.Row, error)

@@ -69,6 +69,19 @@ func TestOpenAPIDescribesEveryPublicOperation(t *testing.T) {
 	specs := map[string]map[string][]string{
 		"/api/v1/expressions/functions":        {"get": {"200", "ExpressionFunctions", ""}},
 		collection + "/schema":                 {"get": {"200", "RecordSchema", ""}},
+		"/api/v1/records":                      {"get": {"200", "ObjectCatalog", ""}},
+		collection + "/capabilities":           {"post": {"200", "RowCapabilities", "CapabilityRequest"}},
+		collection + "/selections":             {"post": {"201", "RecordSelection", "SelectionRequest"}},
+		collection + "/bulk":                   {"post": {"200", "BatchResult", "BatchCommand"}},
+		collection + "/bulk/{id}":              {"get": {"200", "BatchResult", ""}},
+		collection + "/trash":                  {"get": {"200", "TrashPage", ""}},
+		collection + "/trash/{id}":             {"get": {"200", "TrashedRow", ""}},
+		collection + "/trash/{id}/restore":     {"post": {"200", "Record", "LifecycleCommand"}},
+		collection + "/trash/{id}/purge":       {"post": {"204", "", "PurgeCommand"}},
+		collection + "/{id}/archive":           {"post": {"204", "", "LifecycleCommand"}},
+		collection + "/views":                  {"get": {"200", "ViewList", ""}, "post": {"201", "SavedView", "ViewSpec"}},
+		collection + "/views/{id}":             {"put": {"200", "SavedView", "ReplaceView"}, "delete": {"204", "", ""}},
+		collection + "/views/preferences":      {"put": {"200", "ViewPreferences", "ViewPreferences"}},
 		collection + "/query":                  {"post": {"200", "QueryPage", "RecordQuery"}},
 		"/api/v1/search":                       {"post": {"200", "SearchPage", "RecordSearch"}},
 		"/api/v1/storage/{purpose}":            {"post": {"201", "StoredFile", "binary"}},
@@ -130,6 +143,9 @@ func TestOpenAPIDescribesEveryPublicOperation(t *testing.T) {
 				t.Errorf("unexpected draft parameters for %s %s", method, path)
 			}
 		}
+	}
+	if objectAt(t, paths, collection+"/bulk", "post", "responses", "201")["$ref"] != "#/components/responses/BatchResult" {
+		t.Fatal("missing chunked job response")
 	}
 	targets := objectAt(t, paths, collection+"/{id}/relations/{field}/{targetObject}/{targetId}")
 	for _, method := range []string{"put", "delete"} {

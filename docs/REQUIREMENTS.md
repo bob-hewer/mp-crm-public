@@ -54,9 +54,17 @@ A caller must be able to request selected fields, search titles, filter and sort
 
 A user must be able to combine nested conditions, compare a candidate with a saved card or a private draft, and test membership in the visible values of a related collection in either direction. A comparison can use compatible typed expressions on either or both sides without changing the enclosing group. Users can filter and sort by readable stored and virtual calculations and take the earliest or latest value of a date or datetime collection. Field definitions retain their formula or template source in metadata. The catalog must derive the result type, dependencies and operations during publication without sending records. An authorized client reads this program with the field description. Query filters are evaluated on the server. The editor must be able to discover supported functions, ordered argument hints, accepted kinds and literal bounds. Users must be able to distinguish related record counts, present values, distinct values and missing values. The [filter language](architecture/QUERY_FILTERS_GO.md) defines supported operations, compatible inputs and the distinction between empty and inaccessible values.
 
+The client must be able to discover [readable objects and available actions](architecture/QUERY_API_GO.md#object-catalog-and-row-actions) and apply [personal and shared views](architecture/QUERY_API_GO.md#saved-views). A view must preserve its criteria and respect the current reader's permissions. Losing access to a filter input must never silently broaden the selection.
+
+### Editing and selecting records in the Go backend
+
+A new record or related node must receive [configured defaults](architecture/FIELD_VALUES_GO.md#creation-defaults) for omitted inputs. Explicit clearing must preserve an empty value where allowed and report an error for a required field. A [draft](architecture/CALCULATIONS.md#private-draft-results) must expose authorized calculations for the proposed graph separately from user edits. Preview must leave persisted records untouched.
+
+Users with the corresponding permissions must be able to inspect the [trash](architecture/RECORDS.md#trash-and-restoration) and restore records. Permanent deletion requires explicit administrator confirmation. A user must be able to change an explicit set of versioned records or [all matching records](architecture/RECORDS.md#selecting-and-changing-multiple-records) from a fixed selection. The user must know before submission whether a failure rolls back the entire command or can leave earlier pages committed.
+
 ### Background execution in the Go backend
 
-Administrators must be able to inspect queue groups, add capacity without routing individual jobs and configure immediate or scheduled release for a group. Recurring jobs must use their group's existing queues. Accepted work, its owner and progress must survive a daemon restart. Ordinary record reads and writes remain synchronous. Import and export must process bounded batches under the initiating user's current record permissions. See [Go background jobs](architecture/GO_JOBS.md).
+Administrators must be able to inspect queue groups, add capacity without routing individual jobs and configure immediate or scheduled release for a group. Recurring jobs must use their group's existing queues. Accepted work, its owner and progress must survive a daemon restart. Ordinary record reads and writes remain synchronous. Import, export and explicitly requested background changes must process bounded batches under the initiating user's current record permissions. See [Go background jobs](architecture/GO_JOBS.md).
 
 ### File storage in the Go backend
 

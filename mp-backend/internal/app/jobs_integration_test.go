@@ -334,6 +334,9 @@ func TestBrowserRunsPagedImportAndExportWithCurrentRecordAccess(t *testing.T) {
 	assertFailure(failed.ID, 2, 4)
 	invalidStream := stream(admin, line+`{"values":{"name":"invalid second","limited":"too long"}}`+"\n", 202)
 	assertFailure(invalidStream.ID, 1, 2)
+	// The same runner also consumes record commands. A retry of the original
+	// HTTP request must observe its job ID even after the job discarded its input.
+	checkQueuedRecordUpdate(t, ctx, admin)
 	var operational []map[string]json.RawMessage
 	admin.call("GET", settings+"runs?group=bulk", nil, 200, &operational)
 	for _, run := range operational {

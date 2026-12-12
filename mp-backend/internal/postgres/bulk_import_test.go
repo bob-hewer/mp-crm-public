@@ -32,7 +32,7 @@ func (*importQueries) TraceBatchEnd(context.Context, *pgx.Conn, pgx.TraceBatchEn
 
 func TestBulkImportBatchesIndependentRows(t *testing.T) {
 	ctx := t.Context()
-	repo, pool, p := recordFixture(t, fstest.MapFS{"definition/objects/Note.json": {Data: []byte(`{"fields":{"caption":{"type":"expression","settings":{"materialized":true,"expressionTemplate":{"source":"Row {name}"}}}}}`)}})
+	repo, pool, p := recordFixture(t, fstest.MapFS{"definition/objects/Note.json": {Data: []byte(`{"fields":{"prefix":{"type":"short_text","settings":{"defaultValue":"Row","required":true}},"caption":{"type":"expression","settings":{"materialized":true,"expressionTemplate":{"source":"{prefix} {name}"}}}}}`)}})
 	queue, err := (&Service{sessionPool: pool}).OpenJobs(ctx)
 	if err != nil {
 		t.Fatal(err)

@@ -1,0 +1,269 @@
+package recordhttp
+
+import (
+	"crypto/sha256"
+	"encoding/json"
+	"net/http"
+	"net/url"
+
+	"mpcrm/internal/core/records"
+	"mpcrm/internal/iam"
+)
+
+func matchOperations(route Route, parts []string) (Route, bool) {
+	route.Methods = "POST"
+	switch {
+	case len(parts) == 2 && (parts[1] == "capabilities" || parts[1] == "selections" || parts[1] == "bulk"):
+		route.operation = parts[1]
+	case len(parts) == 3 && parts[1] == "bulk" && records.ValidID(parts[2]):
+		route.operation, route.ID, route.Methods = "status", parts[2], "GET"
+	case len(parts) == 3 && parts[2] == "archive" && records.ValidID(parts[1]):
+		route.operation, route.ID = "archive", parts[1]
+	case len(parts) == 2 && parts[1] == "trash":
+		route.operation, route.Methods = "trash", "GET"
+	case len(parts) == 3 && parts[1] == "trash" && records.ValidID(parts[2]):
+		route.operation, route.Methods, route.ID = "trashed", "GET", parts[2]
+	case len(parts) == 4 && parts[1] == "trash" && records.ValidID(parts[2]) && (parts[3] == "restore" || parts[3] == "purge"):
+		route.operation, route.ID = parts[3], parts[2]
+	default:
+		return Route{}, false
+	}
+	return route, true
+}
+
+func (h *Handler) recordOperation(w http.ResponseWriter, r *http.Request, p iam.Principal, path Route, q url.Values) (Result, error) {
+	keys := r.Header.Values("Idempotency-Key")
+	if path.operation != "trash" && len(q) > 0 || r.Method == "GET" && !emptyBody(r) {
+		return Result{}, records.ErrInvalid
+	}
+	var m map[string]any
+	var err error
+	if r.Method == "POST" {
+		m, err = readCommandObject(w, r)
+		if err != nil {
+			return Result{}, err
+		}
+	}
+	switch path.operation {
+	case "archive", "restore", "purge", "bulk":
+		return h.applyOperation(r, p, path, keys, m)
+	}
+	if len(keys) > 0 {
+		return Result{}, records.ErrInvalid
+	}
+	ctx := r.Context()
+	switch path.operation {
+	case "catalog", "capabilities":
+		repo, ok := h.Repository.(records.CapabilityRepository)
+		if !ok {
+			return Result{}, records.ErrUnavailable
+		}
+		if path.operation == "catalog" {
+			catalog, err := repo.ObjectCatalog(ctx, p)
+			return Result{200, catalog}, err
+		}
+		trash, err := takeTrash(m)
+		ids, ok := recordIDs(m["ids"])
+		if err != nil || len(m) != 1 || !ok {
+			return Result{}, records.ErrInvalid
+		}
+		caps, err := repo.Capabilities(ctx, p, path.Object, ids, trash)
+		return Result{200, caps}, err
+	case "trash", "trashed":
+		repo, ok := h.Repository.(records.TrashRepository)
+		if !ok {
+			return Result{}, records.ErrUnavailable
+		}
+		if path.ID != "" {
+			row, err := repo.GetTrash(ctx, p, path.Object, path.ID)
+			return Result{200, row}, err
+		}
+		limit, ok := number(q, "limit", 50, 1, 100)
+		offset, valid := number(q, "offset", 0, 0, 1<<31-1)
+		if !onlyQuery(q, "limit", "offset") || !ok || !valid {
+			return Result{}, records.ErrInvalid
+		}
+		rows, err := repo.ListTrash(ctx, p, path.Object, int(limit), int(offset))
+		return Result{200, struct {
+			Items  []records.TrashedRow `json:"items"`
+			Limit  int64                `json:"limit"`
+			Offset int64                `json:"offset"`
+		}{rows, limit, offset}}, err
+	case "selections", "status":
+		repo, ok := h.Repository.(records.BatchRepository)
+		if !ok {
+			return Result{}, records.ErrUnavailable
+		}
+		if path.operation == "status" {
+			report, err := repo.BatchStatus(ctx, p, path.Object, path.ID)
+			return Result{200, report}, err
+		}
+		selection, err := decodeSelection(m)
+		if err != nil {
+			return Result{}, err
+		}
+		result, err := repo.SelectRecords(ctx, p, path.Object, selection)
+		return Result{201, result}, err
+	}
+	return Result{}, records.ErrInvalid
+}
+
+func takeTrash(m map[string]any) (bool, error) {
+	raw, present := m["trash"]
+	if !present {
+		return false, nil
+	}
+	delete(m, "trash")
+	v, ok := raw.(bool)
+	if !ok {
+		return false, records.ErrInvalid
+	}
+	return v, nil
+}
+
+func recordIDs(raw any) ([]string, bool) {
+	list, ok := raw.([]any)
+	if !ok || len(list) > 1000 {
+		return nil, false
+	}
+	ids := make([]string, len(list))
+	for i, x := range list {
+		ids[i], ok = x.(string)
+		if !ok || !records.ValidID(ids[i]) {
+			return nil, false
+		}
+	}
+	return ids, true
+}
+
+func decodeSelection(m map[string]any) (records.SelectionRequest, error) {
+	var s records.SelectionRequest
+	var err error
+	s.Trash, err = takeTrash(m)
+	if err != nil {
+		return s, err
+	}
+	if x, found := m["exclude"]; found {
+		var ok bool
+		s.Exclude, ok = recordIDs(x)
+		if !ok {
+			return s, records.ErrInvalid
+		}
+		delete(m, "exclude")
+	}
+	for k := range m {
+		if k != "filter" && k != "filterText" && k != "search" {
+			return s, records.ErrInvalid
+		}
+	}
+	s.Query, err = decodeQuery(m, false)
+	return s, err
+}
+
+func parseVersion(value any) (int64, bool) {
+	n, ok := value.(json.Number)
+	if !ok {
+		return 0, false
+	}
+	v, err := n.Int64()
+	return v, err == nil && v > 0 && v <= records.MaxSafeInteger
+}
+
+func decodeBatch(m map[string]any) (records.BatchCommand, error) {
+	var b records.BatchCommand
+	for k, v := range m {
+		var ok bool
+		switch k {
+		case "mode":
+			b.Mode, ok = v.(string)
+		case "action":
+			b.Action, ok = v.(string)
+		case "token":
+			b.Token, ok = v.(string)
+			ok = ok && records.ValidID(b.Token)
+		case "values":
+			b.Values, ok = v.(map[string]any)
+		case "confirm":
+			b.Confirm, ok = v.(bool)
+			ok = ok && b.Confirm
+		case "items":
+			items, valid := v.([]any)
+			if !valid || len(items) == 0 || len(items) > 1000 {
+				return b, records.ErrInvalid
+			}
+			for _, item := range items {
+				pair, _ := item.(map[string]any)
+				id, _ := pair["id"].(string)
+				ver, valid := parseVersion(pair["version"])
+				if len(pair) != 2 || !valid || !records.ValidID(id) {
+					return b, records.ErrInvalid
+				}
+				b.Items = append(b.Items, records.VersionedID{ID: id, Version: ver})
+			}
+			ok = true
+		}
+		if !ok {
+			return b, records.ErrInvalid
+		}
+	}
+	return b, b.Validate()
+}
+
+func (h *Handler) applyOperation(r *http.Request, p iam.Principal, path Route, keys []string, m map[string]any) (Result, error) {
+	ctx := r.Context()
+	action := path.operation
+	var perform func(*Handler) (Result, error)
+	if action == "bulk" {
+		command, err := decodeBatch(m)
+		if err != nil {
+			return Result{}, err
+		}
+		action = command.Permission()
+		perform = func(h *Handler) (Result, error) {
+			repo, ok := h.Repository.(records.BatchRepository)
+			if !ok {
+				return Result{}, records.ErrUnavailable
+			}
+			report, err := repo.ApplyBatch(ctx, p, path.Object, command)
+			if command.Mode == "chunked" {
+				return Result{201, report}, err
+			}
+			return Result{200, report}, err
+		}
+	} else {
+		version, ok := parseVersion(m["version"])
+		if !ok || action == "purge" && (len(m) != 2 || m["confirm"] != true) || action != "purge" && len(m) != 1 {
+			return Result{}, records.ErrInvalid
+		}
+		if action == "purge" {
+			action = "delete"
+		}
+		perform = func(h *Handler) (Result, error) {
+			repo, ok := h.Repository.(records.TrashRepository)
+			if !ok {
+				return Result{}, records.ErrUnavailable
+			}
+			switch path.operation {
+			case "restore":
+				row, err := repo.Restore(ctx, p, path.Object, path.ID, version)
+				return Result{200, row}, err
+			case "purge":
+				return Result{204, nil}, repo.Purge(ctx, p, path.Object, path.ID, version)
+			default:
+				return Result{204, nil}, repo.Archive(ctx, p, path.Object, path.ID, version)
+			}
+		}
+	}
+	if len(keys) == 0 {
+		return perform(h)
+	}
+	if len(keys) != 1 || !records.ValidReplayKey(keys[0]) {
+		return Result{}, records.ErrInvalid
+	}
+	raw, err := json.Marshal([]any{r.Method, r.URL.Path, p.KeyID, m})
+	if err != nil {
+		return Result{}, err
+	}
+	replay := records.ReplayCommand{Key: keys[0], Object: path.Object, Action: action, ReadRequired: path.operation != "archive", Fingerprint: sha256.Sum256(raw)}
+	return h.executeReplay(ctx, p, replay, perform)
+}

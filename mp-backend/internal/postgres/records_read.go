@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"mpcrm/internal/core/access"
@@ -32,15 +33,21 @@ func (t *recordTx) membersByAnchor(ids []string, b metadata.RelationBinding) (ma
 	return t.membersBetween(ids, b, nil)
 }
 
-// When targets is supplied, read only edges between the tracked identities.
-func (t *recordTx) membersBetween(ids []string, b metadata.RelationBinding, targets []string) (map[string][]records.Ref, error) {
-	from, key, value := objectTable(b.OwnerObject), "id", attr(b.OwnerField+"Id")
+// A logical inverse reads the same physical pair in the opposite direction.
+func relationStorage(b metadata.RelationBinding) (table, anchor, member string) {
+	table, anchor, member = objectTable(b.OwnerObject), "id", attr(b.OwnerField+"Id")
 	if b.OwnerCardinality == "many" || b.OwnerCardinality == "parents" {
-		from, key, value = edgeTable(b.OwnerObject, b.OwnerField), "source_id", "target_id"
+		table, anchor, member = edgeTable(b.OwnerObject, b.OwnerField), "source_id", "target_id"
 	}
 	if b.Reversed {
-		key, value = value, key
+		anchor, member = member, anchor
 	}
+	return table, anchor, member
+}
+
+// When targets is supplied, read only edges between the tracked identities.
+func (t *recordTx) membersBetween(ids []string, b metadata.RelationBinding, targets []string) (map[string][]records.Ref, error) {
+	from, key, value := relationStorage(b)
 	stmt := "SELECT e." + key + "::text,i.object_key,i.id::text FROM " + from + " e JOIN " + accountIdentities + " i ON i.id=e." + value + " LEFT JOIN " + lifecycle + " l ON l.id=i.id WHERE e." + key + " IN (SELECT unnest($1::text[])::uuid) AND (i.object_key='User' OR l.version IS NOT NULL) AND l.deleted_at IS NULL"
 	args := []any{ids}
 	if targets != nil {
@@ -233,11 +240,19 @@ func (t *recordTx) projectSelection(object string, ids []string, limit, offset i
 // baseSelection is shared with counts and cursor pages. All predicates run
 // against the same active rows and the same authorization snapshot.
 func (t *recordTx) baseSelection(object string) selection {
+	return t.lifecycleSelection(object, activeClause(object))
+}
+
+func (t *recordTx) trashSelection(object string) selection {
+	return t.lifecycleSelection(object, "l.deleted_at IS NOT NULL")
+}
+
+func (t *recordTx) lifecycleSelection(object, condition string) selection {
 	d := t.decisions[object]
 	args := []any{object}
 	mask := t.scopeExpr(object, d, d.RequiredScopes("read"), &args)
 	tables := " FROM " + objectTable(object) + " o JOIN " + accountIdentities + " i ON i.id=o.id AND i.object_key=$1 LEFT JOIN " + lifecycle + " l ON l.id=o.id"
-	from := " WHERE " + activeClause(object)
+	from := " WHERE " + condition
 	from += fmt.Sprintf(" AND (%s & %d) <> 0", mask, d.Scopes("read"))
 	return selection{args: args, tables: tables, from: from, mask: mask}
 }
@@ -249,6 +264,7 @@ type selection struct {
 	fields             map[string]bool
 	sortKeys           []string
 	positions          [][]*string
+	deletedAt          []time.Time
 }
 
 func (t *recordTx) loadSelection(object string, plan *selection, warnings bool) ([]records.Row, error) {
@@ -263,6 +279,10 @@ func (t *recordTx) loadSelection(object string, plan *selection, warnings bool) 
 	d := t.decisions[object]
 	expr := []string{"o.id::text", "COALESCE(l.version,1)", plan.mask}
 	expr = append(expr, plan.sortKeys...)
+	if plan.deletedAt != nil {
+		expr = append(expr, "l.deleted_at")
+	}
+	offset := len(expr)
 	columns := map[string]bool{}
 	for _, a := range t.cat.Attributes(object) {
 		if plan.fields != nil && !plan.fields[a.Field] {
@@ -333,8 +353,7 @@ func (t *recordTx) loadSelection(object string, plan *selection, warnings bool) 
 	}
 	// pgx scans synchronously. Keep the wide destination arrays local to
 	// this result set, and retain only decoded values and cursor keys per row.
-	offset := 3 + len(plan.sortKeys)
-	dest := make([]any, offset+len(scanColumns))
+	dest := make([]any, len(expr))
 	raw := make([]json.RawMessage, len(scanColumns))
 	text := make([]*string, len(scanColumns))
 	for i, col := range scanColumns {
@@ -353,6 +372,10 @@ func (t *recordTx) loadSelection(object string, plan *selection, warnings bool) 
 				dest[3+i] = &position[i]
 			}
 			plan.positions = append(plan.positions, position)
+		}
+		if plan.deletedAt != nil {
+			plan.deletedAt = append(plan.deletedAt, time.Time{})
+			dest[offset-1] = &plan.deletedAt[len(plan.deletedAt)-1]
 		}
 		if err := row.Scan(dest...); err != nil {
 			return out, err

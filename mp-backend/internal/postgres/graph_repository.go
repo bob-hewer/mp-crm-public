@@ -177,6 +177,11 @@ func (g *recordGraph) persistGraph(input *records.Graph) (*records.Graph, error)
 		}
 	}
 	t.notifyGraphCommit(root)
+	for _, id := range g.batchRoots {
+		if id != root.ID {
+			t.notifyGraphCommit(records.Ref{Object: root.Object, ID: id})
+		}
+	}
 	return graph, nil
 }
 
@@ -192,6 +197,20 @@ func (g *recordGraph) planGraphNodes(graph *records.Graph) error {
 	for _, r := range graph.Records() {
 		if err := t.authorizeGraphNode(r); err != nil {
 			return err
+		}
+	}
+	// Internal graph callers may reuse the submitted edits if this
+	// transaction fails. Apply defaults to a detached graph on this path too.
+	if t.defaultError != nil {
+		return t.defaultError
+	}
+	for _, node := range graph.Records() {
+		if node.IsDraft() && len(t.defaults[node.Ref().Object]) != 0 {
+			graph = graph.Clone()
+			if _, err := t.applyDefaults(graph); err != nil {
+				return err
+			}
+			break
 		}
 	}
 	values, err := t.decoder.ValidateGraph(graph, t.actor)

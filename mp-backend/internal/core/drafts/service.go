@@ -13,7 +13,7 @@ import (
 )
 
 type Backend interface {
-	DraftRuleStates(context.Context, access.Principal, records.Node, []records.Node) (map[string]records.RuleState, error)
+	ProjectDraft(context.Context, access.Principal, records.Node, []records.Node) (records.DraftProjection, error)
 	InspectDraft(context.Context, access.Principal, records.Node, []records.Node) ([]records.DraftVersionConflict, error)
 	CanOpenDraft(context.Context, access.Principal, string) error
 	PreviewDraft(context.Context, access.Principal, records.Node, []records.Node, map[records.Ref]map[string]any) ([]records.FieldError, error)
@@ -39,10 +39,21 @@ func (s *Service) Open(ctx context.Context, p access.Principal, object, key stri
 		return records.DraftView{}, err
 	}
 	result := view(state)
-	result.RuleStates, err = s.backend.DraftRuleStates(ctx, p, state.Root, state.Related)
+	result.DraftProjection, err = s.backend.ProjectDraft(ctx, p, state.Root, state.Related)
 	return result, err
 }
+
+// QueryInput checks ownership, read access and stored versions just like Get.
+// The query transaction resolves only the requested source dependencies.
+func (s *Service) QueryInput(ctx context.Context, p access.Principal, ref records.Ref) (records.DraftView, error) {
+	return s.read(ctx, p, ref, false)
+}
+
 func (s *Service) Get(ctx context.Context, p access.Principal, ref records.Ref) (records.DraftView, error) {
+	return s.read(ctx, p, ref, true)
+}
+
+func (s *Service) read(ctx context.Context, p access.Principal, ref records.Ref, project bool) (records.DraftView, error) {
 	state, err := s.cache.Get(ctx, ForPrincipal(p), ref)
 	if err != nil {
 		return records.DraftView{}, err
@@ -53,8 +64,8 @@ func (s *Service) Get(ctx context.Context, p access.Principal, ref records.Ref) 
 	}
 	result := view(state)
 	result.Conflicts = conflicts
-	if len(conflicts) == 0 {
-		result.RuleStates, err = s.backend.DraftRuleStates(ctx, p, state.Root, state.Related)
+	if project && len(conflicts) == 0 {
+		result.DraftProjection, err = s.backend.ProjectDraft(ctx, p, state.Root, state.Related)
 	}
 	return result, err
 }
@@ -87,7 +98,7 @@ func (s *Service) Patch(ctx context.Context, p access.Principal, ref records.Ref
 		return records.DraftView{}, errors.Join(errs...)
 	}
 	result := view(candidate)
-	result.RuleStates, err = s.backend.DraftRuleStates(ctx, p, candidate.Root, candidate.Related)
+	result.DraftProjection, err = s.backend.ProjectDraft(ctx, p, candidate.Root, candidate.Related)
 	if err != nil {
 		return records.DraftView{}, err
 	}

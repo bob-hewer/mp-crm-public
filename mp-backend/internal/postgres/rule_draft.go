@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"errors"
 	"slices"
 
 	"github.com/jackc/pgx/v5"
@@ -13,29 +14,93 @@ import (
 	"mpcrm/internal/iam"
 )
 
+// Keep objects without calculations on the short path, including virtual
+// programs that the persisted materialization plan never visits.
+func draftFields(c *metadata.Catalog) map[string][]string {
+	out := map[string][]string{}
+	for object := range c.RecordObjects() {
+		keys, _ := c.RecordFields(object)
+		for _, key := range keys {
+			_, ft, _ := c.RecordField(object, key)
+			if len(ft.Attributes) == 1 && ft.Attributes[0].Kind == "result" {
+				if _, ok := c.Computation(object, key); ok {
+					out[object] = append(out[object], key)
+				}
+			}
+		}
+	}
+	return out
+}
+
 func (r *RecordRepository) DraftRuleStates(ctx context.Context, p iam.Principal, root records.Node, related []records.Node) (map[string]records.RuleState, error) {
-	var states map[string]records.RuleState
+	out, err := r.ProjectDraft(ctx, p, root, related)
+	return out.RuleStates, err
+}
+
+// ProjectDraft evaluates rules and values against the same authorized
+// snapshot. Reuse the dependency cache across all requested graph nodes.
+func (r *RecordRepository) ProjectDraft(ctx context.Context, p iam.Principal, root records.Node, related []records.Node) (records.DraftProjection, error) {
+	var out records.DraftProjection
 	c := r.snapshot()
 	if c == nil {
-		return nil, records.ErrUnavailable
+		return out, records.ErrUnavailable
 	}
-	if model := r.modelFor(c); model != nil && len(model.dynamic[root.Object]) == 0 {
-		return nil, nil
+	if model := r.modelFor(c); model != nil && model.defaultError == nil && len(model.dynamic[root.Object]) == 0 {
+		hasResults := func(n records.Node) bool {
+			return len(model.previewFields[n.Object]) > 0 || n.Version == 0 && len(model.defaults[n.Object]) > 0
+		}
+		if !hasResults(root) && !slices.ContainsFunc(related, hasResults) {
+			return out, nil
+		}
 	}
 	err := r.run(ctx, p, func(t *recordTx) error {
-		g, err := t.normalizedDraftGraph(root, related)
+		g, generated, err := t.normalizedDraftGraph(root, related)
 		if err != nil {
 			return err
 		}
 		in := t.ruleInputs(g)
-		ref := g.Root().Ref()
-		if err := in.load([]records.Ref{ref}); err != nil {
+		var refs []records.Ref
+		for _, node := range g.Records() {
+			ref := node.Ref()
+			if len(generated[ref]) != 0 || len(t.previewFields[ref.Object]) != 0 || node == g.Root() && len(t.dynamic[ref.Object]) != 0 {
+				refs = append(refs, ref)
+			}
+		}
+		if err := in.load(refs); err != nil {
 			return err
 		}
-		states, err = in.states(ref)
-		return err
+		out.RuleStates, err = in.states(g.Root().Ref())
+		if err != nil {
+			return err
+		}
+		for _, ref := range refs {
+			result := records.DraftResult{Object: ref.Object, ID: ref.ID, Values: map[string]any{}}
+			for _, attr := range generated[ref] {
+				result.Values[attr] = in.values[ref][attr]
+			}
+			for _, key := range t.previewFields[ref.Object] {
+				value, err := in.draftComputed(ref, key)
+				switch {
+				case errors.Is(err, records.ErrForbidden), errors.Is(err, records.ErrNotFound):
+					continue
+				case errors.Is(err, records.ErrInvalid):
+					out.Issues = append(out.Issues, records.FieldError{Object: ref.Object, ID: ref.ID, Field: key, Code: "calculation_failed"})
+				case err != nil:
+					return err
+				default:
+					result.Values[key] = value
+				}
+			}
+			if len(result.Values) != 0 {
+				out.Preview = append(out.Preview, result)
+			}
+		}
+		return nil
 	})
-	return states, err
+	if err != nil {
+		return records.DraftProjection{}, err
+	}
+	return out, nil
 }
 
 // A draft can reference the same stored calculation via multiple paths.

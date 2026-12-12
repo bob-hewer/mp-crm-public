@@ -47,3 +47,23 @@ func TestPublishRequiresExecutorToConfirmSubmittedDigest(t *testing.T) {
 		}
 	}
 }
+
+func TestPublishChecksDefaultsBeforeExecution(t *testing.T) {
+	for _, field := range []string{
+		`{"type":"integer","settings":{"defaultValue":3,"max":2}}`,
+		`{"type":"currency","settings":{"defaultValue":{"value":"1","currency":"RUB","extra":false}}}`,
+		`{"type":"currency","settings":{"defaultValue":{"value":"1"}}}`,
+		`{"type":"multi_enum","settings":{"options":["a","b"],"defaultValue":["c"]}}`,
+		`{"type":"email","settings":{"defaultValue":"not an email"}}`,
+	} {
+		c := loadCatalog(t, `{"fields":{"value":`+field+`}}`)
+		err := Publish(t.Context(), c, "", func(context.Context, Publication) (string, error) {
+			t.Fatal("invalid default reached migration executor")
+			return "", nil
+		})
+		issue, ok := metadata.ObjectChangeIssue(err)
+		if !errors.Is(err, metadata.ErrInvalidChange) || !ok || issue.Code != "invalid_default" || issue.Object != "Payment" || issue.Path != "/fields/value/settings/defaultValue" {
+			t.Fatalf("invalid default %s: %v %+v", field, err, issue)
+		}
+	}
+}

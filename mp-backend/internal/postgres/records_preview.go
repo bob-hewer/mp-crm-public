@@ -16,18 +16,22 @@ func (r *RecordRepository) CanOpenDraft(ctx context.Context, p iam.Principal, ob
 // Rule states and query substitutions evaluate a detached copy. As in a
 // single-field preview, unrelated invalid edits must not block evaluation.
 // Field diagnostics belong to preview and save, after authorization.
-func (t *recordTx) normalizedDraftGraph(root records.Node, related []records.Node) (*records.Graph, error) {
+func (t *recordTx) normalizedDraftGraph(root records.Node, related []records.Node) (*records.Graph, map[records.Ref][]string, error) {
 	g, err := records.CommandGraph(t.cat, root, related)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
+	}
+	generated, err := t.applyDefaults(g)
+	if err != nil {
+		return nil, nil, err
 	}
 	for _, rec := range g.Records() {
 		_, err := t.decoder.NormalizeDraftRecord(t.actor, rec)
 		if err != nil && (!errors.Is(err, records.ErrInvalid) || len(records.ValidationIssues(err)) == 0) {
-			return nil, err
+			return nil, nil, err
 		}
 	}
-	return g, nil
+	return g, generated, nil
 }
 
 // PreviewDraft reads the current publication and live constraints without
@@ -39,6 +43,9 @@ func (r *RecordRepository) PreviewDraft(ctx context.Context, p iam.Principal, ro
 	err := r.run(ctx, p, func(t *recordTx) error {
 		g, err := records.CommandGraph(t.cat, root, related)
 		if err != nil {
+			return err
+		}
+		if _, err := t.applyDefaults(g); err != nil {
 			return err
 		}
 		decoded := map[records.Ref]records.Input{}

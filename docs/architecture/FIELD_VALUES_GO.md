@@ -8,9 +8,29 @@ The shared [record codecs](../../mp-backend/internal/core/records/value.go) hand
 
 * Omission on update preserves the existing value. Explicit null clears a singular field. All stored members of a compound field must be provided together, and must all be set or all be null.
 * A collection accepts an array or null, which clears it. Empty collections are returned as `[]`. A submitted collection has at most 2,048 items before normalization. Declared `minItems` and `maxItems` apply after normalization.
-* Every new node must supply its active, unconditionally required business fields. If the caller cannot supply a required field, creation fails without revealing the inaccessible field. Server-produced audit values are assigned in persistence. A required relation can be supplied from either endpoint in the graph. The repository checks the resulting edges. An explicit empty assignment to a required field is invalid, even if the stored value is already empty. Updates of other fields remain valid.
+* Every new node must satisfy its active, unconditionally required business fields after [creation defaults](#creation-defaults) have been applied. If the caller cannot supply a required field, creation fails without revealing the inaccessible field. Server-produced audit values are assigned in persistence. A required relation can be supplied from either endpoint in the graph. The repository checks the resulting edges. An explicit empty assignment to a required field is invalid, even if the stored value is already empty. Updates of other fields remain valid.
 * Required text must contain a non-whitespace character. Zero and false are present. Optional ordinary text preserves spaces and empty strings, subject to declared length limits. Explicit `preserveEmpty: false` on long text converts an empty string to null. A required collection or relation must have a member. Null cannot satisfy a required JSON field.
 * Publication permits old empty values when requiredness is enabled. A fully readable, unfilled required field can produce a nonblocking warning on the detail view. A partial projection cannot establish that an entire field is empty.
+
+## Creation defaults
+
+A field type that declares `settings.defaultValue` accepts a static literal. The [publication check](../../mp-backend/internal/core/records/defaults.go) uses the same field codecs as a record command, including bounds, active enum keys, normalization and requiredness. Invalid literals fail publication with `invalid_default` at the field's `/settings/defaultValue` path. A null setting disables the default.
+
+Use the field's wire value for a scalar or collection. For a single compound field use an object keyed by logical role. All roles must be present. For example, the following field definitions produce the attributes `qty`, `priceValue`, `priceCurrency` and `stages`.
+
+```json
+{
+  "qty": {"type": "integer", "settings": {"required": true, "defaultValue": 2}},
+  "price": {"type": "currency", "settings": {"defaultValue": {"value": "3.25", "currency": "RUB"}}},
+  "stages": {"type": "multi_enum", "settings": {"options": ["a", "b"], "defaultValue": ["a"]}}
+}
+```
+
+The [record repository](../../mp-backend/internal/postgres/records_defaults.go) applies a default when every input attribute of that field is absent from a new node. It checks the current actor's read and create permissions for the field and all its stored roles. An inaccessible or read-only field receives no default. An inaccessible required field still prevents creation. Presence of any role suppresses the entire default, so an incomplete currency value still fails validation. Explicit null clears a nullable field and fails for a required field. False, zero, empty text and an empty collection are explicit inputs subject to their own constraints.
+
+The same rules apply to the root, new related records and imported rows. Existing records keep omitted values on updates. Defaults participate in conditions, query substitutions, calculations and final validation. They do not bypass uniqueness, dynamic rules or the transaction's access checks. Publishing a default leaves saved rows untouched.
+
+The [private draft preview](CALCULATIONS.md#private-draft-results) returns applicable defaults separately from the owner's edits. Use that response to initialize the form. To keep a particular value across changes to the definition, explicitly assign it. Leaving a field unassigned lets the next preview and save apply the current publication. Clearing an existing suggestion requires the explicit empty value for its type.
 
 ## Factory types
 
@@ -93,7 +113,7 @@ The [Go query API](QUERY_API_GO.md) supports stored and virtual scalar ordering,
 
 ## Validation boundary
 
-Publishing a field checks its setting shapes, bounds and interval ordering. The value codec applies representation checks, fixed constraints and unconditional requiredness to the fields submitted. Conditional field rules and calculation programs are evaluated separately on the complete record graph. Default generation, presentation, pipeline transitions and file operations have separate owners.
+Publishing a field checks its setting shapes, bounds and interval ordering. The value codec applies representation checks, fixed constraints and unconditional requiredness to the fields submitted. Conditional field rules and calculation programs are evaluated separately on the complete record graph. Presentation, pipeline transitions and file operations have separate owners.
 
 An addressed validation issue carries a stable `code`, an object, the record or draft ID, a logical field, and when applicable a generated attribute, a JSON Pointer relative to the submitted values, and localization parameters. For example, a rejected option at `/stages/1` belongs to the logical field `stages`. Bounds use the declared setting name as their parameter key. Independent fields can report errors together. An error on a hidden record, a permission failure or a storage failure cannot publish those details.
 
@@ -189,6 +209,6 @@ The optional `onEnter` gate runs the related validation when the owner enters a 
 
 [Graph validation](../../mp-backend/internal/postgres/rule_validation.go) captures previous conditions before mutation. It evaluates the resulting graph, including stored values omitted from the patch, computed inputs and affected inverse endpoints, before commit. The same guard runs for browser and integration commands, direct link changes and imports. A failed operation rolls back the graph. Deletion suppresses detailed errors about incident records. Each evaluated relation is limited to 500 active members. Inaccessible inputs cannot silently become missing values or filtered-out members during validation.
 
-The private draft retains the submitted representation for restoration. For `ruleStates`, preview and `$source` the server applies the write codecs to a separate evaluation graph, including pending edits on related nodes. For example, `a@EXAMPLE.TEST` compares as `a@example.test`, phone values lose surrounding whitespace and repeated multi-enum keys count once. Clients evaluating the same rules locally should normalize a copy. Incomplete edits elsewhere can remain pending. A successful field preview does not validate the whole graph.
+The private draft retains the submitted representation for restoration. For `ruleStates`, [preview](CALCULATIONS.md#private-draft-results) and `$source` the server applies the write codecs to a separate evaluation graph, including pending edits on related nodes and active creation defaults. For example, `a@EXAMPLE.TEST` compares as `a@example.test`, phone values lose surrounding whitespace and repeated multi-enum keys count once. Clients evaluating the same rules locally should normalize a copy. Incomplete edits elsewhere can remain pending. A successful field preview does not validate the whole graph.
 
 Draft preview overlays proposed nodes and links without writing them. A blur validates selected fields and changed links, allowing other required fields to remain incomplete until final save. A failed preview leaves the accepted draft revision untouched. Validation issues use `required`, `not_editable`, `option_unavailable`, `relation_filtered` or `invalid_when`. The latter carries administrator-authored plain text in `params.message`. Render it as text. Never include a validation predicate or linked input value in an error response.

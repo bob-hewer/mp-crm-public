@@ -10,23 +10,14 @@ import (
 	"mpcrm/internal/core/expressions"
 	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
-	"mpcrm/internal/iam"
 )
 
 func (r *RecordRepository) RecordSchema(ctx context.Context, p access.Principal, object string) (records.RecordSchema, error) {
 	var view records.RecordSchema
 	err := r.run(ctx, p, func(t *recordTx) error {
-		if err := t.allow(object, "read"); err != nil {
+		canWrite, err := t.readWithWriteScope(object)
+		if err != nil {
 			return err
-		}
-		canWrite := true
-		if p.KeyID != "" {
-			err := authorizePrincipal(ctx, t.Tx, p, iam.RecordWriteScope)
-			if errors.Is(err, records.ErrForbidden) {
-				canWrite = false
-			} else if err != nil {
-				return err
-			}
 		}
 		view = records.RecordSchema{Object: object, Revision: t.cat.Digest(), MaxHops: expressions.MaxHops, Fields: map[string]records.FieldDescription{}}
 		attrs := map[string][]metadata.Attribute{}

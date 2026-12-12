@@ -1,0 +1,164 @@
+package postgres
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"slices"
+
+	"mpcrm/internal/core/access"
+	"mpcrm/internal/core/metadata"
+	"mpcrm/internal/core/records"
+	"mpcrm/internal/iam"
+)
+
+var _ records.CapabilityRepository = (*RecordRepository)(nil)
+
+// The schema, catalog, row actions and saved views all need the same
+// credential ceiling. Check the identity even for an empty object catalog.
+// Individual write grants are evaluated separately for each operation.
+func (t *recordTx) readWithWriteScope(object string) (bool, error) {
+	if object == "" {
+		if err := authorizePrincipal(t.ctx, t.Tx, t.actor, iam.RecordReadScope); err != nil {
+			return false, err
+		}
+	} else if err := t.allow(object, "read"); err != nil {
+		return false, err
+	}
+	if t.actor.KeyID == "" {
+		return true, nil
+	}
+	err := authorizePrincipal(t.ctx, t.Tx, t.actor, iam.RecordWriteScope)
+	if errors.Is(err, records.ErrForbidden) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+var rowOperations = []string{"update", "assign", "relate", "archive", "delete", "restore", "purge"}
+
+func actions(d metadata.RecordAccess, ref records.Ref, mask metadata.RowScopes, writable, trash bool) []string {
+	a := []string{"read"}
+	if !writable || ref.Object == "User" {
+		return a
+	}
+	if ref.ID == "" && d.AllowsObject(ref.Object, "create") {
+		a = append(a, "create")
+	}
+	for _, op := range rowOperations {
+		if ref.ID != "" && trash != (op == "purge" || op == "restore") {
+			continue
+		}
+		if ref.Object == "Role" && ref.ID == metadata.GeneralRoleID && (op == "delete" || op == "archive" || op == "purge") {
+			continue
+		}
+		grant := op
+		if op == "purge" {
+			if !d.Admin || ref.Object == "Role" {
+				continue
+			}
+			grant = "delete"
+		}
+		if d.AllowsObject(ref.Object, grant) && d.Permits(grant, mask, "") {
+			a = append(a, op)
+		}
+	}
+	return a
+}
+
+func (r *RecordRepository) ObjectCatalog(ctx context.Context, p access.Principal) (records.ObjectCatalog, error) {
+	var out records.ObjectCatalog
+	err := r.run(ctx, p, func(t *recordTx) error {
+		write, err := t.readWithWriteScope("")
+		if err != nil {
+			return err
+		}
+		out = records.ObjectCatalog{Revision: t.cat.Digest(), Items: []records.ObjectActions{}}
+		for _, object := range slices.Sorted(t.cat.RecordObjects()) {
+			use := t.cat.ObjectUse(object)
+			if !use.Visible {
+				continue
+			}
+			d, err := t.decision(object)
+			if err != nil {
+				return err
+			}
+			if !d.AllowsObject(object, "read") {
+				continue
+			}
+			item := records.ObjectActions{Object: object, Navigation: use.Navigation, Actions: actions(d, records.Ref{Object: object}, metadata.AnyScope, write, false)}
+			if raw := t.defs.Objects[object].Settings["label"]; raw != nil && t.cat.ObjectSetting(object, "/settings/label").Visible {
+				_ = json.Unmarshal(raw, &item.Label)
+			}
+			out.Items = append(out.Items, item)
+		}
+		return nil
+	})
+	if err != nil {
+		return records.ObjectCatalog{}, err
+	}
+	return out, nil
+}
+
+func (r *RecordRepository) Capabilities(ctx context.Context, p access.Principal, object string, ids []string, trash bool) (records.Capabilities, error) {
+	var out records.Capabilities
+	if len(ids) < 1 || !validRecordIDs(ids) {
+		return out, records.ErrInvalid
+	}
+	err := r.run(ctx, p, func(t *recordTx) error {
+		write, err := t.readWithWriteScope(object)
+		if err != nil {
+			return err
+		}
+		d := t.decisions[object]
+		plan := t.baseSelection(object)
+		if trash {
+			if object == "User" {
+				return records.ErrForbidden
+			}
+			plan = t.trashSelection(object)
+		}
+		// A global read grant can coexist with narrower write grants. Calculate
+		// all necessary scope bits in a single query without projecting fields.
+		needed := d.RequiredScopes("read")
+		for _, action := range rowOperations {
+			needed |= d.RequiredScopes(action)
+		}
+		mask := t.scopeExpr(object, d, needed, &plan.args)
+		stmt := "SELECT o.id::text,coalesce(l.version,1)," + mask + plan.tables + plan.from + " AND o.id=ANY(" + addArg(&plan.args, ids) + "::text[]::uuid[]) ORDER BY o.id"
+		rows, err := t.Query(ctx, stmt, plan.args...)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		out = records.Capabilities{Revision: t.cat.Digest(), Items: []records.RowActions{}}
+		for rows.Next() {
+			var item records.RowActions
+			var scope metadata.RowScopes
+			if err := rows.Scan(&item.ID, &item.Version, &scope); err != nil {
+				return err
+			}
+			item.Actions = actions(d, records.Ref{Object: object, ID: item.ID}, scope, write, trash)
+			out.Items = append(out.Items, item)
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		return records.Capabilities{}, err
+	}
+	return out, nil
+}
+
+func validRecordIDs(ids []string) bool {
+	if len(ids) > 1000 {
+		return false
+	}
+	seen := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		if !records.ValidID(id) || seen[id] {
+			return false
+		}
+		seen[id] = true
+	}
+	return true
+}

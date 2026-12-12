@@ -82,7 +82,7 @@ func generate(origin string, raw []byte) (obj, error) {
 		group[method] = browserOperation(r)
 	}
 	for path, methods := range shared.Paths {
-		if path != "/api/v1/expressions/functions" && path != "/api/v1/search" && !strings.HasPrefix(path, "/api/v1/records/") {
+		if path != "/api/v1/expressions/functions" && path != "/api/v1/search" && path != "/api/v1/records" && !strings.HasPrefix(path, "/api/v1/records/") {
 			continue
 		}
 		group := obj{}

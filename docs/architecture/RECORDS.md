@@ -6,6 +6,8 @@
 
 The web and v1 adapters use the same [PostgreSQL record repository](../../mp-backend/internal/postgres/records.go). Both APIs expose the routes by default. The [object ACL](ACL.md) limits rows and values for each authenticated actor. Human sessions and integration keys remain separate credentials. Audit values and credential fields are server-owned. Generic mutations cannot modify the User object.
 
+Use the [object catalog and row actions](QUERY_API_GO.md#object-catalog-and-row-actions) to build menus and the [saved views](QUERY_API_GO.md#saved-views) to initialize tables. For a creation form combine accepted edits with [creation defaults](FIELD_VALUES_GO.md#creation-defaults) and [private draft results](CALCULATIONS.md#private-draft-results). See [multi-record commands](#selecting-and-changing-multiple-records) for checkbox and query selections.
+
 Record URLs are relative to either `/api/web` or `/api/v1`. See the [integration OpenAPI document](../../mp-backend/internal/api/v1/openapi.json) for request schemas and status codes. Web mutations require the trusted origin, session cookie and CSRF header.
 
 | Operation | Behavior |
@@ -16,11 +18,105 @@ Record URLs are relative to either `/api/web` or `/api/v1`. See the [integration
 | `POST /records/{object}` | Creates the record with the supplied draft `id`, or generates one. Returns the committed `{id, version, values}`. |
 | `GET /records/{object}` and `GET /records/{object}/{id}` | Read a page ordered by ID or a single active record. The default `limit` is 50, with a maximum of 100. |
 | `PATCH /records/{object}/{id}` | Applies the supplied `values` against the supplied record `version`. Omitted fields keep their values. |
-| `DELETE /records/{object}/{id}?version=N` | Hides the record from lists, reads and active links. Existing storage is retained. A required relation cannot lose its last target. |
+| `DELETE /records/{object}/{id}?version=N` | Moves an active row to the [trash](#trash-and-restoration) with the `delete` grant. Returns 204. |
+| `POST /records/{object}/{id}/archive` | Moves an active row to the same trash with the independent `archive` grant. Send `{"version":4}`. Returns 204. |
+| `GET /records/{object}/trash` | Returns `{items, limit, offset}` for trashed rows in the reader's scope. |
+| `GET /records/{object}/trash/{id}` | Returns the trashed row with its current version and `deletedAt`. |
+| `POST /records/{object}/trash/{id}/restore` | Send `{"version":5}`. Returns 200 with the active record. Requires both `read` and `restore`. |
+| `POST /records/{object}/trash/{id}/purge` | Permanently removes a trashed row. A human administrator must send `{"version":5,"confirm":true}`. Returns 204. |
 | `GET`, `PUT`, `DELETE` on `/records/{object}/{id}/relations/{field}` | Read, replace or clear the endpoint. PUT takes the record version and only that field's writable values. DELETE takes the version in the query. |
 | `PUT` or `DELETE` on `/records/{object}/{id}/relations/{field}/{targetObject}/{targetId}?version=N` | Set or remove one member atomically. Other members of a collection are preserved. |
 
 For projected pages, filters, sorting, counts and cross-object title lookup, see [reading records over HTTP](QUERY_API_GO.md). The [query plan](QUERIES.md#go-record-queries) shares the authorization and projection path used here.
+
+### Trash and restoration
+
+Use the [trash repository](../../mp-backend/internal/postgres/records_trash.go) through the same URL prefix as the active record. Archiving and deleting both hide the record from active queries, details and relation membership. Each requires its own [row grant](ACL.md) and the current active version. A trashed record retains its UUID, physical links and unique values. The Go backend keeps the tombstone until explicit restoration or purge. The 100-day retention worker described below belongs to the Python release.
+
+To build a trash view, fetch `GET /records/Order/trash?limit=50&offset=0`. The server applies `read` scope before pagination and orders by deletion time descending, then UUID ascending. The default limit is 50, the range is 1–100 and the offset starts at zero. Each item and the separate trash detail response use the same shape. An authorized result can look like this.
+
+```json
+{
+  "id": "09aa57a3-82d0-468c-9091-95706e6c6d15",
+  "version": 5,
+  "deletedAt": "2026-03-19T13:41:26.391Z",
+  "values": {"name": "Repair"}
+}
+```
+
+The timestamp is UTC. The [read projector](#go-read-projection) applies current field and attribute permissions. Links display only active, readable targets. A linked name may therefore change while the record is in the trash. Trash responses omit edit states and warnings. For integration keys, viewing requires `records:read`, archiving and deleting require `records:write`, and restoring requires both. API keys cannot purge records. The generic trash operations exclude User. Only an administrator can change Group or Role. General is protected from removal.
+
+Refresh the trash after a 204. Send the **trash version** from the list or detail when restoring or purging. Each move and restoration advances the version and updates audit fields. A stale version returns 409 `RECORD_VERSION_CONFLICT`. A row in the wrong lifecycle state or outside the allowed row scope returns 404. Missing object or operation permissions return 403. Use a fresh request after reloading the row or [replay the original request](#retrying-a-mutation) after a lost response.
+
+The server checks required links on the final active graph. If an entry needs its folder, restore the folder first. Restoring an entry rechecks current relation filters and dynamic validation. Existing scalar values can survive becoming read-only. Surviving active endpoints whose membership changes receive new versions, and the server refreshes dependent computations. Refresh the affected records as well as the restored one. A rejected transition rolls back all changes. A validation failure involving other rows returns 400 `INVALID_RECORD` without identifying those rows.
+
+Before [purging](../../mp-backend/internal/postgres/records_purge.go), ask for explicit confirmation and warn that recovery from the trash becomes impossible. Omitting `confirm: true` returns 400. Purge requires administrator status, `read` and `delete`. It detaches remaining physical links, removes the typed row and its identity, and releases unique values at commit. A surviving record, including another tombstone, must retain at least one stored member of each unconditionally required relation affected by the purge. Removing its last member returns 409 `RECORD_IN_USE`. The same error protects Role records because policy files can still refer to their keys. A trashed role can be restored. An atomic selection may remove mutually dependent records together. The server checks all versions before changing the first row and updates each selected record once.
+
+### Selecting and changing multiple records
+
+Use the same paths under `/api/web` and `/api/v1`. Browser POST requests require a trusted origin, session and CSRF token. Integration reads and selections require `records:read`. Submitting a change requires both record scopes. Supply one JSON object with `Content-Type: application/json` and keep it within 1 MiB. Send `Idempotency-Key` only on the mutation. The [saved view](QUERY_API_GO.md#saved-views) stores reusable criteria. A selection freezes the matching IDs and versions for one command.
+
+| Request | Successful result |
+| --- | --- |
+| `POST /records/{object}/selections` | 201 with `token`, `count` and UTC `expiresAt` |
+| `POST /records/{object}/bulk` | 200 after atomic commit or 201 with the queued job ID |
+| `GET /records/{object}/bulk/{id}` | 200 with progress for the job ID, same subject, credential and object |
+
+For explicit checkboxes submit `items` directly to `/bulk`. Send distinct IDs and the versions the user reviewed. For example, an atomic update applies the same patch to both rows.
+
+```json
+{
+  "mode": "atomic",
+  "action": "update",
+  "items": [
+    {"id": "09aa57a3-82d0-468c-9091-95706e6c6d15", "version": 5},
+    {"id": "9724a823-85f4-4c64-b153-d08ade4b5560", "version": 1}
+  ],
+  "values": {"priority": 2}
+}
+```
+
+For **all matching records**, first POST to `/selections`. Carry over `filter` or `filterText` and optional `search` from the [object query](QUERY_API_GO.md#query-one-object). Omit paging, sort, projection, candidate and source options. Use `exclude` for up to 1,000 distinct unchecked IDs. An empty object selects every readable active record of that object. Set `trash` to true to select deleted rows instead.
+
+```json
+{
+  "filter": {"field": "priority", "op": "eq", "value": 2},
+  "exclude": ["09aa57a3-82d0-468c-9091-95706e6c6d15"]
+}
+```
+
+The server selects in UUID order and rejects the whole request when it finds a 100,001st match. Narrow the criteria after this error. Show the returned count before confirmation and disable execution for zero. Later matches cannot enter the selection. The token stores no field values and cannot be used for export. The issuing subject and key have 30 minutes to submit it against the same object and lifecycle state. A consumed, expired or foreign token returns 404. Changes to the publication or ACL revision before submission return 409. Rebuild the selection and ask the user to review its new count. Changing the UI filter also requires a fresh selection.
+
+Send exactly one of `items` (1–1,000) and `token` to `/bulk`. The following example submits a selection for background processing.
+
+```json
+{
+  "mode": "chunked",
+  "action": "archive",
+  "token": "dabde772-4276-4f37-8b28-b03b53b120ea"
+}
+```
+
+* `update` requires a nonempty `values` patch. Omit this property for every other action. Each selected record passes the ordinary field, relation and graph checks.
+* `archive` and `delete` move active records to the trash under their respective grants.
+* `restore` and `purge` require trashed rows. Only `purge` requires and accepts `"confirm": true`. Warn about permanent deletion first. The same [restrictions](#trash-and-restoration) apply as for a single record.
+
+Choose `atomic` for at most 100 records that must succeed together. The server checks every version and permission in one transaction. A failure rolls back the entire set. A successful response contains `mode`, `action`, `state: "succeeded"` and matching `processed` and `total` counts. Refresh affected rows, related rows and the list count after commit.
+
+Use `chunked` for independent edits when partial completion is acceptable. The initial result additionally includes `jobId`. Keep it across navigation and poll the progress URL with that ID. A lost submission response can be [retried with the same key](#retrying-a-mutation). A replay returns the original job receipt. Poll for the current state.
+
+```json
+{
+  "mode": "chunked",
+  "action": "archive",
+  "jobId": "c1b07aee-dbfb-4b89-b528-8ed6cca7e3fc",
+  "state": "queued",
+  "total": 231,
+  "processed": 100
+}
+```
+
+`queued` and `running` are intermediate states. Only `succeeded` and `failed` are terminal. `failure`, when present, is the last safe worker error code. Use `state` to decide when to stop polling. Each [job step](GO_JOBS.md#bulk-records) commits up to 100 records in input order or selection order. A conflict, rejected rule, revoked credential or changed publication can stop a later step. This includes a change to a later record caused by an earlier page. On failure report `processed` of `total`, refresh the data and review a new selection for any remaining work. Avoid resubmitting the entire command automatically.
 
 ### Retrying a mutation
 

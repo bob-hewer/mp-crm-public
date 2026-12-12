@@ -186,7 +186,9 @@ The [Go query functions](QUERY_FILTERS_GO.md#functions-and-aggregation) evaluate
 
 ## Computed fields in Go
 
-The Go backend binds Expression, Lookup and Rollup to the same [typed program](GO_METADATA.md#field-expression-programs). A Lookup is a scalar path and a Rollup applies one aggregate to a collection. The compiler checks the path, calculation policy, result kind and dependencies during publication. It rejects cycles and bounds the expanded program to 4,096 nodes, including repeated uses of virtual inputs. An ordinary input with a formula rule keeps its declared column type and value when another expression reads it.
+The Go backend binds Expression, Lookup and Rollup to the same [typed program](GO_METADATA.md#field-expression-programs). A Lookup is a scalar path and a Rollup applies one aggregate to a collection. The compiler checks the path, calculation policy, result kind and dependencies during publication. It rejects cycles and bounds the expanded program to 4,096 nodes, including repeated uses of virtual inputs. An ordinary input retains its declared column type and value when a program reads it.
+
+The metadata compiler still parses an enabled `settings.formula` on an ordinary input. The Go record runtime does not execute this setting, generate values from it, or change the field's editability. The record editor should offer Expression, Lookup and Rollup for calculations and [creation defaults](FIELD_VALUES_GO.md#creation-defaults) for literal initial values. It should leave the ordinary Formula control out of the editor.
 
 The following fragment defines fields on a purchase with an existing single `customer` relation and numeric `qty` and `price` fields.
 
@@ -260,3 +262,30 @@ Decimal values use strings. Templates trim insignificant decimal zeros, display 
 The [read guard](../../mp-backend/internal/postgres/computation_access.go) checks the result and all transitive inputs, including the relation ID and any captured source. Local inputs use the current row's scope. Related inputs currently require read access across all rows of the target, since a single owner or group check on the origin cannot establish visibility of a whole collection or a former source. An unavailable calculation is omitted. Never interpret omission as null or zero.
 
 A future client should cache programs by metadata revision, discard results whose type changed and recompute only with authorized, complete inputs. A partially loaded list cannot establish a full Rollup. The current record endpoints return server results for persisted records. Ordinary employees can receive authorized programs from the [record schema](QUERY_API_GO.md#record-schema-for-editors). Local browser evaluation and the confirmation dialog remain frontend integration work.
+
+### Private draft results
+
+Both record APIs include the optional read-only `preview` array on a successful `POST /drafts`, `PATCH /drafts/{id}` or `GET /drafts/{id}` under the object route. The existing [draft operations](RECORDS.md#go-record-api) carry the revision. No separate calculation request is necessary. For example, suppose a purchase has a quantity default of 2 and the amount and caption from the earlier example. After entering a price, the response can include the following properties.
+
+```json
+{
+  "id": "30c7e37c-dc90-48a5-b629-79c0243d52c8",
+  "revision": 2,
+  "values": {"price": "5.25"},
+  "preview": [
+    {
+      "object": "Purchase",
+      "id": "30c7e37c-dc90-48a5-b629-79c0243d52c8",
+      "values": {"qty": 2, "amount": "10.5", "caption": "Total 10.5", "address": null}
+    }
+  ]
+}
+```
+
+Match an entry to the root or a submitted related node by object and UUID. Its values contain the applied defaults and available calculated results, including materialized fields. Input remains in the root `values` or `related[].values`. When the user types a quantity, it moves into the input and disappears from the default portion of the preview. Send only the edits and the expected revision. The server rejects a client-supplied `preview`.
+
+Replace the previous preview and rule hints on each accepted response, including when a property is absent. Discard out-of-order responses with an older draft revision. Omitted values can mean insufficient access or an unavailable calculation. An explicit null is a known empty value. A readable calculation that exceeds an evaluation limit can produce an addressed `issues[]` entry with code `calculation_failed` and no result for that field. Other independent results remain available. A draft returned with version conflicts omits the preview and rule hints until the conflict is resolved.
+
+The [draft evaluator](../../mp-backend/internal/postgres/rule_draft.go) and rule states share the authorized graph, normalized inputs and a cache of computed dependencies within the request. The graph overlays edited values and links on stored rows, including proposed inverse membership. Stored lookup copies on existing nodes follow the capture policies above. Only submitted nodes receive preview entries. An existing row outside the edit graph supplies its authorized saved projection. Preview never updates that row or reserves a number.
+
+The Go evaluator emits exact decimal results with insignificant trailing zeros removed after arithmetic. The same saved value can have a different decimal scale, such as `"10.50"`. Compare decimal values numerically. A draft revision fences the owner's edits. Live related records, permission changes and metadata publication can affect a fresh projection at the same revision. Server-assigned audit values and final constraints are resolved on save. Use the resulting saved row as the authoritative projection.

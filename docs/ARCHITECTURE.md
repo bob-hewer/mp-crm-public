@@ -55,7 +55,9 @@ The [web IAM adapter](../mp-backend/internal/api/web/session.go) uses the Postgr
 | `GET /api/web/iam/session` | Describe the authenticated browser session with `subjectId` and `csrfToken`. Read-only requests do not require an Origin header. |
 | `POST /api/web/iam/logout` | Require the session cookie, a trusted origin and its CSRF header. Return 204 and expire the cookie only after IAM confirms server-side revocation. |
 
-For editors, start with the [authorized record schema](architecture/QUERY_API_GO.md#record-schema-for-editors), [dynamic conditions](architecture/FIELD_VALUES_GO.md#dynamic-rules) and [relation candidates](architecture/QUERY_API_GO.md#relation-candidates).
+For navigation and lists, use the [object catalog and row actions](architecture/QUERY_API_GO.md#object-catalog-and-row-actions), [saved views](architecture/QUERY_API_GO.md#saved-views), [trash](architecture/RECORDS.md#trash-and-restoration) and [batch commands](architecture/RECORDS.md#selecting-and-changing-multiple-records).
+
+For editors, combine [draft results](architecture/CALCULATIONS.md#private-draft-results) and [creation defaults](architecture/FIELD_VALUES_GO.md#creation-defaults) with the [authorized record schema](architecture/QUERY_API_GO.md#record-schema-for-editors), [dynamic conditions](architecture/FIELD_VALUES_GO.md#dynamic-rules) and [relation candidates](architecture/QUERY_API_GO.md#relation-candidates).
 
 For table reads, start with [query planning and pagination](architecture/QUERIES.md#go-record-queries), the [two HTTP contracts](architecture/QUERY_API_GO.md) and [filter syntax and semantics](architecture/QUERY_FILTERS_GO.md). Both adapters authorize a read even though the query body uses POST. Browser request-forgery checks still apply.
 
