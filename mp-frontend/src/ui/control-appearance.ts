@@ -26,8 +26,9 @@ export const defaultAppearance = {
 } satisfies ControlAppearance
 
 const recipes = { light: buttonDefaults(false), dark: buttonDefaults(true) }
-const hover = 'hover:bg-action-hover-fill/(--opacity-action-hover-fill) hover:border-action-hover-stroke/(--opacity-action-hover-stroke) hover:text-action-hover-ink/(--opacity-action-hover-ink)'
-const active = 'active:bg-action-pressed-fill/(--opacity-action-pressed-fill) active:border-action-pressed-stroke/(--opacity-action-pressed-stroke) active:text-action-pressed-ink/(--opacity-action-pressed-ink)'
+const hover = 'not-data-disabled:hover:bg-action-hover-fill/(--opacity-action-hover-fill) not-data-disabled:hover:border-action-hover-stroke/(--opacity-action-hover-stroke) not-data-disabled:hover:text-action-hover-ink/(--opacity-action-hover-ink)'
+const inputHover = 'not-data-disabled:not-focus-within:hover:bg-action-hover-fill/(--opacity-action-hover-fill) not-data-disabled:not-focus-within:hover:border-action-hover-stroke/(--opacity-action-hover-stroke) not-data-disabled:not-focus-within:hover:text-action-hover-ink/(--opacity-action-hover-ink)'
+const active = 'not-data-disabled:active:bg-action-pressed-fill/(--opacity-action-pressed-fill) not-data-disabled:active:border-action-pressed-stroke/(--opacity-action-pressed-stroke) not-data-disabled:active:text-action-pressed-ink/(--opacity-action-pressed-ink)'
 
 type Kind = 'button' | 'input' | 'control'
 
@@ -35,7 +36,8 @@ export function controlProps(appearance: ControlAppearance<Variant | 'none'>, ki
   const frame = controlFrame(appearance, kind)
   const link = appearance.variant === 'link' ? 'underline underline-offset-2' : ''
   const size = controlSizeClasses(appearance.size, appearance.fontSize, false)
-  return { ...frame, className: `${frame.className} ${size} ${link}` }
+  // Group segments share a frame, but tags inside a segment keep their own borders and corners.
+  return { ...frame, className: `control-frame ${frame.className} ${size} ${link}` }
 }
 
 export function controlFrame(
@@ -66,9 +68,9 @@ export function controlFrame(
   }
   const className = [
     'inline-flex shrink-0 items-center border-action leading-tight focus-visible:outline-none',
-    'disabled:cursor-not-allowed disabled:opacity-50',
+    'data-disabled:cursor-not-allowed data-disabled:opacity-50 data-disabled:*:pointer-events-none',
     radius, lines[border.line], stateClasses[preview === 'auto' ? 'normal' : preview],
-    plain || preview !== 'auto' ? '' : hover,
+    plain || preview !== 'auto' ? '' : kind === 'input' ? inputHover : hover,
     plain || preview !== 'auto' || kind === 'input' ? '' : active,
   ].join(' ')
   return { className, style }

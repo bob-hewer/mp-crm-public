@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { createRef } from 'react'
 import { expect, it, vi } from 'vitest'
 import { ComboboxControl, SelectControl } from './ChoiceControls'
+import { ControlGroup } from './ControlGroup'
 import { defaultAppearance, iconClass } from './control-appearance'
 import { ControlPortalContext } from './control-portal'
 
@@ -98,4 +99,25 @@ it.each([SelectControl, ComboboxControl])('renders decorated choices and selects
   expect(onValueChange).toHaveBeenLastCalledWith('Ready', expect.anything())
   await waitFor(() => expect(screen.queryByRole('listbox')).not.toBeInTheDocument())
   expect(within(container).getByText('Ready').tagName).toBe('STRONG')
+})
+
+it('disables both choices and the popup trigger with their group', async () => {
+  const user = userEvent.setup()
+  render(
+    <ControlGroup appearance={defaultAppearance} label="Filters" disabled>
+      <SelectControl {...props} defaultValue="Ready" />
+      <ComboboxControl {...props} label="Category" defaultValue="New" />
+    </ControlGroup>,
+  )
+  const select = screen.getByRole('combobox', { name: 'Status' })
+  const combo = screen.getByRole('combobox', { name: 'Category' })
+  const trigger = screen.getByRole('button', { name: 'Category' })
+  expect(select).toBeDisabled()
+  expect(combo).toBeDisabled()
+  expect(trigger).toBeDisabled()
+  await user.click(select)
+  await user.type(combo, 'Other')
+  await user.click(trigger)
+  expect(combo).toHaveValue('New')
+  expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
 })

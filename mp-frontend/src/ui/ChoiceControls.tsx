@@ -3,6 +3,7 @@ import { Select } from '@base-ui/react/select'
 import { IconChevronDown } from '@tabler/icons-react'
 import { useContext, type ReactNode, type Ref } from 'react'
 import { controlProps, iconClass, type ControlAppearance } from './control-appearance'
+import { useControlDisabled } from './ControlGroup'
 import { ControlPortalContext } from './control-portal'
 import { controlSizeClasses } from './control-size'
 import type { TextSize } from './typography'
@@ -23,8 +24,8 @@ type ChoiceProps = {
 }
 
 const decorated = 'flex min-w-0 items-center overflow-hidden'
-const popup = 'min-w-(--anchor-width) max-w-(--available-width) max-h-(--available-height) overflow-auto rounded-md border border-popup-border bg-surface p-1 text-content shadow-md'
-function itemClasses({ size, fontSize }: ControlAppearance) {
+export const popup = 'min-w-(--anchor-width) max-w-(--available-width) max-h-(--available-height) overflow-auto rounded-md border border-popup-border bg-surface p-1 text-content shadow-md'
+export function itemClasses({ size, fontSize }: ControlAppearance) {
   return `flex cursor-pointer items-center rounded ${controlSizeClasses(size, fontSize)} data-highlighted:bg-current/10 data-selected:font-bold`
 }
 
@@ -33,9 +34,10 @@ export function SelectControl({
 }: ChoiceProps & { ref?: Ref<HTMLButtonElement> }) {
   const { className, style } = controlProps(appearance)
   const portal = useContext(ControlPortalContext)
+  const disabled = useControlDisabled(root.disabled)
   const item = itemClasses(appearance)
   return (
-    <Select.Root<string> {...root}>
+    <Select.Root<string> {...root} disabled={disabled}>
       <Select.Trigger ref={ref} aria-label={label} style={style}
         className={`${className} w-full min-w-0 cursor-pointer justify-between`}>
         <Select.Value className={renderItem ? decorated : 'truncate'} placeholder={placeholder}>
@@ -66,15 +68,16 @@ export function SelectControl({
 export function ComboboxControl({
   appearance, label, items, renderItem, arrow = appearance.size, emptyLabel, placeholder, ref, ...root
 }: ChoiceProps & { ref?: Ref<HTMLInputElement> }) {
-  const { className, style } = controlProps(appearance)
+  const { className, style } = controlProps(appearance, 'input')
   const portal = useContext(ControlPortalContext)
+  const disabled = useControlDisabled(root.disabled)
   const item = itemClasses(appearance)
   function input(decorated: boolean) {
     return <Combobox.Input ref={ref} aria-label={label} placeholder={placeholder}
       className={`h-full min-w-0 flex-1 bg-transparent outline-none placeholder:text-current/60 ${decorated ? 'not-focus:cursor-default not-focus:opacity-0' : ''}`} />
   }
   return (
-    <Combobox.Root<string> items={items} autoHighlight {...root}>
+    <Combobox.Root<string> items={items} autoHighlight {...root} disabled={disabled}>
       <Combobox.InputGroup style={style} className={`${className} w-full min-w-0 cursor-text`}>
         {renderItem ? (
           <Combobox.Value>

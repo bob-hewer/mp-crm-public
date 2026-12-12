@@ -88,6 +88,44 @@ it('uses the group width and tone while allowing a button to opt into its own co
   expect(accent('Apply')).not.toBe(accent('Add'))
 })
 
+it('disables every segment and input action while preserving values and independent restrictions', async () => {
+  const user = userEvent.setup()
+  const clear = vi.fn()
+  function sample(disabled: boolean) {
+    return <>
+      <ControlGroup appearance={appearance} label="Amount" disabled={disabled} growIndex={1}>
+        <ToggleControl appearance={appearance} label="Pin" defaultPressed />
+        <InputControl appearance={appearance} label="Value" defaultValue="12" disabled={false}
+          trailingAction={{ label: 'Clear', icon: <svg />, onClick: clear }} />
+        <ButtonControl appearance={appearance} label="Add" disabled />
+      </ControlGroup>
+      <button>Next</button>
+    </>
+  }
+  const { rerender } = render(sample(true))
+  const frame = screen.getByRole('group', { name: 'Amount' })
+  const group = within(frame)
+  const input = group.getByRole('textbox')
+  expect(frame).toHaveAttribute('aria-disabled', 'true')
+  expect(frame).toHaveClass('w-full', 'min-w-0')
+  expect(frame.children[1]).toHaveClass('flex-1', 'min-w-0')
+  expect(frame.children[0]).toHaveClass('shrink-0')
+  expect(input).toBeDisabled()
+  for (const button of group.getAllByRole('button')) expect(button).toBeDisabled()
+  await user.tab()
+  expect(screen.getByText('Next')).toHaveFocus()
+  await user.click(group.getByRole('button', { name: 'Clear' }))
+  expect(clear).not.toHaveBeenCalled()
+
+  rerender(sample(false))
+  expect(input).toBeEnabled()
+  expect(input).toHaveValue('12')
+  expect(group.getByRole('button', { name: 'Pin', pressed: true })).toBeEnabled()
+  expect(group.getByRole('button', { name: 'Add' })).toBeDisabled()
+  await user.click(group.getByRole('button', { name: 'Clear' }))
+  expect(clear).toHaveBeenCalledOnce()
+})
+
 it.each(['outline', 'subtle'] as const)('keeps %s button borders independent of customized control borders', variant => {
   const look = {
     ...appearance, variant,

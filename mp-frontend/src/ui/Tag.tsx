@@ -1,6 +1,6 @@
 import { Avatar } from '@base-ui/react/avatar'
 import { Button } from '@base-ui/react/button'
-import type { ReactNode } from 'react'
+import type { ComponentPropsWithoutRef, ComponentType, ReactNode } from 'react'
 import type { State, Variant } from './button-preview'
 import { controlFrame, iconClass, type ControlAppearance } from './control-appearance'
 import { controlSizeClasses, controlSizes, type CompactSize } from './control-size'
@@ -17,7 +17,10 @@ export type TagAppearance = Omit<ControlAppearance<Variant>, 'size' | 'fontSize'
   radius?: ControlAppearance['radius']
 }
 
-type Action = { label: string; icon: ReactNode; onClick: () => void }
+type Action = { label: string; icon: ReactNode } & (
+  | { onClick: () => void; component?: never }
+  | { component: ComponentType<ComponentPropsWithoutRef<'button'>>; onClick?: never }
+)
 
 export type TagProps = {
   shape: TagShape
@@ -41,17 +44,18 @@ export function Tag({
   const icon = iconClass(iconSize ?? tagSizes[Math.max(0, tagSizes.indexOf(size) - 1)])
 
   function action(item: Action) {
+    const ActionButton = item.component ?? Button
     return (
-      <Button type="button" aria-label={item.label} onClick={item.onClick}
+      <ActionButton type="button" aria-label={item.label} onClick={item.onClick}
         className={`relative z-1 inline-grid cursor-pointer place-items-center rounded-full hover:bg-current/15 active:bg-current/25
           before:absolute before:-inset-0.5 [&_svg]:size-full ${icon}`}>
         {item.icon}
-      </Button>
+      </ActionButton>
     )
   }
 
   return (
-    <span style={frame.style} className={`relative isolate cursor-default justify-center align-middle whitespace-nowrap font-medium
+    <span style={frame.style} className={`relative isolate max-w-full cursor-default justify-center align-middle whitespace-nowrap font-medium
       ${frame.className} ${controlSizeClasses(size, fontSize, false)}`}>
       {leadingAction && action(leadingAction)}
       {/* A separate hit area keeps both actions independent and avoids nesting buttons. */}
@@ -65,7 +69,7 @@ export function Tag({
         </Avatar.Root>
       )}
       {leading && <span aria-hidden className={`pointer-events-none [&_svg]:size-full ${icon}`}>{leading}</span>}
-      <span className={link} aria-hidden={onClick ? true : undefined}>{label}</span>
+      <span className={`truncate ${link}`} aria-hidden={onClick ? true : undefined}>{label}</span>
       {trailing && <span aria-hidden className={`pointer-events-none [&_svg]:size-full ${icon}`}>{trailing}</span>}
       {trailingAction && action(trailingAction)}
     </span>

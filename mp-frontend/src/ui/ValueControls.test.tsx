@@ -2,6 +2,7 @@ import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { expect, it } from 'vitest'
 import { CheckboxControl, NumberControl, RadioControl, SwitchControl, TextareaControl } from './ValueControls'
+import { ControlGroup } from './ControlGroup'
 import { defaultAppearance } from './control-appearance'
 
 const appearance = { ...defaultAppearance, variant: 'soft' as const }
@@ -60,4 +61,30 @@ it('keeps radio selection exclusive and supports arrow navigation', async () => 
   await user.keyboard('{ArrowRight}')
   expect(second).toBeChecked()
   expect(first).not.toBeChecked()
+})
+
+it('keeps disabled numeric, multiline and choice controls out of the tab order', async () => {
+  const user = userEvent.setup()
+  render(<>
+    <ControlGroup appearance={appearance} label="Settings" disabled>
+      <NumberControl appearance={appearance} label="Count" increase="More" decrease="Less" defaultValue={2} />
+      <TextareaControl appearance={appearance} label="Notes" />
+      <CheckboxControl appearance={choice} label="Active" defaultChecked />
+      <RadioControl appearance={choice} label="Mode" options={['One', 'Two']} defaultValue="One" />
+      <SwitchControl appearance={choice} label="Sync" />
+    </ControlGroup>
+    <button>Next</button>
+  </>)
+  const count = screen.getByLabelText('Count')
+  expect(count).toBeDisabled()
+  expect(screen.getByLabelText('Notes')).toBeDisabled()
+  expect(screen.getByRole('checkbox')).toBeDisabled()
+  expect(screen.getByRole('switch')).toBeDisabled()
+  for (const radio of screen.getAllByRole('radio')) expect(radio).toBeDisabled()
+  for (const name of ['More', 'Less']) {
+    await user.click(screen.getByRole('button', { name }))
+    expect(count).toHaveValue('2')
+  }
+  await user.tab()
+  expect(screen.getByText('Next')).toHaveFocus()
 })

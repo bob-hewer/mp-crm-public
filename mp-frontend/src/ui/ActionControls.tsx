@@ -3,7 +3,7 @@ import { Toggle } from '@base-ui/react/toggle'
 import { Input } from '@base-ui/react/input'
 import { IconLoader2, IconPlus } from '@tabler/icons-react'
 import { useContext, type ComponentProps, type ReactNode } from 'react'
-import { GroupTone } from './ControlGroup'
+import { GroupTone, useControlDisabled } from './ControlGroup'
 import { controlProps, iconClass, minimumHeight, smallerSize, squareClass, type ControlAppearance } from './control-appearance'
 import type { Variant } from './button-preview'
 import type { TextSize } from './typography'
@@ -36,6 +36,7 @@ function useButtonPresentation({
   loading, disabled,
 }: ButtonOptions & { disabled?: boolean }) {
   const groupTone = useContext(GroupTone)
+  const unavailable = useControlDisabled(disabled || Boolean(loading))
   const frame = controlProps({ ...appearance, tone: appearance.tone ?? groupTone }, 'button')
   const spinner = <IconLoader2 className="motion-safe:animate-spin" />
   const left = loading === 'left' || loading === 'both' ? spinner : leading
@@ -44,7 +45,7 @@ function useButtonPresentation({
   return {
     'aria-label': label,
     'aria-busy': loading ? true : undefined,
-    disabled: disabled || Boolean(loading),
+    disabled: unavailable,
     className: [frame.className, shape, 'cursor-pointer justify-center whitespace-nowrap font-medium'].join(' '),
     style: frame.style,
     children: iconOnly ? (
@@ -108,14 +109,15 @@ export function InputFrame({
     return (
       <Button type="button" disabled={disabled} aria-label={action.label} onClick={action.onClick}
         className={`inline-flex shrink-0 cursor-pointer items-center justify-center text-inherit
-          hover:bg-current/10 active:bg-current/20 disabled:cursor-default ${appearance.radius} ${squareClass(actionSize)}`}>
+          enabled:hover:bg-current/10 enabled:active:bg-current/20 ${appearance.radius} ${squareClass(actionSize)}`}>
         <IconSlot size={actionSize}>{action.icon}</IconSlot>
       </Button>
     )
   }
 
   return (
-    <div style={frame.style} className={`${frame.className} ${height} w-full min-w-0 cursor-text has-disabled:cursor-not-allowed has-disabled:opacity-50`}
+    <div style={frame.style} data-disabled={disabled ? '' : undefined}
+      className={`${frame.className} ${height} w-full min-w-0 cursor-text`}
       onClick={event => {
         if (event.target !== event.currentTarget || disabled) return
         if (focus) focus()
@@ -142,10 +144,11 @@ export function InputControl({
   appearance, label, leading, trailing, leadingAction, trailingAction, startContent, className, ...props
 }: InputControlProps) {
   const width = useEntryClass()
+  const disabled = useControlDisabled(props.disabled)
   return (
-    <InputFrame appearance={appearance} disabled={props.disabled} leading={leading} trailing={trailing}
+    <InputFrame appearance={appearance} disabled={disabled} leading={leading} trailing={trailing}
       leadingAction={leadingAction} trailingAction={trailingAction} startContent={startContent}>
-      <Input aria-label={label} {...props}
+      <Input aria-label={label} {...props} disabled={disabled}
         className={state => [
           width, 'h-full bg-transparent outline-none placeholder:text-current/60',
           typeof className === 'function' ? className(state) : className,

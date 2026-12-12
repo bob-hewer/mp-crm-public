@@ -1,27 +1,39 @@
-import { Children, createContext, type ReactNode } from 'react'
+import { Children, createContext, useContext, type ReactNode } from 'react'
 import { controlProps, minimumHeight, type ControlAppearance } from './control-appearance'
 
 export const GroupTone = createContext<ControlAppearance['tone']>(undefined)
+const GroupDisabled = createContext(false)
+
+export function useControlDisabled(disabled = false) {
+  return useContext(GroupDisabled) || disabled
+}
 
 // The outer frame owns height, corners and border. Keep each segment's own
 // colors and keyboard handling, even when it renders extra form elements.
-export function ControlGroup({ appearance, label, children }: {
+export function ControlGroup({ appearance, label, children, growIndex, disabled: disabledProp }: {
   appearance: ControlAppearance
   label: string
   children: ReactNode
+  growIndex?: number
+  disabled?: boolean
 }) {
   const frame = controlProps(appearance)
+  const disabled = useControlDisabled(disabledProp)
+  const width = growIndex === undefined ? '' : 'w-full min-w-0'
   return (
-    <div role="group" aria-label={label} style={frame.style}
-      className={`${frame.className} ${minimumHeight[appearance.size]} h-auto! items-stretch! gap-0! overflow-clip bg-transparent! px-0!`}>
+    <div role="group" aria-label={label} aria-disabled={disabled || undefined} data-disabled={disabled ? '' : undefined} style={frame.style}
+      className={`${frame.className} ${minimumHeight[appearance.size]} ${width} h-auto! items-stretch! gap-0! overflow-clip bg-transparent! px-0!
+        data-disabled:[&_.control-frame]:opacity-100`}>
       <GroupTone.Provider value={appearance.tone ?? 'content'}>
-        {Children.map(children, child => child && (
-          <div className="flex shrink-0 items-stretch border-control-border not-first:border-s
-            [&>*]:h-auto! [&_.border-action]:h-auto! [&_.border-action]:min-h-0! [&_.border-action]:resize-none [&_textarea.border-action]:field-sizing-content [&_textarea.border-action]:py-0!
-            [&_.border-action]:rounded-none! [&_.border-action]:border-0!">
-            {child}
-          </div>
-        ))}
+        <GroupDisabled.Provider value={disabled}>
+          {Children.map(children, (child, index) => child && (
+            <div className={`flex ${index === growIndex ? 'min-w-0 flex-1' : 'shrink-0'} items-stretch border-control-border not-first:border-s
+              [&>*]:h-auto! [&_.control-frame]:h-auto! [&_.control-frame]:min-h-0! [&_.control-frame]:resize-none [&_textarea.control-frame]:field-sizing-content [&_textarea.control-frame]:py-0!
+              [&_.control-frame]:rounded-none! [&_.control-frame]:border-0!`}>
+              {child}
+            </div>
+          ))}
+        </GroupDisabled.Provider>
       </GroupTone.Provider>
     </div>
   )

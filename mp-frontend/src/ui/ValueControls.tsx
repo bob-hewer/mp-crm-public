@@ -6,6 +6,7 @@ import { RadioGroup } from '@base-ui/react/radio-group'
 import { Switch } from '@base-ui/react/switch'
 import { IconCheck, IconMinus, IconPlus } from '@tabler/icons-react'
 import type { ComponentProps } from 'react'
+import { useControlDisabled } from './ControlGroup'
 import { controlProps, iconClass, minimumHeight, type ControlAppearance } from './control-appearance'
 
 type Control = {
@@ -22,10 +23,12 @@ type Numeric = Control & Pick<ComponentProps<typeof NumberField.Root>,
 }
 
 export function NumberControl({ appearance, label, decrease, increase, ...props }: Numeric) {
-  const frame = controlProps(appearance)
-  const step = 'inline-flex h-full cursor-pointer items-center rounded hover:bg-current/10 disabled:cursor-default disabled:opacity-50'
+  const frame = controlProps(appearance, 'input')
+  const disabled = useControlDisabled(props.disabled)
+  const step = `inline-flex h-full cursor-pointer items-center rounded enabled:hover:bg-current/10 disabled:cursor-default
+    ${disabled ? '' : 'disabled:opacity-50'}`
   return (
-    <NumberField.Root {...props}>
+    <NumberField.Root {...props} disabled={disabled}>
       <NumberField.Group style={frame.style} className={`${frame.className} w-full min-w-0`}>
         <NumberField.Decrement aria-label={decrease} className={step}>
           <IconMinus aria-hidden className={iconClass(appearance.size)} />
@@ -43,9 +46,10 @@ type Multiline = Control & Pick<ComponentProps<typeof Field.Control>,
   'defaultValue' | 'value' | 'onValueChange' | 'readOnly' | 'placeholder'>
 
 export function TextareaControl({ appearance, label, placeholder = label, ...props }: Multiline) {
-  const frame = controlProps(appearance)
+  const frame = controlProps(appearance, 'input')
+  const disabled = useControlDisabled(props.disabled)
   return (
-    <Field.Control {...props} aria-label={label} placeholder={placeholder} render={<textarea rows={2} cols={8} />}
+    <Field.Control {...props} disabled={disabled} aria-label={label} placeholder={placeholder} render={<textarea rows={2} cols={8} />}
       style={frame.style} className={`${frame.className} ${minimumHeight[appearance.size]} h-auto! w-full min-w-0 resize-y py-1 placeholder:text-current/60`} />
   )
 }
@@ -56,8 +60,9 @@ type Checkable = ChoiceControl & Pick<ComponentProps<typeof Checkbox.Root>, 'def
 
 export function CheckboxControl({ appearance, label, ...props }: Checkable) {
   const frame = controlProps(appearance)
+  const disabled = useControlDisabled(props.disabled)
   return (
-    <Checkbox.Root {...props} aria-label={label} style={frame.style}
+    <Checkbox.Root nativeButton render={<button type="button" />} {...props} disabled={disabled} aria-label={label} style={frame.style}
       className={`${frame.className} w-full cursor-pointer whitespace-nowrap`}>
       <span className={`${iconClass(appearance.size)} grid place-items-center rounded-sm border border-current text-accent`}>
         <Checkbox.Indicator className="size-full">
@@ -75,11 +80,12 @@ type Choice = ChoiceControl & Pick<RadioGroup.Props<string>, 'defaultValue' | 'v
 
 export function RadioControl({ appearance, label, options, ...props }: Choice) {
   const frame = controlProps(appearance)
+  const disabled = useControlDisabled(props.disabled)
   return (
-    <RadioGroup {...props} aria-label={label} style={frame.style}
+    <RadioGroup {...props} disabled={disabled} aria-label={label} style={frame.style}
       className={`${frame.className} w-full justify-evenly whitespace-nowrap`}>
       {options.map(option => (
-        <Radio.Root key={option} value={option} aria-label={option}
+        <Radio.Root nativeButton render={<button type="button" />} key={option} value={option} aria-label={option}
           className="inline-flex cursor-pointer items-center gap-1">
           <span className={`${iconClass(appearance.size)} grid place-items-center rounded-full border border-current text-accent`}>
             <Radio.Indicator className="size-3/5 rounded-full bg-current" />
@@ -95,8 +101,9 @@ type Toggle = ChoiceControl & Pick<ComponentProps<typeof Switch.Root>, 'defaultC
 
 export function SwitchControl({ appearance, label, ...props }: Toggle) {
   const frame = controlProps(appearance)
+  const disabled = useControlDisabled(props.disabled)
   return (
-    <Switch.Root {...props} aria-label={label} style={frame.style}
+    <Switch.Root nativeButton render={<button type="button" />} {...props} disabled={disabled} aria-label={label} style={frame.style}
       className={`${frame.className} w-full cursor-pointer whitespace-nowrap`}>
       <span className="inline-grid shrink-0 grid-cols-2 rounded-full bg-current/20 p-0.5 text-accent">
         <Switch.Thumb className={`${iconClass(appearance.size)} rounded-full bg-current motion-safe:transition-transform data-checked:translate-x-full`} />

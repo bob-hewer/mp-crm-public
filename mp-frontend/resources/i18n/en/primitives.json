@@ -1,5 +1,6 @@
 {
   "primitives": "Primitives",
+  "disabled": "Disabled",
   "frame": "Border",
   "toggle": "Toggle",
   "pin": "Pin",
@@ -8,6 +9,7 @@
   "input": "Input",
   "select": "Select",
   "combo": "Combobox",
+  "multi": "Multi-select",
   "group": "Group",
   "iconSize": "Icon size",
   "arrow": "Arrow size",

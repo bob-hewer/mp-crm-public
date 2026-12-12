@@ -1,0 +1,59 @@
+import { render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { expect, it } from 'vitest'
+import { InputControl } from './ActionControls'
+import { TiledField, TiledValue } from './TiledField'
+import { FieldSample } from './field-samples'
+
+it('links the caption to its input and reserves the outline across focus changes', async () => {
+  const user = userEvent.setup()
+  render(<>
+    <TiledField fieldType="short_text" label="Title" required dark={false}>
+      {control => <InputControl {...control} defaultValue="Nine" data-variant={control.appearance.variant} />}
+    </TiledField>
+    <TiledValue fieldType="auto_number" label="Number" value="ALB-42" />
+    <button>Next</button>
+  </>)
+  const input = screen.getByRole('textbox', { name: 'Title' })
+  const frame = input.parentElement!
+  const expectFrame = (focused: boolean) => {
+    expect(input).toHaveAttribute('data-variant', focused ? 'outline' : 'ghost')
+    expect(frame.style.getPropertyValue('--border-width-action')).toBe('1px')
+    expect(frame.style.getPropertyValue('--opacity-action-normal-stroke')).toBe(focused ? '100%' : '0%')
+  }
+  expect(input).toBeRequired()
+  expectFrame(false)
+  await user.click(screen.getByText('Title'))
+  expect(input).toHaveFocus()
+  expectFrame(true)
+  await user.keyboard('{End} songs')
+  await user.tab()
+  expect(screen.getByText('Next')).toHaveFocus()
+  expect(screen.getByRole('definition')).toHaveTextContent('ALB-42')
+  expectFrame(false)
+  await user.tab({ shift: true })
+  expect(input).toHaveFocus()
+  expect(input).toHaveValue('Nine songs')
+  expectFrame(true)
+})
+
+it('keeps focus in the collection when a row is added or removed and releases it on exit', async () => {
+  const user = userEvent.setup()
+  render(<>
+    <TiledField fieldType="multi_phone" label="Phones" dark>
+      {control => <FieldSample {...control} t={key => key} fieldType="multi_phone" />}
+    </TiledField>
+    <button>Next</button>
+  </>)
+  const initial = screen.getByRole('textbox', { name: 'Phones' })
+  const frame = initial.closest('[data-field-type]')!.querySelector<HTMLElement>('.control-frame')!
+  await user.click(screen.getByRole('button', { name: 'add' }))
+  expect(screen.getByRole('textbox', { name: 'Phones 2' })).toHaveFocus()
+  await user.keyboard('+12025550155')
+  await user.click(screen.getByRole('button', { name: 'remove Phones 2' }))
+  expect(initial).toHaveFocus()
+  expect(screen.getAllByRole('textbox')).toHaveLength(1)
+  expect(frame.style.getPropertyValue('--opacity-action-normal-stroke')).toBe('100%')
+  await user.click(screen.getByText('Next'))
+  expect(frame.style.getPropertyValue('--opacity-action-normal-stroke')).toBe('0%')
+})

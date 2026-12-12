@@ -7,13 +7,14 @@ import {
 import { useRef, useState } from 'react'
 import { ButtonControl, InputControl, ToggleControl } from './ActionControls'
 import { ComboboxControl, SelectControl } from './ChoiceControls'
+import { MultiChoiceControl } from './MultiChoiceControl'
 import { MonacoInput } from './MonacoInput'
 import { ControlGroup } from './ControlGroup'
 import { PreviewHeader, previewTool } from './PreviewHeader'
 import { CommonSettings, PrimitiveSettings } from './PrimitiveSettings'
 import { CheckboxControl, NumberControl, RadioControl, SwitchControl, TextareaControl } from './ValueControls'
 import { variants, type Variant } from './button-preview'
-import type { ControlAppearance } from './control-appearance'
+import { defaultAppearance, type ControlAppearance } from './control-appearance'
 import { ControlPortalContext } from './control-portal'
 import { initialThemes, themeVariables } from './order-theme'
 import {
@@ -27,7 +28,7 @@ function InputSample({ t, options, appearance, monaco }: SampleProps & { monaco:
   const Input = monaco ? MonacoInput : InputControl
   const [value, setValue] = useState('CRM-42')
   return (
-    <Input appearance={appearance} label={t(monaco ? 'monaco' : 'input')} placeholder={t('search')}
+    <Input disabled={options.disabled} appearance={appearance} label={t(monaco ? 'monaco' : 'input')} placeholder={t('search')}
       value={value} onValueChange={setValue}
       leading={options.leading && <IconSearch />} trailing={options.trailing && <IconCheck />}
       leadingAction={options.leadingAction ? {
@@ -39,18 +40,38 @@ function InputSample({ t, options, appearance, monaco }: SampleProps & { monaco:
   )
 }
 
-function ValueSample({ t, appearance, column }: {
-  t: Labels; appearance: ControlAppearance; column: typeof secondary[number]
+function ChoiceSample({ t, options, appearance, kind, segment }: SampleProps & {
+  kind: 'select' | 'combo' | 'multi'; segment?: number
+}) {
+  const arrow = kind === 'select' ? options.select : options.combo
+  const items = segment !== undefined
+    ? ['RUB', 'EUR', 'USD']
+    : kind === 'select'
+      ? [t('newOrder'), t('readyOrder'), t('closedOrder')]
+      : [t('moscow'), t('kazan'), t('perm'), t('tomsk')]
+  const props = {
+    appearance, items, disabled: options.disabled, arrow: arrow === 'auto' ? undefined : arrow,
+    label: segment === undefined ? t(kind) : `${t(kind)} ${segment + 1}`, emptyLabel: t('empty'),
+  }
+  if (kind === 'multi') {
+    return <MultiChoiceControl {...props} defaultValue={[items[0]]} removeLabel={t('removeTag')} />
+  }
+  const Choice = kind === 'select' ? SelectControl : ComboboxControl
+  return <Choice {...props} defaultValue={items[0]} />
+}
+
+function ValueSample({ t, appearance, disabled, column }: {
+  t: Labels; appearance: ControlAppearance; disabled?: boolean; column: Exclude<typeof secondary[number], 'multi'>
 }) {
   const choice = { ...appearance, variant: appearance.variant === 'none' ? 'none' as const : 'ghost' as const }
   switch (column) {
-    case 'number': return <NumberControl appearance={appearance} label={t('number')} defaultValue={12}
+    case 'number': return <NumberControl disabled={disabled} appearance={appearance} label={t('number')} defaultValue={12}
       increase={t('increaseMetric')} decrease={t('decreaseMetric')} />
-    case 'textarea': return <TextareaControl appearance={appearance} label={t('lineNote')} />
-    case 'checkbox': return <CheckboxControl appearance={choice} label={t('pay')} defaultChecked />
-    case 'radio': return <RadioControl appearance={choice} label={t('radio')}
+    case 'textarea': return <TextareaControl disabled={disabled} appearance={appearance} label={t('lineNote')} />
+    case 'checkbox': return <CheckboxControl disabled={disabled} appearance={choice} label={t('pay')} defaultChecked />
+    case 'radio': return <RadioControl disabled={disabled} appearance={choice} label={t('radio')}
       options={[t('yes'), t('no')]} defaultValue={t('yes')} />
-    case 'switch': return <SwitchControl appearance={choice} label={t('on')} defaultChecked />
+    case 'switch': return <SwitchControl disabled={disabled} appearance={choice} label={t('on')} defaultChecked />
   }
 }
 
@@ -60,7 +81,6 @@ function GroupSample({ t, options, appearance, row }: SampleProps & { row: Row }
   const amountIndex = options.segments.findIndex(entry => entry.kind === 'input' || entry.kind === 'monaco')
   const segment = (item: Segment, index: number) => {
     const look = { ...appearance, tone: item.tone, variant: segmentVariant(item, row) }
-    const label = `${t(item.kind)} ${index + 1}`
     switch (item.kind) {
       case 'toggle':
         return <ToggleControl key={index} label={t('pin')} iconOnly leading={<IconPin />}
@@ -73,20 +93,16 @@ function GroupSample({ t, options, appearance, row }: SampleProps & { row: Row }
       case 'input':
       case 'monaco': {
         const Input = item.kind === 'monaco' ? MonacoInput : InputControl
-        return <Input key={index === amountIndex ? 'amount' : index} label={label} appearance={look}
+        return <Input key={index === amountIndex ? 'amount' : index} label={`${t(item.kind)} ${index + 1}`} appearance={look}
           {...(index === amountIndex ? { value: amount, onValueChange: setAmount } : { defaultValue: '' })} />
       }
       case 'select':
-      case 'combo': {
-        const Choice = item.kind === 'select' ? SelectControl : ComboboxControl
-        const arrow = options[item.kind]
-        return <Choice key={index} appearance={look} items={['RUB', 'EUR', 'USD']} defaultValue="RUB"
-          arrow={arrow === 'auto' ? undefined : arrow} label={label} emptyLabel={t('empty')} />
-      }
+      case 'combo':
+      case 'multi': return <ChoiceSample key={index} appearance={look} t={t} options={options} kind={item.kind} segment={index} />
       default: return <ValueSample key={index} appearance={look} t={t} column={item.kind} />
     }
   }
-  return <ControlGroup appearance={appearance} label={t('group')}>{options.segments.map(segment)}</ControlGroup>
+  return <ControlGroup disabled={options.disabled} appearance={appearance} label={t('group')}>{options.segments.map(segment)}</ControlGroup>
 }
 
 const columns = ['input', 'monaco', 'select', 'combo', 'group'] as const
@@ -98,7 +114,7 @@ function ButtonSample({ appearance, t, options, toggle }: {
 }) {
   const [done, setDone] = useState(false)
   const props = {
-    appearance, iconOnly: options.iconOnly, iconSize: options.icon === 'auto' ? undefined : options.icon,
+    appearance, disabled: options.disabled, iconOnly: options.iconOnly, iconSize: options.icon === 'auto' ? undefined : options.icon,
     trailing: options.right && <IconArrowRight />,
     loading: options.loading === 'off' ? undefined : options.loading,
   }
@@ -121,16 +137,9 @@ function Sample({ t, options, appearance, column, row }: SampleProps & { column:
     case 'monaco': return <InputSample {...shared} monaco={column === 'monaco'} />
     case 'group': return <GroupSample {...shared} row={row} />
     case 'select':
-    case 'combo': {
-      const Choice = column === 'select' ? SelectControl : ComboboxControl
-      const arrow = options[column]
-      const items = column === 'select'
-        ? [t('newOrder'), t('readyOrder'), t('closedOrder')]
-        : [t('moscow'), t('kazan'), t('perm'), t('tomsk')]
-      return <Choice appearance={appearance} label={t(column)} items={items} defaultValue={items[0]}
-        arrow={arrow === 'auto' ? undefined : arrow} emptyLabel={t('empty')} />
-    }
-    default: return <ValueSample t={t} appearance={appearance} column={column} />
+    case 'combo':
+    case 'multi': return <ChoiceSample {...shared} kind={column} />
+    default: return <ValueSample t={t} appearance={appearance} disabled={options.disabled} column={column} />
   }
 }
 
@@ -149,7 +158,7 @@ function Matrix({ t, options, dark, open, headings = columns }: {
               <th key={key} scope="col" className="px-3 py-3 text-start font-semibold">
                 {key === 'number' || key === 'textarea' || key === 'checkbox' || key === 'radio' || key === 'switch'
                   ? t(key)
-                  : <Button onClick={() => open(key === 'monaco' ? 'input' : key)}
+                  : <Button onClick={() => open(key === 'monaco' ? 'input' : key === 'multi' ? 'combo' : key)}
                       className="inline-flex cursor-pointer items-center gap-2 whitespace-nowrap hover:text-content">
                       {t(key)}<IconAdjustmentsHorizontal aria-hidden className="size-4" />
                     </Button>}
@@ -167,7 +176,7 @@ function Matrix({ t, options, dark, open, headings = columns }: {
                 </th>
                 {headings.map(column => (
                   <td key={column} className="px-3 py-2.5">
-                    <div className={column === 'group' ? 'w-max' : 'min-w-36'}>
+                    <div className={column === 'group' ? 'w-max' : column === 'multi' ? 'w-44' : 'min-w-36'}>
                       <Sample t={t} column={column} row={row} options={options} appearance={appearance} />
                     </div>
                   </td>
@@ -203,6 +212,10 @@ function Primitives({ locale }: { locale: 'ru' | 'en' }) {
             <Button className={previewTool} onClick={() => show('frame')}>
               <IconAdjustmentsHorizontal className="size-4" />{t('frame')}
             </Button>
+            <div className="py-1">
+              <SwitchControl label={t('disabled')} checked={options.disabled} onCheckedChange={disabled => change({ disabled })}
+                appearance={{ ...defaultAppearance, dark, variant: 'none', size: 'sm', fontSize: 'sm' }} />
+            </div>
             <p className="self-center text-sm text-muted lg:ms-auto">{t('columnHint')}</p>
           </div>
           {(['button', 'toggle'] as const).map(kind => (

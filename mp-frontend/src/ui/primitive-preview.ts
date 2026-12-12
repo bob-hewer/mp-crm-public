@@ -8,15 +8,15 @@ import { defaultAppearance, type ControlAppearance } from './control-appearance'
 import { variants, type Variant } from './button-preview'
 import type { TextSize } from './typography'
 
-const messages = { en: { ...baseEn, ...en }, ru: { ...baseRu, ...ru satisfies typeof en } }
+export const primitiveMessages = { en: { ...baseEn, ...en }, ru: { ...baseRu, ...ru satisfies typeof en } }
 export function useLabels(locale: 'ru' | 'en') {
-  const i18n = useMemo(() => setupI18n({ locale, messages }), [locale])
-  return (key: keyof typeof messages.en) => i18n._(key)
+  const i18n = useMemo(() => setupI18n({ locale, messages: primitiveMessages }), [locale])
+  return (key: keyof typeof primitiveMessages.en) => i18n._(key)
 }
 export type Labels = ReturnType<typeof useLabels>
 
 export const kinds = ['button', 'input', 'select', 'combo'] as const
-export const entries = ['number', 'textarea'] as const
+export const entries = ['number', 'textarea', 'multi'] as const
 export const choices = ['checkbox', 'radio', 'switch'] as const
 export const secondary = [...entries, ...choices] as const
 export const segmentKinds = [...kinds, 'toggle', 'monaco', ...secondary] as const
@@ -27,6 +27,7 @@ export const rows = ['outline', 'soft', 'subtle', ...choiceRows] as const
 export type Row = typeof rows[number]
 export type Segment = { kind: typeof segmentKinds[number]; variant: Variant | 'none' | 'row'; tone?: ControlAppearance['tone'] }
 export type Options = {
+  disabled: boolean
   size: TextSize
   font: TextSize | 'auto'
   radius: ControlAppearance['radius']
@@ -46,6 +47,7 @@ export type Options = {
 }
 
 export const initialOptions: Options = {
+  disabled: false,
   size: defaultAppearance.size, font: 'auto', radius: defaultAppearance.radius,
   border: defaultAppearance.border,
   left: true, right: false, iconOnly: false, loading: 'off', icon: 'auto',
