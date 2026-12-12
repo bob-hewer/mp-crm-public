@@ -14,6 +14,8 @@ Use `/register#invitationKey=<encoded-key>` for an invitation. A URL fragment do
 
 The Tailwind theme sets `--font-sans` to locally hosted Rubik for the React client and Storybook. Controls inherit the default family. The [typography stories](../../mp-frontend/src/ui/Typography.stories.tsx) and Vite development entry also load [alternative font declarations](../../mp-frontend/src/ui/preview-fonts.css) for comparison. Browsers request font files as needed. The production entry excludes these alternatives.
 
+The [type scale stories](../../mp-frontend/src/ui/TypeScale.stories.tsx) compare a reference scale with an editable preview. Size, weight, line height, letter spacing and word spacing belong to each text style. The gap between blocks applies to the whole preview. These values are local to the story and do not define application styles.
+
 ### Libraries available to features
 
 The following dependencies are installed. None of the widgets in this table is mounted on the landing page. The [package manifest](../../mp-frontend/package.json) records the exact direct versions, and the [pnpm lockfile](../../mp-frontend/pnpm-lock.yaml) pins their dependency tree.
