@@ -1,5 +1,7 @@
 {
   "title": "Typeface comparison",
+  "filter": "Select fonts to compare them side by side",
+  "reset": "Show all",
   "heading": "Customer orders",
   "body": "Check the invoice and confirm the shipping date. The manager will contact the customer by the end of the day.",
   "label": "Owner",
