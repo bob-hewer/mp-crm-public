@@ -1,0 +1,214 @@
+import type { Meta, StoryObj } from '@storybook/react-vite'
+import { IconAdjustments, IconCopy, IconMoon, IconSun, IconTruck, IconX } from '@tabler/icons-react'
+import { useState } from 'react'
+import { fonts } from './preview-fonts'
+import './preview-fonts.css'
+import {
+  classes, controls, gaps, roles, sizeLabel, sizes, useTypePreview, type Size,
+} from './type-preview'
+import type { TextRole } from './typography'
+
+const columns = ['weight', 'leading', 'tracking', 'words'] as const
+const headings = {
+  weight: 'shortWeight', leading: 'shortLeading', tracking: 'shortTracking', words: 'shortWords',
+} as const
+const shortNames = {
+  code: 'shortCode', body: 'shortBody', strong: 'shortStrong', del: 'shortDel', numbers: 'shortNumbers',
+} as const
+const products = [
+  ['desk', 2, '96 000 ₽'],
+  ['chair', 4, '72 000 ₽'],
+  ['lamp', 2, '16 500 ₽'],
+] as const
+
+type Preview = ReturnType<typeof useTypePreview>
+
+function Matrix({ preview, dark, close }: { preview: Preview; dark: boolean; close: () => void }) {
+  const {
+    t, label, family, changeFamily, draft, gap, update, reset, settings, copySettings, copyState,
+  } = preview
+  const surface = dark ? 'bg-slate-900' : 'bg-white'
+  const head = dark ? 'bg-slate-800 text-slate-300' : 'bg-slate-100 text-slate-600'
+  const select = `w-full cursor-pointer rounded border px-1 py-1 text-xs tabular-nums focus:outline-2 focus:outline-blue-500 ${dark
+    ? 'border-slate-700 bg-slate-900 hover:border-slate-400'
+    : 'border-slate-200 bg-white hover:border-slate-400'}`
+
+  return (
+    <aside aria-label={t('title')}
+      className={`fixed inset-x-2 bottom-2 z-10 flex max-h-[48dvh] flex-col overflow-hidden rounded-xl border border-current/15 shadow-xl min-[1120px]:inset-x-auto min-[1120px]:right-4 min-[1120px]:bottom-4 min-[1120px]:max-h-[calc(100dvh-2rem)] min-[1120px]:w-[610px] ${surface}`}>
+      <header className="flex items-center gap-2 px-2 py-2 text-sm sm:px-3">
+        <span className="me-auto hidden items-center gap-2 font-semibold sm:flex">
+          <IconAdjustments size={18} />{t('title')}
+        </span>
+        <select aria-label={t('family')} className={`${select} min-w-0 max-w-32`} value={family}
+          onChange={event => changeFamily(event.target.value)}>
+          {fonts.map(font => <option key={font.name}>{font.name}</option>)}
+        </select>
+        <label className="flex items-center gap-1 whitespace-nowrap text-xs">
+          {t('shortGap')}
+          <select className={select} value={gap} onChange={event => preview.changeGap(event.target.value)}>
+            {controls.gap.map(value => <option key={value}>{value}</option>)}
+          </select>
+        </label>
+        <button aria-label={t('hidePanel')} className="ms-auto shrink-0 cursor-pointer rounded p-1 hover:bg-current/10"
+          onClick={close}><IconX size={18} /></button>
+      </header>
+      <div className="min-h-0 overflow-auto overscroll-contain">
+        <table className="w-full min-w-[560px] table-fixed text-left text-xs">
+          <thead className={`sticky top-0 z-10 ${head}`}>
+            <tr className="[&>th]:px-2 [&>th]:py-2 [&>th]:font-medium">
+              <th scope="col" className={`sticky left-0 w-32 ${head}`}>{t('role')}</th>
+              <th scope="col" className="w-28">{t('size')}</th>
+              {columns.map(key => <th scope="col" key={key} title={t(key)}>{t(headings[key])}</th>)}
+            </tr>
+          </thead>
+          <tbody>
+            {roles.map(role => (
+              <tr key={role} className="focus-within:bg-blue-500/10 hover:bg-blue-500/5 [&>td]:p-0.5">
+                <th scope="row" className={`sticky left-0 px-2 font-medium ${surface}`}>
+                  {role in shortNames ? t(shortNames[role as keyof typeof shortNames]) : label(role)}
+                </th>
+                <td>
+                  <select className={select} aria-label={`${label(role)} · ${t('size')}`} value={draft[role].size}
+                    onChange={event => update(role, 'size', event.target.value)}>
+                    {(Object.keys(sizes) as Size[]).map(size => (
+                      <option key={size} value={size}>{sizeLabel(size)}</option>
+                    ))}
+                  </select>
+                </td>
+                {columns.map(key => (
+                  <td key={key}>
+                    <select className={select} aria-label={`${label(role)} · ${t(key)}`} value={draft[role][key]}
+                      onChange={event => update(role, key, event.target.value)}>
+                      {controls[key].map(value => <option key={value}>{value}</option>)}
+                    </select>
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {copyState === 'manual' && (
+        <label className="px-3 text-xs">{t('manual')}
+          <textarea readOnly value={settings} rows={2} onFocus={event => event.target.select()}
+            className="block w-full rounded border p-1 font-mono" />
+        </label>
+      )}
+      <footer className="flex items-center justify-between gap-2 border-t border-current/10 px-3 py-2 text-xs">
+        <button className="cursor-pointer hover:underline" onClick={reset}>{t('reset')}</button>
+        <button className="flex cursor-pointer items-center gap-2 rounded-md bg-blue-700 px-3 py-2 font-medium text-white hover:bg-blue-800"
+          onClick={copySettings}>
+          <IconCopy size={15} />{t(copyState === 'copied' ? 'copied' : 'copy')}
+        </button>
+      </footer>
+    </aside>
+  )
+}
+
+function OrderPreview({ locale }: { locale: 'ru' | 'en' }) {
+  const preview = useTypePreview(locale)
+  const { t, draft, gap, family } = preview
+  const [dark, setDark] = useState(false)
+  const [open, setOpen] = useState(true)
+  const font = fonts.find(font => font.name === family)?.family
+  const text = (role: TextRole) => classes(role, draft[role])
+  const surface = dark ? 'bg-slate-900 border-slate-700' : 'bg-white border-slate-200'
+  const card = `min-w-0 rounded-2xl border p-5 shadow-sm ${surface}`
+  const muted = dark ? 'text-slate-400' : 'text-slate-600'
+
+  return (
+    <div lang={locale} className={`min-h-dvh ${dark
+      ? 'scheme-dark bg-slate-950 text-slate-100'
+      : 'scheme-light bg-slate-100 text-slate-950'} ${open ? 'pb-[50dvh] min-[1120px]:pr-[618px] min-[1120px]:pb-0' : ''}`}>
+      <div className="mx-auto max-w-6xl px-3 pb-12 sm:px-6">
+        <header className="flex flex-wrap items-center justify-between gap-2 py-4 text-sm">
+          <span className={muted}>{t('details')}</span>
+          <button onClick={() => setDark(!dark)}
+            className={`flex cursor-pointer items-center gap-2 rounded-full border px-3 py-1.5 ${surface}`}>
+            {dark ? <IconSun size={16} /> : <IconMoon size={16} />}
+            {t(dark ? 'light' : 'dark')}
+          </button>
+        </header>
+        <main className={`@container grid wrap-anywhere ${font} ${gaps[gap]}`}>
+          <div className="flex flex-wrap items-center gap-3">
+            <h1 className={text('h1')}>{t('order')}</h1>
+            <span className={`${text('small')} rounded-full bg-teal-500/15 px-3 py-1 ${dark ? 'text-teal-300' : 'text-teal-800'}`}>
+              {t('status')}
+            </span>
+          </div>
+          <div className={`grid gap-x-4 @lg:grid-cols-2 ${gaps[gap]}`}>
+            <section className={`${card} flex flex-col items-start gap-2`}>
+              <span className={`${text('small')} ${muted}`}>{t('total')}</span>
+              <h2 className={text('h2')}>184 500 ₽</h2>
+              <div className="my-1 h-1.5 w-full rounded-full bg-teal-500/20">
+                <div className="h-full w-1/2 rounded-full bg-teal-500" />
+              </div>
+              <p className={text('body')}>{t('paid')}</p>
+            </section>
+            <section className={`${card} grid content-start gap-1`}>
+              <span className={`${text('small')} ${muted}`}>{t('client')}</span>
+              <h4 className={text('h4')}>{t('company')}</h4>
+              <p className={text('body')}>{t('person')}</p>
+              <a className={`${text('link')} mt-2 w-fit ${dark ? 'text-blue-300' : 'text-blue-700'}`}
+                href="mailto:orders@example.com">{t('contact')}</a>
+            </section>
+          </div>
+          <section className={card}>
+            <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
+              <h3 className={text('h3')}>{t('items')}</h3>
+              <code className={`${text('code')} ${muted}`}>SO-2026-0482</code>
+            </div>
+            <div className="overflow-auto">
+              <table className="w-full text-left">
+                <thead className={`${text('small')} ${muted}`}>
+                  <tr className="[&>th]:py-2 [&>th]:font-[weight:inherit]">
+                    <th>{t('product')}</th><th className="text-center">{t('qty')}</th>
+                    <th className="text-right">{t('amount')}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {products.map(([name, count, amount]) => (
+                    <tr key={name} className="border-t border-current/10 [&>td]:py-2.5">
+                      <td className={text('body')}>{t(name)}</td>
+                      <td className={`${text('numbers')} px-3 text-center`}>{count}</td>
+                      <td className={`${text('numbers')} text-right whitespace-nowrap`}>{amount}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </section>
+          <div className={`grid gap-x-4 @2xl:grid-cols-2 ${gaps[gap]}`}>
+            <section className={`${card} grid content-start gap-2`}>
+              <h5 className={`${text('h5')} flex items-center gap-2`}><IconTruck size={20} />{t('delivery')}</h5>
+              <p className={text('body')}>{t('address')}</p>
+              <del className={`${text('del')} ${muted}`}>{t('before')}</del>
+              <strong className={text('strong')}>{t('after')}</strong>
+            </section>
+            <section className={`${card} grid content-start gap-2`}>
+              <h6 className={text('h6')}>{t('comment')}</h6>
+              <em className={text('em')}>{t('message')}</em>
+              <p className={text('body')}>
+                <mark className={`${text('mark')} rounded bg-amber-300/35 px-1 text-inherit`}>{t('attention')}</mark>
+                {' '}{t('instruction')}
+              </p>
+            </section>
+          </div>
+        </main>
+      </div>
+      {open
+        ? <Matrix preview={preview} dark={dark} close={() => setOpen(false)} />
+        : <button onClick={() => setOpen(true)}
+            className="fixed right-4 bottom-4 flex cursor-pointer items-center gap-2 rounded-full bg-blue-700 px-4 py-3 text-sm font-medium text-white shadow-lg">
+            <IconAdjustments size={18} />{t('openPanel')}
+          </button>}
+    </div>
+  )
+}
+
+const meta = { title: 'Foundations/Order Preview', component: OrderPreview } satisfies Meta<typeof OrderPreview>
+export default meta
+type Story = StoryObj<typeof meta>
+export const Russian: Story = { args: { locale: 'ru' } }
+export const English: Story = { args: { locale: 'en' } }

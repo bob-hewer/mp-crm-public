@@ -18,6 +18,8 @@ Use the [typography adapter](../../mp-frontend/src/ui/typography.ts) for text ro
 
 The [type scale stories](../../mp-frontend/src/ui/TypeScale.stories.tsx) compare these defaults with an editable preview, including intermediate sizes outside the component API. The gap between blocks applies to the whole preview. Copy settings to share the selected classes. Edits stay in the story until reset or reload and never change the application.
 
+The [order preview](../../mp-frontend/src/ui/OrderPreview.stories.tsx) shows the same roles together in a sample order without an API connection. Use the matrix to edit each role independently. The typeface and vertical gap apply to the entire sample. Switching themes or collapsing the panel preserves the edits. Copy settings exports the typography independently of the theme. The preview and its settings panel are Storybook-only.
+
 ### Libraries available to features
 
 The following dependencies are installed. None of the widgets in this table is mounted on the landing page. The [package manifest](../../mp-frontend/package.json) records the exact direct versions, and the [pnpm lockfile](../../mp-frontend/pnpm-lock.yaml) pins their dependency tree.

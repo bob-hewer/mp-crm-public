@@ -1,75 +1,15 @@
-import { setupI18n } from '@lingui/core'
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { useState } from 'react'
-import en from '../../resources/i18n/en/type-scale.json'
-import ru from '../../resources/i18n/ru/type-scale.json'
+import { textStyles as initial, type TextRole as Role } from './typography'
 import {
-  letterSpacing, lineHeight, textMetrics, textSize, textStyles as initial, textWeight, wordSpacing,
-  type TextRole as Role, type TextStyle,
-} from './typography'
+  classes, controlNames, controls, defaultGap, gaps, roles, sizeLabel, sizes, useTypePreview, type Size,
+} from './type-preview'
 
-// Intermediate sizes remain available for experiments without expanding the component API.
-const sizes = {
-  '11px': 'text-[11px]', xs: textSize.xs, '13px': 'text-[13px]', sm: textSize.sm,
-  '15px': 'text-[15px]', md: textSize.md, lg: textSize.lg, xl: textSize.xl,
-  '22px': 'text-[22px]', '2xl': textSize['2xl'], '28px': 'text-[28px]', '3xl': textSize['3xl'],
-  '32px': 'text-[32px]', '4xl': textSize['4xl'], '40px': 'text-[40px]', '5xl': textSize['5xl'],
-}
-const pixels = { xs: 12, sm: 14, md: 16, lg: 18, xl: 20, '2xl': 24, '3xl': 30, '4xl': 36, '5xl': 48 }
-const gaps = {
-  0: 'gap-y-0', 4: 'gap-y-1', 8: 'gap-y-2', 12: 'gap-y-3',
-  16: 'gap-y-4', 20: 'gap-y-5', 24: 'gap-y-6', 32: 'gap-y-8',
-}
-
-type Size = keyof typeof sizes
-
-function sizeLabel(size: Size) {
-  return size in pixels ? `${size} · ${pixels[size as keyof typeof pixels]}px` : size
-}
-
-type PreviewStyle = Omit<TextStyle, 'size'> & { size: Size }
-
-function classes(role: Role, value: PreviewStyle) {
-  return `${sizes[value.size]} ${textMetrics(role, value)}`
-}
-
-const roles = Object.keys(initial) as Role[]
-const defaultGap = 16
-
-function options(map: object) {
-  return Object.keys(map).map(Number).sort((a, b) => a - b)
-}
-const controls = {
-  weight: options(textWeight),
-  leading: options(lineHeight),
-  tracking: options(letterSpacing),
-  words: options(wordSpacing),
-  gap: options(gaps),
-}
-const controlNames = Object.keys(controls) as (keyof typeof controls)[]
 const selectClass = 'mt-1 w-full rounded-md border border-slate-300 bg-white p-2 text-sm'
 
 function TypeScale({ locale }: { locale: 'ru' | 'en' }) {
-  const i18n = setupI18n({ locale, messages: { en, ru: ru satisfies typeof en } })
-  const t = (id: keyof typeof en) => i18n._(id)
   const [active, setActive] = useState<Role>('body')
-  const [draft, setDraft] = useState<Record<Role, PreviewStyle>>(initial)
-  const [gap, setGap] = useState<keyof typeof gaps>(defaultGap)
-  const [copyState, setCopyState] = useState<'copy' | 'copied' | 'manual'>('copy')
-  const settings = [
-    `Rubik · ${gaps[gap]}`,
-    ...roles.map(role => `${role} (${draft[role].size}): ${classes(role, draft[role])}`),
-  ].join('\n')
-
-  async function copySettings() {
-    try {
-      await navigator.clipboard.writeText(settings)
-      setCopyState('copied')
-    } catch {
-      setCopyState('manual')
-    }
-  }
-
+  const { t, label, draft, gap, changeGap, update, reset, settings, copySettings, copyState } = useTypePreview(locale)
   const samples = (side: 'base' | 'draft') => ({
     h1: <h1>{t('h1')}</h1>,
     h2: <h2>{t('h2')}</h2>,
@@ -87,7 +27,6 @@ function TypeScale({ locale }: { locale: 'ru' | 'en' }) {
     del: <del className="text-slate-600">{t('old')}</del>,
     mark: <mark className="bg-amber-100 text-inherit">{t('highlight')}</mark>,
   })
-  const label = (role: Role) => role.startsWith('h') ? role.toUpperCase() : t(role)
   function chooseRole(role: Role) {
     setActive(role)
     document.getElementById('draft-' + role)?.scrollIntoView({ block: 'center' })
@@ -104,11 +43,7 @@ function TypeScale({ locale }: { locale: 'ru' | 'en' }) {
           </button>
           <button
             className="cursor-pointer text-sm font-medium text-blue-700 hover:underline"
-            onClick={() => {
-              setCopyState('copy')
-              setDraft(initial)
-              setGap(defaultGap)
-            }}
+            onClick={reset}
           >
             {t('reset')}
           </button>
@@ -128,10 +63,7 @@ function TypeScale({ locale }: { locale: 'ru' | 'en' }) {
             </select>
           </label>
           <label>{t('size')}
-            <select className={selectClass} value={draft[active].size} onChange={event => {
-              setCopyState('copy')
-              setDraft({ ...draft, [active]: { ...draft[active], size: event.target.value as Size } })
-            }}>
+            <select className={selectClass} value={draft[active].size} onChange={event => update(active, 'size', event.target.value)}>
               {(Object.keys(sizes) as Size[]).map(size => (
                 <option key={size} value={size}>{sizeLabel(size)}</option>
               ))}
@@ -142,12 +74,9 @@ function TypeScale({ locale }: { locale: 'ru' | 'en' }) {
               <select
                 className={selectClass}
                 value={key === 'gap' ? gap : draft[active][key]}
-                onChange={event => {
-                  const value = Number(event.target.value)
-                  setCopyState('copy')
-                  if (key === 'gap') setGap(value as keyof typeof gaps)
-                  else setDraft({ ...draft, [active]: { ...draft[active], [key]: value } })
-                }}
+                onChange={event => key === 'gap'
+                  ? changeGap(event.target.value)
+                  : update(active, key, event.target.value)}
               >
                 {controls[key].map(value => <option key={value}>{value}</option>)}
               </select>

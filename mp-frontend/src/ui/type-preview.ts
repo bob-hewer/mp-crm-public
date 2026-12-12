@@ -1,0 +1,98 @@
+import { setupI18n } from '@lingui/core'
+import { useMemo, useState } from 'react'
+import en from '../../resources/i18n/en/type-scale.json'
+import ru from '../../resources/i18n/ru/type-scale.json'
+import {
+  letterSpacing, lineHeight, textMetrics, textSize, textStyles as initial, textWeight, wordSpacing,
+  type TextRole as Role, type TextStyle,
+} from './typography'
+
+// Intermediate sizes remain available for experiments without expanding the component API.
+export const sizes = {
+  '11px': 'text-[11px]', xs: textSize.xs, '13px': 'text-[13px]', sm: textSize.sm,
+  '15px': 'text-[15px]', md: textSize.md, lg: textSize.lg, xl: textSize.xl,
+  '22px': 'text-[22px]', '2xl': textSize['2xl'], '28px': 'text-[28px]', '3xl': textSize['3xl'],
+  '32px': 'text-[32px]', '4xl': textSize['4xl'], '40px': 'text-[40px]', '5xl': textSize['5xl'],
+}
+const pixels = { xs: 12, sm: 14, md: 16, lg: 18, xl: 20, '2xl': 24, '3xl': 30, '4xl': 36, '5xl': 48 }
+export const gaps = {
+  0: 'gap-y-0', 4: 'gap-y-1', 8: 'gap-y-2', 12: 'gap-y-3',
+  16: 'gap-y-4', 20: 'gap-y-5', 24: 'gap-y-6', 32: 'gap-y-8',
+}
+
+export type Size = keyof typeof sizes
+
+export function sizeLabel(size: Size) {
+  return size in pixels ? `${size} · ${pixels[size as keyof typeof pixels]}px` : size
+}
+
+type PreviewStyle = Omit<TextStyle, 'size'> & { size: Size }
+
+export function classes(role: Role, value: PreviewStyle) {
+  return `${sizes[value.size]} ${textMetrics(role, value)}`
+}
+
+export const roles = Object.keys(initial) as Role[]
+export const defaultGap = 16
+
+function options(map: object) {
+  return Object.keys(map).map(Number).sort((a, b) => a - b)
+}
+
+export const controls = {
+  weight: options(textWeight),
+  leading: options(lineHeight),
+  tracking: options(letterSpacing),
+  words: options(wordSpacing),
+  gap: options(gaps),
+}
+export const controlNames = Object.keys(controls) as (keyof typeof controls)[]
+
+export function useTypePreview(locale: 'ru' | 'en') {
+  const [family, setFamily] = useState('Rubik')
+  const i18n = useMemo(() => setupI18n({ locale, messages: { en, ru: ru satisfies typeof en } }), [locale])
+  const t = (id: keyof typeof en) => i18n._(id)
+  const [draft, setDraft] = useState<Record<Role, PreviewStyle>>(initial)
+  const [gap, setGap] = useState<keyof typeof gaps>(defaultGap)
+  const [copyState, setCopyState] = useState<'copy' | 'copied' | 'manual'>('copy')
+  const settings = [
+    `${family} · ${gaps[gap]}`,
+    ...roles.map(role => `${role} (${draft[role].size}): ${classes(role, draft[role])}`),
+  ].join('\n')
+
+  async function copySettings() {
+    try {
+      await navigator.clipboard.writeText(settings)
+      setCopyState('copied')
+    } catch {
+      setCopyState('manual')
+    }
+  }
+
+  const label = (role: Role) => role.startsWith('h') ? role.toUpperCase() : t(role)
+
+  function changeGap(raw: string) {
+    setCopyState('copy')
+    setGap(Number(raw) as keyof typeof gaps)
+  }
+
+  function update(role: Role, key: keyof PreviewStyle, raw: string) {
+    setCopyState('copy')
+    const value = key === 'size' ? raw : Number(raw)
+    setDraft(current => ({ ...current, [role]: { ...current[role], [key]: value } }))
+  }
+
+  function reset() {
+    setCopyState('copy')
+    setDraft(initial)
+    setFamily('Rubik')
+    setGap(defaultGap)
+  }
+
+  function changeFamily(name: string) {
+    setFamily(name)
+    setCopyState('copy')
+  }
+
+  return { t, label, draft, gap, changeGap, family, changeFamily, update, reset, settings, copySettings, copyState }
+}
