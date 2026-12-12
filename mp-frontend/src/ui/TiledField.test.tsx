@@ -67,6 +67,8 @@ it.each(['currency', 'contact'] as const)('shows %s separators only while the ti
     <button>Next</button>
   </>)
   const group = screen.getByRole('group', { name: 'Value' })
+  const outer = fieldType === 'contact' ? group.parentElement! : group
+  expect(outer).toHaveClass('rounded-md', 'overflow-clip', '[&_.control-frame]:rounded-none!')
   const separator = group.children[1]
   function checkDividers(focused: boolean) {
     expect(separator).toHaveClass('not-first:border-s', focused ? 'border-control-border' : 'border-transparent')

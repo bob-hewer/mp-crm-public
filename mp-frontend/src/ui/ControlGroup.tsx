@@ -5,6 +5,9 @@ export const GroupTone = createContext<ControlAppearance['tone']>(undefined)
 const GroupDisabled = createContext(false)
 const GhostRows = createContext(false)
 
+// Only the outer frame rounds the corners, including when a row is itself a group.
+const groupFrame = 'h-auto! items-stretch! gap-0! overflow-clip px-0! [&_.control-frame]:rounded-none!'
+
 export function useControlDisabled(disabled = false) {
   return useContext(GroupDisabled) || disabled
 }
@@ -25,14 +28,14 @@ export function ControlGroup({ appearance, label, children, growIndex, disabled:
   const width = growIndex === undefined ? '' : 'w-full min-w-0'
   return (
     <div role="group" aria-label={label} aria-disabled={disabled || undefined} data-disabled={disabled ? '' : undefined} style={frame.style}
-      className={`${frame.className} ${minimumHeight[appearance.size]} ${width} h-auto! items-stretch! gap-0! overflow-clip bg-transparent! px-0!
+      className={`${frame.className} ${minimumHeight[appearance.size]} ${width} ${groupFrame} bg-transparent!
         data-disabled:[&_.control-frame]:opacity-100`}>
       <GroupTone.Provider value={appearance.tone ?? 'content'}>
         <GroupDisabled.Provider value={disabled}>
           {Children.map(children, (child, index) => child && (
             <div className={`flex ${index === growIndex ? 'min-w-0 flex-1' : 'shrink-0'} items-stretch ${divider} not-first:border-s
               [&>*]:h-auto! [&_.control-frame]:h-auto! [&_.control-frame]:min-h-0! [&_.control-frame]:resize-none [&_textarea.control-frame]:field-sizing-content [&_textarea.control-frame]:py-0!
-              [&_.control-frame]:rounded-none! [&_.control-frame]:border-0!`}>
+              [&_.control-frame]:border-0!`}>
               {child}
             </div>
           ))}
@@ -51,7 +54,7 @@ export function ControlRows({ appearance, children }: {
   const ghost = appearance.variant === 'ghost'
   const divider = ghost ? 'divide-transparent!' : 'divide-divider!'
   return (
-    <div style={frame.style} className={`${frame.className} h-auto! w-full flex-col items-stretch! gap-0! divide-y! ${divider} px-0!`}>
+    <div style={frame.style} className={`${frame.className} ${groupFrame} w-full flex-col divide-y! ${divider}`}>
       <GhostRows.Provider value={ghost}>
         {children({ ...appearance, variant: 'none', border: { ...appearance.border, width: 0 } })}
       </GhostRows.Provider>
