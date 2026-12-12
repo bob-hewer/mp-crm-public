@@ -26,9 +26,11 @@ function Fields({ locale }: { locale: 'ru' | 'en' }) {
   const i18n = useMemo(() => setupI18n({ locale, messages }), [locale])
   const t: FieldLabels = key => i18n._(key)
   const [dark, setDark] = useState(false)
+  const [disabled, setDisabled] = useState(false)
   const [showTypes, setTypes] = useState(false)
   const [revision, reset] = useState(0)
   const portal = useRef<HTMLDivElement>(null)
+  const toggle = { ...defaultAppearance, dark, variant: 'none', size: 'sm', fontSize: 'sm' } as const
   const label = (type: keyof typeof en) => showTypes ? type : t(type)
 
   return (
@@ -40,8 +42,10 @@ function Fields({ locale }: { locale: 'ru' | 'en' }) {
             <h1 className={textClasses('h3')}>{t('title')}</h1>
             <div className="flex flex-wrap items-center gap-2">
               <div>
-                <SwitchControl label={t('types')} checked={showTypes} onCheckedChange={setTypes}
-                  appearance={{ ...defaultAppearance, dark, variant: 'none', size: 'sm', fontSize: 'sm' }} />
+                <SwitchControl label={t('disabled')} checked={disabled} onCheckedChange={setDisabled} appearance={toggle} />
+              </div>
+              <div>
+                <SwitchControl label={t('types')} checked={showTypes} onCheckedChange={setTypes} appearance={toggle} />
               </div>
               <Button className={previewTool} onClick={() => reset(revision + 1)}>
                 <IconRefresh className="size-4" />{t('reset')}
@@ -57,7 +61,8 @@ function Fields({ locale }: { locale: 'ru' | 'en' }) {
                 <h2 className={heading}>{t(section as keyof typeof sections)}</h2>
                 <div className="flex flex-wrap items-start">
                   {types.map(fieldType => (
-                    <TiledField key={fieldType} fieldType={fieldType} label={label(fieldType)} dark={dark} required={fieldType === 'short_text'}>
+                    <TiledField key={fieldType} fieldType={fieldType} label={label(fieldType)} dark={dark}
+                      disabled={disabled} required={fieldType === 'short_text'}>
                       {control => <FieldSample {...control} fieldType={fieldType} t={t} />}
                     </TiledField>
                   ))}
@@ -68,7 +73,7 @@ function Fields({ locale }: { locale: 'ru' | 'en' }) {
               <h2 className={heading}>{t('calculated')}</h2>
               <div className="flex flex-wrap items-start">
                 {Object.entries(staticValues(t)).map(([fieldType, value]) => (
-                  <TiledValue key={fieldType} fieldType={fieldType} label={label(fieldType as keyof typeof en)} value={value} />
+                  <TiledValue key={fieldType} fieldType={fieldType} label={label(fieldType as keyof typeof en)} value={value} disabled={disabled} />
                 ))}
               </div>
             </section>

@@ -95,3 +95,43 @@ it.each(['currency', 'contact'] as const)('shows %s separators only while the ti
   await user.click(screen.getByText('Next'))
   checkDividers(false)
 })
+
+it('skips disabled tiles and preserves edits when enabling nested controls again', async () => {
+  const user = userEvent.setup()
+  const sample = (disabled: boolean) => <>
+    <button>Before</button>
+    {(['short_text', 'multi_contact', 'attachments'] as const).map(fieldType => (
+      <TiledField key={fieldType} fieldType={fieldType} label={fieldType} disabled={disabled} dark={false}>
+        {control => <FieldSample {...control} t={key => key} fieldType={fieldType} />}
+      </TiledField>
+    ))}
+    <button>Next</button>
+  </>
+  const { rerender } = render(sample(false))
+  const title = screen.getByRole('textbox', { name: 'short_text' })
+  await user.clear(title)
+  await user.type(title, 'Edited title')
+  await user.click(screen.getByRole('button', { name: 'add' }))
+  await user.type(screen.getByRole('textbox', { name: 'multi_contact 2' }), 'work@example.org')
+  const before = screen.getByText('Before')
+  await user.click(before)
+
+  rerender(sample(true))
+  for (const control of [...screen.getAllByRole('textbox'), ...screen.getAllByRole('combobox')]) {
+    expect(control).toBeDisabled()
+  }
+  expect(screen.getByRole('button', { name: 'add' })).toBeDisabled()
+  expect(screen.getByRole('button', { name: 'remove multi_contact 2' })).toBeDisabled()
+  expect(screen.getByLabelText('attachments')).toBeDisabled()
+  await user.tab()
+  expect(screen.getByText('Next')).toHaveFocus()
+
+  rerender(sample(false))
+  await user.click(before)
+  await user.tab()
+  expect(title).toHaveFocus()
+  expect(title).toHaveValue('Edited title')
+  expect(screen.getByRole('textbox', { name: 'multi_contact 2' })).toHaveValue('work@example.org')
+  expect(screen.getByRole('button', { name: 'remove multi_contact 2' })).toBeEnabled()
+  expect(screen.getByLabelText('attachments')).toBeEnabled()
+})

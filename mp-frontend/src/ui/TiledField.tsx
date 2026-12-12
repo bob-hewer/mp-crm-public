@@ -3,7 +3,9 @@ import { useState, type ReactNode } from 'react'
 import { defaultAppearance, type ControlAppearance } from './control-appearance'
 import { textClasses } from './typography'
 
-const tile = 'm-1.25 w-77.5 min-w-0 max-w-full px-1.25'
+// Dim the whole tile once, including its caption, embedded tags and nested groups.
+const tile = `m-1.25 w-77.5 min-w-0 max-w-full px-1.25
+  data-disabled:grayscale data-disabled:opacity-50 data-disabled:[&_.border-action]:text-content data-disabled:[&_.control-frame]:opacity-100`
 // The label and static value share the control's inset and reserved stroke.
 const inset = 'border-x border-transparent px-inset-md'
 const caption = `block truncate text-muted ${inset} ${textClasses('small')}`
@@ -11,26 +13,29 @@ const caption = `block truncate text-muted ${inset} ${textClasses('small')}`
 export type TileControl = {
   label: string
   required?: boolean
+  disabled?: boolean
   appearance: ControlAppearance<'ghost' | 'outline'>
 }
 
 type Tile = {
   label: string
   fieldType: string
+  disabled?: boolean
 }
 
-export function TiledField({ label, fieldType, dark, required, children }: Tile & {
+export function TiledField({ label, fieldType, dark, required, disabled = false, children }: Tile & {
   dark: boolean
   required?: boolean
   children: (control: TileControl) => ReactNode
 }) {
-  const [focused, setFocused] = useState(false)
+  const [hasFocus, setFocused] = useState(false)
+  const focused = hasFocus && !disabled
   const appearance: TileControl['appearance'] = {
     ...defaultAppearance, dark, variant: focused ? 'outline' : 'ghost',
     border: { ...defaultAppearance.border, width: 1, alpha: focused ? 100 : 0 },
   }
   return (
-    <Field.Root className={tile} data-field-type={fieldType}
+    <Field.Root disabled={disabled} className={tile} data-field-type={fieldType}
       onFocusCapture={() => setFocused(true)}
       onBlurCapture={event => {
         if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false)
@@ -38,14 +43,14 @@ export function TiledField({ label, fieldType, dark, required, children }: Tile 
       <Field.Label className={caption}>
         <span>{label}</span>{required && <span aria-hidden className="ms-1">*</span>}
       </Field.Label>
-      {children({ label, appearance, required })}
+      {children({ label, appearance, required, disabled })}
     </Field.Root>
   )
 }
 
-export function TiledValue({ label, fieldType, value }: Tile & { value: string }) {
+export function TiledValue({ label, fieldType, value, disabled }: Tile & { value: string }) {
   return (
-    <dl className={tile} data-field-type={fieldType}>
+    <dl className={tile} data-field-type={fieldType} data-disabled={disabled ? '' : undefined}>
       <dt className={caption}>{label}</dt>
       <dd className={`${inset} ${textClasses('body')} flex min-h-control-md items-center wrap-anywhere`}>{value}</dd>
     </dl>

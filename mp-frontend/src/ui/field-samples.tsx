@@ -37,18 +37,19 @@ const examples = {
   url: { type: 'url', defaultValue: 'https://example.org' },
 }
 
-function Contact({ label, appearance, t, action, blank, ref }: {
+function Contact({ label, appearance, t, action, blank, ref, disabled }: {
   label: string
   appearance: ControlAppearance
   t: FieldLabels
   action?: InputControlProps['trailingAction']
   blank?: boolean
+  disabled?: boolean
   ref?: Ref<HTMLInputElement>
 }) {
   const [kind, setKind] = useState<typeof contactTypes[number]>('email')
   const options = [t('mailKind'), t('phoneKind'), t('webKind')]
   return (
-    <ControlGroup orientation="vertical" appearance={appearance}>
+    <ControlGroup orientation="vertical" disabled={disabled} appearance={appearance}>
       <ControlGroup appearance={appearance} label={label} growIndex={0}>
         <InputControl ref={ref} autoFocus={blank} label={label} appearance={appearance} type={examples[kind].type}
           defaultValue={blank ? '' : examples.email.defaultValue} placeholder={t(kind)} />
@@ -71,7 +72,7 @@ const lists = {
   multi_email: examples.email, multi_phone: examples.phone, multi_url: examples.url,
 }
 
-function Collection({ fieldType, label, appearance, t }: Sample & { fieldType: keyof typeof lists | 'multi_contact' }) {
+function Collection({ fieldType, label, appearance, t, disabled }: Sample & { fieldType: keyof typeof lists | 'multi_contact' }) {
   const first = useRef<HTMLInputElement>(null)
   const nextId = useRef(1)
   const [rows, setRows] = useState([0])
@@ -97,21 +98,22 @@ function Collection({ fieldType, label, appearance, t }: Sample & { fieldType: k
   }
 
   return (
-    <ControlGroup orientation="vertical" label={label} appearance={appearance}>
+    <ControlGroup orientation="vertical" disabled={disabled} label={label} appearance={appearance}>
       {rows.map((id, index) => id === 0 ? <div key={id}>{entry(id, index)}</div>
         : <Field.Root key={id}>{entry(id, index)}</Field.Root>)}
     </ControlGroup>
   )
 }
 
-function Files({ appearance, label, t }: Sample) {
+function Files({ appearance, label, t, disabled }: Sample) {
   const [names, setNames] = useState<string[]>([])
   const frame = controlProps(appearance, 'input')
   return (
-    <div style={frame.style} className={`${frame.className} ${minimumHeight[appearance.size]} relative h-auto! w-full`}>
+    <div style={frame.style} data-disabled={disabled ? '' : undefined}
+      className={`${frame.className} ${minimumHeight[appearance.size]} relative h-auto! w-full`}>
       <span className="min-w-0 flex-1 wrap-anywhere">{names.length ? names.join(', ') : t('choose')}</span>
       <IconPaperclip aria-hidden className={iconClass(appearance.size)} />
-      <Field.Control type="file" multiple aria-label={label}
+      <Field.Control type="file" multiple disabled={disabled} aria-label={label}
         onChange={event => setNames(Array.from(event.currentTarget.files ?? [], file => file.name))}
         className="absolute inset-0 size-full cursor-pointer opacity-0 file:cursor-pointer" />
     </div>
@@ -119,8 +121,8 @@ function Files({ appearance, label, t }: Sample) {
 }
 
 export function FieldSample({ fieldType, ...props }: Sample & { fieldType: FieldType }) {
-  const { t, label, appearance } = props
-  const control = { appearance, label }
+  const { t, label, appearance, disabled } = props
+  const control = { appearance, label, disabled }
   const choice = { ...control, emptyLabel: t('empty') }
   const people = [t('editor'), t('producer'), t('artist')]
   const records = [t('project'), t('event'), t('session')]
@@ -145,7 +147,7 @@ export function FieldSample({ fieldType, ...props }: Sample & { fieldType: Field
     )
     case 'date': return <InputControl {...control} type="date" defaultValue="2026-11-20" />
     case 'datetime': return <InputControl {...control} type="datetime-local" defaultValue="2026-10-12T11:30" />
-    case 'boolean': return <SwitchControl appearance={{ ...appearance, variant: 'ghost' }} label={t('active')} defaultChecked />
+    case 'boolean': return <SwitchControl disabled={disabled} appearance={{ ...appearance, variant: 'ghost' }} label={t('active')} defaultChecked />
     case 'enum': return <SelectControl {...choice} items={[t('draft'), t('progress'), t('complete')]} defaultValue={t('progress')}
       renderItem={value => <Tag label={value} shape="badge" appearance={{ dark: appearance.dark, border: { line: 'solid' } }} />} />
     case 'relation':
