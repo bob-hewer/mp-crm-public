@@ -56,7 +56,7 @@ export const controls = {
 }
 export const controlNames = Object.keys(controls) as (keyof typeof controls)[]
 
-export function useTypePreview(locale: 'ru' | 'en') {
+export function useTypePreview(locale: 'ru' | 'en', extraSettings = '') {
   const [family, setFamily] = useState(defaultFamily)
   const [height, setHeight] = useState<number>(lowercaseAxis.default)
   const lowercaseHeight = family === lowercaseAxis.family ? height : undefined
@@ -64,30 +64,30 @@ export function useTypePreview(locale: 'ru' | 'en') {
   const t = (id: keyof typeof en) => i18n._(id)
   const [draft, setDraft] = useState<Record<Role, PreviewStyle>>(initial)
   const [gap, setGap] = useState<keyof typeof gaps>(defaultGap)
-  const [copyState, setCopyState] = useState<'copy' | 'copied' | 'manual'>('copy')
+  const [copy, setCopy] = useState<{ value: string; state: 'copied' | 'manual' }>()
   const settings = [
     [family, gaps[gap], lowercaseHeight && `YTLC ${lowercaseHeight}`].filter(Boolean).join(' · '),
     ...roles.map(role => `${role} (${draft[role].size}): ${classes(role, draft[role])}`),
+    ...(extraSettings ? ['', extraSettings] : []),
   ].join('\n')
+  const copyState = copy?.value === settings ? copy.state : 'copy'
 
   async function copySettings() {
     try {
       await navigator.clipboard.writeText(settings)
-      setCopyState('copied')
+      setCopy({ value: settings, state: 'copied' })
     } catch {
-      setCopyState('manual')
+      setCopy({ value: settings, state: 'manual' })
     }
   }
 
   const label = (role: Role) => role.startsWith('h') ? role.toUpperCase() : t(role)
 
   function changeGap(raw: string) {
-    setCopyState('copy')
     setGap(Number(raw) as keyof typeof gaps)
   }
 
   function update(role: Role, key: keyof PreviewStyle, raw: string) {
-    setCopyState('copy')
     const value = key === 'size' ? raw : Number(raw)
     setDraft(current => ({ ...current, [role]: { ...current[role], [key]: value } }))
   }
@@ -97,7 +97,6 @@ export function useTypePreview(locale: 'ru' | 'en') {
   }
 
   function resizeAll(direction: -1 | 1) {
-    setCopyState('copy')
     setDraft(current => {
       const next = { ...current }
       for (const role of roles) {
@@ -108,7 +107,6 @@ export function useTypePreview(locale: 'ru' | 'en') {
   }
 
   function reset() {
-    setCopyState('copy')
     setDraft(initial)
     setFamily(defaultFamily)
     setHeight(lowercaseAxis.default)
@@ -117,12 +115,10 @@ export function useTypePreview(locale: 'ru' | 'en') {
 
   function changeFamily(name: string) {
     setFamily(name)
-    setCopyState('copy')
   }
 
   function changeHeight(value: number) {
     setHeight(value)
-    setCopyState('copy')
   }
 
   return {

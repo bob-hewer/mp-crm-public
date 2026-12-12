@@ -1,6 +1,9 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
-import { IconAdjustments, IconCopy, IconMinus, IconMoon, IconPlus, IconSun, IconTruck, IconX } from '@tabler/icons-react'
+import { IconAdjustments, IconCopy, IconMinus, IconMoon, IconPlus, IconSun, IconTruck } from '@tabler/icons-react'
 import { useState } from 'react'
+import { FloatingPreviewPanel } from './FloatingPreviewPanel'
+import { OrderThemeEditor } from './OrderThemeEditor'
+import { exportThemes, initialThemes, themeVariables, type Theme } from './order-theme'
 import { fonts } from './preview-fonts'
 import './preview-fonts.css'
 import {
@@ -23,10 +26,8 @@ const products = [
 
 type Preview = ReturnType<typeof useTypePreview>
 
-function Matrix({ preview, dark, close }: { preview: Preview; dark: boolean; close: () => void }) {
-  const {
-    t, label, family, changeFamily, draft, gap, update, reset, settings, copySettings, copyState,
-  } = preview
+function Matrix({ preview, dark }: { preview: Preview; dark: boolean }) {
+  const { t, label, family, changeFamily, draft, gap, update } = preview
   const stepButton = 'grid size-6 shrink-0 cursor-pointer place-items-center rounded border border-current/20 hover:bg-blue-500/10 disabled:cursor-default disabled:opacity-40'
   const surface = dark ? 'bg-slate-900' : 'bg-white'
   const head = dark ? 'bg-slate-800 text-slate-300' : 'bg-slate-100 text-slate-600'
@@ -35,12 +36,8 @@ function Matrix({ preview, dark, close }: { preview: Preview; dark: boolean; clo
     : 'border-slate-200 bg-white hover:border-slate-400'}`
 
   return (
-    <aside aria-label={t('title')}
-      className={`fixed inset-x-2 bottom-2 z-10 flex max-h-[48dvh] flex-col overflow-hidden rounded-xl border border-current/15 shadow-xl min-[1120px]:inset-x-auto min-[1120px]:right-4 min-[1120px]:bottom-4 min-[1120px]:max-h-[calc(100dvh-2rem)] min-[1120px]:w-[610px] ${surface}`}>
-      <header className="flex items-center gap-2 px-2 py-2 text-sm sm:px-3">
-        <span className="me-auto hidden items-center gap-2 font-semibold sm:flex">
-          <IconAdjustments size={18} />{t('title')}
-        </span>
+    <>
+      <div className="flex items-center justify-between gap-2 px-3 py-2 text-sm">
         <select aria-label={t('family')} className={`${select} min-w-0 max-w-32`} value={family}
           onChange={event => changeFamily(event.target.value)}>
           {fonts.map(font => <option key={font.name}>{font.name}</option>)}
@@ -51,9 +48,7 @@ function Matrix({ preview, dark, close }: { preview: Preview; dark: boolean; clo
             {controls.gap.map(value => <option key={value}>{value}</option>)}
           </select>
         </label>
-        <button aria-label={t('hidePanel')} className="ms-auto shrink-0 cursor-pointer rounded p-1 hover:bg-current/10"
-          onClick={close}><IconX size={18} /></button>
-      </header>
+      </div>
       {preview.lowercaseHeight !== undefined && (
         <div className="flex items-center gap-2 px-3 pb-2 text-xs tabular-nums">
           <label htmlFor="order-ytlc" className="shrink-0">
@@ -119,38 +114,76 @@ function Matrix({ preview, dark, close }: { preview: Preview; dark: boolean; clo
           </tbody>
         </table>
       </div>
+    </>
+  )
+}
+
+type SettingsProps = {
+  preview: Preview
+  dark: boolean
+  toggle: () => void
+  close: () => void
+  theme: Theme
+  onChange: (theme: Theme) => void
+}
+
+function Settings({ preview, dark, toggle, close, theme, onChange }: SettingsProps) {
+  const { t, settings, copySettings, copyState } = preview
+  const [appearance, setAppearance] = useState(true)
+  const tab = 'cursor-pointer rounded-md px-2 py-1.5 font-medium aria-pressed:bg-blue-700 aria-pressed:text-white'
+  const toolbar = (
+    <>
+      <button className={tab} aria-pressed={appearance} onClick={() => setAppearance(true)}>{t('appearance')}</button>
+      <button className={tab} aria-pressed={!appearance} onClick={() => setAppearance(false)}>{t('title')}</button>
+      <button className="flex cursor-pointer items-center gap-1 rounded p-1.5 hover:bg-current/10"
+        aria-label={t(dark ? 'light' : 'dark')} title={t(dark ? 'light' : 'dark')} onClick={toggle}>
+        {dark ? <IconSun size={16} /> : <IconMoon size={16} />}
+      </button>
+    </>
+  )
+
+  return (
+    <FloatingPreviewPanel t={t} dark={dark} close={close} toolbar={toolbar}>
+      {appearance
+        ? <OrderThemeEditor t={t} theme={theme} onChange={onChange} />
+        : <Matrix preview={preview} dark={dark} />}
       {copyState === 'manual' && (
-        <label className="px-3 text-xs">{t('manual')}
+        <label className="shrink-0 px-3 text-xs">{t('manual')}
           <textarea readOnly value={settings} rows={2} onFocus={event => event.target.select()}
             className="block w-full rounded border p-1 font-mono" />
         </label>
       )}
-      <footer className="flex items-center justify-between gap-2 border-t border-current/10 px-3 py-2 text-xs">
-        <button className="cursor-pointer hover:underline" onClick={reset}>{t('reset')}</button>
+      <footer className="mt-auto flex shrink-0 items-center justify-between gap-2 border-t border-current/10 px-3 py-2 text-xs">
+        <button className="cursor-pointer hover:underline" onClick={() => {
+          if (appearance) onChange(initialThemes[dark ? 'dark' : 'light'])
+          else preview.reset()
+        }}>{t(appearance ? 'resetTheme' : 'resetType')}</button>
         <button className="flex cursor-pointer items-center gap-2 rounded-md bg-blue-700 px-3 py-2 font-medium text-white hover:bg-blue-800"
           onClick={copySettings}>
-          <IconCopy size={15} />{t(copyState === 'copied' ? 'copied' : 'copy')}
+          <IconCopy size={15} />{t(copyState === 'copied' ? 'copied' : 'copyAll')}
         </button>
       </footer>
-    </aside>
+    </FloatingPreviewPanel>
   )
 }
 
 function OrderPreview({ locale }: { locale: 'ru' | 'en' }) {
-  const preview = useTypePreview(locale)
-  const { t, draft, gap, family } = preview
   const [dark, setDark] = useState(false)
+  const [themes, setThemes] = useState(initialThemes)
+  const mode = dark ? 'dark' : 'light'
+  const theme = themes[mode]
+  const preview = useTypePreview(locale, exportThemes(themes))
+  const { t, draft, gap, family } = preview
   const [open, setOpen] = useState(true)
   const font = fonts.find(font => font.name === family)?.family
   const text = (role: TextRole) => classes(role, draft[role])
   const surface = dark ? 'bg-slate-900 border-slate-700' : 'bg-white border-slate-200'
-  const card = `min-w-0 rounded-2xl border p-5 shadow-sm ${surface}`
-  const muted = dark ? 'text-slate-400' : 'text-slate-600'
+  const card = `min-w-0 rounded-2xl p-5 bg-(--order-surface) border-(length:--order-border-width) border-(--order-border) ${theme.elevation} shadow-(color:--order-shadow)`
+  const muted = 'text-(color:--order-muted)'
 
   return (
-    <div lang={locale} className={`min-h-dvh ${dark
-      ? 'scheme-dark bg-slate-950 text-slate-100'
-      : 'scheme-light bg-slate-100 text-slate-950'} ${open ? 'pb-[50dvh] min-[1120px]:pr-[618px] min-[1120px]:pb-0' : ''}`}>
+    <div lang={locale} style={themeVariables(theme)}
+      className={`min-h-dvh bg-(--order-page) text-(color:--order-text) ${dark ? 'scheme-dark' : 'scheme-light'}`}>
       <div className="mx-auto max-w-6xl px-3 pb-12 sm:px-6">
         <header className="flex flex-wrap items-center justify-between gap-2 py-4 text-sm">
           <span className={muted}>{t('details')}</span>
@@ -202,7 +235,7 @@ function OrderPreview({ locale }: { locale: 'ru' | 'en' }) {
                 </thead>
                 <tbody>
                   {products.map(([name, count, amount]) => (
-                    <tr key={name} className="border-t border-current/10 [&>td]:py-2.5">
+                    <tr key={name} className="border-t-(length:--order-divider-width) border-t-(--order-divider) [&>td]:py-2.5">
                       <td className={text('body')}>{t(name)}</td>
                       <td className={`${text('numbers')} px-3 text-center`}>{count}</td>
                       <td className={`${text('numbers')} text-right whitespace-nowrap`}>{amount}</td>
@@ -230,9 +263,11 @@ function OrderPreview({ locale }: { locale: 'ru' | 'en' }) {
           </div>
         </main>
       </div>
-      {open
-        ? <Matrix preview={preview} dark={dark} close={() => setOpen(false)} />
-        : <button onClick={() => setOpen(true)}
+      <div className={open ? '' : 'invisible'} inert={!open}>
+        <Settings preview={preview} dark={dark} theme={theme} close={() => setOpen(false)}
+          toggle={() => setDark(!dark)} onChange={value => setThemes({ ...themes, [mode]: value })} />
+      </div>
+      {!open && <button onClick={() => setOpen(true)}
             className="fixed right-4 bottom-4 flex cursor-pointer items-center gap-2 rounded-full bg-blue-700 px-4 py-3 text-sm font-medium text-white shadow-lg">
             <IconAdjustments size={18} />{t('openPanel')}
           </button>}
