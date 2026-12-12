@@ -5,8 +5,11 @@ import type { State, Variant } from './button-preview'
 import { controlFrame, iconClass, type ControlAppearance } from './control-appearance'
 import { controlSizeClasses, type CompactSize } from './control-size'
 
+export const primaryTagVariants = ['soft', 'subtle'] as const
+export const tagDefaults = { size: 'xs', radius: 'rounded-md', variant: primaryTagVariants[0] } as const
 export type TagShape = 'pill' | 'badge'
-export type TagAppearance = Omit<ControlAppearance<Variant>, 'size' | 'fontSize' | 'radius'> & {
+export type TagAppearance = Omit<ControlAppearance<Variant>, 'size' | 'fontSize' | 'radius' | 'variant'> & {
+  variant?: Variant
   state?: State | 'auto'
   size?: CompactSize
   fontSize?: CompactSize
@@ -31,9 +34,9 @@ export type TagProps = {
 export function Tag({
   shape, label, appearance, avatar, leading, trailing, leadingAction, trailingAction, iconSize, onClick,
 }: TagProps) {
-  const { size = '2xs', fontSize = size, radius = 'rounded-md' } = appearance
-  const frame = controlFrame({ ...appearance, radius: shape === 'pill' ? 'rounded-full' : radius }, 'button', appearance.state)
-  const link = appearance.variant === 'link' ? 'underline underline-offset-2' : ''
+  const { size = tagDefaults.size, fontSize = size, radius = tagDefaults.radius, variant = tagDefaults.variant } = appearance
+  const frame = controlFrame({ ...appearance, variant, radius: shape === 'pill' ? 'rounded-full' : radius }, 'button', appearance.state)
+  const link = variant === 'link' ? 'underline underline-offset-2' : ''
   const icon = iconClass(iconSize ?? size)
 
   function action(item: Action) {
@@ -54,10 +57,10 @@ export function Tag({
       {onClick && <Button type="button" aria-label={label} onClick={onClick}
         className="absolute inset-0 cursor-pointer rounded-[inherit]" />}
       {avatar && (
-        <Avatar.Root aria-hidden className="pointer-events-none inline-grid aspect-square h-4/5 shrink-0 place-items-center
-          overflow-hidden rounded-full bg-current/15 text-tag-initials font-semibold leading-none">
+        <Avatar.Root aria-hidden className="@container pointer-events-none inline-grid aspect-square h-4/5 shrink-0 place-items-center
+          overflow-hidden rounded-full bg-current/15">
           {avatar.src && <Avatar.Image src={avatar.src} alt="" className="size-full object-cover" />}
-          <Avatar.Fallback>{avatar.initials}</Avatar.Fallback>
+          <Avatar.Fallback className="translate-y-1/12 text-tag-initials font-semibold leading-none">{avatar.initials}</Avatar.Fallback>
         </Avatar.Root>
       )}
       {leading && <span aria-hidden className={`pointer-events-none [&_svg]:size-full ${icon}`}>{leading}</span>}

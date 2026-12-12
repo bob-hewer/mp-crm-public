@@ -1,11 +1,19 @@
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { expect, it, vi } from 'vitest'
-import { Tag, type TagAppearance } from './Tag'
+import { Tag, tagDefaults, type TagAppearance } from './Tag'
 import { states, variants } from './button-preview'
 import { controlProps, defaultAppearance } from './control-appearance'
 
 const appearance = { variant: 'subtle', dark: false, border: { line: 'solid' } } satisfies TagAppearance
+
+it('defaults to a soft tag with the current theme accent', () => {
+  const { container } = render(<Tag shape="badge" label="Alex" appearance={{ dark: true, border: { line: 'solid' } }} />)
+  const frame = container.firstElementChild as HTMLElement
+  expect(tagDefaults.variant).toBe('soft')
+  expect(frame.style.getPropertyValue('--color-accent')).toBe('var(--color-blue-500)')
+  expect(frame.style.getPropertyValue('--opacity-action-normal-fill')).toBe('12%')
+})
 
 it.each(['badge', 'pill'] as const)('keeps the %s frame when adding a keyboard action', async shape => {
   const user = userEvent.setup()
@@ -14,7 +22,7 @@ it.each(['badge', 'pill'] as const)('keeps the %s frame when adding a keyboard a
   const { container, rerender } = render(<Tag {...props} />)
   const frame = container.firstElementChild!
   const classes = frame.className
-  expect(frame).toHaveClass('h-control-2xs', 'text-11px', shape === 'pill' ? 'rounded-full' : 'rounded-md')
+  expect(frame).toHaveClass('h-control-xs', 'text-xs', shape === 'pill' ? 'rounded-full' : 'rounded-md')
   expect(screen.queryByRole('button')).toBeNull()
   rerender(<Tag {...props} onClick={onClick} />)
   expect(container.firstElementChild?.className).toBe(classes)
@@ -47,7 +55,7 @@ it('keeps avatar, both icons and both actions independent of the tag click', asy
   expect(open).toHaveBeenCalledOnce()
 })
 
-it.each([false, true])('shares button colors across variants and fixes the subtle shade in dark=%s', dark => {
+it.each([false, true])('shares button colors and keeps the subtle border tied to the text in dark=%s', dark => {
   const tone = { palette: 'teal', shade: '800' } as const
   const { container, rerender } = render(<Tag shape="badge" label="Client" appearance={appearance} />)
   for (const variant of variants) {
@@ -58,8 +66,10 @@ it.each([false, true])('shares button colors across variants and fixes the subtl
     for (const state of states) {
       const stroke = `--color-action-${state}-stroke` as const
       expect(style.getPropertyValue(stroke)).toBe(button.style[stroke])
-      expect(style.getPropertyValue(stroke)).toBe(variant === 'subtle'
-        ? `var(--color-teal-${dark ? '600' : '500'})` : 'var(--color-accent)')
+      expect(style.getPropertyValue(stroke)).toBe('var(--color-accent)')
+      if (variant === 'subtle') {
+        expect(style.getPropertyValue(stroke)).toBe(style.getPropertyValue(`--color-action-${state}-ink`))
+      }
     }
   }
 })

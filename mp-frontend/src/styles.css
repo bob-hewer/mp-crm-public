@@ -20,7 +20,7 @@
   --font-golos-text: "Golos Text Variable", ui-sans-serif, system-ui, sans-serif;
   --font-inter: "Inter Variable", ui-sans-serif, system-ui, sans-serif;
   --font-manrope: "Manrope Variable", ui-sans-serif, system-ui, sans-serif;
-  --text-tag-initials: 0.8em;
+  --text-tag-initials: 43cqi;
   --text-11px: 11px;
   --text-13px: 13px;
   --text-15px: 15px;
@@ -39,7 +39,6 @@
   --color-page: var(--color-zinc-100);
   --color-surface: var(--color-white);
   --color-content: var(--color-slate-900);
-  --color-content-subtle: var(--color-slate-500);
   --color-control-border: var(--color-slate-300);
   --color-popup-border: var(--color-outline);
   --color-muted: var(--color-slate-600);

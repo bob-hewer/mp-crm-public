@@ -75,5 +75,9 @@
   "palettesCount": "palettes",
   "previousColors": "Previous colors",
   "nextColors": "Next colors",
-  "tagHint": "Select a variant to edit its row in both tables."
+  "tagHint": "Select a variant to edit its row in both tables.",
+  "tagExamples": "Size xs tags in md controls",
+  "tagPartner": "Partner",
+  "tagVendor": "Supplier",
+  "tagContractor": "Contractor"
 }

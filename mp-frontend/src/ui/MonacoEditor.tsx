@@ -8,6 +8,7 @@ type Props = {
   ref: Ref<{ focus(): void }>
   label: string
   value: string
+  singleLine?: boolean
   disabled?: boolean
   onChange: (value: string) => void
 }
@@ -23,7 +24,13 @@ function metrics(host: HTMLElement) {
   }
 }
 
-export default function MonacoEditor({ ref, label, value, disabled, onChange }: Props) {
+function flatten(text: string) {
+  return text.replace(/\r\n|[\r\n\u2028\u2029]/g, ' ')
+}
+
+export default function MonacoEditor({ ref, label, value, singleLine, disabled, onChange }: Props) {
+  const text = singleLine ? flatten(value) : value
+  const wordWrap = singleLine ? 'off' : 'on'
   const ruler = useRef<HTMLDivElement>(null)
   const host = useRef<HTMLDivElement>(null)
   const instance = useRef<editor.IStandaloneCodeEditor | null>(null)
@@ -35,7 +42,7 @@ export default function MonacoEditor({ ref, label, value, disabled, onChange }: 
     const element = host.current!
     const measure = ruler.current!
     const control = editor.create(element, {
-      value, language: 'plaintext', ariaLabel: label,
+      value: text, language: 'plaintext', ariaLabel: label,
       readOnly: disabled, tabIndex: disabled ? -1 : 0, tabFocusMode: true, editContext: false,
       minimap: { enabled: false }, lineNumbers: 'off', glyphMargin: false, folding: false,
       lineDecorationsWidth: 0, lineNumbersMinChars: 0, overviewRulerLanes: 0,
@@ -44,7 +51,7 @@ export default function MonacoEditor({ ref, label, value, disabled, onChange }: 
         vertical: 'hidden', horizontal: 'hidden', verticalScrollbarSize: 0, horizontalScrollbarSize: 0,
         handleMouseWheel: false, useShadows: false,
       },
-      disableLayerHinting: true, wordWrap: 'on', wordWrapIndicator: false, wrappingStrategy: 'advanced', wrappingIndent: 'none',
+      disableLayerHinting: true, wordWrap, wordWrapIndicator: false, wrappingStrategy: 'advanced', wrappingIndent: 'none',
       scrollBeyondLastLine: false, scrollBeyondLastColumn: 0,
       guides: { indentation: false }, renderWhitespace: 'none', contextmenu: false,
       quickSuggestions: false, wordBasedSuggestions: 'off', occurrencesHighlight: 'off',
@@ -82,10 +89,10 @@ export default function MonacoEditor({ ref, label, value, disabled, onChange }: 
   useLayoutEffect(() => {
     change.current = onChange
     const control = instance.current!
-    control.updateOptions({ ...metrics(ruler.current!), ariaLabel: label, readOnly: !!disabled, tabIndex: disabled ? -1 : 0 })
-    if (control.getValue() !== value) {
+    control.updateOptions({ ...metrics(ruler.current!), wordWrap, ariaLabel: label, readOnly: !!disabled, tabIndex: disabled ? -1 : 0 })
+    if (control.getValue() !== text) {
       syncing.current = true
-      try { control.setValue(value) } finally { syncing.current = false }
+      try { control.setValue(text) } finally { syncing.current = false }
     }
   })
 
@@ -97,7 +104,24 @@ export default function MonacoEditor({ ref, label, value, disabled, onChange }: 
         [&_.monaco-editor]:text-inherit! [&_.mtk1]:text-inherit! [&_.cursor]:text-inherit! [&_.cursor]:bg-current!
         [&_.monaco-editor]:outline-none! [&_textarea]:outline-none! [&_textarea]:bg-transparent!"
         onKeyDownCapture={event => {
-          if (event.key === 'Tab' && !event.nativeEvent.isComposing) event.stopPropagation()
+          if (event.nativeEvent.isComposing) return
+          if (event.key === 'Tab') event.stopPropagation()
+          if (singleLine && event.key === 'Enter') {
+            event.preventDefault()
+            event.stopPropagation()
+          }
+        }}
+        onPasteCapture={event => {
+          if (!singleLine || disabled) return
+          const control = instance.current!
+          const range = control.getSelection()
+          const raw = event.clipboardData.getData('text/plain')
+          if (!range || raw === flatten(raw)) return
+          event.preventDefault()
+          event.stopPropagation()
+          control.pushUndoStop()
+          control.executeEdits('paste', [{ range, text: flatten(raw) }])
+          control.pushUndoStop()
         }} />
     </>
   )

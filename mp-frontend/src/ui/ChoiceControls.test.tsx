@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { createRef } from 'react'
 import { expect, it, vi } from 'vitest'
@@ -82,4 +82,20 @@ it('opens the Combobox from its arrow and keeps the selected item when closed', 
   await user.keyboard('{Escape}')
   await waitFor(() => expect(screen.queryByRole('listbox')).not.toBeInTheDocument())
   expect(screen.getByRole('combobox', { name: props.label })).toHaveValue('Closed')
+})
+
+it.each([SelectControl, ComboboxControl])('renders decorated choices and selects by the original string', async Control => {
+  const user = userEvent.setup()
+  const onValueChange = vi.fn()
+  const { container } = render(<Control {...props} defaultValue="New" onValueChange={onValueChange}
+    renderItem={value => <strong>{value}</strong>} />)
+  expect(screen.getByText('New').tagName).toBe('STRONG')
+  const trigger = screen.getByRole('combobox', { name: 'Status' })
+  await user.click(trigger)
+  const option = await screen.findByRole('option', { name: 'Ready' })
+  expect(option.querySelector('strong')).toHaveTextContent('Ready')
+  await user.click(option)
+  expect(onValueChange).toHaveBeenLastCalledWith('Ready', expect.anything())
+  await waitFor(() => expect(screen.queryByRole('listbox')).not.toBeInTheDocument())
+  expect(within(container).getByText('Ready').tagName).toBe('STRONG')
 })

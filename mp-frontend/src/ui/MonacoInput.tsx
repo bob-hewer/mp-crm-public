@@ -4,6 +4,7 @@ import { useEntryClass, InputFrame, type InputFrameProps } from './ActionControl
 const Editor = lazy(() => import('./MonacoEditor'))
 
 type Props = InputFrameProps & {
+  singleLine?: boolean
   value?: string
   defaultValue?: string
   placeholder?: string
@@ -11,17 +12,17 @@ type Props = InputFrameProps & {
 }
 
 export function MonacoInput({
-  label, value, defaultValue = '', placeholder, onValueChange, ...frame
+  label, singleLine, value, defaultValue = '', placeholder, onValueChange, ...frame
 }: Props) {
   const [draft, setDraft] = useState(defaultValue)
   const editor = useRef<{ focus(): void }>(null)
   const width = useEntryClass()
   const text = value ?? draft
   return (
-    <InputFrame {...frame} grow focus={() => editor.current?.focus()}>
+    <InputFrame {...frame} grow={!singleLine} focus={() => editor.current?.focus()}>
       <div className={`relative min-h-lh leading-[normal] overflow-hidden ${width}`}>
         <Suspense fallback={<span className="flex h-full items-center truncate">{text}</span>}>
-          <Editor ref={editor} label={label} value={text} disabled={frame.disabled}
+          <Editor ref={editor} singleLine={singleLine} label={label} value={text} disabled={frame.disabled}
             onChange={next => {
               if (value === undefined) setDraft(next)
               onValueChange?.(next)

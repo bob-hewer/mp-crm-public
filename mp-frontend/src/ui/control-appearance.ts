@@ -52,7 +52,7 @@ export function controlFrame(
   const stroke = border.tone ? color(border.tone) : 'var(--color-control-border)'
   if (border.width !== undefined) style['--border-width-action'] = `${border.width}px`
   for (const state of states) {
-    if (variant === 'solid' && tone !== 'accent') {
+    if (variant === 'solid' && tone !== 'accent' && (tone === 'content' || tone.shade !== recipe.tone.shade)) {
       const ink = tone === 'content' ? 'surface' : tone.shade === 'white' || Number(tone.shade) <= 400 ? 'black' : 'white'
       style[`--color-action-${state}-ink`] = `var(--color-${ink})`
     }

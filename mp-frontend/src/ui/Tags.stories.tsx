@@ -7,8 +7,9 @@ import { useRef, useState } from 'react'
 import { FloatingPreviewPanel } from './FloatingPreviewPanel'
 import { PreviewHeader, previewTool } from './PreviewHeader'
 import { PickOne } from './PrimitiveSettings'
-import { Tag, type TagShape } from './Tag'
-import { buttonDefaults, radii, states, variants, type State, type Variant } from './button-preview'
+import { TagExamples } from './TagExamples'
+import { Tag, tagDefaults, type TagShape } from './Tag'
+import { buttonTone, radii, states, variants, type State, type Variant } from './button-preview'
 import { borderStyles, type ControlAppearance } from './control-appearance'
 import { controlSizes, type CompactSize } from './control-size'
 import { buttonPalettes, color, initialThemes, shades, themeVariables, widths, type ThemeTokens, type Tone } from './order-theme'
@@ -35,8 +36,8 @@ type Options = Record<typeof flags[number], boolean> & Row & {
 
 function defaults(t: Labels): Options {
   return {
-    label: t('tagSample'), size: '2xs', font: 'auto', icon: 'auto', state: 'auto',
-    shade: 'auto', radius: 'rounded-md', line: 'solid', width: 'auto', rows: {},
+    label: t('tagSample'), size: tagDefaults.size, font: 'auto', icon: 'auto', state: 'auto',
+    shade: 'auto', radius: tagDefaults.radius, line: 'solid', width: 'auto', rows: {},
     leftIcon: false, rightIcon: false, leftAction: false, rightAction: false, avatar: false, clickable: false,
   }
 }
@@ -104,7 +105,6 @@ function Matrix({ shape, t, dark, options, show, report }: {
   show: (panel: Panel) => void
   report: (message: string) => void
 }) {
-  const recipes = buttonDefaults(dark)
   const name = t(shape)
   const label = options.label.trim() || t('tagSample')
   const sticky = 'sticky left-0 z-1 bg-surface px-4 text-start'
@@ -126,7 +126,7 @@ function Matrix({ shape, t, dark, options, show, report }: {
       <tbody>
         {variants.map(variant => {
           const row = { ...options, ...options.rows[variant] }
-          const shade = row.shade === 'auto' ? recipes[variant].tone.shade : row.shade
+          const shade = row.shade === 'auto' ? buttonTone(dark).shade : row.shade
           return (
             <tr key={variant} className="border-t-rule border-divider">
               <th scope="row" className={sticky}>
@@ -219,6 +219,7 @@ function Tags({ locale }: { locale: 'ru' | 'en' }) {
         ))}
       </div>
       <p role="status" className="text-sm text-muted">{message || t('tagHint')}</p>
+      <TagExamples t={t} dark={dark} avatar={options.avatar} />
       {panel && <Settings {...{ t, options, change, panel, show, dark }} />}
     </main>
   )

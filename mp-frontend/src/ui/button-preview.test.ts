@@ -31,3 +31,10 @@ it('keeps state colors and opacity on the theme layer for every variant', () => 
     }
   }
 })
+
+it.each([false, true])('uses one default palette for buttons and tags in dark=%s', dark => {
+  const styles = buttonDefaults(dark)
+  for (const variant of variants) {
+    expect(styles[variant].tone).toEqual({ palette: 'blue', shade: dark ? '500' : '700' })
+  }
+})

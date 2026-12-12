@@ -90,6 +90,7 @@ type InputAction = {
 }
 
 export type InputFrameProps = Adornments & {
+  startContent?: ReactNode
   appearance: ControlAppearance
   leadingAction?: InputAction
   trailingAction?: InputAction
@@ -97,7 +98,7 @@ export type InputFrameProps = Adornments & {
 }
 
 export function InputFrame({
-  appearance, leading, trailing, leadingAction, trailingAction, disabled, children, focus, grow,
+  appearance, leading, trailing, leadingAction, trailingAction, startContent, disabled, children, focus, grow,
 }: Omit<InputFrameProps, 'label'> & { children: ReactNode; focus?: () => void; grow?: boolean }) {
   const frame = controlProps(appearance, 'input')
   const height = grow ? `h-auto! ${minimumHeight[appearance.size]}` : ''
@@ -122,6 +123,7 @@ export function InputFrame({
       }}>
       {leadingAction && actionButton(leadingAction)}
       <IconSlot size={appearance.size}>{leading}</IconSlot>
+      {startContent}
       {children}
       <IconSlot size={appearance.size}>{trailing}</IconSlot>
       {trailingAction && actionButton(trailingAction)}
@@ -137,12 +139,12 @@ export function useEntryClass() {
 export type InputControlProps = Omit<ComponentProps<typeof Input>, 'children'> & InputFrameProps
 
 export function InputControl({
-  appearance, label, leading, trailing, leadingAction, trailingAction, className, ...props
+  appearance, label, leading, trailing, leadingAction, trailingAction, startContent, className, ...props
 }: InputControlProps) {
   const width = useEntryClass()
   return (
     <InputFrame appearance={appearance} disabled={props.disabled} leading={leading} trailing={trailing}
-      leadingAction={leadingAction} trailingAction={trailingAction}>
+      leadingAction={leadingAction} trailingAction={trailingAction} startContent={startContent}>
       <Input aria-label={label} {...props}
         className={state => [
           width, 'h-full bg-transparent outline-none placeholder:text-current/60',

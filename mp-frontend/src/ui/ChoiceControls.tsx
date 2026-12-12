@@ -1,7 +1,7 @@
 import { Combobox } from '@base-ui/react/combobox'
 import { Select } from '@base-ui/react/select'
 import { IconChevronDown } from '@tabler/icons-react'
-import { useContext, type Ref } from 'react'
+import { useContext, type ReactNode, type Ref } from 'react'
 import { controlProps, iconClass, type ControlAppearance } from './control-appearance'
 import { ControlPortalContext } from './control-portal'
 import { controlSizeClasses } from './control-size'
@@ -11,6 +11,7 @@ type ChoiceProps = {
   appearance: ControlAppearance
   label: string
   items: readonly string[]
+  renderItem?: (value: string) => ReactNode
   defaultValue?: string
   value?: string | null
   onValueChange?: (value: string | null) => void
@@ -27,7 +28,7 @@ function itemClasses({ size, fontSize }: ControlAppearance) {
 }
 
 export function SelectControl({
-  appearance, label, items, arrow = appearance.size, emptyLabel, placeholder, ref, ...root
+  appearance, label, items, renderItem, arrow = appearance.size, emptyLabel, placeholder, ref, ...root
 }: ChoiceProps & { ref?: Ref<HTMLButtonElement> }) {
   const { className, style } = controlProps(appearance)
   const portal = useContext(ControlPortalContext)
@@ -36,7 +37,9 @@ export function SelectControl({
     <Select.Root<string> {...root}>
       <Select.Trigger ref={ref} aria-label={label} style={style}
         className={`${className} w-full min-w-0 cursor-pointer justify-between`}>
-        <Select.Value className="truncate" placeholder={placeholder} />
+        <Select.Value className="truncate" placeholder={placeholder}>
+          {renderItem && ((value: string | null) => value == null ? placeholder : renderItem(value))}
+        </Select.Value>
         {arrow !== 'none' && (
           <Select.Icon className="shrink-0">
             <IconChevronDown aria-hidden className={iconClass(arrow)} />
@@ -48,8 +51,8 @@ export function SelectControl({
           <Select.Popup className={popup}>
             {items.length === 0 && <div className="p-2 text-sm text-muted">{emptyLabel}</div>}
             {items.map(value => (
-              <Select.Item key={value} value={value} className={item}>
-                <Select.ItemText className="truncate">{value}</Select.ItemText>
+              <Select.Item key={value} value={value} label={value} className={item}>
+                <Select.ItemText className="truncate">{renderItem ? renderItem(value) : value}</Select.ItemText>
               </Select.Item>
             ))}
           </Select.Popup>
@@ -60,16 +63,32 @@ export function SelectControl({
 }
 
 export function ComboboxControl({
-  appearance, label, items, arrow = appearance.size, emptyLabel, placeholder, ref, ...root
+  appearance, label, items, renderItem, arrow = appearance.size, emptyLabel, placeholder, ref, ...root
 }: ChoiceProps & { ref?: Ref<HTMLInputElement> }) {
   const { className, style } = controlProps(appearance)
   const portal = useContext(ControlPortalContext)
   const item = itemClasses(appearance)
+  function input(decorated: boolean) {
+    return <Combobox.Input ref={ref} aria-label={label} placeholder={placeholder}
+      className={`h-full min-w-0 flex-1 bg-transparent outline-none placeholder:text-current/60 ${decorated ? 'not-focus:opacity-0' : ''}`} />
+  }
   return (
     <Combobox.Root<string> items={items} autoHighlight {...root}>
       <Combobox.InputGroup style={style} className={`${className} w-full min-w-0 cursor-text`}>
-        <Combobox.Input ref={ref} aria-label={label} placeholder={placeholder}
-          className="h-full min-w-0 flex-1 bg-transparent outline-none placeholder:text-current/60" />
+        {renderItem ? (
+          <Combobox.Value>
+            {(value: string | null) => (
+              <span className="group relative flex h-full min-w-0 flex-1 items-center">
+                {input(value != null)}
+                {value != null && (
+                  <span aria-hidden className="pointer-events-none absolute inset-x-0 truncate group-focus-within:hidden">
+                    {renderItem(value)}
+                  </span>
+                )}
+              </span>
+            )}
+          </Combobox.Value>
+        ) : input(false)}
         {arrow !== 'none' && (
           <Combobox.Trigger aria-label={label} className="shrink-0 cursor-pointer">
             <IconChevronDown aria-hidden className={iconClass(arrow)} />
@@ -83,7 +102,7 @@ export function ComboboxControl({
             <Combobox.List>
               {(value: string) => (
                 <Combobox.Item key={value} value={value} className={item}>
-                  <span className="truncate">{value}</span>
+                  <span className="truncate">{renderItem ? renderItem(value) : value}</span>
                 </Combobox.Item>
               )}
             </Combobox.List>

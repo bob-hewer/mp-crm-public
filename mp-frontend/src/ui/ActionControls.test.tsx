@@ -88,10 +88,7 @@ it('uses the group width and tone while allowing a button to opt into its own co
   expect(accent('Apply')).not.toBe(accent('Add'))
 })
 
-it.each([
-  ['outline', 'var(--color-accent)'],
-  ['subtle', 'var(--color-blue-500)'],
-] as const)('keeps %s button borders independent of customized control borders', (variant, stroke) => {
+it.each(['outline', 'subtle'] as const)('keeps %s button borders independent of customized control borders', variant => {
   const look = {
     ...appearance, variant,
     border: { ...appearance.border, tone: { palette: 'stone', shade: '300' } as const, alpha: 50 },
@@ -103,7 +100,7 @@ it.each([
   const button = screen.getByRole('button').style
   const input = screen.getByRole('textbox').parentElement!.style
   for (const state of ['normal', 'hover', 'pressed']) {
-    expect(button.getPropertyValue(`--color-action-${state}-stroke`)).toBe(stroke)
+    expect(button.getPropertyValue(`--color-action-${state}-stroke`)).toBe('var(--color-accent)')
     expect(button.getPropertyValue(`--opacity-action-${state}-stroke`)).toBe('100%')
     expect(input.getPropertyValue(`--color-action-${state}-stroke`)).toBe('var(--color-stone-300)')
     expect(input.getPropertyValue(`--opacity-action-${state}-stroke`)).toBe('50%')
