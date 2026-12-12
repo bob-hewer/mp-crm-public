@@ -49,6 +49,9 @@ func TestBrowserRunsPagedImportAndExportWithCurrentRecordAccess(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := queue.EnsureTrashRetention(ctx); err != nil {
+		t.Fatal(err)
+	}
 	configured, handlers := jobServices(queue, recordsRepo, catalog.Snapshot, nil)
 	providers := webProviders(accounts, sessions, catalog, recordsRepo)
 	providers.Jobs = configured
@@ -117,6 +120,14 @@ func TestBrowserRunsPagedImportAndExportWithCurrentRecordAccess(t *testing.T) {
 		t.Fatal("wrong overflow queue", added)
 	}
 	schedule := object{"group": "bulk", "kind": "record_export", "cron": "0 0 1 1 *", "timezone": "UTC", "enabled": true, "payload": object{"object": "JobSample"}}
+	var system []jobs.Schedule
+	admin.call("GET", settings+"schedules", nil, 200, &system)
+	if len(system) != 1 || system[0].Kind != postgres.TrashRetentionKind || system[0].SubjectID != "" {
+		t.Fatal(system)
+	}
+	admin.call("POST", settings+"schedules", object{"group": "bulk", "kind": postgres.TrashRetentionKind, "cron": "0 0 * * *", "enabled": true, "payload": object{}}, 400, nil)
+	admin.call("PUT", settings+"schedules/"+system[0].ID, schedule, 404, nil)
+	admin.call("DELETE", settings+"schedules/"+system[0].ID, nil, 404, nil)
 	var saved struct{ ID, SubjectID string }
 	admin.call("POST", settings+"schedules", schedule, 201, &saved)
 	if !records.ValidID(saved.ID) || saved.SubjectID != adminID {
@@ -334,6 +345,38 @@ func TestBrowserRunsPagedImportAndExportWithCurrentRecordAccess(t *testing.T) {
 	assertFailure(failed.ID, 2, 4)
 	invalidStream := stream(admin, line+`{"values":{"name":"invalid second","limited":"too long"}}`+"\n", 202)
 	assertFailure(invalidStream.ID, 1, 2)
+	// The same runner also consumes record commands. A retry of the original
+	// HTTP request must observe its job ID even after the job discarded its input.
+	checkQueuedRecordUpdate(t, ctx, admin)
+	// Advance only this database's protected schedule. Verify that the
+	// registered worker consumes it without a browser identity.
+	if _, err := pool.Exec(ctx, "UPDATE mpcrm_jobs.schedules SET next_run=now() WHERE id=$1", system[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	poll := time.NewTicker(35 * time.Millisecond)
+	defer poll.Stop()
+	for {
+		var runs []jobs.Job
+		admin.call("GET", settings+"runs?group=bulk", nil, 200, &runs)
+		finished := false
+		for _, run := range runs {
+			if run.ScheduleID == system[0].ID {
+				if run.State == "failed" {
+					t.Fatal(run)
+				}
+				finished = run.State == "succeeded"
+				break
+			}
+		}
+		if finished {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatal("retention did not finish")
+		case <-poll.C:
+		}
+	}
 	var operational []map[string]json.RawMessage
 	admin.call("GET", settings+"runs?group=bulk", nil, 200, &operational)
 	for _, run := range operational {

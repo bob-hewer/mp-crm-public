@@ -150,7 +150,7 @@ func TestObjectACLResolvesOnlyLiveMembershipsAndPreservesScopeFieldPairs(t *test
 			t.Fatalf("permission widened or dropped: %#v %#v", g, d)
 		}
 	}
-	if _, err := pool.Exec(ctx, "UPDATE "+lifecycle+" SET deleted_at=now() WHERE id=$1", group); err != nil {
+	if _, err := pool.Exec(ctx, "WITH moved AS (UPDATE "+lifecycle+" SET deleted_at=now() WHERE id=$1 RETURNING id) UPDATE "+objectTable("Group")+" SET in_trash=TRUE WHERE id IN (SELECT id FROM moved)", group); err != nil {
 		t.Fatal(err)
 	}
 	if d = decision(api); len(d.Groups) != 0 || len(d.Grants) != 1 || d.Grants[0].RoleID != direct {

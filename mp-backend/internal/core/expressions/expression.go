@@ -4,7 +4,6 @@ package expressions
 
 import (
 	"encoding/json"
-
 	"strings"
 
 	"mpcrm/internal/core/expressions/formula"
@@ -138,11 +137,6 @@ func parseNode(m map[string]any, depth int, nodes *int) (*Node, error) {
 		if n.Op == "oneOf" || n.Op == "notOneOf" {
 			return nil, records.ErrInvalid
 		}
-		if n.LeftExpr != nil {
-			if _, err := Literal(n.Op, "decimal", v); err != nil {
-				return nil, err
-			}
-		}
 		n.Value = v
 	default:
 		return nil, records.ErrInvalid
@@ -165,7 +159,7 @@ func Validate(op, leftKind, rightKind string) error {
 			return nil
 		}
 		return records.ErrInvalid
-	case "text", "date", "datetime", "decimal", "integer", "boolean", "uuid":
+	case "text", "date", "datetime", "decimal", "integer", "boolean", "uuid", "objectType":
 	default:
 		return records.ErrInvalid
 	}
@@ -182,7 +176,7 @@ func Validate(op, leftKind, rightKind string) error {
 	case "eq", "ne":
 		return nil
 	case "lt", "lte", "gt", "gte":
-		if leftKind != "boolean" && leftKind != "uuid" {
+		if leftKind != "boolean" && leftKind != "uuid" && leftKind != "objectType" {
 			return nil
 		}
 	case "startsWith", "contains":

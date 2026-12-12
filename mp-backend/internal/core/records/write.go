@@ -183,6 +183,21 @@ func (d *CommandDecoder) DecodeDraftValues(p access.Principal, ref Ref, values m
 }
 
 func (d *CommandDecoder) decodeCommand(p access.Principal, ref Ref, values map[string]any, create, checkMissing bool) (Input, error) {
+	return d.decodeFields(p, ref, values, decodeOptions{create: create, checkMissing: checkMissing})
+}
+
+// DecodeMatchValues shares contact normalization and typed input with writes.
+// Readable, immutable fields can also identify a record. The caller must enforce
+// filter and row access before returning any matches.
+func (d *CommandDecoder) DecodeMatchValues(p access.Principal, object string, values map[string]any) (Input, error) {
+	return d.decodeFields(p, Ref{Object: object}, values, decodeOptions{matching: true})
+}
+
+type decodeOptions struct {
+	create, checkMissing, matching bool
+}
+
+func (d *CommandDecoder) decodeFields(p access.Principal, ref Ref, values map[string]any, options decodeOptions) (Input, error) {
 	c := d.catalog
 	if !c.HasRecordObject(ref.Object) {
 		return Input{}, ErrNotFound
@@ -197,7 +212,7 @@ func (d *CommandDecoder) decodeCommand(p access.Principal, ref Ref, values map[s
 			unknown = append(unknown, attr)
 		}
 	}
-	if checkMissing {
+	if options.checkMissing {
 		for key := range c.RequiredCreateFields(ref.Object) {
 			if !fields[key] {
 				fields[key] = false
@@ -213,7 +228,14 @@ func (d *CommandDecoder) decodeCommand(p access.Principal, ref Ref, values map[s
 			plan = d.fields[ref.Object][key]
 		}
 		f, t := plan.field, plan.typ
-		can := plan.policy.allows(p, create)
+		can := plan.policy.allows(p, options.create)
+		if options.matching {
+			if !readable(c, p, ref.Object, key, f, t) {
+				continue
+			}
+			can = true
+			plan.constraints.required = false
+		}
 		if !fields[key] {
 			if !can {
 				issues = append(issues, ErrInvalid)

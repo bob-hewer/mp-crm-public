@@ -46,6 +46,13 @@ func (t *recordTx) queryPage(object string, q records.Query) (records.QueryPage,
 	page := records.QueryPage{Items: []records.Row{}}
 	plan := t.baseSelection(object)
 	plan.source = q.Source
+	if q.CandidateField != "" && q.Fields == nil {
+		var title string
+		q.Fields = []string{}
+		if json.Unmarshal(t.defs.Objects[object].Settings["titleField"], &title) == nil && records.ReadableField(t.cat, t.actor, object, title) && t.decisions[object].Permits("read", metadata.AnyScope, title) {
+			q.Fields = append(q.Fields, title)
+		}
+	}
 	if q.Fields != nil {
 		plan.fields = make(map[string]bool, len(q.Fields))
 		for _, key := range q.Fields {
@@ -55,7 +62,13 @@ func (t *recordTx) queryPage(object string, q records.Query) (records.QueryPage,
 			plan.fields[key] = true
 		}
 	}
-	predicate, err := t.queryFilter(object, q.Filter, q.FilterText, &plan)
+	var predicate string
+	var err error
+	if q.CandidateField != "" {
+		predicate, err = t.candidateFilter(object, q, &plan)
+	} else {
+		predicate, err = t.queryFilter(object, q.Filter, q.FilterText, &plan)
+	}
 	if err != nil {
 		return page, err
 	}
@@ -88,10 +101,18 @@ func (t *recordTx) queryPage(object string, q records.Query) (records.QueryPage,
 	return t.readQueryPage(object, q, plan, order, pos, page)
 }
 
+// Encoder writes the same escaped JSON as Marshal plus one newline.
+// Count bytes without allocating a second copy of every encoded row.
+type rowSize int
+
+func (n *rowSize) Write(p []byte) (int, error) { *n += rowSize(len(p)); return len(p), nil }
+
 // The limit bounds rows on the wire. Chunk hydration independently so a large
 // requested limit cannot force projection of a thousand wide graphs at once.
 func (t *recordTx) readQueryPage(object string, q records.Query, base selection, order queryOrder, pos queryPosition, page records.QueryPage) (records.QueryPage, error) {
 	remaining := queryPageBytes
+	var size rowSize
+	encoder := json.NewEncoder(&size)
 	for {
 		plan := base
 		plan.args = slices.Clone(base.args)
@@ -105,18 +126,19 @@ func (t *recordTx) readQueryPage(object string, q records.Query, base selection,
 			if i == limit {
 				break
 			}
-			data, err := json.Marshal(row)
-			if err != nil {
+			size = 0
+			if err := encoder.Encode(row); err != nil {
 				return page, err
 			}
-			if len(data) > remaining {
+			bytes := int(size) - 1 // Exclude the encoder newline from the page budget.
+			if bytes > remaining {
 				if len(page.Items) == 0 {
 					return page, records.ErrQueryTooLarge
 				}
 				page.NextCursor, err = order.encode(pos)
 				return page, err
 			}
-			remaining -= len(data)
+			remaining -= bytes
 			page.Items = append(page.Items, row)
 			pos = queryPosition{ID: row.ID}
 			if len(plan.positions) > 0 {

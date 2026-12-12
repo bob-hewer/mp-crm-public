@@ -99,8 +99,8 @@ func (r *RecordRepository) ChangeLink(ctx context.Context, p iam.Principal, obje
 func (g *recordGraph) prepareMembership(e records.MembershipEdit) error {
 	t := g.t
 	ep := endpoint{e.Anchor, e.Field}
-	b, ok := t.cat.RelationBinding(e.Anchor.Object, e.Field)
-	if !ok {
+	_, localType, ok := t.cat.RecordField(e.Anchor.Object, e.Field)
+	if !ok || localType.Relation == "" {
 		return records.ErrNotFound
 	}
 	if !records.WritableField(t.cat, t.actor, e.Anchor.Object, e.Field, false) {
@@ -129,7 +129,7 @@ func (g *recordGraph) prepareMembership(e records.MembershipEdit) error {
 		}
 		return t.checkRetainedInverse(ep, e.Target)
 	}
-	if e.Add && !b.Reversed && (b.OwnerCardinality == "one" || b.OwnerCardinality == "parent") {
+	if e.Add && (localType.Relation == "one" || localType.Relation == "parent") {
 		for _, old := range current {
 			if err := g.edit(ep, old, false); err != nil {
 				return err

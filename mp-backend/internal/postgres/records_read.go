@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"mpcrm/internal/core/access"
@@ -32,15 +33,21 @@ func (t *recordTx) membersByAnchor(ids []string, b metadata.RelationBinding) (ma
 	return t.membersBetween(ids, b, nil)
 }
 
-// When targets is supplied, read only edges between the tracked identities.
-func (t *recordTx) membersBetween(ids []string, b metadata.RelationBinding, targets []string) (map[string][]records.Ref, error) {
-	from, key, value := objectTable(b.OwnerObject), "id", attr(b.OwnerField+"Id")
+// A logical inverse reads the same physical pair in the opposite direction.
+func relationStorage(b metadata.RelationBinding) (table, anchor, member string) {
+	table, anchor, member = objectTable(b.OwnerObject), "id", attr(b.OwnerField+"Id")
 	if b.OwnerCardinality == "many" || b.OwnerCardinality == "parents" {
-		from, key, value = edgeTable(b.OwnerObject, b.OwnerField), "source_id", "target_id"
+		table, anchor, member = edgeTable(b.OwnerObject, b.OwnerField), "source_id", "target_id"
 	}
 	if b.Reversed {
-		key, value = value, key
+		anchor, member = member, anchor
 	}
+	return table, anchor, member
+}
+
+// When targets is supplied, read only edges between the tracked identities.
+func (t *recordTx) membersBetween(ids []string, b metadata.RelationBinding, targets []string) (map[string][]records.Ref, error) {
+	from, key, value := relationStorage(b)
 	stmt := "SELECT e." + key + "::text,i.object_key,i.id::text FROM " + from + " e JOIN " + accountIdentities + " i ON i.id=e." + value + " LEFT JOIN " + lifecycle + " l ON l.id=i.id WHERE e." + key + " IN (SELECT unnest($1::text[])::uuid) AND (i.object_key='User' OR l.version IS NOT NULL) AND l.deleted_at IS NULL"
 	args := []any{ids}
 	if targets != nil {
@@ -233,11 +240,21 @@ func (t *recordTx) projectSelection(object string, ids []string, limit, offset i
 // baseSelection is shared with counts and cursor pages. All predicates run
 // against the same active rows and the same authorization snapshot.
 func (t *recordTx) baseSelection(object string) selection {
+	// Match the partial unique predicate as well as authoritative lifecycle
+	// state so normal active queries can reuse the same index.
+	return t.lifecycleSelection(object, activeKeyPredicate(object, "o")+activeClause(object))
+}
+
+func (t *recordTx) trashSelection(object string) selection {
+	return t.lifecycleSelection(object, "l.deleted_at IS NOT NULL")
+}
+
+func (t *recordTx) lifecycleSelection(object, condition string) selection {
 	d := t.decisions[object]
 	args := []any{object}
 	mask := t.scopeExpr(object, d, d.RequiredScopes("read"), &args)
 	tables := " FROM " + objectTable(object) + " o JOIN " + accountIdentities + " i ON i.id=o.id AND i.object_key=$1 LEFT JOIN " + lifecycle + " l ON l.id=o.id"
-	from := " WHERE " + activeClause(object)
+	from := " WHERE " + condition
 	from += fmt.Sprintf(" AND (%s & %d) <> 0", mask, d.Scopes("read"))
 	return selection{args: args, tables: tables, from: from, mask: mask}
 }
@@ -249,6 +266,7 @@ type selection struct {
 	fields             map[string]bool
 	sortKeys           []string
 	positions          [][]*string
+	deletedAt          []time.Time
 }
 
 func (t *recordTx) loadSelection(object string, plan *selection, warnings bool) ([]records.Row, error) {
@@ -263,6 +281,10 @@ func (t *recordTx) loadSelection(object string, plan *selection, warnings bool) 
 	d := t.decisions[object]
 	expr := []string{"o.id::text", "COALESCE(l.version,1)", plan.mask}
 	expr = append(expr, plan.sortKeys...)
+	if plan.deletedAt != nil {
+		expr = append(expr, "l.deleted_at")
+	}
+	offset := len(expr)
 	columns := map[string]bool{}
 	for _, a := range t.cat.Attributes(object) {
 		if plan.fields != nil && !plan.fields[a.Field] {
@@ -331,24 +353,31 @@ func (t *recordTx) loadSelection(object string, plan *selection, warnings bool) 
 	if err != nil {
 		return nil, err
 	}
+	// pgx scans synchronously. Keep the wide destination arrays local to
+	// this result set, and retain only decoded values and cursor keys per row.
+	dest := make([]any, len(expr))
+	raw := make([]json.RawMessage, len(scanColumns))
+	text := make([]*string, len(scanColumns))
+	for i, col := range scanColumns {
+		if col.text {
+			dest[offset+i] = &text[i]
+		} else {
+			dest[offset+i] = &raw[i]
+		}
+	}
 	scanned, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (recordPageRow, error) {
 		var out recordPageRow
-		dest := []any{&out.row.ID, &out.row.Version, &out.scopes}
+		dest[0], dest[1], dest[2] = &out.row.ID, &out.row.Version, &out.scopes
 		if len(plan.sortKeys) > 0 {
 			position := make([]*string, len(plan.sortKeys))
 			for i := range position {
-				dest = append(dest, &position[i])
+				dest[3+i] = &position[i]
 			}
 			plan.positions = append(plan.positions, position)
 		}
-		raw := make([]json.RawMessage, len(scanColumns))
-		text := make([]*string, len(scanColumns))
-		for i, col := range scanColumns {
-			if col.text {
-				dest = append(dest, &text[i])
-			} else {
-				dest = append(dest, &raw[i])
-			}
+		if plan.deletedAt != nil {
+			plan.deletedAt = append(plan.deletedAt, time.Time{})
+			dest[offset-1] = &plan.deletedAt[len(plan.deletedAt)-1]
 		}
 		if err := row.Scan(dest...); err != nil {
 			return out, err
@@ -402,10 +431,14 @@ func (t *recordTx) loadSelection(object string, plan *selection, warnings bool) 
 	// Detail warnings use the same target-object grants throughout the page.
 	warningTargets := map[string]bool{}
 	out := make([]records.Row, 0, len(scanned))
+	// Projection copies scalar roles into a fresh output map. Reuse the
+	// input tuples only, clearing the authorized field set for every row.
+	loaded := make(records.AuthorizedValues, len(fields))
+	single := make([][]records.Item, len(fields))
 	for _, r := range scanned {
-		loaded := make(records.AuthorizedValues, len(fields))
+		clear(loaded)
 		values := r.values
-		for _, field := range fields {
+		for index, field := range fields {
 			if guard := guards[field]; guard != nil && !guard(r.scopes) {
 				continue
 			}
@@ -446,11 +479,13 @@ func (t *recordTx) loadSelection(object string, plan *selection, warnings bool) 
 					loaded[field] = append(loaded[field], item)
 				}
 			} else {
-				item := records.Item{}
-				for _, a := range attrs[field] {
-					item[a.Role] = values[a.Key]
+				if single[index] == nil {
+					single[index] = []records.Item{{}}
 				}
-				loaded[field] = []records.Item{item}
+				for _, a := range attrs[field] {
+					single[index][0][a.Role] = values[a.Key]
+				}
+				loaded[field] = single[index]
 			}
 		}
 		wire, err := t.projector.ProjectFields(object, loaded, func(field, attribute string) bool { return d.PermitsValue("read", r.scopes, field, attribute) })
@@ -459,6 +494,16 @@ func (t *recordTx) loadSelection(object string, plan *selection, warnings bool) 
 		}
 		r.row.Values = wire
 		if warnings {
+			if len(t.dynamic[object]) > 0 {
+				ref := records.Ref{Object: object, ID: r.row.ID}
+				in := t.ruleInputs(nil)
+				in.values[ref] = wire
+				in.masks[ref] = r.scopes
+				r.row.RuleStates, err = in.states(ref)
+				if err != nil {
+					return nil, err
+				}
+			}
 			r.row.Warnings, err = t.requiredWarnings(records.Ref{Object: object, ID: r.row.ID}, r.row, r.scopes, warningTargets)
 			if err != nil {
 				return nil, err

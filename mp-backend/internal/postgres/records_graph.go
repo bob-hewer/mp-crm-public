@@ -30,15 +30,16 @@ type edge struct {
 // directions to the owning FK or edge table and verify each supplied endpoint
 // again against the final graph. No traversal commits intermediate rows.
 type recordGraph struct {
-	t         *recordTx
-	root      records.Ref
-	nodes     map[string]*plannedRecord
-	scopes    map[endpoint][]records.Ref
-	baselines map[endpoint][]records.Ref
-	single    map[endpoint]records.Ref
-	edges     map[edge]bool
-	changed   map[records.Ref]bool
-	readable  map[records.Ref]bool
+	batchRoots []string
+	t          *recordTx
+	root       records.Ref
+	nodes      map[string]*plannedRecord
+	scopes     map[endpoint][]records.Ref
+	baselines  map[endpoint][]records.Ref
+	single     map[endpoint]records.Ref
+	edges      map[edge]bool
+	changed    map[records.Ref]bool
+	readable   map[records.Ref]bool
 }
 
 func (t *recordTx) newGraph(root records.Ref) *recordGraph {
@@ -115,6 +116,11 @@ func (r *RecordRepository) save(ctx context.Context, p iam.Principal, root recor
 
 func (g *recordGraph) prepare(checkConnectivity bool, edits ...records.MembershipEdit) error {
 	neighbors := graphNeighbors{}
+	// Only the batch command can nominate additional roots. Hook-created
+	// nodes still need an actual link to an authorized selected record.
+	for _, id := range g.batchRoots {
+		neighbors.connect(g.root.ID, id)
+	}
 	for _, edit := range edits {
 		if target := g.nodes[edit.Target.ID]; target != nil && target.ref == edit.Target && edit.Add {
 			neighbors.connect(edit.Anchor.ID, edit.Target.ID)
@@ -326,7 +332,7 @@ func (g *recordGraph) writePlanned(edits ...records.MembershipEdit) error {
 		if g.isNew(ep.anchor) {
 			continue
 		}
-		if _, ok := schema.UniqueFieldConstraint(t.cat, ep.anchor.Object, ep.field); ok {
+		if _, ok := t.uniqueFields[ep.anchor.Object][ep.field]; ok || t.compositeMember(ep.anchor.Object, ep.field, "") {
 			if err := g.writeFK(ep, records.Ref{}, plan.submitted[ep]); err != nil {
 				return err
 			}
@@ -604,10 +610,6 @@ func (t *recordTx) requireRelation(ep endpoint) error {
 	}
 	return nil
 }
-func (t *recordTx) bump(ref records.Ref) error {
-	return t.bumpRecords(ref.Object, []string{ref.ID})
-}
-
 func (t *recordTx) bumpRecords(object string, ids []string) error {
 	if object == "User" {
 		// Membership lives outside the account row. Version the inverse endpoint
@@ -618,7 +620,23 @@ func (t *recordTx) bumpRecords(object string, ids []string) error {
 	if _, err := t.Exec(t.ctx, "UPDATE "+lifecycle+" SET version=version+1 WHERE id=ANY($1::text[]::uuid[])", ids); err != nil {
 		return err
 	}
-	_, err := t.Exec(t.ctx, "UPDATE "+objectTable(object)+" SET "+attr("updatedAt")+"=transaction_timestamp(),"+attr("updatedById")+"=$2 WHERE id=ANY($1::text[]::uuid[])", ids, t.actor.SubjectID)
+	return t.auditRecords(object, ids, "")
+}
+
+// The typed row and lifecycle change in the same transaction. Reuse the
+// audit write to release or reclaim all business keys with one statement.
+func (t *recordTx) auditRecords(object string, ids []string, action string) error {
+	marker := ""
+	if action != "" && schema.HasTrashMarker(object) {
+		marker = schema.TrashColumn + "=TRUE,"
+		if action == "restore" {
+			marker = schema.TrashColumn + "=NULL,"
+		}
+	}
+	tag, err := t.Exec(t.ctx, "UPDATE "+objectTable(object)+" SET "+marker+attr("updatedAt")+"=transaction_timestamp(),"+attr("updatedById")+"=$2 WHERE id=ANY($1::text[]::uuid[])", ids, t.actor.SubjectID)
+	if err == nil && tag.RowsAffected() != int64(len(ids)) {
+		return records.ErrUnavailable
+	}
 	return err
 }
 func (g *recordGraph) isNew(ref records.Ref) bool {

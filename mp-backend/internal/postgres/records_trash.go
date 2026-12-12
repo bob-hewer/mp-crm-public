@@ -1,0 +1,343 @@
+package postgres
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+
+	"mpcrm/internal/core/access"
+	"mpcrm/internal/core/metadata"
+	"mpcrm/internal/core/records"
+	"mpcrm/internal/core/schema"
+)
+
+// A damaged or partially restored lifecycle must not silently release a key
+// for an active row. Verify under the publication lock, never per record read.
+func verifyTrashMarkers(ctx context.Context, tx pgx.Tx, c *metadata.Catalog) error {
+	batch := new(pgx.Batch)
+	for object := range c.RecordObjects() {
+		if !schema.HasTrashMarker(object) {
+			continue
+		}
+		batch.Queue("SELECT EXISTS (SELECT FROM " + objectTable(object) + " o LEFT JOIN " + lifecycle + " l USING(id) WHERE l.id IS NULL OR o." + schema.TrashColumn + " IS DISTINCT FROM CASE WHEN l.deleted_at IS NOT NULL THEN TRUE END)")
+	}
+	if batch.Len() == 0 {
+		return nil
+	}
+	results := tx.SendBatch(ctx, batch)
+	defer results.Close()
+	for range batch.Len() {
+		var mismatch bool
+		if err := results.QueryRow().Scan(&mismatch); err != nil {
+			return err
+		}
+		if mismatch {
+			return errors.New("unique index membership differs from record lifecycle")
+		}
+	}
+	return results.Close()
+}
+
+var _ records.TrashRepository = (*RecordRepository)(nil)
+
+func (r *RecordRepository) ListTrash(ctx context.Context, p access.Principal, object string, limit, offset int) ([]records.TrashedRow, error) {
+	if limit < 1 || limit > 100 || offset < 0 {
+		return nil, records.ErrInvalid
+	}
+	return r.readTrash(ctx, p, object, "", limit, offset)
+}
+
+func (r *RecordRepository) GetTrash(ctx context.Context, p access.Principal, object, id string) (records.TrashedRow, error) {
+	if !records.ValidID(id) {
+		return records.TrashedRow{}, records.ErrInvalid
+	}
+	rows, err := r.readTrash(ctx, p, object, id, 1, 0)
+	if err != nil {
+		return records.TrashedRow{}, err
+	}
+	if len(rows) == 0 {
+		return records.TrashedRow{}, records.ErrNotFound
+	}
+	return rows[0], nil
+}
+
+func (r *RecordRepository) readTrash(ctx context.Context, p access.Principal, object, id string, limit, offset int) ([]records.TrashedRow, error) {
+	var out []records.TrashedRow
+	err := r.run(ctx, p, func(t *recordTx) error {
+		if err := t.allow(object, "read"); err != nil {
+			return err
+		}
+		if object == "User" {
+			return records.ErrForbidden
+		}
+		plan := t.trashSelection(object)
+		if id != "" {
+			plan.from += " AND o.id=" + addArg(&plan.args, id)
+		}
+		plan.from += " ORDER BY l.deleted_at DESC,o.id LIMIT " + addArg(&plan.args, limit) + " OFFSET " + addArg(&plan.args, offset)
+		plan.deletedAt = make([]time.Time, 0, limit)
+		rows, err := t.loadSelection(object, &plan, false)
+		if err != nil {
+			return err
+		}
+		out = make([]records.TrashedRow, len(rows))
+		for i, row := range rows {
+			out[i] = records.TrashedRow{Row: row, DeletedAt: plan.deletedAt[i].UTC()}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (r *RecordRepository) Archive(ctx context.Context, p access.Principal, object, id string, version int64) error {
+	return r.runMutation(ctx, p, object, func(t *recordTx) error { return t.changeTrash(object, "archive", map[string]int64{id: version}) })
+}
+
+func (r *RecordRepository) Restore(ctx context.Context, p access.Principal, object, id string, version int64) (records.Row, error) {
+	var row records.Row
+	err := r.runMutation(ctx, p, object, func(t *recordTx) error {
+		if err := t.changeTrash(object, "restore", map[string]int64{id: version}); err != nil {
+			return err
+		}
+		var err error
+		row, err = t.readRecord(records.Ref{Object: object, ID: id}, true)
+		return err
+	})
+	if err != nil {
+		return records.Row{}, err
+	}
+	return row, nil
+}
+
+// EmptyTrash freezes membership and versions in the submission transaction.
+// Records moved to trash later need a separate confirmation.
+func (r *RecordRepository) EmptyTrash(ctx context.Context, p access.Principal, object string) (records.BatchResult, error) {
+	var result records.BatchResult
+	err := r.runMutation(ctx, p, object, func(t *recordTx) error {
+		command := records.BatchCommand{Mode: "chunked", Action: "purge", Confirm: true}
+		if err := t.authorizeBatch(object, command); err != nil {
+			return err
+		}
+		pinned := RecordRepository{transaction: t}
+		selection, err := pinned.SelectRecords(ctx, p, object, records.SelectionRequest{Trash: true})
+		if err != nil {
+			return err
+		}
+		result = records.BatchResult{Mode: command.Mode, Action: command.Action, Total: selection.Count}
+		if selection.Count == 0 {
+			result.State = "succeeded"
+			_, err := t.Exec(ctx, "DELETE FROM "+recordSelections+" WHERE id=$1", selection.Token)
+			return err
+		}
+		command.Token = selection.Token
+		return t.queueBatch(object, command, &result)
+	})
+	if err != nil {
+		return records.BatchResult{}, err
+	}
+	return result, nil
+}
+
+func (r *RecordRepository) Purge(ctx context.Context, p access.Principal, object, id string, version int64) error {
+	return r.runMutation(ctx, p, object, func(t *recordTx) error { return t.purgeTrash(object, map[string]int64{id: version}) })
+}
+
+// Lock and authorize the entire selection before comparing versions. An
+// inaccessible row must not disclose even whether its version is current.
+func (t *recordTx) lockLifecycle(object, action string, versions map[string]int64) ([]string, error) {
+	if len(versions) == 0 {
+		return nil, records.ErrInvalid
+	}
+	ids := sortedKeys(versions)
+	for _, id := range ids {
+		if !records.ValidID(id) || versions[id] < 1 || versions[id] > records.MaxSafeInteger {
+			return nil, records.ErrInvalid
+		}
+		if object == "Role" && id == metadata.GeneralRoleID {
+			return nil, records.ErrForbidden
+		}
+	}
+	permission := action
+	if action == "purge" {
+		permission = "delete"
+	}
+	if err := t.allow(object, permission); err != nil {
+		return nil, err
+	}
+	d := t.decisions[object]
+	if action == "purge" && !d.Admin {
+		return nil, records.ErrForbidden
+	}
+	args := []any{ids, object}
+	where := "l.deleted_at IS NULL"
+	if action == "restore" || action == "purge" {
+		if err := t.allow(object, "read"); err != nil {
+			return nil, err
+		}
+		where = "l.deleted_at IS NOT NULL AND " + t.scopeFilter(object, d, "read", &args)
+	}
+	where += " AND " + t.scopeFilter(object, d, permission, &args)
+	stmt := "SELECT o.id::text,l.version FROM " + objectTable(object) + " o JOIN " + lifecycle + " l USING(id) JOIN " + accountIdentities + " i USING(id) WHERE o.id=ANY($1::text[]::uuid[]) AND i.object_key=$2 AND " + where + " ORDER BY o.id FOR UPDATE OF l"
+	rows, err := t.Query(t.ctx, stmt, args...)
+	if err != nil {
+		return nil, err
+	}
+	var id string
+	var version int64
+	stale := false
+	tag, err := pgx.ForEachRow(rows, []any{&id, &version}, func() error {
+		stale = stale || version != versions[id]
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	if tag.RowsAffected() != int64(len(ids)) {
+		return nil, records.ErrNotFound
+	}
+	if stale {
+		return nil, records.ErrVersionConflict
+	}
+	return ids, nil
+}
+
+// Visibility transitions are set operations. A selected peer must not get a
+// second version bump or temporarily orphan a required relation in this batch.
+func (t *recordTx) changeTrash(object, action string, versions map[string]int64) error {
+	if action != "archive" && action != "delete" && action != "restore" {
+		return records.ErrInvalid
+	}
+	ids, err := t.lockLifecycle(object, action, versions)
+	if err != nil {
+		return err
+	}
+	restoring := action == "restore"
+	affected := t.newGraph(records.Ref{Object: object, ID: ids[0]})
+	required, err := t.lifecyclePeers(object, ids, versions, affected.changed, restoring)
+	if err != nil {
+		return err
+	}
+	before, err := affected.captureRules()
+	if err != nil {
+		return err
+	}
+	deletedAt := "transaction_timestamp()"
+	if restoring {
+		deletedAt = "NULL"
+	}
+	if _, err := t.Exec(t.ctx, "UPDATE "+lifecycle+" SET version=version+1, deleted_at="+deletedAt+" WHERE id=ANY($1::text[]::uuid[])", ids); err != nil {
+		return err
+	}
+	if err := t.auditRecords(object, ids, action); err != nil {
+		var cause *pgconn.PgError
+		if restoring && errors.As(err, &cause) && cause.Code == "23505" {
+			// Never disclose the conflicting record, field value or hidden group.
+			return records.ErrRestoreUnique
+		}
+		return err
+	}
+	for binding, anchors := range required {
+		if err := t.requireMembers(binding, anchors); err != nil {
+			return err
+		}
+	}
+	byObject := dirtyRows{}
+	for other := range affected.changed {
+		byObject.add(other)
+	}
+	for _, key := range sortedKeys(byObject) {
+		if err := t.bumpRecords(key, sortedKeys(byObject[key])); err != nil {
+			return err
+		}
+	}
+	if restoring {
+		for _, id := range ids {
+			ref := records.Ref{Object: object, ID: id}
+			affected.changed[ref] = true
+			for _, rule := range t.dynamic[object] {
+				if rule.Required == nil && rule.Invalid == nil && len(rule.Filters) == 0 {
+					continue
+				}
+				if before == nil {
+					before = ruleBaseline{}
+				}
+				before[endpoint{ref, rule.Field}] = ruleBefore{rule: rule, restoring: true}
+			}
+		}
+	}
+	if err := t.refreshComputations(affected.changed); err != nil {
+		return err
+	}
+	if err := t.ruleInputs(nil).validateRules(before, nil); err != nil {
+		// Lifecycle rights never confer permission to discover incident rows.
+		if errors.Is(err, records.ErrInvalid) {
+			return records.ErrInvalid
+		}
+		return err
+	}
+	if object == "Role" || object == "Group" {
+		t.membership = nil
+		clear(t.decisions)
+		clear(t.permissions)
+	}
+	return bumpRecordACLRevision(t.ctx, t.Tx)
+}
+
+// Look up active neighbours once per logical relation, including inverse
+// endpoints. Requiredness is checked after every selected row changes state.
+func (t *recordTx) lifecyclePeers(object string, ids []string, selected map[string]int64, changed map[records.Ref]bool, restoring bool) (map[metadata.RelationBinding][]string, error) {
+	required := map[metadata.RelationBinding][]string{}
+	for key, def := range t.defs.Objects {
+		for field, rel := range def.Relations {
+			mandatory := records.UnconditionallyRequired(def.Fields[field])
+			if restoring && key == object && mandatory {
+				b, _ := t.cat.RelationBinding(key, field)
+				required[b] = ids
+			}
+			if !slices.Contains(rel.Targets, object) {
+				continue
+			}
+			binding, _ := t.cat.RelationBinding(key, field)
+			reverse := binding
+			reverse.Reversed = !reverse.Reversed
+			others, err := t.membersByAnchor(ids, reverse)
+			if err != nil {
+				return nil, err
+			}
+			check := map[string]bool{}
+			for _, members := range others {
+				for _, other := range members {
+					if _, removed := selected[other.ID]; removed {
+						continue
+					}
+					changed[other] = true
+					if !restoring && mandatory {
+						check[other.ID] = true
+					}
+				}
+			}
+			if len(check) > 0 {
+				required[binding] = sortedKeys(check)
+			}
+		}
+	}
+	return required, nil
+}
+
+func (t *recordTx) requireMembers(binding metadata.RelationBinding, ids []string) error {
+	members, err := t.membersByAnchor(ids, binding)
+	if err != nil {
+		return err
+	}
+	if len(members) != len(ids) {
+		return records.ErrInvalid
+	}
+	return nil
+}

@@ -85,9 +85,8 @@ func constraintsFor(f metadata.Field) valueConstraints {
 	if f.Type == "enum" || f.Type == "multi_enum" {
 		var source struct{ Kind string }
 		_ = json.Unmarshal(f.Settings["optionSource"], &source)
-		var rules []json.RawMessage
-		_ = json.Unmarshal(f.Settings["optionRules"], &rules)
-		c.dynamicOptions = source.Kind == "catalog" || len(rules) > 0
+		// Local option rules run against the complete proposed graph after scalar validation.
+		c.dynamicOptions = source.Kind == "catalog" && f.Settings["options"] == nil
 		var options []json.RawMessage
 		_ = json.Unmarshal(f.Settings["options"], &options)
 		c.options = make(map[string]bool, len(options))
@@ -107,6 +106,34 @@ func constraintsFor(f metadata.Field) valueConstraints {
 		}
 	}
 	return c
+}
+
+// Contact tuples share the scalar codecs. Keep the two wire shapes
+// (flattened attributes and collection items) on the same validation path.
+func (c valueConstraints) contact(key string, item Item, path string) *FieldError {
+	if c.fieldType != "contact" && c.fieldType != "multi_contact" {
+		return nil
+	}
+	kind, _ := item["kind"].(string)
+	var e *FieldError
+	if kind != "phone" && kind != "email" && kind != "url" {
+		e = issue(key, "invalid_contact_kind")
+		e.Attribute = key + "Kind"
+		if path != "" {
+			e.Path = path + "/kind"
+		}
+		return e
+	}
+	c.fieldType = kind
+	value, e := c.normalizeMember(key, metadata.AttributeTemplate{Role: "value", Kind: "text", Suffix: "Value"}, item["value"], path)
+	if e != nil {
+		if path != "" {
+			e.Path = path + "/value"
+		}
+		return e
+	}
+	item["value"] = value
+	return nil
 }
 
 func (c valueConstraints) normalizeMember(key string, a metadata.AttributeTemplate, raw any, path string) (any, *FieldError) {
@@ -141,6 +168,9 @@ func (c valueConstraints) check(key string, a metadata.AttributeTemplate, value 
 			return nil, limitIssue(key, "currency", "currency", *c.currency)
 		}
 		return s, nil
+	}
+	if c.fieldType == "contact" || c.fieldType == "multi_contact" {
+		return value, nil
 	}
 	if a.Role != "value" {
 		return value, nil

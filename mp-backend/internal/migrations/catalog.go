@@ -59,6 +59,10 @@ type tableShape struct {
 
 func expectedShape(m schema.Model, table string) tableShape {
 	shape := tableShape{primary: "id", types: map[string]string{"id": "uuid"}, required: m.RequiredColumns(table), references: m.References[table], unique: m.UniqueKeys(table)}
+	if m.ActiveKeys(table) {
+		// Partial unique indexes are verified separately from constraints.
+		shape.unique = nil
+	}
 	shape.required["id"] = true
 	for col, kind := range m.Tables[table] {
 		shape.types[col] = sqlTypeName(kind)

@@ -8,9 +8,29 @@ The shared [record codecs](../../mp-backend/internal/core/records/value.go) hand
 
 * Omission on update preserves the existing value. Explicit null clears a singular field. All stored members of a compound field must be provided together, and must all be set or all be null.
 * A collection accepts an array or null, which clears it. Empty collections are returned as `[]`. A submitted collection has at most 2,048 items before normalization. Declared `minItems` and `maxItems` apply after normalization.
-* Every new node must supply its active, unconditionally required business fields. If the caller cannot supply a required field, creation fails without revealing the inaccessible field. Server-produced audit values are assigned in persistence. A required relation can be supplied from either endpoint in the graph. The repository checks the resulting edges. An explicit empty assignment to a required field is invalid, even if the stored value is already empty. Updates of other fields remain valid.
+* Every new node must satisfy its active, unconditionally required business fields after [creation defaults](#creation-defaults) have been applied. If the caller cannot supply a required field, creation fails without revealing the inaccessible field. Server-produced audit values are assigned in persistence. A required relation can be supplied from either endpoint in the graph. The repository checks the resulting edges. An explicit empty assignment to a required field is invalid, even if the stored value is already empty. Updates of other fields remain valid.
 * Required text must contain a non-whitespace character. Zero and false are present. Optional ordinary text preserves spaces and empty strings, subject to declared length limits. Explicit `preserveEmpty: false` on long text converts an empty string to null. A required collection or relation must have a member. Null cannot satisfy a required JSON field.
 * Publication permits old empty values when requiredness is enabled. A fully readable, unfilled required field can produce a nonblocking warning on the detail view. A partial projection cannot establish that an entire field is empty.
+
+## Creation defaults
+
+A field type that declares `settings.defaultValue` accepts a static literal. The [publication check](../../mp-backend/internal/core/records/defaults.go) uses the same field codecs as a record command, including bounds, active enum keys, normalization and requiredness. Invalid literals fail publication with `invalid_default` at the field's `/settings/defaultValue` path. A null setting disables the default.
+
+Use the field's wire value for a scalar or collection. For a single compound field use an object keyed by logical role. All roles must be present. For example, the following field definitions produce the attributes `qty`, `priceValue`, `priceCurrency` and `stages`.
+
+```json
+{
+  "qty": {"type": "integer", "settings": {"required": true, "defaultValue": 2}},
+  "price": {"type": "currency", "settings": {"defaultValue": {"value": "3.25", "currency": "RUB"}}},
+  "stages": {"type": "multi_enum", "settings": {"options": ["a", "b"], "defaultValue": ["a"]}}
+}
+```
+
+The [record repository](../../mp-backend/internal/postgres/records_defaults.go) applies a default when every input attribute of that field is absent from a new node. It checks the current actor's read and create permissions for the field and all its stored roles. An inaccessible or read-only field receives no default. An inaccessible required field still prevents creation. Presence of any role suppresses the entire default, so an incomplete currency value still fails validation. Explicit null clears a nullable field and fails for a required field. False, zero, empty text and an empty collection are explicit inputs subject to their own constraints.
+
+The same rules apply to the root, new related records and imported rows. Existing records keep omitted values on updates. Defaults participate in conditions, query substitutions, calculations and final validation. They do not bypass uniqueness, dynamic rules or the transaction's access checks. Publishing a default leaves saved rows untouched.
+
+The [private draft preview](CALCULATIONS.md#private-draft-results) returns applicable defaults separately from the owner's edits. Use that response to initialize the form. To keep a particular value across changes to the definition, explicitly assign it. Leaving a field unassigned lets the next preview and save apply the current publication. Clearing an existing suggestion requires the explicit empty value for its type.
 
 ## Factory types
 
@@ -28,7 +48,8 @@ Scalar types use one typed PostgreSQL column for each stored role. Ordinary coll
 | `email`, `multi_email` | One mailbox string or an ordered string array | `text` or JSONB. Outer whitespace removed. A plain address is required. Domain is lowercased. No DNS check. Text limits apply to each normalized address. |
 | `phone`, `multi_phone` | One international number string or an ordered array | `text` or JSONB. Outer whitespace removed. Accepts a leading plus and 2–15 digits starting with 1–9. No national-format parsing, carrier validation or inference from `defaultCountry`. Text limits apply to each number. |
 | `url`, `multi_url` | One URL string or an ordered array | `text` or JSONB. Outer whitespace removed. Each URL requires HTTP or HTTPS and a host. No request is sent. Declared length limits apply. |
-| `enum`, `multi_enum` | One stable option key or an ordered array of keys | `text` or JSONB. Local string options and object options use their keys. Inactive keys cannot be assigned. `allowCustomOptions` accepts a new key matching `[a-z][a-z0-9_]{0,62}` without changing the catalog. Multi-enum keeps the first occurrence of each key. A catalog source or contextual option rules require a resolver. Assigning a nonempty selection using them is rejected. |
+| `enum`, `multi_enum` | One stable option key or an ordered array of keys | `text` or JSONB. Local string options and object options use their keys. Inactive keys cannot be assigned. `allowCustomOptions` accepts a new key matching `[a-z][a-z0-9_]{0,62}` without changing the catalog. Multi-enum keeps the first occurrence of each key. A shared catalog resolves at publication. [Option rules](#dynamic-rules) narrow the active choices for a record. |
+| `contact`, `multi_contact` | A `kind`, `value`, `label` tuple or an ordered array of these tuples | Three text columns or JSONB. Each item uses the corresponding email, phone or URL codec. |
 | `string_array` | Ordered string array | JSONB, item count bounds. Free-text suggestions do not restrict stored strings. |
 | `attachments` | Ordered array of distinct canonical UUID strings | JSONB, item count bounds. File existence, access and lifecycle require a file service. A stored identifier is never an authorization to download a file. |
 | `rich_text`, `image` | Detached JSON data | JSONB. Values must be serializable JSON within the nesting limit. The record layer does not render HTML, validate a TipTap document, crop an image or resolve files. Consumers must interpret these as untrusted data. |
@@ -37,9 +58,48 @@ Scalar types use one typed PostgreSQL column for each stored role. Ordinary coll
 | `parent` | One typed reference. Write the generated ID and parent type attributes together. | UUID reference to a typed identity, constrained to the published target allowlist. Name is derived. |
 | `relation_many`, `parent_many` | Typed references. Write an array of objects with `id` and, for polymorphic links, `parentType`. | Endpoints share an edge table or read an inverse from a foreign key. Duplicate IDs are rejected. Link order is not persisted. Stored membership may exceed the replacement limit when links accumulate over time. Names are read-only. |
 | `password_hash` | Credential-service value | Stored text. Excluded from record writes, record projection and logical-value reads. |
-| `expression`, `lookup`, `rollup` | Unresolved derived result | No independent column or public record value until a calculation runtime resolves the result. |
+| `expression`, `lookup`, `rollup` | Read-only scalar of the inferred kind | [Computed fields](CALCULATIONS.md#computed-fields-in-go) support stored and virtual results. |
 
 Custom types made only of stored scalar roles use the same scalar codecs and tuple rules. Relation shapes with additional roles that need a resolver cannot be round-tripped by this repository. An unsupported composition cannot silently discard a role.
+
+## Contacts and shared choices
+
+Use all three generated attributes for a single contact. A collection uses role names inside each item. For example, a request to create or update a record can supply this `values` member.
+
+```json
+{
+  "values": {
+    "officeKind":"phone","officeValue":"+123","officeLabel":"Office",
+    "contacts":[{"kind":"email","value":"sales@example.test","label":"Sales"}]
+  }
+}
+```
+
+The supported kinds are `email`, `phone` and `url`. Value length constraints apply after the corresponding scalar normalization. An unsupported kind reports `invalid_contact_kind`. A malformed collection value identifies its item and role, for example `/contacts/0/value`. Use the logical key `contacts` to project the field and the attribute `contactsValue` to test membership in the values.
+
+A shared list can start empty and receive its first key in a later publication under the same UUID. An empty shared list offers no choices. Adding an initial inline restriction to a previously unrestricted field follows the separate schema transition checks.
+
+A shared choice list has one authoring object and one installation-wide UUID. Define it once in the object's settings. A field in the same or another object can reference it. Here the defining object also uses it.
+
+```json
+{
+  "settings": {
+    "optionCatalogs": {
+      "7fe7314b-e496-45d2-8b2f-b60e445db0d1": [
+        "direct", {"key":"legacy","label":"Legacy","active":false}
+      ]
+    }
+  },
+  "fields": {
+    "channel": {
+      "type":"enum",
+      "settings":{"optionSource":{"kind":"catalog","catalogId":"7fe7314b-e496-45d2-8b2f-b60e445db0d1"}}
+    }
+  }
+}
+```
+
+The [catalog loader](../../mp-backend/internal/core/metadata/option_catalogs.go) rejects duplicate UUIDs, unresolved references and an inline list combined with a catalog reference. Each reference receives the same effective options. Only the reference is saved at the field. The editor reads `settings.options` on its authorized field. It needs no access to the defining object. Use [availability rules](#available-options) for row-specific choices. Existing keys and their option IDs must remain stable. Reorder, relabel or deactivate a key to preserve historical values. Replacing the source or deleting a stored key requires data conversion.
 
 ## Numbers and operations
 
@@ -49,10 +109,106 @@ Before upgrading an installation that accepted the full `bigint` range, inspect 
 
 Decimal bounds are compared with exact rational arithmetic. Within JSON-valued fields, numbers must be finite in the browser's numeric representation, and integer magnitudes must stay in the safe range. Use decimal fields for exact fractional quantities.
 
-The [Go query API](QUERY_API_GO.md) supports stored scalar ordering, title search and [typed predicates](QUERY_FILTERS_GO.md), including membership in fixed-target relations. Query flags restrict the supported operations. Calculation flags do not enable a formula evaluator. No field type implicitly compares formatted decimal strings, orders connection targets, coalesces missing compound roles or adds amounts in different currencies.
+The [Go query API](QUERY_API_GO.md) supports stored and virtual scalar ordering, title search and [typed predicates](QUERY_FILTERS_GO.md), including membership in typed relations. Query flags restrict the supported operations. Calculation flags do not enable a formula evaluator. No field type implicitly compares formatted decimal strings, orders connection targets, coalesces missing compound roles or adds amounts in different currencies.
 
 ## Validation boundary
 
-Publishing a field checks its setting shapes, bounds and interval ordering. The value codec applies representation checks, fixed constraints and unconditional requiredness to the fields submitted. Conditional field rules, formula execution, default generation, presentation, pipeline transitions and file operations have separate owners. Saving those declarations does not enable these features. A requiredness predicate does not become an unconditional required check. Predicate-based validity is outside this codec.
+Publishing a field checks its setting shapes, bounds and interval ordering. The value codec applies representation checks, fixed constraints and unconditional requiredness to the fields submitted. Conditional field rules and calculation programs are evaluated separately on the complete record graph. Presentation, pipeline transitions and file operations have separate owners.
 
 An addressed validation issue carries a stable `code`, an object, the record or draft ID, a logical field, and when applicable a generated attribute, a JSON Pointer relative to the submitted values, and localization parameters. For example, a rejected option at `/stages/1` belongs to the logical field `stages`. Bounds use the declared setting name as their parameter key. Independent fields can report errors together. An error on a hidden record, a permission failure or a storage failure cannot publish those details.
+
+## Dynamic rules
+
+The [rule compiler](../../mp-backend/internal/core/expressions/rules.go) binds conditions at publication. The repository caches the plan with the accepted catalog. A condition array is a conjunction of [query filter nodes](QUERY_FILTERS_GO.md), including nested groups, typed paths, field references and supported Fx operands. Invalid paths, unsupported comparisons, unknown target objects and duplicate or unknown option keys reject publication with `invalid_condition` on the affected setting. A malformed setting can fail earlier during shape validation.
+
+### Field state on the form
+
+For example, the following instance fields make a reason mandatory when closing a ticket and protect the reference from further editing.
+
+```json
+{
+  "closed": {"type":"boolean"},
+  "reason": {
+    "type":"short_text",
+    "settings":{"rules":{
+      "required":[{"field":"closed","op":"eq","value":true}],
+      "visible":[{"field":"closed","op":"eq","value":false}]
+    }}
+  },
+  "reference": {
+    "type":"short_text",
+    "settings":{"rules":{"editable":[{"field":"closed","op":"eq","value":true}]}}
+  }
+}
+```
+
+A matching condition flips its base flag. An optional field becomes mandatory, a required one becomes optional, an ordinary visible field becomes hidden and an editable field becomes protected. Visibility affects presentation. A rule can never override a field type restriction, static write protection or an access policy.
+
+Both [record APIs](RECORDS.md#go-record-api) can return a top-level `ruleStates` map alongside `values` on the detail GET and on the root of a private draft. A draft with version conflicts needs resolution first. List and query projections skip this evaluation. Clients must treat the map as a read-only hint for the returned revision and must not include it with submitted values. An example excerpt for a closed ticket follows.
+
+```json
+{
+  "ruleStates": {
+    "reason":{"required":true,"visible":true},
+    "reference":{"editable":false},
+    "stage":{"optionKeys":["won","lost"]}
+  }
+}
+```
+
+The server includes only properties with configured conditions. An empty `optionKeys` list means there are no available options. An omitted state can indicate an inaccessible input. Never infer additional privileges from it. The browser may recompute permitted presentation rules locally, but the server enforces the final state independently.
+
+### Local updates from the record schema
+
+On each field, `GET /records/{object}/schema` can include `rules.visible`, `rules.required`, `rules.editable` and `optionRules` alongside `settings`. Their arrays use the same filter nodes as the definitions. For the ticket above, a fragment of `fields.reason` follows.
+
+```json
+{
+  "rules":{
+    "required":[{"field":"closed","op":"eq","value":true}],
+    "visible":[{"field":"closed","op":"eq","value":false}]
+  }
+}
+```
+
+The schema is reusable across rows. Every referenced value and the affected field must be readable across all rows, with all their attributes visible. Relation paths, computed inputs and conditions depending on ownership or group membership remain on the server. Each presentation property is independent. A private entry withholds the entire ordered option list of rules because dropping a single branch could change the winner. Validation messages, validation conditions and candidate filters stay out of this projection.
+
+For immediate updates, apply these predicates to the current local record, including unsaved edits. Use the original saved row for `persisted` predicates. Compute each flip from the static setting every time. Flipping the previous result on each keystroke would alternate the flag incorrectly. Intersect editability with the server's create or update capability. For missing predicates keep the last applicable server state until a fresh preview arrives. A submission always rechecks the final graph.
+
+### Available options
+
+Use ordered `settings.optionRules` for local or shared choices. Each entry has `conditions`, `optionKeys` and an optional `input` of `current` (default) or `persisted`. The current input includes the proposed changes. The persisted input refers to the previous row and is unavailable for new records. Empty conditions always match. The first matching rule intersects its keys with the active options. Without a match all active options remain available.
+
+```json
+{
+  "optionRules":[
+    {"conditions":[{"field":"closed","op":"eq","value":true}],"optionKeys":["won","lost"]},
+    {"conditions":[],"optionKeys":["open"]}
+  ]
+}
+```
+
+For enum fields the repository checks new selections. A controlling field can change without rewriting an existing selection. The scalar codec continues to reject inactive keys on explicit assignment. Free text options remain suggestions.
+
+### Validation and related records
+
+`settings.rules.validation` requires `invalidWhen` and a correction `message`. A matching predicate rejects the operation. For a local rule the subject is the proposed row. A relation rule can set `relatedObject` to an allowed target. Each active linked record of that type is one subject for the whole predicate. A right operand such as `{"source":"limit"}` reads the owner. Any matching subject rejects the owner field. A missing link is handled by requiredness.
+
+```json
+{
+  "validation": {
+    "relatedObject":"Entry",
+    "onEnter":[{"field":"closed","op":"eq","value":true}],
+    "invalidWhen":[{"field":"qty","op":"gt","value":{"source":"limit"}}],
+    "message":"Reduce the quantity before closing this order."
+  }
+}
+```
+
+The optional `onEnter` gate runs the related validation when the owner enters a matching state or is created in that state. An edit that leaves the gate true does not retrigger the check. Without the gate, every owner save validates the selection. Separately, `settings.filters` maps target object keys to condition arrays for candidate selection. Both directions of a newly established link must satisfy the configured filters. Existing links do not disappear when an input changes.
+
+[Graph validation](../../mp-backend/internal/postgres/rule_validation.go) captures previous conditions before mutation. It evaluates the resulting graph, including stored values omitted from the patch, computed inputs and affected inverse endpoints, before commit. The same guard runs for browser and integration commands, direct link changes and imports. A failed operation rolls back the graph. Deletion suppresses detailed errors about incident records. Each evaluated relation is limited to 500 active members. Inaccessible inputs cannot silently become missing values or filtered-out members during validation.
+
+The private draft retains the submitted representation for restoration. For `ruleStates`, [preview](CALCULATIONS.md#private-draft-results) and `$source` the server applies the write codecs to a separate evaluation graph, including pending edits on related nodes and active creation defaults. For example, `a@EXAMPLE.TEST` compares as `a@example.test`, phone values lose surrounding whitespace and repeated multi-enum keys count once. Clients evaluating the same rules locally should normalize a copy. Incomplete edits elsewhere can remain pending. A successful field preview does not validate the whole graph.
+
+Draft preview overlays proposed nodes and links without writing them. A blur validates selected fields and changed links, allowing other required fields to remain incomplete until final save. A failed preview leaves the accepted draft revision untouched. Validation issues use `required`, `not_editable`, `option_unavailable`, `relation_filtered` or `invalid_when`. The latter carries administrator-authored plain text in `params.message`. Render it as text. Never include a validation predicate or linked input value in an error response.

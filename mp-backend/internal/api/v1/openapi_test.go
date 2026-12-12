@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"reflect"
+	"regexp"
 	"testing"
 )
 
@@ -67,6 +68,24 @@ func TestOpenAPIDescribesEveryPublicOperation(t *testing.T) {
 	const collection = "/api/v1/records/{object}"
 	specs := map[string]map[string][]string{
 		"/api/v1/expressions/functions":        {"get": {"200", "ExpressionFunctions", ""}},
+		collection + "/schema":                 {"get": {"200", "RecordSchema", ""}},
+		"/api/v1/records":                      {"get": {"200", "ObjectCatalog", ""}},
+		collection + "/duplicates":             {"post": {"200", "DuplicateMatches", "DuplicateRequest"}},
+		collection + "/merge":                  {"post": {"200", "MergeResult", "MergeCommand"}},
+		collection + "/upsert":                 {"post": {"200", "Record", "UpsertCommand"}},
+		collection + "/capabilities":           {"post": {"200", "RowCapabilities", "CapabilityRequest"}},
+		collection + "/selections":             {"post": {"201", "RecordSelection", "SelectionRequest"}},
+		collection + "/bulk":                   {"post": {"200", "BatchResult", "BatchCommand"}},
+		collection + "/bulk/{id}":              {"get": {"200", "BatchResult", ""}},
+		collection + "/trash/empty":            {"post": {"201", "BatchResult", "EmptyTrashCommand"}},
+		collection + "/trash":                  {"get": {"200", "TrashPage", ""}},
+		collection + "/trash/{id}":             {"get": {"200", "TrashedRow", ""}},
+		collection + "/trash/{id}/restore":     {"post": {"200", "Record", "LifecycleCommand"}},
+		collection + "/trash/{id}/purge":       {"post": {"204", "", "PurgeCommand"}},
+		collection + "/{id}/archive":           {"post": {"204", "", "LifecycleCommand"}},
+		collection + "/views":                  {"get": {"200", "ViewList", ""}, "post": {"201", "SavedView", "ViewSpec"}},
+		collection + "/views/{id}":             {"put": {"200", "SavedView", "ReplaceView"}, "delete": {"204", "", ""}},
+		collection + "/views/preferences":      {"put": {"200", "ViewPreferences", "ViewPreferences"}},
 		collection + "/query":                  {"post": {"200", "QueryPage", "RecordQuery"}},
 		"/api/v1/search":                       {"post": {"200", "SearchPage", "RecordSearch"}},
 		"/api/v1/storage/{purpose}":            {"post": {"201", "StoredFile", "binary"}},
@@ -115,6 +134,9 @@ func TestOpenAPIDescribesEveryPublicOperation(t *testing.T) {
 		}
 	}
 	for path, methods := range map[string]map[string][]string{
+		collection + "/duplicates":       {"post": {"ObjectKey"}},
+		collection + "/merge":            {"post": {"ObjectKey"}},
+		collection + "/upsert":           {"post": {"ObjectKey", "IdempotencyKey"}},
 		collection + "/drafts":           {"post": {"ObjectKey", "DraftOpenKey"}},
 		collection + "/drafts/{id}":      {"get": {"ObjectKey", "DraftID"}, "patch": {"ObjectKey", "DraftID"}, "delete": {"ObjectKey", "DraftID", "DraftRevision"}},
 		collection + "/drafts/{id}/save": {"post": {"ObjectKey", "DraftID"}},
@@ -125,9 +147,21 @@ func TestOpenAPIDescribesEveryPublicOperation(t *testing.T) {
 				expected = append(expected, map[string]any{"$ref": "#/components/parameters/" + name})
 			}
 			if !reflect.DeepEqual(objectAt(t, paths, path, method)["parameters"], expected) {
-				t.Errorf("unexpected draft parameters for %s %s", method, path)
+				t.Errorf("unexpected parameters for %s %s", method, path)
 			}
 		}
+	}
+	if objectAt(t, paths, collection+"/trash/empty", "post", "responses", "200")["$ref"] != "#/components/responses/BatchResult" {
+		t.Fatal("missing empty trash response")
+	}
+	if objectAt(t, paths, collection+"/upsert", "post", "responses", "202")["$ref"] != "#/components/responses/UpsertAccepted" {
+		t.Fatal("missing conflict receipt")
+	}
+	if paths[collection+"/conflicts"] != nil || paths[collection+"/conflicts/{id}/resolve"] != nil {
+		t.Fatal("browser-only conflict administration leaked into the public API")
+	}
+	if objectAt(t, paths, collection+"/bulk", "post", "responses", "201")["$ref"] != "#/components/responses/BatchResult" {
+		t.Fatal("missing chunked job response")
 	}
 	targets := objectAt(t, paths, collection+"/{id}/relations/{field}/{targetObject}/{targetId}")
 	for _, method := range []string{"put", "delete"} {
@@ -141,7 +175,7 @@ func TestOpenAPIDescribesEveryPublicOperation(t *testing.T) {
 		}
 	}
 	schemas := objectAt(t, doc, "components", "schemas")
-	for name, required := range map[string][]any{"Record": {"id", "version", "values"}, "Draft": {"id", "revision", "values"}, "DraftVersionConflict": {"object", "id", "expectedVersion", "currentVersion"}, "SaveDraft": {"revision"}, "PatchDraft": {"revision", "values"}, "RelatedRecord": {"id", "object", "values"}, "SetRelation": {"version", "values"}, "UpdateRecord": {"version", "values"}} {
+	for name, required := range map[string][]any{"DuplicateRequest": {"values"}, "DuplicateMatch": {"id", "version", "fields", "unique"}, "DuplicateMatches": {"items"}, "UpsertCommand": {"values"}, "MergeCommand": {"target", "source", "confirm"}, "MergeResult": {"target", "source", "linked", "applied"}, "Record": {"id", "version", "values"}, "Draft": {"id", "revision", "values"}, "DraftVersionConflict": {"object", "id", "expectedVersion", "currentVersion"}, "SaveDraft": {"revision"}, "PatchDraft": {"revision", "values"}, "RelatedRecord": {"id", "object", "values"}, "SetRelation": {"version", "values"}, "UpdateRecord": {"version", "values"}} {
 		if s := objectAt(t, schemas, name); !reflect.DeepEqual(s["required"], required) || s["additionalProperties"] != false {
 			t.Errorf("wrong %s schema", name)
 		}
@@ -150,6 +184,53 @@ func TestOpenAPIDescribesEveryPublicOperation(t *testing.T) {
 		t.Errorf("Draft conflicts have the wrong schema: %v", conflict)
 	}
 
+}
+
+func TestOpenAPIRecordIndexes(t *testing.T) {
+	schemas := objectAt(t, openAPI(t), "components", "schemas")
+	props := objectAt(t, schemas, "RecordSchema", "properties")
+	if props["duplicateFields"] != nil || props["uniqueSets"] != nil || objectAt(t, props, "indexes")["$ref"] != "#/components/schemas/RecordIndexes" {
+		t.Fatal(props)
+	}
+	indexes := objectAt(t, schemas, "RecordIndexes")
+	if indexes["additionalProperties"] != false || !reflect.DeepEqual(indexes["required"], []any{"fields", "groups"}) {
+		t.Fatal(indexes)
+	}
+	singles := objectAt(t, indexes, "properties", "fields")
+	groups := objectAt(t, indexes, "properties", "groups")
+	if singles["maxItems"] != nil || objectAt(t, singles, "items")["$ref"] != "#/components/schemas/RecordFieldIndex" ||
+		groups["maxItems"] != float64(8) || objectAt(t, groups, "items")["$ref"] != "#/components/schemas/RecordCompositeIndex" {
+		t.Fatal(indexes)
+	}
+	index := objectAt(t, schemas, "RecordFieldIndex")
+	if index["additionalProperties"] != false || !reflect.DeepEqual(index["required"], []any{"field", "unique", "dedup"}) || objectAt(t, index, "properties", "field")["type"] != "string" {
+		t.Fatal(index)
+	}
+	group := objectAt(t, schemas, "RecordCompositeIndex")
+	fields := objectAt(t, group, "properties", "fields")
+	if group["additionalProperties"] != false || !reflect.DeepEqual(group["required"], []any{"id", "fields", "unique", "dedup"}) || fields["uniqueItems"] != true || fields["minItems"] != float64(2) || fields["maxItems"] != float64(8) {
+		t.Fatal(group)
+	}
+	const groupID = "#/components/schemas/IndexGroupId"
+	match := objectAt(t, schemas, "DuplicateMatch")
+	id := objectAt(t, schemas, "IndexGroupId")
+	if objectAt(t, group, "properties", "id")["$ref"] != groupID || objectAt(t, match, "properties", "groupId")["$ref"] != groupID ||
+		id["type"] != "integer" || id["format"] != "int64" || id["minimum"] != float64(1) || id["maximum"] != float64(9007199254740991) {
+		t.Fatal("index and duplicate match group IDs must agree")
+	}
+	if objectAt(t, match, "if", "properties", "fields")["minItems"] != float64(2) ||
+		!reflect.DeepEqual(objectAt(t, match, "then")["required"], []any{"groupId"}) ||
+		!reflect.DeepEqual(objectAt(t, match, "else", "not")["required"], []any{"groupId"}) {
+		t.Fatal(match)
+	}
+	if objectAt(t, group, "properties", "unique")["const"] != true || objectAt(t, group, "properties", "dedup")["const"] != false {
+		t.Fatal(group)
+	}
+	for _, flag := range []string{"unique", "dedup"} {
+		if objectAt(t, index, "properties", flag)["type"] != "boolean" {
+			t.Fatal(flag)
+		}
+	}
 }
 
 func TestOpenAPIQuerySources(t *testing.T) {
@@ -165,26 +246,26 @@ func TestOpenAPIQuerySources(t *testing.T) {
 	objectAt(t, doc, "paths", "/api/v1/records/{object}/query", "post", "responses", "409")
 }
 
-func TestOpenAPINumericComparisons(t *testing.T) {
+func TestOpenAPITypedComparisons(t *testing.T) {
 	schemas := objectAt(t, openAPI(t), "components", "schemas")
 	expression := objectAt(t, schemas, "QueryExpression")
 	if expression["type"] != "string" || expression["minLength"] != float64(1) {
 		t.Fatalf("invalid expression contract: %v", expression)
 	}
-	condition := objectAt(t, schemas, "QueryNumericComparison")
-	if !reflect.DeepEqual(objectAt(t, condition, "properties", "op")["enum"], []any{"eq", "ne", "lt", "lte", "gt", "gte"}) {
-		t.Fatal("numeric comparison operators")
+	condition := objectAt(t, schemas, "QueryExpressionComparison")
+	if !reflect.DeepEqual(objectAt(t, condition, "properties", "op")["enum"], []any{"eq", "ne", "lt", "lte", "gt", "gte", "contains", "startsWith"}) {
+		t.Fatal("expression comparison operators")
 	}
 	variants, ok := objectAt(t, schemas, "QueryFilter")["oneOf"].([]any)
 	if !ok {
 		t.Fatal("missing filter variants")
 	}
 	for _, v := range variants {
-		if reflect.DeepEqual(v, map[string]any{"$ref": "#/components/schemas/QueryNumericComparison"}) {
+		if reflect.DeepEqual(v, map[string]any{"$ref": "#/components/schemas/QueryExpressionComparison"}) {
 			return
 		}
 	}
-	t.Fatal("numeric comparison is unreachable from query filter")
+	t.Fatal("expression comparison is unreachable from query filter")
 }
 
 func TestExpressionFunctionContract(t *testing.T) {
@@ -204,5 +285,51 @@ func TestExpressionFunctionContract(t *testing.T) {
 		if objectAt(t, props, bound)["type"] != "number" {
 			t.Fatal(bound)
 		}
+	}
+}
+
+func TestOpenAPIParentFilters(t *testing.T) {
+	schemas := objectAt(t, openAPI(t), "components", "schemas")
+	if objectAt(t, schemas, "RecordAttributeDescription", "properties", "filterTargets", "items")["type"] != "string" {
+		t.Fatal("missing filter targets")
+	}
+	for _, raw := range objectAt(t, schemas, "QueryFilter")["oneOf"].([]any) {
+		v := raw.(map[string]any)
+		if v["if"] == nil || objectAt(t, v, "if", "properties", "op")["const"] != "has" {
+			continue
+		}
+		pattern := regexp.MustCompile(objectAt(t, v, "then", "properties", "field")["pattern"].(string))
+		for field, ok := range map[string]bool{"owner": true, "owner:Person": true, "owner:person": false, "owner:": false, "owner:Person.name": false, "owner:Person:Team": false} {
+			if pattern.MatchString(field) != ok {
+				t.Errorf("has pattern for %s", field)
+			}
+		}
+		return
+	}
+	t.Fatal("missing has constraint")
+}
+
+func TestOpenAPICardAndCandidateContracts(t *testing.T) {
+	schemas := objectAt(t, openAPI(t), "components", "schemas")
+	q := objectAt(t, schemas, "RecordQuery")
+	if !reflect.DeepEqual(objectAt(t, q, "dependentRequired")["candidateField"], []any{"source"}) {
+		t.Error("candidate field requires a record or draft source")
+	}
+	for _, name := range []string{"Record", "Draft"} {
+		if objectAt(t, schemas, name, "properties", "ruleStates", "additionalProperties")["$ref"] != "#/components/schemas/RuleState" {
+			t.Errorf("%s has no rule states", name)
+		}
+	}
+	field := objectAt(t, schemas, "RecordFieldDescription", "properties")
+	if objectAt(t, field, "program")["$ref"] != "#/components/schemas/FieldProgram" {
+		t.Error("no checked program on fields")
+	}
+	for _, name := range []string{"visible", "required", "editable"} {
+		if objectAt(t, field, "rules", "properties", name, "items")["$ref"] != "#/components/schemas/QueryFilter" {
+			t.Errorf("%s conditions", name)
+		}
+	}
+	if objectAt(t, field, "optionRules", "items", "properties", "conditions", "items")["$ref"] != "#/components/schemas/QueryFilter" {
+		t.Error("availability conditions")
 	}
 }

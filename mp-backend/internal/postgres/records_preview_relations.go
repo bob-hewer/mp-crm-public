@@ -3,10 +3,9 @@ package postgres
 import (
 	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
-	"mpcrm/internal/core/schema"
 )
 
-func (g *recordGraph) previewRelations(graph *records.Graph, scopes map[records.Ref]metadata.RowScopes) error {
+func (g *recordGraph) previewRelations(graph *records.Graph, scopes map[records.Ref]metadata.RowScopes, chosen map[records.Ref]map[string]bool) error {
 	if err := g.prepare(false); err != nil {
 		return err
 	}
@@ -14,7 +13,7 @@ func (g *recordGraph) previewRelations(graph *records.Graph, scopes map[records.
 	if err != nil {
 		return err
 	}
-	if err := g.previewUniqueFKs(plan); err != nil {
+	if err := g.previewUnique(plan, chosen); err != nil {
 		return err
 	}
 
@@ -86,47 +85,4 @@ func (g *recordGraph) addProjectedLink(additions map[endpoint][]records.Ref, own
 		inverse := endpoint{target, b.InverseField}
 		additions[inverse] = append(additions[inverse], owner.anchor)
 	}
-}
-
-// A unique FK can also be occupied by an untouched or deleted owner. Check
-// the SQL keys using the final owner assignments, including explicit releases.
-func (g *recordGraph) previewUniqueFKs(plan relationPlan) error {
-	type key struct{ object, field string }
-	type uniqueEdits struct {
-		values   []map[string]any
-		released []string
-	}
-	groups := map[key]*uniqueEdits{}
-	endpoints := sortedEndpoints(g.single)
-	for _, ep := range endpoints {
-		if _, unique := schema.UniqueFieldConstraint(g.t.cat, ep.anchor.Object, ep.field); !unique {
-			continue
-		}
-		k := key{ep.anchor.Object, ep.field}
-		group := groups[k]
-		if group == nil {
-			group = &uniqueEdits{}
-			groups[k] = group
-		}
-		if !g.isNew(ep.anchor) {
-			group.released = append(group.released, ep.anchor.ID)
-		}
-		if next := g.single[ep]; next.ID != "" {
-			group.values = append(group.values, map[string]any{"id": ep.anchor.ID, schema.AttributeColumn(ep.field + "Id"): next.ID})
-		}
-	}
-	for _, ep := range endpoints {
-		group := groups[key{ep.anchor.Object, ep.field}]
-		if group == nil || g.single[ep].ID == "" {
-			continue
-		}
-		conflict, err := g.t.previewKeyOccupied(ep.anchor, []string{ep.field + "Id"}, group.values, group.released)
-		if err != nil {
-			return err
-		}
-		if conflict {
-			return fieldIssue(plan.submitted[ep], "relation_occupied")
-		}
-	}
-	return nil
 }

@@ -24,10 +24,11 @@ var (
 const MaxRelated = 127
 
 type Row struct {
-	Warnings []FieldError   `json:"warnings,omitempty"`
-	ID       string         `json:"id"`
-	Version  int64          `json:"version"`
-	Values   map[string]any `json:"values"`
+	RuleStates map[string]RuleState `json:"ruleStates,omitempty"`
+	Warnings   []FieldError         `json:"warnings,omitempty"`
+	ID         string               `json:"id"`
+	Version    int64                `json:"version"`
+	Values     map[string]any       `json:"values"`
 }
 type Node struct {
 	Version int64          `json:"version,omitempty"`

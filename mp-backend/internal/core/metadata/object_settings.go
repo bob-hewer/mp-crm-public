@@ -10,9 +10,11 @@ import (
 // Common object settings are available before the first field exists. Other
 // factory-defined settings retain their own values and manager protections.
 var baseObjectSettings = map[string]SettingDefinition{
-	"label":       {Kind: "text"},
-	"description": {Kind: "text"},
-	"titleField":  {Kind: "text"},
+	"optionCatalogs": {Kind: "optionCatalogs"},
+	"indexes":        {Kind: "indexes"},
+	"label":          {Kind: "text"},
+	"description":    {Kind: "text"},
+	"titleField":     {Kind: "text"},
 }
 
 // An object title uses a live scalar text field from that same object. The
@@ -102,7 +104,25 @@ func (c *Catalog) AvailableObjectSettings(object string) (map[string]SettingDesc
 				}
 			}
 		}
-		out[name] = SettingDescription{SettingDefinition: decl}
+		desc := SettingDescription{SettingDefinition: decl}
+		if s, err := declaredSettingShape(decl); err == nil {
+			shape := s.clone()
+			if name == "indexes" {
+				var choices []string
+				for _, key := range slices.Sorted(maps.Keys(o.Fields)) {
+					if uniqueMemberColumns(o, c.definitions.FieldTypes, key) > 0 && c.FieldAccess(object, key).Visible && c.FieldSetting(object, key, "/key").Visible {
+						choices = append(choices, key)
+					}
+				}
+				single, group := shape.Properties["fields"].Items.Properties, shape.Properties["groups"].Items.Properties
+				field := single["field"]
+				field.Choices = choices
+				single["field"] = field
+				group["fields"].Items.Choices = slices.Clone(choices)
+			}
+			desc.Shape = &shape
+		}
+		out[name] = desc
 	}
 	return out, true
 }

@@ -2,6 +2,7 @@ package schema
 
 import (
 	"encoding/json"
+	"strconv"
 	"testing"
 
 	"mpcrm/internal/core/metadata"
@@ -81,16 +82,16 @@ func TestExistingFieldSettingsChangeWithoutReinterpretingRecords(t *testing.T) {
 }
 
 func TestConfigureExistingFieldWithoutRewritingValues(t *testing.T) {
-	receipt := func(settings string) []byte {
+	receipt := func(settings string, unique bool) []byte {
 		t.Helper()
-		data, err := json.Marshal(loadCatalog(t, `{"fields":{"note":{"type":"short_text","settings":`+settings+`}}}`).Definitions())
+		data, err := json.Marshal(loadCatalog(t, `{"settings":{"indexes":{"fields":[{"field":"note","unique":`+strconv.FormatBool(unique)+`}]}},"fields":{"note":{"type":"short_text","settings":`+settings+`}}}`).Definitions())
 		if err != nil {
 			t.Fatal(err)
 		}
 		return data
 	}
-	empty := receipt(`{}`)
-	configured := receipt(`{"presentation":{"copyable":false},"rules":{"visible":[{}],"validation":{"invalidWhen":[{}],"message":"Check note"}},"defaultValue":"hello","query":{"filter":true},"required":true,"unique":true,"maxLength":80}`)
+	empty := receipt(`{}`, false)
+	configured := receipt(`{"presentation":{"copyable":false},"rules":{"visible":[{}],"validation":{"invalidWhen":[{}],"message":"Check note"}},"defaultValue":"hello","query":{"filter":true},"required":true,"maxLength":80}`, true)
 	if err := CheckTransition(empty, configured); err != nil {
 		t.Fatal(err)
 	}

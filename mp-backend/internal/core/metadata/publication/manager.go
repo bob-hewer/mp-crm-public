@@ -165,7 +165,7 @@ func (s *Service) submitObjects(ctx context.Context, expected string, objects ma
 		return "", errors.New("instance metadata directory is not configured")
 	}
 	minimal, err := readSources(s.instance, func(custom fs.FS) (map[string]json.RawMessage, error) {
-		minimal, err := metadata.ObjectOverrides(s.factory, custom, objects)
+		minimal, err := s.Snapshot().ManagerOverrides(s.factory, custom, objects)
 		if err != nil {
 			return nil, invalidChange(err)
 		}

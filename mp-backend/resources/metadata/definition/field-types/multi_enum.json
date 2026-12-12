@@ -1,6 +1,6 @@
 {
   "FormatVersion": 1,
-  "RevisionVersion": 1,
+  "RevisionVersion": 2,
   "attributes": [
     {
       "role": "value",
@@ -19,9 +19,6 @@
       "kind": "text"
     },
     "required": {
-      "kind": "boolean"
-    },
-    "unique": {
       "kind": "boolean"
     },
     "options": {

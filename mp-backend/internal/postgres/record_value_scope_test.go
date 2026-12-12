@@ -2,6 +2,8 @@ package postgres
 
 import (
 	"errors"
+	"reflect"
+	"slices"
 	"testing"
 	"testing/fstest"
 
@@ -12,7 +14,7 @@ import (
 
 func TestRecordValuesCanNarrowObjectWideGrants(t *testing.T) {
 	ctx := t.Context()
-	repo, pool, admin := aclRecordFixture(t, fstest.MapFS{"definition/objects/Deal.json": {Data: []byte(`{"fields":{"owner":{"type":"relation"},"team":{"type":"relation_many"},"peers":{"type":"relation_many"},"amount":{"type":"currency"},"secret":{"type":"short_text"},"copyTitle":{"type":"expression","settings":{"expressionTemplate":{"source":"{name}"}}},"copySecret":{"type":"expression","settings":{"materialized":true,"expressionTemplate":{"source":"{secret}"}}},"viaCopy":{"type":"expression","settings":{"expressionTemplate":{"source":"{copySecret}"}}}},"relations":{"owner":{"targets":["User"]},"team":{"targets":["Group"]},"peers":{"targets":["Deal"]}}}`)}})
+	repo, pool, admin := aclRecordFixture(t, fstest.MapFS{"definition/objects/Deal.json": {Data: []byte(`{"settings":{"indexes":{"fields":[{"field":"secret","dedup":true},{"field":"name","dedup":true},{"field":"serial","unique":true,"dedup":true},{"field":"quote","unique":true}],"groups":[{"id":35,"fields":["secret","extra"],"unique":true},{"id":37,"fields":["name","extra"],"unique":true}]}},"fields":{"extra":{"type":"integer"},"serial":{"type":"short_text","settings":{"query":{"filter":false}}},"quote":{"type":"currency"},"owner":{"type":"relation"},"team":{"type":"relation_many"},"peers":{"type":"relation_many"},"amount":{"type":"currency"},"secret":{"type":"short_text"},"copyTitle":{"type":"expression","settings":{"expressionTemplate":{"source":"{name}"}}},"copySecret":{"type":"expression","settings":{"materialized":true,"expressionTemplate":{"source":"{secret}"}}},"viaCopy":{"type":"expression","settings":{"expressionTemplate":{"source":"{copySecret}"}}}},"relations":{"owner":{"targets":["User"]},"team":{"targets":["Group"]},"peers":{"targets":["Deal"]}}}`)}})
 	accounts := (&Service{sessionPool: pool}).Accounts()
 	key, err := accounts.IssueRecordKey(ctx, admin, "Client", []string{iam.RecordReadScope, iam.RecordWriteScope})
 	if err != nil {
@@ -54,11 +56,38 @@ func TestRecordValuesCanNarrowObjectWideGrants(t *testing.T) {
 	access := func(action string) records.RoleGrant {
 		g := grant(action)
 		g.FieldAccess = map[string]metadata.AccessLevel{"name": metadata.AccessOwn, "secret": metadata.AccessNone}
-		g.AttributeAccess = map[string]metadata.AccessLevel{"amountCurrency": metadata.AccessGroup}
+		g.AttributeAccess = map[string]metadata.AccessLevel{"amountCurrency": metadata.AccessGroup, "quoteCurrency": metadata.AccessNone}
 		return g
 	}
 	policy := records.ObjectACL{OwnerField: "owner", GroupField: "team", Grants: []records.RoleGrant{access("read"), access("create"), access("update"), grant("assign"), grant("relate")}}
 	put("Deal", policy)
+	schema, err := repo.RecordSchema(ctx, actor, "Deal")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantIndexes := &metadata.ObjectIndexes{
+		Fields: []metadata.FieldIndex{{Field: "name", Dedup: true}, {Field: "serial", Unique: true}},
+		Groups: []metadata.IndexGroup{{ID: 37, Fields: []string{"name", "extra"}, Unique: true}},
+	}
+	if !reflect.DeepEqual(schema.Indexes, wantIndexes) {
+		t.Fatalf("restricted indexes %v", schema.Indexes)
+	}
+	if len(schema.Fields["quote"].Attributes) != 1 {
+		t.Fatal("expected a partially visible currency", schema.Fields["quote"])
+	}
+	full, err := repo.RecordSchema(ctx, admin, "Deal")
+	if err != nil || full.Indexes == nil || len(full.Indexes.Fields) != 4 || len(full.Indexes.Groups) != 2 ||
+		full.Indexes.Fields[0].Field != "secret" || full.Indexes.Fields[3].Field != "quote" || full.Indexes.Groups[0].ID != 35 {
+		t.Fatal(full.Indexes, err)
+	}
+	for _, key := range []string{"secret", "copySecret", "viaCopy"} {
+		if _, ok := schema.Fields[key]; ok {
+			t.Fatalf("schema exposes %s", key)
+		}
+	}
+	if title, ok := schema.Fields["copyTitle"]; !ok || title.Program != nil {
+		t.Fatalf("scoped title: %+v", title)
+	}
 	makeDeal := func(owner string, group bool, peers ...string) records.Row {
 		values := map[string]any{"name": "Title", "secret": "private", "ownerId": owner, "amountValue": "100.01", "amountCurrency": "RUB", "peers": refs(peers...)}
 		if group {
@@ -69,6 +98,40 @@ func TestRecordValuesCanNarrowObjectWideGrants(t *testing.T) {
 	foreign := makeDeal(admin.SubjectID, false)
 	shared := makeDeal(admin.SubjectID, true)
 	owned := makeDeal(actor.SubjectID, false, foreign.ID, shared.ID)
+	for _, sample := range []struct {
+		owner string
+		want  int
+	}{{admin.SubjectID, 0}, {actor.SubjectID, 2}} {
+		vals := map[string]any{"name": sample.owner, "secret": sample.owner, "ownerId": sample.owner, "extra": 42}
+		sampleRow := makeRow("Deal", vals)
+		hits, err := repo.Duplicates(ctx, actor, "Deal", map[string]any{"name": sample.owner, "secret": sample.owner, "extra": 42}, "")
+		if err != nil || len(hits) != sample.want || len(hits) > 0 && (hits[0].GroupID != 37 || hits[1].GroupID != 0 ||
+			!slices.Equal(hits[0].Fields, []string{"name", "extra"}) || !slices.Equal(hits[1].Fields, []string{"name"})) {
+			t.Fatal(hits, err)
+		}
+		if err := repo.Delete(ctx, admin, "Deal", sampleRow.ID, sampleRow.Version); err != nil {
+			t.Fatal(err)
+		}
+	}
+	readOnly := actor
+	readOnly.KeyScopes = []string{iam.RecordReadScope}
+	view, err := repo.RecordSchema(ctx, readOnly, "Deal")
+	if err != nil || len(view.Fields) == 0 {
+		t.Fatal(view, err)
+	}
+	for _, f := range view.Fields {
+		if f.Create || f.Update {
+			t.Fatalf("read-only credential offered a write: %+v", f)
+		}
+	}
+	pick := records.Query{CandidateField: "peers", Source: &records.QuerySource{Object: "Deal", ID: owned.ID}}
+	if _, err := repo.Query(ctx, readOnly, "Deal", pick); !errors.Is(err, records.ErrForbidden) {
+		t.Fatal("read-only candidate", err)
+	}
+	pick.FilterText = "name = $source.secret"
+	if _, err := repo.Query(ctx, actor, "Deal", pick); !errors.Is(err, records.ErrForbidden) {
+		t.Fatal("hidden source", err)
+	}
 	for _, row := range []records.Row{owned, shared, foreign} {
 		got, err := repo.Get(ctx, actor, "Deal", row.ID)
 		if err != nil {
@@ -178,5 +241,16 @@ func TestRecordValuesCanNarrowObjectWideGrants(t *testing.T) {
 		if _, err := repo.Get(ctx, actor, "Deal", ref); !errors.Is(err, records.ErrNotFound) {
 			t.Fatalf("own-only grant exposed a foreign record (id=%s): %v", ref, err)
 		}
+	}
+	// A reader with no complete visible keys cannot distinguish hidden
+	// indexes from an object with no configured indexes.
+	restricted := access("read")
+	restricted.FieldAccess["name"] = metadata.AccessNone
+	restricted.FieldAccess["serial"] = metadata.AccessNone
+	policy.Grants[0] = restricted
+	put("Deal", policy)
+	limited, err := repo.RecordSchema(ctx, actor, "Deal")
+	if err != nil || limited.Indexes != nil {
+		t.Fatal(limited.Indexes, err)
 	}
 }

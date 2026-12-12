@@ -16,17 +16,16 @@ func (t *recordTx) queryVisibility(object string, a metadata.Attribute, args *[]
 	return t.visibleAt(object, a, "", args)
 }
 func (t *recordTx) visibleAt(object string, a metadata.Attribute, scope string, args *[]any) (string, error) {
-	use := t.cat.AttributeUse(object, a.Key)
-	if !use.Visible || !use.Filterable || !records.ReadableField(t.cat, t.actor, object, a.Field) {
-		return "", records.ErrInvalid
+	permitted, err := t.queryPermits(object, a)
+	if err != nil {
+		return "", err
 	}
-	d := t.decisions[object]
-	if d.PermitsValue("read", metadata.ScopeAll, a.Field, a.Key) {
+	if permitted(metadata.ScopeAll) {
 		return "TRUE", nil
 	}
 	var masks []string
 	for _, mask := range []metadata.RowScopes{metadata.ScopeAll | metadata.ScopeOwn, metadata.ScopeAll | metadata.ScopeGroup, metadata.AnyScope} {
-		if d.PermitsValue("read", mask, a.Field, a.Key) {
+		if permitted(mask) {
 			masks = append(masks, fmt.Sprint(mask))
 		}
 	}
@@ -34,9 +33,84 @@ func (t *recordTx) visibleAt(object string, a metadata.Attribute, scope string, 
 		return "", records.ErrInvalid
 	}
 	if scope == "" {
+		d := t.decisions[object]
 		scope = t.scopeExpr(object, d, d.RequiredScopes("read"), args)
 	}
 	return scope + " IN (" + strings.Join(masks, ",") + ")", nil
+}
+
+// A computed condition or sort must inherit every restriction of the
+// projected result. Narrowing a polymorphic link also reads its type.
+func (t *recordTx) queryPermits(object string, a metadata.Attribute) (func(metadata.RowScopes) bool, error) {
+	allowed := func(key string) bool { use := t.cat.AttributeUse(object, key); return use.Visible && use.Filterable }
+	if !allowed(a.Key) || !records.ReadableField(t.cat, t.actor, object, a.Field) {
+		return nil, records.ErrInvalid
+	}
+	if a.Storage == "derived" {
+		guard, err := t.computationAccess(object, a.Field)
+		if err != nil {
+			return nil, err
+		}
+		if guard == nil {
+			return nil, records.ErrInvalid
+		}
+		return guard, nil
+	}
+	var pairedKey string
+	pairedRole := "type"
+	if a.Role == "type" {
+		pairedRole = "id"
+	}
+	if b, link := t.cat.RelationBinding(object, a.Field); link && b.TargetObject == "" {
+		for _, attr := range t.cat.Attributes(object) {
+			if attr.Field == a.Field && attr.Role == pairedRole {
+				pairedKey = attr.Key
+				break
+			}
+		}
+		if pairedKey == "" || !allowed(pairedKey) {
+			return nil, records.ErrInvalid
+		}
+	}
+	d := t.decisions[object]
+	return func(mask metadata.RowScopes) bool {
+		return d.PermitsValue("read", mask, a.Field, a.Key) && (pairedKey == "" || d.PermitsValue("read", mask, a.Field, pairedKey))
+	}, nil
+}
+
+// queryColumn runs after the calling path binds its visibility guard.
+func (t *recordTx) queryColumn(object string, a metadata.Attribute, alias string) (string, error) {
+	if a.Kind == "objectType" {
+		return alias + ".object_key", nil
+	}
+	col := alias + "." + attr(a.Key)
+	if a.Storage == "reference" {
+		if b, ok := t.cat.RelationBinding(object, a.Field); ok && b.Reversed {
+			// A unique inverse has its FK on the target row. Resolve the
+			// physical ID first to distinguish a hidden target from no link.
+			return "(SELECT inv.id FROM " + objectTable(b.OwnerObject) + " inv WHERE inv." + attr(b.OwnerField+"Id") + "=" + alias + ".id)", nil
+		}
+	}
+	if a.Storage != "derived" {
+		return col, nil
+	}
+	calc, ok := t.cat.Computation(object, a.Field)
+	if !ok {
+		return "", records.ErrInvalid
+	}
+	if calc.Stored {
+		return col, nil
+	}
+	value, _, err := computationSQL(t.cat, object, a.Field, alias)
+	if err != nil {
+		return "", err
+	}
+	// An empty link cannot evaluate a target's constant or null-coalescing
+	// expression as if a target row existed.
+	if alias != "o" {
+		value = "CASE WHEN " + alias + ".id IS NOT NULL THEN " + value + " END"
+	}
+	return "(" + value + ")", nil
 }
 
 func (t *recordTx) queryFilter(object string, raw json.RawMessage, text string, plan *selection) (string, error) {
@@ -68,10 +142,20 @@ type filterCompiler struct {
 	joins       map[string]pathSource
 	memberJoins int
 	inputs      *queryInputs
+	inverse     *expressions.Predicate
 }
 
 type pathSource struct{ alias, scope, guard string }
 type operand struct{ sql, guard, kind string }
+
+// A relation picker can apply a predicate authored on either endpoint.
+// Resolve the direction once per operand, including nested function inputs.
+func (c *filterCompiler) scalarInput(key string, source bool) (operand, error) {
+	if source != (c.inverse != nil) {
+		return c.source(key)
+	}
+	return c.resolve(key)
+}
 
 func (c *filterCompiler) resolve(key string) (operand, error) {
 	t := c.tx
@@ -83,7 +167,8 @@ func (c *filterCompiler) resolve(key string) (operand, error) {
 	if err != nil {
 		return operand{}, err
 	}
-	return operand{source.alias + "." + attr(path.Attribute.Key), guard, path.Attribute.Kind}, nil
+	col, err := t.queryColumn(path.Object, path.Attribute, source.alias)
+	return operand{col, guard, path.Attribute.Kind}, err
 }
 
 func (c *filterCompiler) bindPath(path expressions.Path) (pathSource, string, error) {
@@ -105,6 +190,9 @@ func (c *filterCompiler) bindPath(path expressions.Path) (pathSource, string, er
 	if source.alias != "o" {
 		guard = "(" + source.guard + " AND (" + source.alias + ".id IS NULL OR " + visible + "))"
 	}
+	if a.Kind == "objectType" && path.Kind == "objectType" {
+		return c.bindObjectType(source, guard, path.Object, a)
+	}
 	return source, guard, nil
 }
 
@@ -112,8 +200,12 @@ func (c *filterCompiler) bindPath(path expressions.Path) (pathSource, string, er
 // failed the authorization predicate is unavailable, even under NOT/isNull.
 func (c *filterCompiler) join(parent pathSource, step expressions.Step) (pathSource, error) {
 	t := c.tx
-	fk := parent.alias + "." + attr(step.Link.Key)
-	if j, ok := c.joins[fk]; ok {
+	fk, err := t.queryColumn(step.Object, step.Link, parent.alias)
+	if err != nil {
+		return pathSource{}, err
+	}
+	identity := fk + ":" + step.Target
+	if j, ok := c.joins[identity]; ok {
 		return j, nil
 	}
 	if len(c.joins)+c.memberJoins >= maxQueryJoins {
@@ -133,7 +225,7 @@ func (c *filterCompiler) join(parent pathSource, step expressions.Step) (pathSou
 	c.plan.tables += " LEFT JOIN (" + target + ") " + alias + " ON " + alias + ".id=" + fk
 	guard := "(" + parent.guard + " AND (" + parent.alias + ".id IS NULL OR (" + visible + " AND (" + fk + " IS NULL OR " + alias + ".id IS NOT NULL))))"
 	source := pathSource{alias, alias + ".query_scope", guard}
-	c.joins[fk] = source
+	c.joins[identity] = source
 	return source, nil
 }
 
@@ -152,13 +244,14 @@ func (c *filterCompiler) node(n *expressions.Node) (string, error) {
 		}
 		return "(" + strings.Join(parts, " "+strings.ToUpper(n.Op)+" ") + ")", nil
 	}
-	if n.LeftExpr != nil || n.RightExpr != nil {
-		return c.numericComparison(n)
+	fx := n.LeftExpr != nil || n.RightExpr != nil
+	if !fx {
+		if stmt, handled, err := c.collection(n); handled || err != nil {
+			return stmt, err
+		}
 	}
-	if stmt, handled, err := c.collection(n); handled || err != nil {
-		return stmt, err
-	}
-	left, err := c.resolve(n.Field)
+	a, b := n.Operands()
+	left, err := c.formulaOperand(a, fx)
 	if err != nil {
 		return "", err
 	}
@@ -169,12 +262,8 @@ func (c *filterCompiler) node(n *expressions.Node) (string, error) {
 		return guarded(left.guard, left.sql+" IS NULL"), nil
 	}
 	var right operand
-	if n.Reference != "" || n.Source != "" {
-		if n.Source != "" {
-			right, err = c.source(n.Source)
-		} else {
-			right, err = c.resolve(n.Reference)
-		}
+	if b != nil {
+		right, err = c.formulaOperand(b, fx)
 		if err != nil {
 			return "", err
 		}
@@ -182,7 +271,7 @@ func (c *filterCompiler) node(n *expressions.Node) (string, error) {
 			return "", err
 		}
 	} else {
-		v, err := expressions.Literal(n.Op, left.kind, n.Value)
+		v, err := c.literal(n, left.kind)
 		if err != nil {
 			return "", err
 		}
@@ -196,6 +285,14 @@ func (c *filterCompiler) node(n *expressions.Node) (string, error) {
 			right.sql += "::text::numeric"
 		case "uuid":
 			right.sql += "::text::uuid"
+		}
+		// Literal rejects null. For a direct column, expose the B-tree equality
+		// to the planner and make a stored null false even under NOT. Keep
+		// the ACL guard outside both terms so hidden data stays unknown.
+		// Generated text columns use deterministic database equality. An
+		// explicit COLLATE "C" here would prevent using their plain indexes.
+		if n.Op == "eq" && !fx && left.sql == "o."+attr(n.Field) {
+			return guarded(left.guard, left.sql+" IS NOT NULL AND "+left.sql+" = "+right.sql), nil
 		}
 	}
 	return guarded(combineGuards(left.guard, right.guard), comparisonSQL(n.Op, left, right)), nil

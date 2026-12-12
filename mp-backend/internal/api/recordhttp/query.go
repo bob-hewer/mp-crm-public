@@ -32,7 +32,7 @@ func (h *Handler) executeQuery(w http.ResponseWriter, r *http.Request, p iam.Pri
 		if h.Drafts == nil {
 			return Result{}, records.ErrUnavailable
 		}
-		view, err := h.Drafts.Get(r.Context(), p, records.Ref{Object: source.Object, ID: source.ID})
+		view, err := h.Drafts.QueryInput(r.Context(), p, records.Ref{Object: source.Object, ID: source.ID})
 		if err != nil {
 			return Result{}, err
 		}
@@ -82,6 +82,9 @@ func decodeQuery(m map[string]any, global bool) (records.Query, error) {
 		}
 		var ok bool
 		switch name {
+		case "candidateField":
+			q.CandidateField, ok = value.(string)
+			ok = ok && fieldKey.MatchString(q.CandidateField)
 		case "source":
 			source, err := decodeQuerySource(value)
 			if err != nil {
@@ -160,7 +163,7 @@ func decodeQuery(m map[string]any, global bool) (records.Query, error) {
 			return q, records.ErrInvalid
 		}
 	}
-	if global && q.Search == "" {
+	if global && q.Search == "" || q.CandidateField != "" && q.Source == nil {
 		return q, records.ErrInvalid
 	}
 	return q, nil

@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 
+	"mpcrm/internal/core/expressions"
 	"mpcrm/internal/core/metadata"
+	"mpcrm/internal/core/records"
 )
 
 // Publication is one physical model and its canonical metadata receipt. The
@@ -31,6 +33,12 @@ func Publish(ctx context.Context, c *metadata.Catalog, expected string, execute 
 	}
 	if execute == nil {
 		return errors.New("missing schema migration executor")
+	}
+	if _, err := records.CompileDefaults(c); err != nil {
+		return fmt.Errorf("%w: %w", metadata.ErrInvalidChange, err)
+	}
+	if _, err := expressions.CompileRules(c); err != nil {
+		return fmt.Errorf("%w: %w", metadata.ErrInvalidChange, err)
 	}
 	definitions := c.Definitions()
 	model, err := project(c, definitions)

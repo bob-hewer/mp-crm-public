@@ -74,7 +74,7 @@ func importDataError(err error) bool {
 // Rules may edit other records. A relation can depend on previous rows,
 // and Role creates a publication checkpoint. Keep those pages sequential.
 func (t *recordTx) planScalarImports(object string, rows []map[string]any) ([]*plannedRecord, error) {
-	if len(rows) < 2 || t.rules.BeforeSave != nil || object == "Role" {
+	if len(rows) < 2 || len(t.dynamic[object]) > 0 || t.rules.BeforeSave != nil || object == "Role" {
 		return nil, nil
 	}
 	def := t.defs.Objects[object]

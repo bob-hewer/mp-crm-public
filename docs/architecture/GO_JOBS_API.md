@@ -2,6 +2,8 @@
 
 These routes live under `/api/web` on the Go daemon. The browser sends its CRM session cookie. Mutating requests also require a trusted Origin or Referer and the session’s `X-CSRF-Token`. The web router rejects bearer credentials. The versioned integration API does not publish these routes. The examples below assume the installation has published an `Invoice` object with a writable `name` field.
 
+For a batch update, archive, deletion, restoration or purge use the [record batch routes](RECORDS.md#selecting-and-changing-multiple-records) on either API. Keep the returned `jobId`. The owner list for imports and exports excludes these changes.
+
 ## Operating the queues
 
 The published `admin/jobs` resource has `read` and `update` actions. GET requests require `read`. Creating, updating and deleting settings require `update`. The two grants are independent. The factory grants neither to the General role. A human with the administrative bypass or the corresponding delegated grant can use the settings endpoints. The server checks the current grant again inside the database transaction that performs the operation.
@@ -36,7 +38,9 @@ A per-task schedule submits a new job at matching times. The group’s dispatch 
 
 The definition requires `group`, `kind`, `cron`, `enabled` and `payload`. `timezone` is optional and defaults to UTC. A schedule needs a nonempty cron expression. Unknown, duplicated and incorrectly cased properties are rejected. Use `enabled: false` to retain the schedule without new occurrences. The maximum request body is 1 MiB. A summary contains `id`, `group`, `kind`, `subjectId`, `cron`, `timezone`, `enabled` and nullable `nextRun`. It omits `payload`.
 
-A user-created schedule requires an explicitly registered scheduling validator. The `bulk` group accepts `record_export`, with the same input and current record read permission as a manual export. The session determines the owner, and each scheduled job executes under that account. A settings administrator can view schedule summaries. An update to another account’s schedule returns `404`. An administrator with `admin/jobs:update` can delete any user-created schedule, including one whose owner can no longer sign in. System schedules cannot be edited or deleted through the web API. The manual import and internal storage repair handlers cannot be scheduled through this endpoint.
+A user-created schedule requires an explicitly registered scheduling validator. The `bulk` group accepts `record_export`, with the same input and current record read permission as a manual export. The session determines the owner, and each scheduled job executes under that account. A settings administrator can view schedule summaries. An update to another account’s schedule returns `404`. An administrator with `admin/jobs:update` can delete any user-created schedule, including one whose owner can no longer sign in. System schedules cannot be edited or deleted through the web API. The manual import, internal storage repair and trash retention handlers cannot be scheduled through this endpoint.
+
+The protected [trash retention schedule](GO_JOBS.md#trash-retention) appears as `kind: "trash_retention"` with an empty `subjectId`. Show it as read-only. Inspect its executions in `GET /api/web/admin/jobs/runs?group=bulk` by matching `scheduleId`. To [empty the trash manually](RECORDS.md#trash-and-restoration), use the record API with an explicit confirmation.
 
 For example, the following definition requests a weekday export of the records the owner can read in `Invoice`.
 

@@ -1,0 +1,160 @@
+package postgres
+
+import (
+	"encoding/json"
+	"errors"
+	"reflect"
+	"strings"
+	"testing"
+	"testing/fstest"
+
+	"mpcrm/internal/core/metadata"
+	"mpcrm/internal/core/records"
+	"mpcrm/internal/iam"
+)
+
+func TestCreationDefaultsAndDraftProjection(t *testing.T) {
+	ctx := t.Context()
+	repo, _, p := recordFixture(t, fstest.MapFS{
+		"definition/objects/Proposal.json": {Data: []byte(`{"fields":{
+ "name":{"type":"short_text","settings":{"defaultValue":"New"}},
+ "mail":{"type":"email","settings":{"defaultValue":"a@EXAMPLE.TEST"}},
+ "price":{"type":"currency","settings":{"defaultValue":{"value":"3.25","currency":"RUB"}}},
+ "qty":{"type":"integer","settings":{"required":true,"defaultValue":2}},
+ "stage":{"type":"multi_enum","settings":{"options":["a","b"],"defaultValue":["a","a"]}},
+ "locked":{"type":"boolean","settings":{"defaultValue":false}},
+ "net":{"type":"expression","settings":{"expressionTemplate":{"source":"{priceValue} * {qty}"}}},
+ "sum":{"type":"rollup","settings":{"materialized":true,"calculation":{"path":"items.net","aggregate":"sum"}}},
+ "address":{"type":"lookup","settings":{"calculation":{"path":"parent.mail"}}},
+ "child":{"type":"short_text","settings":{"rules":{"visible":[{"field":"qty","op":"eq","value":2}]}}},
+ "items":{"type":"relation_many"},"parent":{"type":"relation"}
+ },"relations":{"parent":{"targets":["Proposal"]},"items":{"targets":["Proposal"],"inverseOf":"parent"}}}`)},
+	})
+	root := records.Node{ID: records.NewID(), Object: "Proposal"}
+	item := records.Node{ID: records.NewID(), Object: "Proposal", Values: map[string]any{"parentId": root.ID, "qty": 3, "mail": nil}}
+	related := []records.Node{item}
+	projection, err := repo.ProjectDraft(ctx, p, root, related)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(projection.Preview) != 2 || len(projection.Issues) > 0 {
+		t.Fatal(projection)
+	}
+	values := projection.Preview[0].Values
+	if values["name"] != "New" || values["mail"] != "a@example.test" || values["qty"] != int64(2) || values["priceValue"] != "3.25" || values["priceCurrency"] != "RUB" || values["locked"] != false || !reflect.DeepEqual(values["stage"], []any{"a"}) || values["net"] != "6.5" || values["sum"] != "9.75" {
+		t.Errorf("wrong projected defaults and calculations %+v", values)
+	}
+	line := projection.Preview[1].Values
+	if _, set := line["mail"]; set || line["net"] != "9.75" || line["address"] != "a@example.test" {
+		t.Errorf("wrong related preview %+v", line)
+	}
+	if v := projection.RuleStates["child"].Visible; v == nil || *v {
+		t.Errorf("wrong rule state %+v", projection.RuleStates)
+	}
+	if len(root.Values) != 0 || len(item.Values) != 3 {
+		t.Fatal("preview modified command")
+	}
+	if _, err := repo.Get(ctx, p, root.Object, root.ID); !errors.Is(err, records.ErrNotFound) {
+		t.Fatal(err)
+	}
+	saved, err := repo.Create(ctx, p, root.Object, records.Change{ID: root.ID, Related: related})
+	if err != nil || saved.Values["mail"] != "a@example.test" || saved.Values["sum"] != "9.75" || saved.Values["name"] != "New" {
+		t.Fatal(saved, err)
+	}
+	child, err := repo.Get(ctx, p, item.Object, item.ID)
+	if err != nil || child.Values["mail"] != nil || child.Values["qty"] != int64(3) {
+		t.Fatal(child, err)
+	}
+	edited, err := repo.Update(ctx, p, item.Object, item.ID, records.Change{Version: child.Version, Values: map[string]any{"name": "Edited"}})
+	if err != nil || edited.Values["mail"] != nil || edited.Values["qty"] != int64(3) {
+		t.Fatal(edited, err)
+	}
+	// A fresh identity cannot borrow a stored row's links. Save will
+	// independently reject an identity collision. A versioned edit must
+	// match the same row snapshot used to compute its result.
+	other := records.Node{Object: item.Object, ID: item.ID}
+	empty, err := repo.ProjectDraft(ctx, p, other, nil)
+	if err != nil || len(empty.Preview) != 1 || empty.Preview[0].Values["address"] != nil {
+		t.Errorf("unexpected stored links: %+v %v", empty, err)
+	}
+	other.Version = child.Version
+	if _, err := repo.ProjectDraft(ctx, p, other, nil); !errors.Is(err, records.ErrVersionConflict) {
+		t.Errorf("projected a stale record: %v", err)
+	}
+	other.Version = edited.Version
+	stored, err := repo.ProjectDraft(ctx, p, other, nil)
+	if err != nil || len(stored.Preview) != 1 || stored.Preview[0].Values["address"] != "a@example.test" || stored.Preview[0].Values["mail"] != nil {
+		t.Errorf("wrong persisted projection: %+v %v", stored, err)
+	}
+	d := &records.DraftView{ID: records.NewID(), Revision: 1}
+	q := records.Query{Source: &records.QuerySource{Object: root.Object, ID: d.ID, DraftRevision: 1, Draft: d}, Filter: json.RawMessage(`{"field":"mail","op":"eq","value":{"source":"mail"}}`)}
+	found, err := repo.Query(ctx, p, root.Object, q)
+	if err != nil || len(found.Items) != 1 || found.Items[0].ID != root.ID {
+		t.Fatal(found, err)
+	}
+	for _, patch := range []map[string]any{{"qty": nil}, {"priceCurrency": "USD"}} {
+		if _, err = repo.Create(ctx, p, root.Object, records.Change{Values: patch}); !errors.Is(err, records.ErrInvalid) {
+			t.Errorf("accepted invalid %v: %v", patch, err)
+		}
+	}
+}
+
+func TestDraftPreviewRestrictsDefaultsAndDerivedValues(t *testing.T) {
+	ctx := t.Context()
+	repo, pool, admin := aclRecordFixture(t, fstest.MapFS{"definition/objects/Proposal.json": {Data: []byte(`{"fields":{
+  "secret":{"type":"integer","settings":{"defaultValue":42}},
+  "restricted":{"type":"integer","settings":{"defaultValue":100}},
+  "net":{"type":"expression","settings":{"expressionTemplate":{"source":"{secret} + 1"}}},
+  "label":{"type":"expression","settings":{"expressionTemplate":{"source":"Result {{ {net} * 3 }}"}}},
+  "count":{"type":"integer","settings":{"defaultValue":2}},
+  "total":{"type":"expression","settings":{"expressionTemplate":{"source":"{count} * 2"}}}
+ }}`)}})
+	accounts := (&Service{sessionPool: pool}).Accounts()
+	key, err := accounts.IssueRecordKey(ctx, admin, "Client", []string{iam.RecordReadScope, iam.RecordWriteScope})
+	if err != nil {
+		t.Fatal(err)
+	}
+	actor, err := accounts.AuthenticateKey(ctx, key.Token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	role, err := repo.Create(ctx, admin, "Role", records.Change{Values: map[string]any{"key": "seller", "name": "Seller", "users": []any{map[string]any{"id": actor.SubjectID}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	policy := records.ObjectACL{Grants: []records.RoleGrant{
+		{RoleID: role.ID, Action: "read", Scope: "all", FieldAccess: map[string]metadata.AccessLevel{"secret": metadata.AccessNone}},
+		{RoleID: role.ID, Action: "create", Scope: "all", FieldAccess: map[string]metadata.AccessLevel{"restricted": metadata.AccessNone}},
+	}}
+	if err := repo.publishACL(ctx, admin, "Proposal", policy); err != nil {
+		t.Fatal(err)
+	}
+	n := records.Node{Object: "Proposal", ID: records.NewID(), Values: map[string]any{"name": "Private"}}
+	preview, err := repo.ProjectDraft(ctx, actor, n, nil)
+	if err != nil || len(preview.Preview) != 1 || len(preview.Issues) > 0 || !reflect.DeepEqual(preview.Preview[0].Values, map[string]any{"count": int64(2), "total": "4"}) {
+		t.Fatalf("unsafe preview: %+v %v", preview, err)
+	}
+	if _, err := repo.Create(ctx, actor, n.Object, records.Change{ID: n.ID, Values: n.Values}); err != nil {
+		t.Fatal(err)
+	}
+	row, err := repo.Get(ctx, admin, n.Object, n.ID)
+	if err != nil || row.Values["restricted"] != nil || row.Values["secret"] != nil || row.Values["count"] != int64(2) {
+		t.Fatal(row, err)
+	}
+}
+
+func TestDraftPreviewReportsOnlyFailedCalculation(t *testing.T) {
+	repo, _, p := recordFixture(t, fstest.MapFS{"definition/objects/Proposal.json": {Data: []byte(`{"fields":{
+  "amount":{"type":"decimal"},
+  "other":{"type":"integer","settings":{"formula":{"enabled":true,"expression":"1 + 1"}}},
+  "mirror":{"type":"expression","settings":{"expressionTemplate":{"source":"{other}"}}},
+  "square":{"type":"expression","settings":{"expressionTemplate":{"source":"{amount} * {amount}"}}}
+ }}`)}})
+	// Each input fits the record codec, but their product exceeds its limit.
+	root := records.Node{Object: "Proposal", ID: records.NewID(), Values: map[string]any{"amount": strings.Repeat("9", 501)}}
+	out, err := repo.ProjectDraft(t.Context(), p, root, nil)
+	want := []records.FieldError{{Object: root.Object, ID: root.ID, Field: "square", Code: "calculation_failed"}}
+	if err != nil || !reflect.DeepEqual(out.Issues, want) || len(out.Preview) != 1 || !reflect.DeepEqual(out.Preview[0].Values, map[string]any{"mirror": nil}) {
+		t.Fatalf("preview = %+v, error %v", out, err)
+	}
+}

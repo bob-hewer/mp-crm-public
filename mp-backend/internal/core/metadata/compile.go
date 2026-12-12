@@ -46,6 +46,8 @@ func Compile(input Definitions) (*Catalog, error) {
 	}
 
 	attributes := make(map[string][]Attribute, len(defs.Objects))
+	indexes := make(map[string]ObjectIndexes, len(defs.Objects))
+	uniqueFields := map[relationKey]bool{}
 	for _, name := range slices.Sorted(maps.Keys(defs.Objects)) {
 		if !validIdentifier(name, objectName) {
 			return nil, fmt.Errorf("invalid object key %q", name)
@@ -59,17 +61,27 @@ func Compile(input Definitions) (*Catalog, error) {
 		if err != nil {
 			return nil, AtObjectSource(name, err)
 		}
+		indexes[name], err = compileFieldIndexes(name, &object, defs.FieldTypes)
+		if err != nil {
+			return nil, AtObjectSource(name, err)
+		}
+		for _, index := range indexes[name].Fields {
+			if index.Unique {
+				uniqueFields[relationKey{name, index.Field}] = true
+			}
+		}
 		defs.Objects[name] = object
 		attributes[name] = attrs
 	}
 	if err := prepareProtection(&defs); err != nil {
 		return nil, fmt.Errorf("metadata protection: %w", err)
 	}
-	bindings, err := compileRelationBindings(defs)
+	catalog := &Catalog{definitions: defs, attributes: attributes, recordFields: indexRecordFields(defs), indexes: indexes, uniqueFields: uniqueFields}
+	bindings, err := compileRelationBindings(defs, catalog.IsUnique)
 	if err != nil {
 		return nil, err
 	}
-	catalog := &Catalog{definitions: defs, attributes: attributes, bindings: bindings, recordFields: indexRecordFields(defs)}
+	catalog.bindings = bindings
 	for _, object := range slices.Sorted(maps.Keys(defs.Objects)) {
 		relations := defs.Objects[object].Relations
 		for _, field := range slices.Sorted(maps.Keys(relations)) {
@@ -90,6 +102,9 @@ func Compile(input Definitions) (*Catalog, error) {
 				}
 			}
 		}
+	}
+	if err := catalog.bindOptionCatalogs(); err != nil {
+		return nil, err
 	}
 	if err := catalog.compileExpressions(); err != nil {
 		return nil, err
@@ -167,7 +182,7 @@ func validateFieldType(name string, ft FieldType) error {
 		if ft.Relation == "parents" && a.Role == "parentType" {
 			return fmt.Errorf("role parentType conflicts with the projected type discriminator")
 		}
-		if reservedDiscriminator(a.Suffix) && !discriminator(ft.Relation, a) {
+		if IsDiscriminatorKey(a.Suffix) && !discriminator(ft.Relation, a) {
 			return fmt.Errorf("reserved discriminator suffix %q", a.Suffix)
 		}
 	}
@@ -222,7 +237,8 @@ func relationTemplates(cardinality string) []AttributeTemplate {
 	return []AttributeTemplate{id, name}
 }
 
-func reservedDiscriminator(key string) bool {
+// IsDiscriminatorKey identifies the reserved query names for polymorphic types.
+func IsDiscriminatorKey(key string) bool {
 	return key == "parentType" || key == "parentTypes" || strings.HasSuffix(key, "ParentType") || strings.HasSuffix(key, "ParentTypes")
 }
 
@@ -264,6 +280,9 @@ func installAudit(o *Object) error {
 
 func compileObject(d Definitions, o Object) ([]Attribute, error) {
 	if err := normalizeSettings(o.Settings, func(key string, value any) error {
+		if key == "uniqueSets" || key == "duplicateFields" {
+			return AtSourcePath("/settings/"+key, InvalidSetting("unknown_member", nil, fmt.Errorf("use object indexes")))
+		}
 		if _, known := baseObjectSettings[key]; known {
 			if err := validateSetting(baseObjectSettings, key, value); err != nil {
 				return prefixSourcePath("/settings/"+escapePointer(key), err)
@@ -279,7 +298,7 @@ func compileObject(d Definitions, o Object) ([]Attribute, error) {
 		if !validIdentifier(key, fieldName) {
 			return nil, fmt.Errorf("invalid field key %q", key)
 		}
-		if reservedDiscriminator(key) {
+		if IsDiscriminatorKey(key) {
 			return nil, fmt.Errorf("field %q has a reserved discriminator suffix", key)
 		}
 		if isAuditField(field.Type) && field.Type != key {
@@ -309,7 +328,7 @@ func compileObject(d Definitions, o Object) ([]Attribute, error) {
 			if len(attr.Key) > maxIdentifierBytes {
 				return nil, fmt.Errorf("generated attribute %q exceeds %d bytes", attr.Key, maxIdentifierBytes)
 			}
-			if reservedDiscriminator(attr.Key) && !discriminator(ft.Relation, template) {
+			if IsDiscriminatorKey(attr.Key) && !discriminator(ft.Relation, template) {
 				return nil, fmt.Errorf("generated attribute %q is reserved for polymorphic references", attr.Key)
 			}
 			if _, ok := o.Fields[attr.Key]; ok && attr.Key != key {

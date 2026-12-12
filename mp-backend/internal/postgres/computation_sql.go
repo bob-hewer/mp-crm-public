@@ -98,12 +98,21 @@ func (c *fieldSQL) compile(object, row string, n *formula.Instruction) (fieldTer
 		}
 	}
 	var sql string
+	kind := "decimal"
 	switch n.Op {
 	case "template":
 		return fieldTerm{"(" + strings.Join(values, " || ") + ")", "text"}, nil
 	case "+", "-", "*":
 		sql = "(COALESCE(" + values[0] + ",0) " + n.Op + " COALESCE(" + values[1] + ",0))"
 	case "call":
+		if n.Name == "ROUND" && len(kinds) == 2 {
+			kinds[1] = "integer"
+		}
+		var err error
+		kind, err = formula.CallResult(n.Name, kinds)
+		if err != nil {
+			return fieldTerm{}, err
+		}
 		switch n.Name {
 		case "ABS":
 			sql = "abs(" + values[0] + ")"
@@ -127,7 +136,7 @@ func (c *fieldSQL) compile(object, row string, n *formula.Instruction) (fieldTer
 	default:
 		return fieldTerm{}, formula.ErrInvalid
 	}
-	return fieldTerm{sql, "decimal"}, nil
+	return fieldTerm{sql, kind}, nil
 }
 
 func templateText(v fieldTerm) string {
@@ -168,6 +177,9 @@ func (c *fieldSQL) prefix(row string, steps []metadata.PathStep) fieldPrefix {
 		target := c.alias()
 		table := calculationTable(step.Target, target)
 		condition := target + ".id=" + p.row + "." + attr(step.Link.Key)
+		if b, _ := c.catalog.RelationBinding(step.Object, step.Link.Field); b.Reversed {
+			condition = target + "." + attr(b.OwnerField+"Id") + "=" + p.row + ".id"
+		}
 		if p.from == "" {
 			p.from, p.where = table, condition
 		} else {

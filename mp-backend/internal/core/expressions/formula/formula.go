@@ -223,10 +223,7 @@ func (f *Formula) ResultKind(kindOf func(path string) (string, error)) (string, 
 		if f.Name == "ROUND" && len(kinds) == 2 {
 			kinds[1] = "integer"
 		}
-		if err := ValidateArguments(f.Name, kinds); err != nil {
-			return "", err
-		}
-		return "decimal", nil
+		return CallResult(f.Name, kinds)
 	default:
 		return "", ErrInvalid
 	}

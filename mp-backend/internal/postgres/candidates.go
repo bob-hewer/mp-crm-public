@@ -1,0 +1,164 @@
+package postgres
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+
+	"mpcrm/internal/core/expressions"
+	"mpcrm/internal/core/metadata"
+	"mpcrm/internal/core/records"
+)
+
+// A picker has an owning endpoint, not just a user-provided query predicate.
+// Apply its policy before counting, seeking or projecting any target rows.
+// The write path still checks the final graph, including concurrent edits.
+func (t *recordTx) candidateFilter(target string, q records.Query, plan *selection) (string, error) {
+	if q.Source == nil {
+		return "", records.ErrInvalid
+	}
+	owner, key := q.Source.Object, q.CandidateField
+	b, ok := t.cat.RelationBinding(owner, key)
+	if !ok || !slices.Contains(t.cat.RelationTargets(owner, key), target) {
+		return "", records.ErrInvalid
+	}
+	graph, err := t.sourceGraph(q.Source)
+	if err != nil {
+		return "", err
+	}
+	root := graph.Root()
+	ref := root.Ref()
+	if !records.ReadableField(t.cat, t.actor, owner, key) || !records.WritableField(t.cat, t.actor, owner, key, root.IsDraft()) {
+		return "", records.ErrForbidden
+	}
+	mask, _, err := t.draftReadScope(graph, root)
+	if err != nil {
+		return "", err
+	}
+	d := t.decisions[owner]
+	if !d.Permits("read", mask, key) {
+		return "", records.ErrForbidden
+	}
+	_, ft, _ := t.cat.RecordField(owner, key)
+	for _, a := range ft.Attributes {
+		if a.Storage == "reference" && !d.PermitsValue("read", mask, key, key+a.Suffix) {
+			return "", records.ErrForbidden
+		}
+	}
+	action := "update"
+	if root.IsDraft() {
+		action = "create"
+	}
+	for _, permission := range []string{action, relationAction(d, key)} {
+		if err := t.allow(owner, permission); err != nil {
+			return "", err
+		}
+		m, err := t.proposedScopes(graph, ref, root.IsDraft(), d, d.RequiredScopes(permission))
+		if err != nil {
+			return "", err
+		}
+		if err = t.checkFields(owner, d, permission, m, []string{key}); err != nil {
+			return "", err
+		}
+	}
+	other, err := t.oppositeWriteField(endpoint{ref, key}, records.Ref{Object: target})
+	if err != nil {
+		return "", err
+	}
+	if other != "" {
+		if err := t.candidateWriteScope(target, other, plan); err != nil {
+			return "", err
+		}
+	}
+	// An inverse picker cannot take a child from another parent. The owning
+	// field can explicitly move that child, subject to any unique FK.
+	_, unique := t.uniqueFields[b.OwnerObject][b.OwnerField]
+	if (b.OwnerCardinality == "one" || b.OwnerCardinality == "parent") && (b.Reversed || unique) {
+		anchor := addArg(&plan.args, ref.ID) + "::uuid"
+		fk := attr(b.OwnerField + "Id")
+		if b.Reversed {
+			plan.from += " AND (o." + fk + " IS NULL OR o." + fk + "=" + anchor + ")"
+		} else {
+			plan.from += " AND NOT EXISTS (SELECT FROM " + objectTable(owner) + " occupied WHERE " + activeKeyPredicate(owner, "occupied") + "occupied." + fk + "=o.id AND occupied.id<>" + anchor + ")"
+		}
+	}
+	if t.ruleError != nil {
+		return "", t.ruleError
+	}
+	required := t.relationFilter(owner, key, target)
+	inverse := t.relationFilter(target, b.InverseField, owner)
+	user, err := expressions.Parse(q.Filter, q.FilterText)
+	if err != nil {
+		return "", err
+	}
+	// Compile both trees in the same context. This keeps path aliases unique
+	// and lets the configured rule and the ad hoc filter share bound inputs.
+	inputs := t.newQueryInputs(graph, q.Source)
+	inputs.masks[ref] = mask
+	compiler := filterCompiler{tx: t, object: target, plan: plan, args: &plan.args, joins: map[string]pathSource{}, inputs: inputs}
+	var predicates []string
+	if required != nil {
+		stmt, err := compiler.node(required.Tree)
+		if err != nil {
+			return "", err
+		}
+		predicates = append(predicates, "("+stmt+")")
+	}
+	if user != nil {
+		stmt, err := compiler.node(user)
+		if err != nil {
+			return "", err
+		}
+		predicates = append(predicates, "("+stmt+")")
+	}
+	// From the opposite endpoint the open card is the subject of the
+	// predicate, and $source is the candidate row being selected.
+	if inverse != nil {
+		compiler.inverse = inverse
+		stmt, err := compiler.node(inverse.Tree)
+		if err != nil {
+			return "", err
+		}
+		predicates = append(predicates, "("+stmt+")")
+	}
+	if len(predicates) == 0 {
+		return "TRUE", nil
+	}
+	return strings.Join(predicates, " AND "), nil
+}
+
+// Inverse selection writes the target's FK or edge. Match row scopes
+// separately for update and relate/assign, as for an actual replacement.
+func (t *recordTx) candidateWriteScope(object, field string, plan *selection) error {
+	if !records.WritableField(t.cat, t.actor, object, field, false) {
+		return records.ErrForbidden
+	}
+	d := t.decisions[object]
+	for _, action := range []string{"update", relationAction(d, field)} {
+		if err := t.allow(object, action); err != nil {
+			return err
+		}
+		var masks []string
+		for _, m := range []metadata.RowScopes{metadata.ScopeAll, metadata.ScopeAll | metadata.ScopeOwn, metadata.ScopeAll | metadata.ScopeGroup, metadata.AnyScope} {
+			if t.checkFields(object, d, action, m, []string{field}) == nil {
+				masks = append(masks, fmt.Sprint(m))
+			}
+		}
+		if len(masks) == 0 {
+			return records.ErrForbidden
+		}
+		if len(masks) < 4 {
+			plan.from += " AND " + t.scopeExpr(object, d, d.RequiredScopes(action), &plan.args) + " IN (" + strings.Join(masks, ",") + ")"
+		}
+	}
+	return nil
+}
+
+func (t *recordTx) relationFilter(object, field, target string) *expressions.Predicate {
+	for _, rule := range t.dynamic[object] {
+		if rule.Field == field {
+			return rule.Filters[target]
+		}
+	}
+	return nil
+}

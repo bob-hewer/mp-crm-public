@@ -1,6 +1,6 @@
 {
   "FormatVersion": 1,
-  "RevisionVersion": 1,
+  "RevisionVersion": 2,
   "relation": "parent",
   "attributes": [
     {
@@ -31,9 +31,6 @@
       "kind": "text"
     },
     "required": {
-      "kind": "boolean"
-    },
-    "unique": {
       "kind": "boolean"
     },
     "editability": {

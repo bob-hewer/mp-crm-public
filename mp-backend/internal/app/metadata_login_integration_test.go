@@ -236,7 +236,7 @@ func TestBrowserAdministratorPublishesDurableMetadata(t *testing.T) {
 	// Existing equal titles must reject the unique setting and report its source address.
 	call("POST", "/api/web/records/ProjectSite", session.CSRFToken, []byte(`{"values":{"name":"first","title":"duplicate"}}`), 201, nil)
 	call("POST", "/api/web/records/ProjectSite", session.CSRFToken, []byte(`{"values":{"name":"second","title":"duplicate"}}`), 201, nil)
-	checkIssue(`{"fields":{"title":{"type":"short_text","settings":{"unique":true}}}}`, "title", "/fields/title/settings/unique", "unique_conflict")
+	checkIssue(`{"settings":{"indexes":{"fields":[{"field":"title","unique":true}]}},"fields":{"title":{"type":"short_text"}}}`, "", "/settings/indexes/fields/0", "unique_conflict")
 	readSpec()
 	// A protected-only edit is discarded and leaves the committed digest unchanged.
 	call("POST", manager, session.CSRFToken, save(saved.Revision, "User", spec), 200, nil)
@@ -392,6 +392,12 @@ func TestBrowserAdministratorPublishesDurableMetadata(t *testing.T) {
 		if len(own.Items) != 1 || own.Items[0].ID != created.ID || len(other.Items) != 0 {
 			t.Fatalf("unexpected group-scoped lists: creator=%v peer=%v", own.Items, other.Items)
 		}
+	})
+	t.Run("theme defaults and personal preferences", func(t *testing.T) {
+		admin, member := *browser, *browser
+		admin.t, member.t = t, t
+		admin.client = &http.Client{Jar: jar, Timeout: 10 * time.Second}
+		testBrowserThemes(t, admin, member)
 	})
 	t.Run("delegated administrative settings", func(t *testing.T) {
 		admin, member := *browser, *browser

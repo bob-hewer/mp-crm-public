@@ -1,0 +1,43 @@
+{
+  "FormatVersion": 1,
+  "RevisionVersion": 1,
+  "composition": {
+    "visible": true,
+    "editable": false
+  },
+  "field": {
+    "visible": true,
+    "open": true,
+    "use": {
+      "visible": true,
+      "filterable": true,
+      "calculable": true
+    },
+    "attributes": {
+      "kind": {
+        "visible": true,
+        "open": false
+      },
+      "value": {
+        "visible": true,
+        "open": false
+      },
+      "label": {
+        "visible": true,
+        "open": false
+      }
+    }
+  },
+  "settings": {
+    "default": {
+      "visible": true,
+      "editable": true
+    },
+    "properties": {
+      "/settings/workflowService": {
+        "visible": false,
+        "editable": false
+      }
+    }
+  }
+}

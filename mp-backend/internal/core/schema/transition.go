@@ -104,6 +104,34 @@ func stableSettings(object, field string, before, after map[string]json.RawMessa
 		if string(old) == string(next) || key == "label" || key == "description" {
 			continue
 		}
+		if ft == nil && key == "optionCatalogs" {
+			var prev, candidate map[string]json.RawMessage
+			if len(old) == 0 {
+				continue
+			}
+			if json.Unmarshal(old, &prev) == nil && json.Unmarshal(next, &candidate) == nil {
+				keep := true
+				for id, items := range prev {
+					if !retainsOptions(items, candidate[id], true) {
+						keep = false
+						break
+					}
+				}
+				if keep {
+					continue
+				}
+			}
+		}
+		if ft != nil && key == "optionSource" {
+			var previous, proposed struct{ CatalogID string }
+			if len(old) > 0 && json.Unmarshal(old, &previous) != nil || len(next) > 0 && json.Unmarshal(next, &proposed) != nil || previous.CatalogID != proposed.CatalogID {
+				return migrationRequired(object, fmt.Errorf("changing option catalog requires conversion"), "fields", field, "settings", key)
+			}
+		}
+		if ft == nil && key == "indexes" {
+			// The SQL planner checks existing rows while installing each key.
+			continue
+		}
 		if ft == nil && key == "titleField" {
 			// The configured display field does not identify a stored record.
 			continue
@@ -112,7 +140,7 @@ func stableSettings(object, field string, before, after map[string]json.RawMessa
 			if decl, declared := ft.Settings[key]; declared {
 				switch key {
 				case "options":
-					if (decl.Kind == "textList" || decl.Kind == "optionList") && retainsOptions(old, next) {
+					if (decl.Kind == "textList" || decl.Kind == "optionList") && retainsOptions(old, next, false) {
 						continue
 					}
 				case "access", "systemManaged", "pipelineRole", "pipelinePolicyRevision", "workflowService", "version":
@@ -135,11 +163,12 @@ func stableSettings(object, field string, before, after map[string]json.RawMessa
 }
 
 // An existing finite list can be reordered or extended without invalidating
-// a stored key. Introducing a first list may narrow an unrestricted field.
-func retainsOptions(before, after json.RawMessage) bool {
+// a stored key. Introducing a first inline list may narrow an unrestricted
+// field. A shared UUID already names a finite list, even when it is empty.
+func retainsOptions(before, after json.RawMessage, shared bool) bool {
 	index := func(raw json.RawMessage) (map[string]string, bool) {
 		var items []json.RawMessage
-		if json.Unmarshal(raw, &items) != nil || len(items) == 0 {
+		if json.Unmarshal(raw, &items) != nil || items == nil || !shared && len(items) == 0 {
 			return nil, false
 		}
 		options := make(map[string]string, len(items))

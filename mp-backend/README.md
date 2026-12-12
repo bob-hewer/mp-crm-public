@@ -2,6 +2,12 @@
 
 One `mpcrm` binary runs the application or sends a command to a running instance over a private Unix socket. Linux and WSL are supported. Server startup requires working PostgreSQL and Redis connections and, when HTTP is explicitly enabled, a free listener port. Help, completion and offline status work without credentials or network services. The daemon verifies and applies compatible CRM schema migrations at startup. A background worker repairs missing file copies.
 
+## Upgrading record keys
+
+Before starting the first server with [active record keys](../docs/architecture/GO_METADATA.md#composite-uniqueness-in-go), back up the database and accepted metadata together. Check for collection fields with `unique: true` and groups outside the documented bounds. Resolve these definitions explicitly on the previous version before upgrading. No collection interpretation or group removal is inferred. Stop every previous server and worker before applying the physical upgrade. Older writers do not maintain the trash marker and the metadata digest alone cannot distinguish them. Allow time and disk space to rebuild indexes. After the upgrade, run only the new binaries.
+
+Physical version 3 builds [configured lookup and duplicate indexes](../docs/architecture/GO_METADATA.md#object-indexes) at publication, including default email and phone lookups. Allow for index creation under the publication lock even if no field definitions changed. Manager clients write `settings.indexes.fields` and `settings.indexes.groups`. Record clients read the [scoped indexes](../docs/architecture/QUERY_API_GO.md#record-schema-for-editors) in both APIs.
+
 ## Development container
 
 The Go development stack requires Linux or WSL, Bash, GNU core utilities, Docker Engine and Docker Compose v2.24.4 or newer. The first build needs access to Docker Hub, the Go module proxy/checksum service and the npm registry. Go, Node.js, PostgreSQL, Redis and Caddy come from versioned official images. Docker downloads the Go modules in `go.mod` and verifies them against `go.sum`. No host Go, Python, Node.js or database installation is required.

@@ -246,6 +246,13 @@ func uniqueArrayKeys(items []any, member string) bool {
 
 func arrayItemKey(item any, member string) string {
 	obj, _ := item.(map[string]any)
+	if id, ok := obj[member].(json.Number); ok && member == "id" {
+		n, err := id.Int64()
+		if err != nil || n < 1 || n > metadata.MaxIndexGroupID {
+			return ""
+		}
+		return "integer:" + id.String()
+	}
 	key, _ := obj[member].(string)
 	if member == "key" {
 		if shorthand, ok := item.(string); ok {
@@ -257,6 +264,9 @@ func arrayItemKey(item any, member string) string {
 	}
 	if strings.TrimSpace(key) == "" {
 		return ""
+	}
+	if member == "id" {
+		return "string:" + key
 	}
 	return key
 }

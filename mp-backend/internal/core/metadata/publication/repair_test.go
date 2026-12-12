@@ -66,6 +66,10 @@ func (m manualSources) ReadSources(f func(fs.FS) error) error { return f(m.FS) }
 
 func TestRepairOfAcceptedManualSources(t *testing.T) {
 	for _, tc := range []struct{ name, file, prior, current, want string }{
+		{"reordered numeric groups", "definition/objects/Invoice.json",
+			`{"fields":{"a":{"type":"integer"},"b":{"type":"integer"}},"settings":{"indexes":{"groups":[{"id":91,"fields":["name","a"],"unique":true},{"id":42,"fields":["name","b"],"unique":true}]}}}`,
+			`{"fields":{"a":{"type":"integer"},"b":{"type":"integer"}},"settings":{"indexes":{"groups":[{"id":42,"fields":["b","name"],"unique":true},{"id":91,"fields":["name","a"],"unique":"bad"}]}}}`,
+			`{"fields":{"a":{"type":"integer"},"b":{"type":"integer"}},"settings":{"indexes":{"groups":[{"id":42,"fields":["b","name"],"unique":true},{"id":91,"fields":["name","a"],"unique":true}]}}}`},
 		{"nested enum option", "definition/objects/Invoice.json", `{"fields":{"state":{"type":"enum","settings":{"options":[{"key":"paid","label":"Paid","active":true}]}}}}`, `{"fields":{"state":{"type":"enum","settings":{"options":[{"key":"paid","label":"Settled","active":false,"order":"invalid"}]}}}}`, `{"fields":{"state":{"type":"enum","settings":{"options":[{"key":"paid","label":"Settled","active":false}]}}}}`},
 		{"reordered options", "definition/objects/Invoice.json", `{"fields":{"state":{"type":"enum","settings":{"options":[{"key":"open","label":"Open","active":true},{"key":"closed","label":"Closed","active":false}]}}}}`, `{"fields":{"state":{"type":"enum","settings":{"options":[{"key":"closed","label":"Closed","active":false},{"key":"open","label":"Renamed","active":"bad"}]}}}}`, `{"fields":{"state":{"type":"enum","settings":{"options":[{"key":"closed","label":"Closed","active":false},{"key":"open","label":"Renamed","active":true}]}}}}`},
 		{"damaged option identity", "definition/objects/Invoice.json", `{"fields":{"state":{"type":"enum","settings":{"options":[{"key":"open","label":"Open"},{"key":"closed","label":"Closed"}]}}}}`, `{"fields":{"state":{"type":"enum","settings":{"options":[{"key":"closed","label":"Closed"},{"key":"invalid key","label":"Open"}]}}}}`, ""},

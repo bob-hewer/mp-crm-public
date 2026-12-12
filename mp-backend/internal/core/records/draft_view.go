@@ -3,12 +3,26 @@ package records
 // DraftView is the owner's editable input. Revision is an optimistic fence for
 // the draft, independent of persisted record versions on existing related nodes.
 type DraftView struct {
+	DraftProjection
 	ID        string                 `json:"id"`
 	Revision  int64                  `json:"revision"`
 	Values    map[string]any         `json:"values"`
 	Related   []Node                 `json:"related,omitempty"`
-	Issues    []FieldError           `json:"issues,omitempty"`
 	Conflicts []DraftVersionConflict `json:"conflicts,omitempty"`
+}
+
+// DraftProjection is computed for one response under the reader's current
+// permissions. Only the original edits belong in the draft cache.
+type DraftProjection struct {
+	RuleStates map[string]RuleState `json:"ruleStates,omitempty"`
+	Preview    []DraftResult        `json:"preview,omitempty"`
+	Issues     []FieldError         `json:"issues,omitempty"`
+}
+
+type DraftResult struct {
+	Object string         `json:"object"`
+	ID     string         `json:"id"`
+	Values map[string]any `json:"values"`
 }
 
 type DraftVersionConflict struct {

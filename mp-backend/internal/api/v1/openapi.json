@@ -935,7 +935,7 @@
       "post": {
         "operationId": "queryRecords",
         "summary": "Read or count a page of matching records",
-        "description": "Requires records:read. A private draft source also requires records:write for the draft's new records.",
+        "description": "Requires records:read. Selecting relation candidates and reading a private draft source also require records:write.",
         "security": [
           {
             "apiKeyBearer": []
@@ -1074,6 +1074,1121 @@
           }
         }
       }
+    },
+    "/api/v1/records/{object}/schema": {
+      "get": {
+        "operationId": "getRecordSchema",
+        "summary": "Describe accessible fields, operators and calculation programs",
+        "description": "Requires records:read. Capabilities are an upper bound and depend on live role membership and key scopes.",
+        "security": [
+          {
+            "apiKeyBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ObjectKey"
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/RecordSchema"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRecord"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/RecordForbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/MissingRecord"
+          },
+          "405": {
+            "$ref": "#/components/responses/RecordMethodNotAllowed"
+          },
+          "503": {
+            "$ref": "#/components/responses/RecordUnavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/records": {
+      "get": {
+        "operationId": "recordCatalog",
+        "summary": "List readable objects and available actions",
+        "description": "Requires records:read.",
+        "security": [
+          {
+            "apiKeyBearer": []
+          }
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/ObjectCatalog"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRecord"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/RecordForbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/MissingRecord"
+          },
+          "405": {
+            "$ref": "#/components/responses/RecordMethodNotAllowed"
+          },
+          "503": {
+            "$ref": "#/components/responses/RecordUnavailable"
+          },
+          "409": {
+            "$ref": "#/components/responses/RecordConflict"
+          }
+        }
+      }
+    },
+    "/api/v1/records/{object}/capabilities": {
+      "post": {
+        "operationId": "recordCapabilities",
+        "summary": "Resolve available actions on visible records",
+        "description": "Requires records:read.",
+        "security": [
+          {
+            "apiKeyBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ObjectKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CapabilityRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/RowCapabilities"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRecord"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/RecordForbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/MissingRecord"
+          },
+          "405": {
+            "$ref": "#/components/responses/RecordMethodNotAllowed"
+          },
+          "413": {
+            "$ref": "#/components/responses/RequestTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "503": {
+            "$ref": "#/components/responses/RecordUnavailable"
+          },
+          "409": {
+            "$ref": "#/components/responses/RecordConflict"
+          }
+        }
+      }
+    },
+    "/api/v1/records/{object}/selections": {
+      "post": {
+        "operationId": "selectRecords",
+        "summary": "Freeze matching IDs and versions for 30 minutes",
+        "description": "Requires records:read.",
+        "security": [
+          {
+            "apiKeyBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ObjectKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SelectionRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "$ref": "#/components/responses/RecordSelection"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRecord"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/RecordForbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/MissingRecord"
+          },
+          "405": {
+            "$ref": "#/components/responses/RecordMethodNotAllowed"
+          },
+          "413": {
+            "$ref": "#/components/responses/RequestTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "503": {
+            "$ref": "#/components/responses/RecordUnavailable"
+          },
+          "409": {
+            "$ref": "#/components/responses/RecordConflict"
+          }
+        }
+      }
+    },
+    "/api/v1/records/{object}/bulk": {
+      "post": {
+        "operationId": "applyRecordBatch",
+        "summary": "Apply a batch atomically or enqueue a chunked job",
+        "description": "Requires records:read and records:write.",
+        "security": [
+          {
+            "apiKeyBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ObjectKey"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BatchCommand"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/BatchResult"
+          },
+          "201": {
+            "$ref": "#/components/responses/BatchResult"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRecord"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/RecordForbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/MissingRecord"
+          },
+          "405": {
+            "$ref": "#/components/responses/RecordMethodNotAllowed"
+          },
+          "413": {
+            "$ref": "#/components/responses/RequestTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "503": {
+            "$ref": "#/components/responses/RecordUnavailable"
+          },
+          "409": {
+            "$ref": "#/components/responses/RecordConflict"
+          }
+        }
+      }
+    },
+    "/api/v1/records/{object}/bulk/{id}": {
+      "get": {
+        "operationId": "getRecordBatch",
+        "summary": "Read progress of your own batch",
+        "description": "Requires records:read.",
+        "security": [
+          {
+            "apiKeyBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ObjectKey"
+          },
+          {
+            "$ref": "#/components/parameters/RecordID"
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/BatchResult"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRecord"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/RecordForbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/MissingRecord"
+          },
+          "405": {
+            "$ref": "#/components/responses/RecordMethodNotAllowed"
+          },
+          "503": {
+            "$ref": "#/components/responses/RecordUnavailable"
+          },
+          "409": {
+            "$ref": "#/components/responses/RecordConflict"
+          }
+        }
+      }
+    },
+    "/api/v1/records/{object}/trash": {
+      "get": {
+        "operationId": "listTrash",
+        "summary": "List readable deleted records",
+        "description": "Requires records:read.",
+        "security": [
+          {
+            "apiKeyBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ObjectKey"
+          },
+          {
+            "$ref": "#/components/parameters/Limit"
+          },
+          {
+            "$ref": "#/components/parameters/Offset"
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/TrashPage"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRecord"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/RecordForbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/MissingRecord"
+          },
+          "405": {
+            "$ref": "#/components/responses/RecordMethodNotAllowed"
+          },
+          "503": {
+            "$ref": "#/components/responses/RecordUnavailable"
+          },
+          "409": {
+            "$ref": "#/components/responses/RecordConflict"
+          }
+        }
+      }
+    },
+    "/api/v1/records/{object}/trash/{id}": {
+      "get": {
+        "operationId": "getTrash",
+        "summary": "Read a deleted record",
+        "description": "Requires records:read.",
+        "security": [
+          {
+            "apiKeyBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ObjectKey"
+          },
+          {
+            "$ref": "#/components/parameters/RecordID"
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/TrashedRow"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRecord"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/RecordForbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/MissingRecord"
+          },
+          "405": {
+            "$ref": "#/components/responses/RecordMethodNotAllowed"
+          },
+          "503": {
+            "$ref": "#/components/responses/RecordUnavailable"
+          },
+          "409": {
+            "$ref": "#/components/responses/RecordConflict"
+          }
+        }
+      }
+    },
+    "/api/v1/records/{object}/trash/{id}/restore": {
+      "post": {
+        "operationId": "restoreRecord",
+        "summary": "Restore a deleted record",
+        "description": "Requires records:read and records:write.",
+        "security": [
+          {
+            "apiKeyBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ObjectKey"
+          },
+          {
+            "$ref": "#/components/parameters/RecordID"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LifecycleCommand"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Record"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRecord"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/RecordForbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/MissingRecord"
+          },
+          "405": {
+            "$ref": "#/components/responses/RecordMethodNotAllowed"
+          },
+          "413": {
+            "$ref": "#/components/responses/RequestTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "503": {
+            "$ref": "#/components/responses/RecordUnavailable"
+          },
+          "409": {
+            "$ref": "#/components/responses/RecordConflict"
+          }
+        }
+      }
+    },
+    "/api/v1/records/{object}/trash/{id}/purge": {
+      "post": {
+        "operationId": "purgeRecord",
+        "summary": "Permanently remove a deleted record as administrator",
+        "description": "Requires a human administrator. Integration keys are denied.",
+        "security": [
+          {
+            "apiKeyBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ObjectKey"
+          },
+          {
+            "$ref": "#/components/parameters/RecordID"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PurgeCommand"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Operation completed"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRecord"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/RecordForbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/MissingRecord"
+          },
+          "405": {
+            "$ref": "#/components/responses/RecordMethodNotAllowed"
+          },
+          "413": {
+            "$ref": "#/components/responses/RequestTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "503": {
+            "$ref": "#/components/responses/RecordUnavailable"
+          },
+          "409": {
+            "$ref": "#/components/responses/RecordConflict"
+          }
+        }
+      }
+    },
+    "/api/v1/records/{object}/{id}/archive": {
+      "post": {
+        "operationId": "archiveRecord",
+        "summary": "Move a record to trash using archive permission",
+        "description": "Requires records:write.",
+        "security": [
+          {
+            "apiKeyBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ObjectKey"
+          },
+          {
+            "$ref": "#/components/parameters/RecordID"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LifecycleCommand"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Operation completed"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRecord"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/RecordForbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/MissingRecord"
+          },
+          "405": {
+            "$ref": "#/components/responses/RecordMethodNotAllowed"
+          },
+          "413": {
+            "$ref": "#/components/responses/RequestTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "503": {
+            "$ref": "#/components/responses/RecordUnavailable"
+          },
+          "409": {
+            "$ref": "#/components/responses/RecordConflict"
+          }
+        }
+      }
+    },
+    "/api/v1/records/{object}/views": {
+      "get": {
+        "operationId": "listRecordViews",
+        "summary": "List available views and personal preferences",
+        "description": "Requires records:read.",
+        "security": [
+          {
+            "apiKeyBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ObjectKey"
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/ViewList"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRecord"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/RecordForbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/MissingRecord"
+          },
+          "405": {
+            "$ref": "#/components/responses/RecordMethodNotAllowed"
+          },
+          "503": {
+            "$ref": "#/components/responses/RecordUnavailable"
+          },
+          "409": {
+            "$ref": "#/components/responses/RecordConflict"
+          }
+        }
+      },
+      "post": {
+        "operationId": "createRecordView",
+        "summary": "Create a personal or shared view",
+        "description": "Requires records:read and records:write.",
+        "security": [
+          {
+            "apiKeyBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ObjectKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ViewSpec"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "$ref": "#/components/responses/SavedView"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRecord"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/RecordForbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/MissingRecord"
+          },
+          "405": {
+            "$ref": "#/components/responses/RecordMethodNotAllowed"
+          },
+          "413": {
+            "$ref": "#/components/responses/RequestTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "503": {
+            "$ref": "#/components/responses/RecordUnavailable"
+          },
+          "409": {
+            "$ref": "#/components/responses/RecordConflict"
+          }
+        }
+      }
+    },
+    "/api/v1/records/{object}/views/{id}": {
+      "put": {
+        "operationId": "replaceRecordView",
+        "summary": "Replace a view without changing its scope",
+        "description": "Requires records:read and records:write.",
+        "security": [
+          {
+            "apiKeyBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ObjectKey"
+          },
+          {
+            "$ref": "#/components/parameters/RecordID"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReplaceView"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/SavedView"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRecord"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/RecordForbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/MissingRecord"
+          },
+          "405": {
+            "$ref": "#/components/responses/RecordMethodNotAllowed"
+          },
+          "413": {
+            "$ref": "#/components/responses/RequestTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "503": {
+            "$ref": "#/components/responses/RecordUnavailable"
+          },
+          "409": {
+            "$ref": "#/components/responses/RecordConflict"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteRecordView",
+        "summary": "Delete a view at its current version",
+        "description": "Requires records:read and records:write.",
+        "security": [
+          {
+            "apiKeyBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ObjectKey"
+          },
+          {
+            "$ref": "#/components/parameters/RecordID"
+          },
+          {
+            "$ref": "#/components/parameters/Version"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Operation completed"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRecord"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/RecordForbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/MissingRecord"
+          },
+          "405": {
+            "$ref": "#/components/responses/RecordMethodNotAllowed"
+          },
+          "503": {
+            "$ref": "#/components/responses/RecordUnavailable"
+          },
+          "409": {
+            "$ref": "#/components/responses/RecordConflict"
+          }
+        }
+      }
+    },
+    "/api/v1/records/{object}/views/preferences": {
+      "put": {
+        "operationId": "setViewPreferences",
+        "summary": "Replace favorites and the default view",
+        "description": "Requires records:read and records:write.",
+        "security": [
+          {
+            "apiKeyBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ObjectKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ViewPreferences"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/ViewPreferences"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRecord"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/RecordForbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/MissingRecord"
+          },
+          "405": {
+            "$ref": "#/components/responses/RecordMethodNotAllowed"
+          },
+          "413": {
+            "$ref": "#/components/responses/RequestTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "503": {
+            "$ref": "#/components/responses/RecordUnavailable"
+          },
+          "409": {
+            "$ref": "#/components/responses/RecordConflict"
+          }
+        }
+      }
+    },
+    "/api/v1/records/{object}/trash/empty": {
+      "post": {
+        "operationId": "emptyRecordTrash",
+        "summary": "Permanently remove every trashed row of this object as a human administrator",
+        "description": "Requires a human administrator. Integration keys are denied. Returns 200 for an empty trash or 201 with a queued purge job.",
+        "security": [
+          {
+            "apiKeyBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ObjectKey"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmptyTrashCommand"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/BatchResult"
+          },
+          "201": {
+            "$ref": "#/components/responses/BatchResult"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRecord"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/RecordForbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/MissingRecord"
+          },
+          "405": {
+            "$ref": "#/components/responses/RecordMethodNotAllowed"
+          },
+          "413": {
+            "$ref": "#/components/responses/RequestTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "503": {
+            "$ref": "#/components/responses/RecordUnavailable"
+          },
+          "409": {
+            "$ref": "#/components/responses/RecordConflict"
+          }
+        }
+      }
+    },
+    "/api/v1/records/{object}/duplicates": {
+      "post": {
+        "operationId": "findRecordDuplicates",
+        "summary": "Find matching keys on readable records",
+        "description": "Requires records:read. Optionally omit the edited record by UUID.",
+        "security": [
+          {
+            "apiKeyBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ObjectKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DuplicateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/DuplicateMatches"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRecord"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/RecordForbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/MissingRecord"
+          },
+          "405": {
+            "$ref": "#/components/responses/RecordMethodNotAllowed"
+          },
+          "413": {
+            "$ref": "#/components/responses/RequestTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "503": {
+            "$ref": "#/components/responses/RecordUnavailable"
+          },
+          "409": {
+            "$ref": "#/components/responses/RecordConflict"
+          }
+        }
+      }
+    },
+    "/api/v1/records/{object}/merge": {
+      "post": {
+        "operationId": "mergeRecords",
+        "summary": "Preview or commit a merge of two versioned records",
+        "description": "Requires records:read and records:write. Send confirm explicitly. Reload both records after a version conflict.",
+        "security": [
+          {
+            "apiKeyBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ObjectKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MergeCommand"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/MergeResult"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRecord"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/RecordForbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/MissingRecord"
+          },
+          "405": {
+            "$ref": "#/components/responses/RecordMethodNotAllowed"
+          },
+          "413": {
+            "$ref": "#/components/responses/RequestTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "503": {
+            "$ref": "#/components/responses/RecordUnavailable"
+          },
+          "409": {
+            "$ref": "#/components/responses/RecordConflict"
+          }
+        }
+      }
+    },
+    "/api/v1/records/{object}/upsert": {
+      "post": {
+        "operationId": "upsertRecord",
+        "summary": "Create or update a record by complete unique keys",
+        "description": "Integration only. Requires records:read and records:write. A successful create or update returns the committed record (200). Different matched records, a change between nonempty phone or email values, or a conflicting key can queue the submission for administrator review (202), leaving records unchanged. Omit unknown values. Explicit null requests clearing a field.",
+        "security": [
+          {
+            "apiKeyBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ObjectKey"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpsertCommand"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Record"
+          },
+          "202": {
+            "$ref": "#/components/responses/UpsertAccepted"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRecord"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/RecordForbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/MissingRecord"
+          },
+          "405": {
+            "$ref": "#/components/responses/RecordMethodNotAllowed"
+          },
+          "413": {
+            "$ref": "#/components/responses/RequestTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "503": {
+            "$ref": "#/components/responses/RecordUnavailable"
+          },
+          "409": {
+            "$ref": "#/components/responses/RecordConflict"
+          }
+        },
+        "x-integration-only": true
+      }
     }
   },
   "components": {
@@ -1133,7 +2248,9 @@
               "IDEMPOTENCY_KEY_CONFLICT",
               "REQUEST_TOO_LARGE",
               "UNSUPPORTED_MEDIA_TYPE",
-              "RECORDS_UNAVAILABLE"
+              "RECORDS_UNAVAILABLE",
+              "RECORD_RESTORE_UNIQUE_CONFLICT",
+              "RECORD_IN_USE"
             ]
           },
           "message": {
@@ -1186,6 +2303,12 @@
               "$ref": "#/components/schemas/FieldIssue"
             },
             "description": "Nonblocking required-field warnings on the single-record GET."
+          },
+          "ruleStates": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/RuleState"
+            }
           }
         },
         "examples": [
@@ -1242,6 +2365,20 @@
             "items": {
               "$ref": "#/components/schemas/FieldIssue"
             }
+          },
+          "ruleStates": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/RuleState"
+            }
+          },
+          "preview": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DraftPreview"
+            },
+            "readOnly": true,
+            "description": "Readable effective draft values by object and node ID. Never submit preview as a patch."
           }
         }
       },
@@ -1530,7 +2667,7 @@
         }
       },
       "QueryFilter": {
-        "description": "Up to 64 nodes, depth 10 and 16 KiB. Scalar paths follow at most two fixed single links and share at most eight distinct joins. Compare operands of the same kind.",
+        "description": "Up to 64 nodes, depth 10 and 16 KiB. Paths support two relation hops and at most eight distinct joins. Qualify polymorphic hops as owner:Company.name.",
         "oneOf": [
           {
             "type": "object",
@@ -1591,7 +2728,7 @@
               },
               "field": {
                 "type": "string",
-                "pattern": "^[a-z][a-zA-Z0-9]{0,127}(?:\\.[a-z][a-zA-Z0-9]{0,127}){0,2}$"
+                "pattern": "^[a-z][a-zA-Z0-9]{0,127}(?::[A-Z][a-zA-Z0-9]{0,127})?(?:\\.[a-z][a-zA-Z0-9]{0,127}(?::[A-Z][a-zA-Z0-9]{0,127})?){0,2}$"
               },
               "value": {
                 "oneOf": [
@@ -1608,7 +2745,7 @@
                     "properties": {
                       "field": {
                         "type": "string",
-                        "pattern": "^[a-z][a-zA-Z0-9]{0,127}(?:\\.[a-z][a-zA-Z0-9]{0,127}){0,2}$"
+                        "pattern": "^[a-z][a-zA-Z0-9]{0,127}(?::[A-Z][a-zA-Z0-9]{0,127})?(?:\\.[a-z][a-zA-Z0-9]{0,127}(?::[A-Z][a-zA-Z0-9]{0,127})?){0,2}$"
                       }
                     },
                     "required": [
@@ -1622,7 +2759,7 @@
                     "properties": {
                       "source": {
                         "type": "string",
-                        "pattern": "^[a-z][a-zA-Z0-9]{0,127}(?:\\.[a-z][a-zA-Z0-9]{0,127}){0,2}$"
+                        "pattern": "^[a-z][a-zA-Z0-9]{0,127}(?::[A-Z][a-zA-Z0-9]{0,127})?(?:\\.[a-z][a-zA-Z0-9]{0,127}(?::[A-Z][a-zA-Z0-9]{0,127})?){0,2}$"
                       }
                     },
                     "required": [
@@ -1652,7 +2789,7 @@
                   "format": "uuid"
                 },
                 "field": {
-                  "pattern": "^[a-z][a-zA-Z0-9]{0,127}$"
+                  "pattern": "^[a-z][a-zA-Z0-9]{0,127}(?::[A-Z][a-zA-Z0-9]{0,127})?$"
                 }
               }
             }
@@ -1666,7 +2803,7 @@
               },
               "field": {
                 "type": "string",
-                "pattern": "^[a-z][a-zA-Z0-9]{0,127}(?:\\.[a-z][a-zA-Z0-9]{0,127}){0,2}$"
+                "pattern": "^[a-z][a-zA-Z0-9]{0,127}(?::[A-Z][a-zA-Z0-9]{0,127})?(?:\\.[a-z][a-zA-Z0-9]{0,127}(?::[A-Z][a-zA-Z0-9]{0,127})?){0,2}$"
               }
             },
             "required": [
@@ -1686,7 +2823,7 @@
               },
               "field": {
                 "type": "string",
-                "pattern": "^[a-z][a-zA-Z0-9]{0,127}(?:\\.[a-z][a-zA-Z0-9]{0,127}){0,2}$"
+                "pattern": "^[a-z][a-zA-Z0-9]{0,127}(?::[A-Z][a-zA-Z0-9]{0,127})?(?:\\.[a-z][a-zA-Z0-9]{0,127}(?::[A-Z][a-zA-Z0-9]{0,127})?){0,2}$"
               },
               "value": {
                 "oneOf": [
@@ -1707,7 +2844,7 @@
                     "properties": {
                       "field": {
                         "type": "string",
-                        "pattern": "^[a-z][a-zA-Z0-9]{0,127}(?:\\.[a-z][a-zA-Z0-9]{0,127}){0,2}$"
+                        "pattern": "^[a-z][a-zA-Z0-9]{0,127}(?::[A-Z][a-zA-Z0-9]{0,127})?(?:\\.[a-z][a-zA-Z0-9]{0,127}(?::[A-Z][a-zA-Z0-9]{0,127})?){0,2}$"
                       }
                     },
                     "required": [
@@ -1721,7 +2858,7 @@
                     "properties": {
                       "source": {
                         "type": "string",
-                        "pattern": "^[a-z][a-zA-Z0-9]{0,127}(?:\\.[a-z][a-zA-Z0-9]{0,127}){0,2}$"
+                        "pattern": "^[a-z][a-zA-Z0-9]{0,127}(?::[A-Z][a-zA-Z0-9]{0,127})?(?:\\.[a-z][a-zA-Z0-9]{0,127}(?::[A-Z][a-zA-Z0-9]{0,127})?){0,2}$"
                       }
                     },
                     "required": [
@@ -1740,7 +2877,23 @@
             ]
           },
           {
-            "$ref": "#/components/schemas/QueryNumericComparison"
+            "$ref": "#/components/schemas/QueryExpressionComparison"
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "expr": {
+                "$ref": "#/components/schemas/QueryExpression"
+              },
+              "op": {
+                "const": "isNull"
+              }
+            },
+            "required": [
+              "expr",
+              "op"
+            ]
           }
         ]
       },
@@ -1756,7 +2909,7 @@
             },
             "maxItems": 1000,
             "uniqueItems": true,
-            "description": "Logical field names. Omit for all readable fields. An empty list selects only ID and version."
+            "description": "Logical field names. Omit for all readable fields, or for the accessible title only with candidateField. An empty list selects only ID and version."
           },
           "sort": {
             "type": "array",
@@ -1821,6 +2974,11 @@
           },
           "source": {
             "$ref": "#/components/schemas/QuerySource"
+          },
+          "candidateField": {
+            "type": "string",
+            "pattern": "^[a-z][A-Za-z0-9]{0,127}$",
+            "description": "Relation on source whose permitted candidates are being selected. Requires read and write scopes."
           }
         },
         "allOf": [
@@ -1862,6 +3020,11 @@
                   "required": [
                     "filterText"
                   ]
+                },
+                {
+                  "required": [
+                    "candidateField"
+                  ]
                 }
               ]
             }
@@ -1892,7 +3055,12 @@
             "limit": 1,
             "includeTotal": true
           }
-        ]
+        ],
+        "dependentRequired": {
+          "candidateField": [
+            "source"
+          ]
+        }
       },
       "RecordSearch": {
         "type": "object",
@@ -1995,7 +3163,7 @@
         "type": "string",
         "minLength": 1,
         "pattern": "\\S",
-        "description": "A numeric operand composed of field and $source paths, base-ten literals, function calls, +, -, *, parentheses and unary minus. GET /expressions/functions under the current API prefix lists signatures and examples. Use {qty} and {$source.limit} to delimit paths. Bare and square-bracketed paths are also accepted here. One pair of {{ }} may enclose the entire expression. Maximum 31 nodes, 16 leaves and depth 10 per operand. Nodes count toward the filter budget.",
+        "description": "A typed scalar operand composed of field and $source paths, base-ten literals, function calls, +, -, *, parentheses and unary minus. GET /expressions/functions under the current API prefix lists signatures and examples. Use {qty} and {$source.limit} to delimit paths. Bare and square-bracketed paths are also accepted here. One pair of {{ }} may enclose the entire expression. Maximum 31 nodes, 16 leaves and depth 10 per operand. Nodes count toward the filter budget.",
         "examples": [
           "qty * price",
           "$source.limit - used",
@@ -2017,127 +3185,6 @@
         },
         "required": [
           "expr"
-        ]
-      },
-      "QueryNumericComparison": {
-        "type": "object",
-        "additionalProperties": false,
-        "properties": {
-          "op": {
-            "enum": [
-              "eq",
-              "ne",
-              "lt",
-              "lte",
-              "gt",
-              "gte"
-            ]
-          },
-          "expr": {
-            "$ref": "#/components/schemas/QueryExpression"
-          },
-          "field": {
-            "type": "string",
-            "pattern": "^[a-z][a-zA-Z0-9]{0,127}(?:\\.[a-z][a-zA-Z0-9]{0,127}){0,2}$"
-          },
-          "value": {
-            "oneOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "string",
-                "description": "Exact decimal literal, for example 0.30.",
-                "pattern": "^-?(0|[1-9][0-9]*)(\\.[0-9]+)?$",
-                "maxLength": 1000
-              },
-              {
-                "type": "object",
-                "additionalProperties": false,
-                "properties": {
-                  "field": {
-                    "type": "string",
-                    "pattern": "^[a-z][a-zA-Z0-9]{0,127}(?:\\.[a-z][a-zA-Z0-9]{0,127}){0,2}$"
-                  }
-                },
-                "required": [
-                  "field"
-                ]
-              },
-              {
-                "type": "object",
-                "additionalProperties": false,
-                "properties": {
-                  "source": {
-                    "type": "string",
-                    "pattern": "^[a-z][a-zA-Z0-9]{0,127}(?:\\.[a-z][a-zA-Z0-9]{0,127}){0,2}$"
-                  }
-                },
-                "required": [
-                  "source"
-                ]
-              },
-              {
-                "$ref": "#/components/schemas/QueryExpressionValue"
-              }
-            ]
-          }
-        },
-        "required": [
-          "op",
-          "value"
-        ],
-        "oneOf": [
-          {
-            "required": [
-              "expr"
-            ]
-          },
-          {
-            "required": [
-              "field"
-            ],
-            "properties": {
-              "value": {
-                "$ref": "#/components/schemas/QueryExpressionValue"
-              }
-            }
-          }
-        ],
-        "not": {
-          "required": [
-            "field",
-            "expr"
-          ]
-        },
-        "description": "Use expr on either side or both. When the left operand is a plain field, the right operand must be an expression in this variant.",
-        "examples": [
-          {
-            "expr": "qty * price",
-            "op": "gt",
-            "value": {
-              "expr": "$source.limit - used"
-            }
-          },
-          {
-            "field": "used",
-            "op": "gt",
-            "value": {
-              "expr": "$source.limit - qty * price"
-            }
-          },
-          {
-            "expr": "(qty * price) - used",
-            "op": "gte",
-            "value": "1.50"
-          },
-          {
-            "expr": "ROUND([qty] * [price], 2)",
-            "op": "gt",
-            "value": {
-              "expr": "ABS([$source.limit] - [used])"
-            }
-          }
         ]
       },
       "ExpressionArgument": {
@@ -2229,6 +3276,12 @@
                 "sql"
               ]
             }
+          },
+          "resultByKind": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
           }
         },
         "required": [
@@ -2255,6 +3308,1470 @@
         "required": [
           "functions"
         ]
+      },
+      "RecordIndexes": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "Visible indexes in declaration order. Both arrays are present when any index is visible. Omitted entries do not imply that a value can be duplicated.",
+        "properties": {
+          "fields": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": {
+              "$ref": "#/components/schemas/RecordFieldIndex"
+            },
+            "description": "One index per logical field. Both flags false indicate a lookup index. Separate limits of eight apply to lookup-only indexes and indexes with dedup enabled."
+          },
+          "groups": {
+            "type": "array",
+            "uniqueItems": true,
+            "maxItems": 8,
+            "items": {
+              "$ref": "#/components/schemas/RecordCompositeIndex"
+            },
+            "description": "Complete visible composite keys. Use the group id to identify a matching rule across requests."
+          }
+        },
+        "required": [
+          "fields",
+          "groups"
+        ]
+      },
+      "IndexGroupId": {
+        "type": "integer",
+        "format": "int64",
+        "minimum": 1,
+        "maximum": 9007199254740991,
+        "description": "Server-assigned index group identifier within the object. Returned as groupId only for a matching composite key. Safe to use as a JavaScript integer."
+      },
+      "RecordFieldIndex": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "field": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Logical key in the fields map."
+          },
+          "unique": {
+            "type": "boolean",
+            "description": "This field individually enforces uniqueness."
+          },
+          "dedup": {
+            "type": "boolean",
+            "description": "This reader can request independent duplicate suggestions for the field. A suggestion never triggers an automatic merge or update."
+          }
+        },
+        "required": [
+          "field",
+          "unique",
+          "dedup"
+        ]
+      },
+      "RecordCompositeIndex": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "Complete visible unique key, using all listed fields together. Incomplete tuples do not participate.",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/IndexGroupId"
+          },
+          "fields": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 8,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "unique": {
+            "type": "boolean",
+            "const": true
+          },
+          "dedup": {
+            "type": "boolean",
+            "const": false
+          }
+        },
+        "required": [
+          "id",
+          "fields",
+          "unique",
+          "dedup"
+        ]
+      },
+      "RecordSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "object": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "string"
+          },
+          "titleField": {
+            "type": "string"
+          },
+          "maxHops": {
+            "type": "integer"
+          },
+          "fields": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/RecordFieldDescription"
+            }
+          },
+          "indexes": {
+            "$ref": "#/components/schemas/RecordIndexes"
+          }
+        },
+        "required": [
+          "object",
+          "revision",
+          "maxHops",
+          "fields"
+        ]
+      },
+      "RecordFieldDescription": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "type": {
+            "type": "string"
+          },
+          "component": {
+            "type": "string"
+          },
+          "multiple": {
+            "type": "boolean"
+          },
+          "create": {
+            "type": "boolean"
+          },
+          "update": {
+            "type": "boolean"
+          },
+          "relation": {
+            "type": "string"
+          },
+          "targets": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "attributes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RecordAttributeDescription"
+            }
+          },
+          "settings": {
+            "type": "object",
+            "description": "Visible presentation and value constraints. Read individual uniqueness from the object schema indexes.",
+            "not": {
+              "required": [
+                "unique"
+              ]
+            }
+          },
+          "program": {
+            "$ref": "#/components/schemas/FieldProgram"
+          },
+          "rules": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "visible": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/QueryFilter"
+                },
+                "minItems": 1
+              },
+              "required": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/QueryFilter"
+                },
+                "minItems": 1
+              },
+              "editable": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/QueryFilter"
+                },
+                "minItems": 1
+              }
+            },
+            "description": "Local conditions with fully readable inputs. A match flips the static flag. Absence can also mean the server evaluates a private condition."
+          },
+          "optionRules": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "input": {
+                  "type": "string",
+                  "enum": [
+                    "current",
+                    "persisted"
+                  ],
+                  "default": "current"
+                },
+                "conditions": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/QueryFilter"
+                  }
+                },
+                "optionKeys": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": [
+                "conditions",
+                "optionKeys"
+              ]
+            },
+            "description": "Ordered availability rules for the current field. First match wins. Omitted if a private rule could affect precedence."
+          }
+        },
+        "required": [
+          "type",
+          "multiple",
+          "create",
+          "update",
+          "attributes"
+        ]
+      },
+      "RecordAttributeDescription": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string"
+          },
+          "sortable": {
+            "type": "boolean"
+          },
+          "filterTargets": {
+            "description": "Object keys available to this principal as filter operands for a polymorphic attribute with role type. Use a scalar key for eq, ne, contains and notContains, or an array for oneOf and notOneOf.",
+            "type": "array",
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "pattern": "^[A-Z][a-zA-Z0-9]{0,127}$"
+            }
+          },
+          "operators": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "key",
+          "kind",
+          "role",
+          "sortable"
+        ]
+      },
+      "FieldProgram": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "version": {
+            "type": "integer"
+          },
+          "result": {
+            "type": "string"
+          },
+          "dependencies": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "root": {
+            "$ref": "#/components/schemas/FieldInstruction"
+          }
+        },
+        "required": [
+          "version",
+          "result",
+          "dependencies",
+          "root"
+        ]
+      },
+      "FieldInstruction": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "op": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "value": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "args": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FieldInstruction"
+            }
+          }
+        },
+        "required": [
+          "op"
+        ]
+      },
+      "RuleState": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "visible": {
+            "type": "boolean"
+          },
+          "required": {
+            "type": "boolean"
+          },
+          "editable": {
+            "type": "boolean"
+          },
+          "optionKeys": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "QueryExpressionComparison": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "op": {
+            "enum": [
+              "eq",
+              "ne",
+              "lt",
+              "lte",
+              "gt",
+              "gte",
+              "contains",
+              "startsWith"
+            ]
+          },
+          "expr": {
+            "$ref": "#/components/schemas/QueryExpression"
+          },
+          "field": {
+            "type": "string",
+            "pattern": "^[a-z][a-zA-Z0-9]{0,127}(?::[A-Z][a-zA-Z0-9]{0,127})?(?:\\.[a-z][a-zA-Z0-9]{0,127}(?::[A-Z][a-zA-Z0-9]{0,127})?){0,2}$"
+          },
+          "value": {
+            "oneOf": [
+              {
+                "type": [
+                  "number",
+                  "string",
+                  "boolean"
+                ]
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "field": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-zA-Z0-9]{0,127}(?::[A-Z][a-zA-Z0-9]{0,127})?(?:\\.[a-z][a-zA-Z0-9]{0,127}(?::[A-Z][a-zA-Z0-9]{0,127})?){0,2}$"
+                  }
+                },
+                "required": [
+                  "field"
+                ]
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "source": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-zA-Z0-9]{0,127}(?::[A-Z][a-zA-Z0-9]{0,127})?(?:\\.[a-z][a-zA-Z0-9]{0,127}(?::[A-Z][a-zA-Z0-9]{0,127})?){0,2}$"
+                  }
+                },
+                "required": [
+                  "source"
+                ]
+              },
+              {
+                "$ref": "#/components/schemas/QueryExpressionValue"
+              }
+            ]
+          }
+        },
+        "required": [
+          "op",
+          "value"
+        ],
+        "oneOf": [
+          {
+            "required": [
+              "expr"
+            ]
+          },
+          {
+            "required": [
+              "field"
+            ],
+            "properties": {
+              "value": {
+                "$ref": "#/components/schemas/QueryExpressionValue"
+              }
+            }
+          }
+        ],
+        "not": {
+          "required": [
+            "field",
+            "expr"
+          ]
+        },
+        "description": "Use expr on either side or both. When the left operand is a plain field, the right operand must be an expression in this variant.",
+        "examples": [
+          {
+            "expr": "qty * price",
+            "op": "gt",
+            "value": {
+              "expr": "$source.limit - used"
+            }
+          },
+          {
+            "field": "used",
+            "op": "gt",
+            "value": {
+              "expr": "$source.limit - qty * price"
+            }
+          },
+          {
+            "expr": "(qty * price) - used",
+            "op": "gte",
+            "value": "1.50"
+          },
+          {
+            "expr": "ROUND([qty] * [price], 2)",
+            "op": "gt",
+            "value": {
+              "expr": "ABS([$source.limit] - [used])"
+            }
+          }
+        ]
+      },
+      "DraftPreview": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "object": {
+            "type": "string",
+            "minLength": 1
+          },
+          "id": {
+            "$ref": "#/components/schemas/RecordId"
+          },
+          "values": {
+            "$ref": "#/components/schemas/RecordValues"
+          }
+        },
+        "required": [
+          "object",
+          "id",
+          "values"
+        ]
+      },
+      "TrashedRow": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "version",
+          "values",
+          "deletedAt"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/RecordId"
+          },
+          "version": {
+            "$ref": "#/components/schemas/RecordVersion"
+          },
+          "values": {
+            "$ref": "#/components/schemas/RecordValues"
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FieldIssue"
+            },
+            "description": "Nonblocking required-field warnings on the single-record GET."
+          },
+          "ruleStates": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/RuleState"
+            }
+          },
+          "deletedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "TrashPage": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "items",
+          "limit",
+          "offset"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TrashedRow"
+            }
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "LifecycleCommand": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "version": {
+            "$ref": "#/components/schemas/RecordVersion"
+          }
+        },
+        "required": [
+          "version"
+        ]
+      },
+      "PurgeCommand": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "version": {
+            "$ref": "#/components/schemas/RecordVersion"
+          },
+          "confirm": {
+            "const": true
+          }
+        },
+        "required": [
+          "version",
+          "confirm"
+        ]
+      },
+      "ObjectCatalog": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "revision": {
+            "type": "string",
+            "minLength": 1
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "object": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "label": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "navigation": {
+                  "type": "boolean"
+                },
+                "actions": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "enum": [
+                      "read",
+                      "create",
+                      "update",
+                      "assign",
+                      "relate",
+                      "archive",
+                      "delete",
+                      "restore",
+                      "purge"
+                    ]
+                  },
+                  "uniqueItems": true
+                }
+              },
+              "required": [
+                "object",
+                "navigation",
+                "actions"
+              ]
+            }
+          }
+        },
+        "required": [
+          "revision",
+          "items"
+        ]
+      },
+      "RowCapabilities": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "revision": {
+            "type": "string",
+            "minLength": 1
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "id": {
+                  "$ref": "#/components/schemas/RecordId"
+                },
+                "version": {
+                  "$ref": "#/components/schemas/RecordVersion"
+                },
+                "actions": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "enum": [
+                      "read",
+                      "create",
+                      "update",
+                      "assign",
+                      "relate",
+                      "archive",
+                      "delete",
+                      "restore",
+                      "purge"
+                    ]
+                  },
+                  "uniqueItems": true
+                }
+              },
+              "required": [
+                "id",
+                "version",
+                "actions"
+              ]
+            }
+          }
+        },
+        "required": [
+          "revision",
+          "items"
+        ]
+      },
+      "CapabilityRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "ids": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RecordId"
+            },
+            "maxItems": 1000,
+            "uniqueItems": true,
+            "minItems": 1
+          },
+          "trash": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ids"
+        ]
+      },
+      "SelectionRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "trash": {
+            "type": "boolean"
+          },
+          "exclude": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RecordId"
+            },
+            "maxItems": 1000,
+            "uniqueItems": true
+          },
+          "filter": {
+            "$ref": "#/components/schemas/QueryFilter"
+          },
+          "filterText": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Text form of the filter, up to 16 KiB.",
+            "examples": [
+              "name contains \"Joe\" and age >= 21"
+            ]
+          },
+          "search": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256,
+            "description": "Case-insensitive literal substring of an accessible title. Whitespace alone is invalid."
+          }
+        },
+        "not": {
+          "required": [
+            "filter",
+            "filterText"
+          ]
+        }
+      },
+      "RecordSelection": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "token": {
+            "$ref": "#/components/schemas/RecordId"
+          },
+          "count": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100000
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "token",
+          "count",
+          "expiresAt"
+        ]
+      },
+      "BatchCommand": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "atomic",
+              "chunked"
+            ]
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "update",
+              "archive",
+              "delete",
+              "restore",
+              "purge"
+            ]
+          },
+          "token": {
+            "$ref": "#/components/schemas/RecordId"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/VersionedID"
+            },
+            "minItems": 1,
+            "maxItems": 1000,
+            "uniqueItems": true
+          },
+          "values": {
+            "$ref": "#/components/schemas/RecordValues",
+            "minProperties": 1
+          },
+          "confirm": {
+            "const": true
+          }
+        },
+        "required": [
+          "mode",
+          "action"
+        ],
+        "oneOf": [
+          {
+            "required": [
+              "items"
+            ]
+          },
+          {
+            "required": [
+              "token"
+            ]
+          }
+        ],
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "action": {
+                  "const": "update"
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "values"
+              ]
+            },
+            "else": {
+              "not": {
+                "required": [
+                  "values"
+                ]
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "action": {
+                  "const": "purge"
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "confirm"
+              ]
+            },
+            "else": {
+              "not": {
+                "required": [
+                  "confirm"
+                ]
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "mode": {
+                  "const": "atomic"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "items": {
+                  "maxItems": 100
+                }
+              }
+            }
+          }
+        ]
+      },
+      "BatchResult": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "atomic",
+              "chunked"
+            ]
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "update",
+              "archive",
+              "delete",
+              "restore",
+              "purge"
+            ]
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "queued",
+              "running",
+              "succeeded",
+              "failed"
+            ]
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "processed": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "jobId": {
+            "$ref": "#/components/schemas/RecordId"
+          },
+          "failure": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "mode",
+          "action",
+          "state",
+          "total",
+          "processed"
+        ]
+      },
+      "ViewSpec": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "personal",
+              "shared"
+            ]
+          },
+          "filter": {
+            "$ref": "#/components/schemas/QueryFilter"
+          },
+          "sort": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "field": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "desc": {
+                  "type": "boolean",
+                  "default": false
+                }
+              },
+              "required": [
+                "field"
+              ]
+            },
+            "maxItems": 5,
+            "description": "Distinct scalar attributes. Nulls last and ascending record ID as the final key."
+          },
+          "columns": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "field": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "width": {
+                  "type": "integer",
+                  "minimum": 40,
+                  "maximum": 4096
+                },
+                "hidden": {
+                  "type": "boolean"
+                },
+                "pinned": {
+                  "type": "string",
+                  "enum": [
+                    "left",
+                    "right"
+                  ]
+                }
+              },
+              "required": [
+                "field"
+              ]
+            },
+            "minItems": 1,
+            "maxItems": 1000
+          }
+        },
+        "required": [
+          "name",
+          "scope"
+        ]
+      },
+      "ReplaceView": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "personal",
+              "shared"
+            ]
+          },
+          "filter": {
+            "$ref": "#/components/schemas/QueryFilter"
+          },
+          "sort": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "field": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "desc": {
+                  "type": "boolean",
+                  "default": false
+                }
+              },
+              "required": [
+                "field"
+              ]
+            },
+            "maxItems": 5,
+            "description": "Distinct scalar attributes. Nulls last and ascending record ID as the final key."
+          },
+          "columns": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "field": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "width": {
+                  "type": "integer",
+                  "minimum": 40,
+                  "maximum": 4096
+                },
+                "hidden": {
+                  "type": "boolean"
+                },
+                "pinned": {
+                  "type": "string",
+                  "enum": [
+                    "left",
+                    "right"
+                  ]
+                }
+              },
+              "required": [
+                "field"
+              ]
+            },
+            "minItems": 1,
+            "maxItems": 1000
+          },
+          "version": {
+            "$ref": "#/components/schemas/RecordVersion"
+          }
+        },
+        "required": [
+          "name",
+          "scope",
+          "version"
+        ]
+      },
+      "SavedView": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "personal",
+              "shared"
+            ]
+          },
+          "filter": {
+            "$ref": "#/components/schemas/QueryFilter"
+          },
+          "sort": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "field": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "desc": {
+                  "type": "boolean",
+                  "default": false
+                }
+              },
+              "required": [
+                "field"
+              ]
+            },
+            "maxItems": 5,
+            "description": "Distinct scalar attributes. Nulls last and ascending record ID as the final key."
+          },
+          "columns": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "field": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "width": {
+                  "type": "integer",
+                  "minimum": 40,
+                  "maximum": 4096
+                },
+                "hidden": {
+                  "type": "boolean"
+                },
+                "pinned": {
+                  "type": "string",
+                  "enum": [
+                    "left",
+                    "right"
+                  ]
+                }
+              },
+              "required": [
+                "field"
+              ]
+            },
+            "minItems": 1,
+            "maxItems": 1000
+          },
+          "id": {
+            "$ref": "#/components/schemas/RecordId"
+          },
+          "version": {
+            "$ref": "#/components/schemas/RecordVersion"
+          },
+          "editable": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "scope",
+          "id",
+          "version",
+          "editable"
+        ]
+      },
+      "ViewPreferences": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "version": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "favorites": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RecordId"
+            },
+            "maxItems": 200,
+            "uniqueItems": true
+          },
+          "defaultId": {
+            "$ref": "#/components/schemas/RecordId"
+          }
+        },
+        "required": [
+          "version",
+          "favorites"
+        ]
+      },
+      "ViewList": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SavedView"
+            }
+          },
+          "preferences": {
+            "$ref": "#/components/schemas/ViewPreferences"
+          },
+          "canCreatePersonal": {
+            "type": "boolean"
+          },
+          "canCreateShared": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "items",
+          "preferences",
+          "canCreatePersonal",
+          "canCreateShared"
+        ]
+      },
+      "EmptyTrashCommand": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "confirm": {
+            "const": true
+          }
+        },
+        "required": [
+          "confirm"
+        ]
+      },
+      "VersionedID": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/RecordId"
+          },
+          "version": {
+            "$ref": "#/components/schemas/RecordVersion"
+          }
+        },
+        "required": [
+          "id",
+          "version"
+        ]
+      },
+      "DuplicateRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "values": {
+            "$ref": "#/components/schemas/RecordValues",
+            "minProperties": 1
+          },
+          "excludeId": {
+            "$ref": "#/components/schemas/RecordId"
+          }
+        },
+        "required": [
+          "values"
+        ]
+      },
+      "DuplicateMatches": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DuplicateMatch"
+            },
+            "description": "One entry per matching unique key or independent field with dedup enabled. Advisory matches are limited to 50 cards per field. A record can match more than once."
+          }
+        },
+        "required": [
+          "items"
+        ]
+      },
+      "DuplicateMatch": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/RecordId"
+          },
+          "version": {
+            "$ref": "#/components/schemas/RecordVersion"
+          },
+          "fields": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "minItems": 1,
+            "uniqueItems": true,
+            "description": "Logical field names of the matching key.",
+            "maxItems": 8
+          },
+          "unique": {
+            "type": "boolean",
+            "description": "Whether the matching rule enforces uniqueness."
+          },
+          "groupId": {
+            "$ref": "#/components/schemas/IndexGroupId"
+          }
+        },
+        "required": [
+          "id",
+          "version",
+          "fields",
+          "unique"
+        ],
+        "if": {
+          "properties": {
+            "fields": {
+              "minItems": 2
+            }
+          }
+        },
+        "then": {
+          "required": [
+            "groupId"
+          ],
+          "properties": {
+            "unique": {
+              "const": true
+            }
+          }
+        },
+        "else": {
+          "not": {
+            "required": [
+              "groupId"
+            ]
+          }
+        }
+      },
+      "UpsertCommand": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "values": {
+            "$ref": "#/components/schemas/RecordValues",
+            "minProperties": 1,
+            "description": "Include at least one complete unique key."
+          }
+        },
+        "required": [
+          "values"
+        ]
+      },
+      "MergeCommand": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "target": {
+            "$ref": "#/components/schemas/VersionedID",
+            "description": "The active record to retain."
+          },
+          "source": {
+            "$ref": "#/components/schemas/VersionedID",
+            "description": "The distinct active or trashed record to merge. A trashed source must have no remaining incoming links to transfer."
+          },
+          "values": {
+            "$ref": "#/components/schemas/RecordValues",
+            "description": "Target edits using writable record attributes, excluding inverse relations. Required and nonempty for a source already in the trash."
+          },
+          "confirm": {
+            "type": "boolean",
+            "description": "False previews the current records and incoming links. True commits the merge at the supplied versions."
+          }
+        },
+        "required": [
+          "target",
+          "source",
+          "confirm"
+        ]
+      },
+      "MergeResult": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "target": {
+            "$ref": "#/components/schemas/Record",
+            "description": "Current target for preview, committed target for a confirmed merge."
+          },
+          "source": {
+            "$ref": "#/components/schemas/Record",
+            "description": "Source snapshot before the merge."
+          },
+          "linked": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "applied": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "target",
+          "source",
+          "linked",
+          "applied"
+        ]
+      },
+      "UpsertAccepted": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "conflictId"
+        ],
+        "properties": {
+          "conflictId": {
+            "$ref": "#/components/schemas/RecordId"
+          }
+        }
       }
     },
     "responses": {
@@ -2604,6 +5121,136 @@
           "application/json": {
             "schema": {
               "$ref": "#/components/schemas/ExpressionFunctions"
+            }
+          }
+        }
+      },
+      "RecordSchema": {
+        "description": "Actor-specific field definitions at the current metadata revision.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/RecordSchema"
+            }
+          }
+        }
+      },
+      "ObjectCatalog": {
+        "description": "List readable objects and available actions",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ObjectCatalog"
+            }
+          }
+        }
+      },
+      "RowCapabilities": {
+        "description": "Resolve available actions on visible records",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/RowCapabilities"
+            }
+          }
+        }
+      },
+      "RecordSelection": {
+        "description": "Freeze matching IDs and versions for 30 minutes",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/RecordSelection"
+            }
+          }
+        }
+      },
+      "BatchResult": {
+        "description": "Apply a batch atomically or enqueue a chunked job",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/BatchResult"
+            }
+          }
+        }
+      },
+      "TrashPage": {
+        "description": "List readable deleted records",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/TrashPage"
+            }
+          }
+        }
+      },
+      "TrashedRow": {
+        "description": "Read a deleted record",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/TrashedRow"
+            }
+          }
+        }
+      },
+      "ViewList": {
+        "description": "List available views and personal preferences",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ViewList"
+            }
+          }
+        }
+      },
+      "SavedView": {
+        "description": "Create a personal or shared view",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/SavedView"
+            }
+          }
+        }
+      },
+      "ViewPreferences": {
+        "description": "Replace favorites and the default view",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ViewPreferences"
+            }
+          }
+        }
+      },
+      "DuplicateMatches": {
+        "description": "Find matching keys on readable records",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/DuplicateMatches"
+            }
+          }
+        }
+      },
+      "MergeResult": {
+        "description": "Preview or commit a merge of two versioned records",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/MergeResult"
+            }
+          }
+        }
+      },
+      "UpsertAccepted": {
+        "description": "Ambiguous input accepted for administrator review",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/UpsertAccepted"
             }
           }
         }

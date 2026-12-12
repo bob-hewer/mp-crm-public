@@ -14,6 +14,7 @@ import (
 )
 
 type draftCalls struct {
+	DraftService
 	action, key string
 	ref         records.Ref
 	actor       iam.Principal

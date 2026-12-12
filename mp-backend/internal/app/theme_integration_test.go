@@ -1,0 +1,85 @@
+package app
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+)
+
+func testBrowserThemes(t *testing.T, admin, member browserIAMClient) {
+	const (
+		path   = "/api/web/theme"
+		shared = "/api/web/admin/theme"
+		own    = path + "/preferences"
+	)
+	var a, b struct{ CSRFToken string }
+	admin.call("GET", "/api/web/iam/session", "", nil, 200, &a)
+	member.call("GET", "/api/web/iam/session", "", nil, 200, &b)
+	type state struct {
+		Theme struct {
+			FormatVersion, Revision int
+			Values                  map[string]json.RawMessage
+		}
+		Personal struct {
+			Revision int
+			Values   map[string]json.RawMessage
+		}
+		CanManage bool
+	}
+	var initial state
+	admin.call("GET", path, "", nil, 200, &initial)
+	if !initial.CanManage || initial.Theme.FormatVersion != 1 || initial.Theme.Revision != 0 || initial.Personal.Revision != 0 || initial.Theme.Values == nil || initial.Personal.Values == nil {
+		t.Fatal(initial)
+	}
+	admin.call("GET", path+"?userId=other", "", nil, 400, nil)
+	admin.call("GET", "/api/v1/theme", "", nil, 404, nil)
+	defaults := []byte(`{"formatVersion":1,"revision":0,"values":{"mode":"system","light.colors.surface":{"tone":"gray","shade":200},"dark.x":null}}`)
+	admin.call("PUT", shared, "", defaults, 403, nil)
+	member.call("PUT", shared, b.CSRFToken, defaults, 403, nil)
+	for _, bad := range []string{
+		`{"revision":0,"values":{}}`,
+		`{"formatVersion":0,"revision":0,"values":{}}`,
+		`{"formatVersion":1,"revision":0,"values":{"bad..key":1}}`,
+		`{"formatVersion":1,"revision":0,"values":{"mode":1,"mode":2}}`,
+		`{"formatVersion":1,"revision":0,"values":null}`,
+		`{"formatVersion":1,"revision":0,"values":{},"overridable":[]}`,
+	} {
+		admin.call("PUT", shared, a.CSRFToken, []byte(bad), 400, nil)
+	}
+	admin.call("PUT", shared, a.CSRFToken, []byte(`{"formatVersion":1,"revision":0,"values":{"big":"`+strings.Repeat("x", 1<<20)+`"}}`), 413, nil)
+	var saved state
+	admin.call("PUT", shared, a.CSRFToken, defaults, 200, &saved)
+	if saved.Theme.Revision != 1 || string(saved.Theme.Values["dark.x"]) != "null" {
+		t.Fatal(saved)
+	}
+	var conflict struct{ Error string }
+	admin.call("PUT", shared, a.CSRFToken, defaults, 409, &conflict)
+	if conflict.Error != "theme_conflict" {
+		t.Fatal(conflict)
+	}
+	member.call("PUT", own, b.CSRFToken, []byte(`{"themeRevision":0,"revision":0,"values":{}}`), 409, nil)
+	member.call("PUT", own, b.CSRFToken, []byte(`{"themeRevision":1,"revision":0,"values":{},"userId":"someone"}`), 400, nil)
+	personal := []byte(`{"themeRevision":1,"revision":0,"values":{"mode":"dark","font.size":14}}`)
+	var edited state
+	member.call("PUT", own, b.CSRFToken, personal, 200, &edited)
+	if edited.CanManage || edited.Personal.Revision != 1 || string(edited.Personal.Values["mode"]) != `"dark"` || string(edited.Theme.Values["mode"]) != `"system"` {
+		t.Fatal(edited)
+	}
+	member.call("PUT", own, b.CSRFToken, personal, 409, nil)
+	var other state
+	admin.call("GET", path, "", nil, 200, &other)
+	if !other.CanManage || len(other.Personal.Values) != 0 || other.Personal.Revision != 0 {
+		t.Fatal(other)
+	}
+	admin.call("PUT", shared, a.CSRFToken, []byte(`{"formatVersion":1,"revision":1,"values":{}}`), 200, nil)
+	var read state
+	member.call("GET", path, "", nil, 200, &read)
+	if read.CanManage || len(read.Theme.Values) != 0 || read.Theme.Revision != 2 || string(read.Personal.Values["font.size"]) != "14" {
+		t.Fatal(read)
+	}
+	var reset state
+	member.call("PUT", own, b.CSRFToken, []byte(`{"themeRevision":2,"revision":1,"values":{}}`), 200, &reset)
+	if reset.Personal.Revision != 2 || len(reset.Personal.Values) != 0 {
+		t.Fatal(reset)
+	}
+}

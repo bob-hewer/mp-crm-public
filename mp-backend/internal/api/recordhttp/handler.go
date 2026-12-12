@@ -27,15 +27,26 @@ type Handler struct {
 	Snapshot   func() *metadata.Catalog
 }
 type Route struct {
-	Object, ID, Field, Methods string
-	Target                     records.Ref
-	draft, saveDraft           bool
-	query, search, functions   bool
+	operation                        string
+	Object, ID, Field, Methods       string
+	Target                           records.Ref
+	draft, saveDraft                 bool
+	views, viewPreferences           bool
+	query, search, functions, schema bool
 }
+
+// IntegrationOnly excludes commands that require an API key from the browser router.
+func (r Route) IntegrationOnly() bool { return r.operation == "upsert" }
+
+// BrowserOnly keeps administrative conflict review off the key-authenticated API.
+func (r Route) BrowserOnly() bool { return r.operation == "conflicts" || r.operation == "resolve" }
 
 var fieldKey = regexp.MustCompile(`^[a-z][A-Za-z0-9]{0,127}$`)
 
 func Match(path string) (Route, bool) {
+	if path == "/records" {
+		return Route{Methods: "GET", operation: "catalog"}, true
+	}
 	if path == "/expressions/functions" {
 		return Route{Methods: "GET", functions: true}, true
 	}
@@ -53,8 +64,12 @@ func Match(path string) (Route, bool) {
 	}
 	route.Object = parts[0]
 	switch {
+	case len(parts) >= 2 && parts[1] == "views":
+		return matchViews(route, parts)
 	case len(parts) == 1:
 		route.Methods = "GET, POST"
+	case len(parts) == 2 && parts[1] == "schema":
+		route.Methods, route.schema = "GET", true
 	case len(parts) == 2 && parts[1] == "query":
 		route.Methods, route.query = "POST", true
 	case len(parts) == 2 && parts[1] == "drafts":
@@ -75,7 +90,7 @@ func Match(path string) (Route, bool) {
 		route.ID, route.Field, route.Methods = parts[1], parts[3], "PUT, DELETE"
 		route.Target = records.Ref{Object: parts[4], ID: parts[5]}
 	default:
-		return Route{}, false
+		return matchOperations(route, parts)
 	}
 	return route, true
 }
@@ -97,6 +112,23 @@ func (h *Handler) Execute(w http.ResponseWriter, r *http.Request, p iam.Principa
 	q, err := url.ParseQuery(r.URL.RawQuery)
 	if err != nil {
 		return Result{}, records.ErrInvalid
+	}
+	if route.operation != "" {
+		return h.recordOperation(w, r, p, route, q)
+	}
+	if route.views {
+		return h.executeViews(w, r, p, route, q)
+	}
+	if route.schema {
+		if len(q) != 0 || len(r.Header.Values("Idempotency-Key")) != 0 || !emptyBody(r) {
+			return Result{}, records.ErrInvalid
+		}
+		repo, ok := h.Repository.(records.SchemaRepository)
+		if !ok {
+			return Result{}, records.ErrUnavailable
+		}
+		view, err := repo.RecordSchema(r.Context(), p, route.Object)
+		return Result{http.StatusOK, view}, err
 	}
 	if route.functions {
 		// The registry contains only built-in signatures. No object or row
@@ -171,10 +203,6 @@ func (h *Handler) Execute(w http.ResponseWriter, r *http.Request, p iam.Principa
 	if len(keys) != 1 || !records.ValidReplayKey(keys[0]) {
 		return Result{}, records.ErrInvalid
 	}
-	repo, ok := h.Repository.(records.ReplayRepository)
-	if !ok {
-		return Result{}, records.ErrUnavailable
-	}
 	// Marshal the decoded command so whitespace and JSON object member order do
 	// not distinguish retries. The normalized path includes the draft/target
 	// endpoint, and the query version is distinct from a missing version.
@@ -197,9 +225,19 @@ func (h *Handler) Execute(w http.ResponseWriter, r *http.Request, p iam.Principa
 		ReadRequired: r.Method != "DELETE" || route.Field != "",
 		Fingerprint:  sha256.Sum256(request),
 	}
-	out, err := repo.Replay(r.Context(), p, replay, func(tx records.Repository, catalog *metadata.Catalog) (records.MutationResponse, error) {
+	return h.executeReplay(r.Context(), p, replay, func(pinned *Handler) (Result, error) {
+		return pinned.dispatch(r.Context(), p, route, r.Method, version, cmd)
+	})
+}
+
+func (h *Handler) executeReplay(ctx context.Context, p iam.Principal, replay records.ReplayCommand, perform func(*Handler) (Result, error)) (Result, error) {
+	repo, ok := h.Repository.(records.ReplayRepository)
+	if !ok {
+		return Result{}, records.ErrUnavailable
+	}
+	out, err := repo.Replay(ctx, p, replay, func(tx records.Repository, catalog *metadata.Catalog) (records.MutationResponse, error) {
 		pinned := Handler{Repository: tx, Snapshot: func() *metadata.Catalog { return catalog }}
-		result, err := pinned.dispatch(r.Context(), p, route, r.Method, version, cmd)
+		result, err := perform(&pinned)
 		if err != nil {
 			return records.MutationResponse{}, err
 		}
@@ -378,6 +416,10 @@ func Failure(err error) Problem {
 		return Problem{Status: 409, Code: "RECORD_VERSION_CONFLICT", Message: "The record version has changed."}
 	case errors.Is(err, records.ErrReplayKeyConflict):
 		return Problem{Status: 409, Code: "IDEMPOTENCY_KEY_CONFLICT", Message: "The idempotency key belongs to a different command."}
+	case errors.Is(err, records.ErrRestoreUnique):
+		return Problem{Status: 409, Code: "RECORD_RESTORE_UNIQUE_CONFLICT", Message: "A unique value would be duplicated by this restoration."}
+	case errors.Is(err, records.ErrInUse):
+		return Problem{Status: 409, Code: "RECORD_IN_USE", Message: "The record still has required dependencies."}
 	case errors.Is(err, records.ErrConflict):
 		return Problem{Status: 409, Code: "RECORD_CONFLICT", Message: "The record identity or concurrent operation conflicts with existing data."}
 	default:

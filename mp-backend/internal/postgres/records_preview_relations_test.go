@@ -32,7 +32,7 @@ func TestPreviewAndSaveRejectContradictoryInverseReplacements(t *testing.T) {
 func TestPreviewExplicitUniqueInverseReplacementAgreesWithFinalSave(t *testing.T) {
 	repo, _, admin := recordFixture(t, fstest.MapFS{
 		"definition/objects/Container.json": {Data: []byte(`{"fields":{"items":{"type":"relation_many"}},"relations":{"items":{"targets":["Item"],"inverseOf":"owner"}}}`)},
-		"definition/objects/Item.json":      {Data: []byte(`{"fields":{"owner":{"type":"relation","settings":{"unique":true}}},"relations":{"owner":{"targets":["Container"]}}}`)},
+		"definition/objects/Item.json":      {Data: []byte(`{"settings":{"indexes":{"fields":[{"field":"owner","unique":true}]}},"fields":{"owner":{"type":"relation"}},"relations":{"owner":{"targets":["Container"]}}}`)},
 	})
 	ctx := t.Context()
 	add := func(obj string, values map[string]any) records.Row {
@@ -66,9 +66,7 @@ func TestPreviewExplicitUniqueInverseReplacementAgreesWithFinalSave(t *testing.T
 	if _, err := repo.Create(ctx, admin, b.Object, records.Change{ID: b.ID, Values: b.Values, Related: []records.Node{container}}); err != nil {
 		t.Fatal("final save diverged from preview", err)
 	}
-	// Deleted owners no longer belong to the inverse membership, yet their
-	// retained physical row still holds the unique FK. It cannot be released
-	// by a replacement on a collection that no longer contains it.
+	// Trash retains the physical FK but makes the target available again.
 	saved, err := repo.Get(ctx, admin, b.Object, b.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -85,15 +83,18 @@ func TestPreviewExplicitUniqueInverseReplacementAgreesWithFinalSave(t *testing.T
 	container.Values = map[string]any{"items": []any{map[string]any{"id": b.ID}}}
 	selected = map[records.Ref]map[string]any{{Object: b.Object, ID: b.ID}: b.Values}
 	problems, err = repo.PreviewDraft(ctx, admin, b, []records.Node{container}, selected)
-	if err != nil || len(problems) != 1 || problems[0].ID != b.ID || problems[0].Field != "owner" || problems[0].Code != "relation_occupied" {
-		t.Fatal("retained FK was incorrectly assumed releasable", problems, err)
+	if err != nil || len(problems) != 0 {
+		t.Fatal("trashed FK blocked preview", problems, err)
+	}
+	if _, err := repo.Create(ctx, admin, b.Object, records.Change{ID: b.ID, Values: b.Values, Related: []records.Node{container}}); err != nil {
+		t.Fatal(err)
 	}
 }
 
 func TestPreviewRejectsMovingAnOccupiedInverseWithoutRelease(t *testing.T) {
 	repo, _, admin := recordFixture(t, fstest.MapFS{
 		"definition/objects/Container.json": {Data: []byte(`{"fields":{"items":{"type":"relation_many"}},"relations":{"items":{"targets":["Item"],"inverseOf":"owner"}}}`)},
-		"definition/objects/Item.json":      {Data: []byte(`{"fields":{"owner":{"type":"relation","settings":{"unique":true}}},"relations":{"owner":{"targets":["Container"]}}}`)},
+		"definition/objects/Item.json":      {Data: []byte(`{"settings":{"indexes":{"fields":[{"field":"owner","unique":true}]}},"fields":{"owner":{"type":"relation"}},"relations":{"owner":{"targets":["Container"]}}}`)},
 	})
 	parent := fCreate(t, repo, admin, "Container", map[string]any{"name": "original"})
 	item := fCreate(t, repo, admin, "Item", map[string]any{"name": "item", "ownerId": parent.ID})

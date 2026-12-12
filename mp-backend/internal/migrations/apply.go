@@ -171,7 +171,7 @@ func (e Executor) Apply(ctx context.Context, p schema.Publication) (string, erro
 			}
 			return ErrPublicationConflict
 		}
-		upgrading := previous.exists && previous.model.Version == 0 && model.Version == schema.RelationIndexVersion
+		upgrading := previous.exists && previous.model.Version < model.Version
 		if previous.model.Version > model.Version {
 			return errors.New("metadata storage projection downgrade requires an explicit migration")
 		}
@@ -189,7 +189,7 @@ func (e Executor) Apply(ctx context.Context, p schema.Publication) (string, erro
 			}
 		}
 		initialModel := previous.model
-		if upgrading {
+		if upgrading && initialModel.Version < schema.RelationIndexVersion {
 			initialModel, err = adoptMembershipIndexes(ctx, tx, initialModel)
 			if err != nil {
 				return err
@@ -227,7 +227,16 @@ func (e Executor) Apply(ctx context.Context, p schema.Publication) (string, erro
 				return fmt.Errorf("archive computed column: %w", err)
 			}
 		}
+		var hasLifecycle bool
+		if upgrading && model.Version >= schema.ActiveUniqueVersion {
+			if err := tx.QueryRow(ctx, `SELECT pg_catalog.to_regclass('mpcrm_records.lifecycle') IS NOT NULL`).Scan(&hasLifecycle); err != nil {
+				return err
+			}
+		}
 		for _, step := range steps {
+			if step.needsLifecycle && !hasLifecycle {
+				continue
+			}
 			if _, err := tx.Exec(ctx, step.sql); err != nil {
 				// NULLs, duplicates and index tuple size limits can prevent imposing a
 				// requested constraint on the accepted rows. Do not repair those rows.

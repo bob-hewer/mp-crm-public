@@ -78,6 +78,9 @@ func openApplication(ctx context.Context) (*App, error) {
 	if err != nil {
 		return nil, errors.Join(err, cache.Close(), db.Close())
 	}
+	if err := queue.EnsureTrashRetention(migration); err != nil {
+		return nil, errors.Join(fmt.Errorf("schedule trash retention: %w", err), cache.Close(), db.Close())
+	}
 	storageRepo, err := db.OpenFileStore(migration, key, adapters)
 	if err != nil {
 		return nil, errors.Join(err, cache.Close(), db.Close())
@@ -96,6 +99,7 @@ func openApplication(ctx context.Context) (*App, error) {
 		// Controllers using the same database endpoint share drafts across restarts.
 		// No credentials or per-process session cache generation belong to this key.
 		namespace := fmt.Sprintf("%s:%d/%s", cfg.Postgres.Host, cfg.Postgres.Port, cfg.Postgres.Database)
+		accounts = accounts.WithPreferenceCache(cache.NewPreferenceCache(namespace))
 		data := recordAPI{repository: store, drafts: drafts.NewService(cache.NewDraftStore(namespace), store), keys: accounts, snapshot: catalog.Snapshot}
 		providers := webProviders(accounts, sessions, catalog, store)
 		providers.Jobs = adminJobs

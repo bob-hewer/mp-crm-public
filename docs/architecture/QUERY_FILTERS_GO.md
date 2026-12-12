@@ -40,15 +40,15 @@ Omit both properties to leave the selection unfiltered. Supplying both, an empty
 | --- | --- | --- |
 | `and`, `or` | `and`, `or` | Nonempty `args` array of child expressions. |
 | `not` | `not` | Exactly one child in `args`. |
-| `eq`, `ne` | `=`, `!=` | Compare stored text, integer, decimal, date, datetime, boolean or UUID values. |
+| `eq`, `ne` | `=` or `==`, `!=` | Compare text, integer, decimal, date, datetime, boolean, UUID or object type values. |
 | `lt`, `lte`, `gt`, `gte` | `<`, `<=`, `>`, `>=` | Ordered comparisons for text, numbers, dates and datetimes. |
 | `contains`, `startsWith` | `contains`, `startsWith` | Case-insensitive literal text using PostgreSQL lowercasing. Percent and underscore are ordinary characters. |
 | `isNull` | `isNull` | Omit `value`. Tests for a missing scalar. Empty text is present. |
 | `oneOf`, `notOneOf` | `oneOf`, `notOneOf` | Compare one scalar to a list or collection of its own type. |
 | `contains`, `notContains` on a collection | `contains`, `notContains` | Compare whole members against one scalar. |
-| `has` | `has` | Match a fixed-target relation by one canonical UUID string. |
+| `has` | `has` | Match an explicitly targeted relation by one canonical UUID string. |
 
-For a scalar, `field` names the stored attribute, for example `amountValue` on a currency field. For `has`, use the logical relation field, for example `{"field":"team","op":"has","value":"16cfba19-13f1-4524-9264-0b79d2694e55"}`. Forward and inverse relations use their published storage binding. A deleted or inaccessible target row cannot establish membership. The caller must be able to read the target object. Polymorphic references, JSON, collections of compound values and calculated results have no filter operator here.
+For a scalar, `field` names the published attribute, for example `amountValue` on a currency field. For `has`, use the logical relation field, for example `{"field":"team","op":"has","value":"16cfba19-13f1-4524-9264-0b79d2694e55"}`. Forward and inverse relations use their published storage binding. A deleted or inaccessible target row cannot establish membership. The caller must be able to read the target object. An arbitrary JSON document is opaque to this filter language.
 
 Text uses case-sensitive field keys and case-insensitive operator words. Negation binds tightest, followed by conjunction, then disjunction. Parentheses override precedence. Use JSON literals, including double quotes for text, dates, datetimes and UUIDs. Use an exact decimal string to preserve precision. Numeric decimal tokens retain their original digits at the server. An integer operand must be a safe integer token. The [value codec](FIELD_VALUES_GO.md) validates representations without applying current write limits to historical data. Write `not (age isNull)` for a present value. Two accessible null values are equal. A null differs from a non-null value. Ordered and substring comparisons with a null return false. A hidden value remains unknown under negation.
 
@@ -60,21 +60,61 @@ For a deal with an integer quantity and a company whose region defines an intege
 {"filter":{"op":"gt","field":"quantity","value":{"field":"company.region.limit"}}}
 ```
 
-The same condition in text is `quantity > company.region.limit`. An unquoted path reads a value from the candidate row. A quoted string is a literal. The two sides can each use a path. A path has at most two fixed, single-valued relations followed by a stored scalar attribute. A self-reference uses the same fixed hop budget. No recursive traversal occurs. A collection cannot implicitly pick a first row. Both attributes must have the same scalar kind. An amount comparison does not convert currencies.
+The same condition in text is `quantity > company.region.limit`. An unquoted path reads a value from the candidate row. A quoted string is a literal. The two sides can each use a path. A scalar path has at most two single-valued relations followed by a queryable scalar attribute. An inverse one-to-one link counts as one hop and uses its owner's unique key. A self-reference uses the same fixed hop budget. No recursive traversal occurs. A collection cannot implicitly pick a first row. Both attributes must have the same scalar kind. An amount comparison does not convert currencies.
 
 The [path resolver](../../mp-backend/internal/core/metadata/field_path.go) checks the published relation bindings and operation settings. The SQL compiler shares repeated path prefixes and permits up to eight distinct joins in a filter to bound planning cost. Each step checks the source link ID, target object and active target rows. The last attribute receives its own grant check. An empty readable link yields null. A link to an inaccessible row cannot match either a positive or negated test of its value. Left joins retain the original record and a single-valued path cannot duplicate its ID in the count.
+
+## Computed, compound and polymorphic inputs
+
+A filter can name a stored or virtual [computed field](CALCULATIONS.md#computed-fields-in-go) by key. The inferred result kind determines the operators. A query on a stored Lookup compares the captured value. A query on a virtual calculation evaluates the current inputs within the SQL statement. The same read checks apply to all transitive inputs, including hidden attributes. The query also checks whether the result itself is filterable. A sort can use the computed field's local key, subject to the sort setting. Hidden terms sort as null and contribute no private value to a cursor.
+
+Use `$source` to test an authorized calculation on a card. For a draft, the [private evaluator](../../mp-backend/internal/postgres/rule_draft.go) reads submitted assignments and the current linked records. A one-time capture preserves the first copy. The relation-change mode compares the complete identity path, including any intermediate record. Previewing a change never commits a new copy. A missing input, denied dependency or oversized graph must be resolved before relying on the result.
+
+For a compound field, choose an attribute using its generated key. For example, `amountCurrency = "EUR" and amountValue > "100"` checks both parts of a single amount. For a collection of items with unit and count components, `linesUnit contains "box"` compares the unit of each item. `SUM({linesCount})` instead reduces its counts. Each projection requires permission on the corresponding attribute. Two membership conditions can refer to different items.
+
+To follow a polymorphic relation or match a record ID with `has`, choose a target from its allowlist. Add `:` and the target's technical object key to the link name. A fixed-target link rejects this qualifier. The query requires access to the ID, type and selected target. This syntax belongs to query paths. A published calculation continues to require fixed-target paths.
+
+| Filter | Meaning |
+| --- | --- |
+| `owner:Company.name = "West"` | Follow the owner only when it is a Company. A different target type cannot match the comparison or its negation. |
+| `members:Deal.stage contains "won"` | Check visible Deal members. Other target types do not contribute. |
+| `members:Deal has "16cfba19-13f1-4524-9264-0b79d2694e55"` | Match one visible Deal by ID. |
+| `{"expr":"MAX({members:Deal.due})","op":"gte","value":"2026-03-01"}` | Compare the latest visible due date with a date literal. |
+
+## Filter by object type
+
+Use the [record schema](QUERY_API_GO.md#record-schema-for-editors) to build the right-hand selector. Find the attribute with `role: "type"` on the chosen relation. Submit its `key` as `field`. Show the intersection already supplied in `filterTargets`, using translated labels for display and exact, case-sensitive object keys for comparison. The server checks each literal against the published relation, the object's filter policy and the caller's read access. An unknown, disallowed or unreadable key invalidates the whole condition. The selector needs no record search or new endpoint.
+
+For a single field named `parent`, the generated attribute is `parentParentType`. The reserved shorthand `parentType` works in filters, including `parentType == Order` and `parentType oneOf [Order,Project,Payment]`. Double-quoted object keys work too. For a field named `owner` use `ownerParentType`. A type test needs no `:Order` suffix. The following request selects records linked to any of three object types.
+
+```json
+{"filter":{"field":"parentParentType","op":"oneOf","value":["Order","Project","Payment"]}}
+```
+
+| Left operand | Operators | Right operand |
+| --- | --- | --- |
+| Single type (`objectType`) | `eq`, `ne` | One key, e.g. `"Order"`, or a scalar type reference |
+| Single type | `oneOf`, `notOneOf` | Array of keys or a collection of types |
+| Single type | `isNull` | Omit `value` to check for an empty link |
+| Multiple types (`objectType[]`) | `contains`, `notContains` | One key or a scalar type reference |
+
+For `parent_many` named `links`, use `linksParentTypes contains Order`. The shorthand for a multiple field named `parent` is `parentTypes`. A projection like `items.ownerParentType contains Order` uses both allowed hops. Reading the type consumes one hop because it checks the target identity. Each visible link contributes its own type. A negative membership test checks absence among visible members. Use `{"field":"ownerParentType","op":"eq","value":{"source":"parentType"}}` to match the type on an open record or private draft. A candidate reference uses `{"field":"parentType"}` as the value. Ordinary text attributes, display labels, UUIDs, substring tests and ordering are incompatible with type comparisons.
+
+The wire kind of a type attribute remains `text` or `json`. Only the comparison uses the semantic type above. Read a single value at its attribute key and multiple values from each item's `parentType`. SQL resolves the object key through the target identity and reuses a single join for repeated scalar conditions. Access to both the link ID and type is required. An unreadable single target is unknown even for `not`, `isNull` and source substitutions.
+
+For a qualified path such as `owner:Company.name`, an owner of a different type is unknown. A readable empty link yields null. After a collection hop, a mismatched member is excluded, while a genuine null counts toward `COUNTBLANK` and never matches membership. The same rules apply to candidate queries, draft checks and saves. A group can combine `has` with `COUNT` on the same to-many link in either order. The rule engine binds both to the same collection of UUIDs.
 
 ## Membership and grouping
 
 Scalar membership and collection membership are opposite directions of the same comparison. For example, `region oneOf ["north", "west"]` compares a scalar with two literal values. The equivalent reference forms `region oneOf $source.allowedRegions` and `allowedRegions contains $source.region` place the collection on different sides of the comparison. The [source contract](QUERY_API_GO.md) identifies a saved card or a specific revision of a private draft.
 
-Use `notOneOf` and `notContains` for the negative forms. Exact text membership is case-sensitive. Scalar text `contains` remains a case-insensitive substring test. A missing collection is empty and a null scalar matches no item. Negation reverses these results for accessible operands. A literal list may contain up to 2,048 compatible non-null members within the overall filter budget. A fixed to-many link contributes visible UUIDs. Checking its targets consumes one of the two allowed hops.
+Use `notOneOf` and `notContains` for the negative forms. Exact text membership is case-sensitive. Scalar text `contains` remains a case-insensitive substring test. A missing collection is empty and a null scalar matches no item. Negation reverses these results for accessible operands. A literal list may contain up to 2,048 compatible non-null members within the overall filter budget. A to-many link contributes visible UUIDs for its selected target. Checking its targets consumes one of the two allowed hops.
 
 Groups can contain other groups. For example, `(region = "north" or region = "west") and rank > $source.minimum` applies the threshold to both regions. A visual editor sends one `and` node containing an `or` node and the threshold comparison. Group boundaries determine the result. The API accepts a nested tree, with no external node references or cycles.
 
 ## Numeric expressions in the filter editor
 
-A comparison has two independently editable operands. Keep the operator and parent group when switching a numeric operand to Fx. An expression can refer to an attribute path, prefixing an open-card reference with `$source.`. Keep the prior selection locally so switching back does not discard the user's formula. Send only the active representation. Mode flags, editor IDs and incomplete rows have no place in the request.
+A comparison has two independently editable operands. Keep the operator and parent group when switching a scalar operand to Fx. An expression can refer to an attribute path, prefixing an open-card reference with `$source.`. Keep the prior selection locally so switching back does not discard the user's formula. Send only the active representation. Mode flags, editor IDs and incomplete rows have no place in the request.
 
 | Editor state | JSON comparison |
 | --- | --- |
@@ -88,8 +128,8 @@ For the last example, a quantity of 3 at 4.25 gives 12.75. With 2 already used a
 ### Selecting compatible operations
 
 1. Start with readable, filterable attributes from the current catalog. Use keys, including the component key of a compound field. Display labels can change independently. Offer membership on projected values separately from numeric aggregates.
-2. With either Fx enabled, offer only `eq`, `ne`, `lt`, `lte`, `gt`, `gte`. Both sides must be numeric. Fields of kind `integer` and `decimal` can mix here because the comparison promotes both to exact decimal. Ordinary field comparisons retain their same-kind rule. Text containing digits, dates, booleans and lists are invalid Fx inputs. Amount attributes supply numbers without currency conversion.
-3. For an ordinary right operand in an Fx comparison, send a decimal string, a JSON number, `{"field":"price"}` or `{"source":"limit"}`. Preserve decimal input as text through editing and serialization. A JavaScript binary float can lose digits before the request reaches Go.
+2. With either Fx enabled, offer `eq`, `ne` and `isNull` on scalars. Omit the right side for `isNull`. Allow ordered comparisons for text, numbers, dates and datetimes. Text also supports `contains` and `startsWith`. Arithmetic accepts only numeric inputs. An Fx comparison promotes integers to exact decimal. All other comparisons require matching kinds. Use an aggregate to convert a collection to a scalar. Amount attributes supply numbers without currency conversion.
+3. For an ordinary right operand in an Fx comparison, send a compatible scalar literal, `{"field":"price"}` or `{"source":"limit"}`. Preserve decimal input as text through editing and serialization. A JavaScript binary float can lose digits before the request reaches Go.
 4. Use the JSON `filter` tree for Fx, including inside nested groups. The standalone `filterText` language only handles ordinary conditions. Do not flatten groups or rewrite a formula into text comparisons.
 
 ### Grammar and evaluation
@@ -109,7 +149,7 @@ The [Go evaluator](../../mp-backend/internal/core/expressions/formula_evaluate.g
 
 ## Functions and aggregation
 
-[Discover the signatures](QUERY_API_GO.md#discover-functions-for-an-expression-editor) before suggesting a call. The [registry](../../mp-backend/internal/core/expressions/formula/functions.go) supplies the same ordered arguments and constraints to validation and to both HTTP APIs. Function names are case-insensitive. Paths are case-sensitive. All function results currently participate in numeric comparisons as exact decimals, including integer-valued counts.
+[Discover the signatures](QUERY_API_GO.md#discover-functions-for-an-expression-editor) before suggesting a call. The [registry](../../mp-backend/internal/core/expressions/formula/functions.go) supplies the same ordered arguments and constraints to validation and to both HTTP APIs. Function names are case-insensitive. Paths are case-sensitive. Numeric results, including counts, use exact decimals. Date and datetime extrema retain their input kind.
 
 ### Input representation
 
@@ -138,7 +178,7 @@ The entire string is limited to 16 KiB, with up to 64 nodes including a template
 
 For a field, keep the original string for editing. Consume the program from the same authorized metadata revision as the field definitions. The tree loses spelling, redundant parentheses and spacing inside calculations. Invalidate programs on schema or permission changes. A record query sends its filter as a condition tree or filter text for server-side SQL execution. Do not fetch a program for a query or try to reconstruct a filtered page from locally loaded rows.
 
-For example, index `{qty} * {price}` under both dependencies. When qty changes from 2 to 3 with price 12.50, the client can evaluate the same two input nodes and product against its current draft to obtain 37.5. No parser or HTTP round trip is needed on that change. For a template, preserve the order of its parts and treat returned text as plain text. Calculation and presentation are separate. A missing dependency or a partially loaded collection is pending, even when a loaded page happens to be empty. Local sums over one page cannot stand in for the whole collection. The browser executor, server-side materialization, localized output formatting and sequence allocation remain separate work.
+For example, index `{qty} * {price}` under both dependencies. When qty changes from 2 to 3 with price 12.50, the client can evaluate the same two input nodes and product against its current draft to obtain 37.5. No parser or HTTP round trip is needed on that change. For a template, preserve the order of its parts and treat returned text as plain text. Calculation and presentation are separate. A missing dependency or a partially loaded collection is pending, even when a loaded page happens to be empty. Local sums over one page cannot stand in for the whole collection. The browser executor, localized output formatting and sequence allocation remain separate work.
 
 ### Function behavior
 
@@ -148,7 +188,7 @@ For example, index `{qty} * {price}` under both dependencies. When qty changes f
 | `ROUND([price], 2)` | One number and an optional literal integer from 0 to 24. Default 0. Ties round away from zero. A null value stays null. |
 | `SUM([price], [delivery])` | Adds present numbers. Returns zero if none are present. |
 | `AVG([deals.price])` | Divides the sum by the number of present values. Rounds once to 24 decimal places, ties away from zero. No present values gives null. |
-| `MIN([deals.price])`, `MAX([deals.price])` | Smallest or largest present number, null if absent. Dates are not yet supported here. |
+| `MIN([deals.price])`, `MAX([deals.price])` | Smallest or largest present number, date or timestamp. Returns null if absent. Compare dates by calendar order and timestamps by instant. An input may contain only one time kind. |
 | `COUNT([deals])` | Number of visible related records. An empty relation gives zero. |
 | `COUNT([deals.price])` | Number of present prices, including zero and repetitions. |
 | `COUNT_DISTINCT([deals.price])` | Number of different present values. Decimal 1.20 and 1.2 count once. Text comparison is case-sensitive. |
@@ -189,7 +229,7 @@ The compiler requires visible, filterable metadata, record readability and a rea
 
 [Core expressions](../../mp-backend/internal/core/expressions/expression.go) owns condition syntax, valid type pairs and literal conversion. Field references are typed inputs, never string substitutions into SQL. The [in-memory evaluator](../../mp-backend/internal/core/expressions/evaluate.go) consumes a resolver over preloaded values. It cannot issue database queries. An authorized caller supplies the value kind and distinguishes an empty value from an inaccessible input. SQL uses a guarded comparison and three-valued logic for the same distinction. Equality handles null explicitly. Text ordering in predicates uses byte order and case-insensitive operations use PostgreSQL's built-in `pg_c_utf8` simple case mapping. The [parity test](../../mp-backend/internal/postgres/query_filter_test.go) checks the same expressions against stored and in-memory inputs.
 
-The shared condition tree is the basis for field rules, relation selection and aggregate predicates. Consumers must bind and authorize all dependencies before evaluation, including branches skipped by short-circuit evaluation. A collection requires explicit semantics for which rows contribute to a comparison or aggregate. Keep collection reduction in a separate scoped query so multiple child sets cannot multiply the root rows. Numeric comparisons use the same tree. Saved computed fields, text templates and local browser execution are separate integrations and are unavailable through the query API.
+The shared condition tree is the basis for field rules, relation selection and aggregate predicates. Consumers must bind and authorize all dependencies before evaluation, including branches skipped by short-circuit evaluation. A collection requires explicit semantics for which rows contribute to a comparison or aggregate. Keep collection reduction in a separate scoped query so multiple child sets cannot multiply the root rows. A query can compare a published template's text result. Inline Fx accepts scalar formulas. Browser execution is a separate integration.
 
 ## Comparing values from multiple related records
 
@@ -217,7 +257,7 @@ For a picker on an open company card, use the [source contract](QUERY_API_GO.md)
 
 The text equivalent is `price oneOf $source.deals.price`. The [source reader](../../mp-backend/internal/postgres/query_source.go) takes current values from tracked draft members and loads the other authorized members in batches. Restart the picker with the new draft revision when a pending value changes.
 
-- A projected path allows one fixed-target to-many link and up to one additional fixed to-one link, before or after it. Examples include `company.deals.price` and `deals.product.code`. A second collection, a polymorphic hop or a third link is invalid.
+- A projected path allows one to-many link and up to one additional to-one link, before or after it. Examples include `company.deals.price` and `deals.product.code`. A second collection, an unqualified polymorphic hop or a third link is invalid.
 - Visible members with missing or inaccessible prices supply no match. A readable empty collection satisfies the negative test. If the collection itself is hidden for a candidate, neither polarity selects that row. The editor must never treat an unavailable input as proof that the collection is empty.
 - The [SQL compiler](../../mp-backend/internal/postgres/query_collection.go) uses an existence check for each candidate collection predicate. The count and page retain one row per candidate even if several members match. Each separate membership check consumes a join from the query budget, plus one if it traverses a further link inside that check. The single-valued prefix can be shared.
 - Two predicates such as `deals.price contains 150 and deals.stage contains "won"` may match **different deals**. This syntax does not express a requirement that both conditions hold on the same child.

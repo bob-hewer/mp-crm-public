@@ -14,7 +14,7 @@ func TestFactoryIncludesProtectedUserAndLegacyFieldInventory(t *testing.T) {
 		t.Fatal(err)
 	}
 	d := c.Definitions()
-	for _, key := range []string{"short_text", "long_text", "rich_text", "string_array", "email", "multi_email", "phone", "multi_phone", "url", "multi_url", "integer", "decimal", "currency", "boolean", "date", "datetime", "duration", "enum", "multi_enum", "image", "attachments", "relation", "relation_many", "uuid", "auto_number", "expression", "lookup", "rollup", "parent", "parent_many", "createdAt", "updatedAt", "createdBy", "updatedBy"} {
+	for _, key := range []string{"short_text", "long_text", "rich_text", "string_array", "email", "multi_email", "contact", "multi_contact", "phone", "multi_phone", "url", "multi_url", "integer", "decimal", "currency", "boolean", "date", "datetime", "duration", "enum", "multi_enum", "image", "attachments", "relation", "relation_many", "uuid", "auto_number", "expression", "lookup", "rollup", "parent", "parent_many", "createdAt", "updatedAt", "createdBy", "updatedBy"} {
 		if _, ok := d.FieldTypes[key]; !ok {
 			t.Error(key)
 		}

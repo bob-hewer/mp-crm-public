@@ -205,3 +205,38 @@ func TestIntegerFormatAndRangeFailuresHaveDistinctCodes(t *testing.T) {
 		}
 	}
 }
+
+func TestSharedOptionsAndContactItems(t *testing.T) {
+	const source = `{"kind":"catalog","catalogId":"7fe7314b-e496-45d2-8b2f-b60e445db0d1"}`
+	defs := fstest.MapFS{
+		"definition/objects/Lead.json": {Data: []byte(`{"settings":{"optionCatalogs":{"7fe7314b-e496-45d2-8b2f-b60e445db0d1":["direct",{"key":"old","label":"Legacy","active":false}]}},"fields":{"channel":{"type":"enum","settings":{"optionSource":` + source + `}}}}`)},
+		"definition/objects/Deal.json": {Data: []byte(`{"fields":{"channels":{"type":"multi_enum","settings":{"optionSource":` + source + `}},"contacts":{"type":"multi_contact"},"office":{"type":"contact"}}}`)},
+	}
+	c, err := metadata.Load(resources.Factory(), defs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decode := func(object string, v map[string]any) (Input, error) {
+		return DecodeValuesFor(c, access.Principal{SubjectID: firstID}, Ref{object, firstID}, v, false)
+	}
+	if _, err := decode("Lead", map[string]any{"channel": "direct"}); err != nil {
+		t.Fatal(err)
+	}
+	input, err := decode("Deal", map[string]any{"channels": []any{"direct", "direct"}, "contacts": []any{map[string]any{"kind": "email", "value": "a@EXAMPLE.TEST", "label": "Office"}}, "officeKind": "phone", "officeValue": " +123 ", "officeLabel": "Office"})
+	if err != nil || len(input.Values["channels"].Items()) != 1 || input.Values["contacts"].Items()[0]["value"] != "a@example.test" || input.Columns["officeValue"] != "+123" {
+		t.Fatal(input, err)
+	}
+	for _, v := range []map[string]any{
+		{"channels": []any{"old"}}, {"channels": []any{"missing"}},
+		{"contacts": []any{map[string]any{"kind": "phone", "value": "invalid", "label": "mobile"}}},
+		{"officeKind": "url", "officeValue": "file:///bad", "officeLabel": "test"},
+	} {
+		if _, err := decode("Deal", v); !errors.Is(err, ErrInvalid) {
+			t.Fatal(v, err)
+		}
+	}
+	delete(defs, "definition/objects/Lead.json")
+	if _, err := metadata.Load(resources.Factory(), defs); err == nil {
+		t.Fatal("unresolved catalog")
+	}
+}

@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"mpcrm/internal/core/access"
+	"mpcrm/internal/core/expressions"
 	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
 	"mpcrm/internal/core/schema"
@@ -56,7 +57,20 @@ ALTER TABLE `+accountRegistration+` ALTER COLUMN record_lifecycle_store SET NOT 
 	if missing {
 		return errors.New("incomplete record lifecycle storage")
 	}
+	// Bound age-ordered retention scans by the number of tombstones.
+	if _, err := tx.Exec(ctx, "CREATE INDEX IF NOT EXISTS lifecycle_expired ON "+lifecycle+" (deleted_at,id) WHERE deleted_at IS NOT NULL"); err != nil {
+		return err
+	}
 	if err := reconcileRecordReplays(ctx, tx); err != nil {
+		return err
+	}
+	if err := reconcileUpsertConflicts(ctx, tx); err != nil {
+		return err
+	}
+	if err := reconcileViews(ctx, tx); err != nil {
+		return err
+	}
+	if err := reconcileSelections(ctx, tx); err != nil {
 		return err
 	}
 	return reconcileRolePublication(ctx, tx)
@@ -71,23 +85,60 @@ type RecordRepository struct {
 	models       *atomic.Pointer[recordModel]
 }
 type recordModel struct {
-	calculations []calculationStep
-	cat          *metadata.Catalog
-	defs         metadata.Definitions
-	projector    *records.Projector
-	decoder      *records.CommandDecoder
-	retries      map[string]*atomic.Int64
+	duplicateKeys map[string][]schema.CompositeKey
+	uniqueFields  map[string]map[string]schema.CompositeKey
+	compositeKeys map[string][]schema.CompositeKey
+	dynamic       expressions.RulePlan
+	ruleError     error
+	calculations  []calculationStep
+	previewFields map[string][]string
+	defaults      map[string][]records.FieldDefault
+	defaultError  error
+	cat           *metadata.Catalog
+	defs          metadata.Definitions
+	projector     *records.Projector
+	decoder       *records.CommandDecoder
+	retries       map[string]*atomic.Int64
 }
 
 func newRecordModel(c *metadata.Catalog) *recordModel {
+	keys := make(map[string][]schema.CompositeKey)
+	fields := map[string]map[string]schema.CompositeKey{}
+	hints := map[string][]schema.CompositeKey{}
+	defs := c.Definitions()
 	retries := make(map[string]*atomic.Int64)
 	for object := range c.RecordObjects() {
 		retries[object] = new(atomic.Int64)
+		for _, idx := range c.Indexes(object).Fields {
+			name := idx.Field
+			if idx.Dedup {
+				hints[object] = append(hints[object], schema.ComparisonKey(c, object, []string{name}))
+			}
+			if !idx.Unique {
+				continue
+			}
+			key, ok := schema.UniqueFieldKey(c, object, name)
+			if !ok {
+				continue
+			}
+			if fields[object] == nil {
+				fields[object] = map[string]schema.CompositeKey{}
+			}
+			fields[object][name] = key
+		}
+		if groups := schema.CompositeKeys(c, object); len(groups) > 0 {
+			keys[object] = groups
+		}
 	}
-	return &recordModel{
-		cat: c, defs: c.Definitions(), retries: retries, calculations: calculationPlan(c),
-		projector: records.NewProjector(c),
-		decoder:   records.NewCommandDecoder(c),
+	plan, err := expressions.CompileRules(c)
+	defaults, defaultErr := records.CompileDefaults(c)
+	return &recordModel{dynamic: plan, ruleError: err,
+		cat: c, defs: defs, duplicateKeys: hints, uniqueFields: fields, retries: retries, compositeKeys: keys, calculations: calculationPlan(c),
+		previewFields: draftFields(c),
+		defaults:      defaults,
+		defaultError:  defaultErr,
+		projector:     records.NewProjector(c),
+		decoder:       records.NewCommandDecoder(c),
 	}
 }
 
@@ -125,6 +176,7 @@ func (r *RecordRepository) WithRolePublication(publish func(context.Context) err
 }
 
 type recordTx struct {
+	retriedUpsert        bool
 	rolePublisher        bool
 	pendingRoles         bool
 	deferRolePublication bool
@@ -170,9 +222,18 @@ func (r *RecordRepository) runMutation(ctx context.Context, p iam.Principal, obj
 }
 
 func retryRecordTransaction(ctx context.Context, retries *atomic.Int64, run func(bool) error) error {
-	var signaled bool
+	var signaled, retriedUpsert bool
 	for attempt := 1; ; attempt++ {
 		err := run(retries != nil && retries.Load() > 0)
+		// Re-run the entire decision and any receipt reservation. A second
+		// miss against a claimed key can be a hidden row. Keep it opaque.
+		if errors.Is(err, errUpsertRace) {
+			if retriedUpsert || attempt == maxRecordAttempts {
+				return records.ErrConflict
+			}
+			retriedUpsert = true
+			continue
+		}
 		var cause *pgconn.PgError
 		if attempt == maxRecordAttempts || !errors.As(err, &cause) || (cause.Code != "40001" && cause.Code != "40P01") {
 			return err
@@ -315,72 +376,11 @@ func (r *RecordRepository) List(ctx context.Context, p iam.Principal, object str
 	return out, nil
 }
 func (r *RecordRepository) Delete(ctx context.Context, p iam.Principal, object, id string, version int64) error {
-	if !records.ValidID(id) || version < 1 {
-		return records.ErrInvalid
-	}
 	return r.runMutation(ctx, p, object, func(t *recordTx) error {
-		if err := t.allow(object, "delete"); err != nil {
-			return err
-		}
-		if object == "Role" && id == metadata.GeneralRoleID {
-			return records.ErrForbidden
-		}
-		ref := records.Ref{Object: object, ID: id}
-		if err := t.checkAccess(ref, "delete", nil); err != nil {
-			return err
-		}
-		if err := t.checkVersion(ref, version); err != nil {
-			return err
-		}
-		// Only active incident records with an exposed logical endpoint see
-		// their membership change. Preserve their optimistic concurrency fence.
-		incident := map[records.Ref]bool{}
-		touched := map[endpoint]bool{}
-		for object, o := range t.defs.Objects {
-			for key, rel := range o.Relations {
-				if !slices.Contains(rel.Targets, ref.Object) {
-					continue
-				}
-				binding, _ := t.cat.RelationBinding(object, key)
-				binding.Reversed = !binding.Reversed
-				others, err := t.boundMembers(ref, binding)
-				if err != nil {
-					return err
-				}
-				for _, other := range others {
-					if other != ref {
-						incident[other] = true
-						touched[endpoint{other, key}] = true
-					}
-				}
-			}
-		}
-		if _, err := t.Exec(ctx, "UPDATE "+lifecycle+" SET version=version+1, deleted_at=transaction_timestamp() WHERE id=$1", id); err != nil {
-			return err
-		}
-		for ep := range touched {
-			if err := t.requireRelation(ep); err != nil {
-				// Deleting this row does not grant discovery of incident rows or their fields.
-				if errors.Is(err, records.ErrInvalid) {
-					return records.ErrInvalid
-				}
-				return err
-			}
-		}
-		for other := range incident {
-			if err := t.bump(other); err != nil {
-				return err
-			}
-		}
-		if err := t.refreshComputations(incident); err != nil {
-			return err
-		}
-		if err := bumpRecordACLRevision(t.ctx, t.Tx); err != nil {
-			return err
-		}
-		return t.audit(ref)
+		return t.changeTrash(object, "delete", map[string]int64{id: version})
 	})
 }
+
 func (t *recordTx) checkVersion(ref records.Ref, expected int64) error {
 	got, err := t.recordVersion(ref, true)
 	if err != nil {
@@ -401,9 +401,4 @@ func (t *recordTx) recordVersion(ref records.Ref, lock bool) (int64, error) {
 	err := t.QueryRow(t.ctx, stmt, ref.ID).Scan(&version)
 	return version, err
 }
-func (t *recordTx) audit(ref records.Ref) error {
-	_, err := t.Exec(t.ctx, "UPDATE "+objectTable(ref.Object)+" SET "+attr("updatedAt")+"=transaction_timestamp(),"+attr("updatedById")+"=$2 WHERE id=$1", ref.ID, t.actor.SubjectID)
-	return err
-}
-
 func sortedKeys[V any](m map[string]V) []string { return slices.Sorted(maps.Keys(m)) }

@@ -100,8 +100,15 @@ func (t *recordTx) sortTerm(object string, sort records.QuerySort, plan *selecti
 		}
 		f := t.defs.Objects[object].Fields[a.Field]
 		ft := t.defs.FieldTypes[f.Type]
-		if a.Storage != "column" || ft.Collection || ft.Relation != "" || !expressions.QueryEnabled(f, "sort") {
+		if (a.Storage != "column" && a.Kind != "result") || ft.Collection || ft.Relation != "" || !expressions.QueryEnabled(f, "sort") {
 			break
+		}
+		if a.Kind == "result" {
+			calc, ok := t.cat.Computation(object, a.Field)
+			if !ok {
+				break
+			}
+			a.Kind = calc.Program.Result
 		}
 		cast := elementCast[a.Kind]
 		if cast == "" {
@@ -111,7 +118,10 @@ func (t *recordTx) sortTerm(object string, sort records.QuerySort, plan *selecti
 		if err != nil {
 			return queryTerm{}, err
 		}
-		expr := "o." + attr(a.Key)
+		expr, err := t.queryColumn(object, a, "o")
+		if err != nil {
+			return queryTerm{}, err
+		}
 		if guard != "TRUE" {
 			expr = "(CASE WHEN " + guard + " THEN " + expr + " END)"
 		}

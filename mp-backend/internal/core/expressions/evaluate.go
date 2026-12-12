@@ -131,6 +131,10 @@ func Evaluate(root *Node, resolve func(string) (Value, error)) (Truth, error) {
 	if left.Data == nil || right.Data == nil {
 		return compareNull(root.Op, left.Data == nil, right.Data == nil), nil
 	}
+	return compareValues(root.Op, left, right)
+}
+
+func compareValues(op string, left, right Value) (Truth, error) {
 	a, ok := records.QueryScalar(left.Kind, left.Data)
 	if !ok {
 		return Unknown, records.ErrInvalid
@@ -139,14 +143,14 @@ func Evaluate(root *Node, resolve func(string) (Value, error)) (Truth, error) {
 	if !ok {
 		return Unknown, records.ErrInvalid
 	}
-	if root.Op == "contains" || root.Op == "startsWith" {
+	if op == "contains" || op == "startsWith" {
 		x, y := strings.ToLower(a.(string)), strings.ToLower(b.(string))
-		if root.Op == "contains" {
+		if op == "contains" {
 			return truth(strings.Contains(x, y)), nil
 		}
 		return truth(strings.HasPrefix(x, y)), nil
 	}
-	return compareTruth(root.Op, compare(left.Kind, a, b))
+	return compareTruth(op, compare(left.Kind, a, b))
 }
 
 func compareNull(op string, leftNull, rightNull bool) Truth {
@@ -182,8 +186,13 @@ func membership(kind string, scalar, collection any, negative bool) (Truth, erro
 	found := false
 	test := func(item any) error {
 		value, ok := records.QueryScalar(kind, item)
-		if !ok || value == nil {
+		if !ok {
 			return records.ErrInvalid
+		}
+		// A projected list can include a readable blank. It contributes
+		// to COUNTBLANK but never matches an equality test in SQL.
+		if value == nil {
+			return nil
 		}
 		if needle != nil && compare(kind, needle, value) == 0 {
 			found = true

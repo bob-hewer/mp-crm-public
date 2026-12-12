@@ -83,6 +83,9 @@ func (s *Service) publishCatalog(ctx context.Context, c *metadata.Catalog, allow
 		if err := reconcileRecordStore(ctx, tx); err != nil {
 			return err
 		}
+		if err := verifyTrashMarkers(ctx, tx, c); err != nil {
+			return err
+		}
 		if err := reconcileGeneralRole(ctx, tx); err != nil {
 			return err
 		}
@@ -161,17 +164,27 @@ func catalogConstraintIssue(c *metadata.Catalog, err error) error {
 	if !errors.As(err, &constraint) {
 		return err
 	}
-	for object, spec := range c.Definitions().Objects {
+	for object := range c.RecordObjects() {
 		if schema.ObjectTable(object) != constraint.Table {
 			continue
 		}
-		for field := range spec.Fields {
-			if name, ok := schema.UniqueFieldConstraint(c, object, field); ok && name == constraint.Constraint {
-				code := "unique_conflict"
-				if constraint.SQLState == "54000" {
-					code = "index_value_too_large"
-				}
-				return metadata.AtObjectSource(object, metadata.AtSourcePath("/fields/"+field+"/settings/unique", metadata.InvalidSetting(code, nil, err)))
+		code := "unique_conflict"
+		if constraint.SQLState == "54000" {
+			code = "index_value_too_large"
+		}
+		for _, key := range schema.CompositeKeys(c, object) {
+			if key.Constraint == constraint.Constraint {
+				return metadata.AtObjectSource(object, metadata.AtSourcePath(c.IndexPath(object, key.Fields), metadata.InvalidSetting(code, nil, err)))
+			}
+		}
+		for _, idx := range c.Indexes(object).Fields {
+			key := schema.ComparisonKey(c, object, []string{idx.Field})
+			name := schema.IndexName(constraint.Table, "lookup", key.Columns...)
+			if idx.Unique {
+				name, _ = schema.UniqueFieldConstraint(c, object, idx.Field)
+			}
+			if name == constraint.Constraint {
+				return metadata.AtObjectSource(object, metadata.AtSourcePath(c.IndexPath(object, key.Fields), metadata.InvalidSetting(code, nil, err)))
 			}
 		}
 	}

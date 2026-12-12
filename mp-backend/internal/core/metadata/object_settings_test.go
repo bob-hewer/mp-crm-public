@@ -10,7 +10,7 @@ import (
 )
 
 func TestEmptyObjectDiscoversTypedSettingsWithProtectedFieldChoices(t *testing.T) {
-	source := sourceFiles(map[string]string{"definition/objects/Empty.json": "{}", "definition/objects/Contact.json": `{"fields":{"caption":{"type":"long_text"},"address":{"type":"email"},"hiddenKey":{"type":"short_text"},"somethingElse":{"type":"currency"}},"settings":{"titleField":"hiddenKey"}}`})
+	source := sourceFiles(map[string]string{"definition/objects/Empty.json": "{}", "definition/objects/Contact.json": `{"fields":{"caption":{"type":"long_text"},"address":{"type":"email"},"hiddenKey":{"type":"short_text"},"somethingElse":{"type":"currency"}},"settings":{"titleField":"hiddenKey","indexes":{"fields":[{"field":"address","dedup":true},{"field":"hiddenKey","dedup":true}],"groups":[{"fields":["hiddenKey","caption"],"unique":true}]}}}`})
 	c, err := Load(resources.Factory(), source)
 	if err != nil {
 		t.Fatal(err)
@@ -46,10 +46,42 @@ func TestEmptyObjectDiscoversTypedSettingsWithProtectedFieldChoices(t *testing.T
 			if _, ok := properties["/settings/description"]; ok {
 				t.Fatal("hidden unset setting disclosed")
 			}
+			matches := properties["/settings/indexes"]
+			if matches.Value != nil || !matches.Editable || matches.Declaration == nil || matches.Declaration.Shape == nil || len(matches.Declaration.Shape.Properties) != 2 {
+				t.Fatalf("protected index exposed or missing declaration: %+v", matches)
+			}
+			variants := matches.Declaration.Shape.Properties
+			want := []string{"address", "caption", "name", "somethingElse"}
+			group := variants["groups"].Items
+			id := group.Properties["id"]
+			if id.Kind != "integer" || id.Minimum == nil || *id.Minimum != 1 || id.Maximum == nil || *id.Maximum != MaxIndexGroupID || slices.Contains(group.Required, "id") {
+				t.Fatalf("invalid automatic ID declaration: %+v", group)
+			}
+			fields := variants["groups"].Items.Properties["fields"]
+			if !slices.Equal(variants["fields"].Items.Properties["field"].Choices, want) || fields.MinItems != 2 || fields.MaxItems != 8 || !slices.Equal(fields.Items.Choices, want) || !*variants["groups"].Items.Properties["unique"].Const || *variants["groups"].Items.Properties["dedup"].Const {
+				t.Fatalf("wrong index choices: %+v", variants)
+			}
 			title := properties["/settings/titleField"]
 			if title.Value != nil || title.Declaration == nil || !slices.Equal(title.Declaration.Choices, []string{"address", "caption", "name"}) {
 				t.Errorf("title leaked hidden field or has wrong eligible choices: %+v", title)
 			}
+		}
+	}
+}
+
+func TestCollectionsDoNotOfferWholeArrayUniqueness(t *testing.T) {
+	for _, typ := range []string{"multi_email", "multi_phone", "string_array", "multi_contact", "attachments", "multi_enum", "multi_url"} {
+		c, err := Load(resources.Factory(), sourceFiles(map[string]string{"definition/objects/Entry.json": `{"fields":{"grouped":{"type":"` + typ + `"}}}`}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		settings, _ := c.AvailableTypeSettings(typ)
+		if _, ok := settings["unique"]; ok {
+			t.Errorf("%s exposes array uniqueness", typ)
+		}
+		_, err = Load(resources.Factory(), sourceFiles(map[string]string{"definition/objects/Entry.json": `{"settings":{"indexes":{"fields":[{"field":"grouped","unique":true}]}},"fields":{"grouped":{"type":"` + typ + `"}}}`}))
+		if err == nil {
+			t.Errorf("accepted unique %s", typ)
 		}
 	}
 }
@@ -62,6 +94,9 @@ func TestObjectSettingValidationKeepsExtensionSettings(t *testing.T) {
 		{"basic", `{"label":"Caption","description":"Description","titleField":"caption"}`, `{"type":"short_text"}`, true},
 		{"new object without title", `{}`, `{"type":"short_text"}`, true},
 		{"factory extension retained", `{"display":{"number":10000000000000000001}}`, `{"type":"integer"}`, true},
+		{"obsolete groups", `{"uniqueSets":[["name","caption"]]}`, `{"type":"short_text"}`, false},
+		{"obsolete hints", `{"duplicateFields":["caption"]}`, `{"type":"short_text"}`, false},
+		{"obsolete field switch", `{}`, `{"type":"short_text","settings":{"unique":true}}`, false},
 		{"wrong label type", `{"label":14}`, `{"type":"short_text"}`, false},
 		{"wrong description type", `{"description":false}`, `{"type":"short_text"}`, false},
 		{"title must name a field", `{"titleField":"absent"}`, `{"type":"short_text"}`, false},

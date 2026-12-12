@@ -83,6 +83,9 @@ func TestQueryFilterStoredValuesAndVisibleMembership(t *testing.T) {
 	for _, tc := range []struct{ expr, want string }{
 		{`age >= 42 and active = true and day < "2026-01-01" and price > "99.99"`, b.ID},
 		{`name startsWith "root" and name contains "_%ёжик"`, b.ID},
+		{`not age = 42`, a.ID},
+		{`not (age = 41 or name = "Root_%ЁЖИК")`, a.ID},
+		{`age = 42 and not name = "root_%ёжик"`, b.ID},
 		{`age isNull or age > 42 and name = "first"`, a.ID},
 		{`previous has "` + a.ID + `"`, b.ID},
 		{`children has "` + b.ID + `"`, a.ID},

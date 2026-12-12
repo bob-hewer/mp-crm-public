@@ -13,6 +13,27 @@ func (r *RecordRepository) CanOpenDraft(ctx context.Context, p iam.Principal, ob
 	return r.run(ctx, p, func(t *recordTx) error { return t.allow(object, "create") })
 }
 
+// Rule states and query substitutions evaluate a detached copy. As in a
+// single-field preview, unrelated invalid edits must not block evaluation.
+// Field diagnostics belong to preview and save, after authorization.
+func (t *recordTx) normalizedDraftGraph(root records.Node, related []records.Node) (*records.Graph, map[records.Ref][]string, error) {
+	g, err := records.CommandGraph(t.cat, root, related)
+	if err != nil {
+		return nil, nil, err
+	}
+	generated, err := t.applyDefaults(g)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, rec := range g.Records() {
+		_, err := t.decoder.NormalizeDraftRecord(t.actor, rec)
+		if err != nil && (!errors.Is(err, records.ErrInvalid) || len(records.ValidationIssues(err)) == 0) {
+			return nil, nil, err
+		}
+	}
+	return g, generated, nil
+}
+
 // PreviewDraft reads the current publication and live constraints without
 // inserting identities, executing save rules or reserving unique values.
 // The selected map is keyed by submitted wire attributes. The rest of the
@@ -22,6 +43,9 @@ func (r *RecordRepository) PreviewDraft(ctx context.Context, p iam.Principal, ro
 	err := r.run(ctx, p, func(t *recordTx) error {
 		g, err := records.CommandGraph(t.cat, root, related)
 		if err != nil {
+			return err
+		}
+		if _, err := t.applyDefaults(g); err != nil {
 			return err
 		}
 		decoded := map[records.Ref]records.Input{}
@@ -69,19 +93,26 @@ func (r *RecordRepository) PreviewDraft(ctx context.Context, p iam.Principal, ro
 			if err := t.checkDraftRelations(g, rec, decoded[ref], proposed[ref], &total); err != nil {
 				return err
 			}
-			found, err := t.previewUnique(g, decoded, ref, chosen[ref])
-			if err != nil {
-				return err
-			}
-			issues = append(issues, found...)
 			plan.nodes[ref.ID] = &plannedRecord{ref: ref, create: rec.IsDraft(), data: decoded[ref]}
 		}
-		err = plan.previewRelations(g, proposed)
+		err = plan.previewRelations(g, proposed, chosen)
 		details := records.ValidationIssues(err)
 		if err != nil && len(details) == 0 {
 			return err
 		}
 		issues = append(issues, details...)
+		if len(issues) == 0 && len(t.dynamic) > 0 {
+			prior, err := plan.captureRules()
+			if err != nil {
+				return err
+			}
+			err = t.ruleInputs(g).validateRules(prior, chosen)
+			details := records.ValidationIssues(err)
+			if err != nil && len(details) == 0 {
+				return err
+			}
+			issues = append(issues, details...)
+		}
 		return nil
 	})
 	if err != nil {
@@ -118,7 +149,7 @@ func (t *recordTx) previewDraftNode(rec *records.Record, selected map[string]any
 	if err := t.checkFields(ref.Object, t.decisions[ref.Object], action, proposed, written); err != nil {
 		return records.Input{}, nil, nil, err
 	}
-	in, err := t.decoder.DecodeDraftValues(t.actor, ref, raw, rec.IsDraft())
+	in, err := t.decoder.NormalizeDraftRecord(t.actor, rec)
 	if err != nil {
 		detail := records.ValidationIssues(err)
 		if !errors.Is(err, records.ErrInvalid) || len(detail) == 0 {

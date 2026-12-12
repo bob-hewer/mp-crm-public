@@ -241,13 +241,23 @@ func ObjectOverrideLayers(factory, custom fs.FS, object string, submitted json.R
 	return out[object], err
 }
 func ObjectOverrides(factory, custom fs.FS, objects map[string]json.RawMessage) (map[string]json.RawMessage, error) {
+	return objectOverrides(factory, custom, objects, nil)
+}
+
+// ManagerOverrides resolves submitted group identities against the active
+// revision, independently of any unaccepted changes on disk.
+func (c *Catalog) ManagerOverrides(factory, custom fs.FS, objects map[string]json.RawMessage) (map[string]json.RawMessage, error) {
+	return objectOverrides(factory, custom, objects, c)
+}
+
+func objectOverrides(factory, custom fs.FS, objects map[string]json.RawMessage, active *Catalog) (map[string]json.RawMessage, error) {
 	candidate, err := readChanges(factory, custom, objects, nil)
 	if err != nil {
 		return nil, err
 	}
 	out := map[string]json.RawMessage{}
 	for object, raw := range objects {
-		out[object], err = encodeOverride(candidate.overrides[object], raw)
+		out[object], err = encodeOverride(object, candidate.overrides[object], raw, active)
 		if err != nil {
 			return nil, err
 		}
@@ -257,9 +267,12 @@ func ObjectOverrides(factory, custom fs.FS, objects map[string]json.RawMessage) 
 
 // Preserve the input bytes when the author supplied an already minimal
 // document. New instance objects retain their structure and formatting.
-func encodeOverride(d document, input json.RawMessage) (json.RawMessage, error) {
+func encodeOverride(object string, d document, input json.RawMessage, active *Catalog) (json.RawMessage, error) {
 	if d == nil {
 		return nil, nil
+	}
+	if err := fillIndexGroupIDs(object, d, active); err != nil {
+		return nil, AtObjectSource(object, err)
 	}
 	raw, err := parseSourceDocument(input)
 	if err != nil {
@@ -293,7 +306,7 @@ func NormalizeOverridesWithRoleKeys(factory, custom fs.FS, roles RoleKeys) (obje
 		if err != nil {
 			return nil, nil, err
 		}
-		next, err := encodeOverride(delta, raw)
+		next, err := encodeOverride(key, delta, raw, nil)
 		if err != nil {
 			return nil, nil, err
 		}

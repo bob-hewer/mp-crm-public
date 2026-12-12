@@ -164,6 +164,7 @@ func TestUpgradeGeneralRoleKey(t *testing.T) {
 	}
 	d := next.Definitions()
 	delete(d.Objects["Role"].Fields, "key")
+	delete(d.Objects["Role"].Settings, "indexes")
 	delete(d.Protection["objects/Role"].Fields, "key")
 	old, err := metadata.Compile(d)
 	if err != nil {

@@ -14,6 +14,24 @@ import (
 func (c *filterCompiler) collection(n *expressions.Node) (string, bool, error) {
 	switch n.Op {
 	case "has":
+		if c.inverse != nil {
+			// has always takes a literal ID. The open card therefore supplies
+			// this entire leaf and it can be evaluated once for every page.
+			ref := c.inputs.graph.Root().Ref()
+			in := c.tx.ruleInputs(c.inputs.graph)
+			if err := in.load([]records.Ref{ref}); err != nil {
+				return "", true, err
+			}
+			path := c.inverse.Inputs[n.Field]
+			match, err := in.match(ref, records.Ref{}, &expressions.Predicate{Tree: n, Inputs: map[string]expressions.Path{n.Field: path}})
+			if err != nil {
+				return "", true, err
+			}
+			if match {
+				return "TRUE", true, nil
+			}
+			return "FALSE", true, nil
+		}
 		a, err := expressions.LinkAttribute(c.tx.cat, c.object, n.Field)
 		if err != nil {
 			return "", true, err
@@ -26,7 +44,8 @@ func (c *filterCompiler) collection(n *expressions.Node) (string, bool, error) {
 		if err != nil {
 			return "", true, err
 		}
-		pred, err := c.memberOfLink(queryList{object: c.object, field: n.Field, alias: "o"}, addArg(c.args, id)+"::text::uuid")
+		_, target, _ := strings.Cut(n.Field, ":")
+		pred, err := c.memberOfLink(queryList{object: c.object, field: a.Field, alias: "o", target: target}, addArg(c.args, id)+"::text::uuid")
 		if err != nil {
 			return "", true, err
 		}
@@ -39,18 +58,18 @@ func (c *filterCompiler) collection(n *expressions.Node) (string, bool, error) {
 	var list queryList
 	var err error
 	if n.Op == "oneOf" || n.Op == "notOneOf" {
-		item, err = c.resolve(n.Field)
+		item, err = c.scalarInput(n.Field, false)
 		if err != nil {
 			return "", true, err
 		}
 		switch {
 		case n.Reference != "":
-			list, err = c.listField(n.Reference)
+			list, err = c.listInput(n.Reference, false)
 		case n.Source != "":
-			list.operand, err = c.source(n.Source)
+			list, err = c.listInput(n.Source, true)
 		default:
 			var normalized any
-			normalized, err = expressions.Literal(n.Op, item.kind, n.Value)
+			normalized, err = c.literal(n, item.kind)
 			if err != nil {
 				return "", true, err
 			}
@@ -65,7 +84,7 @@ func (c *filterCompiler) collection(n *expressions.Node) (string, bool, error) {
 			err = expressions.Validate(n.Op, item.kind, list.kind)
 		}
 	} else {
-		list, err = c.listField(n.Field)
+		list, err = c.listInput(n.Field, false)
 		if err != nil {
 			// A scalar text field keeps its substring semantics.
 			if n.Op == "contains" && err == records.ErrInvalid {
@@ -75,12 +94,12 @@ func (c *filterCompiler) collection(n *expressions.Node) (string, bool, error) {
 		}
 		switch {
 		case n.Reference != "":
-			item, err = c.resolve(n.Reference)
+			item, err = c.scalarInput(n.Reference, false)
 		case n.Source != "":
-			item, err = c.source(n.Source)
+			item, err = c.scalarInput(n.Source, true)
 		default:
 			var normalized any
-			normalized, err = expressions.Literal(n.Op, list.kind, n.Value)
+			normalized, err = c.literal(n, list.kind)
 			if err != nil {
 				return "", true, err
 			}
@@ -111,8 +130,23 @@ func (c *filterCompiler) collection(n *expressions.Node) (string, bool, error) {
 
 type queryList struct {
 	operand
-	object, field, alias string
-	projection           *expressions.Path
+	object, field, alias, target string
+	role                         string
+	projection                   *expressions.Path
+}
+
+func (c *filterCompiler) listInput(key string, source bool) (queryList, error) {
+	if source == (c.inverse != nil) {
+		return c.listField(key)
+	}
+	if c.plan.source == nil {
+		return queryList{}, records.ErrInvalid
+	}
+	if _, err := expressions.ResolveCollection(c.tx.cat, c.plan.source.Object, key); err != nil {
+		return queryList{}, err
+	}
+	v, err := c.source(key)
+	return queryList{operand: v}, err
 }
 
 func (c *filterCompiler) listField(key string) (queryList, error) {
@@ -124,17 +158,23 @@ func (c *filterCompiler) listField(key string) (queryList, error) {
 	if err != nil {
 		return queryList{}, err
 	}
-	list := queryList{projection: path.Projection, operand: operand{kind: path.Kind, guard: guard}}
+	list := queryList{target: path.Target, projection: path.Projection, operand: operand{kind: path.Kind, guard: guard}}
 	if path.Attribute.Storage == "reference" {
 		list.object, list.field, list.alias = path.Object, path.Attribute.Field, source.alias
 	} else {
 		list.sql = source.alias + "." + attr(path.Attribute.Field)
+		_, ft, _ := c.tx.cat.RecordField(path.Object, path.Attribute.Field)
+		if len(ft.Attributes) > 1 {
+			// The physical JSON items are keyed by role. Keep the query's
+			// public attribute key and its ACL separate from that JSON key.
+			list.role = addArg(c.args, path.Attribute.Role) + "::text"
+		}
 	}
 	return list, nil
 }
 
 // Preserve typed equality, including differently formatted decimal strings.
-var elementCast = map[string]string{"integer": "bigint", "decimal": "numeric", "date": "date", "datetime": "timestamptz", "text": "text", "boolean": "boolean", "uuid": "uuid"}
+var elementCast = map[string]string{"objectType": "text", "integer": "bigint", "decimal": "numeric", "date": "date", "datetime": "timestamptz", "text": "text", "boolean": "boolean", "uuid": "uuid"}
 
 func (c *filterCompiler) includes(list queryList, item operand) (string, error) {
 	if list.object != "" {
@@ -144,7 +184,7 @@ func (c *filterCompiler) includes(list queryList, item operand) (string, error) 
 	if err != nil {
 		return "", err
 	}
-	if item.kind == "text" {
+	if (item.kind == "text" || item.kind == "objectType") && list.role == "" {
 		// The JSONB existence operator checks whole strings in a top-level array.
 		return "COALESCE((" + list.sql + ") ? (" + item.sql + ")::text,FALSE)", nil
 	}
@@ -156,13 +196,16 @@ func jsonListRows(list queryList) (string, error) {
 	if !ok {
 		return "", records.ErrInvalid
 	}
+	if list.role != "" {
+		return "SELECT (element->>" + list.role + ")::" + cast + " AS value FROM jsonb_array_elements(" + list.sql + ") AS valueset(element)", nil
+	}
 	return "SELECT element::" + cast + " AS value FROM jsonb_array_elements_text(" + list.sql + ") AS valueset(element)", nil
 }
 
 // A scalar argument belongs to the caller's ordinary expression path.
 func (c *filterCompiler) aggregateInput(key string, source bool) (rowsSQL, kind, guard string, err error) {
 	object := c.object
-	if source {
+	if source != (c.inverse != nil) {
 		if c.plan.source == nil {
 			return "", "", "", records.ErrInvalid
 		}
@@ -171,12 +214,7 @@ func (c *filterCompiler) aggregateInput(key string, source bool) (rowsSQL, kind,
 	if _, err := expressions.ResolveCollection(c.tx.cat, object, key); err != nil {
 		return "", "", "", nil
 	}
-	var list queryList
-	if source {
-		list.operand, err = c.source(key)
-	} else {
-		list, err = c.listField(key)
-	}
+	list, err := c.listInput(key, source)
 	if err != nil {
 		return "", "", "", err
 	}
@@ -201,11 +239,25 @@ func (c *filterCompiler) memberOfLink(list queryList, needle string) (string, er
 
 func (c *filterCompiler) linkRows(list queryList) (string, error) {
 	t := c.tx
+	if list.kind == "objectType[]" && list.projection == nil {
+		c.memberJoins++
+		if len(c.joins)+c.memberJoins > maxQueryJoins {
+			return "", records.ErrInvalid
+		}
+		visible, err := t.visibleObjectTypes(list.object, list.field, c.args)
+		if err != nil {
+			return "", err
+		}
+		return "SELECT v.object_key AS value FROM " + edgeTable(list.object, list.field) + " e JOIN (" + visible + ") v ON v.id=e.target_id WHERE e.source_id=" + list.alias + ".id", nil
+	}
 	b, ok := t.cat.RelationBinding(list.object, list.field)
-	if !ok || b.TargetObject == "" || !t.cat.ObjectUse(b.TargetObject).Filterable {
+	target := b.TargetObject
+	if target == "" {
+		target = list.target
+	}
+	if !ok || target == "" || !t.cat.ObjectUse(target).Filterable {
 		return "", records.ErrInvalid
 	}
-	target := b.TargetObject
 	if err := t.allow(target, "read"); err != nil {
 		return "", err
 	}
@@ -215,6 +267,9 @@ func (c *filterCompiler) linkRows(list queryList) (string, error) {
 	c.memberJoins++
 	if list.projection != nil {
 		c.memberJoins += len(list.projection.Steps)
+		if list.projection.Kind == "objectType" {
+			c.memberJoins++
+		}
 	}
 	if len(c.joins)+c.memberJoins > maxQueryJoins {
 		return "", records.ErrInvalid
@@ -230,14 +285,17 @@ func (c *filterCompiler) linkRows(list queryList) (string, error) {
 		}
 		tables += nested.plan.tables
 		scope += " AND " + guard
-		member = source.alias + "." + attr(suffix.Attribute.Key)
+		member, err = t.queryColumn(suffix.Object, suffix.Attribute, source.alias)
+		if err != nil {
+			return "", err
+		}
 		if suffix.Kind == "text" {
 			member += ` COLLATE "C"`
 		}
 	}
 	visible := "SELECT o.id," + member + " AS member" + tables + " WHERE " + activeClause(target) + " AND " + scope
 	from, key, value := objectTable(b.OwnerObject), "id", attr(b.OwnerField+"Id")
-	if b.OwnerCardinality == "many" {
+	if b.OwnerCardinality == "many" || b.OwnerCardinality == "parents" {
 		from, key, value = edgeTable(b.OwnerObject, b.OwnerField), "source_id", "target_id"
 	}
 	if b.Reversed {

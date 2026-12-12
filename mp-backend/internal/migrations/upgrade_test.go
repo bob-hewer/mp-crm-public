@@ -2,11 +2,13 @@ package migrations
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"strings"
 	"testing"
 	"testing/fstest"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"mpcrm/internal/core/metadata"
@@ -24,7 +26,7 @@ func upgradedCatalog(t *testing.T, payment string) *metadata.Catalog {
 	return c
 }
 
-const upgradePayment = `{"fields":{"buyer":{"type":"relation","settings":{"required":true}},"seller":{"type":"relation","settings":{"unique":true}},"orders":{"type":"relation_many"}},"relations":{"buyer":{"targets":["User"]},"seller":{"targets":["User"]},"orders":{"targets":["Payment"]}}}`
+const upgradePayment = `{"settings":{"indexes":{"fields":[{"field":"seller","unique":true}]}},"fields":{"buyer":{"type":"relation","settings":{"required":true}},"seller":{"type":"relation"},"orders":{"type":"relation_many"}},"relations":{"buyer":{"targets":["User"]},"seller":{"targets":["User"]},"orders":{"targets":["Payment"]}}}`
 
 // The fixture is the serialized physical model from cbbaedc for upgradePayment
 // plus the factory catalog. Keeping it fixed exercises the released receipt shape.
@@ -36,6 +38,7 @@ func TestUpgradeUnchangedCBBAEDCPhysicalModel(t *testing.T) {
 	// subsequent factory change, so its DDL belongs to a later publication.
 	beforeKey := catalog.Definitions()
 	delete(beforeKey.Objects["Role"].Fields, "key")
+	delete(beforeKey.Objects["Role"].Settings, "indexes")
 	delete(beforeKey.Protection["objects/Role"].Fields, "key")
 	prior, err := metadata.Compile(beforeKey)
 	if err != nil {
@@ -133,8 +136,8 @@ func TestRequiredChangePreservesLegacyNullAndIndexCoverage(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// The original row is intentionally missing the buyer. Relaxing uniqueness
-	// transfers reverse reads to a non-unique key without losing FK integrity.
+	// The original row lacks a buyer. The complete FK lookup must remain
+	// usable across changes to the separate active-row unique index.
 	original := strings.Replace(upgradePayment, `"required":true`, `"required":false`, 1)
 	publish(original)
 	if _, err := pool.Exec(ctx, `INSERT INTO mpcrm_data.record_identity(id,object_key) VALUES('00000000-0000-0000-0000-000000000001','User'),('00000000-0000-0000-0000-000000000002','Payment');
@@ -144,11 +147,106 @@ func TestRequiredChangePreservesLegacyNullAndIndexCoverage(t *testing.T) {
  SELECT '00000000-0000-0000-0000-000000000002',now(),now(),id,id FROM mpcrm_data.obj_user`); err != nil {
 		t.Fatal(err)
 	}
-	const sellerUnique = `SELECT count(*)=1 AND bool_and(indisunique=$1) FROM pg_index i JOIN pg_attribute a ON a.attrelid=i.indrelid AND a.attnum=i.indkey[0] WHERE i.indrelid='mpcrm_data.obj_payment'::regclass AND a.attname='a_seller_id'`
+	const sellerUnique = `SELECT count(*) FILTER (WHERE NOT indisunique AND indpred IS NULL)=1
+ AND count(*) FILTER (WHERE indisunique AND indpred IS NOT NULL)=CASE WHEN $1::boolean THEN 1 ELSE 0 END
+ FROM pg_index i JOIN pg_attribute a ON a.attrelid=i.indrelid AND a.attnum=i.indkey[0]
+ WHERE i.indrelid='mpcrm_data.obj_payment'::regclass AND a.attname='a_seller_id'`
 	checkSQL(t, pool, sellerUnique, true)
 	publish(strings.Replace(upgradePayment, `"unique":true`, `"unique":false`, 1))
 	checkSQL(t, pool, sellerUnique, false)
 	checkSQL(t, pool, `SELECT count(*)=1 AND bool_and(a_buyer_id IS NULL) FROM mpcrm_data.obj_payment`)
 	publish(upgradePayment)
 	checkSQL(t, pool, sellerUnique, true)
+}
+
+// Use the same definition bytes across an upgrade and its replay. The
+// previous full-table constraint has already verified the historical rows.
+func TestUpgradeRetainsTombstonesAndReleasesKeys(t *testing.T) {
+	ctx := t.Context()
+	pool := fixture.Database(t)
+	publisher := Executor{Pool: pool}
+	table := "obj_line"
+	previous := schema.Model{
+		Version: schema.RelationIndexVersion,
+		Tables:  map[string]map[string]string{table: {"bill": "uuid", "item": "uuid", "title": "text"}},
+		Unique:  map[string][][]string{table: {{"bill", "item"}, {"title"}}},
+	}
+	prior := schema.Publication{Model: previous, Definition: []byte(`"line"`)}
+	digest, err := publisher.Apply(ctx, prior)
+	if err != nil {
+		t.Fatal(err)
+	}
+	execSQL(t, pool, `CREATE SCHEMA mpcrm_records;
+ CREATE TABLE mpcrm_records.lifecycle(id uuid PRIMARY KEY,deleted_at timestamptz);
+ INSERT INTO mpcrm_data.obj_line SELECT gen_random_uuid(),gen_random_uuid(),gen_random_uuid(),v FROM (VALUES('old'),('current')) AS titles(v);
+ INSERT INTO mpcrm_records.lifecycle SELECT id,CASE WHEN title='old' THEN now() END FROM mpcrm_data.obj_line`)
+	next := schema.Model{
+		Version: schema.ActiveUniqueVersion,
+		Tables:  map[string]map[string]string{table: {"bill": "uuid", "item": "uuid", "title": "text", "in_trash": "boolean"}},
+		Unique:  previous.Unique,
+	}
+	publish := schema.Publication{Model: next, Definition: prior.Definition, Expected: digest}
+	for range 2 {
+		got, err := publisher.Apply(ctx, publish)
+		if err != nil || got != digest {
+			t.Fatal(got, err)
+		}
+	}
+	checkSQL(t, pool, `SELECT count(*)=2 AND bool_and(CASE WHEN title='old' THEN in_trash IS TRUE ELSE in_trash IS NULL END) FROM mpcrm_data.obj_line`)
+	checkSQL(t, pool, `SELECT count(*)=2 AND bool_and(pg_get_expr(indpred,indrelid)='(in_trash IS NULL)') FROM pg_index WHERE indrelid='mpcrm_data.obj_line'::regclass AND indisunique AND NOT indisprimary`)
+	execSQL(t, pool, `INSERT INTO mpcrm_data.obj_line(id,bill,item,title) SELECT gen_random_uuid(),bill,item,title FROM mpcrm_data.obj_line WHERE title='old'`)
+	for _, sql := range []string{
+		`UPDATE mpcrm_data.obj_line SET in_trash=NULL WHERE in_trash IS TRUE`,
+		`INSERT INTO mpcrm_data.obj_line(id,bill,item) SELECT gen_random_uuid(),bill,item FROM mpcrm_data.obj_line WHERE title='current'`,
+		`INSERT INTO mpcrm_data.obj_line(id,title) VALUES(gen_random_uuid(),'current')`,
+	} {
+		_, err = pool.Exec(ctx, sql)
+		var pgErr *pgconn.PgError
+		if !errors.As(err, &pgErr) || pgErr.Code != "23505" {
+			t.Fatalf("expected duplicate on %s, got %v", sql, err)
+		}
+	}
+	checkSQL(t, pool, `SELECT count(*)=1 FROM mpcrm_data.obj_line WHERE in_trash IS TRUE`)
+	if _, err = publisher.Apply(ctx, prior); err == nil {
+		t.Fatal("accepted downgrade")
+	}
+	// Matching index name and keys cannot disguise a different predicate.
+	name := schema.IndexName(table, "unique", "title")
+	execSQL(t, pool, "DROP INDEX "+qualified(name)+"; CREATE UNIQUE INDEX "+quoted(name)+" ON mpcrm_data.obj_line(title) WHERE in_trash IS TRUE")
+	if _, err = CurrentPublication(ctx, pool); err == nil {
+		t.Fatal("accepted altered active predicate")
+	}
+	if _, err = publisher.Apply(ctx, publish); err == nil {
+		t.Fatal("replay repaired altered predicate")
+	}
+}
+
+func TestAddingKeyDuringProjectionUpgradeChecksActiveRowsOnly(t *testing.T) {
+	ctx := t.Context()
+	pool := fixture.Database(t)
+	publisher := Executor{Pool: pool}
+	before := schema.Model{Version: schema.RelationIndexVersion, Tables: map[string]map[string]string{"obj_line": {"code": "text"}}}
+	digest, err := publisher.Apply(ctx, schema.Publication{Model: before, Definition: []byte(`"before"`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	execSQL(t, pool, `CREATE SCHEMA mpcrm_records;
+ CREATE TABLE mpcrm_records.lifecycle(id uuid PRIMARY KEY,deleted_at timestamptz);
+ INSERT INTO mpcrm_data.obj_line SELECT gen_random_uuid(),'same' FROM generate_series(1,2);
+ INSERT INTO mpcrm_records.lifecycle SELECT id,NULL FROM mpcrm_data.obj_line`)
+	next := schema.Model{Version: schema.ActiveUniqueVersion, Tables: map[string]map[string]string{"obj_line": {"code": "text", "in_trash": "boolean"}}, Unique: map[string][][]string{"obj_line": {{"code"}}}}
+	publish := schema.Publication{Model: next, Definition: []byte(`"after"`), Expected: digest, CheckTransition: func([]byte, []byte) error { return nil }}
+	_, err = publisher.Apply(ctx, publish)
+	var conflict *UniqueConstraintError
+	if !errors.As(err, &conflict) || conflict.SQLState != "23505" || conflict.Constraint != schema.IndexName("obj_line", "unique", "code") {
+		t.Fatalf("duplicate missing field address: %v", err)
+	}
+	if got, err := CurrentPublication(ctx, pool); err != nil || got != digest {
+		t.Fatal("failed upgrade changed receipt", got, err)
+	}
+	execSQL(t, pool, `UPDATE mpcrm_records.lifecycle SET deleted_at=now() WHERE id=(SELECT id FROM mpcrm_records.lifecycle LIMIT 1)`)
+	if _, err = publisher.Apply(ctx, publish); err != nil {
+		t.Fatal(err)
+	}
+	checkSQL(t, pool, `SELECT count(*)=2 AND count(in_trash)=1 FROM mpcrm_data.obj_line WHERE code='same'`)
 }

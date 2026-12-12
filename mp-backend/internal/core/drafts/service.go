@@ -13,6 +13,7 @@ import (
 )
 
 type Backend interface {
+	ProjectDraft(context.Context, access.Principal, records.Node, []records.Node) (records.DraftProjection, error)
 	InspectDraft(context.Context, access.Principal, records.Node, []records.Node) ([]records.DraftVersionConflict, error)
 	CanOpenDraft(context.Context, access.Principal, string) error
 	PreviewDraft(context.Context, access.Principal, records.Node, []records.Node, map[records.Ref]map[string]any) ([]records.FieldError, error)
@@ -34,9 +35,25 @@ func (s *Service) Open(ctx context.Context, p access.Principal, object, key stri
 		return records.DraftView{}, err
 	}
 	state, err := s.cache.Allocate(ctx, ForPrincipal(p), object, key)
-	return view(state), err
+	if err != nil {
+		return records.DraftView{}, err
+	}
+	result := view(state)
+	result.DraftProjection, err = s.backend.ProjectDraft(ctx, p, state.Root, state.Related)
+	return result, err
 }
+
+// QueryInput checks ownership, read access and stored versions just like Get.
+// The query transaction resolves only the requested source dependencies.
+func (s *Service) QueryInput(ctx context.Context, p access.Principal, ref records.Ref) (records.DraftView, error) {
+	return s.read(ctx, p, ref, false)
+}
+
 func (s *Service) Get(ctx context.Context, p access.Principal, ref records.Ref) (records.DraftView, error) {
+	return s.read(ctx, p, ref, true)
+}
+
+func (s *Service) read(ctx context.Context, p access.Principal, ref records.Ref, project bool) (records.DraftView, error) {
 	state, err := s.cache.Get(ctx, ForPrincipal(p), ref)
 	if err != nil {
 		return records.DraftView{}, err
@@ -47,7 +64,10 @@ func (s *Service) Get(ctx context.Context, p access.Principal, ref records.Ref) 
 	}
 	result := view(state)
 	result.Conflicts = conflicts
-	return result, nil
+	if project && len(conflicts) == 0 {
+		result.DraftProjection, err = s.backend.ProjectDraft(ctx, p, state.Root, state.Related)
+	}
+	return result, err
 }
 func (s *Service) Patch(ctx context.Context, p access.Principal, ref records.Ref, revision int64, delta records.DraftPatch) (records.DraftView, error) {
 	owner := ForPrincipal(p)
@@ -77,10 +97,15 @@ func (s *Service) Patch(ctx context.Context, p access.Principal, ref records.Ref
 		}
 		return records.DraftView{}, errors.Join(errs...)
 	}
+	result := view(candidate)
+	result.DraftProjection, err = s.backend.ProjectDraft(ctx, p, candidate.Root, candidate.Related)
+	if err != nil {
+		return records.DraftView{}, err
+	}
 	if err := s.cache.CommitPatch(ctx, owner, prepared); err != nil {
 		return records.DraftView{}, err
 	}
-	return view(candidate), nil
+	return result, nil
 }
 func (s *Service) Discard(ctx context.Context, p access.Principal, ref records.Ref, revision int64) error {
 	if err := s.backend.CanOpenDraft(ctx, p, ref.Object); err != nil {

@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"testing"
 	"time"
 
@@ -215,11 +216,29 @@ func checkNumericQuery(t *testing.T, client recordHTTPFixture) {
 	t.Helper()
 	type body = map[string]any
 	path := client.recordsPath("LineItem")
+	var initial records.DraftView
+	client.call("POST", path+"/drafts", nil, 201, &initial)
+	if len(initial.Preview) != 1 || initial.Preview[0].Values["qty"] != float64(1) || len(initial.Values) != 0 {
+		t.Fatalf("%s initial defaults: %+v", path, initial)
+	}
+	draftPath := path + "/drafts/" + initial.ID
 	var draft records.DraftView
-	client.call("POST", path+"/drafts", nil, 201, &draft)
-	draftPath := path + "/drafts/" + draft.ID
-	client.call("PATCH", draftPath, body{"revision": draft.Revision, "values": body{"limit": 8}}, 200, &draft)
+	client.call("PATCH", draftPath, body{"revision": initial.Revision, "values": body{"limit": 8, "name": "Preview", "qty": 2, "price": "5.25"}}, 200, &draft)
+	var restored records.DraftView
+	client.call("GET", draftPath, nil, 200, &restored)
+	wantPreview := []records.DraftResult{{Object: "LineItem", ID: draft.ID, Values: body{"total": "10.5", "display": "Line Preview"}}}
+	if !reflect.DeepEqual(draft.Preview, wantPreview) || !reflect.DeepEqual(restored.Preview, wantPreview) || len(restored.Values) != 4 {
+		t.Fatalf("%s draft preview: %+v restored: %+v", path, draft, restored)
+	}
+	if v := draft.RuleStates["choice"].Visible; v == nil || *v {
+		t.Fatalf("expected hidden choice on draft: %+v", draft.RuleStates)
+	}
 	source := body{"object": "LineItem", "id": draft.ID, "draftRevision": draft.Revision}
+	var choices records.QueryPage
+	client.call("POST", client.recordsPath("Tag")+"/query", body{"candidateField": "choice", "source": source, "search": "Other"}, 200, &choices)
+	if len(choices.Items) != 1 || len(choices.Items[0].Values) != 1 || choices.Items[0].Values["name"] != "Other" {
+		t.Fatalf("picker: %+v", choices)
+	}
 	q := body{
 		"fields":       []string{"name"},
 		"source":       source,
@@ -234,6 +253,9 @@ func checkNumericQuery(t *testing.T, client recordHTTPFixture) {
 		t.Fatalf("first arithmetic page %+v", first)
 	}
 	line := client.get("LineItem", first.Items[0].ID)
+	if v := line.RuleStates["choice"].Visible; v == nil || !*v {
+		t.Fatalf("expected visible choice on record: %+v", line.RuleStates)
+	}
 	if line.Values["total"] != "10.50" || line.Values["display"] != "Line Alpha" {
 		t.Fatalf("computed values for %s: %#v", path, line.Values)
 	}
@@ -356,11 +378,27 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 	web.call("GET", manager, nil, 200, &catalog)
 	type objectMap = map[string]any
 	web.call("POST", manager, objectMap{"revision": catalog.Revision, "objects": map[string]json.RawMessage{
-		"LineItem": json.RawMessage(`{"fields":{"qty":{"type":"integer"},"price":{"type":"decimal"},"used":{"type":"integer"},"limit":{"type":"integer"},"total":{"type":"expression","settings":{"materialized":true,"expressionTemplate":{"source":"{qty} * {price}"}}},"display":{"type":"expression","settings":{"expressionTemplate":{"source":"Line {name}"}}}}}`),
-		"Team":     json.RawMessage(`{"fields":{"tickets":{"type":"relation_many"}},"relations":{"tickets":{"targets":["Ticket"],"inverseOf":"team"}}}`),
-		"Ticket":   json.RawMessage(`{"fields":{"budget":{"type":"currency"},"team":{"type":"relation"},"tags":{"type":"relation_many"}},"relations":{"team":{"targets":["Team"]},"tags":{"targets":["Tag"]}}}`),
-		"Tag":      json.RawMessage(`{"fields":{"code":{"type":"short_text","settings":{"unique":true}},"tickets":{"type":"relation_many"}},"relations":{"tickets":{"targets":["Ticket"],"inverseOf":"tags"}}}`),
+		"LineItem":  json.RawMessage(`{"relations":{"parent":{"targets":["Tag","Team"]},"choice":{"targets":["Tag"]}},"fields":{"parent":{"type":"parent"},"choice":{"type":"relation","settings":{"rules":{"visible":[{"field":"limit","op":"eq","value":8}]}}},"qty":{"type":"integer","settings":{"defaultValue":1}},"price":{"type":"decimal"},"used":{"type":"integer"},"limit":{"type":"integer"},"total":{"type":"expression","settings":{"materialized":true,"expressionTemplate":{"source":"{qty} * {price}"}}},"display":{"type":"expression","settings":{"expressionTemplate":{"source":"Line {name}"}}}}}`),
+		"BatchItem": batchItemDefinition(t, 0, "memo"),
+		"BatchLink": json.RawMessage(`{"settings":{"indexes":{"groups":[{"fields":["item","name"],"unique":true}]}},"fields":{"item":{"type":"relation"}},"relations":{"item":{"targets":["BatchItem"]}}}`),
+		"Team":      json.RawMessage(`{"fields":{"tickets":{"type":"relation_many"}},"relations":{"tickets":{"targets":["Ticket"],"inverseOf":"team"}}}`),
+		"Ticket":    json.RawMessage(`{"fields":{"budget":{"type":"currency"},"team":{"type":"relation"},"tags":{"type":"relation_many"}},"relations":{"team":{"targets":["Team"]},"tags":{"targets":["Tag"]}}}`),
+		"Tag":       json.RawMessage(`{"settings":{"indexes":{"fields":[{"field":"code","unique":true,"dedup":true}]}},"fields":{"code":{"type":"short_text"},"tickets":{"type":"relation_many"}},"relations":{"tickets":{"targets":["Ticket"],"inverseOf":"tags"}}}`),
 	}}, 200, nil)
+	groupID, revision := checkIndexManager(t, web, "memo")
+	// The server owns the ID. An edit changes the group's members while
+	// preserving the ID read from the manager.
+	editGroup := func(id int64, status int) {
+		t.Helper()
+		web.call("POST", manager, objectMap{"revision": revision, "objects": map[string]json.RawMessage{
+			"BatchItem": batchItemDefinition(t, id, "position"),
+		}}, status, nil)
+	}
+	editGroup(groupID%core.MaxIndexGroupID+1, 400)
+	editGroup(groupID, 200)
+	if id, _ := checkIndexManager(t, web, "position"); id != groupID {
+		t.Fatal("index group identity changed during editing", groupID, id)
+	}
 	for _, object := range []string{"Team", "Ticket", "Tag"} {
 		raw, err := os.ReadFile(filepath.Join(directory, "acl", "objects", object+".json"))
 		if err != nil {
@@ -384,24 +422,76 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 	}
 	web.call("PUT", "/api/web/admin/acl/Ticket", objectMap{"revision": acl.Revision, "grants": []objectMap{{"roleId": records.NewID(), "action": "read", "scope": "group"}}}, 400, nil)
 	public.call("GET", public.recordsPath("Ticket"), nil, 403, nil)
+	public.call("GET", public.recordsPath("Ticket")+"/schema", nil, 403, nil)
+	for _, suffix := range []string{"/duplicates", "/upsert"} {
+		public.call("POST", public.recordsPath("BatchItem")+suffix, objectMap{"values": objectMap{"phone": "+111222"}}, 403, nil)
+	}
 	// General is never implicit for an API subject. Its default delete scope
 	// follows the creator and is narrower than its object-wide read grant.
 	general := web.get("Role", core.GeneralRoleID)
 	var assigned records.Row
 	web.call("PUT", fmt.Sprintf("%s/%s/relations/users/User/%s?version=%d", web.recordsPath("Role"), general.ID, key.UserID, general.Version), nil, 200, &assigned)
+	for _, client := range []recordHTTPFixture{public, web} {
+		var info struct {
+			Revision, TitleField string
+			Indexes              json.RawMessage
+			Fields               map[string]struct {
+				Type       string
+				Program    any
+				Attributes []struct {
+					Key, Kind, Role          string
+					Operators, FilterTargets []string
+				}
+				Targets []string
+			}
+		}
+		client.call("GET", client.recordsPath("LineItem")+"/schema", nil, 200, &info)
+		if info.Indexes != nil {
+			t.Fatal("expected indexes to be omitted for an unindexed object", string(info.Indexes))
+		}
+		hasType := false
+		for _, a := range info.Fields["parent"].Attributes {
+			if a.Role == "type" {
+				hasType = a.Key == "parentParentType" && slices.Contains(a.Operators, "oneOf") && slices.Contains(a.FilterTargets, "Tag")
+			}
+		}
+		if !hasType {
+			t.Fatalf("missing polymorphic type choices: %#v", info.Fields["parent"])
+		}
+		price := info.Fields["price"]
+		if info.TitleField != "name" || info.Revision == "" || price.Type != "decimal" || len(price.Attributes) != 1 || price.Attributes[0].Kind != "decimal" || !slices.Contains(price.Attributes[0].Operators, "gt") || info.Fields["total"].Program == nil {
+			t.Fatalf("schema %#v", info)
+		}
+	}
 	var ownTag, otherTag records.Row
 	public.call("POST", public.recordsPath("Tag"), objectMap{"values": objectMap{"name": "Owned"}}, 201, &ownTag)
 	web.call("POST", web.recordsPath("Tag"), objectMap{"values": objectMap{"name": "Other"}}, 201, &otherTag)
 	public.get("Tag", otherTag.ID)
 	for _, line := range []objectMap{
-		{"name": "Alpha", "qty": 2, "price": "5.25", "used": 1},
+		{"name": "Alpha", "parentId": otherTag.ID, "parentParentType": "Tag", "qty": 2, "price": "5.25", "used": 1},
 		{"name": "Beta", "qty": 4, "price": "7.00", "used": 3},
 		{"name": "Gamma", "qty": 1, "price": "1.00", "used": 0},
 	} {
 		web.call("POST", web.recordsPath("LineItem"), objectMap{"values": line}, 201, nil)
 	}
+	for _, client := range []recordHTTPFixture{public, web} {
+		for _, filter := range []objectMap{
+			{"field": "parent:Tag", "op": "has", "value": otherTag.ID},
+			{"field": "parentType", "op": "eq", "value": "Tag"},
+			{"field": "parentParentType", "op": "oneOf", "value": []string{"Tag", "Team"}},
+		} {
+			var result records.QueryPage
+			client.call("POST", client.recordsPath("LineItem")+"/query", objectMap{"filter": filter}, 200, &result)
+			if len(result.Items) != 1 || result.Items[0].Values["name"] != "Alpha" {
+				t.Fatal(filter, result)
+			}
+		}
+	}
 	checkNumericQuery(t, web)
 	checkNumericQuery(t, public)
+	checkRecordActions(t, web, groupID)
+	checkRecordActions(t, public, groupID)
+	checkMatchingCommands(t, web, public, groupID)
 	checkQueryDraftSource(t, web, public, otherTag)
 	checkQueryDraftSource(t, public, web, otherTag)
 	public.call("DELETE", fmt.Sprintf("%s/%s?version=%d", public.recordsPath("Tag"), otherTag.ID, otherTag.Version), nil, 404, nil)
@@ -687,7 +777,7 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 	}
 	web.call("GET", manager, nil, 200, &catalog)
 	web.call("POST", manager, objectMap{"revision": catalog.Revision, "objects": map[string]json.RawMessage{
-		"Tag": json.RawMessage(`{"fields":{"reference":{"type":"short_text","settings":{"required":true}},"code":{"type":"short_text","settings":{"unique":true}},"tickets":{"type":"relation_many"}},"relations":{"tickets":{"targets":["Ticket"],"inverseOf":"tags"}}}`),
+		"Tag": json.RawMessage(`{"settings":{"indexes":{"fields":[{"field":"code","unique":true,"dedup":true}]}},"fields":{"reference":{"type":"short_text","settings":{"required":true}},"code":{"type":"short_text"},"tickets":{"type":"relation_many"}},"relations":{"tickets":{"targets":["Ticket"],"inverseOf":"tags"}}}`),
 	}}, 200, nil)
 	if afterField, err := os.ReadFile(aclFile); err != nil || !bytes.Equal(afterField, beforeField) {
 		t.Fatalf("adding a field rewrote the object's ACL: %v, %s", err, afterField)

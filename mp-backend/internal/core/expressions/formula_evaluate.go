@@ -1,8 +1,11 @@
 package expressions
 
 import (
+	"strings"
+
 	"github.com/shopspring/decimal"
 
+	"mpcrm/internal/core/expressions/formula"
 	"mpcrm/internal/core/records"
 )
 
@@ -23,6 +26,10 @@ func numberValue(v Value) (numericValue, error) {
 	if v.Data == nil {
 		return numericValue{number: decimal.Zero, null: true}, nil
 	}
+	// Internal results are exact decimals and may be longer than a wire literal.
+	if n, ok := v.Data.(decimal.Decimal); ok && v.Kind == "decimal" {
+		return numericValue{number: n}, nil
+	}
 	data, ok := records.QueryScalar(v.Kind, v.Data)
 	if !ok {
 		return numericValue{}, records.ErrInvalid
@@ -37,64 +44,107 @@ func numberValue(v Value) (numericValue, error) {
 	return numericValue{number: n}, nil
 }
 
-func evaluateFormulaCondition(condition *Node, resolve func(string) (Value, error)) (Truth, error) {
-	left, right, err := condition.NumericOperands()
-	if err != nil {
-		return Unknown, err
+// An Fx comparison needs scalar operands. Arrays enter formulas through
+// explicit reductions and never become implicit text or the first element.
+func compareKind(kind string) string {
+	if strings.HasSuffix(kind, "[]") {
+		return ""
 	}
+	if formula.NumericKind(kind) {
+		return "decimal"
+	}
+	return kind
+}
+
+func evaluateFormulaCondition(condition *Node, resolve func(string) (Value, error)) (Truth, error) {
+	left, right := condition.Operands()
 	a, err := evaluateFormula(left, resolve)
 	if err != nil {
 		return Unknown, err
 	}
-	b, err := evaluateFormula(right, resolve)
+	kind := compareKind(a.Kind)
+	if condition.Op == "isNull" {
+		if err := Validate(condition.Op, kind, ""); err != nil {
+			return Unknown, err
+		}
+		if a.Inaccessible {
+			return Unknown, nil
+		}
+		return truth(a.Data == nil), nil
+	}
+	var b Value
+	if right != nil {
+		b, err = evaluateFormula(right, resolve)
+		if err == nil {
+			err = Validate(condition.Op, kind, compareKind(b.Kind))
+		}
+	} else {
+		b.Kind = kind
+		b.Data, err = Literal(condition.Op, kind, condition.Value)
+	}
 	if err != nil {
 		return Unknown, err
 	}
-	if a.hidden || b.hidden {
+	if a.Inaccessible || b.Inaccessible {
 		return Unknown, nil
 	}
-	if a.null || b.null {
-		return compareNull(condition.Op, a.null, b.null), nil
+	if a.Data == nil || b.Data == nil {
+		return compareNull(condition.Op, a.Data == nil, b.Data == nil), nil
 	}
-	return compareTruth(condition.Op, a.number.Cmp(b.number))
+	if kind != "decimal" {
+		return compareValues(condition.Op, a, b)
+	}
+	x, err := numberValue(a)
+	if err != nil {
+		return Unknown, err
+	}
+	y, err := numberValue(b)
+	if err != nil {
+		return Unknown, err
+	}
+	return compareTruth(condition.Op, x.number.Cmp(y.number))
 }
 
-func evaluateFormula(f *Formula, resolve func(string) (Value, error)) (numericValue, error) {
+func evaluateFormula(f *Formula, resolve func(string) (Value, error)) (Value, error) {
 	if f == nil {
-		return numericValue{}, records.ErrInvalid
+		return Value{}, records.ErrInvalid
 	}
 	switch f.Op {
 	case "call":
 		return evaluateCall(f, resolve)
 	case "number":
-		return numberValue(Value{Kind: "decimal", Data: f.Number})
+		return Value{Kind: "decimal", Data: f.Number}, nil
 	case "field", "source":
-		v, err := resolveValue(f, resolve)
+		return resolveValue(f, resolve)
+	case "+", "-", "*":
+	default:
+		return Value{}, records.ErrInvalid
+	}
+	operand := func(child *Formula) (numericValue, error) {
+		v, err := evaluateFormula(child, resolve)
 		if err != nil {
 			return numericValue{}, err
 		}
 		return numberValue(v)
-	case "+", "-", "*":
-	default:
-		return numericValue{}, records.ErrInvalid
 	}
-	a, err := evaluateFormula(f.Left, resolve)
+	a, err := operand(f.Left)
 	if err != nil {
-		return numericValue{}, err
+		return Value{}, err
 	}
-	b, err := evaluateFormula(f.Right, resolve)
+	b, err := operand(f.Right)
 	if err != nil {
-		return numericValue{}, err
+		return Value{}, err
 	}
-	if a.hidden || b.hidden {
-		return numericValue{hidden: true}, nil
+	result := Value{Kind: "decimal", Inaccessible: a.hidden || b.hidden}
+	if !result.Inaccessible {
+		switch f.Op {
+		case "+":
+			result.Data = a.number.Add(b.number)
+		case "-":
+			result.Data = a.number.Sub(b.number)
+		case "*":
+			result.Data = a.number.Mul(b.number)
+		}
 	}
-	switch f.Op {
-	case "+":
-		return numericValue{number: a.number.Add(b.number)}, nil
-	case "-":
-		return numericValue{number: a.number.Sub(b.number)}, nil
-	default:
-		return numericValue{number: a.number.Mul(b.number)}, nil
-	}
+	return result, nil
 }

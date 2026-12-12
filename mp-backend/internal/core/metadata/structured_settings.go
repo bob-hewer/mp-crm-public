@@ -39,6 +39,7 @@ var structuredSettings = func() map[string]SettingShape {
 	text := SettingShape{Kind: "text"}
 	nonempty := SettingShape{Kind: "text", MinLength: 1}
 	boolean := SettingShape{Kind: "boolean"}
+	fixedBool := func(v bool) SettingShape { return SettingShape{Kind: "boolean", Const: &v} }
 	integer := SettingShape{Kind: "integer"}
 	condition := SettingShape{Kind: "document"}
 	predicate := arrayShape(condition, 1, 0)
@@ -51,18 +52,25 @@ var structuredSettings = func() map[string]SettingShape {
 		"key": nonempty, "label": {Kind: "text", MinLength: 1, MaxLength: 120}, "id": text, "order": integer,
 		"color": text, "active": boolean, "icon": text, "description": {Kind: "text", MaxLength: 1000},
 	}, "key", "label")
+	list := keyedArrayShape(eitherShape(nonempty, options), 0, 1000, "key")
 	rule := objectShape(members{"input": choiceShape("current", "persisted"), "conditions": filters, "optionKeys": arrayShape(nonempty, 0, 500)}, "conditions", "optionKeys")
 	source := eitherShape(text, objectShape(members{"version": integer, "source": text}, "version", "source"))
 	lookupMode := choiceShape("copy_once", "copy_on_relation_change", "sync")
 	tag := objectShape(members{"id": nonempty, "kind": choiceShape("text", "number", "date", "field", "formula"), "text": text, "digits": integer,
 		"date": choiceShape("year", "month", "day", "time", "date", "datetime"), "path": text, "mode": lookupMode, "expression": text}, "id", "kind")
+	minID, maxID := int64(1), MaxIndexGroupID
 	return map[string]SettingShape{
+		"indexes": objectShape(members{
+			"fields": keyedArrayShape(objectShape(members{"field": nonempty, "unique": boolean, "dedup": boolean}, "field"), 0, 0, "field"),
+			"groups": keyedArrayShape(objectShape(members{"id": {Kind: "integer", Minimum: &minID, Maximum: &maxID}, "fields": arrayShape(nonempty, 2, MaxUniqueFields), "unique": fixedBool(true), "dedup": fixedBool(false)}, "fields", "unique"), 0, MaxUniqueSets, "id"),
+		}),
 		"apiAccess":          flagShape("read", "write"),
 		"queryAccess":        flagShape("filter", "sort", "search"),
 		"fieldPresentation":  flagShape("create", "detail", "compact", "list", "layoutEditor", "copyable", "inlineEditable"),
 		"workflowService":    flagShape("publishExternal"),
 		"fieldDefault":       {Kind: "value"},
-		"optionList":         keyedArrayShape(eitherShape(nonempty, options), 0, 1000, "key"),
+		"optionList":         list,
+		"optionCatalogs":     {Kind: "map", Values: &list},
 		"optionSource":       eitherShape(objectShape(members{"kind": choiceShape("local")}, "kind"), objectShape(members{"kind": choiceShape("catalog"), "catalogId": nonempty}, "kind", "catalogId")),
 		"optionRules":        arrayShape(rule, 0, 20),
 		"relationFilters":    {Kind: "map", Values: &filters},
@@ -90,10 +98,20 @@ func validateStructuredSetting(decl SettingDefinition, value any) error {
 		return err
 	}
 	switch decl.Kind {
+	case "indexes":
+		if len(value.(map[string]any)) == 0 {
+			return InvalidSetting("missing_member", nil, fmt.Errorf("%w: expected fields or groups", ambiguousSource))
+		}
 	case "fieldRules":
 		props, _ := value.(map[string]any)["validation"].(map[string]any)
 		if _, ok := props["onEnter"]; ok && props["relatedObject"] == nil {
 			return InvalidSetting("missing_member", nil, fmt.Errorf("%w: validation.onEnter requires relatedObject", ambiguousSource))
+		}
+	case "optionCatalogs":
+		for id, list := range value.(map[string]any) {
+			if err := validateStructuredSetting(SettingDefinition{Kind: "optionList"}, list); err != nil {
+				return prefixSourcePath("/"+escapePointer(id), err)
+			}
 		}
 	case "optionList":
 		// Referencing an option by key is ambiguous when two items share it.

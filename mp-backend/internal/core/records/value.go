@@ -132,6 +132,9 @@ func decodeField(key string, f metadata.Field, t metadata.FieldType, targets []s
 				}
 				tuple[a.Role] = x
 			}
+			if e := constraints.contact(key, tuple, path); e != nil {
+				return v, e
+			}
 			if seen != nil {
 				if s, ok := tuple["value"].(string); ok {
 					if seen[s] {
@@ -191,6 +194,9 @@ func decodeField(key string, f metadata.Field, t metadata.FieldType, targets []s
 		return v, issue(key, "incomplete_value")
 	}
 	if len(tuple) > 0 {
+		if e := constraints.contact(key, tuple, ""); e != nil {
+			return v, e
+		}
 		v.items = []Item{tuple}
 	}
 	return v, nil

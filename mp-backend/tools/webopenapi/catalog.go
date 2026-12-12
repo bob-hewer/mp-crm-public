@@ -5,6 +5,9 @@ package main
 type endpoint struct{ method, path, summary, status, body string }
 
 var browserOperations = []endpoint{
+	{"GET", "/theme", "Read instance theme and current account overrides", "200", ""},
+	{"PUT", "/admin/theme", "Replace instance theme as administrator", "200", "ThemeDefaults"},
+	{"PUT", "/theme/preferences", "Replace current account overrides at observed revisions", "200", "ThemeChange"},
 	{"GET", "/iam/auth", "Get browser entry state", "200", ""},
 	{"GET", "/iam/register", "Check first administrator registration availability", "200", ""},
 	{"POST", "/iam/register", "Register an account", "201", "Registration"},
@@ -39,6 +42,8 @@ var browserOperations = []endpoint{
 	{"POST", "/admin/jobs/schedules", "Create a job schedule", "201", "JobScheduleInput"},
 	{"PUT", "/admin/jobs/schedules/{id}", "Replace a job schedule", "200", "JobScheduleInput"},
 	{"DELETE", "/admin/jobs/schedules/{id}", "Delete a job schedule", "204", ""},
+	{"GET", "/records/{object}/conflicts", "List ambiguous integration submissions as administrator", "200", ""},
+	{"POST", "/records/{object}/conflicts/{id}/resolve", "Resolve an open integration conflict with an explicit target patch as administrator", "200", "ResolveConflict"},
 	{"POST", "/jobs/imports", "Queue a record import", "202", "ImportInput"},
 	{"POST", "/jobs/exports", "Queue a record export", "202", "ExportInput"},
 	{"GET", "/jobs", "List the caller's bulk jobs", "200", ""},

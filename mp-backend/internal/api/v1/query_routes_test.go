@@ -70,7 +70,15 @@ func TestExpressionFunctionsRequireReadScope(t *testing.T) {
 	for _, fn := range catalog.Functions {
 		name, _ := fn["name"].(string)
 		args, _ := fn["arguments"].([]any)
-		if !expected[name] || len(fn) != 6 || len(args) == 0 || fn["result"] == nil || fn["example"] == nil || fn["empty"] == nil || fn["executors"] == nil {
+		size := 6
+		if name == "MIN" || name == "MAX" {
+			size++
+			kinds, ok := fn["resultByKind"].(map[string]any)
+			if !ok || len(kinds) != 4 || kinds["date"] != "date" || kinds["datetime"] != "datetime" || kinds["date[]"] != "date" || kinds["datetime[]"] != "datetime" {
+				t.Fatal(fn)
+			}
+		}
+		if !expected[name] || len(fn) != size || len(args) == 0 || fn["result"] == nil || fn["example"] == nil || fn["empty"] == nil || fn["executors"] == nil {
 			t.Fatal(fn)
 		}
 		for _, item := range args {

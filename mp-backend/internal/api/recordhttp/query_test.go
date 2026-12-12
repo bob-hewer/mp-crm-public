@@ -137,7 +137,7 @@ type queryDraftStore struct {
 	ref   records.Ref
 }
 
-func (d *queryDraftStore) Get(_ context.Context, p iam.Principal, ref records.Ref) (records.DraftView, error) {
+func (d *queryDraftStore) QueryInput(_ context.Context, p iam.Principal, ref records.Ref) (records.DraftView, error) {
 	d.actor, d.ref = p, ref
 	return d.view, nil
 }
@@ -174,5 +174,19 @@ func TestQuerySourceRequiresTrustedDraft(t *testing.T) {
 	query(source+`,"draftRevision":3}`, records.ErrVersionConflict)
 	if store.calls != 2 {
 		t.Fatal(store.calls)
+	}
+}
+
+func TestCandidateQueryRequiresSourceAndField(t *testing.T) {
+	for _, in := range []map[string]any{
+		{"candidateField": "owner"},
+		{"candidateField": "x.y", "source": map[string]any{"object": "Deal", "id": "7fe7314b-e496-45d2-8b2f-b60e445db0d1"}},
+	} {
+		if _, err := decodeQuery(in, false); err == nil {
+			t.Fatalf("invalid picker context accepted: %v", in)
+		}
+	}
+	if _, ok := Match("/records/Deal/schema"); !ok {
+		t.Fatal("missing record schema")
 	}
 }

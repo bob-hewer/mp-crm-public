@@ -37,7 +37,7 @@ func TestWebContract(t *testing.T) {
 	if !strings.Contains(dump(op("/records/{object}/drafts/{id}/save", "post")), "SaveDraft") || !strings.Contains(dump(op("/admin/acl/{object}", "put")["requestBody"]), "ObjectPolicy") {
 		t.Fatal("missing mutation schemas")
 	}
-	for _, path := range []string{"/records/{object}/query", "/search"} {
+	for _, path := range []string{"/records/{object}/query", "/records/{object}/duplicates", "/records/{object}/merge", "/search", "/records/{object}/bulk", "/records/{object}/selections", "/records/{object}/capabilities", "/records/{object}/trash/{id}/purge", "/records/{object}/trash/empty", "/records/{object}/views"} {
 		if paths["/api/web"+path] == nil {
 			t.Fatalf("missing %s", path)
 		}
@@ -47,11 +47,46 @@ func TestWebContract(t *testing.T) {
 		}
 	}
 	schemas := doc["components"].(map[string]map[string]obj)["schemas"]
+	var public struct {
+		Components struct{ Schemas map[string]obj }
+	}
+	if err := json.Unmarshal(raw, &public); err != nil {
+		t.Fatal(err)
+	}
+	if paths["/api/web/records/{object}/upsert"] != nil || schemas["UpsertCommand"] != nil || schemas["UpsertAccepted"] != nil {
+		t.Fatal("integration-only upsert is exposed to the browser")
+	}
+	list := op("/records/{object}/conflicts", "get")
+	resolve := op("/records/{object}/conflicts/{id}/resolve", "post")
+	if dump(list["security"]) != `[{"session":[]}]` || !strings.Contains(dump(list["parameters"]), "state") || !strings.Contains(dump(list["responses"]), "ConflictPage") || schemas["UpsertConflict"] == nil {
+		t.Fatal("missing administrator conflict list")
+	}
+	if dump(resolve["security"]) != `[{"csrf":[],"session":[]}]` || !strings.Contains(dump(resolve["requestBody"]), "ResolveConflict") || !strings.Contains(dump(resolve["responses"]), "schemas/Record") {
+		t.Fatal("missing administrator conflict resolution")
+	}
+	for _, name := range []string{"VersionedID", "DuplicateRequest", "DuplicateMatch", "DuplicateMatches", "MergeCommand", "MergeResult", "QueryFilter", "RecordAttributeDescription", "DraftPreview", "ObjectCatalog", "RowCapabilities", "BatchCommand", "BatchResult", "RecordSelection", "TrashPage", "EmptyTrashCommand", "RecordIndexes", "RecordFieldIndex", "IndexGroupId", "RecordCompositeIndex", "RecordSchema", "ViewList", "SavedView", "ViewPreferences"} {
+		if schemas[name] == nil || dump(schemas[name]) != dump(public.Components.Schemas[name]) {
+			t.Fatalf("browser and public schemas diverge for %s", name)
+		}
+	}
 	if !strings.Contains(dump(schemas["RecordQuery"]), "QuerySource") || !strings.Contains(dump(schemas["QuerySource"]), "draftRevision") || !strings.Contains(dump(schemas["QueryFilter"]), "notOneOf") {
 		t.Fatal("missing source or collection schema")
 	}
-	if !strings.Contains(dump(schemas["QueryFilter"]), "QueryNumericComparison") || !strings.Contains(dump(schemas["QueryNumericComparison"]), "QueryExpression") || schemas["QueryExpression"] == nil {
+	if !strings.Contains(dump(schemas["QueryFilter"]), "QueryExpressionComparison") || !strings.Contains(dump(schemas["QueryExpressionComparison"]), "QueryExpression") || schemas["QueryExpression"] == nil {
 		t.Fatal("browser queries lack numeric comparisons")
+	}
+	for _, path := range []string{"/theme", "/admin/theme", "/theme/preferences"} {
+		method := "put"
+		if path == "/theme" {
+			method = "get"
+		}
+		route := op(path, method)
+		if !strings.Contains(dump(route["responses"]), "ThemeState") || schemas["ThemeState"] == nil || !strings.Contains(dump(route["security"]), "session") {
+			t.Fatal("theme contract", route)
+		}
+		if method == "put" && (!strings.Contains(dump(route["security"]), "csrf") || !strings.Contains(dump(route["responses"]), "409") || route["requestBody"] == nil) {
+			t.Fatal("theme replacement", route)
+		}
 	}
 	functions := op("/expressions/functions", "get")
 	if dump(functions["security"]) != `[{"session":[]}]` || !strings.Contains(dump(functions["responses"]), "ExpressionFunctions") || schemas["ExpressionFunction"] == nil || schemas["ExpressionArgument"] == nil {

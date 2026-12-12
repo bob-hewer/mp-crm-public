@@ -6,6 +6,7 @@ import (
 	"unicode/utf8"
 
 	"mpcrm/internal/core/expressions/formula"
+	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
 	"mpcrm/internal/utils/jsonutil"
 )
@@ -13,10 +14,10 @@ import (
 // Generate the same input tree as a JSON client. Literals are JSON tokens,
 // including strings with escapes and numbers with their original precision.
 
-var filterToken = regexp.MustCompile(`^(?:` + formula.PathToken + `|"(?:[^"\\]|\\.)*"|-?[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?|!=|<=|>=|[=()<>\[\],])`)
+var filterToken = regexp.MustCompile(`^(?:` + formula.PathToken + `|"(?:[^"\\]|\\.)*"|-?[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?|==|!=|<=|>=|[=()<>\[\],])`)
 
 var textOperators = map[string]string{
-	"=": "eq", "!=": "ne", ">": "gt", ">=": "gte", "<": "lt", "<=": "lte",
+	"==": "eq", "=": "eq", "!=": "ne", ">": "gt", ">=": "gte", "<": "lt", "<=": "lte",
 	"contains": "contains", "startswith": "startsWith", "has": "has",
 	"oneof": "oneOf", "notoneof": "notOneOf", "notcontains": "notContains",
 }
@@ -105,21 +106,31 @@ func (p *filterText) parse(level, depth int) (map[string]any, error) {
 		return nil, records.ErrInvalid
 	}
 	p.advance()
-	v, err := p.operand()
+	// Object keys start with an uppercase letter, unlike attribute paths.
+	// Keep ordinary text literals JSON-quoted.
+	leaf := field[strings.LastIndexByte(field, '.')+1:]
+	types := metadata.IsDiscriminatorKey(leaf)
+	v, err := p.operand(types)
 	if err != nil {
 		return nil, err
 	}
 	return map[string]any{"op": op, "field": field, "value": v}, nil
 }
 
-func (p *filterText) operand() (any, error) {
+func (p *filterText) operand(types bool) (any, error) {
+	literal := func(token string) (any, error) {
+		if types && metadata.ValidObjectKey(token) {
+			return token, nil
+		}
+		return jsonutil.ParseValue([]byte(token))
+	}
 	if p.take("[") {
 		list := []any{}
 		if p.take("]") {
 			return list, nil
 		}
 		for {
-			item, err := jsonutil.ParseValue([]byte(p.token))
+			item, err := literal(p.token)
 			if err != nil || item == nil || len(list) >= maxLiteralItems {
 				return nil, records.ErrInvalid
 			}
@@ -141,5 +152,5 @@ func (p *filterText) operand() (any, error) {
 	if token != "true" && token != "false" && token != "null" && validPath(token) {
 		return map[string]any{"field": token}, nil
 	}
-	return jsonutil.ParseValue([]byte(token))
+	return literal(token)
 }

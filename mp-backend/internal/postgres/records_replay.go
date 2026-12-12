@@ -30,7 +30,7 @@ func reconcileRecordReplays(ctx context.Context, tx pgx.Tx) error {
     replay_key varchar(128) NOT NULL,
     fingerprint bytea NOT NULL CHECK(octet_length(fingerprint)=32),
     catalog_digest text, acl_revision bigint, actor_kind text CHECK(actor_kind IN ('user','administrator','api')),
-    status smallint CHECK(status IN (200,201,204)), body bytea,
+    status smallint CONSTRAINT record_response_status CHECK(status IN (200,201,202,204)), body bytea,
     PRIMARY KEY (actor,replay_key));
   ALTER TABLE `+accountRegistration+` ADD COLUMN record_replay_store oid;
   UPDATE `+accountRegistration+` SET record_replay_store='`+recordReplays+`'::regclass::oid WHERE singleton;
@@ -45,6 +45,17 @@ func reconcileRecordReplays(ctx context.Context, tx pgx.Tx) error {
 	}
 	if !accepted {
 		return errors.New("record command replay storage was lost or replaced")
+	}
+	// Earlier installations allowed only synchronous and job creation receipts.
+	var upgraded bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT FROM pg_catalog.pg_constraint
+ WHERE conrelid=$1::regclass AND conname='record_response_status')`, recordReplays).Scan(&upgraded); err != nil {
+		return err
+	}
+	if !upgraded {
+		_, err := tx.Exec(ctx, `ALTER TABLE `+recordReplays+` DROP CONSTRAINT command_replays_status_check,
+ ADD CONSTRAINT record_response_status CHECK(status IN (200,201,202,204))`)
+		return err
 	}
 	return nil
 }
@@ -75,11 +86,16 @@ func (r *RecordRepository) ReplayDraft(ctx context.Context, p iam.Principal, ref
 func (r *RecordRepository) replayRecord(ctx context.Context, p iam.Principal, cmd records.ReplayCommand, execute records.Mutation) (records.MutationResponse, drafts.Outcome, error) {
 	var result records.MutationResponse
 	outcome := drafts.RolledBack
+	var retriedUpsert bool
 	err := retryRecordTransaction(ctx, r.retryCounter(cmd.Object), func(preferIndexes bool) error {
 		var readyToCommit bool
 		err := r.runOnce(ctx, p, preferIndexes, func(t *recordTx) error {
 			var err error
+			t.retriedUpsert = retriedUpsert
 			result, err = t.replay(cmd, execute)
+			if errors.Is(err, errUpsertRace) {
+				retriedUpsert = true
+			}
 			readyToCommit = err == nil
 			return err
 		})
@@ -117,7 +133,11 @@ func replayFailureOutcome(readyToCommit bool, err error) drafts.Outcome {
 func (t *recordTx) replay(cmd records.ReplayCommand, execute records.Mutation) (records.MutationResponse, error) {
 	ctx := t.ctx
 	var result records.MutationResponse
-	if err := t.allow(cmd.Object, cmd.Action); err != nil {
+	if cmd.Action == "upsert" {
+		if err := t.allowUpsert(cmd.Object); err != nil {
+			return records.MutationResponse{}, err
+		}
+	} else if err := t.allow(cmd.Object, cmd.Action); err != nil {
 		return records.MutationResponse{}, err
 	}
 	if cmd.ReadRequired {

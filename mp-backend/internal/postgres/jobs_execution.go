@@ -161,6 +161,9 @@ func finishReservedJobTx(ctx context.Context, tx pgx.Tx, j jobs.Job, step jobs.S
 		return jobError(err)
 	}
 	if step.Done {
+		if j.Kind == BatchJobKind {
+			return discardBatch(ctx, tx, j.ID)
+		}
 		return discardTerminalImport(ctx, tx, j.ID)
 	}
 	return nil
@@ -209,6 +212,9 @@ func (r *JobRepository) Fail(ctx context.Context, j jobs.Job, delay time.Duratio
 			return jobs.ErrLeaseLost
 		}
 		if terminal {
+			if j.Kind == BatchJobKind {
+				return discardBatch(ctx, tx, j.ID)
+			}
 			return discardTerminalImport(ctx, tx, j.ID)
 		}
 		return nil
