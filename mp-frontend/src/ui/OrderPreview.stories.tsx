@@ -4,7 +4,7 @@ import { useState } from 'react'
 import { fonts } from './preview-fonts'
 import './preview-fonts.css'
 import {
-  classes, controls, gaps, roles, sizeLabel, sizes, useTypePreview, type Size,
+  classes, controls, gaps, lowercaseAxis, roles, sizeLabel, sizes, useTypePreview, type Size,
 } from './type-preview'
 import type { TextRole } from './typography'
 
@@ -53,6 +53,23 @@ function Matrix({ preview, dark, close }: { preview: Preview; dark: boolean; clo
         <button aria-label={t('hidePanel')} className="ms-auto shrink-0 cursor-pointer rounded p-1 hover:bg-current/10"
           onClick={close}><IconX size={18} /></button>
       </header>
+      {preview.lowercaseHeight !== undefined && (
+        <div className="flex items-center gap-2 px-3 pb-2 text-xs tabular-nums">
+          <label htmlFor="order-ytlc" className="shrink-0">
+            <span className="hidden sm:inline">{t('lowercaseHeight')} · </span>YTLC
+          </label>
+          <input id="order-ytlc" type="range" className="min-w-0 flex-1 cursor-pointer accent-blue-600"
+            aria-label={t('lowercaseHeight') + ' (YTLC)'}
+            min={lowercaseAxis.min} max={lowercaseAxis.max} step={1} value={preview.lowercaseHeight}
+            onChange={event => preview.changeHeight(event.target.valueAsNumber)} />
+          <output htmlFor="order-ytlc" className="font-semibold">{preview.lowercaseHeight}</output>
+          {[lowercaseAxis.min, lowercaseAxis.default, lowercaseAxis.max].map(value => (
+            <button key={value} aria-pressed={value === preview.lowercaseHeight}
+              className="cursor-pointer rounded border border-current/20 px-1.5 py-1 hover:bg-blue-500/10 aria-pressed:bg-blue-600 aria-pressed:text-white"
+              onClick={() => preview.changeHeight(value)}>{value}</button>
+          ))}
+        </div>
+      )}
       <div className="min-h-0 overflow-auto overscroll-contain">
         <table className="w-full min-w-[560px] table-fixed text-left text-xs">
           <thead className={`sticky top-0 z-10 ${head}`}>
@@ -130,7 +147,10 @@ function OrderPreview({ locale }: { locale: 'ru' | 'en' }) {
             {t(dark ? 'light' : 'dark')}
           </button>
         </header>
-        <main className={`@container grid wrap-anywhere ${font} ${gaps[gap]}`}>
+        <main className={`@container grid wrap-anywhere ${font} ${gaps[gap]}`}
+          style={preview.lowercaseHeight === undefined ? undefined : {
+            fontVariationSettings: `"YTLC" ${preview.lowercaseHeight}`,
+          }}>
           <div className="flex flex-wrap items-center gap-3">
             <h1 className={text('h1')}>{t('order')}</h1>
             <span className={`${text('small')} rounded-full bg-teal-500/15 px-3 py-1 ${dark ? 'text-teal-300' : 'text-teal-800'}`}>

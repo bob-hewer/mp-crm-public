@@ -35,6 +35,7 @@ export function classes(role: Role, value: PreviewStyle) {
 export const roles = Object.keys(initial) as Role[]
 export const defaultGap = 16
 const defaultFamily = 'Nunito Sans'
+export const lowercaseAxis = { family: 'Nunito Sans', min: 440, default: 500, max: 540 } as const
 
 function options(map: object) {
   return Object.keys(map).map(Number).sort((a, b) => a - b)
@@ -51,13 +52,15 @@ export const controlNames = Object.keys(controls) as (keyof typeof controls)[]
 
 export function useTypePreview(locale: 'ru' | 'en') {
   const [family, setFamily] = useState(defaultFamily)
+  const [height, setHeight] = useState<number>(lowercaseAxis.default)
+  const lowercaseHeight = family === lowercaseAxis.family ? height : undefined
   const i18n = useMemo(() => setupI18n({ locale, messages: { en, ru: ru satisfies typeof en } }), [locale])
   const t = (id: keyof typeof en) => i18n._(id)
   const [draft, setDraft] = useState<Record<Role, PreviewStyle>>(initial)
   const [gap, setGap] = useState<keyof typeof gaps>(defaultGap)
   const [copyState, setCopyState] = useState<'copy' | 'copied' | 'manual'>('copy')
   const settings = [
-    `${family} · ${gaps[gap]}`,
+    [family, gaps[gap], lowercaseHeight && `YTLC ${lowercaseHeight}`].filter(Boolean).join(' · '),
     ...roles.map(role => `${role} (${draft[role].size}): ${classes(role, draft[role])}`),
   ].join('\n')
 
@@ -87,6 +90,7 @@ export function useTypePreview(locale: 'ru' | 'en') {
     setCopyState('copy')
     setDraft(initial)
     setFamily(defaultFamily)
+    setHeight(lowercaseAxis.default)
     setGap(defaultGap)
   }
 
@@ -95,5 +99,13 @@ export function useTypePreview(locale: 'ru' | 'en') {
     setCopyState('copy')
   }
 
-  return { t, label, draft, gap, changeGap, family, changeFamily, update, reset, settings, copySettings, copyState }
+  function changeHeight(value: number) {
+    setHeight(value)
+    setCopyState('copy')
+  }
+
+  return {
+    t, label, draft, gap, changeGap, family, changeFamily, lowercaseHeight, changeHeight,
+    update, reset, settings, copySettings, copyState,
+  }
 }

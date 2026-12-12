@@ -1,6 +1,4 @@
 @import "tailwindcss";
-@import "@fontsource-variable/nunito-sans";
-@import "@fontsource-variable/nunito-sans/wght-italic.css";
 
 @theme {
   --font-sans: "Nunito Sans Variable", ui-sans-serif, system-ui, sans-serif;

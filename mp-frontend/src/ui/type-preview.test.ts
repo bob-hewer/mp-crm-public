@@ -5,7 +5,7 @@ import { useTypePreview } from './type-preview'
 it('exports independent role edits with global preview settings and resets them together', () => {
   const { result } = renderHook(() => useTypePreview('ru'))
   const original = result.current.settings
-  expect(original.split('\n')[0]).toBe('Nunito Sans · gap-y-4')
+  expect(original.split('\n')[0]).toBe('Nunito Sans · gap-y-4 · YTLC 500')
   act(() => {
     result.current.changeFamily('Onest')
     result.current.changeGap('8')
@@ -20,4 +20,17 @@ it('exports independent role edits with global preview settings and resets them 
   expect(settings).toContain('em (md): text-base font-light leading-tight tracking-normal')
   act(() => result.current.reset())
   expect(result.current.settings).toBe(original)
+})
+
+it('keeps lowercase height specific to Nunito Sans until reset', () => {
+  const { result } = renderHook(() => useTypePreview('ru'))
+  act(() => result.current.changeHeight(523))
+  expect(result.current.settings).toContain('YTLC 523')
+  act(() => result.current.changeFamily('Rubik'))
+  expect(result.current.lowercaseHeight).toBeUndefined()
+  expect(result.current.settings).not.toContain('YTLC')
+  act(() => result.current.changeFamily('Nunito Sans'))
+  expect(result.current.lowercaseHeight).toBe(523)
+  act(() => result.current.reset())
+  expect(result.current.lowercaseHeight).toBe(500)
 })
