@@ -1,5 +1,7 @@
 {
   "inputs": {
+    "parentType": {"kind":"objectType","data":"Order"},
+    "linksParentTypes": {"kind":"objectType[]","data":["Project","Payment"]},
     "title": {"kind":"text","data":"Alpha"},
     "enabled": {"kind":"boolean","data":true},
     "days": {"kind":"date[]","data":["2026-03-26",null,"2026-01-19"]},
@@ -16,6 +18,9 @@
     "emptyDeals.price": {"kind":"decimal[]","data":[]}
   },
   "cases": [
+    {"filter":{"field":"parentType","op":"oneOf","value":["Order","Payment"]},"expected":"true"},
+    {"filter":{"field":"linksParentTypes","op":"contains","value":"Payment"},"expected":"true"},
+    {"filter":{"field":"parentType","op":"notOneOf","value":{"field":"linksParentTypes"}},"expected":"true"},
     {"filter":{"expr":"{title}","op":"contains","value":"pH"},"expected":"true"},
     {"filter":{"expr":"{enabled}","op":"eq","value":false},"expected":"false"},
     {"filter":{"expr":"MAX({days})","op":"lt","value":{"field":"end"}},"expected":"true"},

@@ -34,3 +34,24 @@ func TestSharedOptionTransitionsRetainStoredKeys(t *testing.T) {
 		}
 	}
 }
+
+func TestEmptySharedCatalogTransitions(t *testing.T) {
+	catalogs := func(raw string) map[string]json.RawMessage {
+		return map[string]json.RawMessage{"optionCatalogs": json.RawMessage(raw)}
+	}
+	old := catalogs(`{"stage":[],"color":["red"]}`)
+	for _, tc := range []struct {
+		next    string
+		allowed bool
+	}{
+		{`{"stage":["won"],"color":["red"]}`, true},
+		{`{"stage":[],"color":["red"],"extra":[]}`, true},
+		{`{"stage":[],"color":["red","blue"]}`, true},
+		{`{"color":["red"]}`, false},
+		{`{"stage":["won"],"color":[]}`, false},
+	} {
+		if err := stableSettings("Deal", "", old, catalogs(tc.next), nil); (err == nil) != tc.allowed {
+			t.Errorf("%s: %v", tc.next, err)
+		}
+	}
+}

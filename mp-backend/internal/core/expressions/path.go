@@ -1,6 +1,9 @@
 package expressions
 
 import (
+	"slices"
+	"strings"
+
 	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
 )
@@ -12,7 +15,30 @@ func QueryEnabled(f metadata.Field, operation string) bool {
 	return metadata.QueryEnabled(f, operation)
 }
 
-// ResolvePath follows only single, fixed-type endpoints. A collection
+// ValidateObjectTypes checks literals against the relation, even inside
+// persisted conditions. Caller-specific access is checked during execution.
+func ValidateObjectTypes(cat *metadata.Catalog, path Path, raw any) error {
+	if path.Projection != nil {
+		path = *path.Projection
+	}
+	if raw == nil || strings.TrimSuffix(path.Kind, "[]") != "objectType" {
+		return nil
+	}
+	targets := cat.RelationTargets(path.Object, path.Attribute.Field)
+	items, ok := raw.([]any)
+	if !ok {
+		items = []any{raw}
+	}
+	for _, value := range items {
+		key, ok := value.(string)
+		if !ok || !slices.Contains(targets, key) || !cat.ObjectUse(key).Filterable {
+			return records.ErrInvalid
+		}
+	}
+	return nil
+}
+
+// ResolvePath follows single endpoints, with explicit polymorphic targets. A collection
 // needs an explicit quantifier or reduction to produce a scalar.
 func ResolvePath(cat *metadata.Catalog, object, path string) (Path, error) {
 	return resolve(cat, object, path, false)

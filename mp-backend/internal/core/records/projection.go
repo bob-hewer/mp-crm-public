@@ -3,7 +3,6 @@ package records
 import (
 	"encoding/json"
 	"fmt"
-	"maps"
 	"math"
 	"regexp"
 	"slices"
@@ -90,7 +89,7 @@ func (p *Projector) ProjectFields(object string, loaded AuthorizedValues, visibl
 		return nil, fmt.Errorf("unknown object %q", object)
 	}
 	out := make(map[string]any, len(loaded))
-	for _, key := range slices.Sorted(maps.Keys(loaded)) {
+	for key, items := range loaded {
 		binding := fields[key]
 		if binding == nil || !binding.visible || len(binding.attributes) == 0 {
 			return nil, fmt.Errorf("field %q on object %q is unavailable for projection", key, object)
@@ -98,7 +97,7 @@ func (p *Projector) ProjectFields(object string, loaded AuthorizedValues, visibl
 		if visible != nil && !slices.ContainsFunc(binding.attributes, func(a metadata.Attribute) bool { return visible(key, a.Key) }) {
 			continue
 		}
-		if err := binding.project(key, loaded[key], out, visible); err != nil {
+		if err := binding.project(key, items, out, visible); err != nil {
 			return nil, fmt.Errorf("field %s.%s: %w", object, key, err)
 		}
 	}

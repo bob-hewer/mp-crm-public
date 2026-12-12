@@ -125,11 +125,31 @@ func (cat *Catalog) resolveFieldPath(object, path string, collection bool, compu
 			return result, nil
 		}
 	}
+	// These reserved discriminator names are shorthand for the field parent.
+	if computed == nil && (key == "parentType" || key == "parentTypes") {
+		if b, ok := cat.RelationBinding(object, "parent"); ok && b.TargetObject == "" {
+			key = "parentParent" + strings.TrimPrefix(key, "parent")
+		}
+	}
 	for _, a := range cat.attributes[object] {
 		if a.Key != key {
 			continue
 		}
 		f, ft, ok := cat.RecordField(object, a.Field)
+		if ok && computed == nil && a.Role == "type" && a.Storage == "reference" && (ft.Relation == "parent" || ft.Relation == "parents") {
+			if !QueryEnabled(f, "filter") || collection != (ft.Relation == "parents") || len(parts) > formula.MaxHops {
+				break
+			}
+			// Resolving the discriminator reads the target identity. It counts
+			// as a hop and uses both the ID and type attribute permissions.
+			a.Kind = "objectType"
+			part.Object, part.Attribute, part.Kind = object, a, a.Kind
+			result.Kind = part.Kind
+			if collection || result.Projection != nil {
+				result.Kind += "[]"
+			}
+			return result, nil
+		}
 		if !ok || ft.Collection != collection || (computed != nil && collection && len(ft.Attributes) != 1) || ft.Relation != "" || a.Kind == "json" {
 			break
 		}

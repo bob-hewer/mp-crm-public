@@ -6,12 +6,19 @@ import (
 	"errors"
 
 	"mpcrm/internal/core/access"
+	"mpcrm/internal/core/metadata"
 )
 
 var ErrQueryTooLarge = errors.New("record exceeds the query page budget")
 
 // QueryScalar validates a comparison operand with the same representation as a stored value.
-func QueryScalar(kind string, value any) (any, bool) { return scalar(kind, value) }
+func QueryScalar(kind string, value any) (any, bool) {
+	if kind == "objectType" && value != nil {
+		key, ok := value.(string)
+		return key, ok && metadata.ValidObjectKey(key)
+	}
+	return scalar(kind, value)
+}
 
 type QuerySort struct {
 	Field string `json:"field"`

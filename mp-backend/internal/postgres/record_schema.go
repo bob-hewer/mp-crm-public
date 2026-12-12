@@ -139,6 +139,18 @@ func (t *recordTx) describeRecordField(object, key string, attrs []metadata.Attr
 			}
 			if err == nil {
 				if ft.Relation != "" {
+					if a.Role == "type" && metadata.QueryEnabled(f, "filter") {
+						if path, err := t.cat.QueryPath(object, a.Key, out.Multiple); err == nil {
+							for _, target := range out.Targets {
+								if t.cat.ObjectUse(target).Filterable {
+									info.FilterTargets = append(info.FilterTargets, target)
+								}
+							}
+							if len(info.FilterTargets) > 0 {
+								info.Operators = fieldOperators(path.Kind)
+							}
+						}
+					}
 					if a.Role == "id" && metadata.QueryEnabled(f, "filter") {
 						info.Operators = []string{"has"}
 					}

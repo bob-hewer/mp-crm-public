@@ -13,6 +13,23 @@ func (r *RecordRepository) CanOpenDraft(ctx context.Context, p iam.Principal, ob
 	return r.run(ctx, p, func(t *recordTx) error { return t.allow(object, "create") })
 }
 
+// Rule states and query substitutions evaluate a detached copy. As in a
+// single-field preview, unrelated invalid edits must not block evaluation.
+// Field diagnostics belong to preview and save, after authorization.
+func (t *recordTx) normalizedDraftGraph(root records.Node, related []records.Node) (*records.Graph, error) {
+	g, err := records.CommandGraph(t.cat, root, related)
+	if err != nil {
+		return nil, err
+	}
+	for _, rec := range g.Records() {
+		_, err := t.decoder.NormalizeDraftRecord(t.actor, rec)
+		if err != nil && (!errors.Is(err, records.ErrInvalid) || len(records.ValidationIssues(err)) == 0) {
+			return nil, err
+		}
+	}
+	return g, nil
+}
+
 // PreviewDraft reads the current publication and live constraints without
 // inserting identities, executing save rules or reserving unique values.
 // The selected map is keyed by submitted wire attributes. The rest of the
@@ -130,7 +147,7 @@ func (t *recordTx) previewDraftNode(rec *records.Record, selected map[string]any
 	if err := t.checkFields(ref.Object, t.decisions[ref.Object], action, proposed, written); err != nil {
 		return records.Input{}, nil, nil, err
 	}
-	in, err := t.decoder.DecodeDraftValues(t.actor, ref, raw, rec.IsDraft())
+	in, err := t.decoder.NormalizeDraftRecord(t.actor, rec)
 	if err != nil {
 		detail := records.ValidationIssues(err)
 		if !errors.Is(err, records.ErrInvalid) || len(detail) == 0 {

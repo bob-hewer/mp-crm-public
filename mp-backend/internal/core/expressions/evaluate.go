@@ -186,8 +186,13 @@ func membership(kind string, scalar, collection any, negative bool) (Truth, erro
 	found := false
 	test := func(item any) error {
 		value, ok := records.QueryScalar(kind, item)
-		if !ok || value == nil {
+		if !ok {
 			return records.ErrInvalid
+		}
+		// A projected list can include a readable blank. It contributes
+		// to COUNTBLANK but never matches an equality test in SQL.
+		if value == nil {
+			return nil
 		}
 		if needle != nil && compare(kind, needle, value) == 0 {
 			found = true

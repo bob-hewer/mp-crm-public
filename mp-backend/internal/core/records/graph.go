@@ -203,6 +203,22 @@ func (g *Graph) Clone() *Graph {
 	return other
 }
 
+// NormalizeDraftRecord applies the write codecs to a private evaluation graph.
+// Keep invalid and incomplete edits intact so preview can report diagnostics
+// for just the selected fields. Links are already decoded by the graph.
+func (d *CommandDecoder) NormalizeDraftRecord(p access.Principal, r *Record) (Input, error) {
+	if d.catalog.Digest() != r.catalog.Digest() {
+		return Input{}, ErrConflict
+	}
+	in, err := d.DecodeDraftValues(p, r.ref, r.assigned, r.IsDraft())
+	if len(in.Columns) != 0 {
+		if assignErr := r.Assign(in.Columns); assignErr != nil {
+			return Input{}, assignErr
+		}
+	}
+	return in, err
+}
+
 // Validate evaluates the shared field codecs for the supplied graph. Required
 // inverse membership can depend on stored rows and is finalized in the transaction.
 func (g *Graph) Validate(p access.Principal) (map[Ref]Input, error) {

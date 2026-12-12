@@ -69,7 +69,7 @@ func (c *filterCompiler) collection(n *expressions.Node) (string, bool, error) {
 			list, err = c.listInput(n.Source, true)
 		default:
 			var normalized any
-			normalized, err = expressions.Literal(n.Op, item.kind, n.Value)
+			normalized, err = c.literal(n, item.kind)
 			if err != nil {
 				return "", true, err
 			}
@@ -99,7 +99,7 @@ func (c *filterCompiler) collection(n *expressions.Node) (string, bool, error) {
 			item, err = c.scalarInput(n.Source, true)
 		default:
 			var normalized any
-			normalized, err = expressions.Literal(n.Op, list.kind, n.Value)
+			normalized, err = c.literal(n, list.kind)
 			if err != nil {
 				return "", true, err
 			}
@@ -174,7 +174,7 @@ func (c *filterCompiler) listField(key string) (queryList, error) {
 }
 
 // Preserve typed equality, including differently formatted decimal strings.
-var elementCast = map[string]string{"integer": "bigint", "decimal": "numeric", "date": "date", "datetime": "timestamptz", "text": "text", "boolean": "boolean", "uuid": "uuid"}
+var elementCast = map[string]string{"objectType": "text", "integer": "bigint", "decimal": "numeric", "date": "date", "datetime": "timestamptz", "text": "text", "boolean": "boolean", "uuid": "uuid"}
 
 func (c *filterCompiler) includes(list queryList, item operand) (string, error) {
 	if list.object != "" {
@@ -184,7 +184,7 @@ func (c *filterCompiler) includes(list queryList, item operand) (string, error) 
 	if err != nil {
 		return "", err
 	}
-	if item.kind == "text" && list.role == "" {
+	if (item.kind == "text" || item.kind == "objectType") && list.role == "" {
 		// The JSONB existence operator checks whole strings in a top-level array.
 		return "COALESCE((" + list.sql + ") ? (" + item.sql + ")::text,FALSE)", nil
 	}
@@ -239,6 +239,17 @@ func (c *filterCompiler) memberOfLink(list queryList, needle string) (string, er
 
 func (c *filterCompiler) linkRows(list queryList) (string, error) {
 	t := c.tx
+	if list.kind == "objectType[]" && list.projection == nil {
+		c.memberJoins++
+		if len(c.joins)+c.memberJoins > maxQueryJoins {
+			return "", records.ErrInvalid
+		}
+		visible, err := t.visibleObjectTypes(list.object, list.field, c.args)
+		if err != nil {
+			return "", err
+		}
+		return "SELECT v.object_key AS value FROM " + edgeTable(list.object, list.field) + " e JOIN (" + visible + ") v ON v.id=e.target_id WHERE e.source_id=" + list.alias + ".id", nil
+	}
 	b, ok := t.cat.RelationBinding(list.object, list.field)
 	target := b.TargetObject
 	if target == "" {
@@ -256,6 +267,9 @@ func (c *filterCompiler) linkRows(list queryList) (string, error) {
 	c.memberJoins++
 	if list.projection != nil {
 		c.memberJoins += len(list.projection.Steps)
+		if list.projection.Kind == "objectType" {
+			c.memberJoins++
+		}
 	}
 	if len(c.joins)+c.memberJoins > maxQueryJoins {
 		return "", records.ErrInvalid

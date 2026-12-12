@@ -26,6 +26,8 @@ Factory policies must independently control whether an object or field appears i
 
 An object's eligibility for navigation, relations, manual relation configuration, filters and calculations must be independently configurable. In particular, administrators may choose User as a relation target even though User cannot appear in the navigation menu. System-managed task relationships must remain possible while the task object is excluded from manual target selection. The [Go metadata contract](architecture/GO_METADATA.md) describes the implemented scope and the separate record-access boundary.
 
+Users must be able to [filter a polymorphic link by object type](architecture/QUERY_FILTERS_GO.md#filter-by-object-type) without choosing a specific record. Both APIs must offer the permitted object keys for that link. With the same permissions and inputs, relation selection, draft validation and save must agree on type conditions and normalized values.
+
 ### Computed fields
 
 Expression, Lookup and Rollup use a common calculation engine. Saving a field must infer its result type from its definition, even when no records exist. A virtual field reflects current inputs on every read. Its result type can change without migrating a column. The record editor must be able to preview it locally from authorized data, including unsaved edits. Both record APIs must return the server result.

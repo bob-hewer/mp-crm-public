@@ -23,7 +23,7 @@ func (r *RecordRepository) DraftRuleStates(ctx context.Context, p iam.Principal,
 		return nil, nil
 	}
 	err := r.run(ctx, p, func(t *recordTx) error {
-		g, err := records.CommandGraph(t.cat, root, related)
+		g, err := t.normalizedDraftGraph(root, related)
 		if err != nil {
 			return err
 		}

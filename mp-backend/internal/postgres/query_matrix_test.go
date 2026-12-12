@@ -240,6 +240,39 @@ func (tr *wideQueryTrace) TraceQueryEnd(ctx context.Context, _ *pgx.Conn, _ pgx.
 	}
 }
 
+// Keep instrumentation in the opt-in fixture. The repository interval
+// includes pgx, projection, byte accounting and transaction completion.
+// v1 encodes the whole page between WriteHeader and its first Write.
+type wideRepository struct {
+	*RecordRepository
+	queryNS atomic.Int64
+}
+
+func (r *wideRepository) Query(ctx context.Context, p iam.Principal, object string, q records.Query) (records.QueryPage, error) {
+	started := time.Now()
+	page, err := r.RecordRepository.Query(ctx, p, object, q)
+	r.queryNS.Add(time.Since(started).Nanoseconds())
+	return page, err
+}
+
+type wideResponse struct {
+	http.ResponseWriter
+	start    time.Time
+	encodeNS *atomic.Int64
+}
+
+func (w *wideResponse) WriteHeader(status int) {
+	w.ResponseWriter.WriteHeader(status)
+	w.start = time.Now()
+}
+func (w *wideResponse) Write(data []byte) (int, error) {
+	if !w.start.IsZero() {
+		w.encodeNS.Add(time.Since(w.start).Nanoseconds())
+		w.start = time.Time{}
+	}
+	return w.ResponseWriter.Write(data)
+}
+
 type wideSample struct {
 	ttfb, elapsed time.Duration
 	body          []byte
@@ -255,8 +288,12 @@ func (data wideQueryData) measure(t *testing.T, clients int, scenario wideScenar
 	}
 	defer pool.Close()
 	db := &Service{sessionPool: pool}
-	handler := v1.NewRecordRouter(db.Accounts(), &recordhttp.Handler{Repository: db.Records(data.repo.snapshot), Snapshot: data.repo.snapshot})
-	server := httptest.NewServer(handler)
+	repo := &wideRepository{RecordRepository: db.Records(data.repo.snapshot)}
+	var encodeNS atomic.Int64
+	handler := v1.NewRecordRouter(db.Accounts(), &recordhttp.Handler{Repository: repo, Snapshot: data.repo.snapshot})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		handler.ServeHTTP(&wideResponse{ResponseWriter: w, encodeNS: &encodeNS}, req)
+	}))
 	defer server.Close()
 	client := server.Client()
 	client.Timeout = 30 * time.Second
@@ -268,6 +305,8 @@ func (data wideQueryData) measure(t *testing.T, clients int, scenario wideScenar
 	}{{"cold", clients}, {"warm", 20}} {
 		samples := make([]wideSample, phase.requests)
 		var before, after runtime.MemStats
+		repo.queryNS.Store(0)
+		encodeNS.Store(0)
 		trace.queries.Store(0)
 		trace.pgxNS.Store(0)
 		trace.linksNS.Store(0)
@@ -333,10 +372,10 @@ func (data wideQueryData) measure(t *testing.T, clients int, scenario wideScenar
 		slices.Sort(times)
 		n := len(samples)
 		avg := func(d time.Duration) time.Duration { return (d / time.Duration(n)).Round(time.Microsecond) }
-		t.Logf("%s n=%d sql/op=%.1f pgx=%s links=%s jsonDecode=%s jsonEncode=%s ttfb=%s http50=%s http95=%s bodyB=%d allocB=%d allocs=%d rssKiB=%s",
+		t.Logf("%s n=%d sql/op=%.1f pgx=%s links=%s repository=%s serverEncode=%s jsonDecode=%s jsonEncode=%s ttfb=%s http50=%s http95=%s bodyB=%d allocB=%d allocs=%d rssKiB=%s",
 			phase.name, n, float64(trace.queries.Load())/float64(n),
 			avg(time.Duration(trace.pgxNS.Load())), avg(time.Duration(trace.linksNS.Load())),
-			avg(decode), avg(encode), avg(ttfb), times[(n-1)/2], times[(95*n-1)/100],
+			avg(time.Duration(repo.queryNS.Load())), avg(time.Duration(encodeNS.Load())), avg(decode), avg(encode), avg(ttfb), times[(n-1)/2], times[(95*n-1)/100],
 			bytes/n, (after.TotalAlloc-before.TotalAlloc)/uint64(n), (after.Mallocs-before.Mallocs)/uint64(n), rss)
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"reflect"
+	"regexp"
 	"testing"
 )
 
@@ -206,6 +207,27 @@ func TestExpressionFunctionContract(t *testing.T) {
 			t.Fatal(bound)
 		}
 	}
+}
+
+func TestOpenAPIParentFilters(t *testing.T) {
+	schemas := objectAt(t, openAPI(t), "components", "schemas")
+	if objectAt(t, schemas, "RecordAttributeDescription", "properties", "filterTargets", "items")["type"] != "string" {
+		t.Fatal("missing filter targets")
+	}
+	for _, raw := range objectAt(t, schemas, "QueryFilter")["oneOf"].([]any) {
+		v := raw.(map[string]any)
+		if v["if"] == nil || objectAt(t, v, "if", "properties", "op")["const"] != "has" {
+			continue
+		}
+		pattern := regexp.MustCompile(objectAt(t, v, "then", "properties", "field")["pattern"].(string))
+		for field, ok := range map[string]bool{"owner": true, "owner:Person": true, "owner:person": false, "owner:": false, "owner:Person.name": false, "owner:Person:Team": false} {
+			if pattern.MatchString(field) != ok {
+				t.Errorf("has pattern for %s", field)
+			}
+		}
+		return
+	}
+	t.Fatal("missing has constraint")
 }
 
 func TestOpenAPICardAndCandidateContracts(t *testing.T) {

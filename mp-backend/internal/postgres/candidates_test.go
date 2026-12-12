@@ -6,8 +6,10 @@ import (
 	"testing"
 	"testing/fstest"
 
+	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
 	"mpcrm/internal/iam"
+	"mpcrm/resources"
 )
 
 func TestCandidateQueryHonorsFilterSourceAndCursor(t *testing.T) {
@@ -116,10 +118,24 @@ func TestCandidateInverseFiltersAndOneToOne(t *testing.T) {
 
 func TestContactTupleQueryAndSharedChoices(t *testing.T) {
 	ctx := t.Context()
-	repo, _, p := recordFixture(t, fstest.MapFS{
-		"definition/objects/Lead.json": {Data: []byte(`{"settings":{"optionCatalogs":{"7fe7314b-e496-45d2-8b2f-b60e445db0d1":["direct",{"key":"legacy","label":"Legacy","active":false}]}}}`)},
+	catalog := func(choices string) *fstest.MapFile {
+		return &fstest.MapFile{Data: []byte(`{"settings":{"optionCatalogs":{"7fe7314b-e496-45d2-8b2f-b60e445db0d1":` + choices + `}}}`)}
+	}
+	files := fstest.MapFS{
+		"definition/objects/Lead.json": catalog("[]"),
 		"definition/objects/Deal.json": {Data: []byte(`{"fields":{"channel":{"type":"enum","settings":{"optionSource":{"kind":"catalog","catalogId":"7fe7314b-e496-45d2-8b2f-b60e445db0d1"}}},"office":{"type":"contact"},"contacts":{"type":"multi_contact"}}}`)},
-	})
+	}
+	repo, _, p := aclRecordFixture(t, files)
+	files["definition/objects/Lead.json"] = catalog(`["direct",{"key":"legacy","label":"Legacy","active":false}]`)
+	next, err := metadata.Load(resources.Factory(), files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = repo.service.PublishCatalog(ctx, next, false); err != nil {
+		t.Fatal(err)
+	}
+	repo.catalog = next
+	repo.service.PrepareRecordModel(next)
 	schema, err := repo.RecordSchema(ctx, p, "Deal")
 	if err != nil {
 		t.Fatal(err)
@@ -176,6 +192,9 @@ func TestInversePickerUsesTargetMutationScopes(t *testing.T) {
 	}
 	role := create("Role", map[string]any{"key": "seller", "name": "Seller", "users": []any{map[string]any{"id": actor.SubjectID}}})
 	team := create("Team", map[string]any{"name": "Sales"})
+	otherTeam := create("Team", map[string]any{"name": "Support"})
+	busy := create("Ticket", map[string]any{"name": "Busy", "ownerId": actor.SubjectID, "teamId": otherTeam.ID})
+	kept := create("Ticket", map[string]any{"name": "Kept", "ownerId": actor.SubjectID, "teamId": team.ID})
 	mine := create("Ticket", map[string]any{"name": "Mine", "ownerId": actor.SubjectID})
 	create("Ticket", map[string]any{"name": "Other", "ownerId": p.SubjectID})
 	grant := func(action, scope string) records.RoleGrant {
@@ -196,8 +215,33 @@ func TestInversePickerUsesTargetMutationScopes(t *testing.T) {
 	if err := repo.publishACL(ctx, p, "Ticket", policy); err != nil {
 		t.Fatal(err)
 	}
-	page, err := repo.Query(ctx, actor, "Ticket", q)
-	if err != nil || len(page.Items) != 1 || page.Items[0].ID != mine.ID || page.Total == nil || *page.Total != 1 {
+	q.Sort = []records.QuerySort{{Field: "name"}}
+	q.Limit = 1
+	for _, want := range []string{kept.ID, mine.ID} {
+		page, err := repo.Query(ctx, actor, "Ticket", q)
+		if err != nil || len(page.Items) != 1 || page.Items[0].ID != want || page.Total == nil || *page.Total != 2 {
+			t.Fatal(page, err)
+		}
+		q.Cursor = page.NextCursor
+	}
+	if q.Cursor != "" {
+		t.Fatal("unexpected third page")
+	}
+	q.CountOnly = true
+	q.Search = "Busy"
+	if page, err := repo.Query(ctx, actor, "Ticket", q); err != nil || page.Total == nil || *page.Total != 0 {
+		t.Fatal(page, err)
+	}
+	// Both parents already own tickets. A non-unique FK can still point at
+	// either parent when changing it explicitly from the owning field.
+	direct := records.Query{CandidateField: "team", Source: &records.QuerySource{Object: "Ticket", ID: busy.ID}, CountOnly: true}
+	if page, err := repo.Query(ctx, p, "Team", direct); err != nil || page.Total == nil || *page.Total != 2 {
+		t.Fatal(page, err)
+	}
+	if _, err := repo.Update(ctx, p, "Ticket", busy.ID, records.Change{Version: busy.Version, Values: map[string]any{"teamId": team.ID}}); err != nil {
+		t.Fatal(err)
+	}
+	if page, err := repo.Query(ctx, actor, "Ticket", q); err != nil || page.Total == nil || *page.Total != 1 {
 		t.Fatal(page, err)
 	}
 }

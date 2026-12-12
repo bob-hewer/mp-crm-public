@@ -70,7 +70,9 @@ func (t *recordTx) candidateFilter(target string, q records.Query, plan *selecti
 			return "", err
 		}
 	}
-	if string(t.defs.Objects[b.OwnerObject].Fields[b.OwnerField].Settings["unique"]) == "true" && b.OwnerCardinality == "one" {
+	// An inverse picker cannot take a child from another parent. The owning
+	// field can explicitly move that child, subject to any unique FK.
+	if b.OwnerCardinality == "one" && (b.Reversed || string(t.defs.Objects[b.OwnerObject].Fields[b.OwnerField].Settings["unique"]) == "true") {
 		anchor := addArg(&plan.args, ref.ID) + "::uuid"
 		fk := attr(b.OwnerField + "Id")
 		if b.Reversed {

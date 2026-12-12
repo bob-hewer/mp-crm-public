@@ -57,6 +57,8 @@ Use all three generated attributes for a single contact. A collection uses role 
 
 The supported kinds are `email`, `phone` and `url`. Value length constraints apply after the corresponding scalar normalization. An unsupported kind reports `invalid_contact_kind`. A malformed collection value identifies its item and role, for example `/contacts/0/value`. Use the logical key `contacts` to project the field and the attribute `contactsValue` to test membership in the values.
 
+A shared list can start empty and receive its first key in a later publication under the same UUID. An empty shared list offers no choices. Adding an initial inline restriction to a previously unrestricted field follows the separate schema transition checks.
+
 A shared choice list has one authoring object and one installation-wide UUID. Define it once in the object's settings. A field in the same or another object can reference it. Here the defining object also uses it.
 
 ```json
@@ -186,5 +188,7 @@ For enum fields the repository checks new selections. A controlling field can ch
 The optional `onEnter` gate runs the related validation when the owner enters a matching state or is created in that state. An edit that leaves the gate true does not retrigger the check. Without the gate, every owner save validates the selection. Separately, `settings.filters` maps target object keys to condition arrays for candidate selection. Both directions of a newly established link must satisfy the configured filters. Existing links do not disappear when an input changes.
 
 [Graph validation](../../mp-backend/internal/postgres/rule_validation.go) captures previous conditions before mutation. It evaluates the resulting graph, including stored values omitted from the patch, computed inputs and affected inverse endpoints, before commit. The same guard runs for browser and integration commands, direct link changes and imports. A failed operation rolls back the graph. Deletion suppresses detailed errors about incident records. Each evaluated relation is limited to 500 active members. Inaccessible inputs cannot silently become missing values or filtered-out members during validation.
+
+The private draft retains the submitted representation for restoration. For `ruleStates`, preview and `$source` the server applies the write codecs to a separate evaluation graph, including pending edits on related nodes. For example, `a@EXAMPLE.TEST` compares as `a@example.test`, phone values lose surrounding whitespace and repeated multi-enum keys count once. Clients evaluating the same rules locally should normalize a copy. Incomplete edits elsewhere can remain pending. A successful field preview does not validate the whole graph.
 
 Draft preview overlays proposed nodes and links without writing them. A blur validates selected fields and changed links, allowing other required fields to remain incomplete until final save. A failed preview leaves the accepted draft revision untouched. Validation issues use `required`, `not_editable`, `option_unavailable`, `relation_filtered` or `invalid_when`. The latter carries administrator-authored plain text in `params.message`. Render it as text. Never include a validation predicate or linked input value in an error response.

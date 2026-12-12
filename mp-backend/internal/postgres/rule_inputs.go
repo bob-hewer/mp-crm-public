@@ -1,6 +1,7 @@
 package postgres
 
 import (
+	"errors"
 	"maps"
 	"slices"
 	"strings"
@@ -120,13 +121,17 @@ func (in *ruleInputs) links(ref records.Ref, field string) ([]records.Ref, error
 	return refs, nil
 }
 
+// A type-qualified single link with a different concrete target is
+// outside the predicate domain. An absent link is still an accessible null.
+var errUnavailablePath = errors.New("relation target unavailable for this path")
+
 func (in *ruleInputs) resolve(ref records.Ref, path expressions.Path) (any, error) {
 	for _, step := range path.Steps {
 		refs, err := in.links(ref, step.Link.Field)
 		if err != nil {
 			return nil, err
 		}
-		if len(refs) == 0 || refs[0].Object != step.Target {
+		if len(refs) == 0 {
 			if strings.HasSuffix(path.Kind, "[]") {
 				return []any{}, nil
 			}
@@ -135,6 +140,9 @@ func (in *ruleInputs) resolve(ref records.Ref, path expressions.Path) (any, erro
 		if len(refs) != 1 {
 			return nil, records.ErrInvalid
 		}
+		if refs[0].Object != step.Target {
+			return nil, errUnavailablePath
+		}
 		ref = refs[0]
 	}
 	a := path.Attribute
@@ -142,6 +150,14 @@ func (in *ruleInputs) resolve(ref records.Ref, path expressions.Path) (any, erro
 		refs, err := in.links(ref, a.Field)
 		if err != nil {
 			return nil, err
+		}
+		if a.Kind == "objectType" {
+			for _, r := range refs {
+				if !in.t.cat.ObjectUse(r.Object).Filterable {
+					return nil, records.ErrForbidden
+				}
+			}
+			return objectTypes(path.Kind, refs)
 		}
 		if path.Kind == "relation" {
 			ids := make([]string, 0, len(refs))
@@ -162,6 +178,11 @@ func (in *ruleInputs) resolve(ref records.Ref, path expressions.Path) (any, erro
 				continue
 			}
 			v, err := in.resolve(r, *path.Projection)
+			if err == errUnavailablePath {
+				// SQL filters this member before reducing the collection.
+				// Counting it as a null would inflate COUNTBLANK.
+				continue
+			}
 			if err != nil {
 				return nil, err
 			}
@@ -201,6 +222,10 @@ func (in *ruleInputs) match(ref, owner records.Ref, p *expressions.Predicate) (b
 			subject = owner
 		}
 		data, err := in.resolve(subject, path)
+		if err == errUnavailablePath {
+			inputs[name] = expressions.Value{Kind: path.Kind, Inaccessible: true}
+			continue
+		}
 		if err != nil {
 			return false, err
 		}

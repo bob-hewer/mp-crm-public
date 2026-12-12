@@ -14,6 +14,9 @@ func TestCompileFieldRules(t *testing.T) {
 		valid    bool
 	}{
 		{`"rules":{"required":[{"op":"and","args":[{"field":"name","op":"isNull"},{"field":"qty","op":"eq","value":0}]}]}`, true},
+		{`"rules":{"required":[{"field":"parentType","op":"oneOf","value":["Note","User"]}]}`, true},
+		{`"rules":{"required":[{"field":"parentType","op":"eq","value":"Role"}]}`, false},
+		{`"rules":{"required":[{"field":"parentType","op":"oneOf","value":["User","Bad"]}]}`, false},
 		{`"rules":{"required":[{"field":"absent","op":"eq","value":0}]}`, false},
 		{`"rules":{"visible":[{"field":"qty","op":"eq","value":"bad"}]}`, false},
 		{`"rules":{"visible":[{"field":"qty","op":"gt","value":{"source":"qty"}}]}`, false},
@@ -22,7 +25,7 @@ func TestCompileFieldRules(t *testing.T) {
 		{`"optionRules":[{"optionKeys":["missing"],"conditions":[]}]`, false},
 		{`"optionRules":[{"optionKeys":[],"conditions":[]}]`, true},
 	} {
-		c, err := metadata.Load(resources.Factory(), fstest.MapFS{"definition/objects/Note.json": {Data: []byte(`{"fields":{"qty":{"type":"integer"},"state":{"type":"enum","settings":{"options":["a","b"],` + tc.settings + `}}}}`)}})
+		c, err := metadata.Load(resources.Factory(), fstest.MapFS{"definition/objects/Note.json": {Data: []byte(`{"relations":{"parent":{"targets":["Note","User"]}},"fields":{"parent":{"type":"parent"},"qty":{"type":"integer"},"state":{"type":"enum","settings":{"options":["a","b"],` + tc.settings + `}}}}`)}})
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -368,7 +368,7 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 	web.call("GET", manager, nil, 200, &catalog)
 	type objectMap = map[string]any
 	web.call("POST", manager, objectMap{"revision": catalog.Revision, "objects": map[string]json.RawMessage{
-		"LineItem": json.RawMessage(`{"relations":{"choice":{"targets":["Tag"]}},"fields":{"choice":{"type":"relation","settings":{"rules":{"visible":[{"field":"limit","op":"eq","value":8}]}}},"qty":{"type":"integer"},"price":{"type":"decimal"},"used":{"type":"integer"},"limit":{"type":"integer"},"total":{"type":"expression","settings":{"materialized":true,"expressionTemplate":{"source":"{qty} * {price}"}}},"display":{"type":"expression","settings":{"expressionTemplate":{"source":"Line {name}"}}}}}`),
+		"LineItem": json.RawMessage(`{"relations":{"parent":{"targets":["Tag","Team"]},"choice":{"targets":["Tag"]}},"fields":{"parent":{"type":"parent"},"choice":{"type":"relation","settings":{"rules":{"visible":[{"field":"limit","op":"eq","value":8}]}}},"qty":{"type":"integer"},"price":{"type":"decimal"},"used":{"type":"integer"},"limit":{"type":"integer"},"total":{"type":"expression","settings":{"materialized":true,"expressionTemplate":{"source":"{qty} * {price}"}}},"display":{"type":"expression","settings":{"expressionTemplate":{"source":"Line {name}"}}}}}`),
 		"Team":     json.RawMessage(`{"fields":{"tickets":{"type":"relation_many"}},"relations":{"tickets":{"targets":["Ticket"],"inverseOf":"team"}}}`),
 		"Ticket":   json.RawMessage(`{"fields":{"budget":{"type":"currency"},"team":{"type":"relation"},"tags":{"type":"relation_many"}},"relations":{"team":{"targets":["Team"]},"tags":{"targets":["Tag"]}}}`),
 		"Tag":      json.RawMessage(`{"fields":{"code":{"type":"short_text","settings":{"unique":true}},"tickets":{"type":"relation_many"}},"relations":{"tickets":{"targets":["Ticket"],"inverseOf":"tags"}}}`),
@@ -409,13 +409,22 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 				Type       string
 				Program    any
 				Attributes []struct {
-					Key, Kind string
-					Operators []string
+					Key, Kind, Role          string
+					Operators, FilterTargets []string
 				}
 				Targets []string
 			}
 		}
 		client.call("GET", client.recordsPath("LineItem")+"/schema", nil, 200, &info)
+		hasType := false
+		for _, a := range info.Fields["parent"].Attributes {
+			if a.Role == "type" {
+				hasType = a.Key == "parentParentType" && slices.Contains(a.Operators, "oneOf") && slices.Contains(a.FilterTargets, "Tag")
+			}
+		}
+		if !hasType {
+			t.Fatalf("missing polymorphic type choices: %#v", info.Fields["parent"])
+		}
 		price := info.Fields["price"]
 		if info.TitleField != "name" || info.Revision == "" || price.Type != "decimal" || len(price.Attributes) != 1 || price.Attributes[0].Kind != "decimal" || !slices.Contains(price.Attributes[0].Operators, "gt") || info.Fields["total"].Program == nil {
 			t.Fatalf("schema %#v", info)
@@ -426,11 +435,24 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 	web.call("POST", web.recordsPath("Tag"), objectMap{"values": objectMap{"name": "Other"}}, 201, &otherTag)
 	public.get("Tag", otherTag.ID)
 	for _, line := range []objectMap{
-		{"name": "Alpha", "qty": 2, "price": "5.25", "used": 1},
+		{"name": "Alpha", "parentId": otherTag.ID, "parentParentType": "Tag", "qty": 2, "price": "5.25", "used": 1},
 		{"name": "Beta", "qty": 4, "price": "7.00", "used": 3},
 		{"name": "Gamma", "qty": 1, "price": "1.00", "used": 0},
 	} {
 		web.call("POST", web.recordsPath("LineItem"), objectMap{"values": line}, 201, nil)
+	}
+	for _, client := range []recordHTTPFixture{public, web} {
+		for _, filter := range []objectMap{
+			{"field": "parent:Tag", "op": "has", "value": otherTag.ID},
+			{"field": "parentType", "op": "eq", "value": "Tag"},
+			{"field": "parentParentType", "op": "oneOf", "value": []string{"Tag", "Team"}},
+		} {
+			var result records.QueryPage
+			client.call("POST", client.recordsPath("LineItem")+"/query", objectMap{"filter": filter}, 200, &result)
+			if len(result.Items) != 1 || result.Items[0].Values["name"] != "Alpha" {
+				t.Fatal(filter, result)
+			}
+		}
 	}
 	checkNumericQuery(t, web)
 	checkNumericQuery(t, public)

@@ -56,26 +56,33 @@ func (t *recordTx) queryPermits(object string, a metadata.Attribute) (func(metad
 		}
 		return guard, nil
 	}
-	var typeKey string
+	var pairedKey string
+	pairedRole := "type"
+	if a.Role == "type" {
+		pairedRole = "id"
+	}
 	if b, link := t.cat.RelationBinding(object, a.Field); link && b.TargetObject == "" {
 		for _, attr := range t.cat.Attributes(object) {
-			if attr.Field == a.Field && attr.Role == "type" {
-				typeKey = attr.Key
+			if attr.Field == a.Field && attr.Role == pairedRole {
+				pairedKey = attr.Key
 				break
 			}
 		}
-		if typeKey == "" || !allowed(typeKey) {
+		if pairedKey == "" || !allowed(pairedKey) {
 			return nil, records.ErrInvalid
 		}
 	}
 	d := t.decisions[object]
 	return func(mask metadata.RowScopes) bool {
-		return d.PermitsValue("read", mask, a.Field, a.Key) && (typeKey == "" || d.PermitsValue("read", mask, a.Field, typeKey))
+		return d.PermitsValue("read", mask, a.Field, a.Key) && (pairedKey == "" || d.PermitsValue("read", mask, a.Field, pairedKey))
 	}, nil
 }
 
 // queryColumn runs after the calling path binds its visibility guard.
 func (t *recordTx) queryColumn(object string, a metadata.Attribute, alias string) (string, error) {
+	if a.Kind == "objectType" {
+		return alias + ".object_key", nil
+	}
 	col := alias + "." + attr(a.Key)
 	if a.Storage == "reference" {
 		if b, ok := t.cat.RelationBinding(object, a.Field); ok && b.Reversed {
@@ -183,6 +190,9 @@ func (c *filterCompiler) bindPath(path expressions.Path) (pathSource, string, er
 	if source.alias != "o" {
 		guard = "(" + source.guard + " AND (" + source.alias + ".id IS NULL OR " + visible + "))"
 	}
+	if a.Kind == "objectType" && path.Kind == "objectType" {
+		return c.bindObjectType(source, guard, path.Object, a)
+	}
 	return source, guard, nil
 }
 
@@ -261,7 +271,7 @@ func (c *filterCompiler) node(n *expressions.Node) (string, error) {
 			return "", err
 		}
 	} else {
-		v, err := expressions.Literal(n.Op, left.kind, n.Value)
+		v, err := c.literal(n, left.kind)
 		if err != nil {
 			return "", err
 		}

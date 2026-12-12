@@ -170,7 +170,7 @@ func validateFieldType(name string, ft FieldType) error {
 		if ft.Relation == "parents" && a.Role == "parentType" {
 			return fmt.Errorf("role parentType conflicts with the projected type discriminator")
 		}
-		if reservedDiscriminator(a.Suffix) && !discriminator(ft.Relation, a) {
+		if IsDiscriminatorKey(a.Suffix) && !discriminator(ft.Relation, a) {
 			return fmt.Errorf("reserved discriminator suffix %q", a.Suffix)
 		}
 	}
@@ -225,7 +225,8 @@ func relationTemplates(cardinality string) []AttributeTemplate {
 	return []AttributeTemplate{id, name}
 }
 
-func reservedDiscriminator(key string) bool {
+// IsDiscriminatorKey identifies the reserved query names for polymorphic types.
+func IsDiscriminatorKey(key string) bool {
 	return key == "parentType" || key == "parentTypes" || strings.HasSuffix(key, "ParentType") || strings.HasSuffix(key, "ParentTypes")
 }
 
@@ -282,7 +283,7 @@ func compileObject(d Definitions, o Object) ([]Attribute, error) {
 		if !validIdentifier(key, fieldName) {
 			return nil, fmt.Errorf("invalid field key %q", key)
 		}
-		if reservedDiscriminator(key) {
+		if IsDiscriminatorKey(key) {
 			return nil, fmt.Errorf("field %q has a reserved discriminator suffix", key)
 		}
 		if isAuditField(field.Type) && field.Type != key {
@@ -312,7 +313,7 @@ func compileObject(d Definitions, o Object) ([]Attribute, error) {
 			if len(attr.Key) > maxIdentifierBytes {
 				return nil, fmt.Errorf("generated attribute %q exceeds %d bytes", attr.Key, maxIdentifierBytes)
 			}
-			if reservedDiscriminator(attr.Key) && !discriminator(ft.Relation, template) {
+			if IsDiscriminatorKey(attr.Key) && !discriminator(ft.Relation, template) {
 				return nil, fmt.Errorf("generated attribute %q is reserved for polymorphic references", attr.Key)
 			}
 			if _, ok := o.Fields[attr.Key]; ok && attr.Key != key {

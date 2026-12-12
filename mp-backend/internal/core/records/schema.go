@@ -38,11 +38,12 @@ type OptionRuleDescription struct {
 	Input      string            `json:"input,omitempty"`
 }
 type AttributeDescription struct {
-	Key       string   `json:"key"`
-	Role      string   `json:"role"`
-	Kind      string   `json:"kind"`
-	Sortable  bool     `json:"sortable"`
-	Operators []string `json:"operators,omitempty"`
+	Key           string   `json:"key"`
+	Role          string   `json:"role"`
+	Kind          string   `json:"kind"`
+	Sortable      bool     `json:"sortable"`
+	Operators     []string `json:"operators,omitempty"`
+	FilterTargets []string `json:"filterTargets,omitempty"`
 }
 type SchemaRepository interface {
 	RecordSchema(context.Context, access.Principal, string) (RecordSchema, error)

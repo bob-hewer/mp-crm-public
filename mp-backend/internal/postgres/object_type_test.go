@@ -1,0 +1,152 @@
+package postgres
+
+import (
+	"encoding/json"
+	"errors"
+	"slices"
+	"strings"
+	"testing"
+	"testing/fstest"
+
+	"mpcrm/internal/core/records"
+	"mpcrm/internal/iam"
+)
+
+func typeFixture() fstest.MapFS {
+	return fstest.MapFS{
+		"definition/objects/Activity.json": {Data: []byte(`{"fields":{"parent":{"type":"parent"},"links":{"type":"parent_many"},"related":{"type":"relation"},"items":{"type":"relation_many"}},"relations":{"parent":{"targets":["Order","Project","Payment"]},"links":{"targets":["Order","Project","Payment"]},"related":{"targets":["Activity"]},"items":{"targets":["Activity"]}}}`)},
+		"definition/objects/Order.json":    {Data: []byte(`{"fields":{}}`)},
+		"definition/objects/Project.json":  {Data: []byte(`{"fields":{}}`)},
+		"definition/objects/Payment.json":  {Data: []byte(`{"fields":{}}`)},
+	}
+}
+
+func TestObjectTypeFilter(t *testing.T) {
+	ctx := t.Context()
+	repo, _, p := recordFixture(t, typeFixture())
+
+	order := fCreate(t, repo, p, "Order", map[string]any{"name": "A"})
+	project := fCreate(t, repo, p, "Project", map[string]any{"name": "B"})
+	a := fCreate(t, repo, p, "Activity", map[string]any{"name": "A", "parentId": order.ID, "parentParentType": "Order", "links": []any{map[string]any{"id": project.ID, "parentType": "Project"}}})
+	b := fCreate(t, repo, p, "Activity", map[string]any{"name": "B", "parentId": project.ID, "parentParentType": "Project", "relatedId": a.ID, "items": []any{map[string]any{"id": a.ID}}})
+	none := fCreate(t, repo, p, "Activity", map[string]any{"name": "null"})
+	source := &records.QuerySource{Object: "Activity", ID: a.ID}
+	check := func(raw string, s *records.QuerySource, want ...string) {
+		t.Helper()
+		q := records.Query{Source: s, IncludeTotal: true}
+		if raw[0] == '{' {
+			q.Filter = json.RawMessage(raw)
+		} else {
+			q.FilterText = raw
+		}
+		page, e := repo.Query(ctx, p, "Activity", q)
+		if e != nil || len(page.Items) != len(want) || page.Total == nil || *page.Total != int64(len(want)) {
+			t.Errorf("%s: got %+v err %v", raw, page, e)
+			return
+		}
+		for _, r := range page.Items {
+			if !slices.Contains(want, r.ID) {
+				t.Errorf("%s unexpected %s", raw, r.ID)
+			}
+		}
+	}
+	check(`parentType == Order`, nil, a.ID)
+	// More tests than the join budget must share a single identity join.
+	check(strings.Repeat("parentType == Order and ", maxQueryJoins)+"parentParentType == Order", nil, a.ID)
+	check(`parentParentType oneOf [Order,Project,Payment]`, nil, a.ID, b.ID)
+	check(`{"field":"parentParentType","op":"oneOf","value":["Order","Payment"]}`, nil, a.ID)
+	check(`related.parentParentType = "Order"`, nil, b.ID)
+	check(`items.parentType contains Order`, nil, b.ID)
+	check(`parentType oneOf $source.items.parentType`, &records.QuerySource{Object: "Activity", ID: b.ID}, a.ID)
+	check(`parentType == Order and (parentParentType != Payment or parentType == Project)`, nil, a.ID)
+	check(`linksParentTypes contains Project`, nil, a.ID)
+	check(`linksParentTypes notContains "Project"`, nil, b.ID, none.ID)
+	check(`parentType isNull`, nil, none.ID)
+	check(`parentType = $source.parentType`, source, a.ID)
+	check(`parentType oneOf $source.linksParentTypes`, source, b.ID)
+	check(`linksParentTypes contains $source.parentParentType`, &records.QuerySource{Object: "Activity", ID: b.ID}, a.ID)
+	draft := &records.DraftView{ID: records.NewID(), Revision: 1, Values: map[string]any{"parentId": project.ID, "parentParentType": "Project"}}
+	check(`parentType = $source.parentType`, &records.QuerySource{Object: "Activity", ID: draft.ID, DraftRevision: 1, Draft: draft}, b.ID)
+	for _, raw := range []string{`related.related.parentType == Order`, `parentType = "User"`, `parentType oneOf ["Order","Unknown"]`, `parentType contains "Order"`, `parentType > "Order"`, `parentType = name`, `linksParentTypes contains "User"`} {
+		if _, e := repo.Query(ctx, p, "Activity", records.Query{FilterText: raw}); !errors.Is(e, records.ErrInvalid) {
+			t.Errorf("accepted %s: %v", raw, e)
+		}
+	}
+}
+func TestObjectTypeVisibility(t *testing.T) {
+	ctx := t.Context()
+	repo, pool, p := aclRecordFixture(t, typeFixture())
+	accounts := (&Service{sessionPool: pool}).Accounts()
+	key, e := accounts.IssueRecordKey(ctx, p, "Client", []string{iam.RecordReadScope})
+	if e != nil {
+		t.Fatal(e)
+	}
+	actor, e := accounts.AuthenticateKey(ctx, key.Token)
+	if e != nil {
+		t.Fatal(e)
+	}
+
+	role := fCreate(t, repo, p, "Role", map[string]any{"name": "Seller", "key": "seller", "users": []any{map[string]any{"id": actor.SubjectID}}})
+	for _, obj := range []string{"Activity", "Order", "Project"} {
+		scope := "all"
+		if obj == "Project" {
+			scope = "own"
+		}
+		if e := repo.publishACL(ctx, p, obj, records.ObjectACL{Grants: []records.RoleGrant{{RoleID: role.ID, Action: "read", Scope: scope}}}); e != nil {
+			t.Fatal(e)
+		}
+	}
+	var hidden []string
+	for _, obj := range []string{"Project", "Payment"} {
+		target := fCreate(t, repo, p, obj, map[string]any{"name": obj})
+		activity := fCreate(t, repo, p, "Activity", map[string]any{"name": obj, "parentId": target.ID, "parentParentType": obj})
+		hidden = append(hidden, activity.ID)
+	}
+	for _, raw := range []string{`not parentType = "Order"`, `parentType isNull`, `parentType notOneOf ["Order"]`, `parentType = "Project"`} {
+		page, e := repo.Query(ctx, actor, "Activity", records.Query{FilterText: raw})
+		if e != nil || len(page.Items) > 0 {
+			t.Errorf("%s: %v %v", raw, page, e)
+		}
+	}
+	if _, e := repo.Query(ctx, actor, "Activity", records.Query{FilterText: `parentType = "Payment"`}); !errors.Is(e, records.ErrInvalid) {
+		t.Errorf("closed type: %v", e)
+	}
+	fCreate(t, repo, p, "Activity", map[string]any{"name": "unassigned"})
+	for _, id := range hidden {
+		page, err := repo.Query(ctx, actor, "Activity", records.Query{FilterText: "parentType = $source.parentType", Source: &records.QuerySource{Object: "Activity", ID: id}})
+		if err != nil || len(page.Items) != 0 {
+			t.Errorf("hidden source must not match blank: %+v %v", page, err)
+		}
+	}
+	view, e := repo.RecordSchema(ctx, actor, "Activity")
+	if e != nil {
+		t.Fatal(e)
+	}
+	for key, op := range map[string]string{"parent": "oneOf", "links": "contains"} {
+		field := view.Fields[key]
+		if slices.Contains(field.Targets, "Payment") {
+			t.Fatal(field)
+		}
+		i := slices.IndexFunc(field.Attributes, func(a records.AttributeDescription) bool { return a.Role == "type" })
+		if i < 0 || !slices.Contains(field.Attributes[i].Operators, op) || !slices.Equal(field.Attributes[i].FilterTargets, field.Targets) || len(field.Attributes[i].FilterTargets) != 2 {
+			t.Errorf("schema: %+v", field)
+		}
+	}
+}
+func TestObjectTypeRule(t *testing.T) {
+	files := typeFixture()
+	files["definition/objects/Note.json"] = &fstest.MapFile{Data: []byte(`{"fields":{"owner":{"type":"parent"},"note":{"type":"short_text","settings":{"rules":{"required":[{"field":"ownerParentType","op":"oneOf","value":["Order","Payment"]}]}}}},"relations":{"owner":{"targets":["Order","Payment"]}}}`)}
+	ctx := t.Context()
+	repo, _, p := recordFixture(t, files)
+	order, e := repo.Create(ctx, p, "Order", records.Change{Values: map[string]any{"name": "A"}})
+	if e != nil {
+		t.Fatal(e)
+	}
+	n := records.Node{Object: "Note", ID: records.NewID(), Values: map[string]any{"name": "N", "ownerId": order.ID, "ownerParentType": "Order"}}
+	state, e := repo.DraftRuleStates(ctx, p, n, nil)
+	if e != nil || state["note"].Required == nil || !*state["note"].Required {
+		t.Fatal(state, e)
+	}
+	_, e = repo.Create(ctx, p, "Note", records.Change{ID: n.ID, Values: n.Values})
+	expectDynamicIssue(t, e, "note", "required")
+}

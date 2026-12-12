@@ -159,7 +159,7 @@ func Validate(op, leftKind, rightKind string) error {
 			return nil
 		}
 		return records.ErrInvalid
-	case "text", "date", "datetime", "decimal", "integer", "boolean", "uuid":
+	case "text", "date", "datetime", "decimal", "integer", "boolean", "uuid", "objectType":
 	default:
 		return records.ErrInvalid
 	}
@@ -176,7 +176,7 @@ func Validate(op, leftKind, rightKind string) error {
 	case "eq", "ne":
 		return nil
 	case "lt", "lte", "gt", "gte":
-		if leftKind != "boolean" && leftKind != "uuid" {
+		if leftKind != "boolean" && leftKind != "uuid" && leftKind != "objectType" {
 			return nil
 		}
 	case "startsWith", "contains":

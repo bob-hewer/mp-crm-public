@@ -331,24 +331,28 @@ func (t *recordTx) loadSelection(object string, plan *selection, warnings bool) 
 	if err != nil {
 		return nil, err
 	}
+	// pgx scans synchronously. Keep the wide destination arrays local to
+	// this result set, and retain only decoded values and cursor keys per row.
+	offset := 3 + len(plan.sortKeys)
+	dest := make([]any, offset+len(scanColumns))
+	raw := make([]json.RawMessage, len(scanColumns))
+	text := make([]*string, len(scanColumns))
+	for i, col := range scanColumns {
+		if col.text {
+			dest[offset+i] = &text[i]
+		} else {
+			dest[offset+i] = &raw[i]
+		}
+	}
 	scanned, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (recordPageRow, error) {
 		var out recordPageRow
-		dest := []any{&out.row.ID, &out.row.Version, &out.scopes}
+		dest[0], dest[1], dest[2] = &out.row.ID, &out.row.Version, &out.scopes
 		if len(plan.sortKeys) > 0 {
 			position := make([]*string, len(plan.sortKeys))
 			for i := range position {
-				dest = append(dest, &position[i])
+				dest[3+i] = &position[i]
 			}
 			plan.positions = append(plan.positions, position)
-		}
-		raw := make([]json.RawMessage, len(scanColumns))
-		text := make([]*string, len(scanColumns))
-		for i, col := range scanColumns {
-			if col.text {
-				dest = append(dest, &text[i])
-			} else {
-				dest = append(dest, &raw[i])
-			}
 		}
 		if err := row.Scan(dest...); err != nil {
 			return out, err
@@ -402,10 +406,14 @@ func (t *recordTx) loadSelection(object string, plan *selection, warnings bool) 
 	// Detail warnings use the same target-object grants throughout the page.
 	warningTargets := map[string]bool{}
 	out := make([]records.Row, 0, len(scanned))
+	// Projection copies scalar roles into a fresh output map. Reuse the
+	// input tuples only, clearing the authorized field set for every row.
+	loaded := make(records.AuthorizedValues, len(fields))
+	single := make([][]records.Item, len(fields))
 	for _, r := range scanned {
-		loaded := make(records.AuthorizedValues, len(fields))
+		clear(loaded)
 		values := r.values
-		for _, field := range fields {
+		for index, field := range fields {
 			if guard := guards[field]; guard != nil && !guard(r.scopes) {
 				continue
 			}
@@ -446,11 +454,13 @@ func (t *recordTx) loadSelection(object string, plan *selection, warnings bool) 
 					loaded[field] = append(loaded[field], item)
 				}
 			} else {
-				item := records.Item{}
-				for _, a := range attrs[field] {
-					item[a.Role] = values[a.Key]
+				if single[index] == nil {
+					single[index] = []records.Item{{}}
 				}
-				loaded[field] = []records.Item{item}
+				for _, a := range attrs[field] {
+					single[index][0][a.Role] = values[a.Key]
+				}
+				loaded[field] = single[index]
 			}
 		}
 		wire, err := t.projector.ProjectFields(object, loaded, func(field, attribute string) bool { return d.PermitsValue("read", r.scopes, field, attribute) })

@@ -29,6 +29,7 @@ To compare filtering and counting on the same database, use `-run '^TestWideQuer
 - **Cold** covers one request per client using a fresh HTTP server, client and pgx pool. PostgreSQL and operating-system caches are left intact. **Warm** covers 20 subsequent requests shared between clients.
 - `sql/op` counts calls traced by pgx per request. `pgx` includes the database round trip and row consumption through pgx. `links` is the part of that time spent fetching relation members and labels. These times overlap the HTTP measurements.
 - `ttfb` is the mean time to the first response byte. `http50` and `http95` are the median and 95th percentile through receipt of the full uncompressed body. `bodyB` is its average size in bytes. Treat small-sample percentiles as diagnostics.
+- `repository` measures the server query from entry to return, including database calls, projection, page size accounting and transaction completion. It overlaps `pgx`. `serverEncode` measures the v1 JSON adapter after the response headers until the first body write. The adapter encodes the full page in memory before that write. This interval excludes network transfer.
 - `jsonDecode` and `jsonEncode` time separate decoding and re-encoding of the returned page after the HTTP batch. They estimate codec costs independently of the server request.
 - `allocB` and `allocs` are process-wide Go allocation deltas per request, including the test client. `rssKiB` samples the test process after the batch on Linux while response bodies are still retained. It excludes the database process.
 

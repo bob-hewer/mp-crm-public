@@ -40,7 +40,7 @@ Omit both properties to leave the selection unfiltered. Supplying both, an empty
 | --- | --- | --- |
 | `and`, `or` | `and`, `or` | Nonempty `args` array of child expressions. |
 | `not` | `not` | Exactly one child in `args`. |
-| `eq`, `ne` | `=`, `!=` | Compare text, integer, decimal, date, datetime, boolean or UUID values. |
+| `eq`, `ne` | `=` or `==`, `!=` | Compare text, integer, decimal, date, datetime, boolean, UUID or object type values. |
 | `lt`, `lte`, `gt`, `gte` | `<`, `<=`, `>`, `>=` | Ordered comparisons for text, numbers, dates and datetimes. |
 | `contains`, `startsWith` | `contains`, `startsWith` | Case-insensitive literal text using PostgreSQL lowercasing. Percent and underscore are ordinary characters. |
 | `isNull` | `isNull` | Omit `value`. Tests for a missing scalar. Empty text is present. |
@@ -72,7 +72,7 @@ Use `$source` to test an authorized calculation on a card. For a draft, the [pri
 
 For a compound field, choose an attribute using its generated key. For example, `amountCurrency = "EUR" and amountValue > "100"` checks both parts of a single amount. For a collection of items with unit and count components, `linesUnit contains "box"` compares the unit of each item. `SUM({linesCount})` instead reduces its counts. Each projection requires permission on the corresponding attribute. Two membership conditions can refer to different items.
 
-A polymorphic relation must include a target chosen from its allowlist. Add `:` and the target's technical object key to the link name. A fixed-target link rejects this qualifier. The query requires access to the ID, type and selected target. This syntax belongs to query paths. A published calculation continues to require fixed-target paths.
+To follow a polymorphic relation or match a record ID with `has`, choose a target from its allowlist. Add `:` and the target's technical object key to the link name. A fixed-target link rejects this qualifier. The query requires access to the ID, type and selected target. This syntax belongs to query paths. A published calculation continues to require fixed-target paths.
 
 | Filter | Meaning |
 | --- | --- |
@@ -80,6 +80,29 @@ A polymorphic relation must include a target chosen from its allowlist. Add `:` 
 | `members:Deal.stage contains "won"` | Check visible Deal members. Other target types do not contribute. |
 | `members:Deal has "16cfba19-13f1-4524-9264-0b79d2694e55"` | Match one visible Deal by ID. |
 | `{"expr":"MAX({members:Deal.due})","op":"gte","value":"2026-03-01"}` | Compare the latest visible due date with a date literal. |
+
+## Filter by object type
+
+Use the [record schema](QUERY_API_GO.md#record-schema-for-editors) to build the right-hand selector. Find the attribute with `role: "type"` on the chosen relation. Submit its `key` as `field`. Show the intersection already supplied in `filterTargets`, using translated labels for display and exact, case-sensitive object keys for comparison. The server checks each literal against the published relation, the object's filter policy and the caller's read access. An unknown, disallowed or unreadable key invalidates the whole condition. The selector needs no record search or new endpoint.
+
+For a single field named `parent`, the generated attribute is `parentParentType`. The reserved shorthand `parentType` works in filters, including `parentType == Order` and `parentType oneOf [Order,Project,Payment]`. Double-quoted object keys work too. For a field named `owner` use `ownerParentType`. A type test needs no `:Order` suffix. The following request selects records linked to any of three object types.
+
+```json
+{"filter":{"field":"parentParentType","op":"oneOf","value":["Order","Project","Payment"]}}
+```
+
+| Left operand | Operators | Right operand |
+| --- | --- | --- |
+| Single type (`objectType`) | `eq`, `ne` | One key, e.g. `"Order"`, or a scalar type reference |
+| Single type | `oneOf`, `notOneOf` | Array of keys or a collection of types |
+| Single type | `isNull` | Omit `value` to check for an empty link |
+| Multiple types (`objectType[]`) | `contains`, `notContains` | One key or a scalar type reference |
+
+For `parent_many` named `links`, use `linksParentTypes contains Order`. The shorthand for a multiple field named `parent` is `parentTypes`. A projection like `items.ownerParentType contains Order` uses both allowed hops. Reading the type consumes one hop because it checks the target identity. Each visible link contributes its own type. A negative membership test checks absence among visible members. Use `{"field":"ownerParentType","op":"eq","value":{"source":"parentType"}}` to match the type on an open record or private draft. A candidate reference uses `{"field":"parentType"}` as the value. Ordinary text attributes, display labels, UUIDs, substring tests and ordering are incompatible with type comparisons.
+
+The wire kind of a type attribute remains `text` or `json`. Only the comparison uses the semantic type above. Read a single value at its attribute key and multiple values from each item's `parentType`. SQL resolves the object key through the target identity and reuses a single join for repeated scalar conditions. Access to both the link ID and type is required. An unreadable single target is unknown even for `not`, `isNull` and source substitutions.
+
+For a qualified path such as `owner:Company.name`, an owner of a different type is unknown. A readable empty link yields null. After a collection hop, a mismatched member is excluded, while a genuine null counts toward `COUNTBLANK` and never matches membership. The same rules apply to candidate queries, draft checks and saves. A group can combine `has` with `COUNT` on the same to-many link in either order. The rule engine binds both to the same collection of UUIDs.
 
 ## Membership and grouping
 

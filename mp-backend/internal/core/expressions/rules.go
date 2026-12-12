@@ -236,6 +236,19 @@ func bindPredicate(c *metadata.Catalog, object, source string, list []json.RawMe
 			if err != nil {
 				return err
 			}
+			// Bind a to-many endpoint once as a UUID collection. Its has
+			// predicate is membership, even when another node (e.g. COUNT)
+			// refers to that same path. Preserve the authored settings.
+			if !c.SingularLink(object, a.Field) {
+				collection, err := ResolveCollection(c, object, n.Field)
+				if err != nil {
+					return err
+				}
+				p.Inputs[n.Field] = collection
+				n.Op = "contains"
+				_, err = Literal(n.Op, collection.Kind, n.Value)
+				return err
+			}
 			_, target, _ := strings.Cut(n.Field, ":")
 			p.Inputs[n.Field] = Path{Object: object, Kind: "relation", Attribute: a, Target: target}
 			_, err = Literal(n.Op, "relation", n.Value)
@@ -265,6 +278,14 @@ func bindPredicate(c *metadata.Catalog, object, source string, list []json.RawMe
 			right, err = kind("$source." + n.Source)
 		default:
 			_, err = Literal(n.Op, left, n.Value)
+			if err == nil && strings.TrimSuffix(left, "[]") == "objectType" {
+				lhs, _ := n.Operands()
+				key := lhs.Field
+				if lhs.Op == "source" {
+					key = "$source." + lhs.Source
+				}
+				return ValidateObjectTypes(c, p.Inputs[key], n.Value)
+			}
 			return err
 		}
 		if err != nil {

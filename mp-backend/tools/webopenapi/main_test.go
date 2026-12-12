@@ -47,6 +47,17 @@ func TestWebContract(t *testing.T) {
 		}
 	}
 	schemas := doc["components"].(map[string]map[string]obj)["schemas"]
+	var public struct {
+		Components struct{ Schemas map[string]obj }
+	}
+	if err := json.Unmarshal(raw, &public); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"QueryFilter", "RecordAttributeDescription"} {
+		if schemas[name] == nil || dump(schemas[name]) != dump(public.Components.Schemas[name]) {
+			t.Fatalf("browser and public schemas diverge for %s", name)
+		}
+	}
 	if !strings.Contains(dump(schemas["RecordQuery"]), "QuerySource") || !strings.Contains(dump(schemas["QuerySource"]), "draftRevision") || !strings.Contains(dump(schemas["QueryFilter"]), "notOneOf") {
 		t.Fatal("missing source or collection schema")
 	}

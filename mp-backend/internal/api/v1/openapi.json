@@ -1704,7 +1704,7 @@
                   "format": "uuid"
                 },
                 "field": {
-                  "pattern": "^[a-z][a-zA-Z0-9]{0,127}$"
+                  "pattern": "^[a-z][a-zA-Z0-9]{0,127}(?::[A-Z][a-zA-Z0-9]{0,127})?$"
                 }
               }
             }
@@ -2381,6 +2381,15 @@
           },
           "sortable": {
             "type": "boolean"
+          },
+          "filterTargets": {
+            "description": "Object keys available to this principal as filter operands for a polymorphic attribute with role type. Use a scalar key for eq, ne, contains and notContains, or an array for oneOf and notOneOf.",
+            "type": "array",
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "pattern": "^[A-Z][a-zA-Z0-9]{0,127}$"
+            }
           },
           "operators": {
             "type": "array",

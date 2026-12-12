@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -56,6 +58,26 @@ func TestRecordQuery(t *testing.T) {
 	s, err := query.Search(ctx, p, records.Search{Search: "ALPHA%", Limit: 1})
 	if err != nil || len(s.Items) != 1 || s.Items[0].Object != "Note" || len(s.Items[0].Row.Values) != 1 {
 		t.Fatal(s, err)
+	}
+}
+
+func TestQueryPageScratchIsolation(t *testing.T) {
+	repo, _, p := recordFixture(t, fstest.MapFS{"definition/objects/Note.json": {Data: []byte(`{"fields":{"rank":{"type":"integer"},"labels":{"type":"multi_enum","settings":{"options":["a","b"]}}}}`)}})
+	ctx := t.Context()
+	for _, v := range []map[string]any{{"name": "A", "rank": 1, "labels": []any{"a"}}, {"name": "B"}, {"name": "C", "rank": 3, "labels": []any{"b"}}} {
+		if _, err := repo.Create(ctx, p, "Note", records.Change{Values: v}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	page, err := repo.Query(ctx, p, "Note", records.Query{Fields: []string{"name", "rank", "labels"}, Sort: []records.QuerySort{{Field: "name"}}})
+	if err != nil || len(page.Items) != 3 {
+		t.Fatal(page, err)
+	}
+	for i, want := range []string{`{"labels":["a"],"name":"A","rank":1}`, `{"labels":[],"name":"B","rank":null}`, `{"labels":["b"],"name":"C","rank":3}`} {
+		got, err := json.Marshal(page.Items[i].Values)
+		if err != nil || string(got) != want {
+			t.Errorf("row %d: %s %v", i, got, err)
+		}
 	}
 }
 
@@ -170,4 +192,35 @@ func TestRecordQueryCancellation(t *testing.T) {
 		case <-time.After(10 * time.Millisecond):
 		}
 	}
+}
+
+func BenchmarkQueryRowBudget(b *testing.B) {
+	row := records.Row{ID: records.NewID(), Version: 1, Values: map[string]any{"name": "<Deal> & \n"}}
+	for i := range 300 {
+		row.Values[fmt.Sprintf("n%d", i)] = i
+	}
+	expected, err := json.Marshal(row)
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.Run("marshal", func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			data, err := json.Marshal(row)
+			if err != nil || len(data) != len(expected) {
+				b.Fatal(err)
+			}
+		}
+	})
+	b.Run("count", func(b *testing.B) {
+		var n rowSize
+		enc := json.NewEncoder(&n)
+		b.ReportAllocs()
+		for b.Loop() {
+			n = 0
+			if err := enc.Encode(row); err != nil || int(n)-1 != len(expected) {
+				b.Fatalf("size %d, want %d: %v", n-1, len(expected), err)
+			}
+		}
+	})
 }
