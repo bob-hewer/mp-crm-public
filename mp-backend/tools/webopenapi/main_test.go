@@ -75,6 +75,19 @@ func TestWebContract(t *testing.T) {
 	if !strings.Contains(dump(schemas["QueryFilter"]), "QueryExpressionComparison") || !strings.Contains(dump(schemas["QueryExpressionComparison"]), "QueryExpression") || schemas["QueryExpression"] == nil {
 		t.Fatal("browser queries lack numeric comparisons")
 	}
+	for _, path := range []string{"/theme", "/admin/theme", "/theme/preferences"} {
+		method := "put"
+		if path == "/theme" {
+			method = "get"
+		}
+		route := op(path, method)
+		if !strings.Contains(dump(route["responses"]), "ThemeState") || schemas["ThemeState"] == nil || !strings.Contains(dump(route["security"]), "session") {
+			t.Fatal("theme contract", route)
+		}
+		if method == "put" && (!strings.Contains(dump(route["security"]), "csrf") || !strings.Contains(dump(route["responses"]), "409") || route["requestBody"] == nil) {
+			t.Fatal("theme replacement", route)
+		}
+	}
 	functions := op("/expressions/functions", "get")
 	if dump(functions["security"]) != `[{"session":[]}]` || !strings.Contains(dump(functions["responses"]), "ExpressionFunctions") || schemas["ExpressionFunction"] == nil || schemas["ExpressionArgument"] == nil {
 		t.Fatal("missing session-protected function catalog")

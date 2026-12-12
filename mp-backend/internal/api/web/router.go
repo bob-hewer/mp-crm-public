@@ -40,6 +40,7 @@ type Registration interface {
 
 // Providers are independent so restored sessions work before account provisioning is available.
 type Providers struct {
+	Preferences       PreferenceStore
 	Jobs              JobServices
 	ClientIP          *clientip.Resolver
 	LoginRestrictions LoginRestrictions
@@ -58,6 +59,7 @@ type Providers struct {
 }
 
 type Router struct {
+	preferences       PreferenceStore
 	jobs              JobServices
 	clientIP          *clientip.Resolver
 	loginRestrictions LoginRestrictions
@@ -80,7 +82,7 @@ type Router struct {
 func NewRouter(trustedOrigin string, p Providers) *Router {
 	// Browser cookies do not distinguish ports. Scope their names to this deployment.
 	sum := sha256.Sum256([]byte(trustedOrigin))
-	return &Router{jobs: p.Jobs, clientIP: p.ClientIP, loginRestrictions: p.LoginRestrictions,
+	return &Router{preferences: p.Preferences, jobs: p.Jobs, clientIP: p.ClientIP, loginRestrictions: p.LoginRestrictions,
 		storage: httpapi.Admin{
 			Provider: p.Storage, Folders: p.StorageFolders, CanAccessResource: p.CanAccessResource, SettingsAction: settingsAction,
 			Decode: decodeLimitedBody, JSON: reply, Error: reject,
@@ -99,6 +101,10 @@ func (rt *Router) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	var method string
 	var action http.HandlerFunc
 	switch r.URL.Path {
+	case "/theme":
+		method, action = "GET", rt.sessionAction(rt.theme)
+	case "/admin/theme", "/theme/preferences":
+		method, action = "PUT", rt.sessionAction(rt.theme)
 	case "/admin/iam/login-ip/reset":
 		method, action = "POST", rt.resetLoginIP
 	case "/admin/metadata":

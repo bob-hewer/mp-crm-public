@@ -18,6 +18,8 @@ The platform must not impose a particular business model on its users. Applicati
 
 Data structures, relations, views, layouts, behavior rules, access permissions, actions, and workflows must be configurable through the application itself.
 
+A human administrator can set the [instance theme](architecture/PREFERENCES.md#browser-theme-in-go). Each signed-in person can override or reset their own settings. Concurrent changes must preserve account isolation and detect stale edits. A change of theme format must keep incompatible overrides out of the active view.
+
 ### Metadata protection in the Go backend
 
 An explicit save must publish the affected object definitions, apply compatible schema changes and make the result visible through the metadata cache. The definition files are authoritative. Protected object or field settings in an instance override must be discarded while permitted settings in the same file remain effective. Each metadata file must identify its format and edit revision. Operator publication must preserve valid manual edits when a damaged fragment can be restored unambiguously from the last accepted source. A failed validation must preserve the prior publication. The browser object manager requires administrative access and the public API must not expose structure management.

@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"mpcrm/internal/core/metadata"
+	"mpcrm/internal/core/preferences"
 	"mpcrm/internal/core/schema"
 	"mpcrm/internal/iam"
 	"mpcrm/internal/migrations"
@@ -53,10 +54,14 @@ CREATE TABLE `+invitations+` (digest bytea PRIMARY KEY CHECK(octet_length(digest
 	if err := reconcileRecordKeys(ctx, tx); err != nil {
 		return err
 	}
+	if err := reconcilePreferences(ctx, tx); err != nil {
+		return err
+	}
 	return reconcileLoginGuard(ctx, tx)
 }
 
 type AccountRepository struct {
+	preferences preferences.Cache
 	catalog     catalogSnapshot
 	pool        *pgxpool.Pool
 	loginLimits iam.LoginLimits

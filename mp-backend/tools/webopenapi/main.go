@@ -15,6 +15,7 @@ import (
 
 	"mpcrm/internal/api/recordhttp"
 	"mpcrm/internal/api/web"
+	"mpcrm/internal/core/preferences"
 )
 
 type obj = map[string]any
@@ -66,6 +67,9 @@ func generate(origin string, raw []byte) (obj, error) {
 		"schemas": browserSchemas(),
 	}
 	for name, schema := range jobAndStorageSchemas() {
+		components["schemas"][name] = schema
+	}
+	for name, schema := range themeSchemas() {
 		components["schemas"][name] = schema
 	}
 	paths := obj{}
@@ -279,6 +283,17 @@ func browserSchemas() map[string]obj {
 	}
 }
 
+func themeSchemas() map[string]obj {
+	revision := obj{"type": "integer", "minimum": 0, "maximum": preferences.MaxRevision}
+	values := obj{"type": "object", "maxProperties": preferences.MaxKeys, "propertyNames": obj{"type": "string", "maxLength": preferences.MaxKeyLength, "pattern": preferences.KeyPattern}, "additionalProperties": true, "description": "Flat map of atomic setting keys to opaque JSON values. An empty map clears this layer."}
+	personal := obj{"type": "object", "additionalProperties": false, "required": []string{"revision", "values"}, "properties": obj{"revision": revision, "values": values}}
+	return map[string]obj{
+		"ThemeDefaults": {"type": "object", "additionalProperties": false, "required": []string{"formatVersion", "revision", "values"}, "properties": obj{"revision": revision, "values": values, "formatVersion": obj{"type": "integer", "minimum": 1, "maximum": preferences.MaxRevision}}},
+		"ThemeChange":   {"type": "object", "additionalProperties": false, "required": []string{"themeRevision", "revision", "values"}, "properties": obj{"revision": revision, "values": values, "themeRevision": revision}},
+		"ThemeState":    {"type": "object", "additionalProperties": false, "required": []string{"theme", "personal", "canManage"}, "properties": obj{"theme": ref("ThemeDefaults"), "personal": personal, "canManage": obj{"type": "boolean"}}},
+	}
+}
+
 func browserOperation(r endpoint) obj {
 	success := obj{"description": "Success"}
 	if r.path == "/admin/acl/{object}" && r.method == "GET" {
@@ -315,6 +330,17 @@ func browserOperation(r endpoint) obj {
 		return obj{"name": name, "in": location, "description": desc, "schema": obj{"type": kind}}
 	}
 	switch r.path {
+	case "/theme", "/admin/theme", "/theme/preferences":
+		success["content"] = jsonContent(ref("ThemeState"))
+		for _, code := range []string{"400", "401", "403", "503"} {
+			responses[code] = webError(code)
+		}
+		if r.method == "PUT" {
+			op["description"] = "Send the whole layer, up to 1 MiB. On theme_conflict reload both layers before retrying."
+			for _, code := range []string{"409", "413", "415"} {
+				responses[code] = webError(code)
+			}
+		}
 	case "/records/{object}/conflicts", "/records/{object}/conflicts/{id}/resolve":
 		params = []any{obj{"$ref": "#/components/parameters/ObjectKey"}}
 		for _, code := range []string{"400", "401", "403", "404", "503"} {

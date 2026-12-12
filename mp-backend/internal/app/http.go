@@ -66,6 +66,7 @@ func (s accountSessions) AuthenticateSession(ctx context.Context, token string) 
 func webProviders(accounts *postgres.AccountRepository, sessions *iam.SessionManager, catalog *publication.Service, records *postgres.RecordRepository) web.Providers {
 	accounts = accounts.WithCatalog(catalog.Snapshot)
 	return web.Providers{
+		Preferences:  accounts,
 		Sessions:     accountSessions{sessions, accounts},
 		Login:        iam.NewPasswordLogin(accounts, sessions.Issue),
 		Registration: iam.NewRegistration(accounts), LoginRestrictions: accounts,

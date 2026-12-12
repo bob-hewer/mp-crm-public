@@ -5,6 +5,9 @@ package main
 type endpoint struct{ method, path, summary, status, body string }
 
 var browserOperations = []endpoint{
+	{"GET", "/theme", "Read instance theme and current account overrides", "200", ""},
+	{"PUT", "/admin/theme", "Replace instance theme as administrator", "200", "ThemeDefaults"},
+	{"PUT", "/theme/preferences", "Replace current account overrides at observed revisions", "200", "ThemeChange"},
 	{"GET", "/iam/auth", "Get browser entry state", "200", ""},
 	{"GET", "/iam/register", "Check first administrator registration availability", "200", ""},
 	{"POST", "/iam/register", "Register an account", "201", "Registration"},
