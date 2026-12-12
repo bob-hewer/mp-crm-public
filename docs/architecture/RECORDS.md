@@ -18,12 +18,18 @@ Record URLs are relative to either `/api/web` or `/api/v1`. See the [integration
 | `POST /records/{object}` | Creates the record with the supplied draft `id`, or generates one. Returns the committed `{id, version, values}`. |
 | `GET /records/{object}` and `GET /records/{object}/{id}` | Read a page ordered by ID or a single active record. The default `limit` is 50, with a maximum of 100. |
 | `PATCH /records/{object}/{id}` | Applies the supplied `values` against the supplied record `version`. Omitted fields keep their values. |
+| `POST /records/{object}/duplicates` | Find [visible matches](#finding-duplicates) by submitted values. |
+| `POST /records/{object}/merge` | [Preview or confirm](#merging-two-cards) a versioned pair. |
+| `POST /api/v1/records/{object}/upsert` | Integration only. [Update or create](#integration-intake) by unique keys, or receive a conflict receipt. |
+| `GET /api/web/records/{object}/conflicts` | Administrator only. List [integration conflicts](#reviewing-integration-conflicts). |
+| `POST /api/web/records/{object}/conflicts/{id}/resolve` | Administrator only. Record a decision against the chosen version. |
 | `DELETE /records/{object}/{id}?version=N` | Moves an active row to the [trash](#trash-and-restoration) with the `delete` grant. Returns 204. |
 | `POST /records/{object}/{id}/archive` | Moves an active row to the same trash with the independent `archive` grant. Send `{"version":4}`. Returns 204. |
 | `GET /records/{object}/trash` | Returns `{items, limit, offset}` for trashed rows in the reader's scope. |
 | `GET /records/{object}/trash/{id}` | Returns the trashed row with its current version and `deletedAt`. |
 | `POST /records/{object}/trash/{id}/restore` | Send `{"version":5}`. Returns 200 with the active record. Requires both `read` and `restore`. |
 | `POST /records/{object}/trash/{id}/purge` | Permanently removes a trashed row. A human administrator must send `{"version":5,"confirm":true}`. Returns 204. |
+| `POST /records/{object}/trash/empty` | Confirm permanent deletion of every current tombstone of this object. Returns 201 with a job receipt or 200 for an empty trash. |
 | `GET`, `PUT`, `DELETE` on `/records/{object}/{id}/relations/{field}` | Read, replace or clear the endpoint. PUT takes the record version and only that field's writable values. DELETE takes the version in the query. |
 | `PUT` or `DELETE` on `/records/{object}/{id}/relations/{field}/{targetObject}/{targetId}?version=N` | Set or remove one member atomically. Other members of a collection are preserved. |
 
@@ -31,7 +37,7 @@ For projected pages, filters, sorting, counts and cross-object title lookup, see
 
 ### Trash and restoration
 
-Use the [trash repository](../../mp-backend/internal/postgres/records_trash.go) through the same URL prefix as the active record. Archiving and deleting both hide the record from active queries, details and relation membership. Each requires its own [row grant](ACL.md) and the current active version. A trashed record retains its UUID, physical links and unique values. The Go backend keeps the tombstone until explicit restoration or purge. The 100-day retention worker described below belongs to the Python release.
+Use the [trash repository](../../mp-backend/internal/postgres/records_trash.go) through the same URL prefix as the active record. Archiving and deleting both hide the record from active queries, details and relation membership. Each requires its own [row grant](ACL.md) and the current active version. A trashed business record retains its UUID, physical links and values. It releases its [unique keys](GO_METADATA.md#composite-uniqueness-in-go), including one-to-one claims, when the move commits. After 100 full days in the trash a record is eligible for [automatic purge](GO_JOBS.md#trash-retention). Show `deletedAt` and the retention period. Cleanup runs daily and can be delayed by required links, concurrent work or a paused queue. Restoring and then deleting a record restarts its retention period.
 
 To build a trash view, fetch `GET /records/Order/trash?limit=50&offset=0`. The server applies `read` scope before pagination and orders by deletion time descending, then UUID ascending. The default limit is 50, the range is 1–100 and the offset starts at zero. Each item and the separate trash detail response use the same shape. An authorized result can look like this.
 
@@ -48,9 +54,19 @@ The timestamp is UTC. The [read projector](#go-read-projection) applies current 
 
 Refresh the trash after a 204. Send the **trash version** from the list or detail when restoring or purging. Each move and restoration advances the version and updates audit fields. A stale version returns 409 `RECORD_VERSION_CONFLICT`. A row in the wrong lifecycle state or outside the allowed row scope returns 404. Missing object or operation permissions return 403. Use a fresh request after reloading the row or [replay the original request](#retrying-a-mutation) after a lost response.
 
+Restoration competes for the same keys as an ordinary write. HTTP 409 `record_restore_unique_conflict` on web or `RECORD_RESTORE_UNIQUE_CONFLICT` on v1 leaves the record in the trash. Use the visible values from the trash detail to [find the active card](#finding-duplicates). The user can correct the active card and retry, keep both versions in their present states, or transfer selected values by [merging](#merging-two-cards). Two tombstones in one atomic restore can conflict with each other even when no active card matches.
+
 The server checks required links on the final active graph. If an entry needs its folder, restore the folder first. Restoring an entry rechecks current relation filters and dynamic validation. Existing scalar values can survive becoming read-only. Surviving active endpoints whose membership changes receive new versions, and the server refreshes dependent computations. Refresh the affected records as well as the restored one. A rejected transition rolls back all changes. A validation failure involving other rows returns 400 `INVALID_RECORD` without identifying those rows.
 
-Before [purging](../../mp-backend/internal/postgres/records_purge.go), ask for explicit confirmation and warn that recovery from the trash becomes impossible. Omitting `confirm: true` returns 400. Purge requires administrator status, `read` and `delete`. It detaches remaining physical links, removes the typed row and its identity, and releases unique values at commit. A surviving record, including another tombstone, must retain at least one stored member of each unconditionally required relation affected by the purge. Removing its last member returns 409 `RECORD_IN_USE`. The same error protects Role records because policy files can still refer to their keys. A trashed role can be restored. An atomic selection may remove mutually dependent records together. The server checks all versions before changing the first row and updates each selected record once.
+Before [purging](../../mp-backend/internal/postgres/records_purge.go), ask for explicit confirmation and warn that recovery from the trash becomes impossible. Omitting `confirm: true` returns 400. Purge requires administrator status, `read` and `delete`. It detaches remaining physical links and removes the typed row and its identity. A surviving record, including another tombstone, must retain at least one stored member of each unconditionally required relation affected by the purge. Removing its last member returns 409 `RECORD_IN_USE`. The same error protects Role records because policy files can still refer to their keys. A trashed role can be restored. An atomic selection may remove mutually dependent records together. The server checks all versions before changing the first row and updates each selected record once.
+
+For one record, use `POST /records/{object}/trash/{id}/purge` with the current trash version and confirmation. For selected rows in the trash, send [a batch command](#selecting-and-changing-multiple-records) with `action` set to `purge` and include `confirm: true`.
+
+To empty an object's trash, offer the action only when the object catalog advertises `purge`. Warn that permanent removal covers **all** current trash records of this object, including rows outside any filter or page. Earlier committed pages cannot be undone. After confirmation send `POST /records/{object}/trash/empty` with exactly `{"confirm":true}`. Use a fresh `Idempotency-Key` for the command. The server captures the IDs and versions in the submission transaction. Later additions stay in the trash. If exact membership must be reviewed before submission, obtain a selection first and submit that token to `/bulk` instead.
+
+* HTTP 201 returns a [chunked job](#selecting-and-changing-multiple-records). Poll `GET /records/{object}/bulk/{id}` with the returned `jobId`. A stale version, restored row or blocked dependency can stop a page. Refresh after success or failure.
+* HTTP 200 returns `{"mode":"chunked","action":"purge","state":"succeeded","total":0,"processed":0}` with no job when the trash is already empty.
+* More than 100,000 rows returns HTTP 400 without queuing a partial selection. Submit smaller filtered selections with `trash: true` or use batches of explicit trash IDs and versions. Re-read the first page after each successful removal so that offset changes cannot skip records.
 
 ### Selecting and changing multiple records
 
@@ -195,9 +211,70 @@ A known duplicate business value or occupied unique relation returns 400, associ
 
 The [metadata binding](GO_METADATA.md#default-titles-and-paired-relations) determines whether to render a single reference or a collection. In a one-to-one pairing both ends use flat IDs. For example, PATCH the vehicle with `{"version":4,"values":{"permitId":"16825381-3301-42b9-9b0c-e9c80f528eaf"}}`. On the Permit side the reciprocal attribute is `vehicleId`. Send an explicit null to clear a single reference. The same semantics apply to PUT on the relation resource under both API prefixes. Access checks cover the submitted endpoint, target visibility and the affected physical owner. A successful replacement updates versions for the affected records. Refresh the previous and current endpoints.
 
-A replacement can release the current member of the submitted endpoint. Claiming a member occupied by another row requires an explicit release in the same graph. A conflicting claim returns `relation_occupied` and contradictory graph assignments return `conflicting_relation`. The server rolls back the complete operation if any affected required relation would be empty. Deleting a record hides it from active relations and refreshes the surviving endpoints. If this would orphan a required relation the delete fails without exposing incident record identities. A trashed owner still occupies its unique foreign key.
+A replacement can release the current member of the submitted endpoint. Claiming a member occupied by another row requires an explicit release in the same graph. A conflicting claim returns `relation_occupied` and contradictory graph assignments return `conflicting_relation`. The server rolls back the complete operation if any affected required relation would be empty. Deleting a record hides it from active relations and refreshes the surviving endpoints. If this would orphan a required relation the delete fails without exposing incident record identities. An inactive business owner releases its unique foreign key.
 
 For [composite keys](GO_METADATA.md#composite-uniqueness-in-go), draft preview overlays submitted members onto stored values, including changes made through inverse endpoints. A preview cannot reserve a key. On save, the database constraint settles competing writes. A graph may exchange keys among existing records in one transaction. A duplicate returns HTTP 400 with `code: "unique"` on a submitted field. A duplicate introduced via an inverse assignment points to that submitted relation. The diagnostic omits the competing row's identity and any hidden values. Refresh and correct the indicated assignment before resubmitting.
+
+### Finding duplicates
+
+For a form, offer a link to the matching card on blur, on a `unique` or `relation_occupied` issue, or after a rejected restoration. Send `POST /records/{object}/duplicates` with `{"values":{"phone":"+1234567","email":"a@example.test"}}`. Supply optional `excludeId` for the active card being edited. Send only current input attributes in the normal write format. Include unchanged members of a composite key and both attributes of a polymorphic link. Do not copy display names, audit fields or computed results into the request. This read does not require a saved draft. Omit `Idempotency-Key`.
+
+```json
+{
+  "items": [
+    {"id":"09aa57a3-82d0-468c-9091-95706e6c6d15","version":4,"fields":["phone"],"unique":true},
+    {"id":"09aa57a3-82d0-468c-9091-95706e6c6d15","version":4,"fields":["email"],"unique":false}
+  ]
+}
+```
+
+Group the response by `id` and display the matching logical fields together. Fetch the current card through its ordinary detail endpoint. A match with `unique: true` covers one complete key. A match with `unique: false` is a suggestion from one [configured duplicate field](GO_METADATA.md#independent-duplicate-fields). Check each selected field independently. There is a separate limit of 50 active suggestions per field, in UUID order. Ignore missing, null and blank inputs for suggestions. A shared mailbox or a common name can belong to several people.
+
+For example, with `duplicateFields: ["name","email"]`, send `{"values":{"name":"Anna Smith","email":"anna@new.example"}}`. A record named `ANNA SMITH` with a different email produces `fields: ["name"]` and `unique: false`. Offer comparison or merge even if the user can save the new record. If two fields match, show both reasons on the same card. The UI can send just the changed field for a single suggestion or several together. Cancel or ignore responses for values that have since changed.
+
+The [matcher](../../mp-backend/internal/postgres/records_duplicates.go) applies the write codecs, including trimming contacts and lowercasing email domains. Advisory comparisons on short and long text ignore case and outer spaces. Other values compare by their stored types, including both components of money and the target UUID of a relation. An exact individual key match takes precedence over an identical suggestion. Case folding never weakens a database key. The matcher does not infer a country code, guess spelling variants or match partial groups.
+
+Only active readable rows with filterable and readable attributes can match. The server checks referenced identities as well. Controls hidden by metadata, inaccessible candidates, incomplete inputs, another draft node or a concurrent change can leave `items` empty even after a validation error. Keep the validation message and omit navigation in that case. Search neither reserves keys nor overrides write validation.
+
+### Merging two cards
+
+Show both cards side by side. The user chooses which active card survives (`target`). Submit the final chosen scalar values and outgoing references as a normal PATCH in `values`. Omitted fields keep the target's values. To combine collection values send the complete desired list. No value is silently selected from `source`. Use `POST /records/{object}/merge` under either prefix without `Idempotency-Key`.
+
+```json
+{
+  "target":{"id":"09aa57a3-82d0-468c-9091-95706e6c6d15","version":4},
+  "source":{"id":"12bb8d53-a51d-46b7-95b3-575b3d2c4ffd","version":2},
+  "values":{"email":"a@example.test"},
+  "confirm":false
+}
+```
+
+1. Preview with `confirm: false`. The [transaction](../../mp-backend/internal/postgres/records_merge.go) exercises the proposed change and rolls it back. HTTP 200 returns the current `target` and `source` projections, `linked` (the number of other active records to redirect) and `applied: false`. Show the selected patch and affected count. Preview does not reserve anything.
+2. Warn that moving the source to the trash does not provide an undo for the transferred links. Resubmit with `confirm: true`. The server checks both versions again, [redirects incoming references](../../mp-backend/internal/postgres/merge_links.go), moves the active source to the trash, then applies the patch. This order lets a required order keep its customer and releases the previous email before the target claims it. All changes commit together. HTTP 200 returns `applied: true`, the saved target, the source as read before the change and the affected count. Reload lists and related cards. Reload the trash to obtain the current source version.
+3. On stale versions refresh and repeat the comparison. A conflicting key, a required link that cannot move, an inaccessible dependency or a graph above the command limits prevents the merge. The operation never truncates links. To discard a duplicate without transferring its references, use the normal versioned DELETE subject to required-link rules.
+
+Both cards must be readable in the same object. The caller needs target update, source delete, and the normal write and relation grants for every redirected endpoint. A source already in the trash requires restore permission and a nonempty patch. It stays there, with its retention period unchanged. Active incoming links to such a source require separate review. User, Role and Group cannot be merged. Do not submit inverse fields. The server manages incoming links and collapses duplicate memberships. Direct references from either card to the source, occupied one-to-one links and more than 127 affected owners require separate correction. Inactive owners keep their original references.
+
+### Integration intake
+
+Choose the command according to what the sender knows.
+
+* For a website form, mailbox or messenger, store each submission first as its own business record. For example, configure an Inquiry object with non-unique submitted contact fields and a unique pair of channel and external message ID. Use `POST /api/v1/records/Inquiry` and a stable `Idempotency-Key` per event. Two different messages from the same phone are two inquiries. Preserve the submitted message and contact details even if they are unsuitable for a customer field. Use text fields for raw input that can fail a phone or email codec. Use the [lookup](#finding-duplicates) on Customer with the validated values and set the inquiry's customer link after identification. Keep API credentials in the trusted connector. These example objects and the linking workflow are instance configuration.
+* For an integration authorized to synchronize a business card, send `POST /api/v1/records/Customer/upsert` with `{"values":{"phone":"+1234567","name":"Alex"}}`. Include `records:read` and `records:write`, and a stable `Idempotency-Key` for retries. Omit unknown values. Supply at least one complete non-null unique key. A shared contact alone cannot select a destination. Standard POST remains create-only.
+
+The [upsert](../../mp-backend/internal/postgres/records_upsert.go) checks the active records inside the write transaction. No match leads to creation with ordinary defaults. A single ID leads to a versioned patch of the submitted values, even when several keys match that ID. The server ignores advisory matches when deciding where to write. A matching name alone cannot update a person. Normal permissions and validation apply to the selected operation. Both return HTTP 200 with the saved record. A missing key, invalid shape, failed validation or insufficient access is an error. Retain the original event until acknowledged.
+
+The server queues an authorized submission for review if keys identify different cards, a competing key is unavailable or a nonempty phone or email differs from a nonempty value on the selected card. This includes replacing a known email with an unclaimed email from a web form. A previously empty contact can be filled. An explicit null still requests clearing the field. Omit unknown contacts. No card changes when a conflict is queued. HTTP 202 returns only `{"conflictId":"c9724653-b78b-4b89-b272-1110913c3a36"}`. This acknowledges durable intake. Do not treat it as a customer ID, retry as a new submission or wait for an automatic merge. The [replay rules](#retrying-a-mutation) apply to the receipt too.
+
+### Reviewing integration conflicts
+
+Use a separate administrator view. Incoming values can describe multiple people, so access to one card cannot grant access to this [queue](../../mp-backend/internal/postgres/record_conflicts.go). Only a human administrator can list and resolve entries. Both routes use the browser session.
+
+* `GET /api/web/records/Customer/conflicts?state=open&limit=50&offset=0` returns `{items,limit,offset}`, newest first. The defaults are shown. Limit is 1–100. Each item has `id`, `createdAt`, `actorId` (the submitting API account), `reason` and the submitted `values` subject to current field visibility. Show an explanation for `multiple_matches` (different cards), `contact_mismatch` (a filled contact would change) or `key_occupied` (a collision during the write). Use `state=resolved` for history, which also includes `resolvedAt` and `targetId`.
+* Use the submitted key attributes to search for current candidates. Keep the original data visible alongside the cards. The administrator can select a target, create a separate card or complete a merge first. Reload the destination before confirming.
+* `POST /api/web/records/Customer/conflicts/{id}/resolve` takes `{"target":{"id":"09aa57a3-82d0-468c-9091-95706e6c6d15","version":4},"values":{"name":"Alex"}}`. Supply only the reviewed patch. Explicit `"values":{}` records the decision to keep the target unchanged. HTTP 200 returns the destination record. This request does not accept `Idempotency-Key`. A stale target or an already resolved conflict returns 409. Refresh the view after a lost response.
+
+The decision and the patch are atomic. Validation errors leave the conflict open. The original submitted values, submitting account, resolution time, reviewer and target are retained separately from the trash. Include the queue in database backups and apply the same access restrictions as for the records. There is no automatic expiration of conflict history.
 
 ## Go read projection
 

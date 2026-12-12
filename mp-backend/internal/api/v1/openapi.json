@@ -1547,7 +1547,7 @@
       "post": {
         "operationId": "purgeRecord",
         "summary": "Permanently remove a deleted record as administrator",
-        "description": "Requires records:read and records:write.",
+        "description": "Requires a human administrator. Integration keys are denied.",
         "security": [
           {
             "apiKeyBearer": []
@@ -1940,6 +1940,255 @@
           }
         }
       }
+    },
+    "/api/v1/records/{object}/trash/empty": {
+      "post": {
+        "operationId": "emptyRecordTrash",
+        "summary": "Permanently remove every trashed row of this object as a human administrator",
+        "description": "Requires a human administrator. Integration keys are denied. Returns 200 for an empty trash or 201 with a queued purge job.",
+        "security": [
+          {
+            "apiKeyBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ObjectKey"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmptyTrashCommand"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/BatchResult"
+          },
+          "201": {
+            "$ref": "#/components/responses/BatchResult"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRecord"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/RecordForbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/MissingRecord"
+          },
+          "405": {
+            "$ref": "#/components/responses/RecordMethodNotAllowed"
+          },
+          "413": {
+            "$ref": "#/components/responses/RequestTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "503": {
+            "$ref": "#/components/responses/RecordUnavailable"
+          },
+          "409": {
+            "$ref": "#/components/responses/RecordConflict"
+          }
+        }
+      }
+    },
+    "/api/v1/records/{object}/duplicates": {
+      "post": {
+        "operationId": "findRecordDuplicates",
+        "summary": "Find matching keys on readable records",
+        "description": "Requires records:read. Optionally omit the edited record by UUID.",
+        "security": [
+          {
+            "apiKeyBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ObjectKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DuplicateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/DuplicateMatches"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRecord"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/RecordForbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/MissingRecord"
+          },
+          "405": {
+            "$ref": "#/components/responses/RecordMethodNotAllowed"
+          },
+          "413": {
+            "$ref": "#/components/responses/RequestTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "503": {
+            "$ref": "#/components/responses/RecordUnavailable"
+          },
+          "409": {
+            "$ref": "#/components/responses/RecordConflict"
+          }
+        }
+      }
+    },
+    "/api/v1/records/{object}/merge": {
+      "post": {
+        "operationId": "mergeRecords",
+        "summary": "Preview or commit a merge of two versioned records",
+        "description": "Requires records:read and records:write. Send confirm explicitly. Reload both records after a version conflict.",
+        "security": [
+          {
+            "apiKeyBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ObjectKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MergeCommand"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/MergeResult"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRecord"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/RecordForbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/MissingRecord"
+          },
+          "405": {
+            "$ref": "#/components/responses/RecordMethodNotAllowed"
+          },
+          "413": {
+            "$ref": "#/components/responses/RequestTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "503": {
+            "$ref": "#/components/responses/RecordUnavailable"
+          },
+          "409": {
+            "$ref": "#/components/responses/RecordConflict"
+          }
+        }
+      }
+    },
+    "/api/v1/records/{object}/upsert": {
+      "post": {
+        "operationId": "upsertRecord",
+        "summary": "Create or update a record by complete unique keys",
+        "description": "Integration only. Requires records:read and records:write. A successful create or update returns the committed record (200). Different matched records, a change between nonempty phone or email values, or a conflicting key can queue the submission for administrator review (202), leaving records unchanged. Omit unknown values. Explicit null requests clearing a field.",
+        "security": [
+          {
+            "apiKeyBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ObjectKey"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpsertCommand"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Record"
+          },
+          "202": {
+            "$ref": "#/components/responses/UpsertAccepted"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRecord"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/RecordForbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/MissingRecord"
+          },
+          "405": {
+            "$ref": "#/components/responses/RecordMethodNotAllowed"
+          },
+          "413": {
+            "$ref": "#/components/responses/RequestTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "503": {
+            "$ref": "#/components/responses/RecordUnavailable"
+          },
+          "409": {
+            "$ref": "#/components/responses/RecordConflict"
+          }
+        },
+        "x-integration-only": true
+      }
     }
   },
   "components": {
@@ -2000,6 +2249,7 @@
               "REQUEST_TOO_LARGE",
               "UNSUPPORTED_MEDIA_TYPE",
               "RECORDS_UNAVAILABLE",
+              "RECORD_RESTORE_UNIQUE_CONFLICT",
               "RECORD_IN_USE"
             ]
           },
@@ -3080,6 +3330,31 @@
             "additionalProperties": {
               "$ref": "#/components/schemas/RecordFieldDescription"
             }
+          },
+          "duplicateFields": {
+            "type": "array",
+            "maxItems": 8,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "Visible logical fields used independently for suggestions. No automatic update or merge is based on a suggestion."
+          },
+          "uniqueSets": {
+            "type": "array",
+            "maxItems": 8,
+            "items": {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 8,
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "description": "Complete visible uniqueness groups in declaration order. A group uses logical field names and ignores incomplete tuples. Never treat omitted groups as permission to duplicate a key."
           }
         },
         "required": [
@@ -3769,20 +4044,7 @@
           "items": {
             "type": "array",
             "items": {
-              "type": "object",
-              "additionalProperties": false,
-              "properties": {
-                "id": {
-                  "$ref": "#/components/schemas/RecordId"
-                },
-                "version": {
-                  "$ref": "#/components/schemas/RecordVersion"
-                }
-              },
-              "required": [
-                "id",
-                "version"
-              ]
+              "$ref": "#/components/schemas/VersionedID"
             },
             "minItems": 1,
             "maxItems": 1000,
@@ -3905,7 +4167,7 @@
           },
           "total": {
             "type": "integer",
-            "minimum": 1
+            "minimum": 0
           },
           "processed": {
             "type": "integer",
@@ -4234,6 +4496,178 @@
           "canCreatePersonal",
           "canCreateShared"
         ]
+      },
+      "EmptyTrashCommand": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "confirm": {
+            "const": true
+          }
+        },
+        "required": [
+          "confirm"
+        ]
+      },
+      "VersionedID": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/RecordId"
+          },
+          "version": {
+            "$ref": "#/components/schemas/RecordVersion"
+          }
+        },
+        "required": [
+          "id",
+          "version"
+        ]
+      },
+      "DuplicateRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "values": {
+            "$ref": "#/components/schemas/RecordValues",
+            "minProperties": 1
+          },
+          "excludeId": {
+            "$ref": "#/components/schemas/RecordId"
+          }
+        },
+        "required": [
+          "values"
+        ]
+      },
+      "DuplicateMatches": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DuplicateMatch"
+            },
+            "description": "One entry per matching key or independent duplicate field. Advisory matches are limited to 50 cards per field. A record can match more than once."
+          }
+        },
+        "required": [
+          "items"
+        ]
+      },
+      "DuplicateMatch": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/RecordId"
+          },
+          "version": {
+            "$ref": "#/components/schemas/RecordVersion"
+          },
+          "fields": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "minItems": 1,
+            "uniqueItems": true,
+            "description": "Logical field names of the matching key."
+          },
+          "unique": {
+            "type": "boolean",
+            "description": "Whether the matching rule enforces uniqueness."
+          }
+        },
+        "required": [
+          "id",
+          "version",
+          "fields",
+          "unique"
+        ]
+      },
+      "UpsertCommand": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "values": {
+            "$ref": "#/components/schemas/RecordValues",
+            "minProperties": 1,
+            "description": "Include at least one complete unique key."
+          }
+        },
+        "required": [
+          "values"
+        ]
+      },
+      "MergeCommand": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "target": {
+            "$ref": "#/components/schemas/VersionedID",
+            "description": "The active record to retain."
+          },
+          "source": {
+            "$ref": "#/components/schemas/VersionedID",
+            "description": "The distinct active or trashed record to merge. A trashed source must have no remaining incoming links to transfer."
+          },
+          "values": {
+            "$ref": "#/components/schemas/RecordValues",
+            "description": "Target edits using writable record attributes, excluding inverse relations. Required and nonempty for a source already in the trash."
+          },
+          "confirm": {
+            "type": "boolean",
+            "description": "False previews the current records and incoming links. True commits the merge at the supplied versions."
+          }
+        },
+        "required": [
+          "target",
+          "source",
+          "confirm"
+        ]
+      },
+      "MergeResult": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "target": {
+            "$ref": "#/components/schemas/Record",
+            "description": "Current target for preview, committed target for a confirmed merge."
+          },
+          "source": {
+            "$ref": "#/components/schemas/Record",
+            "description": "Source snapshot before the merge."
+          },
+          "linked": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "applied": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "target",
+          "source",
+          "linked",
+          "applied"
+        ]
+      },
+      "UpsertAccepted": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "conflictId"
+        ],
+        "properties": {
+          "conflictId": {
+            "$ref": "#/components/schemas/RecordId"
+          }
+        }
       }
     },
     "responses": {
@@ -4683,6 +5117,36 @@
           "application/json": {
             "schema": {
               "$ref": "#/components/schemas/ViewPreferences"
+            }
+          }
+        }
+      },
+      "DuplicateMatches": {
+        "description": "Find matching keys on readable records",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/DuplicateMatches"
+            }
+          }
+        }
+      },
+      "MergeResult": {
+        "description": "Preview or commit a merge of two versioned records",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/MergeResult"
+            }
+          }
+        }
+      },
+      "UpsertAccepted": {
+        "description": "Ambiguous input accepted for administrator review",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/UpsertAccepted"
             }
           }
         }

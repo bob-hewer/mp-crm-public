@@ -1,0 +1,205 @@
+package app
+
+import (
+	"reflect"
+	"slices"
+	"testing"
+
+	"mpcrm/internal/core/records"
+)
+
+func checkMatchingCommands(t *testing.T, web, public recordHTTPFixture) {
+	t.Helper()
+	type body = map[string]any
+	const object = "BatchItem"
+	const phone = "+111222"
+	const name = "Matched contact"
+	input := body{"values": body{"name": name, "phone": phone, "position": 7, "email": "contact@example.test"}}
+	web.call("POST", web.recordsPath(object)+"/upsert", input, 404, nil)
+	upsert := public.recordsPath(object) + "/upsert"
+	public.call("POST", upsert, body{"values": body{"name": name}}, 400, nil)
+	keyed := public
+	keyed.idempotencyKey = records.NewID()
+	var created, replay, updated records.Row
+	keyed.call("POST", upsert, input, 200, &created)
+	keyed.call("POST", upsert, input, 200, &replay)
+	if !records.ValidID(created.ID) || created.Version != 1 || !reflect.DeepEqual(created, replay) {
+		t.Fatal(created, replay)
+	}
+	change := body{"values": body{"phone": " " + phone + " ", "name": "Renamed"}}
+	keyed.call("POST", upsert, change, 409, nil)
+	for _, client := range []recordHTTPFixture{web, public} {
+		path := client.recordsPath(object) + "/duplicates"
+		var hits struct{ Items []records.DuplicateMatch }
+		query := body{"values": body{"name": name, "position": 7, "phone": " " + phone + " ", "email": " contact@EXAMPLE.TEST "}}
+		client.call("POST", path, query, 200, &hits)
+		if len(hits.Items) != 4 {
+			t.Fatal(hits)
+		}
+		seen := map[string]bool{}
+		for _, hit := range hits.Items {
+			if hit.ID != created.ID || hit.Version != 1 || len(hit.Fields) == 0 {
+				t.Fatal(hit)
+			}
+			if hit.Unique != (hit.Fields[0] == "phone" || len(hit.Fields) == 2) {
+				t.Fatal(hit)
+			}
+			if hit.Unique && hit.Fields[0] == "name" && !slices.Equal(hit.Fields, []string{"name", "position"}) {
+				t.Fatal(hit)
+			}
+			seen[hit.Fields[0]] = true
+		}
+		if !seen["name"] || !seen["phone"] || !seen["email"] {
+			t.Fatal(hits)
+		}
+		query["excludeId"] = created.ID
+		client.call("POST", path, query, 200, &hits)
+		if hits.Items == nil || len(hits.Items) != 0 {
+			t.Fatal(hits)
+		}
+	}
+	// No receipt is needed for an ordinary request. The normalized phone
+	// selects the same record despite the change to its name.
+	public.call("POST", upsert, change, 200, &updated)
+	if updated.ID != created.ID || updated.Version != 2 || updated.Values["name"] != "Renamed" {
+		t.Fatal(updated)
+	}
+	keyed.idempotencyKey = records.NewID()
+	groupChange := body{"values": body{"name": "Renamed", "position": 7, "memo": "Edited"}}
+	keyed.call("POST", upsert, groupChange, 200, &updated)
+	keyed.call("POST", upsert, groupChange, 200, &replay)
+	if updated.ID != created.ID || updated.Version != 3 || updated.Values["memo"] != "Edited" || !reflect.DeepEqual(updated, replay) {
+		t.Fatal(updated, replay)
+	}
+	checkUpsertConflict(t, web, public, updated, phone)
+	checkMergeCommand(t, web)
+	checkMergeCommand(t, public)
+}
+
+func checkUpsertConflict(t *testing.T, web, public recordHTTPFixture, first records.Row, phone string) {
+	t.Helper()
+	type body = map[string]any
+	const object = "BatchItem"
+	path := public.recordsPath(object)
+	var second records.Row
+	public.call("POST", path, body{"values": body{"name": "Second", "position": 8}}, 201, &second)
+	submission := body{"values": body{"phone": phone, "name": "Second", "position": 8}}
+	keyed := public
+	keyed.idempotencyKey = records.NewID()
+	var receipt, replay map[string]string
+	keyed.call("POST", path+"/upsert", submission, 202, &receipt)
+	keyed.call("POST", path+"/upsert", submission, 202, &replay)
+	id := receipt["conflictId"]
+	if !records.ValidID(id) || len(receipt) != 1 || !reflect.DeepEqual(receipt, replay) {
+		t.Fatal(receipt, replay)
+	}
+	for _, row := range []records.Row{first, second} {
+		if got := public.get(object, row.ID); got.Version != row.Version || !reflect.DeepEqual(got.Values, row.Values) {
+			t.Fatal("ambiguous request changed a record", got, row)
+		}
+	}
+	suffix := "/" + id + "/resolve"
+	cmd := body{"target": body{"id": first.ID, "version": first.Version}, "values": body{"name": "Reviewed"}}
+	public.call("GET", path+"/conflicts", nil, 404, nil)
+	public.call("POST", path+"/conflicts"+suffix, cmd, 404, nil)
+	queue := web.recordsPath(object) + "/conflicts"
+	for _, query := range []string{"?state=unknown", "?state=", "?state=open&state=resolved", "?offset=-1", "?limit=101", "?filter=x"} {
+		web.call("GET", queue+query, nil, 400, nil)
+	}
+	var page struct {
+		Items         []records.UpsertConflict
+		Limit, Offset int
+	}
+	web.call("GET", queue, nil, 200, &page)
+	if len(page.Items) != 1 || page.Limit != 50 || page.Offset != 0 {
+		t.Fatal(page)
+	}
+	entry := page.Items[0]
+	if entry.ID != id || entry.CreatedAt.IsZero() || entry.Values["phone"] != phone || entry.Values["name"] != "Second" || entry.ResolvedAt != nil || entry.TargetID != "" {
+		t.Fatal(entry)
+	}
+	web.call("POST", queue+suffix, body{"target": cmd["target"]}, 400, nil)
+	web.call("POST", queue+suffix, body{"target": cmd["target"], "values": nil}, 400, nil)
+	web.call("POST", queue+suffix, body{"target": body{"id": first.ID, "version": first.Version + 1}, "values": cmd["values"]}, 409, nil)
+	var reviewed records.Row
+	web.call("POST", queue+suffix, cmd, 200, &reviewed)
+	if reviewed.ID != first.ID || reviewed.Version != first.Version+1 || reviewed.Values["name"] != "Reviewed" || reviewed.Values["position"] != first.Values["position"] {
+		t.Fatal(reviewed)
+	}
+	web.call("POST", queue+suffix, cmd, 409, nil)
+	web.call("GET", queue+"?state=open", nil, 200, &page)
+	if page.Items == nil || len(page.Items) != 0 {
+		t.Fatal(page)
+	}
+	web.call("GET", queue+"?state=resolved&limit=1&offset=0", nil, 200, &page)
+	if page.Limit != 1 || len(page.Items) != 1 || page.Items[0].ID != id || page.Items[0].TargetID != first.ID || page.Items[0].ResolvedAt == nil || page.Items[0].Values["name"] != "Second" {
+		t.Fatal(page)
+	}
+
+	// Without a receipt key the same payload is a fresh submission. Select
+	// an existing target explicitly without editing any of its attributes.
+	var next map[string]string
+	public.call("POST", path+"/upsert", submission, 202, &next)
+	if next["conflictId"] == id || !records.ValidID(next["conflictId"]) {
+		t.Fatal(next)
+	}
+	var retained records.Row
+	cmd = body{"target": body{"id": reviewed.ID, "version": reviewed.Version}, "values": body{}}
+	web.call("POST", queue+"/"+next["conflictId"]+"/resolve", cmd, 200, &retained)
+	if !reflect.DeepEqual(reviewed, retained) {
+		t.Fatal(reviewed, retained)
+	}
+	web.call("GET", queue+"?state=open", nil, 200, &page)
+	if len(page.Items) != 0 {
+		t.Fatal(page)
+	}
+}
+
+func checkMergeCommand(t *testing.T, client recordHTTPFixture) {
+	t.Helper()
+	type body = map[string]any
+	const object = "BatchItem"
+	path := client.recordsPath(object)
+	var target, source, link records.Row
+	client.call("POST", path, body{"values": body{"name": "Target"}}, 201, &target)
+	client.call("POST", path, body{"values": body{"name": "Source"}}, 201, &source)
+	client.call("POST", client.recordsPath("BatchLink"), body{"values": body{"name": "Link", "itemId": source.ID}}, 201, &link)
+	source = client.get(object, source.ID)
+	target = client.get(object, target.ID)
+	cmd := body{"target": body{"id": target.ID, "version": target.Version}, "source": body{"id": source.ID, "version": source.Version}, "confirm": false}
+	var preview, result records.MergeResult
+	client.call("POST", path+"/merge", cmd, 200, &preview)
+	if preview.Applied || preview.Target.ID != target.ID || preview.Source.ID != source.ID || preview.Linked != 1 {
+		t.Fatal(preview)
+	}
+	if got := client.get("BatchLink", link.ID); got.Values["itemId"] != source.ID || got.Version != link.Version {
+		t.Fatal(got)
+	}
+	cmd["values"] = body{"name": "Consolidated"}
+	cmd["confirm"] = true
+	cmd["target"] = body{"id": target.ID, "version": target.Version + 1}
+	client.call("POST", path+"/merge", cmd, 409, nil)
+	cmd["target"] = body{"id": target.ID, "version": target.Version}
+	client.call("POST", path+"/merge", cmd, 200, &result)
+	if !result.Applied || result.Linked != 1 || result.Source.ID != source.ID || result.Target.ID != target.ID || result.Target.Values["name"] != "Consolidated" {
+		t.Fatal(result)
+	}
+	if got := client.get("BatchLink", link.ID); got.Values["itemId"] != target.ID || got.Version <= link.Version {
+		t.Fatal(got)
+	}
+	client.call("GET", path+"/"+source.ID, nil, 404, nil)
+	if client.key == "" {
+		var archived records.TrashedRow
+		client.call("GET", path+"/trash/"+source.ID, nil, 200, &archived)
+		cmd["target"] = body{"id": target.ID, "version": result.Target.Version}
+		cmd["source"] = body{"id": source.ID, "version": archived.Version}
+		delete(cmd, "values")
+		client.call("POST", path+"/merge", cmd, 400, nil)
+		cmd["values"] = body{"name": archived.Values["name"]}
+		client.call("POST", path+"/merge", cmd, 200, &result)
+		if !result.Applied || result.Linked != 0 || result.Target.Values["name"] != source.Values["name"] {
+			t.Fatal(result)
+		}
+		client.call("GET", path+"/trash/"+source.ID, nil, 200, nil)
+	}
+}

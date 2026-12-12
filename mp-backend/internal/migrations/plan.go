@@ -38,9 +38,10 @@ func sqlTypeName(kind string) string {
 }
 
 type ddlStep struct {
-	sql        string
-	table      string
-	constraint string
+	sql            string
+	needsLifecycle bool
+	table          string
+	constraint     string
 }
 
 func plan(previous, next schema.Model) ([]ddlStep, error) {
@@ -70,16 +71,32 @@ func plan(previous, next schema.Model) ([]ddlStep, error) {
 				columns = append(columns, col)
 			} else {
 				ddl = append(ddl, ddlStep{sql: alter + "ADD COLUMN " + col})
+				if c.Name == schema.TrashColumn && next.ActiveKeys(table) {
+					// Existing tombstones must release their values before testing any
+					// new key against the rows. First installations have no lifecycle.
+					sql := "UPDATE " + qualified(table) + " AS o SET " + quoted(schema.TrashColumn) +
+						"=true FROM mpcrm_records.lifecycle l WHERE l.id=o.id AND l.deleted_at IS NOT NULL"
+					ddl = append(ddl, ddlStep{needsLifecycle: true, sql: sql})
+				}
 			}
 		}
 		for _, ref := range d.References {
 			foreignKeys = append(foreignKeys, ddlStep{sql: alter + "ADD FOREIGN KEY (" + quoted(ref.Column) + ") REFERENCES " + qualified(ref.Target) + " (id)"})
 		}
 		for _, cols := range d.Unique.Drop {
-			ddl = append(ddl, ddlStep{sql: alter + "DROP CONSTRAINT " + indexName(table, "unique", cols...)})
+			if previous.ActiveKeys(table) {
+				ddl = append(ddl, ddlStep{sql: "DROP INDEX " + qualified(schema.IndexName(table, "unique", cols...))})
+			} else {
+				ddl = append(ddl, ddlStep{sql: alter + "DROP CONSTRAINT " + indexName(table, "unique", cols...)})
+			}
 		}
 		for _, cols := range d.Unique.Add {
 			constraint := schema.IndexName(table, "unique", cols...)
+			if next.ActiveKeys(table) {
+				sql := "CREATE UNIQUE INDEX " + quoted(constraint) + " ON " + qualified(table) + " (" + columnList(cols) + ") WHERE " + quoted(schema.TrashColumn) + " IS NULL"
+				indexes = append(indexes, ddlStep{sql: sql, table: table, constraint: constraint})
+				continue
+			}
 			clause := "CONSTRAINT " + quoted(constraint) + " UNIQUE (" + columnList(cols) + ")"
 			if d.Create {
 				columns = append(columns, clause)

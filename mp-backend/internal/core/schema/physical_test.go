@@ -58,6 +58,26 @@ func TestPlanRejectsInvalidStorageNamesAndTypes(t *testing.T) {
 	}
 }
 
+func TestPlanKeepsIAMIdentityKeys(t *testing.T) {
+	for object, field := range map[string]string{"User": "login", "Role": "key"} {
+		table, col := ObjectTable(object), AttributeColumn(field)
+		prior := Model{Version: RelationIndexVersion, Tables: map[string]map[string]string{table: {col: "text"}}, Unique: map[string][][]string{table: {{col}}}}
+		next := prior
+		next.Version = ActiveUniqueVersion
+		if d, err := Plan(prior, next); err != nil || len(d) != 0 {
+			t.Fatal(d, err)
+		}
+		next.Unique = nil
+		if _, err := Plan(prior, next); err == nil {
+			t.Fatal("removed protected key", object)
+		}
+		next.Tables = map[string]map[string]string{table: {col: "text", TrashColumn: "boolean"}}
+		if err := next.Validate(); err == nil {
+			t.Fatal("activated trash marker on IAM key", object)
+		}
+	}
+}
+
 func TestPlanIdentityAndEdgeConstraints(t *testing.T) {
 	tables := map[string]map[string]string{"identities": {"kind": "text"}, "people": {}, "edges": {"source": "uuid", "target": "uuid"}}
 	m := Model{Tables: tables, References: map[string]map[string]string{"people": {"id": "identities"}, "edges": {"source": "people", "target": "identities"}}, Required: map[string][]string{"edges": {"source", "target"}, "identities": {"kind"}}, Unique: map[string][][]string{"edges": {{"source", "target"}}}}

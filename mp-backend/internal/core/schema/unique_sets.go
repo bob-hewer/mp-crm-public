@@ -12,19 +12,26 @@ type CompositeKey struct {
 func CompositeKeys(c *metadata.Catalog, object string) []CompositeKey {
 	var result []CompositeKey
 	for _, fields := range c.UniqueSets(object) {
-		group := CompositeKey{Fields: fields}
-		for _, field := range fields {
-			_, ft, _ := c.RecordField(object, field)
-			for _, a := range ft.Attributes {
-				if ft.Relation == "" && a.Storage == "column" || ft.Relation != "" && a.Role == "id" {
-					key := field + a.Suffix
-					group.Attributes = append(group.Attributes, key)
-					group.Columns = append(group.Columns, AttributeColumn(key))
-				}
-			}
-		}
+		group := ComparisonKey(c, object, fields)
 		group.Constraint = IndexName(ObjectTable(object), "unique", group.Columns...)
 		result = append(result, group)
 	}
 	return result
+}
+
+// ComparisonKey expands validated logical fields to their stored attributes.
+// An advisory comparison uses the same columns without requiring an index.
+func ComparisonKey(c *metadata.Catalog, object string, fields []string) CompositeKey {
+	group := CompositeKey{Fields: fields}
+	for _, field := range fields {
+		_, ft, _ := c.RecordField(object, field)
+		for _, a := range ft.Attributes {
+			if ft.Relation == "" && a.Storage == "column" || ft.Relation != "" && a.Role == "id" {
+				key := field + a.Suffix
+				group.Attributes = append(group.Attributes, key)
+				group.Columns = append(group.Columns, AttributeColumn(key))
+			}
+		}
+	}
+	return group
 }

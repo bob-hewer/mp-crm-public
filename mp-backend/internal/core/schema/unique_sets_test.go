@@ -2,6 +2,7 @@ package schema
 
 import (
 	"encoding/json"
+	"fmt"
 	"slices"
 	"testing"
 	"testing/fstest"
@@ -34,5 +35,30 @@ func TestCompositeConstraintsFromSettings(t *testing.T) {
 	groups := model.Unique[ObjectTable("Item")]
 	if len(groups) != 1 || !slices.Equal(groups[0], []string{AttributeColumn("parentId"), AttributeColumn("feeValue"), AttributeColumn("feeCurrency"), AttributeColumn("code")}) {
 		t.Fatalf("unique sets: %v", groups)
+	}
+}
+
+func TestUniqueSetLimits(t *testing.T) {
+	fields := map[string]any{}
+	var groups [][]string
+	for i := range 9 {
+		field := fmt.Sprintf("field%d", i)
+		fields[field] = map[string]any{"type": "currency"}
+		groups = append(groups, []string{"name", field})
+	}
+	for _, tc := range []struct {
+		n, width int
+		ok       bool
+	}{{8, 8, true}, {9, 2, false}, {1, 9, false}} {
+		sets := slices.Clone(groups[:tc.n])
+		sets[0] = nil
+		for i := range tc.width {
+			sets[0] = append(sets[0], fmt.Sprintf("field%d", i))
+		}
+		raw, _ := json.Marshal(map[string]any{"fields": fields, "settings": map[string]any{"uniqueSets": sets}})
+		_, err := metadata.Load(resources.Factory(), fstest.MapFS{"definition/objects/Invoice.json": {Data: raw}})
+		if (err == nil) != tc.ok {
+			t.Errorf("%+v: %v", tc, err)
+		}
 	}
 }

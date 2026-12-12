@@ -70,10 +70,14 @@ func TestOpenAPIDescribesEveryPublicOperation(t *testing.T) {
 		"/api/v1/expressions/functions":        {"get": {"200", "ExpressionFunctions", ""}},
 		collection + "/schema":                 {"get": {"200", "RecordSchema", ""}},
 		"/api/v1/records":                      {"get": {"200", "ObjectCatalog", ""}},
+		collection + "/duplicates":             {"post": {"200", "DuplicateMatches", "DuplicateRequest"}},
+		collection + "/merge":                  {"post": {"200", "MergeResult", "MergeCommand"}},
+		collection + "/upsert":                 {"post": {"200", "Record", "UpsertCommand"}},
 		collection + "/capabilities":           {"post": {"200", "RowCapabilities", "CapabilityRequest"}},
 		collection + "/selections":             {"post": {"201", "RecordSelection", "SelectionRequest"}},
 		collection + "/bulk":                   {"post": {"200", "BatchResult", "BatchCommand"}},
 		collection + "/bulk/{id}":              {"get": {"200", "BatchResult", ""}},
+		collection + "/trash/empty":            {"post": {"201", "BatchResult", "EmptyTrashCommand"}},
 		collection + "/trash":                  {"get": {"200", "TrashPage", ""}},
 		collection + "/trash/{id}":             {"get": {"200", "TrashedRow", ""}},
 		collection + "/trash/{id}/restore":     {"post": {"200", "Record", "LifecycleCommand"}},
@@ -130,6 +134,9 @@ func TestOpenAPIDescribesEveryPublicOperation(t *testing.T) {
 		}
 	}
 	for path, methods := range map[string]map[string][]string{
+		collection + "/duplicates":       {"post": {"ObjectKey"}},
+		collection + "/merge":            {"post": {"ObjectKey"}},
+		collection + "/upsert":           {"post": {"ObjectKey", "IdempotencyKey"}},
 		collection + "/drafts":           {"post": {"ObjectKey", "DraftOpenKey"}},
 		collection + "/drafts/{id}":      {"get": {"ObjectKey", "DraftID"}, "patch": {"ObjectKey", "DraftID"}, "delete": {"ObjectKey", "DraftID", "DraftRevision"}},
 		collection + "/drafts/{id}/save": {"post": {"ObjectKey", "DraftID"}},
@@ -140,9 +147,18 @@ func TestOpenAPIDescribesEveryPublicOperation(t *testing.T) {
 				expected = append(expected, map[string]any{"$ref": "#/components/parameters/" + name})
 			}
 			if !reflect.DeepEqual(objectAt(t, paths, path, method)["parameters"], expected) {
-				t.Errorf("unexpected draft parameters for %s %s", method, path)
+				t.Errorf("unexpected parameters for %s %s", method, path)
 			}
 		}
+	}
+	if objectAt(t, paths, collection+"/trash/empty", "post", "responses", "200")["$ref"] != "#/components/responses/BatchResult" {
+		t.Fatal("missing empty trash response")
+	}
+	if objectAt(t, paths, collection+"/upsert", "post", "responses", "202")["$ref"] != "#/components/responses/UpsertAccepted" {
+		t.Fatal("missing conflict receipt")
+	}
+	if paths[collection+"/conflicts"] != nil || paths[collection+"/conflicts/{id}/resolve"] != nil {
+		t.Fatal("browser-only conflict administration leaked into the public API")
 	}
 	if objectAt(t, paths, collection+"/bulk", "post", "responses", "201")["$ref"] != "#/components/responses/BatchResult" {
 		t.Fatal("missing chunked job response")
@@ -159,7 +175,7 @@ func TestOpenAPIDescribesEveryPublicOperation(t *testing.T) {
 		}
 	}
 	schemas := objectAt(t, doc, "components", "schemas")
-	for name, required := range map[string][]any{"Record": {"id", "version", "values"}, "Draft": {"id", "revision", "values"}, "DraftVersionConflict": {"object", "id", "expectedVersion", "currentVersion"}, "SaveDraft": {"revision"}, "PatchDraft": {"revision", "values"}, "RelatedRecord": {"id", "object", "values"}, "SetRelation": {"version", "values"}, "UpdateRecord": {"version", "values"}} {
+	for name, required := range map[string][]any{"DuplicateRequest": {"values"}, "DuplicateMatch": {"id", "version", "fields", "unique"}, "DuplicateMatches": {"items"}, "UpsertCommand": {"values"}, "MergeCommand": {"target", "source", "confirm"}, "MergeResult": {"target", "source", "linked", "applied"}, "Record": {"id", "version", "values"}, "Draft": {"id", "revision", "values"}, "DraftVersionConflict": {"object", "id", "expectedVersion", "currentVersion"}, "SaveDraft": {"revision"}, "PatchDraft": {"revision", "values"}, "RelatedRecord": {"id", "object", "values"}, "SetRelation": {"version", "values"}, "UpdateRecord": {"version", "values"}} {
 		if s := objectAt(t, schemas, name); !reflect.DeepEqual(s["required"], required) || s["additionalProperties"] != false {
 			t.Errorf("wrong %s schema", name)
 		}

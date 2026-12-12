@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"errors"
+	"slices"
 	"testing"
 	"testing/fstest"
 
@@ -12,7 +13,7 @@ import (
 
 func TestRecordValuesCanNarrowObjectWideGrants(t *testing.T) {
 	ctx := t.Context()
-	repo, pool, admin := aclRecordFixture(t, fstest.MapFS{"definition/objects/Deal.json": {Data: []byte(`{"fields":{"owner":{"type":"relation"},"team":{"type":"relation_many"},"peers":{"type":"relation_many"},"amount":{"type":"currency"},"secret":{"type":"short_text"},"copyTitle":{"type":"expression","settings":{"expressionTemplate":{"source":"{name}"}}},"copySecret":{"type":"expression","settings":{"materialized":true,"expressionTemplate":{"source":"{secret}"}}},"viaCopy":{"type":"expression","settings":{"expressionTemplate":{"source":"{copySecret}"}}}},"relations":{"owner":{"targets":["User"]},"team":{"targets":["Group"]},"peers":{"targets":["Deal"]}}}`)}})
+	repo, pool, admin := aclRecordFixture(t, fstest.MapFS{"definition/objects/Deal.json": {Data: []byte(`{"settings":{"duplicateFields":["secret","name"],"uniqueSets":[["secret","extra"],["name","extra"]]},"fields":{"extra":{"type":"integer"},"owner":{"type":"relation"},"team":{"type":"relation_many"},"peers":{"type":"relation_many"},"amount":{"type":"currency"},"secret":{"type":"short_text"},"copyTitle":{"type":"expression","settings":{"expressionTemplate":{"source":"{name}"}}},"copySecret":{"type":"expression","settings":{"materialized":true,"expressionTemplate":{"source":"{secret}"}}},"viaCopy":{"type":"expression","settings":{"expressionTemplate":{"source":"{copySecret}"}}}},"relations":{"owner":{"targets":["User"]},"team":{"targets":["Group"]},"peers":{"targets":["Deal"]}}}`)}})
 	accounts := (&Service{sessionPool: pool}).Accounts()
 	key, err := accounts.IssueRecordKey(ctx, admin, "Client", []string{iam.RecordReadScope, iam.RecordWriteScope})
 	if err != nil {
@@ -63,6 +64,13 @@ func TestRecordValuesCanNarrowObjectWideGrants(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if !slices.Equal(schema.DuplicateFields, []string{"name"}) || len(schema.UniqueSets) != 1 || !slices.Equal(schema.UniqueSets[0], []string{"name", "extra"}) {
+		t.Fatalf("restricted schema groups: %v", schema.UniqueSets)
+	}
+	full, err := repo.RecordSchema(ctx, admin, "Deal")
+	if err != nil || len(full.UniqueSets) != 2 {
+		t.Fatal(full.UniqueSets, err)
+	}
 	for _, key := range []string{"secret", "copySecret", "viaCopy"} {
 		if _, ok := schema.Fields[key]; ok {
 			t.Fatalf("schema exposes %s", key)
@@ -81,6 +89,20 @@ func TestRecordValuesCanNarrowObjectWideGrants(t *testing.T) {
 	foreign := makeDeal(admin.SubjectID, false)
 	shared := makeDeal(admin.SubjectID, true)
 	owned := makeDeal(actor.SubjectID, false, foreign.ID, shared.ID)
+	for _, sample := range []struct {
+		owner string
+		want  int
+	}{{admin.SubjectID, 0}, {actor.SubjectID, 2}} {
+		vals := map[string]any{"name": sample.owner, "secret": sample.owner, "ownerId": sample.owner, "extra": 42}
+		sampleRow := makeRow("Deal", vals)
+		hits, err := repo.Duplicates(ctx, actor, "Deal", map[string]any{"name": sample.owner, "secret": sample.owner, "extra": 42}, "")
+		if err != nil || len(hits) != sample.want || len(hits) > 0 && (!slices.Equal(hits[0].Fields, []string{"name", "extra"}) || !slices.Equal(hits[1].Fields, []string{"name"})) {
+			t.Fatal(hits, err)
+		}
+		if err := repo.Delete(ctx, admin, "Deal", sampleRow.ID, sampleRow.Version); err != nil {
+			t.Fatal(err)
+		}
+	}
 	readOnly := actor
 	readOnly.KeyScopes = []string{iam.RecordReadScope}
 	view, err := repo.RecordSchema(ctx, readOnly, "Deal")

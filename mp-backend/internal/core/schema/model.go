@@ -15,6 +15,20 @@ import (
 
 const IdentityTable = "record_identity"
 
+// TrashColumn is private to the record lifecycle. A NULL marks an active
+// record and makes ordinary inserts eligible for unique indexes by default.
+const TrashColumn = "in_trash"
+
+// HasTrashMarker excludes IAM objects whose identifiers remain reserved
+// across their whole lifetime, including references in external ACL files.
+func HasTrashMarker(object string) bool {
+	return usesTrashColumn(ObjectTable(object))
+}
+
+func usesTrashColumn(table string) bool {
+	return strings.HasPrefix(table, "obj_") && table != ObjectTable("Role") && table != ObjectTable("User")
+}
+
 // A double underscore separates two logical identifiers. CRM identifiers have
 // no underscores. Long names carry a digest to avoid PostgreSQL truncation.
 func physical(prefix string, keys ...string) string {
@@ -68,7 +82,7 @@ func Project(c *metadata.Catalog) (Model, error) { return project(c, c.Definitio
 
 func project(c *metadata.Catalog, d metadata.Definitions) (Model, error) {
 	m := Model{
-		Version:    RelationIndexVersion,
+		Version:    ActiveUniqueVersion,
 		Tables:     map[string]map[string]string{IdentityTable: {"object_key": "text"}},
 		Required:   map[string][]string{IdentityTable: {"object_key"}},
 		References: map[string]map[string]string{},
@@ -81,6 +95,9 @@ func project(c *metadata.Catalog, d metadata.Definitions) (Model, error) {
 			return m, fmt.Errorf("table binding collision for %s", key)
 		}
 		m.Tables[table] = map[string]string{}
+		if usesTrashColumn(table) {
+			m.Tables[table][TrashColumn] = "boolean"
+		}
 		m.References[table] = map[string]string{"id": IdentityTable}
 		fields := map[string][]metadata.Attribute{}
 		for _, a := range c.Attributes(key) {
@@ -115,11 +132,13 @@ func project(c *metadata.Catalog, d metadata.Definitions) (Model, error) {
 		slices.Sort(m.Required[table])
 		m.Required[table] = slices.Compact(m.Required[table])
 	}
+	// A partial unique index excludes deleted rows. The FK still needs
+	// complete coverage for reverse reads and permanent deletion.
 	// The primary key already covers identity references. The edge pair covers
 	// source-first reads; its reverse index also covers target-only lookups.
 	for table, refs := range m.References {
 		for _, col := range slices.Sorted(maps.Keys(refs)) {
-			if col == "id" || coversColumn(m.Unique[table], col) || coversColumn(m.Indexes[table], col) {
+			if col == "id" || (!m.ActiveKeys(table) && coversColumn(m.Unique[table], col)) || coversColumn(m.Indexes[table], col) {
 				continue
 			}
 			m.Indexes[table] = append(m.Indexes[table], []string{col})
@@ -157,21 +176,29 @@ func storageColumns(key string, ft metadata.FieldType, attrs []metadata.Attribut
 // UniqueFieldConstraint identifies the physical constraint used to reject a
 // duplicate logical field, including composite fields with several columns.
 func UniqueFieldConstraint(c *metadata.Catalog, object, field string) (string, bool) {
+	key, ok := UniqueFieldKey(c, object, field)
+	return key.Constraint, ok
+}
+
+// UniqueFieldKey follows the actual storage projection. In particular a
+// polymorphic reference stores only the UUID, never its wire discriminator.
+func UniqueFieldKey(c *metadata.Catalog, object, field string) (CompositeKey, bool) {
 	f, ft, ok := c.RecordField(object, field)
 	if !ok || string(f.Settings["unique"]) != "true" {
-		return "", false
+		return CompositeKey{}, false
 	}
 	if b, ok := c.RelationBinding(object, field); ok && b.Reversed {
-		return "", false
+		return CompositeKey{}, false
 	}
-	var cols []string
+	key := CompositeKey{Fields: []string{field}}
 	for _, col := range storageColumns(field, ft, c.Attributes(object)) {
-		cols = append(cols, col.name)
+		key.Columns = append(key.Columns, col.name)
 	}
-	if len(cols) == 0 {
-		return "", false
+	if len(key.Columns) == 0 {
+		return CompositeKey{}, false
 	}
-	return IndexName(ObjectTable(object), "unique", cols...), true
+	key.Constraint = IndexName(ObjectTable(object), "unique", key.Columns...)
+	return key, true
 }
 
 func bindField(m *Model, object, key string, ft metadata.FieldType, attrs []metadata.Attribute, r metadata.Relation, settings map[string]json.RawMessage) error {

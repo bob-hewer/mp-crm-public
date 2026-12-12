@@ -55,9 +55,13 @@ func TestOneToOneOwnerAndInverse(t *testing.T) {
 	check("Vehicle", car.ID, "permitId", nil)
 	check("Vehicle", car.ID, "permitCopy", nil)
 	_, err = repo.Update(ctx, p, "Permit", one.ID, records.Change{Version: one.Version, Values: map[string]any{"vehicleId": car.ID}})
-	if !errors.Is(err, records.ErrInvalid) {
-		t.Fatal("trashed permit no longer owns its key", err)
+	if err != nil {
+		t.Fatal("trashed permit blocked its old key", err)
 	}
+	if _, err = repo.Restore(ctx, p, "Permit", two.ID, two.Version+1); !errors.Is(err, records.ErrRestoreUnique) {
+		t.Fatal("restored duplicate reference", err)
+	}
+	check("Vehicle", car.ID, "permitId", one.ID)
 }
 
 func TestCompositeUniqueGraphAndPreview(t *testing.T) {
@@ -112,7 +116,12 @@ func TestCompositeUniqueGraphAndPreview(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err = repo.Update(ctx, p, "Allocation", second.ID, records.Change{Version: second.Version, Values: values})
-	assertIssue(records.ValidationIssues(err), ref.ID, "payment")
+	if err != nil {
+		t.Fatal("trashed allocation blocked its old key", err)
+	}
+	if _, err = repo.Restore(ctx, p, "Allocation", first.ID, first.Version+1); !errors.Is(err, records.ErrRestoreUnique) {
+		t.Fatal("restored duplicate group", err)
+	}
 }
 
 func TestCompositeUniqueConcurrentCreates(t *testing.T) {
@@ -175,11 +184,13 @@ func TestCompositeUniquePublicationChecksTrash(t *testing.T) {
 	files := fstest.MapFS{"definition/objects/Item.json": {Data: []byte(`{"fields":{"code":{"type":"integer"}}}`)}}
 	repo, pool, p := recordFixture(t, files)
 	ctx := t.Context()
-	for i := range 2 {
+	var duplicate records.Row
+	for i := range 3 {
 		row, err := repo.Create(ctx, p, "Item", records.Change{Values: map[string]any{"name": "same", "code": 7}})
 		if err != nil {
 			t.Fatal(err)
 		}
+		duplicate = row
 		if i == 0 {
 			if err := repo.Delete(ctx, p, "Item", row.ID, row.Version); err != nil {
 				t.Fatal(err)
@@ -200,6 +211,12 @@ func TestCompositeUniquePublicationChecksTrash(t *testing.T) {
 	}
 	if got, err := db.CatalogPublication(ctx); err != nil || got != before {
 		t.Fatal("publication changed on failure", got, err)
+	}
+	if err := repo.Delete(ctx, p, "Item", duplicate.ID, duplicate.Version); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.PublishCatalogExpected(ctx, c, false, before); err != nil {
+		t.Fatal("only one active row, expected publication", err)
 	}
 }
 
@@ -222,5 +239,109 @@ func TestRequiredOneToOnePreventsOrphanOnDelete(t *testing.T) {
 	got, err := repo.Get(ctx, p, "Account", account.ID)
 	if err != nil || got.Values["cardId"] != id || got.Version != 1 {
 		t.Fatal(err, got)
+	}
+}
+
+func TestInvoicePositionUniqueWithinInvoice(t *testing.T) {
+	ctx := t.Context()
+	repo, _, p := recordFixture(t, fstest.MapFS{
+		"definition/objects/Invoice.json":     {Data: []byte(`{}`)},
+		"definition/objects/Order.json":       {Data: []byte(`{}`)},
+		"definition/objects/OrderLine.json":   {Data: []byte(`{}`)},
+		"definition/objects/InvoiceLine.json": {Data: []byte(`{"settings":{"uniqueSets":[["invoice","order","orderLine"]]},"fields":{"invoice":{"type":"relation"},"order":{"type":"relation"},"orderLine":{"type":"relation"}},"relations":{"invoice":{"targets":["Invoice"]},"order":{"targets":["Order"]},"orderLine":{"targets":["OrderLine"]}}}`)},
+	})
+	makeID := func(object string) string { return fCreate(t, repo, p, object, map[string]any{"name": "test"}).ID }
+	first, second, order, line := makeID("Invoice"), makeID("Invoice"), makeID("Order"), makeID("OrderLine")
+	values := func(invoice, position string) map[string]any {
+		return map[string]any{"name": "line", "invoiceId": invoice, "orderId": order, "orderLineId": position}
+	}
+	one := fCreate(t, repo, p, "InvoiceLine", values(first, line))
+	fCreate(t, repo, p, "InvoiceLine", values(second, line))
+	fCreate(t, repo, p, "InvoiceLine", values(first, makeID("OrderLine")))
+	input := records.Node{Object: "InvoiceLine", ID: records.NewID(), Values: values(first, line)}
+	target := records.Ref{Object: input.Object, ID: input.ID}
+	selected := map[records.Ref]map[string]any{target: {"orderLineId": line}}
+	issues, err := repo.PreviewDraft(ctx, p, input, nil, selected)
+	if err != nil || len(issues) != 1 || issues[0].Field != "orderLine" || issues[0].Code != "unique" {
+		t.Fatal(issues, err)
+	}
+	if _, err := repo.Create(ctx, p, input.Object, records.Change{Values: input.Values}); !errors.Is(err, records.ErrInvalid) {
+		t.Fatal("duplicate line accepted", err)
+	}
+	if err := repo.Archive(ctx, p, input.Object, one.ID, one.Version); err != nil {
+		t.Fatal(err)
+	}
+	replacement := fCreate(t, repo, p, input.Object, input.Values)
+	if _, err := repo.Restore(ctx, p, input.Object, one.ID, one.Version+1); !errors.Is(err, records.ErrRestoreUnique) {
+		t.Fatal(err)
+	}
+	if err := repo.Delete(ctx, p, input.Object, replacement.ID, replacement.Version); err != nil {
+		t.Fatal(err)
+	}
+	_, err = repo.ApplyBatch(ctx, p, input.Object, records.BatchCommand{Action: "restore", Mode: "atomic", Items: []records.VersionedID{{ID: one.ID, Version: 2}, {ID: replacement.ID, Version: 2}}})
+	if !errors.Is(err, records.ErrRestoreUnique) {
+		t.Fatal(err)
+	}
+	for _, id := range []string{one.ID, replacement.ID} {
+		if row, err := repo.GetTrash(ctx, p, input.Object, id); err != nil || row.Version != 2 {
+			t.Fatal("partial restore", row, err)
+		}
+	}
+	if row, err := repo.Restore(ctx, p, input.Object, one.ID, 2); err != nil || row.Version != 3 || row.Values["orderLineId"] != line {
+		t.Fatal(row, err)
+	}
+}
+
+func TestUniqueContactsAndConcurrentRestore(t *testing.T) {
+	repo, pool, p := recordFixture(t, fstest.MapFS{"definition/objects/Person.json": {Data: []byte(`{"fields":{"email":{"type":"email","settings":{"unique":true}},"phone":{"type":"phone","settings":{"unique":true}},"parent":{"type":"parent","settings":{"unique":true}}},"relations":{"parent":{"targets":["Person"]}}}`)}})
+	ctx := t.Context()
+	parent := fCreate(t, repo, p, "Person", map[string]any{"name": "parent"})
+	data := map[string]any{"name": "first", "email": "a@example.test", "phone": "+12345", "parentId": parent.ID, "parentParentType": "Person"}
+	row := fCreate(t, repo, p, "Person", data)
+	for _, v := range []map[string]any{{"email": " a@EXAMPLE.TEST "}, {"phone": " +12345 "}, {"parentId": parent.ID, "parentParentType": "Person"}} {
+		candidate := records.Node{Object: "Person", ID: records.NewID(), Values: v}
+		chosen := map[records.Ref]map[string]any{{Object: "Person", ID: candidate.ID}: v}
+		if issues, err := repo.PreviewDraft(ctx, p, candidate, nil, chosen); err != nil || len(issues) != 1 {
+			t.Fatal(issues, err)
+		}
+		v["name"] = "dup"
+		if _, err := repo.Create(ctx, p, "Person", records.Change{Values: v}); !errors.Is(err, records.ErrInvalid) {
+			t.Fatal(err)
+		}
+	}
+	other := fCreate(t, repo, p, "Person", map[string]any{"name": "second"})
+	checkCandidates := func(want int64) {
+		q := records.Query{CandidateField: "parent", Source: &records.QuerySource{Object: "Person", ID: other.ID}, Search: "parent", CountOnly: true}
+		page, err := repo.Query(ctx, p, "Person", q)
+		if err != nil || page.Total == nil || *page.Total != want {
+			t.Fatal(page, err)
+		}
+	}
+	checkCandidates(0)
+	if err := repo.Delete(ctx, p, "Person", row.ID, 1); err != nil {
+		t.Fatal(err)
+	}
+	checkCandidates(1)
+	b := fCreate(t, repo, p, "Person", data)
+	if err := repo.Archive(ctx, p, "Person", b.ID, 1); err != nil {
+		t.Fatal(err)
+	}
+	failures := make(chan error, 2)
+	start := make(chan struct{})
+	for _, id := range []string{row.ID, b.ID} {
+		go func() { <-start; _, err := repo.Restore(ctx, p, "Person", id, 2); failures <- err }()
+	}
+	close(start)
+	x, y := <-failures, <-failures
+	if !(x == nil && errors.Is(y, records.ErrRestoreUnique) || y == nil && errors.Is(x, records.ErrRestoreUnique)) {
+		t.Fatal(x, y)
+	}
+	checkCandidates(0)
+	if _, err := pool.Exec(ctx, "UPDATE "+objectTable("Person")+" SET in_trash=TRUE WHERE id=$1", other.ID); err != nil {
+		t.Fatal(err)
+	}
+	db := &Service{sessionPool: pool}
+	if err := db.PublishCatalogExpected(ctx, repo.snapshot(), false, repo.snapshot().Digest()); err == nil {
+		t.Fatal("inconsistent marker accepted")
 	}
 }

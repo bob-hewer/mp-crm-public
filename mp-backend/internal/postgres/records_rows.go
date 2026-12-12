@@ -50,7 +50,7 @@ func (g *recordGraph) writeRecords() error {
 	releases := map[fieldColumn][]string{}
 	for _, r := range existing {
 		for _, field := range g.t.writtenFields(r.ref.Object, r.data) {
-			if _, ok := schema.UniqueFieldConstraint(g.t.cat, r.ref.Object, field); !ok && !g.t.compositeMember(r.ref.Object, field, "") {
+			if _, ok := g.t.uniqueFields[r.ref.Object][field]; !ok && !g.t.compositeMember(r.ref.Object, field, "") {
 				continue
 			}
 			for _, a := range g.t.cat.Attributes(r.ref.Object) {
@@ -150,7 +150,7 @@ func (g *recordGraph) scalarError(node *plannedRecord, err error) error {
 		if cause.Code == "23505" && g.t.compositeMember(node.ref.Object, field, cause.ConstraintName) {
 			return fieldIssue(endpoint{node.ref, field}, "unique")
 		}
-		if name, ok := schema.UniqueFieldConstraint(g.t.cat, node.ref.Object, field); ok && cause.Code == "23505" && name == cause.ConstraintName {
+		if name, ok := g.t.uniqueFields[node.ref.Object][field]; ok && cause.Code == "23505" && name.Constraint == cause.ConstraintName {
 			return fieldIssue(endpoint{node.ref, field}, "unique")
 		}
 	}
@@ -170,7 +170,7 @@ func (g *recordGraph) writeFK(ep endpoint, target records.Ref, submitted endpoin
 		if cause.Code == "23505" && g.t.compositeMember(ep.anchor.Object, ep.field, cause.ConstraintName) {
 			return fieldIssue(submitted, "unique")
 		}
-		if name, ok := schema.UniqueFieldConstraint(g.t.cat, ep.anchor.Object, ep.field); ok && cause.Code == "23505" && name == cause.ConstraintName {
+		if name, ok := g.t.uniqueFields[ep.anchor.Object][ep.field]; ok && cause.Code == "23505" && name.Constraint == cause.ConstraintName {
 			return fieldIssue(submitted, "relation_occupied")
 		}
 		// The only modified column is the published reference for this field.

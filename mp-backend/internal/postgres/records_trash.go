@@ -7,10 +7,40 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+
 	"mpcrm/internal/core/access"
 	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
+	"mpcrm/internal/core/schema"
 )
+
+// A damaged or partially restored lifecycle must not silently release a key
+// for an active row. Verify under the publication lock, never per record read.
+func verifyTrashMarkers(ctx context.Context, tx pgx.Tx, c *metadata.Catalog) error {
+	batch := new(pgx.Batch)
+	for object := range c.RecordObjects() {
+		if !schema.HasTrashMarker(object) {
+			continue
+		}
+		batch.Queue("SELECT EXISTS (SELECT FROM " + objectTable(object) + " o LEFT JOIN " + lifecycle + " l USING(id) WHERE l.id IS NULL OR o." + schema.TrashColumn + " IS DISTINCT FROM CASE WHEN l.deleted_at IS NOT NULL THEN TRUE END)")
+	}
+	if batch.Len() == 0 {
+		return nil
+	}
+	results := tx.SendBatch(ctx, batch)
+	defer results.Close()
+	for range batch.Len() {
+		var mismatch bool
+		if err := results.QueryRow().Scan(&mismatch); err != nil {
+			return err
+		}
+		if mismatch {
+			return errors.New("unique index membership differs from record lifecycle")
+		}
+	}
+	return results.Close()
+}
 
 var _ records.TrashRepository = (*RecordRepository)(nil)
 
@@ -84,6 +114,35 @@ func (r *RecordRepository) Restore(ctx context.Context, p access.Principal, obje
 		return records.Row{}, err
 	}
 	return row, nil
+}
+
+// EmptyTrash freezes membership and versions in the submission transaction.
+// Records moved to trash later need a separate confirmation.
+func (r *RecordRepository) EmptyTrash(ctx context.Context, p access.Principal, object string) (records.BatchResult, error) {
+	var result records.BatchResult
+	err := r.runMutation(ctx, p, object, func(t *recordTx) error {
+		command := records.BatchCommand{Mode: "chunked", Action: "purge", Confirm: true}
+		if err := t.authorizeBatch(object, command); err != nil {
+			return err
+		}
+		pinned := RecordRepository{transaction: t}
+		selection, err := pinned.SelectRecords(ctx, p, object, records.SelectionRequest{Trash: true})
+		if err != nil {
+			return err
+		}
+		result = records.BatchResult{Mode: command.Mode, Action: command.Action, Total: selection.Count}
+		if selection.Count == 0 {
+			result.State = "succeeded"
+			_, err := t.Exec(ctx, "DELETE FROM "+recordSelections+" WHERE id=$1", selection.Token)
+			return err
+		}
+		command.Token = selection.Token
+		return t.queueBatch(object, command, &result)
+	})
+	if err != nil {
+		return records.BatchResult{}, err
+	}
+	return result, nil
 }
 
 func (r *RecordRepository) Purge(ctx context.Context, p access.Principal, object, id string, version int64) error {
@@ -176,7 +235,12 @@ func (t *recordTx) changeTrash(object, action string, versions map[string]int64)
 	if _, err := t.Exec(t.ctx, "UPDATE "+lifecycle+" SET version=version+1, deleted_at="+deletedAt+" WHERE id=ANY($1::text[]::uuid[])", ids); err != nil {
 		return err
 	}
-	if err := t.auditRecords(object, ids); err != nil {
+	if err := t.auditRecords(object, ids, action); err != nil {
+		var cause *pgconn.PgError
+		if restoring && errors.As(err, &cause) && cause.Code == "23505" {
+			// Never disclose the conflicting record, field value or hidden group.
+			return records.ErrRestoreUnique
+		}
 		return err
 	}
 	for binding, anchors := range required {

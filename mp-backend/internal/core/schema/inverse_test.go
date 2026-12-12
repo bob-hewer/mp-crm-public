@@ -114,7 +114,10 @@ func TestRelationLookupIndexesAndUniqueFieldNames(t *testing.T) {
 		t.Fatal(err)
 	}
 	member := ObjectTable("Member")
-	want := [][]string{{AttributeColumn("createdById")}, {AttributeColumn("payerId")}, {AttributeColumn("teamId")}, {AttributeColumn("updatedById")}}
+	if m.Tables[member]["in_trash"] != "boolean" || m.Tables[ObjectTable("Role")]["in_trash"] != "" || m.Tables[ObjectTable("User")]["in_trash"] != "" {
+		t.Fatal("unexpected active record markers")
+	}
+	want := [][]string{{AttributeColumn("createdById")}, {AttributeColumn("leaderId")}, {AttributeColumn("payerId")}, {AttributeColumn("teamId")}, {AttributeColumn("updatedById")}}
 	if !slices.EqualFunc(m.Indexes[member], want, slices.Equal) {
 		t.Fatalf("ordinary FK indexes on Member: %v", m.Indexes[member])
 	}

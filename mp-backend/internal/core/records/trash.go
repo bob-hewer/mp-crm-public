@@ -8,6 +8,8 @@ import (
 	"mpcrm/internal/core/access"
 )
 
+var ErrRestoreUnique = fmt.Errorf("%w: a unique value is already in use", ErrConflict)
+
 var ErrInUse = fmt.Errorf("%w: record has a required dependency", ErrConflict)
 
 // TrashedRow is a read projection of a tombstone. DeletedAt is lifecycle
@@ -23,4 +25,5 @@ type TrashRepository interface {
 	Archive(context.Context, access.Principal, string, string, int64) error
 	Restore(context.Context, access.Principal, string, string, int64) (Row, error)
 	Purge(context.Context, access.Principal, string, string, int64) error
+	EmptyTrash(context.Context, access.Principal, string) (BatchResult, error)
 }

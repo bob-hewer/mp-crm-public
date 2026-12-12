@@ -10,7 +10,7 @@ import (
 
 func TestPreviewUniqueUsesFinalGraphAndDatabaseKeysWithoutWriting(t *testing.T) {
 	ctx := t.Context()
-	repo, _, p := recordFixture(t, fstest.MapFS{"definition/objects/Document.json": {Data: []byte(`{"fields":{"code":{"type":"short_text","settings":{"unique":true}},"cost":{"type":"currency","settings":{"unique":true}},"labels":{"type":"string_array","settings":{"unique":true}},"owner":{"type":"relation","settings":{"unique":true}}},"relations":{"owner":{"targets":["Document"]}}}`)}})
+	repo, _, p := recordFixture(t, fstest.MapFS{"definition/objects/Document.json": {Data: []byte(`{"fields":{"code":{"type":"short_text","settings":{"unique":true}},"cost":{"type":"currency","settings":{"unique":true}},"owner":{"type":"relation","settings":{"unique":true}}},"relations":{"owner":{"targets":["Document"]}}}`)}})
 	makeRow := func(values map[string]any) records.Row {
 		t.Helper()
 		r, e := repo.Create(ctx, p, "Document", records.Change{Values: values})
@@ -19,7 +19,7 @@ func TestPreviewUniqueUsesFinalGraphAndDatabaseKeysWithoutWriting(t *testing.T) 
 		}
 		return r
 	}
-	a := makeRow(map[string]any{"name": "a", "code": "A", "costValue": "1.0", "costCurrency": "USD", "labels": []any{"red", "blue"}})
+	a := makeRow(map[string]any{"name": "a", "code": "A", "costValue": "1.0", "costCurrency": "USD"})
 	b := makeRow(map[string]any{"name": "b", "code": "B", "ownerId": a.ID})
 	hidden := makeRow(map[string]any{"name": "deleted", "code": "retained"})
 	if err := repo.Delete(ctx, p, "Document", hidden.ID, hidden.Version); err != nil {
@@ -44,10 +44,10 @@ func TestPreviewUniqueUsesFinalGraphAndDatabaseKeysWithoutWriting(t *testing.T) 
 		{"peer clears the key", proposal{a, map[string]any{"code": "B"}}, []proposal{{b, map[string]any{"code": nil}}}, "code", ""},
 		{"peer retains the key", proposal{a, map[string]any{"code": "B"}}, []proposal{{b, map[string]any{"code": "B"}}}, "code", "unique"},
 		{"untouched peer owns the key", proposal{a, map[string]any{"code": "B"}}, []proposal{{b, map[string]any{"name": "renamed"}}}, "code", "unique"},
-		{"retained deleted row still owns value", proposal{records.Row{}, map[string]any{"code": "retained"}}, nil, "code", "unique"},
+		{"deleted row releases value", proposal{records.Row{}, map[string]any{"code": "retained"}}, nil, "code", ""},
 		{"compound decimal database equality", proposal{records.Row{}, map[string]any{"costValue": "1.00", "costCurrency": "USD"}}, nil, "cost", "unique"},
 		{"compound other currency", proposal{records.Row{}, map[string]any{"costValue": "1.00", "costCurrency": "RUB"}}, nil, "cost", ""},
-		{"jsonb collection", proposal{records.Row{}, map[string]any{"labels": []any{"red", "blue"}}}, nil, "labels", "unique"},
+
 		{"unique foreign key", proposal{records.Row{}, map[string]any{"ownerId": a.ID}}, nil, "owner", "relation_occupied"},
 		{"release unique foreign key", proposal{records.Row{}, map[string]any{"ownerId": a.ID}}, []proposal{{b, map[string]any{"ownerId": nil}}}, "owner", ""},
 		{"only target field reported", proposal{a, map[string]any{"code": "B", "name": "free"}}, nil, "name", ""},
@@ -85,5 +85,28 @@ func TestPreviewUniqueUsesFinalGraphAndDatabaseKeysWithoutWriting(t *testing.T) 
 				t.Fatalf("expected only submitted address %v, got %v", want, issues)
 			}
 		})
+	}
+}
+
+func TestDraftReportsOverlappingKeysWithoutRepeatingFields(t *testing.T) {
+	repo, _, p := recordFixture(t, fstest.MapFS{"definition/objects/Line.json": {Data: []byte(`{"settings":{"uniqueSets":[["a","b"],["c","d"],["a","d"]]},"fields":{"a":{"type":"integer"},"b":{"type":"integer"},"c":{"type":"integer"},"d":{"type":"integer"},"email":{"type":"email","settings":{"unique":true}}}}`)}})
+	vals := map[string]any{"name": "old", "a": 1, "b": 2, "c": 3, "d": 4, "email": "user@example.com"}
+	fCreate(t, repo, p, "Line", vals)
+	vals["email"] = "user@EXAMPLE.COM"
+	node := records.Node{Object: "Line", ID: records.NewID(), Values: vals}
+	selected := map[records.Ref]map[string]any{{Object: node.Object, ID: node.ID}: vals}
+	issues, err := repo.PreviewDraft(t.Context(), p, node, nil, selected)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := map[string]bool{}
+	for _, issue := range issues {
+		if issue.ID != node.ID || issue.Code != "unique" || found[issue.Field] {
+			t.Fatal(issues)
+		}
+		found[issue.Field] = true
+	}
+	if !reflect.DeepEqual(found, map[string]bool{"a": true, "c": true, "email": true}) {
+		t.Fatalf("missing key diagnostics: %+v", issues)
 	}
 }

@@ -39,6 +39,8 @@ var browserOperations = []endpoint{
 	{"POST", "/admin/jobs/schedules", "Create a job schedule", "201", "JobScheduleInput"},
 	{"PUT", "/admin/jobs/schedules/{id}", "Replace a job schedule", "200", "JobScheduleInput"},
 	{"DELETE", "/admin/jobs/schedules/{id}", "Delete a job schedule", "204", ""},
+	{"GET", "/records/{object}/conflicts", "List ambiguous integration submissions as administrator", "200", ""},
+	{"POST", "/records/{object}/conflicts/{id}/resolve", "Resolve an open integration conflict with an explicit target patch as administrator", "200", "ResolveConflict"},
 	{"POST", "/jobs/imports", "Queue a record import", "202", "ImportInput"},
 	{"POST", "/jobs/exports", "Queue a record export", "202", "ExportInput"},
 	{"GET", "/jobs", "List the caller's bulk jobs", "200", ""},

@@ -46,6 +46,7 @@ func Compile(input Definitions) (*Catalog, error) {
 	}
 
 	attributes := make(map[string][]Attribute, len(defs.Objects))
+	duplicateFields := make(map[string][]string, len(defs.Objects))
 	for _, name := range slices.Sorted(maps.Keys(defs.Objects)) {
 		if !validIdentifier(name, objectName) {
 			return nil, fmt.Errorf("invalid object key %q", name)
@@ -59,6 +60,10 @@ func Compile(input Definitions) (*Catalog, error) {
 		if err != nil {
 			return nil, AtObjectSource(name, err)
 		}
+		duplicateFields[name], err = compileDuplicateFields(object, defs.FieldTypes)
+		if err != nil {
+			return nil, AtObjectSource(name, err)
+		}
 		defs.Objects[name] = object
 		attributes[name] = attrs
 	}
@@ -69,7 +74,7 @@ func Compile(input Definitions) (*Catalog, error) {
 	if err != nil {
 		return nil, err
 	}
-	catalog := &Catalog{definitions: defs, attributes: attributes, bindings: bindings, recordFields: indexRecordFields(defs)}
+	catalog := &Catalog{definitions: defs, attributes: attributes, bindings: bindings, recordFields: indexRecordFields(defs), duplicateFields: duplicateFields}
 	for _, object := range slices.Sorted(maps.Keys(defs.Objects)) {
 		relations := defs.Objects[object].Relations
 		for _, field := range slices.Sorted(maps.Keys(relations)) {
@@ -301,6 +306,9 @@ func compileObject(d Definitions, o Object) ([]Attribute, error) {
 			return nil
 		}); err != nil {
 			return nil, err
+		}
+		if string(field.Settings["unique"]) == "true" && (ft.Collection || ft.Relation == "many" || ft.Relation == "parents" || o.Relations[key].InverseOf != "") {
+			return nil, AtSourcePath(settingsPath+"/unique", InvalidSetting("invalid_unique_field", nil, fmt.Errorf("%w: uniqueness needs a single stored value on its owning field", ambiguousSource)))
 		}
 		if err := validateValueLimits(field, ft); err != nil {
 			return nil, prefixSourcePath(settingsPath, err)

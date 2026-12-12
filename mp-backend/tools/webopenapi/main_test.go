@@ -37,7 +37,7 @@ func TestWebContract(t *testing.T) {
 	if !strings.Contains(dump(op("/records/{object}/drafts/{id}/save", "post")), "SaveDraft") || !strings.Contains(dump(op("/admin/acl/{object}", "put")["requestBody"]), "ObjectPolicy") {
 		t.Fatal("missing mutation schemas")
 	}
-	for _, path := range []string{"/records/{object}/query", "/search", "/records/{object}/bulk", "/records/{object}/selections", "/records/{object}/capabilities", "/records/{object}/trash/{id}/purge", "/records/{object}/views"} {
+	for _, path := range []string{"/records/{object}/query", "/records/{object}/duplicates", "/records/{object}/merge", "/search", "/records/{object}/bulk", "/records/{object}/selections", "/records/{object}/capabilities", "/records/{object}/trash/{id}/purge", "/records/{object}/trash/empty", "/records/{object}/views"} {
 		if paths["/api/web"+path] == nil {
 			t.Fatalf("missing %s", path)
 		}
@@ -53,7 +53,18 @@ func TestWebContract(t *testing.T) {
 	if err := json.Unmarshal(raw, &public); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"QueryFilter", "RecordAttributeDescription", "DraftPreview", "ObjectCatalog", "RowCapabilities", "BatchCommand", "BatchResult", "RecordSelection", "TrashPage", "ViewList", "SavedView", "ViewPreferences"} {
+	if paths["/api/web/records/{object}/upsert"] != nil || schemas["UpsertCommand"] != nil || schemas["UpsertAccepted"] != nil {
+		t.Fatal("integration-only upsert is exposed to the browser")
+	}
+	list := op("/records/{object}/conflicts", "get")
+	resolve := op("/records/{object}/conflicts/{id}/resolve", "post")
+	if dump(list["security"]) != `[{"session":[]}]` || !strings.Contains(dump(list["parameters"]), "state") || !strings.Contains(dump(list["responses"]), "ConflictPage") || schemas["UpsertConflict"] == nil {
+		t.Fatal("missing administrator conflict list")
+	}
+	if dump(resolve["security"]) != `[{"csrf":[],"session":[]}]` || !strings.Contains(dump(resolve["requestBody"]), "ResolveConflict") || !strings.Contains(dump(resolve["responses"]), "schemas/Record") {
+		t.Fatal("missing administrator conflict resolution")
+	}
+	for _, name := range []string{"VersionedID", "DuplicateRequest", "DuplicateMatch", "DuplicateMatches", "MergeCommand", "MergeResult", "QueryFilter", "RecordAttributeDescription", "DraftPreview", "ObjectCatalog", "RowCapabilities", "BatchCommand", "BatchResult", "RecordSelection", "TrashPage", "EmptyTrashCommand", "RecordSchema", "ViewList", "SavedView", "ViewPreferences"} {
 		if schemas[name] == nil || dump(schemas[name]) != dump(public.Components.Schemas[name]) {
 			t.Fatalf("browser and public schemas diverge for %s", name)
 		}

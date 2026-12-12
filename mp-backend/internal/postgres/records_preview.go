@@ -93,11 +93,6 @@ func (r *RecordRepository) PreviewDraft(ctx context.Context, p iam.Principal, ro
 			if err := t.checkDraftRelations(g, rec, decoded[ref], proposed[ref], &total); err != nil {
 				return err
 			}
-			found, err := t.previewUnique(g, decoded, ref, chosen[ref])
-			if err != nil {
-				return err
-			}
-			issues = append(issues, found...)
 			plan.nodes[ref.ID] = &plannedRecord{ref: ref, create: rec.IsDraft(), data: decoded[ref]}
 		}
 		err = plan.previewRelations(g, proposed, chosen)

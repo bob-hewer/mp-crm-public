@@ -13,16 +13,25 @@ import (
 func matchOperations(route Route, parts []string) (Route, bool) {
 	route.Methods = "POST"
 	switch {
-	case len(parts) == 2 && (parts[1] == "capabilities" || parts[1] == "selections" || parts[1] == "bulk"):
-		route.operation = parts[1]
+	case len(parts) == 2:
+		switch parts[1] {
+		case "capabilities", "selections", "bulk", "duplicates", "merge", "upsert":
+			route.operation = parts[1]
+		case "trash", "conflicts":
+			route.operation, route.Methods = parts[1], "GET"
+		default:
+			return Route{}, false
+		}
 	case len(parts) == 3 && parts[1] == "bulk" && records.ValidID(parts[2]):
 		route.operation, route.ID, route.Methods = "status", parts[2], "GET"
 	case len(parts) == 3 && parts[2] == "archive" && records.ValidID(parts[1]):
 		route.operation, route.ID = "archive", parts[1]
-	case len(parts) == 2 && parts[1] == "trash":
-		route.operation, route.Methods = "trash", "GET"
+	case len(parts) == 3 && parts[1] == "trash" && parts[2] == "empty":
+		route.operation = "empty"
 	case len(parts) == 3 && parts[1] == "trash" && records.ValidID(parts[2]):
 		route.operation, route.Methods, route.ID = "trashed", "GET", parts[2]
+	case len(parts) == 4 && parts[1] == "conflicts" && records.ValidID(parts[2]) && parts[3] == "resolve":
+		route.operation, route.ID = "resolve", parts[2]
 	case len(parts) == 4 && parts[1] == "trash" && records.ValidID(parts[2]) && (parts[3] == "restore" || parts[3] == "purge"):
 		route.operation, route.ID = parts[3], parts[2]
 	default:
@@ -33,7 +42,7 @@ func matchOperations(route Route, parts []string) (Route, bool) {
 
 func (h *Handler) recordOperation(w http.ResponseWriter, r *http.Request, p iam.Principal, path Route, q url.Values) (Result, error) {
 	keys := r.Header.Values("Idempotency-Key")
-	if path.operation != "trash" && len(q) > 0 || r.Method == "GET" && !emptyBody(r) {
+	if path.operation != "trash" && path.operation != "conflicts" && len(q) > 0 || r.Method == "GET" && !emptyBody(r) {
 		return Result{}, records.ErrInvalid
 	}
 	var m map[string]any
@@ -45,7 +54,7 @@ func (h *Handler) recordOperation(w http.ResponseWriter, r *http.Request, p iam.
 		}
 	}
 	switch path.operation {
-	case "archive", "restore", "purge", "bulk":
+	case "archive", "restore", "purge", "bulk", "empty", "upsert":
 		return h.applyOperation(r, p, path, keys, m)
 	}
 	if len(keys) > 0 {
@@ -53,6 +62,12 @@ func (h *Handler) recordOperation(w http.ResponseWriter, r *http.Request, p iam.
 	}
 	ctx := r.Context()
 	switch path.operation {
+	case "conflicts", "resolve":
+		return h.conflicts(ctx, p, path, q, m)
+	case "duplicates":
+		return h.duplicates(ctx, p, path.Object, m)
+	case "merge":
+		return h.merge(ctx, p, path.Object, m)
 	case "catalog", "capabilities":
 		repo, ok := h.Repository.(records.CapabilityRepository)
 		if !ok {
@@ -169,6 +184,13 @@ func parseVersion(value any) (int64, bool) {
 	return v, err == nil && v > 0 && v <= records.MaxSafeInteger
 }
 
+func decodeVersionedID(raw any) (records.VersionedID, bool) {
+	pair, _ := raw.(map[string]any)
+	id, _ := pair["id"].(string)
+	version, ok := parseVersion(pair["version"])
+	return records.VersionedID{ID: id, Version: version}, len(pair) == 2 && ok && records.ValidID(id)
+}
+
 func decodeBatch(m map[string]any) (records.BatchCommand, error) {
 	var b records.BatchCommand
 	for k, v := range m {
@@ -192,13 +214,11 @@ func decodeBatch(m map[string]any) (records.BatchCommand, error) {
 				return b, records.ErrInvalid
 			}
 			for _, item := range items {
-				pair, _ := item.(map[string]any)
-				id, _ := pair["id"].(string)
-				ver, valid := parseVersion(pair["version"])
-				if len(pair) != 2 || !valid || !records.ValidID(id) {
+				pair, ok := decodeVersionedID(item)
+				if !ok {
 					return b, records.ErrInvalid
 				}
-				b.Items = append(b.Items, records.VersionedID{ID: id, Version: ver})
+				b.Items = append(b.Items, pair)
 			}
 			ok = true
 		}
@@ -213,7 +233,49 @@ func (h *Handler) applyOperation(r *http.Request, p iam.Principal, path Route, k
 	ctx := r.Context()
 	action := path.operation
 	var perform func(*Handler) (Result, error)
-	if action == "bulk" {
+	switch action {
+	case "upsert":
+		if p.KeyID == "" {
+			return Result{}, records.ErrForbidden
+		}
+		values, ok := m["values"].(map[string]any)
+		if !ok || len(m) != 1 || len(values) == 0 {
+			return Result{}, records.ErrInvalid
+		}
+		perform = func(h *Handler) (Result, error) {
+			repo, ok := h.Repository.(records.UpsertRepository)
+			if !ok {
+				return Result{}, records.ErrUnavailable
+			}
+			result, err := repo.Upsert(ctx, p, path.Object, values)
+			if err != nil {
+				return Result{}, err
+			}
+			if result.Row != nil {
+				return Result{http.StatusOK, *result.Row}, nil
+			}
+			if !records.ValidID(result.ConflictID) {
+				return Result{}, records.ErrUnavailable
+			}
+			return Result{http.StatusAccepted, result}, nil
+		}
+	case "empty":
+		if len(m) != 1 || m["confirm"] != true {
+			return Result{}, records.ErrInvalid
+		}
+		action = "delete"
+		perform = func(h *Handler) (Result, error) {
+			repo, ok := h.Repository.(records.TrashRepository)
+			if !ok {
+				return Result{}, records.ErrUnavailable
+			}
+			report, err := repo.EmptyTrash(ctx, p, path.Object)
+			if report.JobID != "" {
+				return Result{http.StatusCreated, report}, err
+			}
+			return Result{http.StatusOK, report}, err
+		}
+	case "bulk":
 		command, err := decodeBatch(m)
 		if err != nil {
 			return Result{}, err
@@ -230,7 +292,7 @@ func (h *Handler) applyOperation(r *http.Request, p iam.Principal, path Route, k
 			}
 			return Result{200, report}, err
 		}
-	} else {
+	default:
 		version, ok := parseVersion(m["version"])
 		if !ok || action == "purge" && (len(m) != 2 || m["confirm"] != true) || action != "purge" && len(m) != 1 {
 			return Result{}, records.ErrInvalid

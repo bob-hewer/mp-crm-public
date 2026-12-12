@@ -65,6 +65,8 @@ This excerpt shows the `objects` member of a manager save. On disk, place each e
 
 ### Composite uniqueness in Go
 
+Enable `settings.unique: true` on a supported single stored field to reserve its value among active rows of one object. Keep it off for shared phone numbers. A compound value compares all its stored components. An owning one-to-one field reserves a target UUID. Collections have no implied ordering, set or per-item uniqueness policy. The manager hides the switch for collections and inverse links. Setting it to true there fails with `invalid_unique_field`. Computations without this setting in their declaration cannot become keys.
+
 An object's `settings.uniqueSets` lists arrays of distinct logical field keys. The following Allocation definition allows a code in several payments and several codes for a payment. Each complete pair must occur at most once.
 
 ```json
@@ -78,9 +80,28 @@ An object's `settings.uniqueSets` lists arrays of distinct logical field keys. T
 }
 ```
 
-Each set has two or more active fields and fits in 32 physical attributes. Use stored scalar fields, including compound scalars, or owning single references. A currency contributes both amount and currency code. A reference contributes its globally unique target ID. Collections, JSON documents, derived values, inverse fields, audit fields and credentials are ineligible. A repeated member returns `invalid_unique_member`. Repeating a set in another order returns `invalid_unique_set`. The manager omits the entire setting value if a referenced field key is hidden. To remove an object's composite constraints, submit an empty array through the normal authorized publication process.
+For an invoice line, use `{"settings":{"uniqueSets":[["invoice","order","orderLine"]]}}` with three owning references. Another invoice can cover the same line. Omitting `invoice` would prohibit this across all invoices. These keys do not check that the order line belongs to the order. Use the relation filter for that business rule.
 
-The [schema projector](../../mp-backend/internal/core/schema/unique_sets.go) expands each set into one PostgreSQL unique constraint on the owning table. An incomplete tuple with any SQL null does not collide. An empty string is a value. Trashed records retain their keys. Adding a constraint checks all existing rows. On conflict the publication returns `unique_conflict` at the set's JSON Pointer, such as `/settings/uniqueSets/0`. An unindexable value returns `index_value_too_large`. Neither failure publishes the new definition or removes old data.
+Allow at most eight sets per object, each with two to eight distinct active logical fields and at most sixteen physical columns. Each group adds a maintained index. A single edit can affect every overlapping group. The bounds limit both write amplification and the work per preview. They do not limit the number of individually unique fields. The manager supplies the eligible logical keys under `declaration.shape.items.items.choices` of `/settings/uniqueSets`. Use stored scalar fields, including compound scalars, or owning single references. A currency contributes both amount and currency code. A reference contributes its globally unique target ID. Collections, JSON documents, derived values, inverse fields, audit fields and credentials are ineligible. A repeated member returns `invalid_unique_member`. Repeating a set in another order returns `invalid_unique_set`. The manager omits the entire setting value if a referenced field key is hidden. To remove an object's composite constraints, submit an empty array through the normal authorized publication process.
+
+The [schema projector](../../mp-backend/internal/core/schema/unique_sets.go) expands each set into one PostgreSQL unique index on the owning table. An incomplete tuple with any SQL null does not collide. An empty string is a value. Moving a business record to the trash releases its keys. [Restoring](RECORDS.md#trash-and-restoration) must reacquire them. Adding uniqueness checks the existing active rows. On conflict the publication returns `unique_conflict` at the set's JSON Pointer, such as `/settings/uniqueSets/0`. An unindexable value returns `index_value_too_large`. Neither failure publishes the new definition or removes old data.
+
+### Independent duplicate fields
+
+Configure advisory matches independently of unique indexes. For example, on a contact object the following fields suggest possible duplicates by title, email or company. Each of the three can match a different record.
+
+```json
+{
+  "settings": {
+    "titleField": "displayName",
+    "duplicateFields": ["displayName", "email", "company"]
+  }
+}
+```
+
+Select the actual title field key (`name` by default). Changing the title does not silently change the selected list. The manager exposes `/settings/duplicateFields` and its `declaration.shape.items.choices`. Accept up to eight distinct active stored logical fields in the desired order. Eligibility follows the scalar and owning reference rules for [composite keys](#composite-uniqueness-in-go), excluding system-managed values. A repeated or ineligible member returns `invalid_duplicate_field` at that index. The manager withholds a list containing a hidden key.
+
+When the setting is absent the first eight eligible single email and phone fields in key order are candidates. An explicit list replaces the defaults. An empty list turns off advisory matching. Neither changes hard uniqueness, creates a new database index or changes the keys used by integrations. Apply changes through ordinary metadata publication. See [finding duplicates](RECORDS.md#finding-duplicates) for comparisons and permissions.
 
 ## Factory protection
 
@@ -120,13 +141,13 @@ An upgrade adds both objects and all three empty edge tables to an installation 
 
 The [SQL model](../../mp-backend/internal/core/schema) maps objects to tables in `mpcrm_data`. Each record has a UUID and a row in `record_identity`. Ordinary single references have a foreign key to the target table. Multiple references use an edge table with non-null endpoints and a unique pair. Polymorphic references point to the identity table, where the target's object key is stored. A writer must also enforce the allowed object types and keep identities and concrete record rows consistent in the same transaction. An object-specific foreign key alone cannot enforce those checks for a polymorphic target. The [record repository](RECORDS.md#go-record-api) checks these invariants during the transaction that creates or changes a record graph.
 
-Typed scalar attributes have native PostgreSQL columns. An ordinary value collection uses one JSONB column to keep item attributes together. The record writer enforces product requiredness at creation and when the field is submitted or cleared. Enabling it preserves existing empty values. Physical non-null constraints protect record identifiers, the identity's object key, audit fields, the User account-type discriminator and both endpoints of each edge. Unique stored fields retain their database constraints. A linked record's display name is derived on read. Edge collections do not store a user-selected order.
+Typed scalar attributes have native PostgreSQL columns. An ordinary value collection uses one JSONB column to keep item attributes together. The record writer enforces product requiredness at creation and when the field is submitted or cleared. Enabling it preserves existing empty values. Physical non-null constraints protect record identifiers, the identity's object key, audit fields, the User account-type discriminator and both endpoints of each edge. The physical projection at version 2 maintains partial unique indexes with `WHERE in_trash IS NULL`. The record writer changes this marker to true on deletion or archive in the same transaction as the lifecycle and audit fields. User and Role retain unconditional keys for authentication and policy identity. A linked record's display name is derived on read. Edge collections do not store a user-selected order.
 
-A single foreign key has a supporting B-tree index for reverse lookups. A primary key, unique key or modeled index with that column first already covers the lookup. Edge tables have a unique key on `(source_id, target_id)` and a reverse index on `(target_id, source_id)`. Both ends of a reciprocal relation share those indexes. Changes to field uniqueness transfer lookups between the unique and ordinary indexes as needed.
+A single foreign key has a supporting B-tree index for reverse lookups. A primary key, unconditional unique key or modeled index with that column first covers the lookup. A partial key needs a separate lookup index because reverse traversal and purge also inspect tombstones. Edge tables have a unique key on `(source_id, target_id)` and a reverse index on `(target_id, source_id)`. Both ends of a reciprocal relation share those indexes. Changes to field uniqueness transfer lookups between the unique and ordinary indexes as needed.
 
 The [migrator](../../mp-backend/internal/migrations) takes a transaction-scoped advisory lock. It verifies the accepted definition, tables, columns, constraints and supporting indexes before applying a change. It can add an object or field without rewriting old values. Enabling a unique constraint checks the stored rows. Duplicates or an unindexable value reject the save. Removing or retyping a stored field requires a conversion.
 
-A versioned physical model in the acceptance record permits an upgrade when the effective metadata digest is unchanged. Upgrading the pre-index model relaxes old field-level non-null constraints and builds missing relation indexes in the publication transaction. The migrator verifies and renames the original Role and Group user-membership indexes in place. A missing or differently defined index in an already accepted versioned model stops publication.
+A versioned physical model in the acceptance record permits an upgrade when the effective metadata digest is unchanged. Upgrading to version 2 backfills the marker from the record lifecycle, replaces business uniqueness constraints and verifies the partial predicates. Publication rejects missing or inconsistent markers. Stop old writers before this [upgrade](../../mp-backend/README.md#upgrading-record-keys). Upgrading the pre-index model relaxes old field-level non-null constraints and builds missing relation indexes in the publication transaction. The migrator verifies and renames the original Role and Group user-membership indexes in place. A missing or differently defined index in an already accepted versioned model stops publication.
 
 ### File versions and manual recovery
 

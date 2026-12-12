@@ -11,7 +11,7 @@ A group selects which work can run and when it is eligible. A queue is a service
 | `workflows` | 2 | Immediate | Reserved for workflow and automation execution |
 | `webhooks` | 1 | Immediate | Reserved for webhook delivery |
 | `mail` | 1 | Every five minutes, UTC | Reserved for mailbox polling |
-| `bulk` | 1 | Immediate | Record import, export and batch changes |
+| `bulk` | 1 | Immediate | Record import, export, batch changes and trash retention |
 | `storage` | 1 | Immediate | Recovery of missing or corrupt file copies |
 
 Multiple jobs can wait for the same group. The dispatcher takes a free queue from that group and gives preference to groups that have waited longest since their last dispatch. Additional queues allow more jobs from one group to run concurrently, subject to a daemon-wide limit. Producers supply a group and handler kind. No producer or administrator assigns individual jobs to queue IDs. Pending work survives a restart even in immediate mode.
@@ -35,6 +35,14 @@ Expressions use five cron fields with minute precision and a separate IANA time 
 3. A step either completes the job or commits a checkpoint and releases its queue. Each incomplete job returns to the end of the ready work. A result page, progress count and checkpoint commit together. The next step can run in another queue of the same group.
 4. An abandoned run can be claimed after its lease expires. A previous token cannot acknowledge it or commit a fenced domain effect after another worker has taken over. While a database-only step commits its writes and checkpoint together, the execution lock prevents takeover even if the displayed lease expires. Handlers must still tolerate replay after an external side effect or an acknowledged database commit followed by a crash.
 5. Transient errors back off from five seconds to five minutes. Ordinary jobs fail after eight unsuccessful attempts at the same step. If a worker repeatedly disappears before it can record a failure, the next valid claim closes the exhausted job. A permanent rejection ends the run immediately. Successful checkpoints reset the step attempt count. [Storage repair](GO_STORAGE.md#replication-and-recovery) keeps retrying, including after the separate hour-old incident warning. Queue inspection exposes safe failure codes and times. Provider errors and input data stay out of administrative summaries.
+
+## Trash retention
+
+The [retention handler](../../mp-backend/internal/postgres/trash_retention.go) runs once a day at 03:00 UTC in the `bulk` group. Startup installs a single protected schedule and preserves its due time across restarts. A missed occurrence follows the same catch-up rule as other schedules. Pausing the group delays the cleanup. An empty subject identifies system maintenance. No human account, API credential or client-supplied selection drives this job.
+
+Each run uses its database creation time as a fixed cutoff. Only tombstones at least 2,400 hours old qualify. Scanning the partial index in deletion time and UUID order allows the worker to resume after a full page of 100 tombstones. Within a page it locks the lifecycle rows, applies [the same physical purge](RECORDS.md#trash-and-restoration) by object and commits progress with the lease. A restoration or a second deletion starts from the current lifecycle state. Locked rows are left for a later run.
+
+The worker excludes User, Role and objects hidden from record operations. It keeps required links intact, including those from surviving tombstones. If removal would leave a required owner without members, one member is retained. The worker checks dependencies again for retained owners of the same type. This lets unrelated records expire without waiting for a blocked one. Dependencies spanning objects or pages can delay removal until the next run. A cycle that cannot be removed together stays protected. `processed` counts actual removals. A failed step rolls back and the normal queue retry policy applies.
 
 ## Bulk records
 

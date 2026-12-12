@@ -87,6 +87,9 @@ func generate(origin string, raw []byte) (obj, error) {
 		}
 		group := obj{}
 		for method, op := range methods {
+			if op["x-integration-only"] == true {
+				continue
+			}
 			// Shared handlers own inputs and successful responses. Authentication,
 			// credential scopes and all error envelopes belong to each transport.
 			out := obj{"summary": op["summary"], "operationId": op["operationId"], "parameters": op["parameters"]}
@@ -109,7 +112,9 @@ func generate(origin string, raw []byte) (obj, error) {
 			secure(out, method, "/records")
 			group[method] = out
 		}
-		paths["/api/web"+strings.TrimPrefix(path, "/api/v1")] = group
+		if len(group) > 0 {
+			paths["/api/web"+strings.TrimPrefix(path, "/api/v1")] = group
+		}
 	}
 	if err := copyReferences(paths, components, shared.Components); err != nil {
 		return nil, err
@@ -218,6 +223,33 @@ func browserSchemas() map[string]obj {
 		return obj{"type": "object", "required": required, "properties": properties}
 	}
 	return map[string]obj{
+		"UpsertConflict": {
+			"type": "object", "additionalProperties": false,
+			"required": []string{"id", "createdAt", "values", "actorId", "reason"},
+			"properties": obj{
+				"actorId": ref("RecordId"), "reason": obj{"type": "string", "enum": []string{"multiple_matches", "contact_mismatch", "key_occupied"}},
+				"id": ref("RecordId"), "createdAt": obj{"type": "string", "format": "date-time"},
+				"values":     obj{"$ref": "#/components/schemas/RecordValues", "description": "Submitted values still visible to the administrator."},
+				"resolvedAt": obj{"type": "string", "format": "date-time"}, "targetId": ref("RecordId"),
+			},
+		},
+		"ConflictPage": {
+			"type": "object", "additionalProperties": false,
+			"required": []string{"items", "limit", "offset"},
+			"properties": obj{
+				"items":  obj{"type": "array", "items": ref("UpsertConflict")},
+				"limit":  obj{"type": "integer", "minimum": 1, "maximum": 100},
+				"offset": obj{"type": "integer", "minimum": 0, "maximum": 2147483647},
+			},
+		},
+		"ResolveConflict": {
+			"type": "object", "additionalProperties": false,
+			"required": []string{"target", "values"},
+			"properties": obj{
+				"target": ref("VersionedID"),
+				"values": obj{"$ref": "#/components/schemas/RecordValues", "description": "Only these edits are applied. Send {} to retain the target unchanged. The original submission is retained for review."},
+			},
+		},
 		"WebError": object([]string{"error"}, obj{"error": str, "message": str, "issues": obj{"type": "array", "items": obj{"type": "object"}}}),
 		"MetadataIssue": object([]string{"object", "code"}, obj{
 			"object": str, "field": str, "path": str, "code": str, "params": obj{"type": "object"},
@@ -283,6 +315,23 @@ func browserOperation(r endpoint) obj {
 		return obj{"name": name, "in": location, "description": desc, "schema": obj{"type": kind}}
 	}
 	switch r.path {
+	case "/records/{object}/conflicts", "/records/{object}/conflicts/{id}/resolve":
+		params = []any{obj{"$ref": "#/components/parameters/ObjectKey"}}
+		for _, code := range []string{"400", "401", "403", "404", "503"} {
+			responses[code] = webError(code)
+		}
+		if r.method == http.MethodGet {
+			params = append(params,
+				obj{"name": "state", "in": "query", "schema": obj{"type": "string", "enum": []string{"open", "resolved"}, "default": "open"}},
+				obj{"$ref": "#/components/parameters/Limit"}, obj{"$ref": "#/components/parameters/Offset"})
+			success["content"] = jsonContent(ref("ConflictPage"))
+		} else {
+			params = append(params, obj{"$ref": "#/components/parameters/RecordID"})
+			for _, code := range []string{"409", "413", "415"} {
+				responses[code] = webError(code)
+			}
+			success["content"] = jsonContent(ref("Record"))
+		}
 	case "/jobs/imports":
 		params = append(params, parameter("object", "query", "string", "Required for NDJSON input. Omit for JSON."), parameter("batchSize", "query", "integer", "Optional NDJSON batch size from 1 to 100. Omit for JSON."))
 		fallthrough

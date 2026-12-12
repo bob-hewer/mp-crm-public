@@ -332,7 +332,7 @@ func (g *recordGraph) writePlanned(edits ...records.MembershipEdit) error {
 		if g.isNew(ep.anchor) {
 			continue
 		}
-		if _, ok := schema.UniqueFieldConstraint(t.cat, ep.anchor.Object, ep.field); ok || t.compositeMember(ep.anchor.Object, ep.field, "") {
+		if _, ok := t.uniqueFields[ep.anchor.Object][ep.field]; ok || t.compositeMember(ep.anchor.Object, ep.field, "") {
 			if err := g.writeFK(ep, records.Ref{}, plan.submitted[ep]); err != nil {
 				return err
 			}
@@ -620,10 +620,23 @@ func (t *recordTx) bumpRecords(object string, ids []string) error {
 	if _, err := t.Exec(t.ctx, "UPDATE "+lifecycle+" SET version=version+1 WHERE id=ANY($1::text[]::uuid[])", ids); err != nil {
 		return err
 	}
-	return t.auditRecords(object, ids)
+	return t.auditRecords(object, ids, "")
 }
-func (t *recordTx) auditRecords(object string, ids []string) error {
-	_, err := t.Exec(t.ctx, "UPDATE "+objectTable(object)+" SET "+attr("updatedAt")+"=transaction_timestamp(),"+attr("updatedById")+"=$2 WHERE id=ANY($1::text[]::uuid[])", ids, t.actor.SubjectID)
+
+// The typed row and lifecycle change in the same transaction. Reuse the
+// audit write to release or reclaim all business keys with one statement.
+func (t *recordTx) auditRecords(object string, ids []string, action string) error {
+	marker := ""
+	if action != "" && schema.HasTrashMarker(object) {
+		marker = schema.TrashColumn + "=TRUE,"
+		if action == "restore" {
+			marker = schema.TrashColumn + "=NULL,"
+		}
+	}
+	tag, err := t.Exec(t.ctx, "UPDATE "+objectTable(object)+" SET "+marker+attr("updatedAt")+"=transaction_timestamp(),"+attr("updatedById")+"=$2 WHERE id=ANY($1::text[]::uuid[])", ids, t.actor.SubjectID)
+	if err == nil && tag.RowsAffected() != int64(len(ids)) {
+		return records.ErrUnavailable
+	}
 	return err
 }
 func (g *recordGraph) isNew(ref records.Ref) bool {

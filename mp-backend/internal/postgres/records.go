@@ -57,7 +57,14 @@ ALTER TABLE `+accountRegistration+` ALTER COLUMN record_lifecycle_store SET NOT 
 	if missing {
 		return errors.New("incomplete record lifecycle storage")
 	}
+	// Bound age-ordered retention scans by the number of tombstones.
+	if _, err := tx.Exec(ctx, "CREATE INDEX IF NOT EXISTS lifecycle_expired ON "+lifecycle+" (deleted_at,id) WHERE deleted_at IS NOT NULL"); err != nil {
+		return err
+	}
 	if err := reconcileRecordReplays(ctx, tx); err != nil {
+		return err
+	}
+	if err := reconcileUpsertConflicts(ctx, tx); err != nil {
 		return err
 	}
 	if err := reconcileViews(ctx, tx); err != nil {
@@ -78,6 +85,8 @@ type RecordRepository struct {
 	models       *atomic.Pointer[recordModel]
 }
 type recordModel struct {
+	duplicateKeys map[string][]schema.CompositeKey
+	uniqueFields  map[string]map[string]schema.CompositeKey
 	compositeKeys map[string][]schema.CompositeKey
 	dynamic       expressions.RulePlan
 	ruleError     error
@@ -94,9 +103,28 @@ type recordModel struct {
 
 func newRecordModel(c *metadata.Catalog) *recordModel {
 	keys := make(map[string][]schema.CompositeKey)
+	fields := map[string]map[string]schema.CompositeKey{}
+	hints := map[string][]schema.CompositeKey{}
+	defs := c.Definitions()
 	retries := make(map[string]*atomic.Int64)
 	for object := range c.RecordObjects() {
 		retries[object] = new(atomic.Int64)
+		for _, field := range c.DuplicateFields(object) {
+			hints[object] = append(hints[object], schema.ComparisonKey(c, object, []string{field}))
+		}
+		for name, f := range defs.Objects[object].Fields {
+			if string(f.Settings["unique"]) != "true" {
+				continue
+			}
+			key, ok := schema.UniqueFieldKey(c, object, name)
+			if !ok {
+				continue
+			}
+			if fields[object] == nil {
+				fields[object] = map[string]schema.CompositeKey{}
+			}
+			fields[object][name] = key
+		}
 		if groups := schema.CompositeKeys(c, object); len(groups) > 0 {
 			keys[object] = groups
 		}
@@ -104,7 +132,7 @@ func newRecordModel(c *metadata.Catalog) *recordModel {
 	plan, err := expressions.CompileRules(c)
 	defaults, defaultErr := records.CompileDefaults(c)
 	return &recordModel{dynamic: plan, ruleError: err,
-		cat: c, defs: c.Definitions(), retries: retries, compositeKeys: keys, calculations: calculationPlan(c),
+		cat: c, defs: defs, duplicateKeys: hints, uniqueFields: fields, retries: retries, compositeKeys: keys, calculations: calculationPlan(c),
 		previewFields: draftFields(c),
 		defaults:      defaults,
 		defaultError:  defaultErr,
@@ -147,6 +175,7 @@ func (r *RecordRepository) WithRolePublication(publish func(context.Context) err
 }
 
 type recordTx struct {
+	retriedUpsert        bool
 	rolePublisher        bool
 	pendingRoles         bool
 	deferRolePublication bool
@@ -192,9 +221,18 @@ func (r *RecordRepository) runMutation(ctx context.Context, p iam.Principal, obj
 }
 
 func retryRecordTransaction(ctx context.Context, retries *atomic.Int64, run func(bool) error) error {
-	var signaled bool
+	var signaled, retriedUpsert bool
 	for attempt := 1; ; attempt++ {
 		err := run(retries != nil && retries.Load() > 0)
+		// Re-run the entire decision and any receipt reservation. A second
+		// miss against a claimed key can be a hidden row. Keep it opaque.
+		if errors.Is(err, errUpsertRace) {
+			if retriedUpsert || attempt == maxRecordAttempts {
+				return records.ErrConflict
+			}
+			retriedUpsert = true
+			continue
+		}
 		var cause *pgconn.PgError
 		if attempt == maxRecordAttempts || !errors.As(err, &cause) || (cause.Code != "40001" && cause.Code != "40P01") {
 			return err

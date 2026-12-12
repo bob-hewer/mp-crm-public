@@ -58,7 +58,8 @@ var structuredSettings = func() map[string]SettingShape {
 	tag := objectShape(members{"id": nonempty, "kind": choiceShape("text", "number", "date", "field", "formula"), "text": text, "digits": integer,
 		"date": choiceShape("year", "month", "day", "time", "date", "datetime"), "path": text, "mode": lookupMode, "expression": text}, "id", "kind")
 	return map[string]SettingShape{
-		"uniqueSets":         arrayShape(arrayShape(nonempty, 2, 32), 0, 0),
+		"duplicateFields":    arrayShape(nonempty, 0, MaxDuplicateFields),
+		"uniqueSets":         arrayShape(arrayShape(nonempty, 2, MaxUniqueFields), 0, MaxUniqueSets),
 		"apiAccess":          flagShape("read", "write"),
 		"queryAccess":        flagShape("filter", "sort", "search"),
 		"fieldPresentation":  flagShape("create", "detail", "compact", "list", "layoutEditor", "copyable", "inlineEditable"),

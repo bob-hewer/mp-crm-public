@@ -72,13 +72,14 @@ func (t *recordTx) candidateFilter(target string, q records.Query, plan *selecti
 	}
 	// An inverse picker cannot take a child from another parent. The owning
 	// field can explicitly move that child, subject to any unique FK.
-	if b.OwnerCardinality == "one" && (b.Reversed || string(t.defs.Objects[b.OwnerObject].Fields[b.OwnerField].Settings["unique"]) == "true") {
+	_, unique := t.uniqueFields[b.OwnerObject][b.OwnerField]
+	if (b.OwnerCardinality == "one" || b.OwnerCardinality == "parent") && (b.Reversed || unique) {
 		anchor := addArg(&plan.args, ref.ID) + "::uuid"
 		fk := attr(b.OwnerField + "Id")
 		if b.Reversed {
 			plan.from += " AND (o." + fk + " IS NULL OR o." + fk + "=" + anchor + ")"
 		} else {
-			plan.from += " AND NOT EXISTS (SELECT FROM " + objectTable(owner) + " occupied WHERE occupied." + fk + "=o.id AND occupied.id<>" + anchor + ")"
+			plan.from += " AND NOT EXISTS (SELECT FROM " + objectTable(owner) + " occupied WHERE " + activeKeyPredicate(owner, "occupied") + "occupied." + fk + "=o.id AND occupied.id<>" + anchor + ")"
 		}
 	}
 	if t.ruleError != nil {

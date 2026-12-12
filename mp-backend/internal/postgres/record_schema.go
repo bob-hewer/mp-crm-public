@@ -4,12 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 
 	"mpcrm/internal/core/access"
 	"mpcrm/internal/core/expressions"
 	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
+	"mpcrm/internal/core/schema"
 )
 
 func (r *RecordRepository) RecordSchema(ctx context.Context, p access.Principal, object string) (records.RecordSchema, error) {
@@ -34,6 +36,36 @@ func (r *RecordRepository) RecordSchema(ctx context.Context, p access.Principal,
 				view.Fields[key] = field
 			}
 		}
+		// Only disclose complete keys. A partial composite would incorrectly
+		// imply a stronger constraint and could reveal hidden attributes.
+		if t.cat.ObjectSetting(object, "/settings/uniqueSets").Visible {
+			visible := map[string]bool{}
+			for name, f := range view.Fields {
+				if !t.cat.FieldSetting(object, name, "/key").Visible {
+					continue
+				}
+				for _, a := range f.Attributes {
+					visible[schema.AttributeColumn(a.Key)] = true
+				}
+			}
+			for _, key := range t.compositeKeys[object] {
+				if !slices.ContainsFunc(key.Columns, func(col string) bool { return !visible[col] }) {
+					view.UniqueSets = append(view.UniqueSets, slices.Clone(key.Fields))
+				}
+			}
+		}
+		if schema.HasTrashMarker(object) && t.cat.ObjectUse(object).Filterable && t.cat.ObjectSetting(object, "/settings/duplicateFields").Visible {
+			for _, key := range t.duplicateKeys[object] {
+				name := key.Fields[0]
+				f, ok := view.Fields[name]
+				if !ok || !t.cat.FieldSetting(object, name, "/key").Visible {
+					continue
+				}
+				if filterableKey(f, key) {
+					view.DuplicateFields = append(view.DuplicateFields, name)
+				}
+			}
+		}
 		if err := t.describeLocalRules(view); err != nil {
 			return err
 		}
@@ -49,6 +81,15 @@ func (r *RecordRepository) RecordSchema(ctx context.Context, p access.Principal,
 		return records.RecordSchema{}, err
 	}
 	return view, nil
+}
+
+func filterableKey(f records.FieldDescription, key schema.CompositeKey) bool {
+	for _, attr := range key.Attributes {
+		if !slices.ContainsFunc(f.Attributes, func(a records.AttributeDescription) bool { return a.Key == attr && len(a.Operators) > 0 }) {
+			return false
+		}
+	}
+	return true
 }
 
 func (t *recordTx) describeRecordField(object, key string, attrs []metadata.Attribute, canWrite bool) (records.FieldDescription, error) {

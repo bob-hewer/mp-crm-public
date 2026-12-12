@@ -12,11 +12,13 @@ import (
 // submitted as an administrative definition. Action hints are upper bounds:
 // row ownership, workflow and the proposed graph can narrow them further.
 type RecordSchema struct {
-	Object     string                      `json:"object"`
-	Revision   string                      `json:"revision"`
-	TitleField string                      `json:"titleField,omitempty"`
-	Fields     map[string]FieldDescription `json:"fields"`
-	MaxHops    int                         `json:"maxHops"`
+	DuplicateFields []string                    `json:"duplicateFields,omitempty"`
+	UniqueSets      [][]string                  `json:"uniqueSets,omitempty"`
+	Object          string                      `json:"object"`
+	Revision        string                      `json:"revision"`
+	TitleField      string                      `json:"titleField,omitempty"`
+	Fields          map[string]FieldDescription `json:"fields"`
+	MaxHops         int                         `json:"maxHops"`
 }
 type FieldDescription struct {
 	Type        string                       `json:"type"`

@@ -31,8 +31,13 @@ func checkRecordActions(t *testing.T, client recordHTTPFixture) {
 	if !found || catalog.Revision == "" {
 		t.Fatal(catalog)
 	}
+	var schema records.RecordSchema
+	client.call("GET", path+"/schema", nil, 200, &schema)
+	if !slices.Equal(schema.DuplicateFields, []string{"name", "email"}) || len(schema.UniqueSets) != 1 || !slices.Equal(schema.UniqueSets[0], []string{"name", "position"}) || string(schema.Fields["phone"].Settings["unique"]) != "true" {
+		t.Fatal(schema)
+	}
 	var row records.Row
-	client.call("POST", path, body{"values": body{"name": "pass two"}}, 201, &row)
+	client.call("POST", path, body{"values": body{"name": "pass two", "phone": "+1234567", "position": 1}}, 201, &row)
 	var caps struct {
 		Items []struct {
 			ID      string
@@ -92,12 +97,29 @@ func checkRecordActions(t *testing.T, client recordHTTPFixture) {
 	url := path + "/trash/" + row.ID
 	client.call("GET", url, nil, 200, nil)
 	client.call("POST", url+"/purge", body{"version": version}, 400, nil)
+	for _, invalid := range []body{{}, {"confirm": false}, {"confirm": 1}, {"confirm": true, "force": true}} {
+		client.call("POST", path+"/trash/empty", invalid, 400, nil)
+	}
 	if client.key == "" {
+		var taken records.Row
+		client.call("POST", path, body{"values": body{"name": "replacement", "phone": " +1234567 "}}, 201, &taken)
+		var failure struct{ Error string }
+		client.call("POST", url+"/restore", body{"version": version}, 409, &failure)
+		if failure.Error != "record_restore_unique_conflict" {
+			t.Fatal(failure)
+		}
+		client.call("PATCH", path+"/"+taken.ID, body{"version": taken.Version, "values": body{"phone": nil}}, 200, nil)
 		client.call("POST", url+"/restore", body{"version": version}, 200, &row)
 		client.call("POST", path+"/"+row.ID+"/archive", body{"version": row.Version}, 204, nil)
 		client.call("POST", url+"/purge", body{"version": row.Version + 1, "confirm": true}, 204, nil)
 		client.call("GET", url, nil, 404, nil)
+		var cleared records.BatchResult
+		client.call("POST", path+"/trash/empty", body{"confirm": true}, 200, &cleared)
+		if cleared.State != "succeeded" || cleared.Total != 0 || cleared.JobID != "" {
+			t.Fatal(cleared)
+		}
 	} else {
+		client.call("POST", path+"/trash/empty", body{"confirm": true}, 403, nil)
 		client.call("POST", url+"/purge", body{"version": version, "confirm": true}, 403, nil)
 	}
 	var view struct {
@@ -131,6 +153,29 @@ func checkQueuedRecordUpdate(t *testing.T, ctx context.Context, admin recordHTTP
 	if receipt.State != "queued" || receipt.Total != 1 || !records.ValidID(receipt.JobID) {
 		t.Fatal(receipt)
 	}
+	awaitRecordJob(t, ctx, admin, path, receipt)
+	var replay records.BatchResult
+	submit.call("POST", path+"/bulk", command, 201, &replay)
+	if replay != receipt {
+		t.Fatal(receipt, replay)
+	}
+	got := admin.get("JobSample", row.ID)
+	if got.Values["name"] != "ready" || got.Version != row.Version+1 {
+		t.Fatal(got)
+	}
+	admin.call("POST", path+"/"+row.ID+"/archive", body{"version": got.Version}, 204, nil)
+	submit.idempotencyKey = records.NewID()
+	var purge records.BatchResult
+	submit.call("POST", path+"/trash/empty", body{"confirm": true}, 201, &purge)
+	if purge.Action != "purge" || purge.State != "queued" || purge.Total != 1 || !records.ValidID(purge.JobID) {
+		t.Fatal(purge)
+	}
+	awaitRecordJob(t, ctx, admin, path, purge)
+	admin.call("GET", path+"/trash/"+row.ID, nil, 404, nil)
+}
+
+func awaitRecordJob(t *testing.T, ctx context.Context, admin recordHTTPFixture, path string, receipt records.BatchResult) {
+	t.Helper()
 	poll := time.NewTicker(35 * time.Millisecond)
 	defer poll.Stop()
 	for {
@@ -140,7 +185,7 @@ func checkQueuedRecordUpdate(t *testing.T, ctx context.Context, admin recordHTTP
 			t.Fatal(status)
 		}
 		if status.State == "succeeded" {
-			if status.Processed != 1 || status.Total != 1 || status.Action != "update" {
+			if status.Processed != 1 || status.Total != 1 || status.Action != receipt.Action {
 				t.Fatal(status)
 			}
 			break
@@ -150,13 +195,5 @@ func checkQueuedRecordUpdate(t *testing.T, ctx context.Context, admin recordHTTP
 			t.Fatal("record batch did not finish")
 		case <-poll.C:
 		}
-	}
-	var replay records.BatchResult
-	submit.call("POST", path+"/bulk", command, 201, &replay)
-	if replay != receipt {
-		t.Fatal(receipt, replay)
-	}
-	if got := admin.get("JobSample", row.ID); got.Values["name"] != "ready" || got.Version != row.Version+1 {
-		t.Fatal(got)
 	}
 }

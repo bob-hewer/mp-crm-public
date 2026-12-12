@@ -7,6 +7,14 @@ import (
 	"strings"
 )
 
+// These bounds limit the number of maintained indexes and the number of
+// typed comparisons per edited row. One logical field may span several columns.
+const (
+	MaxUniqueSets    = 8
+	MaxUniqueFields  = 8
+	MaxUniqueColumns = 16
+)
+
 // UniqueSets returns independently owned logical keys in authored order.
 // The compiler verifies the JSON shape before a catalog is published.
 func (c *Catalog) UniqueSets(object string) [][]string {
@@ -43,21 +51,18 @@ func validateUniqueSets(o Object, types map[string]FieldType) error {
 		columns := 0
 		members := map[string]bool{}
 		for j, key := range keys {
-			f, ok := o.Fields[key]
-			ft := types[f.Type]
-			count := uniqueColumnCount(ft)
-			inactive := string(f.Settings["archived"]) == "true" || string(f.Settings["deleted"]) == "true"
-			if !ok || count == 0 || inactive || isAuditField(key) || f.IsCredential() || members[key] || o.Relations[key].InverseOf != "" {
+			count := uniqueMemberColumns(o, types, key)
+			if count == 0 || members[key] {
 				return AtSourcePath(fmt.Sprintf("%s/%d", path, j), InvalidSetting("invalid_unique_member", nil, fmt.Errorf("%w: expected a distinct active scalar or owning to-one field", ambiguousSource)))
 			}
 			columns += count
 			members[key] = true
 		}
-		// PostgreSQL's index limit counts physical attributes, including both
+		// The width budget counts physical attributes, including both
 		// currency roles. Reordering the same set does not add a new invariant.
 		slices.Sort(keys)
 		identity := strings.Join(keys, ",")
-		if seen[identity] || columns > 32 {
+		if seen[identity] || columns > MaxUniqueColumns {
 			return AtSourcePath(path, InvalidSetting("invalid_unique_set", nil, fmt.Errorf("%w: repeated or oversized unique set", ambiguousSource)))
 		}
 		seen[identity] = true
@@ -65,7 +70,12 @@ func validateUniqueSets(o Object, types map[string]FieldType) error {
 	return nil
 }
 
-func uniqueColumnCount(ft FieldType) int {
+func uniqueMemberColumns(o Object, types map[string]FieldType, key string) int {
+	f, ok := o.Fields[key]
+	if !ok || isAuditField(key) || f.IsCredential() || o.Relations[key].InverseOf != "" || string(f.Settings["archived"]) == "true" || string(f.Settings["deleted"]) == "true" {
+		return 0
+	}
+	ft := types[f.Type]
 	if ft.Relation == "one" || ft.Relation == "parent" {
 		return 1
 	}

@@ -83,6 +83,9 @@ func (s *Service) publishCatalog(ctx context.Context, c *metadata.Catalog, allow
 		if err := reconcileRecordStore(ctx, tx); err != nil {
 			return err
 		}
+		if err := verifyTrashMarkers(ctx, tx, c); err != nil {
+			return err
+		}
 		if err := reconcileGeneralRole(ctx, tx); err != nil {
 			return err
 		}

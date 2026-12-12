@@ -40,6 +40,8 @@ A new creation form must have an independent server-side draft and a usable UUID
 
 A relation picker must respect access at both endpoints, the configured conditions and occupied one-to-one links. The server must check a newly selected relationship again on save. A graph may contain new related records and changes to existing ones. Concurrent saves must preserve [unique keys](architecture/GO_METADATA.md) and required links. A draft preview must not modify existing records.
 
+A business object can reserve individual values and combinations across its active records. Restoration must fail atomically if another record has taken a released key. Users may [find and merge duplicates](architecture/RECORDS.md#finding-duplicates) within their permissions. Administrators can select individual comparison fields, including the title. A match on any one field can suggest a duplicate. A shared contact or a matching name alone cannot justify an automatic merge. Integrations must be able to create or update by a complete unique key and preserve ambiguous submissions for administrator review.
+
 The [field rules](architecture/FIELD_VALUES_GO.md#dynamic-rules) for visibility, requiredness, editability, validation and available options share the query language. Save-time checks must consider the resulting graph, including values omitted from a patch. Editors need access to safe local conditions and current rule states without exposing private validation predicates.
 
 ### Record permissions in the Go backend
@@ -60,7 +62,7 @@ The client must be able to discover [readable objects and available actions](arc
 
 A new record or related node must receive [configured defaults](architecture/FIELD_VALUES_GO.md#creation-defaults) for omitted inputs. Explicit clearing must preserve an empty value where allowed and report an error for a required field. A [draft](architecture/CALCULATIONS.md#private-draft-results) must expose authorized calculations for the proposed graph separately from user edits. Preview must leave persisted records untouched.
 
-Users with the corresponding permissions must be able to inspect the [trash](architecture/RECORDS.md#trash-and-restoration) and restore records. Permanent deletion requires explicit administrator confirmation. A user must be able to change an explicit set of versioned records or [all matching records](architecture/RECORDS.md#selecting-and-changing-multiple-records) from a fixed selection. The user must know before submission whether a failure rolls back the entire command or can leave earlier pages committed.
+Users with the corresponding permissions must be able to inspect the [trash](architecture/RECORDS.md#trash-and-restoration) and restore records. Manual permanent deletion requires explicit administrator confirmation. The system must also [expire eligible trash](architecture/GO_JOBS.md#trash-retention) and preserve required references. A user must be able to change an explicit set of versioned records or [all matching records](architecture/RECORDS.md#selecting-and-changing-multiple-records) from a fixed selection. The user must know before submission whether a failure rolls back the entire command or can leave earlier pages committed.
 
 ### Background execution in the Go backend
 

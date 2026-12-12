@@ -379,7 +379,8 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 	type objectMap = map[string]any
 	web.call("POST", manager, objectMap{"revision": catalog.Revision, "objects": map[string]json.RawMessage{
 		"LineItem":  json.RawMessage(`{"relations":{"parent":{"targets":["Tag","Team"]},"choice":{"targets":["Tag"]}},"fields":{"parent":{"type":"parent"},"choice":{"type":"relation","settings":{"rules":{"visible":[{"field":"limit","op":"eq","value":8}]}}},"qty":{"type":"integer","settings":{"defaultValue":1}},"price":{"type":"decimal"},"used":{"type":"integer"},"limit":{"type":"integer"},"total":{"type":"expression","settings":{"materialized":true,"expressionTemplate":{"source":"{qty} * {price}"}}},"display":{"type":"expression","settings":{"expressionTemplate":{"source":"Line {name}"}}}}}`),
-		"BatchItem": json.RawMessage(`{"fields":{}}`),
+		"BatchItem": json.RawMessage(`{"settings":{"duplicateFields":["name","email"],"uniqueSets":[["name","position"]]},"fields":{"phone":{"type":"phone","settings":{"unique":true}},"position":{"type":"integer"},"email":{"type":"email"},"memo":{"type":"short_text"}}}`),
+		"BatchLink": json.RawMessage(`{"fields":{"item":{"type":"relation"}},"relations":{"item":{"targets":["BatchItem"]}}}`),
 		"Team":      json.RawMessage(`{"fields":{"tickets":{"type":"relation_many"}},"relations":{"tickets":{"targets":["Ticket"],"inverseOf":"team"}}}`),
 		"Ticket":    json.RawMessage(`{"fields":{"budget":{"type":"currency"},"team":{"type":"relation"},"tags":{"type":"relation_many"}},"relations":{"team":{"targets":["Team"]},"tags":{"targets":["Tag"]}}}`),
 		"Tag":       json.RawMessage(`{"fields":{"code":{"type":"short_text","settings":{"unique":true}},"tickets":{"type":"relation_many"}},"relations":{"tickets":{"targets":["Ticket"],"inverseOf":"tags"}}}`),
@@ -408,6 +409,9 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 	web.call("PUT", "/api/web/admin/acl/Ticket", objectMap{"revision": acl.Revision, "grants": []objectMap{{"roleId": records.NewID(), "action": "read", "scope": "group"}}}, 400, nil)
 	public.call("GET", public.recordsPath("Ticket"), nil, 403, nil)
 	public.call("GET", public.recordsPath("Ticket")+"/schema", nil, 403, nil)
+	for _, suffix := range []string{"/duplicates", "/upsert"} {
+		public.call("POST", public.recordsPath("BatchItem")+suffix, objectMap{"values": objectMap{"phone": "+111222"}}, 403, nil)
+	}
 	// General is never implicit for an API subject. Its default delete scope
 	// follows the creator and is narrower than its object-wide read grant.
 	general := web.get("Role", core.GeneralRoleID)
@@ -469,6 +473,7 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 	checkNumericQuery(t, public)
 	checkRecordActions(t, web)
 	checkRecordActions(t, public)
+	checkMatchingCommands(t, web, public)
 	checkQueryDraftSource(t, web, public, otherTag)
 	checkQueryDraftSource(t, public, web, otherTag)
 	public.call("DELETE", fmt.Sprintf("%s/%s?version=%d", public.recordsPath("Tag"), otherTag.ID, otherTag.Version), nil, 404, nil)

@@ -30,6 +30,15 @@ type Model struct {
 // metadata definition digest. Old receipts have an implicit version of zero.
 const RelationIndexVersion = 1
 
+// ActiveUniqueVersion keeps object keys only while their row is active.
+// The physical definition carries the marker so this rule can be verified
+// from a receipt before loading the candidate metadata.
+const ActiveUniqueVersion = 2
+
+func (m Model) ActiveKeys(table string) bool {
+	return m.Version >= ActiveUniqueVersion && m.Tables[table][TrashColumn] == "boolean"
+}
+
 var identifier = regexp.MustCompile(`^[a-z_][a-z0-9_]{0,62}$`)
 
 // Physical storage kinds are the targets of the field projection.
@@ -52,7 +61,7 @@ func IndexName(table, kind string, columns ...string) string {
 
 // Validate checks the storage vocabulary and the consistency of all constraints.
 func (m Model) Validate() error {
-	if m.Version != 0 && m.Version != RelationIndexVersion || m.Version == 0 && len(m.Indexes) != 0 {
+	if m.Version < 0 || m.Version > ActiveUniqueVersion || m.Version == 0 && len(m.Indexes) != 0 {
 		return fmt.Errorf("unsupported metadata storage version %d or index specification", m.Version)
 	}
 	if m.Tables == nil {
@@ -64,6 +73,13 @@ func (m Model) Validate() error {
 		}
 		if m.Tables[table] == nil {
 			return fmt.Errorf("missing column map for %s", table)
+		}
+		if m.Version >= ActiveUniqueVersion {
+			required := usesTrashColumn(table)
+			_, present := m.Tables[table][TrashColumn]
+			if present != required || present && (!m.ActiveKeys(table) || slices.Contains(m.Required[table], TrashColumn)) {
+				return fmt.Errorf("invalid trash marker on %s", table)
+			}
 		}
 		for _, col := range sortedKeys(m.Tables[table]) {
 			switch col {
@@ -161,9 +177,33 @@ func DecodeModel(data []byte) (Model, error) {
 }
 
 // A compiler upgrade with identical effective definitions can only relax
-// physical requiredness and introduce lookup indexes. Every table, column,
-// reference and unique key must still match the accepted physical model.
+// physical requiredness, introduce lookup indexes and add trash markers.
+// Every table, business column, reference and unique key must still match
+// the accepted physical model.
 func CompatibleProjectionUpgrade(before, after Model) bool {
+	if before.Version < ActiveUniqueVersion && after.Version >= ActiveUniqueVersion {
+		before.Tables = maps.Clone(before.Tables)
+		for table, cols := range before.Tables {
+			if after.ActiveKeys(table) {
+				before.Tables[table] = maps.Clone(cols)
+				before.Tables[table][TrashColumn] = "boolean"
+			}
+		}
+	}
+	if before.Version >= RelationIndexVersion {
+		// Only projection zero allowed relaxing existing NOT NULL constraints.
+		// Existing lookup keys must survive the transition to partial uniqueness.
+		for table, cols := range before.Required {
+			if !slices.Equal(cols, after.Required[table]) {
+				return false
+			}
+		}
+		for table, indexes := range before.Indexes {
+			if len(keyChanges(indexes, after.Indexes[table]).Drop) > 0 {
+				return false
+			}
+		}
+	}
 	for table, cols := range after.Required {
 		old := requiredSet(before.Required[table])
 		for _, col := range cols {

@@ -10,7 +10,7 @@ import (
 )
 
 func TestEmptyObjectDiscoversTypedSettingsWithProtectedFieldChoices(t *testing.T) {
-	source := sourceFiles(map[string]string{"definition/objects/Empty.json": "{}", "definition/objects/Contact.json": `{"fields":{"caption":{"type":"long_text"},"address":{"type":"email"},"hiddenKey":{"type":"short_text"},"somethingElse":{"type":"currency"}},"settings":{"titleField":"hiddenKey","uniqueSets":[["hiddenKey","caption"]]}}`})
+	source := sourceFiles(map[string]string{"definition/objects/Empty.json": "{}", "definition/objects/Contact.json": `{"fields":{"caption":{"type":"long_text"},"address":{"type":"email"},"hiddenKey":{"type":"short_text"},"somethingElse":{"type":"currency"}},"settings":{"titleField":"hiddenKey","duplicateFields":["address","hiddenKey"],"uniqueSets":[["hiddenKey","caption"]]}}`})
 	c, err := Load(resources.Factory(), source)
 	if err != nil {
 		t.Fatal(err)
@@ -49,10 +49,35 @@ func TestEmptyObjectDiscoversTypedSettingsWithProtectedFieldChoices(t *testing.T
 			if key := properties["/settings/uniqueSets"]; key.Value != nil || key.Declaration == nil || key.Declaration.Shape == nil || key.Declaration.Shape.Items == nil || key.Declaration.Shape.Items.MinItems != 2 {
 				t.Errorf("hidden unique set disclosed or missing declaration: %+v", key)
 			}
+			sets := properties["/settings/uniqueSets"].Declaration.Shape
+			if sets.MaxItems != 8 || sets.Items.MaxItems != 8 || !slices.Equal(sets.Items.Items.Choices, []string{"address", "caption", "name", "somethingElse"}) {
+				t.Fatalf("incorrect unique set choices: %+v", sets.Items.Items)
+			}
+			matches := properties["/settings/duplicateFields"]
+			if matches.Value != nil || !matches.Editable || matches.Declaration == nil || matches.Declaration.Shape == nil || matches.Declaration.Shape.Items == nil || matches.Declaration.Shape.MaxItems != 8 || !slices.Equal(matches.Declaration.Shape.Items.Choices, []string{"address", "caption", "name", "somethingElse"}) {
+				t.Fatalf("protected duplicate key exposed or wrong choices: %+v", matches)
+			}
 			title := properties["/settings/titleField"]
 			if title.Value != nil || title.Declaration == nil || !slices.Equal(title.Declaration.Choices, []string{"address", "caption", "name"}) {
 				t.Errorf("title leaked hidden field or has wrong eligible choices: %+v", title)
 			}
+		}
+	}
+}
+
+func TestCollectionsDoNotOfferWholeArrayUniqueness(t *testing.T) {
+	for _, typ := range []string{"multi_email", "multi_phone", "string_array", "multi_contact", "attachments", "multi_enum", "multi_url"} {
+		c, err := Load(resources.Factory(), sourceFiles(map[string]string{"definition/objects/Entry.json": `{"fields":{"grouped":{"type":"` + typ + `"}}}`}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		settings, _ := c.AvailableTypeSettings(typ)
+		if _, ok := settings["unique"]; ok {
+			t.Errorf("%s exposes array uniqueness", typ)
+		}
+		_, err = Load(resources.Factory(), sourceFiles(map[string]string{"definition/objects/Entry.json": `{"fields":{"grouped":{"type":"` + typ + `","settings":{"unique":true}}}}`}))
+		if err == nil {
+			t.Errorf("accepted unique %s", typ)
 		}
 	}
 }

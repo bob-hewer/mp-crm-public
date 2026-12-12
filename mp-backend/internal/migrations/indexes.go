@@ -12,19 +12,19 @@ import (
 )
 
 // Constraint-backed indexes are verified with their owning constraints.
-// Independent indexes must be complete, usable default B-tree keys in the
-// modeled column order. Expressions, partial coverage and INCLUDE do not
-// implement the same contract.
+// Independent indexes must be usable default B-tree keys in modeled order.
+// Lookups cover every row. Business keys have exactly one allowed predicate.
 const lookupIndexesSQL = `SELECT t.relname::text,idx.relname::text,
  ARRAY(SELECT a.attname::text FROM unnest(i.indkey) WITH ORDINALITY AS col(num,ord)
    JOIN pg_catalog.pg_attribute a ON a.attrelid=t.oid AND a.attnum=col.num ORDER BY col.ord),
  am.amname='btree' AND idx.relkind='i' AND i.indisvalid AND i.indislive AND i.indisready
- AND NOT i.indisunique AND NOT i.indisexclusion AND NOT i.indisreplident
- AND i.indpred IS NULL AND i.indexprs IS NULL AND i.indnatts=i.indnkeyatts
+ AND NOT i.indnullsnotdistinct AND NOT i.indisexclusion AND NOT i.indisreplident
+ AND i.indexprs IS NULL AND i.indnatts=i.indnkeyatts
  AND NOT EXISTS (SELECT FROM generate_series(0,i.indnkeyatts-1) pos
    JOIN pg_catalog.pg_opclass op ON op.oid=i.indclass[pos]
    JOIN pg_catalog.pg_attribute a ON a.attrelid=t.oid AND a.attnum=i.indkey[pos]
-   WHERE NOT op.opcdefault OR i.indoption[pos]<>0 OR i.indcollation[pos]<>a.attcollation)
+   WHERE NOT op.opcdefault OR i.indoption[pos]<>0 OR i.indcollation[pos]<>a.attcollation),
+ i.indisunique,coalesce(pg_catalog.pg_get_expr(i.indpred,i.indrelid),'')
  FROM pg_catalog.pg_index i JOIN pg_catalog.pg_class t ON t.oid=i.indrelid
  JOIN pg_catalog.pg_class idx ON idx.oid=i.indexrelid
  JOIN pg_catalog.pg_am am ON am.oid=idx.relam
@@ -36,6 +36,8 @@ type lookupIndex struct {
 	table, name string
 	columns     []string
 	plain       bool
+	unique      bool
+	predicate   string
 }
 
 func loadIndexes(ctx context.Context, tx pgx.Tx) ([]lookupIndex, error) {
@@ -45,7 +47,7 @@ func loadIndexes(ctx context.Context, tx pgx.Tx) ([]lookupIndex, error) {
 	}
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (lookupIndex, error) {
 		var idx lookupIndex
-		err := row.Scan(&idx.table, &idx.name, &idx.columns, &idx.plain)
+		err := row.Scan(&idx.table, &idx.name, &idx.columns, &idx.plain, &idx.unique, &idx.predicate)
 		return idx, err
 	})
 }
@@ -61,8 +63,20 @@ func verifyIndexes(ctx context.Context, tx pgx.Tx, m schema.Model) error {
 			expected[schema.IndexName(table, "lookup", group...)] = true
 		}
 	}
+	for table, groups := range m.Unique {
+		if !m.ActiveKeys(table) {
+			continue
+		}
+		for _, group := range groups {
+			expected[schema.IndexName(table, "unique", group...)] = true
+		}
+	}
 	for _, idx := range actual {
-		if !idx.plain || !expected[idx.name] || schema.IndexName(idx.table, "lookup", idx.columns...) != idx.name {
+		kind, predicate := "lookup", ""
+		if idx.unique {
+			kind, predicate = "unique", "("+schema.TrashColumn+" IS NULL)"
+		}
+		if !idx.plain || idx.predicate != predicate || !expected[idx.name] || schema.IndexName(idx.table, kind, idx.columns...) != idx.name {
 			return fmt.Errorf("unexpected index %s on metadata table %s", idx.name, idx.table)
 		}
 		delete(expected, idx.name)
@@ -85,7 +99,7 @@ func adoptMembershipIndexes(ctx context.Context, tx pgx.Tx, previous schema.Mode
 	previous.Version = schema.RelationIndexVersion
 	previous.Indexes = map[string][][]string{}
 	for _, idx := range actual {
-		if !idx.plain || legacy[idx.name] != idx.table || !slices.Equal(idx.columns, []string{"target_id", "source_id"}) {
+		if !idx.plain || idx.unique || idx.predicate != "" || legacy[idx.name] != idx.table || !slices.Equal(idx.columns, []string{"target_id", "source_id"}) {
 			return previous, fmt.Errorf("unrecognized pre-upgrade index %s on %s", idx.name, idx.table)
 		}
 		_, err := tx.Exec(ctx, "ALTER INDEX "+qualified(idx.name)+" RENAME TO "+indexName(idx.table, "lookup", idx.columns...))

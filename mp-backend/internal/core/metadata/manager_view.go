@@ -145,6 +145,16 @@ func (c *Catalog) objectProperties(object string, o Object, p ManagerProtection)
 			// A partial key would have different semantics. Hide the value as a unit.
 			raw = nil
 		}
+		if key == "duplicateFields" && raw != nil {
+			// A partial list would silently disable matches on hidden keys
+			// when the manager saves the visible values.
+			for _, field := range c.DuplicateFields(object) {
+				if !slices.Contains(desc.Shape.Items.Choices, field) {
+					raw = nil
+					break
+				}
+			}
+		}
 		if key == "titleField" && raw != nil {
 			// A visible setting may reference a hidden field. Do not disclose its
 			// identifier, even when the object allows choosing a different title.
@@ -192,6 +202,9 @@ func (c *Catalog) fieldProperties(typ string, access func(string) SettingAccess,
 	}
 	declarations, _ := c.AvailableTypeSettings(typ)
 	for name, description := range declarations {
+		if name == "unique" && relation.InverseOf != "" {
+			continue
+		}
 		if description.Members != nil && len(description.Members) == 0 {
 			continue
 		}

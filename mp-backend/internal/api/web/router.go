@@ -136,7 +136,7 @@ func (rt *Router) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if !matched && rt.records != nil {
-			if route, ok := recordhttp.Match(r.URL.Path); ok {
+			if route, ok := recordhttp.Match(r.URL.Path); ok && !route.IntegrationOnly() {
 				method, matched = route.Methods, true
 				action = func(w http.ResponseWriter, r *http.Request) { rt.serveRecord(w, r, route) }
 			}
