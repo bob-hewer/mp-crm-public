@@ -1,10 +1,10 @@
 import { Field } from '@base-ui/react/field'
 import { IconPaperclip, IconPlus, IconX } from '@tabler/icons-react'
-import { useRef, useState, type ReactNode, type Ref } from 'react'
+import { useRef, useState, type Ref } from 'react'
 import type en from '../../resources/i18n/en/fields.json'
 import { InputControl, type InputControlProps } from './ActionControls'
 import { ComboboxControl, SelectControl } from './ChoiceControls'
-import { ControlGroup } from './ControlGroup'
+import { ControlGroup, ControlRows } from './ControlGroup'
 import { MultiChoiceControl } from './MultiChoiceControl'
 import { Tag } from './Tag'
 import type { TileControl } from './TiledField'
@@ -35,18 +35,6 @@ const examples = {
   phone: { type: 'tel', defaultValue: '+12025550129' },
   email: { type: 'email', defaultValue: 'studio@example.org' },
   url: { type: 'url', defaultValue: 'https://example.org' },
-}
-
-// The outer frame keeps its focus border while moving between rows or segments.
-function Rows({ appearance, children }: Pick<TileControl, 'appearance'> & {
-  children: (inner: ControlAppearance) => ReactNode
-}) {
-  const frame = controlProps(appearance, 'input')
-  return (
-    <div style={frame.style} className={`${frame.className} h-auto! w-full flex-col items-stretch! gap-0! divide-y divide-divider px-0!`}>
-      {children({ ...appearance, variant: 'none', border: { ...appearance.border, width: 0 } })}
-    </div>
-  )
 }
 
 function Contact({ label, appearance, t, action, blank, ref }: {
@@ -109,10 +97,10 @@ function Collection({ fieldType, label, appearance, t }: Sample & { fieldType: k
   }
 
   return (
-    <Rows appearance={appearance}>
+    <ControlRows appearance={appearance}>
       {inner => rows.map((id, index) => id === 0 ? <div key={id}>{entry(id, index, inner)}</div>
         : <Field.Root key={id}>{entry(id, index, inner)}</Field.Root>)}
-    </Rows>
+    </ControlRows>
   )
 }
 
@@ -143,7 +131,7 @@ export function FieldSample({ fieldType, ...props }: Sample & { fieldType: Field
     case 'email':
     case 'url': return <InputControl {...control} {...examples[fieldType]} />
     case 'contact': return (
-      <Rows appearance={appearance}>{inner => <Contact {...props} appearance={inner} />}</Rows>
+      <ControlRows appearance={appearance}>{inner => <Contact {...props} appearance={inner} />}</ControlRows>
     )
     case 'integer':
     case 'decimal':

@@ -3,6 +3,7 @@ import { controlProps, minimumHeight, type ControlAppearance } from './control-a
 
 export const GroupTone = createContext<ControlAppearance['tone']>(undefined)
 const GroupDisabled = createContext(false)
+const GhostRows = createContext(false)
 
 export function useControlDisabled(disabled = false) {
   return useContext(GroupDisabled) || disabled
@@ -19,6 +20,8 @@ export function ControlGroup({ appearance, label, children, growIndex, disabled:
 }) {
   const frame = controlProps(appearance)
   const disabled = useControlDisabled(disabledProp)
+  const hideDivider = useContext(GhostRows) || appearance.variant === 'ghost'
+  const divider = hideDivider ? 'border-transparent' : 'border-control-border'
   const width = growIndex === undefined ? '' : 'w-full min-w-0'
   return (
     <div role="group" aria-label={label} aria-disabled={disabled || undefined} data-disabled={disabled ? '' : undefined} style={frame.style}
@@ -27,7 +30,7 @@ export function ControlGroup({ appearance, label, children, growIndex, disabled:
       <GroupTone.Provider value={appearance.tone ?? 'content'}>
         <GroupDisabled.Provider value={disabled}>
           {Children.map(children, (child, index) => child && (
-            <div className={`flex ${index === growIndex ? 'min-w-0 flex-1' : 'shrink-0'} items-stretch border-control-border not-first:border-s
+            <div className={`flex ${index === growIndex ? 'min-w-0 flex-1' : 'shrink-0'} items-stretch ${divider} not-first:border-s
               [&>*]:h-auto! [&_.control-frame]:h-auto! [&_.control-frame]:min-h-0! [&_.control-frame]:resize-none [&_textarea.control-frame]:field-sizing-content [&_textarea.control-frame]:py-0!
               [&_.control-frame]:rounded-none! [&_.control-frame]:border-0!`}>
               {child}
@@ -35,6 +38,23 @@ export function ControlGroup({ appearance, label, children, growIndex, disabled:
           ))}
         </GroupDisabled.Provider>
       </GroupTone.Provider>
+    </div>
+  )
+}
+
+// The outer frame keeps its focus border while moving between rows or segments.
+export function ControlRows({ appearance, children }: {
+  appearance: ControlAppearance
+  children: (inner: ControlAppearance) => ReactNode
+}) {
+  const frame = controlProps(appearance, 'input')
+  const ghost = appearance.variant === 'ghost'
+  const divider = ghost ? 'divide-transparent!' : 'divide-divider!'
+  return (
+    <div style={frame.style} className={`${frame.className} h-auto! w-full flex-col items-stretch! gap-0! divide-y! ${divider} px-0!`}>
+      <GhostRows.Provider value={ghost}>
+        {children({ ...appearance, variant: 'none', border: { ...appearance.border, width: 0 } })}
+      </GhostRows.Provider>
     </div>
   )
 }

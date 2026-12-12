@@ -57,3 +57,29 @@ it('keeps focus in the collection when a row is added or removed and releases it
   await user.click(screen.getByText('Next'))
   expect(frame.style.getPropertyValue('--opacity-action-normal-stroke')).toBe('0%')
 })
+
+it.each(['currency', 'contact'] as const)('shows %s separators only while the tile has focus', async fieldType => {
+  const user = userEvent.setup()
+  render(<>
+    <TiledField fieldType={fieldType} label="Value" dark={false}>
+      {control => <FieldSample {...control} t={key => key} fieldType={fieldType} />}
+    </TiledField>
+    <button>Next</button>
+  </>)
+  const group = screen.getByRole('group', { name: 'Value' })
+  const separator = group.children[1]
+  function checkDividers(focused: boolean) {
+    expect(separator).toHaveClass('not-first:border-s', focused ? 'border-control-border' : 'border-transparent')
+    if (fieldType === 'contact') {
+      expect(group.parentElement).toHaveClass('divide-y!', focused ? 'divide-divider!' : 'divide-transparent!')
+    }
+  }
+  checkDividers(false)
+  await user.click(screen.getByText('Value'))
+  checkDividers(true)
+  await user.tab()
+  expect(screen.getByRole('combobox')).toHaveFocus()
+  checkDividers(true)
+  await user.click(screen.getByText('Next'))
+  checkDividers(false)
+})
