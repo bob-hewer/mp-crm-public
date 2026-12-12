@@ -7,12 +7,13 @@ import { controlProps, defaultAppearance } from './control-appearance'
 
 const appearance = { variant: 'subtle', dark: false, border: { line: 'solid' } } satisfies TagAppearance
 
-it('defaults to a soft tag with the current theme accent', () => {
+it('defaults to a subtle tag with the current theme accent', () => {
   const { container } = render(<Tag shape="badge" label="Alex" appearance={{ dark: true, border: { line: 'solid' } }} />)
   const frame = container.firstElementChild as HTMLElement
-  expect(tagDefaults.variant).toBe('soft')
+  expect(tagDefaults.variant).toBe('subtle')
   expect(frame.style.getPropertyValue('--color-accent')).toBe('var(--color-blue-500)')
-  expect(frame.style.getPropertyValue('--opacity-action-normal-fill')).toBe('12%')
+  expect(frame.style.getPropertyValue('--opacity-action-normal-fill')).toBe('8%')
+  expect(frame.style.getPropertyValue('--border-width-action')).toBe('1px')
 })
 
 it.each(['badge', 'pill'] as const)('keeps the %s frame when adding a keyboard action', async shape => {
@@ -30,6 +31,20 @@ it.each(['badge', 'pill'] as const)('keeps the %s frame when adding a keyboard a
   expect(screen.getByRole('button', { name: 'Client' })).toHaveFocus()
   await user.keyboard('{Enter} ')
   expect(onClick).toHaveBeenCalledTimes(2)
+})
+
+it.each([
+  ['2xs', '2xs'], ['xs', '2xs'], ['sm', 'xs'], ['md', 'sm'], ['lg', 'md'], ['5xl', '4xl'],
+] as const)('sizes icons and actions one step down from %s with a manual override', (size, expected) => {
+  const props = {
+    label: 'Client', appearance: { ...appearance, size }, leading: <svg />, trailing: <svg />,
+    leadingAction: { icon: <svg />, label: 'Pin', onClick: vi.fn() },
+    trailingAction: { icon: <svg />, label: 'Remove', onClick: vi.fn() },
+  }
+  const { container, rerender } = render(<Tag shape="badge" {...props} />)
+  expect(container.querySelectorAll(`.size-icon-${expected}`)).toHaveLength(4)
+  rerender(<Tag shape="badge" {...props} iconSize="xl" />)
+  expect(container.querySelectorAll('.size-icon-xl')).toHaveLength(4)
 })
 
 it('keeps avatar, both icons and both actions independent of the tag click', async () => {

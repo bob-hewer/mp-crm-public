@@ -22,6 +22,7 @@ type ChoiceProps = {
   name?: string
 }
 
+const decorated = 'flex min-w-0 items-center overflow-hidden'
 const popup = 'min-w-(--anchor-width) max-w-(--available-width) max-h-(--available-height) overflow-auto rounded-md border border-popup-border bg-surface p-1 text-content shadow-md'
 function itemClasses({ size, fontSize }: ControlAppearance) {
   return `flex cursor-pointer items-center rounded ${controlSizeClasses(size, fontSize)} data-highlighted:bg-current/10 data-selected:font-bold`
@@ -37,7 +38,7 @@ export function SelectControl({
     <Select.Root<string> {...root}>
       <Select.Trigger ref={ref} aria-label={label} style={style}
         className={`${className} w-full min-w-0 cursor-pointer justify-between`}>
-        <Select.Value className="truncate" placeholder={placeholder}>
+        <Select.Value className={renderItem ? decorated : 'truncate'} placeholder={placeholder}>
           {renderItem && ((value: string | null) => value == null ? placeholder : renderItem(value))}
         </Select.Value>
         {arrow !== 'none' && (
@@ -52,7 +53,7 @@ export function SelectControl({
             {items.length === 0 && <div className="p-2 text-sm text-muted">{emptyLabel}</div>}
             {items.map(value => (
               <Select.Item key={value} value={value} label={value} className={item}>
-                <Select.ItemText className="truncate">{renderItem ? renderItem(value) : value}</Select.ItemText>
+                <Select.ItemText className={renderItem ? decorated : 'truncate'}>{renderItem ? renderItem(value) : value}</Select.ItemText>
               </Select.Item>
             ))}
           </Select.Popup>
@@ -81,7 +82,7 @@ export function ComboboxControl({
               <span className="group relative flex h-full min-w-0 flex-1 items-center">
                 {input(value != null)}
                 {value != null && (
-                  <span aria-hidden className="pointer-events-none absolute inset-x-0 truncate group-focus-within:hidden">
+                  <span aria-hidden className={`pointer-events-none absolute inset-x-0 group-focus-within:hidden ${decorated}`}>
                     {renderItem(value)}
                   </span>
                 )}
@@ -102,7 +103,7 @@ export function ComboboxControl({
             <Combobox.List>
               {(value: string) => (
                 <Combobox.Item key={value} value={value} className={item}>
-                  <span className="truncate">{renderItem ? renderItem(value) : value}</span>
+                  <span className={renderItem ? decorated : 'truncate'}>{renderItem ? renderItem(value) : value}</span>
                 </Combobox.Item>
               )}
             </Combobox.List>

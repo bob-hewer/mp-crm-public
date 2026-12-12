@@ -3,9 +3,10 @@ import { Button } from '@base-ui/react/button'
 import type { ReactNode } from 'react'
 import type { State, Variant } from './button-preview'
 import { controlFrame, iconClass, type ControlAppearance } from './control-appearance'
-import { controlSizeClasses, type CompactSize } from './control-size'
+import { controlSizeClasses, controlSizes, type CompactSize } from './control-size'
 
-export const primaryTagVariants = ['soft', 'subtle'] as const
+export const tagSizes = ['2xs', ...controlSizes] as const
+export const primaryTagVariants = ['subtle', 'soft'] as const
 export const tagDefaults = { size: 'xs', radius: 'rounded-md', variant: primaryTagVariants[0] } as const
 export type TagShape = 'pill' | 'badge'
 export type TagAppearance = Omit<ControlAppearance<Variant>, 'size' | 'fontSize' | 'radius' | 'variant'> & {
@@ -37,7 +38,7 @@ export function Tag({
   const { size = tagDefaults.size, fontSize = size, radius = tagDefaults.radius, variant = tagDefaults.variant } = appearance
   const frame = controlFrame({ ...appearance, variant, radius: shape === 'pill' ? 'rounded-full' : radius }, 'button', appearance.state)
   const link = variant === 'link' ? 'underline underline-offset-2' : ''
-  const icon = iconClass(iconSize ?? size)
+  const icon = iconClass(iconSize ?? tagSizes[Math.max(0, tagSizes.indexOf(size) - 1)])
 
   function action(item: Action) {
     return (
@@ -50,7 +51,7 @@ export function Tag({
   }
 
   return (
-    <span style={frame.style} className={`relative isolate justify-center whitespace-nowrap font-medium
+    <span style={frame.style} className={`relative isolate justify-center align-middle whitespace-nowrap font-medium
       ${frame.className} ${controlSizeClasses(size, fontSize, false)}`}>
       {leadingAction && action(leadingAction)}
       {/* A separate hit area keeps both actions independent and avoids nesting buttons. */}

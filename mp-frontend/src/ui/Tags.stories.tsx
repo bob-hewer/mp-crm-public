@@ -8,14 +8,13 @@ import { FloatingPreviewPanel } from './FloatingPreviewPanel'
 import { PreviewHeader, previewTool } from './PreviewHeader'
 import { PickOne } from './PrimitiveSettings'
 import { TagExamples } from './TagExamples'
-import { Tag, tagDefaults, type TagShape } from './Tag'
+import { Tag, tagDefaults, tagSizes, type TagShape } from './Tag'
 import { buttonTone, radii, states, variants, type State, type Variant } from './button-preview'
 import { borderStyles, type ControlAppearance } from './control-appearance'
-import { controlSizes, type CompactSize } from './control-size'
+import type { CompactSize } from './control-size'
 import { buttonPalettes, color, initialThemes, shades, themeVariables, widths, type ThemeTokens, type Tone } from './order-theme'
 import { useLabels, type Labels } from './primitive-preview'
 
-const sizes = ['2xs', ...controlSizes] as const
 const shapes = ['pill', 'badge'] as const
 const flags = ['leftIcon', 'rightIcon', 'leftAction', 'rightAction', 'avatar'] as const
 type Row = {
@@ -71,7 +70,7 @@ function Settings({ t, options, change, panel, show, dark }: Editor & {
               <input type="checkbox" checked={options[flag]} onChange={event => change({ [flag]: event.target.checked })} />
               {t(flag)}
             </label>)}
-            <PickOne label={t('iconSize')} items={['auto', ...sizes]} value={options.icon}
+            <PickOne label={t('iconSize')} items={['auto', ...tagSizes]} value={options.icon}
               display={v => v === 'auto' ? t(v) : v} select={icon => change({ icon })} />
           </div>
         </>}
@@ -193,8 +192,8 @@ function Tags({ locale }: { locale: 'ru' | 'en' }) {
       <PreviewHeader title={t('tags')} t={t} dark={dark} toggleTheme={() => { setDark(!dark); report('') }}
         reset={() => { change(defaults(t)); scroll.current?.scrollTo(0, 0) }} settings={options} />
       <div className="flex flex-wrap items-end gap-3 rounded-lg border-card border-outline bg-surface px-4 py-3">
-        <PickOne label={t('size')} items={sizes} value={options.size} select={size => change({ size })} />
-        <PickOne label={t('controlFont')} items={['auto', ...sizes]} value={options.font}
+        <PickOne label={t('size')} items={tagSizes} value={options.size} select={size => change({ size })} />
+        <PickOne label={t('controlFont')} items={['auto', ...tagSizes]} value={options.font}
           display={v => v === 'auto' ? t(v) : v} select={font => change({ font })} />
         <PickOne label={t('buttonState')} items={['auto', ...states]} value={options.state}
           display={t} select={state => change({ state })} />
