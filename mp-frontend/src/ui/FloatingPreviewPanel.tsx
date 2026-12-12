@@ -38,7 +38,7 @@ export function FloatingPreviewPanel({ t, dark, close, toolbar, children }: Pane
         style={{ x, y }}
         className={`pointer-events-auto flex h-[50dvh] max-h-full w-full max-w-[610px] flex-col overflow-hidden rounded-xl border border-current/15 shadow-xl min-[1120px]:h-[600px] ${dark
           ? 'bg-slate-900 text-slate-100' : 'bg-white text-slate-950'}`}>
-        <header className="flex shrink-0 items-center gap-1 border-b border-current/10 p-2 text-xs">
+        <header className="flex shrink-0 flex-wrap items-center gap-1 border-b border-current/10 p-2 text-xs">
           <button type="button" aria-label={t('move')} title={t('move')}
             className="flex min-w-6 flex-1 cursor-grab touch-none items-center self-stretch rounded hover:bg-current/10 active:cursor-grabbing"
             onPointerDown={event => drag.start(event)}

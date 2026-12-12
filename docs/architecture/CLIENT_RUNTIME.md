@@ -24,6 +24,12 @@ The [appearance editor](../../mp-frontend/src/ui/OrderThemeEditor.tsx) uses neut
 
 The [button comparison](../../mp-frontend/src/ui/OrderButtons.tsx) displays Base UI buttons in rows by visual variant. Select a row name to edit its Tailwind color, radius and border width for the active theme. All sizes in that row share the same normal, hover and pressed colors and opacity for fill, border and text. Auto mode follows interaction. Select a state to inspect it across the grid. These are exploratory styles confined to the order story.
 
+**Tailwind sizes.** In Order Preview, open Sizes in the floating panel to tune the scale from `xs` through `5xl`. Each row shows the matching Tailwind utility. Changing the font size updates all uses of that utility in the sample, including headings, body text and controls. The `md` alias maps to `text-base` and `--text-base`. Explicit pixel sizes stay fixed.
+
+The [stylesheet](../../mp-frontend/src/styles.css) extends Tailwind's spacing scale for controls. Combine `textSize[size]` and `controlClasses[size]` for buttons, inputs and selects. For example, `md` uses `h-control-md`, `px-inset-md`, `gap-gutter-md` and `size-icon-md` for SVG icons. The [adapter](../../mp-frontend/src/ui/control-size.ts) reads rem values from the root theme and displays design pixels at 16px per rem.
+
+Changes apply in both modes. The panel retains its own sizing. Selecting Large sizes reveals the four largest columns. Copy all includes a Tailwind `@theme` block. Reset sizes or reload the story to restore the stylesheet defaults. These experiments stay out of both server documents.
+
 **Theme documents.** The [browser client](../../mp-frontend/src/theme.ts) reads the shared and personal documents together. The [format adapter](../../mp-frontend/src/ui/theme-settings.ts) translates version 1 values to the settings used by the order preview. The standalone preview keeps its local state and makes no requests. The client does not yet load a theme on sign-in.
 
 Each key names one atomic value. A dot groups related names for readability. A color or paint is replaced as a unit. For example, a shared document can contain the following values.

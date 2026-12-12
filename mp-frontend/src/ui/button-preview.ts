@@ -1,15 +1,10 @@
 import colors from 'tailwindcss/colors'
 import { color as toneColor, colorName as toneName, type Tone } from './order-theme'
-import type { TextSize } from './typography'
 
 export const states = ['normal', 'hover', 'pressed'] as const
 export const layers = ['fill', 'stroke', 'ink'] as const
 export const paints = ['current', 'surface', 'text', 'white', 'black'] as const
 export const radii = ['rounded-none', 'rounded-xs', 'rounded-sm', 'rounded-md', 'rounded-lg', 'rounded-xl', 'rounded-2xl', 'rounded-full'] as const
-export const buttonSizes = {
-  xs: 'h-7 px-2', sm: 'h-8 px-3', md: 'h-10 px-4', lg: 'h-11 px-5', xl: 'h-12 px-6',
-  '2xl': 'h-14 px-7', '3xl': 'h-16 px-8', '4xl': 'h-20 px-9', '5xl': 'h-24 px-10',
-} satisfies Record<TextSize, string>
 
 export type State = typeof states[number]
 type Paint = { color: typeof paints[number]; alpha: number }

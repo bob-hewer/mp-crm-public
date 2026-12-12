@@ -116,5 +116,21 @@
   "additionalSizes": "Large sizes",
   "opacity": "Opacity, %",
   "editRow": "Edit",
-  "paint": "Row color"
+  "paint": "Row color",
+  "controlSizes": "Sizes",
+  "controlHint": "Font size changes Tailwind text throughout the example. Other dimensions apply to buttons, inputs and selects. Values are in px.",
+  "controlHeight": "Height",
+  "controlFont": "Font size",
+  "controlPadding": "Side padding",
+  "controlIcon": "Icon",
+  "controlGap": "Gap",
+  "increaseMetric": "Increase",
+  "decreaseMetric": "Decrease",
+  "resetSizes": "Reset sizes",
+  "controlsTitle": "Controls",
+  "inputLabel": "Input",
+  "selectLabel": "Select",
+  "newOrder": "New",
+  "readyOrder": "Ready",
+  "closedOrder": "Closed"
 }

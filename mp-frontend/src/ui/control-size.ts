@@ -1,0 +1,61 @@
+import type { CSSProperties } from 'react'
+import { textSize, type TextSize } from './typography'
+
+export const controlSizes = Object.keys(textSize) as TextSize[]
+export const controlMetrics = ['height', 'font', 'padding', 'icon', 'gap'] as const
+type ControlDimensions = Record<typeof controlMetrics[number], number>
+export type ControlScale = Record<TextSize, ControlDimensions>
+
+// Keep utilities static for Tailwind's source scanner.
+export const controlClasses = {
+  'xs': 'h-control-xs px-inset-xs gap-gutter-xs [&_svg]:size-icon-xs',
+  'sm': 'h-control-sm px-inset-sm gap-gutter-sm [&_svg]:size-icon-sm',
+  'md': 'h-control-md px-inset-md gap-gutter-md [&_svg]:size-icon-md',
+  'lg': 'h-control-lg px-inset-lg gap-gutter-lg [&_svg]:size-icon-lg',
+  'xl': 'h-control-xl px-inset-xl gap-gutter-xl [&_svg]:size-icon-xl',
+  '2xl': 'h-control-2xl px-inset-2xl gap-gutter-2xl [&_svg]:size-icon-2xl',
+  '3xl': 'h-control-3xl px-inset-3xl gap-gutter-3xl [&_svg]:size-icon-3xl',
+  '4xl': 'h-control-4xl px-inset-4xl gap-gutter-4xl [&_svg]:size-icon-4xl',
+  '5xl': 'h-control-5xl px-inset-5xl gap-gutter-5xl [&_svg]:size-icon-5xl',
+} satisfies Record<TextSize, string>
+
+export function controlTokens(size: TextSize) {
+  return {
+    height: `--spacing-control-${size}`,
+    font: `--${textSize[size]}`,
+    padding: `--spacing-inset-${size}`,
+    icon: `--spacing-icon-${size}`,
+    gap: `--spacing-gutter-${size}`,
+  } as const
+}
+
+// Read the installed Tailwind theme, including text-base for the md alias.
+// All scale entries in the stylesheet use rem. The editor displays design px.
+export function defaultControlScale(root = getComputedStyle(document.documentElement)) {
+  const scale = {} as ControlScale
+  for (const size of controlSizes) {
+    const tokens = controlTokens(size)
+    const dimensions = {} as ControlDimensions
+    for (const key of controlMetrics) {
+      const value = root.getPropertyValue(tokens[key]).trim()
+      if (!value.endsWith('rem')) throw new Error(`Expected rem for ${tokens[key]}, got "${value}"`)
+      dimensions[key] = Number.parseFloat(value) * 16
+    }
+    scale[size] = dimensions
+  }
+  return scale
+}
+
+export function scaleVariables(scale: ControlScale, sizes = controlSizes): CSSProperties & Record<string, string> {
+  const variables: Record<string, string> = {}
+  for (const size of sizes) {
+    const tokens = controlTokens(size)
+    for (const key of controlMetrics) variables[tokens[key]] = `${scale[size][key] / 16}rem`
+  }
+  return variables
+}
+
+export function exportControlScale(scale: ControlScale) {
+  const declarations = Object.entries(scaleVariables(scale)).map(([key, value]) => `  ${key}: ${value};`)
+  return ['@theme {', ...declarations, '}'].join('\n')
+}

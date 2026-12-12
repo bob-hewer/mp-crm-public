@@ -1,17 +1,20 @@
 import { Button } from '@base-ui/react/button'
+import { Input } from '@base-ui/react/input'
+import { Select } from '@base-ui/react/select'
+import { IconChevronDown, IconPlus } from '@tabler/icons-react'
+import { controlClasses, controlSizes, controlTokens, scaleVariables, type ControlScale } from './control-size'
 import { TonePicker } from './TonePicker'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import {
-  buttonSizes, layers, paintColor, paints, radii, states, variants,
+  layers, paintColor, paints, radii, states, variants,
   type ButtonStyles, type Recipe, type State, type Variant,
 } from './button-preview'
 import { buttonPalettes, color, widths } from './order-theme'
 import type { useTypePreview } from './type-preview'
 import { textMetrics, textSize, type TextSize } from './typography'
 
-type Preview = ReturnType<typeof useTypePreview>
+type Preview = ReturnType<typeof useTypePreview> & { scale: ControlScale }
 type Mode = State | 'auto'
-const sizes = Object.keys(buttonSizes) as TextSize[]
 const select = 'min-w-0 w-full rounded-md border border-current/20 bg-transparent p-1.5 text-xs'
 
 function Example({ variant, recipe, size, mode, preview }: {
@@ -28,7 +31,7 @@ function Example({ variant, recipe, size, mode, preview }: {
   return (
     <Button type="button" aria-label={`${variant} ${size} · ${preview.t('buttonLabel')}`}
       className={`inline-flex cursor-pointer items-center justify-center whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2
-        ${recipe.radius} ${buttonSizes[size]} ${textSize[size]} ${textMetrics('strong', preview.draft.strong)}
+        ${recipe.radius} ${controlClasses[size]} ${textSize[size]} ${textMetrics('strong', preview.draft.strong)}
         ${variant === 'link' ? 'underline underline-offset-2' : ''}`}
       style={{
         borderWidth: recipe.width,
@@ -46,6 +49,7 @@ function Example({ variant, recipe, size, mode, preview }: {
       }}
       onKeyUp={() => setPressed(false)}
       onBlur={() => setPressed(false)}>
+      {variant === 'solid' && <IconPlus aria-hidden />}
       {preview.t('buttonLabel')}
     </Button>
   )
@@ -59,11 +63,13 @@ export function OrderButtons({ preview, styles, edit }: {
   const { t } = preview
   const [mode, setMode] = useState<Mode>('auto')
   const [large, setLarge] = useState(false)
-  const visible = large ? sizes : sizes.slice(0, 5)
+  const visible = large ? controlSizes : controlSizes.slice(0, 5)
+  const portal = useRef<HTMLDivElement>(null)
+  const statuses = { new: t('newOrder'), ready: t('readyOrder'), closed: t('closedOrder') }
   return (
     <>
       <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
-        <h3 className="text-xl font-semibold">{t('buttons')}</h3>
+        <h3 className="text-xl font-semibold">{t('controlsTitle')}</h3>
         <div className="flex flex-wrap items-center gap-3 text-sm">
           <label className="flex items-center gap-2">
             <input type="checkbox" checked={large} onChange={event => setLarge(event.target.checked)} />
@@ -89,11 +95,11 @@ export function OrderButtons({ preview, styles, edit }: {
             {variants.map(variant => (
               <tr key={variant} className="border-t-(length:--order-divider-width) border-t-(--order-divider)">
                 <th scope="row" className="sticky left-0 bg-(--order-surface) pe-3 text-left">
-                  <button className="flex cursor-pointer items-center gap-2 py-2 text-sm font-medium hover:underline"
+                  <Button className="flex cursor-pointer items-center gap-2 py-2 text-sm font-medium hover:underline"
                     aria-label={`${t('editRow')} ${variant}`} onClick={() => edit(variant)}>
                     <span className="size-3 rounded-full border border-current/15" style={{ backgroundColor: color(styles[variant].tone) }} />
                     {variant}
-                  </button>
+                  </Button>
                 </th>
                 {visible.map(size => (
                   <td key={size} className="px-2 py-2">
@@ -102,9 +108,50 @@ export function OrderButtons({ preview, styles, edit }: {
                 ))}
               </tr>
             ))}
+            {(['inputLabel', 'selectLabel'] as const).map(kind => (
+              <tr key={kind} className="border-t-(length:--order-divider-width) border-t-(--order-divider)">
+                <th scope="row" className="sticky left-0 bg-(--order-surface) pe-3 text-left text-sm font-medium">
+                  {t(kind)}
+                </th>
+                {visible.map(size => {
+                  const control = `${controlClasses[size]} ${textSize[size]} ${textMetrics('body', preview.draft.body)}
+                    rounded-md border border-(--order-border) bg-(--order-surface) focus-visible:outline-2 focus-visible:outline-offset-2`
+                  const label = `${t(kind)} ${size}`
+                  return (
+                    <td key={size} className="px-2 py-2">
+                      {kind === 'inputLabel' ? (
+                        <Input aria-label={label} defaultValue="0482"
+                          className={control} style={{ width: `calc(5em + 2 * var(${controlTokens(size).padding}))` }} />
+                      ) : (
+                        <Select.Root defaultValue="new" items={statuses}>
+                          <Select.Trigger aria-label={label}
+                            className={`${control} inline-flex cursor-pointer items-center justify-between whitespace-nowrap`}>
+                            <Select.Value />
+                            <Select.Icon><IconChevronDown /></Select.Icon>
+                          </Select.Trigger>
+                          <Select.Portal container={portal}>
+                            <Select.Positioner alignItemWithTrigger={false} sideOffset={4} className="z-10">
+                              <Select.Popup className="min-w-(--anchor-width) rounded-md border border-(--order-border) bg-(--order-surface) p-1 shadow-md">
+                                {Object.entries(statuses).map(([status, name]) => (
+                                  <Select.Item key={status} value={status}
+                                    className={`flex cursor-pointer items-center rounded ${controlClasses[size]} ${textSize[size]} data-highlighted:bg-current/10 data-selected:font-bold`}>
+                                    <Select.ItemText>{name}</Select.ItemText>
+                                  </Select.Item>
+                                ))}
+                              </Select.Popup>
+                            </Select.Positioner>
+                          </Select.Portal>
+                        </Select.Root>
+                      )}
+                    </td>
+                  )
+                })}
+              </tr>
+            ))}
           </tbody>
         </table>
       </div>
+      <div ref={portal} />
     </>
   )
 }
@@ -145,7 +192,9 @@ export function ButtonEditor({ preview, variant, choose, recipe, change }: {
         <fieldset key={state} className="mt-3 grid grid-cols-3 gap-2 border-t border-current/15 pt-2">
           <legend className="pe-2 text-sm font-semibold">
             <span className="me-3">{t(state)}</span>
-            <Example variant={variant} recipe={recipe} size="sm" preview={preview} mode={state} />
+            <span style={scaleVariables(preview.scale, ['sm'])}>
+              <Example variant={variant} recipe={recipe} size="sm" preview={preview} mode={state} />
+            </span>
           </legend>
           {layers.map(layer => {
             const value = recipe.states[state][layer]

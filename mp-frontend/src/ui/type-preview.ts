@@ -1,3 +1,4 @@
+import type { ControlScale } from './control-size'
 import { setupI18n } from '@lingui/core'
 import { useMemo, useState } from 'react'
 import en from '../../resources/i18n/en/type-scale.json'
@@ -28,8 +29,10 @@ function nextSize(size: Size, direction: -1 | 1): Size {
   return size
 }
 
-export function sizeLabel(size: Size) {
-  return size in pixels ? `${size} · ${pixels[size as keyof typeof pixels]}px` : size
+export function sizeLabel(size: Size, scale?: ControlScale) {
+  if (!(size in pixels)) return size
+  const step = size as keyof ControlScale
+  return `${step} · ${scale?.[step].font ?? pixels[step]}px`
 }
 
 type PreviewStyle = Omit<TextStyle, 'size'> & { size: Size }

@@ -3,6 +3,8 @@ import { IconAdjustments, IconCopy, IconMinus, IconMoon, IconPlus, IconSun, Icon
 import { useState } from 'react'
 import { ButtonEditor, OrderButtons } from './OrderButtons'
 import { buttonDefaults, buttonSettings, type ButtonStyles, type Variant } from './button-preview'
+import { ControlSizeEditor } from './ControlSizeEditor'
+import { defaultControlScale, exportControlScale, scaleVariables, type ControlScale } from './control-size'
 import { FloatingPreviewPanel } from './FloatingPreviewPanel'
 import { OrderThemeEditor } from './OrderThemeEditor'
 import { exportThemes, initialThemes, themeVariables, type Theme } from './order-theme'
@@ -26,7 +28,7 @@ const products = [
   ['lamp', 2, '16 500 ₽'],
 ] as const
 
-type Preview = ReturnType<typeof useTypePreview>
+type Preview = ReturnType<typeof useTypePreview> & { scale: ControlScale }
 
 function Matrix({ preview, dark }: { preview: Preview; dark: boolean }) {
   const { t, label, family, changeFamily, draft, gap, update } = preview
@@ -99,7 +101,7 @@ function Matrix({ preview, dark }: { preview: Preview; dark: boolean }) {
                   <select className={select} aria-label={`${label(role)} · ${t('size')}`} value={draft[role].size}
                     onChange={event => update(role, 'size', event.target.value)}>
                     {(Object.keys(sizes) as Size[]).map(size => (
-                      <option key={size} value={size}>{sizeLabel(size)}</option>
+                      <option key={size} value={size}>{sizeLabel(size, preview.scale)}</option>
                     ))}
                   </select>
                 </td>
@@ -120,9 +122,12 @@ function Matrix({ preview, dark }: { preview: Preview; dark: boolean }) {
   )
 }
 
-type Tab = 'appearance' | 'title' | 'buttons'
+const tabs = ['appearance', 'title', 'buttons', 'controlSizes'] as const
+type Tab = typeof tabs[number]
+const resets = { appearance: 'resetTheme', title: 'resetType', buttons: 'resetButtons', controlSizes: 'resetSizes' } as const
 
 type SettingsProps = {
+  changeScale: (value: ControlScale) => void
   active: Tab
   show: (tab: Tab) => void
   variant: Variant
@@ -138,13 +143,13 @@ type SettingsProps = {
 }
 
 function Settings({
-  preview, dark, toggle, close, theme, onChange, active, show, variant, choose, buttons, changeButtons,
+  preview, dark, toggle, close, theme, onChange, active, show, variant, choose, buttons, changeButtons, changeScale,
 }: SettingsProps) {
   const { t, settings, copySettings, copyState } = preview
   const tab = 'cursor-pointer rounded-md px-0.5 text-[11px] sm:px-2 sm:text-xs py-1.5 font-medium aria-pressed:bg-blue-700 aria-pressed:text-white'
   const toolbar = (
     <>
-      {(['appearance', 'title', 'buttons'] as const).map(item => (
+      {tabs.map(item => (
         <button key={item} className={tab} aria-pressed={active === item} onClick={() => show(item)}>
           {t(item)}
         </button>
@@ -160,6 +165,7 @@ function Settings({
     <FloatingPreviewPanel t={t} dark={dark} close={close} toolbar={toolbar}>
       {active === 'appearance' && <OrderThemeEditor t={t} theme={theme} onChange={onChange} />}
       {active === 'title' && <Matrix preview={preview} dark={dark} />}
+      {active === 'controlSizes' && <ControlSizeEditor t={t} scale={preview.scale} change={changeScale} />}
       {active === 'buttons' && (
         <ButtonEditor preview={preview} variant={variant} choose={choose} recipe={buttons[variant]}
           change={recipe => changeButtons({ ...buttons, [variant]: recipe })} />
@@ -174,8 +180,9 @@ function Settings({
         <button className="cursor-pointer hover:underline" onClick={() => {
           if (active === 'appearance') onChange(initialThemes[dark ? 'dark' : 'light'])
           else if (active === 'buttons') changeButtons(buttonDefaults(dark))
+          else if (active === 'controlSizes') changeScale(defaultControlScale())
           else preview.reset()
-        }}>{t(active === 'appearance' ? 'resetTheme' : active === 'buttons' ? 'resetButtons' : 'resetType')}</button>
+        }}>{t(resets[active])}</button>
         <button className="flex cursor-pointer items-center gap-2 rounded-md bg-blue-700 px-3 py-2 font-medium text-white hover:bg-blue-800"
           onClick={copySettings}>
           <IconCopy size={15} />{t(copyState === 'copied' ? 'copied' : 'copyAll')}
@@ -193,11 +200,14 @@ function OrderPreview({ locale }: { locale: 'ru' | 'en' }) {
   const [buttons, setButtons] = useState(() => ({ light: buttonDefaults(false), dark: buttonDefaults(true) }))
   const [active, show] = useState<Tab>('appearance')
   const [variant, choose] = useState<Variant>('solid')
-  const preview = useTypePreview(locale, [
+  const [scale, changeScale] = useState(defaultControlScale)
+  const typography = useTypePreview(locale, [
     exportThemes(themes),
+    exportControlScale(scale),
     '[buttons.light]', buttonSettings(buttons.light),
     '[buttons.dark]', buttonSettings(buttons.dark),
   ].join('\n'))
+  const preview = { ...typography, scale }
   const { t, draft, gap, family } = preview
   const [open, setOpen] = useState(true)
   const font = fonts.find(font => font.name === family)?.family
@@ -209,7 +219,7 @@ function OrderPreview({ locale }: { locale: 'ru' | 'en' }) {
   return (
     <div lang={locale} style={themeVariables(theme)}
       className={`min-h-dvh bg-(--order-page) text-(color:--order-text) ${dark ? 'scheme-dark' : 'scheme-light'}`}>
-      <div className="mx-auto max-w-6xl px-3 pb-12 sm:px-6">
+      <div style={scaleVariables(scale)} className="mx-auto max-w-6xl px-3 pb-12 sm:px-6">
         <header className="flex flex-wrap items-center justify-between gap-2 py-4 text-sm">
           <span className={muted}>{t('details')}</span>
           <button onClick={() => setDark(!dark)}
@@ -296,7 +306,7 @@ function OrderPreview({ locale }: { locale: 'ru' | 'en' }) {
         </main>
       </div>
       <div className={open ? '' : 'invisible'} inert={!open}>
-        <Settings active={active} show={show} variant={variant} choose={choose}
+        <Settings changeScale={changeScale} active={active} show={show} variant={variant} choose={choose}
           buttons={buttons[mode]} changeButtons={value => setButtons({ ...buttons, [mode]: value })}
           preview={preview} dark={dark} theme={theme} close={() => setOpen(false)}
           toggle={() => setDark(!dark)} onChange={value => setThemes({ ...themes, [mode]: value })} />

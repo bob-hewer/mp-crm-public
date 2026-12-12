@@ -116,5 +116,21 @@
   "additionalSizes": "Крупные размеры",
   "opacity": "Непрозрачность, %",
   "editRow": "Настроить",
-  "paint": "Цвет строки"
+  "paint": "Цвет строки",
+  "controlSizes": "Размеры",
+  "controlHint": "Кегль меняет текст Tailwind во всём примере. Остальные размеры общие для кнопок, инпутов и селектов. Значения в px.",
+  "controlHeight": "Высота",
+  "controlFont": "Кегль",
+  "controlPadding": "По бокам",
+  "controlIcon": "Иконка",
+  "controlGap": "Зазор",
+  "increaseMetric": "Увеличить",
+  "decreaseMetric": "Уменьшить",
+  "resetSizes": "Сбросить размеры",
+  "controlsTitle": "Контролы",
+  "inputLabel": "Инпут",
+  "selectLabel": "Селект",
+  "newOrder": "Новый",
+  "readyOrder": "Готов",
+  "closedOrder": "Закрыт"
 }
