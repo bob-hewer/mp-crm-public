@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/jackc/pgx/v5"
 	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
 )
@@ -52,7 +53,64 @@ func (t *recordTx) scopeFilter(object string, d metadata.RecordAccess, action st
 	}
 	return fmt.Sprintf("(%s & %d) <> 0", t.scopeExpr(object, d, d.Scopes(action), args), d.Scopes(action))
 }
+
+// Cache row masks only for the current phase of a graph mutation. Every
+// endpoint still checks its own action, field and attribute grants. The
+// post-write phase reloads these masks because ownership may have changed.
+type relationScopes map[records.Ref]metadata.RowScopes
+
+func (g *recordGraph) loadRelationScopes(refs map[records.Ref]bool, before bool) error {
+	g.relationScopes = nil
+	if len(refs) < 2 {
+		return nil
+	}
+	byObject := map[string][]string{}
+	for ref := range refs {
+		if before && g.isNew(ref) {
+			continue
+		}
+		byObject[ref.Object] = append(byObject[ref.Object], ref.ID)
+	}
+	t := g.t
+	for object, ids := range byObject {
+		if len(ids) < 2 {
+			continue
+		}
+		d, err := t.decision(object)
+		if err != nil {
+			return err
+		}
+		needed := d.RequiredScopes("update") | d.RequiredScopes("assign") | d.RequiredScopes("relate") | d.RequiredScopes("create")
+		if needed&(metadata.ScopeOwn|metadata.ScopeGroup) == 0 {
+			continue
+		}
+		args := []any{ids}
+		mask := t.scopeExpr(object, d, needed, &args)
+		rows, err := t.Query(t.ctx, "SELECT o.id::text,"+mask+" FROM "+objectTable(object)+" o WHERE o.id=ANY($1::text[]::uuid[])", args...)
+		if err != nil {
+			return err
+		}
+		if g.relationScopes == nil {
+			g.relationScopes = relationScopes{}
+		}
+		var id string
+		var matched metadata.RowScopes
+		_, err = pgx.ForEachRow(rows, []any{&id, &matched}, func() error {
+			g.relationScopes[records.Ref{Object: object, ID: id}] = matched
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (t *recordTx) checkAccess(ref records.Ref, action string, fields []string) error {
+	return t.checkAccessWith(nil, ref, action, fields)
+}
+
+func (t *recordTx) checkAccessWith(batch relationScopes, ref records.Ref, action string, fields []string) error {
 	if err := t.allow(ref.Object, action); err != nil {
 		return err
 	}
@@ -65,7 +123,9 @@ func (t *recordTx) checkAccess(ref records.Ref, action string, fields []string) 
 	if len(fields) != 0 {
 		needed = d.RequiredScopes(action)
 	}
-	if needed&(metadata.ScopeOwn|metadata.ScopeGroup) != 0 {
+	if mask, ok := batch[ref]; ok {
+		matched = mask
+	} else if needed&(metadata.ScopeOwn|metadata.ScopeGroup) != 0 {
 		args := []any{ref.ID}
 		expr := t.scopeExpr(ref.Object, d, needed, &args)
 		if err := t.QueryRow(t.ctx, "SELECT "+expr+" FROM "+objectTable(ref.Object)+" o WHERE o.id=$1", args...).Scan(&matched); err != nil {
@@ -146,11 +206,14 @@ func (t *recordTx) checkReadableTargets(object string, ids []string) error {
 // A configured ownership relation is an assignment. The normal create/update
 // checks on the object, row and attributes still apply to every relation.
 func (t *recordTx) checkRelationMutation(ep endpoint) error {
+	return t.checkRelationWith(nil, ep)
+}
+func (t *recordTx) checkRelationWith(batch relationScopes, ep endpoint) error {
 	d, err := t.decision(ep.anchor.Object)
 	if err != nil {
 		return err
 	}
-	return t.checkAccess(ep.anchor, relationAction(d, ep.field), []string{ep.field})
+	return t.checkAccessWith(batch, ep.anchor, relationAction(d, ep.field), []string{ep.field})
 }
 
 func relationAction(d metadata.RecordAccess, field string) string {
@@ -186,6 +249,9 @@ func (t *recordTx) checkRetainedInverse(anchor endpoint, target records.Ref) err
 }
 
 func (t *recordTx) checkOtherEndpoint(anchor endpoint, target records.Ref, fresh bool) error {
+	return t.checkOtherWith(nil, anchor, target, fresh)
+}
+func (t *recordTx) checkOtherWith(batch relationScopes, anchor endpoint, target records.Ref, fresh bool) error {
 	field, err := t.oppositeWriteField(anchor, target)
 	if err != nil || field == "" {
 		return err
@@ -197,10 +263,10 @@ func (t *recordTx) checkOtherEndpoint(anchor endpoint, target records.Ref, fresh
 	if fresh {
 		action = "create"
 	}
-	if err := t.checkAccess(target, action, []string{field}); err != nil {
+	if err := t.checkAccessWith(batch, target, action, []string{field}); err != nil {
 		return err
 	}
-	return t.checkRelationMutation(endpoint{target, field})
+	return t.checkRelationWith(batch, endpoint{target, field})
 }
 
 // A retained membership may coexist with a change to the same target's ownership.
@@ -208,7 +274,7 @@ func (g *recordGraph) checkFinalInverse(anchor endpoint, target records.Ref) err
 	if !g.changed[target] {
 		return nil
 	}
-	return g.t.checkOtherEndpoint(anchor, target, g.isNew(target))
+	return g.t.checkOtherWith(g.relationScopes, anchor, target, g.isNew(target))
 }
 
 func (g *recordGraph) writtenEndpoints() (map[endpoint]bool, error) {
@@ -243,7 +309,7 @@ func (g *recordGraph) checkRelationMutations(before bool) error {
 		if before && g.isNew(ep.anchor) {
 			continue
 		}
-		if err := g.t.checkRelationMutation(ep); err != nil {
+		if err := g.t.checkRelationWith(g.relationScopes, ep); err != nil {
 			return err
 		}
 	}
@@ -273,7 +339,7 @@ func (g *recordGraph) authorizeResult() error {
 		if g.isNew(ep.anchor) {
 			action = "create"
 		}
-		if err := g.t.checkAccess(ep.anchor, action, []string{ep.field}); err != nil {
+		if err := g.t.checkAccessWith(g.relationScopes, ep.anchor, action, []string{ep.field}); err != nil {
 			return err
 		}
 		d := g.t.decisions[ep.anchor.Object]
@@ -301,6 +367,7 @@ func (g *recordGraph) authorizeResult() error {
 	}
 	if changedMembership {
 		// Project the response using the memberships just written.
+		g.relationScopes = nil
 		g.t.membership = nil
 		clear(g.t.decisions)
 		clear(g.t.permissions)

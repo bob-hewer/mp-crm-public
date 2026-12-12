@@ -11,11 +11,13 @@ import (
 )
 
 type ruleBefore struct {
-	restoring bool
-	rule      expressions.FieldRules
-	values    map[string]any
-	links     []records.Ref
-	matches   map[*expressions.Predicate]bool
+	node         *plannedRecord
+	restoring    bool
+	requireValue bool
+	rule         expressions.FieldRules
+	values       map[string]any
+	links        []records.Ref
+	matches      map[*expressions.Predicate]bool
 }
 
 type ruleBaseline map[endpoint]ruleBefore
@@ -46,7 +48,20 @@ func (g *recordGraph) captureRules() (ruleBaseline, error) {
 				continue
 			}
 			ep := endpoint{ref, rule.Field}
-			prior[ep] = ruleBefore{rule: rule}
+			enforce := g.isNew(ref)
+			if node := g.nodes[ref.ID]; node != nil {
+				_, value := node.data.Values[rule.Field]
+				_, relation := node.data.Relations[rule.Field]
+				enforce = enforce || value || relation
+			}
+			// An omitted scalar with only a requiredness rule cannot block a
+			// partial save. Detail projection computes its warning if readable.
+			if !enforce && rule.Invalid == nil && rule.Editable == nil && len(rule.Options) == 0 && len(rule.Filters) == 0 {
+				if _, link := g.t.cat.RelationBinding(ref.Object, rule.Field); !link {
+					continue
+				}
+			}
+			prior[ep] = ruleBefore{node: g.nodes[ref.ID], rule: rule, requireValue: enforce}
 			needBaseline = true
 		}
 		if needBaseline && !g.isNew(ref) {
@@ -62,7 +77,7 @@ func (g *recordGraph) captureRules() (ruleBaseline, error) {
 			if _, ok := prior[ep]; !ok {
 				continue
 			}
-			before := ruleBefore{rule: rule, values: old.values[ref], matches: map[*expressions.Predicate]bool{}}
+			before := ruleBefore{node: prior[ep].node, rule: rule, requireValue: prior[ep].requireValue, values: old.values[ref], matches: map[*expressions.Predicate]bool{}}
 			if _, link := g.t.cat.RelationBinding(ref.Object, rule.Field); link {
 				links, err := old.links(ref, rule.Field)
 				if err != nil {
@@ -186,7 +201,14 @@ func (in *ruleInputs) validateField(ep endpoint, before ruleBefore, selected map
 			return &records.FieldError{Field: key, Code: "not_editable"}
 		}
 	}
-	if check && !present && rule.Required != nil {
+	// An autosave can make a different field mandatory. Report its absence
+	// on the saved row. Only creation, restoration and an explicit assignment
+	// (including removal via the inverse field) must supply a value.
+	enforce := before.requireValue || before.restoring || changed
+	if selected != nil {
+		enforce = check
+	}
+	if enforce && !present && rule.Required != nil {
 		flip, err := in.match(ref, records.Ref{}, rule.Required)
 		if err != nil {
 			return err
@@ -247,7 +269,24 @@ func (in *ruleInputs) validateField(ep endpoint, before ruleBefore, selected map
 			return err
 		}
 		if invalid {
-			return &records.FieldError{Field: key, Code: "invalid_when", Params: map[string]any{"message": rule.Message}}
+			problem := &records.FieldError{Field: key, Code: "invalid_when", Params: map[string]any{"message": rule.Message}}
+			if n := before.node; n != nil {
+				action := "update"
+				if n.create {
+					action = "create"
+				}
+				// For a related check the predicate belongs to another record.
+				// Only the entry condition can identify an edit of this owner.
+				local := rule.Invalid
+				if rule.RelatedObject != "" {
+					local = nil
+				}
+				problem.CausedBy = ruleCauses(ref, action, func(field, attr string) bool {
+					_, ok := n.data.Values[field]
+					return ok && in.available(ref, field, attr)
+				}, rule.OnEnter, local)
+			}
+			return problem
 		}
 	}
 	return nil
@@ -336,12 +375,22 @@ func (in *ruleInputs) state(ref records.Ref, rule expressions.FieldRules) (recor
 	}
 	if len(rule.Options) > 0 {
 		prior := ruleBefore{matches: map[*expressions.Predicate]bool{}}
-		if in.draft == nil {
+		baseline := in
+		if in.draft != nil {
+			baseline = nil
+			if node, ok := in.draft.Lookup(ref); ok && !node.IsDraft() {
+				baseline = in.t.ruleInputs(nil)
+				if err := baseline.load([]records.Ref{ref}); err != nil {
+					return state, err
+				}
+			}
+		}
+		if baseline != nil {
 			for _, option := range rule.Options {
 				if !option.Persisted || option.Predicate == nil {
 					continue
 				}
-				match, err := in.match(ref, records.Ref{}, option.Predicate)
+				match, err := baseline.match(ref, records.Ref{}, option.Predicate)
 				if err != nil {
 					return state, err
 				}

@@ -1,0 +1,174 @@
+package postgres
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"testing/fstest"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"mpcrm/internal/core/metadata"
+	"mpcrm/internal/core/records"
+	"mpcrm/resources"
+)
+
+func TestCalculationDomain(t *testing.T) {
+	ctx := t.Context()
+	defs := func(detail string) fstest.MapFS {
+		return fstest.MapFS{"definition/objects/Proposal.json": {Data: []byte(`{"fields":{"qty":{"type":"decimal"}` + detail + `}}`)}}
+	}
+	repo, _, p := aclRecordFixture(t, defs(""))
+	quantity := strings.Repeat("9", 1000)
+	row := fCreate(t, repo.RecordRepository, p, "Proposal", map[string]any{"name": "old", "qty": quantity})
+	publish := func(stored bool) error {
+		next, err := metadata.Load(resources.Factory(), defs(fmt.Sprintf(`,"total":{"type":"expression","settings":{"materialized":%t,"expressionTemplate":{"source":"{qty} * 2"}}}`, stored)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = repo.service.PublishCatalog(ctx, next, false); err != nil {
+			return err
+		}
+		repo.catalog = next
+		repo.service.PrepareRecordModel(next)
+		return nil
+	}
+	err := publish(true)
+	issue, ok := metadata.ObjectChangeIssue(err)
+	if !errors.Is(err, metadata.ErrInvalidChange) || !ok || issue.Code != "calculation_overflow" || issue.Object != "Proposal" || issue.Path != "/fields/total/settings/expressionTemplate/source" {
+		t.Fatalf("metadata rejection %+v: %v", issue, err)
+	}
+	before, err := repo.Get(ctx, p, "Proposal", row.ID)
+	if err != nil || before.Values["qty"] != quantity {
+		t.Fatalf("rejected publication affected row: %v", err)
+	}
+	if err = publish(false); err != nil {
+		t.Fatal(err)
+	}
+	row, err = repo.Get(ctx, p, "Proposal", row.ID)
+	_, present := row.Values["total"]
+	if err != nil || present || row.Values["name"] != "old" || len(row.Warnings) != 1 || row.Warnings[0].Field != "total" || row.Warnings[0].Code != "calculation_overflow" {
+		t.Fatalf("historical projection %+v %v", row, err)
+	}
+	row, err = repo.Update(ctx, p, "Proposal", row.ID, records.Change{Version: row.Version, Values: map[string]any{"qty": "1"}})
+	if err != nil || row.Values["total"] != "2" {
+		t.Fatal(row, err)
+	}
+	for _, stored := range []bool{false, true} {
+		if stored {
+			if err := publish(true); err != nil {
+				t.Fatal(err)
+			}
+		}
+		current, err := repo.Get(ctx, p, "Proposal", row.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = repo.Update(ctx, p, "Proposal", row.ID, records.Change{Version: current.Version, Values: map[string]any{"qty": quantity, "name": "discard"}})
+		issues := records.ValidationIssues(err)
+		if len(issues) != 1 || issues[0].Code != "calculation_overflow" || issues[0].Field != "total" || len(issues[0].CausedBy) != 1 || issues[0].CausedBy[0].Field != "qty" || issues[0].CausedBy[0].Action != "update" {
+			t.Fatalf("stored=%t %v %+v", stored, err, issues)
+		}
+		got, err := repo.Get(ctx, p, "Proposal", row.ID)
+		if err != nil || got.Version != current.Version || got.Values["name"] != "old" || got.Values["qty"] != "1" {
+			t.Fatal("failed to roll back", err)
+		}
+	}
+}
+
+func TestCalculationScaleAtVirtualBoundary(t *testing.T) {
+	repo, _, p := recordFixture(t, fstest.MapFS{"definition/objects/Proposal.json": {Data: []byte(`{"fields":{
+ "price":{"type":"decimal"},
+ "total":{"type":"expression","settings":{"expressionTemplate":{"source":"{price} * 2"}}},
+ "virtualCopy":{"type":"expression","settings":{"expressionTemplate":{"source":"{total}"}}},
+ "storedCopy":{"type":"expression","settings":{"materialized":true,"expressionTemplate":{"source":"{total}"}}},
+ "direct":{"type":"expression","settings":{"expressionTemplate":{"source":"{price}"}}}
+ }}`)}})
+	row := fCreate(t, repo, p, "Proposal", map[string]any{"name": "test", "price": "5.250"})
+	for key, want := range map[string]string{"price": "5.250", "direct": "5.250", "total": "10.5", "virtualCopy": "10.5", "storedCopy": "10.5"} {
+		if row.Values[key] != want {
+			t.Fatalf("%s=%v, want %s", key, row.Values[key], want)
+		}
+	}
+}
+
+type calculationTrace struct {
+	countRecordQueries
+	applied atomic.Int64
+}
+
+func (tr *calculationTrace) TraceQueryStart(ctx context.Context, conn *pgx.Conn, d pgx.TraceQueryStartData) context.Context {
+	if strings.HasPrefix(d.SQL, "WITH v AS MATERIALIZED") {
+		tr.applied.Add(1)
+	}
+	return tr.countRecordQueries.TraceQueryStart(ctx, conn, d)
+}
+
+func TestCalculationInvalidation(t *testing.T) {
+	ctx := t.Context()
+	files := func(label, multiplier string) fstest.MapFS {
+		return fstest.MapFS{"definition/objects/Deal.json": {Data: []byte(fmt.Sprintf(`{"fields":{
+   "qty":{"type":"integer","settings":{"label":"%s"}},
+   "cost":{"type":"expression","settings":{"materialized":true,"expressionTemplate":{"source":"{qty} * 2"}}},
+   "net":{"type":"expression","settings":{"materialized":true,"expressionTemplate":{"source":"{cost} * %s"}}},
+   "gross":{"type":"expression","settings":{"materialized":true,"expressionTemplate":{"source":"{net} * 2"}}}
+  }}`, label, multiplier))}}
+	}
+	fixture := files("Initial", "2")
+	repo, pool, p := recordFixture(t, fixture)
+	row := fCreate(t, repo, p, "Deal", map[string]any{"name": "old", "qty": 3})
+	cfg := pool.Config()
+	tr := new(calculationTrace)
+	cfg.ConnConfig.Tracer = tr
+	measured, err := pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer measured.Close()
+	db := &Service{sessionPool: measured}
+	writer := newACLFixture(db, repo.snapshot(), fixture)
+	check := func(step string, want int64) {
+		t.Helper()
+		got := tr.applied.Swap(0)
+		t.Logf("%s: %d calculation statements", step, got)
+		if got != want {
+			t.Fatalf("want %d", want)
+		}
+	}
+	patch := func(key string, value any) {
+		t.Helper()
+		row, err = writer.Update(ctx, p, "Deal", row.ID, records.Change{Version: row.Version, Values: map[string]any{key: value}})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	patch("name", "renamed")
+	check("unrelated field", 0)
+	patch("qty", 4)
+	check("qty", 3)
+	patch("qty", 4)
+	check("unchanged first result", 1)
+	publish := func(label, multiplier string) {
+		t.Helper()
+		next, err := metadata.Load(resources.Factory(), files(label, multiplier))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = db.PublishCatalog(ctx, next, false); err != nil {
+			t.Fatal(err)
+		}
+		writer.catalog = next
+		db.PrepareRecordModel(next)
+	}
+	publish("New label", "2")
+	check("label", 0)
+	publish("New label", "3")
+	check("net and descendants", 2)
+	current, err := writer.Get(ctx, p, "Deal", row.ID)
+	if err != nil || current.Values["gross"] != "48" {
+		t.Fatal(current, err)
+	}
+}

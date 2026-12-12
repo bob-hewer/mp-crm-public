@@ -28,10 +28,11 @@ func (rt *Router) serveRecord(w http.ResponseWriter, r *http.Request, route reco
 		}
 		problem := recordhttp.Failure(err)
 		reply(w, problem.Status, struct {
+			Action  string               `json:"action"`
 			Error   string               `json:"error"`
 			Message string               `json:"message"`
 			Issues  []records.FieldError `json:"issues,omitempty"`
-		}{strings.ToLower(problem.Code), problem.Message, problem.Issues})
+		}{route.Action(r.Method), strings.ToLower(problem.Code), problem.Message, problem.Issues})
 		return
 	}
 	if result.WriteStream(w, r) {

@@ -28,7 +28,7 @@ func (b *projectionBackend) InspectDraft(context.Context, access.Principal, reco
 	return b.conflicts, nil
 }
 
-func (b *projectionBackend) ProjectDraft(context.Context, access.Principal, records.Node, []records.Node) (records.DraftProjection, error) {
+func (b *projectionBackend) ProjectDraft(context.Context, access.Principal, records.Node, []records.Node, map[records.Ref]map[string]any) (records.DraftProjection, error) {
 	b.projections++
 	return records.DraftProjection{Preview: []records.DraftResult{{Values: map[string]any{"total": "5"}}}}, nil
 }

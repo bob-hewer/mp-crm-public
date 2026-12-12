@@ -245,27 +245,51 @@ A missing link postpones the first capture. A complete path with a null source v
 
 ### Transaction and invalidation
 
-The [calculation plan](../../mp-backend/internal/postgres/computation.go) orders dependencies before consumers, including a stored field that supplies a snapshot during graph creation. After writing the graph and its audit values, the repository starts with the changed records. It follows relation bindings backwards in batches to find consumers. The previous and next inverse endpoints both participate, so moving a purchase removes its amount from one customer and adds it to the other. Deletion refreshes active incident records. Independent scalar imports refresh a page together inside the import savepoint.
+The [calculation plan](../../mp-backend/internal/postgres/computation.go) binds every input attribute and relation hop to its consumers. It orders dependencies before consumers, including a stored field that supplies a snapshot during graph creation. A patch starts with the submitted columns, audit attributes and affected link endpoints. Inserting a record or changing its lifecycle selects the whole affected row. Backward traversal follows relation bindings in batches. The previous and next inverse endpoints both participate, so moving a purchase removes its amount from one customer and adds it to the other. Independent scalar imports refresh a page together inside the import savepoint.
 
-The repository writes changed results and capture state within the same transaction. A record affected only through a stored result gets one version increment without changing audit inputs. Calculation failure rolls back the write. A changed metadata revision currently rebuilds stored results synchronously under the publication lock. Existing capture identities prevent unrelated publications from refreshing copied values. On large installations, allow for the cost of scanning every affected table during publication. Deferred rebuilds and a pending-result flag are not implemented.
+For `qty → cost → total`, changing only the name skips the chain. Resubmitting the same quantity evaluates cost once. If its stored value stays equal, that input triggers no further work. Virtual intermediates propagate changes through their bound paths. The transaction writes changed results and capture state together. A record affected only through a stored result gets one version increment without changing audit inputs.
+
+Publication compares the checked programs and bound paths with the locked previous revision. A label change skips recalculation. A changed program or binding rebuilds the affected stored fields and their consumers synchronously under the publication lock. Existing capture identities preserve historical copies. If a cold publisher cannot compile the prior catalog, it falls back to a full rebuild.
+
+### Result limits and recovery
+
+The [decimal codec](FIELD_VALUES_GO.md) accepts up to 1,000 characters, including the sign and decimal point. Arithmetic trims trailing fractional zeros before checking this limit. A submitted change that overflows an affected numeric result rolls back the write. Publishing a materialized calculation that would store an out-of-range value rolls back the entire publication, including its schema changes. The manager receives `calculation_overflow` at the authored setting, for example `/fields/total/settings/expressionTemplate/source`.
+
+On a record write, show the issue at the result and highlight its `causedBy` fields when present. An example for an edited quantity follows.
+
+```json
+{
+  "object": "Purchase",
+  "id": "30c7e37c-dc90-48a5-b629-79c0243d52c8",
+  "field": "total",
+  "code": "calculation_overflow",
+  "causedBy": [
+    {"object": "Purchase", "id": "30c7e37c-dc90-48a5-b629-79c0243d52c8", "field": "qty", "action": "update"}
+  ]
+}
+```
+
+The list identifies readable submitted inputs on the same row. Its order does not indicate edit chronology. If an affected row or field cannot be addressed safely, the response omits those details. For an existing row with an unrepresentable result, the projection omits that value and includes `calculation_overflow` in `warnings` when the result is readable. Keep the remaining values usable. A null result is a separate, valid value.
 
 ### Reading from either API
 
 Use the existing [record routes](RECORDS.md#go-record-api) under `/api/web/records/{object}` and `/api/v1/records/{object}`. A detail GET, list, selected fields in POST `/query` and a successful record write all use the same projection. An example excerpt for quantity 2 and price 5.25 follows.
 
 ```json
-{"values":{"amount":"10.50","caption":"Total 10.5","address":"X"}}
+{"values":{"amount":"10.5","caption":"Total 10.5","address":"X"}}
 ```
 
 Decimal values use strings. Templates trim insignificant decimal zeros, display timestamps in UTC and insert an empty string for null. A calculated value is read-only. Exclude it from submitted record edits even when sending a client preview. Record queries can select, [filter and sort](QUERY_FILTERS_GO.md#computed-compound-and-polymorphic-inputs) these fields using their inferred kind.
 
-The [read guard](../../mp-backend/internal/postgres/computation_access.go) checks the result and all transitive inputs, including the relation ID and any captured source. Local inputs use the current row's scope. Related inputs currently require read access across all rows of the target, since a single owner or group check on the origin cannot establish visibility of a whole collection or a former source. An unavailable calculation is omitted. Never interpret omission as null or zero.
+Custom types use the same derived `result` attribute. For a lookup or rollup declare the `calculation` setting with `kind` equal to `lookupCalculation` or `rollupCalculation`. The setting contract determines path validation, aggregate behavior and lookup snapshot restrictions regardless of the field type name.
 
-A future client should cache programs by metadata revision, discard results whose type changed and recompute only with authorized, complete inputs. A partially loaded list cannot establish a full Rollup. The current record endpoints return server results for persisted records. Ordinary employees can receive authorized programs from the [record schema](QUERY_API_GO.md#record-schema-for-editors). Local browser evaluation and the confirmation dialog remain frontend integration work.
+Each computed field has its **own** [read policy](../../mp-backend/internal/postgres/computation_access.go). This applies to built-in and custom result types, stored copies, projections, filters, counts and sorting. Granting access to a result can disclose information derived from its inputs. Administrators must restrict the result itself when necessary. A hidden result is omitted from values and the record schema. Never infer zero or null from omission.
+
+The record schema may include an executable `program` only when the source is shareable and the result, traversed links and all transitive inputs are readable across the relevant objects for every row. The original source is edited in metadata administration. An accessible field without a program is server-evaluated. Render its returned value, avoid reconstructing its inputs and refresh it on subsequent authoritative responses. A client with a program may evaluate it locally only with complete authorized inputs. A partially loaded list cannot establish a full Rollup. Invalidate cached programs on changes to the metadata revision, user or grants.
 
 ### Private draft results
 
-Both record APIs include the optional read-only `preview` array on a successful `POST /drafts`, `PATCH /drafts/{id}` or `GET /drafts/{id}` under the object route. The existing [draft operations](RECORDS.md#go-record-api) carry the revision. No separate calculation request is necessary. For example, suppose a purchase has a quantity default of 2 and the amount and caption from the earlier example. After entering a price, the response can include the following properties.
+The browser record API includes the optional read-only `preview` array on a successful `POST /drafts`, `PATCH /drafts/{id}` or `GET /drafts/{id}` under the object route. The existing [draft operations](RECORDS.md#go-record-api) carry the revision. No separate calculation request is necessary. For example, suppose a purchase has a quantity default of 2 and the amount and caption from the earlier example. After entering a price, the response can include the following properties.
 
 ```json
 {
@@ -284,8 +308,10 @@ Both record APIs include the optional read-only `preview` array on a successful 
 
 Match an entry to the root or a submitted related node by object and UUID. Its values contain the applied defaults and available calculated results, including materialized fields. Input remains in the root `values` or `related[].values`. When the user types a quantity, it moves into the input and disappears from the default portion of the preview. Send only the edits and the expected revision. The server rejects a client-supplied `preview`.
 
-Replace the previous preview and rule hints on each accepted response, including when a property is absent. Discard out-of-order responses with an older draft revision. Omitted values can mean insufficient access or an unavailable calculation. An explicit null is a known empty value. A readable calculation that exceeds an evaluation limit can produce an addressed `issues[]` entry with code `calculation_failed` and no result for that field. Other independent results remain available. A draft returned with version conflicts omits the preview and rule hints until the conflict is resolved.
+When a draft edit overflows a result and the server can identify submitted inputs on that node, PATCH returns HTTP 400 with `action: "draft_patch"`, `issues[].code: "calculation_overflow"` and `causedBy` restricted to this patch. Keep the last accepted revision and show the failed edit locally. For example, changing only price in a product of quantity and price points to price. A read has no edit chronology. Errors outside the current edit can be returned with the preview.
 
-The [draft evaluator](../../mp-backend/internal/postgres/rule_draft.go) and rule states share the authorized graph, normalized inputs and a cache of computed dependencies within the request. The graph overlays edited values and links on stored rows, including proposed inverse membership. Stored lookup copies on existing nodes follow the capture policies above. Only submitted nodes receive preview entries. An existing row outside the edit graph supplies its authorized saved projection. Preview never updates that row or reserves a number.
+Replace the previous preview and rule hints on each accepted response, including when a property is absent. Discard out-of-order responses with an older draft revision. Omitted values can mean insufficient access or an unavailable calculation. An explicit null is a known empty value. A preview can omit a result when the draft lacks readable inputs even if the saved result is independently readable. A failed calculation can produce an addressed `issues[]` entry with code `calculation_overflow` for numeric range errors or `calculation_failed` for other evaluation failures. Other independent results remain available.
 
-The Go evaluator emits exact decimal results with insignificant trailing zeros removed after arithmetic. The same saved value can have a different decimal scale, such as `"10.50"`. Compare decimal values numerically. A draft revision fences the owner's edits. Live related records, permission changes and metadata publication can affect a fresh projection at the same revision. Server-assigned audit values and final constraints are resolved on save. Use the resulting saved row as the authoritative projection.
+The [draft evaluator](../../mp-backend/internal/postgres/rule_draft.go) and rule states share the authorized graph, normalized inputs and a cache of computed dependencies within the request. The graph evaluates new nodes and their links, including proposed inverse membership. Only submitted nodes receive preview entries. An existing row outside the edit graph supplies its authorized saved projection. Preview never updates that row or reserves a number.
+
+Go and SQL remove insignificant trailing zeros after decimal arithmetic. A direct lookup can retain a stored value’s decimal scale, such as `"10.50"`. Compare decimal values numerically. A draft revision fences the owner's edits. Live related records, permission changes and metadata publication can affect a fresh projection at the same revision. Server-assigned audit values and final constraints are resolved on save. Use the resulting saved row as the authoritative projection.

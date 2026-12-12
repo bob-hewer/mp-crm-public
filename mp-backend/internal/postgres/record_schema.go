@@ -163,21 +163,18 @@ func (t *recordTx) describeRecordField(object, key string, attrs []metadata.Attr
 		}
 		info := records.AttributeDescription{Key: a.Key, Role: a.Role, Kind: a.Kind}
 		if a.Kind == "result" {
-			guard, err := t.computationAccess(object, key)
-			if err != nil {
-				return out, err
-			}
-			if guard == nil || !guard(metadata.AnyScope) {
-				continue
-			}
 			calc, ok := t.cat.Computation(object, key)
 			if !ok {
 				continue
 			}
 			info.Kind = calc.Program.Result
-			if guard(metadata.ScopeAll) {
+			share, err := t.canShareProgram(object, key)
+			if err != nil {
+				return out, err
+			}
+			if share {
 				out.Program = t.cat.VisibleProgram(object, key)
-				if f.Type == "lookup" && t.cat.FieldSetting(object, key, "/settings/calculation/mode").Visible {
+				if calc.SettingKind == metadata.LookupCalculation && t.cat.FieldSetting(object, key, "/settings/calculation/mode").Visible {
 					out.Settings["mode"], _ = json.Marshal(calc.Mode)
 				}
 			}

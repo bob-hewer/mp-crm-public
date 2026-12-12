@@ -10,6 +10,8 @@ import (
 	"mpcrm/internal/core/records"
 )
 
+var ErrCalculationOverflow = fmt.Errorf("calculation exceeds the result domain: %w", records.ErrInvalid)
+
 // EvaluateProgram consumes only catalog programs. The caller supplies the
 // complete authorized dependency set. Operators use the same Go evaluator
 // as query Fx, including exact numeric reductions over projected collections.
@@ -34,6 +36,9 @@ func EvaluateProgram(p *formula.Program, inputs map[string]Value) (Value, error)
 		}
 		data, ok := records.QueryScalar(v.Kind, v.Data)
 		if !ok {
+			if v.Kind == "decimal" || v.Kind == "integer" {
+				return Value{}, ErrCalculationOverflow
+			}
 			return Value{}, records.ErrInvalid
 		}
 		v.Data = data

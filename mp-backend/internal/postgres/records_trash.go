@@ -210,65 +210,66 @@ func (t *recordTx) lockLifecycle(object, action string, versions map[string]int6
 
 // Visibility transitions are set operations. A selected peer must not get a
 // second version bump or temporarily orphan a required relation in this batch.
-func (t *recordTx) changeTrash(object, action string, versions map[string]int64) error {
-	if action != "archive" && action != "delete" && action != "restore" {
-		return records.ErrInvalid
-	}
-	ids, err := t.lockLifecycle(object, action, versions)
-	if err != nil {
-		return err
-	}
+func (t *recordTx) applyLifecycle(p *lifecyclePlan, action string) error {
 	restoring := action == "restore"
-	affected := t.newGraph(records.Ref{Object: object, ID: ids[0]})
-	required, err := t.lifecyclePeers(object, ids, versions, affected.changed, restoring)
-	if err != nil {
-		return err
+	objects := sortedKeys(p.versions)
+	affected := t.newGraph(records.Ref{Object: objects[0], ID: sortedKeys(p.versions[objects[0]])[0]})
+	required := map[metadata.RelationBinding][]string{}
+	for _, object := range objects {
+		checks, err := t.lifecyclePeers(object, sortedKeys(p.versions[object]), p.all, affected.changed, restoring)
+		if err != nil {
+			return err
+		}
+		for b, ids := range checks {
+			required[b] = append(required[b], ids...)
+		}
 	}
 	before, err := affected.captureRules()
 	if err != nil {
 		return err
 	}
-	deletedAt := "transaction_timestamp()"
-	if restoring {
-		deletedAt = "NULL"
-	}
-	if _, err := t.Exec(t.ctx, "UPDATE "+lifecycle+" SET version=version+1, deleted_at="+deletedAt+" WHERE id=ANY($1::text[]::uuid[])", ids); err != nil {
+	if err := t.markLifecycle(p, restoring); err != nil {
 		return err
 	}
-	if err := t.auditRecords(object, ids, action); err != nil {
-		var cause *pgconn.PgError
-		if restoring && errors.As(err, &cause) && cause.Code == "23505" {
-			// Never disclose the conflicting record, field value or hidden group.
-			return records.ErrRestoreUnique
+	for _, object := range objects {
+		ids := sortedKeys(p.versions[object])
+		if err := t.auditRecords(object, ids, action); err != nil {
+			var cause *pgconn.PgError
+			if restoring && errors.As(err, &cause) && cause.Code == "23505" {
+				// Never disclose the conflicting record, field value or hidden group.
+				return records.ErrRestoreUnique
+			}
+			return err
 		}
-		return err
 	}
 	for binding, anchors := range required {
 		if err := t.requireMembers(binding, anchors); err != nil {
 			return err
 		}
 	}
-	byObject := dirtyRows{}
+	byObject := map[string][]string{}
 	for other := range affected.changed {
-		byObject.add(other)
+		byObject[other.Object] = append(byObject[other.Object], other.ID)
 	}
 	for _, key := range sortedKeys(byObject) {
-		if err := t.bumpRecords(key, sortedKeys(byObject[key])); err != nil {
+		if err := t.bumpRecords(key, byObject[key]); err != nil {
 			return err
 		}
 	}
 	if restoring {
-		for _, id := range ids {
-			ref := records.Ref{Object: object, ID: id}
-			affected.changed[ref] = true
-			for _, rule := range t.dynamic[object] {
-				if rule.Required == nil && rule.Invalid == nil && len(rule.Filters) == 0 {
-					continue
+		for _, object := range objects {
+			for id := range p.versions[object] {
+				ref := records.Ref{Object: object, ID: id}
+				affected.changed[ref] = true
+				for _, rule := range t.dynamic[object] {
+					if rule.Required == nil && rule.Invalid == nil && len(rule.Filters) == 0 {
+						continue
+					}
+					if before == nil {
+						before = ruleBaseline{}
+					}
+					before[endpoint{ref, rule.Field}] = ruleBefore{rule: rule, restoring: true}
 				}
-				if before == nil {
-					before = ruleBaseline{}
-				}
-				before[endpoint{ref, rule.Field}] = ruleBefore{rule: rule, restoring: true}
 			}
 		}
 	}
@@ -282,7 +283,7 @@ func (t *recordTx) changeTrash(object, action string, versions map[string]int64)
 		}
 		return err
 	}
-	if object == "Role" || object == "Group" {
+	if p.versions["Role"] != nil || p.versions["Group"] != nil {
 		t.membership = nil
 		clear(t.decisions)
 		clear(t.permissions)

@@ -198,7 +198,7 @@ func checkQueryDraftSource(t *testing.T, owner, other recordHTTPFixture, expecte
 	if len(result.Items) != 1 || result.Items[0].ID != expected.ID {
 		t.Fatalf("draft source returned %+v", result)
 	}
-	other.call("POST", other.recordsPath("Tag")+"/query", q, 404, nil)
+	other.call("POST", other.recordsPath("Tag")+"/query", q, 400, nil)
 	owner.call("PATCH", draftPath, body{"revision": draft.Revision, "values": body{"name": "Changed"}}, 200, &draft)
 	owner.call("POST", path+"/query", q, 409, nil)
 	owner.call("DELETE", fmt.Sprintf("%s?revision=%d", draftPath, draft.Revision), nil, 204, nil)
@@ -210,30 +210,41 @@ func checkQueryDraftSource(t *testing.T, owner, other recordHTTPFixture, expecte
 	}
 }
 
-// Request two pages with the same private source. Neither expression is
+// Request two pages with the same browser draft or saved integration source. Neither expression is
 // part of the projection. Editing a condition invalidates its continuation.
 func checkNumericQuery(t *testing.T, client recordHTTPFixture) {
 	t.Helper()
 	type body = map[string]any
 	path := client.recordsPath("LineItem")
-	var initial records.DraftView
-	client.call("POST", path+"/drafts", nil, 201, &initial)
-	if len(initial.Preview) != 1 || initial.Preview[0].Values["qty"] != float64(1) || len(initial.Values) != 0 {
-		t.Fatalf("%s initial defaults: %+v", path, initial)
+	var source body
+	if client.key != "" {
+		var page records.QueryPage
+		client.call("POST", path+"/query", body{"search": "Gamma"}, 200, &page)
+		if len(page.Items) != 1 {
+			t.Fatal(page)
+		}
+		source = body{"object": "LineItem", "id": page.Items[0].ID}
+	} else {
+		var initial records.DraftView
+		client.call("POST", path+"/drafts", nil, 201, &initial)
+		if len(initial.Preview) != 1 || initial.Preview[0].Values["qty"] != float64(1) || len(initial.Values) != 0 {
+			t.Fatalf("%s initial defaults: %+v", path, initial)
+		}
+		draftPath := path + "/drafts/" + initial.ID
+		var draft records.DraftView
+		client.call("PATCH", draftPath, body{"revision": initial.Revision, "values": body{"limit": 8, "name": "Preview", "qty": 2, "price": "5.25"}}, 200, &draft)
+		var restored records.DraftView
+		client.call("GET", draftPath, nil, 200, &restored)
+		wantPreview := []records.DraftResult{{Object: "LineItem", ID: draft.ID, Values: body{"total": "10.5", "display": "Line Preview"}}}
+		if !reflect.DeepEqual(draft.Preview, wantPreview) || !reflect.DeepEqual(restored.Preview, wantPreview) || len(restored.Values) != 4 {
+			t.Fatalf("%s draft preview: %+v restored: %+v", path, draft, restored)
+		}
+		if v := draft.RuleStates["choice"].Visible; v == nil || *v {
+			t.Fatalf("expected hidden choice on draft: %+v", draft.RuleStates)
+		}
+		source = body{"object": "LineItem", "id": draft.ID, "draftRevision": draft.Revision}
+		defer client.call("DELETE", fmt.Sprintf("%s?revision=%d", draftPath, draft.Revision), nil, 204, nil)
 	}
-	draftPath := path + "/drafts/" + initial.ID
-	var draft records.DraftView
-	client.call("PATCH", draftPath, body{"revision": initial.Revision, "values": body{"limit": 8, "name": "Preview", "qty": 2, "price": "5.25"}}, 200, &draft)
-	var restored records.DraftView
-	client.call("GET", draftPath, nil, 200, &restored)
-	wantPreview := []records.DraftResult{{Object: "LineItem", ID: draft.ID, Values: body{"total": "10.5", "display": "Line Preview"}}}
-	if !reflect.DeepEqual(draft.Preview, wantPreview) || !reflect.DeepEqual(restored.Preview, wantPreview) || len(restored.Values) != 4 {
-		t.Fatalf("%s draft preview: %+v restored: %+v", path, draft, restored)
-	}
-	if v := draft.RuleStates["choice"].Visible; v == nil || *v {
-		t.Fatalf("expected hidden choice on draft: %+v", draft.RuleStates)
-	}
-	source := body{"object": "LineItem", "id": draft.ID, "draftRevision": draft.Revision}
 	var choices records.QueryPage
 	client.call("POST", client.recordsPath("Tag")+"/query", body{"candidateField": "choice", "source": source, "search": "Other"}, 200, &choices)
 	if len(choices.Items) != 1 || len(choices.Items[0].Values) != 1 || choices.Items[0].Values["name"] != "Other" {
@@ -256,7 +267,7 @@ func checkNumericQuery(t *testing.T, client recordHTTPFixture) {
 	if v := line.RuleStates["choice"].Visible; v == nil || !*v {
 		t.Fatalf("expected visible choice on record: %+v", line.RuleStates)
 	}
-	if line.Values["total"] != "10.50" || line.Values["display"] != "Line Alpha" {
+	if line.Values["total"] != "10.5" || line.Values["display"] != "Line Alpha" {
 		t.Fatalf("computed values for %s: %#v", path, line.Values)
 	}
 	q["cursor"] = first.NextCursor
@@ -325,7 +336,6 @@ func checkNumericQuery(t *testing.T, client recordHTTPFixture) {
 	} {
 		invalid(body{"filter": condition})
 	}
-	client.call("DELETE", fmt.Sprintf("%s?revision=%d", draftPath, draft.Revision), nil, 204, nil)
 }
 
 func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
@@ -470,7 +480,7 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 	for _, line := range []objectMap{
 		{"name": "Alpha", "parentId": otherTag.ID, "parentParentType": "Tag", "qty": 2, "price": "5.25", "used": 1},
 		{"name": "Beta", "qty": 4, "price": "7.00", "used": 3},
-		{"name": "Gamma", "qty": 1, "price": "1.00", "used": 0},
+		{"name": "Gamma", "limit": 8, "qty": 1, "price": "1.00", "used": 0},
 	} {
 		web.call("POST", web.recordsPath("LineItem"), objectMap{"values": line}, 201, nil)
 	}
@@ -493,7 +503,7 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 	checkRecordActions(t, public, groupID)
 	checkMatchingCommands(t, web, public, groupID)
 	checkQueryDraftSource(t, web, public, otherTag)
-	checkQueryDraftSource(t, public, web, otherTag)
+	public.call("POST", public.recordsPath("Tag")+"/drafts", nil, 404, nil)
 	public.call("DELETE", fmt.Sprintf("%s/%s?version=%d", public.recordsPath("Tag"), otherTag.ID, otherTag.Version), nil, 404, nil)
 	public.call("DELETE", fmt.Sprintf("%s/%s?version=%d", public.recordsPath("Tag"), ownTag.ID, ownTag.Version), nil, 204, nil)
 	web.call("DELETE", fmt.Sprintf("%s/%s/relations/users/User/%s?version=%d", web.recordsPath("Role"), general.ID, key.UserID, assigned.Version), nil, 204, nil)
@@ -606,16 +616,11 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 		t.Fatal(err)
 	}
 	testmetadata.AssertObjectACL(t, rawUser, 4, testmetadata.InitialGeneralGrants(), map[string]any{"graphOperator": testmetadata.InitialGeneralGrants()})
-	// The same key belongs to distinct actors on these transports. Simulate
-	// losing the first response and compare the UUID from the retried POST.
-	var prior string
-	for _, client := range []recordHTTPFixture{web, public} {
-		client.idempotencyKey = "allocate-ticket"
-		first := client.draft("Ticket")
-		if retry := client.draft("Ticket"); retry != first || first == prior {
-			t.Fatalf("draft replay or actor isolation failed: %s, %s, %s", first, retry, prior)
-		}
-		prior = first
+	// A lost form allocation response is replayable in the browser.
+	allocation := web
+	allocation.idempotencyKey = "allocate-ticket"
+	if first := allocation.draft("Ticket"); first != allocation.draft("Ticket") {
+		t.Fatal("draft allocation not replayed")
 	}
 	noCSRF := web
 	noCSRF.csrf = ""
@@ -865,6 +870,7 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 		t.Fatal("stale warning", warnings)
 	}
 
+	t.Run("browser lifecycle and autosave", func(t *testing.T) { checkLifecycleAPI(t, web) })
 	t.Run("stateful drafts", func(t *testing.T) { testRecordDraftsOverHTTP(t, pool, web, public) })
 	t.Run("explicitly disabled General survives a missing policy source", func(t *testing.T) {
 		const route = "/api/web/admin/acl/Team"
@@ -910,7 +916,7 @@ func TestRecordGraphThroughBrowserAndPublicAPI(t *testing.T) {
 		testmetadata.AssertObjectACL(t, def, 1, testmetadata.InitialGeneralGrants(), map[string]any{"graphOperator": testmetadata.InitialGeneralGrants()})
 		roleID := records.NewID()
 		change := objectMap{"revision": 1, "values": objectMap{"name": "With new role", "roleId": roleID}, "related": []objectMap{{"object": "Role", "id": roleID, "values": objectMap{"name": "Nested Role", "key": "nestedRole"}}}}
-		public.call("PATCH", public.recordsPath("RoleEnvelope")+"/drafts/"+public.draft("RoleEnvelope"), change, 403, nil)
+		public.call("POST", public.recordsPath("RoleEnvelope"), objectMap{"values": change["values"], "related": change["related"]}, 403, nil)
 		id := web.draft("RoleEnvelope")
 		route := web.recordsPath("RoleEnvelope") + "/drafts/" + id
 		var patched struct{ Revision int64 }

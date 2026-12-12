@@ -7,6 +7,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
 	"mpcrm/internal/core/schema"
 )
@@ -159,6 +160,58 @@ func (g *recordGraph) scalarError(node *plannedRecord, err error) error {
 func fieldIssue(ep endpoint, code string) error {
 	return &records.FieldError{Object: ep.anchor.Object, ID: ep.anchor.ID, Field: ep.field, Code: code}
 }
+
+func (t *recordTx) clearFKs(b metadata.RelationBinding, ids []string) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	_, err := t.Exec(t.ctx, "UPDATE "+objectTable(b.OwnerObject)+" SET "+attr(b.OwnerField+"Id")+"=NULL WHERE id=ANY($1::text[]::uuid[])", ids)
+	return err
+}
+
+func (g *recordGraph) writeFKs(b metadata.RelationBinding, owners []endpoint, submitted map[endpoint]endpoint) error {
+	if len(owners) == 1 {
+		ep := owners[0]
+		return g.writeFK(ep, g.single[ep], submitted[ep])
+	}
+	ids := make([]string, len(owners))
+	targets := make([]string, len(owners))
+	clearAll := true
+	for i, ep := range owners {
+		ids[i] = ep.anchor.ID
+		targets[i] = g.single[ep].ID
+		clearAll = clearAll && targets[i] == ""
+	}
+	if clearAll {
+		return g.t.clearFKs(b, ids)
+	}
+	// Keep the successful batch set-based. PostgreSQL does not return the
+	// submitted endpoint on a constraint failure, so replay only that column
+	// under the same snapshot to recover the ordinary field diagnostics.
+	t := g.t
+	sp, err := t.Begin(t.ctx)
+	if err != nil {
+		return err
+	}
+	_, err = sp.Exec(t.ctx, "UPDATE "+objectTable(b.OwnerObject)+" AS dst SET "+attr(b.OwnerField+"Id")+"=NULLIF(src.target,'')::uuid FROM unnest($1::text[], $2::text[]) AS src(owner,target) WHERE dst.id=src.owner::uuid", ids, targets)
+	if err == nil {
+		return sp.Commit(t.ctx)
+	}
+	var cause *pgconn.PgError
+	if !errors.As(err, &cause) || (cause.Code != "23505" && cause.Code != "23503") {
+		return err
+	}
+	if rollbackErr := sp.Rollback(t.ctx); rollbackErr != nil {
+		return rollbackErr
+	}
+	for _, ep := range owners {
+		if err := g.writeFK(ep, g.single[ep], submitted[ep]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (g *recordGraph) writeFK(ep endpoint, target records.Ref, submitted endpoint) error {
 	var value any
 	if target.ID != "" {

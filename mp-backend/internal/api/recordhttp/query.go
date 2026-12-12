@@ -29,6 +29,9 @@ func (h *Handler) executeQuery(w http.ResponseWriter, r *http.Request, p iam.Pri
 	}
 	// Only the owner's current server-side draft can supply uncommitted values.
 	if source := q.Source; source != nil && source.DraftRevision > 0 {
+		if p.KeyID != "" {
+			return Result{}, records.ErrInvalid
+		}
 		if h.Drafts == nil {
 			return Result{}, records.ErrUnavailable
 		}

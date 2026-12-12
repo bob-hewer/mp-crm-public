@@ -43,8 +43,21 @@ func TestDynamicRulesFinalGraph(t *testing.T) {
 		}
 		return err
 	}
-	expectDynamicIssue(t, update(map[string]any{"closed": true}), "note", "required")
-	expectDynamicIssue(t, update(map[string]any{"limit": 2}), "qty", "invalid_when")
+	if err := update(map[string]any{"closed": true}); err != nil || len(row.Warnings) != 1 || row.Warnings[0].Field != "note" || len(row.Warnings[0].CausedBy) != 1 || row.Warnings[0].CausedBy[0].Field != "closed" {
+		t.Fatal(row, err)
+	}
+	if err := update(map[string]any{"name": "renamed"}); err != nil || len(row.Warnings) != 1 {
+		t.Fatal(row, err)
+	}
+	expectDynamicIssue(t, update(map[string]any{"note": nil}), "note", "required")
+	if err := update(map[string]any{"closed": false}); err != nil || len(row.Warnings) != 0 {
+		t.Fatal(row, err)
+	}
+	err = update(map[string]any{"limit": 2})
+	expectDynamicIssue(t, err, "qty", "invalid_when")
+	if issues := records.ValidationIssues(err); len(issues) != 1 || len(issues[0].CausedBy) != 1 || issues[0].CausedBy[0].Field != "limit" {
+		t.Fatal(issues)
+	}
 	expectDynamicIssue(t, update(map[string]any{"stage": "b"}), "stage", "option_unavailable")
 	if err := update(map[string]any{"closed": true, "note": "ok"}); err != nil {
 		t.Fatal(err)
@@ -170,6 +183,10 @@ func TestDynamicRuleSnapshotsAndDraftLinks(t *testing.T) {
 	row, err = repo.Update(ctx, p, node.Object, id, records.Change{Version: row.Version, Values: map[string]any{"code": "b"}})
 	if err != nil {
 		t.Fatal(err)
+	}
+	pr, err := repo.ProjectDraft(ctx, p, records.Node{Object: node.Object, ID: id, Version: row.Version, Values: map[string]any{"active": false}}, nil, nil)
+	if err != nil || pr.RuleStates["code"].OptionKeys == nil || len(*pr.RuleStates["code"].OptionKeys) != 1 || (*pr.RuleStates["code"].OptionKeys)[0] != "b" {
+		t.Fatal(pr, err)
 	}
 	_, err = repo.Update(ctx, p, node.Object, id, records.Change{Version: row.Version, Values: map[string]any{"active": false, "code": "a"}})
 	expectDynamicIssue(t, err, "code", "option_unavailable")

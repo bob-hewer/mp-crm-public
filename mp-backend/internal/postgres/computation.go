@@ -2,165 +2,275 @@ package postgres
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"maps"
+	"reflect"
 	"slices"
-	"strings"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"mpcrm/internal/core/fieldtypes"
 	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
 	"mpcrm/internal/core/schema"
 )
 
-type calculationStep struct {
-	object, field, mode string
-	stored              bool
-	paths               [][]metadata.RelationBinding
+type calculationKey struct{ object, field string }
+
+func needsRangeCheck(calc metadata.Computation) bool {
+	return calc.Program.Result == "decimal" && calc.Program.Root.Op != "field" && calc.Program.Root.Op != "number"
 }
 
-// The catalog has already checked cycles and path types. Include virtual
-// intermediates so a distant edit also invalidates their stored consumers.
+type calculationInput struct {
+	calculationKey
+	attribute string
+	// Retrace this prefix to reach the result's row from a modified input.
+	hops []metadata.RelationBinding
+}
+type calculationStep struct {
+	calculationKey
+	mode, kind string
+	stored     bool
+	validate   bool
+	inputs     []calculationInput
+}
+
+// Bind dependencies once per catalog. Every link in a path is itself an
+// input, including a collection whose last active member can disappear.
 func calculationPlan(c *metadata.Catalog) []calculationStep {
 	var steps []calculationStep
-	seen := map[[2]string]bool{}
-	var visit func(string, string)
-	visit = func(object, key string) {
-		id := [2]string{object, key}
-		if seen[id] {
+	seen := map[calculationKey]bool{}
+	var visit func(calculationKey)
+	visit = func(key calculationKey) {
+		if seen[key] {
 			return
 		}
-		seen[id] = true
-		calc, ok := c.Computation(object, key)
+		seen[key] = true
+		calc, ok := c.Computation(key.object, key.field)
 		if !ok {
 			return
 		}
-		step := calculationStep{object: object, field: key, mode: calc.Mode, stored: calc.Stored}
+		step := calculationStep{calculationKey: key, mode: calc.Mode, kind: calc.Program.Result, stored: calc.Stored}
+		step.validate = needsRangeCheck(calc)
 		for _, dep := range calc.Program.Dependencies {
-			target := object
+			path, err := c.CalculationPath(key.object, dep)
+			if err != nil {
+				panic("unbound catalog calculation: " + dep)
+			}
 			var hops []metadata.RelationBinding
-			for _, name := range strings.Split(dep, ".") {
-				b, link := c.RelationBinding(target, name)
-				if !link {
-					// Even a one-time capture must wait for its computed input
-					// when both records are created by the same graph.
-					if _, ft, ok := c.RecordField(target, name); ok && len(ft.Attributes) == 1 && ft.Attributes[0].Kind == "result" {
-						visit(target, name)
-					}
-					break
+			addLink := func(object string, a metadata.Attribute) {
+				step.inputs = append(step.inputs, calculationInput{calculationKey{object, a.Field}, a.Field, slices.Clone(hops)})
+				hop, _ := c.RelationBinding(object, a.Field)
+				hops = append(hops, hop)
+			}
+			for part := &path; part != nil; part = part.Projection {
+				for _, h := range part.Steps {
+					addLink(h.Object, h.Link)
 				}
-				hops = append(hops, b)
-				target = b.TargetObject
-			}
-			// Captures depend on the identities along the path. Editing
-			// the terminal row never invalidates an existing snapshot.
-			if calc.Mode != "sync" && len(hops) > 0 {
-				hops = hops[:len(hops)-1]
-			}
-			if len(hops) > 0 {
-				step.paths = append(step.paths, hops)
+				a := part.Attribute
+				if a.Storage == "reference" {
+					addLink(part.Object, a)
+					continue
+				}
+				source := calculationKey{part.Object, a.Field}
+				if a.Storage == "derived" {
+					visit(source)
+				}
+				// Captures observe link identities, never a later change to the value.
+				// The visit above still orders initial copies after stored inputs.
+				if calc.Mode == "sync" {
+					step.inputs = append(step.inputs, calculationInput{source, a.Key, hops})
+				}
 			}
 		}
 		steps = append(steps, step)
 	}
 	for _, object := range slices.Sorted(c.RecordObjects()) {
 		fields, _ := c.RecordFields(object)
-		for _, key := range fields {
-			if calc, ok := c.Computation(object, key); ok && calc.Stored {
-				visit(object, key)
+		for _, field := range fields {
+			calc, ok := c.Computation(object, field)
+			if !ok || (!calc.Stored && !needsRangeCheck(calc)) {
+				continue
+			}
+			// A formula setting on an ordinary input is not a computed column.
+			_, ft, _ := c.RecordField(object, field)
+			if len(ft.Attributes) == 1 && ft.Attributes[0].Kind == "result" {
+				visit(calculationKey{object, field})
 			}
 		}
 	}
 	return steps
 }
 
-// Publication owns the schema lock and transaction. A failure during the
-// rebuild must roll back the metadata and the physical change together.
-func rebuildComputations(ctx context.Context, tx pgx.Tx, c *metadata.Catalog) error {
-	for _, step := range calculationPlan(c) {
-		if !step.stored {
+// Publication compares executable programs and bound paths under the lock.
+// Labels, ACLs and unrelated settings do not affect stored results.
+func rebuildComputations(ctx context.Context, tx pgx.Tx, c, prior *metadata.Catalog) error {
+	steps := calculationPlan(c)
+	if len(steps) == 0 {
+		return nil
+	}
+	previous := map[calculationKey]calculationStep{}
+	if prior != nil {
+		for _, s := range calculationPlan(prior) {
+			previous[s.calculationKey] = s
+		}
+	}
+	affected := map[calculationKey]bool{}
+	for _, s := range steps {
+		old, ok := previous[s.calculationKey]
+		changed := !ok || !reflect.DeepEqual(old, s)
+		if !changed {
+			before, _ := prior.Computation(s.object, s.field)
+			after, _ := c.Computation(s.object, s.field)
+			changed = !reflect.DeepEqual(before.Program, after.Program)
+		}
+		if !changed {
+			changed = slices.ContainsFunc(s.inputs, func(input calculationInput) bool { return affected[input.calculationKey] })
+		}
+		if !changed {
 			continue
 		}
-		if _, err := step.apply(ctx, tx, c, nil); err != nil {
+		affected[s.calculationKey] = true
+		if !s.stored {
+			continue
+		}
+		if _, err := s.apply(ctx, tx, c, nil); err != nil {
+			if isCalculationOverflow(err) {
+				return c.CalculationIssue(s.object, s.field, "calculation_overflow", metadata.ErrInvalidChange)
+			}
 			return err
 		}
 	}
 	return nil
 }
 
-type dirtyRows map[string]map[string]bool
-
-func (d dirtyRows) add(r records.Ref) {
-	if d[r.Object] == nil {
-		d[r.Object] = map[string]bool{}
+// Use the in-memory catalog only when it matches the locked publication. A
+// cold publisher can reconstruct the plan from the accepted definition. If an
+// older definition no longer compiles, rebuild rather than skip any results.
+func (s *Service) previousCalculations(ctx context.Context, tx pgx.Tx, digest string) (*metadata.Catalog, error) {
+	if active := s.recordModel.Load(); active != nil && active.cat.Digest() == digest {
+		return active.cat, nil
 	}
-	d[r.Object][r.ID] = true
+	var raw []byte
+	if err := tx.QueryRow(ctx, "SELECT definition::text FROM mpcrm_data.publication_state WHERE singleton").Scan(&raw); err != nil {
+		return nil, err
+	}
+	var defs metadata.Definitions
+	if err := json.Unmarshal(raw, &defs); err != nil {
+		return nil, nil
+	}
+	previous, _ := metadata.Compile(defs)
+	return previous, nil
 }
 
-// Both endpoints of an exposed inverse are already in changed, including
-// the previous parent whose edge is no longer traversable in the final graph.
+// An empty key marks insertions and lifecycle changes that affect the whole
+// record. A stored output propagates only when SQL changed its value.
+type dirtyInputs map[calculationKey]map[string]bool
+
+func (d dirtyInputs) add(r records.Ref, attribute string) {
+	k := calculationKey{r.Object, attribute}
+	if d[k] == nil {
+		d[k] = map[string]bool{}
+	}
+	d[k][r.ID] = true
+}
+
+func (g *recordGraph) refreshComputations(touched map[endpoint]bool) error {
+	if len(g.t.calculations) == 0 {
+		return nil
+	}
+	dirty := dirtyInputs{}
+	for ref := range g.changed {
+		if g.isNew(ref) {
+			dirty.add(ref, "")
+			continue
+		}
+		dirty.add(ref, "updatedAt")
+		dirty.add(ref, "updatedBy")
+		if node := g.nodes[ref.ID]; node != nil {
+			for col := range node.data.Columns {
+				dirty.add(ref, col)
+			}
+		}
+	}
+	for ep := range touched {
+		dirty.add(ep.anchor, ep.field)
+	}
+	return g.t.refreshDirty(g.changed, dirty, g)
+}
+
+// Bulk inserts and lifecycle transitions affect complete rows.
 func (t *recordTx) refreshComputations(changed map[records.Ref]bool) error {
 	if len(t.calculations) == 0 {
 		return nil
 	}
-	dirty := dirtyRows{}
-	derived := map[string]bool{}
-	for r := range changed {
-		dirty.add(r)
+	dirty := dirtyInputs{}
+	for ref := range changed {
+		dirty.add(ref, "")
 	}
+	return t.refreshDirty(changed, dirty, nil)
+}
+
+func (t *recordTx) refreshDirty(changed map[records.Ref]bool, dirty dirtyInputs, graph *recordGraph) error {
+	derived := map[string]bool{}
 	for _, step := range t.calculations {
-		candidates := dirtyRows{}
-		for id := range dirty[step.object] {
-			candidates.add(records.Ref{Object: step.object, ID: id})
-		}
-		for _, path := range step.paths {
-			// A change halfway along a path is itself an invalidation, even
-			// when the terminal record did not change.
+		candidates := map[string]bool{}
+		maps.Copy(candidates, dirty[calculationKey{step.object, ""}])
+		for _, input := range step.inputs {
+			selected := dirty[calculationKey{input.object, input.attribute}]
+			whole := dirty[calculationKey{input.object, ""}]
+			if len(input.hops) == 0 {
+				maps.Copy(candidates, selected)
+				continue
+			}
+			if len(selected)+len(whole) == 0 {
+				continue
+			}
 			suffix := map[string]bool{}
-			for i := len(path) - 1; i >= 0; i-- {
-				hop := path[i]
-				for id := range dirty[hop.TargetObject] {
-					suffix[id] = true
-				}
-				if len(suffix) == 0 {
-					continue
-				}
+			maps.Copy(suffix, whole)
+			maps.Copy(suffix, selected)
+			for i := len(input.hops) - 1; i >= 0 && len(suffix) > 0; i-- {
+				hop := input.hops[i]
 				hop.Reversed = !hop.Reversed
 				parents, err := t.membersByAnchor(sortedKeys(suffix), hop)
 				if err != nil {
 					return err
 				}
-				suffix = map[string]bool{}
+				clear(suffix)
 				for _, refs := range parents {
 					for _, r := range refs {
 						suffix[r.ID] = true
 					}
 				}
 			}
-			for id := range suffix {
-				candidates.add(records.Ref{Object: step.object, ID: id})
-			}
+			maps.Copy(candidates, suffix)
 		}
-		ids := sortedKeys(candidates[step.object])
-		if len(ids) == 0 {
+		if len(candidates) == 0 {
 			continue
 		}
-		if step.stored {
-			var err error
-			ids, err = step.apply(t.ctx, t.Tx, t.cat, ids)
+		ids := sortedKeys(candidates)
+		if step.stored || step.validate {
+			next, err := step.apply(t.ctx, t.Tx, t.cat, ids)
 			if err != nil {
+				if isCalculationOverflow(err) {
+					return t.calculationError(step, ids, graph, err)
+				}
 				return err
+			}
+			if step.stored {
+				ids = next
 			}
 		}
 		for _, id := range ids {
 			r := records.Ref{Object: step.object, ID: id}
-			dirty.add(r)
+			dirty.add(r, step.field)
 			if step.stored && !changed[r] {
 				derived[id] = true
 			}
 		}
 	}
-	// Stored changes outside the submitted graph must invalidate stale
-	// versions. Do not rewrite audit inputs after evaluating their consumers.
 	if len(derived) > 0 {
 		_, err := t.Exec(t.ctx, "INSERT INTO "+lifecycle+"(id,version) SELECT unnest($1::text[])::uuid,2 ON CONFLICT(id) DO UPDATE SET version="+lifecycle+".version+1", sortedKeys(derived))
 		return err
@@ -168,8 +278,92 @@ func (t *recordTx) refreshComputations(changed map[records.Ref]bool) error {
 	return nil
 }
 
-// nil ids denotes a full publication rebuild. Compare link identities, never
-// the copied value. A linked NULL is a legitimate first capture.
+type resultOverflow struct{ id string }
+
+func (e resultOverflow) Error() string { return "calculation exceeds the result domain" }
+func isCalculationOverflow(err error) bool {
+	var overflow resultOverflow
+	var postgres *pgconn.PgError
+	return errors.As(err, &overflow) || errors.As(err, &postgres) && postgres.Code == "22003"
+}
+
+func (t *recordTx) calculationError(s calculationStep, ids []string, g *recordGraph, err error) error {
+	var failure resultOverflow
+	identified := errors.As(err, &failure)
+	if !identified {
+		// A native PostgreSQL range error aborts the transaction before a row
+		// can be identified. Expose only an already-authorized unambiguous row.
+		if len(ids) != 1 || !t.decisions[s.object].PermitsValue("read", metadata.ScopeAll, s.field, s.field) {
+			return records.ErrInvalid
+		}
+		failure.id = ids[0]
+	}
+	ref := records.Ref{Object: s.object, ID: failure.id}
+	if g == nil || g.nodes[ref.ID] == nil || !records.ReadableField(t.cat, t.actor, s.object, s.field) || !t.cat.AttributeUse(s.object, s.field).Visible {
+		return records.ErrInvalid
+	}
+	mask := metadata.ScopeAll
+	if identified {
+		scopes, e := t.readableTrackedRows(s.object, []string{failure.id})
+		if e != nil {
+			return e
+		}
+		mask = scopes[failure.id]
+		if !t.decisions[s.object].PermitsValue("read", mask, s.field, s.field) {
+			return records.ErrInvalid
+		}
+	}
+	issue := &records.FieldError{Object: s.object, ID: ref.ID, Field: s.field, Code: "calculation_overflow"}
+	node := g.nodes[ref.ID]
+	issue.CausedBy = t.calculationCauses(ref, s.field, mask, node.create, slices.Collect(maps.Keys(node.data.Values)))
+	return issue
+}
+
+func (t *recordTx) calculationCauses(ref records.Ref, field string, mask metadata.RowScopes, create bool, inputs []string) []records.IssueCause {
+	seen := map[string]bool{}
+	matched := map[string]bool{}
+	var walk func(string)
+	walk = func(key string) {
+		if seen[key] {
+			return
+		}
+		seen[key] = true
+		calc, ok := t.cat.Computation(ref.Object, key)
+		if !ok {
+			return
+		}
+		for _, dep := range calc.Program.Dependencies {
+			path, err := t.cat.CalculationPath(ref.Object, dep)
+			if err != nil {
+				continue
+			}
+			a := path.Attribute
+			if len(path.Steps) > 0 {
+				a = path.Steps[0].Link
+			}
+			if a.Storage == "derived" {
+				walk(a.Field)
+				continue
+			}
+			if slices.Contains(inputs, a.Field) && records.ReadableField(t.cat, t.actor, ref.Object, a.Field) && t.cat.AttributeUse(ref.Object, a.Key).Visible &&
+				t.decisions[ref.Object].PermitsValue("read", mask, a.Field, a.Key) {
+				matched[a.Field] = true
+			}
+		}
+	}
+	walk(field)
+	action := "update"
+	if create {
+		action = "create"
+	}
+	var out []records.IssueCause
+	for _, key := range sortedKeys(matched) {
+		out = append(out, records.IssueCause{Object: ref.Object, ID: ref.ID, Field: key, Action: action})
+	}
+	return out
+}
+
+// A nil selection means all active rows during metadata publication.
 func (s calculationStep) apply(ctx context.Context, tx pgx.Tx, c *metadata.Catalog, ids []string) ([]string, error) {
 	value, state, err := computationSQL(c, s.object, s.field, "o")
 	if err != nil {
@@ -192,15 +386,47 @@ func (s calculationStep) apply(ctx context.Context, tx pgx.Tx, c *metadata.Catal
 			where += " AND o." + saved + " IS NULL"
 		}
 	}
-	stmt := "WITH v AS MATERIALIZED (SELECT o.id,(" + value + ") AS result,(" + state + ") AS fingerprint FROM " + table +
-		" o LEFT JOIN " + lifecycle + " l ON l.id=o.id WHERE " + where + ") UPDATE " + table + " dst SET " + set + " FROM v WHERE dst.id=v.id AND " + test
-	if ids == nil {
-		_, err := tx.Exec(ctx, stmt, args...)
+	selectValues := "SELECT o.id,(" + value + ") AS result,(" + state + ") AS fingerprint FROM " + table +
+		" o LEFT JOIN " + lifecycle + " l ON l.id=o.id WHERE " + where
+	stmt := "WITH v AS MATERIALIZED (" + selectValues + ")"
+	invalid := "FALSE"
+	switch s.kind {
+	case "decimal":
+		invalid = fmt.Sprintf("octet_length(v.result::text) > %d", fieldtypes.MaxDecimalLength)
+	case "integer":
+		invalid = fmt.Sprintf("v.result NOT BETWEEN -%d AND %d", fieldtypes.MaxSafeInteger, fieldtypes.MaxSafeInteger)
+	}
+	if s.stored {
+		update := "UPDATE " + table + " dst SET " + set + " FROM v WHERE dst.id=v.id AND " + test
+		// Inspect the changed values inside the publication or write transaction.
+		// Never send the whole materialized table back to a publishing client.
+		if ids == nil && invalid == "FALSE" {
+			_, err := tx.Exec(ctx, stmt+" "+update)
+			return nil, err
+		}
+		stmt += ", changed AS (" + update + " RETURNING dst.id, v.result) SELECT v.id::text, COALESCE(" + invalid + ",false) FROM changed v"
+		if ids == nil {
+			stmt += " WHERE " + invalid + " LIMIT 1"
+		}
+	} else {
+		stmt += " SELECT v.id::text, true FROM v WHERE " + invalid + " LIMIT 1"
+	}
+	rows, err := tx.Query(ctx, stmt, args...)
+	if err != nil {
 		return nil, err
 	}
-	rows, err := tx.Query(ctx, stmt+" RETURNING dst.id::text", args...)
-	if err != nil {
-		return nil, fmt.Errorf("refresh %s.%s: %w", s.object, s.field, err)
+	defer rows.Close()
+	var changed []string
+	for rows.Next() {
+		var id string
+		var overflow bool
+		if err := rows.Scan(&id, &overflow); err != nil {
+			return nil, err
+		}
+		if overflow {
+			return nil, resultOverflow{id}
+		}
+		changed = append(changed, id)
 	}
-	return pgx.CollectRows(rows, pgx.RowTo[string])
+	return changed, rows.Err()
 }

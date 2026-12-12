@@ -14,6 +14,9 @@ import (
 // A rule sees a single snapshot. Before and after a graph save use different
 // instances. Draft previews overlay their assignments on the authorized rows.
 type ruleInputs struct {
+	// Detail pages can omit a hint on one row without losing the hints on
+	// other rows. A mutation or draft still requires complete inputs.
+	page     bool
 	t        *recordTx
 	draft    *records.Graph
 	values   map[records.Ref]map[string]any
@@ -53,10 +56,13 @@ func (in *ruleInputs) load(refs []records.Ref) error {
 		// object batch. Their projected versions fence the pending edits.
 		ids := sortedKeys(pending[object])
 		rows, err := in.t.readMany(object, ids)
+		if in.page && (errors.Is(err, records.ErrForbidden) || errors.Is(err, records.ErrNotFound)) {
+			continue
+		}
 		if err != nil {
 			return err
 		}
-		if len(rows) != len(pending[object]) {
+		if !in.page && len(rows) != len(pending[object]) {
 			return records.ErrForbidden
 		}
 		masks, err := in.t.readableTrackedRows(object, ids)
@@ -92,16 +98,71 @@ func (in *ruleInputs) available(ref records.Ref, field, attribute string) bool {
 
 const maxRuleLinks = 500
 
-func (in *ruleInputs) links(ref records.Ref, field string) ([]records.Ref, error) {
-	ep := endpoint{ref, field}
-	if members, ok := in.members[ep]; ok {
-		return members, nil
+// Fetch the next relation hop once for the current frontier. A second hop
+// can discover more anchors of the same type. Never infer completeness from
+// display links, which omit inaccessible targets.
+func (in *ruleInputs) pageLinks(ep endpoint) ([]records.Ref, error) {
+	if _, known := in.members[ep]; !known {
+		var ids []string
+		for r := range in.values {
+			if r.Object == ep.anchor.Object {
+				if _, loaded := in.members[endpoint{r, ep.field}]; !loaded && in.linkAllowed(r, ep.field) {
+					ids = append(ids, r.ID)
+				}
+			}
+		}
+		b, ok := in.t.cat.RelationBinding(ep.anchor.Object, ep.field)
+		if !ok {
+			return nil, records.ErrInvalid
+		}
+		byAnchor, err := in.t.membersByAnchor(ids, b)
+		if err != nil {
+			return nil, err
+		}
+		var targets []records.Ref
+		for _, id := range ids {
+			refs := byAnchor[id]
+			in.members[endpoint{records.Ref{Object: ep.anchor.Object, ID: id}, ep.field}] = refs
+			if len(refs) <= maxRuleLinks {
+				targets = append(targets, refs...)
+			}
+		}
+		if err := in.load(targets); err != nil {
+			return nil, err
+		}
 	}
+	refs := in.members[ep]
+	if len(refs) > maxRuleLinks {
+		return nil, records.ErrInvalid
+	}
+	for _, ref := range refs {
+		if _, ok := in.values[ref]; !ok {
+			return nil, records.ErrForbidden
+		}
+	}
+	return refs, nil
+}
+
+func (in *ruleInputs) linkAllowed(ref records.Ref, field string) bool {
 	_, ft, _ := in.t.cat.RecordField(ref.Object, field)
 	for _, a := range ft.Attributes {
 		if !in.available(ref, field, field+a.Suffix) {
-			return nil, records.ErrForbidden
+			return false
 		}
+	}
+	return true
+}
+
+func (in *ruleInputs) links(ref records.Ref, field string) ([]records.Ref, error) {
+	ep := endpoint{ref, field}
+	if !in.linkAllowed(ref, field) {
+		return nil, records.ErrForbidden
+	}
+	if in.page {
+		return in.pageLinks(ep)
+	}
+	if members, ok := in.members[ep]; ok {
+		return members, nil
 	}
 	// A new node has no stored baseline. Even a colliding UUID cannot
 	// inherit links from an existing row during a private preview.

@@ -4,11 +4,21 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 )
+
+// IssueCause refers to a submitted change, never to a private rule input.
+type IssueCause struct {
+	Object string `json:"object,omitempty"`
+	ID     string `json:"id,omitempty"`
+	Field  string `json:"field,omitempty"`
+	Action string `json:"action,omitempty"`
+}
 
 // FieldError is safe for an authorized record. Params hold published limits,
 // never submitted values, SQL diagnostics, lookup results or authored rules.
 type FieldError struct {
+	CausedBy  []IssueCause   `json:"causedBy,omitempty"`
 	Object    string         `json:"object,omitempty"`
 	ID        string         `json:"id,omitempty"`
 	Field     string         `json:"field,omitempty"`
@@ -43,6 +53,7 @@ func ValidationIssues(err error) []FieldError {
 		case *FieldError:
 			i := *e
 			i.Params = maps.Clone(e.Params)
+			i.CausedBy = slices.Clone(e.CausedBy)
 			if i.Code == "" {
 				i.Code = "invalid_value"
 			}

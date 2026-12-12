@@ -22,9 +22,9 @@ type Repository interface {
 	CreateBulkPage(context.Context, access.Principal, string, jobs.Job, []map[string]any, jobs.Step) (jobs.Step, error)
 	PublishBulkRoles(context.Context) error
 	BulkIDsAfter(context.Context, access.Principal, string, string, int) ([]string, error)
-	// GetMany returns authorized detail projections in input order, omitting
+	// ExportRows returns authorized export projections in input order, omitting
 	// rows that are missing or unreadable.
-	GetMany(context.Context, access.Principal, string, []string) ([]records.Row, error)
+	ExportRows(context.Context, access.Principal, string, []string) ([]records.Row, error)
 }
 type Service struct {
 	repo      Repository
@@ -239,7 +239,7 @@ func (s *Service) Export(ctx context.Context, j jobs.Job) (jobs.Step, error) {
 	}
 	var rows []records.Row
 	if len(ids) > 0 {
-		rows, err = s.repo.GetMany(ctx, p, q.object, ids)
+		rows, err = s.repo.ExportRows(ctx, p, q.object, ids)
 		if err != nil {
 			return jobs.Step{}, classify(err)
 		}
@@ -308,7 +308,7 @@ func (s *Service) Result(ctx context.Context, p access.Principal, raw json.RawMe
 		}
 		ids[i] = ref.ID
 	}
-	rows, err := s.repo.GetMany(ctx, p, page.Object, ids)
+	rows, err := s.repo.ExportRows(ctx, p, page.Object, ids)
 	if err != nil {
 		return nil, err
 	}

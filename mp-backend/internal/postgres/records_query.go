@@ -107,51 +107,107 @@ type rowSize int
 
 func (n *rowSize) Write(p []byte) (int, error) { *n += rowSize(len(p)); return len(p), nil }
 
-// The limit bounds rows on the wire. Chunk hydration independently so a large
-// requested limit cannot force projection of a thousand wide graphs at once.
+// Avoid a second JSON pass for typical scalar tables. Assume every byte
+// in a string could produce a six-byte escape, and every integer has 20
+// digits including its sign. Any uncertainty falls back to the real encoder.
+func fitsScalarPage(rows []records.Row, remaining int) bool {
+	for _, row := range rows {
+		if len(row.Warnings) > 0 || len(row.RuleStates) > 0 {
+			return false
+		}
+		remaining -= 64 + 6*len(row.ID) // braces, fixed keys, quotes and version
+		for k, v := range row.Values {
+			remaining -= 4 + 6*len(k) // key quotes, colon and separator
+			switch v := v.(type) {
+			case nil, bool, int64:
+				remaining -= 20
+			case string:
+				remaining -= 2 + 6*len(v)
+			default:
+				return false
+			}
+		}
+		if remaining < 0 {
+			return false
+		}
+	}
+	return true
+}
+
+// Start with a small sample for free-form documents. The component is only
+// a cost hint, never a validation or size limit. Ordinary list projections
+// keep the single-round-trip path for up to 100 rows.
+func (t *recordTx) initialQueryChunk(object string, plan selection) int {
+	for field, f := range t.defs.Objects[object].Fields {
+		if plan.fields != nil && !plan.fields[field] {
+			continue
+		}
+		switch t.defs.FieldTypes[f.Type].Component {
+		case "long_text", "rich_text", "string_array", "attachments":
+			if records.ReadableField(t.cat, t.actor, object, field) && t.decisions[object].Permits("read", metadata.AnyScope, field) {
+				return 8
+			}
+		}
+	}
+	return 100
+}
+
 func (t *recordTx) readQueryPage(object string, q records.Query, base selection, order queryOrder, pos queryPosition, page records.QueryPage) (records.QueryPage, error) {
 	remaining := queryPageBytes
+	chunk := t.initialQueryChunk(object, base)
 	var size rowSize
 	encoder := json.NewEncoder(&size)
 	for {
 		plan := base
 		plan.args = slices.Clone(base.args)
-		limit := min(100, q.Limit-len(page.Items))
-		order.apply(&plan, pos, limit+1)
+		requested := q.Limit - len(page.Items)
+		// Only the final chunk needs an extra row for the cursor. Consume
+		// every accepted row of an intermediate chunk, including its last.
+		fetch := min(chunk, requested+1)
+		if fetch == requested {
+			fetch++
+		}
+		order.apply(&plan, pos, fetch)
 		rows, err := t.loadSelection(object, &plan, false)
 		if err != nil {
 			return page, err
 		}
+		final := len(rows) < fetch || len(rows) > requested
+		fits := final && fitsScalarPage(rows[:min(len(rows), requested)], remaining)
+		before := remaining
 		for i, row := range rows {
-			if i == limit {
-				break
-			}
-			size = 0
-			if err := encoder.Encode(row); err != nil {
-				return page, err
-			}
-			bytes := int(size) - 1 // Exclude the encoder newline from the page budget.
-			if bytes > remaining {
-				if len(page.Items) == 0 {
-					return page, records.ErrQueryTooLarge
-				}
+			if i == requested {
 				page.NextCursor, err = order.encode(pos)
 				return page, err
 			}
-			remaining -= bytes
+			if !fits {
+				size = 0
+				if err := encoder.Encode(row); err != nil {
+					return page, err
+				}
+				bytes := int(size) - 1 // Exclude the encoder newline from the page budget.
+				if bytes > remaining {
+					if len(page.Items) == 0 {
+						return page, records.ErrQueryTooLarge
+					}
+					page.NextCursor, err = order.encode(pos)
+					return page, err
+				}
+				remaining -= bytes
+			}
 			page.Items = append(page.Items, row)
 			pos = queryPosition{ID: row.ID}
 			if len(plan.positions) > 0 {
 				pos.Values = plan.positions[i]
 			}
 		}
-		if len(rows) <= limit {
+		if final {
 			return page, nil
 		}
-		if len(page.Items) == q.Limit {
-			page.NextCursor, err = order.encode(pos)
-			return page, err
-		}
+		// Use the last sample to bound speculative hydration. A single
+		// oversized successor ends the page at the last accepted position.
+		mean := (before - remaining) / len(rows)
+		chunk = min(100, remaining/mean+1)
 	}
 }
 

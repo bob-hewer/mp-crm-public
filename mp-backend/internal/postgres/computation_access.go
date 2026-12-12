@@ -7,17 +7,31 @@ import (
 	"mpcrm/internal/core/records"
 )
 
-// Resolve permissions once per selected calculation. The origin row's mask is
-// known only after scanning. A related result (including a historical copy)
-// cannot be safely disclosed using the origin's owner/group membership. Until
-// a query can prove visibility for every source, require an all-row grant there.
+// A published result is an independent field. The administrator chooses who
+// may consume it, even when the underlying values are private.
 func (t *recordTx) computationAccess(object, key string) (func(metadata.RowScopes) bool, error) {
+	if !records.ReadableField(t.cat, t.actor, object, key) || !t.cat.AttributeUse(object, key).Visible {
+		return nil, nil
+	}
+	if !t.cat.HasComputation(object, key) {
+		return nil, nil
+	}
+	d := t.decisions[object]
+	return func(mask metadata.RowScopes) bool {
+		return d.PermitsValue("read", mask, key, key)
+	}, nil
+}
+
+// Local evaluation requires the program and every transitive input to be
+// readable across the schema's entire scope. Test the bound attribute kind,
+// including custom field types, instead of dispatching on a type name.
+func (t *recordTx) canShareProgram(object, key string) (bool, error) {
 	type input struct {
 		object, field, attribute string
 		related                  bool
 	}
 	seen := map[input]bool{}
-	var local []input
+
 	var check func(input) error
 	check = func(v input) error {
 		if seen[v] {
@@ -31,14 +45,12 @@ func (t *recordTx) computationAccess(object, key string) (func(metadata.RowScope
 			if err := t.allow(v.object, "read"); err != nil {
 				return err
 			}
-			if !t.decisions[v.object].PermitsValue("read", metadata.ScopeAll, v.field, v.attribute) {
-				return records.ErrForbidden
-			}
-		} else {
-			local = append(local, v)
 		}
-		f, _, _ := t.cat.RecordField(v.object, v.field)
-		if f.Type != "expression" && f.Type != "rollup" && f.Type != "lookup" {
+		if !t.decisions[v.object].PermitsValue("read", metadata.ScopeAll, v.field, v.attribute) {
+			return records.ErrForbidden
+		}
+		_, ft, _ := t.cat.RecordField(v.object, v.field)
+		if len(ft.Attributes) != 1 || ft.Attributes[0].Kind != "result" {
 			return nil
 		}
 		calc, ok := t.cat.Computation(v.object, v.field)
@@ -76,18 +88,7 @@ func (t *recordTx) computationAccess(object, key string) (func(metadata.RowScope
 	}
 	err := check(input{object, key, key, false})
 	if errors.Is(err, records.ErrForbidden) || errors.Is(err, records.ErrNotFound) {
-		return nil, nil
+		return false, nil
 	}
-	if err != nil {
-		return nil, err
-	}
-	d := t.decisions[object]
-	return func(mask metadata.RowScopes) bool {
-		for _, v := range local {
-			if !d.PermitsValue("read", mask, v.field, v.attribute) {
-				return false
-			}
-		}
-		return true
-	}, nil
+	return err == nil, err
 }

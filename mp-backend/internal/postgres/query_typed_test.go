@@ -193,10 +193,10 @@ func TestQueryComputedPermissions(t *testing.T) {
 			{Action: "read", Scope: "all", Fields: []string{"name", "total", "display", "source"}, AttributeAccess: map[string]metadata.AccessLevel{"sourceParentType": metadata.AccessNone}},
 			{Action: "read", Scope: "own", Fields: []string{"price"}},
 		}}}
-		for _, cond := range []string{"not total isNull", "total isNull", "total > 1", `not (display contains "6")`} {
+		for cond, want := range map[string]int{"not total isNull": 2, "total isNull": 0, "total > 1": 1, `not (display contains "6")`: 1} {
 			page, err := tx.queryPage("Note", records.Query{Limit: 2, Fields: []string{"name"}, FilterText: cond, IncludeTotal: true})
-			if err != nil || page.Total == nil || *page.Total != 0 || len(page.Items) != 0 {
-				t.Errorf("%s disclosed values: %+v %v", cond, page, err)
+			if err != nil || page.Total == nil || *page.Total != int64(want) || len(page.Items) != want {
+				t.Errorf("%s independent calculation: %+v %v", cond, page, err)
 			}
 		}
 		page, err := tx.queryPage("Note", records.Query{Limit: 1, Fields: []string{"name"}, Sort: []records.QuerySort{{Field: "display"}, {Field: "total"}}})
@@ -205,8 +205,8 @@ func TestQueryComputedPermissions(t *testing.T) {
 		}
 		var cursor queryCursor
 		data, err := base64.RawURLEncoding.DecodeString(page.NextCursor)
-		if err != nil || json.Unmarshal(data, &cursor) != nil || len(cursor.Values) != 2 || cursor.Values[0] != nil || cursor.Values[1] != nil {
-			t.Errorf("encoded inaccessible sort terms: %q, %v", data, err)
+		if err != nil || json.Unmarshal(data, &cursor) != nil || len(cursor.Values) != 2 || cursor.Values[0] == nil || cursor.Values[1] == nil || *cursor.Values[0] != "Total 0" || *cursor.Values[1] != "0" {
+			t.Errorf("missing readable sort terms: %q, %v", data, err)
 		}
 		if _, err := tx.queryPage("Note", records.Query{Limit: 2, FilterText: "source:Note.name isNull"}); !errors.Is(err, records.ErrInvalid) {
 			t.Errorf("hidden target type: %v", err)

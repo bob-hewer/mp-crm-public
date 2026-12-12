@@ -71,7 +71,7 @@ func (f *fixture) BulkIDsAfter(_ context.Context, p access.Principal, object, af
 	}
 	return ids, nil
 }
-func (f *fixture) GetMany(_ context.Context, p access.Principal, object string, ids []string) ([]records.Row, error) {
+func (f *fixture) ExportRows(_ context.Context, p access.Principal, object string, ids []string) ([]records.Row, error) {
 	f.projectionReads++
 	if !f.allowed || p.SubjectID != f.actor.SubjectID || object != "Note" {
 		return nil, records.ErrForbidden

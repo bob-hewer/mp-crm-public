@@ -85,7 +85,7 @@ For example, a response for Deal can include the following field. The example om
 * For a [polymorphic type filter](QUERY_FILTERS_GO.md#filter-by-object-type), use the attribute with `role: "type"`. For example, `{"key":"ownerParentType","role":"type","kind":"text","sortable":false,"operators":["eq","ne","oneOf","notOneOf","isNull"],"filterTargets":["Order","Project","Payment"]}`. Use `filterTargets` for the right operand. The field's `targets` controls which objects can be linked and may be broader. Hide the type filter if the attribute has no operators. Refresh choices when permissions or the schema change.
 * Use attribute keys for scalar comparisons, sorting and formula references. Only offer operators returned for the selected attribute. For example, use `feeValue` and `feeCurrency` independently. `sortable` applies to local attributes. With a relation, use the logical key for `has`. Open the schema of a permitted `targets` entry for nested choices, stopping at `maxHops`. Following a `parent` or `parents` endpoint requires an explicit qualifier, such as `owner:Company.name`. A to-many hop yields a collection. Offer membership and compatible reductions using the [function signatures](#discover-functions-for-an-expression-editor), retaining the original field as a choice.
 * `create` and `update` are upper bounds. Ownership, groups, the opposite endpoint, lifecycle and [dynamic rules](FIELD_VALUES_GO.md#dynamic-rules) can narrow them. Use `rules` and `optionRules` for immediate local changes when supplied. Apply `ruleStates` from the detail or draft response and reconcile server validation on save.
-* The optional [program](GO_METADATA.md#field-expression-programs) describes a checked calculation. The server withholds it when the source is protected or reading its inputs depends on row-specific grants. A value may still be available in a particular record. Evaluate only supported programs with complete, authorized inputs. A page of related rows cannot stand in for the entire collection. For a copied Lookup respect `settings.mode` and the [capture policy](CALCULATIONS.md#computed-fields-in-go).
+* The optional [program](GO_METADATA.md#field-expression-programs) describes a checked calculation. The result has its [own read policy](CALCULATIONS.md#reading-from-either-api). The schema withholds the program for private sources, inaccessible inputs or row-specific grants. Render the server result in that case. Evaluate only supported programs with complete, authorized inputs. A page of related rows cannot stand in for the entire collection. For a copied Lookup respect `settings.mode` and the [capture policy](CALCULATIONS.md#computed-fields-in-go).
 * Keep metadata separate per identity and object. Invalidate the local view after publication, role or credential changes, and discard stale pages and programs when the revision changes. A revision identifies metadata, never a permission grant. The submitted filter remains a server query.
 
 Both record APIs return an optional top-level `indexes` object. When present it includes both arrays in declaration order. Either array may be empty. The following fragment shows the effective, readable [object indexes](GO_METADATA.md#object-indexes).
@@ -171,7 +171,7 @@ A JSON response can look like this. The example uses a placeholder cursor. Copy 
 | Request member | Meaning |
 | --- | --- |
 | `fields` | Up to 1,000 distinct logical field keys. Omission requests all readable fields for ordinary queries and the readable title for relation candidates. An empty array keeps ID and version with empty values. A compound field can produce several [wire attributes](FIELD_VALUES_GO.md). Access is checked for each row and attribute. |
-| `source` | Identify the open record or private draft for a source reference or candidate selection. Omit otherwise. |
+| `source` | Identify the open record or a browser-only private draft for a source reference or candidate selection. Omit otherwise. |
 | `candidateField` | A relation field on `source`. Select [eligible targets](#relation-candidates) for this field. |
 | `filter`, `filterText` | Supply at most one. A [typed filter or its text form](QUERY_FILTERS_GO.md) restricts the selection before counting and paging. In the example, `"filterText":"rank >= 2"` expresses the same predicate. |
 | `search` | Literal, case-insensitive title substring of 1–256 Unicode code points. Whitespace alone and U+0000 are invalid. Percent and underscore are ordinary characters. When combined with a filter, both must match. |
@@ -265,7 +265,7 @@ Use the ordinary target query for a relation picker. Supply the logical endpoint
 }
 ```
 
-Send this body to `POST /api/web/records/Offer/query` or `POST /api/v1/records/Offer/query`. Here `cap` is a computed limit on the Deal. Omitting `draftRevision` identifies a saved Deal. Including it selects the exact revision of the caller's private draft. Keep draft values out of the request body.
+Send this body to `POST /api/web/records/Offer/query`. For `POST /api/v1/records/Offer/query` use a saved source and omit `draftRevision`. Here `cap` is a computed limit on the Deal. Omitting `draftRevision` identifies a saved Deal. Including it selects the exact revision of the caller's private draft. Keep draft values out of the request body.
 
 ```json
 {
@@ -278,7 +278,7 @@ Send this body to `POST /api/web/records/Offer/query` or `POST /api/v1/records/O
 }
 ```
 
-The response is an ordinary query page. Omit `fields` for ID, version and the readable title. Pass explicit fields for a preview, or `[]` for identity and version alone. For polymorphic links send one request for the chosen permitted target. Restart the cursor when changing the endpoint, source, draft revision or selection.
+The response is an ordinary query page. A one-to-one picker excludes records occupied by another active row. A browser form cannot release a saved association through a draft. Choosing a candidate does not reserve it. Save rechecks availability. Omit `fields` for ID, version and the readable title. Pass explicit fields for a preview, or `[]` for identity and version alone. For polymorphic links send one request for the chosen permitted target. Restart the cursor when changing the endpoint, source, draft revision or selection.
 
 [Candidate selection](../../mp-backend/internal/postgres/candidates.go) checks the source relation, its read and mutation grants, target read access and any necessary opposite write grants. An integration key needs both `records:read` and `records:write`. Occupied unique links are excluded. For an inverse one-to-many picker the target's foreign key must be empty or point to the source. This restriction applies before `includeTotal`, `countOnly` and cursor pagination. To move an occupied child explicitly, edit its owning link with the required permissions and versions. A concurrent change can still produce `relation_occupied` at save. Both endpoints' configured conditions, the optional user filter and the title search apply together before counting and paging. Each policy interprets `$source` relative to its own endpoint. On the inverse side this means the target row being offered. The caller cannot remove a configured condition with an OR group. A missing ad hoc filter is valid here.
 
@@ -306,14 +306,14 @@ For example, send the following to `POST /api/web/records/Warehouse/query` or `P
 }
 ```
 
-* For a **stored record**, send just `object` and `id`. For a **draft**, use its ID and include its positive `draftRevision`. Only the owner's server-side draft supplies pending values. The [draft read](../../mp-backend/internal/postgres/records_draft_read.go) also rechecks creation rights for new nodes and read access to existing nodes. An integration using a draft needs both `records:read` and `records:write`. A client cannot inject a draft graph or an arbitrary values map into the query. A query does not save the draft.
+* For a **stored record**, send just `object` and `id`. For a **browser draft**, use its ID and include its positive `draftRevision`. Only the owner's server-side draft supplies pending values. The [draft read](../../mp-backend/internal/postgres/records_draft_read.go) also rechecks creation rights for new nodes and read access to existing nodes. The public API accepts saved sources only. It rejects `draftRevision`. A client cannot inject a draft graph or an arbitrary values map into the query. A query does not save the draft.
 * The left side refers to each candidate warehouse. On the right, `{"source":"company.region.code"}` starts at the order, while `{"field":"company.region.code"}` would start at each warehouse. The text form of the example is `regionCode = $source.company.region.code`. Outside candidate selection, supply the top-level source only when the expression uses it.
 * For a collection of eligible codes, use `{"field":"regionCode","op":"oneOf","value":{"source":"eligibleCodes"}}`. A literal array such as `["north","west"]` or a candidate field such as `{"field":"allowedCodes"}` can also supply the collection. Use `notOneOf` to exclude members. For a collection on the left, `contains` or `notContains` tests one member. See [filter semantics and limits](QUERY_FILTERS_GO.md).
-* Changing the draft revision changes the query. Restart paging with the new source after a card edit. A stale revision or a conflict with an existing related record returns HTTP 409. Reload the draft and reconcile conflicts before retrying. Another user's draft returns HTTP 404.
+* Changing the draft revision changes the query. Restart paging with the new source after a card edit. A stale revision returns HTTP 409. Reload the draft before retrying. Another user's draft returns HTTP 404.
 
 ## Compare numeric expressions and continue a page
 
-A picker can list line items whose extended price exceeds the remaining budget on an open card. Use `POST /api/web/records/LineItem/query` or `POST /api/v1/records/LineItem/query` with the same JSON body. Suppose the private draft has a limit of 8. The candidate Alpha has quantity 2, price 5.25 and used amount 1. Its extended price of 10.50 exceeds the remaining 7. Only the name is needed for display.
+A picker can list line items whose extended price exceeds the remaining budget on an open card. Use `POST /api/web/records/LineItem/query`. On `/api/v1` supply the ID of a saved source without `draftRevision`. Suppose the private draft has a limit of 8. The candidate Alpha has quantity 2, price 5.25 and used amount 1. Its extended price of 10.50 exceeds the remaining 7. Only the name is needed for display.
 
 ```json
 {
@@ -400,7 +400,7 @@ The integration envelope exposes `error.code`.
 {"error":{"code":"INVALID_RECORD","message":"Invalid record or relation values."}}
 ```
 
-Use the error code for decisions and a localized explanation for the user. A 400 can also mean the continuation no longer fits the query. If the rejected request carried a cursor, retry once from the first page with the current selection. If that fails, preserve the editor input and surface the error. A rejected filter must never trigger an automatic unfiltered query. A stale draft instead returns 409 with `record_version_conflict` on web or `RECORD_VERSION_CONFLICT` on v1. Reload the draft, reconcile the user's pending input and request a new first page. Authentication and routing failures have their own transport-specific codes.
+Use the error code for decisions and a localized explanation for the user. A 400 can also mean the continuation no longer fits the query. If the rejected request carried a cursor, retry once from the first page with the current selection. If that fails, preserve the editor input and surface the error. A rejected filter must never trigger an automatic unfiltered query. A stale browser draft returns 409 with `record_version_conflict`. Reload the draft, reconcile the user's pending input and request a new first page. Authentication and routing failures have their own transport-specific codes.
 
 | HTTP status | Cause and recovery |
 | --- | --- |
@@ -408,7 +408,7 @@ Use the error code for decisions and a localized explanation for the user. A 400
 | 401 | Invalid credential. Reauthenticate with the credential for the chosen API. |
 | 403 | Insufficient access or browser origin/CSRF failure. Check the caller and the request context. |
 | 404 / 405 | Unknown resource or unsupported method. Check the route and object key. |
-| 409 | A source draft or graph member changed, a saved view or preferences version is stale, or creation would exceed the saved view limit. |
+| 409 | A browser source draft changed, a saved view or preferences version is stale, or creation would exceed the saved view limit. |
 | 413 | Request, projected row, continuation or search results exceed a size limit. Reduce the body, projection, size of sort values or global result limit as applicable. Fields are never silently truncated. |
 | 415 | Expected application/json input, even when requesting NDJSON output. |
 | 503 | Authentication or record storage unavailable. Retry once service is restored. |

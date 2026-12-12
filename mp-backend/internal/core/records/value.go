@@ -29,6 +29,22 @@ func (v FieldValue) Items() []Item {
 	}
 	return out
 }
+
+// Empty tests the entire logical value. Zero and false are both explicit
+// values, and a partially populated compound is never a blank destination.
+func (v FieldValue) Empty() bool {
+	if len(v.refs) != 0 {
+		return false
+	}
+	for _, item := range v.items {
+		for _, x := range item {
+			if !emptyAtom(x) {
+				return false
+			}
+		}
+	}
+	return true
+}
 func (v FieldValue) References() []Ref { return slices.Clone(v.refs) }
 
 func (v FieldValue) materialize(key string, t metadata.FieldType, out *Input) {
@@ -205,8 +221,17 @@ func decodeField(key string, f metadata.Field, t metadata.FieldType, targets []s
 // RequiredWarning examines an already authorized projection. Missing members
 // may have been hidden, so they cannot justify a warning.
 func RequiredWarning(c *metadata.Catalog, ref Ref, key string, values map[string]any) *FieldError {
+	return RequiredWarningForState(c, ref, key, values, RuleState{})
+}
+
+// RequiredWarningForState uses only rules evaluated for the authorized projection.
+func RequiredWarningForState(c *metadata.Catalog, ref Ref, key string, values map[string]any, state RuleState) *FieldError {
 	f, t, ok := c.RecordField(ref.Object, key)
-	if !ok || !UnconditionallyRequired(f) || !hasValueCodec(t) {
+	required := UnconditionallyRequired(f)
+	if state.Required != nil {
+		required = *state.Required
+	}
+	if !ok || !required || !hasValueCodec(t) {
 		return nil
 	}
 	empty := false

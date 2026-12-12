@@ -76,7 +76,7 @@
       },
       "post": {
         "operationId": "createRecord",
-        "summary": "Create a record and its related drafts atomically",
+        "summary": "Create a record and its related records atomically",
         "description": "Required data scopes: records:read and records:write.",
         "security": [
           {
@@ -135,267 +135,6 @@
         }
       }
     },
-    "/api/v1/records/{object}/drafts": {
-      "post": {
-        "operationId": "createDraft",
-        "summary": "Open a server-side draft",
-        "description": "Returns a stable ID and a revision. The editable graph has a 24-hour expiration. The business record is created only when the graph is saved. Required data scopes: records:write.",
-        "security": [
-          {
-            "apiKeyBearer": []
-          }
-        ],
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/ObjectKey"
-          },
-          {
-            "$ref": "#/components/parameters/DraftOpenKey"
-          }
-        ],
-        "responses": {
-          "201": {
-            "$ref": "#/components/responses/Draft"
-          },
-          "400": {
-            "$ref": "#/components/responses/BadRecord"
-          },
-          "401": {
-            "$ref": "#/components/responses/Unauthorized"
-          },
-          "403": {
-            "$ref": "#/components/responses/RecordForbidden"
-          },
-          "404": {
-            "$ref": "#/components/responses/MissingRecord"
-          },
-          "405": {
-            "$ref": "#/components/responses/RecordMethodNotAllowed"
-          },
-          "409": {
-            "$ref": "#/components/responses/RecordConflict"
-          },
-          "503": {
-            "$ref": "#/components/responses/RecordUnavailable"
-          }
-        }
-      }
-    },
-    "/api/v1/records/{object}/drafts/{id}": {
-      "get": {
-        "operationId": "getDraft",
-        "summary": "Read a draft",
-        "description": "Returns the current revision and editable values for the authorized owner of a known draft. If a related row has changed, the response includes its version conflict and keeps the accepted draft input. A missing, discarded or expired draft returns 404. This operation rejects the Idempotency-Key header. Required data scopes: records:read and records:write.",
-        "security": [
-          {
-            "apiKeyBearer": []
-          }
-        ],
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/ObjectKey"
-          },
-          {
-            "$ref": "#/components/parameters/DraftID"
-          }
-        ],
-        "responses": {
-          "200": {
-            "$ref": "#/components/responses/Draft"
-          },
-          "400": {
-            "$ref": "#/components/responses/BadRecord"
-          },
-          "401": {
-            "$ref": "#/components/responses/Unauthorized"
-          },
-          "403": {
-            "$ref": "#/components/responses/RecordForbidden"
-          },
-          "404": {
-            "$ref": "#/components/responses/MissingRecord"
-          },
-          "405": {
-            "$ref": "#/components/responses/RecordMethodNotAllowed"
-          },
-          "409": {
-            "$ref": "#/components/responses/RecordConflict"
-          },
-          "503": {
-            "$ref": "#/components/responses/RecordUnavailable"
-          }
-        }
-      },
-      "patch": {
-        "operationId": "patchDraft",
-        "summary": "Apply changes to a draft",
-        "description": "Supply the current draft revision. After reviewing a related version conflict, supply the current related record version in the same patch. Use empty values objects if no additional values are being assigned. Accepted changes return the updated draft. Invalid submitted values return 400 with field issues and leave all values and the revision unchanged. Unassigned required fields can remain empty until Save. This operation rejects the Idempotency-Key header. Required data scopes: records:read and records:write.",
-        "security": [
-          {
-            "apiKeyBearer": []
-          }
-        ],
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/ObjectKey"
-          },
-          {
-            "$ref": "#/components/parameters/DraftID"
-          }
-        ],
-        "responses": {
-          "200": {
-            "$ref": "#/components/responses/Draft"
-          },
-          "400": {
-            "$ref": "#/components/responses/BadRecord"
-          },
-          "401": {
-            "$ref": "#/components/responses/Unauthorized"
-          },
-          "403": {
-            "$ref": "#/components/responses/RecordForbidden"
-          },
-          "404": {
-            "$ref": "#/components/responses/MissingRecord"
-          },
-          "405": {
-            "$ref": "#/components/responses/RecordMethodNotAllowed"
-          },
-          "409": {
-            "$ref": "#/components/responses/RecordConflict"
-          },
-          "413": {
-            "$ref": "#/components/responses/RequestTooLarge"
-          },
-          "415": {
-            "$ref": "#/components/responses/UnsupportedMediaType"
-          },
-          "503": {
-            "$ref": "#/components/responses/RecordUnavailable"
-          }
-        },
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/PatchDraft"
-              }
-            }
-          }
-        }
-      },
-      "delete": {
-        "operationId": "discardDraft",
-        "summary": "Discard a draft",
-        "description": "Supply the current draft revision. Discarding the editable graph creates no business records. This operation rejects the Idempotency-Key header. Required data scopes: records:write.",
-        "security": [
-          {
-            "apiKeyBearer": []
-          }
-        ],
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/ObjectKey"
-          },
-          {
-            "$ref": "#/components/parameters/DraftID"
-          },
-          {
-            "$ref": "#/components/parameters/DraftRevision"
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": "Draft discarded."
-          },
-          "400": {
-            "$ref": "#/components/responses/BadRecord"
-          },
-          "401": {
-            "$ref": "#/components/responses/Unauthorized"
-          },
-          "403": {
-            "$ref": "#/components/responses/RecordForbidden"
-          },
-          "404": {
-            "$ref": "#/components/responses/MissingRecord"
-          },
-          "405": {
-            "$ref": "#/components/responses/RecordMethodNotAllowed"
-          },
-          "409": {
-            "$ref": "#/components/responses/RecordConflict"
-          },
-          "503": {
-            "$ref": "#/components/responses/RecordUnavailable"
-          }
-        }
-      }
-    },
-    "/api/v1/records/{object}/drafts/{id}/save": {
-      "post": {
-        "operationId": "saveDraft",
-        "summary": "Save a draft graph",
-        "description": "Supply the current draft revision. A successful save creates the graph atomically. Retry the same draft ID and revision after a lost response to recover the result without creating the graph again. This operation rejects the Idempotency-Key header. Required data scopes: records:read and records:write.",
-        "security": [
-          {
-            "apiKeyBearer": []
-          }
-        ],
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/ObjectKey"
-          },
-          {
-            "$ref": "#/components/parameters/DraftID"
-          }
-        ],
-        "responses": {
-          "201": {
-            "$ref": "#/components/responses/Record"
-          },
-          "400": {
-            "$ref": "#/components/responses/BadRecord"
-          },
-          "401": {
-            "$ref": "#/components/responses/Unauthorized"
-          },
-          "403": {
-            "$ref": "#/components/responses/RecordForbidden"
-          },
-          "404": {
-            "$ref": "#/components/responses/MissingRecord"
-          },
-          "405": {
-            "$ref": "#/components/responses/RecordMethodNotAllowed"
-          },
-          "409": {
-            "$ref": "#/components/responses/RecordConflict"
-          },
-          "413": {
-            "$ref": "#/components/responses/RequestTooLarge"
-          },
-          "415": {
-            "$ref": "#/components/responses/UnsupportedMediaType"
-          },
-          "503": {
-            "$ref": "#/components/responses/RecordUnavailable"
-          }
-        },
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/SaveDraft"
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/v1/records/{object}/{id}": {
       "get": {
         "operationId": "getRecord",
@@ -440,7 +179,7 @@
       },
       "patch": {
         "operationId": "updateRecord",
-        "summary": "Update a record and create related drafts atomically",
+        "summary": "Update a record and create related records atomically",
         "description": "Required data scopes: records:read and records:write.",
         "security": [
           {
@@ -935,7 +674,7 @@
       "post": {
         "operationId": "queryRecords",
         "summary": "Read or count a page of matching records",
-        "description": "Requires records:read. Selecting relation candidates and reading a private draft source also require records:write.",
+        "description": "Requires records:read. Selecting relation candidates also requires records:write.",
         "security": [
           {
             "apiKeyBearer": []
@@ -2189,6 +1928,68 @@
         },
         "x-integration-only": true
       }
+    },
+    "/api/v1/records/{object}/{id}/lifecycle-preview": {
+      "post": {
+        "operationId": "previewRecordLifecycle",
+        "summary": "Count records affected by a lifecycle command",
+        "description": "Authorizes and validates a single root and all descendants, then rolls back. Counts include the root. No reservation is made.",
+        "security": [
+          {
+            "apiKeyBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ObjectKey"
+          },
+          {
+            "$ref": "#/components/parameters/RecordID"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LifecyclePreviewRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "400": {
+            "$ref": "#/components/responses/BadRecord"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/RecordForbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/MissingRecord"
+          },
+          "405": {
+            "$ref": "#/components/responses/RecordMethodNotAllowed"
+          },
+          "413": {
+            "$ref": "#/components/responses/RequestTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "503": {
+            "$ref": "#/components/responses/RecordUnavailable"
+          },
+          "409": {
+            "$ref": "#/components/responses/RecordConflict"
+          },
+          "200": {
+            "$ref": "#/components/responses/LifecyclePreview"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -2250,7 +2051,9 @@
               "UNSUPPORTED_MEDIA_TYPE",
               "RECORDS_UNAVAILABLE",
               "RECORD_RESTORE_UNIQUE_CONFLICT",
-              "RECORD_IN_USE"
+              "RECORD_IN_USE",
+              "CASCADE_LIMIT",
+              "QUERY_ROW_TOO_LARGE"
             ]
           },
           "message": {
@@ -2261,6 +2064,10 @@
             "items": {
               "$ref": "#/components/schemas/FieldIssue"
             }
+          },
+          "action": {
+            "type": "string",
+            "description": "The rejected record operation, for example update, merge or restore."
           }
         }
       },
@@ -2329,84 +2136,6 @@
           }
         ]
       },
-      "Draft": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "id",
-          "revision",
-          "values"
-        ],
-        "properties": {
-          "id": {
-            "$ref": "#/components/schemas/RecordId"
-          },
-          "revision": {
-            "$ref": "#/components/schemas/DraftRevision"
-          },
-          "values": {
-            "$ref": "#/components/schemas/RecordValues"
-          },
-          "related": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/RelatedRecord"
-            }
-          },
-          "conflicts": {
-            "type": "array",
-            "description": "Versions of related records that changed while this draft was open.",
-            "items": {
-              "$ref": "#/components/schemas/DraftVersionConflict"
-            }
-          },
-          "issues": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/FieldIssue"
-            }
-          },
-          "ruleStates": {
-            "type": "object",
-            "additionalProperties": {
-              "$ref": "#/components/schemas/RuleState"
-            }
-          },
-          "preview": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/DraftPreview"
-            },
-            "readOnly": true,
-            "description": "Readable effective draft values by object and node ID. Never submit preview as a patch."
-          }
-        }
-      },
-      "DraftVersionConflict": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "object",
-          "id",
-          "expectedVersion",
-          "currentVersion"
-        ],
-        "properties": {
-          "object": {
-            "type": "string",
-            "description": "The published object key."
-          },
-          "id": {
-            "$ref": "#/components/schemas/RecordId"
-          },
-          "expectedVersion": {
-            "$ref": "#/components/schemas/RecordVersion"
-          },
-          "currentVersion": {
-            "$ref": "#/components/schemas/RecordVersion"
-          }
-        }
-      },
       "RecordPage": {
         "type": "object",
         "additionalProperties": false,
@@ -2454,7 +2183,7 @@
           },
           "version": {
             "$ref": "#/components/schemas/RecordVersion",
-            "description": "The current version of an existing edited node. Omit for a new draft."
+            "description": "The current version of an existing edited node. Omit for a new node."
           }
         }
       },
@@ -2575,58 +2304,28 @@
           "params": {
             "type": "object",
             "additionalProperties": true
-          }
-        }
-      },
-      "DraftRevision": {
-        "type": "integer",
-        "format": "int64",
-        "minimum": 1,
-        "description": "Revision of this editable graph. Saved records have their own versions."
-      },
-      "PatchDraft": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "revision",
-          "values"
-        ],
-        "properties": {
-          "revision": {
-            "$ref": "#/components/schemas/DraftRevision"
           },
-          "values": {
-            "$ref": "#/components/schemas/RecordValues",
-            "description": "Root field changes. Omitted values remain unchanged. An explicit null submits a value to clear."
-          },
-          "related": {
+          "causedBy": {
             "type": "array",
+            "description": "Submitted changes associated with this issue, when known and visible.",
             "items": {
-              "$ref": "#/components/schemas/RelatedRecord"
-            },
-            "maxItems": 127,
-            "description": "Changes to individual related nodes. Use their stable IDs. Include the business record version when first attaching a saved node. Later patches can omit its version or repeat the same one. Omit the version for new nodes."
-          },
-          "removeRelated": {
-            "type": "array",
-            "maxItems": 127,
-            "uniqueItems": true,
-            "items": {
-              "$ref": "#/components/schemas/RecordId"
-            },
-            "description": "IDs of previously attached nodes to remove from the editable graph. This does not delete a saved business record."
-          }
-        }
-      },
-      "SaveDraft": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "revision"
-        ],
-        "properties": {
-          "revision": {
-            "$ref": "#/components/schemas/DraftRevision"
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "object": {
+                  "type": "string"
+                },
+                "id": {
+                  "type": "string"
+                },
+                "field": {
+                  "type": "string"
+                },
+                "action": {
+                  "type": "string"
+                }
+              }
+            }
           }
         }
       },
@@ -2766,7 +2465,7 @@
                     "required": [
                       "source"
                     ],
-                    "description": "Resolve an operand from the stored record or draft identified by the top-level source."
+                    "description": "Resolve an operand from the stored record identified by the top-level source."
                   }
                 ]
               }
@@ -2865,7 +2564,7 @@
                     "required": [
                       "source"
                     ],
-                    "description": "Read a collection from the stored record or draft identified by source."
+                    "description": "Read a collection from the stored record identified by source."
                   }
                 ],
                 "description": "Collection of literals or a collection field on the candidate or source."
@@ -3045,8 +2744,7 @@
             },
             "source": {
               "object": "LineItem",
-              "id": "439d64f1-2432-4453-a3ba-911d5c9ca0cc",
-              "draftRevision": 3
+              "id": "439d64f1-2432-4453-a3ba-911d5c9ca0cc"
             },
             "sort": [
               {
@@ -3149,16 +2847,13 @@
           },
           "id": {
             "$ref": "#/components/schemas/RecordId"
-          },
-          "draftRevision": {
-            "$ref": "#/components/schemas/DraftRevision"
           }
         },
         "required": [
           "object",
           "id"
         ],
-        "description": "Identify a stored record, or supply draftRevision to read that exact revision of the caller's private draft. Never submit card values."
+        "description": "Identify a saved record. Never submit card values."
       },
       "QueryExpression": {
         "type": "string",
@@ -3786,27 +3481,6 @@
               "expr": "ABS([$source.limit] - [used])"
             }
           }
-        ]
-      },
-      "DraftPreview": {
-        "type": "object",
-        "additionalProperties": false,
-        "properties": {
-          "object": {
-            "type": "string",
-            "minLength": 1
-          },
-          "id": {
-            "$ref": "#/components/schemas/RecordId"
-          },
-          "values": {
-            "$ref": "#/components/schemas/RecordValues"
-          }
-        },
-        "required": [
-          "object",
-          "id",
-          "values"
         ]
       },
       "TrashedRow": {
@@ -4714,19 +4388,19 @@
         "properties": {
           "target": {
             "$ref": "#/components/schemas/VersionedID",
-            "description": "The active record to retain."
+            "description": "Earlier record by createdAt, breaking ties by UUID. A preview with no edits orders the pair. Confirmation requires that order."
           },
           "source": {
             "$ref": "#/components/schemas/VersionedID",
-            "description": "The distinct active or trashed record to merge. A trashed source must have no remaining incoming links to transfer."
+            "description": "Later card to remove permanently. At most one record may be in the trash. A deletion cascade must be restored separately."
           },
           "values": {
             "$ref": "#/components/schemas/RecordValues",
-            "description": "Target edits using writable record attributes, excluding inverse relations. Required and nonempty for a source already in the trash."
+            "description": "Complete patch of writable survivor attributes, excluding inverse relations. Omit to use suggestedValues. Send {} to retain all target values."
           },
           "confirm": {
             "type": "boolean",
-            "description": "False previews the current records and incoming links. True commits the merge at the supplied versions."
+            "description": "False previews and rolls back. True applies the chosen patch, redirects incoming links, restores the target if necessary and permanently removes the source without cascading."
           }
         },
         "required": [
@@ -4747,8 +4421,21 @@
             "$ref": "#/components/schemas/Record",
             "description": "Source snapshot before the merge."
           },
+          "suggestedValues": {
+            "$ref": "#/components/schemas/RecordValues",
+            "description": "Proposed patch to fill empty writable fields from nonempty values on the source. False and zero are nonempty."
+          },
+          "targetWasTrashed": {
+            "type": "boolean",
+            "description": "Confirmation reactivates this older card."
+          },
+          "sourceWasTrashed": {
+            "type": "boolean",
+            "description": "The duplicate was in the trash before this operation."
+          },
           "linked": {
             "type": "integer",
+            "description": "Number of distinct redirected owners including any in the trash.",
             "minimum": 0
           },
           "applied": {
@@ -4758,6 +4445,9 @@
         "required": [
           "target",
           "source",
+          "suggestedValues",
+          "targetWasTrashed",
+          "sourceWasTrashed",
           "linked",
           "applied"
         ]
@@ -4771,6 +4461,48 @@
         "properties": {
           "conflictId": {
             "$ref": "#/components/schemas/RecordId"
+          }
+        }
+      },
+      "LifecyclePreviewRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "action",
+          "version"
+        ],
+        "properties": {
+          "action": {
+            "enum": [
+              "archive",
+              "delete",
+              "restore"
+            ]
+          },
+          "version": {
+            "$ref": "#/components/schemas/RecordVersion"
+          }
+        }
+      },
+      "LifecyclePreview": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "total",
+          "counts"
+        ],
+        "properties": {
+          "total": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2048
+          },
+          "counts": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "integer",
+              "minimum": 1
+            }
           }
         }
       }
@@ -4902,7 +4634,7 @@
         }
       },
       "RecordConflict": {
-        "description": "The supplied record version or draft revision is stale, an identity or idempotency key conflicts, or a concurrent change prevents this operation.",
+        "description": "The supplied record version is stale, an identity or idempotency key conflicts, or a concurrent change prevents this operation.",
         "content": {
           "application/json": {
             "schema": {
@@ -4947,16 +4679,6 @@
           "application/json": {
             "schema": {
               "$ref": "#/components/schemas/Record"
-            }
-          }
-        }
-      },
-      "Draft": {
-        "description": "The current editable graph, its revision and any field issues returned for this draft.",
-        "content": {
-          "application/json": {
-            "schema": {
-              "$ref": "#/components/schemas/Draft"
             }
           }
         }
@@ -5255,6 +4977,16 @@
             }
           }
         }
+      },
+      "LifecyclePreview": {
+        "description": "Visible affected records grouped by object.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/LifecyclePreview"
+            }
+          }
+        }
       }
     },
     "parameters": {
@@ -5336,36 +5068,6 @@
         "in": "header",
         "required": false,
         "description": "Use a distinct key for each mutation. A matching retry by the same actor returns the original status and response while its authorization and published schema remain valid. Reusing the key for a different command returns 409. Failed mutations do not consume the key.",
-        "schema": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 128,
-          "pattern": "^[ -~]+$"
-        }
-      },
-      "DraftID": {
-        "name": "id",
-        "in": "path",
-        "required": true,
-        "schema": {
-          "$ref": "#/components/schemas/RecordId"
-        },
-        "description": "The UUID of the server-side draft."
-      },
-      "DraftRevision": {
-        "name": "revision",
-        "in": "query",
-        "required": true,
-        "schema": {
-          "$ref": "#/components/schemas/DraftRevision"
-        },
-        "description": "The last observed revision of this draft."
-      },
-      "DraftOpenKey": {
-        "name": "Idempotency-Key",
-        "in": "header",
-        "required": false,
-        "description": "Optional key for opening a draft. Retry the same opening request with this key to recover its draft ID.",
         "schema": {
           "type": "string",
           "minLength": 1,

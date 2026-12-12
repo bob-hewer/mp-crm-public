@@ -13,7 +13,7 @@ import (
 )
 
 type Backend interface {
-	ProjectDraft(context.Context, access.Principal, records.Node, []records.Node) (records.DraftProjection, error)
+	ProjectDraft(context.Context, access.Principal, records.Node, []records.Node, map[records.Ref]map[string]any) (records.DraftProjection, error)
 	InspectDraft(context.Context, access.Principal, records.Node, []records.Node) ([]records.DraftVersionConflict, error)
 	CanOpenDraft(context.Context, access.Principal, string) error
 	PreviewDraft(context.Context, access.Principal, records.Node, []records.Node, map[records.Ref]map[string]any) ([]records.FieldError, error)
@@ -30,6 +30,17 @@ func NewService(cache Store, backend Backend) *Service { return &Service{cache, 
 func view(s Snapshot) records.DraftView {
 	return records.DraftView{ID: s.ID, Revision: s.Revision, Values: s.Root.Values, Related: s.Related}
 }
+
+// Reject versioned nodes even in previously cached forms. Linking to a
+// saved ID is an assignment on the new node, not an edit of the target.
+func newNodesOnly(nodes []records.Node) error {
+	for _, n := range nodes {
+		if n.Version != 0 {
+			return records.ErrInvalid
+		}
+	}
+	return nil
+}
 func (s *Service) Open(ctx context.Context, p access.Principal, object, key string) (records.DraftView, error) {
 	if err := s.backend.CanOpenDraft(ctx, p, object); err != nil {
 		return records.DraftView{}, err
@@ -39,7 +50,7 @@ func (s *Service) Open(ctx context.Context, p access.Principal, object, key stri
 		return records.DraftView{}, err
 	}
 	result := view(state)
-	result.DraftProjection, err = s.backend.ProjectDraft(ctx, p, state.Root, state.Related)
+	result.DraftProjection, err = s.backend.ProjectDraft(ctx, p, state.Root, state.Related, nil)
 	return result, err
 }
 
@@ -58,6 +69,9 @@ func (s *Service) read(ctx context.Context, p access.Principal, ref records.Ref,
 	if err != nil {
 		return records.DraftView{}, err
 	}
+	if err = newNodesOnly(state.Related); err != nil {
+		return records.DraftView{}, err
+	}
 	conflicts, err := s.backend.InspectDraft(ctx, p, state.Root, state.Related)
 	if err != nil {
 		return records.DraftView{}, err
@@ -65,7 +79,7 @@ func (s *Service) read(ctx context.Context, p access.Principal, ref records.Ref,
 	result := view(state)
 	result.Conflicts = conflicts
 	if project && len(conflicts) == 0 {
-		result.DraftProjection, err = s.backend.ProjectDraft(ctx, p, state.Root, state.Related)
+		result.DraftProjection, err = s.backend.ProjectDraft(ctx, p, state.Root, state.Related, nil)
 	}
 	return result, err
 }
@@ -80,6 +94,9 @@ func (s *Service) Patch(ctx context.Context, p access.Principal, ref records.Ref
 	}
 	candidate, prepared, err := PreparePatch(state, delta)
 	if err != nil {
+		return records.DraftView{}, err
+	}
+	if err = newNodesOnly(candidate.Related); err != nil {
 		return records.DraftView{}, err
 	}
 	selected := map[records.Ref]map[string]any{ref: delta.Values}
@@ -98,9 +115,21 @@ func (s *Service) Patch(ctx context.Context, p access.Principal, ref records.Ref
 		return records.DraftView{}, errors.Join(errs...)
 	}
 	result := view(candidate)
-	result.DraftProjection, err = s.backend.ProjectDraft(ctx, p, candidate.Root, candidate.Related)
+	result.DraftProjection, err = s.backend.ProjectDraft(ctx, p, candidate.Root, candidate.Related, selected)
 	if err != nil {
 		return records.DraftView{}, err
+	}
+	// Refuse a range violation caused by this blur before advancing the
+	// accepted revision. Existing issues elsewhere stay in the projection.
+	var overflows []error
+	for i := range result.Issues {
+		problem := &result.Issues[i]
+		if problem.Code == "calculation_overflow" && len(problem.CausedBy) > 0 {
+			overflows = append(overflows, problem)
+		}
+	}
+	if len(overflows) > 0 {
+		return records.DraftView{}, errors.Join(overflows...)
 	}
 	if err := s.cache.CommitPatch(ctx, owner, prepared); err != nil {
 		return records.DraftView{}, err
@@ -122,6 +151,9 @@ func (s *Service) Save(ctx context.Context, p access.Principal, ref records.Ref,
 		// that finds a committed receipt needs no surviving Redis state.
 		frozen, err = s.cache.BeginCommit(ctx, owner, ref, revision)
 		if err != nil {
+			return records.MutationResponse{}, err
+		}
+		if err = newNodesOnly(frozen.Related); err != nil {
 			return records.MutationResponse{}, err
 		}
 		row, err := tx.Create(ctx, p, ref.Object, records.Change{ID: ref.ID, Values: frozen.Root.Values, Related: frozen.Related})

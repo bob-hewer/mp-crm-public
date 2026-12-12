@@ -85,7 +85,7 @@ func (r *RecordRepository) ChangeLink(ctx context.Context, p iam.Principal, obje
 				return err
 			}
 		}
-		row, err = t.read(anchor)
+		row, err = t.readRecord(anchor, true)
 		return err
 	})
 	if err != nil {

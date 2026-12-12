@@ -38,8 +38,41 @@ type Route struct {
 // IntegrationOnly excludes commands that require an API key from the browser router.
 func (r Route) IntegrationOnly() bool { return r.operation == "upsert" }
 
-// BrowserOnly keeps administrative conflict review off the key-authenticated API.
-func (r Route) BrowserOnly() bool { return r.operation == "conflicts" || r.operation == "resolve" }
+// BrowserOnly keeps private form state and administrative conflict review off the key-authenticated API.
+func (r Route) BrowserOnly() bool {
+	return r.draft || r.operation == "conflicts" || r.operation == "resolve"
+}
+
+// Action identifies the rejected request without exposing a path or any values.
+// The same record operation has the same name on both transports.
+func (r Route) Action(method string) string {
+	switch {
+	case r.operation != "":
+		return r.operation
+	case r.saveDraft:
+		return "save_draft"
+	case r.draft:
+		return "draft_" + strings.ToLower(method)
+	case r.query:
+		return "query"
+	case r.search:
+		return "search"
+	case r.schema:
+		return "schema"
+	case r.functions:
+		return "functions"
+	case r.views || r.viewPreferences:
+		return "views"
+	case method == "GET":
+		return "read"
+	case method == "POST":
+		return "create"
+	case method == "DELETE" && r.Field == "":
+		return "delete"
+	default:
+		return "update"
+	}
+}
 
 var fieldKey = regexp.MustCompile(`^[a-z][A-Za-z0-9]{0,127}$`)
 
@@ -214,14 +247,8 @@ func (h *Handler) Execute(w http.ResponseWriter, r *http.Request, p iam.Principa
 	if err != nil {
 		return Result{}, err
 	}
-	action := "update"
-	if r.Method == "POST" {
-		action = "create"
-	} else if r.Method == "DELETE" && route.Field == "" {
-		action = "delete"
-	}
 	replay := records.ReplayCommand{
-		Key: keys[0], Object: route.Object, Action: action,
+		Key: keys[0], Object: route.Object, Action: route.Action(r.Method),
 		ReadRequired: r.Method != "DELETE" || route.Field != "",
 		Fingerprint:  sha256.Sum256(request),
 	}
@@ -418,6 +445,8 @@ func Failure(err error) Problem {
 		return Problem{Status: 409, Code: "IDEMPOTENCY_KEY_CONFLICT", Message: "The idempotency key belongs to a different command."}
 	case errors.Is(err, records.ErrRestoreUnique):
 		return Problem{Status: 409, Code: "RECORD_RESTORE_UNIQUE_CONFLICT", Message: "A unique value would be duplicated by this restoration."}
+	case errors.Is(err, records.ErrCascadeLimit):
+		return Problem{Status: 409, Code: "CASCADE_LIMIT", Message: "More than 2048 records would change. Split the operation."}
 	case errors.Is(err, records.ErrInUse):
 		return Problem{Status: 409, Code: "RECORD_IN_USE", Message: "The record still has required dependencies."}
 	case errors.Is(err, records.ErrConflict):

@@ -24,6 +24,8 @@ func matchOperations(route Route, parts []string) (Route, bool) {
 		}
 	case len(parts) == 3 && parts[1] == "bulk" && records.ValidID(parts[2]):
 		route.operation, route.ID, route.Methods = "status", parts[2], "GET"
+	case len(parts) == 3 && parts[2] == "lifecycle-preview" && records.ValidID(parts[1]):
+		route.operation, route.ID = "lifecycle-preview", parts[1]
 	case len(parts) == 3 && parts[2] == "archive" && records.ValidID(parts[1]):
 		route.operation, route.ID = "archive", parts[1]
 	case len(parts) == 3 && parts[1] == "trash" && parts[2] == "empty":
@@ -64,6 +66,18 @@ func (h *Handler) recordOperation(w http.ResponseWriter, r *http.Request, p iam.
 	switch path.operation {
 	case "conflicts", "resolve":
 		return h.conflicts(ctx, p, path, q, m)
+	case "lifecycle-preview":
+		repo, ok := h.Repository.(records.LifecyclePreviewer)
+		if !ok {
+			return Result{}, records.ErrUnavailable
+		}
+		version, ok := parseVersion(m["version"])
+		action, _ := m["action"].(string)
+		if !ok || len(m) != 2 || action == "" {
+			return Result{}, records.ErrInvalid
+		}
+		v, err := repo.PreviewLifecycle(ctx, p, path.Object, path.ID, action, version)
+		return Result{200, v}, err
 	case "duplicates":
 		return h.duplicates(ctx, p, path.Object, m)
 	case "merge":

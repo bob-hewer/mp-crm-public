@@ -301,26 +301,26 @@ func checkMergeCommand(t *testing.T, client recordHTTPFixture) {
 	path := client.recordsPath(object)
 	var target, source, link records.Row
 	client.call("POST", path, body{"values": body{"name": "Target"}}, 201, &target)
-	client.call("POST", path, body{"values": body{"name": "Source"}}, 201, &source)
+	client.call("POST", path, body{"values": body{"name": "Source", "memo": "Only on source"}}, 201, &source)
 	client.call("POST", client.recordsPath("BatchLink"), body{"values": body{"name": "Link", "itemId": source.ID}}, 201, &link)
 	source = client.get(object, source.ID)
 	target = client.get(object, target.ID)
 	cmd := body{"target": body{"id": target.ID, "version": target.Version}, "source": body{"id": source.ID, "version": source.Version}, "confirm": false}
 	var preview, result records.MergeResult
 	client.call("POST", path+"/merge", cmd, 200, &preview)
-	if preview.Applied || preview.Target.ID != target.ID || preview.Source.ID != source.ID || preview.Linked != 1 {
+	if preview.SuggestedValues["memo"] != "Only on source" || preview.Applied || preview.Target.ID != target.ID || preview.Source.ID != source.ID || preview.Linked != 1 {
 		t.Fatal(preview)
 	}
 	if got := client.get("BatchLink", link.ID); got.Values["itemId"] != source.ID || got.Version != link.Version {
 		t.Fatal(got)
 	}
-	cmd["values"] = body{"name": "Consolidated"}
+	cmd["values"] = body{"name": "Consolidated", "memo": preview.SuggestedValues["memo"]}
 	cmd["confirm"] = true
 	cmd["target"] = body{"id": target.ID, "version": target.Version + 1}
 	client.call("POST", path+"/merge", cmd, 409, nil)
 	cmd["target"] = body{"id": target.ID, "version": target.Version}
 	client.call("POST", path+"/merge", cmd, 200, &result)
-	if !result.Applied || result.Linked != 1 || result.Source.ID != source.ID || result.Target.ID != target.ID || result.Target.Values["name"] != "Consolidated" {
+	if !result.Applied || result.Linked != 1 || result.Source.ID != source.ID || result.Target.ID != target.ID || result.Target.Values["name"] != "Consolidated" || result.Target.Values["memo"] != "Only on source" {
 		t.Fatal(result)
 	}
 	if got := client.get("BatchLink", link.ID); got.Values["itemId"] != target.ID || got.Version <= link.Version {
@@ -328,17 +328,6 @@ func checkMergeCommand(t *testing.T, client recordHTTPFixture) {
 	}
 	client.call("GET", path+"/"+source.ID, nil, 404, nil)
 	if client.key == "" {
-		var archived records.TrashedRow
-		client.call("GET", path+"/trash/"+source.ID, nil, 200, &archived)
-		cmd["target"] = body{"id": target.ID, "version": result.Target.Version}
-		cmd["source"] = body{"id": source.ID, "version": archived.Version}
-		delete(cmd, "values")
-		client.call("POST", path+"/merge", cmd, 400, nil)
-		cmd["values"] = body{"name": archived.Values["name"]}
-		client.call("POST", path+"/merge", cmd, 200, &result)
-		if !result.Applied || result.Linked != 0 || result.Target.Values["name"] != source.Values["name"] {
-			t.Fatal(result)
-		}
-		client.call("GET", path+"/trash/"+source.ID, nil, 200, nil)
+		client.call("GET", path+"/trash/"+source.ID, nil, 404, nil)
 	}
 }

@@ -5,14 +5,15 @@ import (
 	"slices"
 
 	"github.com/jackc/pgx/v5"
+
 	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
 )
 
-// mergeLinks builds assignments only. The caller persists these nodes with the
-// survivor, before trashing the duplicate, so required links never go missing.
-// The graph rechecks versions, grants, dynamic rules and final uniqueness.
-func (t *recordTx) mergeLinks(object, sourceID, targetID string) (nodes []records.Node, err error) {
+// Group references by owning record. The graph updates active owners with
+// the survivor. Tombstones retain their lifecycle and move their stored links.
+func (t *recordTx) mergeLinks(object, sourceID, targetID string, plan *mergePlan) (nodes []records.Node, err error) {
+	plan.inactive = map[metadata.RelationBinding][]string{}
 	// Neither an inaccessible owner nor an inaccessible member may be named.
 	defer func() {
 		if errors.Is(err, records.ErrForbidden) || errors.Is(err, records.ErrNotFound) || errors.Is(err, records.ErrInvalid) {
@@ -30,7 +31,7 @@ func (t *recordTx) mergeLinks(object, sourceID, targetID string) (nodes []record
 	}
 	// Match recordGraph.prepare's reference budget. The full graph also counts
 	// any outgoing assignments on the survivor.
-	remaining := 2048
+	remaining := maxGraphReferences
 	targets := map[records.Ref]bool{}
 	for _, owner := range sortedKeys(t.defs.Objects) {
 		relations := t.defs.Objects[owner].Relations
@@ -46,18 +47,45 @@ func (t *recordTx) mergeLinks(object, sourceID, targetID string) (nodes []record
 			if binding.Reversed {
 				continue
 			}
-			versions, err := t.mergeLinkOwners(binding, sourceID)
+			versions, inactive, err := t.mergeLinkOwners(binding, sourceID)
 			if err != nil {
 				return nil, err
+			}
+			if len(versions)+len(inactive) > records.MaxRelated || slices.Contains(inactive, sourceID) || slices.Contains(inactive, targetID) {
+				return nil, records.ErrConflict
+			}
+			if len(versions)+len(inactive) == 0 {
+				continue
+			}
+			if binding.InverseField != "" {
+				for _, ref := range []records.Ref{source, target} {
+					visible, err := t.canAddressRelation(endpoint{ref, binding.InverseField})
+					if err != nil {
+						return nil, err
+					}
+					if !visible {
+						return nil, records.ErrConflict
+					}
+				}
+			}
+			if len(inactive) > 0 {
+				if err := t.checkInactiveOwners(binding, inactive); err != nil {
+					return nil, err
+				}
+				plan.inactive[binding] = inactive
+				remaining -= len(inactive)
+				if remaining < 0 {
+					return nil, records.ErrConflict
+				}
 			}
 			if len(versions) == 0 {
 				continue
 			}
-			if versions[sourceID] != 0 || versions[targetID] != 0 || len(versions) > records.MaxRelated {
+			if versions[sourceID] != 0 || versions[targetID] != 0 {
 				return nil, records.ErrConflict
 			}
 			ids := sortedKeys(versions)
-			if err := t.trackMergeOwners(graph, binding, source, target, ids, versions); err != nil {
+			if err := t.trackMergeOwners(graph, binding, target, ids, versions); err != nil {
 				return nil, err
 			}
 			var members map[string][]records.Ref
@@ -79,7 +107,9 @@ func (t *recordTx) mergeLinks(object, sourceID, targetID string) (nodes []record
 				if remaining < 0 {
 					return nil, records.ErrConflict
 				}
-				targets[source] = true
+				if !plan.sourceDeleted {
+					targets[source] = true
+				}
 				for _, member := range wanted {
 					targets[member] = true
 				}
@@ -99,23 +129,31 @@ func (t *recordTx) mergeLinks(object, sourceID, targetID string) (nodes []record
 }
 
 // Bound the reverse lookup even for a duplicate with millions of dependants.
-// Deleted owners keep their original links until a separate restore or purge.
-func (t *recordTx) mergeLinkOwners(binding metadata.RelationBinding, sourceID string) (map[string]int64, error) {
+func (t *recordTx) mergeLinkOwners(binding metadata.RelationBinding, sourceID string) (map[string]int64, []string, error) {
 	table, owner, member := relationStorage(binding)
-	stmt := "SELECT e." + owner + "::text,coalesce(l.version,0) FROM " + table + " e LEFT JOIN " + lifecycle + " l ON l.id=e." + owner +
-		" WHERE e." + member + "=$1 AND " + activeClause(binding.OwnerObject) + " LIMIT $2"
+	stmt := "SELECT e." + owner + "::text,coalesce(l.version,0),l.deleted_at IS NOT NULL FROM " + table + " e LEFT JOIN " + lifecycle + " l ON l.id=e." + owner +
+		" WHERE e." + member + "=$1 LIMIT $2"
 	rows, err := t.Query(t.ctx, stmt, sourceID, records.MaxRelated+1)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	versions := map[string]int64{}
+	var inactive []string
 	var id string
 	var version int64
-	_, err = pgx.ForEachRow(rows, []any{&id, &version}, func() error { versions[id] = version; return nil })
-	return versions, err
+	var deleted bool
+	_, err = pgx.ForEachRow(rows, []any{&id, &version, &deleted}, func() error {
+		if deleted {
+			inactive = append(inactive, id)
+		} else {
+			versions[id] = version
+		}
+		return nil
+	})
+	return versions, inactive, err
 }
 
-func (t *recordTx) trackMergeOwners(graph *records.Graph, binding metadata.RelationBinding, source, target records.Ref, ids []string, versions map[string]int64) error {
+func (t *recordTx) trackMergeOwners(graph *records.Graph, binding metadata.RelationBinding, target records.Ref, ids []string, versions map[string]int64) error {
 	owner, field := binding.OwnerObject, binding.OwnerField
 	if _, unique := t.uniqueFields[owner][field]; unique {
 		reverse := binding
@@ -126,17 +164,6 @@ func (t *recordTx) trackMergeOwners(graph *records.Graph, binding metadata.Relat
 		}
 		if len(occupied) > 0 {
 			return records.ErrConflict
-		}
-	}
-	if binding.InverseField != "" {
-		for _, ref := range []records.Ref{source, target} {
-			visible, err := t.canAddressRelation(endpoint{ref, binding.InverseField})
-			if err != nil {
-				return err
-			}
-			if !visible {
-				return records.ErrConflict
-			}
 		}
 	}
 	visible, err := t.readableTrackedRows(owner, ids)
@@ -164,6 +191,71 @@ func (t *recordTx) trackMergeOwners(graph *records.Graph, binding metadata.Relat
 			if _, err := graph.Track(owner, records.Row{ID: id, Version: versions[id]}); err != nil {
 				return err
 			}
+		}
+	}
+	return nil
+}
+
+// Tombstones are never attached as active graph nodes. Require read and
+// restore access in addition to the ordinary mutation grants for their FK.
+func (t *recordTx) checkInactiveOwners(b metadata.RelationBinding, ids []string) error {
+	object, key := b.OwnerObject, b.OwnerField
+	visible, err := t.readableTrackedRows(object, ids)
+	if err != nil {
+		return err
+	}
+	if len(visible) != len(ids) || !records.WritableField(t.cat, t.actor, object, key, false) {
+		return records.ErrConflict
+	}
+	for _, id := range ids {
+		if !t.relationIdentityVisible(object, key, visible[id]) {
+			return records.ErrConflict
+		}
+		ref := records.Ref{Object: object, ID: id}
+		if err := t.checkAccess(ref, "restore", nil); err != nil {
+			return err
+		}
+		if err := t.checkAccess(ref, "update", []string{key}); err != nil {
+			return err
+		}
+		if err := t.checkRelationMutation(endpoint{ref, key}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Move dormant references without restoring their owners or changing their
+// expiry. If both endpoints were already members, keep only the original.
+func (g *recordGraph) redirectInactive() error {
+	t := g.t
+	affected := map[string]map[string]bool{}
+	for b, ids := range g.merge.inactive {
+		table, owner, member := relationStorage(b)
+		args := []any{g.merge.source.ID, g.root.ID, ids}
+		where := " WHERE e." + member + "=$1 AND e." + owner + "=ANY($3::text[]::uuid[])"
+		if b.OwnerCardinality == "many" || b.OwnerCardinality == "parents" {
+			stmt := "DELETE FROM " + table + " e" + where + " AND EXISTS (SELECT FROM " + table + " keep WHERE keep." + owner + "=e." + owner + " AND keep." + member + "=$2)"
+			if _, err := t.Exec(t.ctx, stmt, args...); err != nil {
+				return err
+			}
+		}
+		if _, err := t.Exec(t.ctx, "UPDATE "+table+" e SET "+member+"=$2"+where, args...); err != nil {
+			return err
+		}
+		if err := t.checkInactiveOwners(b, ids); err != nil {
+			return err
+		}
+		for _, id := range ids {
+			if affected[b.OwnerObject] == nil {
+				affected[b.OwnerObject] = map[string]bool{}
+			}
+			affected[b.OwnerObject][id] = true
+		}
+	}
+	for _, object := range sortedKeys(affected) {
+		if err := t.bumpRecords(object, sortedKeys(affected[object])); err != nil {
+			return err
 		}
 	}
 	return nil

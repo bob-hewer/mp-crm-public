@@ -7,6 +7,7 @@ import (
 	"maps"
 	"slices"
 
+	"mpcrm/internal/core/metadata"
 	"mpcrm/internal/core/records"
 	"mpcrm/internal/core/schema"
 	"mpcrm/internal/iam"
@@ -30,16 +31,18 @@ type edge struct {
 // directions to the owning FK or edge table and verify each supplied endpoint
 // again against the final graph. No traversal commits intermediate rows.
 type recordGraph struct {
-	batchRoots []string
-	t          *recordTx
-	root       records.Ref
-	nodes      map[string]*plannedRecord
-	scopes     map[endpoint][]records.Ref
-	baselines  map[endpoint][]records.Ref
-	single     map[endpoint]records.Ref
-	edges      map[edge]bool
-	changed    map[records.Ref]bool
-	readable   map[records.Ref]bool
+	relationScopes relationScopes
+	merge          *mergePlan
+	batchRoots     []string
+	t              *recordTx
+	root           records.Ref
+	nodes          map[string]*plannedRecord
+	scopes         map[endpoint][]records.Ref
+	baselines      map[endpoint][]records.Ref
+	single         map[endpoint]records.Ref
+	edges          map[edge]bool
+	changed        map[records.Ref]bool
+	readable       map[records.Ref]bool
 }
 
 func (t *recordTx) newGraph(root records.Ref) *recordGraph {
@@ -51,15 +54,29 @@ func (t *recordTx) newGraph(root records.Ref) *recordGraph {
 }
 
 func (g *recordGraph) baseline(ep endpoint) ([]records.Ref, error) {
+	return g.readBaseline(ep, 0)
+}
+
+// Fetch at most one member beyond the command budget. An oversized
+// replacement is rejected before planning any writes, never truncated.
+func (g *recordGraph) readBaseline(ep endpoint, limit int) ([]records.Ref, error) {
 	if g.isNew(ep.anchor) {
 		return nil, nil
 	}
 	if members, known := g.baselines[ep]; known {
 		return members, nil
 	}
-	members, err := g.t.members(ep.anchor, ep.field)
+	b, ok := g.t.cat.RelationBinding(ep.anchor.Object, ep.field)
+	if !ok {
+		return nil, records.ErrInvalid
+	}
+	rows, err := g.t.readMembers([]string{ep.anchor.ID}, b, nil, limit)
+	members := rows[ep.anchor.ID]
 	if err != nil {
 		return nil, err
+	}
+	if limit > 0 && len(members) >= limit {
+		return nil, fieldIssue(ep, "relation_limit")
 	}
 	g.baselines[ep] = members
 	return members, nil
@@ -105,7 +122,10 @@ func (r *RecordRepository) save(ctx context.Context, p iam.Principal, root recor
 		if _, err := t.persistGraph(g); err != nil {
 			return err
 		}
-		result, err = t.read(root)
+		result, err = t.readRecord(root, cmd.Version > 0)
+		if err == nil {
+			t.attributeRuleIssues(&result, root, cmd.Values)
+		}
 		return err
 	})
 	if err != nil {
@@ -113,6 +133,8 @@ func (r *RecordRepository) save(ctx context.Context, p iam.Principal, root recor
 	}
 	return result, nil
 }
+
+const maxGraphReferences = 2048
 
 func (g *recordGraph) prepare(checkConnectivity bool, edits ...records.MembershipEdit) error {
 	neighbors := graphNeighbors{}
@@ -134,13 +156,25 @@ func (g *recordGraph) prepare(checkConnectivity bool, edits ...records.Membershi
 		node := g.nodes[id]
 		for _, key := range sortedKeys(node.data.Relations) {
 			wanted := node.data.Relations[key]
-			total += len(wanted)
-			if total > 2048 {
-				return records.ErrInvalid
-			}
 			ep := endpoint{node.ref, key}
+			budget := maxGraphReferences - total
+			if len(wanted) > budget {
+				return fieldIssue(ep, "relation_limit")
+			}
+			total += len(wanted)
 			g.scopes[ep] = wanted
-			before, err := g.baseline(ep)
+			// An explicit null also clears the physical FK when the target is
+			// in the trash. A collection replacement covers active members only.
+			if len(wanted) == 0 && !node.create {
+				b, _ := g.t.cat.RelationBinding(node.ref.Object, key)
+				if !b.Reversed && (b.OwnerCardinality == "one" || b.OwnerCardinality == "parent") {
+					if _, planned := g.single[ep]; !planned {
+						g.single[ep] = records.Ref{}
+					}
+					g.changed[node.ref] = true
+				}
+			}
+			before, err := g.readBaseline(ep, budget+1)
 			if err != nil {
 				return err
 			}
@@ -163,6 +197,10 @@ func (g *recordGraph) prepare(checkConnectivity bool, edits ...records.Membershi
 			}
 			for _, ref := range before {
 				if !after[ref] {
+					total++
+					if total > maxGraphReferences {
+						return fieldIssue(ep, "relation_limit")
+					}
 					targets[ref] = true
 					replacements = append(replacements, records.MembershipEdit{Anchor: node.ref, Field: key, Target: ref})
 				}
@@ -180,13 +218,16 @@ func (g *recordGraph) prepare(checkConnectivity bool, edits ...records.Membershi
 	if err := g.checkTargets(targets); err != nil {
 		return err
 	}
+	if err := g.loadRelationScopes(targets, true); err != nil {
+		return err
+	}
 	for _, e := range replacements {
 		if err := g.edit(endpoint{e.Anchor, e.Field}, e.Target, e.Add); err != nil {
 			return err
 		}
 	}
 	for _, e := range retained {
-		if err := g.t.checkRetainedInverse(endpoint{e.Anchor, e.Field}, e.Target); err != nil {
+		if err := g.t.checkOtherWith(g.relationScopes, endpoint{e.Anchor, e.Field}, e.Target, false); err != nil {
 			return err
 		}
 	}
@@ -253,7 +294,7 @@ func (g *recordGraph) edit(local endpoint, dst records.Ref, add bool) error {
 			return err
 		}
 		if !fresh {
-			if err := g.t.checkAccess(dst, act, []string{field}); err != nil {
+			if err := g.t.checkAccessWith(g.relationScopes, dst, act, []string{field}); err != nil {
 				return err
 			}
 		}
@@ -283,6 +324,7 @@ func (g *recordGraph) edit(local endpoint, dst records.Ref, add bool) error {
 }
 
 type relationPlan struct {
+	fks       map[metadata.RelationBinding][]endpoint
 	touched   map[endpoint]bool
 	deltas    membershipDeltas
 	submitted map[endpoint]endpoint
@@ -312,6 +354,16 @@ func (g *recordGraph) planRelations(edits ...records.MembershipEdit) (relationPl
 		}
 		deltas[ep][e.Target] = e.Add
 	}
+	fks := make(map[metadata.RelationBinding][]endpoint)
+	for _, ep := range sortedEndpoints(g.single) {
+		b, _ := g.t.cat.RelationBinding(ep.anchor.Object, ep.field)
+		fks[b] = append(fks[b], ep)
+	}
+	for binding, owners := range fks {
+		if err := g.loadFKBaselines(binding, owners); err != nil {
+			return relationPlan{}, err
+		}
+	}
 	submitted, err := g.planFKs(touched, deltas)
 	if err != nil {
 		return relationPlan{}, err
@@ -322,23 +374,34 @@ func (g *recordGraph) planRelations(edits ...records.MembershipEdit) (relationPl
 			touched[endpoint{pair.target, b.InverseField}] = true
 		}
 	}
-	return relationPlan{touched: touched, deltas: deltas, submitted: submitted}, nil
+	return relationPlan{fks: fks, touched: touched, deltas: deltas, submitted: submitted}, nil
 }
 
 func (g *recordGraph) writePlanned(edits ...records.MembershipEdit) error {
 	plan, err := g.planRelations(edits...)
+	if err == nil {
+		err = g.releaseTrashedOwners(plan)
+	}
 	if err != nil {
 		return err
 	}
 	t := g.t
+	if g.merge != nil && !g.merge.sourceDeleted {
+		if err := g.releaseMergeKeys(); err != nil {
+			return err
+		}
+	}
 	// Release exactly the FK columns this command is moving. Occupied FKs on
 	// unrelated rows remain protected by the database's unique constraint.
-	for ep := range g.single {
-		if g.isNew(ep.anchor) {
-			continue
-		}
-		if _, ok := t.uniqueFields[ep.anchor.Object][ep.field]; ok || t.compositeMember(ep.anchor.Object, ep.field, "") {
-			if err := g.writeFK(ep, records.Ref{}, plan.submitted[ep]); err != nil {
+	for b, owners := range plan.fks {
+		if _, ok := t.uniqueFields[b.OwnerObject][b.OwnerField]; ok || t.compositeMember(b.OwnerObject, b.OwnerField, "") {
+			var ids []string
+			for _, ep := range owners {
+				if !g.isNew(ep.anchor) {
+					ids = append(ids, ep.anchor.ID)
+				}
+			}
+			if err := t.clearFKs(b, ids); err != nil {
 				return err
 			}
 		}
@@ -346,12 +409,15 @@ func (g *recordGraph) writePlanned(edits ...records.MembershipEdit) error {
 	if err := g.writeRecords(); err != nil {
 		return err
 	}
-	for ep, next := range g.single {
-		if err := g.writeFK(ep, next, plan.submitted[ep]); err != nil {
+	for b, owners := range plan.fks {
+		if err := g.writeFKs(b, owners, plan.submitted); err != nil {
 			return err
 		}
 	}
 	if err := g.writeEdges(); err != nil {
+		return err
+	}
+	if err := g.loadRelationScopes(g.changed, false); err != nil {
 		return err
 	}
 	if err := g.authorizeResult(); err != nil {
@@ -362,6 +428,11 @@ func (g *recordGraph) writePlanned(edits ...records.MembershipEdit) error {
 	}
 	if err := g.verifyMembership(plan.deltas); err != nil {
 		return err
+	}
+	if g.merge != nil {
+		if err := g.finishMerge(plan.touched); err != nil {
+			return err
+		}
 	}
 	for _, node := range g.nodes {
 		if node.create {
@@ -384,7 +455,7 @@ func (g *recordGraph) writePlanned(edits ...records.MembershipEdit) error {
 			return err
 		}
 	}
-	return t.refreshComputations(g.changed)
+	return g.refreshComputations(plan.touched)
 }
 
 func (g *recordGraph) writeEdges() error {
@@ -428,6 +499,28 @@ func (g *recordGraph) explicitRemoval(deltas membershipDeltas, ep endpoint, memb
 	}
 	add, submitted := deltas[ep][member]
 	return submitted && !add
+}
+
+// Inverse replacements can discover many physical owners without a
+// submitted node for each. Read their old memberships in one query per FK.
+func (g *recordGraph) loadFKBaselines(b metadata.RelationBinding, owners []endpoint) error {
+	var ids []string
+	for _, ep := range owners {
+		if _, known := g.baselines[ep]; !known && !g.isNew(ep.anchor) {
+			ids = append(ids, ep.anchor.ID)
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	before, err := g.t.membersByAnchor(ids, b)
+	if err != nil {
+		return err
+	}
+	for _, id := range ids {
+		g.baselines[endpoint{records.Ref{Object: b.OwnerObject, ID: id}, b.OwnerField}] = before[id]
+	}
+	return nil
 }
 
 func (g *recordGraph) planFKs(touched map[endpoint]bool, deltas membershipDeltas) (map[endpoint]endpoint, error) {
@@ -565,7 +658,58 @@ func (t *recordTx) endpointMembers(ep endpoint) ([]records.Ref, error) {
 }
 
 func (t *recordTx) checkRequiredEndpoints(touched map[endpoint]bool) error {
-	return t.checkRequiredRelations(touched, t.endpointMembers, t.canAddressRelation)
+	if len(touched) < 2 {
+		return t.checkRequiredRelations(touched, t.endpointMembers, t.canAddressRelation)
+	}
+	// A single inverse clear can leave many mandatory owners empty. Batch
+	// both the membership check and the independent diagnostic visibility.
+	groups := map[metadata.RelationBinding][]endpoint{}
+	for ep := range touched {
+		if !records.UnconditionallyRequired(t.defs.Objects[ep.anchor.Object].Fields[ep.field]) {
+			continue
+		}
+		b, ok := t.cat.RelationBinding(ep.anchor.Object, ep.field)
+		if !ok {
+			return records.ErrInvalid
+		}
+		groups[b] = append(groups[b], ep)
+	}
+	if len(groups) == 0 {
+		return nil
+	}
+	members := map[endpoint][]records.Ref{}
+	visible := map[endpoint]bool{}
+	for b, endpoints := range groups {
+		ids := make([]string, len(endpoints))
+		for i, ep := range endpoints {
+			ids[i] = ep.anchor.ID
+		}
+		current, err := t.membersByAnchor(ids, b)
+		if err != nil {
+			return err
+		}
+		missing := ids[:0]
+		for _, ep := range endpoints {
+			members[ep] = current[ep.anchor.ID]
+			if len(members[ep]) == 0 {
+				missing = append(missing, ep.anchor.ID)
+			}
+		}
+		if len(missing) == 0 {
+			continue
+		}
+		object, field := endpoints[0].anchor.Object, endpoints[0].field
+		scopes, err := t.readableTrackedRows(object, missing)
+		if err != nil {
+			return err
+		}
+		for id, mask := range scopes {
+			visible[endpoint{records.Ref{Object: object, ID: id}, field}] = t.relationIdentityVisible(object, field, mask)
+		}
+	}
+	return t.checkRequiredRelations(touched,
+		func(ep endpoint) ([]records.Ref, error) { return members[ep], nil },
+		func(ep endpoint) (bool, error) { return visible[ep], nil })
 }
 
 func (t *recordTx) canAddressRelation(ep endpoint) (bool, error) {

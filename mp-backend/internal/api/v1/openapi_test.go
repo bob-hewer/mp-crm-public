@@ -82,6 +82,7 @@ func TestOpenAPIDescribesEveryPublicOperation(t *testing.T) {
 		collection + "/trash/{id}":             {"get": {"200", "TrashedRow", ""}},
 		collection + "/trash/{id}/restore":     {"post": {"200", "Record", "LifecycleCommand"}},
 		collection + "/trash/{id}/purge":       {"post": {"204", "", "PurgeCommand"}},
+		collection + "/{id}/lifecycle-preview": {"post": {"200", "LifecyclePreview", "LifecyclePreviewRequest"}},
 		collection + "/{id}/archive":           {"post": {"204", "", "LifecycleCommand"}},
 		collection + "/views":                  {"get": {"200", "ViewList", ""}, "post": {"201", "SavedView", "ViewSpec"}},
 		collection + "/views/{id}":             {"put": {"200", "SavedView", "ReplaceView"}, "delete": {"204", "", ""}},
@@ -92,11 +93,9 @@ func TestOpenAPIDescribesEveryPublicOperation(t *testing.T) {
 		"/api/v1/storage/{purpose}/{id}":       {"get": {"200", "FileBytes", ""}},
 		"/api/v1":                              {"get": {"200", "Version", ""}},
 		collection:                             {"get": {"200", "RecordPage", ""}, "post": {"201", "Record", "CreateRecord"}},
-		collection + "/drafts":                 {"post": {"201", "Draft", ""}},
-		collection + "/drafts/{id}":            {"get": {"200", "Draft", ""}, "patch": {"200", "Draft", "PatchDraft"}, "delete": {"204", "", ""}},
-		collection + "/drafts/{id}/save":       {"post": {"201", "Record", "SaveDraft"}},
-		collection + "/{id}":                   {"get": {"200", "Record", ""}, "patch": {"200", "Record", "UpdateRecord"}, "delete": {"204", "", ""}},
-		collection + "/{id}/relations/{field}": {"get": {"200", "Record", ""}, "put": {"200", "Record", "SetRelation"}, "delete": {"204", "", ""}},
+
+		collection + "/{id}":                                             {"get": {"200", "Record", ""}, "patch": {"200", "Record", "UpdateRecord"}, "delete": {"204", "", ""}},
+		collection + "/{id}/relations/{field}":                           {"get": {"200", "Record", ""}, "put": {"200", "Record", "SetRelation"}, "delete": {"204", "", ""}},
 		collection + "/{id}/relations/{field}/{targetObject}/{targetId}": {"put": {"200", "Record", ""}, "delete": {"204", "", ""}},
 	}
 	paths := objectAt(t, doc, "paths")
@@ -134,12 +133,9 @@ func TestOpenAPIDescribesEveryPublicOperation(t *testing.T) {
 		}
 	}
 	for path, methods := range map[string]map[string][]string{
-		collection + "/duplicates":       {"post": {"ObjectKey"}},
-		collection + "/merge":            {"post": {"ObjectKey"}},
-		collection + "/upsert":           {"post": {"ObjectKey", "IdempotencyKey"}},
-		collection + "/drafts":           {"post": {"ObjectKey", "DraftOpenKey"}},
-		collection + "/drafts/{id}":      {"get": {"ObjectKey", "DraftID"}, "patch": {"ObjectKey", "DraftID"}, "delete": {"ObjectKey", "DraftID", "DraftRevision"}},
-		collection + "/drafts/{id}/save": {"post": {"ObjectKey", "DraftID"}},
+		collection + "/duplicates": {"post": {"ObjectKey"}},
+		collection + "/merge":      {"post": {"ObjectKey"}},
+		collection + "/upsert":     {"post": {"ObjectKey", "IdempotencyKey"}},
 	} {
 		for method, names := range methods {
 			var expected []any
@@ -175,13 +171,13 @@ func TestOpenAPIDescribesEveryPublicOperation(t *testing.T) {
 		}
 	}
 	schemas := objectAt(t, doc, "components", "schemas")
-	for name, required := range map[string][]any{"DuplicateRequest": {"values"}, "DuplicateMatch": {"id", "version", "fields", "unique"}, "DuplicateMatches": {"items"}, "UpsertCommand": {"values"}, "MergeCommand": {"target", "source", "confirm"}, "MergeResult": {"target", "source", "linked", "applied"}, "Record": {"id", "version", "values"}, "Draft": {"id", "revision", "values"}, "DraftVersionConflict": {"object", "id", "expectedVersion", "currentVersion"}, "SaveDraft": {"revision"}, "PatchDraft": {"revision", "values"}, "RelatedRecord": {"id", "object", "values"}, "SetRelation": {"version", "values"}, "UpdateRecord": {"version", "values"}} {
+	for name, required := range map[string][]any{"DuplicateRequest": {"values"}, "DuplicateMatch": {"id", "version", "fields", "unique"}, "DuplicateMatches": {"items"}, "UpsertCommand": {"values"}, "MergeCommand": {"target", "source", "confirm"}, "MergeResult": {"target", "source", "suggestedValues", "targetWasTrashed", "sourceWasTrashed", "linked", "applied"}, "Record": {"id", "version", "values"}, "RelatedRecord": {"id", "object", "values"}, "SetRelation": {"version", "values"}, "UpdateRecord": {"version", "values"}} {
 		if s := objectAt(t, schemas, name); !reflect.DeepEqual(s["required"], required) || s["additionalProperties"] != false {
 			t.Errorf("wrong %s schema", name)
 		}
 	}
-	if conflict := objectAt(t, schemas, "Draft", "properties", "conflicts", "items"); conflict["$ref"] != "#/components/schemas/DraftVersionConflict" {
-		t.Errorf("Draft conflicts have the wrong schema: %v", conflict)
+	if _, ok := schemas["Draft"]; ok {
+		t.Fatal("form schema on public API")
 	}
 
 }
@@ -240,7 +236,7 @@ func TestOpenAPIQuerySources(t *testing.T) {
 		t.Fatal("missing query source")
 	}
 	props := objectAt(t, schemas, "QuerySource", "properties")
-	if len(props) != 3 || props["object"] == nil || props["id"] == nil || props["draftRevision"] == nil {
+	if len(props) != 2 || props["object"] == nil || props["id"] == nil || props["draftRevision"] != nil {
 		t.Fatal(props)
 	}
 	objectAt(t, doc, "paths", "/api/v1/records/{object}/query", "post", "responses", "409")
@@ -313,9 +309,9 @@ func TestOpenAPICardAndCandidateContracts(t *testing.T) {
 	schemas := objectAt(t, openAPI(t), "components", "schemas")
 	q := objectAt(t, schemas, "RecordQuery")
 	if !reflect.DeepEqual(objectAt(t, q, "dependentRequired")["candidateField"], []any{"source"}) {
-		t.Error("candidate field requires a record or draft source")
+		t.Error("candidate field requires a saved source")
 	}
-	for _, name := range []string{"Record", "Draft"} {
+	for _, name := range []string{"Record"} {
 		if objectAt(t, schemas, name, "properties", "ruleStates", "additionalProperties")["$ref"] != "#/components/schemas/RuleState" {
 			t.Errorf("%s has no rule states", name)
 		}

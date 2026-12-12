@@ -157,7 +157,7 @@ func validProperty(kind string, ft FieldType, a []string) bool {
 		}
 		// Targets are an unordered set; their canonical order cannot convey authority.
 		if a[0] == "relation" {
-			return ft.Relation != "" && (len(a) == 1 || len(a) == 2 && (a[1] == "targets" || a[1] == "inverseOf" && (ft.Relation == "many" || ft.Relation == "one")))
+			return ft.Relation != "" && (len(a) == 1 || len(a) == 2 && (a[1] == "targets" || a[1] == "cascadeDelete" || a[1] == "inverseOf" && (ft.Relation == "many" || ft.Relation == "one")))
 		}
 		return validInstanceSetting(ft, a)
 	}

@@ -26,6 +26,7 @@ type versionResponse struct {
 }
 
 type errorDetail struct {
+	Action  string               `json:"action,omitempty"`
 	Issues  []records.FieldError `json:"issues,omitempty"`
 	Code    string               `json:"code"`
 	Message string               `json:"message"`
@@ -69,7 +70,7 @@ func NewStorageRouter(keys APIKeys, repo *recordhttp.Handler, storage httpapi.Pu
 						return
 					}
 					problem := recordhttp.Failure(err)
-					writeJSON(w, problem.Status, errorResponse{Error: errorDetail{Code: problem.Code, Message: problem.Message, Issues: problem.Issues}})
+					writeJSON(w, problem.Status, errorResponse{Error: errorDetail{Action: route.Action(r.Method), Code: problem.Code, Message: problem.Message, Issues: problem.Issues}})
 					return
 				}
 				if result.WriteStream(w, r) {

@@ -64,10 +64,13 @@ func TestWebContract(t *testing.T) {
 	if dump(resolve["security"]) != `[{"csrf":[],"session":[]}]` || !strings.Contains(dump(resolve["requestBody"]), "ResolveConflict") || !strings.Contains(dump(resolve["responses"]), "schemas/Record") {
 		t.Fatal("missing administrator conflict resolution")
 	}
-	for _, name := range []string{"VersionedID", "DuplicateRequest", "DuplicateMatch", "DuplicateMatches", "MergeCommand", "MergeResult", "QueryFilter", "RecordAttributeDescription", "DraftPreview", "ObjectCatalog", "RowCapabilities", "BatchCommand", "BatchResult", "RecordSelection", "TrashPage", "EmptyTrashCommand", "RecordIndexes", "RecordFieldIndex", "IndexGroupId", "RecordCompositeIndex", "RecordSchema", "ViewList", "SavedView", "ViewPreferences"} {
+	for _, name := range []string{"VersionedID", "DuplicateRequest", "DuplicateMatch", "DuplicateMatches", "MergeCommand", "MergeResult", "QueryFilter", "RecordAttributeDescription", "LifecyclePreview", "ObjectCatalog", "RowCapabilities", "BatchCommand", "BatchResult", "RecordSelection", "TrashPage", "EmptyTrashCommand", "RecordIndexes", "RecordFieldIndex", "IndexGroupId", "RecordCompositeIndex", "RecordSchema", "ViewList", "SavedView", "ViewPreferences"} {
 		if schemas[name] == nil || dump(schemas[name]) != dump(public.Components.Schemas[name]) {
 			t.Fatalf("browser and public schemas diverge for %s", name)
 		}
+	}
+	if schemas["DraftPreview"] == nil || public.Components.Schemas["DraftPreview"] != nil {
+		t.Fatal("draft preview must be browser-only")
 	}
 	if !strings.Contains(dump(schemas["RecordQuery"]), "QuerySource") || !strings.Contains(dump(schemas["QuerySource"]), "draftRevision") || !strings.Contains(dump(schemas["QueryFilter"]), "notOneOf") {
 		t.Fatal("missing source or collection schema")
@@ -155,8 +158,8 @@ func TestStorageAndJobDocumentsExposePublicWireTypes(t *testing.T) {
 	if got := dump(schemas["OwnedJobRun"]); !strings.Contains(got, "ImportRowFailure") || strings.Contains(dump(schemas["JobRun"]), "rowFailure") {
 		t.Fatalf("wrong owner-only diagnostic schema: %s", got)
 	}
-	if got := dump(schemas["Draft"]); !strings.Contains(got, "DraftVersionConflict") {
-		t.Fatalf("draft lacks its version conflict schema: %s", got)
+	if got := dump(schemas["Draft"]); strings.Contains(got, "DraftVersionConflict") || !strings.Contains(got, "NewRelatedRecord") {
+		t.Fatalf("draft must allow only new nodes: %s", got)
 	}
 	if got := dump(schemas["MetadataChangeError"]); !strings.Contains(got, "MetadataIssue") {
 		t.Fatalf("metadata change error lacks its issue schema: %s", got)

@@ -35,7 +35,7 @@ func TestMergeLinksPersistsOnePatchPerOwner(t *testing.T) {
 		t.Fatal(err)
 	}
 	err := repo.runMutation(ctx, admin, "Folder", func(tx *recordTx) error {
-		nodes, err := tx.mergeLinks("Folder", source.ID, target.ID)
+		nodes, err := tx.mergeLinks("Folder", source.ID, target.ID, &mergePlan{})
 		if err != nil {
 			return err
 		}
@@ -96,7 +96,7 @@ func TestMergeLinksRefusesUnsafeTransfers(t *testing.T) {
 	blocked := func(src, dst string) {
 		t.Helper()
 		err := repo.run(ctx, admin, func(tx *recordTx) error {
-			nodes, err := tx.mergeLinks("Folder", src, dst)
+			nodes, err := tx.mergeLinks("Folder", src, dst, &mergePlan{})
 			if len(nodes) > 0 {
 				t.Fatal("partial result", nodes)
 			}
@@ -133,7 +133,7 @@ func TestMergeLinksRejectsOversizeGraphWithoutTruncation(t *testing.T) {
 	check := func(want int, expected error) {
 		t.Helper()
 		err := repo.run(ctx, admin, func(tx *recordTx) error {
-			nodes, err := tx.mergeLinks("Order", sourceID, target.ID)
+			nodes, err := tx.mergeLinks("Order", sourceID, target.ID, &mergePlan{})
 			if len(nodes) != want {
 				t.Errorf("want %d nodes, got %d", want, len(nodes))
 			}
@@ -179,7 +179,7 @@ func TestMergeLinksRejectsHiddenOwnerIdentity(t *testing.T) {
 			t.Fatal(err)
 		}
 		err := repo.run(ctx, actor, func(tx *recordTx) error {
-			nodes, err := tx.mergeLinks("Order", source.ID, target.ID)
+			nodes, err := tx.mergeLinks("Order", source.ID, target.ID, &mergePlan{})
 			if hidden && len(nodes) != 0 || !hidden && len(nodes) != 1 {
 				t.Errorf("hidden=%t: %v, %v", hidden, nodes, err)
 			}

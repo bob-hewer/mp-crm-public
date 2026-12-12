@@ -21,16 +21,16 @@ func computationSQL(c *metadata.Catalog, object, key, alias string) (string, str
 	compiler := fieldSQL{catalog: c, outer: alias}
 	root := calc.Program.Root
 	row := pgx.Identifier{alias}.Sanitize()
-	field, _, _ := c.RecordField(object, key)
-	if field.Type == "lookup" {
+	// All lookup modes return the path identity. Only snapshots persist it.
+	if calc.SettingKind == metadata.LookupCalculation {
 		path, err := c.CalculationPath(object, root.Path)
 		if err != nil {
 			return "", "", err
 		}
 		return compiler.scalar(row, path)
 	}
-	value, err := compiler.compile(object, row, root)
-	return value.sql, "NULL::jsonb", err
+	value, err := compiler.result(object, row, root)
+	return value, "NULL::jsonb", err
 }
 
 type fieldSQL struct {
@@ -56,6 +56,16 @@ var calculationEscape = strings.NewReplacer(`\`, `\\`, `'`, `''`)
 type fieldTerm struct {
 	sql  string // scalar expression or a one-column SELECT for a collection
 	kind string
+}
+
+// Normalize each arithmetic result at its field boundary, including inlined
+// virtual programs. A direct reference retains the source field's scale.
+func (c *fieldSQL) result(object, row string, root *formula.Instruction) (string, error) {
+	value, err := c.compile(object, row, root)
+	if value.kind == "decimal" && root.Op != "field" {
+		value.sql = "trim_scale(" + value.sql + ")"
+	}
+	return value.sql, err
 }
 
 func (c *fieldSQL) compile(object, row string, n *formula.Instruction) (fieldTerm, error) {
@@ -202,11 +212,11 @@ func (c *fieldSQL) scalar(row string, path metadata.FieldPath) (string, string, 
 			return "", "", formula.ErrInvalid
 		}
 		if !calc.Stored {
-			v, err := c.compile(path.Object, p.row, calc.Program.Root)
+			v, err := c.result(path.Object, p.row, calc.Program.Root)
 			if err != nil {
 				return "", "", err
 			}
-			value = v.sql
+			value = v
 		}
 	}
 	fingerprint := "NULL::jsonb"

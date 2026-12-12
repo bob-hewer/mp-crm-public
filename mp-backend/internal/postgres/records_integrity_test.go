@@ -58,10 +58,37 @@ func TestOneToOneOwnerAndInverse(t *testing.T) {
 	if err != nil {
 		t.Fatal("trashed permit blocked its old key", err)
 	}
-	if _, err = repo.Restore(ctx, p, "Permit", two.ID, two.Version+1); !errors.Is(err, records.ErrRestoreUnique) {
-		t.Fatal("restored duplicate reference", err)
+	old, err := repo.GetTrash(ctx, p, "Permit", two.ID)
+	if err != nil || old.Version != two.Version+2 {
+		t.Fatal(old, err)
 	}
-	check("Vehicle", car.ID, "permitId", one.ID)
+	if _, err = repo.Restore(ctx, p, "Permit", two.ID, old.Version); err != nil {
+		t.Fatal(err)
+	}
+	check("Permit", two.ID, "vehicleId", nil)
+	car = check("Vehicle", car.ID, "permitId", one.ID)
+	one = check("Permit", one.ID, "vehicleId", car.ID)
+	if err = repo.Delete(ctx, p, "Permit", one.ID, one.Version); err != nil {
+		t.Fatal(err)
+	}
+	car = check("Vehicle", car.ID, "permitId", nil)
+	car, err = repo.Update(ctx, p, "Vehicle", car.ID, records.Change{Version: car.Version, Values: map[string]any{"name": "new"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hidden, err := repo.GetTrash(ctx, p, "Permit", one.ID)
+	if err != nil || hidden.Values["vehicleId"] != car.ID {
+		t.Fatal(hidden, err)
+	}
+	cleared, err := repo.Update(ctx, p, "Vehicle", car.ID, records.Change{Version: car.Version, Values: map[string]any{"permitId": nil}})
+	if err != nil || cleared.Version != car.Version+1 {
+		t.Fatal("inverse clear did not advance vehicle version", cleared, err)
+	}
+	if _, err = repo.Restore(ctx, p, "Permit", one.ID, hidden.Version+1); err != nil {
+		t.Fatal(err)
+	}
+	check("Permit", one.ID, "vehicleId", nil)
+	check("Vehicle", car.ID, "permitId", nil)
 }
 
 func TestCompositeUniqueGraphAndPreview(t *testing.T) {

@@ -2,6 +2,7 @@
 package main
 
 import (
+	_ "embed"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -39,6 +40,9 @@ func main() {
 	}
 }
 
+//go:embed drafts.json
+var draftContract []byte
+
 type publicContract struct {
 	Paths      map[string]map[string]obj
 	Components map[string]map[string]obj
@@ -56,6 +60,23 @@ func generate(origin string, raw []byte) (obj, error) {
 	if shared.Paths["/api/v1/records/{object}"] == nil {
 		return nil, fmt.Errorf("missing shared record contract")
 	}
+	// Only the browser owns unsaved forms. Reuse shared record components
+	// without publishing draft routes or draft query operands to integrations.
+	var forms publicContract
+	if err := json.Unmarshal(draftContract, &forms); err != nil {
+		return nil, err
+	}
+	for key, methods := range forms.Paths {
+		shared.Paths["/api/v1"+key] = methods
+	}
+	for kind, items := range forms.Components {
+		for name, item := range items {
+			shared.Components[kind][name] = item
+		}
+	}
+	source := shared.Components["schemas"]["QuerySource"]
+	source["properties"].(obj)["draftRevision"] = ref("DraftRevision")
+	source["description"] = "Use a saved ID or the exact revision of a private new form."
 	rt := web.NewRouter(origin, web.Providers{RecordAPI: new(recordhttp.Handler)})
 	session, challenge := rt.CredentialCookieNames()
 	components := map[string]map[string]obj{
@@ -254,7 +275,7 @@ func browserSchemas() map[string]obj {
 				"values": obj{"$ref": "#/components/schemas/RecordValues", "description": "Only these edits are applied. Send {} to retain the target unchanged. The original submission is retained for review."},
 			},
 		},
-		"WebError": object([]string{"error"}, obj{"error": str, "message": str, "issues": obj{"type": "array", "items": obj{"type": "object"}}}),
+		"WebError": object([]string{"error"}, obj{"error": str, "action": str, "message": str, "issues": obj{"type": "array", "items": ref("FieldIssue")}}),
 		"MetadataIssue": object([]string{"object", "code"}, obj{
 			"object": str, "field": str, "path": str, "code": str, "params": obj{"type": "object"},
 		}),

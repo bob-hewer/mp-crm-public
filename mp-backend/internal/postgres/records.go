@@ -64,6 +64,12 @@ ALTER TABLE `+accountRegistration+` ALTER COLUMN record_lifecycle_store SET NOT 
 	if err := reconcileRecordReplays(ctx, tx); err != nil {
 		return err
 	}
+	if _, err := tx.Exec(ctx, "ALTER TABLE "+lifecycle+" ADD COLUMN IF NOT EXISTS cascade_id uuid, ADD COLUMN IF NOT EXISTS cascade_parent uuid; CREATE INDEX IF NOT EXISTS lifecycle_parent ON "+lifecycle+"(cascade_parent,cascade_id) WHERE cascade_parent IS NOT NULL"); err != nil {
+		return err
+	}
+	if err := reconcileRecordMerges(ctx, tx); err != nil {
+		return err
+	}
 	if err := reconcileUpsertConflicts(ctx, tx); err != nil {
 		return err
 	}
@@ -176,6 +182,7 @@ func (r *RecordRepository) WithRolePublication(publish func(context.Context) err
 }
 
 type recordTx struct {
+	mergeRestoreObject   string
 	retriedUpsert        bool
 	rolePublisher        bool
 	pendingRoles         bool
@@ -367,7 +374,7 @@ func (r *RecordRepository) List(ctx context.Context, p iam.Principal, object str
 	out := []records.Row{}
 	err := r.run(ctx, p, func(t *recordTx) error {
 		var err error
-		out, err = t.projectSelection(object, nil, limit, offset, false)
+		out, err = t.projectSelection(object, nil, limit, offset, false, false)
 		return err
 	})
 	if err != nil {

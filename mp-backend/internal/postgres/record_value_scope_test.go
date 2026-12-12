@@ -14,7 +14,9 @@ import (
 
 func TestRecordValuesCanNarrowObjectWideGrants(t *testing.T) {
 	ctx := t.Context()
-	repo, pool, admin := aclRecordFixture(t, fstest.MapFS{"definition/objects/Deal.json": {Data: []byte(`{"settings":{"indexes":{"fields":[{"field":"secret","dedup":true},{"field":"name","dedup":true},{"field":"serial","unique":true,"dedup":true},{"field":"quote","unique":true}],"groups":[{"id":35,"fields":["secret","extra"],"unique":true},{"id":37,"fields":["name","extra"],"unique":true}]}},"fields":{"extra":{"type":"integer"},"serial":{"type":"short_text","settings":{"query":{"filter":false}}},"quote":{"type":"currency"},"owner":{"type":"relation"},"team":{"type":"relation_many"},"peers":{"type":"relation_many"},"amount":{"type":"currency"},"secret":{"type":"short_text"},"copyTitle":{"type":"expression","settings":{"expressionTemplate":{"source":"{name}"}}},"copySecret":{"type":"expression","settings":{"materialized":true,"expressionTemplate":{"source":"{secret}"}}},"viaCopy":{"type":"expression","settings":{"expressionTemplate":{"source":"{copySecret}"}}}},"relations":{"owner":{"targets":["User"]},"team":{"targets":["Group"]},"peers":{"targets":["Deal"]}}}`)}})
+	repo, pool, admin := aclRecordFixture(t, fstest.MapFS{
+		"definition/field-types/custom_formula.json": {Data: []byte(`{"component":"expression","attributes":[{"role":"value","kind":"result","storage":"derived","suffix":""}],"settings":{"expressionTemplate":{"kind":"expressionTemplate"},"materialized":{"kind":"boolean"}}}`)},
+		"definition/objects/Deal.json":               {Data: []byte(`{"settings":{"indexes":{"fields":[{"field":"secret","dedup":true},{"field":"name","dedup":true},{"field":"serial","unique":true,"dedup":true},{"field":"quote","unique":true}],"groups":[{"id":35,"fields":["secret","extra"],"unique":true},{"id":37,"fields":["name","extra"],"unique":true}]}},"fields":{"extra":{"type":"integer"},"serial":{"type":"short_text","settings":{"query":{"filter":false}}},"quote":{"type":"currency"},"owner":{"type":"relation"},"team":{"type":"relation_many"},"peers":{"type":"relation_many"},"amount":{"type":"currency"},"secret":{"type":"short_text"},"copyTitle":{"type":"expression","settings":{"expressionTemplate":{"source":"{name}"}}},"privateResult":{"type":"expression","settings":{"expressionTemplate":{"source":"{name}"}}},"copySecret":{"type":"custom_formula","settings":{"materialized":true,"expressionTemplate":{"source":"{secret}"}}},"viaCopy":{"type":"expression","settings":{"expressionTemplate":{"source":"{copySecret}"}}}},"relations":{"owner":{"targets":["User"]},"team":{"targets":["Group"]},"peers":{"targets":["Deal"]}}}`)}})
 	accounts := (&Service{sessionPool: pool}).Accounts()
 	key, err := accounts.IssueRecordKey(ctx, admin, "Client", []string{iam.RecordReadScope, iam.RecordWriteScope})
 	if err != nil {
@@ -55,7 +57,7 @@ func TestRecordValuesCanNarrowObjectWideGrants(t *testing.T) {
 	put("Group", records.ObjectACL{Grants: []records.RoleGrant{grant("read")}})
 	access := func(action string) records.RoleGrant {
 		g := grant(action)
-		g.FieldAccess = map[string]metadata.AccessLevel{"name": metadata.AccessOwn, "secret": metadata.AccessNone}
+		g.FieldAccess = map[string]metadata.AccessLevel{"name": metadata.AccessOwn, "secret": metadata.AccessNone, "privateResult": metadata.AccessNone}
 		g.AttributeAccess = map[string]metadata.AccessLevel{"amountCurrency": metadata.AccessGroup, "quoteCurrency": metadata.AccessNone}
 		return g
 	}
@@ -80,9 +82,15 @@ func TestRecordValuesCanNarrowObjectWideGrants(t *testing.T) {
 		full.Indexes.Fields[0].Field != "secret" || full.Indexes.Fields[3].Field != "quote" || full.Indexes.Groups[0].ID != 35 {
 		t.Fatal(full.Indexes, err)
 	}
-	for _, key := range []string{"secret", "copySecret", "viaCopy"} {
-		if _, ok := schema.Fields[key]; ok {
-			t.Fatalf("schema exposes %s", key)
+	if _, ok := schema.Fields["privateResult"]; ok {
+		t.Fatal("hidden calculation in schema")
+	}
+	if _, ok := schema.Fields["secret"]; ok {
+		t.Fatal("private input in schema")
+	}
+	for _, key := range []string{"copySecret", "viaCopy"} {
+		if result, ok := schema.Fields[key]; !ok || result.Program != nil {
+			t.Fatalf("want independent result without private program: %s %+v", key, result)
 		}
 	}
 	if title, ok := schema.Fields["copyTitle"]; !ok || title.Program != nil {
@@ -137,17 +145,35 @@ func TestRecordValuesCanNarrowObjectWideGrants(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		if _, ok := got.Values["privateResult"]; ok {
+			t.Fatal("hidden calculation in projection")
+		}
 		_, title := got.Values["name"]
 		_, currency := got.Values["amountCurrency"]
 		_, secret := got.Values["secret"]
 		_, stored := got.Values["copySecret"]
 		_, indirect := got.Values["viaCopy"]
 		_, copied := got.Values["copyTitle"]
-		if stored || indirect || copied != title {
-			t.Fatalf("computed result bypassed source scope: %v", got.Values)
+		if !stored || !indirect || !copied || got.Values["copySecret"] != "private" || got.Values["viaCopy"] != "private" || got.Values["copyTitle"] != "Title" {
+			t.Fatalf("independently readable results missing: %v", got.Values)
 		}
 		if title != (row.ID == owned.ID) || currency != (row.ID == shared.ID || row.ID == owned.ID) || secret || got.Values["amountValue"] != "100.01" {
 			t.Fatalf("values for %s: %#v", row.ID, got.Values)
+		}
+	}
+	query := records.Query{Limit: 2, Fields: []string{"copySecret"}, FilterText: `copySecret = "private"`, IncludeTotal: true, Sort: []records.QuerySort{{Field: "copySecret"}}}
+	page, err := repo.Query(ctx, actor, "Deal", query)
+	if err != nil || len(page.Items) != 2 || page.Total == nil || *page.Total != 3 || page.Items[0].Values["copySecret"] != "private" {
+		t.Fatalf("custom result selection: %+v %v", page, err)
+	}
+	query.CountOnly = true
+	page, err = repo.Query(ctx, actor, "Deal", query)
+	if err != nil || page.Total == nil || *page.Total != 3 || len(page.Items) != 0 {
+		t.Fatalf("custom result count: %+v %v", page, err)
+	}
+	for _, hidden := range []records.Query{{FilterText: "privateResult isNull", CountOnly: true}, {Sort: []records.QuerySort{{Field: "privateResult"}}}} {
+		if _, err := repo.Query(ctx, actor, "Deal", hidden); !errors.Is(err, records.ErrInvalid) {
+			t.Fatalf("hidden result %+v: %v", hidden, err)
 		}
 	}
 	rows, err := repo.List(ctx, actor, "Deal", 10, 0)

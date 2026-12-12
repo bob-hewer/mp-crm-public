@@ -40,6 +40,23 @@ An upgrade can add a required title field to a populated object. Existing rows k
 
 A relation may have a named inverse. Both objects declare their respective fields. The owner declares ordinary targets. The reverse side must have one fixed target. Its `inverseOf` names the owning field on that target. A new inverse may be added to an existing owner. Changing an already published binding requires a conversion.
 
+Render a **Cascade delete** checkbox for each declared endpoint. Bind the checkbox beside Item to `Item.relations.order.cascadeDelete`. Checking it makes the **Item** eligible for deletion when the Order goes to the trash. The location of the foreign key does not determine the direction. Each boolean defaults to false. Omit a false flag or publish it explicitly. Both ends can opt in. In these object fragments deleting a line leaves the order intact.
+
+```json
+{
+  "Order": {
+    "fields": {"items": {"type": "relation_many"}},
+    "relations": {"items": {"targets": ["Item"], "inverseOf": "order"}}
+  },
+  "Item": {
+    "fields": {"order": {"type": "relation"}},
+    "relations": {"order": {"targets": ["Order"], "cascadeDelete": true}}
+  }
+}
+```
+
+If the checked endpoint holds a collection, deletion must remove its last active peer **in that field**. Other relations are independent. Publication rejects enabling the flag on User, Role, Group, audit fields or system-managed fields. Archived and deleted fields do not propagate deletion. See [preview and restore](RECORDS.md#cascade-preview-and-restoration) before building a confirmation dialog.
+
 | Owner | Inverse | Physical storage |
 | --- | --- | --- |
 | `relation` with an individual `unique` index | `relation` | One unique foreign key, read from either side as a single reference |
@@ -238,7 +255,7 @@ Use the original source property for editing. Save only authored definitions. Ne
 | `call` | Apply the named function in `name` to `args` using [function semantics](QUERY_FILTERS_GO.md#function-behavior). |
 | `template` | Concatenate the literal and computed parts in `args` order. |
 
-The administrative manager controls configuration access. Ordinary record editors use the [authorized record schema](QUERY_API_GO.md#record-schema-for-editors) for their object and identity. They receive permitted programs with the field descriptions, without access to the manager snapshot or installation files. See [computed fields in Go](CALCULATIONS.md#computed-fields-in-go) for record reads, invalidation and storage. Ordinary [query predicates](QUERY_FILTERS_GO.md) compile directly to SQL under the querying principal.
+The administrative manager controls configuration access. Ordinary record editors use the [authorized record schema](QUERY_API_GO.md#record-schema-for-editors) for their object and identity. They receive permitted programs with the field descriptions, without access to the manager snapshot or installation files. See [computed fields in Go](CALCULATIONS.md#computed-fields-in-go) for record reads, invalidation and storage. The [result limits](CALCULATIONS.md#result-limits-and-recovery) apply during materialization. A rejected calculation returns an addressed metadata issue and leaves the previous revision active. Ordinary [query predicates](QUERY_FILTERS_GO.md) compile directly to SQL under the querying principal.
 
 ### Saving an object
 

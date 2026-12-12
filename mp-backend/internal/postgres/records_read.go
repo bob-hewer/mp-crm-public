@@ -47,6 +47,10 @@ func relationStorage(b metadata.RelationBinding) (table, anchor, member string) 
 
 // When targets is supplied, read only edges between the tracked identities.
 func (t *recordTx) membersBetween(ids []string, b metadata.RelationBinding, targets []string) (map[string][]records.Ref, error) {
+	return t.readMembers(ids, b, targets, 0)
+}
+
+func (t *recordTx) readMembers(ids []string, b metadata.RelationBinding, targets []string, limit int) (map[string][]records.Ref, error) {
 	from, key, value := relationStorage(b)
 	stmt := "SELECT e." + key + "::text,i.object_key,i.id::text FROM " + from + " e JOIN " + accountIdentities + " i ON i.id=e." + value + " LEFT JOIN " + lifecycle + " l ON l.id=i.id WHERE e." + key + " IN (SELECT unnest($1::text[])::uuid) AND (i.object_key='User' OR l.version IS NOT NULL) AND l.deleted_at IS NULL"
 	args := []any{ids}
@@ -55,6 +59,9 @@ func (t *recordTx) membersBetween(ids []string, b metadata.RelationBinding, targ
 		args = append(args, targets)
 	}
 	stmt += " ORDER BY e." + key + ",i.object_key,i.id"
+	if limit > 0 {
+		stmt += " LIMIT " + addArg(&args, limit)
+	}
 	rows, err := t.Query(t.ctx, stmt, args...)
 	if err != nil {
 		return nil, err
@@ -179,6 +186,16 @@ type recordPageRow struct {
 // GetMany returns the authorized detail projections in input order. Missing or
 // unreadable rows are omitted so callers can enforce their page's own boundary.
 func (r *RecordRepository) GetMany(ctx context.Context, p access.Principal, object string, ids []string) ([]records.Row, error) {
+	return r.getRows(ctx, p, object, ids, true)
+}
+
+// ExportRows keeps the same projection, order and warnings on the worker
+// and download paths. Interactive rule hints are outside the export contract.
+func (r *RecordRepository) ExportRows(ctx context.Context, p access.Principal, object string, ids []string) ([]records.Row, error) {
+	return r.getRows(ctx, p, object, ids, false)
+}
+
+func (r *RecordRepository) getRows(ctx context.Context, p access.Principal, object string, ids []string, hints bool) ([]records.Row, error) {
 	if len(ids) > 100 {
 		return nil, records.ErrInvalid
 	}
@@ -190,7 +207,7 @@ func (r *RecordRepository) GetMany(ctx context.Context, p access.Principal, obje
 	var page []records.Row
 	err := r.run(ctx, p, func(t *recordTx) error {
 		var err error
-		page, err = t.projectRows(object, ids, true)
+		page, err = t.projectSelection(object, ids, 0, 0, true, hints)
 		return err
 	})
 	if err != nil {
@@ -214,12 +231,12 @@ func (t *recordTx) readMany(object string, ids []string) ([]records.Row, error) 
 }
 
 func (t *recordTx) projectRows(object string, ids []string, warnings bool) ([]records.Row, error) {
-	return t.projectSelection(object, ids, 0, 0, warnings)
+	return t.projectSelection(object, ids, 0, 0, warnings, warnings)
 }
 
 // With a page limit the projection selects and authorizes rows before pagination
 // in the same query. Identifier-based callers keep their explicit selection.
-func (t *recordTx) projectSelection(object string, ids []string, limit, offset int, warnings bool) ([]records.Row, error) {
+func (t *recordTx) projectSelection(object string, ids []string, limit, offset int, warnings, hints bool) ([]records.Row, error) {
 	if err := t.allow(object, "read"); err != nil {
 		return nil, err
 	}
@@ -227,6 +244,7 @@ func (t *recordTx) projectSelection(object string, ids []string, limit, offset i
 		return []records.Row{}, nil
 	}
 	plan := t.baseSelection(object)
+	plan.skipHints = !hints
 	if limit == 0 {
 		plan.from += " AND o.id=ANY(" + addArg(&plan.args, ids) + "::text[]::uuid[])"
 	}
@@ -240,6 +258,11 @@ func (t *recordTx) projectSelection(object string, ids []string, limit, offset i
 // baseSelection is shared with counts and cursor pages. All predicates run
 // against the same active rows and the same authorization snapshot.
 func (t *recordTx) baseSelection(object string) selection {
+	// While restoring an older merge target, its unique keys are still
+	// released until the merged values are written. Lifecycle remains binding.
+	if object == t.mergeRestoreObject {
+		return t.lifecycleSelection(object, activeClause(object))
+	}
 	// Match the partial unique predicate as well as authoritative lifecycle
 	// state so normal active queries can reuse the same index.
 	return t.lifecycleSelection(object, activeKeyPredicate(object, "o")+activeClause(object))
@@ -260,6 +283,7 @@ func (t *recordTx) lifecycleSelection(object, condition string) selection {
 }
 
 type selection struct {
+	skipHints          bool
 	source             *records.QuerySource
 	args               []any
 	tables, from, mask string
@@ -439,8 +463,20 @@ func (t *recordTx) loadSelection(object string, plan *selection, warnings bool) 
 		clear(loaded)
 		values := r.values
 		for index, field := range fields {
-			if guard := guards[field]; guard != nil && !guard(r.scopes) {
-				continue
+			if guard := guards[field]; guard != nil {
+				if !guard(r.scopes) {
+					continue
+				}
+				// A virtual calculation may be out of range on a historical
+				// row. Keep unrelated fields readable and distinguish failure
+				// from an ordinary null result.
+				a := attrs[field][0]
+				if a.Kind == "decimal" || a.Kind == "integer" {
+					if _, ok := records.QueryScalar(a.Kind, values[a.Key]); !ok {
+						r.row.Warnings = append(r.row.Warnings, records.FieldError{Object: object, ID: r.row.ID, Field: field, Code: "calculation_overflow"})
+						continue
+					}
+				}
 			}
 			if !d.Permits("read", r.scopes, field) {
 				continue
@@ -493,23 +529,34 @@ func (t *recordTx) loadSelection(object string, plan *selection, warnings bool) 
 			return nil, err
 		}
 		r.row.Values = wire
-		if warnings {
-			if len(t.dynamic[object]) > 0 {
-				ref := records.Ref{Object: object, ID: r.row.ID}
-				in := t.ruleInputs(nil)
-				in.values[ref] = wire
-				in.masks[ref] = r.scopes
-				r.row.RuleStates, err = in.states(ref)
+		out = append(out, r.row)
+	}
+	if warnings {
+		var in *ruleInputs
+		if !plan.skipHints && len(t.dynamic[object]) > 0 {
+			in = t.ruleInputs(nil)
+			in.page = len(out) > 1
+			for i, row := range out {
+				ref := records.Ref{Object: object, ID: row.ID}
+				in.values[ref] = row.Values
+				in.masks[ref] = scanned[i].scopes
+			}
+		}
+		for i := range out {
+			row := &out[i]
+			ref := records.Ref{Object: object, ID: row.ID}
+			if in != nil {
+				row.RuleStates, err = in.states(ref)
 				if err != nil {
 					return nil, err
 				}
 			}
-			r.row.Warnings, err = t.requiredWarnings(records.Ref{Object: object, ID: r.row.ID}, r.row, r.scopes, warningTargets)
+			missing, err := t.requiredWarnings(ref, *row, scanned[i].scopes, warningTargets)
 			if err != nil {
 				return nil, err
 			}
+			row.Warnings = append(row.Warnings, missing...)
 		}
-		out = append(out, r.row)
 	}
 	return out, nil
 }

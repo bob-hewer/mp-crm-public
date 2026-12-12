@@ -33,13 +33,15 @@ func draftFields(c *metadata.Catalog) map[string][]string {
 }
 
 func (r *RecordRepository) DraftRuleStates(ctx context.Context, p iam.Principal, root records.Node, related []records.Node) (map[string]records.RuleState, error) {
-	out, err := r.ProjectDraft(ctx, p, root, related)
+	out, err := r.ProjectDraft(ctx, p, root, related, nil)
 	return out.RuleStates, err
 }
 
 // ProjectDraft evaluates rules and values against the same authorized
 // snapshot. Reuse the dependency cache across all requested graph nodes.
-func (r *RecordRepository) ProjectDraft(ctx context.Context, p iam.Principal, root records.Node, related []records.Node) (records.DraftProjection, error) {
+// For an edit, only this revision's wire attributes can cause a rejection.
+// Reads pass nil and show the inputs of the full draft without rejecting it.
+func (r *RecordRepository) ProjectDraft(ctx context.Context, p iam.Principal, root records.Node, related []records.Node, selected map[records.Ref]map[string]any) (records.DraftProjection, error) {
 	var out records.DraftProjection
 	c := r.snapshot()
 	if c == nil {
@@ -84,7 +86,24 @@ func (r *RecordRepository) ProjectDraft(ctx context.Context, p iam.Principal, ro
 				case errors.Is(err, records.ErrForbidden), errors.Is(err, records.ErrNotFound):
 					continue
 				case errors.Is(err, records.ErrInvalid):
-					out.Issues = append(out.Issues, records.FieldError{Object: ref.Object, ID: ref.ID, Field: key, Code: "calculation_failed"})
+					problem := records.FieldError{Object: ref.Object, ID: ref.ID, Field: key, Code: "calculation_failed"}
+					if errors.Is(err, expressions.ErrCalculationOverflow) {
+						problem.Code = "calculation_overflow"
+						if rec, ok := g.Lookup(ref); ok {
+							var submitted []string
+							inputs := selected[ref]
+							if selected == nil {
+								inputs = rec.Assignments()
+							}
+							for attr := range inputs {
+								if input, ok := t.cat.RecordInputField(ref.Object, attr); ok {
+									submitted = append(submitted, input)
+								}
+							}
+							problem.CausedBy = t.calculationCauses(ref, key, in.masks[ref], rec.IsDraft(), submitted)
+						}
+					}
+					out.Issues = append(out.Issues, problem)
 				case err != nil:
 					return err
 				default:

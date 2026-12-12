@@ -1,0 +1,424 @@
+{
+  "paths": {
+    "/records/{object}/drafts": {
+      "post": {
+        "operationId": "createDraft",
+        "summary": "Open a server-side draft",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ObjectKey"
+          },
+          {
+            "$ref": "#/components/parameters/DraftOpenKey"
+          }
+        ],
+        "responses": {
+          "201": {
+            "$ref": "#/components/responses/Draft"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRecord"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/RecordForbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/MissingRecord"
+          },
+          "405": {
+            "$ref": "#/components/responses/RecordMethodNotAllowed"
+          },
+          "409": {
+            "$ref": "#/components/responses/RecordConflict"
+          },
+          "503": {
+            "$ref": "#/components/responses/RecordUnavailable"
+          }
+        }
+      }
+    },
+    "/records/{object}/drafts/{id}": {
+      "get": {
+        "operationId": "getDraft",
+        "summary": "Read a draft",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ObjectKey"
+          },
+          {
+            "$ref": "#/components/parameters/DraftID"
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Draft"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRecord"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/RecordForbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/MissingRecord"
+          },
+          "405": {
+            "$ref": "#/components/responses/RecordMethodNotAllowed"
+          },
+          "409": {
+            "$ref": "#/components/responses/RecordConflict"
+          },
+          "503": {
+            "$ref": "#/components/responses/RecordUnavailable"
+          }
+        }
+      },
+      "patch": {
+        "operationId": "patchDraft",
+        "summary": "Apply changes to a draft",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ObjectKey"
+          },
+          {
+            "$ref": "#/components/parameters/DraftID"
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Draft"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRecord"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/RecordForbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/MissingRecord"
+          },
+          "405": {
+            "$ref": "#/components/responses/RecordMethodNotAllowed"
+          },
+          "409": {
+            "$ref": "#/components/responses/RecordConflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/RequestTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "503": {
+            "$ref": "#/components/responses/RecordUnavailable"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PatchDraft"
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "discardDraft",
+        "summary": "Discard a draft",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ObjectKey"
+          },
+          {
+            "$ref": "#/components/parameters/DraftID"
+          },
+          {
+            "$ref": "#/components/parameters/DraftRevision"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Draft discarded."
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRecord"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/RecordForbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/MissingRecord"
+          },
+          "405": {
+            "$ref": "#/components/responses/RecordMethodNotAllowed"
+          },
+          "409": {
+            "$ref": "#/components/responses/RecordConflict"
+          },
+          "503": {
+            "$ref": "#/components/responses/RecordUnavailable"
+          }
+        }
+      }
+    },
+    "/records/{object}/drafts/{id}/save": {
+      "post": {
+        "operationId": "saveDraft",
+        "summary": "Save a draft graph",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ObjectKey"
+          },
+          {
+            "$ref": "#/components/parameters/DraftID"
+          }
+        ],
+        "responses": {
+          "201": {
+            "$ref": "#/components/responses/Record"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRecord"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/RecordForbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/MissingRecord"
+          },
+          "405": {
+            "$ref": "#/components/responses/RecordMethodNotAllowed"
+          },
+          "409": {
+            "$ref": "#/components/responses/RecordConflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/RequestTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "503": {
+            "$ref": "#/components/responses/RecordUnavailable"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaveDraft"
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Draft": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "revision",
+          "values"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/RecordId"
+          },
+          "revision": {
+            "$ref": "#/components/schemas/DraftRevision"
+          },
+          "values": {
+            "$ref": "#/components/schemas/RecordValues"
+          },
+          "related": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NewRelatedRecord"
+            },
+            "description": "Only new nodes. Assign links to existing records by ID in values."
+          },
+          "issues": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FieldIssue"
+            }
+          },
+          "ruleStates": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/RuleState"
+            }
+          },
+          "preview": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DraftPreview"
+            },
+            "readOnly": true,
+            "description": "Readable effective draft values by object and node ID. Never submit preview as a patch."
+          }
+        }
+      },
+      "DraftRevision": {
+        "type": "integer",
+        "format": "int64",
+        "minimum": 1,
+        "description": "Revision of this editable graph. Saved records have their own versions."
+      },
+      "PatchDraft": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "revision",
+          "values"
+        ],
+        "properties": {
+          "revision": {
+            "$ref": "#/components/schemas/DraftRevision"
+          },
+          "values": {
+            "$ref": "#/components/schemas/RecordValues",
+            "description": "Root field changes. Omitted values remain unchanged. An explicit null submits a value to clear."
+          },
+          "related": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NewRelatedRecord"
+            },
+            "maxItems": 127,
+            "description": "Only new nodes. Assign links to existing records by ID in values."
+          },
+          "removeRelated": {
+            "type": "array",
+            "maxItems": 127,
+            "uniqueItems": true,
+            "items": {
+              "$ref": "#/components/schemas/RecordId"
+            },
+            "description": "IDs of previously attached nodes to remove from the editable graph. This does not delete a saved business record."
+          }
+        }
+      },
+      "SaveDraft": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "revision"
+        ],
+        "properties": {
+          "revision": {
+            "$ref": "#/components/schemas/DraftRevision"
+          }
+        }
+      },
+      "DraftPreview": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "object": {
+            "type": "string",
+            "minLength": 1
+          },
+          "id": {
+            "$ref": "#/components/schemas/RecordId"
+          },
+          "values": {
+            "$ref": "#/components/schemas/RecordValues"
+          }
+        },
+        "required": [
+          "object",
+          "id",
+          "values"
+        ]
+      },
+      "NewRelatedRecord": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "object",
+          "values"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/RecordId"
+          },
+          "object": {
+            "type": "string",
+            "description": "The published object key."
+          },
+          "values": {
+            "$ref": "#/components/schemas/RecordValues"
+          }
+        }
+      }
+    },
+    "responses": {
+      "Draft": {
+        "description": "The current editable graph, its revision and any field issues returned for this draft.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Draft"
+            }
+          }
+        }
+      }
+    },
+    "parameters": {
+      "DraftID": {
+        "name": "id",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "$ref": "#/components/schemas/RecordId"
+        },
+        "description": "The UUID of the server-side draft."
+      },
+      "DraftRevision": {
+        "name": "revision",
+        "in": "query",
+        "required": true,
+        "schema": {
+          "$ref": "#/components/schemas/DraftRevision"
+        },
+        "description": "The last observed revision of this draft."
+      },
+      "DraftOpenKey": {
+        "name": "Idempotency-Key",
+        "in": "header",
+        "required": false,
+        "description": "Optional key for opening a draft. Retry the same opening request with this key to recover its draft ID.",
+        "schema": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[ -~]+$"
+        }
+      }
+    }
+  }
+}

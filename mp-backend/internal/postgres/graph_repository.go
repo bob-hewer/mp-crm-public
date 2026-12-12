@@ -128,7 +128,7 @@ func (g *recordGraph) persistGraph(input *records.Graph) (*records.Graph, error)
 		return nil, err
 	}
 	edits := graph.MembershipEdits()
-	if len(edits) > 2048 {
+	if len(edits) > maxGraphReferences {
 		return nil, records.ErrInvalid
 	}
 	targets := make(map[records.Ref]bool, len(edits))
@@ -156,9 +156,22 @@ func (g *recordGraph) persistGraph(input *records.Graph) (*records.Graph, error)
 	if err := g.prepare(true, edits...); err != nil {
 		return nil, err
 	}
+	if g.merge != nil {
+		delete(g.changed, g.merge.source)
+	}
 	prior, err := g.captureRules()
 	if err != nil {
 		return nil, err
+	}
+	if g.merge != nil && g.merge.restore {
+		// All restored links must satisfy the current selection predicates.
+		for ep, before := range prior {
+			if ep.anchor == root {
+				before.links = nil
+				before.requireValue = true
+				prior[ep] = before
+			}
+		}
 	}
 	if err := g.writePlanned(edits...); err != nil {
 		return nil, err

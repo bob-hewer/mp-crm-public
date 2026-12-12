@@ -123,13 +123,15 @@ func (s *Service) publishCatalog(ctx context.Context, c *metadata.Catalog, allow
 			}
 		}
 		rebuild := first
+		var previousDigest string
 		if !first {
 			// A later edit may restore the same effective digest. A receipt must
 			// still see the intervening change of authorization.
 			var changed bool
-			if err := tx.QueryRow(ctx, `SELECT coalesce(definition->>'aclDigest','') <> $1, digest <> $2 FROM mpcrm_data.publication_state WHERE singleton`, defs.ACLDigest, c.Digest()).Scan(&changed, &rebuild); err != nil {
+			if err := tx.QueryRow(ctx, `SELECT coalesce(definition->>'aclDigest','') <> $1, digest FROM mpcrm_data.publication_state WHERE singleton`, defs.ACLDigest).Scan(&changed, &previousDigest); err != nil {
 				return err
 			}
+			rebuild = previousDigest != c.Digest()
 			if changed {
 				if err := bumpRecordACLRevision(ctx, tx); err != nil {
 					return err
@@ -140,7 +142,15 @@ func (s *Service) publishCatalog(ctx context.Context, c *metadata.Catalog, allow
 			return err
 		}
 		if rebuild {
-			if err := rebuildComputations(ctx, tx, c); err != nil {
+			var old *metadata.Catalog
+			if !first {
+				var err error
+				old, err = s.previousCalculations(ctx, tx, previousDigest)
+				if err != nil {
+					return err
+				}
+			}
+			if err := rebuildComputations(ctx, tx, c, old); err != nil {
 				return err
 			}
 		}

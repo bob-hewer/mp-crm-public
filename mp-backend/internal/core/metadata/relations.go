@@ -28,6 +28,9 @@ func compileRelationBindings(d Definitions, isUnique func(string, string) bool) 
 	for _, name := range objects {
 		o := d.Objects[name]
 		for field, r := range o.Relations {
+			if r.CascadeDelete && (name == "User" || name == "Role" || name == "Group" || isAuditField(field) || string(o.Fields[field].Settings["systemManaged"]) == "true") {
+				return nil, AtObjectSource(name, invalidRelation(field, "/cascadeDelete", "invalid_relation", fmt.Errorf("cannot cascade system relation %s.%s", name, field)))
+			}
 			cardinality := d.FieldTypes[o.Fields[field].Type].Relation
 			binding := RelationBinding{OwnerObject: name, OwnerField: field, OwnerCardinality: cardinality}
 			if cardinality == "one" || cardinality == "many" {

@@ -14,8 +14,10 @@ import (
 // The generated attribute remains derived even when backed by a SQL column.
 type Computation struct {
 	Program *formula.Program
-	Stored  bool
-	Mode    string
+	// SettingKind is the bound calculation setting. A free expression has none.
+	SettingKind string
+	Stored      bool
+	Mode        string
 }
 
 // MaxExpandedNodes bounds the executable tree after inlining virtual inputs.
@@ -37,8 +39,14 @@ func expandedNodes(n *formula.Instruction, costs map[string]int) int {
 	return count
 }
 
-// Computation returns a detached program for server execution. Check record
-// and dependency access separately before disclosing a result to a caller.
+// HasComputation checks a binding without copying its executable program.
+func (c *Catalog) HasComputation(object, key string) bool {
+	_, ok := c.programs[relationKey{object, key}]
+	return ok
+}
+
+// Computation returns a detached program for server execution. Check access to
+// the result independently from permission to publish executable instructions.
 func (c *Catalog) Computation(object, key string) (Computation, bool) {
 	entry, ok := c.programs[relationKey{object, key}]
 	if !ok {
@@ -66,6 +74,13 @@ func (c *Catalog) calculationPath(object, path string, bind func(string, string)
 	return attr, err
 }
 
+// The declared shape carries the calculation semantics even when the
+// administrator chooses another name or renderer for a field type.
+const (
+	LookupCalculation = "lookupCalculation"
+	RollupCalculation = "rollupCalculation"
+)
+
 // Lookup and Rollup are restricted forms of an expression. Validate the entire
 // path before inserting it into a formula so it cannot introduce other nodes.
 func calculationSource(f Field, result *Computation) (string, string, error) {
@@ -81,8 +96,8 @@ func calculationSource(f Field, result *Computation) (string, string, error) {
 		return "", path, formula.ErrInvalid
 	}
 	source := "{" + setting.Path + "}"
-	switch f.Type {
-	case "lookup":
+	switch result.SettingKind {
+	case LookupCalculation:
 		if !strings.Contains(setting.Path, ".") {
 			return "", path, formula.ErrInvalid
 		}
@@ -93,7 +108,7 @@ func calculationSource(f Field, result *Computation) (string, string, error) {
 			return "", "/settings/calculation/mode", fmt.Errorf("a captured lookup requires materialized storage")
 		}
 		return source, path, nil
-	case "rollup":
+	case RollupCalculation:
 		// The setting declaration restricts aggregate to a known function name.
 		return strings.ToUpper(setting.Aggregate) + "(" + source + ")", path, nil
 	}
@@ -144,6 +159,9 @@ func (c *Catalog) compileExpressions() error {
 		}
 		f := c.definitions.Objects[object].Fields[key]
 		result := Computation{Stored: string(f.Settings["materialized"]) == "true", Mode: "sync"}
+		if f.Settings["calculation"] != nil {
+			result.SettingKind = c.definitions.FieldTypes[f.Type].Settings["calculation"].Kind
+		}
 		text, path, err := calculationSource(f, &result)
 		if path == "" && err == nil {
 			if !result.Stored {
@@ -158,7 +176,7 @@ func (c *Catalog) compileExpressions() error {
 			costs := map[string]int{}
 			result.Program, err = formula.Compile(text, func(name string) (string, error) {
 				attr, err := c.calculationPath(object, name, bind)
-				if err == nil && f.Type == "rollup" && !strings.HasSuffix(attr.Kind, "[]") {
+				if err == nil && result.SettingKind == RollupCalculation && !strings.HasSuffix(attr.Kind, "[]") {
 					return "", formula.ErrInvalid
 				}
 				input := attr
@@ -213,4 +231,11 @@ func (c *Catalog) VisibleProgram(object, key string) *formula.Program {
 		return nil
 	}
 	return entry.Program.Clone()
+}
+
+// CalculationIssue locates a result validation failure at the authored setting.
+// Do not include an affected record's identity or values in metadata errors.
+func (c *Catalog) CalculationIssue(object, key, code string, err error) error {
+	entry := c.programs[relationKey{object, key}]
+	return AtObjectSource(object, AtSourcePath(wireRule(key, entry.path), InvalidSetting(code, nil, err)))
 }
