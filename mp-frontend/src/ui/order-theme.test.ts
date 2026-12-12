@@ -15,6 +15,8 @@ it('exports the same independent color and line settings used by the preview', (
   const vars = themeVariables(light, false)
   expect(vars['--color-control-border']).toBe('var(--color-stone-300)')
   expect(themeVariables(dark, true)['--color-control-border']).toBe('var(--color-slate-600)')
+  expect(vars['--color-popup-border']).toBe(color(light.border))
+  expect(themeVariables(dark, true)['--color-popup-border']).toBe('var(--color-slate-800)')
   expect(vars['--color-page']).toBe(color(light.page))
   expect(vars['--border-width-card']).toBe('0px')
   expect(vars['--border-width-rule']).toBe('2px')

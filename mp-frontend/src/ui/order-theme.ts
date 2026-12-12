@@ -49,6 +49,7 @@ export function themeVariables(theme: Theme, dark: boolean): ThemeTokens {
     '--color-surface': color(theme.surface),
     '--color-content': color(theme.text),
     '--color-control-border': color({ ...theme.text, shade: dark ? '600' : '300' }),
+    '--color-popup-border': dark ? color({ ...theme.text, shade: '800' }) : color(theme.border),
     '--color-muted': color(theme.muted),
     '--color-outline': color(theme.border),
     '--color-divider': color(theme.divider),

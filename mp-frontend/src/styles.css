@@ -39,6 +39,7 @@
   --color-surface: var(--color-white);
   --color-content: var(--color-slate-900);
   --color-control-border: var(--color-slate-300);
+  --color-popup-border: var(--color-outline);
   --color-muted: var(--color-slate-600);
   --color-outline: var(--color-slate-200);
   --color-divider: var(--color-slate-200);

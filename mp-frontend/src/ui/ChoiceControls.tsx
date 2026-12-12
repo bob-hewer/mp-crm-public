@@ -21,7 +21,7 @@ type ChoiceProps = {
   name?: string
 }
 
-const popup = 'min-w-(--anchor-width) max-w-(--available-width) max-h-(--available-height) overflow-auto rounded-md border border-outline bg-surface p-1 text-content shadow-md'
+const popup = 'min-w-(--anchor-width) max-w-(--available-width) max-h-(--available-height) overflow-auto rounded-md border border-popup-border bg-surface p-1 text-content shadow-md'
 function itemClasses({ size, fontSize }: ControlAppearance) {
   return `flex cursor-pointer items-center rounded ${controlSizeClasses(size, fontSize)} data-highlighted:bg-current/10 data-selected:font-bold`
 }

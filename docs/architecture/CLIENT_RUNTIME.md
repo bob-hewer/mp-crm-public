@@ -44,7 +44,7 @@ The [appearance adapter](../../mp-frontend/src/ui/control-appearance.ts) supplie
 | Input, Monaco, Select, Combobox, Number, Textarea and the group frame | outline, soft, subtle, ghost, none |
 | Checkbox, Radio and Switch | ghost, none |
 
-The Base UI Toggle shares button sizing, adornments and loading behavior. Its pressed state persists until the next activation. Focus preserves the resting fill and border. Input and Monaco change fill on hover only. Control borders default to shade 300 of the text palette in light mode and shade 600 in dark mode. Button borders always follow the button tone. Checkbox, radio and switch indicators use the accent by default and keep their labels in the text color.
+The Base UI Toggle shares button sizing, adornments and loading behavior. Its pressed state persists until the next activation. Focus preserves the resting fill and border. Input and Monaco change fill on hover only. Control borders default to shade 300 of the text palette in light mode and shade 600 in dark mode. Select and Combobox popups use the surface border in light mode and shade 800 of the text palette in dark mode. Button borders always follow the button tone. Checkbox, radio and switch indicators use the accent by default and keep their labels in the text color.
 
 A [group](../../mp-frontend/src/ui/ControlGroup.tsx) owns the outer border, height and corners. Segments can mix control types, variants and tones. Grouped buttons default to the group tone. A choice segment following an unsupported row uses ghost.
 
