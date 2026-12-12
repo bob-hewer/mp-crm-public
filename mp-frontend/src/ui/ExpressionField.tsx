@@ -4,7 +4,7 @@ import { useId, useLayoutEffect, useState } from 'react'
 import { ToggleControl } from './ActionControls'
 import { ControlGroup } from './ControlGroup'
 import { ExpressionMenu } from './ExpressionMenu'
-import { useExpressionView } from './ExpressionView'
+import { applyExpressionEdit, useExpressionView } from './ExpressionView'
 import { MonacoInput } from './MonacoInput'
 import { buttonTone } from './button-preview'
 import { TiledField, type TileControl } from './TiledField'
@@ -56,16 +56,7 @@ function ExpressionControl({
     if (!selection) return
     const change = expressionInsertion(model.getValue(),
       model.getOffsetAt(selection.getStartPosition()), model.getOffsetAt(selection.getEndPosition()), item)
-    const start = model.getPositionAt(change.start)
-    const end = model.getPositionAt(change.end)
-    const range = {
-      startLineNumber: start.lineNumber, startColumn: start.column,
-      endLineNumber: end.lineNumber, endColumn: end.column,
-    }
-    control.pushUndoStop()
-    control.executeEdits('expression', [{ range, text: change.text }])
-    control.setPosition(model.getPositionAt(change.caret))
-    control.pushUndoStop()
+    applyExpressionEdit(control, change)
     control.focus()
   }
 

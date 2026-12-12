@@ -1,5 +1,6 @@
 import { useImperativeHandle, useLayoutEffect, useRef, type Ref } from 'react'
 import { editor } from 'monaco-editor/editor/editor.api.js'
+import 'monaco-editor/editor/contrib/wordOperations/browser/wordOperations.js'
 import EditorWorker from 'monaco-editor/editor/editor.worker.js?worker'
 
 globalThis.MonacoEnvironment ??= { getWorker: () => new EditorWorker() }
@@ -117,7 +118,7 @@ export default function MonacoEditor({ ref, inputId, onReady, label, value, sing
       <div ref={ruler} aria-hidden className="pointer-events-none invisible absolute inset-x-0 top-0 h-lh" />
       <div ref={host}
         className="relative h-(--editor-height) min-h-lh [&_.monaco-editor]:bg-transparent! [&_.monaco-editor-background]:bg-transparent!
-        [&_.monaco-editor]:text-inherit! [&_.mtk1]:text-inherit! [&_.cursor]:text-inherit! [&_.cursor]:bg-current!
+        [&_.monaco-editor]:text-inherit! [&_.mtk1]:text-[color:var(--color-syntax,inherit)]! [&_.cursor]:text-inherit! [&_.cursor]:bg-current!
         [&_.monaco-editor]:outline-none! [&_textarea]:outline-none! [&_textarea]:bg-transparent!"
         onKeyDownCapture={event => {
           if (event.nativeEvent.isComposing) return

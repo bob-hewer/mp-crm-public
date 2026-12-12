@@ -1,14 +1,42 @@
-import { Fragment, useEffectEvent, useLayoutEffect, useRef, useState, type MouseEvent } from 'react'
-import type { editor } from 'monaco-editor/editor/editor.api.js'
+import { Fragment, useEffectEvent, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react'
+import type { editor, IKeyboardEvent } from 'monaco-editor/editor/editor.api.js'
 import { Tag } from './Tag'
 import { editorInset } from './control-size'
 import { buttonTone } from './button-preview'
-import { expressionTokens, type ExpressionItem, type ExpressionToken } from './expression'
+import { colorName } from './order-theme'
+import {
+  expressionPresentation, expressionShortcut,
+  type ExpressionEdit, type ExpressionHighlight, type ExpressionItem, type ExpressionToken,
+} from './expression'
 
 type Editor = editor.IStandaloneCodeEditor
 type Cursor = {
   caret: number | null | 'native'
   opened?: ExpressionToken
+  editingEnd?: boolean
+}
+
+function syntaxClass(highlight: ExpressionHighlight, dark: boolean) {
+  return `syntax-${colorName(buttonTone(dark, highlight.palette))}`
+}
+
+function sourceRange(model: editor.ITextModel, span: { start: number; end: number }) {
+  const start = model.getPositionAt(span.start)
+  const end = model.getPositionAt(span.end)
+  return {
+    startLineNumber: start.lineNumber, startColumn: start.column,
+    endLineNumber: end.lineNumber, endColumn: end.column,
+  }
+}
+
+export function applyExpressionEdit(control: Editor, change: ExpressionEdit) {
+  const model = control.getModel()
+  if (!model) return
+  const range = sourceRange(model, change)
+  control.pushUndoStop()
+  control.executeEdits('expression', [{ range, text: change.text }])
+  control.setPosition(model.getPositionAt(change.caret))
+  control.pushUndoStop()
 }
 
 // Monaco owns editing, the clipboard and undo. A separate inline layout keeps
@@ -17,9 +45,23 @@ export function useExpressionView(
   control: Editor | null, source: string, items: readonly ExpressionItem[], dark: boolean,
 ) {
   const selecting = useRef(false)
-  const [{ caret, opened }, setCursor] = useState<Cursor>({ caret: null })
-  const tokens = caret === 'native' ? [] : expressionTokens(source, items, caret)
+  const insertedEnd = useRef<number | null>(null)
+  const [{ caret, opened, editingEnd }, setCursor] = useState<Cursor>({ caret: null })
+  const { tokens: candidates, highlights } = expressionPresentation(source, items, caret === 'native' ? null : caret, editingEnd)
+  const tokens = caret === 'native' ? [] : candidates
     .filter(token => !opened || token.end <= opened.start || token.start >= opened.end)
+
+  // Monaco paints the native source, including selections and IME. When tags
+  // are visible, FoldedSource consumes the same ranges between the badges.
+  useLayoutEffect(() => {
+    const model = control?.getModel()
+    if (!control || !model || tokens.length || !highlights.length) return
+    const colors = control.createDecorationsCollection(highlights.map(highlight => ({
+      range: sourceRange(model, highlight),
+      options: { inlineClassName: syntaxClass(highlight, dark) },
+    })))
+    return () => colors.clear()
+  }, [control, dark, highlights, tokens.length])
 
   function beginSelection(event: MouseEvent<HTMLDivElement>) {
     if (event.button !== 0) return
@@ -29,11 +71,13 @@ export function useExpressionView(
     selecting.current = true
     window.addEventListener('mouseup', release => {
       selecting.current = false
-      if (!host.contains(release.target as Node)) setCursor({ caret: null })
+      // Opening one of several badges can remove the target before mouseup
+      // reaches window. The original propagation path still includes the host.
+      if (!release.composedPath().includes(host)) setCursor({ caret: null })
     }, { once: true })
   }
 
-  const syncCursor = useEffectEvent((editor: Editor) => {
+  const syncCursor = useEffectEvent((editor: Editor, restoring = false) => {
     if (selecting.current && !editor.hasTextFocus()) return
     const selection = editor.getSelection()
     const model = editor.getModel()
@@ -43,19 +87,59 @@ export function useExpressionView(
       setCursor({ caret: 'native' })
     } else {
       const offset = model.getOffsetAt(selection.getPosition())
-      const contains = (token: ExpressionToken) => token.start < offset && offset <= token.end
-      // Returning to a folded call opens its entire original text. While building
-      // a new call, completed arguments can still fold independently.
-      const entered = opened && contains(opened) ? opened : tokens.find(contains)
-      setCursor({ caret: offset, opened: model.getValue() === source ? entered : undefined })
+      if (insertedEnd.current !== offset) insertedEnd.current = null
+      const inside = (token: ExpressionToken) => token.start < offset && offset < token.end
+      const unchanged = model.getValue() === source
+      const entered = unchanged ? tokens.find(inside) : undefined
+      // Blur can leave Monaco's saved position inside a now folded badge.
+      // Restore a visible caret beside it without entering the hidden source.
+      if (restoring && entered) {
+        editor.setPosition(model.getPositionAt(entered.end))
+        return
+      }
+      const editingEnd = insertedEnd.current === offset
+      setCursor(previous => {
+        // Monaco can report the same position again after a click. Keep the
+        // explicitly opened source until the caret actually leaves it.
+        const active = previous.opened
+        const keep = unchanged && active && (inside(active) || (offset === active.end && previous.caret === offset))
+        return { caret: offset, opened: keep ? active : entered, editingEnd }
+      })
     }
+  })
+
+  const handleShortcut = useEffectEvent((editor: Editor, event: IKeyboardEvent) => {
+    if (!event.ctrlKey || event.altKey || event.shiftKey || event.metaKey || event.browserEvent.isComposing) return
+    if (!tokens.length || editor.inComposition || editor.getRawOptions().readOnly) return
+    const selections = editor.getSelections()
+    const model = editor.getModel()
+    if (!model || selections?.length !== 1 || !selections[0].isEmpty()) return
+    const offset = model.getOffsetAt(selections[0].getPosition())
+    const action = expressionShortcut(tokens, offset, event.browserEvent.key)
+    if (!action || model.getValue() !== source) return
+
+    event.preventDefault()
+    event.stopPropagation()
+    if ('text' in action) applyExpressionEdit(editor, action)
+    else editor.setPosition(model.getPositionAt(action.caret))
   })
 
   useLayoutEffect(() => {
     if (!control) return
     const update = () => syncCursor(control)
     const listeners = [
-      control.onDidFocusEditorText(update), control.onDidBlurEditorText(update),
+      control.onKeyDown(event => handleShortcut(control, event)),
+      control.onDidChangeModelContent(event => {
+        // Menu insertions also edit the model while focus is still in the menu.
+        const change = event.changes[0]
+        const fresh = !event.isFlush && !event.isUndoing && !event.isRedoing
+        insertedEnd.current = fresh && change?.text ? change.rangeOffset + change.text.length : null
+      }),
+      control.onDidFocusEditorText(() => syncCursor(control, true)),
+      control.onDidBlurEditorText(() => {
+        insertedEnd.current = null
+        update()
+      }),
       control.onDidChangeCursorSelection(update), control.onDidCompositionStart(update),
       control.onDidCompositionEnd(update),
     ]
@@ -64,7 +148,8 @@ export function useExpressionView(
   }, [control])
 
   return control && caret !== 'native' && tokens.length > 0
-    ? <FoldedSource beginSelection={beginSelection} control={control} source={source} tokens={tokens} caret={caret} dark={dark} />
+    ? <FoldedSource beginSelection={beginSelection} control={control} source={source} tokens={tokens} highlights={highlights} caret={caret} dark={dark}
+        open={token => setCursor({ caret: token.end, opened: token })} />
     : null
 }
 
@@ -76,11 +161,13 @@ function sourceOffset(node: Node | null, offset: number) {
   if (token) return Number(offset ? token.dataset.tokenEnd : token.dataset.tokenStart)
 }
 
-function FoldedSource({ control, source, tokens, caret, dark, beginSelection }: {
+function FoldedSource({ control, source, tokens, highlights, caret, dark, beginSelection, open }: {
+  open: (token: ExpressionToken) => void
   beginSelection: (event: MouseEvent<HTMLDivElement>) => void
   control: Editor
   source: string
   tokens: ExpressionToken[]
+  highlights: ExpressionHighlight[]
   caret: number | null
   dark: boolean
 }) {
@@ -109,14 +196,41 @@ function FoldedSource({ control, source, tokens, caret, dark, beginSelection }: 
         return
       }
     }
-    const token = (event.target as HTMLElement).closest<HTMLElement>('[data-token-end]')
+    const badge = (event.target as HTMLElement).closest<HTMLElement>('[data-token-end]')
+    if (badge) {
+      const token = tokens.find(item => item.end === Number(badge.dataset.tokenEnd))
+      if (token) {
+        edit(token.end)
+        // The caret may already be here, so no selection event is guaranteed.
+        open(token)
+      }
+      return
+    }
     const point = document.caretPositionFromPoint?.(event.clientX, event.clientY)
-    edit(token ? Number(token.dataset.tokenEnd)
-      : (point && sourceOffset(point.offsetNode, point.offset)) ?? source.length)
+    edit((point && sourceOffset(point.offsetNode, point.offset)) ?? source.length)
   }
 
+  // Runs are emitted in source order. Skip ranges consumed by a badge and
+  // split a colored run at the caret without changing its source coordinates.
+  let index = 0
   function text(start: number, end: number) {
-    return start < end && <span data-source-start={start}>{source.slice(start, end)}</span>
+    if (start >= end) return null
+    const spans: ReactNode[] = []
+    function append(to: number, highlight?: ExpressionHighlight) {
+      if (start >= to) return
+      const color = highlight && `${syntaxClass(highlight, dark)} text-(color:--color-syntax)`
+      spans.push(<span key={start} data-source-start={start} className={color}>{source.slice(start, to)}</span>)
+      start = to
+    }
+    while (index < highlights.length && highlights[index].start < end) {
+      const current = highlights[index]
+      append(current.start)
+      append(Math.min(current.end, end), current)
+      if (current.end > end) break
+      index++
+    }
+    append(end)
+    return spans
   }
   function part(start: number, end: number) {
     if (caret === null || caret < start || caret > end) return text(start, end)

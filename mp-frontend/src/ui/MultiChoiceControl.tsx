@@ -33,7 +33,7 @@ export function MultiChoiceControl({
   const portal = useContext(ControlPortalContext)
   const disabled = useControlDisabled(root.disabled)
   const item = itemClasses(appearance)
-  const sizing = useChoiceWidth(width)
+  const sizing = useChoiceWidth(width, true)
   const badge = { dark: appearance.dark, border: { line: 'solid' } } as const
   function measureTag(value: string) {
     return (

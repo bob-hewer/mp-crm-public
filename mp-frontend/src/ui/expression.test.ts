@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { expressionInsertion, expressionTokens, type ExpressionItem } from './expression'
+import { expressionInsertion, expressionPresentation, expressionShortcut, expressionTokens, type ExpressionItem } from './expression'
 
 const price = { kind: 'field', key: 'price', label: 'Стоимость', palette: 'sky' } as const
 const sum = { kind: 'function', key: 'SUM', label: 'SUM', palette: 'violet', arity: 2 } as const
@@ -34,10 +34,23 @@ it('keeps the original UTF-16 ranges for fields, localized calls and related fie
   ])
 })
 
-it('keeps the field editable up to its closing brace and folds it once the caret leaves', () => {
+it('keeps existing tags folded at either boundary and opens only the one entered', () => {
+  const first = '{price}'
+  const source = first + '{discount}'
+  for (const edge of [0, first.length, source.length]) {
+    expect(labels(source, edge)).toEqual(['Стоимость', 'Скидка'])
+  }
+  expect(labels(source, first.length - 1)).toEqual(['Скидка'])
+  expect(labels(source, first.length + 1)).toEqual(['Стоимость'])
+  const call = 'SUM({price},{discount})'
+  expect(labels(call, call.length)).toEqual(['SUM(Стоимость, Скидка)'])
+  expect(labels(call + ' ', call.length)).toEqual(['SUM(Стоимость, Скидка)'])
+})
+
+it('keeps a newly inserted field editable up to its closing brace until the caret leaves', () => {
   const source = '{price}'
   expect(labels(source, 1)).toEqual([])
-  expect(labels(source, source.length)).toEqual([])
+  expect(expressionTokens(source, items, source.length, true)).toEqual([])
   expect(labels(source + '+', source.length + 1)).toEqual(['Стоимость'])
   expect(labels(source, 0)).toEqual(['Стоимость'])
   expect(labels(source)).toEqual(['Стоимость'])
@@ -47,8 +60,33 @@ it('shows only the outermost completed call around nested arguments, unless edit
   const source = 'ROUND(SUM({price},{discount}), 2)'
   expect(labels(source)).toEqual(['ROUND(SUM(Стоимость, Скидка), 2)'])
   expect(labels(source + ' ', source.length + 1)).toEqual(['ROUND(SUM(Стоимость, Скидка), 2)'])
-  expect(labels(source, source.length)).toEqual(['SUM(Стоимость, Скидка)'])
+  expect(expressionTokens(source, items, source.length, true).map(token => token.label)).toEqual(['SUM(Стоимость, Скидка)'])
   expect(labels(source, source.indexOf('discount'))).toEqual(['Стоимость'])
+})
+
+it('keeps UTF-16 highlights for nested functions and paired parentheses even under a folded call', () => {
+  const source = '🛒 sum \t(RoUnD((1),2),{price})'
+  const { tokens, highlights } = expressionPresentation(source, items, null)
+  expect(tokens.map(token => token.label)).toEqual(['SUM(ROUND((1), 2), Стоимость)'])
+  expect(highlights).toEqual([
+    { start: 3, end: 6, palette: 'violet' },
+    { start: 8, end: 9, palette: 'blue' },
+    { start: 9, end: 14, palette: 'orange' },
+    { start: 14, end: 15, palette: 'amber' },
+    { start: 15, end: 16, palette: 'fuchsia' },
+    { start: 17, end: 18, palette: 'fuchsia' },
+    { start: 20, end: 21, palette: 'amber' },
+    { start: 29, end: 30, palette: 'blue' },
+  ])
+  expect(expressionPresentation(source, items, 16).highlights).toEqual(highlights)
+})
+
+it('tracks depth in unfinished calls while ignoring field keys, quoted text and unknown names', () => {
+  const source = `OTHER({SUM(1)}, "ROUND(1,2)", 'SUM()', SUM((1) + "ROUND(`
+  const { highlights } = expressionPresentation(source, items, source.length)
+  expect(highlights.map(({ start, end, palette }) => [source.slice(start, end), palette])).toEqual([
+    ['(', 'blue'], ['SUM', 'violet'], ['(', 'amber'], ['(', 'fuchsia'], [')', 'fuchsia'],
+  ])
 })
 
 it('leaves unfinished, unknown or multiline calls open while folding their completed children', () => {
@@ -79,6 +117,13 @@ it('replaces only the selected source and puts the caret after the field or insi
   }
 })
 
+it('inserts a nested call in the first empty slot and leaves the caret inside it', () => {
+  const source = 'SUM(,)'
+  const change = expressionInsertion(source, 4, 4, { kind: 'function', key: 'ABS', label: 'ABS', palette: 'emerald', arity: 1 })
+  expect(source.slice(0, change.start) + change.text + source.slice(change.end)).toBe('SUM(ABS(),)')
+  expect(change.caret).toBe(8)
+})
+
 it('advances past the comma only for an empty selection followed by an empty argument', () => {
   const source = 'SUM({discount},)'
   const at = source.indexOf(',')
@@ -97,4 +142,30 @@ it('keeps the catalog caption separate from the key inserted into the source', (
   const localized = { ...sum, label: 'Сумма' }
   expect(expressionInsertion('', 0, 0, localized).text).toBe('SUM(,)')
   expect(expressionTokens('SUM(1,2)', [localized], null)[0].label).toBe('Сумма(1, 2)')
+})
+
+it('moves across or removes a single folded field or call at the caret', () => {
+  const first = '🛒 {price}'
+  const source = first + 'SUM({price},{discount})'
+  const tokens = expressionTokens(source, items, first.length)
+  expect(expressionShortcut(tokens, first.length, 'ArrowLeft')).toEqual({ caret: 3 })
+  expect(expressionShortcut(tokens, first.length, 'ArrowRight')).toEqual({ caret: source.length })
+  expect(expressionShortcut(tokens, first.length, 'Backspace')).toEqual({
+    start: 3, end: first.length, text: '', caret: 3,
+  })
+  expect(expressionShortcut(tokens, source.length, 'Backspace')).toEqual({
+    start: first.length, end: source.length, text: '', caret: first.length,
+  })
+  expect(expressionShortcut(tokens, source.length, 'ArrowLeft')).toEqual({ caret: first.length })
+  expect(expressionShortcut(tokens, 3, 'ArrowRight')).toEqual({ caret: first.length })
+})
+
+it('leaves other keys, plain text and reopened source to Monaco', () => {
+  const source = '{price} '
+  const tokens = expressionTokens(source, items, null)
+  for (const key of ['Backspace', 'ArrowLeft', 'ArrowRight']) {
+    expect(expressionShortcut(tokens, source.length, key)).toBeUndefined()
+    expect(expressionShortcut([], source.length - 1, key)).toBeUndefined()
+  }
+  expect(expressionShortcut(tokens, source.length - 1, 'Delete')).toBeUndefined()
 })

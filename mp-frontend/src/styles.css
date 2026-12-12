@@ -3,6 +3,13 @@
 @import "@fontsource-variable/nunito-sans/ytlc.css";
 @import "@fontsource-variable/nunito-sans/ytlc-italic.css";
 
+/* Monaco sanitizes decoration classes to letters, digits, underscores and
+   hyphens. The native editor and inline source share these Tailwind tokens. */
+@source inline("syntax-{red,orange,amber,yellow,lime,green,emerald,teal,cyan,sky,blue,indigo,violet,purple,fuchsia,pink,rose,slate,gray,zinc,neutral,stone,mauve,olive,mist,taupe}-{400,500}");
+@utility syntax-* {
+  --color-syntax: --value(--color-*);
+}
+
 @theme {
   --font-sans: "Nunito Sans Variable", ui-sans-serif, system-ui, sans-serif;
   --font-sans--font-variation-settings: "YTLC" 520;
@@ -77,6 +84,7 @@
 @theme {
   --spacing-entry: 8ch;
   --spacing-segment: 5ch;
+  --spacing-choice-limit: 100px;
   --spacing-control-2xs: 1.25rem;
   --spacing-inset-2xs: 0.3125rem;
   --spacing-icon-2xs: 0.75rem;

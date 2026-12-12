@@ -3,13 +3,13 @@ import { GroupSegment } from './ControlGroup'
 
 export type ChoiceWidth = 'auto' | 'full'
 
-export function useChoiceWidth(width?: ChoiceWidth) {
+export function useChoiceWidth(width?: ChoiceWidth, multiple = false) {
   const segment = useContext(GroupSegment)
-  return {
-    auto: width === undefined ? Boolean(segment?.autoWidth) : width === 'auto',
-    // A group segment already sizes to its contents unless the parent gives it space.
-    className: width === 'auto' ? 'w-max max-w-full' : 'w-full',
-  }
+  const auto = width === undefined ? Boolean(segment?.autoWidth) : width === 'auto'
+  // The whole trigger, including its arrow, is capped. The popup and wrapped
+  // chips keep their own widths.
+  if (auto && segment?.autoWidth && !multiple) return { auto, className: 'w-max max-w-choice-limit' }
+  return { auto, className: width === 'auto' ? 'w-max max-w-full' : 'w-full' }
 }
 
 export const popupWidth = 'w-max min-w-(--anchor-width) max-w-(--available-width)'

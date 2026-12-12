@@ -15,14 +15,33 @@ export type ExpressionItem = ExpressionLeaf | {
   items: readonly ExpressionItem[]
 }
 
-export type ExpressionToken = {
+export type ExpressionHighlight = {
   start: number
   end: number
-  label: string
   palette: Tone['palette']
 }
 
-export function expressionInsertion(source: string, start: number, end: number, item: ExpressionLeaf) {
+export type ExpressionToken = ExpressionHighlight & { label: string }
+
+export type ExpressionEdit = { start: number; end: number; text: string; caret: number }
+
+// Only visible badges are atomic. At a shared boundary the direction chooses
+// which neighbor to use, leaving native word commands alone everywhere else.
+export function expressionShortcut(
+  tokens: readonly ExpressionToken[], caret: number, key: string,
+): ExpressionEdit | { caret: number } | undefined {
+  if (key === 'ArrowRight') {
+    const next = tokens.find(token => token.start === caret)
+    if (next) return { caret: next.end }
+  } else if (key === 'ArrowLeft' || key === 'Backspace') {
+    const previous = tokens.find(token => token.end === caret)
+    if (!previous) return
+    if (key === 'ArrowLeft') return { caret: previous.start }
+    return { start: previous.start, end: previous.end, text: '', caret: previous.start }
+  }
+}
+
+export function expressionInsertion(source: string, start: number, end: number, item: ExpressionLeaf): ExpressionEdit {
   // Consecutive picks can fill the next slot without overwriting the first one.
   const afterArgument = source[start - 1] === '}' || source[start - 1] === ')'
   const emptySlot = source[start] === ',' && (source[start + 1] === ')' || source[start + 1] === ',')
@@ -53,9 +72,11 @@ type Call = {
 // Capture the field key or function name, and keep offsets in Monaco's UTF-16 units.
 const parts = /"(?:\\.|[^"\\])*"?|'(?:\\.|[^'\\])*'?|\{([^{}\r\n]*)\}|([\p{L}\d_$]+)[ \t]*\(|[\p{L}\d_$]+|[\r\n]|\S/gsu
 
-export function expressionTokens(
-  source: string, items: readonly ExpressionItem[], caret: number | null,
-): ExpressionToken[] {
+const parenthesisPalettes = ['blue', 'amber', 'fuchsia', 'teal'] as const
+
+export function expressionPresentation(
+  source: string, items: readonly ExpressionItem[], caret: number | null, editingEnd = false,
+): { tokens: ExpressionToken[]; highlights: ExpressionHighlight[] } {
   const fields = new Map<string, ExpressionLeaf>()
   const functions = new Map<string, ExpressionFunction>()
   function index(entries: readonly ExpressionItem[]) {
@@ -67,10 +88,20 @@ export function expressionTokens(
   }
   index(items)
 
-  // Keep the just-typed closing delimiter editable until the next character or blur.
-  const editing = (start: number, end: number) => caret !== null && start < caret && caret <= end
+  // A caret between adjacent badges belongs to neither. A freshly inserted
+  // closing delimiter stays editable until the caret moves or the editor blurs.
+  const editing = (start: number, end: number) =>
+    caret !== null && start < caret && (caret < end || (editingEnd && caret === end))
   const tokens: ExpressionToken[] = []
+  const highlights: ExpressionHighlight[] = []
   const stack: Call[] = []
+
+  // The stack has the same depth just before a push and just after its matching pop.
+  function highlightParenthesis(start: number) {
+    const palette = parenthesisPalettes[stack.length % parenthesisPalettes.length]
+    highlights.push({ start, end: start + 1, palette })
+  }
+
   for (const match of source.matchAll(parts)) {
     const [raw, path, name] = match
     const start = match.index
@@ -78,6 +109,8 @@ export function expressionTokens(
     if (name || raw === '(') {
       const key = name?.toUpperCase() ?? ''
       const fn = functions.get(key)
+      if (fn && name) highlights.push({ start, end: start + name.length, palette: fn.palette })
+      highlightParenthesis(end - 1)
       stack.push({
         start, firstChild: tokens.length, fn, label: (fn?.label ?? key) + '(', complete: !key || !!fn,
       })
@@ -88,6 +121,7 @@ export function expressionTokens(
     let complete = !/[\r\n]/.test(raw)
     if (raw === ')') {
       const call = stack.pop()
+      highlightParenthesis(start)
       if (!call) continue
       const { fn } = call
       label = call.label + ')'
@@ -121,5 +155,11 @@ export function expressionTokens(
       parent.label += label
     }
   }
-  return tokens
+  return { tokens, highlights }
+}
+
+export function expressionTokens(
+  source: string, items: readonly ExpressionItem[], caret: number | null, editingEnd = false,
+): ExpressionToken[] {
+  return expressionPresentation(source, items, caret, editingEnd).tokens
 }
