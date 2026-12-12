@@ -194,6 +194,9 @@ importers:
       '@dnd-kit/react':
         specifier: 0.5.3
         version: 0.5.3(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@fontsource-variable/rubik':
+        specifier: 5.3.1
+        version: 5.3.1
       '@fullcalendar/react':
         specifier: 7.1.5
         version: 7.1.5(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(temporal-polyfill@1.0.9)
@@ -333,9 +336,6 @@ importers:
       '@fontsource-variable/onest':
         specifier: 5.3.2
         version: 5.3.2
-      '@fontsource-variable/rubik':
-        specifier: 5.3.1
-        version: 5.3.1
       '@fontsource-variable/source-sans-3':
         specifier: 5.3.2
         version: 5.3.2

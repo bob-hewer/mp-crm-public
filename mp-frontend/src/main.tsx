@@ -7,6 +7,11 @@ import { App } from './App'
 import { createI18n } from './i18n'
 import './styles.css'
 
+// Make the Storybook alternatives available for comparison on real screens during development.
+if (import.meta.env.DEV) {
+  void import('./ui/preview-fonts.css')
+}
+
 const i18n = createI18n(navigator.languages)
 document.documentElement.lang = i18n.locale
 const queryClient = new QueryClient()

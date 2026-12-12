@@ -12,6 +12,8 @@ Use `/register#invitationKey=<encoded-key>` for an invitation. A URL fragment do
 
 [Lingui initialization](../../mp-frontend/src/i18n.ts) selects the first supported language in the browser's preference list by base language, with English as the fallback. Components look up message IDs in the [English and Russian catalogs](../../mp-frontend/resources/i18n/). Add interface text to both catalogs. Tailwind CSS runs through the [Vite plugin](../../mp-frontend/vite.config.ts) and the [shared stylesheet](../../mp-frontend/src/styles.css).
 
+The Tailwind theme sets `--font-sans` to locally hosted Rubik for the React client and Storybook. Controls inherit the default family. The [typography stories](../../mp-frontend/src/ui/Typography.stories.tsx) and Vite development entry also load [alternative font declarations](../../mp-frontend/src/ui/preview-fonts.css) for comparison. Browsers request font files as needed. The production entry excludes these alternatives.
+
 ### Libraries available to features
 
 The following dependencies are installed. None of the widgets in this table is mounted on the landing page. The [package manifest](../../mp-frontend/package.json) records the exact direct versions, and the [pnpm lockfile](../../mp-frontend/pnpm-lock.yaml) pins their dependency tree.

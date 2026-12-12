@@ -1,4 +1,9 @@
 @import "tailwindcss";
+@import "@fontsource-variable/rubik";
+
+@theme {
+  --font-sans: "Rubik Variable", ui-sans-serif, system-ui, sans-serif;
+}
 
 .auth-page {
   @apply grid min-h-screen place-items-center bg-slate-50 p-5 text-slate-900;
